@@ -1,0 +1,77 @@
+//! A second interpreter for the compiler's bytecode, written for speed alone.
+#![allow(clippy::missing_safety_doc)]
+pub mod decode;
+pub mod gc;
+pub mod generator;
+pub mod heap;
+pub mod interp;
+pub mod load;
+pub mod native;
+pub mod slow;
+pub mod value;
+
+use heap::{Status, Vm};
+use interp::*;
+
+/// Which rules a run keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Config {
+    /// 0 none, 1 a unit an instruction, 2 by block, 3 at checks only.
+    pub fuel: u8,
+    /// Allocation and the stack are held to a limit.
+    pub mem: bool,
+    /// 0 none, 1 a call clears its window, 2 liveness maps.
+    pub roots: u8,
+    pub count: bool,
+    pub threaded: bool,
+}
+
+type Runner = unsafe fn(*mut Vm, *mut u64);
+macro_rules! runners {
+    ($bits:expr, $threaded:expr, $($c:literal)*) => {
+        match ($bits, $threaded) {
+            $(($c, false) => run_loop::<$c> as Runner, ($c, true) => run_threaded::<$c> as Runner,)*
+            other => panic!("configuration {other:?} is not built"),
+        }
+    };
+}
+fn runner(bits: u32, threaded: bool) -> Runner {
+    runners!(bits, threaded, 0 1 2 3 4 5 6 7 8 12 13 14 15 16 33 37 45)
+}
+
+impl Config {
+    pub fn bits(self) -> u32 {
+        self.fuel as u32
+            | if self.mem { MEM } else { 0 }
+            | if self.roots == 1 { CLEAR } else { 0 }
+            | if self.count { COUNT } else { 0 }
+    }
+    pub fn options(self) -> load::Options {
+        load::Options {
+            keep_checks: matches!(self.fuel, 1 | 3) || self.count,
+            block_fuel: self.fuel == 2,
+        }
+    }
+    /// Sets a realm to run under this configuration.
+    pub fn install(self, vm: &mut Vm) {
+        let bits = self.bits();
+        vm.fast = runner(bits, self.threaded);
+        vm.runner = vm.fast;
+        if self.fuel == 2 {
+            vm.stepper = runner((bits & !FUEL) | FUEL_EACH | STEP, false);
+        }
+        vm.block_fuel_configured = self.fuel == 2;
+        vm.mem_checked = self.mem;
+        vm.gc_mode = self.roots;
+    }
+}
+
+pub use heap::Status as Stop;
+pub fn stopped(s: Status) -> &'static str {
+    match s {
+        Status::Fuel => "limit: fuel",
+        Status::Heap => "limit: heap",
+        Status::Thrown => "thrown",
+        _ => "running",
+    }
+}

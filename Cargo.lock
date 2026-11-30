@@ -1734,6 +1734,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-js-floor"
+version = "0.1.0"
+dependencies = [
+ "exact-js-compile",
+ "exact-js-syntax",
+ "exact-js-vm",
+ "exact-js-vm-api",
+]
+
+[[package]]
 name = "exact-js-hermes"
 version = "0.1.0"
 dependencies = [

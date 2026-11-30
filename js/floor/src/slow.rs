@@ -1,0 +1,820 @@
+//! Everything the step leaves: cache misses, calls that are not a windowed
+//! call of a closure, conversions, allocation past the limit, and throws.
+use crate::heap::*;
+use crate::load::*;
+use crate::native;
+use crate::value::*;
+use exact_js_vm_api::bytecode::Op;
+
+type Run<T> = Result<T, V>;
+
+/// Runs the instruction at `pc` in full and answers where to continue, or
+/// null when the run stops; `status` says why.
+#[inline(never)]
+pub unsafe fn slow(vm: *mut Vm, pc: *mut u64) -> *mut u64 {
+    let vm = &mut *vm;
+    vm.pc = pc;
+    match exec(vm, pc) {
+        Ok(next) if vm.refused => {
+            let _ = next;
+            vm.status = Status::Heap;
+            std::ptr::null_mut()
+        }
+        Ok(next) if vm.step_from => {
+            vm.step_from = false;
+            vm.pc = next;
+            vm.status = Status::Step;
+            std::ptr::null_mut()
+        }
+        Ok(next) => next,
+        Err(v) => {
+            let next = vm.unwind(v, pc);
+            if vm.step_from && !next.is_null() {
+                vm.step_from = false;
+                vm.pc = next;
+                vm.status = Status::Step;
+                return std::ptr::null_mut();
+            }
+            next
+        }
+    }
+}
+
+fn decode(op: u16) -> Option<Op> {
+    Op::decode(op as u8).filter(|_| op < 200)
+}
+
+unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
+    let w = *pc;
+    let op = w as u16;
+    let (a, b, c) = (
+        ((w >> 16) & 0xffff) as usize,
+        ((w >> 32) & 0xffff) as usize,
+        (w >> 48) as usize,
+    );
+    let regs = vm.regs;
+    macro_rules! r {
+        ($i:expr) => {
+            *regs.add($i)
+        };
+    }
+    if matches!(op, X_GET_OWN | X_GET_PROTO | X_GET_LEN) {
+        *pc = (w & !0xffff) | Op::GetProp as u64;
+        return exec(vm, pc);
+    }
+    if matches!(op, X_SET_OWN | X_SET_ADD) {
+        *pc = (w & !0xffff) | Op::SetProp as u64;
+        return exec(vm, pc);
+    }
+    let Some(op) = decode(op) else {
+        return Err(vm.type_error("unknown instruction"));
+    };
+    use Op::*;
+    // The general form's operands.
+    let (y, z) = (*pc.add(1) as u32 as usize, (*pc.add(1) >> 32) as usize);
+    let d = *pc.add(2) as u32 as usize;
+    Ok(match op {
+        Add => {
+            let (x, y) = (r!(b), r!(c));
+            r!(a) = if is_str(x) || is_str(y) {
+                let mut s = vm.to_text(x)?;
+                s.extend(vm.to_text(y)?);
+                vm.new_string(&s)
+            } else {
+                dbl(vm.to_number(x)? + vm.to_number(y)?)
+            };
+            pc.add(1)
+        }
+        Sub | Mul | Div | Mod | Increment | Decrement => {
+            let (x, y) = (vm.to_number(r!(b))?, vm.to_number(r!(c))?);
+            r!(a) = dbl(match op {
+                Sub | Decrement => x - y,
+                Mul => x * y,
+                Div => x / y,
+                Mod => x % y,
+                _ => x + y,
+            });
+            pc.add(1)
+        }
+        Neg => {
+            r!(a) = dbl(-vm.to_number(r!(b))?);
+            pc.add(3)
+        }
+        ToNumeric | ToNumber => {
+            r!(a) = num(vm.to_number(r!(b))?);
+            pc.add(1)
+        }
+        BitAnd | BitOr | BitXor | Shl | Shr | UShr => {
+            let (x, y) = (vm.to_int32(r!(b))?, vm.to_int32(r!(c))?);
+            r!(a) = match op {
+                BitAnd => int(x & y),
+                BitOr => int(x | y),
+                BitXor => int(x ^ y),
+                Shl => int(x.wrapping_shl(y as u32 & 31)),
+                Shr => int(x >> (y as u32 & 31)),
+                _ => num(((x as u32) >> (y as u32 & 31)) as f64),
+            };
+            pc.add(if op == UShr { 3 } else { 1 })
+        }
+        BitNot => {
+            r!(a) = int(!vm.to_int32(r!(b))?);
+            pc.add(1)
+        }
+        Lt | Le | Gt | Ge => {
+            let (x, y) = (r!(b), r!(c));
+            let ord = if is_str(x) && is_str(y) {
+                vm.bytes(x).partial_cmp(vm.bytes(y))
+            } else {
+                vm.to_number(x)?.partial_cmp(&vm.to_number(y)?)
+            };
+            use std::cmp::Ordering::*;
+            r!(a) = boolean(match op {
+                Lt => ord == Some(Less),
+                Le => matches!(ord, Some(Less | Equal)),
+                Gt => ord == Some(Greater),
+                _ => matches!(ord, Some(Greater | Equal)),
+            });
+            pc.add(1)
+        }
+        Eq => {
+            r!(a) = boolean(vm.loose_eq(r!(y), r!(z))?);
+            pc.add(3)
+        }
+        Throw => return Err(r!(a)),
+        CheckBinding => return Err(vm.type_error("ReferenceError: binding is uninitialized")),
+        NewCell | NewArray => {
+            vm.make_room(8)?;
+            pc
+        }
+        NewObject => {
+            let index = *pc.add(1) as usize;
+            if *pc.add(1) >> 48 == 0 && *pc.add(1) >> 32 == 0 {
+                let keys = vm.lit_shapes[index].clone();
+                let cap = if keys.is_empty() { 4 } else { keys.len() };
+                let mut shape = vm.root_shape(vm.object_proto, K_OBJ, cap);
+                for k in keys {
+                    shape = vm.transition(shape, k, 0);
+                }
+                *pc.add(1) = header(shape, K_OBJ, 0, cap);
+            } else {
+                vm.make_room(2 + (*pc.add(1) >> 48) as usize)?;
+            }
+            pc
+        }
+        ArrayPush => {
+            let arr = r!(a);
+            if !is_kind(arr, K_ARR) {
+                return Err(vm.type_error("push on a value that is not an array"));
+            }
+            vm.make_room(8 + 2 * vm.array_len(arr))?;
+            vm.array_push(r!(a), r!(b));
+            pc.add(1)
+        }
+        ArrayLen => return Err(vm.type_error("length of a value that is not an array")),
+        GetProp => {
+            let atom = *pc.add(1) as u32;
+            let v = vm.get_site(pc, r!(b), atom)?;
+            *vm.regs.add(a) = v;
+            pc.add(4)
+        }
+        SetProp => {
+            let atom = *pc.add(1) as u32;
+            vm.set_site(pc, r!(a), atom, r!(b))?;
+            pc.add(4)
+        }
+        GetElem => {
+            let v = vm.get_elem(r!(b), r!(c))?;
+            *vm.regs.add(a) = v;
+            pc.add(1)
+        }
+        SetElem => {
+            vm.set_elem(r!(a), r!(b), r!(c))?;
+            pc.add(1)
+        }
+        HasProperty => {
+            let (key, o) = (r!(y), r!(z));
+            if !is_obj(o) {
+                return Err(vm.type_error("in on a value that is not an object"));
+            }
+            r!(a) = boolean(vm.has(o, key)?);
+            pc.add(3)
+        }
+        InstanceOf => {
+            let v = vm.instance_of(r!(y), r!(z))?;
+            *vm.regs.add(a) = boolean(v);
+            pc.add(3)
+        }
+        NewClosure => {
+            // The window becomes the closure's captured values.
+            let body = *pc.add(1) as *const Body;
+            vm.make_room(8 + c)?;
+            let f = vm.new_function(body, c, 0);
+            for i in 0..c {
+                *ptr(f).add(FUN_UPVALUES + i) = *vm.regs.add(b + i);
+            }
+            *vm.regs.add(a) = f;
+            pc.add(2)
+        }
+        NewFunction => {
+            // The captures, then the name and the source text.
+            let body = *pc.add(1) as *const Body;
+            let info = *pc.add(2);
+            vm.make_room(8 + c)?;
+            let f = vm.new_function(body, c - 2, info);
+            for i in 0..c - 2 {
+                *ptr(f).add(FUN_UPVALUES + i) = *vm.regs.add(b + i);
+            }
+            *ptr(f).add(FUN_NAME) = *vm.regs.add(b + c - 2);
+            *vm.regs.add(a) = f;
+            pc.add(3)
+        }
+        Call => {
+            let count = *pc.add(1) as u32 as usize;
+            return vm.call_value(
+                regs.add(a),
+                r!(b),
+                UNDEF,
+                regs.add(c),
+                count,
+                false,
+                pc.add(2),
+            );
+        }
+        CallMethod => {
+            let w1 = *pc.add(1);
+            let (span, count) = (w1 as u16 as usize, ((w1 >> 16) & 0x7fff) as usize);
+            return vm.call_value(
+                regs.add(a),
+                r!(b),
+                r!(c),
+                regs.add(span),
+                count,
+                true,
+                pc.add(2),
+            );
+        }
+        CallExport => {
+            // Forwards the frame's original arguments after `undefined`.
+            let f = &*vm.fp;
+            let body = *ptr(f.closure).add(FUN_BODY) as *const Body;
+            let (saved, n) = (regs.add((*body).nregs as usize), f.argc as usize);
+            return vm.call_value(regs.add(a), r!(b), UNDEF, saved, n, true, pc.add(2));
+        }
+        RestArgs => {
+            let f = &*vm.fp;
+            let body = *ptr(f.closure).add(FUN_BODY) as *const Body;
+            let (saved, n) = (regs.add((*body).nregs as usize), f.argc as usize);
+            let from = y.min(n);
+            vm.make_room(8 + n)?;
+            let items = std::slice::from_raw_parts(saved.add(from), n - from).to_vec();
+            let v = vm.array_from(&items);
+            *vm.regs.add(a) = v;
+            pc.add(3)
+        }
+        DefineFields => {
+            // `y` names the shape, `z` the first register, `d` the count.
+            let keys = vm.lit_shapes[y].clone();
+            for (i, k) in keys.iter().enumerate().take(d) {
+                vm.define(*vm.regs.add(a), *k, 0, *vm.regs.add(z + i));
+            }
+            pc.add(3)
+        }
+        _ => return native::rare(vm, op, pc, a, y, z, d),
+    })
+}
+
+impl Vm {
+    pub unsafe fn to_number(&mut self, v: V) -> Run<f64> {
+        Ok(if is_num(v) {
+            to_f64(v)
+        } else if v == UNDEF {
+            f64::NAN
+        } else if v == NULL || v == FALSE {
+            0.
+        } else if v == TRUE {
+            1.
+        } else if is_str(v) && kind_of(ptr(v)) == K_STR {
+            let s = String::from_utf8_lossy(self.bytes(v)).trim().to_string();
+            if s.is_empty() {
+                0.
+            } else {
+                s.parse().unwrap_or(f64::NAN)
+            }
+        } else {
+            return Err(self.type_error("a record has no number here"));
+        })
+    }
+    pub unsafe fn to_int32(&mut self, v: V) -> Run<i32> {
+        if is_int(v) {
+            return Ok(as_int(v));
+        }
+        let f = self.to_number(v)?;
+        Ok(if f.is_finite() {
+            (f.trunc() % 4294967296.) as i64 as i32
+        } else {
+            0
+        })
+    }
+    pub unsafe fn to_text(&mut self, v: V) -> Run<Vec<u8>> {
+        Ok(if is_str(v) && kind_of(ptr(v)) == K_STR {
+            self.bytes(v).to_vec()
+        } else if is_int(v) {
+            as_int(v).to_string().into_bytes()
+        } else if is_dbl(v) {
+            let f = f64::from_bits(v);
+            if f.is_nan() {
+                b"NaN".to_vec()
+            } else if f.is_infinite() {
+                (if f > 0. { "Infinity" } else { "-Infinity" }).into()
+            } else if f == f.trunc() && f.abs() < 1e21 {
+                format!("{}", f as i128).into_bytes()
+            } else {
+                format!("{f}").into_bytes()
+            }
+        } else if v == UNDEF {
+            b"undefined".to_vec()
+        } else if v == NULL {
+            b"null".to_vec()
+        } else if v == TRUE {
+            b"true".to_vec()
+        } else if v == FALSE {
+            b"false".to_vec()
+        } else {
+            return Err(self.type_error("a record has no text here"));
+        })
+    }
+    pub unsafe fn loose_eq(&mut self, x: V, y: V) -> Run<bool> {
+        let nullish = |v: V| v == NULL || v == UNDEF;
+        if nullish(x) || nullish(y) {
+            return Ok(nullish(x) && nullish(y));
+        }
+        if (is_num(x) || x >> 48 == T_BOOL >> 48) && is_str(y)
+            || (is_num(y) || y >> 48 == T_BOOL >> 48) && is_str(x)
+            || (is_num(x) && y >> 48 == T_BOOL >> 48)
+            || (is_num(y) && x >> 48 == T_BOOL >> 48)
+        {
+            return Ok(self.to_number(x)? == self.to_number(y)?);
+        }
+        Ok(self.strict_eq(x, y))
+    }
+    /// Collects, or refuses, when `words` more would pass the limit.
+    pub unsafe fn make_room(&mut self, words: usize) -> Run<()> {
+        if self.mem_checked && self.top.add(words) > self.limit {
+            crate::gc::pressure(self, words);
+            if self.refused {
+                self.status = Status::Heap;
+                return Err(HOLE);
+            }
+        }
+        Ok(())
+    }
+    pub unsafe fn new_function(&mut self, body: *const Body, upvalues: usize, info: u64) -> V {
+        let p = self.alloc(FUN_UPVALUES + upvalues);
+        let shape = self.root_shape(self.function_proto, K_FUN, 0);
+        let flags = if info & 1 != 0 { F_CTOR } else { 0 };
+        *p = header(shape, K_FUN, flags, upvalues);
+        *p.add(1) = UNDEF;
+        *p.add(FUN_BODY) = body as u64;
+        *p.add(FUN_NAME) = UNDEF;
+        *p.add(FUN_INFO) = int(info as i32);
+        *p.add(FUN_INSTANCES) = UNDEF;
+        obj(p)
+    }
+    /// Where a window that overlaps nothing live may begin.
+    pub unsafe fn frame_top(&self) -> *mut V {
+        let f = &*self.fp;
+        let body = *ptr(f.closure).add(FUN_BODY) as *const Body;
+        let kept = if (*body).keep_args {
+            f.argc as usize
+        } else {
+            0
+        };
+        self.regs.add((*body).nregs as usize + kept)
+    }
+    /// Begins a call of any callable: a closure gets a frame and the answer
+    /// is its first instruction; a built-in runs and the answer is `ret`.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn call_value(
+        &mut self,
+        dst: *mut V,
+        f: V,
+        this: V,
+        args: *mut V,
+        argc: usize,
+        with_this: bool,
+        ret: *mut u64,
+    ) -> Run<*mut u64> {
+        if !is_obj(f) {
+            let what = self.describe(f);
+            return Err(self.type_error(&format!("{what} is not a function")));
+        }
+        let p = ptr(f);
+        match kind_of(p) {
+            K_FUN => {
+                let body = *p.add(FUN_BODY) as *const Body;
+                let base = self.frame_top();
+                let n = argc + with_this as usize;
+                if self.mem_checked && base.add((*body).nregs as usize + n) > self.stack_limit {
+                    return Err(self.type_error("RangeError: call stack depth"));
+                }
+                if with_this {
+                    *base = this;
+                }
+                std::ptr::copy(args, base.add(with_this as usize), argc);
+                self.enter(body, base, n, f, dst, ret)
+            }
+            K_NATIVE => {
+                let id = as_int(*p.add(2)) as usize;
+                if let Some(next) = native::frames(self, id, dst, args, argc, ret)? {
+                    return Ok(next);
+                }
+                let v = (self.natives[id].0)(self, this, args, argc)?;
+                *dst = v;
+                Ok(ret)
+            }
+            K_BOUND => {
+                let (target, bound_this, extra) = (*p.add(2), *p.add(3), *p.add(4));
+                let mut all = vec![];
+                if extra != UNDEF {
+                    for i in 0..self.array_len(extra) {
+                        all.push(self.array_get(extra, i));
+                    }
+                }
+                all.extend_from_slice(std::slice::from_raw_parts(args, argc));
+                let at = self.scratch.len();
+                self.scratch.extend_from_slice(&all);
+                let from = self.scratch.as_mut_ptr().add(at);
+                let out = self.call_value(dst, target, bound_this, from, all.len(), true, ret);
+                self.scratch.truncate(at);
+                out
+            }
+            _ => Err(self.type_error("the record is not a function")),
+        }
+    }
+    /// Pushes a closure's frame over a window whose first `n` registers
+    /// hold its receiver and arguments.
+    pub unsafe fn enter(
+        &mut self,
+        body: *const Body,
+        base: *mut V,
+        n: usize,
+        f: V,
+        dst: *mut V,
+        ret: *mut u64,
+    ) -> Run<*mut u64> {
+        let regs = (*body).nregs as usize;
+        let fill = if self.gc_mode == 1 {
+            regs
+        } else {
+            (*body).fill as usize
+        };
+        if (*body).keep_args {
+            std::ptr::copy(base, base.add(regs), n);
+        }
+        for i in n..fill.max(n).min(regs) {
+            *base.add(i) = UNDEF;
+        }
+        let frame = self.fp.add(1);
+        *frame = Frame {
+            ret_pc: ret,
+            regs: self.regs,
+            dst,
+            closure: f,
+            argc: n as u64,
+        };
+        self.fp = frame;
+        self.regs = base;
+        self.block_charge((*body).entry_cost);
+        Ok((*body).code)
+    }
+    /// A block's charge taken outside the step; one the fuel left does not
+    /// cover leaves the run to continue by steps.
+    pub unsafe fn block_charge(&mut self, k: u32) {
+        if k != 0 && self.block_fuel {
+            if self.fuel >= k as i64 {
+                self.fuel -= k as i64;
+            } else {
+                self.step_from = true;
+            }
+        }
+    }
+    /// Calls a function from a built-in and runs it to its return.
+    pub unsafe fn call(&mut self, f: V, this: V, args: &[V]) -> Run<V> {
+        let at = self.scratch.len();
+        self.scratch.extend_from_slice(args);
+        let from = self.scratch.as_mut_ptr().add(at);
+        let saved = (self.pc, self.result);
+        let result: *mut V = &mut self.result;
+        let out = self.call_value(result, f, this, from, args.len(), true, self.halt);
+        self.scratch.truncate(at);
+        let next = out?;
+        if next != self.halt {
+            self.drive(next);
+            match self.status {
+                Status::Done => self.status = Status::Running,
+                Status::Thrown => {
+                    self.status = Status::Running;
+                    self.pc = saved.0;
+                    return Err(self.thrown);
+                }
+                _ => return Err(HOLE),
+            }
+        }
+        let v = self.result;
+        (self.pc, self.result) = saved;
+        Ok(v)
+    }
+    /// Finds the handler of a throw at `pc`, unwinding frames that have
+    /// none. A limit runs no handler.
+    pub unsafe fn unwind(&mut self, v: V, pc: *mut u64) -> *mut u64 {
+        if matches!(self.status, Status::Fuel | Status::Heap) {
+            return std::ptr::null_mut();
+        }
+        let mut pc = pc;
+        loop {
+            let f = *self.fp;
+            if is_kind(f.closure, K_FUN) {
+                let body = &*(*ptr(f.closure).add(FUN_BODY) as *const Body);
+                let at = pc.offset_from(body.code);
+                if at >= 0 && (at as u32) < body.words {
+                    let at = at as u32;
+                    if let Some(h) = body
+                        .handlers
+                        .iter()
+                        .filter(|h| h[0] <= at && at < h[1])
+                        .min_by_key(|h| h[1] - h[0])
+                    {
+                        *self.regs.add(h[3] as usize) = v;
+                        self.block_charge(h[4]);
+                        return body.code.add(h[2] as usize);
+                    }
+                }
+            }
+            self.regs = f.regs;
+            self.fp = self.fp.sub(1);
+            if f.ret_pc == self.halt {
+                self.status = Status::Thrown;
+                self.thrown = v;
+                return std::ptr::null_mut();
+            }
+            if f.ret_pc == self.ctor_fix {
+                // The constructor's caller record goes with it.
+                let outer = *self.fp;
+                self.regs = outer.regs;
+                self.fp = self.fp.sub(1);
+                pc = outer.ret_pc.sub(1);
+            } else if f.ret_pc == self.gen_fix {
+                pc = native::generator_threw(self);
+            } else {
+                pc = f.ret_pc.sub(1);
+            }
+        }
+    }
+
+    /// A named read that fills its site's cache.
+    pub unsafe fn get_site(&mut self, pc: *mut u64, recv: V, atom: u32) -> Run<V> {
+        self.misses += 1;
+        if is_obj(recv) {
+            let p = ptr(recv);
+            if kind_of(p) == K_ARR && atom == self.length_atom {
+                *pc = (*pc & !0xffff) | X_GET_LEN as u64;
+                return Ok(int(*p.add(3) as i32));
+            }
+            return match self.find(recv, atom) {
+                Some((holder, slot, attrs, index)) => {
+                    if attrs & A_ACCESSOR != 0 {
+                        let getter = *ptr(*slot).add(2);
+                        if getter == UNDEF {
+                            return Ok(UNDEF);
+                        }
+                        return self.call(getter, recv, &[]);
+                    }
+                    let v = *slot;
+                    let shape = (*ptr(recv) as u32 as u64) << 32;
+                    if holder == recv {
+                        let code = self.slot_code(ptr(recv), index) as u32 as u64;
+                        *pc = (*pc & !0xffff) | X_GET_OWN as u64;
+                        *pc.add(1) = atom as u64 | shape;
+                        *pc.add(2) = code;
+                    } else {
+                        *pc = (*pc & !0xffff) | X_GET_PROTO as u64;
+                        *pc.add(1) = atom as u64 | shape;
+                        *pc.add(2) = (self.epoch as u64) << 32;
+                        *pc.add(3) = slot as u64;
+                    }
+                    Ok(v)
+                }
+                None => Ok(UNDEF),
+            };
+        }
+        self.get(recv, atom)
+    }
+    /// A named read with no site.
+    pub unsafe fn get(&mut self, recv: V, atom: u32) -> Run<V> {
+        if recv == UNDEF || recv == NULL {
+            let name = self.describe(self.atom_values[atom as usize]);
+            return Err(self.type_error(&format!("reading {name} of {}", self.describe(recv))));
+        }
+        if is_kind(recv, K_ARR) && atom == self.length_atom {
+            return Ok(int(self.array_len(recv) as i32));
+        }
+        if is_str(recv) && kind_of(ptr(recv)) == K_STR && atom == self.length_atom {
+            let units: usize = String::from_utf8_lossy(self.bytes(recv))
+                .encode_utf16()
+                .count();
+            return Ok(int(units as i32));
+        }
+        match self.find(recv, atom) {
+            Some((_, slot, attrs, _)) if attrs & A_ACCESSOR != 0 => {
+                let getter = *ptr(*slot).add(2);
+                if getter == UNDEF {
+                    Ok(UNDEF)
+                } else {
+                    self.call(getter, recv, &[])
+                }
+            }
+            Some((_, slot, _, _)) => Ok(*slot),
+            None => Ok(UNDEF),
+        }
+    }
+    /// A named store that fills its site's cache.
+    pub unsafe fn set_site(&mut self, pc: *mut u64, recv: V, atom: u32, v: V) -> Run<()> {
+        self.misses += 1;
+        if !is_obj(recv) {
+            if recv == UNDEF || recv == NULL {
+                return Err(self.type_error("storing a property of undefined or null"));
+            }
+            return Ok(());
+        }
+        if kind_of(ptr(recv)) == K_FUN && atom == self.prototype_atom {
+            *ptr(recv).add(FUN_INSTANCES) = UNDEF;
+        }
+        if let Some((slot, attrs, index)) = self.own(recv, atom) {
+            if attrs & A_ACCESSOR != 0 {
+                let setter = *ptr(*slot).add(3);
+                if setter != UNDEF {
+                    self.call(setter, recv, &[v])?;
+                }
+            } else if attrs & A_READONLY != 0 {
+                return Err(self.type_error("storing a property that is not writable"));
+            } else {
+                *slot = v;
+                if !pc.is_null() {
+                    let code = self.slot_code(ptr(recv), index) as u32 as u64;
+                    *pc = (*pc & !0xffff) | X_SET_OWN as u64;
+                    *pc.add(1) = atom as u64 | (*ptr(recv) as u32 as u64) << 32;
+                    *pc.add(2) = code;
+                }
+            }
+            return Ok(());
+        }
+        let mut o = self.proto_of(recv);
+        while is_obj(o) {
+            if let Some((slot, attrs, _)) = self.own(o, atom) {
+                if attrs & A_ACCESSOR != 0 {
+                    let setter = *ptr(*slot).add(3);
+                    if setter != UNDEF {
+                        self.call(setter, recv, &[v])?;
+                    }
+                    return Ok(());
+                }
+                if attrs & A_READONLY != 0 {
+                    return Err(self.type_error("storing a property that is not writable"));
+                }
+                break;
+            }
+            o = self.proto_of(o);
+        }
+        if *ptr(recv) & (F_NOEXT << 40) != 0 {
+            return Err(self.type_error("adding a property to a record that takes none"));
+        }
+        self.make_room(64)?;
+        let before = *ptr(recv);
+        self.add(recv, atom, 0, v);
+        let index = self.shapes[before as u32 as usize].count;
+        let code = self.slot_code(ptr(recv), index);
+        if !pc.is_null() && code >= 0 && before & (F_PROTO << 40) == 0 {
+            *pc = (*pc & !0xffff) | X_SET_ADD as u64;
+            *pc.add(1) = atom as u64 | (before as u32 as u64) << 32;
+            *pc.add(2) = code as u64 | (self.epoch as u64) << 32;
+            *pc.add(3) = *ptr(recv) as u32 as u64;
+        }
+        Ok(())
+    }
+    /// A computed key as an array index or an atom.
+    pub unsafe fn key(&mut self, k: V) -> Run<Result<usize, u32>> {
+        if is_int(k) && as_int(k) >= 0 {
+            return Ok(Ok(as_int(k) as usize));
+        }
+        if is_dbl(k) {
+            let f = f64::from_bits(k);
+            if f >= 0. && f == f.trunc() && f < 4294967295. {
+                return Ok(Ok(f as usize));
+            }
+        }
+        if is_str(k) {
+            if kind_of(ptr(k)) == K_STR {
+                let b = self.bytes(k);
+                if !b.is_empty()
+                    && b.len() < 10
+                    && b.iter().all(u8::is_ascii_digit)
+                    && (b[0] != b'0' || b.len() == 1)
+                {
+                    return Ok(Ok(std::str::from_utf8(b).unwrap().parse().unwrap()));
+                }
+            }
+            return Ok(Err(self.atom_of(k)));
+        }
+        let text = self.to_text(k)?;
+        Ok(Err(self.atom(&text)))
+    }
+    pub unsafe fn get_elem(&mut self, o: V, k: V) -> Run<V> {
+        match self.key(k)? {
+            Ok(i) => {
+                if is_kind(o, K_ARR) {
+                    if i < self.array_len(o) {
+                        let v = self.array_get(o, i);
+                        return Ok(if v == HOLE { UNDEF } else { v });
+                    }
+                    return Ok(UNDEF);
+                }
+                if is_str(o) && kind_of(ptr(o)) == K_STR {
+                    let b = self.bytes(o);
+                    return Ok(if i < b.len() {
+                        let one = [b[i]];
+                        self.new_string(&one)
+                    } else {
+                        UNDEF
+                    });
+                }
+                let atom = self.atom(i.to_string().as_bytes());
+                self.get(o, atom)
+            }
+            Err(atom) => self.get(o, atom),
+        }
+    }
+    pub unsafe fn set_elem(&mut self, o: V, k: V, v: V) -> Run<()> {
+        match self.key(k)? {
+            Ok(i) if is_kind(o, K_ARR) => {
+                let len = self.array_len(o);
+                if i < len {
+                    *ptr(*ptr(o).add(2)).add(2 + i) = v;
+                } else {
+                    self.make_room(16 + 2 * i)?;
+                    self.scratch.push(o);
+                    self.scratch.push(v);
+                    for _ in len..i {
+                        let o = self.scratch[self.scratch.len() - 2];
+                        self.array_push(o, HOLE);
+                    }
+                    let (v, o) = (self.scratch.pop().unwrap(), self.scratch.pop().unwrap());
+                    self.array_push(o, v);
+                }
+                Ok(())
+            }
+            Ok(i) => {
+                let atom = self.atom(i.to_string().as_bytes());
+                self.set_site(std::ptr::null_mut(), o, atom, v)
+            }
+            Err(atom) => self.set_site(std::ptr::null_mut(), o, atom, v),
+        }
+    }
+    pub unsafe fn has(&mut self, o: V, k: V) -> Run<bool> {
+        Ok(match self.key(k)? {
+            Ok(i) if is_kind(o, K_ARR) => i < self.array_len(o) && self.array_get(o, i) != HOLE,
+            Ok(i) => {
+                let atom = self.atom(i.to_string().as_bytes());
+                self.find(o, atom).is_some()
+            }
+            Err(atom) => self.find(o, atom).is_some(),
+        })
+    }
+    pub unsafe fn instance_of(&mut self, v: V, class: V) -> Run<bool> {
+        if !is_obj(class) {
+            return Err(self.type_error("instanceof a value that is not callable"));
+        }
+        if kind_of(ptr(class)) == K_BOUND {
+            return self.instance_of(v, *ptr(class).add(2));
+        }
+        if let Some((holder, slot, _, _)) = self.find(class, self.has_instance_atom) {
+            // The realm's own handler, on the function prototype, is the
+            // ordinary walk; any other is called.
+            if holder != self.function_proto {
+                let out = self.call(*slot, class, &[v])?;
+                return Ok(self.truthy(out));
+            }
+        }
+        let proto = self.get(class, self.prototype_atom)?;
+        if !is_obj(v) {
+            return Ok(false);
+        }
+        let mut o = self.proto_of(v);
+        while is_obj(o) {
+            if o == proto {
+                return Ok(true);
+            }
+            o = self.proto_of(o);
+        }
+        Ok(false)
+    }
+}
