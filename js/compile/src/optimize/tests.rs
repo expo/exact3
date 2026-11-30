@@ -49,7 +49,7 @@ fn admitted(source: &str, form: Form) -> Result<Realm, String> {
                     _ => continue,
                 }
                 graph.forward(true);
-                graph.remove_dead(f.reg_count as usize);
+                graph.remove_dead(f.reg_count as usize, true);
                 if matches!(form, Form::Omitting(_)) {
                     graph.thread();
                 }
@@ -432,4 +432,38 @@ export function step() {
     assert!(after < before, "{after} moves, previously {before}");
     let mut r = realm(source, Form::Current);
     assert_eq!(turn(&mut r, 0), "17/23/gvgtc/8/46");
+}
+
+#[test]
+fn a_redirected_definition_cannot_cross_a_write_to_its_destination() {
+    use super::{Body, Op};
+    let read = |clobber: bool, seed: bool| {
+        let mut body = Body::new("step", 3);
+        body.emit(Op::LoadInt, &[if seed { 1 } else { 2 }, 18]);
+        if clobber {
+            body.emit(Op::LoadInt, &[1, 7]);
+            body.emit(Op::StoreGlobal, &[0, 1]);
+        }
+        if !seed {
+            body.emit(Op::Move, &[1, 2]);
+        }
+        body.emit(Op::Return, &[1]);
+        let mut graph = Graph::decode(&body);
+        // Only register 1 is live after the copy.
+        let mut live = vec![0; graph.sites.len() + 1];
+        live[graph.sites.len() - 1] = 2;
+        let changed = graph.destinations(&live, 1);
+        graph.encode(&mut body, &mut Vec::new());
+        let mut artifact = bytecode::BytecodeArtifact::new(vec![body]);
+        artifact.globals = 1;
+        let code = Realm::verify_bytecode(&artifact.encode()).unwrap();
+        let mut realm = Realm::new(Default::default(), Default::default());
+        realm.load(code).unwrap();
+        let result = realm.start_call("step", &[], &[], &Shape::Number, &mut Quiet);
+        (changed, result)
+    };
+    let answer = |n| CallOutcome::Settled(Ok(Value::Number(n)));
+    assert_eq!(read(false, false), (true, answer(18.)));
+    assert_eq!(read(true, false), (false, answer(18.)));
+    assert_eq!(read(true, true).1, answer(7.));
 }

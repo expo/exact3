@@ -225,6 +225,7 @@ impl Graph {
 mod branches;
 mod coalesce;
 mod condition;
+mod destinations;
 mod flow;
 mod forward;
 mod pack;
@@ -238,7 +239,7 @@ pub(super) fn simplify(
     let mut graph = Graph::decode(body);
     let regs = body.reg_count as usize;
     graph.forward(schedule >= 12);
-    graph.remove_dead(regs);
+    graph.remove_dead(regs, schedule >= 12);
     graph.thread();
     body.reg_count = graph.pack(body.reg_count, inputs);
     graph.encode(body, positions);
