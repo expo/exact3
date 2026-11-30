@@ -881,10 +881,19 @@ impl Realm {
                             V::UNDEFINED
                         }
                     });
-                    let args =
-                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
+                    let from = base + start as usize;
+                    let argc = len as usize;
+                    let mut stack = [V::UNDEFINED; 8];
+                    let mut heap = Vec::new();
+                    let args: &[V] = if argc <= stack.len() {
+                        stack[..argc].copy_from_slice(&self.regs[from..from + argc]);
+                        &stack[..argc]
+                    } else {
+                        heap.extend_from_slice(&self.regs[from..from + argc]);
+                        &heap
+                    };
                     self.regs[base + a as usize] =
-                        self.typed()?.call(self, id, receiver, &args, host)?;
+                        self.typed()?.call(self, id, receiver, args, host)?;
                     return Ok(Control::Next);
                 }
                 if let Some(method) = identity.core_operation() {
@@ -895,8 +904,8 @@ impl Realm {
                             V::UNDEFINED
                         }
                     });
-                    let args =
-                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
+                    let from = base + start as usize;
+                    let argc = len as usize;
                     if method.0 == Group::Global {
                         match method.1 {
                             Builtin::GeneratorStart => {
@@ -910,16 +919,24 @@ impl Realm {
                                 return Ok(Control::Next);
                             }
                             Builtin::Yield | Builtin::Await => {
+                                let arg0 = if argc > 0 {
+                                    self.regs[from]
+                                } else {
+                                    V::UNDEFINED
+                                };
+                                let arg1 = if argc > 1 {
+                                    self.regs[from + 1]
+                                } else {
+                                    V::UNDEFINED
+                                };
                                 self.resumption()?;
-                                let mut value = core_builtin::arg(&args, 0);
+                                let mut value = arg0;
                                 let pause = if method.1 == Builtin::Await {
                                     value = self.await_resolved(value, host)?;
                                     self.root(value)?;
                                     suspension::Pause::Await
                                 } else {
-                                    suspension::Pause::Yield(
-                                        core_builtin::arg(&args, 1) == V::bool(true),
-                                    )
+                                    suspension::Pause::Yield(arg1 == V::bool(true))
                                 };
                                 let frame = self.suspend(V::number(a.into()))?;
                                 self.pause = Some((frame, pause));
@@ -934,8 +951,18 @@ impl Realm {
                         (Group::Function, Builtin::Call | Builtin::Apply)
                             | (Group::Global, Builtin::CallArray)
                     ) {
+                        let args = self.regs[from..from + argc].to_vec();
                         self.dispatch_call(identity, receiver, args, construct, a, host)?
                     } else {
+                        let mut stack = [V::UNDEFINED; 8];
+                        let mut heap = Vec::new();
+                        let args: &[V] = if argc <= stack.len() {
+                            stack[..argc].copy_from_slice(&self.regs[from..from + argc]);
+                            &stack[..argc]
+                        } else {
+                            heap.extend_from_slice(&self.regs[from..from + argc]);
+                            &heap
+                        };
                         self.dispatch_builtin(method, receiver, args, construct, a, host)?
                     };
                     return self.store_call(a, outcome);
@@ -946,10 +973,19 @@ impl Realm {
                     } else {
                         self.regs[base + c as usize]
                     };
-                    let args =
-                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
+                    let from = base + start as usize;
+                    let argc = len as usize;
+                    let mut stack = [V::UNDEFINED; 8];
+                    let mut heap = Vec::new();
+                    let args: &[V] = if argc <= stack.len() {
+                        stack[..argc].copy_from_slice(&self.regs[from..from + argc]);
+                        &stack[..argc]
+                    } else {
+                        heap.extend_from_slice(&self.regs[from..from + argc]);
+                        &heap
+                    };
                     self.regs[base + a as usize] =
-                        self.call_intl(id, receiver, &args, op == CallConstructor, host)?;
+                        self.call_intl(id, receiver, args, op == CallConstructor, host)?;
                     return Ok(Control::Next);
                 }
                 let func = self.function(target)?;

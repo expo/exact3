@@ -947,6 +947,23 @@ pub(super) fn run<
                             return Err(e);
                         }
                     }
+                } else if opcode == Op::StoreCell as u8
+                    && strings_v6
+                    && !realm.seeded(counts::Seed::CellRewrite)
+                {
+                    #[cfg(debug_assertions)]
+                    let ok = !seeded;
+                    #[cfg(not(debug_assertions))]
+                    let ok = true;
+                    if ok {
+                        let cell = fp.get(word.a());
+                        let val = fp.get(word.b());
+                        if cell.handle_id(K::Cell).is_some()
+                            && realm.state.heap.set_word(cell, 0, val).is_ok()
+                        {
+                            continue;
+                        }
+                    }
                 }
                 sync_fuel!();
                 let pc = ptr_diff(ip, code_base) as u32;

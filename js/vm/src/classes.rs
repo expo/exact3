@@ -501,7 +501,7 @@ impl Realm {
             incoming.extend_from_slice(args);
             self.ensure_roots(&incoming, None, |_| incoming.len() * 8)?;
             self.roots.extend(incoming);
-            match self.dispatch_constructor(target, new_target, args.to_vec(), 0, host)? {
+            match self.dispatch_constructor(target, new_target, args, 0, host)? {
                 Some(value) => Ok(value),
                 None => self.run_current(boundary, host),
             }
@@ -588,15 +588,17 @@ impl Realm {
         &mut self,
         mut target: V,
         mut new_target: V,
-        mut args: Vec<V>,
+        args: &[V],
         dest: u32,
         host: &mut dyn Host,
     ) -> Run<Option<V>> {
+        let mut owned: Option<Vec<V>> = None;
         let mut classes = Vec::new();
         loop {
             if self.kind_matches(target, K::BoundFn) {
                 self.spend(1)?;
-                args = self.bound_arguments(target, &args)?;
+                let cur = owned.as_deref().unwrap_or(args);
+                owned = Some(self.bound_arguments(target, cur)?);
                 let next = self.bound_target(target)?;
                 if target == new_target {
                     new_target = next;
@@ -628,7 +630,8 @@ impl Realm {
                 remaining: count,
             })
         };
-        let outcome = self.construct_leaf(target, new_target, &args, dest, host)?;
+        let final_args = owned.as_deref().unwrap_or(args);
+        let outcome = self.construct_leaf(target, new_target, final_args, dest, host)?;
         self.continue_derived_fields(fields, outcome, dest)
     }
 
@@ -733,18 +736,27 @@ impl Realm {
         args: &[V],
         dest: u32,
     ) -> Run<()> {
-        let mut argv = Vec::with_capacity(args.len() + 1);
-        argv.push(receiver);
-        argv.extend_from_slice(args);
+        let mut stack = [V::UNDEFINED; 9];
+        let mut heap = Vec::new();
+        let argv: &[V] = if args.len() < stack.len() {
+            stack[0] = receiver;
+            stack[1..1 + args.len()].copy_from_slice(args);
+            &stack[..1 + args.len()]
+        } else {
+            heap.reserve_exact(args.len() + 1);
+            heap.push(receiver);
+            heap.extend_from_slice(args);
+            &heap
+        };
         let func = self.function(ctor)?;
-        self.ensure_roots(&argv, Some(new_target), |_| 24)?;
+        self.ensure_roots(argv, Some(new_target), |_| 24)?;
         self.constructors.push(Construction {
             depth: self.frames.len() + 1,
             target: new_target,
             receiver,
         });
         self.count_call(counts::ORDINARY);
-        let result = self.frame(func, ctor, &argv, dest);
+        let result = self.frame(func, ctor, argv, dest);
         if result.is_err() {
             self.constructors.pop();
         }
