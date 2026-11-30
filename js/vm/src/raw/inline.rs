@@ -171,12 +171,20 @@ impl<'a> InlineReadsRaw<'a> {
             return None;
         }
         let heap = self.heap;
+        #[cfg(debug_assertions)]
+        let dict_seed = self.seeds.4;
+        #[cfg(not(debug_assertions))]
+        let dict_seed = false;
         if self
             .record
             .as_ref()
             .is_none_or(|record| record.receiver != receiver)
         {
-            self.record = InlineRecordRaw::read::<OBJECT>(heap, receiver);
+            self.record = if OBJECT && !dict_seed {
+                InlineRecordRaw::read::<true>(heap, receiver)
+            } else {
+                InlineRecordRaw::read::<false>(heap, receiver)
+            };
         }
         let record = self.record.as_ref()?;
         let matches = |slot: &Slot| slot.key == key && record.shape == slot.shape_word;
@@ -220,7 +228,7 @@ impl<'a> InlineReadsRaw<'a> {
                 self.hit(site, position);
                 return Some((V::UNDEFINED, slot.fuel));
             }
-            if OBJECT {
+            if OBJECT && !dict_seed {
                 let id = owner.handle_id(K::Object)?;
                 (ops::handle_ptr_unchecked(heap, id), &[][..])
             } else {
@@ -230,10 +238,6 @@ impl<'a> InlineReadsRaw<'a> {
             (record.ptr, record.bytes)
         };
         let index = slot.offset / 2;
-        #[cfg(debug_assertions)]
-        let dict_seed = self.seeds.4;
-        #[cfg(not(debug_assertions))]
-        let dict_seed = false;
         let value = if OBJECT && !dict_seed {
             let dictionary = ops::ptr_word_read(ptr, 0) == ic::dictionary_word();
             if dictionary {

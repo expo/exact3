@@ -589,7 +589,7 @@ impl Realm {
             alloc_variant: open_variant,
         })
     }
-    #[inline(always)]
+    #[inline]
     pub(crate) fn frame_regs(&self, f: &Frame) -> &[V] {
         if f.in_place() {
             self.state.heap.suspended_regs(f.capsule_id())
@@ -597,7 +597,7 @@ impl Realm {
             &self.regs[f.base()..]
         }
     }
-    #[inline(always)]
+    #[inline]
     pub(crate) fn frame_regs_mut(&mut self, f: &Frame) -> &mut [V] {
         if f.in_place() {
             self.state.heap.suspended_regs_mut(f.capsule_id())
@@ -605,25 +605,25 @@ impl Realm {
             &mut self.regs[f.base()..]
         }
     }
-    #[inline(always)]
+    #[inline]
     pub(crate) fn active_regs(&self) -> &[V] {
         let f = *self.frames.last().unwrap();
         self.frame_regs(&f)
     }
-    #[inline(always)]
+    #[inline]
     pub(crate) fn active_regs_mut(&mut self) -> &mut [V] {
         let f = *self.frames.last().unwrap();
         self.frame_regs_mut(&f)
     }
-    #[inline(always)]
+    #[inline]
     pub(crate) fn top_reg(&self, idx: usize) -> V {
         self.active_regs()[idx]
     }
-    #[inline(always)]
+    #[inline]
     pub(crate) fn set_top_reg(&mut self, idx: usize, value: V) {
         self.active_regs_mut()[idx] = value;
     }
-    #[inline(always)]
+    #[inline]
     pub(crate) fn frame_reg_set(&mut self, f: &Frame, idx: usize, value: V) {
         self.frame_regs_mut(f)[idx] = value;
     }
