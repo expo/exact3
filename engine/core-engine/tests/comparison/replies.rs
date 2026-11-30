@@ -4,6 +4,8 @@ use exact_engine_interim::Calling;
 use exact_runner::DataSource;
 use std::collections::BTreeSet;
 
+#[path = "replies/actions.rs"]
+mod actions;
 #[path = "replies/hostile.rs"]
 mod hostile;
 #[path = "replies/plans.rs"]
@@ -19,12 +21,18 @@ enum Input {
     Reply(usize, Answer),
     Drain(bool, Answer),
     Replay(usize, Answer),
+    Clock(f64),
+    LendClock(f64),
+    HoldNext,
+    Acknowledge,
     Observe,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Answer {
     Value(u8),
+    Fraction,
+    Items(&'static [&'static str]),
     Missing,
     OptionalMissing,
     Null,
@@ -61,6 +69,14 @@ impl Answer {
         }
         if matches!(release, Release::Call(_)) {
             return match self {
+                Self::Items(items) => Reply::Called(Ok(exact_plan::Value::list(
+                    items
+                        .iter()
+                        .map(|id| exact_plan::Value::record(vec![exact_plan::Value::str(*id)]))
+                        .collect(),
+                )
+                .to_bytes())),
+                Self::Fraction => Reply::Called(Ok(exact_plan::Value::Number(0.5).to_bytes())),
                 Self::Value(n) => {
                     Reply::Called(Ok(exact_plan::Value::Number(f64::from(n)).to_bytes()))
                 }
@@ -99,7 +115,9 @@ impl Answer {
                 }
             }
             Self::WrongClass => return Reply::Called(Ok(exact_plan::Value::Number(1.).to_bytes())),
-            Self::CallFailure(_) => unreachable!("call failure requires app work"),
+            Self::Fraction | Self::Items(_) | Self::CallFailure(_) => {
+                unreachable!("call failure requires app work")
+            }
             Self::Durable => unreachable!("a durable completion is answered above"),
         };
         response(200, body)
@@ -126,6 +144,8 @@ enum Outcome {
     Open(Result<String, exact_location::Reason>),
     Press(Result<(Verdict, Verdict), String>),
     Delivery(Verdict),
+    Clock(Verdict, Verdict),
+    LendClock(Verdict),
     Observed,
 }
 
@@ -149,6 +169,8 @@ struct Carrier<E: Engine> {
     calls: fn(&mut E) -> Vec<Call<E::Capability>>,
     issued: Vec<(E::Capability, Release)>,
     answered: BTreeSet<usize>,
+    hold_next: bool,
+    unacknowledged: Option<Acknowledgement>,
     cancelled: BTreeSet<Ticket>,
 }
 
@@ -159,6 +181,8 @@ impl<E: Engine + Deadlines> Carrier<E> {
             calls,
             issued: Vec::new(),
             answered: BTreeSet::new(),
+            hold_next: false,
+            unacknowledged: None,
             cancelled: BTreeSet::new(),
         }
     }
@@ -190,6 +214,22 @@ impl<E: Engine + Deadlines> Carrier<E> {
                 let reply = answer.for_release(&self.issued[index].1);
                 return self.deliver(index, reply, matches!(input, Input::Replay(..)));
             }
+            Input::LendClock(ms) => {
+                Outcome::LendClock(self.host.engine.live_clock(Box::new(move || ms)))
+            }
+            Input::Clock(ms) => {
+                let (post, turn) = self.host.send(Event::Clock { by_ms: Some(ms) });
+                Outcome::Clock(post, turn)
+            }
+            Input::HoldNext => {
+                self.hold_next = true;
+                Outcome::Observed
+            }
+            Input::Acknowledge => {
+                let receipt = self.unacknowledged.take().expect("held revision");
+                assert_eq!(self.host.engine.acknowledge(receipt), Verdict::Accepted);
+                Outcome::Observed
+            }
             Input::Observe => Outcome::Observed,
             Input::Drain(..) => unreachable!("expand the schedule using reference releases"),
         };
@@ -197,7 +237,22 @@ impl<E: Engine + Deadlines> Carrier<E> {
     }
 
     fn observe(&mut self, outcome: Outcome) -> Receipt {
-        let revision = self.host.receive();
+        let revision = if self.hold_next {
+            self.host.engine.take_revision().and_then(|revision| {
+                let Some(revision) = revision else {
+                    return Ok(None);
+                };
+                self.host.scene.apply(&revision)?;
+                let h = revision.header;
+                self.host.received.push(h.revision);
+                self.unacknowledged =
+                    Some(Acknowledgement::new(h.session, h.revision, h.generation));
+                self.hold_next = false;
+                Ok(Some(Verdict::Accepted))
+            })
+        } else {
+            self.host.receive()
+        };
         let scene = observe(&mut self.host, matches!(revision, Ok(Some(_))));
         let turns = self.host.new_turns();
         let mut incoming = BTreeMap::new();
@@ -686,7 +741,78 @@ fn schedules(kind: plans::Kind) -> Vec<(&'static str, Vec<Input>)> {
 }
 
 fn extra_schedules(fixture: &plans::Fixture) -> Vec<(&'static str, Vec<Input>)> {
+    if fixture.name == "web-fixture/turn-shop/app" {
+        use Input::{Press, Reply};
+        let products = Answer::Bytes(br#"[{"id":0,"price":"4.50"}]"#);
+        let item = Answer::Bytes(br#"{"id":0,"price":"4.50"}"#);
+        return vec![
+            (
+                "save-on-search",
+                vec![
+                    Reply(0, products),
+                    Press("search"),
+                    Press("save"),
+                    Reply(1, item),
+                ],
+            ),
+            (
+                "supersede-save",
+                vec![
+                    Press("save"),
+                    Press("save"),
+                    Reply(1, item),
+                    Reply(2, item),
+                    Reply(0, products),
+                ],
+            ),
+            (
+                "save-failed",
+                vec![Press("save"), Reply(1, Answer::Status), Reply(0, products)],
+            ),
+            (
+                "type-before-answer",
+                vec![
+                    Reply(0, products),
+                    Press("save"),
+                    Input::Type("quantity", "3"),
+                    Reply(1, item),
+                ],
+            ),
+        ];
+    }
+    if fixture.name == "web-fixture/tabs/app" {
+        use Input::{Open, Press, Reply};
+        let item = Answer::Bytes(br#"{"id":"a","title":"first"}"#);
+        return vec![
+            ("ordered", vec![Press("push-product"), Reply(0, item)]),
+            (
+                "late-route",
+                vec![Open("/products/a"), Open("/"), Reply(0, item)],
+            ),
+            (
+                "reversed",
+                vec![
+                    Open("/products/a"),
+                    Open("/products/b"),
+                    Reply(1, item),
+                    Reply(0, item),
+                ],
+            ),
+            ("never", vec![Open("/products/a"), Input::Observe]),
+        ];
+    }
     let mut schedules = schedules(fixture.kind);
+    if fixture.name == "web-fixture/requests/joined-handler-index.contract" {
+        // Here the row commits its index. The detail request belongs to the open.
+        for (_, steps) in &mut schedules {
+            if let Some(at) = steps
+                .iter()
+                .position(|s| matches!(s, Input::Press("row-1")))
+            {
+                steps.insert(at + 1, Input::Open("/notes/1"));
+            }
+        }
+    }
     if fixture.kind == plans::Kind::Mutation && fixture.name.split('/').nth(1) == Some("newest") {
         schedules.retain(|(label, _)| *label != "two-in-one-turn");
     }
@@ -782,7 +908,18 @@ fn run_schedule<E: Engine + Deadlines>(
         };
         let (expected, shared) = match delivery {
             Some((index, answer, replay)) => {
-                let reply = answer.for_release(&right.issued[index].1);
+                let release = &right
+                    .issued
+                    .get(index)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{} {label} {input:?}: reference released {} tickets",
+                            fixture.name,
+                            right.issued.len()
+                        )
+                    })
+                    .1;
+                let reply = answer.for_release(release);
                 let core_reply = seeding
                     .answer_for(index, answer)
                     .for_release(&right.issued[index].1);

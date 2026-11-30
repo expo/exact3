@@ -143,10 +143,20 @@ pub fn emit(p: &Plan) -> Result<String, String> {
         "Some(exact_core_plan::REGIONS)"
     };
     let styles = linked_styles(p).unwrap_or_else(|| "None".into());
-    let data = if !exact_core_plan::needs_data(p) {
+    let data = if !exact_core_plan::uses_data(p, &admission.used) {
         "None"
+    } else if !admission.used.contains_key("opcode.Send") {
+        "Some(exact_core_plan::READS)"
     } else {
-        "Some(exact_core_plan::SOURCES)"
+        match (
+            admission.used.contains_key("send.sources"),
+            admission.used.contains_key("send.scheduled"),
+        ) {
+            (true, true) => "Some(exact_core_plan::SOURCES)",
+            (true, false) => "Some(exact_core_plan::CALL_SENDS)",
+            (false, true) => "Some(exact_core_plan::SCHEDULED_HTTP_SENDS)",
+            (false, false) => "Some(exact_core_plan::HTTP_SENDS)",
+        }
     };
     let fetches = if p.fetches.is_empty() {
         "None"

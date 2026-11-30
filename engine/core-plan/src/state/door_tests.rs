@@ -242,7 +242,14 @@ fn a_failure_injected_after_staging_settles_as_a_failed_reply() {
     }
     let refused = subject.settle_reply(send, Some(value), |_, _| Err(CoreFault::InvalidPlan));
     assert!(
-        matches!(refused, Err(ActionError::Core(CoreVerdict::Refused(_)))),
+        matches!(
+            &refused,
+            Ok(data::Delivered {
+                refused: Some((None, ActionError::Core(CoreVerdict::Refused(_)))),
+                answer_committed: false,
+                ..
+            })
+        ),
         "{refused:?}"
     );
     assert!(matches!(subject.work_state(send), TicketState::Consumed));
@@ -275,4 +282,126 @@ fn a_failure_injected_after_staging_settles_as_a_failed_reply() {
     subject.action(touch, &[]).unwrap();
     control.action(touch, &[]).unwrap();
     assert_eq!(released(&mut subject), released(&mut control));
+}
+
+#[test]
+fn an_unopened_continuation_keeps_its_place_for_retry() {
+    let p = contract::compile(
+        "component App\n  state n = 0\n  mutation result as shape number queue then finish\n  action ask\n    send result = read()\n  action finish\n    n = n + 1\n  view\n    text n.toString()\n",
+    ).unwrap();
+    let mut s = boot(&p);
+    s.action(ActionsId(0), &[]).unwrap();
+    s.action(ActionsId(0), &[]).unwrap();
+    let [first] = s.take_calls().try_into().ok().expect("one head");
+    s.settle_answer(first.capability, Some(Value::Number(5.)))
+        .unwrap();
+    let due = s.due();
+    assert_eq!(due, Some((0., crate::Due::Then(0))));
+    s.core.limits().outcome_records = s.core.outcomes().len();
+    assert!(matches!(
+        s.run_due(),
+        Err(ActionError::Core(CoreVerdict::ResourceExhausted))
+    ));
+    assert_eq!(s.due(), due);
+    assert!(s.take_calls().is_empty());
+    assert_eq!(s.queued(0), 1);
+    s.core.limits().outcome_records = usize::MAX;
+    s.run_due().unwrap();
+    assert_eq!(s.slot(SlotsId(0)), Some(&Value::Number(1.)));
+    assert_eq!(s.due(), Some((0., crate::Due::Queue(0))));
+    s.run_due().unwrap();
+    assert_eq!(s.take_calls().len(), 1);
+    assert_eq!(s.due(), None);
+}
+
+/// Vary exactly which transaction can reserve its record. A spent reply cannot be
+/// retried, while an unopened continuation and its waiting head still can.
+#[test]
+fn generated_reservation_cutoffs_leave_each_admitted_send_reachable() {
+    let p = contract::compile(
+        "component App\n  state n = 0\n  mutation result as shape number queue then finish\n  action ask\n    send result = read()\n  action finish\n    n = n + 1\n  view\n    text n.toString()\n",
+    ).unwrap();
+    for seed in 0..12 {
+        let mut s = boot(&p);
+        let count = 2 + seed % 4;
+        for _ in 0..count {
+            s.action(ActionsId(0), &[]).unwrap();
+        }
+        let first = s.take_calls().pop().unwrap().capability;
+        let available = seed % 3;
+        s.core.limits().outcome_records = s.core.outcomes().len() + available;
+        let result = s.deliver_at(first, Some(Value::Number(5.)), Some(35.));
+        if available == 0 {
+            assert!(matches!(
+                result,
+                Err(ActionError::Core(CoreVerdict::ResourceExhausted))
+            ));
+            assert!(matches!(s.work_state(first), TicketState::Live));
+            assert_eq!(s.now(), 0.);
+        } else {
+            let receipt = result.unwrap();
+            assert!(matches!(
+                receipt.refused,
+                Some((_, ActionError::Core(CoreVerdict::ResourceExhausted)))
+            ));
+            assert_eq!(s.now(), 35.);
+            assert!(matches!(s.work_state(first), TicketState::Consumed));
+        }
+        s.core.limits().outcome_records = usize::MAX;
+        if available == 0 {
+            s.deliver_at(first, Some(Value::Number(5.)), Some(35.))
+                .unwrap();
+        }
+        for _ in 1..count {
+            for _ in 0..2 {
+                if s.due().is_some() {
+                    s.run_due().unwrap();
+                }
+            }
+            let [work] = s
+                .take_calls()
+                .try_into()
+                .ok()
+                .expect("exactly the next admitted send");
+            s.deliver_at(work.capability, Some(Value::Number(5.)), None)
+                .unwrap();
+        }
+        assert_eq!(s.slot(SlotsId(0)), Some(&Value::Number(count as f64)));
+        assert_eq!(s.queued(0), 0);
+        assert_eq!(s.due(), None);
+    }
+}
+
+#[test]
+fn arming_a_due_item_installs_without_allocating() {
+    let plan = contract::compile(
+        "component App\n  state n = 0\n  mutation result as shape number queue then done\n  action done\n    n = n + 1\n  action ask\n    send result = read()\n  view\n    button \"Ask\" press=ask\n",
+    ).unwrap();
+    let mut s = boot(&plan);
+    let book = s.state.as_mut().unwrap().data.as_mut().unwrap();
+    let allocated = super::work_tests::allocations(|| book.set_follow(0, true, 3.));
+    assert_eq!(allocated, 0);
+    assert_eq!(s.due(), Some((3., crate::Due::Then(0))));
+}
+
+#[test]
+fn delivering_a_reply_does_not_run_future_work() {
+    let p = contract::compile("component App\n  state n = 0\n  mutation a as shape number then done\n  mutation b as shape number\n  action ask\n    send b = other()\n  action done\n    n = n + 1\n  view\n    text n.toString()\n").unwrap();
+    // Select the scheduler through an authored send to a row with a continuation.
+    let mut links = crate::DYNAMIC;
+    links.data = Some(crate::SOURCES);
+    let mut s = boot_selected(&p, 7, Default::default(), "/", 0., links).unwrap();
+    s.action(ActionsId(0), &[]).unwrap();
+    let [work] = s.take_calls().try_into().ok().unwrap();
+    s.state
+        .as_mut()
+        .unwrap()
+        .data
+        .as_mut()
+        .unwrap()
+        .set_follow(0, true, 20.);
+    s.deliver_at(work.capability, Some(Value::Number(9.)), Some(10.))
+        .unwrap();
+    assert_eq!(s.due(), Some((20., crate::Due::Then(0))));
+    assert_eq!(s.slot(SlotsId(0)), Some(&Value::Number(0.)));
 }

@@ -440,6 +440,12 @@ admission! {
         ("handlers.event.input", Metadata),
         ("handlers.event.change", Metadata),
     }
+    mutation_work {
+        "mutations.then",
+        "send.sources",
+        "send.scheduled",
+        "mutations.assigned",
+    }
     native {
         "handlers.event.submit",
     }

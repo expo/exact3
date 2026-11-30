@@ -265,6 +265,7 @@ fn property_publication_visits_only_the_changed_binding() {
                             if let Destination::Property(
                                 node,
                                 Field::String(StringProperty::Label),
+                                _,
                             ) = binding.target
                             {
                                 let value = if binding.reads.contains(&0) {
@@ -399,7 +400,7 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
-fn allocations(f: impl FnOnce()) -> usize {
+pub(super) fn allocations(f: impl FnOnce()) -> usize {
     ALLOCATIONS.with(|c| c.set(Some(0)));
     f();
     ALLOCATIONS.with(|c| c.replace(None)).unwrap()

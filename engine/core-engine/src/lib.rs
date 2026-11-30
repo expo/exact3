@@ -11,6 +11,8 @@ mod native;
 mod publication;
 #[cfg(not(exact_native))]
 mod publisher;
+mod refusal;
+pub use refusal::ActionRefusal;
 mod routing;
 #[cfg(exact_native)]
 mod submit;
@@ -49,6 +51,7 @@ pub type Counters = (
 );
 
 struct QueuedInput {
+    arrival_ms: Option<f64>,
     event: Event,
     secure: bool,
     #[cfg(exact_native)]
@@ -74,11 +77,8 @@ pub struct CoreEngine<'p, const DATA: bool = true, const EDITS: bool = true> {
     #[cfg(exact_native)]
     receiver: submit::Receiver,
     turns: Vec<Turn>,
-    /// The name a solver's refusal carried, by the index of the turn it refused: what
-    /// the author reads beside the turn's verdict, which says only that it was refused.
-    refused: Vec<(u64, &'static str)>,
-    /// The name of a refusal the delivery landing now carries, until it is recorded.
-    named: Option<&'static str>,
+    /// Diagnostics by recorded turn index, in commit order.
+    refused: Vec<(u64, refusal::Reason)>,
     clock: Option<Box<dyn FnMut() -> f64>>,
     scene: Scene,
     reply_epoch: Option<reply_authority::ReplyEpoch>,
@@ -231,7 +231,8 @@ where
             plan,
             #[cfg(exact_native)]
             receiver: submit::Receiver::new(epoch.clone()),
-            reply_epoch: exact_core_plan::needs_data(plan).then_some(epoch),
+            reply_epoch: (DATA && exact_core_plan::uses_data(plan, &admission.used))
+                .then_some(epoch),
             viewport: constraints(host.viewport)
                 .ok_or("use a representable viewport and 16-point body font")?,
             links,
@@ -242,7 +243,6 @@ where
             queue: VecDeque::new(),
             turns: Vec::new(),
             refused: Vec::new(),
-            named: None,
             clock: None,
             scene: Scene::new(id, generation)?,
             generation,
@@ -288,7 +288,16 @@ where
         }
         #[cfg(exact_native)]
         let secure = secure || self.secure(&event);
+        let arrival_ms = if DATA
+            && self.links.data.is_some_and(|links| links.has_schedule())
+            && !matches!(event, Event::Clock { .. })
+        {
+            self.clock.as_mut().map(|sample| sample())
+        } else {
+            None
+        };
         self.queue.push_back(QueuedInput {
+            arrival_ms,
             event,
             secure,
             #[cfg(exact_native)]
@@ -297,27 +306,30 @@ where
         Verdict::Queued
     }
 
-    /// The name of the solver's refusal that refused recorded turn `turn`, if one did.
+    fn reason(&self, turn: u64) -> Option<&refusal::Reason> {
+        let index = self
+            .refused
+            .binary_search_by_key(&turn, |(at, _)| *at)
+            .ok()?;
+        Some(&self.refused[index].1)
+    }
+
+    /// The diagnostic key for a recorded action or layout refusal.
     pub fn refusal(&self, turn: u64) -> Option<&'static str> {
-        self.refused
-            .iter()
-            .find(|(at, _)| *at == turn)
-            .map(|(_, key)| *key)
+        self.reason(turn).map(refusal::Reason::key)
+    }
+
+    /// The mounted handler and its original refusal, for a host to display.
+    pub fn action_refusal(&self, turn: u64) -> Option<&ActionRefusal> {
+        match self.reason(turn)? {
+            refusal::Reason::Action(action) => Some(action),
+            refusal::Reason::Named(_) => None,
+        }
     }
 
     fn record(&mut self, cause: Cause, verdict: Verdict, writes: Vec<Write>) {
         let effects = self.work_events();
-        self.turns.push(Turn {
-            index: self.turns.len() as u64,
-            cause,
-            reads: Vec::new(),
-            writes,
-            verdict,
-            released: effects.released,
-            cancelled: effects.cancelled,
-            url: self.url.clone(),
-            arrival: None,
-        });
+        journal::record(&mut self.turns, &self.url, cause, verdict, writes, effects);
     }
 }
 
@@ -370,6 +382,16 @@ where
         let mut event = queued.event;
         if self.session.is_none() && matches!(event, Event::Clock { .. }) {
             return Verdict::Ended;
+        }
+        if DATA {
+            if let Some(arrival) = queued.arrival_ms {
+                self.live_due(arrival);
+            }
+            if let Event::Clock { by_ms } = event {
+                if let Some(verdict) = self.clock_due(by_ms) {
+                    return verdict;
+                }
+            }
         }
         let input = if let Event::Shown {
             revision,
@@ -563,14 +585,14 @@ where
     }
 
     fn deadline(&self) -> Option<Deadline> {
-        None
+        self.issued_deadline()
     }
 
     fn armed_deadline(&mut self) -> Option<ArmedDeadline> {
         None
     }
 
-    /// No admitted plan arms a deadline, so no arm can be admitted.
+    /// Mutation deadlines resume through a posted clock interval.
     fn post_deadline(&mut self, _: ArmedDeadline, _: f64) -> Verdict {
         Verdict::AppRefused
     }

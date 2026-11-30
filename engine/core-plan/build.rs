@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{env, fmt::Write, fs, path::PathBuf};
 
 macro_rules! admission {
-    (lowered { $($prop:ident => $rule:expr,)* } refused { $($no:ident,)* } constructs { $(($key:literal, $lower:expr),)* } native { $($native:literal,)* } field_events { $($field:literal,)* }) => {
+    (lowered { $($prop:ident => $rule:expr,)* } refused { $($no:ident,)* } constructs { $(($key:literal, $lower:expr),)* } mutation_work { $($mutation:literal,)* } native { $($native:literal,)* } field_events { $($field:literal,)* }) => {
         fn admission(image_nodes: bool, native: bool, field_events: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             for prop in PropId::ALL {
@@ -21,6 +21,8 @@ macro_rules! admission {
             })*
             if native { $(writeln!(out,"({:?}, Metadata),",$native).unwrap();)* }
             if field_events { $(writeln!(out,"({:?}, Metadata),",$field).unwrap();)* }
+            out.push_str("];\npub(crate) const MUTATION_WORK: &[&str] = &[\n");
+            $(writeln!(out, "{:?},", $mutation).unwrap();)*
             out.push_str("];\n");
             out
         }

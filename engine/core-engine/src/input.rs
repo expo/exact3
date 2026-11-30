@@ -287,8 +287,19 @@ where
     ) -> Verdict {
         let session = self.session.as_mut().expect("mounted target");
         let sample = self.clock.as_mut().map(|clock| clock());
-        let Ok(changed) = session.dispatch_at(id, kind, payload, sample) else {
-            return Verdict::CommitRefused;
+        let changed = match session.dispatch_at(id, kind, payload, sample) {
+            Ok(changed) => changed,
+            Err(error) => {
+                self.refused.push((
+                    self.turns.len() as u64,
+                    refusal::Reason::Action(ActionRefusal {
+                        action: session.handler(id, kind),
+                        retry: false,
+                        error,
+                    }),
+                ));
+                return Verdict::CommitRefused;
+            }
         };
         for slot in changed {
             writes.push(journal::write(self.plan, slot, session.slot(slot).unwrap()));

@@ -13,8 +13,26 @@ pub use exact_core_route as routes;
 mod strings;
 use exact_plan::{bytes::Reader, Opcode, Operand, Plan, SlotsId, Value};
 
+/// The plan expression whose evaluation refused settlement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadSite {
+    Derive(exact_plan::DerivesId),
+    Binding(exact_plan::BindingsId),
+    Resource(usize),
+    Region(u32),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Trap {
+    Reader {
+        site: ReadSite,
+        cause: Box<Trap>,
+    },
+    NonFiniteSourceArgument {
+        /// The send instruction, absent for a resource question.
+        pc: Option<usize>,
+        argument: usize,
+    },
     Malformed {
         pc: usize,
     },
@@ -85,6 +103,54 @@ pub enum Trap {
 }
 
 impl Trap {
+    /// An enclosing region preserves the inner binding or region that raised the trap.
+    pub fn at(self, site: ReadSite) -> Self {
+        match self {
+            Self::Reader { .. } => self,
+            cause => Self::Reader {
+                site,
+                cause: Box::new(cause),
+            },
+        }
+    }
+
+    /// Format a trap against the plan that supplied its expression and instruction offset.
+    pub fn message(&self, plan: &Plan) -> String {
+        match self {
+            Self::Reader { site, cause } => {
+                let place = match *site {
+                    ReadSite::Derive(id) => format!("derive `{}`", plan.str(plan.derive(id).name)),
+                    ReadSite::Resource(i) => {
+                        format!("resource `{}`", plan.str(plan.resources[i].name))
+                    }
+                    ReadSite::Binding(id) => format!("binding {}", id.0),
+                    ReadSite::Region(i) => format!("region {i}"),
+                };
+                format!("{place} refused because {}", cause.message(plan))
+            }
+            Self::NonFiniteSourceArgument { pc, argument } => {
+                let detail = format!(
+                    "source argument {} contains a non-finite number",
+                    argument + 1
+                );
+                match pc {
+                    Some(pc) => format!("{detail} at byte {pc}"),
+                    None => detail,
+                }
+            }
+            Self::RangeCount { pc, .. } => {
+                format!("range requires a finite, nonnegative whole count at byte {pc}")
+            }
+            Self::NonFiniteKey { pc } => {
+                format!("the row key contains a non-finite number at byte {pc}")
+            }
+            Self::PathParameter { pc } => {
+                format!("the path parameter is empty or a dot segment at byte {pc}")
+            }
+            e => format!("{e:?}"),
+        }
+    }
+
     /// A refusal under the reference's rules, which a text or test-id binding
     /// turns into an unset value instead of failing its turn.
     pub fn refused(&self) -> bool {

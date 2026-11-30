@@ -160,7 +160,27 @@ pub(super) fn stage_reply(
     Ok(())
 }
 
+/// The committed writes at the carrier boundary. A continuation is a second turn and can
+/// refuse after the mutation result has committed.
+#[derive(Debug)]
+pub struct Delivered {
+    /// Whether the answer itself committed, before any follow-up turns.
+    pub answer_committed: bool,
+    pub writes: Vec<SlotsId>,
+    pub refused: Option<(Option<ActionsId>, ActionError)>,
+}
+
 impl Session<'_> {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn retained_work(&self) -> Option<String> {
+        self.state
+            .as_ref()?
+            .data
+            .as_ref()
+            .map(|d| d.retained_work())
+    }
+
     pub fn resource_value(&self, index: usize) -> Option<&Value> {
         let state = self.state.as_ref()?;
         self.plan.resources.get(index)?;
@@ -226,29 +246,102 @@ impl Session<'_> {
             .map_or_else(Events::default, |data| data.take_events())
     }
 
-    /// The type an app-source reply to a live resource request must have.
+    /// The result type from the issuing record of a live app call.
     pub fn call_type(&self, cap: Capability) -> Option<exact_plan::TypesId> {
-        let exact_core_data::Target::Resource(index) = self.work_target(cap)? else {
-            return None;
-        };
-        Some(
-            self.state
-                .as_ref()?
-                .data
-                .as_ref()?
-                .reply_type(self.plan, exact_core_data::Target::Resource(index)),
-        )
+        let data = self.state.as_ref()?.data.as_ref()?;
+        let target = data.target(cap)?;
+        (!data.is_http(target)).then(|| data.reply_type(self.plan, target))
     }
 
-    /// Settle a live capability's reply. A reply whose commit is refused is spent, and its
-    /// request reports the failure in a following commit of the same delivery, as a failed
-    /// reply would (LLP 1172.005 E12); the reply's own state and effects are dropped.
+    /// Waiting sends exclude the in-flight head.
+    pub fn queued(&self, index: usize) -> usize {
+        self.state
+            .as_ref()
+            .and_then(|s| s.data.as_ref())
+            .filter(|_| index < self.plan.mutations.len())
+            .map_or(0, |d| d.waiting(index))
+    }
+
+    pub fn due(&self) -> Option<(f64, crate::Due)> {
+        self.state.as_ref()?.data.as_ref()?.due()
+    }
+
+    /// Visit each eligible item through the cutoff. The visitor runs the item and returns
+    /// whether it committed. A refusing mutation keeps its next arm for the next pass.
+    pub fn visit_due(
+        &mut self,
+        through: f64,
+        mut visit: impl FnMut(&mut Self, f64, crate::Due) -> bool,
+    ) {
+        let mut deferred = Vec::new();
+        while let Some((at, due)) = self.due().filter(|(at, _)| *at <= through) {
+            if !visit(self, at, due) {
+                let index = match due {
+                    crate::Due::Queue(i) | crate::Due::Then(i) => i,
+                };
+                let book = self.state.as_mut().unwrap().data.as_mut().unwrap();
+                if book.defer(index, true) {
+                    deferred.push(index);
+                }
+            }
+        }
+        if !deferred.is_empty() {
+            let book = self.state.as_mut().unwrap().data.as_mut().unwrap();
+            for i in deferred {
+                book.defer(i, false);
+            }
+        }
+    }
+
+    /// Run the first due action or queue head in its own transaction.
+    pub fn run_due(&mut self) -> Result<Vec<SlotsId>, ActionError> {
+        let Some((at, due)) = self.due() else {
+            return Ok(vec![]);
+        };
+        let schedule = self
+            .state
+            .as_ref()
+            .and_then(|s| s.schedule)
+            .expect("scheduled work");
+        (schedule.step)(self, at, due)
+    }
+
+    /// Settle the answer at the delivery clock. Schedulers observe its committed work
+    /// through `due` and can run it separately.
+    pub fn settle_answer(
+        &mut self,
+        cap: Capability,
+        value: Option<Value>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        let receipt = self.settle_reply(cap, value, |_, _| Ok(()))?;
+        receipt.refused.map_or(Ok(receipt.writes), |(_, e)| Err(e))
+    }
+
+    /// Land the reply at the sampled delivery time. A refused reservation leaves both
+    /// the clock and the capability available for retry.
+    pub fn deliver_at(
+        &mut self,
+        cap: Capability,
+        value: Option<Value>,
+        now: Option<f64>,
+    ) -> Result<Delivered, ActionError> {
+        if let Some(schedule) = self.state.as_ref().and_then(|s| s.schedule) {
+            return (schedule.deliver)(self, cap, value, now);
+        }
+        self.sampled(now, ActionError::MissingRouter, |s| {
+            s.settle_reply(cap, value, |_, _| Ok(()))
+        })
+    }
+
+    /// A delivery's outcome. A host recording writes on a refused continuation also reads
+    /// the committed answer from `deliver_at`.
     pub fn settle_work(
         &mut self,
         cap: Capability,
         value: Option<Value>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.settle_reply(cap, value, |_, _| Ok(()))
+        let receipt = self.deliver_at(cap, value, None)?;
+        receipt.refused.map_or(Ok(receipt.writes), |(_, e)| Err(e))
     }
 
     pub(super) fn settle_reply(
@@ -256,27 +349,40 @@ impl Session<'_> {
         cap: Capability,
         value: Option<Value>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
-    ) -> Result<Vec<SlotsId>, ActionError> {
+    ) -> Result<Delivered, ActionError> {
+        let before = self.core.outcomes().len();
         let result = self.settle_with_reply(
             &Context::default(),
             |_, _| Ok(ActionIntents::default()),
             before_settlement,
             Some((cap, value)),
         );
-        let reported = self
-            .state
-            .as_ref()
-            .and_then(|state| state.data.as_ref())
-            .is_some_and(|data| !data.pending_failures().is_empty());
-        if result.is_err() && reported {
-            // When this commit is refused too, the failure waits for the next turn.
-            let _ = self.settle_with_reply(
-                &Context::default(),
-                |_, _| Ok(ActionIntents::default()),
-                |_, _| Ok(()),
-                None,
-            );
+        match result {
+            Ok(writes) => Ok(Delivered {
+                writes,
+                refused: None,
+                answer_committed: true,
+            }),
+            Err(error) => {
+                if self.core.outcomes().len() == before
+                    || !matches!(self.work_state(cap), TicketState::Consumed)
+                {
+                    return Err(error);
+                }
+                // A second refusal leaves the spent ticket's failure pending for a later turn.
+                let Ok(writes) = self.settle(
+                    &Context::default(),
+                    |_, _| Ok(ActionIntents::default()),
+                    |_, _| Ok(()),
+                ) else {
+                    return Err(error);
+                };
+                Ok(Delivered {
+                    writes,
+                    refused: Some((None, error)),
+                    answer_committed: false,
+                })
+            }
         }
-        result
     }
 }

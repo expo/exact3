@@ -60,7 +60,7 @@ fn landing_one_source_visits_its_value_reader_only() {
                             .iter()
                             .enumerate()
                             .filter_map(|(index, binding)| {
-                                matches!(binding.target, Destination::Property(_, Field::Text))
+                                matches!(binding.target, Destination::Property(_, Field::Text, _))
                                     .then_some(index)
                             })
                             .collect();
@@ -86,6 +86,52 @@ fn landing_one_source_visits_its_value_reader_only() {
                     assert_eq!(bound(runs), if seed { Err((n, expected)) } else { Ok(()) });
                 }
             }
+        }
+    }
+}
+
+/// A send, its answer and an explicit assignment wake only the readers of one mutation.
+#[test]
+fn mutation_turns_visit_only_the_edited_mutation() {
+    for n in [10, 100] {
+        let mut source = String::from("component App\n");
+        for i in 0..n {
+            source.push_str(&format!("  mutation m{i} as shape number\n"));
+        }
+        source.push_str("  action ask\n    send m0 = read(7)\n  action clear\n    m0 = none\n  view\n    column\n");
+        for i in 0..n {
+            source.push_str(&format!("      text `${{pending(m{i})}} ${{match m{i} {{ case some(v) => v, case none => 0 }}}}`\n"));
+        }
+        let plan = contract::compile(&source).unwrap();
+        for seed in [false, true] {
+            let mut s =
+                boot_selected(&plan, 1, Default::default(), "/", 0., crate::DYNAMIC).unwrap();
+            if seed {
+                let state = s.state.as_mut().unwrap();
+                let pending = data::mutation_cell(state.mutation_start, 0, false);
+                for (i, binding) in state.graph.bindings.iter().enumerate() {
+                    if matches!(binding.target, Destination::Property(_, Field::Text, _)) {
+                        state.graph.readers[pending].insert(i);
+                    }
+                }
+            }
+            let runs = |s: &Session<'_>| s.state.as_ref().unwrap().evaluations;
+            let start = runs(&s);
+            s.action(ActionsId(0), &[]).unwrap();
+            let ask = runs(&s);
+            let [work] = s.take_calls().try_into().ok().expect("one sent call");
+            let before = s.core.door().admission_record_reads();
+            s.settle_work(work.capability, Some(Value::Number(42.)))
+                .unwrap();
+            let reply = runs(&s);
+            let admissions = s.core.door().admission_record_reads() - before;
+            s.action(ActionsId(1), &[]).unwrap();
+            let counts = [ask - start, reply - ask, runs(&s) - reply];
+            assert_eq!(admissions, 1);
+            assert_eq!(counts, if seed { [n, n, 1] } else { [1, 1, 1] });
+            println!(
+                "{n} mutations, seed={seed}: {counts:?} evaluations and {admissions} admission"
+            );
         }
     }
 }

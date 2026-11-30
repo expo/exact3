@@ -257,3 +257,90 @@ fn only_a_keyed_plan_selects_kept_rows() {
     let reader = s.reader();
     assert!((0..4).any(|i| reader.node_at(i).is_some_and(|n| n.text == "c")));
 }
+
+#[test]
+fn data_roots_follow_the_instructions_the_plan_can_run() {
+    let inputs = [
+        (
+            "source",
+            include_str!("fixtures/products/source.contract"),
+            "READS",
+        ),
+        (
+            "fetch",
+            include_str!("fixtures/products/fetch.contract"),
+            "READS",
+        ),
+        (
+            "send",
+            include_str!("fixtures/products/send.contract"),
+            "CALL_SENDS",
+        ),
+    ];
+    for (name, source, root) in inputs.into_iter().chain([(
+        "queued",
+        include_str!("fixtures/products/queued.contract"),
+        "SCHEDULED_HTTP_SENDS",
+    )]) {
+        let p = contract::compile(source).unwrap();
+        let links = exact_core_link::emit(&p).unwrap();
+        assert!(links.contains(&format!("data: Some(exact_core_plan::{root})")));
+        if let Some(dir) = std::env::var_os("EXACT_CORE_LINK_OUTPUT") {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("{name}.expr")),
+                links,
+            )
+            .unwrap();
+        }
+    }
+    let source = format!(
+        "source read(n: number) as shape number\n  url \"https://source.example/answer\"\n\n{}",
+        inputs[2].1
+    );
+    let http = exact_core_link::emit(&contract::compile(&source).unwrap()).unwrap();
+    assert!(http.contains("data: Some(exact_core_plan::HTTP_SENDS)"));
+}
+
+#[test]
+fn an_incompatible_data_link_refuses_a_send_before_the_action_can_run() {
+    let plain = include_str!("fixtures/products/send.contract");
+    let queued = include_str!("fixtures/products/queued.contract");
+    for (source, link, key) in [
+        (plain, exact_core_plan::READS, "send.unlinked"),
+        (plain, exact_core_plan::HTTP_SENDS, "send.unlinked"),
+        (
+            queued,
+            exact_core_plan::HTTP_SENDS,
+            "send.schedule-unlinked",
+        ),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let links = exact_core_plan::Links {
+            data: Some(link),
+            ..exact_core_link::DYNAMIC
+        };
+        let result = exact_core_plan::boot_selected(&plan, 7, Default::default(), "/", 0., links);
+        assert!(
+            result.err().as_deref().is_some_and(|s| s.contains(key)),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn a_send_refuses_a_mismatched_wire_signature() {
+    let plan = contract::compile(include_str!("fixtures/products/send.contract")).unwrap();
+    let wrong = plan.slots[0].ty;
+    assert_ne!(plan.sources[0].ty, wrong);
+    for change_result in [true, false] {
+        let mut p = plan.clone();
+        if change_result {
+            p.sources[0].ty = wrong;
+        } else {
+            p.sources[0].params.len = 0;
+        }
+        p.validate().unwrap();
+        let missing = exact_core_link::admit(&p).unwrap().missing;
+        assert_eq!(missing.get("send.signature"), Some(&1), "{missing:?}");
+    }
+}

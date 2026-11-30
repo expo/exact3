@@ -6,7 +6,7 @@ use exact_core::keyed::{
     tree::{Declarations, Node},
 };
 use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
-use exact_core_eval::{run, Scope, Step, Trap};
+use exact_core_eval::{run, ReadSite, Scope, Step, Trap};
 use exact_plan::{BindingsId, NodesId, Plan, RegionKind, SlotsId, Value};
 
 type Body = Vec<Step>;
@@ -23,7 +23,7 @@ pub type Render = fn(
 ) -> Result<(Vec<Node<Value>>, Instances<Value>), Trap>;
 pub struct Forest {
     tree: Topology,
-    nodes: Declarations<Body>,
+    nodes: Declarations<(BindingsId, Body)>,
     regions: Vec<Region>,
     initializers: Vec<Vec<(SlotsId, Body)>>,
     scoped: bool,
@@ -197,7 +197,9 @@ impl Template {
         Ok(Self { tree, nodes })
     }
     pub fn lower_forest(self, p: &Plan, lower: Lower) -> Result<Forest, String> {
-        let nodes = self.nodes.compile(|id| lower(p.code(p.binding(id).expr)))?;
+        let nodes = self
+            .nodes
+            .compile(|id| lower(p.code(p.binding(id).expr)).map(|body| (id, body)))?;
         let regions = p
             .regions
             .iter()
@@ -355,21 +357,23 @@ impl Forest {
     ) -> Result<Vec<Keyed>, Trap> {
         let mut out = Vec::new();
         let region_row = &self.regions[region as usize];
-        region_row.keys(
-            p,
-            scope,
-            Some(region),
-            kept,
-            |identity, key, value, bytes| {
-                out.push(Keyed {
-                    identity,
-                    key,
-                    item: value.clone(),
-                    bytes,
-                });
-                Ok(())
-            },
-        )?;
+        region_row
+            .keys(
+                p,
+                scope,
+                Some(region),
+                kept,
+                |identity, key, value, bytes| {
+                    out.push(Keyed {
+                        identity,
+                        key,
+                        item: value.clone(),
+                        bytes,
+                    });
+                    Ok(())
+                },
+            )
+            .map_err(|e| e.at(ReadSite::Region(region)))?;
         Ok(out)
     }
 
@@ -431,7 +435,7 @@ impl Forest {
             }
             _ => Default::default(),
         };
-        result?;
+        result.map_err(|e| e.at(ReadSite::Region(region)))?;
         Ok(Rendered {
             nodes: rows,
             reads,
@@ -461,15 +465,19 @@ impl Forest {
                         live.bind(path.clone(), *id, context);
                     }
                     budget.charge(path.len(), &[])?;
-                    let mut node = self.nodes.evaluate(*id, path.clone(), |field, body| {
-                        if field.unsets_on_refusal() {
-                            super::text(body, p, scope, budget)
-                        } else {
-                            let v = run(body, p, scope)?;
-                            budget.charge(v.text_len(), body)?;
-                            Ok(Some(v))
-                        }
-                    })?;
+                    let mut node =
+                        self.nodes
+                            .evaluate(*id, path.clone(), |field, (id, body)| {
+                                let value = if field.unsets_on_refusal() {
+                                    super::text(body, p, scope, budget)
+                                } else {
+                                    run(body, p, scope).and_then(|v| {
+                                        budget.charge(v.text_len(), body)?;
+                                        Ok(Some(v))
+                                    })
+                                };
+                                value.map_err(|e| e.at(ReadSite::Binding(*id)))
+                            })?;
                     let sole = hook
                         .as_deref_mut()
                         .and_then(|h| Some((self.sole(Group::Node(*id))?, h)));
@@ -509,24 +517,26 @@ impl Forest {
                     }
                     rows.push(node);
                 }
-                Site::Branch(i) => self.regions[*i as usize].visit(
-                    p,
-                    scope,
-                    Some(*i as u32),
-                    budget,
-                    |branch, key, frame, budget| {
-                        let at = Arm {
-                            region: *i,
-                            branch,
-                            path: &path,
-                            key: &key,
-                        };
-                        self.arm(
-                            at, p, frame, context, previous, writes, live, rows, budget, hook,
-                            chain,
-                        )
-                    },
-                )?,
+                Site::Branch(i) => self.regions[*i as usize]
+                    .visit(
+                        p,
+                        scope,
+                        Some(*i as u32),
+                        budget,
+                        |branch, key, frame, budget| {
+                            let at = Arm {
+                                region: *i,
+                                branch,
+                                path: &path,
+                                key: &key,
+                            };
+                            self.arm(
+                                at, p, frame, context, previous, writes, live, rows, budget, hook,
+                                chain,
+                            )
+                        },
+                    )
+                    .map_err(|e| e.at(ReadSite::Region(*i)))?,
             }
         }
         Ok(())

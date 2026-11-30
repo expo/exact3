@@ -824,7 +824,7 @@ fn case_input<E: Engine + Deadlines>(
 }
 
 fn program(plan: &Plan, case: &contract_difftest::script::Case) -> Run {
-    if !plan.resources.is_empty() && plan.fetches.is_empty() {
+    if (!plan.resources.is_empty() || !plan.mutations.is_empty()) && plan.fetches.is_empty() {
         return replies::call_program(plan, case);
     }
     let mut run = Run::default();

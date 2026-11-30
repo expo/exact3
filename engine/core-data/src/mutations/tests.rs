@@ -12,7 +12,7 @@ fn failed_reply_reads_only_its_refresh_targets() {
             .collect();
         let mutation = builder.mutation("save", SlotsId(0), TypesId(0));
         builder.mutation_refreshes(mutation, &ids[..1]);
-        let data = Data {
+        let data: Data = Data {
             refresh_writers: vec![1; n],
             ..Data::default()
         };
@@ -36,4 +36,77 @@ fn failed_reply_reads_only_its_refresh_targets() {
             println!("{n} retained writers, seed={seed}: {reads} refresh reads in {elapsed:?}");
         }
     }
+}
+
+/// Five repeated refreshes and five sends all install into the same two outboxes.
+#[test]
+fn prepare_reserves_the_entire_release_and_cancellation_batch() {
+    let mut builder = PlanBuilder::default();
+    let feed = builder.resource("feed", "read", &[], TypesId(0), None);
+    let m = builder.mutation("save", SlotsId(0), TypesId(0));
+    builder.mutation_refreshes(m, &[feed]);
+    let plan = builder.plan();
+    let call = || {
+        Work::Call(Call {
+            target: "save".into(),
+            source: "read".into(),
+            args: vec![],
+        })
+    };
+    let mut data: Data = Data {
+        resources: vec![Resource {
+            name: "feed".into(),
+            source: "read".into(),
+            ty: TypesId(0),
+            placeholder: Value::NONE,
+            args: vec![],
+            gate: None,
+            asked: None,
+            active: None,
+            closed: false,
+            binding: 0,
+            fetch: None,
+            in_flight_http: None,
+        }],
+        mutations: vec![Mutation::default()],
+        next: 1,
+        ..Data::default()
+    };
+    let mut changes = MutationChanges {
+        refresh: vec![0; 5],
+        ..MutationChanges::default()
+    };
+    changes.rows.insert(0, Mutation::default());
+    for seq in 1..=5 {
+        changes.opens.push((
+            0,
+            Pending {
+                fetch: None,
+                work: Some(call()),
+                seq,
+            },
+        ));
+    }
+    let mut core = exact_core::CoreSession::new(7);
+    let questions = [(
+        0,
+        Question::Ask {
+            args: vec![],
+            work: call(),
+        },
+    )]
+    .into();
+    let prepared = core
+        .turn(|t| data.prepare(plan, t, questions, changes))
+        .unwrap();
+    assert!(
+        data.issued.capacity() >= 10,
+        "only {} of ten releases reserved",
+        data.issued.capacity()
+    );
+    assert!(data.events.released.capacity() >= 10);
+    assert!(data.cancelled.capacity() >= prepared.cancelled.len());
+    assert!(data.events.cancelled.capacity() >= prepared.cancelled.len());
+    data.install(prepared, 0.);
+    assert_eq!(data.issued.len(), 10);
 }

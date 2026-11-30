@@ -25,3 +25,24 @@ pub(super) fn write(plan: &Plan, slot: SlotsId, value: &Value) -> Write {
         source: None,
     }
 }
+
+pub(super) fn record(
+    turns: &mut Vec<Turn>,
+    url: &str,
+    cause: Cause,
+    verdict: Verdict,
+    writes: Vec<Write>,
+    effects: exact_core_plan::WorkEvents,
+) {
+    turns.push(Turn {
+        index: turns.len() as u64,
+        cause,
+        reads: Vec::new(),
+        writes,
+        verdict,
+        released: effects.released,
+        cancelled: effects.cancelled,
+        url: url.to_owned(),
+        arrival: None,
+    });
+}

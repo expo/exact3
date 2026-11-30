@@ -5,12 +5,12 @@ plan	apple-alerts	app	10	32	command.preventDefault=1 handlers.event.cancel=1 han
 plan	apple-appearance	app	7	11	prop.disabled=1 prop.disabledStyled=1 style-binding.control-inheritance=1 style.opacity=2 style.pointer_events=2 style.scroll_snap_align=3 style.scroll_snap_type=1
 plan	apple-fields	app	5	5	prop.autocapitalize=1 prop.autocomplete=1 prop.enterKeyHint=1 prop.inputMode=1 style-binding.computed=1
 plan	apple-images	app	6	7	layout.image-intrinsics=1 layout.image-paint-order=1 regions.arm-bindings=1 style.object_fit=1 style.tint_color=2 value.style.text_color=1
-plan	apple-list	app	16	16	completion.timers.interval_ms=1 handlers.event.reachend=1 mutations.then=1 node.List=1 prop.estimatedItemHeight=1 prop.listRows=1 prop.reachMargin=1 prop.virtualized=1 regions.arm-shape=1 table.timers=1 timers.gate=1 timers.gated=1 timers.interval_ms=1 timers.key=1 timers.keyed=1 timers.once=1
+plan	apple-list	app	15	15	completion.timers.interval_ms=1 handlers.event.reachend=1 node.List=1 prop.estimatedItemHeight=1 prop.listRows=1 prop.reachMargin=1 prop.virtualized=1 regions.arm-shape=1 table.timers=1 timers.gate=1 timers.gated=1 timers.interval_ms=1 timers.key=1 timers.keyed=1 timers.once=1
 plan	apple-navigation	app	10	13	layout.image-paint-order=1 prop.accessibilityElementsHidden=1 prop.viewportFit=1 regions.arm-bindings=1 style-binding.computed=1 style.background_color=2 style.font_style=1 style.object_fit=1 style.tint_color=1 value.style.text_color=3
 plan	apple-tabs	app	4	5	layout.positioned-paint-order=1 regions.arm-bindings=1 style.background_color=2 style.z_index=1
 plan	apple-text	app	15	21	prop.disabled=1 prop.disabledStyled=1 style.font_style=1 style.font_variant_numeric=1 style.letter_spacing=1 style.line_clamp=1 style.line_height=2 style.opacity=2 style.pointer_events=1 style.scroll_snap_align=2 style.scroll_snap_type=1 style.text_decoration_line=2 style.text_overflow=1 style.white_space=3 value.style.text_color=1
 plan	apple-vectors	app	17	43	node.Svg=5 node.SvgCircle=1 node.SvgPath=5 prop.d=5 prop.disabled=1 prop.viewBox=5 regions.arm-shape=1 style.cx=1 style.cy=1 style.fill=5 style.r=1 style.stroke=3 style.stroke_linecap=3 style.stroke_linejoin=1 style.stroke_width=3 theme.contextual=1 value.style.text_color=1
-plan	caltrain	app	73	795	command.deliveryActivate=1 command.reload=1 command.setScheme=1 completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=1 completion.exactViewport=1 completion.startActivity=2 completion.timers.interval_ms=1 completion.updateActivity=1 handlers.event.blur=4 handlers.event.focus=12 handlers.event.hover=12 handlers.event.key=4 handlers.event.load=2 handlers.event.message=2 layout.image-intrinsics=2 layout.image-paint-order=3 layout.positioned-paint-order=8 node.Canvas=7 node.Head=1 node.WebView=2 nodes.surface=7 opcode.Command=3 opcode.Lt=22 opcode.Sub=35 paint.border-current-colour=16 prop.accessibilityElementsHidden=1 prop.accessibilityKeyShortcuts=6 prop.focusGuide=6 prop.headDescription=1 prop.sandbox=2 prop.src=2 prop.viewportFit=1 regions.style-binding.computed=1 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=1 resource.exactViewport=1 send.endActivity=2 send.signature=5 send.startActivity=2 send.updateActivity=1 style-binding.computed=41 style.accent_color=1 style.background_color=50 style.border_color_bottom=16 style.border_color_left=16 style.border_color_right=16 style.border_color_top=16 style.border_radius_bottom_left=48 style.border_radius_bottom_right=48 style.border_radius_top_left=48 style.border_radius_top_right=48 style.color_scheme=3 style.font_style=1 style.letter_spacing=22 style.object_fit=3 style.tint_color=1 surfaces.mode.positional=7 table.list_maxima=33 table.surface_args=28 table.surfaces=7 table.timers=1 timers.interval_ms=1 value.style.height=10 value.style.padding_bottom=4 value.style.padding_left=4 value.style.padding_right=4 value.style.padding_top=4 value.style.text_color=119 value.style.width=6
+plan	caltrain	app	72	790	command.deliveryActivate=1 command.reload=1 command.setScheme=1 completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=1 completion.exactViewport=1 completion.startActivity=2 completion.timers.interval_ms=1 completion.updateActivity=1 handlers.event.blur=4 handlers.event.focus=12 handlers.event.hover=12 handlers.event.key=4 handlers.event.load=2 handlers.event.message=2 layout.image-intrinsics=2 layout.image-paint-order=3 layout.positioned-paint-order=8 node.Canvas=7 node.Head=1 node.WebView=2 nodes.surface=7 opcode.Command=3 opcode.Lt=22 opcode.Sub=35 paint.border-current-colour=16 prop.accessibilityElementsHidden=1 prop.accessibilityKeyShortcuts=6 prop.focusGuide=6 prop.headDescription=1 prop.sandbox=2 prop.src=2 prop.viewportFit=1 regions.style-binding.computed=1 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=1 resource.exactViewport=1 send.endActivity=2 send.startActivity=2 send.updateActivity=1 style-binding.computed=41 style.accent_color=1 style.background_color=50 style.border_color_bottom=16 style.border_color_left=16 style.border_color_right=16 style.border_color_top=16 style.border_radius_bottom_left=48 style.border_radius_bottom_right=48 style.border_radius_top_left=48 style.border_radius_top_right=48 style.color_scheme=3 style.font_style=1 style.letter_spacing=22 style.object_fit=3 style.tint_color=1 surfaces.mode.positional=7 table.list_maxima=33 table.surface_args=28 table.surfaces=7 table.timers=1 timers.interval_ms=1 value.style.height=10 value.style.padding_bottom=4 value.style.padding_left=4 value.style.padding_right=4 value.style.padding_top=4 value.style.text_color=119 value.style.width=6
 plan	caltrain	departure	13	46	completion.exactViewport=1 header.snapshot_entry=1 layout.image-intrinsics=1 layout.image-paint-order=1 opcode.NativeProps=8 prop.dataset=8 prop.datetime=3 prop.timeFormat=3 regions.arm-bindings=1 resource.exactViewport=1 style.font_variant_numeric=6 style.line_clamp=4 table.activity_slots=8
 plan	caltrain	next-trains	12	27	completion.exactViewport=1 header.snapshot_entry=1 header.snapshot_refresh=1 opcode.Ge=1 opcode.Lt=5 prop.datetime=3 prop.timeFormat=3 regions.style-binding.computed=1 resource.exactViewport=1 style-binding.computed=4 style.font_variant_numeric=3 style.line_clamp=3
 plan	caltrain	service-alert	10	40	header.snapshot_entry=1 layout.image-intrinsics=3 layout.image-paint-order=3 opcode.NativeProps=8 prop.dataset=8 prop.datetime=2 prop.timeFormat=2 style.font_variant_numeric=2 style.line_clamp=3 table.activity_slots=8
@@ -64,7 +64,7 @@ plan	web-fixture/routes/gates	app	0	0
 plan	web-fixture/routes/gates	boolean.contract	0	0
 plan	web-fixture/routes/links	app	5	9	layout.button-table-item=2 regions.style-binding.computed=1 style-binding.computed=2 value.prop.href=2 value.style.text_color=2
 plan	web-fixture/routes/navigate	app	0	0
-plan	web-fixture/saves	app	7	16	mutations.assigned=2 mutations.then=1 opcode.FailureMutation=1 opcode.FailureResource=1 opcode.LoadBound=7 regions.arm-shape=1 regions.kind.match=3
+plan	web-fixture/saves	app	5	13	opcode.FailureMutation=1 opcode.FailureResource=1 opcode.LoadBound=7 regions.arm-shape=1 regions.kind.match=3
 plan	web-fixture/shadow	app	1	1	value.style.box_shadow=1
 plan	web-fixture/sources	app	4	4	opcode.FailureResource=1 opcode.LoadBound=1 regions.arm-shape=1 regions.kind.match=1
 plan	web-fixture/src3-constructors	app	0	0
@@ -73,7 +73,7 @@ plan	web-fixture/state-inputs	app	1	1	slots.late=1
 plan	web-fixture/tabs	app	0	0
 plan	web-fixture/turn	app	7	7	node.List=1 prop.estimatedItemHeight=1 prop.listRows=1 prop.virtualized=1 regions.style-binding.computed=1 style-binding.computed=1 value.style.text_color=1
 plan	web-fixture/turn-journey	app	5	5	opcode.Ge=1 opcode.Lt=1 opcode.Sub=1 regions.style-binding.computed=1 style-binding.computed=1
-plan	web-fixture/turn-shop	app	1	1	mutations.then=1
+plan	web-fixture/turn-shop	app	0	0
 plan	web-fixture/turn-shop/back-members	app	2	2	resources.each=1 resources.signature=1
 plan	web-fixture/turn-shop/push-retained	app	0	0
 plan	web-fixture/turn-startup/64	app	5	5	node.List=1 opcode.Ge=1 regions.style-binding.computed=1 style-binding.computed=1 value.style.text_color=1
@@ -91,7 +91,7 @@ plan	web-fixture/wprops	nested.contract	2	2	prop.accessibilityControls=1 regions
 plan	web-fixture/wprops	state.contract	0	0
 plan	web-fixture/wprops	symbols-live.contract	2	2	regions.arm-bindings=1 style.tint_color=1
 plan	web-fixture/wprops	tint.contract	6	6	node.Svg=1 node.SvgPath=1 prop.d=1 prop.viewBox=1 style.fill=1 style.tint_color=1
-app	caltrain	85	943	command.deliveryActivate=1 command.haptic=1 command.reload=1 command.setScheme=1 completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=2 completion.exactViewport=3 completion.startActivity=2 completion.timers.interval_ms=2 completion.updateActivity=1 handlers.event.blur=4 handlers.event.focus=12 handlers.event.hover=12 handlers.event.key=4 handlers.event.load=2 handlers.event.message=2 header.snapshot_entry=3 header.snapshot_refresh=1 layout.image-intrinsics=6 layout.image-paint-order=8 layout.positioned-paint-order=8 node.Canvas=7 node.Head=1 node.WebView=2 nodes.surface=7 opcode.Command=4 opcode.Ge=1 opcode.Lt=27 opcode.NativeProps=16 opcode.Sub=37 paint.border-current-colour=16 prop.accessibilityElementsHidden=2 prop.accessibilityKeyShortcuts=6 prop.dataset=16 prop.datetime=10 prop.focusGuide=6 prop.headDescription=1 prop.sandbox=2 prop.src=2 prop.timeFormat=10 prop.viewportFit=1 regions.arm-bindings=2 regions.style-binding.computed=2 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=2 resource.exactViewport=3 send.endActivity=2 send.signature=5 send.startActivity=2 send.updateActivity=1 style-binding.computed=45 style.accent_color=1 style.background_color=53 style.border_color_bottom=16 style.border_color_left=16 style.border_color_right=16 style.border_color_top=16 style.border_radius_bottom_left=50 style.border_radius_bottom_right=50 style.border_radius_top_left=50 style.border_radius_top_right=50 style.color_scheme=3 style.font_style=2 style.font_variant_numeric=13 style.letter_spacing=22 style.line_clamp=10 style.object_fit=4 style.tint_color=2 surfaces.mode.positional=7 table.activity_slots=16 table.list_maxima=33 table.surface_args=28 table.surfaces=7 table.timers=2 timers.interval_ms=2 value.style.height=10 value.style.padding_bottom=4 value.style.padding_left=4 value.style.padding_right=4 value.style.padding_top=4 value.style.text_color=122 value.style.width=6
+app	caltrain	84	938	command.deliveryActivate=1 command.haptic=1 command.reload=1 command.setScheme=1 completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=2 completion.exactViewport=3 completion.startActivity=2 completion.timers.interval_ms=2 completion.updateActivity=1 handlers.event.blur=4 handlers.event.focus=12 handlers.event.hover=12 handlers.event.key=4 handlers.event.load=2 handlers.event.message=2 header.snapshot_entry=3 header.snapshot_refresh=1 layout.image-intrinsics=6 layout.image-paint-order=8 layout.positioned-paint-order=8 node.Canvas=7 node.Head=1 node.WebView=2 nodes.surface=7 opcode.Command=4 opcode.Ge=1 opcode.Lt=27 opcode.NativeProps=16 opcode.Sub=37 paint.border-current-colour=16 prop.accessibilityElementsHidden=2 prop.accessibilityKeyShortcuts=6 prop.dataset=16 prop.datetime=10 prop.focusGuide=6 prop.headDescription=1 prop.sandbox=2 prop.src=2 prop.timeFormat=10 prop.viewportFit=1 regions.arm-bindings=2 regions.style-binding.computed=2 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=2 resource.exactViewport=3 send.endActivity=2 send.startActivity=2 send.updateActivity=1 style-binding.computed=45 style.accent_color=1 style.background_color=53 style.border_color_bottom=16 style.border_color_left=16 style.border_color_right=16 style.border_color_top=16 style.border_radius_bottom_left=50 style.border_radius_bottom_right=50 style.border_radius_top_left=50 style.border_radius_top_right=50 style.color_scheme=3 style.font_style=2 style.font_variant_numeric=13 style.letter_spacing=22 style.line_clamp=10 style.object_fit=4 style.tint_color=2 surfaces.mode.positional=7 table.activity_slots=16 table.list_maxima=33 table.surface_args=28 table.surfaces=7 table.timers=2 timers.interval_ms=2 value.style.height=10 value.style.padding_bottom=4 value.style.padding_left=4 value.style.padding_right=4 value.style.padding_top=4 value.style.text_color=122 value.style.width=6
 app	studio	13	76	completion.timers.interval_ms=2 opcode.FailureMutation=4 opcode.LoadBound=32 regions.arm-shape=2 regions.kind.match=20 style.grid_template_columns=2 table.timers=2 timers.gate=2 timers.gated=2 timers.interval_ms=2 timers.key=2 timers.keyed=2 timers.once=2
 app	web-fixture/events	13	21	handlers.event.blur=2 handlers.event.focus=2 handlers.event.focusin=2 handlers.event.focusout=2 handlers.event.key=2 handlers.event.keycapture=2 handlers.event.keyup=2 handlers.event.reachend=1 handlers.event.scroll=2 node.List=1 prop.listRows=1 prop.virtualized=1 regions.container=1
 app	web-fixture/nodes	13	21	layout.control-metrics=1 node.List=1 node.Svg=2 node.SvgCircle=2 node.SvgPath=2 prop.accessibilityControls=2 prop.accessibilityPressed=1 prop.d=2 prop.disabled=3 prop.max=1 prop.viewBox=2 regions.arm-bindings=1 style.object_fit=1
@@ -333,7 +333,7 @@ used	routes.render.request	3
 used	routes.tab	50
 used	send.endActivity	2
 used	send.fetches	22
-used	send.signature	5
+used	send.scheduled	5
 used	send.startActivity	2
 used	send.updateActivity	1
 used	slots.init	295
@@ -606,7 +606,6 @@ missing	prop.viewBox	3	8
 missing	opcode.FailureMutation	3	7
 missing	style.opacity	3	5
 missing	timers.once	3	4
-missing	mutations.then	3	3
 missing	prop.disabledStyled	3	3
 missing	prop.reachMargin	3	3
 missing	resources.each	3	3
@@ -692,7 +691,6 @@ missing	prop.accessibilityKeyShortcuts	1	6
 missing	prop.focusGuide	1	6
 missing	prop.groupedAction	1	6
 missing	prop.popover	1	6
-missing	send.signature	1	5
 missing	prop.accessibilityHasPopup	1	4
 missing	style.position_area	1	4
 missing	table.hatches	1	4
@@ -716,7 +714,6 @@ missing	handlers.event.keyup	1	2
 missing	handlers.event.load	1	2
 missing	handlers.event.message	1	2
 missing	handlers.event.scroll	1	2
-missing	mutations.assigned	1	2
 missing	node.WebView	1	2
 missing	prop.accessibilityBusy	1	2
 missing	prop.editable	1	2

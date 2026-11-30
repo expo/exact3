@@ -5,7 +5,7 @@
 //! family of symbols in a product whose plan does not use it.
 //!
 //! It builds release products, so the hourly row runs it: `cargo test -p
-//! exact-core-link --test link_map -- --ignored`. It needs an lld link map (Linux).
+//! exact-core-link --test link_map -- --ignored`. It reads the system linker’s map.
 use std::{collections::BTreeMap, path::PathBuf, process::Command};
 
 struct Product {
@@ -14,7 +14,7 @@ struct Product {
     links: &'static str,
 }
 
-const PRODUCTS: [Product; 13] = [
+const PRODUCTS: [Product; 15] = [
     Product {
         name: "state",
         contract: include_str!("fixtures/state.contract"),
@@ -75,6 +75,16 @@ const PRODUCTS: [Product; 13] = [
         contract: include_str!("fixtures/products/grid.contract"),
         links: include_str!("fixtures/products/grid.expr"),
     },
+    Product {
+        name: "send",
+        contract: include_str!("fixtures/products/send.contract"),
+        links: include_str!("fixtures/products/send.expr"),
+    },
+    Product {
+        name: "queued",
+        contract: include_str!("fixtures/products/queued.contract"),
+        links: include_str!("fixtures/products/queued.expr"),
+    },
     // Its one node is a text marked as a grid: a measured leaf, which no grid solver lays out.
     Product {
         name: "textgrid",
@@ -95,30 +105,40 @@ struct Family {
 
 const ALL: &[&str] = &[
     "state", "style", "colour", "scroll", "link", "field", "flex", "source", "fetch", "branch",
-    "keyed", "grid", "textgrid",
+    "keyed", "grid", "textgrid", "send", "queued",
 ];
 /// Plans with a button box.
 const BUTTONS: &[&str] = &[];
 /// Plans with state, actions or a property other than text need a session.
 const SESSIONS: &[&str] = &[
-    "state", "colour", "link", "field", "source", "fetch", "branch", "keyed",
+    "state", "colour", "link", "field", "source", "fetch", "branch", "keyed", "send", "queued",
 ];
 
 const FAMILIES: &[Family] = &[
     Family {
         path: &["exact_core_data"],
-        users: &["source", "fetch"],
+        users: &["source", "fetch", "send", "queued"],
         bound: Some(112_000),
     },
     Family {
         path: &["exact_core_data", "lower"],
-        users: &["source", "fetch"],
+        users: &["source", "fetch", "send", "queued"],
         bound: Some(32_768),
     },
     Family {
         path: &["exact_core_plan", "state", "data"],
-        users: &["source", "fetch"],
+        users: &["source", "fetch", "send", "queued"],
         bound: Some(24_576),
+    },
+    Family {
+        path: &["exact_core_data", "mutations", "host_call"],
+        users: &["send"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "state", "scheduled"],
+        users: &["queued"],
+        bound: None,
     },
     // 61,304 B read on Linux with replies decoded against the held value, plus the 1,344 B
     // that comparing each string with the held text as it is read and building a list from
@@ -126,12 +146,12 @@ const FAMILIES: &[Family] = &[
     // 46,920): the sum is not yet read on Linux.
     Family {
         path: &["exact_core_fetch"],
-        users: &["fetch"],
+        users: &["fetch", "queued"],
         bound: Some(61_304 + 1_384),
     },
     Family {
         path: &["exact_core_http"],
-        users: &["fetch"],
+        users: &["fetch", "queued"],
         bound: Some(16_000),
     },
     // One layout path (LLP 1190 C4): every product whose plan has a node holds the driver,
@@ -314,6 +334,9 @@ impl Map {
 /// Read an lld map: `VMA LMA Size Align Out In Symbol`, where an output section's
 /// name starts at column 49, an input section's 8 columns further and a symbol's 16.
 fn read_map(text: &str) -> Map {
+    if text.starts_with("# Path:") {
+        return read_object_map(text);
+    }
     let mut lines = text.lines();
     assert!(
         lines
@@ -361,6 +384,52 @@ fn read_map(text: &str) -> Map {
             size,
         });
     }
+    map
+}
+
+/// Kept symbols carry the index of their object. Dead-stripped symbols are in
+/// a separate table and contribute no bytes.
+fn read_object_map(text: &str) -> Map {
+    let mut objects = BTreeMap::new();
+    let mut table = "";
+    let mut map = Map::default();
+    for line in text.lines() {
+        if let Some(header) = line.strip_prefix("# ").filter(|s| s.ends_with(':')) {
+            table = header;
+            continue;
+        }
+        let Some((columns, entry)) = line.split_once('[') else {
+            continue;
+        };
+        let Some((index, name)) = entry.split_once(']') else {
+            continue;
+        };
+        let index = index.trim();
+        let name = name.trim();
+        if table == "Object files:" {
+            objects.insert(index, object_crate(name));
+        } else if table == "Symbols:" {
+            let size = columns
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.strip_prefix("0x"))
+                .and_then(|s| u64::from_str_radix(s, 16).ok())
+                .expect("symbol size");
+            let object = objects[index].clone();
+            let path = name
+                .strip_prefix("__R")
+                .and_then(symbol_path)
+                .unwrap_or_else(|| vec![object.clone()]);
+            map.total += size;
+            map.sections.push(Section {
+                path,
+                object,
+                name: name.to_owned(),
+                size,
+            });
+        }
+    }
+    assert!(map.total > 0, "no kept symbols");
     map
 }
 
@@ -465,7 +534,11 @@ fn product_in(package: &str, example: &str, plan: &[u8]) -> Map {
         .current_dir(workspace())
         .args(["rustc", "--release", "--quiet", "-p", package])
         .args(["--example", example, "--", "-C"])
-        .arg(format!("link-arg=-Wl,-Map={}", map.display()))
+        .arg(if cfg!(target_os = "macos") {
+            format!("link-arg=-Wl,-map,{}", map.display())
+        } else {
+            format!("link-arg=-Wl,-Map={}", map.display())
+        })
         .status()
         .unwrap();
     assert!(status.success(), "building {example} failed");
@@ -482,7 +555,7 @@ fn product_in(package: &str, example: &str, plan: &[u8]) -> Map {
         "{example} failed: {}",
         String::from_utf8_lossy(&run.stderr)
     );
-    read_map(&std::fs::read_to_string(&map).unwrap())
+    read_map(&String::from_utf8_lossy(&std::fs::read(&map).unwrap()))
 }
 
 fn plan(source: &str) -> exact_plan::Plan {

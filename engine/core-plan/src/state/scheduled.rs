@@ -1,0 +1,113 @@
+//! Current-time mutation continuations and waiting heads are selected by a send that needs them.
+use super::data::Delivered;
+use super::*;
+use exact_core_data::{Capability, Due};
+
+pub(crate) struct Schedule {
+    pub step: fn(&mut Session<'_>, f64, Due) -> Result<Vec<SlotsId>, ActionError>,
+    pub deliver: fn(
+        &mut Session<'_>,
+        Capability,
+        Option<Value>,
+        Option<f64>,
+    ) -> Result<Delivered, ActionError>,
+}
+
+pub(crate) const SCHEDULE: &Schedule = &Schedule { step, deliver };
+
+fn step(session: &mut Session<'_>, at: f64, due: Due) -> Result<Vec<SlotsId>, ActionError> {
+    match due {
+        crate::Due::Then(index) => {
+            let id = session.plan.mutations[index]
+                .then
+                .expect("armed continuation");
+            let set_follow = |s: &mut Session<'_>, armed, time| {
+                s.state
+                    .as_mut()
+                    .expect("armed session")
+                    .data
+                    .as_mut()
+                    .expect("armed mutation")
+                    .set_follow(index, armed, time);
+            };
+            set_follow(session, false, session.now_ms);
+            let result = session.invoke(id, &[], Context::default(), |_, _| Ok(()));
+            if matches!(
+                result,
+                Err(ActionError::Core(
+                    CoreVerdict::ResourceExhausted | CoreVerdict::Door(_)
+                ))
+            ) {
+                set_follow(session, true, at);
+            }
+            result
+        }
+        crate::Due::Queue(index) => session.settle(
+            &Context::default(),
+            |_, _| {
+                Ok(ActionIntents {
+                    head: Some(index),
+                    ..Default::default()
+                })
+            },
+            |_, _| Ok(()),
+        ),
+    }
+}
+
+fn deliver(
+    session: &mut Session<'_>,
+    cap: Capability,
+    value: Option<Value>,
+    now: Option<f64>,
+) -> Result<Delivered, ActionError> {
+    let old = session.work_target(cap).and_then(|target| {
+        let crate::WorkTarget::Mutation { index, .. } = target else {
+            return None;
+        };
+        let row = &session.plan.mutations[index];
+        (row.then.is_some() || session.due().is_some())
+            .then(|| (row.slot, session.slot(row.slot).cloned()))
+    });
+    let mut receipt = session.sampled(now, ActionError::MissingRouter, |s| {
+        s.settle_reply(cap, value, |_, _| Ok(()))
+    })?;
+    let mut before: BTreeMap<_, _> = old.into_iter().collect();
+    let writes = &mut receipt.writes;
+    session.visit_due(session.now(), |session, _, due| {
+        if let crate::Due::Then(index) = due {
+            let id = session.plan.mutations[index]
+                .then
+                .expect("armed continuation");
+            for i in session.plan.action(id).writes.iter() {
+                let slot = session.plan.write(i).slot;
+                before
+                    .entry(slot)
+                    .or_insert_with(|| session.slot(slot).cloned());
+            }
+        }
+        match session.run_due() {
+            Ok(more) if !more.is_empty() => {
+                writes.extend(more);
+                writes.sort_unstable();
+                writes.dedup();
+            }
+            Ok(_) => (),
+            Err(error) => {
+                let id = match due {
+                    crate::Due::Then(index) => session.plan.mutations[index].then,
+                    crate::Due::Queue(_) => None,
+                };
+                receipt.refused.get_or_insert((id, error));
+                return false;
+            }
+        }
+        true
+    });
+    writes.retain(|&id| {
+        before
+            .get(&id)
+            .is_none_or(|old| session.slot(id) != old.as_ref())
+    });
+    Ok(receipt)
+}

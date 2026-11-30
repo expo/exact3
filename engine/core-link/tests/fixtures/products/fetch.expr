@@ -13,7 +13,7 @@ exact_core_plan::Links {
     regions: None,
     clips: None,
     styles: None,
-    data: Some(exact_core_plan::SOURCES),
+    data: Some(exact_core_plan::READS),
     fetches: Some(exact_core_fetch::FETCHES),
     theme: None,
 }

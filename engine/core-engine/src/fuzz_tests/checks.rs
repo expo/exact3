@@ -107,6 +107,7 @@ fn a_short_generated_pass_on_every_plan() {
     let steps = env("EXACT_FUZZ_STEPS", 16) as usize;
     let base = env("EXACT_FUZZ_SEED", 5);
     let config = Config::default();
+    actions::campaign(base, 1, steps);
     let (mut report, _, _) = campaign(&VARIANTS, 1, steps, base, &config, false);
     let (notes, ..) = notes::campaign(1, steps, base, &config, false);
     report.extend(notes);

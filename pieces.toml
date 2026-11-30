@@ -2636,11 +2636,16 @@ interface = "engine/api"
 # An adapter will implement this boundary. The probes compile against CoreSession today. Seeds are kept as tests.
 ceiling = 1450
 grow = [
+    [95, "Settle the reply, continuation and queue head as separate demand transactions."],
+    [50, "Select host mutations and settle writes against the mutation index."],
     [197, "Share text constants, bound static layout admission, and count active format-6 features and exact percentages."],
     [28, "Refuse flex rows whose cross-axis alignment needs an unproven line height."],
+    [92, "Select the current-time scheduling entry points from decoded send instructions."],
+    [73, "Preserve committed delivery receipts, visit eligible mutations and retain the trapping expression."],
 ]
 
 # Shared rigid-body schemas, deterministic arithmetic and saved manifold maps.
+
 [[piece]]
 path = "game/physics/core"
 # Shared saved schemas, limits and registration. The step contracts live in the two tiers.
@@ -2820,7 +2825,9 @@ check = "cargo test -p exact-core-difftest"
 seeded = "cargo test -p exact-core-difftest seeded_observation"
 interface = "semantics/difftest"
 ceiling = 320
-grow = []
+grow = [
+    [34, "Generate action programs and settle their mutation calls at the observation boundary."],
+]
 
 [[piece]]
 path = "engine/core-eval"
@@ -2828,7 +2835,10 @@ check = "cargo test -p exact-core-plan --test state"
 seeded = "cargo test -p exact-core-plan slot_write_updates_the_scene_and_its_reader_only"
 interface = "engine/core-eval/src/lib.rs"
 ceiling = 1146
-grow = []
+grow = [
+    [4, "Keep the argument position and send offset of a non-finite source argument."],
+    [55, "Carry the plan expression and instruction offset through a reader refusal."],
+]
 
 [[piece]]
 path = "engine/core-route"
@@ -2844,7 +2854,9 @@ check = "cargo test -p exact-core-plan --test regions"
 seeded = "cargo test -p exact-core-plan region_work"
 interface = "engine/core-regions/src/lib.rs"
 ceiling = 540
-grow = []
+grow = [
+    [10, "Retain the originating region or binding through nested evaluation."],
+]
 
 [[piece]]
 path = "engine/core-link"
@@ -2852,7 +2864,11 @@ check = "cargo test -p exact-core-link"
 seeded = "cargo test -p exact-core-link selected_bodies_boot_and_refuse_a_foreign_body"
 interface = "engine/core-link/src/lib.rs"
 ceiling = 110
-grow = []
+grow = [
+    [12, "Select and exercise a product that releases a typed host call."],
+    [18, "Select the mutation work book required by the compiled send operands."],
+    [28, "Emit the selected send and scheduler roots and exercise the queued product."],
+]
 
 [[piece]]
 path = "layout/wpt"
@@ -2892,7 +2908,12 @@ check = "cargo test -p exact-core-engine -- --skip oracle::"
 seeded = "cargo test -p exact-core-engine --test comparison seeded_classifier_refuses_each_difference"
 interface = "engine/api/src/lib.rs"
 ceiling = 1256
-grow = []
+grow = [
+    [155, "Run due mutation work at the host clock and verify ordering, retry and the cold scene."],
+    [305, "Observe host action refusals and compare generated action and reply turns."],
+    [32, "Render the recorded action and trap on host request."],
+    [544, "Drive live input deadlines and verify every admitted send through refusal, exhaustion and retry."],
+]
 
 [[piece]]
 path = "gpu/vulkan"
@@ -2980,7 +3001,11 @@ check = "cargo test -p exact-core-engine --test comparison replies:: -- --ignore
 seeded = "cargo test -p exact-core-engine --test comparison replies::strict::each_comparison_seed_differs_at_its_own_property"
 interface = "engine/core-data/src/lib.rs"
 ceiling = 901
-grow = []
+grow = [
+    [160, "Stage host calls and explicit mutation assignments with their issuing records."],
+    [6, "Keep mutation work out of a read-only source book."],
+    [55, "Reserve the combined outbox and index deferred deadlines in fixed storage."],
+]
 
 [[piece]]
 path = "engine/core-fetch"

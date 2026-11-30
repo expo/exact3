@@ -14,16 +14,59 @@ pub use computed::{
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
-    Capability as WorkCapability, Events as WorkEvents, Issued as IssuedCall, IssuedHttp,
-    Target as WorkTarget, TicketState, SOURCES,
+    Capability as WorkCapability, Due, Events as WorkEvents, Issued as IssuedCall, IssuedHttp,
+    Target as WorkTarget, TicketState,
 };
-pub use exact_core_eval::untyped;
+pub use exact_core_eval::{untyped, ReadSite, Trap};
 mod field;
 mod regions;
 mod sites;
 mod state;
 pub use sites::{button_box, needs_clips, Site};
-pub use state::{boot_product, boot_selected, direct, needs_session, ActionError, Session};
+pub use state::{
+    boot_product, boot_selected, direct, needs_session, ActionError, Session, MAX_CLOCK,
+};
+/// The source book and optional current-time scheduler named by a generated product.
+pub struct SourceLinks {
+    lower: exact_core_data::DataLink,
+    sends: bool,
+    calls: bool,
+    schedule: Option<&'static state::scheduled::Schedule>,
+}
+
+impl SourceLinks {
+    pub fn has_schedule(&self) -> bool {
+        self.schedule.is_some()
+    }
+}
+
+pub const READS: &SourceLinks = &SourceLinks {
+    lower: exact_core_data::READS,
+    sends: false,
+    calls: false,
+    schedule: None,
+};
+pub const CALL_SENDS: &SourceLinks = &SourceLinks {
+    lower: exact_core_data::SOURCES,
+    sends: true,
+    calls: true,
+    schedule: None,
+};
+pub const HTTP_SENDS: &SourceLinks = &SourceLinks {
+    lower: exact_core_data::HTTP_SENDS,
+    sends: true,
+    calls: false,
+    schedule: None,
+};
+pub const SOURCES: &SourceLinks = &SourceLinks {
+    schedule: Some(state::scheduled::SCHEDULE),
+    ..*CALL_SENDS
+};
+pub const SCHEDULED_HTTP_SENDS: &SourceLinks = &SourceLinks {
+    schedule: Some(state::scheduled::SCHEDULE),
+    ..*HTTP_SENDS
+};
+
 #[derive(Clone, Copy)]
 pub struct Links {
     pub body: BodyLink,
@@ -39,8 +82,8 @@ pub struct Links {
     pub regions: Option<RegionLinks>,
     /// Present exactly when the plan has a scroll view or an overflow declaration.
     pub clips: Option<ClipUnit>,
-    /// Lower sources only in a product whose plan has resources or declared HTTP rows.
-    pub data: Option<exact_core_data::DataLink>,
+    /// Present for a resource, declared fetch, or action that sends.
+    pub data: Option<&'static SourceLinks>,
     pub fetches: Option<exact_core_data::FetchLink>,
     /// Present exactly when the plan has a theme.
     pub theme: Option<ThemeLink>,
@@ -257,7 +300,8 @@ fn inspect_selected<const DATA: bool>(
     let mut a = Admission::default();
     let sources = DATA.then(|| Sources::new(p));
     let mut mapped = |key: String, n| {
-        let supported = lookup(&key).is_some();
+        let supported =
+            lookup(&key).is_some() || (DATA && support::MUTATION_WORK.contains(&key.as_str()));
         a.count(key, n, supported);
     };
     if DATA {
@@ -323,8 +367,11 @@ fn inspect_selected<const DATA: bool>(
     }
     catalog::header(p, &mut |key| mapped(format!("header.{key}"), 1));
     catalog::features(p, &mut |key| mapped(key, 1));
-    let mutation_slots: std::collections::BTreeSet<_> =
-        p.mutations.iter().map(|m| m.slot).collect();
+    let mutation_slots: std::collections::BTreeSet<_> = if DATA {
+        p.mutations.iter().map(|m| m.slot).collect()
+    } else {
+        Default::default()
+    };
     p.each_code(&mut |body| {
         scan.walk(p.code(body), |i| {
             mapped(format!("opcode.{:?}", i.op), 1);
@@ -334,7 +381,10 @@ fn inspect_selected<const DATA: bool>(
             if i.op == exact_plan::Opcode::Command {
                 mapped(format!("command.{}", p.str(i.string.unwrap())), 1);
             }
-            if i.op == Opcode::StoreSlot && mutation_slots.contains(&SlotsId(i.operand as u32)) {
+            if DATA
+                && i.op == Opcode::StoreSlot
+                && mutation_slots.contains(&SlotsId(i.operand as u32))
+            {
                 mapped("mutations.assigned".into(), 1);
             }
             if i.op == exact_plan::Opcode::Send {
@@ -345,14 +395,29 @@ fn inspect_selected<const DATA: bool>(
                 if i.operand >= 1 << 24 || i.string.unwrap().0 >= 1 << 24 {
                     mapped("send.operand-range".into(), 1);
                 }
-                let signature = p.sources.iter().find(|s| Some(s.name) == i.string);
-                let mutation = p.mutations.get(i.operand as usize);
-                if signature.is_some_and(|s| {
-                    u64::from(s.params.len) != i.third || mutation.is_none_or(|m| m.ty != s.ty)
-                }) {
-                    mapped("send.signature".into(), 1);
-                }
                 let kind = sources.kind(p.str(i.string.unwrap()));
+                let mutation = p.mutations.get(i.operand as usize);
+                if matches!(kind, "sources" | "fetches") {
+                    let signature = p.sources.iter().find(|s| Some(s.name) == i.string);
+                    if signature.is_none_or(|s| {
+                        u64::from(s.params.len) != i.third || mutation.is_none_or(|m| m.ty != s.ty)
+                    }) {
+                        mapped("send.signature".into(), 1);
+                    }
+                }
+                let scheduled = mutation
+                    .is_some_and(|m| m.then.is_some() || m.mode == exact_plan::MutationMode::Queue);
+                if scheduled {
+                    mapped("send.scheduled".into(), 1);
+                }
+                if links
+                    .data
+                    .is_none_or(|d| !d.sends || (kind == "sources" && !d.calls))
+                {
+                    mapped("send.unlinked".into(), 1);
+                } else if scheduled && links.data.is_some_and(|d| d.schedule.is_none()) {
+                    mapped("send.schedule-unlinked".into(), 1);
+                }
                 for prefix in ["send", "completion"] {
                     mapped(format!("{prefix}.{kind}"), 1);
                 }
@@ -698,8 +763,14 @@ fn inspect_selected<const DATA: bool>(
 
 struct Sources<'a>(BTreeMap<&'a str, &'static str>);
 
+/// A resource or fetch declaration needs a work book independently of action bodies.
 pub fn needs_data(plan: &Plan) -> bool {
     !plan.resources.is_empty() || !plan.fetches.is_empty()
+}
+
+/// The work book is also needed when a decoded action sends to an app source.
+pub fn uses_data(plan: &Plan, used: &Counts) -> bool {
+    needs_data(plan) || used.contains_key("opcode.Send")
 }
 
 impl<'a> Sources<'a> {

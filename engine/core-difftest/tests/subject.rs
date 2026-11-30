@@ -157,6 +157,7 @@ fn programs(root: &Path) -> Vec<(String, Scripted)> {
         .map(|site| diff::script::Event::Type(site.into(), "A!".into()))
         .to_vec();
     programs.push(("regions".into(), scripted(owner)));
+    programs.extend(action_programs().map(|c| ("generated/actions".into(), scripted(c))));
     programs.extend(roster().into_iter().map(|(f, c)| (f, scripted(c))));
     for seed in 0..32 {
         let mut rng = diff::rng::Rng::new(seed);
@@ -176,6 +177,23 @@ fn programs(root: &Path) -> Vec<(String, Scripted)> {
         ));
     }
     programs
+}
+
+/// Vary the snapshot and the statements that consume it, then repeat a refusal between sends.
+fn action_programs() -> impl Iterator<Item = Case> {
+    (0..16).map(|seed| {
+        let mut rng = diff::rng::Rng::new(seed);
+        let start = rng.range(1, 30);
+        let amount = rng.range(2, 10);
+        let src = include_str!("fixtures/action.contract")
+            .replace("count = 0", &format!("count = {start}"))
+            .replace("count + 1", &format!("count + {amount}"));
+        let mut case = fixture(&format!("action-{seed}"), &src);
+        case.events = ["ask", "bad", "ask", "clear", "bad", "ask"]
+            .map(|name| diff::script::Event::Tap(name.into()))
+            .to_vec();
+        case
+    })
 }
 
 /// Programs on which an earlier core departed from the reference.
@@ -468,6 +486,14 @@ fn compare_programs() {
             .count(),
         32,
         "all generated state programs must reach the reference"
+    );
+    assert_eq!(
+        pending
+            .iter()
+            .filter(|p| p.1.family == "generated/actions")
+            .count(),
+        16,
+        "all generated action programs must reach the reference"
     );
     assert!(
         !pending.is_empty(),

@@ -13,9 +13,9 @@ print(run.stdout, end='')
 if run.returncode or f'test {name} ... ok' not in run.stdout:
     raise SystemExit('The short turn campaign must run and pass')
 TEST"""
-measured_ms = 178
-budget_ms = 400
-readings_ms = [171, 170, 171, 178, 154]
+measured_ms = 106
+budget_ms = 300
+readings_ms = [106, 97, 92, 95, 91]
 
 builds = "Preparation builds the generated-turn test executable in the workspace target."
 exclusive = ["build-directory"]
@@ -32,6 +32,7 @@ paths = [
     "engine/calls",
     "engine/core",
     "engine/core-data",
+    "engine/core-difftest/tests/fixtures/action.contract",
     "engine/core-engine",
     "engine/core-eval",
     "engine/core-fetch",
@@ -270,4 +271,4 @@ paths = [
     "web/Cargo.toml",
     "web/tests/routes/Cargo.toml",
 ]
-reason = "Compare a short sequence on every generated list plan and on Notes with the fresh session, rollback and work oracles."
+reason = "Compare short generated action, list and Notes sequences with the fresh session, rollback, queue and work oracles."

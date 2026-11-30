@@ -1,5 +1,5 @@
 //! What the core admits of the measured plans: the E18 Rows plan, Hello and Notes whole,
-//! and neither the widened Rows fixture nor the window exchange's virtualized list yet.
+//! and the widened Rows fixture with its app call. The virtualized list is still refused.
 //! The products' plans are the measured ones. When a key is admitted this fails.
 use exact_core_cost::*;
 
@@ -30,11 +30,7 @@ fn the_measured_plans_are_admitted_as_the_readings_say() {
         ("rows", exact_engine_cost::rows_plan(), vec![]),
         ("rows in a scroll container", scroll, vec![]),
         ("notes", notes_plan(), vec![]),
-        (
-            "the widened rows fixture",
-            drive::rows_fixture(),
-            vec!["send.sources"],
-        ),
+        ("the widened rows fixture", drive::rows_fixture(), vec![]),
         (
             "the window exchange's virtualized list",
             window_plan(),
@@ -45,7 +41,6 @@ fn the_measured_plans_are_admitted_as_the_readings_say() {
                 "prop.scrollTop",
                 "prop.virtualized",
                 "regions.container",
-                "send.sources",
             ],
         ),
     ] {
