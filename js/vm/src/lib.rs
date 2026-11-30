@@ -185,6 +185,27 @@ struct Frame {
 }
 const ITERATOR_RESULT: u32 = 1 << 31;
 impl Frame {
+    pub(crate) const MAX_INDEX: usize = ITERATOR_RESULT as usize;
+    #[inline(always)]
+    pub(crate) fn new_fast(
+        func: u32,
+        closure: V,
+        base: u32,
+        top: u32,
+        argc: u32,
+        dest: u32,
+    ) -> Self {
+        debug_assert!(base < ITERATOR_RESULT && top < ITERATOR_RESULT && argc < ITERATOR_RESULT);
+        Self {
+            closure,
+            func,
+            pc: 0,
+            base,
+            top,
+            argc_flags: argc,
+            dest,
+        }
+    }
     fn new(func: u32, closure: V, base: usize, top: usize, argc: usize, dest: u32) -> Run<Self> {
         let narrow = |n: usize| u32::try_from(n).ok().filter(|&n| n < ITERATOR_RESULT);
         let (Some(base), Some(top), Some(argc)) = (narrow(base), narrow(top), narrow(argc)) else {
@@ -477,6 +498,31 @@ impl Realm {
     pub fn with_core(mut self, core: raw::Core) -> Self {
         self.set_core(core);
         self
+    }
+    /// Maximum bytes available for `8 * regs.len() + 48 * frames.len()` before
+    /// reaching `min(limits.heap_bytes, threshold)` (0 under GC stress or when
+    /// already at/above the cap, sending callers to `ensure_roots`).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn frame_mem_budget(&self) -> usize {
+        #[cfg(debug_assertions)]
+        if self.gc_stress {
+            return 0;
+        }
+        let charged = self.charged();
+        if charged == usize::MAX {
+            return 0;
+        }
+        let stack = 8usize
+            .saturating_mul(self.regs.len())
+            .saturating_add(48usize.saturating_mul(self.frames.len()));
+        let base = charged.saturating_sub(stack);
+        let cap = self
+            .state
+            .limits
+            .heap_bytes
+            .min(usize::try_from(self.state.threshold).unwrap_or(usize::MAX));
+        cap.saturating_sub(base).min(usize::MAX - 1)
     }
     fn charged(&self) -> usize {
         self.state.charge().saturating_add(

@@ -33,6 +33,7 @@ pub(crate) struct Body {
     /// functions with sites, or `u32::MAX` if it has none.
     pub site_row: u32,
     pub registers: u32,
+    pub frame_fuel: u64,
     pub preserve_args: bool,
     /// Whether its windowed calls may begin their callee's window at the
     /// receiver: it keeps no original arguments past its window, and each
@@ -461,6 +462,7 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             preserve_args,
             windows,
             registers,
+            frame_fuel: (registers / 4096) as u64,
             captures,
             code: words,
             wide,

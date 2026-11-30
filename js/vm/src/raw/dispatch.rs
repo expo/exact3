@@ -14,7 +14,7 @@ use crate::{
     suspension::Segment,
     verify::{Body, Instruction, Literal},
     vm::Control,
-    HandleKind as K, JsValue as V, Realm, Run,
+    Frame, HandleKind as K, JsValue as V, Realm, Run,
 };
 use exact_js_vm_api::{bytecode::Op, Failure, Host, LimitKind, Thrown};
 
@@ -484,8 +484,23 @@ pub(super) fn run<
             let mut ip = ops::code_ptr_seek(code_base, f.pc as usize);
             let mut fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
             let fast_return_floor = (boundary + 1).max(realm.special_depth());
+            let mut frame_mem_budget = usize::MAX;
+            let mut rem = realm.remaining;
+            let mut entry_rem = rem;
+            macro_rules! sync_fuel {
+                () => {{
+                    let spent = entry_rem - rem;
+                    realm.remaining = rem;
+                    realm.state.fuel = realm.state.fuel.saturating_add(spent);
+                    #[allow(unused_assignments)]
+                    {
+                        entry_rem = rem;
+                    }
+                }};
+            }
             loop {
-                if realm.remaining == 0 {
+                if rem == 0 {
+                    sync_fuel!();
                     let pc = ptr_diff(ip, code_base) as u32;
                     let saved_pc = if realm.seeded(counts::Seed::FramePcOffByOne) {
                         pc.saturating_sub(1)
@@ -497,6 +512,7 @@ pub(super) fn run<
                 }
                 let first = ops::code_ptr_read(ip);
                 if let Some(index) = first.reduction_index() {
+                    sync_fuel!();
                     let reduction = if FETCH {
                         ops::table_get(&body.reductions, index)
                     } else {
@@ -505,11 +521,14 @@ pub(super) fn run<
                     if realm.reduce_bytes(reduction, base).is_some() {
                         #[cfg(debug_assertions)]
                         counts::bump(&realm.state.counts.reductions, 1);
+                        rem = realm.remaining;
+                        entry_rem = rem;
+                        frame_mem_budget = usize::MAX;
                         fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
                         continue;
                     }
                 }
-                let span = first.span().min(realm.remaining) as usize;
+                let span = first.span().min(rem) as usize;
                 let mut cold = None;
                 let mut extra = 0u64;
                 let mut cur = ip;
@@ -543,7 +562,7 @@ pub(super) fn run<
                     span_seeds,
                 );
                 let globals = &mut state.globals;
-                let remaining = realm.remaining;
+                let remaining = rem;
                 while cur < span_limit {
                     let word = ops::code_ptr_read(cur);
                     cur = ops::code_ptr_seek(cur, 1);
@@ -599,7 +618,10 @@ pub(super) fn run<
                         if fuel > remaining - done - extra {
                             let pc = ptr_diff(cur, code_base) as u32;
                             realm.frames.last_mut().unwrap().pc = pc;
-                            spend_raw(realm, remaining)?;
+                            #[cfg(debug_assertions)]
+                            counts::bump(&realm.state.counts.fuel_checks, 1);
+                            rem = 0;
+                            sync_fuel!();
                             return Err(Failure::Limit(LimitKind::Fuel));
                         }
                         extra += fuel;
@@ -623,10 +645,21 @@ pub(super) fn run<
                 #[cfg(debug_assertions)]
                 counts::bump(&realm.state.counts.fuel_checks, 1);
                 #[cfg(test)]
-                let amount = (used as u64 + extra) * realm.debit_scale;
+                {
+                    let amount = (used as u64 + extra) * realm.debit_scale;
+                    if amount > rem {
+                        rem = 0;
+                        sync_fuel!();
+                        return Err(Failure::Limit(LimitKind::Fuel));
+                    }
+                    rem -= amount;
+                }
                 #[cfg(not(test))]
-                let amount = used as u64 + extra;
-                debit(&mut realm.remaining, &mut realm.state.fuel, amount)?;
+                {
+                    let amount = used as u64 + extra;
+                    debug_assert!(amount <= rem);
+                    rem -= amount;
+                }
                 let Some(word) = cold else { continue };
                 let opcode = word.opcode();
                 if opcode == dispatch::RETURN && !call_seeded {
@@ -674,17 +707,73 @@ pub(super) fn run<
                                 let recv = word.c();
                                 let argc = ((word.0 >> 44) as u8 as usize) + 1;
                                 let dest = word.a() as u32;
+                                let at = base + recv;
+                                let top = realm.regs.len();
+                                let count = callee_body.registers as usize;
+                                let end = (at + count).max(top);
+                                let depth = realm.frames.len();
+                                if frame_mem_budget == usize::MAX {
+                                    frame_mem_budget = realm.frame_mem_budget();
+                                }
+                                let fast_fit = !realm.seeded(counts::Seed::ChargeAfterRefusal)
+                                    && depth < 10_000
+                                    && !callee_body.preserve_args
+                                    && end < Frame::MAX_INDEX
+                                    && end
+                                        .checked_mul(8)
+                                        .and_then(|b| b.checked_add((depth + 1) * 48))
+                                        .is_some_and(|need| need <= frame_mem_budget);
                                 realm.count_call(counts::ORDINARY);
-                                match realm.frame_in_place(
-                                    callee_func,
-                                    target,
-                                    base + recv,
-                                    argc,
-                                    dest,
-                                ) {
+                                if fast_fit {
+                                    if at + argc < top
+                                        && !realm.seeded(counts::Seed::StaleCallArgument)
+                                    {
+                                        realm.regs[at + argc..top].fill(V::UNDEFINED);
+                                    }
+                                    #[cfg(debug_assertions)]
+                                    counts::bump(&realm.state.counts.frames, 1);
+                                    #[cfg(debug_assertions)]
+                                    counts::bump(&realm.state.counts.fuel_checks, 1);
+                                    let ff = callee_body.frame_fuel;
+                                    if ff != 0 {
+                                        #[cfg(test)]
+                                        let ff = ff * realm.debit_scale;
+                                        if ff > rem {
+                                            rem = 0;
+                                            sync_fuel!();
+                                            return Err(Failure::Limit(LimitKind::Fuel));
+                                        }
+                                        rem -= ff;
+                                    }
+                                    realm.reservations = realm.reservations.wrapping_add(1);
+                                    if end > top {
+                                        realm.regs.resize(end, V::UNDEFINED);
+                                    }
+                                    realm.frames.push(Frame::new_fast(
+                                        callee_func,
+                                        target,
+                                        at as u32,
+                                        top as u32,
+                                        argc as u32,
+                                        dest,
+                                    ));
+                                    func = callee_func;
+                                    base = at;
+                                    closure = target;
+                                    body = callee_body;
+                                    code_base = body.code.as_ptr();
+                                    ip = code_base;
+                                    fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                                    continue;
+                                }
+                                sync_fuel!();
+                                match realm.frame_in_place(callee_func, target, at, argc, dest) {
                                     Ok(()) => {
+                                        rem = realm.remaining;
+                                        entry_rem = rem;
+                                        frame_mem_budget = realm.frame_mem_budget();
                                         func = callee_func;
-                                        base += recv;
+                                        base = at;
                                         closure = target;
                                         body = callee_body;
                                         code_base = body.code.as_ptr();
@@ -718,6 +807,70 @@ pub(super) fn run<
                                     realm.frames.last_mut().unwrap().pc = saved_pc;
                                     let first_arg = word.c();
                                     let dest = word.a() as u32;
+                                    let top = realm.regs.len();
+                                    let count = callee_body.registers as usize;
+                                    let end = top.saturating_add(count);
+                                    let depth = realm.frames.len();
+                                    if frame_mem_budget == usize::MAX {
+                                        frame_mem_budget = realm.frame_mem_budget();
+                                    }
+                                    let fast_fit = !realm.seeded(counts::Seed::ChargeAfterRefusal)
+                                        && depth < 10_000
+                                        && !callee_body.preserve_args
+                                        && end < Frame::MAX_INDEX
+                                        && end
+                                            .checked_mul(8)
+                                            .and_then(|b| b.checked_add((depth + 1) * 48))
+                                            .is_some_and(|need| need <= frame_mem_budget);
+                                    if fast_fit {
+                                        realm.count_call(counts::ORDINARY);
+                                        #[cfg(debug_assertions)]
+                                        counts::bump(&realm.state.counts.frames, 1);
+                                        #[cfg(debug_assertions)]
+                                        counts::bump(&realm.state.counts.fuel_checks, 1);
+                                        let ff = callee_body.frame_fuel;
+                                        if ff != 0 {
+                                            #[cfg(test)]
+                                            let ff = ff * realm.debit_scale;
+                                            if ff > rem {
+                                                rem = 0;
+                                                sync_fuel!();
+                                                return Err(Failure::Limit(LimitKind::Fuel));
+                                            }
+                                            rem -= ff;
+                                        }
+                                        realm.reservations = realm.reservations.wrapping_add(1);
+                                        realm.regs.resize(end, V::UNDEFINED);
+                                        let n = argc.min(count);
+                                        if n > 0 {
+                                            realm.regs.copy_within(
+                                                base + first_arg..base + first_arg + n,
+                                                top,
+                                            );
+                                            #[cfg(debug_assertions)]
+                                            counts::bump(
+                                                &realm.state.counts.copied_registers,
+                                                n as u64,
+                                            );
+                                        }
+                                        realm.frames.push(Frame::new_fast(
+                                            callee_func,
+                                            target,
+                                            top as u32,
+                                            top as u32,
+                                            argc as u32,
+                                            dest,
+                                        ));
+                                        func = callee_func;
+                                        base = top;
+                                        closure = target;
+                                        body = callee_body;
+                                        code_base = body.code.as_ptr();
+                                        ip = code_base;
+                                        fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                                        continue;
+                                    }
+                                    sync_fuel!();
                                     match push_copy_call(
                                         realm,
                                         callee_func,
@@ -728,6 +881,9 @@ pub(super) fn run<
                                         dest,
                                     ) {
                                         Ok(()) => {
+                                            rem = realm.remaining;
+                                            entry_rem = rem;
+                                            frame_mem_budget = realm.frame_mem_budget();
                                             func = callee_func;
                                             base = realm.frames.last().unwrap().base();
                                             closure = target;
@@ -747,6 +903,7 @@ pub(super) fn run<
                         }
                     }
                 } else if let Some([a, key, c, site_idx]) = word.packed_operands(Op::SetProp) {
+                    sync_fuel!();
                     let obj = fp.get(a as usize);
                     let val = fp.get(c as usize);
                     #[cfg(debug_assertions)]
@@ -769,8 +926,15 @@ pub(super) fn run<
                         site_idx,
                         body.site_row,
                     ) {
-                        Ok(true) => continue,
-                        Ok(false) => {}
+                        Ok(true) => {
+                            rem = realm.remaining;
+                            entry_rem = rem;
+                            continue;
+                        }
+                        Ok(false) => {
+                            rem = realm.remaining;
+                            entry_rem = rem;
+                        }
                         Err(e) => {
                             let pc = ptr_diff(ip, code_base) as u32;
                             realm.frames.last_mut().unwrap().pc = pc;
@@ -778,6 +942,7 @@ pub(super) fn run<
                         }
                     }
                 }
+                sync_fuel!();
                 let pc = ptr_diff(ip, code_base) as u32;
                 let saved_pc = if realm.seeded(counts::Seed::FramePcOffByOne) {
                     pc.saturating_sub(1)
