@@ -273,21 +273,30 @@ impl Realm {
             return Ok(None);
         }
         let bytes = self.state.heap.bytes(key)?;
-        if bytes.len() > 10
-            || !bytes.first().is_some_and(u8::is_ascii_digit)
-            || bytes.len() > 1 && bytes[0] == b'0'
-        {
+        if !Self::index_prefix(bytes) {
             return Ok(None);
         }
         meter!(self).pay(bytes.len())?;
+        Ok(Self::index_digits(bytes).map(|i| i as usize))
+    }
+
+    pub(super) fn index_prefix(bytes: &[u8]) -> bool {
+        bytes.len() <= 10
+            && bytes.first().is_some_and(u8::is_ascii_digit)
+            && (bytes.len() == 1 || bytes[0] != b'0')
+    }
+
+    /// The prefix bounds the input to ten bytes before the scan.
+    pub(super) fn index_digits(bytes: &[u8]) -> Option<u32> {
         let mut index = 0u64;
         for &byte in bytes {
-            if !byte.is_ascii_digit() {
-                return Ok(None);
+            let digit = byte.wrapping_sub(b'0');
+            if digit > 9 {
+                return None;
             }
-            index = index * 10 + u64::from(byte - b'0');
+            index = index * 10 + u64::from(digit);
         }
-        Ok(u32::try_from(index).ok().map(|index| index as usize))
+        u32::try_from(index).ok()
     }
 
     fn keep(&mut self, v: V) -> Run<()> {

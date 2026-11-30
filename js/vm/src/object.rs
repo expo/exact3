@@ -255,10 +255,9 @@ impl Realm {
             };
             if let Some(name) = name {
                 let index = || {
-                    std::str::from_utf8(name)
-                        .ok()
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .filter(|i| i.to_string().as_bytes() == name)
+                    Self::index_prefix(name)
+                        .then(|| Self::index_digits(name))
+                        .flatten()
                 };
                 if kind == Some(K::Array) {
                     if name == b"length" {
