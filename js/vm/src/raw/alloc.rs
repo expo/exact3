@@ -379,6 +379,8 @@ pub(super) fn try_fast_op(
                 few[1..=captures].copy_from_slice(&realm.regs[first..first + captures]);
                 few[captures + 1..total].copy_from_slice(&fields);
                 realm.regs[base + a as usize] = realm.record(K::Closure, &few[..total], None)?;
+                #[cfg(debug_assertions)]
+                counts::bump(&realm.state.counts.ops[Op::NewFunction as usize], 1);
                 return Ok(FastOpOutcome::DoneAllocated);
             }
         }

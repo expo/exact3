@@ -491,3 +491,93 @@ fn miri_calls_and_frame_stack_obligations() {
         assert_eq!(run(Core::All, fuel), run(Core::Safe, fuel), "fuel {fuel}");
     }
 }
+
+#[test]
+fn miri_alloc_fast_paths_and_schedule11() {
+    // Direct BytecodeArtifact (fast under Miri) covering NewObject, SetProp AddSlot
+    // (in-place + realloc), NewArray + ArrayPush template/tail (V2), SetElem, GetElem,
+    // HasProperty, GetProp .length, IteratorStep, and NewCell/StoreCell.
+    let mut main = Function::new("main", 10);
+    main.sites = 4;
+    // Loop i = 0..3 so AddSlot, keyed cache, and template array all warm and hit.
+    main.emit(Op::LoadInt, &[0, 0]); // r0 = i
+    main.emit(Op::LoadInt, &[1, 3]); // r1 = limit
+    main.emit(Op::LoadInt, &[2, 0]); // r2 = sum
+    let loop_pc = main.code.len() as u32;
+    main.emit(Op::Lt, &[3, 0, 1]);
+    let jmp = main.emit_wide(Op::JumpIfFalse, &[3, 0]);
+    // Empty object + AddSlot ("a" in-place, "b" realloc) + keyed GetElem + HasProperty
+    main.emit(Op::NewObject, &[4, 0]);
+    main.emit(Op::SetProp, &[4, 0, 0, 0]); // o.a = i
+    main.emit(Op::SetProp, &[4, 1, 1, 1]); // o.b = 3
+    main.emit(Op::LoadConst, &[5, 0]); // "a"
+    main.emit(Op::GetElem, &[6, 4, 5]); // o["a"]
+    main.emit(Op::Add, &[2, 2, 6]);
+    main.emit(Op::HasProperty, &[6, 5, 4]); // "a" in o
+    main.emit(Op::Add, &[2, 2, 6]);
+    // Template array [1, 2, 3, 4] + SetElem + GetProp .length + IteratorStep
+    main.emit(Op::NewArray, &[7]);
+    main.emit(Op::LoadInt, &[8, 1]);
+    main.emit(Op::ArrayPush, &[7, 8]);
+    main.emit(Op::LoadInt, &[8, 2]);
+    main.emit(Op::ArrayPush, &[7, 8]);
+    main.emit(Op::LoadInt, &[8, 3]);
+    main.emit(Op::ArrayPush, &[7, 8]);
+    main.emit(Op::LoadInt, &[8, 4]);
+    main.emit(Op::ArrayPush, &[7, 8]);
+    main.emit(Op::LoadInt, &[8, 0]);
+    main.emit(Op::SetElem, &[7, 8, 0]); // a[0] = i
+    main.emit(Op::GetProp, &[6, 7, 2, 2]); // a.length
+    main.emit(Op::Add, &[2, 2, 6]);
+    main.emit(Op::LoadInt, &[8, 0]);
+    main.emit(Op::IteratorStep, &[6, 7, 8, 9]);
+    main.emit(Op::Add, &[2, 2, 6]);
+    // NewCell + StoreCell
+    main.emit(Op::NewCell, &[8, 0]);
+    main.emit(Op::StoreCell, &[8, 1]);
+    // i += 1
+    main.emit(Op::LoadInt, &[8, 1]);
+    main.emit(Op::Add, &[0, 0, 8]);
+    main.emit_wide(Op::Jump, &[loop_pc]);
+    let after = main.code.len() as u32;
+    patch_jif(&mut main, jmp, after);
+    main.emit(Op::Return, &[2]);
+
+    let mut artifact = BytecodeArtifact::new(vec![main]);
+    artifact.constants = vec![
+        exact_js_vm_api::bytecode::Constant::String(b"a".to_vec()),
+        exact_js_vm_api::bytecode::Constant::String(b"b".to_vec()),
+        exact_js_vm_api::bytecode::Constant::String(b"length".to_vec()),
+    ];
+    artifact.shapes = vec![vec![]];
+    let code = Realm::verify_bytecode(&artifact.encode()).unwrap();
+
+    for variant in [exact_js_vm::VARIANT_NONE, exact_js_vm::VARIANT_SCHEDULE_11] {
+        let run = |core: Core| {
+            let mut r = Realm::new(Limits::default(), Default::default())
+                .with_core(core)
+                .with_alloc_variant(variant);
+            r.load(code.clone()).unwrap();
+            let out = r.start_call("main", &[], &[], &Shape::Number, &mut NoHost);
+            let snap = r.snapshot().unwrap();
+            let mut fork = Realm::fork(&snap)
+                .unwrap()
+                .with_core(core)
+                .with_alloc_variant(variant);
+            let out2 = fork.start_call("main", &[], &[], &Shape::Number, &mut NoHost);
+            (
+                format!("{out:?}|{out2:?}"),
+                fork.fuel_spent(),
+                fork.charged_bytes(),
+            )
+        };
+        let expected = run(Core::Safe);
+        for core in [Core::All, Core::Ptrs] {
+            assert_eq!(
+                run(core),
+                expected,
+                "miri alloc fast path mismatch core={core:?} variant={variant}"
+            );
+        }
+    }
+}
