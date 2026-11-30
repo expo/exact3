@@ -20,6 +20,7 @@ pub(crate) struct Document {
     pub sites: BTreeMap<exact_plan::NodesId, bool>,
     pub covered: bool,
     pub pattern_shell: bool,
+    pub control_activation: &'static str,
 }
 
 pub(crate) struct Edit {
@@ -177,6 +178,8 @@ fn continuation(
     } else {
         js.push_str("stamp();");
     }
+    // The source patch queues adopted controls before the continuation can take input.
+    js.push_str(document.control_activation);
     js.push_str("return ()=>{traversing='link';try{");
     js.push_str(if literal_build {
         "paint();"

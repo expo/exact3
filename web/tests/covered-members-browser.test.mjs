@@ -5,10 +5,16 @@ import { join } from 'node:path';
 import { cdpBrowser } from '../../tools/browser/launch.mjs';
 import { documentFor } from './routes-publication.mjs';
 import { fixtureReady } from './support/browser.mjs';
+import { coveredRequestDraft } from './support/covered-request.mjs';
 
 function once(source, from, to) {
   if (source.split(from).length !== 2) throw Error('Expected one covered-member probe anchor: ' + from);
   return source.replace(from, to);
+}
+
+function countDraftWrites(source) {
+  const write = 'write(1,finite(p0,"draft"));';
+  return once(source, write, 'globalThis.draftWrites=(globalThis.draftWrites??0)+1;' + write);
 }
 
 function instrument(source, eager, detail, perVisit) {
@@ -67,13 +73,20 @@ describe('covered collection membership', () => {
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
       const path = new URL(req.url).pathname;
       if (requestSite) {
-        const { root, seed, probe } = requestSite;
+        const { root, seed, probe, mutateContinuation, held, measureDraft, mode } = requestSite;
         if (path.startsWith('/regions/')) {
           const js = await Bun.file(join(root, path)).text();
-          return new Response(js.startsWith('(function(r,regionState,') ? probe(js) : seed ? seed(js) : js);
+          if (held && !held.path) {
+            held.path = path;
+            held.requested.resolve();
+            await held.reply.promise;
+          }
+          return new Response(js.startsWith('(function(r,regionState,')
+            ? probe(mutateContinuation(js)) : seed ? seed(js) : measureDraft ? countDraftWrites(js) : js);
         }
         const table = await Bun.file(join(root, 'routes.json')).json();
-        return new Response(probe(await Bun.file(join(root, documentFor(table, path).document)).text()),
+        const html = await Bun.file(join(root, documentFor(table, path).document)).text();
+        return new Response(probe(mode === 'dev' && measureDraft ? countDraftWrites(html) : html),
           { headers: { 'content-type': 'text/html' } });
       }
       if (path.startsWith('/rows/')) {
@@ -94,7 +107,7 @@ describe('covered collection membership', () => {
     if (temp) rmSync(temp, { recursive: true, force: true });
   });
 
-  async function page(mode, size, run, { fixture = 'members', counted = false, eager = false, first = 0, mutate = s => s, requestSeed, perVisit = false } = {}) {
+  async function page(mode, size, run, { fixture = 'members', counted = false, eager = false, first = 0, mutate = s => s, requestSeed, mutateContinuation = s => s, measureDraft = false, perVisit = false } = {}) {
     rows = Array.from({ length: size }, (_, id) => first + id);
     requests = 0;
     const name = fixture + '-' + mode;
@@ -103,7 +116,7 @@ describe('covered collection membership', () => {
     const withChunks = fixture.startsWith('member-request');
     const replacing = fixture === 'member-replace';
     const hasResource = fixture === 'member-selector-array' || !selector && !owned && !withChunks && !replacing && !fixture.startsWith('member-gates');
-    requestSite = withChunks ? { root: join(temp ?? process.env.EXACT_TURN_CASES, name), seed: requestSeed, probe: source => counted && source.includes('function scopeCovered(') ? instrument(source, eager, false, perVisit) : source } : null;
+    requestSite = withChunks ? { root: join(temp ?? process.env.EXACT_TURN_CASES, name), seed: requestSeed, mutateContinuation, measureDraft, mode, probe: source => counted && source.includes('function scopeCovered(') ? instrument(source, eager, false, perVisit) : source } : null;
     served = readFileSync(join(temp ?? process.env.EXACT_TURN_CASES, name + '.html'), 'utf8');
     if (hasResource) served = once(served, 'https://covered.example/rows/', new URL('/rows/', server.url).href);
     const shared = /^member-(?:draft-)?(shared|routed|deep-|leaf)/.test(fixture);
@@ -158,6 +171,7 @@ describe('covered collection membership', () => {
       expect(await evaluate('errors')).toEqual(requestSeed ? ['Uncaught ReferenceError: routeMemberTable0 is not defined'] : []);
       return result;
     } finally {
+      requestSite?.held?.reply.resolve();
       delayed?.reply.resolve();
       delayed = undefined;
       browser.cdp.listeners.splice(browser.cdp.listeners.indexOf(observe), 1);
@@ -361,36 +375,22 @@ describe('covered collection membership', () => {
     }
   }, 30000);
 
-  for (const mode of modes) for (const fixture of ['member-request', 'member-request-group']) {
-    test(mode + ' request chunks keep covered rows current across a gate flip (' + fixture + ')', async () => {
-      await page(mode, 0, async (evaluate, send) => {
-        const goto = async (id, path) => {
-          await evaluate(`click('${id}')`);
-          await fixtureReady({ evaluate }, path, `errors.length>0 ||
-            (location.pathname==='${path}' && get('route')?.textContent==='${id}')`);
-          expect(await evaluate('errors')).toEqual([]);
-        };
-        await evaluate("click('increment')");
-        expect(await evaluate("get('count').textContent")).toBe('1');
-        await goto('home', '/home');
-        if (mode === 'release') {
-          expect(await evaluate("performance.getEntriesByType('resource').filter(entry=>new URL(entry.name).pathname.startsWith('/regions/')).length"))
-            .toBeGreaterThanOrEqual(2);
-        }
-        await goto('detail', '/detail');
-        expect(await evaluate("get('detail-row').textContent")).toBe('Detail row');
-        await goto('away', '/away');
-        expect(await evaluate("!!get('detail-row')?.closest('[inert]')")).toBe(true);
-        await evaluate("get('draft').focus()");
-        await send('Input.insertText', { text: 'k' });
-        await fixtureReady({ evaluate }, 'draft', "get('edited').textContent==='k'");
-        await evaluate("click('toggle')");
-        await goto('detail', '/detail');
-        expect(await evaluate("[!!get('detail-row'),get('nested-row').textContent]"))
-          .toEqual([false, 'Nested row']);
-        await goto('away', '/away');
-        expect(await evaluate("get('draft').value")).toBe('k');
-      }, { fixture });
+  for (const fixture of ['member-request', 'member-request-group']) {
+    const journey = (mode, { during = false, measureDraft = false, mutateContinuation } = {}) => page(mode, 0, (evaluate, send) =>
+      coveredRequestDraft(mode, evaluate, send, () => requestSite.held = {
+        requested: Promise.withResolvers(), reply: Promise.withResolvers(),
+      }, { during, measureDraft }), { fixture, mutateContinuation, measureDraft });
+    for (const mode of modes) {
+      test(mode + ' keeps the draft across covered request navigation (' + fixture + ')', () => journey(mode), 30000);
+      test(mode + ' keeps the later draft across request navigation (' + fixture + ')', async () => {
+        await journey(mode, { during: true });
+        await journey(mode, { during: true, measureDraft: true });
+      }, 30000);
+    }
+    test('release detects a request continuation without control activation (' + fixture + ')', async () => {
+      const mutateContinuation = js => once(js, 'controlActivate();return ()=>', 'return ()=>');
+      await expect(journey('release', { mutateContinuation }))
+        .rejects.toThrow('draft after the covered gate flip: expected k, received ["","k",null]');
     }, 30000);
   }
 

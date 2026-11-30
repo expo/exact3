@@ -34,6 +34,7 @@ fn seeded_final_continuation_checks_omitted_identifiers() {
             sites: BTreeMap::new(),
             covered: false,
             pattern_shell: false,
+            control_activation: "",
         };
         let result = continuation(
             &script,

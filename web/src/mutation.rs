@@ -1038,6 +1038,9 @@ pub(crate) fn script(
     page.activation_view = Some(start..activation.len());
     activation.push(';');
     if census.split_regions {
+        if early_controls && plan.facts.member_collection.get() {
+            page.region_control_activation = "controlActivate();";
+        }
         let end = activation.len() + js.len();
         if let Some(remove) = tail_remove {
             page.region_edits.push(Edit::at(

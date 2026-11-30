@@ -1209,6 +1209,7 @@ fn prepare_inner(
                         sites: page.region_sites,
                         covered: page.covered,
                         pattern_shell,
+                        control_activation: page.region_control_activation,
                     },
                 );
             }

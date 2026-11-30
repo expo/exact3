@@ -45,6 +45,7 @@ pub(crate) struct Page {
     pub shape_data: String,
     pub control_needs: crate::control::Needs,
     pub control_hooks: Option<crate::control::Hooks>,
+    pub region_control_activation: &'static str,
     pub(crate) view_helpers: crate::expr::Helpers,
     pub viewport_activation: bool,
     pub(crate) window_baked: bool,
