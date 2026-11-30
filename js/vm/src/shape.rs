@@ -198,6 +198,17 @@ impl Shapes {
         }
         Ok(None)
     }
+    pub(crate) fn find_name_slot_unmetered(&self, mut id: ShapeId, name: &[u8]) -> Option<usize> {
+        while let Some(n) = self.node(id) {
+            if let ShapeKey::Name(candidate) = &n.key {
+                if candidate.as_ref() == name {
+                    return Some(n.count as usize * 2);
+                }
+            }
+            id = n.parent;
+        }
+        None
+    }
     /// The atom of `name`, if a live node names it.
     #[inline]
     pub(super) fn atom(&self, name: &[u8]) -> Option<u32> {

@@ -103,9 +103,13 @@ impl Realm {
         let saved = if keep { args.len() } else { 0 };
         if self.seeded(counts::Seed::ChargeAfterRefusal) {
             self.ensure_roots(args, Some(closure), |_| (count + saved) * 8 + 48)?;
-            self.spend((count / 4096) as u64)?;
+            if count >= 4096 {
+                self.spend((count / 4096) as u64)?;
+            }
         } else {
-            self.spend((count / 4096) as u64)?;
+            if count >= 4096 {
+                self.spend((count / 4096) as u64)?;
+            }
             self.ensure_roots(args, Some(closure), |_| (count + saved) * 8 + 48)?;
         }
         let base = self.regs.len();

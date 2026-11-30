@@ -1230,3 +1230,141 @@ export function run(round) {
         );
     }
 }
+
+#[test]
+fn ctor_cache_invalidations_match_safe() {
+    let cases: &[(&str, &str)] = &[
+        // 1) Plain function constructor whose `.prototype` is replaced with another object.
+        (
+            "fn_proto_replace",
+            r#"
+function F(x) { this.x = x; }
+F.prototype.tag = 1;
+export function run(round) {
+    let s = 0;
+    for (let i = 0; i < 6; i++) s += new F(i).tag;
+    const alt = { tag: 100 };
+    F.prototype = alt;
+    const o = new F(round);
+    F.prototype = { tag: 1 };
+    return s + ":" + o.tag + ":" + o.x + ":" + (Object.getPrototypeOf(o) === alt);
+}
+"#,
+        ),
+        // 2) Plain function constructor whose `.prototype` becomes a primitive (falls back to Object.prototype).
+        (
+            "fn_proto_primitive",
+            r#"
+function G(x) { this.x = x; }
+export function run(round) {
+    const orig = G.prototype;
+    for (let i = 0; i < 6; i++) new G(i);
+    G.prototype = 42;
+    const o = new G(round);
+    const isObjProto = Object.getPrototypeOf(o) === Object.prototype;
+    G.prototype = orig;
+    return isObjProto + ":" + o.x;
+}
+"#,
+        ),
+        // 3) Plain function constructor redefined via Object.defineProperty + Reflect.construct with prototype getter.
+        (
+            "fn_proto_define_and_getter",
+            r#"
+let getterHits = 0;
+const dynProto = { k: 9 };
+const dynProto2 = { k: 19 };
+export function run(round) {
+    function H(x) { this.x = x; }
+    for (let i = 0; i < 6; i++) new H(i);
+    Object.defineProperty(H, "prototype", { value: dynProto, writable: false });
+    const o1 = new H(round + 1);
+    const nt = new Proxy(function () {}, {
+        get(t, p, r) {
+            if (p === "prototype") { getterHits += 1; return dynProto2; }
+            return Reflect.get(t, p, r);
+        }
+    });
+    const o2 = Reflect.construct(H, [round + 2], nt);
+    return getterHits + ":" + o1.k + ":" + o2.k + ":" + (o1.x + o2.x);
+}
+"#,
+        ),
+        // 4) Class prototype's parent changed via Object.setPrototypeOf after cache warms.
+        (
+            "class_proto_set_parent",
+            r#"
+class K { constructor(x) { this.x = x; } }
+export function run(round) {
+    for (let i = 0; i < 6; i++) new K(i);
+    const parent = { p: 77 };
+    const orig = Object.getPrototypeOf(K.prototype);
+    Object.setPrototypeOf(K.prototype, parent);
+    const o = new K(round);
+    const pv = o.p;
+    Object.setPrototypeOf(K.prototype, orig);
+    return pv + ":" + o.x;
+}
+"#,
+        ),
+        // 5) Derived class with super(), default empty class constructor, and constructor returning custom object.
+        (
+            "derived_and_override_return",
+            r#"
+class Empty {}
+class Base { constructor(a) { this.a = a; } }
+class Child extends Base { constructor(a, b) { super(a); this.b = b; } }
+class Override { constructor(x) { this.x = x; if (x & 1) return { custom: x * 10 }; } }
+export function run(round) {
+    let s = 0;
+    for (let i = 0; i < 8; i++) {
+        const e = new Empty();
+        const c = new Child(i, i + 1);
+        const o = new Override(i + round);
+        s += (e instanceof Empty ? 1 : 0) + c.a + c.b + (o.custom ?? o.x);
+    }
+    return String(s);
+}
+"#,
+        ),
+        // 6) GC invalidating epoch between cached constructions.
+        (
+            "gc_re_warm",
+            r#"
+class Box { constructor(a, b) { this.a = a; this.b = b; } }
+export function run(round) {
+    let s = 0;
+    for (let i = 0; i < 6; i++) s += new Box(i, 1).a;
+    for (let i = 0; i < 5000; i++) { const t = { n: i }; s += t.n & 1; }
+    for (let i = 0; i < 6; i++) s += new Box(i + round, 2).b;
+    return String(s);
+}
+"#,
+        ),
+    ];
+    for &(name, src) in cases {
+        let (_, code) = compile_module(src);
+        let safe = run_lifecycle(
+            &code,
+            Core::Safe,
+            #[cfg(debug_assertions)]
+            false,
+            #[cfg(debug_assertions)]
+            None,
+        );
+        let all = run_lifecycle(
+            &code,
+            Core::All,
+            #[cfg(debug_assertions)]
+            false,
+            #[cfg(debug_assertions)]
+            None,
+        );
+        assert_eq!(all, safe, "ctor-cache invalidation case '{name}' differed");
+        let text = String::from_utf8_lossy(&safe[..safe.len().min(80)]);
+        assert!(
+            text.starts_with("OK:Str("),
+            "ctor-cache invalidation case '{name}' failed: {text}"
+        );
+    }
+}

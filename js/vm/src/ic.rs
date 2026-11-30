@@ -432,6 +432,7 @@ impl Realm {
             self.feedback.clear_prototype_slots();
             self.instance_checks.clear();
             self.keyed.clear();
+            self.ctor_cache = [classes::CtorEntry::EMPTY; 8];
         }
         self.feedback.epoch = self.feedback.epoch.wrapping_add(1);
     }
@@ -755,6 +756,7 @@ impl Realm {
         self.store_add_hit(obj, value, key, site, row)
     }
 
+    #[inline(never)]
     pub(crate) fn store_add_hit(
         &mut self,
         obj: V,
@@ -1214,9 +1216,11 @@ mod tests {
                 mega: false,
             }],
         );
+        r.ctor_cache[0].class = V::int(1);
         r.feedback.epoch = u32::MAX;
         r.invalidate_prototypes();
         assert_eq!(r.feedback.epoch, 0);
         assert_eq!(r.feedback.functions[&0][0].add[0].old_shape_word, V::HOLE);
+        assert_eq!(r.ctor_cache[0].class, V::HOLE);
     }
 }

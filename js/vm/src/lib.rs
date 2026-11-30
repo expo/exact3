@@ -357,6 +357,7 @@ pub struct Realm {
     core: raw::Core,
     dispatch_loop: fn(&mut Realm, usize, &mut dyn Host) -> Run<V>,
     call_cache: Option<Box<[(V, u64, u32); 64]>>,
+    ctor_cache: [classes::CtorEntry; 8],
     typeof_cache: [(V, u64); 8],
     cut_trace: Option<Vec<CutFrame>>,
 }
@@ -487,6 +488,7 @@ impl Realm {
             core: raw::Core::All,
             dispatch_loop: raw::dispatch_all,
             call_cache: None,
+            ctor_cache: [classes::CtorEntry::EMPTY; 8],
             typeof_cache: [(V::HOLE, 0); 8],
             cut_trace: None,
         })

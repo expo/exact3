@@ -278,6 +278,77 @@ fn push_copy_call(
     realm.frame(callee_func, target, &stack[..argc], dest)
 }
 
+#[inline(never)]
+fn try_fast_ctor_return(
+    realm: &mut Realm,
+    boundary: usize,
+    ret_val: V,
+) -> Option<(u32, usize, V, usize, usize)> {
+    let depth = realm.frames.len();
+    if depth <= boundary + 1
+        || realm.special_return()
+        || realm.resumptions.last().is_some_and(|&(d, _)| d == depth)
+        || !realm.constructors.last().is_some_and(|c| c.depth == depth)
+    {
+        return None;
+    }
+    let c = realm.constructors.pop().unwrap();
+    let ret = if ret_val.is_object() {
+        ret_val
+    } else {
+        c.receiver
+    };
+    let popped = realm.frames.pop().unwrap();
+    let (pbase, ptop) = (popped.base(), popped.top as usize);
+    realm.regs.truncate(ptop);
+    if pbase < ptop && !realm.seeded(counts::Seed::StaleCallArgument) {
+        realm.regs[pbase..ptop].fill(V::UNDEFINED);
+    }
+    let caller = realm.frames.last().unwrap();
+    let caller_base = caller.base();
+    if popped.dest != call::DISCARD {
+        realm.regs[caller_base + popped.dest as usize] = ret;
+    }
+    let floor = (boundary + 1).max(realm.special_depth());
+    Some((
+        caller.func,
+        caller_base,
+        caller.closure,
+        caller.pc as usize,
+        floor,
+    ))
+}
+
+#[inline(never)]
+fn try_fast_construct_call(
+    realm: &mut Realm,
+    target: V,
+    base: usize,
+    first_arg: usize,
+    argc: usize,
+    dest: u32,
+) -> Run<Option<Option<(u32, V)>>> {
+    if argc < 2
+        || !matches!(
+            target.core_operation(),
+            Some((
+                exact_js_builtins_core::Group::Global,
+                exact_js_builtins_core::Operation::Construct
+            ))
+        )
+    {
+        return Ok(None);
+    }
+    let cls = realm.regs[base + first_arg];
+    let nt = realm.regs[base + first_arg + 1];
+    let Some(entry) = realm.lookup_ctor_cache(cls, nt) else {
+        return Ok(None);
+    };
+    realm
+        .run_cached_construct_regs(entry, base, first_arg + 2, argc - 2, argc, dest)
+        .map(Some)
+}
+
 #[inline(always)]
 fn spend_raw(realm: &mut Realm, amount: u64) -> Run<()> {
     #[cfg(debug_assertions)]
@@ -332,7 +403,7 @@ pub(super) fn run<
             let mut code_base = body.code.as_ptr();
             let mut ip = ops::code_ptr_seek(code_base, f.pc as usize);
             let mut fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
-            let fast_return_floor = (boundary + 1).max(realm.special_depth());
+            let mut fast_return_floor = (boundary + 1).max(realm.special_depth());
             let mut frame_mem_budget = usize::MAX;
             let mut rem = realm.remaining;
             let mut entry_rem = rem;
@@ -618,6 +689,23 @@ pub(super) fn run<
                             }
                             continue;
                         }
+                    } else if let Some((cf, cbase, cclosure, cpc, floor)) =
+                        try_fast_ctor_return(realm, boundary, fp.get(word.a()))
+                    {
+                        func = cf;
+                        base = cbase;
+                        closure = cclosure;
+                        fast_return_floor = floor;
+                        frame_mem_budget = usize::MAX;
+                        body = if FETCH {
+                            ops::table_get(&p.functions, func as usize)
+                        } else {
+                            &p.functions[func as usize]
+                        };
+                        code_base = body.code.as_ptr();
+                        ip = ops::code_ptr_seek(code_base, cpc);
+                        fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                        continue;
                     }
                 } else if opcode == dispatch::CALL_WINDOWED && body.windows && !call_seeded {
                     let target = fp.get(word.b());
@@ -782,17 +870,21 @@ pub(super) fn run<
                 {
                     let argc = ((word.0 >> 44) as u8 as usize)
                         + usize::from(opcode == dispatch::CALL_WINDOWED);
+                    let target = fp.get(word.b());
                     if argc <= 9 {
-                        let target = fp.get(word.b());
                         let resolved = if target == last_closure {
                             Some((last_func, last_body))
-                        } else if let Some((cf, cb)) =
-                            resolve_closure_call::<FETCH, VALUE, OBJECT>(realm, &p, target)
-                        {
-                            last_closure = target;
-                            last_func = cf;
-                            last_body = cb;
-                            Some((cf, cb))
+                        } else if target.handle_id(K::Closure).is_some() {
+                            if let Some((cf, cb)) =
+                                resolve_closure_call::<FETCH, VALUE, OBJECT>(realm, &p, target)
+                            {
+                                last_closure = target;
+                                last_func = cf;
+                                last_body = cb;
+                                Some((cf, cb))
+                            } else {
+                                None
+                            }
                         } else {
                             None
                         };
@@ -906,6 +998,61 @@ pub(super) fn run<
                                 }
                                 Err(e) => return Err(e),
                             }
+                        }
+                    }
+                    if opcode == dispatch::CALL && argc >= 2 && target.core_id().is_some() {
+                        let pc = ptr_diff(ip, code_base) as u32;
+                        let saved_pc = if realm.seeded(counts::Seed::FramePcOffByOne) {
+                            pc.saturating_sub(1)
+                        } else {
+                            pc
+                        };
+                        realm.frames.last_mut().unwrap().pc = saved_pc;
+                        sync_fuel!();
+                        match try_fast_construct_call(
+                            realm,
+                            target,
+                            base,
+                            word.c(),
+                            argc,
+                            word.a() as u32,
+                        ) {
+                            Ok(Some(Some((callee_func, callee_ctor)))) => {
+                                rem = realm.remaining;
+                                entry_rem = rem;
+                                frame_mem_budget = usize::MAX;
+                                fast_return_floor = fast_return_floor.max(realm.frames.len());
+                                last_closure = V::HOLE;
+                                regs_init_ptr = realm.regs.as_ptr() as usize;
+                                regs_init_len = realm.regs.len();
+                                func = callee_func;
+                                base = realm.frames.last().unwrap().base();
+                                closure = callee_ctor;
+                                body = if FETCH {
+                                    ops::table_get(&p.functions, func as usize)
+                                } else {
+                                    &p.functions[func as usize]
+                                };
+                                code_base = body.code.as_ptr();
+                                ip = code_base;
+                                fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                                continue;
+                            }
+                            Ok(Some(None)) => {
+                                rem = realm.remaining;
+                                entry_rem = rem;
+                                frame_mem_budget = usize::MAX;
+                                last_closure = V::HOLE;
+                                continue;
+                            }
+                            Ok(None) => {
+                                rem = realm.remaining;
+                                entry_rem = rem;
+                            }
+                            Err(Failure::Thrown(msg)) => {
+                                break LoopExit::Thrown(msg, pc);
+                            }
+                            Err(e) => return Err(e),
                         }
                     }
                 } else if let Some([a, key, c, site_idx]) = word.packed_operands(Op::SetProp) {

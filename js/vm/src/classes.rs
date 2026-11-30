@@ -16,6 +16,56 @@ impl DerivedFields {
     pub(super) const BYTES: usize = 24;
 }
 
+/// Cached constructor metadata for non-derived/derived `K::Class` and plain
+/// `K::Closure` constructors with no field initializer or private template.
+///
+/// Invalidation invariants:
+/// 1. Any prototype mutation (`SetProp`, `defineProperty`, `delete`,
+///    `setPrototypeOf` on a prototype) and GC bump `feedback.epoch` (and
+///    reset `ctor_cache` on `u32::MAX` wrap).
+/// 2. Shape retirement bumps `feedback.shapes_generation`.
+/// 3. For `K::Class` (`closure_own == V::HOLE`), `"prototype"` on `new_target`
+///    was verified non-writable, non-configurable own data property equal to
+///    `proto`, and `target` was verified 3-word (`bytes.len() == 24`, no
+///    initializer or private template) when non-derived.
+/// 4. For `K::Closure` (`closure_own != V::HOLE`), every hit verifies live
+///    `closure_own` shape word == `closure_own_shape` AND live inline slot
+///    word == `proto`, catching `F.prototype = ...`, `delete F.prototype`,
+///    and redefinition as an accessor or non-object.
+/// 5. Snapshot/fork/restore starts with an empty `ctor_cache`.
+#[derive(Clone, Copy)]
+pub(crate) struct CtorEntry {
+    pub(crate) class: V,
+    pub(crate) new_target: V,
+    pub(crate) proto: V,
+    pub(crate) ctor: V,
+    pub(crate) func: u32,
+    pub(crate) proto_fuel: u64,
+    pub(crate) epoch: u32,
+    pub(crate) shapes_gen: u64,
+    pub(crate) closure_own: V,
+    pub(crate) closure_own_shape: V,
+    pub(crate) closure_proto_word: u16,
+    pub(crate) is_derived: bool,
+}
+
+impl CtorEntry {
+    pub(crate) const EMPTY: Self = Self {
+        class: V::HOLE,
+        new_target: V::HOLE,
+        proto: V::HOLE,
+        ctor: V::HOLE,
+        func: u32::MAX,
+        proto_fuel: 0,
+        epoch: 0,
+        shapes_gen: 0,
+        closure_own: V::HOLE,
+        closure_own_shape: V::HOLE,
+        closure_proto_word: 0,
+        is_derived: false,
+    };
+}
+
 impl Realm {
     /// Defines on `object`, in order, the fields layout `layout` names, with
     /// the values in the registers from `first` (LLP 1189 §12.5). An ordinary
@@ -124,6 +174,7 @@ impl Realm {
                     return Err(type_error());
                 }
                 self.state.heap.set_word(object, 3, key)?;
+                self.invalidate_prototypes();
                 Ok(object)
             }
             Op::PublicField => {
@@ -257,6 +308,7 @@ impl Realm {
                 if template == V::UNDEFINED {
                     let bag = self.empty_object()?;
                     self.state.heap.set_word(owner, 4, bag)?;
+                    self.invalidate_prototypes();
                     bag
                 } else {
                     template
@@ -588,6 +640,312 @@ impl Realm {
         Ok(object)
     }
 
+    #[inline(always)]
+    fn ctor_cache_slot(target: V, new_target: V) -> usize {
+        ((target.bits() ^ new_target.bits().rotate_left(13)) as usize) & 7
+    }
+
+    #[inline]
+    pub(crate) fn lookup_ctor_cache(&self, target: V, new_target: V) -> Option<CtorEntry> {
+        #[cfg(debug_assertions)]
+        if self.seeded(counts::Seed::InstanceRead)
+            || self.seeded(counts::Seed::OrdinaryStorage)
+            || self.seeded(counts::Seed::FrameCopy)
+            || self.seeded(counts::Seed::ClosureRead)
+            || self.seeded(counts::Seed::FieldDefine)
+            || self.seeded(counts::Seed::FieldLookup)
+            || self.seeded(counts::Seed::ChargeAfterRefusal)
+            || self.seeded(counts::Seed::StaleCallArgument)
+            || self.seeded(counts::Seed::FieldBeforeCharge)
+            || self.seeded(counts::Seed::ShapeReusedAcrossClasses)
+        {
+            return None;
+        }
+        let entry = self.ctor_cache[Self::ctor_cache_slot(target, new_target)];
+        if entry.class != target
+            || entry.new_target != new_target
+            || entry.epoch != self.feedback.epoch
+            || entry.shapes_gen != self.feedback.shapes_generation
+        {
+            return None;
+        }
+        if entry.closure_own != V::HOLE {
+            let bytes = self
+                .state
+                .heap
+                .record_bytes(entry.closure_own, K::Object)
+                .ok()?;
+            if heap::word_at(bytes, 0).ok()? != entry.closure_own_shape
+                || heap::word_at(bytes, entry.closure_proto_word as usize).ok()? != entry.proto
+            {
+                return None;
+            }
+        }
+        Some(entry)
+    }
+
+    fn remember_ctor_cache(
+        &mut self,
+        target: V,
+        new_target: V,
+        derived: bool,
+        ctor: V,
+        proto: V,
+        proto_fuel: u64,
+    ) {
+        let epoch = self.feedback.epoch;
+        let shapes_gen = self.feedback.shapes_generation;
+        if target.handle_id(K::Class).is_some() {
+            if derived {
+                if ctor.handle_id(K::Closure).is_none() || new_target.handle_id(K::Class).is_none()
+                {
+                    return;
+                }
+                let Ok(func) = self.function(ctor) else {
+                    return;
+                };
+                let slot = Self::ctor_cache_slot(target, new_target);
+                self.ctor_cache[slot] = CtorEntry {
+                    class: target,
+                    new_target,
+                    proto: V::HOLE,
+                    ctor,
+                    func,
+                    proto_fuel: 0,
+                    epoch,
+                    shapes_gen,
+                    closure_own: V::HOLE,
+                    closure_own_shape: V::HOLE,
+                    closure_proto_word: 0,
+                    is_derived: true,
+                };
+                return;
+            }
+            // Non-derived class: require no field initializer (word 3) and no
+            // private template (word 4), and non-writable, non-configurable own
+            // `"prototype"` data property on `new_target` equal to `proto`.
+            let Ok(bytes) = self.state.heap.record_bytes(target, K::Class) else {
+                return;
+            };
+            let plain_class = bytes.len() == 24
+                || (bytes.len() == 40
+                    && heap::word_at(bytes, 3).ok() == Some(V::UNDEFINED)
+                    && heap::word_at(bytes, 4).ok() == Some(V::UNDEFINED));
+            if !plain_class {
+                return;
+            }
+            if new_target.handle_id(K::Class).is_none() {
+                return;
+            }
+            let Ok(nt_own) = self.own_object(new_target) else {
+                return;
+            };
+            if nt_own.handle_id(K::Object).is_none() {
+                return;
+            }
+            let Ok(shape) = self.object_shape(nt_own) else {
+                return;
+            };
+            if shape == shape::DICTIONARY {
+                return;
+            }
+            let Some(prop_slot) = self
+                .state
+                .shapes
+                .find_name_slot_unmetered(shape, b"prototype")
+            else {
+                return;
+            };
+            if self.flags(nt_own, Some(prop_slot), 7) & (WRITE | CONFIGURE) != 0 {
+                return;
+            }
+            let Ok(val) = self.slot_value(nt_own, prop_slot) else {
+                return;
+            };
+            if val != proto || self.kind_matches(val, K::Getter) || !proto.is_object() {
+                return;
+            }
+            let func = if ctor == V::UNDEFINED {
+                u32::MAX
+            } else {
+                let Ok(func) = self.function(ctor) else {
+                    return;
+                };
+                func
+            };
+            let slot = Self::ctor_cache_slot(target, new_target);
+            self.ctor_cache[slot] = CtorEntry {
+                class: target,
+                new_target,
+                proto,
+                ctor,
+                func,
+                proto_fuel,
+                epoch,
+                shapes_gen,
+                closure_own: V::HOLE,
+                closure_own_shape: V::HOLE,
+                closure_proto_word: 0,
+                is_derived: false,
+            };
+        } else if !derived
+            && target == new_target
+            && target.handle_id(K::Closure).is_some()
+            && proto.is_object()
+        {
+            let Ok(func) = self.function(target) else {
+                return;
+            };
+            let Ok(own) = self.own_object(target) else {
+                return;
+            };
+            if own.handle_id(K::Object).is_none() {
+                return;
+            }
+            let Ok(shape) = self.object_shape(own) else {
+                return;
+            };
+            if shape == shape::DICTIONARY {
+                return;
+            }
+            let Some(prop_slot) = self
+                .state
+                .shapes
+                .find_name_slot_unmetered(shape, b"prototype")
+            else {
+                return;
+            };
+            let word_idx = prop_slot / 2;
+            if word_idx == 0 || word_idx > shape::INLINE {
+                return;
+            }
+            let Ok(own_bytes) = self.state.heap.record_bytes(own, K::Object) else {
+                return;
+            };
+            if heap::word_at(own_bytes, word_idx).ok() != Some(proto)
+                || self.kind_matches(proto, K::Getter)
+            {
+                return;
+            }
+            let slot = Self::ctor_cache_slot(target, new_target);
+            self.ctor_cache[slot] = CtorEntry {
+                class: target,
+                new_target,
+                proto,
+                ctor: target,
+                func,
+                proto_fuel,
+                epoch,
+                shapes_gen,
+                closure_own: own,
+                closure_own_shape: V::number(f64::from(shape.0)),
+                closure_proto_word: word_idx as u16,
+                is_derived: false,
+            };
+        }
+    }
+
+    /// Runs a cached constructor call from caller registers `base + arg_start`
+    /// (`ctor_argc` arguments, `raw_argc` total args passed to `\0construct`).
+    /// Returns `Ok(Some((func, ctor)))` when a constructor frame was pushed,
+    /// or `Ok(None)` when a default empty constructor wrote `receiver` directly.
+    pub(crate) fn run_cached_construct_regs(
+        &mut self,
+        entry: CtorEntry,
+        base: usize,
+        arg_start: usize,
+        ctor_argc: usize,
+        raw_argc: usize,
+        dest: u32,
+    ) -> Run<Option<(u32, V)>> {
+        self.count_call(counts::NATIVE);
+        #[cfg(debug_assertions)]
+        self.executed
+            .insert(((Group::Global as u32) << 16) | Op::Construct as u32);
+        self.spend(raw_argc as u64)?;
+        if entry.proto_fuel != 0 {
+            self.spend(entry.proto_fuel)?;
+        }
+        self.check_frame_limit()?;
+        let receiver = if entry.is_derived {
+            V::UNDEFINED
+        } else {
+            let own = self.empty_object()?;
+            self.record(K::Instance, &[own, entry.proto], None)?
+        };
+        if entry.ctor == V::UNDEFINED {
+            if dest != call::DISCARD {
+                self.regs[base + dest as usize] = receiver;
+            }
+            return Ok(None);
+        }
+        let mut stack = [V::UNDEFINED; 9];
+        let mut heap = Vec::new();
+        let argv: &[V] = if ctor_argc < stack.len() {
+            stack[0] = receiver;
+            let from = base + arg_start;
+            stack[1..1 + ctor_argc].copy_from_slice(&self.regs[from..from + ctor_argc]);
+            &stack[..1 + ctor_argc]
+        } else {
+            let from = base + arg_start;
+            heap.reserve_exact(ctor_argc + 1);
+            heap.push(receiver);
+            heap.extend_from_slice(&self.regs[from..from + ctor_argc]);
+            &heap
+        };
+        self.constructor_frame_known(
+            entry.ctor,
+            entry.func,
+            entry.new_target,
+            receiver,
+            argv,
+            dest,
+        )?;
+        Ok(Some((entry.func, entry.ctor)))
+    }
+
+    fn run_cached_construct_slice(
+        &mut self,
+        entry: CtorEntry,
+        args: &[V],
+        dest: u32,
+    ) -> Run<Option<V>> {
+        if entry.proto_fuel != 0 {
+            self.spend(entry.proto_fuel)?;
+        }
+        self.check_frame_limit()?;
+        let receiver = if entry.is_derived {
+            V::UNDEFINED
+        } else {
+            let own = self.empty_object()?;
+            self.record(K::Instance, &[own, entry.proto], None)?
+        };
+        if entry.ctor == V::UNDEFINED {
+            return Ok(Some(receiver));
+        }
+        let mut stack = [V::UNDEFINED; 9];
+        let mut heap = Vec::new();
+        let argv: &[V] = if args.len() < stack.len() {
+            stack[0] = receiver;
+            stack[1..1 + args.len()].copy_from_slice(args);
+            &stack[..1 + args.len()]
+        } else {
+            heap.reserve_exact(args.len() + 1);
+            heap.push(receiver);
+            heap.extend_from_slice(args);
+            &heap
+        };
+        self.constructor_frame_known(
+            entry.ctor,
+            entry.func,
+            entry.new_target,
+            receiver,
+            argv,
+            dest,
+        )?;
+        Ok(None)
+    }
+
     pub(super) fn dispatch_constructor(
         &mut self,
         mut target: V,
@@ -596,6 +954,9 @@ impl Realm {
         dest: u32,
         host: &mut dyn Host,
     ) -> Run<Option<V>> {
+        if let Some(entry) = self.lookup_ctor_cache(target, new_target) {
+            return self.run_cached_construct_slice(entry, args, dest);
+        }
         let mut owned: Option<Vec<V>> = None;
         let mut classes = Vec::new();
         loop {
@@ -623,6 +984,7 @@ impl Realm {
             break;
         }
         let count = classes.len();
+        let allow_cache = owned.is_none() && classes.is_empty();
         let fields = if classes.is_empty() {
             None
         } else {
@@ -635,7 +997,8 @@ impl Realm {
             })
         };
         let final_args = owned.as_deref().unwrap_or(args);
-        let outcome = self.construct_leaf(target, new_target, final_args, dest, host)?;
+        let outcome =
+            self.construct_leaf(target, new_target, final_args, dest, allow_cache, host)?;
         self.continue_derived_fields(fields, outcome, dest)
     }
 
@@ -650,6 +1013,7 @@ impl Realm {
         new_target: V,
         args: &[V],
         dest: u32,
+        allow_cache: bool,
         host: &mut dyn Host,
     ) -> Run<Option<V>> {
         self.require_constructor(target)?;
@@ -666,13 +1030,17 @@ impl Realm {
                 .map(Some);
         }
         self.check_frame_limit()?;
-        let receiver = if derived {
-            V::UNDEFINED
+        let before_epoch = self.feedback.epoch;
+        let before_gen = self.feedback.shapes_generation;
+        let (receiver, proto, proto_fuel) = if derived {
+            (V::UNDEFINED, V::HOLE, 0u64)
         } else {
+            let before_fuel = self.state.fuel;
             let prototype = self.constructor_prototype(new_target, host)?;
+            let proto_fuel = self.state.fuel - before_fuel;
             let object = self.instance(prototype)?;
             self.root(object)?;
-            object
+            (object, prototype, proto_fuel)
         };
         if class && !derived {
             let init = self.prepare_initializer(target, receiver)?;
@@ -690,6 +1058,12 @@ impl Realm {
                 self.initializer_frame(init, receiver, dest, action)?;
                 return Ok(None);
             }
+        }
+        if allow_cache
+            && self.feedback.epoch == before_epoch
+            && self.feedback.shapes_generation == before_gen
+        {
+            self.remember_ctor_cache(target, new_target, derived, ctor, proto, proto_fuel);
         }
         if ctor == V::UNDEFINED {
             return Ok(Some(receiver));
@@ -732,6 +1106,29 @@ impl Realm {
         Ok(result)
     }
 
+    fn constructor_frame_known(
+        &mut self,
+        ctor: V,
+        func: u32,
+        new_target: V,
+        receiver: V,
+        argv: &[V],
+        dest: u32,
+    ) -> Run<()> {
+        self.ensure_roots(argv, Some(new_target), |_| 24)?;
+        self.constructors.push(Construction {
+            depth: self.frames.len() + 1,
+            target: new_target,
+            receiver,
+        });
+        self.count_call(counts::ORDINARY);
+        let result = self.frame(func, ctor, argv, dest);
+        if result.is_err() {
+            self.constructors.pop();
+        }
+        result
+    }
+
     pub(super) fn constructor_frame(
         &mut self,
         ctor: V,
@@ -753,17 +1150,6 @@ impl Realm {
             &heap
         };
         let func = self.function(ctor)?;
-        self.ensure_roots(argv, Some(new_target), |_| 24)?;
-        self.constructors.push(Construction {
-            depth: self.frames.len() + 1,
-            target: new_target,
-            receiver,
-        });
-        self.count_call(counts::ORDINARY);
-        let result = self.frame(func, ctor, argv, dest);
-        if result.is_err() {
-            self.constructors.pop();
-        }
-        result
+        self.constructor_frame_known(ctor, func, new_target, receiver, argv, dest)
     }
 }
