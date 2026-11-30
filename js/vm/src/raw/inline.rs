@@ -77,9 +77,27 @@ pub(super) struct InlineReadsRaw<'a> {
     generation: u64,
     epoch: u32,
     record: Option<InlineRecordRaw<'a>>,
-    turn_strings: Option<(&'a [(V, u64)], u64)>,
     #[cfg(debug_assertions)]
     seeds: (bool, bool, bool, bool, bool, bool, bool),
+}
+
+#[inline(always)]
+pub(super) fn inline_constant<const FETCH: bool>(
+    word: Word,
+    constants: &[Literal],
+    strings: &[(V, u64)],
+    generation: u64,
+) -> Option<(usize, V, u64)> {
+    let (dest, index) = word.immediate_operands(Op::LoadConst)?;
+    let Literal::String(bytes) = fetch_const::<FETCH>(constants, index as usize) else {
+        return None;
+    };
+    let &(value, made) = if FETCH {
+        ops::table_get(strings, index as usize)
+    } else {
+        strings.get(index as usize)?
+    };
+    (made == generation).then_some((dest as usize, value, bytes.len() as u64))
 }
 
 impl<'a> InlineReadsRaw<'a> {
@@ -90,7 +108,6 @@ impl<'a> InlineReadsRaw<'a> {
         object_proto: V,
         feedback: &'a mut Feedback,
         row: u32,
-        turn_strings: Option<(&'a [(V, u64)], u64)>,
         #[cfg(debug_assertions)] seeds: (bool, bool, bool, bool, bool, bool, bool),
     ) -> Self {
         Self {
@@ -104,27 +121,7 @@ impl<'a> InlineReadsRaw<'a> {
             generation: feedback.shapes_generation,
             epoch: feedback.epoch,
             record: None,
-            turn_strings,
         }
-    }
-
-    #[inline(always)]
-    pub(super) fn constant<const FETCH: bool>(
-        &self,
-        word: Word,
-        constants: &[Literal],
-    ) -> Option<(usize, V, u64)> {
-        let (dest, index) = word.immediate_operands(Op::LoadConst)?;
-        let Literal::String(bytes) = fetch_const::<FETCH>(constants, index as usize) else {
-            return None;
-        };
-        let (strings, generation) = self.turn_strings?;
-        let &(value, made) = if FETCH {
-            ops::table_get(strings, index as usize)
-        } else {
-            strings.get(index as usize)?
-        };
-        (made == generation).then_some((dest as usize, value, bytes.len() as u64))
     }
 
     #[inline]

@@ -353,6 +353,7 @@ pub struct Realm {
     launch_evaluation: bool,
     core: raw::Core,
     dispatch_loop: fn(&mut Realm, usize, &mut dyn Host) -> Run<V>,
+    call_cache: Option<Box<[(V, u64, u32); 64]>>,
     cut_trace: Option<Vec<CutFrame>>,
 }
 impl State {
@@ -479,6 +480,7 @@ impl Realm {
             launch_evaluation: false,
             core: raw::Core::All,
             dispatch_loop: raw::dispatch_all,
+            call_cache: None,
             cut_trace: None,
         })
     }
