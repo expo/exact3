@@ -1011,7 +1011,9 @@ dependencies = [
 name = "exact-collection-api"
 version = "0.1.0"
 dependencies = [
+ "exact-collection",
  "exact-store-api",
+ "exact-store-memory",
  "sha2 0.10.9",
 ]
 

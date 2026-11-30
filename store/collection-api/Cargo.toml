@@ -8,3 +8,7 @@ publish = false
 [dependencies]
 exact-store-api = { path = "../api" }
 sha2 = { version = "0.10.9", default-features = false }
+
+[dev-dependencies]
+exact-collection = { path = "../collection" }
+exact-store-memory = { path = "../memory" }

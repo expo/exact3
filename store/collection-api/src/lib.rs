@@ -7,6 +7,7 @@ mod apart;
 mod descriptor;
 #[doc(hidden)]
 pub mod ordered;
+pub mod origin;
 mod records;
 mod schema;
 mod validate;
