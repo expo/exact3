@@ -297,7 +297,7 @@ impl Menu {
         m
     }
 
-    /// Two adds with distinct titles and a draw that always gives the same key.
+    /// Two adds with distinct titles and a remove, all using the same key.
     pub fn repeated_add_key() -> Menu {
         let mut m = Menu::lean();
         m.draw = |_, _| b"a1".to_vec();
@@ -312,6 +312,12 @@ impl Menu {
                 )
             })
             .into();
+        m.intents.push((
+            Intent::Remove {
+                key: b"a1".to_vec(),
+            },
+            vec![],
+        ));
         m.others.clear();
         m.held = 1;
         m

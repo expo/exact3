@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-use exact_collection_api::Refusal as CollectionRefusal;
+use exact_collection_api::{Collection, Descriptor, Projection, Refusal as CollectionRefusal};
 use exact_store_api::{Durability, Epoch, Refusal as StoreRefusal, StoreDirectory};
 use exact_store_file_host::NativeDirectory;
 use exact_store_sqlite::SqliteDirectory;
@@ -15,7 +15,7 @@ use exact_sync_api::{
 };
 use exact_sync_client::notes;
 use exact_sync_device::Error;
-use exact_sync_writer::{Held, Posted, Refused, Reply, Work, Writer};
+use exact_sync_writer::{Held, Partition, Posted, Refused, Reply, Work, Writer};
 
 use super::{native, partition, root, step, Call, LostCommit, Observed};
 
@@ -532,6 +532,86 @@ fn native_binding_refusal_precedes_claiming_the_directory() {
         Err(Refused::Binding)
     ));
     assert_eq!(image(root.path()), before);
+}
+
+const ASCENDING_KEY: Projection = Projection {
+    field: 1,
+    descending: false,
+};
+const ASCENDING_TITLE: Projection = Projection {
+    field: 2,
+    descending: false,
+};
+
+fn refuse_notes_binding(primary: &[u32], order: &[Projection]) {
+    let root = root();
+    let path = root.path().join("notes");
+    let collections = [
+        Collection {
+            primary,
+            order,
+            ..super::CATALOG.collections[0]
+        },
+        Collection {
+            ..super::CATALOG.collections[1]
+        },
+    ];
+    let catalog = Descriptor {
+        collections: &collections,
+        ..super::CATALOG
+    };
+    let settings = Partition {
+        catalog: &catalog,
+        ..partition(1)
+    };
+    match Writer::<_, ()>::launch(native(), &path, settings) {
+        Ok(_) => panic!("writer launched with an unsupported Notes binding"),
+        Err(error) => assert_eq!(error, Refused::Binding),
+    }
+    assert!(!path.exists());
+}
+
+#[test]
+fn native_notes_binding_refuses_no_order() {
+    refuse_notes_binding(&[1], &[]);
+}
+
+#[test]
+fn native_notes_binding_refuses_descending_key_order() {
+    refuse_notes_binding(
+        &[1],
+        &[Projection {
+            descending: true,
+            ..ASCENDING_KEY
+        }],
+    );
+}
+
+#[test]
+fn native_notes_binding_refuses_another_field_first() {
+    let body = Projection {
+        field: 3,
+        descending: false,
+    };
+    refuse_notes_binding(&[1], &[ASCENDING_TITLE, body, ASCENDING_KEY]);
+}
+
+#[test]
+fn native_notes_binding_refuses_another_field_after_the_key() {
+    refuse_notes_binding(&[1], &[ASCENDING_KEY, ASCENDING_TITLE]);
+}
+
+#[test]
+fn native_notes_binding_refuses_a_two_field_primary_key() {
+    refuse_notes_binding(&[1, 2], &[ASCENDING_KEY]);
+}
+
+#[test]
+fn native_notes_binding_launches_with_the_ascending_key() {
+    let root = root();
+    let writer =
+        Writer::<_, ()>::launch(native(), &root.path().join("notes"), partition(1)).unwrap();
+    assert_eq!(writer.availability(), Availability::Opened);
 }
 
 #[test]

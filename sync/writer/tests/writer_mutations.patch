@@ -1216,3 +1216,17 @@ diff --git a/sync/writer/src/lib.rs b/sync/writer/src/lib.rs
                      self.session.recover_after_fence();
                  }
 # END M71_certify_the_active_call_during_recovery
+
+# BEGIN M72_admit_unsupported_notes_order native_notes_binding_
+diff --git a/sync/writer/src/lib.rs b/sync/writer/src/lib.rs
+--- a/sync/writer/src/lib.rs
++++ b/sync/writer/src/lib.rs
+@@ -508,7 +508,6 @@
+         if !fits_table(note_table, notes, &[Scalar::Text; 3])
+             || !fits_table(draft_table, drafts, &[Scalar::Bytes; 2])
+             || note_table.prefix_len != 0
+-            || !matches!(note_table.order, [order] if !order.descending && note_table.primary == [order.field])
+         {
+             return Err(Refused::Binding);
+         }
+# END M72_admit_unsupported_notes_order

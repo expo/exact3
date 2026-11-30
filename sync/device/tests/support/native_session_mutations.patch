@@ -119,3 +119,27 @@
              return Err(Error::EntryLimit);
          }
 # END NormalizeUnknownReasonAtLoad
+
+# BEGIN LowercaseLoadedAddKey native::native_session::native_session_reopens_a_pending_add_with_its_exact_key
+diff --git a/sync/api/src/records.rs b/sync/api/src/records.rs
+--- a/sync/api/src/records.rs
++++ b/sync/api/src/records.rs
+@@ -40,7 +40,16 @@
+ }
+
+ pub fn decode_pending(bytes: &[u8]) -> Result<Vec<u8>, RecordError> {
+-    read(bytes, |input| input.operation())
++    read(bytes, |input| {
++        let mut operation = input.operation()?;
++        if let [0, high, low, rest @ ..] = operation.as_mut_slice() {
++            let length = usize::from(u16::from_be_bytes([*high, *low]));
++            if let Some(key) = rest.get_mut(..length) {
++                key.make_ascii_lowercase();
++            }
++        }
++        Ok(operation)
++    })
+ }
+
+ pub fn encode_kept(kept: &Kept) -> Vec<u8> {
+# END LowercaseLoadedAddKey

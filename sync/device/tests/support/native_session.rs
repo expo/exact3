@@ -828,6 +828,59 @@ fn native_session_reopens_with_the_key_given_to_add() {
 }
 
 #[test]
+fn native_session_reopens_a_pending_add_with_its_exact_key() {
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let path = root.path().join("store");
+    let native = Rc::new(NativeDirectory::new(PARTITION, Default::default()));
+    drop(native.create(&path, PARTITION, 1).unwrap());
+    let calls = Rc::new(NativeCalls::default());
+    let (mut host, blank) = open(&native, &path, &calls);
+    certify(&mut host, &blank, &calls);
+
+    let key = b"A\0\xc3\xa9Z".to_vec();
+    let intent = Intent::Add {
+        key: key.clone(),
+        title: b"first".to_vec(),
+    };
+    assert_eq!(
+        host.write(&intent, &[]),
+        Written::Saved {
+            handle: handle(1),
+            key: Some(key.clone()),
+        }
+    );
+    let (_, operation) = caller_operation(&intent);
+    let saved = [exact_sync_api::Write {
+        handle: handle(1),
+        operation: operation.clone(),
+        refused: None,
+    }];
+    assert_eq!(host.writes().unwrap(), saved);
+    drop(host);
+
+    let (mut reopened, loaded) = open(&native, &path, &calls);
+    certify(&mut reopened, &loaded, &calls);
+    assert_eq!(
+        reopened.writes().unwrap(),
+        saved,
+        "reopened pending operation"
+    );
+    assert_eq!(
+        reopened.window().unwrap(),
+        [ViewRow {
+            key,
+            row: wire::encode_row(b"first", b""),
+            pending: true,
+        }]
+    );
+    let request = reopened.request().unwrap();
+    assert_eq!(
+        wire::decode_request(&request, LIMITS.run).unwrap().ops,
+        [operation]
+    );
+}
+
+#[test]
 fn native_session_reopens_with_unknown_refusal() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("store");

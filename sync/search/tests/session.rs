@@ -527,11 +527,73 @@ fn reason_zero_survives_relaunch_and_can_be_dismissed() {
     assert_eq!(owner.writes().unwrap(), kept);
 
     let mut owner = open(owner.into_port());
+    assert!(
+        owner.first_view().unwrap().is_empty(),
+        "the first view after reopening must exclude the kept refusal"
+    );
     assert_eq!(owner.certify(), Ok(1));
     assert_eq!(owner.writes().unwrap(), kept);
     assert_eq!(owner.dismiss(handle, &[]), Ok(()));
     assert_eq!(owner.poll(handle), Ok(Poll::Settled));
     assert!(owner.writes().unwrap().is_empty());
+
+    let mut owner = open(owner.into_port());
+    assert!(owner.first_view().unwrap().is_empty());
+    assert_eq!(owner.certify(), Ok(1));
+    assert!(owner.writes().unwrap().is_empty());
+}
+
+#[test]
+fn a_kept_title_refusal_does_not_reserve_the_add_key() {
+    let mut host = open(&DrivenPort::default());
+    let mut server = server();
+    let key = b"k".to_vec();
+    let long_title = Intent::Add {
+        key: key.clone(),
+        title: vec![b't'; 65],
+    };
+    let (_, operation) = caller_operation(&long_title);
+    let kept = [exact_sync_api::Write {
+        handle: handle(1),
+        refused: Some(1),
+        operation,
+    }];
+    assert_eq!(
+        host.write(&long_title, &[]),
+        Written::Saved {
+            handle: handle(1),
+            key: Some(key.clone())
+        }
+    );
+    let reply = server.request(&host.request().unwrap());
+    assert_eq!(host.install(&reply), Installed::Installed);
+    assert_eq!(host.writes().unwrap(), kept);
+    assert!(host.window().unwrap().is_empty());
+
+    let valid = Intent::Add {
+        key: key.clone(),
+        title: b"valid".to_vec(),
+    };
+    assert_eq!(
+        host.write(&valid, &[]),
+        Written::Saved {
+            handle: handle(2),
+            key: Some(key.clone())
+        }
+    );
+    let reply = server.request(&host.request().unwrap());
+    assert_eq!(host.install(&reply), Installed::Installed);
+    assert_eq!(host.poll(handle(2)), Some(Ok(Poll::Settled)));
+    let confirmed = [exact_sync_api::ViewRow {
+        key,
+        row: wire::encode_row(b"valid", b""),
+        pending: false,
+    }];
+    assert_eq!(host.window().unwrap(), confirmed);
+    assert_eq!(host.writes().unwrap(), kept);
+    assert_eq!(host.dismiss(handle(1), &[]), Dismissed::Dismissed);
+    assert!(host.writes().unwrap().is_empty());
+    assert_eq!(host.window().unwrap(), confirmed);
 }
 
 fn matrix_fixture() -> (ModelPort, [ReplyStep; 3]) {
@@ -1213,6 +1275,62 @@ fn copied_store_stops_requests_and_keeps_existing_state_available() {
     assert!(matches!(copied.write(&add(), &[]), Written::Saved { .. }));
     assert_eq!(copied.waiting(), Some(1));
     assert_reads(&copied, &copy_port.contents().stored);
+}
+
+#[test]
+fn copied_store_mismatches_when_only_the_add_keys_differ() {
+    for first in [0, 1] {
+        let port = DrivenPort::default();
+        let original = open(&port);
+        let copy_port = DrivenPort::fork(&port.0.borrow().model);
+        let mut hosts = [original, open(&copy_port)];
+        let keys = [b"left".as_slice(), b"right".as_slice()];
+        for (host, key) in hosts.iter_mut().zip(keys) {
+            let intent = Intent::Add {
+                key: key.to_vec(),
+                title: b"same title".to_vec(),
+            };
+            assert_eq!(
+                host.write(&intent, &[]),
+                Written::Saved {
+                    handle: handle(1),
+                    key: Some(key.to_vec())
+                }
+            );
+        }
+
+        let mut server = server();
+        let reply = server.request(&hosts[first].request().unwrap());
+        assert_eq!(hosts[first].install(&reply), Installed::Installed);
+        assert_eq!(hosts[first].poll(handle(1)), Some(Ok(Poll::Settled)));
+        assert_eq!(
+            hosts[first].window().unwrap(),
+            [exact_sync_api::ViewRow {
+                key: keys[first].to_vec(),
+                row: wire::encode_row(b"same title", b""),
+                pending: false,
+            }]
+        );
+
+        let other = &mut hosts[1 - first];
+        let reply = server.request(&other.request().unwrap());
+        assert!(matches!(
+            wire::decode_reply(&reply, LIMITS.rows, LIMITS.kept),
+            Reply::Response(response) if response.kind == wire::MISMATCH
+        ));
+        assert_eq!(other.install(&reply), Installed::CopiedStore);
+        assert_eq!(other.stopped(), Stopped::CopiedStore);
+        assert_eq!(other.request(), None);
+        assert_eq!(other.poll(handle(1)), Some(Ok(Poll::Pending)));
+        assert_eq!(
+            other.window().unwrap(),
+            [exact_sync_api::ViewRow {
+                key: keys[1 - first].to_vec(),
+                row: wire::encode_row(b"same title", b""),
+                pending: true,
+            }]
+        );
+    }
 }
 
 #[test]

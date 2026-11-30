@@ -173,7 +173,7 @@ pub struct Answer<C> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Held {
     /// The issued handle includes the installation and write number. The key is
-    /// present when the operation makes a row.
+    /// present for an add, even if the add makes no row.
     Write {
         handle: Handle,
         key: Option<Vec<u8>>,
@@ -508,6 +508,7 @@ impl Partition<'_> {
         if !fits_table(note_table, notes, &[Scalar::Text; 3])
             || !fits_table(draft_table, drafts, &[Scalar::Bytes; 2])
             || note_table.prefix_len != 0
+            || !matches!(note_table.order, [order] if !order.descending && note_table.primary == [order.field])
         {
             return Err(Refused::Binding);
         }

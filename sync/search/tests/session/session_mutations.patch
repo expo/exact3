@@ -533,3 +533,26 @@ diff --git a/sync/client/src/core.rs b/sync/client/src/core.rs
          }
          Some(Batch {
 # END RefuseReasonZeroDismissal
+
+# BEGIN ReplayReasonZeroInFirstView reason_zero_survives_relaunch_and_can_be_dismissed
+diff --git a/sync/api/src/owner.rs b/sync/api/src/owner.rs
+--- a/sync/api/src/owner.rs
++++ b/sync/api/src/owner.rs
+@@ -225,7 +225,15 @@
+
+     pub fn first_view(&self) -> Result<Vec<ViewRow>, CallError<P::Error>> {
+         self.check(false)?;
+-        Ok(self.calls.run(|| C::window(&self.stored, self.limits)))
++        Ok(self.calls.run(|| {
++            let mut stored = (*self.stored).clone();
++            for (&number, kept) in &self.stored.kept {
++                if kept.reason == 0 {
++                    stored.pending.insert(number, kept.operation.clone());
++                }
++            }
++            C::window(&stored, self.limits)
++        }))
+     }
+
+     pub fn certify(&mut self) -> Result<u64, CallError<P::Error, WrongPeer>> {
+# END ReplayReasonZeroInFirstView

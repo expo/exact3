@@ -123,3 +123,40 @@ diff --git a/sync/api/src/owner.rs b/sync/api/src/owner.rs
                  self.lost = true;
                  Err(CallError::Store(error))
 # END G-B02_take_the_busy_write_number
+
+# BEGIN LowercaseSavedAddKey add_preserves_every_key_byte_for_later_writes
+diff --git a/sync/client/src/notes.rs b/sync/client/src/notes.rs
+--- a/sync/client/src/notes.rs
++++ b/sync/client/src/notes.rs
+@@ -11,7 +11,8 @@
+ pub fn encode_saved(intent: &Intent) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+     let bytes = match intent {
+         Intent::Add { key, title } => {
+-            return Some((operation(0, key, Some(title))?, Some(key.clone())));
++            let operation = operation(0, &key.to_ascii_lowercase(), Some(title))?;
++            return Some((operation, Some(key.clone())));
+         }
+         Intent::Replace { key, title } => operation(1, key, Some(title)),
+         Intent::Remove { key } => operation(2, key, None),
+# END LowercaseSavedAddKey
+
+# BEGIN FoldAddChecksConfirmedRows fold_adds_a_key_removed_earlier_in_the_pending_run
+diff --git a/sync/client/src/core.rs b/sync/client/src/core.rs
+--- a/sync/client/src/core.rs
++++ b/sync/client/src/core.rs
+@@ -138,6 +138,14 @@
+     fn window(stored: &Stored, limits: Limits) -> Vec<ViewRow> {
+         let mut rows = stored.confirmed.clone();
+         for operation in stored.pending.values() {
++            let mut reader = wire::Reader::new(operation);
++            if reader.byte() == Some(0)
++                && reader
++                    .text(1, wire::KEY_BYTES)
++                    .is_some_and(|key| stored.confirmed.contains_key(key))
++            {
++                continue;
++            }
+             notes::lay(&mut rows, operation, limits.rows);
+         }
+         rows.into_iter()
+# END FoldAddChecksConfirmedRows

@@ -4022,7 +4022,7 @@ seeded = "cargo test -p exact-sync-search seeded_"
 interface = "sync/search/src/lib.rs"
 # The search of LLP 1203.000 §3.7: every small history of a client, a server and a store, judged by P1 to P11.
 ceiling = 5947
-grow = [[133, "A key given by the caller with its repeated-key menu and promise (95), and a busy fate on a menu of its own with what the judge holds through it (38)"]]
+grow = [[133, "A key given by the caller with its repeated-key menu and promise (95), and a busy fate on a menu of its own with what the judge holds through it (38)"], [17, "A seeded client that saves another title under the key given, and a remove in the repeated-key menu"]]
 
 [[piece]]
 path = "sync/device"
@@ -4042,7 +4042,7 @@ seeded = "cargo test -p exact-sync-writer"
 interface = "sync/writer/src/lib.rs"
 # A synced partition's one writer (LLP 1203.000 §6.1).
 ceiling = 535
-grow = [[34, "A bound on the slices one step runs after a busy commit, the refusal of an idle slice shown to the host, retirement that is only ever set, and answer types that admit later fields"], [41, "One unit a step: a call refused as busy kept active across steps, its slices bounded, and a definite answer when a slice costs the writer its store"]]
+grow = [[34, "A bound on the slices one step runs after a busy commit, the refusal of an idle slice shown to the host, retirement that is only ever set, and answer types that admit later fields"], [41, "One unit a step: a call refused as busy kept active across steps, its slices bounded, and a definite answer when a slice costs the writer its store"], [1, "Launch refuses a notes table not ordered by its key alone"]]
 
 [[piece]]
 path = "sync/door"
