@@ -47,6 +47,21 @@ pub(super) fn dense_element<'a, const VALUE: bool>(
     (v != V::HOLE).then_some(v)
 }
 
+#[inline(always)]
+pub(super) fn key_value(heap: &Heap, receiver: V, hit: crate::keyed::OwnKey) -> Option<V> {
+    let own = if let Some(id) = receiver.handle_id(K::Instance) {
+        ops::word_read_unchecked(ops::entry_bytes_unchecked(heap, id), 0)
+    } else {
+        receiver
+    };
+    let bytes = ops::entry_bytes_unchecked(heap, own.handle_id(K::Object)?);
+    if ops::word_read_unchecked(bytes, 0) != hit.shape {
+        return None;
+    }
+    let value = ops::word_read_unchecked(bytes, hit.index);
+    (value != V::UNDEFINED && value.handle_id(K::Getter).is_none()).then_some(value)
+}
+
 struct InlineRecordRaw<'a> {
     receiver: V,
     prototype: Option<V>,

@@ -942,6 +942,28 @@ pub(super) fn run<
                             }
                         }
                     }
+                } else if OBJECT
+                    && opcode == dispatch::GET_ELEM
+                    && !realm.seeded(counts::Seed::KeyedWalk)
+                {
+                    let obj = fp.get(word.b());
+                    let key = fp.get(word.c());
+                    if let Some(hit) = realm.keyed.own(key, realm.string_generation) {
+                        if let Some(value) = super::inline::key_value(&realm.state.heap, obj, hit) {
+                            if frame_mem_budget == usize::MAX {
+                                frame_mem_budget = realm.frame_mem_budget();
+                            }
+                            let stack = realm.regs.len() * 8 + realm.frames.len() * 48;
+                            if stack.saturating_add(8) <= frame_mem_budget && hit.fuel <= rem {
+                                realm.reservations = realm.reservations.wrapping_add(1);
+                                #[cfg(debug_assertions)]
+                                counts::bump(&realm.state.counts.keyed_hits, 1);
+                                rem -= hit.fuel;
+                                fp.set(word.a(), value);
+                                continue;
+                            }
+                        }
+                    }
                 } else if let Some([a, key, c, site_idx]) = word.packed_operands(Op::SetProp) {
                     sync_fuel!();
                     let obj = fp.get(a as usize);

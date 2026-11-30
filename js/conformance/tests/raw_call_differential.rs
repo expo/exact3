@@ -792,10 +792,11 @@ fn every_heap_limit_with_live_frames_and_registers_matches_safe() {
     // so live heap genuinely grows well past base_charge even after GC frees bootstrap dead data.
     let src = r#"
 class Pair { constructor(a, b, tail) { this.a = a; this.b = b; this.tail = tail; this.buf = [a, b, a + b, a * b]; } }
+function field(o,k){return o[k]}
 function rec(n, acc) {
     const p = new Pair(n, n + 1, acc);
     if (n === 0) return p.a + p.b;
-    return p.b + rec(n - 1, p);
+    return field(p,"b") + rec(n - 1, p);
 }
 export function main() { return rec(160, null); }
 "#;

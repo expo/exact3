@@ -44,7 +44,19 @@ const EMPTY: Entry = Entry {
 };
 
 #[derive(Default)]
-pub(crate) struct Keyed(Box<[Entry]>);
+pub(crate) struct Keyed {
+    walks: Box<[Entry]>,
+    own: [Option<OwnKey>; 16],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct OwnKey {
+    key: V,
+    generation: u64,
+    pub(super) shape: V,
+    pub(super) index: usize,
+    pub(super) fuel: u64,
+}
 
 impl Keyed {
     fn place(shape: u32, key: u64) -> usize {
@@ -52,18 +64,35 @@ impl Keyed {
         (word.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - ENTRIES.trailing_zeros())) as usize
     }
     fn get(&self, shape: u32, key: u64) -> Option<Entry> {
-        let entry = *self.0.get(Self::place(shape, key))?;
+        let entry = *self.walks.get(Self::place(shape, key))?;
         (entry.shape == shape && entry.key == key).then_some(entry)
     }
     fn put(&mut self, entry: Entry) {
-        if self.0.is_empty() {
-            self.0 = vec![EMPTY; ENTRIES].into_boxed_slice();
+        if self.walks.is_empty() {
+            self.walks = vec![EMPTY; ENTRIES].into_boxed_slice();
         }
-        self.0[Self::place(entry.shape, entry.key)] = entry;
+        self.walks[Self::place(entry.shape, entry.key)] = entry;
+    }
+    fn remember_own(&mut self, key: V, generation: u64, entry: Entry) {
+        if entry.proto == V::UNDEFINED && entry.offset / 2 <= shape::INLINE {
+            self.own[(key.bits() as usize) & 15] = Some(OwnKey {
+                key,
+                generation,
+                shape: V::number(f64::from(entry.shape)),
+                index: entry.offset / 2,
+                fuel: entry.fuel,
+            });
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn own(&self, key: V, generation: u64) -> Option<OwnKey> {
+        self.own[(key.bits() as usize) & 15].filter(|e| e.key == key && e.generation == generation)
     }
     /// Forgets every read: shape or atom identities are about to be reused.
     pub(crate) fn clear(&mut self) {
-        self.0.fill(EMPTY);
+        self.walks.fill(EMPTY);
+        self.own.fill(None);
     }
 }
 
@@ -111,6 +140,7 @@ impl Realm {
             return Ok(None);
         };
         let owner = if entry.proto == V::UNDEFINED {
+            self.keyed.remember_own(key, self.string_generation, entry);
             own
         } else {
             let unguarded = self.seeded(counts::Seed::KeyedUnguarded);
@@ -179,7 +209,9 @@ impl Realm {
         let found = |storage: V| place.filter(|&(holder, _)| holder == storage);
         if let Some((_, offset)) = found(own) {
             if !self.is_view(own) {
-                self.keyed.put(entry(V::UNDEFINED, V::NULL, offset, 0));
+                let entry = entry(V::UNDEFINED, V::NULL, offset, 0);
+                self.keyed.put(entry);
+                self.keyed.remember_own(key, self.string_generation, entry);
             }
             return Ok(());
         }

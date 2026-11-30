@@ -368,6 +368,16 @@ export function run(round) {
     return String(total);
 }
 "#,
+        r#"
+const symbol=Symbol('x'), obj={x:3,[symbol]:5};
+function read(o,k){return o[k]}
+export function run(round){
+    let n=0;
+    for(let i=0;i<3;i++)n+=read(obj,'x')+read(obj,symbol);
+    obj.x=round;
+    return String(n);
+}
+"#,
     ];
 
     for (idx, src) in programs.iter().enumerate() {
@@ -613,6 +623,13 @@ export function run(round){
     if(i===7)delete left.f;
     if(i===9)Object.setPrototypeOf(right,{f(v){return v+8}});
     sum+=method(i&1?left:right,3);
+  }
+  const sym=Symbol('slot'),other=Symbol('slot'),aKey='k'.repeat(257);
+  const keyed={x:2,[sym]:3,[other]:4,[aKey]:5}, inherited={x:9};
+  for(let i=0;i<10;i++){
+    if(i===4){delete keyed.x;Object.setPrototypeOf(keyed,inherited)}
+    if(i===6)Object.defineProperty(keyed,sym,{get(){return 8}});
+    for(const k of ['x',sym,other,aKey])sum+=element(keyed,k);
   }
   const a=[1,2,3], t=new Uint8Array(3);
   for(const k of [-1,-0,0,1,2,3,4,0.5,NaN,4294967295]){
