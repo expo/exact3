@@ -591,7 +591,7 @@ fn only_numeric_literals_leave_a_loop() {
 export function step(n) {
     let reads=0, conversions=0, s=0;
     const o={get bound(){ reads++; return {valueOf(){ conversions++; return n; }}; }};
-    for(let i=0;i<o.bound;i++) { s+=i*3; }
+    for(let i=0;i<o.bound;i++) { s+=i*3; if ((i & 7) === 7) break; }
     return [s,reads,conversions].join("/");
 }"#;
     let module = exact_js_syntax::parse(source, Mode::Module, &Default::default()).unwrap();
@@ -606,7 +606,7 @@ export function step(n) {
                     _ => None,
                 }
             })?;
-            Some(range.any(|pc| matches!(g.sites[pc], Site::Charged(i) if i.op == super::Op::LoadInt && [1,3].contains(&i.args[1]))))
+            Some(range.any(|pc| matches!(g.sites[pc], Site::Charged(i) if i.op == super::Op::LoadInt && [1,3,7].contains(&i.args[1]))))
         }).expect("counted loop")
     };
     assert!(loop_loads(

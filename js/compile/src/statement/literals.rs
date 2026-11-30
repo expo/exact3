@@ -79,6 +79,13 @@ fn statement(stmt: &Stmt, out: &mut Vec<u64>, budget: &mut usize) {
     *budget -= 1;
     match &stmt.kind {
         StmtKind::Expr(x) => expression(x, out, budget),
+        StmtKind::If(test, yes, no) => {
+            expression(test, out, budget);
+            statement(yes, out, budget);
+            if let Some(no) = no {
+                statement(no, out, budget);
+            }
+        }
         StmtKind::Block(stmts) => {
             for s in stmts.iter().take(*budget) {
                 statement(s, out, budget);
