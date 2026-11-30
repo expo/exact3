@@ -854,6 +854,8 @@ mod literal_tests;
 #[cfg(test)]
 mod loop_differential;
 #[cfg(test)]
+mod words_differential;
+#[cfg(test)]
 mod relocation_tests;
 #[cfg(test)]
 mod scratch_tests;
