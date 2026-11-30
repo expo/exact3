@@ -452,13 +452,18 @@ pub enum Seed {
     /// A read site's remembered entry and the span's remembered reads miss,
     /// so every named read and store takes the general path's walk.
     SiteMiss,
+    /// Runs the safe reference interpreter in place of the unchecked core.
+    SafeCore,
 }
 
 impl super::Realm {
     /// Development only: sends `site` down its general path.
     #[cfg(debug_assertions)]
     pub fn seed(&mut self, site: Seed) {
-        self.seeds |= 1 << site as u64
+        self.seeds |= 1 << site as u64;
+        if site == Seed::SafeCore {
+            self.set_core(crate::Core::Safe);
+        }
     }
 
     #[inline(always)]

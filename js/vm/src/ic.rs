@@ -16,19 +16,19 @@ pub struct IcStats {
     pub inline_reads: u64,
 }
 #[derive(Clone, Copy)]
-struct Slot {
-    shape: ShapeId,
-    shape_word: V,
-    shapes_generation: u64,
-    key: u32,
-    offset: usize,
-    prototype: Option<(V, V, u64)>,
-    fuel: u64,
+pub(crate) struct Slot {
+    pub(crate) shape: ShapeId,
+    pub(crate) shape_word: V,
+    pub(crate) shapes_generation: u64,
+    pub(crate) key: u32,
+    pub(crate) offset: usize,
+    pub(crate) prototype: Option<(V, V, u64)>,
+    pub(crate) fuel: u64,
 }
 #[derive(Default)]
-struct Site {
-    entries: Vec<Slot>,
-    mega: bool,
+pub(crate) struct Site {
+    pub(crate) entries: Vec<Slot>,
+    pub(crate) mega: bool,
 }
 /// Each function's feedback sites, by its site row (its index among the
 /// functions that have sites), so the table never holds a row for a
@@ -36,9 +36,9 @@ struct Site {
 /// empty list. The dispatcher reads it at every re-entry of its inner loop,
 /// so it is indexed rather than searched.
 #[derive(Default)]
-struct FunctionSites(Vec<Vec<Site>>);
+pub(crate) struct FunctionSites(Vec<Vec<Site>>);
 impl FunctionSites {
-    fn get(&self, func: &u32) -> Option<&Vec<Site>> {
+    pub(crate) fn get(&self, func: &u32) -> Option<&Vec<Site>> {
         self.0.get(*func as usize).filter(|sites| !sites.is_empty())
     }
     fn get_mut(&mut self, func: &u32) -> Option<&mut Vec<Site>> {
@@ -80,11 +80,11 @@ impl core::ops::Index<&u32> for FunctionSites {
 }
 #[derive(Default)]
 pub(crate) struct Feedback {
-    functions: FunctionSites,
-    mega: BTreeMap<(ShapeId, u32), Slot>,
+    pub(crate) functions: FunctionSites,
+    pub(crate) mega: BTreeMap<(ShapeId, u32), Slot>,
     pub stats: IcStats,
     pub epoch: u32,
-    shapes_generation: u64,
+    pub(crate) shapes_generation: u64,
 }
 impl Feedback {
     pub(crate) fn for_shapes(shapes_generation: u64) -> Self {
@@ -157,13 +157,13 @@ impl<'a> InlineRecord<'a> {
     }
 }
 
-fn word_at(bytes: &[u8], index: usize) -> Option<V> {
+pub(crate) fn word_at(bytes: &[u8], index: usize) -> Option<V> {
     let word = bytes.as_chunks::<8>().0.get(index)?;
     Some(V::word(u64::from_le_bytes(*word)))
 }
 
 /// The shape word of a dictionary object.
-fn dictionary_word() -> V {
+pub(crate) fn dictionary_word() -> V {
     V::number(f64::from(DICTIONARY.0))
 }
 

@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 //! Session-owned register VM (LLP 1189).
 mod atoms;
 mod bytecode;
@@ -83,6 +83,8 @@ mod module_namespace;
 mod promise_any;
 mod promise_keyed;
 mod proxy;
+mod raw;
+pub use raw::Core;
 mod set_operations;
 mod verify;
 mod vm;
@@ -317,6 +319,8 @@ pub struct Realm {
     mark_stack: Vec<u32>,
     active: bool,
     launch_evaluation: bool,
+    core: raw::Core,
+    dispatch_loop: fn(&mut Realm, usize, &mut dyn Host) -> Run<V>,
 }
 impl State {
     /// What a clone of this state holds besides its pages and large blocks.
@@ -440,7 +444,20 @@ impl Realm {
             mark_stack: Vec::with_capacity(reserve),
             active: false,
             launch_evaluation: false,
+            core: raw::Core::All,
+            dispatch_loop: raw::dispatch_all,
         })
+    }
+    pub fn core(&self) -> raw::Core {
+        self.core
+    }
+    pub fn set_core(&mut self, core: raw::Core) {
+        self.core = core;
+        self.dispatch_loop = raw::dispatch_for(core);
+    }
+    pub fn with_core(mut self, core: raw::Core) -> Self {
+        self.set_core(core);
+        self
     }
     fn charged(&self) -> usize {
         self.state.charge().saturating_add(

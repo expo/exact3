@@ -227,6 +227,10 @@ impl Realm {
     }
 
     fn dispatch(&mut self, boundary: usize, host: &mut dyn Host) -> Run<V> {
+        (self.dispatch_loop)(self, boundary, host)
+    }
+
+    pub(crate) fn dispatch_safe(&mut self, boundary: usize, host: &mut dyn Host) -> Run<V> {
         let p = self.program()?;
         loop {
             let f = self.frames.last().unwrap();
@@ -397,7 +401,7 @@ impl Realm {
             }
         }
     }
-    fn special_return(&self) -> bool {
+    pub(crate) fn special_return(&self) -> bool {
         let depth = self.frames.len();
         self.pause.is_some()
             || self.deliveries.last().is_some_and(|(at, _)| *at == depth)
@@ -408,7 +412,7 @@ impl Realm {
             || self.frames.last().unwrap().iterator_result()
     }
 
-    fn constructor_result(&self, value: V) -> V {
+    pub(crate) fn constructor_result(&self, value: V) -> V {
         match self.constructors.last() {
             Some(entry) if self.frames.len() == entry.depth && !value.is_object() => entry.receiver,
             _ => value,
@@ -416,7 +420,11 @@ impl Realm {
     }
 
     #[cold]
-    fn return_segment(&mut self, segment: Segment, host: &mut dyn Host) -> Run<(u32, Option<V>)> {
+    pub(crate) fn return_segment(
+        &mut self,
+        segment: Segment,
+        host: &mut dyn Host,
+    ) -> Run<(u32, Option<V>)> {
         let delivery = self.take_delivery();
         let fields = self.take_derived_fields();
         let scratch = self.roots.len();
@@ -487,7 +495,7 @@ impl Realm {
     }
 
     #[cold]
-    fn unwind_throw(
+    pub(crate) fn unwind_throw(
         &mut self,
         program: &verify::Program,
         boundary: usize,
@@ -680,7 +688,11 @@ impl Realm {
         Ok(v)
     }
     #[inline(never)]
-    fn execute(&mut self, inst: verify::Instruction, host: &mut dyn Host) -> Run<Control> {
+    pub(crate) fn execute(
+        &mut self,
+        inst: verify::Instruction,
+        host: &mut dyn Host,
+    ) -> Run<Control> {
         use Op::*;
         let [a, b, c, d, e] = inst.args;
         let f = self.frames.last().unwrap();
@@ -1035,7 +1047,7 @@ impl Realm {
 
 /// Whether the turn's string constants answer as `constant_string` would,
 /// without refreshing them.
-fn state_strings_current(realm: &Realm) -> bool {
+pub(crate) fn state_strings_current(realm: &Realm) -> bool {
     realm.fuel_version() >= 6
         && !realm.seeded(counts::Seed::ConstantStrings)
         && !realm.constant_strings_stale

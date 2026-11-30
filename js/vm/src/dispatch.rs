@@ -9,8 +9,8 @@ use exact_js_vm_api::bytecode::Op;
 
 macro_rules! opcode {
     ($($linear:ident => $linear_id:ident),+; $($end:ident => $end_id:ident),+) => {
-        $(const $linear_id: u8 = Op::$linear as u8;)+
-        $(const $end_id: u8 = Op::$end as u8;)+
+        $(pub(crate) const $linear_id: u8 = Op::$linear as u8;)+
+        $(pub(crate) const $end_id: u8 = Op::$end as u8;)+
         /// One load per instruction, whatever the opcodes' values.
         const LINEAR: [bool; 256] = {
             let mut table = [false; 256];
@@ -88,17 +88,17 @@ const SPAN_CASES: [bool; 256] = {
     table[LOAD_CONST as usize] = true;
     table
 };
-const WIDE: u8 = u8::MAX;
+pub(crate) const WIDE: u8 = u8::MAX;
 const REDUCTION: u8 = WIDE - 1;
 const OPERAND_MASK: u64 = 0xfff;
 const SPAN_SHIFT: u32 = 52;
 const MAX_SPAN: u64 = 1024;
 
 #[derive(Clone, Copy)]
-pub(super) struct Word(u64);
+pub(crate) struct Word(pub(crate) u64);
 impl Word {
-    #[cfg(debug_assertions)]
-    pub(super) fn opcode(self) -> u8 {
+    #[inline(always)]
+    pub(crate) fn opcode(self) -> u8 {
         self.0 as u8
     }
     pub(super) fn reduction(index: usize) -> Self {
@@ -227,16 +227,20 @@ impl Word {
         (self.0 as u8 == op as u8).then(|| (self.a() as u32, self.imm()))
     }
 
-    fn imm(self) -> u32 {
+    #[inline(always)]
+    pub(crate) fn imm(self) -> u32 {
         (self.0 >> 20) as u32
     }
-    fn a(self) -> usize {
+    #[inline(always)]
+    pub(crate) fn a(self) -> usize {
         ((self.0 >> 8) & OPERAND_MASK) as usize
     }
-    fn b(self) -> usize {
+    #[inline(always)]
+    pub(crate) fn b(self) -> usize {
         ((self.0 >> 20) & OPERAND_MASK) as usize
     }
-    fn c(self) -> usize {
+    #[inline(always)]
+    pub(crate) fn c(self) -> usize {
         ((self.0 >> 32) & OPERAND_MASK) as usize
     }
 
@@ -400,14 +404,14 @@ impl Word {
 
 /// Word `i` of a record of `kind`, or `None` for the general path to refuse.
 #[inline(always)]
-fn record_word(heap: &Heap, v: V, kind: K, i: usize) -> Option<V> {
+pub(crate) fn record_word(heap: &Heap, v: V, kind: K, i: usize) -> Option<V> {
     heap::word_at(heap.record_bytes(v, kind).ok()?, i).ok()
 }
 
 /// A value's truth when no record need be read: a string's length and a
 /// BigInt's value are left to the general path.
 #[inline(always)]
-fn truthy(v: V) -> Option<bool> {
+pub(crate) fn truthy(v: V) -> Option<bool> {
     if let Some(test) = v.as_bool() {
         return Some(test);
     }
@@ -439,7 +443,7 @@ pub(super) fn bitwise(opcode: u8, x: f64, y: f64) -> V {
 /// Loose equality where it agrees with strict equality or one side is
 /// `null` or `undefined`; every conversion is left to the general path.
 #[inline(always)]
-fn loosely_equal(x: V, y: V) -> Option<bool> {
+pub(crate) fn loosely_equal(x: V, y: V) -> Option<bool> {
     if strictly_equal(x, y)? {
         return Some(true);
     }
@@ -453,7 +457,7 @@ fn loosely_equal(x: V, y: V) -> Option<bool> {
 /// Strict equality when no record need be read: two distinct strings or two
 /// distinct BigInts are compared, and metered, on the general path.
 #[inline(always)]
-fn strictly_equal(x: V, y: V) -> Option<bool> {
+pub(crate) fn strictly_equal(x: V, y: V) -> Option<bool> {
     if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
         return Some(a == b);
     }

@@ -161,6 +161,11 @@ pub(super) fn package_realm(units: u32) -> Realm {
             &exact_js_regexp::RegExp
         });
     }
+    if let Ok(name) = std::env::var("EXACT_JS_CORE") {
+        let core = exact_js_vm::Core::from_name(&name)
+            .unwrap_or_else(|| panic!("unknown EXACT_JS_CORE: {name}"));
+        r.set_core(core);
+    }
     r
 }
 
