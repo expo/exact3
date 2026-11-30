@@ -48,7 +48,17 @@ impl Realm {
         key: Key<'_>,
         host: &mut dyn Host,
     ) -> Run<bool> {
-        match self.lookup_until_proxy(object, key)? {
+        let before = self.state.fuel;
+        let reservations = self.reservations;
+        let (found, _, place) = self.lookup_walk::<false>(object, key)?;
+        if self.core == crate::Core::All && reservations == self.reservations {
+            if let (Key::Word(key), Some((owner, offset)), Lookup::Ordinary(Some(_))) =
+                (key, place, &found)
+            {
+                self.remember_present(object, key, owner, offset, self.state.fuel - before);
+            }
+        }
+        match found {
             Lookup::Exotic(proxy) => {
                 let key = self.key_value(key)?;
                 self.proxy_has(proxy, key, host)

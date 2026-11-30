@@ -942,12 +942,15 @@ pub(super) fn run<
                         }
                     }
                 } else if OBJECT
-                    && opcode == dispatch::GET_ELEM
+                    && (opcode == dispatch::GET_ELEM || opcode == Op::HasProperty as u8)
                     && !realm.seeded(counts::Seed::KeyedWalk)
                     && !realm.seeded(counts::Seed::KeyBytes)
                 {
-                    let obj = fp.get(word.b());
-                    let key = fp.get(word.c());
+                    let presence = opcode == Op::HasProperty as u8;
+                    let (mut obj, mut key) = (fp.get(word.b()), fp.get(word.c()));
+                    if presence {
+                        std::mem::swap(&mut obj, &mut key);
+                    }
                     if let Some(hit) = realm.keyed.own(key, realm.string_generation) {
                         if let Some(value) = super::inline::key_value(&realm.state.heap, obj, hit) {
                             if frame_mem_budget == usize::MAX {
@@ -959,7 +962,7 @@ pub(super) fn run<
                                 #[cfg(debug_assertions)]
                                 counts::bump(&realm.state.counts.keyed_hits, 1);
                                 rem -= hit.fuel;
-                                fp.set(word.a(), value);
+                                fp.set(word.a(), if presence { V::bool(true) } else { value });
                                 continue;
                             }
                         }

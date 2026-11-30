@@ -73,14 +73,14 @@ impl Keyed {
         }
         self.walks[Self::place(entry.shape, entry.key)] = entry;
     }
-    fn remember_own(&mut self, key: V, generation: u64, entry: Entry) {
-        if entry.proto == V::UNDEFINED && entry.offset / 2 <= shape::INLINE {
+    fn remember_own(&mut self, key: V, generation: u64, shape: u32, offset: usize, fuel: u64) {
+        if offset / 2 <= shape::INLINE {
             self.own[(key.bits() as usize) & 15] = Some(OwnKey {
                 key,
                 generation,
-                shape: V::number(f64::from(entry.shape)),
-                index: entry.offset / 2,
-                fuel: entry.fuel,
+                shape: V::number(f64::from(shape)),
+                index: offset / 2,
+                fuel,
             });
         }
     }
@@ -97,6 +97,35 @@ impl Keyed {
 }
 
 impl Realm {
+    pub(super) fn remember_present(
+        &mut self,
+        object: V,
+        key: V,
+        owner: V,
+        offset: usize,
+        fuel: u64,
+    ) {
+        // A later computed read can reuse this slot. Its admission must not
+        // install the realm's prototype or import a view field.
+        if self.state.object_proto == V::NULL
+            || offset / 2 > shape::INLINE
+            || object != owner
+            || self.is_view(owner)
+            || object.handle_id(K::Object).is_none()
+            || (key.handle_id(K::String).is_none() && key.handle_id(K::Symbol).is_none())
+        {
+            return;
+        }
+        let Ok(shape) = self.object_shape(owner) else {
+            return;
+        };
+        if shape == DICTIONARY {
+            return;
+        }
+        self.keyed
+            .remember_own(key, self.string_generation, shape.0, offset, fuel);
+    }
+
     /// A computed key's identity: a symbol's value word, or a string's atom.
     fn keyed_id(&self, key: V) -> Option<u64> {
         if key.handle_id(K::Symbol).is_some() {
@@ -140,7 +169,13 @@ impl Realm {
             return Ok(None);
         };
         let owner = if entry.proto == V::UNDEFINED {
-            self.keyed.remember_own(key, self.string_generation, entry);
+            self.keyed.remember_own(
+                key,
+                self.string_generation,
+                entry.shape,
+                entry.offset,
+                entry.fuel,
+            );
             own
         } else {
             let unguarded = self.seeded(counts::Seed::KeyedUnguarded);
@@ -211,7 +246,13 @@ impl Realm {
             if !self.is_view(own) {
                 let entry = entry(V::UNDEFINED, V::NULL, offset, 0);
                 self.keyed.put(entry);
-                self.keyed.remember_own(key, self.string_generation, entry);
+                self.keyed.remember_own(
+                    key,
+                    self.string_generation,
+                    entry.shape,
+                    entry.offset,
+                    entry.fuel,
+                );
             }
             return Ok(());
         }
