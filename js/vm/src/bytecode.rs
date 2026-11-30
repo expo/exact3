@@ -616,7 +616,27 @@ impl Realm {
                 self.dispatch_assignment(obj, key, value, host)?;
                 return Ok(Control::Next);
             }
-            NewArray => self.record(K::Array, &[], None)?,
+            NewArray => {
+                if self.alloc_variant & VARIANT_TEMPLATE_ARRAY != 0 {
+                    let frame = self.frames.last().ok_or_else(type_error)?;
+                    let inst_pc = frame.pc.saturating_sub(1);
+                    if let Some(tpl) = program.functions[frame.func as usize]
+                        .array_templates
+                        .get(&inst_pc)
+                    {
+                        let arr = self.alloc_template_array(tpl, base)?;
+                        if let Some((tmp, val)) = tpl.last_tmp {
+                            self.regs[base + tmp as usize] = val;
+                        }
+                        self.frames.last_mut().unwrap().pc = tpl.end_pc;
+                        arr
+                    } else {
+                        self.record(K::Array, &[], None)?
+                    }
+                } else {
+                    self.record(K::Array, &[], None)?
+                }
+            }
             ArrayHole => {
                 let arr = reg(a);
                 self.push(arr, V::HOLE)?;
@@ -625,6 +645,22 @@ impl Realm {
             ArrayPush => {
                 let arr = reg(a);
                 let v = reg(b);
+                if self.alloc_variant & VARIANT_TEMPLATE_ARRAY != 0 {
+                    let frame = self.frames.last().ok_or_else(type_error)?;
+                    let inst_pc = frame.pc.saturating_sub(1);
+                    if let Some(tail) = program.functions[frame.func as usize]
+                        .array_push_tails
+                        .get(&inst_pc)
+                    {
+                        if self.push_array_tail(arr, v, tail)? {
+                            if let Some((tmp, val)) = tail.last_tmp {
+                                self.regs[base + tmp as usize] = val;
+                            }
+                            self.frames.last_mut().unwrap().pc = tail.end_pc;
+                            return Ok(Control::Next);
+                        }
+                    }
+                }
                 self.push(arr, v)?;
                 return Ok(Control::Next);
             }

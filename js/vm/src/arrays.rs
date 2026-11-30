@@ -185,6 +185,88 @@ impl Realm {
         Ok(Some(true))
     }
 
+    /// Schedule 11 V2: allocates an array literal from a verified `ArrayTemplate`
+    /// in a single heap allocation.
+    pub(crate) fn alloc_template_array(
+        &mut self,
+        tpl: &verify::ArrayTemplate,
+        base: usize,
+    ) -> Run<V> {
+        let n = tpl.items.len();
+        self.pay_work(n)?;
+        let (arr, kind) = if let Some((ref vals, kind)) = tpl.const_vals {
+            (self.record(K::Array, vals, None)?, kind)
+        } else if n <= 32 {
+            let mut buf = [V::UNDEFINED; 32];
+            let mut kind = ElementKind::PackedInt;
+            for (dst, &item) in buf[..n].iter_mut().zip(&tpl.items) {
+                let v = match item {
+                    verify::ArrayItem::Const(v) => v,
+                    verify::ArrayItem::Reg(r) => self.regs[base + r as usize],
+                };
+                kind = kind.max(ElementKind::of(v));
+                *dst = v;
+            }
+            (self.record(K::Array, &buf[..n], None)?, kind)
+        } else {
+            let mut buf = Vec::with_capacity(n);
+            let mut kind = ElementKind::PackedInt;
+            for &item in &tpl.items {
+                let v = match item {
+                    verify::ArrayItem::Const(v) => v,
+                    verify::ArrayItem::Reg(r) => self.regs[base + r as usize],
+                };
+                kind = kind.max(ElementKind::of(v));
+                buf.push(v);
+            }
+            (self.record(K::Array, &buf, None)?, kind)
+        };
+        self.state.heap.entry_mut(arr)?.elements = kind;
+        Ok(arr)
+    }
+
+    /// Schedule 11 V2: appends `first` plus a verified constant tail to dense
+    /// array `a` without per-element growth reallocations.
+    pub(crate) fn push_array_tail(
+        &mut self,
+        a: V,
+        first: V,
+        tail: &verify::ArrayPushTail,
+    ) -> Run<bool> {
+        if self.fuel_version() < 4 {
+            return Ok(false);
+        }
+        let Some(id) = a.handle_id(K::Array) else {
+            return Ok(false);
+        };
+        let old_len = match self.state.heap.entry_for(id, K::Array) {
+            Some(entry)
+                if entry.side_tables & heap::SIDE_ATTR == 0
+                    && entry.elements != ElementKind::Dictionary =>
+            {
+                self.state.heap.entry_bytes(entry)?.len() / 8
+            }
+            _ => return Ok(false),
+        };
+        let total = 1 + tail.items.len();
+        if old_len.saturating_add(total) > u32::MAX as usize {
+            return Ok(false);
+        }
+        if total <= 32 {
+            let mut buf = [V::UNDEFINED; 32];
+            buf[0] = first;
+            buf[1..total].copy_from_slice(&tail.items);
+            self.append_words(a, 0, &buf[..total])?;
+        } else {
+            self.push(a, first)?;
+            self.append_words(a, 0, &tail.items)?;
+        }
+        let new = ElementKind::of(first).max(tail.elem_kind);
+        let entry = self.state.heap.entry_mut(a)?;
+        entry.elements = entry.elements.max(new);
+        Ok(true)
+    }
+
     pub(super) fn array_set(&mut self, a: V, i: usize, value: V) -> Run<()> {
         let old = self.array_length(a)?;
         let row = a

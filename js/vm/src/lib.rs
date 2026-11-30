@@ -8,6 +8,18 @@ mod descriptors;
 mod dispatch;
 mod door;
 pub use door::Providers;
+
+/// Default allocation schedule (Schedule 10 — unchanged fuel, charge, and images).
+pub const VARIANT_NONE: u8 = 0;
+/// Schedule 11 variant V1: single-shot final-shape `new` for leaf field-init constructors.
+pub const VARIANT_FINAL_NEW: u8 = 1 << 0;
+/// Schedule 11 variant V2: single-allocation template/tail array literals.
+pub const VARIANT_TEMPLATE_ARRAY: u8 = 1 << 1;
+/// Schedule 11 variant V3: in-place reuse of generator `K::Suspended` frame records.
+pub const VARIANT_REUSE_SUSPENDED: u8 = 1 << 2;
+/// All Schedule 11 allocation variants combined (beside Schedule 10).
+pub const VARIANT_SCHEDULE_11: u8 =
+    VARIANT_FINAL_NEW | VARIANT_TEMPLATE_ARRAY | VARIANT_REUSE_SUSPENDED;
 mod enumeration;
 mod errors;
 mod functions;
@@ -360,6 +372,8 @@ pub struct Realm {
     ctor_cache: [classes::CtorEntry; 8],
     typeof_cache: [(V, u64); 8],
     cut_trace: Option<Vec<CutFrame>>,
+    /// Opt-in allocation schedule variant bitmask beside Schedule 10 (`0` = Schedule 10).
+    alloc_variant: u8,
 }
 impl State {
     /// What a clone of this state holds besides its pages and large blocks.
@@ -491,7 +505,29 @@ impl Realm {
             ctor_cache: [classes::CtorEntry::EMPTY; 8],
             typeof_cache: [(V::HOLE, 0); 8],
             cut_trace: None,
+            alloc_variant: VARIANT_NONE,
         })
+    }
+    pub fn alloc_variant(&self) -> u8 {
+        self.alloc_variant
+    }
+    pub fn set_alloc_variant(&mut self, variant: u8) {
+        self.alloc_variant = variant;
+        self.ctor_cache = [classes::CtorEntry::EMPTY; 8];
+    }
+    pub fn with_alloc_variant(mut self, variant: u8) -> Self {
+        self.set_alloc_variant(variant);
+        self
+    }
+    pub fn alloc_variant_from_name(name: &str) -> Option<u8> {
+        match name {
+            "none" | "10" => Some(VARIANT_NONE),
+            "v1" | "new" => Some(VARIANT_FINAL_NEW),
+            "v2" | "array" => Some(VARIANT_TEMPLATE_ARRAY),
+            "v3" | "gen" => Some(VARIANT_REUSE_SUSPENDED),
+            "all" | "11" => Some(VARIANT_SCHEDULE_11),
+            _ => None,
+        }
     }
     pub fn enable_cut_trace(&mut self) {
         self.cut_trace = Some(Vec::new());

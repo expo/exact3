@@ -47,6 +47,9 @@ pub(crate) struct CtorEntry {
     pub(crate) closure_own_shape: V,
     pub(crate) closure_proto_word: u16,
     pub(crate) is_derived: bool,
+    /// Schedule 11 V1: pre-resolved final shape for leaf field-init constructors
+    /// (`shape::DICTIONARY` when normal constructor execution applies).
+    pub(crate) final_shape: shape::ShapeId,
 }
 
 impl CtorEntry {
@@ -63,6 +66,7 @@ impl CtorEntry {
         closure_own_shape: V::HOLE,
         closure_proto_word: 0,
         is_derived: false,
+        final_shape: shape::DICTIONARY,
     };
 }
 
@@ -701,6 +705,129 @@ impl Realm {
         Some(entry)
     }
 
+    /// Schedule 11 V1: checks whether `proto`'s prototype chain is guarded and
+    /// free of every field name in `func`'s `CtorPlan`, and resolves the final
+    /// `ShapeId` for single-shot construction.
+    fn resolve_ctor_plan_shape(&mut self, proto: V, func: u32) -> Run<Option<shape::ShapeId>> {
+        if self.alloc_variant & VARIANT_FINAL_NEW == 0
+            || self.fuel_version() < 6
+            || self.state.shapes.full()
+        {
+            return Ok(None);
+        }
+        let program = self.program()?;
+        let Some(plan) = program.functions[func as usize].ctor_plan.as_ref() else {
+            return Ok(None);
+        };
+        let mut current = proto;
+        let mut hops = 0usize;
+        while current != V::NULL {
+            hops += 1;
+            if hops > 32 || !matches!(current.reference(), Some((K::Object | K::Instance, _))) {
+                return Ok(None);
+            }
+            let owner = self.own_object(current)?;
+            if owner.handle_id(K::Object).is_none()
+                || (owner != self.state.object_proto && !self.has_cell(owner))
+            {
+                return Ok(None);
+            }
+            if !plan.fields.is_empty() {
+                let oshape = self.object_shape(owner)?;
+                if oshape == shape::DICTIONARY {
+                    let bytes = self.state.heap.record_bytes(owner, K::Object)?;
+                    let pairs = bytes.len() / 8;
+                    let mut i = 1;
+                    while i + 1 < pairs {
+                        let k = heap::word_at(bytes, i)?;
+                        if let Ok(kb) = self.state.heap.record_bytes(k, K::String) {
+                            for &(key_c, _) in &plan.fields {
+                                if let verify::Literal::String(name) =
+                                    &program.constants[key_c as usize]
+                                {
+                                    if kb == name.as_slice() {
+                                        return Ok(None);
+                                    }
+                                }
+                            }
+                        }
+                        i += 2;
+                    }
+                } else {
+                    for &(key_c, _) in &plan.fields {
+                        if let verify::Literal::String(name) = &program.constants[key_c as usize] {
+                            if self
+                                .state
+                                .shapes
+                                .find_name_slot_unmetered(oshape, name)
+                                .is_some()
+                            {
+                                return Ok(None);
+                            }
+                        }
+                    }
+                }
+            }
+            current = if current.handle_id(K::Object).is_some() {
+                self.proto_of(current)?
+            } else {
+                self.word(current, K::Instance, 1)?
+            };
+        }
+        let mut s = shape::ShapeId(0);
+        for &(key_c, _) in &plan.fields {
+            let verify::Literal::String(name) = &program.constants[key_c as usize] else {
+                return Ok(None);
+            };
+            s = self.transition_key(
+                s,
+                shape::ShapeKey::Name(std::sync::Arc::from(name.as_slice())),
+            )?;
+            if s == shape::DICTIONARY {
+                return Ok(None);
+            }
+        }
+        Ok(Some(s))
+    }
+
+    /// Schedule 11 V1: allocates an instance with `final_shape` and its leaf
+    /// constructor fields initialized in place under one deterministic charge.
+    fn alloc_final_plan_instance(
+        &mut self,
+        proto: V,
+        func: u32,
+        final_shape: shape::ShapeId,
+        args: &[V],
+    ) -> Run<V> {
+        let mut vals = [V::UNDEFINED; 16];
+        let count = {
+            let program = self.program_ref()?;
+            let plan = program.functions[func as usize]
+                .ctor_plan
+                .as_ref()
+                .ok_or_else(type_error)?;
+            for (dst, &(_, src)) in vals.iter_mut().zip(&plan.fields) {
+                *dst = match src {
+                    verify::CtorFieldSrc::Param(idx) => {
+                        args.get(idx as usize).copied().unwrap_or(V::UNDEFINED)
+                    }
+                    verify::CtorFieldSrc::Const(v) => v,
+                };
+            }
+            plan.fields.len()
+        };
+        self.spend(1 + count as u64)?;
+        let scratch = self.roots.len();
+        let own = if count == 0 {
+            self.empty_object()
+        } else {
+            self.pack_object_values(final_shape, &vals[..count], None)
+        };
+        self.roots.truncate(scratch);
+        let own = own?;
+        self.record(K::Instance, &[own, proto], None)
+    }
+
     fn remember_ctor_cache(
         &mut self,
         target: V,
@@ -709,6 +836,7 @@ impl Realm {
         ctor: V,
         proto: V,
         proto_fuel: u64,
+        final_shape: shape::ShapeId,
     ) {
         let epoch = self.feedback.epoch;
         let shapes_gen = self.feedback.shapes_generation;
@@ -735,6 +863,7 @@ impl Realm {
                     closure_own_shape: V::HOLE,
                     closure_proto_word: 0,
                     is_derived: true,
+                    final_shape: shape::DICTIONARY,
                 };
                 return;
             }
@@ -804,6 +933,7 @@ impl Realm {
                 closure_own_shape: V::HOLE,
                 closure_proto_word: 0,
                 is_derived: false,
+                final_shape,
             };
         } else if !derived
             && target == new_target
@@ -858,6 +988,7 @@ impl Realm {
                 closure_own_shape: V::number(f64::from(shape.0)),
                 closure_proto_word: word_idx as u16,
                 is_derived: false,
+                final_shape,
             };
         }
     }
@@ -884,6 +1015,22 @@ impl Realm {
             self.spend(entry.proto_fuel)?;
         }
         self.check_frame_limit()?;
+        if entry.final_shape != shape::DICTIONARY {
+            let mut arg_buf = [V::UNDEFINED; 16];
+            let n = ctor_argc.min(arg_buf.len());
+            let from = base + arg_start;
+            arg_buf[..n].copy_from_slice(&self.regs[from..from + n]);
+            let receiver = self.alloc_final_plan_instance(
+                entry.proto,
+                entry.func,
+                entry.final_shape,
+                &arg_buf[..n],
+            )?;
+            if dest != call::DISCARD {
+                self.regs[base + dest as usize] = receiver;
+            }
+            return Ok(None);
+        }
         let receiver = if entry.is_derived {
             V::UNDEFINED
         } else {
@@ -931,6 +1078,11 @@ impl Realm {
             self.spend(entry.proto_fuel)?;
         }
         self.check_frame_limit()?;
+        if entry.final_shape != shape::DICTIONARY {
+            let receiver =
+                self.alloc_final_plan_instance(entry.proto, entry.func, entry.final_shape, args)?;
+            return Ok(Some(receiver));
+        }
         let receiver = if entry.is_derived {
             V::UNDEFINED
         } else {
@@ -1049,15 +1201,60 @@ impl Realm {
         self.check_frame_limit()?;
         let before_epoch = self.feedback.epoch;
         let before_gen = self.feedback.shapes_generation;
-        let (receiver, proto, proto_fuel) = if derived {
-            (V::UNDEFINED, V::HOLE, 0u64)
+        let (receiver, proto, proto_fuel, proto_pure) = if derived {
+            (V::UNDEFINED, V::HOLE, 0u64, true)
         } else {
             let before_fuel = self.state.fuel;
+            let before_res = self.reservations;
             let prototype = self.constructor_prototype(new_target, host)?;
             let proto_fuel = self.state.fuel - before_fuel;
+            let proto_pure = self.reservations == before_res;
+            if self.alloc_variant & VARIANT_FINAL_NEW != 0 && ctor != V::UNDEFINED {
+                let plain = if class {
+                    self.state
+                        .heap
+                        .record_bytes(target, K::Class)
+                        .ok()
+                        .is_some_and(|bytes| {
+                            bytes.len() == 24
+                                || (bytes.len() == 40
+                                    && heap::word_at(bytes, 3).ok() == Some(V::UNDEFINED)
+                                    && heap::word_at(bytes, 4).ok() == Some(V::UNDEFINED))
+                        })
+                } else {
+                    true
+                };
+                if plain {
+                    if prototype.is_object() {
+                        self.root(prototype)?;
+                    }
+                    self.mark_proto(prototype)?;
+                    let func = self.function(ctor)?;
+                    if let Some(final_shape) = self.resolve_ctor_plan_shape(prototype, func)? {
+                        let receiver =
+                            self.alloc_final_plan_instance(prototype, func, final_shape, args)?;
+                        if allow_cache
+                            && proto_pure
+                            && self.feedback.epoch == before_epoch
+                            && self.feedback.shapes_generation == before_gen
+                        {
+                            self.remember_ctor_cache(
+                                target,
+                                new_target,
+                                false,
+                                ctor,
+                                prototype,
+                                proto_fuel,
+                                final_shape,
+                            );
+                        }
+                        return Ok(Some(receiver));
+                    }
+                }
+            }
             let object = self.instance(prototype)?;
             self.root(object)?;
-            (object, prototype, proto_fuel)
+            (object, prototype, proto_fuel, proto_pure)
         };
         if class && !derived {
             let init = self.prepare_initializer(target, receiver)?;
@@ -1077,10 +1274,19 @@ impl Realm {
             }
         }
         if allow_cache
+            && proto_pure
             && self.feedback.epoch == before_epoch
             && self.feedback.shapes_generation == before_gen
         {
-            self.remember_ctor_cache(target, new_target, derived, ctor, proto, proto_fuel);
+            self.remember_ctor_cache(
+                target,
+                new_target,
+                derived,
+                ctor,
+                proto,
+                proto_fuel,
+                shape::DICTIONARY,
+            );
         }
         if ctor == V::UNDEFINED {
             return Ok(Some(receiver));

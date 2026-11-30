@@ -1,4 +1,4 @@
-use crate::{dispatch::Word, reduction::Reduction, string::Index, wire::*, V};
+use crate::{dispatch::Word, reduction::Reduction, string::Index, wire::*, ElementKind, V};
 use exact_js_vm_api::{bytecode::*, BuiltinUnit, Refusal};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -27,6 +27,36 @@ pub(super) enum Literal {
     Word(V),
     String(Vec<u8>),
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CtorFieldSrc {
+    Param(u8),
+    Const(V),
+}
+
+pub(crate) struct CtorPlan {
+    pub fields: Vec<(u32, CtorFieldSrc)>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ArrayItem {
+    Const(V),
+    Reg(u32),
+}
+
+pub(crate) struct ArrayTemplate {
+    pub items: Vec<ArrayItem>,
+    pub const_vals: Option<(Vec<V>, ElementKind)>,
+    pub last_tmp: Option<(u32, V)>,
+    pub end_pc: u32,
+}
+
+pub(crate) struct ArrayPushTail {
+    pub items: Vec<V>,
+    pub elem_kind: ElementKind,
+    pub last_tmp: Option<(u32, V)>,
+    pub end_pc: u32,
+}
+
 pub(crate) struct Body {
     pub sites: u32,
     /// This function's row in the feedback table: its index among the
@@ -50,6 +80,12 @@ pub(crate) struct Body {
     pub wide: Vec<Instruction>,
     pub reductions: Vec<Reduction>,
     pub handlers: Vec<HandlerRange>,
+    /// Schedule 11 V1: pure straight-line field-initializing constructor plan.
+    pub ctor_plan: Option<CtorPlan>,
+    /// Schedule 11 V2: single-allocation array literal templates keyed by `NewArray` PC.
+    pub array_templates: BTreeMap<u32, ArrayTemplate>,
+    /// Schedule 11 V2: batched constant-tail pushes keyed by the leading `ArrayPush` PC.
+    pub array_push_tails: BTreeMap<u32, ArrayPushTail>,
 }
 impl Body {
     pub(super) fn unpack(&self, word: Word) -> Instruction {
@@ -464,6 +500,9 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
         Word::set_spans(&mut words);
         let (skip_zero_from, def_prefix_len) =
             write_before_read_prefix(&code, &words, &constants, registers);
+        let ctor_plan = analyze_ctor_plan(&code, &constants, registers, preserve_args, &handlers);
+        let (array_templates, array_push_tails) =
+            analyze_array_templates(&code, &constants, &handlers);
         functions.push(Body {
             sites,
             site_row,
@@ -478,6 +517,9 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             wide,
             reductions,
             handlers,
+            ctor_plan,
+            array_templates,
+            array_push_tails,
         })
     }
     for body in &functions {
@@ -605,4 +647,258 @@ fn write_before_read_prefix(
         debug_assert!((last_def_pc as u64) <= words[0].span());
         (skip_from as u32, last_def_pc as u32)
     }
+}
+
+fn const_load_value(inst: Instruction, constants: &[Literal]) -> Option<(u32, V)> {
+    let [a, b, ..] = inst.args;
+    match inst.op {
+        Op::LoadInt => Some((a, V::int(b as i32))),
+        Op::LoadNull => Some((a, V::NULL)),
+        Op::LoadUndef => Some((a, V::UNDEFINED)),
+        Op::LoadBool => Some((a, V::bool(b != 0))),
+        Op::LoadConst => match constants.get(b as usize) {
+            Some(Literal::Word(v)) => Some((a, *v)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Schedule 11 V1: recognizes straight-line leaf constructors that only assign
+/// distinct constant named fields onto `this` from parameters or scalar constants
+/// and return `undefined` (or `this`).
+fn analyze_ctor_plan(
+    code: &[Instruction],
+    constants: &[Literal],
+    registers: u32,
+    preserve_args: bool,
+    handlers: &[HandlerRange],
+) -> Option<CtorPlan> {
+    if !handlers.is_empty()
+        || preserve_args
+        || registers == 0
+        || registers > 64
+        || code.is_empty()
+        || code.len() > 64
+    {
+        return None;
+    }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum RegState {
+        This,
+        Param(u8),
+        Const(V),
+        Opaque,
+    }
+    let regs_n = registers as usize;
+    let mut regs = [RegState::Const(V::UNDEFINED); 64];
+    regs[0] = RegState::This;
+    for i in 1..regs_n {
+        regs[i] = RegState::Param((i - 1) as u8);
+    }
+    let mut fields: Vec<(u32, CtorFieldSrc)> = Vec::new();
+    for (pc, &inst) in code.iter().enumerate() {
+        let [a, b, c, ..] = inst.args;
+        if let Some((dst, val)) = const_load_value(inst, constants) {
+            regs[dst as usize] = RegState::Const(val);
+            continue;
+        }
+        match inst.op {
+            Op::Move => regs[a as usize] = regs[b as usize],
+            Op::LoadGlobal | Op::LoadClosure => regs[a as usize] = RegState::Opaque,
+            Op::CheckFuel => {}
+            Op::SetProp => {
+                if regs[a as usize] != RegState::This || fields.len() >= 16 {
+                    return None;
+                }
+                let Literal::String(name) = constants.get(b as usize)? else {
+                    return None;
+                };
+                if name.as_slice() == b"__proto__" {
+                    return None;
+                }
+                if fields.iter().any(|&(prev_k, _)| {
+                    matches!(constants.get(prev_k as usize), Some(Literal::String(p)) if p == name)
+                }) {
+                    return None;
+                }
+                let src = match regs[c as usize] {
+                    RegState::Param(idx) => CtorFieldSrc::Param(idx),
+                    RegState::Const(v) => CtorFieldSrc::Const(v),
+                    RegState::This | RegState::Opaque => return None,
+                };
+                fields.push((b, src));
+            }
+            Op::Return => {
+                if pc + 1 != code.len() {
+                    return None;
+                }
+                if matches!(
+                    regs[a as usize],
+                    RegState::Const(V::UNDEFINED) | RegState::This
+                ) {
+                    return Some(CtorPlan { fields });
+                }
+                return None;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Schedule 11 V2: recognizes straight-line array literals (`NewArray` followed
+/// by constant/register pushes) and batched constant push tails (`ArrayPush`
+/// followed by repeated constant pushes onto the same array register).
+fn analyze_array_templates(
+    code: &[Instruction],
+    constants: &[Literal],
+    handlers: &[HandlerRange],
+) -> (BTreeMap<u32, ArrayTemplate>, BTreeMap<u32, ArrayPushTail>) {
+    let mut templates = BTreeMap::new();
+    let mut tails = BTreeMap::new();
+    if code.len() < 3 {
+        return (templates, tails);
+    }
+    let mut blocked = vec![false; code.len()];
+    for inst in code {
+        for (i, kind) in inst.op.operands().iter().enumerate() {
+            if *kind == Operand::Target {
+                let target = inst.args[i] as usize;
+                if target < blocked.len() {
+                    blocked[target] = true;
+                }
+            }
+        }
+    }
+    for h in handlers {
+        for &p in &[h.start, h.end, h.handler_pc] {
+            if (p as usize) < blocked.len() {
+                blocked[p as usize] = true;
+            }
+        }
+    }
+    let mut pc = 0usize;
+    while pc < code.len() {
+        let inst = code[pc];
+        if inst.op == Op::NewArray {
+            let arr = inst.args[0];
+            let mut cur = pc + 1;
+            let mut items = Vec::new();
+            let mut all_const = true;
+            let mut tmp_reg: Option<u32> = None;
+            let mut last_tmp: Option<(u32, V)> = None;
+            while cur < code.len() && !blocked[cur] {
+                if cur + 1 < code.len() && !blocked[cur + 1] {
+                    if let Some((tmp, val)) = const_load_value(code[cur], constants) {
+                        let next = code[cur + 1];
+                        if next.op == Op::ArrayPush
+                            && next.args[0] == arr
+                            && next.args[1] == tmp
+                            && tmp != arr
+                            && tmp_reg.is_none_or(|t| t == tmp)
+                        {
+                            tmp_reg = Some(tmp);
+                            last_tmp = Some((tmp, val));
+                            items.push(ArrayItem::Const(val));
+                            cur += 2;
+                            continue;
+                        }
+                    }
+                }
+                let step = code[cur];
+                if step.op == Op::ArrayHole && step.args[0] == arr {
+                    items.push(ArrayItem::Const(V::HOLE));
+                    cur += 1;
+                    continue;
+                }
+                if step.op == Op::ArrayPush
+                    && step.args[0] == arr
+                    && step.args[1] != arr
+                    && tmp_reg.is_none_or(|t| t != step.args[1])
+                {
+                    all_const = false;
+                    items.push(ArrayItem::Reg(step.args[1]));
+                    cur += 1;
+                    continue;
+                }
+                break;
+            }
+            if items.len() >= 2 {
+                let const_vals = all_const.then(|| {
+                    let mut vals = Vec::with_capacity(items.len());
+                    let mut kind = ElementKind::PackedInt;
+                    for &it in &items {
+                        let ArrayItem::Const(v) = it else {
+                            unreachable!()
+                        };
+                        kind = kind.max(ElementKind::of(v));
+                        vals.push(v);
+                    }
+                    (vals, kind)
+                });
+                templates.insert(
+                    pc as u32,
+                    ArrayTemplate {
+                        items,
+                        const_vals,
+                        last_tmp,
+                        end_pc: cur as u32,
+                    },
+                );
+                pc = cur;
+                continue;
+            }
+        } else if inst.op == Op::ArrayPush {
+            let arr = inst.args[0];
+            let mut cur = pc + 1;
+            let mut items = Vec::new();
+            let mut kind = ElementKind::PackedInt;
+            let mut tmp_reg: Option<u32> = None;
+            let mut last_tmp: Option<(u32, V)> = None;
+            while cur < code.len() && !blocked[cur] {
+                if cur + 1 < code.len() && !blocked[cur + 1] {
+                    if let Some((tmp, val)) = const_load_value(code[cur], constants) {
+                        let next = code[cur + 1];
+                        if next.op == Op::ArrayPush
+                            && next.args[0] == arr
+                            && next.args[1] == tmp
+                            && tmp != arr
+                            && tmp_reg.is_none_or(|t| t == tmp)
+                        {
+                            tmp_reg = Some(tmp);
+                            last_tmp = Some((tmp, val));
+                            kind = kind.max(ElementKind::of(val));
+                            items.push(val);
+                            cur += 2;
+                            continue;
+                        }
+                    }
+                }
+                let step = code[cur];
+                if step.op == Op::ArrayHole && step.args[0] == arr {
+                    kind = kind.max(ElementKind::Holey);
+                    items.push(V::HOLE);
+                    cur += 1;
+                    continue;
+                }
+                break;
+            }
+            if items.len() >= 2 {
+                tails.insert(
+                    pc as u32,
+                    ArrayPushTail {
+                        items,
+                        elem_kind: kind,
+                        last_tmp,
+                        end_pc: cur as u32,
+                    },
+                );
+                pc = cur;
+                continue;
+            }
+        }
+        pc += 1;
+    }
+    (templates, tails)
 }

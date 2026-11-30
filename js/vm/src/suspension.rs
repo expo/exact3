@@ -93,8 +93,55 @@ impl Realm {
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.suspended_words[0], terms as u64);
         self.spend(terms as u64)?;
-        self.reserve(terms * 8)?;
         let total = 4 + terms;
+        if self.alloc_variant & VARIANT_REUSE_SUSPENDED != 0 {
+            let reusable = self.deliveries.last().and_then(|&(depth, ref d)| {
+                (depth == self.frames.len())
+                    .then_some(match *d {
+                        Delivery::Generator(g) => Some((g, K::Generator)),
+                        Delivery::AsyncGenerator { generator, .. } => {
+                            Some((generator, K::AsyncGenerator))
+                        }
+                        _ => None,
+                    })
+                    .flatten()
+            });
+            if let Some((gen_v, gen_kind)) = reusable {
+                let prev = self.word(gen_v, gen_kind, 1)?;
+                if prev.handle_id(K::Suspended).is_some() {
+                    if total <= 64 {
+                        let mut words = [V::UNDEFINED; 64];
+                        words[0] = closure;
+                        words[1] = V::number(pc.into());
+                        words[2] = V::number(argc as f64);
+                        words[3] = resume_dest;
+                        words[4..total].copy_from_slice(&self.regs[base..end]);
+                        if self
+                            .state
+                            .heap
+                            .overwrite_words(prev, K::Suspended, &words[..total])?
+                        {
+                            return Ok(prev);
+                        }
+                    } else {
+                        let mut words = Vec::with_capacity(total);
+                        words.push(closure);
+                        words.push(V::number(pc.into()));
+                        words.push(V::number(argc as f64));
+                        words.push(resume_dest);
+                        words.extend_from_slice(&self.regs[base..end]);
+                        if self
+                            .state
+                            .heap
+                            .overwrite_words(prev, K::Suspended, &words)?
+                        {
+                            return Ok(prev);
+                        }
+                    }
+                }
+            }
+        }
+        self.reserve(terms * 8)?;
         if total <= 64 {
             let mut words = [V::UNDEFINED; 64];
             words[0] = closure;

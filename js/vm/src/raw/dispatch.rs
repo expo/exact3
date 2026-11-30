@@ -1070,7 +1070,7 @@ pub(super) fn run<
                     pc
                 };
                 realm.frames.last_mut().unwrap().pc = saved_pc;
-                match alloc::try_fast_op(realm, &p, body, base, word) {
+                match alloc::try_fast_op(realm, &p, body, base, word, pc.saturating_sub(1)) {
                     Ok(FastOpOutcome::Done) => {
                         rem = realm.remaining;
                         entry_rem = rem;
@@ -1080,6 +1080,13 @@ pub(super) fn run<
                         rem = realm.remaining;
                         entry_rem = rem;
                         frame_mem_budget = usize::MAX;
+                        continue;
+                    }
+                    Ok(FastOpOutcome::JumpAllocated(target_pc)) => {
+                        rem = realm.remaining;
+                        entry_rem = rem;
+                        frame_mem_budget = usize::MAX;
+                        ip = ops::code_ptr_seek(code_base, target_pc as usize);
                         continue;
                     }
                     Ok(FastOpOutcome::Miss) => {}

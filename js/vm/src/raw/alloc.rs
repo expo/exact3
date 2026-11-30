@@ -17,6 +17,7 @@ pub(super) enum FastOpOutcome {
     Miss,
     Done,
     DoneAllocated,
+    JumpAllocated(u32),
 }
 
 #[inline(never)]
@@ -97,6 +98,7 @@ pub(super) fn try_fast_op(
     body: &Body,
     base: usize,
     word: dispatch::Word,
+    inst_pc: u32,
 ) -> Run<FastOpOutcome> {
     #[cfg(debug_assertions)]
     if realm.seeded(counts::Seed::SpanReads) || realm.seeded(counts::Seed::RecordWord) {
@@ -119,6 +121,16 @@ pub(super) fn try_fast_op(
     }
     if op == Op::NewArray as u8 {
         let a = word.a();
+        if realm.alloc_variant & crate::VARIANT_TEMPLATE_ARRAY != 0 {
+            if let Some(tpl) = body.array_templates.get(&inst_pc) {
+                let arr = realm.alloc_template_array(tpl, base)?;
+                if let Some((tmp, val)) = tpl.last_tmp {
+                    realm.regs[base + tmp as usize] = val;
+                }
+                realm.regs[base + a] = arr;
+                return Ok(FastOpOutcome::JumpAllocated(tpl.end_pc));
+            }
+        }
         realm.regs[base + a] = realm.record(K::Array, &[], None)?;
         return Ok(FastOpOutcome::DoneAllocated);
     }
@@ -131,6 +143,16 @@ pub(super) fn try_fast_op(
     if op == Op::ArrayPush as u8 {
         let arr = realm.regs[base + word.a()];
         let v = realm.regs[base + word.b()];
+        if realm.alloc_variant & crate::VARIANT_TEMPLATE_ARRAY != 0 {
+            if let Some(tail) = body.array_push_tails.get(&inst_pc) {
+                if realm.push_array_tail(arr, v, tail)? {
+                    if let Some((tmp, val)) = tail.last_tmp {
+                        realm.regs[base + tmp as usize] = val;
+                    }
+                    return Ok(FastOpOutcome::JumpAllocated(tail.end_pc));
+                }
+            }
+        }
         return Ok(match realm.push_dense(arr, v)? {
             Some(false) => FastOpOutcome::Done,
             Some(true) => FastOpOutcome::DoneAllocated,

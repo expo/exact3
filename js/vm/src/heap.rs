@@ -889,6 +889,44 @@ impl Heap {
         }
         Ok(())
     }
+    /// Overwrites an existing word record of identical length in place (COW-safe
+    /// via `Arc::make_mut`), returning `Ok(true)` if overwritten or `Ok(false)`
+    /// if the record kind/size does not match.
+    pub fn overwrite_words(&mut self, v: V, kind: K, words: &[V]) -> Run<bool> {
+        let Some(id) = v.handle_id(kind) else {
+            return Ok(false);
+        };
+        let need = words.len().checked_mul(8).ok_or_else(type_error)?;
+        let Some(entry) = self
+            .entries
+            .get_mut(id as usize)
+            .and_then(Option::as_mut)
+            .filter(|e| e.kind == kind)
+        else {
+            return Ok(false);
+        };
+        let bytes: &mut [u8] = match &mut entry.loc {
+            Location::PlanText(_) => return Ok(false),
+            Location::Large(b) if b.len() == need => Arc::make_mut(b),
+            Location::Spare(b) if spare_used(b) == need => {
+                &mut Arc::make_mut(b)[SPARE_HEADER..SPARE_HEADER + need]
+            }
+            Location::Small { page, slot, len } if *len as usize == need => {
+                let p = self
+                    .pages
+                    .get_mut(*page as usize)
+                    .and_then(Option::as_mut)
+                    .ok_or_else(type_error)?;
+                let base = *slot as usize * CLASSES[p.class as usize];
+                &mut Arc::make_mut(&mut p.block)[base..base + need]
+            }
+            _ => return Ok(false),
+        };
+        for (dst, &w) in bytes.chunks_exact_mut(8).zip(words) {
+            dst.copy_from_slice(&w.bits().to_le_bytes());
+        }
+        Ok(true)
+    }
     pub fn buffer_mut(&mut self, v: V) -> Run<&mut [u8]> {
         let id = v.handle_id(K::ArrayBuffer).ok_or_else(type_error)?;
         let e = self

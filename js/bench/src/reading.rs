@@ -166,6 +166,11 @@ pub(super) fn package_realm(units: u32) -> Realm {
             .unwrap_or_else(|| panic!("unknown EXACT_JS_CORE: {name}"));
         r.set_core(core);
     }
+    if let Ok(name) = std::env::var("EXACT_JS_ALLOC_VARIANT") {
+        let variant = exact_js_vm::Realm::alloc_variant_from_name(&name)
+            .unwrap_or_else(|| panic!("unknown EXACT_JS_ALLOC_VARIANT: {name}"));
+        r.set_alloc_variant(variant);
+    }
     r
 }
 
