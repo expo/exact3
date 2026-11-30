@@ -1154,3 +1154,4 @@
 {"command":"cargo test -p exact-sync-device --test fillcheck","seconds":5.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-partition-writer -- --ignored the_writers_work_is_bounded_and_equal_at_1000_and_8000_rows the_writers_work_on_the_native_store_is_bounded_and_equal the_workers_work_is_bounded_and_equal_at_1000_and_8000_rows untended_store a_bulk_edit_refused_busy seeded_a_bulk_edit_answered_busy","seconds":60.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sync-transport","seconds":0.200,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-js-floor","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
