@@ -134,9 +134,22 @@ impl<'a> InlineReadsRaw<'a> {
         &mut self,
         word: Word,
         regs: &R,
+        constants: &[Literal],
     ) -> Option<(usize, V, u64)> {
         if let Some([a, b, key, site]) = word.packed_operands(Op::GetProp) {
-            let (value, fuel) = self.property::<FETCH, OBJECT>(regs.get(b as usize), key, site)?;
+            let receiver = regs.get(b as usize);
+            if let Some(id) = receiver.handle_id(K::Array) {
+                if let Literal::String(name) = fetch_const::<FETCH>(constants, key as usize) {
+                    if name == b"length" && !self.attributes.contains_key(&id) {
+                        let entry = self.heap.entry_for(id, K::Array)?;
+                        if entry.elements != crate::ElementKind::Dictionary {
+                            let len = self.heap.entry_bytes(entry).ok()?.len() / 8;
+                            return Some((a as usize, V::number(len as f64), 0));
+                        }
+                    }
+                }
+            }
+            let (value, fuel) = self.property::<FETCH, OBJECT>(receiver, key, site)?;
             return Some((a as usize, value, fuel));
         }
         let [a, b, c, _] = word.packed_operands(Op::GetElem)?;

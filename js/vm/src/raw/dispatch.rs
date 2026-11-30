@@ -504,7 +504,7 @@ pub(super) fn run<
                                 span_seeds,
                             )
                         });
-                        let read = ir.execute::<FETCH, VALUE, OBJECT, _>(word, &fp);
+                        let read = ir.execute::<FETCH, VALUE, OBJECT, _>(word, &fp, &p.constants);
                         #[cfg(debug_assertions)]
                         if read.is_some() {
                             counts::bump(&state.counts.inline_reads, 1);
@@ -1109,7 +1109,7 @@ pub(super) fn run<
                                     None
                                 }
                             } else {
-                                let read = inline.execute::<FETCH, VALUE, OBJECT, _>(word, &regs);
+                                let read = inline.execute::<FETCH, VALUE, OBJECT, _>(word, &regs, &p.constants);
                                 #[cfg(debug_assertions)]
                                 if read.is_some() {
                                     counts::bump(&state.counts.inline_reads, 1);

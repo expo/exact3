@@ -618,6 +618,12 @@ export function run(round){
   }
   a.length=1; if(element(a,1)!==undefined)throw 1;
   delete a[0]; if(element(a,0)!==undefined)throw 2;
+  function lengthOf(x){return x.length}
+  const sparse=[]; sparse[1000000]=3;
+  for(const x of [a,t,sparse,{length:4},'abc']){
+    sum+=lengthOf(x);
+    if(Array.isArray(x)){x.length=0;sum+=lengthOf(x)}
+  }
   return String(sum+round);
 }"#
         .replace("OBJECTS", &objects);
