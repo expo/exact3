@@ -142,6 +142,21 @@ impl<'a> Compiler<'a> {
         if !self.m.symbols[id].lexical || self.proven(id) {
             return;
         }
+        // A closure can run only after it has been created. An enclosing
+        // declaration already reached at that point initialized this exact
+        // global or captured cell. A fresh iteration gets a different cell.
+        if self.p.fuel_schedule() >= 12
+            && !self.helpers
+            && !self.seeded(|s| s.check_bindings)
+            && self
+                .frames
+                .iter()
+                .rev()
+                .skip(1)
+                .any(|frame| frame.proven.contains(&id))
+        {
+            return;
+        }
         // A closure holds by value only a binding whose declaration had run
         // when the closure was made, so its copy is never the marker.
         let symbol = &self.m.symbols[id];

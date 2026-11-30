@@ -467,3 +467,55 @@ fn a_redirected_definition_cannot_cross_a_write_to_its_destination() {
     assert_eq!(read(true, false), (false, answer(18.)));
     assert_eq!(read(true, true).1, answer(7.));
 }
+
+#[test]
+fn a_closure_inherits_only_initializations_that_reach_its_creation() {
+    let source = r#"
+export function step() {
+    let value = 2;
+    const good = () => () => ++value;
+    const read = () => late;
+    let caught = false;
+    try { read(); } catch (e) { caught = e instanceof ReferenceError; }
+    let late = 9;
+    return [good()(), read(), caught].join("/");
+}"#;
+    let module = exact_js_syntax::parse(source, Mode::Module, &Default::default()).unwrap();
+    let mut artifact = compile_artifact(&module).unwrap();
+    let count = |a: &bytecode::BytecodeArtifact| {
+        a.functions
+            .iter()
+            .map(|f| {
+                Graph::decode(f)
+                    .sites
+                    .iter()
+                    .filter(|s| matches!(s, Site::Charged(i) if i.op == super::Op::CheckBinding))
+                    .count()
+            })
+            .sum::<usize>()
+    };
+    let old = crate::compile_artifact_for_schedule_11(&module).unwrap();
+    assert!(
+        count(&artifact) < count(&old),
+        "{} checks, previously {}",
+        count(&artifact),
+        count(&old)
+    );
+    let run = |a: &bytecode::BytecodeArtifact| {
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.load(Realm::verify_bytecode(&a.encode()).unwrap())
+            .unwrap();
+        turn(&mut r, 0)
+    };
+    assert_eq!(run(&artifact), "3/9/true");
+    for f in &mut artifact.functions {
+        let mut graph = Graph::decode(f);
+        for site in &mut graph.sites {
+            if matches!(site, Site::Charged(i) if i.op == super::Op::CheckBinding) {
+                *site = Site::Bypass;
+            }
+        }
+        graph.encode(f, &mut Vec::new());
+    }
+    assert_eq!(run(&artifact), "3/9/false");
+}
