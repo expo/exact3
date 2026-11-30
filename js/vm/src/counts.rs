@@ -460,14 +460,22 @@ pub enum Seed {
     ChargeAfterRefusal,
     /// Unsound, for the call differential: skips clearing dead caller registers above arguments.
     StaleCallArgument,
+    /// Unsound, for the allocation differential: writes a grown object record before its charge check.
+    FieldBeforeCharge,
+    /// Unsound, for the allocation differential: reuses one class's field shape across another class.
+    ShapeReusedAcrossClasses,
+    /// Unsound, for the allocation differential: omits a live object register when GC scans roots.
+    UnscannedRegisterRoot,
+    /// Unsound, for the allocation differential: undercharges allocation reservation by one word (8 bytes).
+    ChargeOneWordShort,
 }
-const _: () = assert!((Seed::StaleCallArgument as u32) < 64);
+const _: () = assert!((Seed::ChargeOneWordShort as u32) < 128);
 
 impl super::Realm {
     /// Development only: sends `site` down its general path.
     #[cfg(debug_assertions)]
     pub fn seed(&mut self, site: Seed) {
-        self.seeds |= 1 << site as u64;
+        self.seeds |= 1u128 << site as u32;
         if site == Seed::SafeCore {
             self.set_core(crate::Core::Safe);
         }
@@ -476,7 +484,7 @@ impl super::Realm {
     #[inline(always)]
     pub(crate) fn seeded(&self, site: Seed) -> bool {
         #[cfg(debug_assertions)]
-        return self.seeds & (1 << site as u64) != 0;
+        return self.seeds & (1u128 << site as u32) != 0;
         #[cfg(not(debug_assertions))]
         {
             let _ = site;

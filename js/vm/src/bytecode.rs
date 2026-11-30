@@ -192,7 +192,22 @@ impl Realm {
         // From fuel schedule 7 a symbol key enters a shape transition as a
         // string key does; earlier schedules make the object a dictionary.
         let next = if self.kind_matches(key, K::String) {
-            self.transition_string(parent, key)?
+            let next = self.transition_string(parent, key)?;
+            #[cfg(debug_assertions)]
+            let next = if self.seeded(counts::Seed::ShapeReusedAcrossClasses)
+                && parent == shape::ShapeId(0)
+                && next != shape::DICTIONARY
+            {
+                if let Some(reused) = self.seeded_class_shape {
+                    reused
+                } else {
+                    self.seeded_class_shape = Some(next);
+                    next
+                }
+            } else {
+                next
+            };
+            next
         } else if self.fuel_version() >= 7
             && !self.seeded(counts::Seed::SymbolDictionary)
             && self
@@ -218,7 +233,7 @@ impl Realm {
         if in_place && self.add_in_place(obj, next, value)? {
             return Ok(());
         }
-        if fit_first {
+        if fit_first && !self.seeded(counts::Seed::FieldBeforeCharge) {
             self.ensure(|r| r.state.heap.additional(len, false, Some(obj)))?;
         }
         let mut words = if shaped && self.fuel_version() >= 6 {

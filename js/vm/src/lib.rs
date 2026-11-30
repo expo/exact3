@@ -312,7 +312,10 @@ pub struct Realm {
     peak: Option<counts::Breakdown>,
     /// Production sites sent down their general paths; development only.
     #[cfg(debug_assertions)]
-    seeds: u64,
+    seeds: u128,
+    /// Seeded defect state for `Seed::ShapeReusedAcrossClasses`; development only.
+    #[cfg(debug_assertions)]
+    seeded_class_shape: Option<shape::ShapeId>,
     /// The largest charge a collection has left; development only.
     #[cfg(debug_assertions)]
     surviving: usize,
@@ -443,6 +446,8 @@ impl Realm {
             #[cfg(debug_assertions)]
             seeds: 0,
             #[cfg(debug_assertions)]
+            seeded_class_shape: None,
+            #[cfg(debug_assertions)]
             surviving: 0,
             #[cfg(debug_assertions)]
             left: 0,
@@ -491,6 +496,10 @@ impl Realm {
     }
     pub fn cut_frames(&self) -> &[CutFrame] {
         self.cut_trace.as_deref().unwrap_or(&[])
+    }
+    #[cfg(debug_assertions)]
+    pub fn set_gc_stress(&mut self, on: bool) {
+        self.gc_stress = on;
     }
     pub fn core(&self) -> raw::Core {
         self.core
@@ -562,7 +571,16 @@ impl Realm {
         if self.gc_stress {
             self.stress_collect(extra, old)?;
         }
-        let wanted = |r: &Self| r.charged().checked_add(additional(r));
+        let wanted = |r: &Self| {
+            let add = additional(r);
+            #[cfg(debug_assertions)]
+            let add = if r.seeded(counts::Seed::ChargeOneWordShort) {
+                add.saturating_sub(8)
+            } else {
+                add
+            };
+            r.charged().checked_add(add)
+        };
         if wanted(self)
             .is_none_or(|v| v > self.state.limits.heap_bytes || v as u64 > self.state.threshold)
         {
@@ -599,6 +617,12 @@ impl Realm {
     fn record(&mut self, kind: K, words: &[V], old: Option<V>) -> Run<V> {
         self.spend((words.len() / 4096) as u64)?;
         let bytes = words.len().checked_mul(8).ok_or_else(oom)?;
+        #[cfg(debug_assertions)]
+        if kind == K::Object && old.is_some() && self.seeded(counts::Seed::FieldBeforeCharge) {
+            let out = self.state.heap.put(kind, Payload::Words(words), old)?;
+            self.ensure_roots(words, old, |r| r.state.heap.additional(bytes, false, old))?;
+            return Ok(out);
+        }
         self.ensure_roots(words, old, |r| r.state.heap.additional(bytes, false, old))?;
         self.state.heap.put(kind, Payload::Words(words), old)
     }

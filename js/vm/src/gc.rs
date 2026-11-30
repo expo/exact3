@@ -228,6 +228,22 @@ impl Realm {
         }
         // Only a schedule that writes symbol transitions visits shapes.
         let scan_all = self.seeded(counts::Seed::ShapeTableScan);
+        #[cfg(debug_assertions)]
+        let skip_reg = if self.seeded(counts::Seed::UnscannedRegisterRoot) {
+            self.frames.last().and_then(|f| {
+                let base = f.base();
+                (base..self.regs.len()).find(|&i| {
+                    let v = self.regs[i];
+                    matches!(v.reference(), Some((K::Object | K::Instance, _)))
+                        && v != self.state.object_proto
+                        && !self.state.globals.contains(&v)
+                })
+            })
+        } else {
+            None
+        };
+        #[cfg(not(debug_assertions))]
+        let skip_reg: Option<usize> = None;
         let seen = if self.state.shapes.symbols().next().is_some() && !scan_all {
             vec![0; self.state.shapes.len() / 64 + 1]
         } else {
@@ -259,10 +275,14 @@ impl Realm {
         if let Some(v) = self.thrown {
             m.mark(v);
         }
+        for (idx, &v) in self.regs.iter().enumerate() {
+            if skip_reg != Some(idx) {
+                m.mark(v);
+            }
+        }
         for &v in self
-            .regs
+            .roots
             .iter()
-            .chain(&self.roots)
             .chain(&self.kept)
             .chain(&self.state.globals)
             .chain(&self.state.shared)
