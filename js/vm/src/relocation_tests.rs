@@ -175,8 +175,8 @@ fn seeded_every_global_operand_of_an_older_checkpoint_is_relocated() {
             assert!(Realm::verify_bytecode(&legacy).is_err(), "{form}");
             let verified = verify::verify_checkpoint_bytecode(&legacy, verify::LINKED).unwrap();
             for body in &verified.0.functions {
-                for (pc, word) in body.code.iter().enumerate() {
-                    let inst = body.unpack(*word);
+                for (pc, cell) in body.code.iter().enumerate() {
+                    let inst = body.unpack(cell.word);
                     for (i, kind) in inst.op.operands().iter().enumerate() {
                         assert!(
                             *kind != Operand::Global || !(2..=4).contains(&inst.args[i]),

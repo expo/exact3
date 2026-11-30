@@ -1,4 +1,10 @@
-use crate::{dispatch::Word, reduction::Reduction, string::Index, wire::*, V};
+use crate::{
+    dispatch::{Cell, Word},
+    reduction::Reduction,
+    string::Index,
+    wire::*,
+    V,
+};
 use exact_js_vm_api::{bytecode::*, BuiltinUnit, Refusal};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -49,7 +55,11 @@ pub(crate) struct Body {
     /// captures stay in its caller's register window.
     pub stack_closure_safe: bool,
     pub captures: u32,
-    pub code: Vec<Word>,
+    /// The words the loop runs, made here from the verified instructions,
+    /// each with the charge of entering at it (`dispatch::Cell`). They are
+    /// no part of an image: a restore verifies the artifact's bytes and
+    /// makes them again, and a fork shares its parent's.
+    pub code: Vec<Cell>,
     pub wide: Vec<Instruction>,
     pub reductions: Vec<Reduction>,
     pub handlers: Vec<HandlerRange>,
@@ -574,7 +584,7 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             stack_closure_safe,
             registers,
             captures,
-            code: words,
+            code: Cell::charged(&code, words),
             wide,
             reductions,
             handlers,
@@ -585,8 +595,8 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
         })
     }
     for body in &functions {
-        for word in &body.code {
-            let inst = body.unpack(*word);
+        for cell in &body.code {
+            let inst = body.unpack(cell.word);
             if inst.op == Op::NewClosure {
                 require(
                     inst.args[3] == functions[inst.args[1] as usize].captures,

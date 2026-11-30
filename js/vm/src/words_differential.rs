@@ -474,9 +474,10 @@ fn fresh(code: &VerifiedBytecode, seed: u8) -> Realm {
     r
 }
 
-/// Sets a seeded defect on `r`. This interpreter has none.
+/// Sets a seeded defect of the words on `r` (`Realm::word_seed`), where the
+/// build has them.
 fn seeded(r: &mut Realm, seed: u8) {
-    let _ = (r, seed);
+    r.word_seed = seed;
 }
 
 /// A program's calls: its initializer first, where it has one.
@@ -688,6 +689,52 @@ fn every_build_computes_the_pinned_readings() {
     let computed = digest(&transcripts(&programs, 0, false));
     assert_eq!(computed, READINGS, "computed {computed:#018x}");
 }
+
+/// The readings hold where a block is charged, where a jump lands and what
+/// a word that leaves its block gives back: under each seeded defect of
+/// the paid blocks (`Realm::word_seed`) the kernels and the assembled
+/// program compute others.
+#[test]
+fn seeded_defects_of_the_paid_blocks_compute_other_readings() {
+    if stressed() {
+        return;
+    }
+    let programs = programs(0, ITERATIONS);
+    let sound = transcripts(&programs, 0, false);
+    for seed in 1..=3 {
+        let seeded = transcripts(&programs, seed, false);
+        let moved = sound.iter().zip(&seeded).filter(|(a, b)| a != b).count();
+        eprintln!(
+            "seed {seed}: {moved} of {} programs compute other readings",
+            programs.len()
+        );
+        assert!(moved > 0, "seed {seed}");
+    }
+}
+
+/// A loop of a million turns runs in the stack it began with and spends
+/// what a unit an instruction spends: where the build runs words through
+/// the table of handlers, a handler that kept its frame for the next would
+/// need more than this thread has, since the loop's turns are one run.
+#[test]
+fn a_long_run_keeps_no_frame_for_a_word() {
+    let long = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(|| {
+            let program = kernel(&KERNELS[0], 1_000_000);
+            let code = Realm::verify_bytecode(&program.artifact.encode()).unwrap();
+            let mut r = fresh(&code, 0);
+            call(&mut r, &program.calls[0], Some(Limit::Fuel(1 << 40)), false)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(long.answer, "Number(500000.0)");
+    assert_eq!(long.spent, LONG_RUN);
+}
+
+/// The fuel of that call, pinned like `READINGS`.
+const LONG_RUN: u64 = 10_003_202;
 
 /// The drawn programs hold every opcode but the ones `UNDRAWN` names.
 #[test]

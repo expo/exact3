@@ -152,8 +152,51 @@ const OPERAND_MASK: u64 = 0xfff;
 
 #[derive(Clone, Copy)]
 pub(super) struct Word(u64);
+
+/// What a function's code holds for each instruction: its word, and beside
+/// it the charge control pays to enter here, which is the instructions from
+/// this one to the end of its block. A block ends at a jump, a return or a
+/// throw, so the run of words a charge covers is taken in order, and every
+/// instruction in it costs its unit as schedule 11 says (LLP 1189 E5).
+#[derive(Clone, Copy)]
+pub(super) struct Cell {
+    pub word: Word,
+    pub charge: u64,
+}
+
+impl Cell {
+    /// The cells of `words`, whose instructions are `code`.
+    pub(super) fn charged(code: &[Instruction], words: Vec<Word>) -> Vec<Self> {
+        let mut cells: Vec<Self> = words
+            .into_iter()
+            .map(|word| Self { word, charge: 1 })
+            .collect();
+        for i in (0..cells.len().saturating_sub(1)).rev() {
+            if !matches!(
+                code[i].op,
+                Op::Jump | Op::JumpIfTrue | Op::JumpIfFalse | Op::Return | Op::Throw
+            ) {
+                cells[i].charge = cells[i + 1].charge + 1;
+            }
+        }
+        cells
+    }
+}
+
+/// How a word's dispatch ends.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Step {
+    /// The word's instructions are complete.
+    Done,
+    /// The word did nothing: another path completes its instruction.
+    Leave,
+    /// A paid word completed and control stands at a block the fuel left
+    /// cannot pay for.
+    Short,
+}
+
 impl Word {
-    #[cfg(debug_assertions)]
+    #[inline(always)]
     pub(super) fn opcode(self) -> u8 {
         self.0 as u8
     }
@@ -257,6 +300,17 @@ impl Word {
             };
             debug_assert_eq!(fused.scalar().0, word);
             words[i] = fused;
+        }
+    }
+
+    /// How many instructions after its first a word at `index` completed,
+    /// when its dispatch in a paid block left the index at `pc`.
+    #[cfg(debug_assertions)]
+    pub(super) fn fused_after(self, index: u32, pc: u32) -> u32 {
+        match self.0 as u8 {
+            F_LT_JF..=F_EQ_JT | F_FUEL_JUMP => 1,
+            FUSED..REDUCTION => pc - index - 1,
+            _ => 0,
         }
     }
 
@@ -468,8 +522,12 @@ impl Word {
         ((self.0 >> 32) & OPERAND_MASK) as usize
     }
 
-    #[inline(always)]
-    pub(super) fn step(
+    /// `step` unpaid, as a function of its own: it runs the words of a block
+    /// the fuel left cannot pay for, and every word of a realm seeded to pay
+    /// for no block.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn exact(
         self,
         regs: &mut [V],
         upvals: &[V],
@@ -478,33 +536,97 @@ impl Word {
         closure: V,
         argc: usize,
         constants: &[Literal],
-        code: &[Self],
+        code: &[Cell],
         pc: &mut u32,
         left: &mut u64,
-    ) -> bool {
+    ) -> Step {
+        self.step::<false>(
+            self.opcode(),
+            regs,
+            upvals,
+            globals,
+            heap,
+            closure,
+            argc,
+            constants,
+            code,
+            pc,
+            left,
+        )
+    }
+
+    /// One dispatch of this word, whose opcode is `opcode`: a caller that
+    /// knows the opcode as it compiles gets that arm alone. Unpaid, each
+    /// instruction after a fused word's first runs if a unit is left and
+    /// takes it. `PAID`, the block's charge has been taken where control
+    /// entered it: every instruction of the word runs, `left` is read and
+    /// written only where a jump enters the next block, which pays that
+    /// block's charge or ends `Short` with the jump made and nothing taken.
+    #[inline(always)]
+    pub(super) fn step<const PAID: bool>(
+        self,
+        opcode: u8,
+        regs: &mut [V],
+        upvals: &[V],
+        globals: &mut [V],
+        heap: &Heap,
+        closure: V,
+        argc: usize,
+        constants: &[Literal],
+        code: &[Cell],
+        pc: &mut u32,
+        left: &mut u64,
+    ) -> Step {
         let a = self.a();
         let b = self.b();
-        let opcode = self.0 as u8;
+        // Whether a fused word's next instruction runs.
+        macro_rules! more {
+            () => {
+                PAID || *left != 0
+            };
+        }
+        // That instruction's unit, which a paid block has already given.
+        macro_rules! take {
+            () => {
+                if !PAID {
+                    *left -= 1;
+                }
+            };
+        }
+        // After a jump: the charge of the block control now stands at.
+        macro_rules! enter {
+            () => {{
+                if PAID {
+                    let charge = code[*pc as usize].charge;
+                    if *left < charge {
+                        return Step::Short;
+                    }
+                    *left -= charge;
+                }
+                return Step::Done;
+            }};
+        }
         // A fused comparison: the test's register, then the branch on it.
         macro_rules! test_jump {
             ($test:expr, $sense:expr) => {{
                 let test: bool = $test;
                 regs[a] = V::bool(test);
-                if *left != 0 {
-                    *left -= 1;
+                if more!() {
+                    take!();
                     *pc = if test == $sense {
                         (self.0 >> TARGET_SHIFT) as u32
                     } else {
                         *pc + 1
                     };
+                    enter!();
                 }
-                return true;
+                return Step::Done;
             }};
         }
         macro_rules! compare {
             ($op:ident) => {{
                 let (Some(x), Some(y)) = (regs[b].as_number(), regs[self.c()].as_number()) else {
-                    return false;
+                    return Step::Leave;
                 };
                 number_binary(Op::$op, x, y) == V::bool(true)
             }};
@@ -512,7 +634,7 @@ impl Word {
         macro_rules! equal {
             ($equal:ident) => {{
                 let Some(equal) = $equal(regs[b], regs[self.c()]) else {
-                    return false;
+                    return Step::Leave;
                 };
                 equal
             }};
@@ -520,7 +642,7 @@ impl Word {
         macro_rules! numeric {
             ($op:ident) => {{
                 let (Some(x), Some(y)) = (regs[b].as_number(), regs[self.c()].as_number()) else {
-                    return false;
+                    return Step::Leave;
                 };
                 number_binary(Op::$op, x, y)
             }};
@@ -533,7 +655,7 @@ impl Word {
             LOAD_GLOBAL => globals[self.imm() as usize],
             LOAD_CONST => {
                 let Literal::Word(word) = constants[self.imm() as usize] else {
-                    return false;
+                    return Step::Leave;
                 };
                 word
             }
@@ -541,58 +663,64 @@ impl Word {
             STORE_GLOBAL => {
                 let global = self.imm() as usize;
                 if (2..=4).contains(&global) {
-                    return false;
+                    return Step::Leave;
                 }
                 globals[global] = regs[a];
-                return true;
+                return Step::Done;
             }
             LOAD_UPVALUE => {
                 if !upvals.is_empty() {
                     upvals[b]
                 } else {
                     let Some(v) = record_word(heap, closure, K::Closure, 1 + b) else {
-                        return false;
+                        return Step::Leave;
                     };
                     v
                 }
             }
             LOAD_CELL => {
                 let Some(v) = record_word(heap, regs[b], K::Cell, 0) else {
-                    return false;
+                    return Step::Leave;
                 };
                 v
             }
             MOVE => regs[b],
-            CHECK_BINDING => return regs[a] != globals[b],
-            CHECK_FUEL => return true,
+            CHECK_BINDING => {
+                return if regs[a] != globals[b] {
+                    Step::Done
+                } else {
+                    Step::Leave
+                }
+            }
+            CHECK_FUEL => return Step::Done,
             JUMP => {
                 *pc = self.imm();
-                return true;
+                enter!();
             }
             JUMP_IF_FALSE | JUMP_IF_TRUE => {
                 let Some(test) = regs[a].as_bool() else {
-                    return false;
+                    return Step::Leave;
                 };
                 if test == (opcode == JUMP_IF_TRUE) {
                     *pc = self.imm();
                 }
-                return true;
+                enter!();
             }
             TO_NUMBER | TO_NUMERIC => {
                 let Some(n) = regs[b].as_number() else {
-                    return false;
+                    return Step::Leave;
                 };
                 V::number(n)
             }
             NOT => {
                 let Some(test) = truthy(regs[b]) else {
-                    return false;
+                    return Step::Leave;
                 };
                 V::bool(!test)
             }
             STRICT_EQ => {
                 let Some(equal) = strictly_equal(regs[b], regs[self.c()]) else {
-                    return false;
+                    return Step::Leave;
                 };
                 V::bool(equal)
             }
@@ -605,7 +733,7 @@ impl Word {
                 } else if let Some(len) = heap.dense_array_length(value) {
                     V::number(len as f64)
                 } else {
-                    return false;
+                    return Step::Leave;
                 }
             }
             ADD | INCREMENT => numeric!(Add),
@@ -634,22 +762,22 @@ impl Word {
             F_GLOBAL_CHECK => {
                 let v = globals[self.imm() as usize];
                 regs[a] = v;
-                if *left != 0 && v != globals[(self.0 >> STASH_SHIFT) as usize] {
-                    *left -= 1;
+                if more!() && v != globals[(self.0 >> STASH_SHIFT) as usize] {
+                    take!();
                     *pc += 1;
                 }
-                return true;
+                return Step::Done;
             }
             F_CELL_CHECK => {
                 let Some(v) = record_word(heap, regs[b], K::Cell, 0) else {
-                    return false;
+                    return Step::Leave;
                 };
                 regs[a] = v;
-                if *left != 0 && v != globals[self.c()] {
-                    *left -= 1;
+                if more!() && v != globals[self.c()] {
+                    take!();
                     *pc += 1;
                 }
-                return true;
+                return Step::Done;
             }
             // A captured variable's cell, the cell's word, and its check.
             F_UPVALUE_CELL => {
@@ -657,65 +785,66 @@ impl Word {
                     upvals[b]
                 } else {
                     let Some(cell) = record_word(heap, closure, K::Closure, 1 + b) else {
-                        return false;
+                        return Step::Leave;
                     };
                     cell
                 };
                 regs[a] = cell;
-                if *left == 0 {
-                    return true;
+                if !more!() {
+                    return Step::Done;
                 }
                 let Some(v) = record_word(heap, cell, K::Cell, 0) else {
-                    return true;
+                    return Step::Done;
                 };
                 regs[self.c()] = v;
-                *left -= 1;
+                take!();
                 *pc += 1;
                 let check = (self.0 >> STASH_SHIFT) as usize;
-                if check != 0 && *left != 0 && v != globals[check - 1] {
-                    *left -= 1;
+                if check != 0 && more!() && v != globals[check - 1] {
+                    take!();
                     *pc += 1;
                 }
-                return true;
+                return Step::Done;
             }
             // An integer, then the sum the next word names.
             F_INT_ADD => {
                 regs[a] = V::int(self.imm() as i32);
-                if *left == 0 {
-                    return true;
+                if !more!() {
+                    return Step::Done;
                 }
-                let sum = code[*pc as usize];
+                let sum = code[*pc as usize].word;
                 let (Some(x), Some(y)) = (regs[sum.b()].as_number(), regs[sum.c()].as_number())
                 else {
-                    return true;
+                    return Step::Done;
                 };
                 regs[sum.a()] = number_binary(Op::Add, x, y);
-                *left -= 1;
+                take!();
                 *pc += 1;
-                return true;
+                return Step::Done;
             }
             F_FUEL_JUMP => {
-                if *left != 0 {
-                    *left -= 1;
+                if more!() {
+                    take!();
                     *pc = self.imm();
+                    enter!();
                 }
-                return true;
+                return Step::Done;
             }
             // An integer, then the bitwise operator the next word names.
             F_INT_BITWISE => {
                 regs[a] = V::int(self.imm() as i32);
-                if *left == 0 {
-                    return true;
+                if !more!() {
+                    return Step::Done;
                 }
-                let next = code[*pc as usize];
+                let next = code[*pc as usize].word;
                 let (Some(x), Some(y)) = (regs[next.b()].as_number(), regs[next.c()].as_number())
                 else {
-                    return true;
+                    return Step::Done;
                 };
                 regs[next.a()] = bitwise(next.0 as u8, x, y);
-                *left -= 1;
+                take!();
                 *pc += 1;
-                return true;
+                return Step::Done;
             }
             // A copy or `undefined`, then the copy the high bits name.
             F_MOVE_MOVE | F_UNDEF_MOVE => {
@@ -724,17 +853,17 @@ impl Word {
                 } else {
                     V::UNDEFINED
                 };
-                if *left != 0 {
+                if more!() {
                     regs[self.c()] = regs[(self.0 >> MOVE_SHIFT) as usize & OPERAND_MASK as usize];
-                    *left -= 1;
+                    take!();
                     *pc += 1;
                 }
-                return true;
+                return Step::Done;
             }
-            _ => return false,
+            _ => return Step::Leave,
         };
         regs[a] = v;
-        true
+        Step::Done
     }
 }
 
@@ -969,6 +1098,10 @@ mod tests {
         }
     }
 }
+
+#[path = "words.rs"]
+mod words;
+pub(super) use words::Paid;
 
 #[cfg(test)]
 #[path = "fusion_tests.rs"]

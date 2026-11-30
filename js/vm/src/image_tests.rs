@@ -174,7 +174,7 @@ fn record_agrees(realm: &Realm, record: V) -> bool {
     let Some(point) = Realm::index(words[1]).and_then(|index| body.resume.get(index)) else {
         return false;
     };
-    let start = body.unpack(body.code[point.pc as usize - 1]).args[4] == SUSPEND_START;
+    let start = body.unpack(body.code[point.pc as usize - 1].word).args[4] == SUSPEND_START;
     let written = if start {
         V::UNDEFINED
     } else {

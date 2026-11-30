@@ -101,7 +101,7 @@ fn fused_words(r: &Realm) -> Vec<u8> {
     program
         .functions
         .iter()
-        .flat_map(|f| f.code.iter())
+        .flat_map(|f| f.code.iter().map(|cell| cell.word))
         .filter(|w| w.scalar().0 != w.0 && w.reduction_index().is_none())
         .map(|w| w.0 as u8)
         .collect()
@@ -269,7 +269,11 @@ fn a_branch_into_a_fused_pair_runs_the_instruction_it_names() {
     let wire = pair_program(5);
     {
         let p = verify::verify_checkpoint_bytecode(&wire, verify::LINKED).unwrap();
-        let fused: Vec<u8> = p.0.functions[0].code.iter().map(|w| w.0 as u8).collect();
+        let fused: Vec<u8> = p.0.functions[0]
+            .code
+            .iter()
+            .map(|c| c.word.0 as u8)
+            .collect();
         assert_eq!((fused[2], fused[4]), (F_STRICT_EQ_JT, F_LE_JF));
     }
     let run = |n: i32, unfused: bool, fuel: u64| pair_run(&wire, n, unfused, fuel);
@@ -300,7 +304,8 @@ fn seeded_a_wrong_branch_and_an_unpaid_instruction_are_refused() {
     let (image, _) = compiled();
     let flipped = |r: &mut Realm| {
         let program = std::rc::Rc::get_mut(&mut r.state.program.as_mut().unwrap().0).unwrap();
-        for word in program.functions.iter_mut().flat_map(|f| f.code.iter_mut()) {
+        let cells = program.functions.iter_mut().flat_map(|f| f.code.iter_mut());
+        for word in cells.map(|cell| &mut cell.word) {
             if (F_LT_JF..=F_EQ_JT).contains(&(word.0 as u8)) {
                 word.0 ^= 1;
             }
@@ -310,7 +315,8 @@ fn seeded_a_wrong_branch_and_an_unpaid_instruction_are_refused() {
     let renamed = |opcodes: &'static [u8], bit: u32| {
         move |r: &mut Realm| {
             let program = std::rc::Rc::get_mut(&mut r.state.program.as_mut().unwrap().0).unwrap();
-            for word in program.functions.iter_mut().flat_map(|f| f.code.iter_mut()) {
+            let cells = program.functions.iter_mut().flat_map(|f| f.code.iter_mut());
+            for word in cells.map(|cell| &mut cell.word) {
                 if opcodes.contains(&(word.0 as u8)) {
                     word.0 ^= 1 << bit;
                 }

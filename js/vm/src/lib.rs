@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 //! Session-owned register VM (LLP 1189).
 
 /// What a realm charges, with `$state` its state and `$regs` registers in
@@ -348,6 +348,12 @@ pub struct Realm {
     /// remembered `prototype` read by the lifetime counter's difference.
     #[cfg(test)]
     loop_seed: u8,
+    /// A seeded defect of the paid blocks (`dispatch::Paid`): 1 runs a block
+    /// the fuel left cannot pay for and charges it where it ends, 2 lands a
+    /// jump one word past its target, 3 gives back only its own unit where
+    /// a word inside a block leaves.
+    #[cfg(test)]
+    word_seed: u8,
     /// A seeded implementation's debits: 1 charges as written, 0 removes every
     /// debit, so a cost check can be seen to refuse uncharged work.
     #[cfg(test)]
@@ -510,6 +516,8 @@ impl Realm {
             collections: Default::default(),
             #[cfg(test)]
             loop_seed: 0,
+            #[cfg(test)]
+            word_seed: 0,
             #[cfg(test)]
             debit_scale: 1,
             #[cfg(test)]
@@ -854,8 +862,6 @@ mod literal_tests;
 #[cfg(test)]
 mod loop_differential;
 #[cfg(test)]
-mod words_differential;
-#[cfg(test)]
 mod relocation_tests;
 #[cfg(test)]
 mod scratch_tests;
@@ -865,3 +871,5 @@ mod string_step_tests;
 mod suspension_tests;
 #[cfg(test)]
 mod thrown_tests;
+#[cfg(test)]
+mod words_differential;

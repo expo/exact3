@@ -51,7 +51,7 @@ impl Realm {
         let program = self.program()?;
         let frame = self.frames.last().unwrap();
         let body = &program.functions[frame.func as usize];
-        let op = body.unpack(body.code[frame.pc as usize - 1]).args[1];
+        let op = body.unpack(body.code[frame.pc as usize - 1].word).args[1];
         let Some(signature) = program.host_entries.get(&op) else {
             return Ok(None);
         };
@@ -93,8 +93,8 @@ impl VerifiedBytecode {
             }
         }
         for body in &self.0.functions {
-            for &word in &body.code {
-                let inst = body.unpack(word);
+            for cell in &body.code {
+                let inst = body.unpack(cell.word);
                 if !matches!(inst.op, Op::HostCall | Op::CallBuiltin) {
                     continue;
                 }

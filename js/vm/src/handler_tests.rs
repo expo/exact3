@@ -97,7 +97,7 @@ fn restoring_all(mut code: VerifiedBytecode) -> VerifiedBytecode {
         let values: Vec<u32> = body
             .resume
             .iter()
-            .map(|point| body.unpack(body.code[point.pc as usize - 1]).args[2])
+            .map(|point| body.unpack(body.code[point.pc as usize - 1].word).args[2])
             .collect();
         for (point, value) in body.resume.iter_mut().zip(values) {
             let all = liveness::Restored::AllBut {

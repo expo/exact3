@@ -33,6 +33,17 @@ macro_rules! run_loop {
         let seeded = seeded || $self.general_loop;
         #[cfg(debug_assertions)]
         let record_words = $self.seeded(counts::Seed::RecordWord);
+        // Blocks are paid on entry (`dispatch::Paid`) unless the realm is
+        // seeded to run its words another way.
+        let pays = true;
+        #[cfg(debug_assertions)]
+        let pays = pays && !seeded && !record_words;
+        #[cfg(test)]
+        let pays = pays
+            && !($self.general_loop || $self.unfused || $self.fused_unpaid)
+            && !$self.fused_late_copy;
+        #[cfg(test)]
+        let word_seed = $self.word_seed;
         // From fuel schedule 7 a bitwise operator on numbers completes in
         // the span; earlier schedules keep the general path's reservations.
         let bitwise = $p.fuel_version >= 7;
@@ -118,6 +129,30 @@ macro_rules! run_loop {
                 _ => (argc, upvals),
             };
             let exit = loop {
+                // Whether the word at `pc` is known to need another path:
+                // `Word::step` has no arm for it, or the paid blocks
+                // stopped at it.
+                let mut refused = pays;
+                if pays && body.code[pc as usize].word.stepped() {
+                    let blocks = dispatch::Paid {
+                        upvals,
+                        globals: &mut state.globals,
+                        heap: &state.heap,
+                        closure,
+                        argc,
+                        constants: &$p.constants,
+                        code: &body.code,
+                        left,
+                        pc,
+                        #[cfg(debug_assertions)]
+                        counts: &state.counts,
+                        #[cfg(test)]
+                        seed: word_seed,
+                    };
+                    (refused, left, pc) = blocks.run(regs);
+                }
+                // From here a unit an instruction: the word the paid blocks
+                // stopped at, or each word of a block the fuel cannot cover.
                 if left == 0 {
                     break Exit::Spent;
                 }
@@ -125,7 +160,7 @@ macro_rules! run_loop {
                 if $self.general_loop && left != entry {
                     break Exit::Ran;
                 }
-                let word = body.code[pc as usize];
+                let word = body.code[pc as usize].word;
                 pc += 1;
                 left -= 1;
                 // A seeded realm completes one instruction a dispatch.
@@ -149,23 +184,28 @@ macro_rules! run_loop {
                 let (first, before) = (pc as usize, left);
                 #[cfg(test)]
                 let (paid, at) = (left, pc);
-                if word.step(
-                    regs,
-                    upvals,
-                    &mut state.globals,
-                    &state.heap,
-                    closure,
-                    argc,
-                    &$p.constants,
-                    &body.code,
-                    &mut pc,
-                    &mut left,
-                ) {
+                let step = if refused {
+                    dispatch::Step::Leave
+                } else {
+                    word.exact(
+                        regs,
+                        upvals,
+                        &mut state.globals,
+                        &state.heap,
+                        closure,
+                        argc,
+                        &$p.constants,
+                        &body.code,
+                        &mut pc,
+                        &mut left,
+                    )
+                };
+                if step == dispatch::Step::Done {
                     // The instructions a fused word completed after its
                     // first are counted as their own words would be.
                     #[cfg(debug_assertions)]
                     for at in first..first + (before - left) as usize {
-                        let opcode = body.code[at].scalar().opcode();
+                        let opcode = body.code[at].word.scalar().opcode();
                         counts::bump(&state.counts.ops[opcode as usize], 1);
                         counts::bump(&state.counts.fused, 1);
                     }
