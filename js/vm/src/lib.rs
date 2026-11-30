@@ -353,6 +353,8 @@ pub struct Realm {
     launch_evaluation: bool,
     core: raw::Core,
     dispatch_loop: fn(&mut Realm, usize, &mut dyn Host) -> Run<V>,
+    // Installed Array, Map, Set and String prototypes, in that order.
+    intrinsic_prototypes: [V; 4],
     call_cache: Option<Box<[(V, u64, u32); 64]>>,
     typeof_cache: [(V, u64); 8],
     cut_trace: Option<Vec<CutFrame>>,
@@ -481,6 +483,7 @@ impl Realm {
             launch_evaluation: false,
             core: raw::Core::All,
             dispatch_loop: raw::dispatch_all,
+            intrinsic_prototypes: [V::UNDEFINED; 4],
             call_cache: None,
             typeof_cache: [(V::HOLE, 0); 8],
             cut_trace: None,

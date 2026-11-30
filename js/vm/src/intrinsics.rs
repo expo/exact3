@@ -588,6 +588,19 @@ impl Realm {
         {
             return self.proto_of(v);
         }
+        let slot = match kind {
+            Some(K::Array) => Some(0),
+            Some(K::Map) => Some(1),
+            Some(K::Set) => Some(2),
+            Some(K::String) => Some(3),
+            _ => None,
+        };
+        if let Some(index) = slot {
+            let proto = self.intrinsic_prototypes[index];
+            if proto != V::UNDEFINED {
+                return Ok(proto);
+            }
+        }
         if self.is_callable(v) {
             if kind == Some(K::Class) {
                 let parent = self.word(v, K::Class, 1)?;
@@ -598,12 +611,13 @@ impl Realm {
             return self.function_prototype();
         }
         let base = self.primitive_value(v)?;
+        let base_kind = base.reference().map(|(kind, _)| kind);
         let constructor = if base.as_number().is_some() {
             "Number"
         } else if base.as_bool().is_some() {
             "Boolean"
         } else {
-            match base.reference().map(|(kind, _)| kind) {
+            match base_kind {
                 Some(K::String) => "String",
                 Some(K::Symbol) => "Symbol",
                 Some(K::BigInt) => "BigInt",
@@ -646,6 +660,11 @@ impl Realm {
             .iter()
             .find(|f| f.constructor == constructor)
             .ok_or_else(type_error)?;
-        self.core_family(*family).map(|(_, proto)| proto)
+        let (_, proto) = self.core_family(*family)?;
+        if let Some(index) = slot {
+            // The intrinsic table retains the canonical prototype for the realm's lifetime.
+            self.intrinsic_prototypes[index] = proto;
+        }
+        Ok(proto)
     }
 }

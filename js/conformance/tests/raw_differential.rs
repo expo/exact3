@@ -622,6 +622,16 @@ export function run(round){
     if(i===9)Object.setPrototypeOf(right,{f(v){return v+8}});
     sum+=method(i&1?left:right,3);
   }
+  const arr=[],map=new Map();
+  function has(m){return m.has(1)}
+  function push(a){return a.push(3)}
+  function isArray(a){return Array.isArray(a)}
+  for(let i=0;i<5;i++){sum+=push(arr)+(has(map)?1:0)+(isArray(arr)?1:0)}
+  const original=Map.prototype.has;
+  Map.prototype.has=function(){return true}; sum+=has(map)?8:0;
+  Map.prototype.has=original;
+  Object.setPrototypeOf(arr,{push(){return 11}});sum+=push(arr);
+  Object.defineProperty(map,'has',{get(){return ()=>false}});sum+=has(map)?0:4;
   const sym=Symbol('slot'),other=Symbol('slot'),aKey='k'.repeat(257);
   const keyed={x:2,[sym]:3,[other]:4,[aKey]:5}, inherited={x:9};
   for(let i=0;i<10;i++){
