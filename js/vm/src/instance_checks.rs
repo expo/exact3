@@ -100,13 +100,12 @@ impl Realm {
         };
         (check.epoch == self.feedback.epoch
             && holds(&check.registry, registry)
-            && (check
-                .chain
-                .iter()
-                .flatten()
-                .all(|layout| self.storage_layout(layout.storage) == Some(*layout))
-                || self.seeded(counts::Seed::InstanceChainUnchecked))
-            && check.chain[0].is_some_and(|own| holds(&own, target)))
+            && holds(check.chain[0].as_ref()?, target)
+            && (self.seeded(counts::Seed::InstanceChainUnchecked)
+                || check.chain[1..]
+                    .iter()
+                    .flatten()
+                    .all(|layout| self.storage_layout(layout.storage) == Some(*layout))))
         .then_some(check)
     }
 
