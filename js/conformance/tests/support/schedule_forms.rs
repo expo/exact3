@@ -8,7 +8,9 @@
 //! getter, iterator method and proxy trap a program reaches notes its call,
 //! and each program's answer ends with those notes in order.
 #![allow(dead_code)]
-use exact_js_compile::{compile_artifact, compile_artifact_with_helpers};
+use exact_js_compile::{
+    compile_artifact, compile_artifact_for_schedule_11, compile_artifact_with_helpers,
+};
 use exact_js_conformance::LocalHost;
 use exact_js_syntax::{parse, Mode};
 use exact_js_vm::Realm;
@@ -20,13 +22,15 @@ const note = x => { log.push(x); };
 const show = v => { try { return v && typeof v === 'object' ? JSON.stringify(v) : String(v); } catch (e) { return 'unshowable'; } };
 "#;
 
-/// `source` as the compiler of `schedule` encodes it: 11 as it stands, 10 as
+/// `source` as the compiler of `schedule` encodes it: 12 and 11 with their register passes, 10 as
 /// the helper form every earlier schedule runs.
 pub fn compiled(source: &str, schedule: u32) -> Vec<u8> {
     let module = parse(source, Mode::Module, &Default::default())
         .unwrap_or_else(|e| panic!("{e:?}\n{source}"));
-    if schedule == 11 {
-        return compile_artifact(&module).unwrap().encode();
+    match schedule {
+        12 => return compile_artifact(&module).unwrap().encode(),
+        11 => return compile_artifact_for_schedule_11(&module).unwrap().encode(),
+        _ => {}
     }
     let mut bytes = compile_artifact_with_helpers(&module)
         .unwrap()

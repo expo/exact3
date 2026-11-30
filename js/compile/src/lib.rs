@@ -44,6 +44,12 @@ pub fn compile_artifact(module: &Module) -> Result<BytecodeArtifact> {
     Compiler::new(module).module()
 }
 
+/// The schedule-11 emitter used by the cross-schedule conformance cases.
+pub fn compile_artifact_for_schedule_11(module: &Module) -> Result<BytecodeArtifact> {
+    unlinked_platform(module.analysis.required_units, &[])?;
+    Compiler::with_artifact(module, BytecodeArtifact::new(Vec::new())).module()
+}
+
 /// The artifact as a compiler before fuel schedule 10 wrote it: every
 /// captured binding in a cell, every function, class field, literal property
 /// and spread made through its helper and every `for`-`of` stepped through
@@ -222,7 +228,9 @@ impl Frame {
 }
 impl<'a> Compiler<'a> {
     fn new(m: &'a Module) -> Self {
-        let mut p = BytecodeArtifact::new(vec![]);
+        Self::with_artifact(m, BytecodeArtifact::compiled())
+    }
+    fn with_artifact(m: &'a Module, mut p: BytecodeArtifact) -> Self {
         p.required_units = m.analysis.required_units;
         let globals = m
             .symbols

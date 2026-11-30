@@ -1,5 +1,5 @@
 //! A collection wherever one may run (LLP 1189): each generated program of
-//! `support/schedule_forms.rs`, as fuel schedule 10 and as schedule 11
+//! `support/schedule_forms.rs`, as fuel schedules 10, 11 and 12
 //! compile it, answers with a collection forced before every allocation and
 //! reservation as it does with none forced, and reads through no reclaimed
 //! handle. A forced realm issues no reclaimed handle again, so such a read
@@ -41,7 +41,7 @@ fn a_forced_collection_changes_no_answer_and_nothing_reclaimed_is_read() {
     let programs = programs();
     let mut findings = Vec::new();
     for source in programs.iter().step_by(stride) {
-        for schedule in [10, 11] {
+        for schedule in [10, 11, 12] {
             findings.extend(forced(source, schedule));
         }
     }
@@ -63,7 +63,7 @@ fn a_delegated_throw_reaches_its_catch_across_a_collection() {
 function* inner() { throw {x: 17}; }
 function* outer() { try { yield* inner(); } catch (e) { return e.x; } }
 export function main() { return String(outer().next().value); }"#;
-    for schedule in [10, 11] {
+    for schedule in [10, 11, 12] {
         assert_eq!(forced(source, schedule), None);
         assert_eq!(answers(&compiled(source, schedule))[0], "17");
     }
@@ -95,7 +95,7 @@ export function main() {
     link(Sub);
     return String(Reflect.construct(Sub, [], target(Sub)).secret);
 }"#;
-    for schedule in [10, 11] {
+    for schedule in [10, 11, 12] {
         assert_eq!(forced(source, schedule), None);
         assert_eq!(answers(&compiled(source, schedule))[0], "42");
     }
@@ -124,15 +124,15 @@ fn a_dispatch_keeps_what_it_holds_across_getters_and_traps() {
             scope.spawn(|| loop {
                 let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(source) = programs.get(n) else { break };
-                let plain = [10, 11].map(|schedule| answers(&compiled(source, schedule)));
-                if plain[0] != plain[1] {
+                let plain = [10, 11, 12].map(|schedule| answers(&compiled(source, schedule)));
+                if plain[1..].iter().any(|answer| answer != &plain[0]) {
                     let found = format!("schedules differ: {plain:?}\n{source}");
                     findings.lock().unwrap().push(found);
                 }
                 if plain[1][0].contains("cut") {
                     cuts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
-                for schedule in [10, 11] {
+                for schedule in [10, 11, 12] {
                     findings.lock().unwrap().extend(forced(source, schedule));
                 }
             });

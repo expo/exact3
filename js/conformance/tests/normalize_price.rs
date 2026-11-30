@@ -107,16 +107,39 @@ const SCHEDULE_10: &str = include_str!("images/schedule-10-normalize.tsv");
 
 #[test]
 fn seeded_a_program_of_schedule_10_spends_what_it_spent() {
-    let programs: Vec<&str> = SCHEDULE_10.lines().collect();
+    recorded_prices(
+        SCHEDULE_10,
+        10,
+        &READINGS.iter().map(|r| (r.4, r.5)).collect::<Vec<_>>(),
+    );
+}
+
+#[test]
+fn a_program_of_schedule_11_keeps_its_recorded_price() {
+    recorded_prices(
+        include_str!("images/schedule-11-normalize.tsv"),
+        11,
+        CHECKED,
+    );
+}
+
+fn recorded_prices(programs: &str, schedule: u32, prices: &[(u64, usize)]) {
+    let programs: Vec<&str> = programs.lines().collect();
     assert_eq!(programs.len(), READINGS.len());
-    for (line, &(unit, count, form, answer, fuel, charge)) in programs.iter().zip(READINGS) {
+    for ((line, &(unit, count, form, answer, ..)), &(fuel, charge)) in
+        programs.iter().zip(READINGS).zip(prices)
+    {
         let fields: Vec<&str> = line.split('\t').collect();
         assert_eq!(fields[..3], [unit, count.to_string().as_str(), form]);
         let bytes: Vec<u8> = (0..fields[3].len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&fields[3][i..i + 2], 16).unwrap())
             .collect();
-        assert_eq!(bytes[8..12], 10u32.to_le_bytes(), "the program's schedule");
+        assert_eq!(
+            bytes[8..12],
+            schedule.to_le_bytes(),
+            "the program's schedule"
+        );
         let units = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
         let code = verify_with_units(&bytes, units).unwrap();
         assert_eq!(
@@ -144,7 +167,7 @@ const CHECKED: &[(u64, usize)] = &[
 #[test]
 fn seeded_a_program_of_this_schedule_pays_for_the_check_first() {
     assert_eq!(
-        FUEL_VERSION, 11,
+        FUEL_VERSION, 12,
         "take the readings again under the new schedule"
     );
     assert_eq!(CHECKED.len(), READINGS.len());

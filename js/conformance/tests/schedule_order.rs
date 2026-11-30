@@ -19,9 +19,10 @@ fn both_schedules_answer_alike_with_their_effects_in_one_order() {
             answers(&compiled(source, 10)),
             answers(&compiled(source, 11)),
         );
-        if earlier != newest {
+        let current = answers(&compiled(source, 12));
+        if earlier != newest || current != newest {
             findings.push(format!(
-                "schedule 10 {earlier:?}\nschedule 11 {newest:?}\n{source}"
+                "schedule 10 {earlier:?}\nschedule 11 {newest:?}\nschedule 12 {current:?}\n{source}"
             ));
         }
     }

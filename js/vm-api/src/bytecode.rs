@@ -76,7 +76,8 @@ pub const VERSION: u32 = 1;
 /// a packed pop and a small growth of an object's overflow slots may reuse
 /// their backing (LLP 1189, allocation forms). Previously encoded instructions keep
 /// their prices, and a program of an earlier version keeps its rules.
-pub const FUEL_VERSION: u32 = 11;
+/// Version 12 changes only the instructions emitted by the compiler.
+pub const FUEL_VERSION: u32 = 12;
 /// Author modules preserve the negotiated collation locale.
 pub const AUTHORING_SCHEDULE: u32 = 9;
 pub const WIDE: u8 = 255;
@@ -402,6 +403,7 @@ impl Function {
 }
 #[derive(Clone, Debug)]
 pub struct BytecodeArtifact {
+    fuel_schedule: u32,
     pub required_units: u32,
     pub globals: u32,
     pub constants: Vec<Constant>,
@@ -409,8 +411,11 @@ pub struct BytecodeArtifact {
     pub functions: Vec<Function>,
 }
 impl BytecodeArtifact {
+    /// Assembled words retain the tariff of schedule 11. Only the compiler
+    /// selects the schedule that changes how those words are chosen.
     pub fn new(functions: Vec<Function>) -> Self {
         Self {
+            fuel_schedule: 11,
             required_units: BuiltinUnit::Core as u32,
             globals: 0,
             constants: vec![],
@@ -418,8 +423,17 @@ impl BytecodeArtifact {
             functions,
         }
     }
+    pub fn compiled() -> Self {
+        Self {
+            fuel_schedule: FUEL_VERSION,
+            ..Self::new(Vec::new())
+        }
+    }
+    pub fn fuel_schedule(&self) -> u32 {
+        self.fuel_schedule
+    }
     pub fn encode(&self) -> Vec<u8> {
-        self.encode_schedule(FUEL_VERSION)
+        self.encode_schedule(self.fuel_schedule)
     }
     pub fn encode_for_authoring(&self) -> Vec<u8> {
         self.encode_schedule(AUTHORING_SCHEDULE)
