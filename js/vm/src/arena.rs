@@ -81,6 +81,15 @@ impl ChunkArena {
         self.used
     }
 
+    /// Retains another arena's backing chunks without freeing them (used only
+    /// if a copying collection aborts early on fuel exhaustion).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn absorb(&mut self, mut other: ChunkArena) {
+        self.chunks.append(&mut other.chunks);
+        self.used = self.used.saturating_add(other.used);
+    }
+
     /// Bumps `bytes` rounded up to a multiple of 8, returning an 8-byte-aligned
     /// pointer valid until this arena is replaced or dropped.
     #[inline(always)]

@@ -1410,42 +1410,6 @@ impl Heap {
         External::Raw(raw)
     }
 
-    /// Moves all live small word and byte records into fresh compact arenas and
-    /// rewrites only `self.ptrs`, freeing dead arena chunks immediately.
-    pub(crate) fn compact_arenas(&mut self) {
-        let mut new_words = ChunkArena::new();
-        let mut new_bytes = ChunkArena::new();
-        for (id, entry) in self.entries.iter().enumerate() {
-            if !entry.occupied() {
-                continue;
-            }
-            let len = entry.len as usize;
-            let src = self.ptrs[id];
-            match entry.storage() {
-                STORAGE_WORD => {
-                    let alloc_bytes = if entry.has_grow_cap() {
-                        CLASSES[entry.cap_class()]
-                    } else {
-                        len
-                    };
-                    let dst = new_words.alloc(alloc_bytes);
-                    // Relies on live word record `src` holding `len` initialized bytes and `dst` having `alloc_bytes >= len` in `new_words`.
-                    unsafe { arena::copy_bytes(src, dst, len) };
-                    self.ptrs[id] = dst;
-                }
-                STORAGE_BYTE => {
-                    let dst = new_bytes.alloc(len);
-                    // Relies on live byte record `src` holding `len` initialized bytes and `dst` having `>= len` bytes in `new_bytes`.
-                    unsafe { arena::copy_bytes(src, dst, len) };
-                    self.ptrs[id] = dst;
-                }
-                _ => {}
-            }
-        }
-        self.word_arena = new_words;
-        self.byte_arena = new_bytes;
-    }
-
     pub fn valid(&self, v: V) -> Checked<()> {
         if v.valid_immediate() || self.get(v).is_ok() {
             Ok(())

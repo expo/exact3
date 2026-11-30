@@ -1,3 +1,5 @@
+#![allow(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 use super::*;
 pub(super) fn mark_reserve(heap_bytes: usize) -> usize {
     (heap_bytes / 64 / 4).min(16_384)
@@ -20,6 +22,7 @@ struct Marker<'a> {
     spent: &'a mut u64,
 }
 impl Marker<'_> {
+    #[inline(always)]
     fn visit(&mut self) -> Run<()> {
         if self.visits.is_multiple_of(64) {
             debit(self.remaining, self.spent, 1)?
@@ -27,14 +30,18 @@ impl Marker<'_> {
         self.visits += 1;
         Ok(())
     }
+    /// Marks `v` live and immediately evacuates small word/byte arena records
+    /// from from-space into to-space, updating `heap.ptrs[id]` in place.
+    #[inline(always)]
     fn mark(&mut self, v: V) -> bool {
         let Some((kind, id)) = v.reference() else {
             return false;
         };
+        let idx = id as usize;
         let Some(entry) = self
             .heap
             .entries
-            .get_mut(id as usize)
+            .get_mut(idx)
             .filter(|e| e.occupied() && e.kind == kind)
         else {
             return false;
@@ -43,6 +50,26 @@ impl Marker<'_> {
             return false;
         }
         entry.set_marked(true);
+        let len = entry.len as usize;
+        let storage = entry.storage();
+        if storage == heap::STORAGE_WORD {
+            let alloc_bytes = if entry.has_grow_cap() {
+                heap::CLASSES[entry.cap_class()]
+            } else {
+                len
+            };
+            let src = self.heap.ptrs[idx];
+            let dst = self.heap.word_arena.alloc(alloc_bytes);
+            // Relies on live word record `src` in from-space having `len` initialized bytes and `dst` having `alloc_bytes >= len` in to-space.
+            unsafe { arena::copy_bytes(src, dst, len) };
+            self.heap.ptrs[idx] = dst;
+        } else if storage == heap::STORAGE_BYTE {
+            let src = self.heap.ptrs[idx];
+            let dst = self.heap.byte_arena.alloc(len);
+            // Relies on live byte record `src` in from-space having `len` initialized bytes and `dst` having `>= len` bytes in to-space.
+            unsafe { arena::copy_bytes(src, dst, len) };
+            self.heap.ptrs[idx] = dst;
+        }
         if self.stack.len() < self.limit {
             self.stack.push(id)
         } else {
@@ -50,6 +77,7 @@ impl Marker<'_> {
         }
         true
     }
+    #[inline(always)]
     fn alive(&self, v: V) -> bool {
         v.reference().is_none_or(|(kind, id)| {
             self.heap
@@ -59,13 +87,15 @@ impl Marker<'_> {
         })
     }
     fn scan(&mut self, id: u32) -> Run<()> {
-        let e = &mut self.heap.entries[id as usize];
+        let idx = id as usize;
+        let e = &mut self.heap.entries[idx];
         if e.scanned() {
             return Ok(());
         }
         e.set_scanned(true);
         let kind = e.kind;
         let side = e.side_tables;
+        let count = e.len as usize / 8;
         if side & heap::SIDE_ATTR != 0 {
             if let Some(attr) = self.attributes.get(&id) {
                 if let Some(proto) = attr.prototype {
@@ -85,29 +115,23 @@ impl Marker<'_> {
         if matches!(kind, K::ArrayBuffer | K::String | K::BigInt) {
             return Ok(());
         }
-        let count = self.heap.entries[id as usize].len as usize / 8;
-        for i in (0..count).step_by(64) {
-            if i != 0 && i % 4096 == 0 {
+        let ptr = self.heap.ptrs[idx];
+        debug_assert!((ptr as usize).is_multiple_of(8));
+        // An ordinary object's first word is its shape.
+        if count > 0 && kind == K::Object && !self.seen.is_empty() {
+            // Relies on `ptr` pointing to an 8-byte-aligned to-space or `RawBlock` word record with `count >= 1` initialized words.
+            let word0 = unsafe { arena::read_word(ptr, 0) };
+            if let Some(shape) = word0.as_number() {
+                self.mark_shape_symbols(shape::ShapeId(shape as u32))?;
+            }
+        }
+        for i in 0..count {
+            if i != 0 && i.is_multiple_of(4096) {
                 self.visit()?;
             }
-            let mut batch = [V::UNDEFINED; 64];
-            let len = (count - i).min(batch.len());
-            {
-                let bytes = self.heap.slice_by_id(id);
-                let slice = &bytes[i * 8..(i + len) * 8];
-                for (out, chunk) in batch[..len].iter_mut().zip(slice.chunks_exact(8)) {
-                    *out = V::word(u64::from_le_bytes(chunk.try_into().unwrap()));
-                }
-            }
-            // An ordinary object's first word is its shape.
-            if i == 0 && kind == K::Object && !self.seen.is_empty() {
-                if let Some(shape) = batch[0].as_number() {
-                    self.mark_shape_symbols(shape::ShapeId(shape as u32))?;
-                }
-            }
-            for &child in &batch[..len] {
-                self.mark(child);
-            }
+            // Relies on `ptr` staying pinned in to-space or `RawBlock` across `mark` with `count` initialized words.
+            let child = unsafe { arena::read_word(ptr, i) };
+            self.mark(child);
         }
         Ok(())
     }
@@ -213,16 +237,29 @@ impl Realm {
         for entry in &mut self.state.heap.entries {
             #[cfg(debug_assertions)]
             counts::bump(&self.state.counts.collector_slots, 1);
-            if entry.occupied() {
-                entry.set_marked(false);
-                entry.set_scanned(false);
-            }
+            entry.flags &= !(heap::FLAG_MARKED | heap::FLAG_SCANNED);
         }
         #[cfg(debug_assertions)]
         counts::bump(
             &self.state.counts.collector_slots,
             self.state.heap.pages.len() as u64,
         );
+        // Move live small word/byte records directly into fresh to-space arenas
+        // during marking; if fuel runs out mid-collection, retain from-space
+        // chunks so no handle pointer can dangle.
+        let from_words =
+            std::mem::replace(&mut self.state.heap.word_arena, arena::ChunkArena::new());
+        let from_bytes =
+            std::mem::replace(&mut self.state.heap.byte_arena, arena::ChunkArena::new());
+        let res = self.collect_copying(extra, old, limit);
+        if res.is_err() {
+            self.state.heap.word_arena.absorb(from_words);
+            self.state.heap.byte_arena.absorb(from_bytes);
+        }
+        res
+    }
+
+    fn collect_copying(&mut self, extra: &[V], old: Option<V>, limit: usize) -> Run<()> {
         // Only a schedule that writes symbol transitions visits shapes.
         let scan_all = self.seeded(counts::Seed::ShapeTableScan);
         #[cfg(debug_assertions)]
@@ -455,7 +492,6 @@ impl Realm {
             }
         }
         heap.release_vacant(retained);
-        heap.compact_arenas();
         self.state.sync_tables_charge();
         #[cfg(debug_assertions)]
         {
