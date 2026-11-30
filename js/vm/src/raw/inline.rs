@@ -58,6 +58,7 @@ pub(super) fn key_value(heap: &Heap, receiver: V, hit: crate::keyed::OwnKey) -> 
     if ops::word_read_unchecked(bytes, 0) != hit.shape {
         return None;
     }
+    // The matching live shape contains the inline word recorded at admission.
     let value = ops::word_read_unchecked(bytes, hit.index);
     (value != V::UNDEFINED && value.handle_id(K::Getter).is_none()).then_some(value)
 }
