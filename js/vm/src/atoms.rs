@@ -35,9 +35,18 @@ impl Hasher for NameHasher {
         for word in words {
             self.mix(u64::from_le_bytes(*word));
         }
-        let mut last = [0u8; 8];
-        last[..tail.len()].copy_from_slice(tail);
-        self.mix(u64::from_le_bytes(last) ^ ((tail.len() as u64) << 56));
+        let last = match *tail {
+            [] => 0,
+            [a] => u64::from(a),
+            [a, b] => u64::from(u16::from_le_bytes([a, b])),
+            [a, b, c] => u64::from(u32::from_le_bytes([a, b, c, 0])),
+            [a, b, c, d] => u64::from(u32::from_le_bytes([a, b, c, d])),
+            [a, b, c, d, e] => u64::from_le_bytes([a, b, c, d, e, 0, 0, 0]),
+            [a, b, c, d, e, f] => u64::from_le_bytes([a, b, c, d, e, f, 0, 0]),
+            [a, b, c, d, e, f, g] => u64::from_le_bytes([a, b, c, d, e, f, g, 0]),
+            _ => unreachable!(),
+        };
+        self.mix(last ^ ((tail.len() as u64) << 56));
     }
     fn write_u32(&mut self, n: u32) {
         self.mix(u64::from(n));
@@ -198,6 +207,32 @@ impl Walks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_name_tail_hashes_as_a_zero_padded_word() {
+        let data: Vec<u8> = (0..LONGEST + 8).map(|i| (i * 13 + 19) as u8).collect();
+        for start in 0..8 {
+            for len in 0..=LONGEST {
+                let name = &data[start..start + len];
+                let mut expected = NameHasher::default();
+                let mut chunks = name.chunks_exact(8);
+                for chunk in &mut chunks {
+                    expected.mix(u64::from_le_bytes(chunk.try_into().unwrap()));
+                }
+                let tail = chunks.remainder();
+                let mut padded = [0; 8];
+                padded[..tail.len()].copy_from_slice(tail);
+                expected.mix(u64::from_le_bytes(padded) ^ ((tail.len() as u64) << 56));
+                let mut actual = NameHasher::default();
+                actual.write(name);
+                assert_eq!(
+                    actual.finish(),
+                    expected.finish(),
+                    "start {start}, length {len}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_name_longer_than_the_longest_interned_has_no_atom_and_is_not_hashed() {
