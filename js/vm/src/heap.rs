@@ -42,7 +42,11 @@ pub(crate) struct Heap {
     /// Precomputed handle-slot delta for a fresh allocation (`SLOT`, `SLOT-VACANT_SLOT`, or `0`).
     pub(crate) handle_add: usize,
     /// Highest `live[c]` already covered by `free_ids[c]` and `free[c]` capacities.
-    sweep_reserved: [usize; 15],
+    pub(crate) sweep_reserved: [usize; 15],
+    /// Opt-in H1 arena mode (no logical 16 KiB pages, 8B/word + 8B/handle charge, v22 image).
+    pub(crate) arena_mode: bool,
+    /// Opt-in chunk-window batched budget check on top of `arena_mode`.
+    pub(crate) batch_charge: bool,
     /// From fuel schedule 6 a sweep releases the vacant slots after the
     /// last occupied one, and the collector pays for the range it scans.
     /// Every schedule charges each slot the table retains.
@@ -62,7 +66,7 @@ impl Clone for Heap {
     /// fresh independent arenas/blocks so live writes need zero COW checks, while
     /// keeping `host_backing` buffers and `PlanText` shared.
     fn clone(&self) -> Self {
-        let mut word_arena = ChunkArena::new();
+        let mut word_arena = ChunkArena::new_clamped(self.batch_charge);
         let mut byte_arena = ChunkArena::new();
         let mut ptrs = vec![ptr::null_mut(); self.ptrs.len()];
         let mut external = BTreeMap::new();
@@ -131,6 +135,8 @@ impl Clone for Heap {
             room_mask: self.room_mask,
             handle_add: self.handle_add,
             sweep_reserved: [0; 15],
+            arena_mode: self.arena_mode,
+            batch_charge: self.batch_charge,
             releases_slots: self.releases_slots,
             #[cfg(test)]
             words_published: self.words_published,
@@ -150,7 +156,7 @@ pub(crate) enum Payload<'a> {
     Buffer(Arc<[u8]>),
 }
 impl Payload<'_> {
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         match self {
             Self::Bytes(b) => b.len(),
             Self::PlanText(s) => s.len(),
@@ -159,7 +165,7 @@ impl Payload<'_> {
             Self::Buffer(b) => b.len(),
         }
     }
-    fn payload_bytes_len(&self) -> usize {
+    pub(crate) fn payload_bytes_len(&self) -> usize {
         match self {
             Self::Bytes(b) => b.len(),
             Self::PlanText(s) => s.len(),
@@ -168,11 +174,11 @@ impl Payload<'_> {
         }
     }
     #[inline(always)]
-    fn is_words(&self) -> bool {
+    pub(crate) fn is_words(&self) -> bool {
         matches!(self, Self::Words(_) | Self::SpareWords(..))
     }
     #[inline(always)]
-    unsafe fn write_to_ptr(&self, dst: *mut u8) {
+    pub(crate) unsafe fn write_to_ptr(&self, dst: *mut u8) {
         match self {
             Self::Words(words) | Self::SpareWords(words, _) => {
                 // Relies on caller providing 8-byte-aligned `dst` with room for `words.len() * 8` bytes.
@@ -219,6 +225,8 @@ impl Heap {
             room_mask: 0,
             handle_add: SLOT,
             sweep_reserved: [0; 15],
+            arena_mode: false,
+            batch_charge: false,
             releases_slots: true,
             #[cfg(test)]
             words_published: 0,
@@ -251,21 +259,28 @@ impl Heap {
     /// Reserves one copy of each logical page and large block and the tables a
     /// snapshot or fork holds.
     pub fn reserve_holder(&self, tables: usize) -> Checked<Holder> {
-        let pages = self.pages.iter().flatten().count().saturating_mul(PAGE);
-        let bytes = self
-            .external
-            .iter()
-            .fold(pages.saturating_add(tables), |total, (&id, ext)| {
-                let entry = self.entries[id as usize];
-                match ext {
-                    External::Raw(raw) => {
-                        let physical = raw.cap() + if entry.is_spare() { SPARE_HEADER } else { 0 };
-                        total.saturating_add(physical)
+        let base_small = if self.arena_mode {
+            self.word_arena
+                .used()
+                .saturating_add(self.byte_arena.used())
+        } else {
+            self.pages.iter().flatten().count().saturating_mul(PAGE)
+        };
+        let bytes =
+            self.external
+                .iter()
+                .fold(base_small.saturating_add(tables), |total, (&id, ext)| {
+                    let entry = self.entries[id as usize];
+                    match ext {
+                        External::Raw(raw) => {
+                            let physical =
+                                raw.cap() + if entry.is_spare() { SPARE_HEADER } else { 0 };
+                            total.saturating_add(physical)
+                        }
+                        External::Shared(block) => total.saturating_add(block.len()),
+                        External::PlanText(_) => total,
                     }
-                    External::Shared(block) => total.saturating_add(block.len()),
-                    External::PlanText(_) => total,
-                }
-            });
+                });
         let budget = &self.budget;
         let used = budget.used.get();
         if bytes > budget.limit - used {
@@ -370,9 +385,15 @@ impl Heap {
     }
 
     pub(crate) fn sync_cached(&mut self) {
-        self.cached_charge = self.compute_charge();
-        self.room_mask = self.compute_room_mask();
-        self.handle_add = self.compute_handle_add();
+        if self.arena_mode {
+            self.cached_charge = self.compute_arena_charge();
+            self.room_mask = 0;
+            self.handle_add = 8;
+        } else {
+            self.cached_charge = self.compute_charge();
+            self.room_mask = self.compute_room_mask();
+            self.handle_add = self.compute_handle_add();
+        }
     }
 
     pub(crate) fn set_releases_slots(&mut self, on: bool) {
@@ -381,13 +402,16 @@ impl Heap {
     }
 
     pub(crate) fn insert_bounds(&mut self, id: u32, bounds: crate::BufferBounds) {
-        if self.bounds.insert(id, bounds).is_none() {
+        if self.bounds.insert(id, bounds).is_none() && !self.arena_mode {
             self.cached_charge = self.cached_charge.saturating_add(32);
         }
     }
 
     #[inline(always)]
     pub fn charge(&self) -> usize {
+        if self.arena_mode {
+            return self.compute_arena_charge();
+        }
         debug_assert_eq!(self.cached_charge, self.compute_charge());
         debug_assert_eq!(self.room_mask, self.compute_room_mask());
         debug_assert_eq!(self.handle_add, self.compute_handle_add());
@@ -531,6 +555,9 @@ impl Heap {
 
     #[inline(always)]
     pub fn additional(&self, len: usize, external: bool, old: Option<V>) -> usize {
+        if self.arena_mode {
+            return self.additional_arena(len, external, old);
+        }
         if old.is_none() {
             let bytes = match class(len, external) {
                 Some(c) if self.room_mask & (1 << c) != 0 => 0,
@@ -656,7 +683,7 @@ impl Heap {
     }
 
     #[inline(always)]
-    fn alloc_arena_payload(
+    pub(crate) fn alloc_arena_payload(
         &mut self,
         kind: K,
         payload: &Payload<'_>,
@@ -680,7 +707,7 @@ impl Heap {
 
     #[cold]
     #[inline(never)]
-    fn alloc_external(&mut self, payload: Payload<'_>) -> Run<(External, u8, usize)> {
+    pub(crate) fn alloc_external(&mut self, payload: Payload<'_>) -> Run<(External, u8, usize)> {
         let committed_add = payload.len();
         let committed = self.committed.checked_add(committed_add).ok_or_else(oom)?;
         let (ext, flags, payload_len) = match payload {
@@ -871,6 +898,9 @@ impl Heap {
     }
 
     pub fn put(&mut self, kind: K, payload: Payload<'_>, old: Option<V>) -> Run<V> {
+        if self.arena_mode {
+            return self.put_arena(kind, payload, old);
+        }
         let old_id = if let Some(v) = old {
             let (k, id) = v.reference().ok_or_else(type_error)?;
             if k != kind || self.entry_for(id, k).is_none() {
@@ -1139,7 +1169,14 @@ impl Heap {
         let entry = self.entry_for(id, k).ok_or_else(type_error)?;
         let len = entry.len as usize;
         match entry.storage() {
-            STORAGE_WORD | STORAGE_BYTE => Ok((len, CLASSES[entry.cap_class()])),
+            STORAGE_WORD => {
+                if self.arena_mode && !entry.has_grow_cap() {
+                    Ok((len, len))
+                } else {
+                    Ok((len, CLASSES[entry.cap_class()]))
+                }
+            }
+            STORAGE_BYTE => Ok((len, CLASSES[entry.cap_class()])),
             STORAGE_RAW => {
                 let Some(External::Raw(raw)) = self.external.get(&id) else {
                     return Err(type_error());

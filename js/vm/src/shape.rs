@@ -899,6 +899,42 @@ impl Realm {
         if count <= INLINE {
             let nwords = 1 + count;
             let c = heap::small_word_class(nwords);
+            if self.state.heap.arena_mode {
+                let alloc_bytes = if nwords == 1 {
+                    heap::CLASSES[0]
+                } else {
+                    nwords * 8
+                };
+                if self.state.heap.batch_charge {
+                    #[cfg(debug_assertions)]
+                    let can_fast = !self.gc_stress
+                        && !self.seeded(counts::Seed::ChargeOneWordShort)
+                        && !self.seeded(counts::Seed::FieldBeforeCharge);
+                    #[cfg(not(debug_assertions))]
+                    let can_fast = true;
+                    if can_fast {
+                        self.reservations = self.reservations.wrapping_add(1);
+                        if let Some(ptr) = self.state.heap.word_arena.try_alloc_fast(alloc_bytes) {
+                            return self
+                                .state
+                                .heap
+                                .finish_arena_fresh_object_undefined(ptr, shape.0, nwords, c);
+                        }
+                        return self.pack_object_undefined_arena_batch_slow(
+                            shape.0,
+                            nwords,
+                            alloc_bytes,
+                            c,
+                        );
+                    }
+                }
+                self.ensure_arena_fresh(&[], alloc_bytes)?;
+                let ptr = self.state.heap.word_arena.alloc(alloc_bytes);
+                return self
+                    .state
+                    .heap
+                    .finish_arena_fresh_object_undefined(ptr, shape.0, nwords, c);
+            }
             #[cfg(debug_assertions)]
             if self.seeded(counts::Seed::FieldBeforeCharge) {
                 let out = self

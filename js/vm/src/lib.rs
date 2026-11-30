@@ -12,20 +12,34 @@ pub use door::Providers;
 
 /// Default allocation schedule (Schedule 10 — unchanged fuel, charge, and images).
 pub const VARIANT_NONE: u8 = 0;
-/// Schedule 11 variant V1: single-shot final-shape `new` for leaf field-init constructors.
+/// Opt-in variant V1 (next free schedule): single-shot final-shape `new` for leaf field-init constructors.
 pub const VARIANT_FINAL_NEW: u8 = 1 << 0;
-/// Schedule 11 variant V2: single-allocation template/tail array literals.
+/// Opt-in variant V2 (next free schedule): single-allocation template/tail array literals.
 pub const VARIANT_TEMPLATE_ARRAY: u8 = 1 << 1;
-/// Schedule 11 variant V3: in-place reuse of generator `K::Suspended` frame records.
+/// Opt-in variant V3 (next free schedule): in-place reuse of generator `K::Suspended` frame records.
 pub const VARIANT_REUSE_SUSPENDED: u8 = 1 << 2;
-/// All Schedule 11 allocation variants combined (beside Schedule 10).
+/// Opt-in variant H1-arena (LLP 1189 §12.3 H1): flat bump arenas, 8B/word + 8B/handle charge, copying threshold & fuel, v22 images.
+pub const VARIANT_H1_ARENA: u8 = 1 << 3;
+/// Opt-in variant H1-batch (on top of `VARIANT_H1_ARENA`): chunk-window batched charge/limit check (one pointer compare).
+pub const VARIANT_H1_BATCH_CHARGE: u8 = 1 << 4;
+/// Opt-in variant G1 (LLP 1189 §12.3 G1): generator frames kept in place across suspension.
+pub const VARIANT_G1_IN_PLACE: u8 = 1 << 5;
+/// Prior-pass allocation variants combined (beside Schedule 10).
 pub const VARIANT_SCHEDULE_11: u8 =
     VARIANT_FINAL_NEW | VARIANT_TEMPLATE_ARRAY | VARIANT_REUSE_SUSPENDED;
+/// Every opt-in variant combined (next free schedule).
+pub const VARIANT_ALL_OPT_IN: u8 = VARIANT_FINAL_NEW
+    | VARIANT_TEMPLATE_ARRAY
+    | VARIANT_REUSE_SUSPENDED
+    | VARIANT_H1_ARENA
+    | VARIANT_H1_BATCH_CHARGE
+    | VARIANT_G1_IN_PLACE;
 mod enumeration;
 mod errors;
 mod functions;
 mod gc;
 mod generators;
+mod heap_arena;
 mod host_shapes;
 mod ic;
 mod instance_checks;
@@ -434,6 +448,16 @@ impl Realm {
             .checked_add(1)
             .ok_or_else(|| Refusal::new("Generation", "generation exhausted"))?;
         generations.set(generation);
+        let open_variant = if state.heap.arena_mode {
+            VARIANT_H1_ARENA
+                | if state.heap.batch_charge {
+                    VARIANT_H1_BATCH_CHARGE
+                } else {
+                    0
+                }
+        } else {
+            VARIANT_NONE
+        };
         let reserve = gc::mark_reserve(state.limits.heap_bytes);
         Ok(Self {
             _holder: None,
@@ -521,7 +545,7 @@ impl Realm {
             typeof_cache: [(V::HOLE, 0); 8],
             cut_trace: None,
             aux_charge: 0,
-            alloc_variant: VARIANT_NONE,
+            alloc_variant: open_variant,
         })
     }
     pub fn alloc_variant(&self) -> u8 {
@@ -530,20 +554,34 @@ impl Realm {
     pub fn set_alloc_variant(&mut self, variant: u8) {
         self.alloc_variant = variant;
         self.ctor_cache = [classes::CtorEntry::EMPTY; 8];
+        self.state.heap.set_arena_mode(
+            variant & VARIANT_H1_ARENA != 0,
+            variant & VARIANT_H1_BATCH_CHARGE != 0,
+        );
     }
     pub fn with_alloc_variant(mut self, variant: u8) -> Self {
         self.set_alloc_variant(variant);
         self
     }
     pub fn alloc_variant_from_name(name: &str) -> Option<u8> {
-        match name {
-            "none" | "10" => Some(VARIANT_NONE),
-            "v1" | "new" => Some(VARIANT_FINAL_NEW),
-            "v2" | "array" => Some(VARIANT_TEMPLATE_ARRAY),
-            "v3" | "gen" => Some(VARIANT_REUSE_SUSPENDED),
-            "all" | "11" => Some(VARIANT_SCHEDULE_11),
-            _ => None,
+        let mut mask = 0u8;
+        for part in name.split(',') {
+            let bit = match part.trim() {
+                "none" | "10" => VARIANT_NONE,
+                "v1" | "new" => VARIANT_FINAL_NEW,
+                "v2" | "array" => VARIANT_TEMPLATE_ARRAY,
+                "v3" | "gen-reuse" => VARIANT_REUSE_SUSPENDED,
+                "gen" => VARIANT_REUSE_SUSPENDED,
+                "arena" | "h1-arena" => VARIANT_H1_ARENA,
+                "batch" | "h1-batch" => VARIANT_H1_ARENA | VARIANT_H1_BATCH_CHARGE,
+                "g1" | "gen-inplace" => VARIANT_G1_IN_PLACE,
+                "all" | "11" => VARIANT_SCHEDULE_11,
+                "all-opt" | "next" => VARIANT_ALL_OPT_IN,
+                _ => return None,
+            };
+            mask |= bit;
         }
+        Some(mask)
     }
     pub fn enable_cut_trace(&mut self) {
         self.cut_trace = Some(Vec::new());
@@ -772,10 +810,127 @@ impl Realm {
         }
         Ok(())
     }
+    #[inline(always)]
+    fn ensure_arena_fresh(&mut self, extra: &[V], alloc_bytes: usize) -> Run<()> {
+        self.reservations = self.reservations.wrapping_add(1);
+        #[cfg(debug_assertions)]
+        if self.gc_stress {
+            self.stress_collect(extra, None)?;
+        }
+        let add = alloc_bytes.saturating_add(8);
+        #[cfg(debug_assertions)]
+        let add = if self.seeded(counts::Seed::ChargeOneWordShort) {
+            add.saturating_sub(8)
+        } else {
+            add
+        };
+        if self
+            .charged()
+            .checked_add(add)
+            .is_none_or(|v| v > self.charge_cap())
+        {
+            return self.ensure_collect_dyn(extra, None, &|_| alloc_bytes.saturating_add(8));
+        }
+        Ok(())
+    }
+    #[cold]
+    #[inline(never)]
+    fn record_arena_batch_slow(
+        &mut self,
+        kind: K,
+        words: &[V],
+        alloc_bytes: usize,
+        c: usize,
+        grow: bool,
+    ) -> Run<V> {
+        let add = alloc_bytes.saturating_add(8);
+        if self
+            .charged()
+            .checked_add(add)
+            .is_none_or(|v| v > self.charge_cap())
+        {
+            self.ensure_collect_dyn(words, None, &|_| add)?;
+        }
+        let rem_after = self
+            .charge_cap()
+            .saturating_sub(self.charged().saturating_add(add));
+        let ptr = self
+            .state
+            .heap
+            .word_arena
+            .alloc_and_arm(alloc_bytes, rem_after / 2);
+        self.state
+            .heap
+            .finish_arena_fresh_words(ptr, kind, words, c, grow)
+    }
+    #[inline]
+    fn record_arena_fresh(&mut self, kind: K, words: &[V], c: usize) -> Run<V> {
+        let grow = heap::is_growable_kind(kind);
+        let alloc_bytes = if grow {
+            heap::CLASSES[c]
+        } else {
+            words.len() * 8
+        };
+        if self.state.heap.batch_charge && alloc_bytes > 0 {
+            #[cfg(debug_assertions)]
+            let can_fast = !self.gc_stress
+                && !self.seeded(counts::Seed::ChargeOneWordShort)
+                && !self.seeded(counts::Seed::FieldBeforeCharge);
+            #[cfg(not(debug_assertions))]
+            let can_fast = true;
+            if can_fast {
+                self.reservations = self.reservations.wrapping_add(1);
+                if let Some(ptr) = self.state.heap.word_arena.try_alloc_fast(alloc_bytes) {
+                    return self
+                        .state
+                        .heap
+                        .finish_arena_fresh_words(ptr, kind, words, c, grow);
+                }
+                return self.record_arena_batch_slow(kind, words, alloc_bytes, c, grow);
+            }
+        }
+        self.ensure_arena_fresh(words, alloc_bytes)?;
+        let ptr = self.state.heap.word_arena.alloc(alloc_bytes);
+        self.state
+            .heap
+            .finish_arena_fresh_words(ptr, kind, words, c, grow)
+    }
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn pack_object_undefined_arena_batch_slow(
+        &mut self,
+        shape: u32,
+        nwords: usize,
+        alloc_bytes: usize,
+        c: usize,
+    ) -> Run<V> {
+        let add = alloc_bytes.saturating_add(8);
+        if self
+            .charged()
+            .checked_add(add)
+            .is_none_or(|v| v > self.charge_cap())
+        {
+            self.ensure_collect_dyn(&[], None, &|_| add)?;
+        }
+        let rem_after = self
+            .charge_cap()
+            .saturating_sub(self.charged().saturating_add(add));
+        let ptr = self
+            .state
+            .heap
+            .word_arena
+            .alloc_and_arm(alloc_bytes, rem_after / 2);
+        self.state
+            .heap
+            .finish_arena_fresh_object_undefined(ptr, shape, nwords, c)
+    }
     #[inline]
     fn record(&mut self, kind: K, words: &[V], old: Option<V>) -> Run<V> {
         if old.is_none() && words.len() <= 512 {
             let c = heap::small_word_class(words.len());
+            if self.state.heap.arena_mode {
+                return self.record_arena_fresh(kind, words, c);
+            }
             #[cfg(debug_assertions)]
             if matches!(kind, K::Object | K::Slots) && self.seeded(counts::Seed::FieldBeforeCharge)
             {
@@ -799,22 +954,34 @@ impl Realm {
             self.spend((words.len() / 4096) as u64)?;
         }
         let bytes = words.len().checked_mul(8).ok_or_else(oom)?;
+        let reserve_bytes =
+            if self.state.heap.arena_mode && bytes <= 4096 && heap::is_growable_kind(kind) {
+                heap::CLASSES[heap::class_of(bytes).unwrap()]
+            } else {
+                bytes
+            };
         #[cfg(debug_assertions)]
         if matches!(kind, K::Object | K::Slots) && self.seeded(counts::Seed::FieldBeforeCharge) {
             let out = self.state.heap.put(kind, Payload::Words(words), old)?;
             let keep = self.roots.len();
             self.roots.push(out);
-            let res = self.ensure_record(words, old, bytes);
+            let res = self.ensure_record(words, old, reserve_bytes);
             self.roots.truncate(keep);
             res?;
             return Ok(out);
         }
-        self.ensure_record(words, old, bytes)?;
+        self.ensure_record(words, old, reserve_bytes)?;
         self.state.heap.put(kind, Payload::Words(words), old)
     }
     fn record_roots(&mut self, kind: K, start: usize, old: Option<V>) -> Run<V> {
         let len = (self.roots.len() - start) * 8;
-        self.ensure_record(&[], old, len)?;
+        let reserve_bytes =
+            if self.state.heap.arena_mode && len <= 4096 && heap::is_growable_kind(kind) {
+                heap::CLASSES[heap::class_of(len).unwrap()]
+            } else {
+                len
+            };
+        self.ensure_record(&[], old, reserve_bytes)?;
         self.state
             .heap
             .put(kind, Payload::Words(&self.roots[start..]), old)
@@ -843,13 +1010,18 @@ impl Realm {
         } else {
             room
         };
+        let reserve_physical = if self.state.heap.arena_mode && physical <= 4096 {
+            heap::CLASSES[heap::class_of(physical).unwrap()]
+        } else {
+            physical
+        };
         self.ensure_roots(tail, Some(v), |r| {
             let scratch = if room > len {
                 len.saturating_add(physical)
             } else {
                 len
             };
-            scratch.saturating_add(r.state.heap.additional(physical, false, Some(v)))
+            scratch.saturating_add(r.state.heap.additional(reserve_physical, false, Some(v)))
         })?;
         self.pay_work(old / 8)?;
         self.pay_work(physical / 8)?;

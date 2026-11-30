@@ -6,8 +6,8 @@ use exact_js_compile::compile_and_verify;
 use exact_js_conformance::LocalHost;
 use exact_js_syntax::Mode;
 use exact_js_vm::{
-    Core, Realm, VerifiedBytecode, VARIANT_FINAL_NEW, VARIANT_NONE, VARIANT_REUSE_SUSPENDED,
-    VARIANT_SCHEDULE_11, VARIANT_TEMPLATE_ARRAY,
+    Core, Realm, VerifiedBytecode, VARIANT_FINAL_NEW, VARIANT_H1_ARENA, VARIANT_H1_BATCH_CHARGE,
+    VARIANT_NONE, VARIANT_REUSE_SUSPENDED, VARIANT_SCHEDULE_11, VARIANT_TEMPLATE_ARRAY,
 };
 use exact_js_vm_api::{CallOutcome, JsRealm, Limits, SessionInputs, Shape, Value};
 
@@ -346,4 +346,120 @@ export function run(round) {
     assert_eq!(fork_a_out, fork_b_out, "fork All vs Safe must match");
     assert_eq!(fork_a.fuel_spent(), fork_b.fuel_spent());
     assert_eq!(fork_a.charged_bytes(), fork_b.charged_bytes());
+}
+
+#[test]
+fn h1_arena_and_batch_variants_match_safe_and_roundtrip_v22() {
+    let src = r#"
+class Box { constructor(a, b) { this.a = a; this.b = b; } }
+let ring = [];
+let sum = 0;
+export function run(round) {
+    for (let i = 0; i < 400; i++) {
+        const o = { a: i, b: i + round, c: "k" + (i & 7), d: [i, i + 1, i + 2] };
+        const bx = new Box(o.a, o.b);
+        sum += bx.a + bx.b + o.d[2] + o.c.length;
+        if (i % 13 === 0) ring.push(o);
+        if (ring.length > 40) ring.shift();
+    }
+    return sum + ":" + ring.length + ":" + ring[ring.length - 1].b;
+}
+export function blowup(_round) {
+    const keep = [];
+    for (let i = 0; i < 100000; i++) {
+        keep.push({ a: i, b: i + 1, c: i + 2, d: i + 3 });
+    }
+    return String(keep.length);
+}
+"#;
+    let code = compile_module(src);
+    let limits = Limits {
+        call_fuel: 20_000_000,
+        heap_bytes: 2 * 1024 * 1024,
+        ..Default::default()
+    };
+    let mut host = LocalHost;
+    let mut base = Realm::new(limits, SessionInputs::default());
+    base.load(code.clone()).unwrap();
+    base.start_call("__init__", &[], &[], &Shape::Unit, &mut host);
+    let base1 = call_str(&mut base, "run", 1.0);
+    let base2 = call_str(&mut base, "run", 2.0);
+
+    for variant in [
+        VARIANT_H1_ARENA,
+        VARIANT_H1_ARENA | VARIANT_H1_BATCH_CHARGE,
+        VARIANT_H1_ARENA | VARIANT_H1_BATCH_CHARGE | VARIANT_SCHEDULE_11,
+    ] {
+        let mut r_all = Realm::new(limits, SessionInputs::default())
+            .with_core(Core::All)
+            .with_alloc_variant(variant);
+        let mut r_safe = Realm::new(limits, SessionInputs::default())
+            .with_core(Core::Safe)
+            .with_alloc_variant(variant);
+        r_all.load(code.clone()).unwrap();
+        r_safe.load(code.clone()).unwrap();
+        r_all.start_call("__init__", &[], &[], &Shape::Unit, &mut host);
+        r_safe.start_call("__init__", &[], &[], &Shape::Unit, &mut host);
+
+        let a1 = call_str(&mut r_all, "run", 1.0);
+        let s1 = call_str(&mut r_safe, "run", 1.0);
+        assert_eq!(a1, base1, "variant {variant} answer1 vs Schedule 10");
+        assert_eq!(a1, s1, "variant {variant} All vs Safe answer1");
+        assert_eq!(r_all.fuel_spent(), r_safe.fuel_spent());
+        assert_eq!(r_all.charged_bytes(), r_safe.charged_bytes());
+
+        // Encode v22 snapshot, verify header (version=22, abi=3), mutate & collect live,
+        // then restore & fork and verify full isolation and identical continuation.
+        let snap = r_all.snapshot().unwrap();
+        let encoded = Realm::encode_snapshot(&snap);
+        assert_eq!(&encoded.bytes[0..4], b"EXSN");
+        assert_eq!(
+            u32::from_le_bytes(encoded.bytes[4..8].try_into().unwrap()),
+            22
+        );
+        assert_eq!(
+            u32::from_le_bytes(encoded.bytes[8..12].try_into().unwrap()),
+            3
+        );
+
+        let mut forked = Realm::fork(&snap)
+            .unwrap()
+            .with_core(Core::All)
+            .with_alloc_variant(variant);
+        let mut restored = Realm::from_checkpoint(&encoded, limits)
+            .unwrap()
+            .with_core(Core::All)
+            .with_alloc_variant(variant);
+
+        // Mutate live realm heavily (triggering copying GC) before stepping fork/restored.
+        let live_other = call_str(&mut r_all, "run", 99.0);
+        let fork2 = call_str(&mut forked, "run", 2.0);
+        let rest2 = call_str(&mut restored, "run", 2.0);
+        assert_ne!(live_other, fork2);
+        assert_eq!(fork2, base2, "variant {variant} fork answer2");
+        assert_eq!(rest2, base2, "variant {variant} v22 restore answer2");
+        assert_eq!(forked.charged_bytes(), restored.charged_bytes());
+        assert_eq!(
+            Realm::encode_snapshot(&forked.snapshot().unwrap()).bytes,
+            Realm::encode_snapshot(&restored.snapshot().unwrap()).bytes
+        );
+
+        // Verify tight heap limit stops with Limit(Heap) and retires the realm cleanly.
+        let tight = Limits {
+            call_fuel: 20_000_000,
+            heap_bytes: 512 * 1024,
+            ..Default::default()
+        };
+        let mut capped = Realm::new(tight, SessionInputs::default())
+            .with_core(Core::All)
+            .with_alloc_variant(variant);
+        capped.load(code.clone()).unwrap();
+        capped.start_call("__init__", &[], &[], &Shape::Unit, &mut host);
+        let out = call_str(&mut capped, "blowup", 1.0);
+        assert!(
+            out.contains("Limit(Heap)"),
+            "expected Limit(Heap) under variant {variant}, got {out}"
+        );
+        assert!(capped.is_retired());
+    }
 }

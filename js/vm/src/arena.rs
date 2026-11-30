@@ -54,9 +54,14 @@ impl Drop for Chunk {
 /// stay valid until the arena is cleared or dropped (e.g. after copying GC).
 pub(crate) struct ChunkArena {
     chunks: Vec<Chunk>,
+    active_base: *mut u8,
     cur: *mut u8,
+    /// Allocation ceiling for the fast bump path (`<= chunk_end`). In
+    /// chunk-batched charge mode this is clamped to remaining budget headroom.
     end: *mut u8,
-    used: usize,
+    chunk_end: *mut u8,
+    prior_used: usize,
+    clamped: bool,
 }
 
 impl Default for ChunkArena {
@@ -69,16 +74,40 @@ impl ChunkArena {
     pub(crate) fn new() -> Self {
         Self {
             chunks: Vec::new(),
+            active_base: ptr::null_mut(),
             cur: ptr::null_mut(),
             end: ptr::null_mut(),
-            used: 0,
+            chunk_end: ptr::null_mut(),
+            prior_used: 0,
+            clamped: false,
         }
     }
 
-    #[allow(dead_code)]
+    pub(crate) fn new_clamped(clamped: bool) -> Self {
+        let mut a = Self::new();
+        a.clamped = clamped;
+        a
+    }
+
+    pub(crate) fn set_clamped(&mut self, clamped: bool) {
+        self.clamped = clamped;
+        self.end = if clamped { self.cur } else { self.chunk_end };
+    }
+
+    /// Re-clamps the fast bump ceiling to `cur` so the next fast allocation
+    /// refreshes its budget window.
+    #[inline(always)]
+    pub(crate) fn reset_window(&mut self) {
+        if self.clamped {
+            self.end = self.cur;
+        }
+    }
+
+    /// Exact total 8-byte-rounded bytes allocated across all chunks.
     #[inline(always)]
     pub(crate) fn used(&self) -> usize {
-        self.used
+        self.prior_used
+            .saturating_add((self.cur as usize).wrapping_sub(self.active_base as usize))
     }
 
     /// Retains another arena's backing chunks without freeing them (used only
@@ -86,8 +115,46 @@ impl ChunkArena {
     #[cold]
     #[inline(never)]
     pub(crate) fn absorb(&mut self, mut other: ChunkArena) {
+        self.prior_used = self.prior_used.saturating_add(other.used());
         self.chunks.append(&mut other.chunks);
-        self.used = self.used.saturating_add(other.used);
+    }
+
+    /// Fast single-compare bump for `aligned > 0` (already a multiple of 8).
+    #[inline(always)]
+    pub(crate) fn try_alloc_fast(&mut self, aligned: usize) -> Option<*mut u8> {
+        debug_assert!(aligned > 0 && aligned.is_multiple_of(8));
+        let avail = (self.end as usize).wrapping_sub(self.cur as usize);
+        if aligned <= avail {
+            let ptr = self.cur;
+            // Relies on `aligned <= avail` guaranteeing `ptr + aligned <= end <= chunk_end`.
+            self.cur = unsafe { ptr.add(aligned) };
+            Some(ptr)
+        } else {
+            None
+        }
+    }
+
+    /// Slow-path allocation for chunk-batched charge mode: allocates `aligned`
+    /// bytes from the current or a fresh chunk and arms `self.end` to allow up
+    /// to `window_bytes` more fast-path bytes within the active chunk.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn alloc_and_arm(&mut self, aligned: usize, window_bytes: usize) -> *mut u8 {
+        debug_assert!(aligned > 0 && aligned.is_multiple_of(8));
+        let phys_avail = (self.chunk_end as usize).wrapping_sub(self.cur as usize);
+        let ptr = if aligned <= phys_avail {
+            let p = self.cur;
+            // Relies on `aligned <= phys_avail` keeping `p + aligned <= chunk_end`.
+            self.cur = unsafe { p.add(aligned) };
+            p
+        } else {
+            self.push_chunk_for(aligned)
+        };
+        let rem_phys = (self.chunk_end as usize).wrapping_sub(self.cur as usize);
+        let grant = (window_bytes & !7).min(rem_phys);
+        // Relies on `grant <= rem_phys` keeping `cur + grant <= chunk_end`.
+        self.end = unsafe { self.cur.add(grant) };
+        ptr
     }
 
     /// Bumps `bytes` rounded up to a multiple of 8, returning an 8-byte-aligned
@@ -101,9 +168,8 @@ impl ChunkArena {
         let avail = (self.end as usize).wrapping_sub(self.cur as usize);
         if aligned <= avail {
             let ptr = self.cur;
-            // Relies on `aligned <= avail` guaranteeing `ptr + aligned <= end` within the active chunk.
+            // Relies on `aligned <= avail` guaranteeing `ptr + aligned <= end <= chunk_end`.
             self.cur = unsafe { ptr.add(aligned) };
-            self.used += aligned;
             return ptr;
         }
         self.alloc_slow(aligned)
@@ -112,6 +178,29 @@ impl ChunkArena {
     #[cold]
     #[inline(never)]
     fn alloc_slow(&mut self, aligned: usize) -> *mut u8 {
+        let phys_avail = (self.chunk_end as usize).wrapping_sub(self.cur as usize);
+        if aligned <= phys_avail {
+            let ptr = self.cur;
+            // Relies on `aligned <= phys_avail` guaranteeing `ptr + aligned <= chunk_end`.
+            self.cur = unsafe { ptr.add(aligned) };
+            if self.clamped {
+                self.end = self.cur;
+            }
+            return ptr;
+        }
+        let ptr = self.push_chunk_for(aligned);
+        self.end = if self.clamped {
+            self.cur
+        } else {
+            self.chunk_end
+        };
+        ptr
+    }
+
+    fn push_chunk_for(&mut self, aligned: usize) -> *mut u8 {
+        self.prior_used = self
+            .prior_used
+            .saturating_add((self.cur as usize).wrapping_sub(self.active_base as usize));
         let next_cap = match self.chunks.last() {
             None => INIT_CHUNK_BYTES,
             Some(last) => (last.cap * 2).min(MAX_CHUNK_BYTES),
@@ -120,12 +209,12 @@ impl ChunkArena {
         let chunk = Chunk::new(next_cap);
         let base = chunk.ptr.as_ptr();
         self.chunks.push(chunk);
+        self.active_base = base;
         // Relies on `aligned <= next_cap` so both `base + aligned` and `base + next_cap` lie inside `chunk`.
         unsafe {
             self.cur = base.add(aligned);
-            self.end = base.add(next_cap);
+            self.chunk_end = base.add(next_cap);
         }
-        self.used += aligned;
         base
     }
 }

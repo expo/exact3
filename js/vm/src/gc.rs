@@ -221,8 +221,12 @@ impl Realm {
         }
         // From fuel schedule 6 the mark reset and the sweep each visit every
         // retained handle slot, and the reset every page row: a unit per 64
-        // visited, debited before either begins.
-        if self.state.heap.releases_slots && !self.seeded(counts::Seed::CollectorRange) {
+        // visited, debited before either begins. H1 arena mode charges only
+        // copying work (1 fuel per 64 records copied/visited).
+        if !self.state.heap.arena_mode
+            && self.state.heap.releases_slots
+            && !self.seeded(counts::Seed::CollectorRange)
+        {
             let heap = &self.state.heap;
             let visits = 2 * heap.entries.len() as u64 + heap.pages.len() as u64;
             debit(
@@ -255,6 +259,10 @@ impl Realm {
         if res.is_err() {
             self.state.heap.word_arena.absorb(from_words);
             self.state.heap.byte_arena.absorb(from_bytes);
+            self.state
+                .heap
+                .word_arena
+                .set_clamped(self.state.heap.batch_charge);
         }
         res
     }
@@ -447,51 +455,103 @@ impl Realm {
 
         let mut retained = 0;
         let mut freed_classes: u16 = 0;
-        for id in 0..self.state.heap.entries.len() {
-            #[cfg(debug_assertions)]
-            counts::bump(&self.state.counts.collector_slots, 1);
-            let e = self.state.heap.entries[id];
-            if !e.occupied() {
-                continue;
+        let arena_mode = self.state.heap.arena_mode;
+        if arena_mode {
+            // Backward sweep finds `retained` on the first live handle and
+            // rebuilds `free_ids[0]` in strictly descending order (O(n), zero sort).
+            self.state.heap.free_ids[0].clear();
+            for id in (0..self.state.heap.entries.len()).rev() {
+                #[cfg(debug_assertions)]
+                counts::bump(&self.state.counts.collector_slots, 1);
+                let e = self.state.heap.entries[id];
+                if !e.occupied() {
+                    if retained != 0 {
+                        self.state.heap.free_ids[0].push(id as u32);
+                    }
+                    continue;
+                }
+                if !e.marked() {
+                    let kind = e.kind;
+                    let side = e.side_tables;
+                    let id32 = id as u32;
+                    if side & heap::SIDE_VIEW != 0 {
+                        if let Some(v) = self.state.views.remove(&id32) {
+                            self.state.view_bytes -= v.charge;
+                        }
+                    }
+                    if kind == K::String {
+                        if let Some(idx) = self.state.strings.remove(&id32) {
+                            self.state.index_bytes -= 64 + 4 * idx.offsets.len()
+                        }
+                    }
+                    if side & heap::SIDE_ATTR != 0 {
+                        if let Some(row) = self.state.attributes.sweep(&id32) {
+                            self.state.attr_bytes -= row.charge()
+                        }
+                    }
+                    if side & heap::SIDE_PRIVATE != 0 && self.state.private.remove(&id32).is_some()
+                    {
+                        self.state.attr_bytes -= 24;
+                    }
+                    self.state.heap.remove_arena_no_free(id32)?;
+                    if retained != 0 {
+                        self.state.heap.free_ids[0].push(id32);
+                    }
+                } else if retained == 0 {
+                    retained = id + 1;
+                }
             }
-            if !e.marked() {
-                let kind = e.kind;
-                let side = e.side_tables;
-                let id32 = id as u32;
-                if side & heap::SIDE_VIEW != 0 {
-                    if let Some(v) = self.state.views.remove(&id32) {
-                        self.state.view_bytes -= v.charge;
+            let heap = &mut self.state.heap;
+            heap.word_arena.set_clamped(heap.batch_charge);
+            heap.release_vacant_arena(retained);
+        } else {
+            for id in 0..self.state.heap.entries.len() {
+                #[cfg(debug_assertions)]
+                counts::bump(&self.state.counts.collector_slots, 1);
+                let e = self.state.heap.entries[id];
+                if !e.occupied() {
+                    continue;
+                }
+                if !e.marked() {
+                    let kind = e.kind;
+                    let side = e.side_tables;
+                    let id32 = id as u32;
+                    if side & heap::SIDE_VIEW != 0 {
+                        if let Some(v) = self.state.views.remove(&id32) {
+                            self.state.view_bytes -= v.charge;
+                        }
                     }
-                }
-                if kind == K::String {
-                    if let Some(idx) = self.state.strings.remove(&id32) {
-                        self.state.index_bytes -= 64 + 4 * idx.offsets.len()
+                    if kind == K::String {
+                        if let Some(idx) = self.state.strings.remove(&id32) {
+                            self.state.index_bytes -= 64 + 4 * idx.offsets.len()
+                        }
                     }
-                }
-                if side & heap::SIDE_ATTR != 0 {
-                    if let Some(row) = self.state.attributes.sweep(&id32) {
-                        self.state.attr_bytes -= row.charge()
+                    if side & heap::SIDE_ATTR != 0 {
+                        if let Some(row) = self.state.attributes.sweep(&id32) {
+                            self.state.attr_bytes -= row.charge()
+                        }
                     }
+                    if side & heap::SIDE_PRIVATE != 0 && self.state.private.remove(&id32).is_some()
+                    {
+                        self.state.attr_bytes -= 24;
+                    }
+                    if let Some(c) = self.state.heap.remove(id32)? {
+                        freed_classes |= 1 << c;
+                    }
+                } else {
+                    retained = id + 1;
                 }
-                if side & heap::SIDE_PRIVATE != 0 && self.state.private.remove(&id32).is_some() {
-                    self.state.attr_bytes -= 24;
-                }
-                if let Some(c) = self.state.heap.remove(id32)? {
-                    freed_classes |= 1 << c;
-                }
-            } else {
-                retained = id + 1;
             }
+            let heap = &mut self.state.heap;
+            if freed_classes != 0 {
+                for (c, list) in heap.free.iter_mut().enumerate() {
+                    if freed_classes & (1 << c) != 0 {
+                        list.retain(|&(id, _)| heap.pages[id as usize].is_some());
+                    }
+                }
+            }
+            heap.release_vacant(retained);
         }
-        let heap = &mut self.state.heap;
-        if freed_classes != 0 {
-            for (c, list) in heap.free.iter_mut().enumerate() {
-                if freed_classes & (1 << c) != 0 {
-                    list.retain(|&(id, _)| heap.pages[id as usize].is_some());
-                }
-            }
-        }
-        heap.release_vacant(retained);
         self.state.sync_tables_charge();
         #[cfg(debug_assertions)]
         {
@@ -499,23 +559,26 @@ impl Realm {
             self.left = self.charged();
         }
         let t = self.state.threshold;
-        // From fuel schedule 6 the next collection comes when the charge
-        // reaches twice what survived this one, counting retained vacant
-        // handle slots once; earlier schedules double or halve the
-        // threshold, so it follows the limit a run reaches.
-        self.state.threshold =
-            if self.state.heap.releases_slots && !self.seeded(counts::Seed::Threshold) {
-                (self.charged() as u64)
-                    .saturating_mul(2)
-                    .saturating_sub(self.state.heap.vacant_charge() as u64)
-                    .max(256 << 10)
-                    .checked_next_power_of_two()
-                    .unwrap_or(1 << 63)
-            } else if (self.charged() as u64) < t / 4 {
-                (t / 2).max(256 << 10)
-            } else {
-                t.saturating_mul(2).min(1 << 63)
-            };
+        // H1 arena mode uses `min(budget, max(2 * live, live + 256 KiB))`
+        // (LLP 1189 §12.3). Schedule 6-10 uses the next power of two at or
+        // above `2 * live - vacant`.
+        self.state.threshold = if self.state.heap.arena_mode {
+            let live = self.charged() as u64;
+            live.saturating_mul(2)
+                .max(live.saturating_add(256 << 10))
+                .min(self.state.limits.heap_bytes as u64)
+        } else if self.state.heap.releases_slots && !self.seeded(counts::Seed::Threshold) {
+            (self.charged() as u64)
+                .saturating_mul(2)
+                .saturating_sub(self.state.heap.vacant_charge() as u64)
+                .max(256 << 10)
+                .checked_next_power_of_two()
+                .unwrap_or(1 << 63)
+        } else if (self.charged() as u64) < t / 4 {
+            (t / 2).max(256 << 10)
+        } else {
+            t.saturating_mul(2).min(1 << 63)
+        };
         Ok(())
     }
 }

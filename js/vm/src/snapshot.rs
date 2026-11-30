@@ -151,27 +151,32 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
             .is_some_and(|p| p.0.units & BuiltinUnit::Intl as u32 != 0)
     });
     let mut w = b"EXSN".to_vec();
-    let module_free = s.program.is_none() && s.heap.releases_slots;
-    let layout = if intl.is_some() {
-        20
-    } else if has_extended_records(&s.heap) {
-        19
-    } else if has_growing_records(&s.heap) {
-        18
-    } else if !s.heap.bounds.is_empty() {
-        17
+    if s.heap.arena_mode {
+        w.word(22);
+        w.word(3);
     } else {
-        16
-    };
-    w.word(if module_free {
-        SNAPSHOT_VERSION
-    } else {
-        layout
-    });
-    w.word(2);
-    if module_free {
-        w.word(6);
-        w.word(layout);
+        let module_free = s.program.is_none() && s.heap.releases_slots;
+        let layout = if intl.is_some() {
+            20
+        } else if has_extended_records(&s.heap) {
+            19
+        } else if has_growing_records(&s.heap) {
+            18
+        } else if !s.heap.bounds.is_empty() {
+            17
+        } else {
+            16
+        };
+        w.word(if module_free {
+            SNAPSHOT_VERSION
+        } else {
+            layout
+        });
+        w.word(2);
+        if module_free {
+            w.word(6);
+            w.word(layout);
+        }
     }
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
@@ -196,7 +201,11 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
         w.long(n)
     }
     s.shapes.encode(&mut w);
-    s.heap.encode(&mut w);
+    if s.heap.arena_mode {
+        s.heap.encode_v22(&mut w);
+    } else {
+        s.heap.encode(&mut w);
+    }
     w.long(s.object_proto.bits());
     w.word(s.attributes.len() as u32);
     for (&id, row) in s.attributes.iter() {
@@ -755,8 +764,14 @@ pub(crate) fn restore(
     let mut r = Reader(&encoded.bytes);
     require(r.take(4)? == b"EXSN", "snapshot magic")?;
     let version = r.word()?;
+    let page_abi = r.word()?;
+    let is_arena = version == 22;
     require(
-        (2..=SNAPSHOT_VERSION).contains(&version) && r.word()? == 2,
+        if is_arena {
+            page_abi == 3
+        } else {
+            (2..=SNAPSHOT_VERSION).contains(&version) && page_abi == 2
+        },
         "snapshot format or page ABI",
     )?;
     let explicit_schedule = if version == 21 {
@@ -815,7 +830,10 @@ pub(crate) fn restore(
     let has_intl = program
         .as_ref()
         .is_some_and(|p| p.0.units & BuiltinUnit::Intl as u32 != 0);
-    require(has_intl == (version >= 20), "Intl snapshot layout")?;
+    require(
+        is_arena || has_intl == (version >= 20),
+        "Intl snapshot layout",
+    )?;
     if has_intl {
         let schedule = crate::intl::intl_schedule(program.as_ref().unwrap().0.fuel_version);
         let expected = intl.ok_or_else(crate::intl::unlinked)?.image_id(schedule);
@@ -851,16 +869,21 @@ pub(crate) fn restore(
     let next_call = r.long()?;
     require(
         threshold >= 256 << 10
-            && threshold.is_power_of_two()
+            && (is_arena || threshold.is_power_of_two())
             && next_request != 0
             && next_call != 0,
         "collector or identity counters",
     )?;
-    let schedule = program
-        .as_ref()
-        .map_or(explicit_schedule.unwrap_or(5), |p| p.0.fuel_version);
+    let schedule = program.as_ref().map_or(
+        explicit_schedule.unwrap_or(if is_arena { 10 } else { 5 }),
+        |p| p.0.fuel_version,
+    );
     let shapes = shape::Shapes::decode(&mut r, limits.heap_bytes, schedule)?;
-    let heap = Heap::decode(&mut r, limits, version, schedule)?;
+    let heap = if is_arena {
+        Heap::decode_v22(&mut r, limits)?
+    } else {
+        Heap::decode(&mut r, limits, version, schedule)?
+    };
     shapes.check_symbols(&heap)?;
     let object_proto = value(&mut r, &heap, None)?;
     require(
