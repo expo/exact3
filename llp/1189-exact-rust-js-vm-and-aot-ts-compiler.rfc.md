@@ -881,3 +881,5 @@ Under fuel schedule 11 the compiler emits forms that make no object where none c
 A pre-test loop enters through its test and branches back on truth after the update. A post-test loop enters through the body. Continue and iterator closing retain their original targets, and the initial test forgets proofs from the skipped body. The counted indexed sum keeps the forward test used by the verified byte-view reduction.
 
 A rotated loop can load numeric literals and the increment's unit before its first test. These loads neither allocate nor call user code. The loop borrows each value for scalar operands and copies it for a writable expression result. The enclosing frame owns the register through the last test. Computed expressions, property reads and coercions stay at their original evaluation points.
+
+A single argument of a call or construct with an independent register file is a scalar for allocation. If its value already occupies an entry register, the allocator can keep that name. A borrowed receiver and argument retain their adjacency.

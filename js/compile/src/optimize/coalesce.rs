@@ -2,7 +2,7 @@
 //! a later read of the other. The names initially live are fixed ABI inputs.
 //! Span operands pin a consecutive window; handlers define their catch slot
 //! at entry, even when the first instruction there does not read it.
-use super::{Graph, Omit, Op, Operand, Site};
+use super::{Graph, Inst, Omit, Op, Operand, Site};
 
 fn bit(r: usize) -> u64 {
     1 << (r % 64)
@@ -61,8 +61,19 @@ impl Groups {
     }
 }
 
+impl Inst {
+    /// A single argument needs no particular neighbour. A call that already
+    /// lends its window keeps its receiver and argument together.
+    fn scalar_argument(self, k: usize) -> bool {
+        matches!(self.op, Op::Call | Op::CallMethod | Op::Construct)
+            && self.op.operands()[k] == Operand::Span
+            && self.args[k + 1] == 1
+            && !self.lends_window()
+    }
+}
+
 impl Graph {
-    pub(super) fn coalesce(&mut self, regs: usize, live: &[u64]) {
+    pub(super) fn coalesce(&mut self, regs: usize, live: &[u64], single_arguments: bool) {
         if regs > 256 {
             return;
         }
@@ -84,7 +95,7 @@ impl Graph {
         for (pc, site) in self.sites.iter().enumerate() {
             let Site::Charged(i) = site else { continue };
             for (k, op) in i.op.operands().iter().enumerate() {
-                if *op == Operand::Span {
+                if *op == Operand::Span && !(single_arguments && i.scalar_argument(k)) {
                     let start = i.args[k] as usize;
                     groups.fixed[start..start + i.args[k + 1] as usize].fill(true);
                 }
@@ -155,8 +166,9 @@ impl Graph {
         }
         for (pc, site) in self.sites.iter_mut().enumerate() {
             let Site::Charged(i) = site else { continue };
+            let original = *i;
             for (k, op) in i.op.operands().iter().enumerate() {
-                if *op == Operand::Reg {
+                if *op == Operand::Reg || single_arguments && original.scalar_argument(k) {
                     i.args[k] = groups.name[i.args[k] as usize] as u32;
                 }
             }

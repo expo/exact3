@@ -620,3 +620,25 @@ export function step(n) {
     );
     assert_eq!(turn(&mut realm(&seed, Form::Current), 3), "9/1/1");
 }
+
+#[test]
+fn a_single_call_argument_can_use_its_entry_register() {
+    use super::{Body, Op};
+    let mut f = Body::new("caller", 6);
+    f.emit(Op::Move, &[3, 1]);
+    f.emit(Op::CallMethod, &[5, 0, 4, 3, 1]);
+    f.emit(Op::Return, &[5]);
+    let mut g = Graph::decode(&f);
+    g.remove_dead(6, true);
+    assert!(matches!(g.sites[0], Site::Bypass));
+    assert!(matches!(g.sites[1], Site::Charged(i) if i.args[3] == 1));
+    let source = r#"
+export function step(a) {
+    const obj={m(v){return v;}};
+    const first=obj.m(a);
+    function read(x=y,y=7){return x;}
+    try {read(undefined,9);} catch(e){return [first,e instanceof ReferenceError].join("/");}
+    return "unchecked";
+}"#;
+    assert_eq!(turn(&mut realm(source, Form::Current), 4), "4/true");
+}
