@@ -57,6 +57,16 @@ const KERNELS: &[(&str, &str, &str)] = &[
     ("array", "let last=null;", "let s=0;for(let i=0;i<N;i++){const a=[i&1,2,3,4];if(a!==last)s+=a[0]+a.length-4;last=a}return s"),
     ("cell", "", "let s=0;for(let i=0;i<N;i++){let k=i&1;const g=function(){return k};s+=g()}return s"),
     ("grow", "", "const a=[];for(let i=0;i<N;i++){a.push({v:i})}let s=0;for(let i=0;i<N;i++){s+=a[i].v}return s"),
+    (
+        "loose",
+        "const o=opaque({a:1});let q=null;",
+        "let s=0;for(let i=0;i<N;i++){if(o==null)s+=1;if(q==null)s+=2;if(o!=null)s+=4;if(i==3)s+=8;s+=(-i)>>>28;s+=-(i&3)}return s",
+    ),
+    (
+        "poly",
+        "const os=opaque([{a:1},{a:1,b:2},{b:2,a:1},{c:3,a:1,d:4},{c:1}]);",
+        "let s=0;for(let i=0;i<N;i++){const o=os[i%5];const v=o.a;if(v!==undefined){o.a=v+0;s+=o.a}else{s+=o.c}if(o.d===undefined)s+=1}return s",
+    ),
     ("text", "", "let s='';for(let i=0;i<50;i++){s=s+'ab'}return s.length+(s==='abab'?1:0)"),
     ("catch", "function t(i){if(i&1)throw i;return 1}", "let s=0;for(let i=0;i<N;i++){try{s+=t(i)}catch(e){s+=e}}return s"),
 ];

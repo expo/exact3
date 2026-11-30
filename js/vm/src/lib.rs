@@ -3,6 +3,7 @@
 mod atoms;
 mod bytecode;
 mod call;
+pub mod carry;
 mod classes;
 mod descriptors;
 mod dispatch;

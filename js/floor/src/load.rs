@@ -17,7 +17,15 @@ pub const X_SET_OWN: u16 = 206;
 pub const X_SET_ADD: u16 = 207;
 pub const X_GEN_FIX: u16 = 208;
 pub const X_NOP: u16 = 209;
-pub const OPS: usize = 210;
+/// A read with two cached shapes; a slot code of zero is a property no
+/// record on the chain has, good while the epoch stands.
+pub const X_GET_TWO: u16 = 210;
+/// A read at a site of many shapes, answered from the realm's table of
+/// recent lookups.
+pub const X_GET_MANY: u16 = 211;
+/// A store at a site of many shapes, through the same table.
+pub const X_SET_MANY: u16 = 212;
+pub const OPS: usize = 213;
 
 #[derive(Clone, Copy, Default)]
 pub struct Options {

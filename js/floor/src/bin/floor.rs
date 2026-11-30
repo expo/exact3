@@ -1,11 +1,82 @@
 //! Runs one job: `floor JOB WARMUPS [flags]`, the job's module read from
 //! `input/JOB.mjs`, printing the timed call in milliseconds; with `fork`,
-//! also the time to take the image, to fork, and of the fork's first runs.
+//! also the time to take the image, to fork, and of the fork's first runs;
+//! with `carry`, the module is initialised by `js/vm` and its heap adopted.
 use exact_js_floor::heap::Vm;
 use exact_js_floor::value::*;
 use exact_js_floor::Config;
 use exact_js_syntax::Mode;
+use exact_js_vm::Realm;
+use exact_js_vm_api::*;
 use std::time::Instant;
+
+struct Local;
+impl Host for Local {
+    fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
+        panic!("unexpected effect")
+    }
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
+}
+
+/// A realm of `js/vm` with the built-in units a program asks for.
+fn reference(units: u32) -> Realm {
+    use exact_js_bigint::{BigIntTypedArrays, BigInts};
+    use exact_js_typed_arrays::TypedArrays;
+    let has = |u: BuiltinUnit| units & u as u32 != 0;
+    let limits = Limits {
+        heap_bytes: 256 << 20,
+        call_fuel: 2_000_000_000,
+        ..Default::default()
+    };
+    let inputs = SessionInputs::default();
+    let mut r = match (has(BuiltinUnit::TypedArrays), has(BuiltinUnit::BigInt)) {
+        (true, true) => Realm::with_builtins(limits, inputs, &BigIntTypedArrays),
+        (true, false) => Realm::with_builtins(limits, inputs, &TypedArrays),
+        (false, _) => Realm::new(limits, inputs),
+    };
+    if has(BuiltinUnit::BigInt) {
+        r = r.with_bigint_provider(&BigInts);
+    }
+    if has(BuiltinUnit::Normalize) {
+        r = r.with_normalizer(&exact_js_normalize::Unicode18);
+    }
+    if has(BuiltinUnit::Intl) {
+        r = r.with_intl(&exact_js_intl::EN);
+    }
+    if has(BuiltinUnit::RegExp) {
+        r = r.with_regexp(if has(BuiltinUnit::RegExpProperties) {
+            &exact_js_regexp::REGEXP_WITH_PROPERTIES
+        } else {
+            &exact_js_regexp::RegExp
+        });
+    }
+    r.with_throw_sites()
+}
+
+/// The program initialised by `js/vm` and called there `calls` times: its
+/// answer, and its heap as plain data.
+fn carried(
+    a: &exact_js_vm_api::bytecode::BytecodeArtifact,
+    calls: usize,
+) -> (f64, exact_js_vm::carry::Carry) {
+    let p = exact_js_vm::verify_with_units(&a.encode(), a.required_units).unwrap();
+    let mut r = reference(a.required_units);
+    r.load(p).unwrap();
+    match r.start_call("__init__", &[], &[], &Shape::Unit, &mut Local) {
+        CallOutcome::Settled(Ok(Value::Unit)) => {}
+        e => panic!("__init__: {e:?}"),
+    }
+    let mut answer = f64::NAN;
+    for _ in 0..calls {
+        match r.start_call("main", &[], &[], &Shape::Number, &mut Local) {
+            CallOutcome::Settled(Ok(Value::Number(n))) => answer = n,
+            e => panic!("{e:?}"),
+        }
+    }
+    (answer, r.carry())
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -15,6 +86,7 @@ fn main() {
     let mut fuel = 2_000_000_000i64;
     let mut heap_mib = 2048usize;
     let mut fork = false;
+    let mut carry = false;
     for flag in &args[3..] {
         match flag.split_once('=').unwrap_or((flag, "")) {
             ("fuel", v) => config.fuel = v.parse().unwrap(),
@@ -25,6 +97,7 @@ fn main() {
             ("limit", v) => fuel = v.parse().unwrap(),
             ("heap", v) => heap_mib = v.parse().unwrap(),
             ("fork", _) => fork = true,
+            ("carry", _) => carry = true,
             _ => panic!("unknown flag {flag}"),
         }
     }
@@ -37,8 +110,15 @@ fn main() {
         config.install(&mut vm);
         vm.load(&a, config.options());
         vm.fuel = fuel;
-        let init = vm.run_export("__init__", &[]);
-        assert!(init.is_ok(), "__init__: {init:?}");
+        let mut expected = None;
+        if carry {
+            let (answer, heap) = carried(&a, 1);
+            vm.adopt(&heap);
+            expected = Some(answer);
+        } else {
+            let init = vm.run_export("__init__", &[]);
+            assert!(init.is_ok(), "__init__: {init:?}");
+        }
         let mut answer = UNDEF;
         for _ in 0..warmups {
             vm.fuel = fuel;
@@ -48,6 +128,8 @@ fn main() {
         }
         vm.fuel = fuel;
         vm.count = 0;
+        vm.ops.fill(0);
+        let missed = vm.misses;
         let before = vm.top;
         let start = Instant::now();
         let out = vm.run_export("main", &[]);
@@ -56,6 +138,9 @@ fn main() {
         if warmups > 0 {
             assert_eq!(v, answer);
         }
+        if let Some(expected) = expected {
+            assert_eq!(to_f64(v), expected, "the answer js/vm gives");
+        }
         println!(
             "warm,{:.9},{},{},{},{},{},{}",
             elapsed.as_secs_f64() * 1000.,
@@ -63,9 +148,26 @@ fn main() {
             vm.count,
             fuel - vm.fuel,
             vm.top.offset_from(before) * 8,
-            vm.misses,
+            vm.misses - missed,
             vm.collections
         );
+        if config.count {
+            // The timed call's instructions by name; a quickened form
+            // counts under its own name.
+            let quick = [
+                "Halt", "CtorFix", "Fuel", "GetOwn", "GetProto", "GetLen", "SetOwn", "SetAdd",
+                "GenFix", "Nop", "GetTwo", "GetMany", "SetMany",
+            ];
+            for (n, &k) in vm.ops.iter().enumerate() {
+                if k != 0 {
+                    let name = match exact_js_vm_api::bytecode::Op::decode(n as u8) {
+                        Some(op) if n < 200 => format!("{op:?}"),
+                        _ => quick.get(n.wrapping_sub(200)).unwrap_or(&"?").to_string(),
+                    };
+                    println!("op,{name},{k}");
+                }
+            }
+        }
         if fork {
             // The image, the fork, and the fork's first and second runs.
             let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.;

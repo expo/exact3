@@ -200,6 +200,13 @@ pub struct Vm {
     pub collections: u64,
     pub copied: u64,
     pub misses: u64,
+    /// The quickened form a read's miss came from.
+    pub was: u16,
+    /// Recent lookups a shape's own keys answer: shape, key, slot code and
+    /// the epoch, for the sites of many shapes.
+    pub probes: Box<[[u32; 4]; PROBES]>,
+    /// Instructions run, by their first word's number, when counting.
+    pub ops: Box<[u64; 256]>,
     pub exports: Vec<(String, u32)>,
     pub export_fns: Vec<V>,
     /// Values a built-in holds across an allocation.
@@ -234,6 +241,14 @@ impl Drop for Vm {
         free(self.stack, self.stack_words);
         free(self.frames as *mut u64, 5 << 16);
     }
+}
+
+pub const PROBES: usize = 4096;
+/// Marks a table key as a lookup for a store: an own writable slot.
+pub const STORES: u32 = 1 << 31;
+#[inline(always)]
+pub fn probe(shape: u32, atom: u32) -> usize {
+    (shape.wrapping_mul(0x9e37_79b1) ^ atom.wrapping_mul(0x85eb_ca6b)) as usize >> 20 & (PROBES - 1)
 }
 
 pub fn alloc_words(words: usize) -> *mut u64 {

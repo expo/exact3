@@ -98,6 +98,17 @@ const NATIVES: &[(Native, &str)] = &[
     (crate::generator::next, "next"),
 ];
 
+/// The built-in a carried record of this name takes.
+pub fn carried(name: &[u8]) -> usize {
+    if name == b"Array.push" {
+        return N_ARRAY_PUSH;
+    }
+    crate::builtins::TABLE
+        .iter()
+        .position(|n| n.1.as_bytes() == name)
+        .map_or(N_UNSUPPORTED, |i| NATIVES.len() + i)
+}
+
 /// The helpers a call of which pushes a frame instead of answering.
 pub unsafe fn frames(
     vm: &mut Vm,
@@ -345,7 +356,11 @@ impl Vm {
             roots: HashMap::new(),
             atoms: HashMap::new(),
             atom_values: vec![],
-            natives: NATIVES.to_vec(),
+            natives: NATIVES
+                .iter()
+                .chain(crate::builtins::TABLE)
+                .copied()
+                .collect(),
             native_values: vec![],
             object_proto: NULL,
             function_proto: NULL,
@@ -385,6 +400,9 @@ impl Vm {
             collections: 0,
             copied: 0,
             misses: 0,
+            was: 0,
+            probes: Box::new([[u32::MAX; 4]; PROBES]),
+            ops: Box::new([0; 256]),
             exports: vec![],
             export_fns: vec![],
             scratch: Vec::with_capacity(1 << 16),

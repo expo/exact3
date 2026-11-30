@@ -58,12 +58,33 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
             *regs.add($i)
         };
     }
-    if matches!(op, X_GET_OWN | X_GET_PROTO | X_GET_LEN) {
+    if op == X_GET_MANY {
+        let v = vm.get_many(r!(b), *pc.add(1) as u32)?;
+        *vm.regs.add(a) = v;
+        return Ok(pc.add(4));
+    }
+    if matches!(op, X_GET_OWN | X_GET_PROTO | X_GET_LEN | X_GET_TWO) {
         *pc = (w & !0xffff) | Op::GetProp as u64;
+        vm.was = op;
         return exec(vm, pc);
+    }
+    if op == X_SET_MANY {
+        let (o, atom, v) = (r!(a), *pc.add(1) as u32, r!(b));
+        if is_obj(o) {
+            if let Some((slot, 0, index)) = vm.own(o, atom) {
+                let (shape, code) = (*ptr(o) as u32, vm.slot_code(ptr(o), index));
+                vm.probes[probe(shape, atom | STORES)] = [shape, atom | STORES, code as u32, 0];
+                *slot = v;
+                vm.misses += 1;
+                return Ok(pc.add(4));
+            }
+        }
+        vm.set_site(std::ptr::null_mut(), o, atom, v)?;
+        return Ok(pc.add(4));
     }
     if matches!(op, X_SET_OWN | X_SET_ADD) {
         *pc = (w & !0xffff) | Op::SetProp as u64;
+        vm.was = op;
         return exec(vm, pc);
     }
     let Some(op) = decode(op) else {
@@ -98,7 +119,7 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
         }
         Neg => {
             r!(a) = dbl(-vm.to_number(r!(b))?);
-            pc.add(3)
+            pc.add(1)
         }
         ToNumeric | ToNumber => {
             r!(a) = num(vm.to_number(r!(b))?);
@@ -114,7 +135,7 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
                 Shr => int(x >> (y as u32 & 31)),
                 _ => num(((x as u32) >> (y as u32 & 31)) as f64),
             };
-            pc.add(if op == UShr { 3 } else { 1 })
+            pc.add(1)
         }
         BitNot => {
             r!(a) = int(!vm.to_int32(r!(b))?);
@@ -137,8 +158,8 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
             pc.add(1)
         }
         Eq => {
-            r!(a) = boolean(vm.loose_eq(r!(y), r!(z))?);
-            pc.add(3)
+            r!(a) = boolean(vm.loose_eq(r!(b), r!(c))?);
+            pc.add(1)
         }
         Throw => return Err(r!(a)),
         CheckBinding => return Err(vm.type_error("ReferenceError: binding is uninitialized")),
@@ -425,6 +446,11 @@ impl Vm {
             }
             K_NATIVE => {
                 let id = as_int(*p.add(2)) as usize;
+                if id == native::N_UNSUPPORTED {
+                    let name = String::from_utf8_lossy(self.bytes(*p.add(3))).into_owned();
+                    let text = format!("the built-in {name} is left out");
+                    return Err(self.type_error(&text));
+                }
                 // A built-in that answers without a frame continues into
                 // the block after the call, whose charge the call holds.
                 let after = (*ret.sub(1) >> 32) as u32;
@@ -583,6 +609,7 @@ impl Vm {
     /// A named read that fills its site's cache.
     pub unsafe fn get_site(&mut self, pc: *mut u64, recv: V, atom: u32) -> Run<V> {
         self.misses += 1;
+        let was = std::mem::take(&mut self.was);
         if is_obj(recv) {
             let p = ptr(recv);
             if kind_of(p) == K_ARR && atom == self.length_atom {
@@ -601,10 +628,8 @@ impl Vm {
                     let v = *slot;
                     let shape = (*ptr(recv) as u32 as u64) << 32;
                     if holder == recv {
-                        let code = self.slot_code(ptr(recv), index) as u32 as u64;
-                        *pc = (*pc & !0xffff) | X_GET_OWN as u64;
-                        *pc.add(1) = atom as u64 | shape;
-                        *pc.add(2) = code;
+                        let code = self.slot_code(ptr(recv), index);
+                        self.cache_own(pc, was, atom, *ptr(recv) as u32, code);
                     } else {
                         *pc = (*pc & !0xffff) | X_GET_PROTO as u64;
                         *pc.add(1) = atom as u64 | shape;
@@ -613,8 +638,67 @@ impl Vm {
                     }
                     Ok(v)
                 }
-                None => Ok(UNDEF),
+                None => {
+                    self.cache_own(pc, was, atom, *ptr(recv) as u32, 0);
+                    Ok(UNDEF)
+                }
             };
+        }
+        self.get(recv, atom)
+    }
+    /// Caches a read the receiver's own shape answers: one shape, or with
+    /// the site's last shape beside it. A code of zero is an absent
+    /// property, which the epoch at caching guards.
+    unsafe fn cache_own(&mut self, pc: *mut u64, was: u16, atom: u32, shape: u32, code: i32) {
+        let (w1, w2, w3) = (*pc.add(1), *pc.add(2), *pc.add(3));
+        let last = match was {
+            X_GET_OWN => Some(((w1 >> 32) as u32, w2 as i32)),
+            // An absent entry cached under an older epoch is dropped.
+            X_GET_TWO if w3 as i32 != 0 || (w3 >> 32) as u32 == self.epoch => {
+                Some(((w2 >> 32) as u32, w3 as i32))
+            }
+            _ => None,
+        };
+        if was == X_GET_TWO {
+            // A third shape: the site reads through the table from here.
+            *pc.add(1) = atom as u64;
+            *pc = (*pc & !0xffff) | X_GET_MANY as u64;
+            self.probes[probe(shape, atom)] = [shape, atom, code as u32, self.epoch];
+            return;
+        }
+        let op = match last {
+            None if code != 0 => {
+                *pc.add(1) = atom as u64 | (shape as u64) << 32;
+                *pc.add(2) = code as u32 as u64;
+                X_GET_OWN
+            }
+            _ => {
+                let (s1, c1) = last.unwrap_or((u32::MAX, 0));
+                *pc.add(1) = atom as u64 | (s1 as u64) << 32;
+                *pc.add(2) = c1 as u32 as u64 | (shape as u64) << 32;
+                *pc.add(3) = code as u32 as u64 | (self.epoch as u64) << 32;
+                X_GET_TWO
+            }
+        };
+        *pc = (*pc & !0xffff) | op as u64;
+    }
+    /// A read at a site of many shapes that the table did not answer.
+    pub unsafe fn get_many(&mut self, recv: V, atom: u32) -> Run<V> {
+        self.misses += 1;
+        if is_obj(recv) && !(kind_of(ptr(recv)) == K_ARR && atom == self.length_atom) {
+            let shape = *ptr(recv) as u32;
+            match self.find(recv, atom) {
+                Some((holder, slot, attrs, index)) if holder == recv && attrs & A_ACCESSOR == 0 => {
+                    let code = self.slot_code(ptr(recv), index);
+                    self.probes[probe(shape, atom)] = [shape, atom, code as u32, self.epoch];
+                    return Ok(*slot);
+                }
+                None => {
+                    self.probes[probe(shape, atom)] = [shape, atom, 0, self.epoch];
+                    return Ok(UNDEF);
+                }
+                _ => {}
+            }
         }
         self.get(recv, atom)
     }
@@ -649,6 +733,7 @@ impl Vm {
     /// A named store that fills its site's cache.
     pub unsafe fn set_site(&mut self, pc: *mut u64, recv: V, atom: u32, v: V) -> Run<()> {
         self.misses += 1;
+        let was = std::mem::take(&mut self.was);
         if !is_obj(recv) {
             if recv == UNDEF || recv == NULL {
                 return Err(self.type_error("storing a property of undefined or null"));
@@ -668,7 +753,11 @@ impl Vm {
                 return Err(self.type_error("storing a property that is not writable"));
             } else {
                 *slot = v;
-                if !pc.is_null() {
+                if !pc.is_null() && was == X_SET_OWN && attrs == 0 {
+                    // A second shape: the site stores through the table.
+                    *pc = (*pc & !0xffff) | X_SET_MANY as u64;
+                    *pc.add(1) = atom as u64;
+                } else if !pc.is_null() {
                     let code = self.slot_code(ptr(recv), index) as u32 as u64;
                     *pc = (*pc & !0xffff) | X_SET_OWN as u64;
                     *pc.add(1) = atom as u64 | (*ptr(recv) as u32 as u64) << 32;

@@ -122,6 +122,7 @@ pub unsafe fn step<const C: u32>(
     }
     if C & COUNT != 0 {
         (*vm).count += 1;
+        *(*vm).ops.as_mut_ptr().add(op as usize) += 1;
     }
     if C & STEP != 0 {
         let at = (*pc).offset_from((*vm).code.as_ptr()) as usize;
@@ -525,6 +526,74 @@ pub unsafe fn step<const C: u32>(
             }
             slow!()
         }
+        X_GET_TWO => {
+            let o = r!(b!());
+            if is_obj(o) {
+                let p = ptr(o);
+                let shape = *p as u32;
+                let (w1, w2, w3) = (*(*pc).add(1), *(*pc).add(2), *(*pc).add(3));
+                let off = if shape == (w1 >> 32) as u32 {
+                    w2 as i32
+                } else if shape == (w2 >> 32) as u32 {
+                    w3 as i32
+                } else {
+                    slow!()
+                };
+                r!(a!()) = if off > 0 {
+                    *p.add(off as usize)
+                } else if off < 0 {
+                    *ptr(*p.add(1)).add(2 + !off as usize)
+                } else if (w3 >> 32) as u32 == (*vm).epoch {
+                    UNDEF
+                } else {
+                    slow!()
+                };
+                next!(4)
+            }
+            slow!()
+        }
+        X_GET_MANY => {
+            let o = r!(b!());
+            if is_obj(o) {
+                let p = ptr(o);
+                let shape = *p as u32;
+                let atom = *(*pc).add(1) as u32;
+                let e = *(*vm).probes.as_ptr().add(probe(shape, atom));
+                if e[0] == shape && e[1] == atom {
+                    let off = e[2] as i32;
+                    r!(a!()) = if off > 0 {
+                        *p.add(off as usize)
+                    } else if off < 0 {
+                        *ptr(*p.add(1)).add(2 + !off as usize)
+                    } else if e[3] == (*vm).epoch {
+                        UNDEF
+                    } else {
+                        slow!()
+                    };
+                    next!(4)
+                }
+            }
+            slow!()
+        }
+        X_SET_MANY => {
+            let o = r!(a!());
+            if is_obj(o) {
+                let p = ptr(o);
+                let shape = *p as u32;
+                let atom = *(*pc).add(1) as u32 | STORES;
+                let e = *(*vm).probes.as_ptr().add(probe(shape, atom));
+                if e[0] == shape && e[1] == atom {
+                    let off = e[2] as i32;
+                    if off >= 0 {
+                        *p.add(off as usize) = r!(b!());
+                    } else {
+                        *ptr(*p.add(1)).add(2 + !off as usize) = r!(b!());
+                    }
+                    next!(4)
+                }
+            }
+            slow!()
+        }
         X_GET_PROTO => {
             let o = r!(b!());
             if is_obj(o)
@@ -763,7 +832,7 @@ table!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27
     137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158
     159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180
     181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202
-    203 204 205 206 207 208 209);
+    203 204 205 206 207 208 209 210 211 212);
 
 pub unsafe fn run_threaded<const C: u32>(vm: *mut Vm, start: *mut u64) {
     let first = Table::<C>::TABLE[*start as u16 as usize];
