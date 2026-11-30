@@ -311,12 +311,11 @@ impl Realm {
             if registry.is_some_and(|r| self.kind_matches(r, K::Object)) {
                 // A remembered check spends what the lookups spent.
                 let remembered = self.remembered_check(target);
-                let handler = if let Some((handler, fuel)) = remembered.map(|check| check.handler())
-                {
+                let handler = if let Some(hit) = remembered {
                     #[cfg(debug_assertions)]
                     counts::bump(&self.state.counts.instance_checks, 1);
-                    debit(&mut self.remaining, &mut self.state.fuel, fuel)?;
-                    handler
+                    debit(&mut self.remaining, &mut self.state.fuel, hit.handler_fuel)?;
+                    hit.handler
                 } else {
                     let (fuel, reservations) = (self.state.fuel, self.reservations);
                     let symbol = self.well_known_symbol(b"hasInstance")?;
@@ -379,7 +378,7 @@ impl Realm {
         &mut self,
         c: V,
         o: V,
-        check: Option<instance_checks::Check>,
+        check: Option<instance_checks::Hit>,
         host: &mut dyn Host,
     ) -> Run<bool> {
         if !self.is_callable(c) {
@@ -395,7 +394,7 @@ impl Realm {
         }
         let check = check.or_else(|| self.remembered_check(c));
         let mut remembered = None;
-        if let Some((storage, slot, fuel)) = check.and_then(|check| check.prototype()) {
+        if let Some((storage, slot, fuel)) = check.and_then(|check| check.prototype) {
             // A `prototype` redefined as an accessor keeps its slot and the
             // layout; the general path calls its getter or throws.
             let word = self.slot_value(storage, slot)?;

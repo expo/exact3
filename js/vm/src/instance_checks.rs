@@ -37,7 +37,7 @@ struct Layout {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Check {
+struct Check {
     target: V,
     epoch: u32,
     registry: Layout,
@@ -46,6 +46,14 @@ pub(crate) struct Check {
     handler_fuel: u64,
     /// The constructor's own `prototype`: its slot and the fuel its lookup spent.
     prototype: Option<(usize, u64)>,
+}
+
+/// The values needed by the instruction after the constructor lookup holds.
+#[derive(Clone, Copy)]
+pub(super) struct Hit {
+    pub(super) handler: V,
+    pub(super) handler_fuel: u64,
+    pub(super) prototype: Option<(V, usize, u64)>,
 }
 
 #[derive(Default)]
@@ -88,11 +96,12 @@ impl Realm {
     }
 
     /// A remembered check of `target` that still holds.
-    pub(super) fn remembered_check(&self, target: V) -> Option<Check> {
+    pub(super) fn remembered_check(&self, target: V) -> Option<Hit> {
         if self.seeded(counts::Seed::InstanceLookups) {
             return None;
         }
-        let check = *self.instance_checks.0.iter().find(|c| c.target == target)?;
+        let check = self.instance_checks.0.iter().find(|c| c.target == target)?;
+        let own = check.chain[0].as_ref()?;
         let registry = self.state.globals.get(4).copied()?;
         let holds = |layout: &Layout, v: V| {
             self.storage_of(v) == Some(layout.storage)
@@ -100,13 +109,19 @@ impl Realm {
         };
         (check.epoch == self.feedback.epoch
             && holds(&check.registry, registry)
-            && holds(check.chain[0].as_ref()?, target)
+            && holds(own, target)
             && (self.seeded(counts::Seed::InstanceChainUnchecked)
                 || check.chain[1..]
                     .iter()
                     .flatten()
                     .all(|layout| self.storage_layout(layout.storage) == Some(*layout))))
-        .then_some(check)
+        .then(|| Hit {
+            handler: check.handler,
+            handler_fuel: check.handler_fuel,
+            prototype: check
+                .prototype
+                .map(|(slot, fuel)| (own.storage, slot, fuel)),
+        })
     }
 
     /// After the general path looked up `target`'s `@@hasInstance` (the
@@ -251,16 +266,5 @@ impl Checks {
     /// Forgets every check: the epoch is about to wrap.
     pub(crate) fn clear(&mut self) {
         self.0.clear();
-    }
-}
-
-impl Check {
-    pub(super) fn handler(&self) -> (V, u64) {
-        (self.handler, self.handler_fuel)
-    }
-    /// The own storage and slot of the constructor's `prototype`, with its fuel.
-    pub(super) fn prototype(&self) -> Option<(V, usize, u64)> {
-        let (slot, fuel) = self.prototype?;
-        Some((self.chain[0]?.storage, slot, fuel))
     }
 }
