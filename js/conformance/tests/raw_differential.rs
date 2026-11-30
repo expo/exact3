@@ -169,28 +169,26 @@ fn run_with_snapshot_fork_restore(units: u32, code: &VerifiedBytecode, core: Cor
         &Shape::String,
         &mut host,
     );
-    let mut digest = Vec::new();
-    digest.extend(
-        format!(
-            "{r0:?}|{r1_live:?}|{r1_fork:?}|{r1_rest:?}|f={},{},{}|c={},{},{}|",
-            r.fuel_spent(),
-            forked.fuel_spent(),
-            restored.fuel_spent(),
-            r.charged_bytes(),
-            forked.charged_bytes(),
-            restored.charged_bytes(),
-        )
-        .into_bytes(),
-    );
-    digest.extend(&encoded.bytes);
-    if !r.is_retired() {
-        digest.extend(&Realm::encode_snapshot(&r.snapshot().unwrap()).bytes);
+    assert_eq!(r1_fork, r1_live, "forked outcome");
+    assert_eq!(r1_rest, r1_live, "restored outcome");
+    let image = |realm: &Realm| {
+        (!realm.is_retired()).then(|| Realm::encode_snapshot(&realm.snapshot().unwrap()).bytes)
+    };
+    let after = image(&r);
+    for (name, other) in [("fork", &forked), ("restore", &restored)] {
+        assert_eq!(other.fuel_spent(), r.fuel_spent(), "{name} fuel");
+        assert_eq!(other.charged_bytes(), r.charged_bytes(), "{name} charge");
+        assert!(image(other) == after, "{name} image");
     }
-    if !forked.is_retired() {
-        digest.extend(&Realm::encode_snapshot(&forked.snapshot().unwrap()).bytes);
-    }
-    if !restored.is_retired() {
-        digest.extend(&Realm::encode_snapshot(&restored.snapshot().unwrap()).bytes);
+    let mut digest = format!(
+        "{r0:?}|{r1_live:?}|f={}|c={}|",
+        r.fuel_spent(),
+        r.charged_bytes()
+    )
+    .into_bytes();
+    digest.extend(encoded.bytes);
+    if let Some(bytes) = after {
+        digest.extend(bytes);
     }
     digest
 }
