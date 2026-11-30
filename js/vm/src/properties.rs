@@ -11,13 +11,13 @@ use wire::{require, Checked, Reader, WriteWire};
 #[derive(Clone, Default)]
 pub(super) struct AttributeTable {
     rows: BTreeMap<u32, Attributes>,
-    // A removed row may leave a set bit. A clear bit always excludes the id.
+    // Membership follows insertion and removal, including restoration.
     admitted: Vec<u64>,
     #[cfg(debug_assertions)]
     pub(super) probes: Cell<u64>,
 }
 impl AttributeTable {
-    fn may_have(&self, id: u32) -> bool {
+    fn has_row(&self, id: u32) -> bool {
         self.admitted
             .get((id / 64) as usize)
             .is_some_and(|word| word & (1 << (id % 64)) != 0)
@@ -35,7 +35,7 @@ impl AttributeTable {
     }
     pub(super) fn get(&self, id: &u32) -> Option<&Attributes> {
         self.probe();
-        if !self.may_have(*id) {
+        if !self.has_row(*id) {
             return None;
         }
         self.rows.get(id)
@@ -46,15 +46,12 @@ impl AttributeTable {
     }
     pub(super) fn contains_key(&self, id: &u32) -> bool {
         self.probe();
-        self.may_have(*id) && self.rows.contains_key(id)
+        self.has_row(*id)
     }
-    pub(super) fn entry(
-        &mut self,
-        id: u32,
-    ) -> std::collections::btree_map::Entry<'_, u32, Attributes> {
+    pub(super) fn row_or_default(&mut self, id: u32) -> &mut Attributes {
         self.probe();
         self.admit(id);
-        self.rows.entry(id)
+        self.rows.entry(id).or_default()
     }
     pub(super) fn insert(&mut self, id: u32, row: Attributes) -> Option<Attributes> {
         self.probe();
@@ -62,7 +59,9 @@ impl AttributeTable {
         self.rows.insert(id, row)
     }
     pub(super) fn sweep(&mut self, id: &u32) -> Option<Attributes> {
-        self.rows.remove(id)
+        let row = self.rows.remove(id)?;
+        self.admitted[(*id / 64) as usize] &= !(1 << (*id % 64));
+        Some(row)
     }
 }
 #[cfg(test)]
@@ -70,7 +69,7 @@ impl AttributeTable {
 fn descriptor_filter_agrees_with_rows_after_insertion_and_removal() {
     let mut table = AttributeTable::default();
     for id in [0, 63, 64, 127, 128, 4097] {
-        table.entry(id).or_default();
+        table.row_or_default(id);
     }
     table.sweep(&64);
     table.insert(71, Attributes::default());
@@ -204,7 +203,7 @@ impl Realm {
             self.reserve(48)?;
             self.state.attr_bytes += 48;
         }
-        Ok(self.state.attributes.entry(id).or_default())
+        Ok(self.state.attributes.row_or_default(id))
     }
     pub(super) fn mark_proto(&mut self, obj: V) -> Run<()> {
         if obj != V::NULL && obj.handle_id(K::Proxy).is_none() {
