@@ -420,11 +420,10 @@ export function run(round) {
                 &mut host,
             );
             let snap = Realm::encode_snapshot(&r.snapshot().unwrap());
-            let providers = r.providers();
-            (snap, providers, r.fuel_spent())
+            (snap, r.fuel_spent())
         };
-        let (snap_safe, providers, spent_safe) = warm_snap(Core::Safe);
-        let (snap_all, _, spent_all) = warm_snap(Core::All);
+        let (snap_safe, spent_safe) = warm_snap(Core::Safe);
+        let (snap_all, spent_all) = warm_snap(Core::All);
         assert_eq!(
             snap_all.bytes, snap_safe.bytes,
             "warm snapshot differed on case {idx}"
@@ -437,13 +436,15 @@ export function run(round) {
         let run_cut = |core: Core, fuel: u64| {
             let mut host = LocalHost;
             let limits = Limits {
-                call_fuel: min_call + fuel,
+                call_fuel: fuel,
                 task_fuel: warm_total + fuel,
                 ..Default::default()
             };
-            let mut r = Realm::from_checkpoint_with_providers(&snap_safe, limits, providers)
+            let mut r = make_realm(units, limits, core)
+                .restore_in_session(&snap_safe, limits, Some(Default::default()))
                 .unwrap()
                 .with_core(core);
+            r.enable_cut_trace();
             let out = r.start_call(
                 "run",
                 &[Value::Number(1.0)],
@@ -461,12 +462,16 @@ export function run(round) {
                 r.fuel_spent(),
                 r.charged_bytes(),
                 r.is_retired(),
+                r.cut_frames().to_vec(),
                 (!r.is_retired()).then(|| Realm::encode_snapshot(&r.snapshot().unwrap()).bytes),
             )
         };
 
         for fuel in 0..=cost + 2 {
             let expected = run_cut(Core::Safe, fuel);
+            if fuel == 0 {
+                assert!(expected.3, "zero fuel must retire the realm");
+            }
             assert_eq!(
                 run_cut(Core::All, fuel),
                 expected,
@@ -560,5 +565,75 @@ export function run(round) {
             r.load(code.clone()).unwrap();
             let _ = r.start_call("__init__", &[], &[], &Shape::Unit, &mut host);
         }
+    }
+}
+
+/// All accesses of a kind use the same bytecode site, including the first one
+/// after a receiver, descriptor, prototype, array length or callee changes.
+#[test]
+fn changing_sites_match_safe_across_checkpoints() {
+    for shapes in [1, 2, 4, 5, 9] {
+        let objects = (0..shapes)
+            .map(|n| format!("{{p{n}:0,x:{n},f:add}}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let source = r#"
+function add(a){return this.x+a}
+function sub(a){return this.x-a}
+const os=[OBJECTS], vals=[undefined,null,false,true,0,-0,2147483647,
+  2147483648,1.5,NaN,Infinity,'a',Symbol('x'),1n,{},[],add];
+function read(o){return o.x}
+function write(o,v){o.x=v}
+function method(o,v){return o.f(v)}
+function element(a,k){return a[k]}
+function store(a,k,v){a[k]=v}
+export function run(round){
+  let sum=0;
+  for(let i=0;i<os.length*3;i++){
+    const o=os[i%os.length];
+    write(o,i+1); sum+=read(o);
+    if(i===os.length) o.f=sub;
+    sum+=method(o,2);
+  }
+  const p={x:3}, q={x:7}, o=Object.create(p);
+  for(let i=0;i<8;i++){
+    if(i===2) Object.setPrototypeOf(o,q);
+    if(i===3) write(o,9);
+    if(i===4) delete o.x;
+    if(i===5) Object.defineProperty(o,'x',{get(){return 11},configurable:true});
+    if(i===6) Object.defineProperty(o,'x',{value:13,writable:false});
+    const x=read(o); if(x!==[3,3,7,9,7,11,13,13][i]) throw i;
+    sum+=x;
+  }
+  const a=[1,2,3], t=new Uint8Array(3);
+  for(const k of [-1,-0,0,1,2,3,4,0.5,NaN,4294967295]){
+    store(t,k,257); sum+=element(t,k)===1?3:1;
+    sum+=element(a,k)===undefined?1:2;
+  }
+  for(let i=0;i<vals.length;i++){
+    const v=vals[i]; store(a,1,v); write(os[0],v);
+    if(!Object.is(element(a,1),v)||!Object.is(read(os[0]),v)) throw i;
+    if(typeof v==="number" && v===1.5 && v+2!==3.5)throw i;
+    sum+=(v===v?1:2)+(v?4:8);
+  }
+  a.length=1; if(element(a,1)!==undefined)throw 1;
+  delete a[0]; if(element(a,0)!==undefined)throw 2;
+  return String(sum+round);
+}"#
+        .replace("OBJECTS", &objects);
+        let (units, code) = compile_with_units(&source);
+        let reference = run_lifecycle(units, &code, Core::Safe, Limits::default());
+        assert_eq!(reference.turns.len(), 4, "{:?}", reference.turns);
+        assert!(reference.turns.iter().all(|turn| !turn.contains(":err:")));
+        assert_eq!(
+            run_lifecycle(units, &code, Core::All, Limits::default()),
+            reference,
+            "{shapes} receiver shapes"
+        );
+        assert_eq!(
+            run_with_snapshot_fork_restore(units, &code, Core::All),
+            run_with_snapshot_fork_restore(units, &code, Core::Safe),
+            "{shapes} receiver shapes across checkpoints"
+        );
     }
 }
