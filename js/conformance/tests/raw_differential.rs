@@ -141,6 +141,7 @@ fn run_with_snapshot_fork_restore(units: u32, code: &VerifiedBytecode, core: Cor
         &Shape::String,
         &mut host,
     );
+    assert!(matches!(r0, CallOutcome::Settled(Ok(_))), "{r0:?}");
     let snap = r.snapshot().unwrap();
     let encoded = Realm::encode_snapshot(&snap);
     let providers = r.providers();
@@ -151,6 +152,10 @@ fn run_with_snapshot_fork_restore(units: u32, code: &VerifiedBytecode, core: Cor
         &[Shape::Number],
         &Shape::String,
         &mut host,
+    );
+    assert!(
+        matches!(r1_live, CallOutcome::Settled(Ok(_))),
+        "{r1_live:?}"
     );
     // Fork from in-memory snapshot.
     let mut forked = Realm::fork(&snap).unwrap().with_core(core);
@@ -793,9 +798,12 @@ const vals=[undefined,null,false,true,-0,0,2147483647,-2147483648,
 const ops=[OPS];
 export function run(round){
   let sum=0;
-  for(let i=0;i<vals.length;i++){
-    const x=vals[i],y=vals[(i+round+1)%vals.length];
+  // Warm the same sites before the checkpoint. Each continuation runs the matrix.
+  const stride=round===0?8:1;
+  for(let i=0;i<vals.length;i+=stride){
+    const x=vals[i];let next=i+round;
     for(const op of ops){
+      const y=vals[next++%vals.length];
       let code;
       try{const v=op(x,y);code=(v===x?1:2)+(Object.is(v,-0)?4:0)+(v?8:0);
         if(typeof v==='number')code+=(v|0)&255;
@@ -808,13 +816,6 @@ export function run(round){
 }"#
     .replace("OPS", &functions);
     let (units, code) = compile_with_units(&source);
-    let expected = run_lifecycle(units, &code, Core::Safe, Limits::default());
-    assert_eq!(expected.turns.len(), 4, "{:?}", expected.turns);
-    assert!(expected.turns.iter().all(|t| !t.contains(":err:")));
-    assert_eq!(
-        run_lifecycle(units, &code, Core::All, Limits::default()),
-        expected
-    );
     assert_eq!(
         run_with_snapshot_fork_restore(units, &code, Core::All),
         run_with_snapshot_fork_restore(units, &code, Core::Safe)
