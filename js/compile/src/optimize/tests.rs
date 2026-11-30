@@ -642,3 +642,18 @@ export function step(a) {
 }"#;
     assert_eq!(turn(&mut realm(source, Form::Current), 4), "4/true");
 }
+
+#[test]
+fn parameter_defaults_keep_the_dead_zone_and_simple_parameters_keep_their_values() {
+    let source = r#"
+export function step(n) {
+    function simple(x,y) { const g=()=>x; y++; return [g(),y,arguments[1]]; }
+    function defaults(x=()=>y,y=x()){return y;}
+    let caught=false;
+    try { defaults(); } catch(e) { caught=e instanceof ReferenceError; }
+    return [simple(3,n), caught].join("/");
+}"#;
+    assert_eq!(turn(&mut realm(source, Form::Current), 4), "3,5,4/true");
+    let seed = source.replace("y=x()", "y=void 0");
+    assert_eq!(turn(&mut realm(&seed, Form::Current), 4), "3,5,4/false");
+}

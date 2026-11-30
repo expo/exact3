@@ -633,11 +633,22 @@ impl<'a> Compiler<'a> {
                 self.frame().suspends = Some(0);
             }
         }
-        // A parameter no closure shares and with no dead zone is its argument's register.
+        // Simple parameters have no intervening initializer that can read a
+        // later binding before it is initialized. Keep its incoming argument.
+        let simple = self.p.fuel_schedule() >= 12
+            && self.optimize
+            && !self.helpers
+            && fun
+                .params
+                .iter()
+                .all(|p| matches!(p.kind, PatternKind::Id(_)));
         for (i, p) in fun.params.iter().enumerate() {
             if let PatternKind::Id(id) = p.kind {
                 let s = &self.m.symbols[id];
-                if !self.in_cell(id) && !s.lexical && !s.global && !self.seeded(|s| s.copy_operands)
+                if !self.in_cell(id)
+                    && (simple || !s.lexical)
+                    && !s.global
+                    && !self.seeded(|s| s.copy_operands)
                 {
                     self.frame().locals.insert(id, i as u32 + 1);
                 }

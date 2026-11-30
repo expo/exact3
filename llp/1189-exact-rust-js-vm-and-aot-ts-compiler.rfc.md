@@ -883,3 +883,5 @@ A pre-test loop enters through its test and branches back on truth after the upd
 A rotated loop can load numeric literals and the increment's unit before its first test. These loads neither allocate nor call user code. The loop borrows each value for scalar operands and copies it for a writable expression result. The enclosing frame owns the register through the last test. Computed expressions, property reads and coercions stay at their original evaluation points.
 
 A single argument of a call or construct with an independent register file is a scalar for allocation. If its value already occupies an entry register, the allocator can keep that name. A borrowed receiver and argument retain their adjacency.
+
+When every formal is a name, binding parameters runs no user code between names. An unshared parameter can use its incoming register through the body. A pattern or default retains the dead zone of every later formal during its evaluation. The original arguments exposed to JavaScript are the frame's recorded arguments.
