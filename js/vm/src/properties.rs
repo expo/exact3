@@ -11,19 +11,31 @@ use wire::{require, Checked, Reader, WriteWire};
 #[derive(Clone, Default)]
 pub(super) struct AttributeTable {
     rows: BTreeMap<u32, Attributes>,
-    // Removing a row can leave this upper bound high. Restoration rebuilds it on insert.
-    highest: u32,
+    // A removed row may leave a set bit. A clear bit always excludes the id.
+    admitted: Vec<u64>,
     #[cfg(debug_assertions)]
     pub(super) probes: Cell<u64>,
 }
 impl AttributeTable {
+    fn may_have(&self, id: u32) -> bool {
+        self.admitted
+            .get((id / 64) as usize)
+            .is_some_and(|word| word & (1 << (id % 64)) != 0)
+    }
+    fn admit(&mut self, id: u32) {
+        let word = (id / 64) as usize;
+        if self.admitted.len() <= word {
+            self.admitted.resize(word + 1, 0);
+        }
+        self.admitted[word] |= 1 << (id % 64);
+    }
     fn probe(&self) {
         #[cfg(debug_assertions)]
         self.probes.set(self.probes.get() + 1);
     }
     pub(super) fn get(&self, id: &u32) -> Option<&Attributes> {
         self.probe();
-        if *id > self.highest {
+        if !self.may_have(*id) {
             return None;
         }
         self.rows.get(id)
@@ -34,25 +46,41 @@ impl AttributeTable {
     }
     pub(super) fn contains_key(&self, id: &u32) -> bool {
         self.probe();
-        *id <= self.highest && self.rows.contains_key(id)
+        self.may_have(*id) && self.rows.contains_key(id)
     }
     pub(super) fn entry(
         &mut self,
         id: u32,
     ) -> std::collections::btree_map::Entry<'_, u32, Attributes> {
         self.probe();
-        self.highest = self.highest.max(id);
+        self.admit(id);
         self.rows.entry(id)
     }
     pub(super) fn insert(&mut self, id: u32, row: Attributes) -> Option<Attributes> {
         self.probe();
-        self.highest = self.highest.max(id);
+        self.admit(id);
         self.rows.insert(id, row)
     }
     pub(super) fn sweep(&mut self, id: &u32) -> Option<Attributes> {
         self.rows.remove(id)
     }
 }
+#[cfg(test)]
+#[test]
+fn descriptor_filter_agrees_with_rows_after_insertion_and_removal() {
+    let mut table = AttributeTable::default();
+    for id in [0, 63, 64, 127, 128, 4097] {
+        table.entry(id).or_default();
+    }
+    table.sweep(&64);
+    table.insert(71, Attributes::default());
+    for id in 0..=4098 {
+        let present = table.rows.contains_key(&id);
+        assert_eq!(table.contains_key(&id), present);
+        assert_eq!(table.get(&id).is_some(), present);
+    }
+}
+
 impl core::ops::Deref for AttributeTable {
     type Target = BTreeMap<u32, Attributes>;
     fn deref(&self) -> &Self::Target {
