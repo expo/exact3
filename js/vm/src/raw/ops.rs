@@ -211,12 +211,15 @@ pub(super) fn object_word_write_unchecked(heap: &mut Heap, id: u32, word_idx: us
                 let width = *CLASSES.get_unchecked(p.class as usize);
                 let start = slot as usize * width;
                 debug_assert!(at + 8 <= len as usize && start + at + 8 <= PAGE);
-                let block = Arc::make_mut(&mut p.block);
-                block
-                    .as_mut_ptr()
-                    .add(start + at)
-                    .cast::<[u8; 8]>()
-                    .write(raw);
+                // Small pages have no weak owners. One strong owner and an acquire
+                // fence exclude other readers before the checked word is written.
+                let ptr = if Arc::strong_count(&p.block) == 1 {
+                    std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
+                    Arc::as_ptr(&p.block).cast::<u8>().cast_mut()
+                } else {
+                    Arc::make_mut(&mut p.block).as_mut_ptr()
+                };
+                ptr.add(start + at).cast::<[u8; 8]>().write(raw);
             }
             Location::Large(ref mut b) => {
                 #[cfg(debug_assertions)]
