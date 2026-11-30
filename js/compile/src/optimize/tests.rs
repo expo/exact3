@@ -48,7 +48,7 @@ fn admitted(source: &str, form: Form) -> Result<Realm, String> {
                     Form::Omitting(omit) => graph.omit = omit,
                     _ => continue,
                 }
-                graph.forward();
+                graph.forward(true);
                 graph.remove_dead(f.reg_count as usize);
                 if matches!(form, Form::Omitting(_)) {
                     graph.thread();
@@ -381,7 +381,7 @@ fn a_window_argument_can_overwrite_only_a_value_dead_on_both_exits() {
             handler_pc: catch,
             catch_reg: 5,
         });
-        super::simplify(&mut body, &mut Vec::new(), 1);
+        super::simplify(&mut body, &mut Vec::new(), 1, 11);
         let graph = Graph::decode(&body);
         let copies = graph
             .sites
@@ -394,4 +394,42 @@ fn a_window_argument_can_overwrite_only_a_value_dead_on_both_exits() {
             "read in handler {read_after_throw}"
         );
     }
+}
+
+/// A call can read a consecutive pair in the entry window. The argument
+/// values must still be snapshots when evaluating a later argument writes
+/// their source, throws, invokes user code or suspends.
+#[test]
+fn arguments_stay_in_order_when_the_call_reads_their_sources() {
+    let source = r#"
+function pair(a,b) { return 10*a+b; }
+function direct(x,y) { return pair(x,y); }
+function* suspended(x) { return pair(x, yield (x=8)); }
+export function step() {
+    let x=2, log="";
+    const obj={get m(){ log+="g"; return pair; }};
+    const v={valueOf(){log+="v"; return 3;}};
+    const ok=obj.m(x, (x=+v));
+    try { obj.m(x, (()=>{ log+="t"; throw 1; })()); } catch(e) {log+="c";}
+    const g=suspended(4), first=g.next(), last=g.next(6);
+    return [direct(1,7),ok,log,first.value,last.value].join("/");
+}"#;
+    let module = exact_js_syntax::parse(source, Mode::Module, &Default::default()).unwrap();
+    let moves = |a: exact_js_vm_api::bytecode::BytecodeArtifact| {
+        a.functions
+            .iter()
+            .map(|f| {
+                Graph::decode(f)
+                    .sites
+                    .iter()
+                    .filter(|s| matches!(s, Site::Charged(i) if i.op == super::Op::Move))
+                    .count()
+            })
+            .sum::<usize>()
+    };
+    let before = moves(crate::compile_artifact_for_schedule_11(&module).unwrap());
+    let after = moves(compile_artifact(&module).unwrap());
+    assert!(after < before, "{after} moves, previously {before}");
+    let mut r = realm(source, Form::Current);
+    assert_eq!(turn(&mut r, 0), "17/23/gvgtc/8/46");
 }

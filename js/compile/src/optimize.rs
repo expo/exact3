@@ -229,10 +229,15 @@ mod flow;
 mod forward;
 mod pack;
 
-pub(super) fn simplify(body: &mut Body, positions: &mut Vec<Option<(usize, Span)>>, inputs: u32) {
+pub(super) fn simplify(
+    body: &mut Body,
+    positions: &mut Vec<Option<(usize, Span)>>,
+    inputs: u32,
+    schedule: u32,
+) {
     let mut graph = Graph::decode(body);
     let regs = body.reg_count as usize;
-    graph.forward();
+    graph.forward(schedule >= 12);
     graph.remove_dead(regs);
     graph.thread();
     body.reg_count = graph.pack(body.reg_count, inputs);

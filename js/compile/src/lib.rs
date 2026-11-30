@@ -582,7 +582,12 @@ impl<'a> Compiler<'a> {
             return self.err(Span::default(), "Function exceeds 65,535 registers");
         }
         if self.optimize && !self.helpers {
-            optimize::simplify(&mut f.body, &mut f.positions, f.inputs);
+            optimize::simplify(
+                &mut f.body,
+                &mut f.positions,
+                f.inputs,
+                self.p.fuel_schedule(),
+            );
         }
         let idx = self.p.functions.len() as u32;
         if let Some(provenance) = &mut self.provenance {

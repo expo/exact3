@@ -38,11 +38,13 @@ impl Block {
         self.reg(r).copy.and_then(|n| self.valid(n)).unwrap_or(r)
     }
 
-    fn inputs(&self, i: &mut Inst, suspends: bool) {
-        let window = i.lends_window();
+    fn inputs(&self, i: &mut Inst, suspends: bool, read_arguments_in_place: bool) {
+        let window = i.lends_window() && !read_arguments_in_place;
         for (k, operand) in i.op.operands().iter().enumerate() {
             if window && (k == 2 || k == 3) {
-                // The receiver and arguments are one contiguous callee window.
+                // Schedule 11 always reserves a contiguous receiver and arguments.
+                // Later callers may read a separate receiver and an existing
+                // argument span. The verifier decides whether to lend the frame.
                 continue;
             }
             match operand {
@@ -66,7 +68,7 @@ impl Block {
 }
 
 impl Graph {
-    pub(super) fn forward(&mut self) {
+    pub(super) fn forward(&mut self, read_arguments_in_place: bool) {
         use Op::*;
         let mut block = Block::default();
         let suspends = !self.omits(Omit::SuspendCopies);
@@ -78,7 +80,7 @@ impl Graph {
                 continue;
             };
             let normal = i.normal();
-            block.inputs(&mut i, suspends);
+            block.inputs(&mut i, suspends, read_arguments_in_place);
             let [dst, b, ..] = i.args;
             let literal = matches!(
                 i.op,
