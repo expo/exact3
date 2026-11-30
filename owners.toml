@@ -409,6 +409,10 @@ path = "js/vm-fixtures"
 owner = "runner"
 
 [[owner]]
+path = "js/floor"
+owner = "runner"
+
+[[owner]]
 path = "layout/wpt"
 owner = "kernel"
 
