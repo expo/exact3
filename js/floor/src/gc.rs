@@ -78,7 +78,15 @@ unsafe fn frames(vm: &Vm) -> Vec<(*mut V, *const Body, *mut u64, bool, usize)> {
         }
         first = false;
         regs = f.regs;
-        if f.ret_pc == vm.halt {
+        let mut ret = f.ret_pc;
+        if ret == vm.ctor_fix || ret == vm.gen_fix {
+            // The caller record of a constructor or a generator holds
+            // the return.
+            fp = fp.sub(1);
+            regs = (*fp).regs;
+            ret = (*fp).ret_pc;
+        }
+        if ret == vm.halt {
             // A built-in began this run: the frame below is at the
             // instruction that called the built-in.
             if nested == 0 {
@@ -87,12 +95,8 @@ unsafe fn frames(vm: &Vm) -> Vec<(*mut V, *const Body, *mut u64, bool, usize)> {
             nested -= 1;
             pc = vm.nested[nested];
             first = true;
-        } else if f.ret_pc == vm.ctor_fix || f.ret_pc == vm.gen_fix {
-            fp = fp.sub(1);
-            regs = (*fp).regs;
-            pc = (*fp).ret_pc.sub(1);
         } else {
-            pc = f.ret_pc.sub(1);
+            pc = ret.sub(1);
         }
         fp = fp.sub(1);
     }
@@ -121,7 +125,7 @@ pub unsafe fn collect(vm: &mut Vm) {
         &mut vm.array_proto,
         &mut vm.string_proto,
         &mut vm.generator_proto,
-        &mut vm.result,
+        vm.result,
         &mut vm.thrown,
     ] {
         c.slot(s);
@@ -335,6 +339,10 @@ impl Vm {
         f.string_proto = fix(self.string_proto);
         f.generator_proto = fix(self.generator_proto);
         f.array_shape = self.array_shape;
+        // The symbols instructions know by name may be a carried realm's.
+        f.iterator_atom = self.iterator_atom;
+        f.has_instance_atom = self.has_instance_atom;
+        f.init_atom = self.init_atom;
         f.typeof_names = self.typeof_names.map(fix);
         f.export_fns = self.export_fns.iter().map(|&v| fix(v)).collect();
         (*f.fp).closure = f.export_fns[0];

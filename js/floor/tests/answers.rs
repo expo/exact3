@@ -145,6 +145,30 @@ fn configs() -> Vec<Config> {
     out
 }
 
+/// Three forms under each dispatch agree on each kernel run briefly: a
+/// run short enough for an interpreter that checks each access to memory.
+#[test]
+fn every_form_agrees_on_a_brief_run() {
+    for k in KERNELS {
+        let a = artifact(&source(k, 4));
+        let mut first = None;
+        for threaded in [false, true] {
+            for (fuel, mem, roots) in [(0, false, 0), (2, true, 2), (1, true, 1)] {
+                let config = Config {
+                    fuel,
+                    mem,
+                    roots,
+                    count: false,
+                    threaded,
+                };
+                // SAFETY: each realm is used on this thread alone.
+                let got = unsafe { twice(&mut realm(&a, config)) };
+                assert_eq!(*first.get_or_insert(got), got, "{} under {config:?}", k.0);
+            }
+        }
+    }
+}
+
 #[test]
 fn every_kernel_answers_as_the_vm_does() {
     for k in KERNELS {
@@ -285,6 +309,27 @@ const CARRIED: &[(&str, &str)] = &[
          const as=[new A(1),new A(2)];const kinds=[{k:1},{k:2,j:0},{j:0,k:3},{i:0,j:0,k:4}];",
         "let s=0;for(let i=0;i<N;i++){s+=as[i&1].twice+kinds[i&3].k+(kinds[i&3].i===undefined?1:0);kinds[i&3].k=(i&3)+1}return s",
     ),
+    (
+        "class Wrap{#value;constructor(v){this.#value=v}get(){return this.#value}}
+         class Base{a=1;b;constructor(x){this.b=x}}
+         class Mid extends Base{c=3;constructor(x){super(x);this.d=4}}
+         class Leaf extends Mid{}
+         function* inner(i){const x=yield new Wrap(i);return x+1}
+         function* outer(i){const y=yield* inner(i);return y*2}
+         const nan=0/0;const m=new Map();m.set('k',1);m.set(nan,2);m.set(nan,3);
+         const w=new WeakMap();const key={};w.set(key,5);",
+        "let r=0;for(let i=0;i<N;i++){const it=outer(i);const a=it.next();const b=it.next(a.value.get());
+         const e=new Leaf(i);const stack=[];stack.push(e);stack.push(a.value);
+         r=(r+b.value+e.a+e.b+e.c+e.d+(m.has('k')?1:0)+m.get(nan)+m.size+w.get(key)+stack.pop().get()+stack.length)|0}return r",
+    ),
+    (
+        "const used=[JSON,Math,Object];const o={toString(){return 'T'}};
+         const text=(i)=>JSON.stringify({a:i,b:[i,'x\\n',null],c:{}},null,2)+(1e21+i)+','+1e-7+','+(i+0.5)+o;
+         const keys=()=>Object.keys({b:1,2:0,a:2,1:3});",
+        "let r=0;for(let i=0;i<N;i++){const a=[1,2,3,4,5,6];const sp=a.splice(1,2,9,8,7);const s=text(i);
+         r=(r+sp.length+a.slice(-2)[0]+a.shift()+a.unshift(4,3)+a.indexOf(9)+a.concat([1],2).length+(a.includes(8)?1:0)
+         +s.length+s.charCodeAt(i%s.length)+Math.floor(i/3)+Math.max(i,5)+keys().length+(keys()[0]==='1'?7:0))|0}return r",
+    ),
 ];
 
 #[test]
@@ -330,7 +375,17 @@ fn a_carried_heap_answers_as_the_vm_does() {
                 unsafe {
                     let mut vm = realm(&a, config);
                     vm.adopt(&heap);
+                    if roots != 0 {
+                        // A collection every few words allocated.
+                        vm.stress_words = 24;
+                        exact_js_floor::gc::set_limit(&mut vm);
+                    }
                     assert_eq!(twice(&mut vm), expected, "{src} under {config:?}");
+                    // A fork of a carried realm answers as it does.
+                    let mut fork = vm.fork(&a, config.options());
+                    config.install(&mut fork);
+                    fork.fuel = 2_000_000_000;
+                    assert_eq!(twice(&mut fork), expected, "a fork of {src}");
                 }
             }
         }

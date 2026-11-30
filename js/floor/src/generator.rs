@@ -17,7 +17,7 @@ const RUNNING: i32 = 1;
 const DONE: i32 = 2;
 
 /// `{ value, done }`, in room the caller has made.
-unsafe fn result(vm: &mut Vm, value: V, done: bool) -> V {
+pub unsafe fn result(vm: &mut Vm, value: V, done: bool) -> V {
     let root = vm.root_shape(vm.object_proto, K_OBJ, 2);
     let with_value = vm.transition(root, vm.value_atom, 0);
     let shape = vm.transition(with_value, vm.done_atom, 0);
@@ -30,6 +30,21 @@ unsafe fn result(vm: &mut Vm, value: V, done: bool) -> V {
 }
 unsafe fn after(vm: &mut Vm, ret: *mut u64) {
     vm.block_charge((*ret.sub(1) >> 32) as u32);
+}
+
+/// Under liveness maps a register the maps call dead may hold a record a
+/// collection moved without it: a suspended generator keeps none of them.
+unsafe fn drop_dead(vm: &Vm, body: &Body, ret: *mut u64, saved: V) {
+    if vm.gc_mode != 2 {
+        return;
+    }
+    let i = body.inst_of[ret.sub(1).offset_from(body.code) as usize] as usize;
+    let w = body.live_words;
+    for r in 0..body.nregs as usize {
+        if body.after[i * w + r / 64] >> (r % 64) & 1 == 0 {
+            *ptr(saved).add(2 + r) = UNDEF;
+        }
+    }
 }
 
 /// The helper a generator function calls first: its frame becomes a
@@ -54,6 +69,7 @@ pub unsafe fn start(vm: &mut Vm, dst: *mut V, ret: *mut u64) -> Run<*mut u64> {
     let shape = vm.root_shape(proto, K_GEN, 0);
     let saved = vm.new_slots(n);
     std::ptr::copy_nonoverlapping(vm.regs, ptr(saved).add(2), n);
+    drop_dead(vm, body, ret, saved);
     let p = vm.alloc(8);
     *p = header(shape, K_GEN, 0, 0);
     *p.add(1) = UNDEF;
@@ -90,10 +106,17 @@ pub unsafe fn suspend(
     let saved = *p.add(GEN_SAVED);
     let n = *ptr(saved).add(1) as usize;
     std::ptr::copy_nonoverlapping(vm.regs, ptr(saved).add(2), n);
+    let body = &*(*ptr((*vm.fp).closure).add(FUN_BODY) as *const Body);
+    drop_dead(vm, body, ret, saved);
     *p.add(GEN_STATE) = int(WAITING);
     *p.add(GEN_RESUME) = int(ret.offset_from(vm.code.as_ptr()) as i32);
     *p.add(GEN_DST) = int(at as i32);
-    let out = result(vm, value, false);
+    // A delegating generator forwards its inner iterator's result whole.
+    let out = if argc > 1 && *args.add(1) == TRUE {
+        value
+    } else {
+        result(vm, value, false)
+    };
     *r.dst = out;
     vm.regs = r.regs;
     vm.fp = vm.fp.sub(2);

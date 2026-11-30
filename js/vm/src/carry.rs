@@ -1,7 +1,8 @@
 //! A realm's reachable heap as plain data, read at a turn boundary: what a
 //! second interpreter of the same program needs to start from this realm's
-//! state. It reads through the realm's own property methods and changes
-//! nothing a program can observe.
+//! state. It reads through the realm's own property methods; the built-in
+//! prototypes it names are made if the program had not yet reached them,
+//! as a first use would make them.
 use super::*;
 use std::collections::HashMap;
 
@@ -27,8 +28,15 @@ pub enum CarriedKind {
     Symbol,
     /// `function` is the body and `words` the captures.
     Function,
-    /// `words` are the constructor, the parent and the prototype.
+    /// `words` are the constructor, the parent, the prototype and the
+    /// function that sets an instance's fields.
     Class,
+    /// `words` are the keys and values in insertion order, alternating; a
+    /// weak map is carried as a map.
+    Map,
+    /// `words` are the members in insertion order; a weak set is carried
+    /// as a set.
+    Set,
     /// `words` are the target, the receiver and the leading arguments.
     Bound,
     /// `words[0]` is the value.
@@ -57,6 +65,10 @@ pub struct CarriedRecord {
 #[derive(Debug, Default)]
 pub struct Carry {
     pub globals: Vec<Carried>,
+    /// The prototypes of `Object`, `Function`, `Array` and `String`, in
+    /// that order: what a literal or a primitive's method reaches without
+    /// a lookup.
+    pub intrinsics: Vec<Carried>,
     pub records: Vec<CarriedRecord>,
 }
 
@@ -102,6 +114,19 @@ impl Realm {
         };
         let globals = self.state.globals.clone();
         walk.out.globals = globals.iter().map(|&g| walk.value(g)).collect();
+        for name in ["Object", "Function", "Array", "String"] {
+            let family = exact_js_builtins_core::FAMILIES
+                .iter()
+                .find(|f| f.constructor == name);
+            let proto = match (name, family) {
+                ("Object", _) => self.standard_prototype().ok(),
+                ("Function", _) => self.function_prototype().ok(),
+                (_, Some(f)) => self.core_family(*f).ok().map(|(_, p)| p),
+                _ => None,
+            };
+            let proto = walk.value(proto.unwrap_or(V::UNDEFINED));
+            walk.out.intrinsics.push(proto);
+        }
         let mut at = 0;
         while at < walk.queue.len() {
             let v = walk.queue[at];
@@ -186,7 +211,44 @@ impl Realm {
             }
             K::Class => {
                 record.kind = CarriedKind::Class;
-                record.words = words(self).iter().take(3).map(|&w| walk.value(w)).collect();
+                record.words = words(self).iter().take(4).map(|&w| walk.value(w)).collect();
+            }
+            K::WeakMap | K::WeakSet => {
+                // A weak collection's rows are the realm's, by owner.
+                record.kind = if kind == K::WeakMap {
+                    CarriedKind::Map
+                } else {
+                    CarriedKind::Set
+                };
+                let rows: Vec<(V, V)> = self
+                    .state
+                    .weak
+                    .iter()
+                    .filter(|r| r.owner == v)
+                    .map(|r| (r.key, r.value))
+                    .collect();
+                for (key, value) in rows {
+                    record.words.push(walk.value(key));
+                    if kind == K::WeakMap {
+                        record.words.push(walk.value(value));
+                    }
+                }
+            }
+            K::Map | K::Set => {
+                record.kind = if kind == K::Map {
+                    CarriedKind::Map
+                } else {
+                    CarriedKind::Set
+                };
+                let mut at = 0;
+                while let Ok((Some(key), next)) = self.next_row(v, at, 0) {
+                    record.words.push(walk.value(key));
+                    if kind == K::Map {
+                        let value = self.next_row(v, at, 1).ok().and_then(|r| r.0);
+                        record.words.push(walk.value(value.unwrap_or(V::UNDEFINED)));
+                    }
+                    at = next;
+                }
             }
             K::BoundFn => {
                 record.kind = CarriedKind::Bound;
@@ -229,6 +291,13 @@ impl Realm {
             }
         } else {
             self.carried_properties(v, &mut record, walk);
+        }
+        // Private fields are carried as properties under their names.
+        let bag = v
+            .reference()
+            .and_then(|(_, id)| self.state.private.get(&id).copied());
+        if let Some(bag) = bag {
+            self.carried_properties(bag, &mut record, walk);
         }
         record
     }

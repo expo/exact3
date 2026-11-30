@@ -8,6 +8,35 @@ use exact_js_vm_api::bytecode::Op;
 
 type Run<T> = Result<T, V>;
 
+/// A finite number's text: its shortest digits that read back the same,
+/// in positional form from 1e-6 up to 1e21 and exponent form beyond.
+fn number_text(f: f64) -> String {
+    if f == 0.0 {
+        return "0".into();
+    }
+    let shortest = format!("{:e}", f.abs());
+    let (mantissa, exponent) = shortest.split_once('e').unwrap();
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let (k, n) = (digits.len() as i32, exponent.parse::<i32>().unwrap() + 1);
+    let body = if k <= n && n <= 21 {
+        format!("{digits}{}", "0".repeat((n - k) as usize))
+    } else if 0 < n && n <= 21 {
+        format!("{}.{}", &digits[..n as usize], &digits[n as usize..])
+    } else if -6 < n && n <= 0 {
+        format!("0.{}{digits}", "0".repeat(-n as usize))
+    } else {
+        let sign = if n > 0 { '+' } else { '-' };
+        let (first, rest) = digits.split_at(1);
+        let point = if rest.is_empty() { "" } else { "." };
+        format!("{first}{point}{rest}e{sign}{}", (n - 1).abs())
+    };
+    if f < 0.0 {
+        format!("-{body}")
+    } else {
+        body
+    }
+}
+
 /// Runs the instruction at `pc` in full and answers where to continue, or
 /// null when the run stops; `status` says why.
 #[inline(never)]
@@ -99,10 +128,22 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
     let d = *pc.add(2) as u32 as usize;
     Ok(match op {
         Add => {
-            let (x, y) = (r!(b), r!(c));
-            r!(a) = if is_str(x) || is_str(y) {
-                let mut s = vm.to_text(x)?;
+            // A record adds as its primitive; text is copied out before
+            // the other operand's own conversion can move it.
+            let x = vm.primitive(r!(b), false)?;
+            let left = if is_str(x) {
+                Some(vm.to_text(x)?)
+            } else {
+                None
+            };
+            let y = vm.primitive(r!(c), false)?;
+            r!(a) = if left.is_some() || is_str(y) {
+                let mut s = match left {
+                    Some(s) => s,
+                    None => vm.to_text(x)?,
+                };
                 s.extend(vm.to_text(y)?);
+                vm.make_room(4 + s.len() / 8)?;
                 vm.new_string(&s)
             } else {
                 dbl(vm.to_number(x)? + vm.to_number(y)?)
@@ -325,7 +366,7 @@ impl Vm {
                 s.parse().unwrap_or(f64::NAN)
             }
         } else {
-            return Err(self.type_error("a record has no number here"));
+            return Err(self.leaves_out("the number of a record or a symbol is left out"));
         })
     }
     pub unsafe fn to_int32(&mut self, v: V) -> Run<i32> {
@@ -339,7 +380,41 @@ impl Vm {
             0
         })
     }
+    /// A record's primitive: what its `toString` or its `valueOf` answers,
+    /// asked in that order when text is wanted.
+    pub unsafe fn primitive(&mut self, v: V, text: bool) -> Run<V> {
+        if !is_obj(v) {
+            return Ok(v);
+        }
+        let at = self.scratch.len();
+        self.scratch.push(v);
+        let names: [&[u8]; 2] = if text {
+            [b"toString", b"valueOf"]
+        } else {
+            [b"valueOf", b"toString"]
+        };
+        let mut out = Ok(HOLE);
+        for name in names {
+            let atom = self.atom(name);
+            out = self.get(self.scratch[at], atom);
+            let Ok(method) = out else { break };
+            out = Ok(HOLE);
+            if is_obj(method) && matches!(kind_of(ptr(method)), K_FUN | K_NATIVE | K_BOUND) {
+                out = self.call(method, self.scratch[at], &[]);
+                if !matches!(out, Ok(r) if is_obj(r)) {
+                    break;
+                }
+                out = Ok(HOLE);
+            }
+        }
+        self.scratch.truncate(at);
+        match out {
+            Ok(HOLE) => Err(self.type_error("a record with no primitive value")),
+            out => out,
+        }
+    }
     pub unsafe fn to_text(&mut self, v: V) -> Run<Vec<u8>> {
+        let v = self.primitive(v, true)?;
         Ok(if is_str(v) && kind_of(ptr(v)) == K_STR {
             self.bytes(v).to_vec()
         } else if is_int(v) {
@@ -350,10 +425,8 @@ impl Vm {
                 b"NaN".to_vec()
             } else if f.is_infinite() {
                 (if f > 0. { "Infinity" } else { "-Infinity" }).into()
-            } else if f == f.trunc() && f.abs() < 1e21 {
-                format!("{}", f as i128).into_bytes()
             } else {
-                format!("{f}").into_bytes()
+                number_text(f).into_bytes()
             }
         } else if v == UNDEF {
             b"undefined".to_vec()
@@ -364,7 +437,7 @@ impl Vm {
         } else if v == FALSE {
             b"false".to_vec()
         } else {
-            return Err(self.type_error("a record has no text here"));
+            return Err(self.type_error("a symbol has no text"));
         })
     }
     pub unsafe fn loose_eq(&mut self, x: V, y: V) -> Run<bool> {
@@ -450,9 +523,9 @@ impl Vm {
             K_NATIVE => {
                 let id = as_int(*p.add(2)) as usize;
                 if id == native::N_UNSUPPORTED {
+                    // Not an error of the program's: no handler sees it.
                     let name = String::from_utf8_lossy(self.bytes(*p.add(3))).into_owned();
-                    let text = format!("the built-in {name} is left out");
-                    return Err(self.type_error(&text));
+                    return Err(self.leaves_out(&format!("the built-in {name} is left out")));
                 }
                 // A built-in that answers without a frame continues into
                 // the block after the call, whose charge the call holds.
@@ -539,8 +612,8 @@ impl Vm {
         let at = self.scratch.len();
         self.scratch.extend_from_slice(args);
         let from = self.scratch.as_mut_ptr().add(at);
-        let saved = (self.pc, self.result);
-        let result: *mut V = &mut self.result;
+        let saved = (self.pc, *self.result);
+        let result = self.result;
         let out = self.call_value(result, f, this, from, args.len(), true, self.halt);
         self.scratch.truncate(at);
         let next = out?;
@@ -558,14 +631,15 @@ impl Vm {
                 _ => return Err(HOLE),
             }
         }
-        let v = self.result;
-        (self.pc, self.result) = saved;
+        let v = *self.result;
+        self.pc = saved.0;
+        *self.result = saved.1;
         Ok(v)
     }
     /// Finds the handler of a throw at `pc`, unwinding frames that have
     /// none. A limit runs no handler.
     pub unsafe fn unwind(&mut self, v: V, pc: *mut u64) -> *mut u64 {
-        if matches!(self.status, Status::Fuel | Status::Heap) {
+        if matches!(self.status, Status::Fuel | Status::Heap | Status::LeftOut) {
             return std::ptr::null_mut();
         }
         let mut pc = pc;
@@ -625,6 +699,9 @@ impl Vm {
             if kind_of(p) == K_ARR && atom == self.length_atom {
                 *pc = (*pc & !0xffff) | X_GET_LEN as u64;
                 return Ok(int(*p.add(3) as i32));
+            }
+            if kind_of(p) == K_MAP && atom == self.atom(b"size") {
+                return Ok(int(as_int(*p.add(3)) / 2));
             }
             return match self.find(recv, atom) {
                 Some((holder, slot, attrs, index)) => {
@@ -720,6 +797,10 @@ impl Vm {
         }
         if is_kind(recv, K_ARR) && atom == self.length_atom {
             return Ok(int(self.array_len(recv) as i32));
+        }
+        // A map's or a set's count is read as a property of its own.
+        if is_kind(recv, K_MAP) && atom == self.atom(b"size") {
+            return Ok(int(as_int(*ptr(recv).add(3)) / 2));
         }
         if is_str(recv) && kind_of(ptr(recv)) == K_STR && atom == self.length_atom {
             let units: usize = String::from_utf8_lossy(self.bytes(recv))

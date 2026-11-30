@@ -34,7 +34,7 @@ unsafe fn arg(args: *mut V, argc: usize, i: usize) -> V {
     }
 }
 unsafe fn unsupported(vm: &mut Vm, _: V, _: *mut V, _: usize) -> Run<V> {
-    Err(vm.type_error("a built-in this interpreter leaves out was called"))
+    Err(vm.leaves_out("a built-in this interpreter leaves out was called"))
 }
 unsafe fn array_push(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     if !is_kind(this, K_ARR) {
@@ -50,7 +50,7 @@ unsafe fn array_push(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> 
 unsafe fn class_definition(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let (ctor, parent, name) = (arg(args, argc, 0), arg(args, argc, 1), arg(args, argc, 2));
     if is_obj(parent) {
-        return Err(vm.type_error("a class with a parent is left out"));
+        return Err(vm.leaves_out("a class with a parent is left out"));
     }
     let class = if ctor == UNDEF {
         vm.new_function(vm.empty_body, 0, 1)
@@ -76,7 +76,7 @@ unsafe fn class_definition(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<
 unsafe fn class_method(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let (owner, key, f) = (arg(args, argc, 0), arg(args, argc, 1), arg(args, argc, 2));
     if arg(args, argc, 3) != int(0) || arg(args, argc, 4) != int(0) {
-        return Err(vm.type_error("accessors and private members of a class are left out"));
+        return Err(vm.leaves_out("accessors and private members of a class are left out"));
     }
     let atom = vm.atom_of(key);
     vm.define(owner, atom, A_HIDDEN, f);
@@ -114,6 +114,12 @@ const NATIVES: &[(Native, &str)] = &[
     (unsupported, "\0callArray"),
     (unsupported, "apply"),
     (unsupported, "call"),
+    (new_target, "\0newTarget"),
+    (super_base, "\0superBase"),
+    (bind_derived_this, "\0bindDerivedThis"),
+    (checked_this, "\0checkedThis"),
+    (derived_result, "\0derivedResult"),
+    (initialize_instance, "\0initializeInstance"),
 ];
 
 /// The built-in a carried record of this name takes.
@@ -125,6 +131,7 @@ pub fn carried(name: &[u8]) -> usize {
         b"generator.throw" => return N_GENERATOR_THROW,
         b"function.apply" => return N_APPLY,
         b"function.call" => return N_CALL,
+        b"array.push" => return N_ARRAY_PUSH,
         _ => {}
     }
     crate::builtins::TABLE
@@ -200,9 +207,22 @@ unsafe fn construct(
     argc: usize,
     ret: *mut u64,
 ) -> Run<*mut u64> {
-    let target = arg(args, argc, 0);
+    // Room first: nothing read below is held across a collection.
+    vm.make_room(64)?;
+    let mut target = arg(args, argc, 0);
+    // A class with no constructor of its own passes the construction to
+    // its parent; its instances still take the new target's prototype.
+    while is_kind(target, K_FUN)
+        && *ptr(target) & (F_DERIVED << 40) != 0
+        && *ptr(target).add(FUN_BODY) == vm.empty_body as u64
+    {
+        if vm.own(target, vm.init_atom).is_some() {
+            return Err(vm.leaves_out("fields on a class without a constructor are left out"));
+        }
+        target = vm.proto_of(target);
+    }
     if !is_kind(target, K_FUN) || *ptr(target) & (F_CTOR << 40) == 0 {
-        if is_kind(target, K_NATIVE) {
+        if is_kind(target, K_NATIVE) && as_int(*ptr(target).add(2)) as usize == N_ERROR {
             // An error class: an object under its prototype with a message.
             let proto = vm.get(target, vm.prototype_atom)?;
             let shape = vm.root_shape(proto, K_OBJ, 4);
@@ -212,30 +232,119 @@ unsafe fn construct(
             *dst = o;
             return Ok(ret);
         }
+        if is_kind(target, K_NATIVE) {
+            let name = String::from_utf8_lossy(vm.bytes(*ptr(target).add(3))).into_owned();
+            let set = name == "global.Set" || name == "global.WeakSet";
+            if set || name == "global.Map" || name == "global.WeakMap" {
+                // A map or a set, from nothing or from an array's items.
+                let proto = vm.get(arg(args, argc, 0), vm.prototype_atom)?;
+                let shape = vm.root_shape(proto, K_MAP, 0);
+                let m = vm.new_object(shape);
+                *ptr(m).add(3) = int(0);
+                let items = arg(args, argc, 2);
+                if is_kind(items, K_MAP) {
+                    // Another map's entries, or another set's members.
+                    let used = as_int(*ptr(items).add(3)) as usize;
+                    for i in (0..used).step_by(2) {
+                        let rows = ptr(*ptr(arg(args, argc, 2)).add(2));
+                        crate::builtins::map_put(vm, m, *rows.add(2 + i), *rows.add(3 + i));
+                    }
+                } else if items != UNDEF && items != NULL {
+                    if !is_kind(items, K_ARR) {
+                        let what = vm.describe(items);
+                        return Err(vm.leaves_out(&format!("a map from {what} is left out")));
+                    }
+                    for i in 0..vm.array_len(items) {
+                        let item = vm.array_get(items, i);
+                        let (k, v) = if set {
+                            (item, item)
+                        } else if is_kind(item, K_ARR) && vm.array_len(item) >= 2 {
+                            (vm.array_get(item, 0), vm.array_get(item, 1))
+                        } else {
+                            return Err(vm.type_error("a map entry that is not a pair"));
+                        };
+                        crate::builtins::map_put(vm, m, k, v);
+                    }
+                }
+                *dst = m;
+                return Ok(ret);
+            }
+            if name == "global.Array" {
+                // `new Array(length)` is that many holes; otherwise the items.
+                let n = argc.saturating_sub(2);
+                let length = match arg(args, argc, 2) {
+                    v if n == 1 && is_int(v) && as_int(v) >= 0 => Some(as_int(v) as usize),
+                    _ => None,
+                };
+                vm.make_room(16 + 2 * length.unwrap_or(n))?;
+                let a = vm.new_array(length.unwrap_or(n));
+                for i in 0..length.unwrap_or(n) {
+                    let v = if length.is_some() {
+                        HOLE
+                    } else {
+                        *args.add(2 + i)
+                    };
+                    vm.array_push(a, v);
+                }
+                *dst = a;
+                return Ok(ret);
+            }
+            return Err(vm.leaves_out(&format!("constructing the built-in {name} is left out")));
+        }
         return Err(vm.type_error("the value is not a constructor"));
     }
-    if *ptr(target) & (F_DERIVED << 40) != 0 {
-        return Err(vm.type_error("constructing a derived class is left out"));
-    }
-    vm.make_room(64)?;
-    let target = arg(args, argc, 0);
-    let mut instances = *ptr(target).add(FUN_INSTANCES);
-    if instances == UNDEF {
-        let proto = vm.get(target, vm.prototype_atom)?;
-        let proto = if is_obj(proto) {
-            proto
-        } else {
-            vm.object_proto
-        };
-        instances = int(vm.root_shape(proto, K_OBJ, 4) as i32);
-        // The read may have run a getter, and so a collection.
-        *ptr(arg(args, argc, 0)).add(FUN_INSTANCES) = instances;
-    }
-    let this = vm.new_object(as_int(instances) as u32);
-    let target = arg(args, argc, 0);
-    let body = *ptr(target).add(FUN_BODY) as *const Body;
-    let base = vm.frame_top();
     let n = argc.saturating_sub(2);
+    let derived = *ptr(target) & (F_DERIVED << 40) != 0;
+    let this = if derived {
+        // Unbound until the parent's constructor returns; the caller
+        // record names the new target for it.
+        UNDEF
+    } else {
+        let new_target = match arg(args, argc, 1) {
+            t if is_kind(t, K_FUN) => t,
+            _ => target,
+        };
+        let mut instances = *ptr(new_target).add(FUN_INSTANCES);
+        if instances == UNDEF {
+            vm.scratch.push(target);
+            let proto = vm.get(new_target, vm.prototype_atom)?;
+            target = vm.scratch.pop().unwrap();
+            let proto = if is_obj(proto) {
+                proto
+            } else {
+                vm.object_proto
+            };
+            instances = int(vm.root_shape(proto, K_OBJ, 4) as i32);
+            // The read may have run a getter, and so a collection.
+            let new_target = match arg(args, argc, 1) {
+                t if is_kind(t, K_FUN) => t,
+                _ => target,
+            };
+            *ptr(new_target).add(FUN_INSTANCES) = instances;
+        }
+        let this = vm.new_object(as_int(instances) as u32);
+        if let Some((init, _, _)) = vm.own(target, vm.init_atom) {
+            // The class's fields are set before its constructor runs.
+            let init = *init;
+            let at = vm.scratch.len();
+            vm.scratch.extend_from_slice(&[target, this]);
+            let out = vm.call(init, this, &[]);
+            let this = vm.scratch[at + 1];
+            target = vm.scratch[at];
+            vm.scratch.truncate(at);
+            out?;
+            this
+        } else {
+            this
+        }
+    };
+    let body = *ptr(target).add(FUN_BODY) as *const Body;
+    if !derived && body == vm.empty_body {
+        // No constructor to run: the instance is the answer.
+        *dst = this;
+        return Ok(ret);
+    }
+    let base = vm.frame_top();
     *base = this;
     std::ptr::copy(args.add(2), base.add(1), n);
     let record = vm.fp.add(1);
@@ -243,11 +352,61 @@ unsafe fn construct(
         ret_pc: ret,
         regs: vm.regs,
         dst,
-        closure: this,
+        closure: if derived { arg(args, argc, 1) } else { this },
         argc: UNDEF,
     };
     vm.fp = record;
     vm.enter(body, base, n + 1, target, &mut (*record).argc, vm.ctor_fix)
+}
+
+/// `new.target` in the constructor running: a derived constructor's
+/// caller record names it; a base constructor's instance leads to it.
+unsafe fn new_target(vm: &mut Vm, _: V, _: *mut V, _: usize) -> Run<V> {
+    let f = *vm.fp;
+    if f.ret_pc != vm.ctor_fix {
+        return Ok(UNDEF);
+    }
+    let record = *vm.fp.sub(1);
+    if *ptr(f.closure) & (F_DERIVED << 40) != 0 {
+        return Ok(record.closure);
+    }
+    let proto = vm.proto_of(record.closure);
+    vm.get(proto, vm.constructor_atom)
+}
+unsafe fn super_base(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    Ok(vm.proto_of(arg(args, argc, 0)))
+}
+unsafe fn bind_derived_this(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    if arg(args, argc, 0) != UNDEF {
+        return Err(vm.type_error("ReferenceError: super already called"));
+    }
+    Ok(UNDEF)
+}
+unsafe fn checked_this(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    match arg(args, argc, 0) {
+        UNDEF => Err(vm.type_error("ReferenceError: this is uninitialized")),
+        v => Ok(v),
+    }
+}
+unsafe fn derived_result(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    match (arg(args, argc, 0), arg(args, argc, 1)) {
+        (v, _) if is_obj(v) => Ok(v),
+        (UNDEF, UNDEF) => Err(vm.type_error("ReferenceError: this is uninitialized")),
+        (UNDEF, receiver) => Ok(receiver),
+        _ => Err(vm.type_error("a constructor answered a value that is not an object")),
+    }
+}
+/// `(class, instance)`: the class's fields set on an instance its parent
+/// made.
+unsafe fn initialize_instance(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let class = arg(args, argc, 0);
+    if is_obj(class) {
+        if let Some((init, _, _)) = vm.own(class, vm.init_atom) {
+            let init = *init;
+            vm.call(init, arg(args, argc, 1), &[])?;
+        }
+    }
+    Ok(arg(args, argc, 1))
 }
 
 /// The instructions the step and the slow path leave.
@@ -280,7 +439,7 @@ pub unsafe fn rare(
             // under the base's.
             let (ctor, base) = (r!(y), r!(z));
             if !is_kind(ctor, K_NATIVE) {
-                return Err(vm.type_error("a class made by NewClass is left out"));
+                return Err(vm.leaves_out("a class made by NewClass is left out"));
             }
             let above = if is_obj(base) {
                 vm.get(base, vm.prototype_atom)?
@@ -333,7 +492,7 @@ pub unsafe fn rare(
             // `y` the source, `z` the index register, `d` the done register.
             let (src, i) = (r!(y), as_int(r!(z)) as usize);
             if !is_kind(src, K_ARR) {
-                return Err(vm.type_error("stepping an iterator that is not an array is left out"));
+                return Err(vm.leaves_out("stepping an iterator that is not an array is left out"));
             }
             if i < vm.array_len(src) {
                 let v = vm.array_get(src, i);
@@ -355,25 +514,25 @@ pub unsafe fn rare(
                         if attrs & A_HIDDEN != 0 {
                             continue;
                         }
-                        return Err(vm.type_error("spreading an accessor is left out"));
+                        return Err(vm.leaves_out("spreading an accessor is left out"));
                     }
                     if is_str(vm.atom_values[k as usize])
                         && kind_of(ptr(vm.atom_values[k as usize])) != K_STR
                     {
-                        return Err(vm.type_error("spreading a symbol key is left out"));
+                        return Err(vm.leaves_out("spreading a symbol key is left out"));
                     }
                     vm.make_room(64)?;
                     let v = *vm.slot(ptr(r!(y)), i as u32);
                     vm.define(r!(a), k, 0, v);
                 }
                 if kind_of(ptr(r!(y))) == K_ARR {
-                    return Err(vm.type_error("spreading an array into an object is left out"));
+                    return Err(vm.leaves_out("spreading an array into an object is left out"));
                 }
             }
         }
         _ => {
             let text = format!("the instruction {op:?} is left out");
-            return Err(vm.type_error(&text));
+            return Err(vm.leaves_out(&text));
         }
     }
     Ok(pc.add(3))
@@ -399,7 +558,7 @@ impl Vm {
             count: 0,
             pc: std::ptr::null_mut(),
             status: Status::Running,
-            result: UNDEF,
+            result: Box::into_raw(Box::new(UNDEF)),
             thrown: UNDEF,
             runner: crate::interp::run_loop::<0>,
             stepper: crate::interp::run_loop::<0>,
@@ -433,6 +592,7 @@ impl Vm {
             next_atom: 0,
             iterator_atom: 0,
             has_instance_atom: 0,
+            init_atom: 0,
             global_list: vec![],
             bodies: vec![],
             code: Vec::with_capacity(4 << 20),
@@ -450,6 +610,8 @@ impl Vm {
             frames,
             mem_checked: false,
             refused: false,
+            left_out: String::new(),
+            raised: 0,
             budget_words: arena_words / 2 - crate::gc::SLACK,
             gc_mode: 0,
             collections: 0,
@@ -528,6 +690,7 @@ impl Vm {
         vm.next_atom = vm.atom(b"next");
         vm.iterator_atom = vm.atom(b"\0Symbol.iterator");
         vm.has_instance_atom = vm.atom(b"\0Symbol.hasInstance");
+        vm.init_atom = vm.atom(b"\0fields");
         for id in 0..NATIVES.len() {
             let name = vm.atom(NATIVES[id].1.as_bytes());
             let v = vm.native_perm(id, name);
@@ -577,7 +740,7 @@ impl Vm {
         *vm.fp = Frame {
             ret_pc: vm.halt,
             regs: stack,
-            dst: &mut vm.result,
+            dst: vm.result,
             closure: under,
             argc: 0,
         };
@@ -666,18 +829,20 @@ impl Vm {
         let at = self.scratch.len();
         self.scratch.extend_from_slice(args);
         let from = self.scratch.as_mut_ptr().add(at);
-        let result: *mut V = &mut self.result;
+        let result = self.result;
         let out = self.call_value(result, f, UNDEF, from, args.len(), false, self.halt);
         self.scratch.truncate(at);
         match out {
             Ok(next) => self.drive(next),
+            Err(_) if self.status == Status::LeftOut => {}
             Err(v) => {
                 self.status = Status::Thrown;
                 self.thrown = v;
             }
         }
         match self.status {
-            Status::Done => Ok(self.result),
+            Status::Done => Ok(*self.result),
+            Status::LeftOut => Err((Status::LeftOut, self.left_out.replace('\0', ""))),
             Status::Thrown => Err((Status::Thrown, self.describe(self.thrown))),
             s => Err((s, String::new())),
         }

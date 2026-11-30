@@ -1,7 +1,8 @@
 //! Runs one job: `floor JOB WARMUPS [flags]`, the job's module read from
 //! `input/JOB.mjs`, printing the timed call in milliseconds; with `fork`,
 //! also the time to take the image, to fork, and of the fork's first runs;
-//! with `carry`, the module is initialised by `js/vm` and its heap adopted.
+//! with `carry`, the module is initialised by `js/vm`, which calls `main`
+//! once (`carry=N`: that many times), and its heap adopted.
 use exact_js_floor::heap::Vm;
 use exact_js_floor::value::*;
 use exact_js_floor::Config;
@@ -86,7 +87,7 @@ fn main() {
     let mut fuel = 2_000_000_000i64;
     let mut heap_mib = 2048usize;
     let mut fork = false;
-    let mut carry = false;
+    let mut carry = None;
     for flag in &args[3..] {
         match flag.split_once('=').unwrap_or((flag, "")) {
             ("fuel", v) => config.fuel = v.parse().unwrap(),
@@ -97,7 +98,7 @@ fn main() {
             ("limit", v) => fuel = v.parse().unwrap(),
             ("heap", v) => heap_mib = v.parse().unwrap(),
             ("fork", _) => fork = true,
-            ("carry", _) => carry = true,
+            ("carry", v) => carry = Some(v.parse().unwrap_or(1)),
             _ => panic!("unknown flag {flag}"),
         }
     }
@@ -111,10 +112,10 @@ fn main() {
         vm.load(&a, config.options());
         vm.fuel = fuel;
         let mut expected = None;
-        if carry {
-            let (answer, heap) = carried(&a, 1);
+        if let Some(calls) = carry {
+            let (answer, heap) = carried(&a, calls);
             vm.adopt(&heap);
-            expected = Some(answer);
+            expected = Some(answer).filter(|_| calls > 0);
         } else {
             let init = vm.run_export("__init__", &[]);
             assert!(init.is_ok(), "__init__: {init:?}");
@@ -130,11 +131,12 @@ fn main() {
         vm.count = 0;
         vm.ops.fill(0);
         let missed = vm.misses;
+        let raised = vm.raised;
         let before = vm.top;
         let start = Instant::now();
         let out = vm.run_export("main", &[]);
         let elapsed = start.elapsed();
-        let v = out.unwrap_or_else(|e| panic!("main: {e:?}"));
+        let v = out.unwrap_or_else(|e| panic!("main: {e:?} at {:?}", vm.stop_site()));
         if warmups > 0 {
             assert_eq!(v, answer);
         }
@@ -151,6 +153,11 @@ fn main() {
             vm.misses - missed,
             vm.collections
         );
+        if vm.raised != raised {
+            // A program that catches these may be on a path js/vm's run
+            // did not take.
+            println!("raised,{}", vm.raised - raised);
+        }
         if config.count {
             // The timed call's instructions by name; a quickened form
             // counts under its own name.

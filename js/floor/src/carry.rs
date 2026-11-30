@@ -105,6 +105,12 @@ impl Adopt<'_> {
                 }
                 obj(p)
             }
+            CK::Map | CK::Set => {
+                let shape = vm.root_shape(proto, K_MAP, 0);
+                let m = vm.new_object(shape);
+                *ptr(m).add(3) = int(0);
+                m
+            }
             CK::Cell => vm.new_cell(UNDEF),
             CK::Accessor => vm.new_slots(2),
             CK::Builtin => {
@@ -162,6 +168,14 @@ impl Adopt<'_> {
                     *ptr(v).add(4) = extra;
                 }
             }
+            CK::Map | CK::Set => {
+                // A set is a map of its members to themselves.
+                let step = if r.kind == CK::Map { 2 } else { 1 };
+                for pair in r.words.chunks(step) {
+                    let (k, x) = (self.value(pair[0]), self.value(pair[step - 1]));
+                    crate::builtins::map_put(vm, v, k, x);
+                }
+            }
             CK::Cell => {
                 *ptr(v).add(1) = r.words.first().map_or(UNDEF, |&w| self.value(w));
                 return;
@@ -197,6 +211,9 @@ impl Adopt<'_> {
             vm.add(v, atom, attrs, self.value(value));
         }
         *ptr(v) |= closed;
+        if let (CK::Class, Some(Carried::Record(init))) = (r.kind, r.words.get(3)) {
+            vm.add(v, vm.init_atom, A_HIDDEN, self.made[*init as usize]);
+        }
     }
 }
 
@@ -228,11 +245,8 @@ impl Vm {
         }
         // The prototypes instructions name without a lookup are the
         // carried realm's own.
-        let global = c.globals.get(2).copied().unwrap_or(Carried::Undefined);
-        let intrinsic = |name: &[u8]| property(c, property(c, global, name), b"prototype");
-        let names: [&[u8]; 4] = [b"Object", b"Function", b"Array", b"String"];
-        for (which, name) in names.iter().enumerate() {
-            let Carried::Record(p) = intrinsic(name) else {
+        for (which, &proto) in c.intrinsics.iter().enumerate() {
+            let Carried::Record(p) = proto else {
                 continue;
             };
             a.make(self, p as usize);

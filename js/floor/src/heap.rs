@@ -130,6 +130,8 @@ pub enum Status {
     /// A block's charge passed the fuel left: the run continues an
     /// instruction at a time.
     Step,
+    /// The program used something this interpreter leaves out.
+    LeftOut,
 }
 
 pub type Native = unsafe fn(&mut Vm, V, *mut V, usize) -> Result<V, V>;
@@ -146,7 +148,9 @@ pub struct Vm {
     pub count: u64,
     pub pc: *mut u64,
     pub status: Status,
-    pub result: V,
+    /// Where a run leaves its answer: a slot of its own, written while
+    /// the realm is borrowed.
+    pub result: *mut V,
     pub thrown: V,
     /// What a nested run does: the dispatcher of the configuration in use.
     pub runner: unsafe fn(*mut Vm, *mut u64),
@@ -178,6 +182,9 @@ pub struct Vm {
     pub next_atom: u32,
     pub iterator_atom: u32,
     pub has_instance_atom: u32,
+    /// The hidden key under which a class holds the function that sets
+    /// its fields.
+    pub init_atom: u32,
     pub global_list: Vec<V>,
     pub bodies: Vec<Box<Body>>,
     pub code: Vec<u64>,
@@ -195,6 +202,11 @@ pub struct Vm {
     pub frames: *mut Frame,
     pub mem_checked: bool,
     pub refused: bool,
+    /// What a run stopped for want of.
+    pub left_out: String,
+    /// The errors this interpreter raised itself, a program's own throws
+    /// apart.
+    pub raised: u64,
     pub budget_words: usize,
     pub gc_mode: u8,
     pub collections: u64,
@@ -240,6 +252,8 @@ impl Drop for Vm {
         free(self.perm_base, 4 << 20);
         free(self.stack, self.stack_words);
         free(self.frames as *mut u64, 5 << 16);
+        // SAFETY: the slot was boxed when the realm was made.
+        drop(unsafe { Box::from_raw(self.result) });
     }
 }
 
@@ -622,7 +636,15 @@ impl Vm {
         }
         None
     }
+    /// A refusal for what this interpreter leaves out: not an error of
+    /// the program's, so no handler sees it.
+    pub fn leaves_out(&mut self, what: &str) -> V {
+        self.left_out = what.to_string();
+        self.status = Status::LeftOut;
+        HOLE
+    }
     pub unsafe fn type_error(&mut self, text: &str) -> V {
+        self.raised += 1;
         let message = format!("TypeError: {text}");
         self.new_string(message.as_bytes())
     }
