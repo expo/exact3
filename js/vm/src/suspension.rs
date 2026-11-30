@@ -240,8 +240,11 @@ impl Realm {
             if shape != shape::DICTIONARY {
                 self.iterator_result_shape = Some(shape);
                 self.spend(2)?;
-                let pairs = [V::UNDEFINED, value, V::UNDEFINED, V::bool(done)];
-                let result = self.pack_object(shape, &pairs, None)?;
+                let result = self.record(
+                    K::Object,
+                    &[V::number(shape.0 as f64), value, V::bool(done)],
+                    None,
+                )?;
                 // Callers allocate again before they store the result.
                 self.root(result)?;
                 return Ok(result);

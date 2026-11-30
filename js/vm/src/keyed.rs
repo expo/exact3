@@ -131,14 +131,58 @@ impl Realm {
         }))
     }
 
+    /// Fast computed read (`GetElem`): validates the keyed entry and checks
+    /// for getters/views before debiting fuel so a fallback never double-debits.
+    pub(crate) fn keyed_read_fast(&mut self, obj: V, key: V) -> Run<Option<V>> {
+        if self.seeded(counts::Seed::KeyedWalk) {
+            return Ok(None);
+        }
+        let Some(id) = self.keyed_id(key) else {
+            return Ok(None);
+        };
+        let Some((own, shape)) = self.keyed_receiver(obj)? else {
+            return Ok(None);
+        };
+        let Some(entry) = self.keyed.get(shape.0, id) else {
+            return Ok(None);
+        };
+        let owner = if entry.proto == V::UNDEFINED {
+            own
+        } else {
+            let unguarded = self.seeded(counts::Seed::KeyedUnguarded);
+            if self.proto_of(obj)? != entry.proto
+                || (entry.epoch != self.feedback.epoch && !unguarded)
+            {
+                return Ok(None);
+            }
+            entry.owner
+        };
+        if owner == V::NULL {
+            #[cfg(debug_assertions)]
+            counts::bump(&self.state.counts.keyed_hits, 1);
+            debit(&mut self.remaining, &mut self.state.fuel, entry.fuel)?;
+            return Ok(Some(V::UNDEFINED));
+        }
+        if self.is_view(owner) {
+            return Ok(None);
+        }
+        let val = self.slot_value(owner, entry.offset)?;
+        if val.handle_id(K::Getter).is_some() {
+            return Ok(None);
+        }
+        #[cfg(debug_assertions)]
+        counts::bump(&self.state.counts.keyed_hits, 1);
+        debit(&mut self.remaining, &mut self.state.fuel, entry.fuel)?;
+        Ok(Some(val))
+    }
+
     /// Whether a record view backs `storage`: its fields are imported at
     /// their first read, which a walk's fuel includes once, so a read that
     /// finds its key there is not remembered.
     fn is_view(&self, storage: V) -> bool {
-        !self.state.views.is_empty()
-            && storage
-                .reference()
-                .is_some_and(|(_, id)| self.state.views.contains_key(&id))
+        storage
+            .reference()
+            .is_some_and(|(_, id)| self.state.heap.has_side(id, heap::SIDE_VIEW))
     }
 
     /// After the general path's walk read `key` on `obj`, spending `fuel` and

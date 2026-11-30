@@ -5,6 +5,7 @@
 //! deny `unsafe_code`. `Realm::new` binds `dispatch_all` directly so size
 //! probes that never select another core drop the unused variants at link time.
 
+mod alloc;
 mod dispatch;
 mod inline;
 mod ops;

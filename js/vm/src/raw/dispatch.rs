@@ -3,6 +3,7 @@
 //! primitives in `ops`. No `unsafe` appears in this module.
 
 use super::{
+    alloc::{self, FastOpOutcome},
     inline::{inline_constant, store_hit_values, InlineReadsRaw},
     ops::{self, RawValue},
     step::{
@@ -276,77 +277,6 @@ fn push_copy_call(
     stack[..argc].copy_from_slice(&realm.regs[from..from + argc]);
     realm.count_call(counts::ORDINARY);
     realm.frame(callee_func, target, &stack[..argc], dest)
-}
-
-#[inline(never)]
-fn try_fast_ctor_return(
-    realm: &mut Realm,
-    boundary: usize,
-    ret_val: V,
-) -> Option<(u32, usize, V, usize, usize)> {
-    let depth = realm.frames.len();
-    if depth <= boundary + 1
-        || realm.special_return()
-        || realm.resumptions.last().is_some_and(|&(d, _)| d == depth)
-        || !realm.constructors.last().is_some_and(|c| c.depth == depth)
-    {
-        return None;
-    }
-    let c = realm.constructors.pop().unwrap();
-    let ret = if ret_val.is_object() {
-        ret_val
-    } else {
-        c.receiver
-    };
-    let popped = realm.frames.pop().unwrap();
-    let (pbase, ptop) = (popped.base(), popped.top as usize);
-    realm.regs.truncate(ptop);
-    if pbase < ptop && !realm.seeded(counts::Seed::StaleCallArgument) {
-        realm.regs[pbase..ptop].fill(V::UNDEFINED);
-    }
-    let caller = realm.frames.last().unwrap();
-    let caller_base = caller.base();
-    if popped.dest != call::DISCARD {
-        realm.regs[caller_base + popped.dest as usize] = ret;
-    }
-    let floor = (boundary + 1).max(realm.special_depth());
-    Some((
-        caller.func,
-        caller_base,
-        caller.closure,
-        caller.pc as usize,
-        floor,
-    ))
-}
-
-#[inline(never)]
-fn try_fast_construct_call(
-    realm: &mut Realm,
-    target: V,
-    base: usize,
-    first_arg: usize,
-    argc: usize,
-    dest: u32,
-) -> Run<Option<Option<(u32, V)>>> {
-    if argc < 2
-        || !matches!(
-            target.core_operation(),
-            Some((
-                exact_js_builtins_core::Group::Global,
-                exact_js_builtins_core::Operation::Construct
-            ))
-        )
-    {
-        return Ok(None);
-    }
-    let cls = realm.regs[base + first_arg];
-    let nt = realm.regs[base + first_arg + 1];
-    let Some(entry) = realm.lookup_ctor_cache(cls, nt) else {
-        return Ok(None);
-    };
-    realm
-        .run_cached_construct_regs(entry, base, first_arg + 2, argc - 2, argc, dest)
-        .map(Some)
 }
 
 #[inline(always)]
@@ -690,7 +620,7 @@ pub(super) fn run<
                             continue;
                         }
                     } else if let Some((cf, cbase, cclosure, cpc, floor)) =
-                        try_fast_ctor_return(realm, boundary, fp.get(word.a()))
+                        alloc::try_fast_ctor_return(realm, boundary, fp.get(word.a()))
                     {
                         func = cf;
                         base = cbase;
@@ -1009,7 +939,7 @@ pub(super) fn run<
                         };
                         realm.frames.last_mut().unwrap().pc = saved_pc;
                         sync_fuel!();
-                        match try_fast_construct_call(
+                        match alloc::try_fast_construct_call(
                             realm,
                             target,
                             base,
@@ -1140,6 +1070,22 @@ pub(super) fn run<
                     pc
                 };
                 realm.frames.last_mut().unwrap().pc = saved_pc;
+                match alloc::try_fast_op(realm, &p, body, base, word) {
+                    Ok(FastOpOutcome::Done) => {
+                        rem = realm.remaining;
+                        entry_rem = rem;
+                        continue;
+                    }
+                    Ok(FastOpOutcome::DoneAllocated) => {
+                        rem = realm.remaining;
+                        entry_rem = rem;
+                        frame_mem_budget = usize::MAX;
+                        continue;
+                    }
+                    Ok(FastOpOutcome::Miss) => {}
+                    Err(Failure::Thrown(msg)) => break LoopExit::Thrown(msg, pc),
+                    Err(e) => return Err(e),
+                }
                 let inst = unpack_word::<FETCH>(body, word);
                 #[cfg(debug_assertions)]
                 counts::bump(&realm.state.counts.general[inst.op as usize], 1);

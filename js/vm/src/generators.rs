@@ -141,13 +141,18 @@ impl Realm {
             Op::GeneratorThrow => Resume::Throw,
             _ => return Err(type_error()),
         };
-        let status = self.word(generator, K::Generator, 0)?;
+        let (status, frame) = {
+            let bytes = self.state.heap.record_bytes(generator, K::Generator)?;
+            (heap::word_at(bytes, 0)?, heap::word_at(bytes, 1)?)
+        };
         if status == RUNNING {
             return Err(type_error());
         }
-        let frame = self.word(generator, K::Generator, 1)?;
-        let start = status == PARKED && self.word(frame, K::Suspended, 3)? == V::UNDEFINED;
-        if status == DONE || start && mode != Resume::Next {
+        let early = status == DONE
+            || (mode != Resume::Next
+                && status == PARKED
+                && self.word(frame, K::Suspended, 3)? == V::UNDEFINED);
+        if early {
             self.complete_generator(generator)?;
             return match mode {
                 Resume::Next => self.iterator_result(V::UNDEFINED, true).map(Some),

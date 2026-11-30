@@ -864,6 +864,30 @@ impl Realm {
         };
         self.record(K::Object, &words[..nwords], old)
     }
+    /// Packs a shaped object directly from a contiguous slice of field values
+    /// (without interleaved keys or temporary pair arrays).
+    pub(super) fn pack_object_values(
+        &mut self,
+        shape: ShapeId,
+        values: &[V],
+        old: Option<V>,
+    ) -> Run<V> {
+        debug_assert_ne!(shape, DICTIONARY);
+        let count = values.len();
+        let inline = count.min(INLINE);
+        let mut words = [V::UNDEFINED; INLINE + 2];
+        words[0] = V::number(shape.0 as f64);
+        words[1..1 + inline].copy_from_slice(&values[..inline]);
+        let nwords = if count > INLINE {
+            let overflow = self.record(K::Slots, &values[INLINE..], None)?;
+            self.root(overflow)?;
+            words[1 + INLINE] = overflow;
+            INLINE + 2
+        } else {
+            1 + inline
+        };
+        self.record(K::Object, &words[..nwords], old)
+    }
     /// Packs a newly shaped object with `count` `undefined` fields without a
     /// temporary pair vector.
     pub(super) fn pack_object_undefined(&mut self, shape: ShapeId, count: usize) -> Run<V> {

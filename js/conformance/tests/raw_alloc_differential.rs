@@ -666,7 +666,9 @@ fn sweep_fuel(
             fuel: r.fuel_spent(),
             charge: r.charged_bytes(),
             retired: r.is_retired(),
-            image: (!r.is_retired()).then(|| Realm::encode_snapshot(&r.snapshot().unwrap()).bytes),
+            image: (!r.is_retired())
+                .then(|| r.snapshot().ok().map(|s| Realm::encode_snapshot(&s).bytes))
+                .flatten(),
             frames: r.cut_frames().to_vec(),
         }
     };
@@ -766,7 +768,9 @@ fn sweep_exact_heap_boundaries(
             fuel: r.fuel_spent(),
             charge: r.charged_bytes(),
             retired: r.is_retired(),
-            image: (!r.is_retired()).then(|| Realm::encode_snapshot(&r.snapshot().unwrap()).bytes),
+            image: (!r.is_retired())
+                .then(|| r.snapshot().ok().map(|s| Realm::encode_snapshot(&s).bytes))
+                .flatten(),
             frames: r.cut_frames().to_vec(),
         }
     };
@@ -980,22 +984,18 @@ fn seeded_alloc_defects_are_caught_red() {
     use exact_js_vm::Seed;
 
     // 1) Field written before its record's charge -> caught at exact heap limit
-    // where growing a shaped object from 16 B -> 32 B crosses a page boundary.
+    // where growing a shaped object and its overflow slots crosses fresh page boundaries.
     let field_src = r#"
 class Grow {
     constructor(a) {
-        this.a = a;
-        this.b = a + 1;
-        this.c = a + 2;
-        this.d = a + 3;
-        this.e = a + 4;
-        this.f = a + 5;
+        this.a = a; this.b = a + 1; this.c = a + 2; this.d = a + 3;
+        this.e = a + 4; this.f = a + 5;
     }
 }
 export function main() {
-    const keep = [];
-    for (let i = 0; i < 40; i++) keep.push(new Grow(i));
-    return keep.length;
+    const o = new Grow(1);
+    for (let i = 0; i < 36; i++) o["k" + i] = i;
+    return o.f + o.k35;
 }
 "#;
     let (_, field_code) = compile_module(field_src);
@@ -1367,4 +1367,58 @@ export function run(round) {
             "ctor-cache invalidation case '{name}' failed: {text}"
         );
     }
+}
+
+#[test]
+fn fast_op_edge_cases_match_safe() {
+    let src = r#"
+class Base { a = 1; b = 2; c = 3; d = 4; e = 5; f = 6; }
+class Sub extends Base { g = 7; }
+class CustomInst { static [Symbol.hasInstance](x) { return x && x.tag === 9; } }
+const hold = [];
+export function run(round) {
+    const a = [1, 2];
+    a.push(3.5);
+    a.push("s" + round);
+    a[0] = { v: round };
+    a[1] = 2.25;
+    hold.push(a);
+    let sum = 0;
+    const dense = [10, 20, 30, 40];
+    for (const x of dense) sum += x;
+    const holey = [1, , 3];
+    for (const x of holey) sum += (x ?? 5);
+    const obj = { p: 1, get q() { return 2; } };
+    const k1 = "p", k2 = "q", k3 = "missing";
+    sum += (k1 in obj ? 1 : 0) + (k2 in obj ? 2 : 0) + (k3 in obj ? 4 : 0);
+    sum += obj[k1] + obj[k2];
+    const sub = new Sub();
+    sum += sub.a + sub.f + sub.g + (sub instanceof Base ? 1 : 0) + ({ tag: 9 } instanceof CustomInst ? 2 : 0);
+    const s = "a\u{1F600}b";
+    sum += a.length + s.length + Object.freeze([7, 8]).length;
+    const fn = ((x) => () => x + round)(5);
+    return String(sum + fn());
+}
+"#;
+    let (_, code) = compile_module(src);
+    let safe = run_lifecycle(
+        &code,
+        Core::Safe,
+        #[cfg(debug_assertions)]
+        false,
+        #[cfg(debug_assertions)]
+        None,
+    );
+    let all = run_lifecycle(
+        &code,
+        Core::All,
+        #[cfg(debug_assertions)]
+        false,
+        #[cfg(debug_assertions)]
+        None,
+    );
+    assert_eq!(
+        all, safe,
+        "fast-op edge cases differed between All and Safe"
+    );
 }

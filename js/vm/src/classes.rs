@@ -73,6 +73,40 @@ impl Realm {
     /// the layout's shape and the values in one record, which is what
     /// defining each new key in turn leaves; any other object has each field
     /// defined as the `\0publicField` helper defines it.
+    pub(crate) fn define_fields_fast(
+        &mut self,
+        object: V,
+        layout: usize,
+        first: usize,
+    ) -> Run<bool> {
+        let shape = self.state.layouts[layout];
+        if shape == shape::DICTIONARY
+            || self.state.shapes.full()
+            || self.seeded(counts::Seed::FieldsAssign)
+            || self.seeded(counts::Seed::FieldDefine)
+        {
+            return Ok(false);
+        }
+        let n = self.program()?.shapes[layout].len();
+        if n > 64 {
+            return Ok(false);
+        }
+        let Some(own) = self.empty_plain(object)? else {
+            return Ok(false);
+        };
+        self.pay_sized(n)?;
+        let mut vals = [V::UNDEFINED; 64];
+        vals[..n].copy_from_slice(&self.regs[first..first + n]);
+        #[cfg(debug_assertions)]
+        counts::bump(&self.state.counts.ordinary_fields, n as u64);
+        self.doing(n);
+        let scratch = self.roots.len();
+        let res = self.pack_object_values(shape, &vals[..n], Some(own));
+        self.roots.truncate(scratch);
+        res?;
+        Ok(true)
+    }
+
     pub(super) fn define_fields(
         &mut self,
         object: V,
@@ -80,31 +114,13 @@ impl Realm {
         first: usize,
         host: &mut dyn Host,
     ) -> Run<()> {
+        if self.define_fields_fast(object, layout, first)? {
+            return Ok(());
+        }
         let program = self.program()?;
         let keys = &program.shapes[layout];
         self.pay_sized(keys.len())?;
-        let shape = self.state.layouts[layout];
         let assign = self.seeded(counts::Seed::FieldsAssign);
-        // A shape names at most 64 properties; a longer layout is a
-        // dictionary's.
-        let mut pairs = [V::UNDEFINED; 128];
-        if let (Some(own), Some(pairs), false) = (
-            self.empty_plain(object)?,
-            pairs.get_mut(..2 * keys.len()),
-            shape == shape::DICTIONARY
-                || self.state.shapes.full()
-                || assign
-                || self.seeded(counts::Seed::FieldDefine),
-        ) {
-            for (pair, value) in pairs.chunks_exact_mut(2).zip(&self.regs[first..]) {
-                pair[1] = *value;
-            }
-            #[cfg(debug_assertions)]
-            counts::bump(&self.state.counts.ordinary_fields, keys.len() as u64);
-            self.doing(keys.len());
-            self.pack_object(shape, pairs, Some(own))?;
-            return Ok(());
-        }
         // Each field's name is rooted while that field is defined, no longer.
         let base = self.roots.len();
         for (i, &id) in keys.iter().enumerate() {
@@ -648,7 +664,8 @@ impl Realm {
     #[inline]
     pub(crate) fn lookup_ctor_cache(&self, target: V, new_target: V) -> Option<CtorEntry> {
         #[cfg(debug_assertions)]
-        if self.seeded(counts::Seed::InstanceRead)
+        if self.seeded(counts::Seed::SiteMiss)
+            || self.seeded(counts::Seed::InstanceRead)
             || self.seeded(counts::Seed::OrdinaryStorage)
             || self.seeded(counts::Seed::FrameCopy)
             || self.seeded(counts::Seed::ClosureRead)

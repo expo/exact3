@@ -13,7 +13,7 @@ pub enum ElementKind {
     Dictionary,
 }
 impl ElementKind {
-    pub(super) fn of(v: V) -> Self {
+    pub(crate) fn of(v: V) -> Self {
         if v == V::HOLE {
             Self::Holey
         } else if v
@@ -138,6 +138,53 @@ impl Realm {
         }
         Ok(())
     }
+    /// Fast dense array push (`ArrayPush`): handles dense `K::Array` without
+    /// attributes in 1-2 lookups. Returns `Ok(Some(allocated))` when handled.
+    pub(crate) fn push_dense(&mut self, a: V, value: V) -> Run<Option<bool>> {
+        if self.fuel_version() < 4 {
+            return Ok(None);
+        }
+        let Some(id) = a.handle_id(K::Array) else {
+            return Ok(None);
+        };
+        let Some(entry) = self.state.heap.entry_for(id, K::Array) else {
+            return Ok(None);
+        };
+        if entry.side_tables & heap::SIDE_ATTR != 0 || entry.elements == ElementKind::Dictionary {
+            return Ok(None);
+        }
+        let (old_bytes, cap) = match &entry.loc {
+            heap::Location::Small { page, len, .. } => {
+                let p = self.state.heap.pages[*page as usize]
+                    .as_ref()
+                    .ok_or_else(type_error)?;
+                (*len as usize, heap::CLASSES[p.class as usize])
+            }
+            heap::Location::Spare(bytes) => {
+                let used = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+                (used, bytes.len() - heap::SPARE_HEADER)
+            }
+            heap::Location::Large(bytes) => (bytes.len(), bytes.len()),
+            heap::Location::PlanText(_) => return Ok(None),
+        };
+        if old_bytes / 8 >= u32::MAX as usize {
+            return Ok(None);
+        }
+        if old_bytes + 8 <= cap {
+            self.pay_work(1)?;
+            self.state.heap.extend_words(a, 0, &[value])?;
+            let new = ElementKind::of(value);
+            let entry = self.state.heap.entry_mut(a)?;
+            entry.elements = entry.elements.max(new);
+            return Ok(Some(false));
+        }
+        self.append_words(a, 0, &[value])?;
+        let new = ElementKind::of(value);
+        let entry = self.state.heap.entry_mut(a)?;
+        entry.elements = entry.elements.max(new);
+        Ok(Some(true))
+    }
+
     pub(super) fn array_set(&mut self, a: V, i: usize, value: V) -> Run<()> {
         let old = self.array_length(a)?;
         let row = a
@@ -584,7 +631,7 @@ impl Realm {
 }
 
 /// An array iterator's word 1: what each step yields (ECMA-262 §23.1.5.1).
-pub(super) const ITER_VALUES: i32 = 3;
+pub(crate) const ITER_VALUES: i32 = 3;
 pub(super) const ITER_KEYS: i32 = 4;
 pub(super) const ITER_ENTRIES: i32 = 5;
 /// A string iterator's word 1; word 2 is the next code unit.

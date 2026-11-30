@@ -1,6 +1,6 @@
 use super::*;
 use core_builtin::arg;
-use exact_js_builtins_core::Operation as Op;
+use exact_js_builtins_core::{Group, Operation as Op};
 use heap::type_error;
 use seam::Key;
 
@@ -295,12 +295,84 @@ impl Realm {
     /// from fuel schedule 7 each one that is the realm's own
     /// `Function.prototype[@@hasInstance]` is not called but counted against
     /// the native callback depth, as the call it stands in for would be.
+    /// Fast `instanceof` when `instance_checks` remembers both the realm's
+    /// ordinary `@@hasInstance` handler and `target.prototype`, and no `Proxy`
+    /// sits on `value`'s prototype chain.
+    pub(crate) fn fast_instance_of(&mut self, value: V, target: V) -> Run<Option<bool>> {
+        if self.fuel_version() < 7
+            || self.seeded(counts::Seed::InstanceOfCall)
+            || !target.is_object()
+            || !self
+                .state
+                .globals
+                .get(4)
+                .is_some_and(|&r| self.kind_matches(r, K::Object))
+        {
+            return Ok(None);
+        }
+        let Some(check) = self.remembered_check(target) else {
+            return Ok(None);
+        };
+        let (handler, handler_fuel) = check.handler();
+        if handler.handle_id(K::BuiltinFn).is_none()
+            || !matches!(
+                self.word(handler, K::BuiltinFn, 0)?.core_operation(),
+                Some((Group::Function, Op::SymbolHasInstance))
+            )
+            || self.callback_depth >= call::NATIVE_LIMIT
+            || !self.is_callable(target)
+            || self.kind_matches(target, K::BoundFn)
+        {
+            return Ok(None);
+        }
+        if !value.is_object() {
+            #[cfg(debug_assertions)]
+            counts::bump(&self.state.counts.instance_checks, 1);
+            debit(&mut self.remaining, &mut self.state.fuel, handler_fuel)?;
+            return Ok(Some(false));
+        }
+        let Some((storage, slot, proto_fuel)) = check.prototype() else {
+            return Ok(None);
+        };
+        let proto = self.slot_value(storage, slot)?;
+        if proto.handle_id(K::Getter).is_some() || !proto.is_object() {
+            return Ok(None);
+        }
+        // Verify no Proxy sits on `value`'s prototype chain before debiting.
+        let mut scan = value;
+        let mut hops = 0usize;
+        while scan != V::NULL {
+            if scan.handle_id(K::Proxy).is_some() || hops > 64 {
+                return Ok(None);
+            }
+            let next = self.resolved_proto(scan)?;
+            if next == proto {
+                break;
+            }
+            scan = next;
+            hops += 1;
+        }
+        #[cfg(debug_assertions)]
+        counts::bump(&self.state.counts.instance_checks, 1);
+        debit(&mut self.remaining, &mut self.state.fuel, handler_fuel)?;
+        debit(&mut self.remaining, &mut self.state.fuel, proto_fuel)?;
+        let mut current = self.resolved_proto(value)?;
+        while current != V::NULL && current != proto {
+            self.spend(1)?;
+            current = self.resolved_proto(current)?;
+        }
+        Ok(Some(current == proto))
+    }
+
     pub(super) fn instance_of(
         &mut self,
         value: V,
         mut target: V,
         host: &mut dyn Host,
     ) -> Run<bool> {
+        if let Some(answer) = self.fast_instance_of(value, target)? {
+            return Ok(answer);
+        }
         // The ordinary handler calls this `instanceof` stands in for.
         let mut depth = 0u32;
         loop {

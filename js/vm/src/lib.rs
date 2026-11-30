@@ -698,9 +698,13 @@ impl Realm {
         }
         let bytes = words.len().checked_mul(8).ok_or_else(oom)?;
         #[cfg(debug_assertions)]
-        if kind == K::Object && old.is_some() && self.seeded(counts::Seed::FieldBeforeCharge) {
+        if matches!(kind, K::Object | K::Slots) && self.seeded(counts::Seed::FieldBeforeCharge) {
             let out = self.state.heap.put(kind, Payload::Words(words), old)?;
-            self.ensure_record(words, old, bytes)?;
+            let keep = self.roots.len();
+            self.roots.push(out);
+            let res = self.ensure_record(words, old, bytes);
+            self.roots.truncate(keep);
+            res?;
             return Ok(out);
         }
         self.ensure_record(words, old, bytes)?;

@@ -286,6 +286,9 @@ impl Realm {
         (n == f64::from(index)).then_some(index as usize)
     }
     pub(super) fn push(&mut self, arr: V, v: V) -> Run<()> {
+        if self.push_dense(arr, v)?.is_some() {
+            return Ok(());
+        }
         self.array_set(arr, self.array_length(arr)?, v)
     }
     pub(super) fn char_code_at(&self, v: V, index: V) -> Run<V> {
@@ -494,6 +497,9 @@ impl Realm {
                     )?;
                     return Ok(Control::Next);
                 }
+                let set_before_fuel = self.state.fuel;
+                let set_before_epoch = self.feedback.epoch;
+                let set_before_gen = self.feedback.shapes_generation;
                 let slot = if matches!(obj.reference(), Some((K::Object | K::Instance, _))) {
                     self.named_slot(obj, b, d, false)?
                 } else {
@@ -543,34 +549,15 @@ impl Realm {
                             if old_shape == shape::DICTIONARY {
                                 return None;
                             }
-                            Some((
-                                own,
-                                own_id,
-                                proto,
-                                old_shape,
-                                self.state.fuel,
-                                self.state.shapes.len(),
-                                self.feedback.epoch,
-                                self.feedback.shapes_generation,
-                            ))
+                            Some((own, own_id, proto, old_shape, self.state.shapes.len()))
                         })
                     } else {
                         None
                     };
                     self.dispatch_assignment(obj, k, value, host)?;
-                    if let Some((
-                        own,
-                        own_id,
-                        proto,
-                        old_shape,
-                        before_fuel,
-                        shapes_len,
-                        before_epoch,
-                        before_gen,
-                    )) = pre
-                    {
-                        if self.feedback.epoch == before_epoch
-                            && self.feedback.shapes_generation == before_gen
+                    if let Some((own, own_id, proto, old_shape, shapes_len)) = pre {
+                        if self.feedback.epoch == set_before_epoch
+                            && self.feedback.shapes_generation == set_before_gen
                             && self.state.shapes.len() == shapes_len
                             && !self
                                 .state
@@ -579,7 +566,7 @@ impl Realm {
                         {
                             if let Ok(new_shape) = self.object_shape(own) {
                                 if new_shape != old_shape && new_shape != shape::DICTIONARY {
-                                    let fuel = self.state.fuel - before_fuel;
+                                    let fuel = self.state.fuel - set_before_fuel;
                                     self.remember_add_transition(
                                         proto, old_shape, new_shape, b, d, fuel,
                                     )?;
@@ -869,7 +856,41 @@ impl Realm {
                     return Err(type_error());
                 }
                 let key = self.to_property_key(key, host)?;
-                V::bool(self.has_property(object, Key::Word(key), host)?)
+                if matches!(object.reference(), Some((K::Object | K::Instance, _)))
+                    && matches!(key.reference(), Some((K::String | K::Symbol, _)))
+                {
+                    if let Some((_, offset)) = self.keyed_slot(object, key)? {
+                        V::bool(offset != ic::ABSENT)
+                    } else {
+                        let before = self.state.fuel;
+                        let reservations = self.reservations;
+                        let (found, _, place) =
+                            self.lookup_walk::<false>(object, Key::Word(key))?;
+                        let answer = match found {
+                            internal_methods::Lookup::Exotic(proxy) => {
+                                self.proxy_has(proxy, key, host)?
+                            }
+                            internal_methods::Lookup::Namespace(ns) => {
+                                self.namespace_find(ns, Key::Word(key))?.is_some()
+                            }
+                            internal_methods::Lookup::Ordinary(value) => {
+                                let fuel = self.state.fuel - before;
+                                let rec = match (&value, place) {
+                                    (None, _) => Some(None),
+                                    (Some(_), Some(p)) => Some(Some(p)),
+                                    (Some(_), None) => None,
+                                };
+                                if let Some(p) = rec {
+                                    self.remember_keyed(object, key, fuel, reservations, p)?;
+                                }
+                                value.is_some()
+                            }
+                        };
+                        V::bool(answer)
+                    }
+                } else {
+                    V::bool(self.has_property(object, Key::Word(key), host)?)
+                }
             }
             Getter => {
                 let cb = reg(b);
