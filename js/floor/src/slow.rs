@@ -1449,12 +1449,24 @@ impl Vm {
         self.scratch.push(v);
         self.scratch.push(class);
         let proto = self.instance_handler(at);
-        let v = self.scratch[at];
+        let (v, class) = (self.scratch[at], self.scratch[at + 1]);
         self.scratch.truncate(at);
         let proto = match proto? {
             Ok(proto) => proto,
             Err(answer) => return Ok(answer),
         };
+        if is_kind(class, K_FUN) && *ptr(class) & (F_OWN << 40) != 0 {
+            // A function whose handler is the realm's own and whose
+            // `prototype` is its own data slot: the step walks to it for
+            // the next function of this shape, until a prototype changes.
+            if let Some((_, attrs, index)) = self.own(class, self.prototype_atom) {
+                if attrs & A_ACCESSOR == 0 {
+                    let shape = *ptr(class) as u32;
+                    let code = self.slot_code(ptr(class), index) as u32;
+                    self.instances[shape as usize % INSTANCES] = [shape, self.epoch, code];
+                }
+            }
+        }
         if !is_obj(v) {
             return Ok(false);
         }

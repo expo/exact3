@@ -834,6 +834,7 @@ impl Vm {
             recent: Box::new([(0, 0); 256]),
             far: Box::new([[0; 3]; FAR]),
             adds: Box::new([[0; 6]; FAR]),
+            instances: Box::new([[0; 3]; INSTANCES]),
             atom_values: vec![],
             natives: NATIVES
                 .iter()

@@ -269,6 +269,7 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
     const O_CALL_METHOD: u16 = op!(CallMethod);
     const O_CONSTRUCT: u16 = op!(Construct);
     const O_HAS_PROPERTY: u16 = op!(HasProperty);
+    const O_INSTANCE_OF: u16 = op!(InstanceOf);
     const O_ENSURE_ARRAY: u16 = op!(EnsureArray);
     const O_LAZY_ARRAY_LEN: u16 = op!(LazyArrayLen);
     const O_ARGUMENT_COUNT: u16 = op!(ArgumentCount);
@@ -648,6 +649,53 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
                     {
                         r!(a!()) = TRUE;
                         next!(3)
+                    }
+                }
+            }
+            slow!()
+        }
+        O_INSTANCE_OF => {
+            // A function noted to answer by the realm's own walk: the walk
+            // to its `prototype`, charged a prototype at a time as the slow
+            // path charges it.
+            let w1 = *(*pc).add(1);
+            let (v, class) = (r!(w1 as u32 as usize), r!((w1 >> 32) as usize));
+            if is_obj(class) {
+                let cp = ptr(class);
+                let ch = *cp;
+                let m = *(*vm).instances.as_ptr().add(ch as u32 as usize % INSTANCES);
+                if m[0] == ch as u32 && m[1] == (*vm).epoch && (ch >> 32) as u8 == K_FUN {
+                    if !is_obj(v) {
+                        r!(a!()) = FALSE;
+                        next!(3)
+                    }
+                    let vh = *ptr(v);
+                    if (vh >> 32) as u16 & (0xff | (F_CLASS as u16) << 8) != (K_OBJ as u16 | (F_CLASS as u16) << 8) {
+                        let code = m[2] as i32;
+                        let proto = if code >= 0 {
+                            *cp.add(code as usize)
+                        } else {
+                            *ptr(*cp.add(1)).add(2 + !code as usize)
+                        };
+                        let shapes = (*vm).shapes.as_ptr();
+                        let mut o = (*shapes.add(vh as u32 as usize)).proto;
+                        let (mut depth, mut found) = (0u64, false);
+                        while is_obj(o) && depth < WALK_FREE as u64 {
+                            depth += 1;
+                            if o == proto {
+                                found = true;
+                                break;
+                            }
+                            o = (*shapes.add(*ptr(o) as u32 as usize)).proto;
+                        }
+                        let total = (*vm).work_carry + depth;
+                        let units = (total / PER_UNIT) as i64;
+                        if (found || !is_obj(o)) && *fuel >= units {
+                            (*vm).work_carry = total % PER_UNIT;
+                            *fuel -= units;
+                            r!(a!()) = boolean(found);
+                            next!(3)
+                        }
                     }
                 }
             }

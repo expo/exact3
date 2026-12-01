@@ -378,6 +378,9 @@ pub struct Vm {
     /// a plain record: the shape, the key's atom, the shape it became, the
     /// epoch, the slot, and the prototypes the slow path walks and charges.
     pub adds: Box<[[u32; 6]; FAR]>,
+    /// Functions found to answer `instanceof` by the realm's own walk to
+    /// their own `prototype` slot: the shape, the epoch, and the slot.
+    pub instances: Box<[[u32; 3]; INSTANCES]>,
     /// Instructions run, by their first word's number, when counting.
     pub ops: Box<[u64; 256]>,
     pub exports: Vec<(String, u32)>,
@@ -480,6 +483,7 @@ pub const STORES: u32 = 1 << 31;
 /// data slot under a text or a symbol that is no index.
 pub const KEYED: u32 = 1 << 30;
 pub const FAR: usize = 256;
+pub const INSTANCES: usize = 64;
 #[inline(always)]
 pub fn far(shape: u32, key: u32) -> usize {
     probe(shape, key) & (FAR - 1)
