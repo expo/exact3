@@ -165,3 +165,60 @@ pub unsafe fn set_time(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V
     *vm.time_slot(this).unwrap() = dbl(t);
     Ok(num(t))
 }
+
+/// A setter of fields from `first` on, as many as it takes and is given.
+unsafe fn set_fields(
+    vm: &mut Vm,
+    this: V,
+    args: *mut V,
+    argc: usize,
+    first: usize,
+    most: usize,
+) -> Run<V> {
+    let t = vm.time_of(this)?;
+    let mut values = vec![];
+    for i in 0..argc.min(most).max(1) {
+        values.push(vm.to_number(arg(args, argc, i))?);
+    }
+    let base = if t.is_nan() {
+        if first != 0 {
+            return Ok(dbl(f64::NAN));
+        }
+        0.0
+    } else {
+        t
+    };
+    let Some(parts) = date_parts(base) else {
+        return Ok(dbl(f64::NAN));
+    };
+    let mut fields = parts.fields.map(|f| f as f64);
+    for (i, v) in values.into_iter().enumerate() {
+        fields[first + i] = v;
+    }
+    let time = clip_date(compose_date(fields));
+    *vm.time_slot(this).unwrap() = dbl(time);
+    Ok(num(time))
+}
+macro_rules! setters {
+    ($($name:ident = $first:expr, $most:expr),*) => {
+        $(pub unsafe fn $name(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+            set_fields(vm, this, args, argc, $first, $most)
+        })*
+    };
+}
+setters!(
+    set_full_year = 0,
+    3,
+    set_month = 1,
+    2,
+    set_date = 2,
+    1,
+    set_hours = 3,
+    4,
+    set_minutes = 4,
+    3,
+    set_seconds = 5,
+    2,
+    set_millis = 6,
+    1
+);

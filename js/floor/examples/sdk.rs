@@ -46,7 +46,13 @@ unsafe fn answered(vm: &mut Vm, v: exact_js_floor::value::V, expected: &str) -> 
         let s = *vm.own(v, state).unwrap().0;
         v = *vm.own(v, value).unwrap().0;
         if as_int(s) != 1 {
-            return format!("operation\tpromise state {}: {}", as_int(s), vm.describe(v));
+            let m = vm.atom(b"message");
+            let text = if is_obj(v) {
+                vm.get(v, m).map(|m| vm.describe(m)).unwrap_or_default()
+            } else {
+                vm.describe(v)
+            };
+            return format!("operation\tpromise state {}: {}", as_int(s), text);
         }
     }
     let text = if is_str(v) {

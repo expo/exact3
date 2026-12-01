@@ -498,7 +498,14 @@ impl Vm {
         let o = self.new_object(shape);
         *ptr(o) |= F_REALM << 40;
         self.error_protos.push((atom, o));
-        o
+        let at = self.error_protos.len() - 1;
+        // Its constructor is the class's permanent record.
+        if name != b"TypedArray" && name != b"AsyncGenerator" {
+            let ctor = self.core_global(name);
+            let c = self.constructor_atom;
+            self.add(self.error_protos[at].1, c, A_HIDDEN, ctor);
+        }
+        self.error_protos[at].1
     }
     /// The group a collection's methods are found in: the name of the
     /// class whose prototype is on its chain.
