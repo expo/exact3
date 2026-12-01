@@ -574,6 +574,7 @@ impl Word {
         code: &[Cell],
         pc: &mut u32,
         left: &mut u64,
+        #[cfg(test)] confused: bool,
     ) -> Step {
         let a = self.a();
         let b = self.b();
@@ -697,7 +698,14 @@ impl Word {
                 enter!();
             }
             JUMP_IF_FALSE | JUMP_IF_TRUE => {
-                let Some(test) = regs[a].as_bool() else {
+                let test = regs[a].as_bool();
+                // Seeded: an integer's tag is read as a boolean's.
+                #[cfg(test)]
+                let test = match regs[a].bits() {
+                    bits if confused && bits >> 32 == V::int(0).bits() >> 32 => Some(bits & 1 == 1),
+                    _ => test,
+                };
+                let Some(test) = test else {
                     return Step::Leave;
                 };
                 if test == (opcode == JUMP_IF_TRUE) {
@@ -972,7 +980,7 @@ pub(super) fn type_name(v: V) -> Option<&'static str> {
 /// A value's truth when no record need be read: a string's length and a
 /// BigInt's value are left to the general path.
 #[inline(always)]
-fn truthy(v: V) -> Option<bool> {
+pub(super) fn truthy(v: V) -> Option<bool> {
     if let Some(test) = v.as_bool() {
         return Some(test);
     }

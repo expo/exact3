@@ -527,6 +527,15 @@ impl super::Realm {
         self.state.heap.quarantine = true;
     }
 
+    /// From here on the collector runs before every reservation, which is
+    /// every allocation that could have triggered it, in any build. What a
+    /// program answers, throws and posts is the same with it; the charge
+    /// and the fuel a collection takes are those of a heap collected
+    /// sooner.
+    pub fn collect_at_every_allocation(&mut self) {
+        self.gc_stress = true;
+    }
+
     /// Development only: reads through a reclaimed handle since
     /// `collect_at_every_reservation`.
     #[cfg(debug_assertions)]

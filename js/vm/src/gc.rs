@@ -159,7 +159,11 @@ impl Realm {
     pub(crate) fn collect(&mut self) -> Run<()> {
         self.collect_roots(&[], None)
     }
-    #[cfg(debug_assertions)]
+    /// The collection a realm that collects at every allocation runs before
+    /// a reservation: it takes no fuel and leaves the threshold where it
+    /// was, so the reservation that follows answers as it would have.
+    #[cold]
+    #[inline(never)]
     pub(super) fn stress_collect(&mut self, extra: &[V], old: Option<V>) -> Run<()> {
         let remaining = std::mem::replace(&mut self.remaining, u64::MAX);
         let (fuel, threshold) = (self.state.fuel, self.state.threshold);

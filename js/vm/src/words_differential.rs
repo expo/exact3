@@ -3,8 +3,10 @@
 //! none of it.
 //!
 //! A program is a module drawn from the statement table below, a kernel of
-//! the timed set, or one assembled by hand (wide operands, synchronous and
-//! posted host calls). Each runs its initializer and its calls whole, with a
+//! the timed set, one assembled by hand (wide operands, synchronous and
+//! posted host calls), or one of `window_cases`: calls of every form at
+//! depths to the frame limit and one past it, and every kind of value
+//! through the words that read and write a register. Each runs its initializer and its calls whole, with a
 //! snapshot after every call; the next call then runs on the live realm, on
 //! one restored from the snapshot's bytes and on a fork, and the three must
 //! agree. Each call then runs at every fuel budget from zero to one past its
@@ -18,7 +20,10 @@
 //!
 //! The readings are pinned as one digest that the build with debug
 //! assertions and the build without must both compute. A change to decode,
-//! dispatch or fuel that moves any reading at any cut computes another.
+//! dispatch, fuel, the value word or a call's window that moves any reading
+//! at any cut computes another; the seeded defects of each are tests here.
+//! A realm that collects at every allocation must answer every call as one
+//! that does not.
 use super::*;
 use exact_js_syntax::{Mode, Options};
 use exact_js_vm_api::{
@@ -27,6 +32,9 @@ use exact_js_vm_api::{
 };
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+
+#[path = "window_cases.rs"]
+mod window_cases;
 
 /// A host that answers a synchronous operation from its number and its
 /// arguments, refuses operation 9, and records what is posted.
@@ -373,6 +381,12 @@ fn programs(drawn_count: usize, iterations: usize) -> Vec<Program> {
         .collect();
     all.extend(KERNELS.iter().map(|k| kernel(k, iterations)));
     all.push(hosted());
+    let depths: &[usize] = if iterations > ITERATIONS {
+        &[0, 1, 2, 5]
+    } else {
+        &[0, 2]
+    };
+    all.extend(window_cases::programs(depths, 3 * iterations / 2));
     all
 }
 
@@ -467,18 +481,38 @@ fn limits() -> Limits {
     }
 }
 
+/// The budgets of a realm with `seed`: a seeded window sends recursions
+/// astray, and its calls are bounded near what the sound ones cost so that
+/// its readings are soon made.
+fn limits_of(seed: u8) -> Limits {
+    Limits {
+        call_fuel: if seed > WINDOW_SEEDS {
+            40_000
+        } else {
+            limits().call_fuel
+        },
+        ..limits()
+    }
+}
+
 fn fresh(code: &VerifiedBytecode, seed: u8) -> Realm {
-    let mut r = Realm::new(limits(), SessionInputs::default());
+    let mut r = Realm::new(limits_of(seed), SessionInputs::default());
     seeded(&mut r, seed);
     r.load(code.clone()).unwrap();
     r
 }
 
-/// Sets a seeded defect of the words on `r` (`Realm::word_seed`), where the
-/// build has them.
+/// Sets a seeded defect on `r`: of the words (`Realm::word_seed`) from 1,
+/// of the windows and the value word (`Realm::window_seed`) from 11.
 fn seeded(r: &mut Realm, seed: u8) {
-    r.word_seed = seed;
+    match seed.checked_sub(WINDOW_SEEDS) {
+        Some(window) => r.window_seed = window,
+        None => r.word_seed = seed,
+    }
 }
+
+/// One less than the first seed of the windows.
+const WINDOW_SEEDS: u8 = 10;
 
 /// A program's calls: its initializer first, where it has one.
 fn sequence(program: &Program, code: &VerifiedBytecode) -> Vec<Call> {
@@ -527,7 +561,7 @@ fn reached(
 fn again(code: &VerifiedBytecode, calls: &[Call], upto: usize, base: &Base, seed: u8) -> Realm {
     let mut r = match base {
         Base::Live => return reached(code, calls, upto, Reach::Live, seed).0,
-        Base::Image(encoded) => Realm::from_checkpoint(encoded, limits()).unwrap(),
+        Base::Image(encoded) => Realm::from_checkpoint(encoded, limits_of(seed)).unwrap(),
         Base::Fork(snapshot) => Realm::fork(snapshot).unwrap(),
     };
     seeded(&mut r, seed);
@@ -674,7 +708,7 @@ const DRAWN: usize = 12;
 const ITERATIONS: usize = 4;
 
 /// The readings every build computes.
-const READINGS: u64 = 0x25ed_ea71_2ae6_84c9;
+const READINGS: u64 = 0x6c8a_263d_0a25_757c;
 
 fn stressed() -> bool {
     std::env::var_os("EXACT_JS_GC_STRESS").is_some()
@@ -775,4 +809,85 @@ fn many_drawn_programs_compute_the_pinned_readings() {
 
 const MANY: usize = 96;
 const MANY_ITERATIONS: usize = 9;
-const MANY_READINGS: u64 = 0xabc4_4579_aad1_fc78;
+const MANY_READINGS: u64 = 0xd5c7_b7ee_056c_c103;
+
+/// The readings hold what a window holds and how a value's tag is read:
+/// under each seeded defect of the windows and the value word
+/// (`Realm::window_seed`) the programs of calls and of values compute
+/// others, at the ordinary pass's sample of limits.
+#[test]
+fn seeded_defects_of_the_windows_compute_other_readings() {
+    if stressed() {
+        return;
+    }
+    let mut programs = window_cases::programs(&[2], 2);
+    programs.retain(|p| p.name != "window-edges");
+    let readings = |seed: u8| transcripts(&programs, seed, false);
+    let sound = readings(0);
+    let mut unmoved = vec![];
+    for seed in 1..=5 {
+        let seeded = readings(WINDOW_SEEDS + seed);
+        let moved: Vec<&str> = programs
+            .iter()
+            .zip(sound.iter().zip(&seeded))
+            .filter(|(_, (a, b))| a != b)
+            .map(|(p, _)| p.name.as_str())
+            .collect();
+        eprintln!("window seed {seed}: {moved:?} compute other readings");
+        if moved.is_empty() {
+            unmoved.push(seed);
+        }
+    }
+    assert!(
+        unmoved.is_empty(),
+        "window seeds {unmoved:?} move no reading"
+    );
+}
+
+/// What a realm that collects before every reservation answers, throws and
+/// posts, call by call, is what one that collects when its threshold says
+/// answers: the ordinary pass's programs, the kernels among them.
+#[test]
+fn collecting_at_every_allocation_answers_the_same() {
+    let programs = programs(DRAWN, ITERATIONS);
+    // A call that nests to the frame limit collects once a frame with every
+    // frame below it a root, so the calls that cost more than the bound of
+    // the every-limit pass are left out of both realms' sequences.
+    let outcomes = |program: &Program, collecting: bool, costly: &[bool]| {
+        let code = Realm::verify_bytecode(&program.artifact.encode()).unwrap();
+        let mut r = fresh(&code, 0);
+        if collecting {
+            r.collect_at_every_allocation();
+        }
+        let calls = sequence(program, &code);
+        let kept = calls
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !costly.get(*i).copied().unwrap_or(false));
+        kept.map(|(_, c)| {
+            let reading = call(&mut r, c, None, false);
+            (
+                reading.answer,
+                reading.retired,
+                reading.posted,
+                reading.spent,
+            )
+        })
+        .collect::<Vec<_>>()
+    };
+    std::thread::scope(|scope| {
+        for program in &programs {
+            scope.spawn(move || {
+                let costly: Vec<bool> = outcomes(program, false, &[])
+                    .iter()
+                    .map(|reading| reading.3 > 100_000)
+                    .collect();
+                let answers = |collecting: bool| -> Vec<(String, bool, Vec<String>)> {
+                    let readings = outcomes(program, collecting, &costly);
+                    readings.into_iter().map(|r| (r.0, r.1, r.2)).collect()
+                };
+                assert_eq!(answers(false), answers(true), "{}", program.name);
+            });
+        }
+    });
+}

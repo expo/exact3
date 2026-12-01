@@ -352,6 +352,11 @@ fn run_program_with_prelude<E: Engine>(
 /// the record that refused.
 pub const IMAGES: &str = "EXACT_TEST262_IMAGES";
 
+/// With this variable set, the Rust VM's realm collects before every
+/// reservation, so each allocation that could have collected does; a test's
+/// record must be the one it has without.
+pub const COLLECTING: &str = "EXACT_TEST262_COLLECTING";
+
 fn round_trip<R: JsRealm>(realm: &R, limits: Limits) -> Result<(), String> {
     let refusal =
         |step: &str, r: exact_js_vm_api::Refusal| format!("{step} {}: {}", r.code, r.message);

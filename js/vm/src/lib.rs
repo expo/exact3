@@ -353,6 +353,15 @@ pub struct Realm {
     /// a word inside a block leaves.
     #[cfg(test)]
     word_seed: u8,
+    /// A seeded defect of the register window or the value word: 1 clears a
+    /// lent window one register short (the callee's first local keeps the
+    /// caller's value), 2 has a callee write the register
+    /// below its window, 3 leaves a returned value out of its caller's
+    /// register, 4 reads an integer's tag as a boolean's where a jump tests
+    /// its register, 5 leaves a lent window's values in the caller's
+    /// registers after the return.
+    #[cfg(test)]
+    window_seed: u8,
     /// A seeded implementation's debits: 1 charges as written, 0 removes every
     /// debit, so a cost check can be seen to refuse uncharged work.
     #[cfg(test)]
@@ -396,7 +405,7 @@ pub struct Realm {
     /// Their words are those the bound arguments reserved, so holding them
     /// is no charge.
     constructing: Vec<V>,
-    #[cfg(debug_assertions)]
+    /// Every reservation collects first (`collect_at_every_allocation`).
     gc_stress: bool,
     #[cfg(debug_assertions)]
     work_reading: Cell<Option<work::Reading>>,
@@ -518,6 +527,8 @@ impl Realm {
             #[cfg(test)]
             word_seed: 0,
             #[cfg(test)]
+            window_seed: 0,
+            #[cfg(test)]
             debit_scale: 1,
             #[cfg(test)]
             without_annex_b: false,
@@ -547,8 +558,7 @@ impl Realm {
             regs: vec![],
             roots: vec![],
             constructing: vec![],
-            #[cfg(debug_assertions)]
-            gc_stress: std::env::var_os("EXACT_JS_GC_STRESS").is_some(),
+            gc_stress: cfg!(debug_assertions) && std::env::var_os("EXACT_JS_GC_STRESS").is_some(),
             #[cfg(debug_assertions)]
             work_reading: Cell::new(None),
             #[cfg(debug_assertions)]
@@ -595,7 +605,6 @@ impl Realm {
         additional: impl Fn(&Self) -> usize,
     ) -> Run<()> {
         self.reservations = self.reservations.wrapping_add(1);
-        #[cfg(debug_assertions)]
         if self.gc_stress {
             self.stress_collect(extra, old)?;
         }

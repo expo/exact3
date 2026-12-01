@@ -1181,10 +1181,7 @@ mod tests {
             let after = r.ic_stats();
             // Collecting before every allocation invalidates the inline path,
             // so only an ordinary realm answers these reads inline.
-            #[cfg(debug_assertions)]
             let stressed = r.gc_stress;
-            #[cfg(not(debug_assertions))]
-            let stressed = false;
             if !stressed {
                 assert_eq!(after.inline_reads - before.inline_reads, size);
             }

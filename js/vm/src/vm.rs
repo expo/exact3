@@ -83,10 +83,7 @@ macro_rules! run_loop {
             // A realm seeded to check a key's kind before its bytes, or
             // one whose every reservation collects, leaves computed reads
             // to the general path that does so.
-            #[cfg(debug_assertions)]
             let stressed = $self.gc_stress;
-            #[cfg(not(debug_assertions))]
-            let stressed = false;
             let general = $self.seeded(counts::Seed::KeyBytes) || stressed;
             #[cfg(test)]
             let general = general || $self.general_loop;
@@ -173,6 +170,8 @@ macro_rules! run_loop {
                     &body.code,
                     &mut pc,
                     &mut left,
+                    #[cfg(test)]
+                    ($self.window_seed == 4),
                 );
                 if step != dispatch::Step::Leave {
                     // The instructions a fused word completed after its
@@ -452,6 +451,8 @@ impl Realm {
         }
         self.frames
             .push(Frame::new(func, closure, base, base, args.len(), dest)?);
+        #[cfg(test)]
+        self.seeded_write_below(base);
         Ok(())
     }
     /// From fuel schedule 8 a call whose receiver and arguments are the
@@ -474,7 +475,13 @@ impl Realm {
         dest: u32,
     ) -> Run<()> {
         let top = self.regs.len();
-        self.regs[at + argc..top].fill(V::UNDEFINED);
+        // Seeded: the window is cleared one register short, from the
+        // register after the callee's first local.
+        #[cfg(test)]
+        let cleared = at + argc + usize::from(self.window_seed == 1 && at + argc < top);
+        #[cfg(not(test))]
+        let cleared = at + argc;
+        self.regs[cleared..top].fill(V::UNDEFINED);
         self.check_frame_limit()?;
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.frames, 1);
@@ -492,7 +499,16 @@ impl Realm {
         }
         self.frames
             .push(Frame::new(func, closure, at, top, argc, dest)?);
+        #[cfg(test)]
+        self.seeded_write_below(at);
         Ok(())
+    }
+    /// Seeded: a callee writes the register below its window.
+    #[cfg(test)]
+    pub(super) fn seeded_write_below(&mut self, base: usize) {
+        if self.window_seed == 2 && base > 0 {
+            self.regs[base - 1] = V::UNDEFINED;
+        }
     }
     /// Whether the running frame's windowed calls may begin their callee's
     /// window at the receiver (`verify::Body::windows`).
@@ -532,7 +548,12 @@ impl Realm {
         self.regs.truncate(top);
         // A window begun inside the caller's leaves its values there; the
         // caller reads none of those registers again.
-        if base < top && !self.seeded(counts::Seed::WindowKeepsValues) {
+        // Seeded: the window's values stay in the caller's registers.
+        #[cfg(test)]
+        let keeps = self.window_seed == 5;
+        #[cfg(not(test))]
+        let keeps = false;
+        if base < top && !keeps && !self.seeded(counts::Seed::WindowKeepsValues) {
             self.regs[base..top].fill(V::UNDEFINED);
         }
         frame
@@ -583,6 +604,11 @@ impl Realm {
                     }
                     if self.frames.len() == boundary {
                         return Ok(value);
+                    }
+                    // Seeded: the value stays out of the caller's register.
+                    #[cfg(test)]
+                    if self.window_seed == 3 {
+                        continue;
                     }
                     self.store_call(frame.dest, Some(value))?;
                     continue;

@@ -89,6 +89,8 @@ impl<'a> Paid<'a> {
                 self.code,
                 &mut pc,
                 &mut left,
+                #[cfg(test)]
+                false,
             );
             if step == Step::Leave {
                 // The word's unit and those of the words after it in its
@@ -258,6 +260,8 @@ fn handler<const OP: u8>(paid: &mut Paid<'_>, regs: &mut [V], pc: u32, word: Wor
         paid.code,
         &mut at,
         &mut paid.left,
+        #[cfg(test)]
+        false,
     );
     match step {
         Step::Done | Step::Jump => {

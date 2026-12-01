@@ -464,7 +464,6 @@ impl Realm {
     /// Whether the root the general path reserves for a converted key
     /// could not collect.
     pub(crate) fn root_room(&self) -> bool {
-        #[cfg(debug_assertions)]
         if self.gc_stress {
             return false;
         }
