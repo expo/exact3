@@ -289,6 +289,12 @@ pub struct Vm {
     pub work: std::cell::Cell<u64>,
     pub peak_words: usize,
     pub walked: usize,
+    /// The host of the run in progress, given by its caller.
+    pub host: Option<*mut (dyn exact_js_vm_api::Host + 'static)>,
+    /// Requests posted and not yet delivered, with the promise each
+    /// settles; the next request's number.
+    pub pending: Vec<(u64, V)>,
+    pub next_request: u64,
     /// `js/vm`'s built-in members by `group.name`, read when the floor
     /// first lacks one.
     pub vm_names: Option<std::collections::HashSet<Vec<u8>>>,

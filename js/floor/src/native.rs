@@ -645,6 +645,10 @@ pub unsafe fn rare(
             }
         }
         SpreadObject => spread_into(vm, a, y)?,
+        HostCall | CallBuiltin => {
+            let v = crate::seam::host_call(vm, op == HostCall, y as u32, z, d)?;
+            r!(a) = v;
+        }
         _ => {
             let text = format!("the instruction {op:?} is left out");
             return Err(vm.leaves_out(&text));
@@ -768,6 +772,9 @@ impl Vm {
             peak_words: 0,
             vm_names: None,
             walked: 0,
+            host: None,
+            pending: vec![],
+            next_request: 1,
             perm_base: perm,
         });
         // Each stub follows a zero word, the charge a return into it reads.

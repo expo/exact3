@@ -26,6 +26,7 @@ exact-js-floor = { path = ".", features = ["work"] }
 exact-js-value = { path = "../value" }
 exact-js-test262 = { path = "../test262" }
 exact-js-platform = { path = "../builtins/platform" }
+serde_json = "1"
 
 [[example]]
 name = "wasm"

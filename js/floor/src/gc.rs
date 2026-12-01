@@ -146,6 +146,9 @@ pub unsafe fn collect(vm: &mut Vm) {
     for i in 0..vm.jobs.len() {
         c.slot(&mut vm.jobs[i]);
     }
+    for i in 0..vm.pending.len() {
+        c.slot(&mut vm.pending[i].1);
+    }
     for i in 0..vm.shapes.len() {
         vm.shapes[i].proto = c.copy(vm.shapes[i].proto);
     }
@@ -220,6 +223,7 @@ pub unsafe fn tables(vm: &Vm) -> usize {
         + vm.atom_values.len()
         + vm.error_protos.len()
         + vm.jobs.len()
+        + vm.pending.len()
         + vm.export_fns.len()
         + vm.scratch.len()
         + vm.generators.len()
@@ -384,6 +388,8 @@ impl Vm {
             .map(|&(a, v)| (a, fix(v)))
             .collect();
         f.jobs = self.jobs.iter().map(|&v| fix(v)).collect();
+        f.pending = self.pending.iter().map(|&(id, v)| (id, fix(v))).collect();
+        f.next_request = self.next_request;
         f.regexps = self.regexps.clone();
         f.regexp_index = self.regexp_index.clone();
         f.members = self

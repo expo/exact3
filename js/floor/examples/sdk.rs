@@ -4,6 +4,9 @@
 //! it lacked. `js/vm`'s record is the matrix's pinned ledger.
 //!
 //!     sdk BUNDLE-DIRECTORY MATRIX-TOML
+#[allow(dead_code)]
+#[path = "../../conformance/tests/sdk/trace.rs"]
+mod trace;
 use exact_js_floor::{heap::Vm, Config};
 use exact_js_syntax::{analyze, modules, Mode};
 use exact_js_vm_api::platform::{HostEntry, UNITS};
@@ -146,7 +149,7 @@ fn main() {
             entries.push(HostEntry {
                 module: "@fixture/bell",
                 name: "silence",
-                operation: 0,
+                operation: trace::SILENCE,
                 arguments: 1,
                 asynchronous: true,
             });
@@ -184,9 +187,28 @@ fn main() {
                 }
                 Ok(_) => {
                     vm.fuel = 32_000_000;
-                    match vm.run_export("runFixture", &[]) {
+                    // The recorded replies, delivered one a turn as the
+                    // matrix delivers them to js/vm.
+                    let mut host = trace::Trace::new(trace::recorded(&name));
+                    match vm.run_export_with("runFixture", &[], &mut host) {
                         Err(e) => format!("operation\t{:?}: {} {}", e.0, e.1, message(&mut vm)),
-                        Ok(v) => answered(&mut vm, v, &expected),
+                        Ok(v) => {
+                            vm.scratch.push(v);
+                            let mut failed = None;
+                            while let Some((request, completion)) = host.reply() {
+                                vm.fuel = 32_000_000;
+                                if let Err(e) = vm.deliver_with(request, completion, &mut host) {
+                                    failed = Some(format!("deliver\t{:?}: {}", e.0, e.1));
+                                    break;
+                                }
+                                if let Some(r) = host.refusal() {
+                                    failed = Some(format!("host\t{r}"));
+                                    break;
+                                }
+                            }
+                            let v = vm.scratch.pop().unwrap();
+                            failed.unwrap_or_else(|| answered(&mut vm, v, &expected))
+                        }
                     }
                 }
             }
