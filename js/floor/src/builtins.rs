@@ -241,6 +241,14 @@ unsafe fn json_in(
     out: &mut Vec<u8>,
     open: &mut Vec<V>,
 ) -> Run<bool> {
+    if crate::bigints::is_big(v) {
+        // A BigInt has no JSON, unless a program gave it a toJSON.
+        let to_json = vm.atom(b"toJSON");
+        if vm.find(v, to_json).is_some() {
+            return Err(vm.leaves_out("a BigInt's toJSON is left out"));
+        }
+        return Err(vm.type_error("JSON.stringify of a BigInt"));
+    }
     if !is_obj(v) {
         if is_str(v) && kind_of(ptr(v)) == K_STR {
             vm.visit(*ptr(v).add(1))?;
