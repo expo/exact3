@@ -72,7 +72,19 @@ impl Program {
         Self { artifact, verified }
     }
     pub fn oracle(&self) -> Realm {
-        let mut r = Realm::new(Default::default(), Default::default());
+        // Typed arrays when the program names them, with their 64-bit kinds.
+        let typed =
+            self.artifact.required_units & exact_js_vm_api::BuiltinUnit::TypedArrays as u32 != 0;
+        let mut r = if typed {
+            Realm::with_builtins(
+                Default::default(),
+                Default::default(),
+                &exact_js_bigint::BigIntTypedArrays,
+            )
+            .with_bigint_provider(&exact_js_bigint::BigInts)
+        } else {
+            Realm::new(Default::default(), Default::default())
+        };
         r.load(self.verified.clone()).unwrap();
         r
     }

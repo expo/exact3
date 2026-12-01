@@ -584,24 +584,66 @@ pub unsafe fn set(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     }
     Ok(UNDEF)
 }
+/// The arguments at `which` as numbers (`NaN` where absent), converted in
+/// order while the receiver is held: a conversion may run a program that
+/// collects, detaches or resizes. The receiver comes back with them.
+unsafe fn converted(
+    vm: &mut Vm,
+    this: V,
+    args: *mut V,
+    argc: usize,
+    which: &[usize],
+) -> Run<(V, [f64; 3])> {
+    let at = vm.scratch.len();
+    vm.scratch.push(this);
+    let mut out = [f64::NAN; 3];
+    for (k, &i) in which.iter().enumerate() {
+        let x = arg(args, argc, i);
+        if x == UNDEF {
+            continue;
+        }
+        match vm.to_number(x) {
+            Ok(n) => out[k] = n,
+            Err(e) => {
+                vm.scratch.truncate(at);
+                return Err(e);
+            }
+        }
+    }
+    let this = vm.scratch.pop().unwrap();
+    Ok((this, out))
+}
+/// An index argument relative to `len`, `absent` where it was absent.
+fn relative(n: f64, len: usize, absent: usize, given: bool) -> usize {
+    if given {
+        bound(n, len)
+    } else {
+        absent
+    }
+}
+/// TypedArraySpeciesCreate where the floor makes the receiver's own kind:
+/// a `constructor` other than the kind's own (or `undefined`) is refused.
+unsafe fn plain_species(vm: &mut Vm, this: V, kind: usize) -> Run<V> {
+    vm.scratch.push(this);
+    let c = vm.get(this, vm.constructor_atom);
+    let this = vm.scratch.pop().unwrap();
+    let c = c?;
+    if c == UNDEF || c == vm.core_global(NAMES[kind]) {
+        Ok(this)
+    } else {
+        Err(vm.leaves_out("a typed array's species constructor is left out"))
+    }
+}
 /// `ta.subarray(begin, end)`: a view on the same buffer.
 pub unsafe fn subarray(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let v = this_view(vm, this, "subarray")?;
-    let b = bound(
-        match arg(args, argc, 0) {
-            UNDEF => 0.0,
-            x => vm.to_number(x)?,
-        },
-        v.length,
-    );
-    let e = bound(
-        match arg(args, argc, 1) {
-            UNDEF => v.length as f64,
-            x => vm.to_number(x)?,
-        },
-        v.length,
-    );
-    let v = vm.view(this).unwrap();
+    let (this, [b, e, _]) = converted(vm, this, args, argc, &[0, 1])?;
+    let b = relative(b, v.length, 0, arg(args, argc, 0) != UNDEF);
+    let e = relative(e, v.length, v.length, arg(args, argc, 1) != UNDEF);
+    let this = plain_species(vm, this, v.kind)?;
+    let Some(v) = vm.view(this) else {
+        return Err(vm.type_error("subarray of a value that is not a typed array"));
+    };
     vm.new_view(
         v.kind,
         v.buffer,
@@ -612,87 +654,152 @@ pub unsafe fn subarray(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V
 /// `ta.slice(begin, end)`: a copy.
 pub unsafe fn slice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let v = this_view(vm, this, "slice")?;
-    let b = bound(
-        match arg(args, argc, 0) {
-            UNDEF => 0.0,
-            x => vm.to_number(x)?,
-        },
-        v.length,
-    );
-    let e = bound(
-        match arg(args, argc, 1) {
-            UNDEF => v.length as f64,
-            x => vm.to_number(x)?,
-        },
-        v.length,
-    );
+    let (this, [b, e, _]) = converted(vm, this, args, argc, &[0, 1])?;
+    let b = relative(b, v.length, 0, arg(args, argc, 0) != UNDEF);
+    let e = relative(e, v.length, v.length, arg(args, argc, 1) != UNDEF);
+    let this = plain_species(vm, this, v.kind)?;
     let n = e.saturating_sub(b);
     let at = vm.scratch.len();
     vm.scratch.push(this);
     let buffer = vm.new_buffer(n * WIDTH[v.kind]);
     let out = buffer.and_then(|buffer| vm.new_view(v.kind, buffer, 0, n));
-    let out = out.map(|copy| {
-        let src = vm.view(vm.scratch[at]).unwrap();
+    let out = out.and_then(|copy| {
+        if n == 0 {
+            return Ok(copy);
+        }
+        // The source as it is now: a conversion may have detached or
+        // shrunk it.
+        let src = match vm.view(vm.scratch[at]) {
+            Some(src) if !src.out => src,
+            _ => {
+                return Err(vm.type_error(
+                    "slice of a typed array whose buffer is detached or out of bounds",
+                ))
+            }
+        };
         let dst = vm.view(copy).unwrap();
         let (s, _) = vm.buffer_bytes(src.buffer).unwrap();
         let (d, _) = vm.buffer_bytes(dst.buffer).unwrap();
-        std::ptr::copy(s.add(src.offset + b * WIDTH[v.kind]), d, n * WIDTH[v.kind]);
-        copy
+        let end = e.min(src.length);
+        let bytes = end.saturating_sub(b) * WIDTH[v.kind];
+        // SAFETY: the source's bytes from `b` to `end` are within its
+        // view, the copy has room for `n >= end - b` elements, and the two
+        // are distinct buffers.
+        std::ptr::copy_nonoverlapping(s.add(src.offset + b * WIDTH[v.kind]), d, bytes);
+        Ok(copy)
     });
     vm.scratch.truncate(at);
     out
 }
-/// `ta.fill(value, begin, end)`.
+/// `ta.fill(value, begin, end)`: the value converted once.
 pub unsafe fn fill(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let v = this_view(vm, this, "fill")?;
-    let x = num(vm.to_number(arg(args, argc, 0))?);
-    let b = bound(
-        match arg(args, argc, 1) {
-            UNDEF => 0.0,
-            x => vm.to_number(x)?,
-        },
-        v.length,
-    );
-    let e = bound(
-        match arg(args, argc, 2) {
-            UNDEF => v.length as f64,
-            x => vm.to_number(x)?,
-        },
-        v.length,
-    );
-    let v = vm.view(this).unwrap();
-    for i in b..e {
-        vm.visit(1)?;
-        vm.view_set(v, i, x)?;
-    }
-    Ok(this)
+    let value = arg(args, argc, 0);
+    let at = vm.scratch.len();
+    vm.scratch.push(this);
+    let x = if v.kind >= BIG_KINDS && v.kind != FLOAT16 {
+        if !crate::bigints::is_big(value) {
+            vm.scratch.truncate(at);
+            return Err(vm.leaves_out("a BigInt array filled with a value to convert is left out"));
+        }
+        value
+    } else {
+        match vm.to_number(value) {
+            Ok(n) => num(n),
+            Err(e) => {
+                vm.scratch.truncate(at);
+                return Err(e);
+            }
+        }
+    };
+    vm.scratch.push(x);
+    let this = vm.scratch[at];
+    let out = (|| -> Run<V> {
+        let (this, [b, e, _]) = converted(vm, this, args, argc, &[1, 2])?;
+        let b = relative(b, v.length, 0, arg(args, argc, 1) != UNDEF);
+        let e = relative(e, v.length, v.length, arg(args, argc, 2) != UNDEF);
+        vm.scratch[at] = this;
+        let v = this_view(vm, this, "fill")?;
+        for i in b..e.min(v.length) {
+            vm.visit(1)?;
+            let v = vm.view(vm.scratch[at]).unwrap();
+            vm.view_set(v, i, vm.scratch[at + 1])?;
+        }
+        Ok(vm.scratch[at])
+    })();
+    vm.scratch.truncate(at);
+    out
 }
 /// `ta.at(i)`, `indexOf`, `includes` and `join`, over the elements.
 pub unsafe fn at(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let v = this_view(vm, this, "at")?;
-    let n = vm.to_number(arg(args, argc, 0))?;
+    let (this, [n, _, _]) = converted(vm, this, args, argc, &[0])?;
     let n = if n.is_nan() { 0.0 } else { n.trunc() };
     let i = if n < 0.0 { v.length as f64 + n } else { n };
-    if i < 0.0 || i >= v.length as f64 {
+    let Some(v) = vm.view(this) else {
+        return Ok(UNDEF);
+    };
+    if v.out || i < 0.0 || i >= v.length as f64 {
         return Ok(UNDEF);
     }
     Ok(vm.view_get(v, i as usize))
 }
-pub unsafe fn index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
-    let v = this_view(vm, this, "indexOf")?;
+/// `indexOf` and `includes`: the start converted first; an element the
+/// buffer no longer holds is absent to `indexOf` and `undefined` to
+/// `includes`, which also finds `NaN`.
+unsafe fn search(
+    vm: &mut Vm,
+    this: V,
+    args: *mut V,
+    argc: usize,
+    includes: bool,
+) -> Run<Option<usize>> {
+    let v = this_view(vm, this, if includes { "includes" } else { "indexOf" })?;
+    let len = v.length;
+    if len == 0 {
+        return Ok(None);
+    }
+    let (this, [n, _, _]) = converted(vm, this, args, argc, &[1])?;
+    let n = if arg(args, argc, 1) == UNDEF || n.is_nan() {
+        0.0
+    } else {
+        n.trunc()
+    };
+    if n == f64::INFINITY {
+        return Ok(None);
+    }
+    let start = if n < 0.0 {
+        (len as f64 + n).max(0.0) as usize
+    } else {
+        n as usize
+    };
     let x = arg(args, argc, 0);
-    for i in 0..v.length {
+    let nan = is_num(x) && to_f64(x).is_nan();
+    for i in start..len {
         vm.visit(1)?;
-        let e = vm.view_get(v, i);
-        if vm.strict_eq(e, x) || (is_num(x) && is_num(e) && to_f64(x) == to_f64(e)) {
-            return Ok(int(i as i32));
+        let e = match vm.view(this) {
+            Some(v) if !v.out && i < v.length => Some(vm.view_get(v, i)),
+            _ => None,
+        };
+        let found = match e {
+            None => includes && x == UNDEF,
+            Some(e) => {
+                vm.strict_eq(e, x)
+                    || (is_num(x) && is_num(e) && to_f64(x) == to_f64(e))
+                    || (includes && nan && is_num(e) && to_f64(e).is_nan())
+            }
+        };
+        if found {
+            return Ok(Some(i));
         }
     }
-    Ok(int(-1))
+    Ok(None)
+}
+pub unsafe fn index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    Ok(search(vm, this, args, argc, false)?.map_or(int(-1), |i| int(i as i32)))
 }
 pub unsafe fn includes(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
-    let i = index_of(vm, this, args, argc)?;
-    Ok(boolean(i != int(-1)))
+    Ok(boolean(search(vm, this, args, argc, true)?.is_some()))
 }
 pub unsafe fn join(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let v = this_view(vm, this, "join")?;

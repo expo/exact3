@@ -225,6 +225,30 @@ fn the_classes_that_differed_drawn() {
         // A built-in's tag.
         "export function main(i){return Object.prototype.toString.call(i%2?Math:JSON).length\
          +Object.prototype.toString.call([]).length}",
+        // Collections answer only their own kind's methods; weak keys are
+        // records.
+        "export function main(i){const m=new Map([[i,1]]),s=new Set([i]),w=new WeakMap();let n=0;\
+         try{Map.prototype.get.call(s,i)}catch(e){n+=1}try{Set.prototype.add.call(m,i)}catch(e){n+=10}\
+         try{w.set(i,1)}catch(e){n+=100}const k={};w.set(k,i);return n+w.get(k)+m.get(i)+s.size}",
+        // A built-in record's own members, made when first read, and kept
+        // deleted once deleted.
+        "export function main(i){let n=Date.prototype.hasOwnProperty('getTime')?1:0;\
+         n+=Math.hasOwnProperty('abs')?2:0;n+=Date.prototype.hasOwnProperty('hasOwnProperty')?0:4;\
+         n+=Object.getOwnPropertyDescriptor(Date.prototype,'hasOwnProperty')===undefined?8:0;\
+         if(i>3){delete Math.sign;n+=typeof Math.sign==='undefined'?16:0;\
+         n+=Math.hasOwnProperty('sign')?0:32}return n+({10:i}).hasOwnProperty(10)}",
+        // A subclass of a built-in takes its prototype.
+        "export function main(i){class M extends Map{f(){return this.size}}const m=new M([[i,i]]);\
+         class A extends Array{}const a=new A();a.push(i);\
+         return (m instanceof M?1:0)+m.f()+(a instanceof A?10:0)+a.length+(Array.isArray(a)?100:0)}",
+        // ToPrimitive: a program's Symbol.toPrimitive and its hints, and
+        // loose equality of a record with a primitive.
+        "export function main(i){const o={[Symbol.toPrimitive](h){return h==='number'?i:h.length}};\
+         let n=+o+(o+1)+`${o}`.length;n+=new String(String(i))==String(i)?100:0;\
+         n+=[i]==i?1000:0;n+=new Number(i)==i?10000:0;return n}",
+        // A typed array's iteration.
+        "export function main(i){const u=new Uint8Array([i,i+1,i+2]);let s=0;for(const x of u)s+=x;\
+         return s+[...u.keys()].length+[...u.entries()][1][1]}",
     ];
     for (k, source) in PROGRAMS.iter().enumerate() {
         let p = Program::new(source);

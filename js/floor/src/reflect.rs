@@ -283,7 +283,7 @@ pub unsafe fn delete(vm: &mut Vm, o: V, key: V) -> Run<V> {
         Ok(i) => vm.atom(i.to_string().as_bytes()),
         Err(atom) => atom,
     };
-    let Some((_, attrs, index)) = vm.own(o, atom) else {
+    let Some((_, attrs, _)) = vm.own(o, atom) else {
         // A built-in member not yet made is deleted all the same.
         vm.mark_deleted(o, atom)?;
         return Ok(TRUE);

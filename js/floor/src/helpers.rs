@@ -471,9 +471,13 @@ pub unsafe fn array_iterator_next(vm: &mut Vm, this: V, _: *mut V, _: usize) -> 
     let Some((array_slot, index_slot, kind)) = fields else {
         return Err(vm.type_error("next of a value that is not an array iterator"));
     };
-    vm.make_room(16)?;
+    // Room first: a collection moves the iterator, so its slots are found
+    // again on the record as it is after.
+    vm.scratch.push(this);
+    let room = vm.make_room(16);
+    let this = vm.scratch.pop().unwrap();
+    room?;
     let (array_slot, index_slot) = {
-        let this = this;
         let _ = (array_slot, index_slot);
         (vm.own(this, a).unwrap().0, vm.own(this, i).unwrap().0)
     };
