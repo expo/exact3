@@ -68,6 +68,10 @@ unsafe fn arg(args: *mut V, argc: usize, i: usize) -> V {
         UNDEF
     }
 }
+/// A kind's element width in bytes.
+pub fn width(kind: usize) -> usize {
+    WIDTH[kind]
+}
 pub fn type_of(name: &[u8]) -> Option<usize> {
     NAMES.iter().position(|n| *n == name)
 }

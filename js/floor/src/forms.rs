@@ -17,11 +17,14 @@ pub unsafe fn key_atom(vm: &mut Vm, k: V) -> Run<u32> {
     if is_str(k) {
         return Ok(vm.atom_of(k));
     }
-    if is_num(k) {
-        let text = vm.to_text(k)?;
-        return Ok(vm.atom(&text));
+    // ToPropertyKey: a record by its primitive, any other primitive by its
+    // text.
+    let k = if is_obj(k) { vm.primitive(k, true)? } else { k };
+    if is_str(k) {
+        return Ok(vm.atom_of(k));
     }
-    Err(vm.leaves_out("a property key that is no string, symbol or number is left out"))
+    let text = vm.to_text(k)?;
+    Ok(vm.atom(&text))
 }
 
 /// Runs one of the forms at `pc`; `a`, `b`, `c` are the first word's

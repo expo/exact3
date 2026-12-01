@@ -677,3 +677,73 @@ pub unsafe fn own_descriptors(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> R
     vm.scratch.truncate(at);
     result
 }
+
+/// `\0objectRest(source, excluded)`: a new record with the source's own
+/// enumerable properties but the keys excluded, read in order (a getter
+/// runs).
+pub unsafe fn object_rest(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let source = arg(args, argc, 0);
+    if source == UNDEF || source == NULL {
+        return Err(vm.type_error("destructuring undefined or null"));
+    }
+    let excluded = arg(args, argc, 1);
+    let mut skip = std::collections::HashSet::new();
+    if is_kind(excluded, K_ARR) {
+        for i in 0..vm.array_len(excluded) {
+            vm.visit(1)?;
+            let k = vm.array_get(excluded, i);
+            skip.insert(crate::forms::key_atom(vm, k)?);
+        }
+    }
+    let at = vm.scratch.len();
+    vm.scratch.push(*args);
+    let out = (|| {
+        vm.make_room(16)?;
+        let target = vm.plain();
+        vm.scratch.push(target);
+        let from = vm.scratch[at];
+        let keys: Vec<u32> = if is_kind(from, K_ARR) {
+            let mut ks = vec![];
+            for i in 0..vm.array_len(from) {
+                vm.visit(1)?;
+                if vm.array_get(vm.scratch[at], i) != HOLE {
+                    ks.push(vm.atom(i.to_string().as_bytes()));
+                }
+            }
+            ks
+        } else if is_str(from) && kind_of(ptr(from)) == K_STR {
+            let n = vm.code_units(from)?.len();
+            (0..n).map(|i| vm.atom(i.to_string().as_bytes())).collect()
+        } else if is_obj(from) && !vm.is_proxy(from) {
+            vm.settle_own(from);
+            vm.charged_keys(*ptr(vm.scratch[at]) as u32)?
+                .into_iter()
+                .filter(|&(k, attrs)| {
+                    let name = vm.atom_values[k as usize];
+                    attrs & A_HIDDEN == 0
+                        && !(is_str(name)
+                            && kind_of(ptr(name)) == K_STR
+                            && vm.bytes(name).first() == Some(&0))
+                })
+                .map(|(k, _)| k)
+                .collect()
+        } else if is_obj(from) {
+            return Err(vm.leaves_out("a rest of a proxy is left out"));
+        } else {
+            vec![]
+        };
+        for k in keys {
+            if skip.contains(&k) {
+                continue;
+            }
+            let v = vm.get(vm.scratch[at], k)?;
+            vm.scratch.push(v);
+            vm.make_room(16)?;
+            let v = vm.scratch.pop().unwrap();
+            vm.define(vm.scratch[at + 1], k, 0, v);
+        }
+        Ok(vm.scratch[at + 1])
+    })();
+    vm.scratch.truncate(at);
+    out
+}

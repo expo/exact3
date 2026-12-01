@@ -984,6 +984,7 @@ pub const TABLE: &[(Native, &str)] = &[
     (private_get, "\0privateGet"),
     (private_set, "\0privateSet"),
     (copy_data, "\0copyDataProperties"),
+    (crate::reflect::object_rest, "\0objectRest"),
     (iterator_record, "\0iteratorRecord"),
     (crate::asynciter::record, "\0asyncIteratorRecord"),
     (crate::asynciter::protocol, "\0asyncIteratorProtocol"),

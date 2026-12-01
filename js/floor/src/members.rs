@@ -163,6 +163,10 @@ impl Vm {
         } else if id != crate::native::N_UNSUPPORTED {
             let a = self.atom(&full);
             Some(self.native_perm(id, a))
+        } else if let (Some(kind), b"BYTES_PER_ELEMENT") =
+            (crate::typed::type_of(&group_name), name.as_slice())
+        {
+            Some(int(crate::typed::width(kind) as i32))
         } else if let Some(c) = exact_js_builtins_core::constant(&group_text, &name) {
             Some(num(c))
         } else if group_text == "Math" && exact_js_builtins_core::resolve("Math", &name).is_some() {

@@ -397,6 +397,11 @@ pub(crate) unsafe fn construct(
                 *dst = crate::typed::construct_view(vm, kind, args.add(2), n)?;
                 return Ok(ret);
             }
+            if name == "Object" {
+                let n = argc.saturating_sub(2);
+                *dst = crate::helpers::object_call(vm, UNDEF, args.add(2), n)?;
+                return Ok(ret);
+            }
             if matches!(name.as_str(), "String" | "Number" | "Boolean") {
                 // A wrapper of the primitive the call would answer.
                 let n = argc.saturating_sub(2);
@@ -661,6 +666,31 @@ pub unsafe fn rare(
             }
         }
         SpreadObject => spread_into(vm, a, y)?,
+        NewPromise => {
+            r!(a) = vm.new_promise();
+        }
+        ResolvePromise | RejectPromise => {
+            let (p, v) = (r!(a), r!(y));
+            if op == ResolvePromise {
+                vm.resolve_promise(p, v)?;
+            } else {
+                vm.settle(p, 2, v)?;
+            }
+        }
+        PromiseThen => {
+            // A reaction of the closure to the promise, answered as the
+            // promise its result settles.
+            let child = vm.new_promise();
+            vm.scratch.push(child);
+            let out = vm.react(r!(y), r!(z), UNDEF, child, UNDEF);
+            let child = vm.scratch.pop().unwrap();
+            out?;
+            r!(a) = child;
+        }
+        QueueMicrotask => {
+            let f = vm.regs.add(a);
+            crate::promises::queue_microtask(vm, UNDEF, f, 1)?;
+        }
         HostCall | CallBuiltin => {
             let v = crate::seam::host_call(vm, op == HostCall, y as u32, z, d)?;
             r!(a) = v;
