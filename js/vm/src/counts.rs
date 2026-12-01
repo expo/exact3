@@ -39,6 +39,18 @@ pub struct Counts {
     pub fused: Cell<u64>,
     /// Named reads answered by the dispatcher's inline path.
     pub inline_reads: Cell<u64>,
+    /// Instructions a run of paid blocks completed, and of those the calls,
+    /// the returns, the named reads and the stores.
+    pub paid: Cell<u64>,
+    pub paid_calls: Cell<u64>,
+    pub paid_returns: Cell<u64>,
+    pub paid_reads: Cell<u64>,
+    pub paid_stores: Cell<u64>,
+    /// Instructions a run of paid blocks sent down the general path from
+    /// its own frame.
+    pub paid_general: Cell<u64>,
+    /// Words a run of paid blocks left to the loop, by opcode.
+    pub paid_left: Vec<Cell<u64>>,
     /// Instructions the loop unpacked, by opcode: those the general path
     /// executes, and the calls and returns the loop completes itself.
     pub general: Vec<Cell<u64>>,
@@ -119,6 +131,13 @@ impl Default for Counts {
             reductions: Cell::new(0),
             fused: Cell::new(0),
             inline_reads: Cell::new(0),
+            paid: Cell::new(0),
+            paid_calls: Cell::new(0),
+            paid_returns: Cell::new(0),
+            paid_reads: Cell::new(0),
+            paid_stores: Cell::new(0),
+            paid_general: Cell::new(0),
+            paid_left: vec![Cell::new(0); 256],
             general: vec![Cell::new(0); 256],
             calls: Default::default(),
             frames: Cell::new(0),

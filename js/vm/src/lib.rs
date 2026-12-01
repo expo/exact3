@@ -351,7 +351,10 @@ pub struct Realm {
     /// A seeded defect of the paid blocks (`dispatch::Paid`): 1 runs a block
     /// the fuel left cannot pay for and charges it where it ends, 2 lands a
     /// jump one word past its target, 3 gives back only its own unit where
-    /// a word inside a block leaves.
+    /// a word inside a block leaves, 4 keeps the units of a caller's block
+    /// after a call, 5 charges nothing for the block a return lands in, 6
+    /// and 7 take no surcharge for a read and for a store, 8 asks a call's
+    /// charge as the sum stood before its frame.
     #[cfg(test)]
     word_seed: u8,
     /// A seeded defect of the register window or the value word: 1 clears a

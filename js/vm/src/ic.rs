@@ -396,7 +396,7 @@ impl<'a> InlineReads<'a> {
         Some((value, entry.fuel))
     }
 
-    fn property(&mut self, receiver: V, key: u32, site: u32) -> Option<(V, u64)> {
+    pub(super) fn property(&mut self, receiver: V, key: u32, site: u32) -> Option<(V, u64)> {
         #[cfg(debug_assertions)]
         if self.seeds.5 {
             return None;
@@ -790,42 +790,59 @@ impl Realm {
     /// writes the slot, as the general path's hit does; otherwise it leaves
     /// the store to the general path.
     pub(crate) fn store_hit(&mut self, word: dispatch::Word, base: usize, row: u32) -> Run<bool> {
-        use exact_js_vm_api::bytecode::Op;
-        let Some([a, key, c, site]) = word.packed_operands(Op::SetProp) else {
+        let Some((holder, at, value, fuel)) = self.store_site(word, base, row)? else {
             return Ok(false);
         };
+        self.spend(fuel)?;
+        self.state.heap.set_word(holder, at, value)?;
+        Ok(true)
+    }
+
+    /// The slot `store_hit` writes, having counted the hit: the record that
+    /// holds it, its index there, the value and the entry's fuel; or none
+    /// for a store left to the general path.
+    pub(crate) fn store_site(
+        &mut self,
+        word: dispatch::Word,
+        base: usize,
+        row: u32,
+    ) -> Run<Option<(V, usize, V, u64)>> {
+        use exact_js_vm_api::bytecode::Op;
+        let Some([a, key, c, site]) = word.packed_operands(Op::SetProp) else {
+            return Ok(None);
+        };
         if self.seeded(counts::Seed::GeneralStores) {
-            return Ok(false);
+            return Ok(None);
         }
         let (obj, value) = (self.regs[base + a as usize], self.regs[base + c as usize]);
         let heap = &self.state.heap;
         let own = if let Some(id) = obj.handle_id(K::Instance) {
             let Some(entry) = heap.entry_for(id, K::Instance) else {
-                return Ok(false);
+                return Ok(None);
             };
             match word_at(heap.entry_bytes(entry)?, 0) {
                 Some(own) => own,
-                None => return Ok(false),
+                None => return Ok(None),
             }
         } else {
             obj
         };
         let Some(id) = own.handle_id(K::Object) else {
-            return Ok(false);
+            return Ok(None);
         };
         let unchecked = self.seeded(counts::Seed::StoreUnchecked);
         if own == self.state.object_proto
             || (self.state.attributes.contains_key(&id) && !unchecked)
             || (!self.state.views.is_empty() && self.state.views.contains_key(&id))
         {
-            return Ok(false);
+            return Ok(None);
         }
         let Some(entry) = heap.entry_for(id, K::Object) else {
-            return Ok(false);
+            return Ok(None);
         };
         let record = heap.entry_bytes(entry)?;
         let Some(shape) = word_at(record, 0) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(site) = self
             .feedback
@@ -833,28 +850,28 @@ impl Realm {
             .get(&row)
             .and_then(|sites| sites.get(site as usize))
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let matches = |s: &Slot| s.key == key && s.shape_word == shape;
         let (position, slot) = if site.mega {
             let Some(id) = shape.as_number().map(|n| ShapeId(n as u32)) else {
-                return Ok(false);
+                return Ok(None);
             };
             match self.feedback.mega.get(&(id, key)).filter(|s| matches(s)) {
                 Some(slot) => (None, *slot),
-                None => return Ok(false),
+                None => return Ok(None),
             }
         } else {
             match site.entries.iter().position(matches) {
                 Some(at) => (Some((at, site.entries.len())), site.entries[at]),
-                None => return Ok(false),
+                None => return Ok(None),
             }
         };
         if slot.prototype.is_some()
             || slot.offset == ABSENT
             || slot.shapes_generation != self.feedback.shapes_generation
         {
-            return Ok(false);
+            return Ok(None);
         }
         // The slot inline, or in the overflow record the last inline word names.
         let index = slot.offset / 2;
@@ -862,19 +879,19 @@ impl Realm {
             (own, index, word_at(record, index))
         } else {
             let Some(overflow) = word_at(record, shape::INLINE + 1) else {
-                return Ok(false);
+                return Ok(None);
             };
             let Some(entry) = overflow
                 .handle_id(K::Slots)
                 .and_then(|id| heap.entry_for(id, K::Slots))
             else {
-                return Ok(false);
+                return Ok(None);
             };
             let at = index - shape::INLINE - 1;
             (overflow, at, word_at(heap.entry_bytes(entry)?, at))
         };
         if current.is_none_or(|v| v.handle_id(K::Getter).is_some()) {
-            return Ok(false);
+            return Ok(None);
         }
         match position {
             None => self.feedback.stats.megamorphic_hits += 1,
@@ -889,9 +906,7 @@ impl Realm {
         }
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.store_hits, 1);
-        self.spend(slot.fuel)?;
-        self.state.heap.set_word(holder, at, value)?;
-        Ok(true)
+        Ok(Some((holder, at, value, slot.fuel)))
     }
 
     /// After a read at `site` found no property `key` on `obj` or its

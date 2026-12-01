@@ -14,7 +14,11 @@ pub(crate) enum Control {
 /// One run of the loop: every instruction it completes, through branches,
 /// up to the one the general path takes; its value is that instruction, its
 /// function and the position it ends at, or nothing where the run ended by
-/// completing a call or a return (`window_step`) and another frame runs. A
+/// completing a call or a return (`window_step`) and another frame runs,
+/// or by completing the one word a run of paid blocks left it: where such
+/// runs run the realm's words (`Realm::pays`), `dispatch` tries one first
+/// (`dispatch::Paid::run`) and this loop takes only what that run would
+/// not. A
 /// build compiles this text once, where it runs fastest or nests least (LLP
 /// 1189 E1). An optimized build expands it in `dispatch`: the loop's state
 /// is `dispatch`'s own, the program's constants are read in the arms that
@@ -36,18 +40,10 @@ macro_rules! run_loop {
         let seeded = seeded || $self.general_loop;
         #[cfg(debug_assertions)]
         let record_words = $self.seeded(counts::Seed::RecordWord);
-        // Blocks are paid from where a jump enters a marked loop
-        // (`dispatch::Paid`) unless the realm is seeded to run its words
-        // another way.
-        let pays = true;
-        #[cfg(debug_assertions)]
-        let pays = pays && !seeded && !record_words;
-        #[cfg(test)]
-        let pays = pays
-            && !($self.general_loop || $self.unfused || $self.fused_unpaid)
-            && !$self.fused_late_copy;
-        #[cfg(test)]
-        let word_seed = $self.word_seed;
+        // Where runs of paid blocks run the realm's words (`Realm::pays`),
+        // the loop completes one word, which such a run left it, and ends.
+        let pays = $self.pays();
+        let mut again = false;
         // A call of a closure and a return to a caller in this run complete
         // in the loop (`window_step`) unless the realm is seeded to run its
         // words another way or collects at every reservation, which the
@@ -68,6 +64,10 @@ macro_rules! run_loop {
         };
         let mut pc = f.pc;
         let inst = loop {
+            if pays && std::mem::replace(&mut again, true) {
+                $self.frames.last_mut().unwrap().pc = pc;
+                break None;
+            }
             if $self.remaining == 0 {
                 $self.frames.last_mut().unwrap().pc = pc;
                 return Err(Failure::Limit(LimitKind::Fuel));
@@ -146,6 +146,9 @@ macro_rules! run_loop {
                 if $self.general_loop && left != entry {
                     break Exit::Ran;
                 }
+                if pays && left != entry {
+                    break Exit::Ran;
+                }
                 let word = body.code[pc as usize].word;
                 pc += 1;
                 left -= 1;
@@ -203,27 +206,6 @@ macro_rules! run_loop {
                     #[cfg(test)]
                     if $self.fused_late_copy && left == 0 && pc == at {
                         word.seeded_second_copy(regs);
-                    }
-                    // A jump that lands on the head of a marked loop begins
-                    // a run of paid blocks; the loop goes on from where that
-                    // run stops, a unit an instruction.
-                    if step == dispatch::Step::Jump && pays && body.code[pc as usize].pays {
-                        let blocks = dispatch::Paid {
-                            upvals,
-                            globals: &mut state.globals,
-                            heap: &state.heap,
-                            closure,
-                            argc,
-                            constants: &$p.constants,
-                            code: &body.code,
-                            left,
-                            pc,
-                            #[cfg(debug_assertions)]
-                            counts: &state.counts,
-                            #[cfg(test)]
-                            seed: word_seed,
-                        };
-                        (left, pc) = blocks.run(dispatch::Registers::new(&mut *regs, registers));
                     }
                     continue;
                 }
@@ -303,7 +285,6 @@ macro_rules! run_loop {
                     $self.spend($self.remaining)?;
                     return Err(Failure::Limit(LimitKind::Fuel));
                 }
-                #[cfg(test)]
                 Exit::Ran => {
                     $self.spend(entry - left)?;
                     continue;
@@ -603,19 +584,62 @@ impl Realm {
         result
     }
 
+    /// Whether runs of paid blocks run this realm's words
+    /// (`dispatch::Paid`): not where it is seeded to run them another way.
+    #[inline(always)]
+    fn pays(&self) -> bool {
+        let pays = true;
+        #[cfg(debug_assertions)]
+        let pays = pays && self.seeds == 0;
+        #[cfg(test)]
+        let pays = pays
+            && !(self.general_loop || self.unfused || self.fused_unpaid)
+            && !self.fused_late_copy
+            && self.loop_seed == 0
+            && self.string_seed == 0
+            && !self.string_steps_off;
+        pays
+    }
+
     fn dispatch(&mut self, boundary: usize, host: &mut dyn Host) -> Run<V> {
         let p = self.program()?;
         loop {
-            #[cfg(not(debug_assertions))]
-            let run = run_loop!(self, p, boundary);
-            #[cfg(debug_assertions)]
-            let run = self.span(&p, boundary)?;
-            let Some((inst, func, pc)) = run else {
-                continue;
+            // A run of paid blocks, which ends with what an instruction on
+            // the general path answered, or leaves the loop a word.
+            let paid = if self.pays() {
+                // A realm that collects at every reservation makes its
+                // frames on the general path.
+                let windows = !self.gc_stress;
+                #[cfg(test)]
+                let seed = self.word_seed;
+                dispatch::Paid::run(
+                    self,
+                    &p,
+                    boundary,
+                    windows,
+                    host,
+                    #[cfg(test)]
+                    seed,
+                )
+            } else {
+                None
             };
-            let scratch = self.roots.len();
-            let step = self.execute(inst, host);
-            self.roots.truncate(scratch);
+            let (step, func, pc) = match paid {
+                Some(ended) => ended,
+                None => {
+                    #[cfg(not(debug_assertions))]
+                    let run = run_loop!(self, p, boundary);
+                    #[cfg(debug_assertions)]
+                    let run = self.span(&p, boundary)?;
+                    let Some((inst, func, pc)) = run else {
+                        continue;
+                    };
+                    let scratch = self.roots.len();
+                    let step = self.execute(inst, host);
+                    self.roots.truncate(scratch);
+                    (step, func, pc)
+                }
+            };
             let thrown = match step {
                 Ok(Control::Next) => continue,
                 Ok(Control::Return(value)) if !self.special_return() => {
@@ -999,7 +1023,11 @@ impl Realm {
     /// data instruction once `plain_instruction` has declined it, so a native
     /// callback under either nests this frame and none of that function's
     /// arms (LLP 1189 E1).
-    fn execute(&mut self, inst: verify::Instruction, host: &mut dyn Host) -> Run<Control> {
+    pub(super) fn execute(
+        &mut self,
+        inst: verify::Instruction,
+        host: &mut dyn Host,
+    ) -> Run<Control> {
         if matches!(inst.op, Op::Call | Op::CallMethod | Op::CallConstructor) {
             return self.call_instruction(inst, host);
         }
@@ -1182,14 +1210,14 @@ enum Exit {
     Short,
     /// The instruction goes to the general path.
     General(dispatch::Word),
-    /// The general path's reference ran one instruction.
-    #[cfg(test)]
+    /// The loop completed a word and the next begins another run: of paid
+    /// blocks, or in a realm seeded to run one instruction a run, the next.
     Ran,
 }
 
 /// Whether the turn's string constants answer as `constant_string` would,
 /// without refreshing them.
-fn state_strings_current(realm: &Realm) -> bool {
+pub(super) fn state_strings_current(realm: &Realm) -> bool {
     realm.fuel_version() >= 6
         && !realm.seeded(counts::Seed::ConstantStrings)
         && !realm.constant_strings_stale

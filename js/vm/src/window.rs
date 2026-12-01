@@ -15,6 +15,18 @@ use super::*;
 use exact_js_vm_api::bytecode::Op;
 
 impl Realm {
+    /// The realm's charge less its registers' and its frames', the two
+    /// terms a call or a return moves: `sum` where it holds one, or the
+    /// charge summed now and kept there. A development build holds a kept
+    /// sum to the charge summed again at every asking.
+    #[inline(always)]
+    pub(super) fn charge_less_windows(&self, sum: &mut Option<usize>) -> usize {
+        let moving = 8 * self.regs.len() + 48 * self.frames.len();
+        let other = *sum.get_or_insert_with(|| self.charged().saturating_sub(moving));
+        debug_assert_eq!(other.saturating_add(moving), self.charged());
+        other
+    }
+
     /// Completes the running frame's `inst` if it is a call or a return
     /// this module takes, and answers whether it did. The frame's `pc` is
     /// already past it. It is a function of its own, so the loop that calls
@@ -27,7 +39,7 @@ impl Realm {
         boundary: usize,
     ) -> bool {
         match inst.op {
-            Op::Call | Op::CallMethod => self.window_call(p, inst),
+            Op::Call | Op::CallMethod => self.window_call(p, inst, &mut None),
             Op::Return => self.window_return(inst.args[0], boundary),
             _ => false,
         }
@@ -41,8 +53,15 @@ impl Realm {
     /// keeps its original arguments or has 4,096 registers or more (whose
     /// frame is paid for in fuel), a stack at its limit, and a reservation
     /// that would collect or be refused.
+    /// `sum` is the realm's charge less its registers' and its frames'
+    /// where a run of paid blocks has asked it (`charge_less_windows`).
     #[inline(always)]
-    fn window_call(&mut self, p: &verify::Program, inst: verify::Instruction) -> bool {
+    pub(super) fn window_call(
+        &mut self,
+        p: &verify::Program,
+        inst: verify::Instruction,
+        sum: &mut Option<usize>,
+    ) -> bool {
         let [a, b, c, d, e] = inst.args;
         let frame = self.frames.last().unwrap();
         let (base, caller) = (frame.base(), frame.func);
@@ -76,7 +95,16 @@ impl Realm {
         let end = (at + count).max(top);
         // What the frame asks of the heap: its registers past the file's
         // end and its record.
-        let wanted = self.charged().checked_add((end - top) * 8 + 48);
+        let other = self.charge_less_windows(sum);
+        let frames = self.frames.len();
+        let wanted = other.checked_add(8 * end + 48 * (frames + 1));
+        // Seeded: the sum is asked as it stood before the frame.
+        #[cfg(test)]
+        let wanted = if self.word_seed == 8 {
+            other.checked_add(8 * top + 48 * frames)
+        } else {
+            wanted
+        };
         let Some(wanted) = wanted.filter(|&v| {
             v <= self.state.limits.heap_bytes && v as u64 <= self.state.threshold && end < 1 << 31
         }) else {
@@ -128,20 +156,32 @@ impl Realm {
 
     /// A return to a caller in this run: the record leaves as `Realm::pop`
     /// takes it, with a constructor's receiver in place of a value that is
-    /// no object, and the value goes to the caller's register. It declines
-    /// the return that ends the run, and one a class's fields, a generator,
-    /// an async function, a delegation or a forwarding caller has more to
+    /// no object, and the value goes to the caller's register, through
+    /// every caller that forwards its callee's return, whose record leaves
+    /// too. It declines the return that ends the run, and one a class's
+    /// fields, a generator, an async function or a delegation has more to
     /// do for.
     #[inline(always)]
-    fn window_return(&mut self, a: u32, boundary: usize) -> bool {
+    pub(super) fn window_return(&mut self, a: u32, boundary: usize) -> bool {
         let depth = self.frames.len();
-        if depth < boundary + 2 || self.frames[depth - 2].forward_return() || self.special_return()
-        {
+        if depth < boundary + 2 || self.special_return() {
             return false;
+        }
+        // The frame the value goes to: the first below that does not
+        // forward its callee's return, which must be one of this run's.
+        let mut to = depth - 2;
+        while self.frames[to].forward_return() {
+            if to <= boundary {
+                return false;
+            }
+            to -= 1;
         }
         let base = self.frames[depth - 1].base();
         let value = self.constructor_result(self.regs[base + a as usize]);
-        let dest = self.pop().dest;
+        let mut dest = self.pop().dest;
+        while self.frames.len() > to + 1 {
+            dest = self.pop().dest;
+        }
         // Seeded: the value stays out of the caller's register.
         #[cfg(test)]
         let dest = if self.window_seed == 3 {
@@ -150,7 +190,7 @@ impl Realm {
             dest
         };
         if dest != call::DISCARD {
-            let to = self.frames[depth - 2].base();
+            let to = self.frames[to].base();
             self.regs[to + dest as usize] = value;
         }
         true

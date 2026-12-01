@@ -404,6 +404,11 @@ fn counts(job: &str, warmups: usize) {
             bytecode::Op::decode(byte as u8).map_or(format!("op{byte}"), |o| format!("{o:?}"));
         println!("general,{name},{}", n.get());
     }
+    for (byte, n) in c.paid_left.iter().enumerate().filter(|(_, n)| n.get() > 0) {
+        let name =
+            bytecode::Op::decode(byte as u8).map_or(format!("op{byte}"), |o| format!("{o:?}"));
+        println!("left,{name},{}", n.get());
+    }
     for (name, n) in exact_js_vm::CALLS.iter().zip(&c.calls) {
         println!("call,{name},{}", n.get());
     }
@@ -421,6 +426,12 @@ fn counts(job: &str, warmups: usize) {
         ("fused instructions", c.fused.get()),
         ("frames", c.frames.get()),
         ("inline reads", c.inline_reads.get()),
+        ("paid instructions", c.paid.get()),
+        ("paid calls", c.paid_calls.get()),
+        ("paid returns", c.paid_returns.get()),
+        ("paid reads", c.paid_reads.get()),
+        ("paid stores", c.paid_stores.get()),
+        ("paid general", c.paid_general.get()),
         (
             "cache hits",
             ic_after.monomorphic_hits + ic_after.polymorphic_hits + ic_after.megamorphic_hits

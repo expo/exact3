@@ -25,7 +25,10 @@ opcode! {
     BitOr => BIT_OR, BitXor => BIT_XOR, Shl => SHL, Shr => SHR, UShr => USHR,
     CoreGlobal => CORE_GLOBAL, GetElem => GET_ELEM, TypeOf => TYPE_OF,
     ArgumentCount => ARGUMENT_COUNT, LazyArrayLen => LAZY_ARRAY_LEN,
-    Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE
+    Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE,
+    GetProp => GET_PROP, SetProp => SET_PROP, Call => CALL, Return => RETURN,
+    CallMethod => CALL_METHOD, StoreCell => STORE_CELL, IsForwardingThunk => IS_FORWARDING_THUNK,
+    SetElem => SET_ELEM
 }
 /// Fused words. One dispatch completes the instruction at the word's index
 /// and the one or two that follow it, each exactly as its own word would:
@@ -162,31 +165,14 @@ pub(super) struct Word(u64);
 pub(super) struct Cell {
     pub word: Word,
     pub charge: u32,
-    /// Whether a run of paid blocks begins here: the head of a loop each of
-    /// whose words `Word::step` has an arm for. It decides only which path
-    /// runs the words; every path leaves the same fuel.
-    pub pays: bool,
 }
 
 impl Cell {
     /// The cells of `words`, whose instructions are `code`.
     pub(super) fn charged(code: &[Instruction], words: Vec<Word>) -> Vec<Self> {
-        // For each index, how many words before it `step` has no arm for,
-        // a word after a fused one counted as part of it.
-        let mut other = Vec::with_capacity(words.len() + 1);
-        other.push(0u32);
-        for (i, word) in words.iter().enumerate() {
-            let fused = |w: &Word| (FUSED..REDUCTION).contains(&w.opcode());
-            let stepped = word.stepped() || i.checked_sub(1).is_some_and(|b| fused(&words[b]));
-            other.push(other[i] + u32::from(!stepped));
-        }
         let mut cells: Vec<Self> = words
             .into_iter()
-            .map(|word| Self {
-                word,
-                charge: 1,
-                pays: false,
-            })
+            .map(|word| Self { word, charge: 1 })
             .collect();
         for i in (0..cells.len().saturating_sub(1)).rev() {
             if !matches!(
@@ -194,16 +180,6 @@ impl Cell {
                 Op::Jump | Op::JumpIfTrue | Op::JumpIfFalse | Op::Return | Op::Throw
             ) {
                 cells[i].charge = cells[i + 1].charge + 1;
-            }
-        }
-        for (i, inst) in code.iter().enumerate() {
-            let head = match inst.op {
-                Op::Jump => inst.args[0] as usize,
-                Op::JumpIfTrue | Op::JumpIfFalse => inst.args[1] as usize,
-                _ => continue,
-            };
-            if head <= i && other[head] == other[i + 1] {
-                cells[head].pays = true;
             }
         }
         cells
@@ -1106,6 +1082,8 @@ mod tests {
     }
 }
 
+#[path = "arms.rs"]
+mod arms;
 #[path = "words.rs"]
 mod words;
 pub(super) use words::{Paid, Registers};

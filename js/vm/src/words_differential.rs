@@ -402,7 +402,8 @@ fn programs(drawn_count: usize, iterations: usize) -> Vec<Program> {
 /// reads every program: one of each kind, and every loop that holds a call
 /// or a property site.
 fn read_at_every_limit(name: &str) -> bool {
-    name.starts_with("loop-") || ["drawn-9", "kernel-poly", "kernel-catch", "hosted"].contains(&name)
+    name.starts_with("loop-")
+        || ["drawn-9", "kernel-poly", "kernel-catch", "hosted"].contains(&name)
 }
 
 const PICKS: usize = 4;
@@ -762,8 +763,8 @@ fn every_build_computes_the_pinned_readings() {
 
 /// The readings hold where a block is charged, where a jump lands and what
 /// a word that leaves its block gives back: under each seeded defect of
-/// the paid blocks (`Realm::word_seed`) the kernels whose loops are marked
-/// compute others at some fuel budget, every budget being read.
+/// the paid blocks (`Realm::word_seed`, 1 to 3) these kernels compute
+/// others at some fuel budget, every budget being read.
 #[test]
 fn seeded_defects_of_the_paid_blocks_compute_other_readings() {
     if stressed() {
@@ -784,6 +785,38 @@ fn seeded_defects_of_the_paid_blocks_compute_other_readings() {
         eprintln!("seed {seed}: {moved:?} compute other readings");
         assert!(!moved.is_empty(), "seed {seed}");
     }
+}
+
+/// The readings hold what a call gives back and what it and a return take,
+/// a read's and a store's surcharge, and the charge a call asks after a
+/// constructor's record has left: under each seeded defect of the arms that
+/// hold the realm (`Realm::word_seed` from 4) the loops that hold calls and
+/// property sites compute others, every limit being read.
+#[test]
+fn seeded_defects_of_the_realm_arms_compute_other_readings() {
+    if stressed() {
+        return;
+    }
+    let programs = loop_cases::programs(&[3]);
+    let sound = transcripts(&programs, 0, true);
+    let mut unmoved = vec![];
+    for seed in 4..=8 {
+        let seeded = transcripts(&programs, seed, true);
+        let moved: Vec<&str> = programs
+            .iter()
+            .zip(sound.iter().zip(&seeded))
+            .filter(|(_, (a, b))| a != b)
+            .map(|(p, _)| p.name.as_str())
+            .collect();
+        eprintln!("realm seed {seed}: {moved:?} compute other readings");
+        if moved.is_empty() {
+            unmoved.push(seed);
+        }
+    }
+    assert!(
+        unmoved.is_empty(),
+        "realm seeds {unmoved:?} move no reading"
+    );
 }
 
 /// Kernels with a loop each of whose words the paid blocks run, the last
