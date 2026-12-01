@@ -3068,7 +3068,7 @@ check = "cargo test -p exact-js-conformance --test sdk_matrix platform_units"
 seeded = "cargo test -p exact-js-conformance --test sdk_matrix an_adapter_that_changes_what_it_forwards_is_refused"
 interface = "js/vm-api/src/platform.rs"
 ceiling = 896
-grow = [[1387, "Events and abort signals, streams and requests are adapters, and fetch and socket carry streamed and byte bodies, cancellation and events."], [348, "The text path of a fetch and the socket of handler attributes are adapters apart from the ones that hold a body in every form and dispatch events, so a program links the one it names."]]
+grow = [[1387, "Events and abort signals, streams and requests are adapters, and fetch and socket carry streamed and byte bodies, cancellation and events."], [348, "The text path of a fetch and the socket of handler attributes are adapters apart from the ones that hold a body in every form and dispatch events, so a program links the one it names."], [19, "The text path refuses by name the readers it does not hold, and a receive completed with null retires its socket."]]
 
 [[piece]]
 path = "gpu/census"

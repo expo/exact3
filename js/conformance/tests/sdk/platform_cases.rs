@@ -130,7 +130,7 @@ pub fn named_refusals() {
         (
             "signal",
             r#"await fetch("https://fixture.invalid/", {signal: {aborted: true}});"#,
-            "Expected signal to be an instance of AbortSignal",
+            "fetch with a signal needs exact:bodies",
         ),
         (
             "redirect",
@@ -175,7 +175,7 @@ pub fn named_refusals() {
         (
             "stream",
             r#"(await fetch("https://fixture.invalid/")).body;"#,
-            "A body stream needs exact:streams: grant BuiltinUnit::Streams",
+            "Response.body needs exact:bodies",
         ),
         (
             "console",
@@ -419,21 +419,21 @@ pub fn adapter_seeds() {
     for (case, module, anchor, replacement) in [
         (
             "fetch",
-            "exact:fetch",
-            "request(transfer.id, method, url, [...headers],",
-            "request(transfer.id, method, url, [],",
+            "exact:fetch-text",
+            "request(id, method, url, [...headers], body);",
+            "request(id, method, url, [], body);",
         ),
         (
             "fetch",
-            "exact:fetch",
-            "body === null ? null : hooks !== undefined ? true : body.kind === 1 ? body.text : body.buffer);",
-            "null);",
+            "exact:fetch-text",
+            "request(id, method, url, [...headers], body);",
+            "request(id, method, url, [...headers], null);",
         ),
         (
             "fetch",
-            "exact:fetch",
-            "new URL(String(input)).href : base.url;",
-            "String(input) : base.url;",
+            "exact:fetch-text",
+            "const url = new URL(String(input)).href;",
+            "const url = String(input);",
         ),
         (
             "console",
@@ -450,8 +450,8 @@ pub fn adapter_seeds() {
         (
             "socket",
             "exact:socket",
-            "else send(this.#id, String(message));",
-            "else send(this.#id, String(message).slice(1));",
+            "send(this.#id, String(message));",
+            "send(this.#id, String(message).slice(1));",
         ),
         (
             "socket",
@@ -462,8 +462,8 @@ pub fn adapter_seeds() {
         (
             "socket-idle",
             "exact:socket",
-            "            this.#listen();\n            this.dispatchEvent(new Event(\"open\"));",
-            "            this.dispatchEvent(new Event(\"open\"));",
+            "            for (;;) {\n                const data = await receive(this.#id);",
+            "            for (; this.#id < 0; ) {\n                const data = await receive(this.#id);",
         ),
     ] {
         let found = cases.case.iter().find(|c| c.name == case).unwrap();

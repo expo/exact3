@@ -187,9 +187,14 @@ pub enum Operation {
     /// any length; a record of a numeric `code` and a `reason` when the
     /// server closed it; or null once the socket is over. One receive is
     /// outstanding at a time, and a frame that arrives with none
-    /// outstanding waits for the next. A failure completion, null while
-    /// the program has not closed, or any other value is a connection
-    /// lost: the program is told of an error and an unclean close.
+    /// outstanding waits for the next. Null retires the request and tells
+    /// the program nothing: the host sends it after the program's close,
+    /// or for a socket it ends with nothing more to deliver to the session
+    /// about it, and the module stops listening. A host that has lost a
+    /// connection says so with a failure completion: the program is told
+    /// of an error and an unclean close. Any other value is no frame: the
+    /// module sends `SocketClose` with code 1002 and tells the program
+    /// the same.
     SocketReceive = 263,
     /// A fetch identity and a mode, sent after the head was delivered.
     /// Mode 0: the completion is every byte of the response body that has

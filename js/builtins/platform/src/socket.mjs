@@ -94,18 +94,22 @@ class WebSocket {
                     if (this.#state === 1) emit(this, "message", { data });
                     continue;
                 }
-                // Null once the program's own close has finished: its
-                // completion says so. The server's close is a record of
-                // code and reason.
-                if (data === null && this.#state === 2) return;
-                if (typeof data?.code === "number") {
+                // Null once the socket is over. The program's own close has
+                // finished, and its completion says so; or the host has
+                // retired the socket with nothing to tell, and nothing is told.
+                if (data === null) {
+                    if (this.#state === 1) this.#state = 3;
+                    return;
+                }
+                // The server's close is a record of code and reason.
+                if (typeof data.code === "number") {
                     this.#state = 3;
                     return emit(this, "close", { code: data.code, reason: data.reason, wasClean: true });
                 }
                 // A binary frame is refused by name, and the socket goes
                 // on listening. Anything else is a connection lost.
-                if (data?.byteLength === undefined) {
-                    if (data !== null) close(this.#id, 1002, "");
+                if (data.byteLength === undefined) {
+                    close(this.#id, 1002, "");
                     throw new TypeError("The host sent no frame");
                 }
                 if (this.#state === 1) report(new TypeError('A binary frame: set binaryType = "arraybuffer" to take one'));

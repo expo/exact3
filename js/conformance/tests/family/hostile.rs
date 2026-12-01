@@ -121,11 +121,12 @@ const DEMANDS: &[&str] = &[
 /// What a cancel answers: only text is a failure the transfer ended in.
 const CANCELLED: &[&str] = &["7", r#"{"a":1}"#, "true", "null", r#""failed first""#];
 
-/// What a receive is completed with beside a frame or a close.
+/// What a receive is completed with beside a frame or a close. Null is not
+/// among them: it retires an open socket and tells the program nothing, so
+/// a host sends it only where nothing more of the session follows.
 const FRAMES: &[&str] = &[
     "7",
     "true",
-    "null",
     r#"{"undefined":true}"#,
     r#"{"a":1}"#,
     r#"{"code":"x"}"#,

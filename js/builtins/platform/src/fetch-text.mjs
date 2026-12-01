@@ -7,7 +7,7 @@ const STANDARD = ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"];
 const OPTIONS = [
     ["redirect", "follow"], ["credentials", "same-origin"], ["mode", "cors"], ["cache", "default"],
     ["keepalive", false], ["integrity", ""], ["referrer", "about:client"], ["referrerPolicy", ""],
-    ["priority", "auto"], ["window", null],
+    ["priority", "auto"], ["window", null], ["duplex", "half"],
 ];
 // This module is the text path: a fetch that sends text, and a response
 // read whole as text. A signal, a body that is bytes or a stream, a clone
@@ -67,6 +67,16 @@ class Response {
         throw new TypeError("terminated: the host answered a read with no text");
     }
     async json() { return JSON.parse(await this.text()); }
+}
+
+// The readers this module does not hold, each refused by name: reached
+// only by a name the build could not read.
+for (const [name, fix] of [
+    ["arrayBuffer", MORE], ["bytes", MORE], ["clone", MORE],
+    ["blob", " is not offered: read arrayBuffer() or bytes()"],
+    ["formData", " is not offered: read text() and parse it"],
+]) {
+    Response.prototype[name] = function () { throw new TypeError("Response." + name + fix); };
 }
 
 // An option read by a name the build does not see as a member: a member

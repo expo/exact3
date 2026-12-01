@@ -126,16 +126,21 @@ class WebSocket extends EventTarget {
         apply(then, receive(this.#id), [frame => {
             if (this.#state === 3) return;
             if (typeof frame !== "string" && tag(frame) !== "[object ArrayBuffer]") {
-                // Null once the program's own close has finished: its
-                // completion says so. The server's close is a record of
-                // code and reason. Anything else is a connection lost.
-                if (frame === null && this.#state === 2) return;
-                if (frame !== null && typeof frame === "object" && typeof frame.code === "number") {
+                // Null once the socket is over. The program's own close has
+                // finished, and its completion says so; or the host has
+                // retired the socket with nothing to tell, and nothing is
+                // told. The server's close is a record of code and reason.
+                // Anything else is a connection lost.
+                if (frame === null) {
+                    if (this.#state === 1) this.#state = 3;
+                    return;
+                }
+                if (typeof frame === "object" && typeof frame.code === "number") {
                     this.#state = 3;
                     this.dispatchEvent(new CloseEvent("close", { code: frame.code, reason: frame.reason, wasClean: true }));
                     return;
                 }
-                if (frame !== null) close(this.#id, 1002, "");
+                close(this.#id, 1002, "");
                 return this.#fail(new TypeError("The host answered a receive with no frame"));
             }
             // A frame that arrives after the program began to close is dropped.
