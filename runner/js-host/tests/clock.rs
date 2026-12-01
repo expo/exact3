@@ -3,6 +3,7 @@
 //! and steps.
 mod support;
 use exact_js_vm_api::{CallOutcome, Failure, JsRealm, Limits, SessionInput, Shape};
+use exact_runner::Outcome;
 use exact_runner_js_host::{Bounds, Clocked, ModuleTurns, Work};
 use support::*;
 
@@ -99,4 +100,30 @@ fn the_clock_record_carries_the_turn_each_time_belongs_to() {
     // Turn 0 evaluates the module, turn 1 starts the call.
     assert_eq!(early, [clocked(0, 0), clocked(3, 10)]);
     assert_eq!(late, [clocked(0, 0), clocked(2, 10)]);
+}
+
+#[test]
+fn timers_due_together_fire_in_the_order_set_whatever_arrives_first() {
+    let (mut turns, tokens) = started(
+        r#"return await new Promise(resolve => {
+            const seen = [];
+            const log = x => { seen.push(x); if (seen.length === 2) resolve(seen.join()); };
+            setTimeout(log, 10, "a");
+            setTimeout(log, 10, "b");
+        });"#,
+    );
+    let [a, b] = tokens[..] else {
+        panic!("{tokens:?}")
+    };
+    let fired = Outcome::Storage(Vec::new());
+    turns.host.arrived(10, b, fired.clone()).unwrap();
+    let early = turns.step();
+    turns.host.arrived(10, a, fired).unwrap();
+    let mut answer = settle(&mut turns);
+    if let Some(turn) = early {
+        if let Some((_, settled)) = turn.settled.first() {
+            answer = text(settled);
+        }
+    }
+    assert_eq!(answer, "a,b");
 }

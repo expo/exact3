@@ -332,9 +332,13 @@ impl ModuleHost {
 
     /// The next completion to deliver, with the time its turn reads: the
     /// earliest by time (a timer's due time, a reply's arrival), then by the
-    /// order the host took it.
+    /// order the host took it. A timer waits while one set before it and
+    /// due no later is still with the runner, so timers due together fire
+    /// in the order they were set, whatever order they come back in.
     pub fn next(&mut self) -> Option<(i64, RequestId, Completion)> {
-        let ((time, _), ready) = self.ready.pop_first()?;
+        let key = self.first()?;
+        let ready = self.ready.remove(&key)?;
+        let (time, _) = key;
         if let Some((id, n)) = ready.frame {
             if let Some(socket) = self.sockets.get_mut(&id) {
                 socket.holding -= n;
@@ -345,8 +349,21 @@ impl ModuleHost {
 
     /// The completion `next` would give, without taking it.
     pub fn peek(&self) -> Option<(i64, RequestId)> {
-        let ((time, _), ready) = self.ready.first_key_value()?;
-        Some((*time, ready.request))
+        let key = self.first()?;
+        Some((key.0, self.ready.get(&key)?.request))
+    }
+
+    /// The key of the first completion that may be delivered.
+    fn first(&self) -> Option<(i64, u64)> {
+        let earliest = (self.held.values())
+            .filter_map(|held| match held {
+                Held::Timer { due, order, .. } => Some((*due, *order)),
+                _ => None,
+            })
+            .min();
+        (self.ready.iter())
+            .find(|(key, ready)| ready.timer.is_none() || earliest.is_none_or(|e| e > **key))
+            .map(|(key, _)| *key)
     }
 
     /// The tokens the host holds with the runner.
