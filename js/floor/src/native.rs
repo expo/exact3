@@ -664,8 +664,7 @@ pub unsafe fn rare(
             // The array itself where stepping it by index is what its
             // iterator would do; undefined otherwise.
             let (v, method) = (r!(y), r!(z));
-            let _ = method;
-            r!(a) = if is_kind(v, K_ARR) && vm.plain_array_iteration() {
+            r!(a) = if is_kind(v, K_ARR) && vm.plain_array_iteration(method) {
                 v
             } else {
                 UNDEF
@@ -843,6 +842,8 @@ impl Vm {
             peak_words: 0,
             vm_names: None,
             walked: 0,
+            iteration_ids: (0, 0),
+            iterator_proto_atom: u32::MAX,
             prim_protos: [UNDEF; 4],
             host: None,
             pending: vec![],
@@ -1044,8 +1045,36 @@ impl Vm {
     }
     /// Whether an array's iteration is the realm's own: nothing has
     /// replaced the method on the array prototype.
-    pub unsafe fn plain_array_iteration(&mut self) -> bool {
-        true
+    /// Whether an array with no own properties steps by index: the method
+    /// a read of its `@@iterator` would find is `Array.prototype`'s own
+    /// (or the built-in it answers by name), and that is plain.
+    pub unsafe fn array_iterates_plainly(&mut self, a: V) -> Option<bool> {
+        if *ptr(a) as u32 != self.array_shape {
+            return None;
+        }
+        let at = self.iterator_atom;
+        let method = match self.own(self.array_proto, at) {
+            Some((slot, attrs, _)) if attrs & A_ACCESSOR == 0 => *slot,
+            Some(_) => return None,
+            None => return None,
+        };
+        Some(self.plain_array_iteration(method))
+    }
+    pub unsafe fn plain_array_iteration(&mut self, method: V) -> bool {
+        if self.iteration_ids.0 == 0 {
+            self.iteration_ids = (carried(b"array.values"), carried(b"arrayIterator.next"));
+        }
+        let (values, next_id) = self.iteration_ids;
+        let builtin = |v: V, id: usize| is_kind(v, K_NATIVE) && as_int(*ptr(v).add(2)) as usize == id;
+        if !builtin(method, values) {
+            return false;
+        }
+        let proto = self.array_iterator_proto();
+        let next = self.next_atom;
+        match self.own(proto, next) {
+            Some((slot, attrs, _)) if attrs & A_ACCESSOR == 0 => builtin(*slot, next_id),
+            _ => false,
+        }
     }
     /// The closure of an export, made once.
     pub unsafe fn export(&mut self, name: &str) -> Option<V> {

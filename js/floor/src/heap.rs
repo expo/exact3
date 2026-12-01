@@ -289,6 +289,11 @@ pub struct Vm {
     pub work: std::cell::Cell<u64>,
     pub peak_words: usize,
     pub walked: usize,
+    /// The built-ins an array's plain iteration is: `values` and the
+    /// array iterator's `next`, by their numbers; and the atom the array
+    /// iterator prototype is kept under.
+    pub iteration_ids: (usize, usize),
+    pub iterator_proto_atom: u32,
     /// The prototypes of numbers, booleans, BigInts and symbols, made when
     /// a program first names one.
     pub prim_protos: [V; 4],

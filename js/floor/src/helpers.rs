@@ -364,7 +364,10 @@ impl Vm {
     /// The prototype of array iterators, made once and kept with the
     /// error prototypes as a root.
     pub unsafe fn array_iterator_proto(&mut self) -> V {
-        let atom = self.atom(b"%ArrayIteratorPrototype%");
+        if self.iterator_proto_atom == u32::MAX {
+            self.iterator_proto_atom = self.atom(b"%ArrayIteratorPrototype%");
+        }
+        let atom = self.iterator_proto_atom;
         if let Some(&(_, v)) = self.error_protos.iter().find(|e| e.0 == atom) {
             return v;
         }

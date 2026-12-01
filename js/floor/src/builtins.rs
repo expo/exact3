@@ -713,14 +713,25 @@ unsafe fn copy_data(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
 unsafe fn iterator_record(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     vm.make_room(16)?;
     let from = arg(args, argc, 0);
-    if is_kind(from, K_ARR) {
+    let quick = if is_kind(from, K_ARR) {
+        vm.array_iterates_plainly(from)
+    } else {
+        None
+    };
+    let method = if quick == Some(true) {
+        UNDEF
+    } else {
+        vm.get(from, vm.iterator_atom)?
+    };
+    if is_kind(*args, K_ARR) && (quick == Some(true) || vm.plain_array_iteration(method)) {
+        // The array stepped by index, as its own iterator would step it.
+        vm.make_room(16)?;
         let r = vm.new_slots(3);
         *ptr(r).add(2) = *args;
         *ptr(r).add(3) = int(0);
         *ptr(r).add(4) = FALSE;
         return Ok(r);
     }
-    let method = vm.get(from, vm.iterator_atom)?;
     let iterator = vm.call(method, *args, &[])?;
     if !is_obj(iterator) {
         return Err(vm.type_error("an iterator that is not an object"));

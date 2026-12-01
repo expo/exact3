@@ -53,7 +53,22 @@ pub unsafe fn entries(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
 /// Every item an iterable gives: an array's elements, a string's code
 /// points, or what its iterator steps through.
 pub unsafe fn iterate_all(vm: &mut Vm, from: V) -> Run<Vec<V>> {
-    if is_kind(from, K_ARR) {
+    let mut from = from;
+    let quick = if is_kind(from, K_ARR) {
+        vm.array_iterates_plainly(from)
+    } else {
+        None
+    };
+    let plain = quick.unwrap_or(false) || quick.is_none() && is_kind(from, K_ARR) && {
+        // The read may collect: the array is held where the collector
+        // finds it.
+        vm.scratch.push(from);
+        let method = vm.get(from, vm.iterator_atom);
+        from = vm.scratch.pop().unwrap();
+        let method = method?;
+        vm.plain_array_iteration(method)
+    };
+    if plain {
         return Ok((0..vm.array_len(from))
             .map(|i| match vm.array_get(from, i) {
                 HOLE => UNDEF,
