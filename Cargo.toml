@@ -99,7 +99,6 @@ members = [
     "js/bridge/build",
     "js/conformance",
     "js/bench",
-    "js/floor",
     "js/test262",
     "kernel",
     "location",

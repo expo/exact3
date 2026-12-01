@@ -1,0 +1,8 @@
+check = "cargo test --locked --release -p exact-js-vm --lib words_differential -- --include-ignored"
+
+gate = false
+
+package = "exact-js-vm"
+paths = ["js/vm", "js/vm-api", "js/compile", "js/syntax"]
+
+reason = "The words' judge in an optimized build, where a paid run is the table of handlers: the ordinary pass and the 123-program pass at their pins, the seeded defects that must compute other readings, and a million-turn loop in a one-mebibyte stack, in under a minute."

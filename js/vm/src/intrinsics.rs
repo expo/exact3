@@ -139,7 +139,7 @@ impl Realm {
         self.core_family(core::FAMILIES[0])?;
         Ok(())
     }
-    pub(super) fn core_family(&mut self, family: core::Family) -> Run<(V, V)> {
+    fn core_family(&mut self, family: core::Family) -> Run<(V, V)> {
         let name = family.constructor.as_bytes();
         let identity = V::builtin("global", name).ok_or_else(type_error)?;
         let key = u32::from(identity.core_id().ok_or_else(type_error)?);

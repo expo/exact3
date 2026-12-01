@@ -1,0 +1,8 @@
+check = "cargo test --locked -p exact-js-vm --lib words_differential::many_drawn_programs_compute_the_pinned_readings -- --ignored --exact"
+
+gate = false
+
+package = "exact-js-vm"
+paths = ["js/vm", "js/vm-api", "js/compile", "js/syntax"]
+
+reason = "The words' judge at width: 123 programs (96 drawn from the statement table, the kernels and the assembled host calls), each call live, restored and forked, at every fuel budget to one past its cost and at every heap limit where a reservation changes, folded into the pinned digest, in about seven minutes."
