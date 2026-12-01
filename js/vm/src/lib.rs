@@ -110,6 +110,7 @@ mod proxy;
 mod set_operations;
 mod verify;
 mod vm;
+mod window;
 mod wire;
 mod work;
 pub use bigint_provider::{BigIntMeter, BigIntOp, BigIntProvider};

@@ -13,7 +13,8 @@ pub(crate) enum Control {
 }
 /// One run of the loop: every instruction it completes, through branches,
 /// up to the one the general path takes; its value is that instruction, its
-/// function and the position it ends at. A build compiles this text once,
+/// function and the position it ends at, or nothing where the run ended by
+/// completing a call or a return (`window_step`) and another frame runs. A build compiles this text once,
 /// where it runs fastest or nests least (LLP 1189 E1). An optimized build
 /// expands it in `dispatch`: the loop's state is `dispatch`'s own, the
 /// program's constants are read in the arms that take one, and the
@@ -22,7 +23,7 @@ pub(crate) enum Control {
 /// the loop, so there it is the body of `span`, which has returned before
 /// that instruction runs: a native callback nests none of it.
 macro_rules! run_loop {
-    ($self:ident, $p:ident) => {{
+    ($self:ident, $p:ident, $boundary:expr) => {{
         let f = $self.frames.last().unwrap();
         let (func, base, closure, argc, upval_base) =
             (f.func, f.base(), f.closure, f.argc(), f.upval_base());
@@ -45,6 +46,15 @@ macro_rules! run_loop {
             && !$self.fused_late_copy;
         #[cfg(test)]
         let word_seed = $self.word_seed;
+        // A call of a closure and a return to a caller in this run complete
+        // in the loop (`window_step`) unless the realm is seeded to run its
+        // words another way or collects at every reservation, which the
+        // general path's frames do.
+        let windows = !$self.gc_stress;
+        #[cfg(debug_assertions)]
+        let windows = windows && $self.seeds == 0;
+        #[cfg(test)]
+        let windows = windows && !$self.general_loop;
         // From fuel schedule 7 a bitwise operator on numbers completes in
         // the span; earlier schedules keep the general path's reservations.
         let bitwise = $p.fuel_version >= 7;
@@ -315,15 +325,21 @@ macro_rules! run_loop {
                 $self.spend(entry - left)?;
             }
             $self.frames.last_mut().unwrap().pc = pc;
+            // A call or a return completed here leaves another frame
+            // running: the run ends with no instruction for the general
+            // path, and the next begins in that frame.
+            if windows && word.enters() && $self.window_step(&$p, word, $boundary) {
+                break None;
+            }
             if $self.store_hit(word, base, body.site_row)? || $self.add_hit(word, base)? {
                 continue;
             }
             let inst = body.unpack(word);
             #[cfg(debug_assertions)]
             counts::bump(&$self.state.counts.general[inst.op as usize], 1);
-            break inst;
+            break Some(inst);
         };
-        (inst, func, pc)
+        inst.map(|inst| (inst, func, pc))
     }};
 }
 impl Realm {
@@ -586,9 +602,12 @@ impl Realm {
         let p = self.program()?;
         loop {
             #[cfg(not(debug_assertions))]
-            let (inst, func, pc) = run_loop!(self, p);
+            let run = run_loop!(self, p, boundary);
             #[cfg(debug_assertions)]
-            let (inst, func, pc) = self.span(&p)?;
+            let run = self.span(&p, boundary)?;
+            let Some((inst, func, pc)) = run else {
+                continue;
+            };
             let scratch = self.roots.len();
             let step = self.execute(inst, host);
             self.roots.truncate(scratch);
@@ -650,8 +669,12 @@ impl Realm {
     /// it answers runs.
     #[cfg(debug_assertions)]
     #[inline(never)]
-    fn span(&mut self, p: &verify::Program) -> Run<(verify::Instruction, u32, u32)> {
-        Ok(run_loop!(self, p))
+    fn span(
+        &mut self,
+        p: &verify::Program,
+        boundary: usize,
+    ) -> Run<Option<(verify::Instruction, u32, u32)>> {
+        Ok(run_loop!(self, p, boundary))
     }
     fn special_return(&self) -> bool {
         let depth = self.frames.len();
