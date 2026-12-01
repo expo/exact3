@@ -188,7 +188,9 @@ struct Socket {
     open: Option<RequestId>,
     close: Option<RequestId>,
     receive: Option<RequestId>,
-    frames: VecDeque<Frame>,
+    /// What its stream brought that no receive has taken, each with the
+    /// time it arrived.
+    frames: VecDeque<(i64, Frame)>,
     /// The bytes of its text frames the host holds: waiting, or ready.
     holding: usize,
     /// The bytes staged on it since the last take of the work.

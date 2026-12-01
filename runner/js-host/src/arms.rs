@@ -393,12 +393,14 @@ impl ModuleHost {
             };
             let Some(refusal) = refusal else {
                 socket.holding += n;
-                socket.frames.push_back(Frame::Text(message.data));
+                socket.frames.push_back((now, Frame::Text(message.data)));
                 continue;
             };
             // Nothing more is taken from a stream whose frame was refused.
             let token = socket.token;
-            socket.frames.push_back(Frame::Refused(refusal.clone()));
+            socket
+                .frames
+                .push_back((now, Frame::Refused(refusal.clone())));
             self.stop(token, refusal);
             self.ended(now, id, None);
             return;
@@ -422,12 +424,13 @@ impl ModuleHost {
                 let message = format!("socket {id} closed before it opened");
                 done.push((open, failed(FailureKind::Refused, message)));
             }
-            (None, Some((kind, message))) => socket
-                .frames
-                .push_back(Frame::Refused(format!("{kind:?}: {message}"))),
+            (None, Some((kind, message))) => {
+                let why = format!("{kind:?}: {message}");
+                socket.frames.push_back((now, Frame::Refused(why)));
+            }
             (None, None) => {}
         }
-        socket.frames.push_back(Frame::End);
+        socket.frames.push_back((now, Frame::End));
         done.extend(close.map(|close| (close, Completion::Ok(HostValue::Undefined))));
         self.settled(token);
         for (request, completion) in done {
@@ -436,7 +439,8 @@ impl ModuleHost {
         self.pump(now, id);
     }
 
-    /// Socket `id`'s receive, answered with its next frame when one waits.
+    /// Socket `id`'s receive, answered with its next frame when one waits,
+    /// at the time the frame arrived, or at `now` if that is later.
     fn pump(&mut self, now: i64, id: u64) {
         let Some(socket) = self.sockets.get_mut(&id) else {
             return;
@@ -445,15 +449,17 @@ impl ModuleHost {
             return;
         };
         // The end stays for every receive after it.
-        let (completion, held) = match socket.frames.pop_front() {
-            None => return,
-            Some(Frame::Text(frame)) => {
+        let Some((at, frame)) = socket.frames.pop_front() else {
+            return;
+        };
+        let (completion, held) = match frame {
+            Frame::Text(frame) => {
                 let n = frame.len();
                 (Completion::Ok(HostValue::String(frame)), Some((id, n)))
             }
-            Some(Frame::Refused(why)) => (failed(FailureKind::Refused, why), None),
-            Some(Frame::End) => {
-                socket.frames.push_front(Frame::End);
+            Frame::Refused(why) => (failed(FailureKind::Refused, why), None),
+            Frame::End => {
+                socket.frames.push_front((at, Frame::End));
                 (Completion::Ok(HostValue::Null), None)
             }
         };
@@ -465,6 +471,6 @@ impl ModuleHost {
             timer: None,
             frame: held,
         };
-        self.ready.insert((now, self.taken), ready);
+        self.ready.insert((now.max(at), self.taken), ready);
     }
 }

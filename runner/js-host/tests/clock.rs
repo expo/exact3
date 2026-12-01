@@ -127,3 +127,19 @@ fn timers_due_together_fire_in_the_order_set_whatever_arrives_first() {
     }
     assert_eq!(answer, "a,b");
 }
+
+#[test]
+fn a_buffered_frame_is_delivered_at_its_own_arrival_time() {
+    let (mut turns, tokens) = started(
+        r#"return await new Promise(resolve => {
+            const socket = new WebSocket("wss://feed.test/live");
+            socket.onmessage = e => resolve(`${e.data} at ${Date.now()}`);
+        });"#,
+    );
+    turns
+        .host
+        .arrived(1, tokens[0], message("open", ""))
+        .unwrap();
+    turns.host.arrived(10, tokens[0], message("", "x")).unwrap();
+    assert_eq!(settle(&mut turns), "x at 10");
+}
