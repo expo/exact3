@@ -21,9 +21,12 @@ pub const FRESH: i32 = 3;
 
 /// `{ value, done }`, in room the caller has made.
 pub unsafe fn result(vm: &mut Vm, value: V, done: bool) -> V {
-    let root = vm.root_shape(vm.object_proto, K_OBJ, 2);
-    let with_value = vm.transition(root, vm.value_atom, 0);
-    let shape = vm.transition(with_value, vm.done_atom, 0);
+    if vm.result_shape == u32::MAX {
+        let root = vm.root_shape(vm.object_proto, K_OBJ, 2);
+        let with_value = vm.transition(root, vm.value_atom, 0);
+        vm.result_shape = vm.transition(with_value, vm.done_atom, 0);
+    }
+    let shape = vm.result_shape;
     let p = vm.alloc(4);
     *p = header(shape, K_OBJ, 0, 2);
     *p.add(1) = UNDEF;

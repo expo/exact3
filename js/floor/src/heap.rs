@@ -318,6 +318,9 @@ pub struct Vm {
     /// The shape a closure is made with, once one has been made; `u32::MAX`
     /// before.
     pub function_shape: u32,
+    /// The shape of `{ value, done }`, once one has been made; `u32::MAX`
+    /// before.
+    pub result_shape: u32,
     pub typeof_names: [V; 8],
     pub length_atom: u32,
     pub prototype_atom: u32,

@@ -279,7 +279,10 @@ impl Vm {
             let v = a.made[p as usize];
             *ptr(v) |= F_PROTO << 40;
             match which {
-                0 => self.object_proto = v,
+                0 => {
+                    self.object_proto = v;
+                    self.result_shape = u32::MAX;
+                }
                 1 => {
                     self.function_proto = v;
                     self.function_shape = u32::MAX;
