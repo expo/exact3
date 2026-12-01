@@ -4009,7 +4009,7 @@ seeded = "cargo test -p exact-sync-api seeded_"
 interface = "sync/api/src/lib.rs"
 # The owner's calls and the session of LLP 1203.000 §10: version 1's records, a port and a logic.
 ceiling = 1145
-grow = [[67, "A commit refused as busy is its own answer of the port, the owner and each session call, and recovery goes on with the owner that kept its authority"], [32, "A read of the view from a place in key order, through the logic, the owner and the session"]]
+grow = [[67, "A commit refused as busy is its own answer of the port, the owner and each session call, and recovery goes on with the owner that kept its authority"], [32, "A read of the view from a place in key order, through the logic, the owner and the session"], [132, "When a host asks its server: ask, wait or hold from the host's events with no clock, an idle wait, a retry delay that doubles to a cap and holds through saves, and one reading of an install's answer shared with the session"]]
 
 [[piece]]
 path = "sync/client"
@@ -4067,9 +4067,10 @@ check = "cargo test -p exact-sync-transport"
 # each named with the test that refuses it; no command applies them.
 seeded = "cargo test -p exact-sync-transport"
 interface = "sync/transport/src/lib.rs"
-# One exchange of a request's bytes for a reply's, and the development carriage
-# (LLP 1203.000 §5.10).
+# One exchange of a request's bytes for a reply's, the development carriage, and a
+# sender that keeps one request out on its own thread (LLP 1203.000 §5.10).
 ceiling = 159
+grow = [[61, "A sender that makes one exchange at a time on a thread of its own, gives a second request back, and ends its thread when dropped"]]
 
 [[piece]]
 path = "js/builtins/structured-clone"

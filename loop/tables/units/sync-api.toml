@@ -1,7 +1,7 @@
 check = "cargo test -p exact-sync-api"
-measured_ms = 156
-budget_ms = 400
-readings_ms = [154, 154, 156, 156, 154]
+measured_ms = 1274
+budget_ms = 2600
+readings_ms = [1201, 1274, 1252, 1150, 1163]
 gate = true
 package = "exact-sync-api"
-reason = "The owner and the session of LLP 1203.000 §10: version 1's records, a handle's two fields, an owner that hands its port back when an open is refused and is never cloned, and a session whose install calls the logic once and whose refusals leave its authority."
+reason = "The owner and the session of LLP 1203.000 §10: version 1's records, a handle's two fields, an owner that hands its port back when an open is refused and is never cloned, a session whose install calls the logic once and whose refusals leave its authority, and the pace of a host's exchanges (§5.10), whose four properties are walked over every sequence of up to six host events."

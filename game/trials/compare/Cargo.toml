@@ -12,6 +12,8 @@ exact-game-plant-life = { path = "../../fixtures/plant-life" }
 # native executor, on this machine's adapter.
 exact-game-render-core.workspace = true
 exact-game-mesh.workspace = true
+exact-game-3d.workspace = true
+exact-game-post.workspace = true
 exact-gpu-device.workspace = true
 exact-gpu-wgpu.workspace = true
 pollster.workspace = true

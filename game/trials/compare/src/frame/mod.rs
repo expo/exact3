@@ -6,14 +6,17 @@
 //! [`Mesh`] look, an instanced unlit box of the mesh producer, tinted by the hue
 //! exact2 colours it with, and the view's camera from the orbiting camera entity,
 //! with exact2's 60° vertical field of view. exact2 lights its cubes (one sun, an
-//! ambient environment, a tone pass); exact3 has no lit material, so its cubes are
+//! ambient environment, a tone pass); the standalone mesh trial draws its cubes
 //! unlit. [`gpu`] draws it through `Renderer::advance`, `Renderer::frame` and the
 //! native executor, and [`table`] reads both engines' readings.
 //!
 //! The three cells: every cube turning, the first one in a hundred turning, and
 //! none turning (the camera orbits in each), as exact2's example's modes are.
 
+mod clocks;
 pub mod gpu;
+mod lit;
+mod paired;
 pub mod table;
 
 use crate::cubes::{Cubes, CubesArgs, Orbit, Spin};
@@ -76,19 +79,32 @@ pub fn lens() -> Lens {
 pub const CUBE: ModelId = ModelId(0);
 
 /// The ported cubes, drawn.
-pub struct Drawn;
+pub type Drawn = DrawnCubes<false>;
 
-impl Game for Drawn {
+/// A uniform white box and a wider orbit qualify the paired instrument.
+pub struct DrawnCubes<const UNIFORM: bool, const LIT: bool = false>;
+
+impl<const UNIFORM: bool, const LIT: bool> Game for DrawnCubes<UNIFORM, LIT> {
     type Args = DrawnArgs;
 
     fn registration() -> Registration {
-        Cubes::registration()
-            .list(exact_game_mesh::list())
-            .list(exact_game_render_core::list())
+        let base = Cubes::registration().list(exact_game_render_core::list());
+        if LIT {
+            base.list(exact_game_3d::list())
+                .list(exact_game_post::tone_map_list())
+        } else {
+            base.list(exact_game_mesh::list())
+        }
     }
 
     fn setup(w: &mut World, args: &DrawnArgs) {
-        Cubes::setup(w, &args.cubes)
+        Cubes::setup(w, &args.cubes);
+        if UNIFORM {
+            w.query::<&mut Orbit>().for_each(|mut orbit| {
+                orbit.radius *= paired::ORBIT_SCALE;
+                orbit.height *= paired::ORBIT_SCALE;
+            });
+        }
     }
 
     fn tick(w: &mut World, input: &Input, args: &DrawnArgs) {
@@ -113,10 +129,14 @@ impl Game for Drawn {
     }
 
     fn present(w: &Read, p: &mut Present, _: &Settings) {
+        if LIT {
+            lit::present(w, p);
+            return;
+        }
         p.each::<Spin>(w, |entity, _, out| {
             out.look(Mesh {
                 model: CUBE,
-                tint: hue(entity.index),
+                tint: if UNIFORM { [255; 4] } else { hue(entity.index) },
             });
         });
     }

@@ -112,6 +112,34 @@ pub enum Installed<E> {
     Unavailable(Availability<E>),
 }
 
+pub(crate) enum InstallEffect {
+    Progress,
+    Idle,
+    Retry,
+    Stop(Stopped),
+}
+
+impl<E> Installed<E> {
+    pub(crate) fn effect(&self) -> InstallEffect {
+        match self {
+            Self::Installed | Self::Reopened => InstallEffect::Progress,
+            Self::NothingNew => InstallEffect::Idle,
+            Self::WrongPeer | Self::RefusedByServer(WRONG_PEER_REASON) => {
+                InstallEffect::Stop(Stopped::WrongPeer)
+            }
+            Self::CopiedStore => InstallEffect::Stop(Stopped::CopiedStore),
+            Self::NotAReply
+            | Self::RefusedByServer(_)
+            | Self::TooLarge
+            | Self::Busy
+            | Self::InvalidBatch(_)
+            | Self::StoreFailed(_)
+            | Self::Unsettled
+            | Self::Unavailable(_) => InstallEffect::Retry,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Settlement<E> {
     Write(Written<E>),
@@ -434,6 +462,14 @@ impl<C: Core, P: Port> Session<C, P> {
     ///
     /// Without a certified owner, returns `Unavailable` without calling the port.
     pub fn install(&mut self, reply: &[u8]) -> Installed<P::Error> {
+        let installed = self.install_reply(reply);
+        if let InstallEffect::Stop(reason) = installed.effect() {
+            self.stop(reason);
+        }
+        installed
+    }
+
+    fn install_reply(&mut self, reply: &[u8]) -> Installed<P::Error> {
         let Some(owner) = self.begin_call() else {
             return Installed::Unavailable(self.availability());
         };
@@ -445,20 +481,9 @@ impl<C: Core, P: Port> Session<C, P> {
             Err(CallError::Refused(reason)) => match reason {
                 NotInstalled::NothingNew => Installed::NothingNew,
                 NotInstalled::NotAReply => Installed::NotAReply,
-                NotInstalled::WrongPeer => {
-                    self.stop(Stopped::WrongPeer);
-                    Installed::WrongPeer
-                }
-                NotInstalled::CopiedStore => {
-                    self.stop(Stopped::CopiedStore);
-                    Installed::CopiedStore
-                }
-                NotInstalled::RefusedByServer(reason) => {
-                    if reason == WRONG_PEER_REASON {
-                        self.stop(Stopped::WrongPeer);
-                    }
-                    Installed::RefusedByServer(reason)
-                }
+                NotInstalled::WrongPeer => Installed::WrongPeer,
+                NotInstalled::CopiedStore => Installed::CopiedStore,
+                NotInstalled::RefusedByServer(reason) => Installed::RefusedByServer(reason),
             },
             Err(CallError::TooLarge) => Installed::TooLarge,
             Err(CallError::Busy) => Installed::Busy,

@@ -44,6 +44,7 @@ artifact() {
 build() {
 	toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$EXACT2/rust-toolchain.toml")
 	mkdir -p "$harness/.cargo" "$harness/cubes"
+	python3 "$here/exact2/renderer_access.py" "$EXACT2/game/render" "$harness/render"
 	# exact2's game workspace builds with these flags (its .cargo/config.toml).
 	cat >"$harness/.cargo/config.toml" <<-EOF
 		[build]
@@ -64,7 +65,7 @@ build() {
 
 		[dependencies]
 		exact-game = { path = "$EXACT2/game/engine" }
-		exact-game-render = { path = "$EXACT2/game/render" }
+		exact-game-render = { path = "render" }
 		exact-gpu = { path = "$EXACT2/gpu" }
 		cubes_logic = { path = "cubes", package = "compare-cubes-logic" }
 
@@ -84,6 +85,7 @@ build() {
 
 		[workspace]
 		members = ["cubes"]
+		exclude = ["render"]
 	EOF
 	cat >"$harness/cubes/Cargo.toml" <<-EOF
 		[package]

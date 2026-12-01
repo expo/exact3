@@ -10,6 +10,10 @@
 
 #![forbid(unsafe_code)]
 
+mod sender;
+
+pub use sender::Sender;
+
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpStream},

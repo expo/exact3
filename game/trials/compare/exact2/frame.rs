@@ -25,12 +25,14 @@
 //! `one-percent` turns the first n/100 cubes and `still` none, as the example's
 //! modes do; the camera orbits in every cell.
 
+mod paired_draw;
+
 use cubes_logic::{Cubes, CubesArgs, Orbit, Spin};
 use exact_game::{
     math, Actions, Clock, Game, Input, Present, Resource, SceneSamples, Sim, Transform, Value,
     Vec3, World, PAGE,
 };
-use exact_game_render::{Feed, Renderer};
+use exact_game_render::{Feed, FrameRenderer};
 use exact_gpu::{fixture, wgpu};
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -90,23 +92,9 @@ impl Game for Turning {
     }
 }
 
-/// This thread's CPU time in nanoseconds.
-#[cfg(target_os = "macos")]
-fn cpu() -> u64 {
-    extern "C" {
-        fn clock_gettime_nsec_np(clock: u32) -> u64;
-    }
-    const CLOCK_THREAD_CPUTIME_ID: u32 = 16;
-    // SAFETY: a libSystem function that takes a clock id by value and returns a
-    // count of nanoseconds; it reads and writes no memory of this program's.
-    unsafe { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) }
-}
-
-/// Elsewhere this reading is not taken.
-#[cfg(not(target_os = "macos"))]
-fn cpu() -> u64 {
-    0
-}
+#[path = "../src/frame/clocks.rs"]
+mod clocks;
+use clocks::cpu;
 
 fn line(name: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) {
     let values: Vec<String> = values.into_iter().map(|v| v.to_string()).collect();
@@ -114,11 +102,11 @@ fn line(name: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) {
 }
 
 /// A scene, its renderer and its target on this machine's adapter.
-struct Scene {
+struct Scene<const ASSETS: bool = true> {
     gpu: exact_gpu::Gpu,
     sim: Sim<Turning>,
     feed: Feed,
-    renderer: Renderer,
+    renderer: FrameRenderer<ASSETS>,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     size: (u32, u32),
@@ -127,8 +115,8 @@ struct Scene {
     generations: Vec<u64>,
 }
 
-impl Scene {
-    fn new(n: u32, moving: Option<u64>, samples: SceneSamples, size: (u32, u32)) -> Scene {
+impl<const ASSETS: bool> Scene<ASSETS> {
+    fn new(n: u32, moving: Option<u64>, samples: SceneSamples, size: (u32, u32)) -> Self {
         let gpu = fixture::device().expect("this machine has an adapter");
         eprintln!("adapter: {:?}", gpu.adapter.get_info());
         let mut sim = Sim::<Turning>::new(CubesArgs { n, scene: 0 }).expect("the game starts");
@@ -136,7 +124,7 @@ impl Scene {
             sim.world_mut().insert_resource(Still { moving });
         }
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let renderer = Renderer::with_samples(&gpu.device, &gpu.queue, format, samples);
+        let renderer = FrameRenderer::with_samples(&gpu.device, &gpu.queue, format, samples);
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("cubes"),
             size: wgpu::Extent3d {
@@ -236,7 +224,7 @@ fn moving(n: u32, cell: &str) -> Option<u64> {
 
 /// One cell: the readings of each measured frame after the warm-up.
 fn frames(n: u32, cell: &str) {
-    let mut scene = Scene::new(n, moving(n, cell), SceneSamples::Four, SIZE);
+    let mut scene = Scene::<true>::new(n, moving(n, cell), SceneSamples::Four, SIZE);
     let mut rows = Vec::new();
     for i in 0..WARM + MEASURED {
         let (times, draws) = scene.frame(None);
@@ -260,7 +248,7 @@ fn frames(n: u32, cell: &str) {
 /// The frame after 600 ticks at the last tick's poses, at one sample a pixel so
 /// a pixel is covered when its centre is, written to `file` as RGBA bytes.
 fn coverage(n: u32, file: &str, size: (u32, u32)) {
-    let mut scene = Scene::new(n, None, SceneSamples::One, size);
+    let mut scene = Scene::<true>::new(n, None, SceneSamples::One, size);
     for _ in 0..600 {
         scene.frame(Some(1.0));
     }
@@ -274,6 +262,12 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let number = |i: usize| -> u32 { args[i].parse().expect("a count") };
     match args.first().map(String::as_str) {
+        Some(verb @ ("draw-probe" | "draw-samples" | "draw-split")) => {
+            if let Err(error) = paired_draw::cell(number(1), &args[2], verb) {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
         Some("frame") => frames(number(1), &args[2]),
         Some("coverage") => {
             let size = match args.len() {

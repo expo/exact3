@@ -78,3 +78,54 @@ diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
  /// One exchange with a server: a request's bytes out, the reply's bytes back.
  /// An error means no reply arrived whole. The caller may ask its door for request
 # END AllowsOversizeHeaders
+
+# Run cargo test --offline --locked -p exact-sync-transport --test sender <test> -- --exact.
+
+# BEGIN AcceptsSecondRequest a_second_request_is_returned_until_the_first_exchange_finishes
+diff --git a/sync/transport/src/sender.rs b/sync/transport/src/sender.rs
+--- a/sync/transport/src/sender.rs
++++ b/sync/transport/src/sender.rs
+@@ -52,9 +52,7 @@
+     /// Hand one request to the thread. While one is out, a second is given back.
+     /// The next request can be handed over as soon as the completion runs.
+     pub fn send(&self, request: Vec<u8>) -> Result<(), Vec<u8>> {
+-        if self.busy.swap(true, Ordering::Relaxed) {
+-            return Err(request);
+-        }
++        self.busy.store(true, Ordering::Relaxed);
+         self.requests
+             .as_ref()
+             .expect("sender owns the request channel")
+# END AcceptsSecondRequest
+
+# BEGIN DetachesWorkerOnDrop dropping_a_busy_sender_finishes_the_exchange_and_callback
+diff --git a/sync/transport/src/sender.rs b/sync/transport/src/sender.rs
+--- a/sync/transport/src/sender.rs
++++ b/sync/transport/src/sender.rs
+@@ -67,7 +67,7 @@
+     fn drop(&mut self) {
+         drop(self.requests.take());
+         if let Some(worker) = self.worker.take() {
+-            let _ = worker.join();
++            drop(worker);
+         }
+     }
+ }
+# END DetachesWorkerOnDrop
+
+# BEGIN DropsExchangeErrors exchange_errors_reach_done
+diff --git a/sync/transport/src/sender.rs b/sync/transport/src/sender.rs
+--- a/sync/transport/src/sender.rs
++++ b/sync/transport/src/sender.rs
+@@ -39,7 +39,9 @@
+                     let result = exchange.exchange(&request);
+                     // The exchange is finished when its result can wake the host.
+                     exchanging.store(false, Ordering::Relaxed);
+-                    done(result);
++                    if result.is_ok() {
++                        done(result);
++                    }
+                 }
+             })?;
+         Ok(Self {
+# END DropsExchangeErrors

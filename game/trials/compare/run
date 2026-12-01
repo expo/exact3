@@ -19,6 +19,8 @@
 # - played-day: the largest smooth-growth day, once after the other readings.
 # - report: the tables, with each margin met or missed.
 #
+# The optional frames step smoke-tests both lighting comparisons. FRAME_RUN=quiet
+# runs the balanced process groups for a reading (FRAMES.md).
 # At most four build jobs. Readings land in CMP_TARGET/readings.
 # CMP_BASELINE optionally names a starting build to read after each pair.
 set -eu
@@ -323,8 +325,12 @@ for step in $steps; do
 	case $step in
 	build | agree | measure | count | report) $step ;;
 	played-day) played_day ;;
+	frames)
+		"$here/frame" build
+		python3 -B "$here/frames.py" "$readings" "$CMP_TARGET/compare-frame-exact2" "$CMP_TARGET/compare-frame-exact3-release"
+		;;
 	*)
-		echo "no step \`$step\`: build, agree, measure, count, played-day or report" >&2
+		echo "no step \`$step\`: build, agree, measure, count, played-day, report or frames" >&2
 		exit 2
 		;;
 	esac

@@ -178,3 +178,15 @@ fn seeded_quantized_spin_does_not_qualify_every_look_changing() {
         assert_ne!(sim.present(&Settings::default()).changed, n as u64);
     }
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn paired_frames_refuse_mismatched_work_and_incomplete_samples() {
+    let test = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("frames_test.py");
+    assert!(std::process::Command::new("python3")
+        .arg("-B")
+        .arg(test)
+        .status()
+        .expect("run the drawn-frame comparisons")
+        .success());
+}

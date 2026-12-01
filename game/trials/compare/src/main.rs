@@ -108,6 +108,18 @@ fn main() {
                 }
             }
         }
+        Some(verb @ ("draw-probe" | "draw-samples")) => {
+            let scene = drawn(number(1), Turning::parse(&args[2]), Seeded::None);
+            let lit = match args.get(3).map(String::as_str) {
+                None | Some("unlit") => false,
+                Some("lit") => true,
+                _ => panic!("choose lit or unlit"),
+            };
+            if let Err(error) = gpu::paired_cell(scene, verb == "draw-probe", lit) {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
         Some("frame") => {
             let args = drawn(number(1), Turning::parse(&args[2]), Seeded::None);
             if let Err(error) = gpu::cell(args) {

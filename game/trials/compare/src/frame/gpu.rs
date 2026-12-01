@@ -4,6 +4,10 @@
 //! includes. The wait is a one-pixel texture read back after the frame: the
 //! queue runs in order, so its reply means the frame is done.
 
+mod paired_draw;
+mod submitted;
+pub use paired_draw::paired_cell;
+
 use super::{cube, Drawn, DrawnArgs};
 use crate::drive::{line, MEASURED, SEED, WARM};
 use exact_game_core::{Identity, Settings, Sim, Size, View, ViewId};
@@ -44,23 +48,7 @@ pub struct Reading {
     pub cpu: u64,
 }
 
-/// This thread's CPU time in nanoseconds.
-#[cfg(target_os = "macos")]
-pub fn cpu() -> u64 {
-    extern "C" {
-        fn clock_gettime_nsec_np(clock: u32) -> u64;
-    }
-    const CLOCK_THREAD_CPUTIME_ID: u32 = 16;
-    // SAFETY: a libSystem function that takes a clock id by value and returns a
-    // count of nanoseconds; it reads and writes no memory of this program's.
-    unsafe { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) }
-}
-
-/// Elsewhere this reading is not taken.
-#[cfg(not(target_os = "macos"))]
-pub fn cpu() -> u64 {
-    0
-}
+pub use super::clocks::cpu;
 
 /// A drawn scene, its renderer and a device: the reference executor's, or
 /// another's that a caller made.
@@ -71,6 +59,7 @@ pub struct Scene<D: Device = WgpuDevice> {
     device: D,
     submitted: u64,
     changing: Option<u64>,
+    target_desc: TextureDesc,
 }
 
 fn texture(width: u32, height: u32) -> TextureDesc {
@@ -136,17 +125,35 @@ pub fn sim(args: DrawnArgs) -> Result<Sim, String> {
     .map_err(|e| format!("the scene does not register: {e:?}"))
 }
 
+fn changing(args: DrawnArgs) -> Option<u64> {
+    (args.turning == super::Turning::SpinReads).then_some(u64::from(args.cubes.n))
+}
+
 impl Scene {
     /// The scene of `args` with cubes `side` units across, on a view of `size`.
-    pub fn new(args: DrawnArgs, side: f32, [width, height]: [u32; 2]) -> Result<Scene, String> {
+    pub fn new(args: DrawnArgs, side: f32, size: [u32; 2]) -> Result<Scene, String> {
+        Self::with_sim(sim(args)?, side, size, false, changing(args))
+    }
+
+    fn with_sim(
+        sim: Sim,
+        side: f32,
+        [width, height]: [u32; 2],
+        lit: bool,
+        changing: Option<u64>,
+    ) -> Result<Scene, String> {
         let mut device = pollster::block_on(WgpuDevice::new(Capabilities::default()))?;
         eprintln!("adapter: {:?}", device.adapter());
         let generation = device.generation();
         let extent = Extent { width, height };
         device.attach(SurfaceId(TARGET), Handle::new(TARGET, generation), extent)?;
         let mut renderer = Renderer::new(Capabilities::default(), generation, 1);
-        renderer.add(cube(side));
-        Scene::on(device, renderer, args, [width, height])
+        if lit {
+            super::lit::producers(&mut renderer, side);
+        } else {
+            renderer.add(cube(side));
+        }
+        Scene::from_parts(device, renderer, sim, [width, height], lit, changing)
     }
 }
 
@@ -157,26 +164,37 @@ impl<D: Device> Scene<D> {
         device: D,
         renderer: Renderer,
         args: DrawnArgs,
+        size: [u32; 2],
+    ) -> Result<Scene<D>, String> {
+        Self::from_parts(device, renderer, sim(args)?, size, false, changing(args))
+    }
+
+    fn from_parts(
+        device: D,
+        renderer: Renderer,
+        sim: Sim,
         [width, height]: [u32; 2],
+        lit: bool,
+        changing: Option<u64>,
     ) -> Result<Scene<D>, String> {
         let generation = device.generation();
-        let sim = sim(args)?;
         let size = Size {
             width: width as f32,
             height: height as f32,
         };
+        let view = View::new(ViewId(0), size, 1.0);
         let mut scene = Scene {
             sim,
-            view: View::new(ViewId(0), size, 1.0),
+            view: if lit { view.lit() } else { view },
             renderer,
             device,
             submitted: 0,
-            changing: (args.turning == super::Turning::SpinReads)
-                .then_some(u64::from(args.cubes.n)),
+            changing,
+            target_desc: texture(width, height),
         };
         let targets = Frame {
             commands: vec![
-                Command::CreateTexture(Handle::new(TARGET, generation), texture(width, height)),
+                Command::CreateTexture(Handle::new(TARGET, generation), scene.target_desc.clone()),
                 Command::CreateTexture(Handle::new(FENCE, generation), texture(1, 1)),
             ],
             bytes: Vec::new(),
@@ -221,16 +239,17 @@ impl<D: Device> Scene<D> {
 
     /// Waits until the GPU has finished every frame submitted.
     pub fn wait(&mut self) -> Result<(), String> {
-        let fence = Handle::new(FENCE, self.device.generation());
+        self.texture_bytes(FENCE).map(drop)
+    }
+
+    fn texture_bytes(&mut self, index: u32) -> Result<Vec<u8>, String> {
+        let texture = Handle::new(index, self.device.generation());
         let id = self.submitted + 1;
         let frame = Frame {
-            commands: vec![Command::ReadTexture {
-                texture: fence,
-                into: id,
-            }],
+            commands: vec![Command::ReadTexture { texture, into: id }],
             bytes: Vec::new(),
         };
-        self.read(&frame, id).map(drop)
+        self.read(&frame, id)
     }
 
     /// One frame as a host draws one, at the last tick's poses, timed in parts,
