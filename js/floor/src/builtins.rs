@@ -715,26 +715,38 @@ unsafe fn iterator_record(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V
 /// `(record, mode, received)`: the inner iterator's `next`, `return` or
 /// `throw`, answering its result object.
 unsafe fn delegate_next(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    let (record, mode, received) = (arg(args, argc, 0), arg(args, argc, 1), arg(args, argc, 2));
-    let iterator = *ptr(record).add(2);
+    // The compiler passes the inner iterator itself; an older one passed
+    // its record.
+    let first = arg(args, argc, 0);
+    let (mode, received) = (arg(args, argc, 1), arg(args, argc, 2));
+    let record = is_kind(first, K_SLOTS);
+    let iterator = if record { *ptr(first).add(2) } else { first };
     if is_kind(iterator, K_ARR) {
         return Err(vm.leaves_out("delegating to an array is left out"));
     }
-    let out = match as_int(mode) {
-        0 => vm.call(*ptr(record).add(3), iterator, &[received])?,
+    let at = vm.scratch.len();
+    vm.scratch.extend_from_slice(&[iterator, received]);
+    let out = (|| match as_int(mode) {
+        0 if record => vm.call(*ptr(*args).add(3), vm.scratch[at], &[vm.scratch[at + 1]]),
+        0 => {
+            let next = vm.get(vm.scratch[at], vm.next_atom)?;
+            vm.call(next, vm.scratch[at], &[vm.scratch[at + 1]])
+        }
         kind => {
             let name = vm.atom(if kind == 1 { b"return" } else { b"throw" });
-            let method = vm.get(iterator, name)?;
+            let method = vm.get(vm.scratch[at], name)?;
             if method == UNDEF && kind == 1 {
                 vm.make_room(8)?;
-                return Ok(crate::generator::result(vm, *args.add(2), true));
+                return Ok(crate::generator::result(vm, vm.scratch[at + 1], true));
             }
             if method == UNDEF {
                 return Err(vm.type_error("the inner iterator has no throw"));
             }
-            vm.call(method, *ptr(*args).add(2), &[*args.add(2)])?
+            vm.call(method, vm.scratch[at], &[vm.scratch[at + 1]])
         }
-    };
+    })();
+    vm.scratch.truncate(at);
+    let out = out?;
     if !is_obj(out) {
         return Err(vm.type_error("an iterator result that is not an object"));
     }

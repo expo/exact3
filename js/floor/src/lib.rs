@@ -16,6 +16,7 @@ pub mod members;
 pub mod native;
 pub mod objects;
 pub mod promises;
+pub mod proxies;
 pub mod reflect;
 pub mod regexps;
 pub mod slow;

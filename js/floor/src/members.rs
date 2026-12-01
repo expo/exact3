@@ -161,7 +161,7 @@ impl Vm {
             let key = self.atom_values[atom as usize];
             if is_str(key) && kind_of(ptr(key)) == K_STR {
                 let name = String::from_utf8_lossy(self.bytes(key)).into_owned();
-                if name == "Reflect" || name == "Date" {
+                if name == "Reflect" || name == "Date" || name == "Proxy" {
                     return Ok(Some(self.core_global(name.as_bytes())));
                 }
                 if vm_global(&name) {

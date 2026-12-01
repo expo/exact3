@@ -725,6 +725,9 @@ impl Vm {
         let was = std::mem::take(&mut self.was);
         if is_obj(recv) {
             let p = ptr(recv);
+            if self.is_proxy(recv) {
+                return self.proxy_get(recv, atom);
+            }
             if kind_of(p) == K_ARR && atom == self.length_atom {
                 *pc = (*pc & !0xffff) | X_GET_LEN as u64;
                 return Ok(int(*p.add(3) as i32));
@@ -823,6 +826,9 @@ impl Vm {
     }
     /// A named read with no site.
     pub unsafe fn get(&mut self, recv: V, atom: u32) -> Run<V> {
+        if self.is_proxy(recv) {
+            return self.proxy_get(recv, atom);
+        }
         if recv == UNDEF || recv == NULL {
             let name = self.describe(self.atom_values[atom as usize]);
             return Err(self.type_error(&format!("reading {name} of {}", self.describe(recv))));
@@ -862,6 +868,9 @@ impl Vm {
                 return Err(self.type_error("storing a property of undefined or null"));
             }
             return Ok(());
+        }
+        if self.is_proxy(recv) {
+            return self.proxy_set(recv, atom, v);
         }
         if kind_of(ptr(recv)) == K_FUN && atom == self.prototype_atom {
             *ptr(recv).add(FUN_INSTANCES) = UNDEF;
@@ -999,6 +1008,9 @@ impl Vm {
         }
     }
     pub unsafe fn has(&mut self, o: V, k: V) -> Run<bool> {
+        if self.is_proxy(o) {
+            return self.proxy_has(o, k);
+        }
         Ok(match self.key(k)? {
             Ok(i) if is_kind(o, K_ARR) => i < self.array_len(o) && self.array_get(o, i) != HOLE,
             Ok(i) => {
