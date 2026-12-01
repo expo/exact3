@@ -98,8 +98,10 @@ class WebSocket extends EventTarget {
         const pending = open(this.#id, this.#url);
         next = this.#id;
         apply(then, pending, [answer => {
-            // Null answers an attempt the program abandoned.
-            if (this.#state !== 0 || answer === null) return;
+            // An attempt the program abandoned is answered with null, and
+            // is closed by then. Null for any other is no connection.
+            if (this.#state !== 0) return;
+            if (answer === null) return this.#fail(new TypeError("The host opened no connection"));
             this.#state = 1;
             this.#listen();
             this.dispatchEvent(new Event("open"));
@@ -121,12 +123,19 @@ class WebSocket extends EventTarget {
     // server's close, or with null once the program's own close has finished.
     #listen() {
         apply(then, receive(this.#id), [frame => {
-            if (frame === null) return;
-            if (typeof frame === "object" && tag(frame) !== "[object ArrayBuffer]") {
-                if (this.#state === 3) return;
-                this.#state = 3;
-                this.dispatchEvent(new CloseEvent("close", { code: frame.code, reason: frame.reason, wasClean: true }));
-                return;
+            if (this.#state === 3) return;
+            if (typeof frame !== "string" && tag(frame) !== "[object ArrayBuffer]") {
+                // Null once the program's own close has finished: its
+                // completion says so. The server's close is a record of
+                // code and reason. Anything else is a connection lost.
+                if (frame === null && this.#state === 2) return;
+                if (frame !== null && typeof frame === "object" && typeof frame.code === "number") {
+                    this.#state = 3;
+                    this.dispatchEvent(new CloseEvent("close", { code: frame.code, reason: frame.reason, wasClean: true }));
+                    return;
+                }
+                if (frame !== null) close(this.#id, 1002, "");
+                return this.#fail(new TypeError("The host answered a receive with no frame"));
             }
             // A frame that arrives after the program began to close is dropped.
             if (this.#state === 1) {

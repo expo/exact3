@@ -101,6 +101,29 @@ pub struct HostEntry<'a> {
     pub asynchronous: bool,
 }
 
+/// The operations a platform module sends its host.
+///
+/// One completion a request. A request is completed once: the engine
+/// refuses a second completion of it as stale and fails the turn. Where an
+/// operation says the host completes a request with null, a completion the
+/// host had queued for that request and not yet delivered is dropped, and
+/// the null is delivered in its place.
+///
+/// A fetch is over when `FetchCancel` returns and when one of its requests
+/// is completed with a failure. A socket is over when its open is completed
+/// with a failure, when a receive is completed with the server's close, and
+/// when the completion of the program's `SocketClose` is delivered. The
+/// host then completes every other request of that fetch or socket still
+/// outstanding once, with null, and delivers no further completion for it:
+/// whatever else it had queued it drops, and whatever arrives later it
+/// does not deliver.
+///
+/// A completion is any host value. Where it is not what the operation
+/// says, the module does what the operation says of such a completion: it
+/// settles what waits and never fails the turn. Two values the engine
+/// refuses before a module reads them, and the turn fails: bytes that
+/// complete a request of a program that does not link `TypedArrays`, and
+/// a number in a record that is not finite. A host sends neither.
 #[derive(Clone, Copy, Debug)]
 #[repr(u32)]
 pub enum Operation {
@@ -109,48 +132,77 @@ pub enum Operation {
     /// A fetch identity the program chose, the method, the URL, a list of
     /// header pairs, and the request body: null, text, bytes, or true for
     /// a body that follows by `FetchWrite`. The completion is the head of
-    /// the response as a record of status, statusText and headers (a list
-    /// of pairs), delivered when the head arrives and before the body. A
-    /// failure completion is a transfer that failed before its head.
+    /// the response, delivered when the head arrives and before the body:
+    /// a record of `status`, a whole number from 200 to 599 (an interim
+    /// response is the host's to answer and is not delivered);
+    /// `statusText`, any text; and `headers`, a list of pairs of text in
+    /// the order received. A name is an HTTP token and a value holds no
+    /// NUL, CR or LF, both of code points up to U+00FF. A name may repeat
+    /// and the list has no bound of its own: each pair is charged to the
+    /// turn that delivers the head. A failure completion is a transfer
+    /// that failed before its head: the fetch is rejected with a
+    /// `TypeError` and is over. Any other completion (a status outside the
+    /// range, a name or a value outside its alphabet, a pair that is not
+    /// two texts, a value that is no such record, null with no cancel
+    /// before it) is no head: the module sends `FetchCancel` and rejects
+    /// the fetch with a `TypeError` that names the fault.
     Fetch = 257,
     /// Arguments are a timer identity and a delay in milliseconds. The
     /// host answers true when due or false after a recorded cancellation.
     TimerSchedule = 258,
     /// An identity of a scheduled timer. The host acknowledges with undefined.
     TimerCancel = 259,
-    /// A socket identity and URL. The completion signals that it opened;
-    /// a failure completion is a connection that was not made.
+    /// A socket identity and URL. The completion signals that it opened,
+    /// whatever its value; a failure completion, or null with no close
+    /// before it, is a connection that was not made, and the socket is over.
     SocketOpen = 260,
     /// A socket identity and a frame, text or bytes, sent synchronously.
     /// Reply undefined.
     SocketSend = 261,
     /// A socket identity, close code (1005 for none) and reason. On an
     /// open socket the host starts the closing handshake and the
-    /// completion signals closure. On a socket still connecting the host
-    /// abandons the attempt and completes this and the open with null.
+    /// completion signals closure, by a value or by a failure: the socket
+    /// is over. On a socket whose open has not been delivered the host
+    /// abandons the attempt, the socket is over, and this request is
+    /// completed with null as the open is. The module also sends it, with
+    /// code 1002, for a socket whose receive the host completed with what
+    /// is no frame.
     SocketClose = 262,
     /// A socket identity. The completion is the next frame the server
-    /// sent on that socket: text, or bytes for a binary frame; a record of
-    /// code and reason when the server closed it; or null once a close
-    /// the program began has finished. One receive is outstanding at a time.
+    /// sent on that socket: text, or bytes for a binary frame, either of
+    /// any length; a record of a numeric `code` and a `reason` when the
+    /// server closed it; or null once the socket is over. One receive is
+    /// outstanding at a time, and a frame that arrives with none
+    /// outstanding waits for the next. A failure completion, null while
+    /// the program has not closed, or any other value is a connection
+    /// lost: the program is told of an error and an unclean close.
     SocketReceive = 263,
-    /// A fetch identity and a mode. Mode 0: the completion is every byte of
-    /// the response body that has arrived and not been read, or null at its
-    /// end. Mode 1: the rest of the body as text, decoded as UTF-8 with a
+    /// A fetch identity and a mode, sent after the head was delivered.
+    /// Mode 0: the completion is every byte of the response body that has
+    /// arrived and not been read, which may be none, or null at its end.
+    /// Mode 1: the rest of the body as text, decoded as UTF-8 with a
     /// leading byte order mark dropped. Mode 2: the rest of the body as
-    /// bytes. A failure completion is a transfer that failed mid-body. One
-    /// read is outstanding at a time.
+    /// bytes. One read is outstanding at a time. A failure completion is
+    /// a transfer that failed mid-body: the read is rejected with a
+    /// `TypeError` and the fetch is over. Any other completion (text
+    /// where bytes are asked or bytes where text is, null in mode 1 or 2,
+    /// any other value) is no answer: the module sends `FetchCancel` and
+    /// rejects the read with a `TypeError` that names the fault.
     FetchRead = 264,
     /// A fetch identity and the next chunk of a streamed request body as
     /// bytes, or null at its end. The completion is the host's demand for
     /// the chunk after it.
     FetchWrite = 265,
     /// A fetch identity, sent synchronously when the program abandons the
-    /// fetch. The host stops the transfer, drops what it holds of the body,
-    /// and completes each request of that fetch still outstanding (the
-    /// head, a read, a write) once, with null. The reply is undefined, or
-    /// the failure as text when the transfer had already failed and no
-    /// read had been answered with it.
+    /// fetch: its signal aborts, its body is cancelled, or a completion
+    /// was not what its operation says. The host stops the transfer and
+    /// drops what it holds of the body, and the fetch is over: each of
+    /// its requests still outstanding (the head, a read, a write) is
+    /// completed once, with null, in place of any completion queued for
+    /// it. The reply is undefined, or the failure as text when the
+    /// transfer had already failed and no read had been answered with
+    /// it; any other reply is read as undefined. The module sends it once
+    /// a fetch, and not for a fetch that is over.
     FetchCancel = 266,
 }
 

@@ -146,11 +146,22 @@ function pull(transfer, mode) {
     return new Promise((resolve, reject) => {
         chain(read(transfer.id, mode), value => {
             if (transfer.cancelled) return;
+            // Text for a read of text; bytes otherwise, or null at the end
+            // of a body read by chunks. Anything else ends the transfer.
+            const fits = mode === 1 ? typeof value === "string"
+                : (value === null && mode === 0) || tag(value) === "[object ArrayBuffer]";
+            if (!fits) {
+                stop(transfer);
+                reject(new TypeError(`terminated: the host answered a read with no ${mode === 1 ? "text" : "bytes"}`));
+                return;
+            }
             if (value === null || mode !== 0) transfer.over = true;
             resolve(value);
         }, error => {
             if (transfer.cancelled) return;
+            // A failure ends the transfer: the host holds nothing more of it.
             transfer.over = true;
+            stop(transfer);
             reject(new TypeError("terminated", { cause: error }));
         });
     });
@@ -276,6 +287,10 @@ class Response {
     #headers;
     static {
         fetched = (head, url, transfer) => {
+            const code = head === null || typeof head !== "object" ? undefined : head.status;
+            if (typeof code !== "number" || !(code >= 200 && code <= 599)) {
+                throw new TypeError(`response status ${String(code)} is outside 200 to 599`);
+            }
             const response = new Response(null, head);
             response.#type = "basic";
             response.#url = url;
@@ -436,13 +451,22 @@ function begin(input, init) {
             });
         }
         chain(pending, head => {
-            if (transfer.cancelled || head === null) return;
+            if (transfer.cancelled) return;
+            try {
+                response = fetched(head, url, transfer);
+            } catch (error) {
+                // A head no host may send: the host drops the transfer and
+                // the fetch is rejected with the fault's name.
+                stop(transfer);
+                refuse(new TypeError("fetch failed: " + error.message, { cause: error }));
+                return;
+            }
             open = false;
-            response = fetched(head, url, transfer);
             resolve(response);
         }, error => {
             if (transfer.cancelled) return;
             transfer.over = true;
+            stop(transfer);
             refuse(new TypeError("fetch failed", { cause: error }));
         });
         if (hooks === undefined) return;

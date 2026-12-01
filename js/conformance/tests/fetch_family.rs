@@ -7,6 +7,8 @@
 //! record, fuel, bytes and final image.
 #[path = "family/host.rs"]
 mod host;
+#[path = "family/hostile.rs"]
+mod hostile;
 
 use exact_js_bridge::Manifest;
 use exact_js_syntax::modules::Source;
@@ -40,6 +42,20 @@ const INTENDED: &[(&str, Option<&str>, &str)] = &[
          dispatch; here a dispatch runs the listeners present when it began",
     ),
 ];
+
+/// The kind of a hostile draw, held to its law and to no recorded log.
+const HOSTILE: &str = "hostile";
+
+/// The law of a hostile draw: the program ran to its last line, and that
+/// line names no promise still pending.
+fn settled(outcome: &Outcome) -> Result<(), String> {
+    let log: Vec<String> = serde_json::from_str(&outcome.log).map_err(|e| e.to_string())?;
+    match log.last().map(String::as_str) {
+        Some("unsettled ") => Ok(()),
+        Some(line) if line.starts_with("unsettled ") => Err(format!("never settled: {line}")),
+        other => Err(format!("the program did not reach its end: {other:?}")),
+    }
+}
 
 /// The third difference: a listener that throws. The reference reports
 /// the exception to its uncaught handler and the program runs on. Here the
@@ -77,6 +93,7 @@ fn source(program: &Json) -> Source {
 struct Outcome {
     log: String,
     records: Vec<Json>,
+    replaced: Vec<&'static str>,
     fuel: u64,
     bytes: usize,
     digest: [u8; 32],
@@ -136,6 +153,7 @@ fn drive<R: JsRealm>(
     Ok(Outcome {
         log,
         records: host.records.clone(),
+        replaced: host.replaced.clone(),
         fuel: realm.fuel_spent(),
         bytes: realm.charged_bytes(),
         digest: R::encode_snapshot(&snapshot).digest,
@@ -144,6 +162,9 @@ fn drive<R: JsRealm>(
 
 /// The first difference between this run and the reference's record.
 fn compare(program: &Json, outcome: &Outcome) -> Result<(), String> {
+    if program["kind"] == HOSTILE {
+        return settled(outcome);
+    }
     let ours: Vec<String> = serde_json::from_str(&outcome.log).map_err(|e| e.to_string())?;
     let reference: Vec<&str> = program["log"]
         .as_array()
@@ -193,7 +214,7 @@ fn run(program: &Json) -> Result<Option<usize>, String> {
         .unwrap()
         .iter()
         .find(|record| record["op"] == REPORT);
-    let outcome = replayed(program, None);
+    let outcome = replayed(program, None).map(|live| live.0);
     match (reported, outcome) {
         (None, outcome) => outcome.map(Some),
         (Some(report), Err(failure)) => {
@@ -215,9 +236,12 @@ fn run(program: &Json) -> Result<Option<usize>, String> {
 /// Runs a program live, compares it, and replays it from every boundary.
 /// `tampered` is a boundary whose replay is handed a host that has
 /// recorded something the live run's host did not: a seed for the check.
-fn replayed(program: &Json, tampered: Option<usize>) -> Result<usize, String> {
+fn replayed(program: &Json, tampered: Option<usize>) -> Result<(usize, Outcome), String> {
     let manifest = manifest();
     let mut host = Script::new(&program["script"]);
+    host.late = program["late"] == true;
+    host.both = program["both"] == true;
+    host.cancelled = program.get("cancelled").cloned();
     let started = exact_js_authoring::start(
         &manifest,
         &source(program),
@@ -267,7 +291,7 @@ fn replayed(program: &Json, tampered: Option<usize>) -> Result<usize, String> {
             }
         }
     }
-    Ok(boundaries)
+    Ok((boundaries, live))
 }
 
 fn family() -> Vec<Json> {
@@ -335,6 +359,106 @@ fn every_program_of_the_family_logs_and_sends_what_the_reference_did() {
     }
     assert!(differing.is_empty(), "\n{report}");
     assert_eq!(results.len(), 416);
+}
+
+/// Runs each program on eight threads, in order.
+fn each<T: Send>(programs: &[Json], run: impl Fn(&Json) -> T + Sync) -> Vec<T> {
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = programs
+            .chunks(programs.len().div_ceil(8))
+            .map(|part| scope.spawn(|| part.iter().map(&run).collect::<Vec<_>>()))
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect()
+    })
+}
+
+/// Every hostile draw settles each promise its program holds and fails no
+/// turn, live and from a fork and a restore at every turn boundary; and
+/// the draws put a cancel against a queued completion of each request.
+#[test]
+fn every_reply_a_host_may_send_settles_every_promise_and_fails_no_turn() {
+    let programs = hostile::draw();
+    let results = each(&programs, |program| replayed(program, None));
+    let mut failing: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    let mut replaced: BTreeMap<&str, usize> = BTreeMap::new();
+    let (mut held, mut boundaries) = (0, 0);
+    for (program, result) in programs.iter().zip(&results) {
+        match result {
+            Ok((n, live)) => {
+                held += 1;
+                boundaries += n;
+                for kind in &live.replaced {
+                    *replaced.entry(kind).or_default() += 1;
+                }
+            }
+            Err(failure) => {
+                let shape = program["shape"].as_str().unwrap().to_owned();
+                failing
+                    .entry((shape, class(failure)))
+                    .or_default()
+                    .push(format!("{}: {failure}", program["name"]));
+            }
+        }
+    }
+    println!(
+        "{} hostile draws\t{held} hold the law\t{} break it\t{boundaries} turn boundaries forked and restored\tqueued completions a cancel replaced: {replaced:?}",
+        programs.len(),
+        programs.len() - held
+    );
+    let mut report = String::new();
+    for ((shape, class), list) in &failing {
+        report.push_str(&format!(
+            "{}\t{shape}\t{class}\n\t{}\n",
+            list.len(),
+            list[0]
+        ));
+    }
+    assert!(failing.is_empty(), "\n{report}");
+    assert_eq!(programs.len(), 640);
+    for kind in ["head", "read", "write"] {
+        assert!(
+            replaced.get(kind).copied().unwrap_or(0) >= 4,
+            "{kind}: {replaced:?}"
+        );
+    }
+}
+
+/// The seed: a host that delivers the completion it had queued and the
+/// cancel's null as well, which the contract forbids. The engine refuses
+/// the second as stale and the turn fails, at each request of a fetch.
+#[test]
+fn seeded_host_that_keeps_a_queued_completion_past_a_cancel_fails_the_turn() {
+    let mut programs = hostile::draw();
+    programs.retain(|program| program["name"].as_str().unwrap().contains("fetch"));
+    let live = each(&programs, |program| replayed(program, None));
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut seeded = vec![];
+    for (program, live) in programs.iter().zip(live) {
+        let (_, live) = live.unwrap_or_else(|e| panic!("{}: {e}", program["name"]));
+        if let Some(kind) = live.replaced.first() {
+            *seen.entry(kind).or_default() += 1;
+            let mut program = program.clone();
+            program["both"] = Json::Bool(true);
+            seeded.push(program);
+        }
+    }
+    println!(
+        "{} draws put a cancel against a queued completion: {seen:?}",
+        seeded.len()
+    );
+    for failure in each(&seeded, |program| replayed(program, None).map(|_| ()).err()) {
+        let failure = failure.expect("the seeded host was accepted");
+        assert!(failure.contains("StaleCompletion"), "{failure}");
+    }
+    for kind in ["head", "read", "write"] {
+        assert!(
+            seen.get(kind).copied().unwrap_or(0) >= 2,
+            "{kind}: {seen:?}"
+        );
+    }
 }
 
 /// The first program of a kind that `wanted` picks.
@@ -448,7 +572,7 @@ fn seeded_changes_to_a_record_are_refused() {
     refused(&program, "a listener threw \"Error/Error: seeded\"");
     // A replay that does not end as the unbroken run did.
     let program = first(&programs, "fetch", |p| sends(p, "fetch.cancel"));
-    assert_eq!(replayed(&program, None).map(|n| n > 2), Ok(true));
+    assert_eq!(replayed(&program, None).map(|live| live.0 > 2), Ok(true));
     let failure = replayed(&program, Some(1)).err().unwrap();
     assert!(
         failure.starts_with("fork at boundary 1 changed"),
