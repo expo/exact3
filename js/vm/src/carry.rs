@@ -313,3 +313,11 @@ impl Realm {
         }
     }
 }
+
+impl Realm {
+    /// Set the two limits at a turn boundary for an interpreter comparison.
+    pub fn measure_call_limits(&mut self, limits: Limits) {
+        self.state.limits.call_fuel = limits.call_fuel;
+        self.state.limits.heap_bytes = limits.heap_bytes;
+    }
+}
