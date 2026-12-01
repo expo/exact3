@@ -2,7 +2,7 @@
 //! file that is not there is no bundle, and one that is there and cannot be read
 //! is an error that names the path and the cause, never an absence. Each
 //! `seeded_` test is a failure the check refuses.
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "../examples/support/bundle.rs"]
 mod beside;
 mod common;
@@ -11,6 +11,17 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 type Check = Result<(), String>;
+#[cfg(target_os = "linux")]
+const EXAMPLES: [(&str, &str); 2] = [
+    ("drift-vulkan", "drift.shaders"),
+    ("wharf-vulkan", "wharf.shaders"),
+];
+#[cfg(target_os = "macos")]
+const EXAMPLES: [(&str, &str); 2] = [
+    ("drift-metal", "drift.shaders"),
+    ("wharf-metal", "wharf.shaders"),
+];
+
 type Read = fn(&Path) -> Result<Option<Vec<u8>>, String>;
 
 /// A directory of this test's own, with `name` in it made by `make`.
@@ -102,10 +113,7 @@ fn started(example: &str, bundle: &str, make: impl FnOnce(&Path)) -> (bool, Stri
 /// it cannot read by its path and the cause.
 #[test]
 fn an_example_refuses_a_bundle_it_cannot_read_and_starts_with_none() {
-    for (example, bundle) in [
-        ("wharf-metal", "wharf.shaders"),
-        ("drift-metal", "drift.shaders"),
-    ] {
+    for (example, bundle) in EXAMPLES {
         let (started_bare, logged, _) = started(example, bundle, |_| {});
         assert!(started_bare, "{example} with no bundle beside it: {logged}");
         let directory = |path: &Path| std::fs::create_dir(path).unwrap();
@@ -123,8 +131,8 @@ fn an_example_refuses_a_bundle_it_cannot_read_and_starts_with_none() {
 /// wgpu. Where the executor makes a device the refusal is the missing
 /// bundle's; where it serves no device, the executor's.
 #[test]
-fn a_metal_example_with_no_bundle_refuses_to_draw_and_never_stays_on_wgpu() {
-    for example in ["wharf-metal", "drift-metal"] {
+fn a_native_example_with_no_bundle_refuses_to_draw_and_never_stays_on_wgpu() {
+    for (example, _) in EXAMPLES {
         let copy = common::scratch(example);
         std::fs::copy(common::example(example), &copy).unwrap();
         let png = copy.with_extension("png");
@@ -137,6 +145,7 @@ fn a_metal_example_with_no_bundle_refuses_to_draw_and_never_stays_on_wgpu() {
         let refused = [
             "the game gave no shader bundle; fix: ",
             "the Metal executor",
+            "the Vulkan executor",
         ];
         assert!(
             !out.status.success()

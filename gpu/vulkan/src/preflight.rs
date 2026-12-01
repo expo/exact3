@@ -98,6 +98,7 @@ pub(super) struct Preflight<'a> {
     cx: &'a ffi::Context,
     formats: &'a Formats,
     surfaces: &'a BTreeMap<u32, present::Surface>,
+    offscreen: &'a BTreeMap<u32, Size>,
     live: &'a Objects,
     shaders: &'a BTreeMap<ShaderKey, Rc<Shader>>,
     frame: &'a Frame,
@@ -234,6 +235,7 @@ impl<'a> Preflight<'a> {
             cx: &device.cx,
             formats: &device.formats,
             surfaces: &device.surfaces,
+            offscreen: &device.offscreen,
             live: &device.objects,
             shaders: &device.shaders,
             frame,
@@ -301,9 +303,15 @@ impl<'a> Preflight<'a> {
             Present {
                 target: PresentTarget::Surface { surface, texture },
             } => {
-                let s = &self.surfaces[&surface.0];
                 let d = view.texture(texture)?;
-                if d.size != s.size || d.format != s.format {
+                let matches = match self.surfaces.get(&surface.0) {
+                    Some(s) => d.size == s.size && d.format == s.format,
+                    None => {
+                        self.offscreen.get(&surface.0) == Some(&d.size)
+                            && d.format == Format::Rgba8Unorm
+                    }
+                };
+                if !matches {
                     return Err("Vulkan surface format or extent differs; fix: present a matching texture or resize the surface".into());
                 }
             }

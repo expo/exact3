@@ -5,8 +5,10 @@
 mod convert;
 mod encode;
 mod ffi;
+pub use ffi::VulkanAdapter;
 mod generation;
 mod hazards;
+mod host;
 mod legacy;
 mod native_result;
 mod preflight;
@@ -18,6 +20,7 @@ mod resources;
 mod transfer;
 
 use ash::vk;
+pub use ash::vk::{DriverId, PhysicalDeviceType};
 use exact_gpu_device::*;
 use exact_gpu_manifest::vulkan::BakedVulkanShader;
 pub use profile::{Path, Profile};
@@ -86,6 +89,7 @@ pub struct VulkanDevice {
     cx: Rc<ffi::Context>,
     table: ResourceTable,
     surfaces: BTreeMap<u32, present::Surface>,
+    offscreen: BTreeMap<u32, Size>,
     shaders: BTreeMap<ShaderKey, Rc<Shader>>,
     flight: VecDeque<Flight>,
     passes: legacy::Cache,
@@ -134,8 +138,7 @@ impl VulkanDevice {
         timeline: bool,
         platform: Option<SurfacePlatform>,
     ) -> Result<Self, String> {
-        let cx = ffi::Context::open(validation, timeline, requested, platform)?;
-        Ok(Self::from_context(cx, requested, validation, timeline))
+        VulkanAdapter::configured(validation, timeline, requested, platform)?.open()
     }
 
     fn from_context(
@@ -151,6 +154,7 @@ impl VulkanDevice {
             formats,
             table: ResourceTable::new(1, requested).with_adapter(adapter),
             surfaces: BTreeMap::new(),
+            offscreen: BTreeMap::new(),
             shaders: BTreeMap::new(),
             objects: Objects::new(),
             passes: Default::default(),
@@ -598,13 +602,17 @@ impl Device for VulkanDevice {
 
 #[cfg(test)]
 use ffi::model;
+#[cfg(feature = "surface-tests")]
+#[doc(hidden)]
+#[path = "../tests/support/host_window.rs"]
+pub mod host_window;
 #[cfg(test)]
 #[path = "../tests/support/profile_tests.rs"]
 mod profile_tests;
 #[cfg(test)]
 #[path = "../tests/support/tests.rs"]
 mod tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "surface-tests"))]
 #[path = "../tests/support/trace.rs"]
 mod trace;
 

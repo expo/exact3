@@ -177,7 +177,7 @@ impl Geometry {
         } else if v.len() <= 2 {
             shape.radius
         } else {
-            let centre = v.iter().copied().fold(V::ZERO, |a, b| a + b) / v.len() as f32;
+            let centre = mean(v);
             (0..v.len())
                 .map(|i| {
                     let edge = v[(i + 1) % v.len()] - v[i];
@@ -206,12 +206,16 @@ impl Geometry {
     /// extent where the placement's coordinates are coarse (LLP 1188 D4): a
     /// chain segment with its two ghosts, or the whole of any other shape;
     /// with the part's index in the result.
+    #[inline(never)]
     pub fn placed_about(&self, b: &Body, i: usize, origin: V) -> (Self, usize) {
         let (mut out, from, part) = if self.chain {
             let window = Self {
                 count: 4,
                 chain: true,
-                interior_ends: [i != 0, i + 1 != self.len()],
+                interior_ends: [
+                    i != 0 || self.interior_ends[0],
+                    i + 1 != self.len() || self.interior_ends[1],
+                ],
                 ..Self::default()
             };
             (window, i, 0)
@@ -229,20 +233,9 @@ impl Geometry {
     /// the whole of any other shape; with the part's index in the result and
     /// how many vertices were transformed.
     pub fn placed_part(&self, b: &Body, i: usize) -> (Self, usize, usize) {
-        if !self.chain {
-            return (self.placed(b), i, self.vertices().len());
-        }
-        let origin = b.origin();
-        let mut out = Self {
-            count: 4,
-            chain: true,
-            interior_ends: [i != 0, i + 1 != self.len()],
-            ..Self::default()
-        };
-        for (dst, &v) in out.inline.iter_mut().zip(&self.vertices()[i..i + 4]) {
-            *dst = origin + rotate(b.rot, v);
-        }
-        (out, 0, 4)
+        let (g, part) = self.placed_about(b, i, V::ZERO);
+        let count = g.vertices().len();
+        (g, part, count)
     }
     /// The whole shape placed: how a search placed a chain before it placed
     /// one segment.
@@ -397,8 +390,15 @@ impl Proxy {
         axis.offset + core - axis.length * f64::from(hull.radius)
     }
 }
+#[inline(never)]
+fn mean(vertices: &[V]) -> V {
+    vertices.iter().copied().fold(V::ZERO, |a, b| a + b) / vertices.len() as f32
+}
 impl Hull<'_> {
     /// Whether this part is a chain segment, a surface rather than a solid.
+    pub(crate) fn bounds(&self, slop: f32) -> exact_game_spatial::Aabb {
+        bounds(self.v, self.radius + slop)
+    }
     pub(crate) fn is_segment(&self) -> bool {
         self.ghosts.is_some()
     }
@@ -426,7 +426,7 @@ impl Hull<'_> {
         best.0
     }
     pub(crate) fn face_height(&self, other: &Self) -> f32 {
-        let centre = other.v.iter().copied().fold(V::ZERO, |p, q| p + q) / other.v.len() as f32;
+        let centre = mean(other.v);
         self.front().unwrap().dot(centre - self.v[0])
     }
     pub(crate) fn covers(&self, other: &Self) -> bool {
@@ -538,7 +538,7 @@ pub(crate) fn patch(a: &Hull, b: &Hull, last: V) -> Patch {
         for (s, o, sign) in [(a, b, 1.), (b, a, -1.)] {
             if let Some([prev, next]) = s.ghosts {
                 let front = tangent_2d(s.edge(0)).normalize_or_zero();
-                let centre = o.v.iter().copied().fold(V::ZERO, |p, q| p + q) / o.v.len() as f32;
+                let centre = mean(o.v);
                 let d = s.edge(0);
                 let u = (centre - s.v[0]).dot(d) / d.length_squared();
                 if front.dot(centre - s.v[0]) < 0. && !(last.dot(front * sign) > 0. && s.covers(o))
@@ -633,7 +633,7 @@ pub(crate) fn sweep_patch(a: &Hull, b: &Hull, last: V) -> Patch {
         }
         let edge = segment.edge(0).normalize_or_zero();
         let front = tangent_2d(edge);
-        let centre = other.v.iter().copied().fold(V::ZERO, |p, q| p + q) / other.v.len() as f32;
+        let centre = mean(other.v);
         if -other.lowest(-front, segment.v[0]) < 0. && last.dot(front * sign) <= 0. {
             return p;
         }
@@ -701,3 +701,125 @@ pub(crate) fn sweep_patch(a: &Hull, b: &Hull, last: V) -> Patch {
 #[cfg(physics_sweep_progress)]
 #[path = "../tests/unit/progress_shapes.rs"]
 mod progress_shapes;
+
+impl Geometry {
+    pub(super) fn source_material(
+        m: exact_game_physics_sources::MaterialShape,
+    ) -> Result<Self, StepError> {
+        use exact_game_physics_sources::MaterialShape;
+        match m {
+            MaterialShape::Box(b) => {
+                let mut c = exact_game_collide::Collider::new(exact_game_collide::Shape::Box {
+                    half: (b.max - b.min) * 0.5,
+                });
+                c.offset = (b.min + b.max) * 0.5;
+                Self::from_shape(c, None, None)
+            }
+            MaterialShape::Line(v) => {
+                let mut g = Self {
+                    count: 2,
+                    inner_radius: f32::INFINITY,
+                    ..Default::default()
+                };
+                g.inline[..2].copy_from_slice(&v.map(vec2));
+                Ok(g)
+            }
+            MaterialShape::Facet(_) => {
+                Err(StepError::Invalid("spatial terrain in planar material"))
+            }
+        }
+    }
+    pub(super) fn source_segment(s: exact_game_physics_sources::rigid::Segment) -> Self {
+        let [a, b] = s.ends.map(vec2);
+        let [prev, next] = s.ghosts.map(|g| g.map(vec2));
+        Self {
+            inline: [prev.unwrap_or(a), a, b, next.unwrap_or(b)],
+            count: 4,
+            chain: true,
+            interior_ends: s.corners.map(|f| !f.exposed),
+            ..Self::default()
+        }
+    }
+}
+
+/// A source endpoint keeps the closed segment's normal only inside the
+/// outward region bounded by its two incident directions.
+pub(crate) fn obstacle(a: &Hull, b: &Hull, last: V, end: usize, swept: bool) -> Patch {
+    let mut patch = obstacle_patch(a, b, last, end, swept);
+    let segment = [a, b][end];
+    // Ordinary clipped edges name their low and high witnesses. At an exposed
+    // segment endpoint the saved name belongs to the terrain vertex.
+    for point in &mut patch.points[..patch.count] {
+        if let Some(i) = (0..2).find(|&i| segment.exposed[i] && point.core[end] == segment.v[i]) {
+            point.feature[end] = i as u32;
+        }
+    }
+    patch
+}
+fn obstacle_patch(a: &Hull, b: &Hull, last: V, end: usize, swept: bool) -> Patch {
+    let (s, o, sign) = if end == 0 { (a, b, 1.) } else { (b, a, -1.) };
+    let d = s.edge(0).normalize_or_zero();
+    let front = tangent_2d(d);
+    let centre = mean(o.v);
+    if front.dot(centre - s.v[0]) < 0. && last.dot(front * sign) <= 0. {
+        return Patch::default();
+    }
+    let along = (centre - s.v[0]).dot(d);
+    let i = usize::from(along > 0.);
+    if (along < 0. || along > (s.v[1] - s.v[0]).dot(d)) && s.exposed[i] {
+        let raw = Hull { ghosts: None, ..*s };
+        let closed = if end == 0 {
+            patch(&raw, o, V::ZERO)
+        } else {
+            patch(o, &raw, V::ZERO)
+        };
+        let dir = closed.n * sign;
+        let ghost = s.ghosts.unwrap()[i] - s.v[i];
+        let cuts = [
+            -front,
+            ghost.normalize_or_zero(),
+            (s.v[1 - i] - s.v[i]).normalize_or_zero(),
+        ];
+        let fits = |n: V| cuts.iter().all(|c| n.dot(*c) <= 2e-6);
+        if fits(dir) {
+            return closed;
+        }
+        // Outside a corner's cone, its nearest allowed direction is the
+        // perpendicular of an incident edge or the boundary of its front.
+        // Only an actual finite encounter can produce a clamped witness.
+        if let Some((gap, mut w)) = closed.nearest() {
+            if gap <= 0. && dir.dot(front) >= 0. {
+                let mut best = 0.;
+                let mut normal = V::ZERO;
+                for line in cuts {
+                    let t = tangent_2d(line);
+                    for n in [t, -t] {
+                        let score = dir.dot(n);
+                        if score > best && fits(n) {
+                            normal = n;
+                            best = score;
+                        }
+                    }
+                }
+                if best > 0. {
+                    w.core[end] = s.v[i];
+                    w.feature[end] = i as u32;
+                    w.reach[1 - end] = -normal * o.radius;
+                    w.a = w.core[0] + w.reach[0];
+                    w.b = w.core[1] + w.reach[1];
+                    return Patch {
+                        n: normal * sign,
+                        points: [w, Witness::default()],
+                        count: 1,
+                        lower_bound: None,
+                    };
+                }
+            }
+        }
+    }
+    if swept {
+        sweep_patch(a, b, last)
+    } else {
+        patch(a, b, last)
+    }
+}

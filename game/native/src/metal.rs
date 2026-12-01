@@ -130,7 +130,7 @@ pub(crate) trait Mac: Clone + Send + Sync + 'static {
 }
 
 /// This Mac.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct Here;
 
 impl Mac for Here {

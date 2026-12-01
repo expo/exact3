@@ -392,7 +392,7 @@ pub(crate) enum Slice {
     Full,
 }
 
-impl<F: FileLayer + FileInventory> WebStore<F> {
+impl<F: FileLayer + FileInventory, L> WebStore<F, L> {
     pub(crate) fn owes_work(&self) -> bool {
         #[cfg(test)]
         if self.plan.is_some() {
@@ -1228,7 +1228,7 @@ pub(crate) fn upcoming(ahead: FileNumber) -> Vec<FileNumber> {
 }
 
 #[cfg(unix)]
-impl<F: FileLayer + FileInventory> WebStore<F> {
+impl<F: FileLayer + FileInventory, L> WebStore<F, L> {
     /// Records, entries and charged extent in both logs for the worker's flush decision.
     pub fn log_occupancy(&self) -> (u64, u64, u64) {
         let (records, entries) = self.replay();

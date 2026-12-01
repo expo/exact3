@@ -105,15 +105,17 @@ pub fn notes(named: bool) -> String {
 /// The descriptor version this slice's rows carry, as the slice states it.
 pub const VERSION: u32 = 1;
 
-/// The row shape a collection envelope declares and its fields as the descriptor states
-/// them, read from the lowered source, not from the engine.
-pub fn declared(bytes: &[u8]) -> (u32, Vec<exact_collection_api::Field>) {
+/// The row shape a collection envelope declares, its fields as the descriptor states them
+/// and its key's number, read from the lowered source, not from the engine.
+pub fn declared(bytes: &[u8]) -> (u32, Vec<exact_collection_api::Field>, u32) {
     let opened = CollectionPlan::decode(bytes, Admission::Open).unwrap();
     let (plan, declaration) = (opened.plan(), opened.declaration());
-    let fields = (plan.type_(declaration.shape).fields.iter())
-        .enumerate()
-        .map(|(number, id)| exact_collection_api::Field {
-            number: number as u32,
+    let shape = plan.type_(declaration.shape).fields;
+    let key = exact_engine_origin::field_number(declaration.key.0 - shape.start);
+    let fields = (shape.iter())
+        .zip(0..)
+        .map(|(id, place)| exact_collection_api::Field {
+            number: exact_engine_origin::field_number(place),
             scalar: match plan.type_(plan.field(id).ty).kind {
                 TypeKind::Number => exact_collection_api::Scalar::Number,
                 TypeKind::Bool => exact_collection_api::Scalar::Boolean,
@@ -135,7 +137,7 @@ pub fn declared(bytes: &[u8]) -> (u32, Vec<exact_collection_api::Field>) {
     for id in plan.type_(declaration.shape).fields.iter() {
         parts.extend([name(id), kind(id)]);
     }
-    (exact_collection_api::digest_id(parts).unwrap(), fields)
+    (exact_collection_api::digest_id(parts).unwrap(), fields, key)
 }
 
 /// A row of `shape` whose fields are all text.
@@ -214,7 +216,7 @@ impl World {
         };
         let engine =
             Collecting::new(bytes, 7, Box::new(Fixed), VIEWPORT, Links::ALL, origin).unwrap();
-        let (shape, declared_fields) = declared(bytes);
+        let (shape, declared_fields, key) = declared(bytes);
         let version = VERSION;
         assert_eq!(
             engine.shape(),
@@ -223,7 +225,7 @@ impl World {
         );
         let fields: &'static [_] = Box::leak(declared_fields.into_boxed_slice());
         let order: &'static [_] = Box::leak(Box::new([Projection {
-            field: 0,
+            field: key,
             descending: false,
         }]));
         let id = collection_id(APP, "notes").unwrap();
@@ -233,7 +235,7 @@ impl World {
             shape,
             version,
             fields,
-            primary: &[0],
+            primary: Box::leak(Box::new([key])),
             order,
             prefix_len: 0,
         }]));

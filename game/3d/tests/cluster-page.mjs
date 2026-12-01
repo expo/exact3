@@ -2,12 +2,14 @@ import { assertBunVersion } from '../../web/bun-pin.mjs';
 assertBunVersion();
 // Real browser readbacks of every native boundary, range and lifecycle fixture.
 import assert from 'node:assert/strict';
-import { mkdir, readdir, writeFile, copyFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, writeFile, copyFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 const { chromium: choose } = await import('../../../tools/browser/launch.mjs');
 import { cargoArtifact } from '../../scripts/artifact.mjs';
 const dist=resolve('game/target/cluster-revision-page');
 await mkdir(`${dist}/shared`,{recursive:true});
+// The recordings are this run's alone: an earlier revision's, under other names, are not counted with them.
+for(const p of await readdir(dist)) if(p.endsWith('.json')) await rm(`${dist}/${p}`);
 const run=Bun.spawn(['cargo','test','--manifest-path','game/Cargo.toml','-p','exact-game-3d','--test','cluster_revision','--test','cluster_slices'],{stdout:'inherit',stderr:'inherit',env:{...process.env,CARGO_BUILD_JOBS:'4',CARGO_PROFILE_DEV_DEBUG:'0',CARGO_INCREMENTAL:'0',CLUSTER_REVISION_RECORD:dist}});
 assert.equal(await run.exited,0);
 for(const name of ['command-reader.mjs','reply-schema.mjs','page.mjs','ring.mjs']) await copyFile(`gpu/ring/${name}`,`${dist}/${name}`);
@@ -15,7 +17,7 @@ await copyFile('gpu/web/shared/replies.mjs',`${dist}/shared/replies.mjs`);
 const ring=await cargoArtifact(['build','--release','--manifest-path','gpu/Cargo.toml','-p','exact-gpu-ring-fixture','--target','wasm32-unknown-unknown'],{name:'exact_gpu_ring_fixture',kind:'cdylib',extension:'wasm'},{env:{CARGO_TARGET_DIR:resolve('gpu/target/lit-ring'),CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS:'true'}});
 await copyFile(ring,`${dist}/fixture.wasm`);
 const cases=(await readdir(dist)).filter(p=>p.endsWith('.json')).sort();
-assert.equal(cases.length,75);
+assert.equal(cases.length,9);
 await writeFile(`${dist}/index.html`,'<!doctype html><canvas width="33" height="33"></canvas>');
 await writeFile(`${dist}/check.mjs`, `import {make,decodeReplies} from './page.mjs';
 const hex=s=>Uint8Array.from(s.match(/../g),x=>parseInt(x,16));

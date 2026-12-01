@@ -247,14 +247,23 @@ impl<'a> Recording<'a> {
                         let layers = vk::ImageSubresourceLayers::default()
                             .aspect_mask(vk::ImageAspectFlags::COLOR)
                             .layer_count(1);
-                        encoder.copy_image(
-                            src.raw.raw(),
-                            picture.image,
-                            vk::ImageCopy::default()
-                                .src_subresource(layers)
-                                .dst_subresource(layers)
-                                .extent(extent(src.desc.size)),
-                        );
+                        if src.desc.format != picture.format {
+                            encoder.blit_window(
+                                src.raw.raw(),
+                                picture.image,
+                                layers,
+                                src.desc.size,
+                            );
+                        } else {
+                            encoder.copy_image(
+                                src.raw.raw(),
+                                picture.image,
+                                vk::ImageCopy::default()
+                                    .src_subresource(layers)
+                                    .dst_subresource(layers)
+                                    .extent(extent(src.desc.size)),
+                            );
+                        }
                     }
                 }
                 Present {
@@ -278,8 +287,7 @@ impl<'a> Recording<'a> {
             i += 1;
         }
         for (&id, picture) in self.pictures {
-            #[cfg(all(test, feature = "surface-tests"))]
-            if let Some((size, format)) = picture.readback {
+            if let Some((into, size, format)) = picture.readback {
                 let layers = vk::ImageSubresourceLayers::default()
                     .aspect_mask(vk::ImageAspectFlags::COLOR)
                     .layer_count(1);
@@ -312,7 +320,7 @@ impl<'a> Recording<'a> {
                 );
                 self.transfers.reads.push(Read {
                     slice: span,
-                    id: u64::MAX - u64::from(id),
+                    id: into,
                     size,
                     format,
                 });

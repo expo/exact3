@@ -42,3 +42,8 @@ pub extern "C" fn physics_free_digest() -> u64 {
 pub extern "C" fn physics_heightfield_digest() -> u64 {
     scene::earlier_save()
 }
+
+#[no_mangle]
+pub extern "C" fn physics_obstacle_digest() -> u64 {
+    scene::obstacles::digest::<true>()
+}

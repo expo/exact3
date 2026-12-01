@@ -39,6 +39,8 @@ pub enum CollectionOp {
     Add,
     /// Store a row with a supplied key.
     Put,
+    /// Change the named fields of the row at a key.
+    Set,
     /// Remove a row by key.
     Remove,
 }
@@ -54,6 +56,8 @@ pub struct CollectionWrite {
     pub target_span: Span,
     /// The requested point operation.
     pub op: CollectionOp,
+    /// The operation's name, where a refusal of the call as a whole points.
+    pub op_span: Span,
     /// An optional status name and its range.
     pub result: Option<(String, Span)>,
 }

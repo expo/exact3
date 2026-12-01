@@ -61,6 +61,13 @@ fn step(point: &Point) -> Step {
     match point {
         Point::Add(fields) => Step::Add(record(fields)),
         Point::Put(fields) => Step::Put(record(fields)),
+        Point::Set { key, fields } => Step::Set(
+            key.clone(),
+            (fields.iter())
+                .map(|(place, f)| (*place, f.value()))
+                .collect(),
+            Default::default(),
+        ),
         Point::Remove(key) => Step::Remove(key.clone()),
     }
 }
@@ -82,6 +89,23 @@ fn refused(pc: usize, capability: &'static str) -> Trap {
 }
 
 const NOT_A_ROW: &str = "a write argument that returns a row of the declared fields";
+const NOT_A_SET: &str = "a set argument that returns the key, then each field it names";
+
+/// A field as the port takes it: of its declared kind, every number finite.
+#[inline]
+fn field(value: &Value, kind: TypeKind, fix: &'static str) -> Result<Field, &'static str> {
+    match (value, kind) {
+        (Value::Number(n), TypeKind::Number) if n.is_finite() => Ok(Field::Number(*n)),
+        (Value::Number(_), TypeKind::Number) => {
+            Err("a finite number in each number field of a written row")
+        }
+        (Value::Bool(b), TypeKind::Bool) => Ok(Field::Bool(*b)),
+        (value, TypeKind::String) => (value.as_str())
+            .map(|s| Field::Text(s.to_owned()))
+            .ok_or(fix),
+        _ => Err(fix),
+    }
+}
 
 /// A row argument as the port takes it: a record of the declared fields' kinds, with the
 /// made key inserted at its field for an add, every number finite. Otherwise the fix.
@@ -104,21 +128,49 @@ fn row(
     if values.len() != kinds.len() {
         return Err(NOT_A_ROW);
     }
-    values
-        .iter()
-        .zip(kinds)
-        .map(|(value, kind)| match (value, kind) {
-            (Value::Number(n), TypeKind::Number) if n.is_finite() => Ok(Field::Number(*n)),
-            (Value::Number(_), TypeKind::Number) => {
-                Err("a finite number in each number field of a written row")
-            }
-            (Value::Bool(b), TypeKind::Bool) => Ok(Field::Bool(*b)),
-            (value, TypeKind::String) => (value.as_str())
-                .map(|s| Field::Text(s.to_owned()))
-                .ok_or(NOT_A_ROW),
-            _ => Err(NOT_A_ROW),
-        })
+    (values.iter().zip(kinds))
+        .map(|(value, kind)| field(value, *kind, NOT_A_ROW))
         .collect()
+}
+
+/// A set's argument as the port takes it: a record of the key, a string, then one value
+/// for each of `places` (read at open), each of its field's declared kind. The places are
+/// fields of the row, ascending, never `key`'s: the fold indexes the row by them unchecked,
+/// so each is refused by name here, before a point is made, whatever the plan admitted.
+#[inline]
+fn set(
+    kinds: &[TypeKind],
+    key: usize,
+    places: &[u32],
+    value: &Value,
+) -> Result<Point, &'static str> {
+    let Value::Record(given) = value else {
+        return Err(NOT_A_SET);
+    };
+    let (named, values) = given.split_first().ok_or(NOT_A_SET)?;
+    let named = named.as_str().ok_or("a set whose key is a string")?;
+    if values.len() != places.len() {
+        return Err(NOT_A_SET);
+    }
+    if places.iter().any(|&place| place as usize >= kinds.len()) {
+        return Err("a set whose places are fields of the row");
+    }
+    if places.iter().any(|&place| place as usize == key) {
+        return Err("a set that names no place of the key");
+    }
+    if places.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err("a set whose places ascend, each named once");
+    }
+    let fields = (places.iter().zip(values))
+        .map(|(&place, value)| {
+            let fix = "a set value of its field's declared kind";
+            Ok((place, field(value, kinds[place as usize], fix)?))
+        })
+        .collect::<Result<_, &'static str>>()?;
+    Ok(Point::Set {
+        key: named.to_owned(),
+        fields,
+    })
 }
 
 impl<D: DataSource> Runner<D> {
@@ -167,20 +219,37 @@ impl<D: DataSource> Runner<D> {
             // A reached add takes its draw at the marker, before its argument runs (§3).
             let made = match site.operation {
                 Operation::Add => Some(hex(state.draw(&mut capture, index, pc)?)),
-                _ => None,
+                Operation::Put | Operation::Set | Operation::Remove => None,
             };
             if before + points.len() == MAX_POINTS {
                 let fix = "at most eight collection points in one turn: split the action";
                 return Err(refused(pc, fix));
             }
+            // A set's places are looked up before its argument runs.
+            let places = match site.operation {
+                Operation::Set => match state.sets.get(&index) {
+                    Some(places) => places.as_slice(),
+                    None => {
+                        return Err(refused(
+                            pc,
+                            "a set site whose field places were read at open",
+                        ))
+                    }
+                },
+                Operation::Add | Operation::Put | Operation::Remove => &[],
+            };
             let code = self.plan.code(site.argument);
             let value = vm::marked::eval_argument(code, &arguments, locals)?;
-            let point = match (site.operation, made) {
-                (Operation::Remove, _) => (value.as_str())
+            let point = match site.operation {
+                Operation::Add => {
+                    let key = made.map(|k| (state.key_index, k));
+                    row(&kinds, &value, key).map(Point::Add)
+                }
+                Operation::Put => row(&kinds, &value, None).map(Point::Put),
+                Operation::Set => set(&kinds, state.key_index, places, &value),
+                Operation::Remove => (value.as_str())
                     .map(|key| Point::Remove(key.into()))
                     .ok_or("a remove argument that returns the key string"),
-                (Operation::Put, _) => row(&kinds, &value, None).map(Point::Put),
-                (_, key) => row(&kinds, &value, key.map(|k| (state.key_index, k))).map(Point::Add),
             };
             let point = point.map_err(|fix| refused(pc, fix))?;
             if let (Some(pending), Some(result)) = (site.pending, site.result) {

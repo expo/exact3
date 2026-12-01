@@ -136,3 +136,6 @@ fn write_hertz(w: &mut World, hertz: f32) {
 }
 
 pub use field::earlier_save;
+
+#[path = "../../../sources/tests/terrain/continuation.rs"]
+pub mod obstacles;

@@ -271,7 +271,7 @@ enum Prepared {
 impl<'a, S: Store> Engine<'a, S> {
     pub fn new(schema: &'a Descriptor<'a>, store: S) -> Result<Self, DescriptorError> {
         schema.validate()?;
-        Self::open_partition(schema, store, false)
+        Self::open_partition::<false>(schema, store)
     }
 
     /// Opens a native partition with resident collections owned by the caller.
@@ -280,17 +280,16 @@ impl<'a, S: Store> Engine<'a, S> {
         store: S,
     ) -> Result<Self, DescriptorError> {
         schema.validate_with_local_collections()?;
-        Self::open_partition(schema, store, true)
+        Self::open_partition::<true>(schema, store)
     }
 
-    fn open_partition(
+    fn open_partition<const ALLOW_LOCAL: bool>(
         schema: &'a Descriptor<'a>,
         mut store: S,
-        allow_local: bool,
     ) -> Result<Self, DescriptorError> {
         let jobs = reclaim::load(schema, &store)
             .map_err(|(id, error)| DescriptorError::OpenStore(id, error))?;
-        layout::open(schema, &mut store, allow_local)?;
+        layout::open::<_, ALLOW_LOCAL>(schema, &mut store)?;
         Ok(Self::from_store(schema, store, jobs, None))
     }
 

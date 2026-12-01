@@ -8,6 +8,8 @@ enum Fault {
     CompareSequenceOnly,
     SkipAbsentRemove,
     DropUncertainFence,
+    /// A set of the title staged as a put of the row: it upserts an absent key.
+    SetUpserts,
 }
 
 struct Mutated<'a> {
@@ -38,6 +40,16 @@ impl OriginPort for Mutated<'_> {
                 && input.writes == [Write::Remove(key("never-present"))]
             {
                 return committed(input.op, head);
+            }
+        }
+        if matches!(self.fault, Fault::SetUpserts) {
+            for write in &mut input.writes {
+                if let Write::Set { key, fields } = write {
+                    if let ([Value::Text(id)], [(9, Value::Text(title))]) = (&key[..], &fields[..])
+                    {
+                        *write = Write::Put(row(id, title));
+                    }
+                }
             }
         }
         let delivery = self.port.edit(input.clone());
@@ -164,5 +176,20 @@ fn seeded_origin_uncertainty_leaves_the_wrong_branch_or_drops_the_fence() {
     port.port.uncertain_next(Uncertain::Applied);
     let error = edges::check_uncertain(&mut port, Uncertain::Applied).unwrap_err();
     assert_eq!(error, "uncertain fence");
+    println!("{error}");
+}
+
+#[test]
+fn seeded_origin_set_that_upserts_is_refused_by_the_generated_cases() {
+    let catalog = Descriptor {
+        sources: &[],
+        collections: &[collection(ID)],
+    };
+    let error = compare(Mutated {
+        port: OriginInterim::admit(&catalog, APP, NAME).unwrap(),
+        fault: Fault::SetUpserts,
+    })
+    .unwrap_err();
+    assert!(error.contains("KeyMissing"), "{error}");
     println!("{error}");
 }

@@ -515,7 +515,13 @@ impl SolverScratch {
         self.ccd.clamped = 0;
         self.ccd.uncertified_prescribed = 0;
     }
-    pub fn solve(&mut self, w: &World, d: &Derived, room: u64) -> Result<(), StepError> {
+    pub fn solve(
+        &mut self,
+        w: &World,
+        d: &Derived,
+        ground: &mut impl ground::Ground,
+        room: u64,
+    ) -> Result<(), StepError> {
         profile_start!(islands);
         let (c, gravity) = d.settings.unwrap();
         let l = *w.resource::<Limits>();
@@ -785,7 +791,8 @@ impl SolverScratch {
             profile_start!(drift);
             #[cfg(test)]
             self.probe.before_drift(b, h);
-            self.ccd.drift(b, (w, d), sub, c, l)?;
+            self.ccd.drift(b, (w, d, &*ground), sub, c, l)?;
+            ground.paths(d, &self.ccd.changed_paths);
             #[cfg(physics_profile)]
             if self.ccd.sweeps.is_empty() {
                 self.profile.record(drift, "drift", sub, 0, b.len() as u64);
@@ -949,7 +956,7 @@ impl SolverScratch {
             #[cfg(physics_lanes_check)]
             shadow.finish(rows);
         }
-        if d.swept_colliders != 0 {
+        if d.swept_colliders != 0 || ground.swept() {
             for body in b.iter() {
                 body.check_sweep_domain(h, f32::INFINITY)?;
             }

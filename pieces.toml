@@ -1046,6 +1046,9 @@ grow = [
   [-5, "The origin engine converts rows the runner checked at capture without a fallible path, and checks an answer against the outstanding work before its door spends anything (engine/interim/origin, 657 to 652)."],
   [75, "The origin engine decides at each public turn's boundary (release or discard, an owed publication as its own turn), converts answers fallibly, keeps one live read and cancels a superseded one (engine/interim/origin, 652 to 725; the collection door's rustdoc, +2; the interim's hook, line-neutral)."],
   [29, "The origin engine publishes what is owed after the public entry that recorded its turn, not inside that turn, and cancels a faithful window ahead of the settled head; the interim reports whether its latest record wrote a slot (engine piece 23,478 to 23,507 counted)."],
+  [6, "The origin engine posts a set point as the port's set of named fields (engine/interim/origin, 23,472 to 23,478 counted)."],
+  [6, "The origin engine reads each set site's field numbers once at open and hands them to the capture (engine/interim/origin, 23,478 to 23,484 counted)."],
+  [1, "A shape's field number is its place, stated by one function the port and the descriptor share, and a point becomes the port's write in one function (engine piece 23,478 to 23,479 counted)."],
   [68, "The origin engine opens from an app compiled with its source map and gives a development host its inner engine to read and three entries that publish what their turns left owed (engine/interim/origin, lib.rs +15, development.rs 53)."],
   [119, "The origin catalog's one builder and the shape's id, a digest of its declaration, so another declaration's rows are refused at open; the collection's open minted for a start that checks it; the inner engine opened as an ordinary development app's (the kernel's measure, the app's directory and declarations) through Compiled::mapped; ordinary replies delivered recorded; a style trace compiled through the collection entry (engine/interim/origin, catalog.rs 82, lib.rs +17, development.rs +10; engine/interim/src/build.rs +10)."],
 ]
@@ -2326,6 +2329,7 @@ grow = [
   [240, "The functions APART carries (record version-2 codec, whole-row fill, patch completion, stored-body split, equality, field keys and the stored position) move here from the engine, so a module whose schemas mark nothing links none of them; the open check's refusal of more than one field apart."],
   [186, "APART also carries the comparison of stored sets at open, the whole-row read, a commit's field puts and the validation of marks, moved here from the engine with the store-access trait they use; the bound on fields apart follows from the descriptor's key and order."],
   [-7, "Use one field apart and stage every layout change for a single commit after validation."],
+  [38, "An origin write sets named fields of a row that exists: the write, its refusal when the key is absent, the shared check and merge of named fields, and the reference model's rule (2,151 to 2,189 counted)."],
   [34, "An id made by digest from named parts, as a collection's id is made, by which an origin catalog knows a shape (digest.rs, 32; lib.rs, +2)."],
 ]
 
@@ -2341,6 +2345,8 @@ grow = [
   [26, "Use borrowed ordered ranges throughout staging and share traps for internal invariants."],
   [218, "Fields stored apart: record version 2, field keys, an edit that puts a field only when its length or hash changes, field deletes on removal and reclaim, and whole-row lookups in one store call."],
   [-120, "The open check's comparison of sets, the whole-row read and the validation of marks move to what APART carries."],
+  [24, "An origin set merges its named fields into the stored row the edit's one gather read, or the row an earlier point staged (3,433 to 3,457 counted)."],
+  [8, "An edit with no set holds what it held before sets: a put stays its encoded bytes, a set decodes a row an earlier point staged when it meets it, and the gather keeps a stored row decoded only for a key a set names (3,457 to 3,465 counted)."],
 ]
 
 [[piece]]
@@ -2732,9 +2738,12 @@ grow = [
   [72, "Rebuild after refusal, tighten sleeping leaves, and guard swept responses and saved counts"],
   [142, "Refresh sealed shapes, validate live slot needs, meter gathers and preserve accepted solver settings"],
   [70, "Saved shape-table receipt, setter joint-seed discard, held inactive targets, D2 scalar row order and a kept step report"],
+  [-1, "Read the accepted support manifold at the boundary"],
+  [13, "Name exposed planar segment endpoints and exercise the source mutations"],
 ]
 
 # Spatial rigid bodies, sealed geometry and bilateral swept contacts.
+
 [[piece]]
 path = "game/physics/3d"
 # Spatial step and report. Callers link this tier to compile against its step contract.
@@ -2748,6 +2757,8 @@ grow = [
   [366, "Select mesh windows at registration and revisit redirected motion in canonical cluster order"],
   [8, "Merge redirected bounds by collider and skip path collection without indexed meshes"],
   [-1, "Walk the selected cold keys directly from their ordered slice"],
+  [13, "Select the receipt kind and preserve clipped vertex names at coarse grid coordinates"],
+  [3, "Exercise the source mutations in the spatial tier"],
 ]
 # Static terrain recipes and the index recovered from a sealed grid.
 
@@ -4104,7 +4115,10 @@ seeded = "cargo test -p exact-sync-door"
 interface = "sync/door/src/lib.rs"
 # The synced partition's side of the collection door (LLP 1203.000 §6.1).
 ceiling = 602
-grow = [[21, "A kept refusal dismissed through the door, with its answers at retirement (28), less the order check the writer now makes (7)"]]
+grow = [
+  [21, "A kept refusal dismissed through the door, with its answers at retirement (28), less the order check the writer now makes (7)"],
+  [13, "An origin set of the title alone is the door's replace; any other set is refused as a write the binding cannot hold (623 to 636 counted)."],
+]
 
 [[piece]]
 path = "sync/transport"
@@ -4143,4 +4157,12 @@ check = "cargo test --manifest-path game/fixtures/arena-shooter/Cargo.toml"
 seeded = "cargo test --manifest-path game/fixtures/arena-shooter/Cargo.toml seeded_"
 interface = "game/fixtures/arena-shooter/src/lib.rs"
 ceiling = 1423
+grow = []
+
+[[piece]]
+path = "game/physics/sources"
+check = "cargo test --manifest-path game/physics/3d/Cargo.toml --test source_ground"
+seeded = "cargo test --manifest-path game/physics/3d/Cargo.toml --lib --test source_ground seeded_"
+interface = "game/physics/sources/src/lib.rs"
+ceiling = 2200
 grow = []

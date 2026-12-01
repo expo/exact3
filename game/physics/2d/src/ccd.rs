@@ -242,10 +242,11 @@ fn turning_advance(
     Ok(0.)
 }
 
+#[inline(never)]
 fn search(
     (b, flight): (&[Body], &[Flight]),
     &(key, ids, restitution, approach, support): &Sweep,
-    d: &Derived,
+    (d, ground): (&Derived, &impl ground::Ground),
     (clock, remain, config, last): (f32, f32, PhysicsConfig, bool),
     budget: u32,
     work: &mut SweepWork,
@@ -262,8 +263,7 @@ fn search(
         .into_iter()
         .all(|i| !b[i].dynamic() || flight[i].clamped);
     let slop = config.slop;
-    let low = d.body(key.low).unwrap();
-    let high = d.body(key.high).unwrap();
+    let ([low, high], local) = ground.shapes(d, key);
     for (i, part) in ids.into_iter().zip([low, high]) {
         b[i].check_sweep_domain(
             config.dt / config.substeps as f32,
@@ -331,7 +331,7 @@ fn search(
             return 0.;
         }
         let p = [low, high][end];
-        let part = [key.low_subshape, key.high_subshape][end];
+        let part = [local.low_subshape, local.high_subshape][end];
         p.parts
             .part_turn(part as usize, vec2(p.body.mass.local_centre))
     });
@@ -342,10 +342,10 @@ fn search(
         }
         let (a, va, ra) = at_time(d, b, flight, (ids[0], turns[0]), clock + time)?;
         let (z, vz, rz) = at_time(d, b, flight, (ids[1], turns[1]), clock + time)?;
-        let (ga, ia, na) = placed(&a, key.low_subshape);
-        let (gz, iz, nz) = placed(&z, key.high_subshape);
+        let (ga, ia, na) = placed(&a, local.low_subshape);
+        let (gz, iz, nz) = placed(&z, local.high_subshape);
         work.count(0, 1, (na + nz) as u64);
-        let distance = || geometry::sweep_patch(&ga.part(ia), &gz.part(iz), approach);
+        let distance = || ground.narrow::<true>(key, &ga.part(ia), &gz.part(iz), approach);
         #[cfg(test)]
         {
             *visits += 1;
@@ -359,8 +359,8 @@ fn search(
         let mut p = distance();
         let exact = |n: V| {
             wide::lower(
-                low.support_plane(key.low_subshape as usize, &a, a.pose.translation, -n)
-                    + high.support_plane(key.high_subshape as usize, &z, a.pose.translation, n),
+                low.support_plane(local.low_subshape as usize, &a, a.pose.translation, -n)
+                    + high.support_plane(local.high_subshape as usize, &z, a.pose.translation, n),
             )
         };
         #[cfg(test)]
@@ -481,8 +481,8 @@ fn search(
             && (va - vz).dot(p.n) > 2. * turning
             && paths::prescribed_end(
                 [
-                    (low, key.low_subshape as usize),
-                    (high, key.high_subshape as usize),
+                    (low, local.low_subshape as usize),
+                    (high, local.high_subshape as usize),
                 ],
                 p.n,
                 (allowance, error),
@@ -530,8 +530,13 @@ fn search(
                 .map(|f| f.normal)
             {
                 let gap = wide::lower(
-                    low.support_plane(key.low_subshape as usize, &a, a.pose.translation, -n)
-                        + high.support_plane(key.high_subshape as usize, &z, a.pose.translation, n),
+                    low.support_plane(local.low_subshape as usize, &a, a.pose.translation, -n)
+                        + high.support_plane(
+                            local.high_subshape as usize,
+                            &z,
+                            a.pose.translation,
+                            n,
+                        ),
                 );
                 let room = gap + front.map_or(allowance, |f| depth * f.dot(n).max(0.))
                     - snap(n)
@@ -599,8 +604,8 @@ fn search(
         {
             paths::turning_cells(
                 [
-                    (low, key.low_subshape as usize),
-                    (high, key.high_subshape as usize),
+                    (low, local.low_subshape as usize),
+                    (high, local.high_subshape as usize),
                 ],
                 [a, z],
                 p.n,
@@ -677,8 +682,8 @@ fn search(
                 p.n,
                 (left, eps, allowance.min(slop - error)),
                 [
-                    (low, key.low_subshape as usize),
-                    (high, key.high_subshape as usize),
+                    (low, local.low_subshape as usize),
+                    (high, local.high_subshape as usize),
                 ],
                 end_at,
                 #[cfg(test)]
@@ -769,7 +774,7 @@ pub(crate) struct Drift {
     pub(crate) pushed: Option<Vec<ManifoldKey>>,
     flight: Vec<Flight>,
     loads: paths::Loads,
-    changed_paths: Vec<(u32, Aabb)>,
+    pub(super) changed_paths: Vec<(u32, Aabb)>,
     /// The pairs the advance budget ended before certifying in this step,
     /// a substep's own after those of the substeps before it (LLP 1188 D4),
     /// and the count of distinct pairs over the attempt.
@@ -791,7 +796,7 @@ impl Drift {
     pub fn drift(
         &mut self,
         b: &mut [Body],
-        (w, d): (&World, &Derived),
+        (w, d, ground): (&World, &Derived, &impl ground::Ground),
         sub: u32,
         c: PhysicsConfig,
         l: Limits,
@@ -811,7 +816,7 @@ impl Drift {
             }
         }
         self.changed_paths.clear();
-        if d.swept_colliders != 0 {
+        if d.swept_colliders != 0 || ground.swept() {
             for body in b.iter().filter(|b| b.dynamic()) {
                 Self::stage_path(&mut self.changed_paths, d, body, h)?;
             }
@@ -829,7 +834,7 @@ impl Drift {
                 body.drift(h)?;
             }
         } else {
-            self.sweep(b, d, (sub, h), c, l)?;
+            self.sweep(b, (d, ground), (sub, h), c, l)?;
         }
         self.gather_paths(w, d);
         Ok(())
@@ -840,7 +845,7 @@ impl Drift {
     fn sweep(
         &mut self,
         b: &mut [Body],
-        d: &Derived,
+        (d, ground): (&Derived, &impl ground::Ground),
         (sub, h): (u32, f32),
         c: PhysicsConfig,
         l: Limits,
@@ -902,7 +907,7 @@ impl Drift {
                 if let Some((t, hit, count)) = search(
                     (b, flight),
                     sweep,
-                    d,
+                    (d, ground),
                     (clock, remaining, c, sub + 1 == c.substeps),
                     cap,
                     &mut self.work,
@@ -945,6 +950,7 @@ impl Drift {
                 break;
             };
             let (key, ids, restitution, ..) = *sweep;
+            let (proxies, local) = ground.shapes(d, key);
             if remaining == 0. && matches!(hit, Event::Clamp(_)) {
                 break;
             }
@@ -1057,7 +1063,7 @@ impl Drift {
                         for (end, k) in ids.into_iter().enumerate() {
                             if mobile[end] {
                                 b[k].v = velocity[end];
-                                let part = d.body(if k == i { key.low } else { key.high }).unwrap();
+                                let part = proxies[end];
                                 if part.parts.turn(vec2(b[k].mass.local_centre)) != 0. {
                                     b[k].spin = 0.;
                                 }
@@ -1101,7 +1107,7 @@ impl Drift {
                     }
                     for (end, (x, y)) in [(i, j), (j, i)].into_iter().enumerate() {
                         if b[x].dynamic() && !flight[x].clamped {
-                            let part = d.body(if x == i { key.low } else { key.high }).unwrap();
+                            let part = proxies[end];
                             if part.parts.turn(vec2(b[x].mass.local_centre)) != 0. {
                                 b[x].spin = 0.;
                             }
@@ -1134,10 +1140,12 @@ impl Drift {
                                     .filter_map(|id| d.get(id))
                                     .filter(|p| p.collider.is_some())
                                     .all(|p| p.parts.turn(vec2(b[x].mass.local_centre)) == 0.);
-                                let keys =
-                                    [(key.low, key.low_subshape), (key.high, key.high_subshape)];
-                                let parts = [end, 1 - end]
-                                    .map(|e| (d.body(keys[e].0).unwrap(), keys[e].1 as usize));
+                                let parts = [end, 1 - end].map(|e| {
+                                    (
+                                        proxies[e],
+                                        [local.low_subshape, local.high_subshape][e] as usize,
+                                    )
+                                });
                                 let other = at_time(d, b, flight, (ids[1 - end], 0.), clock)?.0;
                                 let anchor = paths::attach(
                                     &blocker,
@@ -1218,8 +1226,8 @@ impl Drift {
                     let kt = (x.mass.inv_mass + y.mass.inv_mass)
                         + arm[0] * arm[0] * x.mass.inv_inertia
                         + arm[1] * arm[1] * y.mass.inv_inertia;
-                    let friction = |k: EntityKey| d.body(k).map_or(0., |p| p.material.friction);
-                    let bound = combine_friction(friction(key.low), friction(key.high)) * impulse;
+                    let friction = proxies.map(|p| p.material.friction);
+                    let bound = combine_friction(friction[0], friction[1]) * impulse;
                     let jt = if kt > 0. && slow {
                         // Bounded by `max` and `min`: `f32::clamp` links float
                         // formatting for its panic message.
@@ -1240,6 +1248,7 @@ impl Drift {
                             Self::stage_path(&mut self.changed_paths, d, body, remaining)?;
                         }
                     }
+                    let key = ground.logical(key);
                     let impact = Impact {
                         substep: sub,
                         toi_bits: (clock / h).to_bits(),
@@ -1322,7 +1331,7 @@ pub(crate) fn certify_on(
     let found = search(
         (&bodies, &flight),
         &sweep,
-        d,
+        (d, &()),
         (0., remain, PhysicsConfig::default(), false),
         Limits::default().max_ccd_advances,
         &mut work,

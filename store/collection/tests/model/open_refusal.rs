@@ -53,6 +53,7 @@ fn unsupported_format() {
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn different_store_kind() {
     check_open_refusal(

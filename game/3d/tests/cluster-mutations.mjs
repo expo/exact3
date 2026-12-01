@@ -11,6 +11,8 @@ const cases = [
   ['cone-blind score', 'game/3d/src/clusters.rs', '* cone\n', '* { let _ = cone; 1.0 }\n', 'cluster_rank', 'cone_aware_overflow_preserves_lower_index_ties'],
   ['camera keeps cells', 'game/3d/src/clusters.rs', 'let changed = self.camera != Some((at.camera, at.pixels));', 'let changed = false;', 'cluster_reference', 'every_three_event_sequence_matches_the_whole_grid'],
   ['removal keeps cells', 'game/3d/src/clusters.rs', 'self.cells[cell][n / 64] &= !(1 << (n % 64));', 'std::hint::black_box(n);', 'cluster_reference', 'every_three_event_sequence_matches_the_whole_grid'],
+  ['near-plane cull widened', 'game/3d/src/clusters.rs', 'if d + r < self.ends[0] {', 'if d + r + { let e = self.camera.pose.translation; let q = l.position(); (e.x.abs() + e.y.abs() + e.z.abs() + q.x.abs() + q.y.abs() + q.z.abs() + r) / 65536.0 } < self.ends[0] {', 'cluster_rank', 'a_lamp_before_the_near_plane_displaces_no_visible_lamp'],
+  ['window short of zero at the range', 'game/3d/src/clusters.wgsl', 'let window = max(1.0 - ratio * ratio, 0.0);', 'let window = max(1.0 - 0.99 * ratio * ratio, 0.0);', 'cluster_slack', 'a_fragment_within_the_tolerance_of_a_range_end_loses_a_second_order_fraction'],
   ['view reuses retired storage', 'game/render-core/src/buffers.rs', 'v.view = None;', 'std::hint::black_box(v.view);', 'cluster_revision', 'a_reused_view_has_no_old_light'],
 ];
 for (const [name, path, from, to, suite, test] of cases) {

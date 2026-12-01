@@ -1,10 +1,10 @@
-//! A window on a Mac whose binary holds both screens (LLP 1187 D1). The
-//! window is opened first, and its screen is chosen once it is open
-//! (`chosen::window`): the Metal screen's where its device is admitted and
-//! takes the window's layer, else wgpu's, on the same window. Only the chosen
-//! screen's side of the window is made.
+//! On macOS and Linux the default entry opens one window, then chooses its screen
+//! on that window (LLP 1187 D1). Only the chosen screen runs the window's world.
 use super::{create, event_loop, finished, sized, App};
-use crate::metal::{Here, Metal, WindowLayer};
+#[cfg(target_os = "macos")]
+use crate::metal::{Here, Metal as Native, WindowLayer};
+#[cfg(target_os = "linux")]
+use crate::vulkan::{Here, Vulkan as Native};
 use crate::world::Note;
 use crate::{Command, Options, Wgpu};
 use exact_game_core::Game;
@@ -20,7 +20,7 @@ struct Both<G: Game> {
     options: Option<Options<G>>,
     command: Command,
     proxy: EventLoopProxy<Note>,
-    metal: Option<App<Metal, G>>,
+    native: Option<App<Native, G>>,
     wgpu: Option<App<Wgpu, G>>,
     /// Why no window was opened or no world started.
     refused: Option<String>,
@@ -29,7 +29,7 @@ struct Both<G: Game> {
 /// Gives an event to the app of the screen chosen, if one was.
 macro_rules! chosen {
     ($both:ident, $app:ident => $given:expr) => {
-        match (&mut $both.metal, &mut $both.wgpu) {
+        match (&mut $both.native, &mut $both.wgpu) {
             (Some($app), _) => $given,
             (_, Some($app)) => $given,
             _ => {}
@@ -41,14 +41,17 @@ impl<G: Game<Args: Send>> Both<G> {
     fn open(&mut self, el: &ActiveEventLoop, options: Options<G>) -> Result<(), String> {
         let window = create(el, &self.command, &options)?;
         let (_, pixels) = sized(&window, &self.command, &options)?;
-        let bundle = options.start.bundle().is_some();
-        let layer = || WindowLayer::from_window(&*window);
-        let early = crate::chosen::window(&Here, bundle, pixels, layer);
+        let bundle = options.start.shared_bundle();
+        #[cfg(target_os = "macos")]
+        let (here, layer) = (Here, || WindowLayer::from_window(&*window));
+        #[cfg(target_os = "linux")]
+        let (here, layer) = (Here::window(&window), || Ok(window.clone()));
+        let early = crate::chosen::window(&here, bundle, pixels, layer);
         let (command, proxy) = (self.command.clone(), self.proxy.clone());
         match early {
             Some(early) => {
                 let app = App::new(None, command, proxy, Some(early));
-                self.metal.insert(app).start(el, options, window)
+                self.native.insert(app).start(el, options, window)
             }
             None => {
                 let app = App::new(None, command, proxy, None);
@@ -102,13 +105,13 @@ pub(crate) fn main<G: Game<Args: Send>>(
         options: Some(options),
         command,
         proxy: event_loop.create_proxy(),
-        metal: None,
+        native: None,
         wgpu: None,
         refused: None,
     };
     let run = event_loop.run_app(&mut both);
-    let metal = both.metal.as_mut().map(App::finish);
+    let native = both.native.as_mut().map(App::finish);
     let wgpu = both.wgpu.as_mut().map(App::finish);
-    let ended = both.refused.map(Err).or(metal.or(wgpu).flatten());
+    let ended = both.refused.map(Err).or(native.or(wgpu).flatten());
     finished(run, ended, started)
 }

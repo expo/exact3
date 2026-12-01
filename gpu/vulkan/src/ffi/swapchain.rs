@@ -46,7 +46,7 @@ impl Wsi {
 pub(crate) struct NativeSurface {
     #[cfg(all(test, feature = "surface-tests"))]
     lost: std::cell::Cell<bool>,
-    #[cfg(all(test, feature = "surface-tests"))]
+    #[cfg(feature = "surface-tests")]
     pub(crate) extent: std::cell::Cell<Option<vk::Extent2D>>,
     raw: vk::SurfaceKHR,
     loader: khr::surface::Instance,
@@ -146,7 +146,7 @@ impl Context {
         Ok(Rc::new(NativeSurface {
             #[cfg(all(test, feature = "surface-tests"))]
             lost: Default::default(),
-            #[cfg(all(test, feature = "surface-tests"))]
+            #[cfg(feature = "surface-tests")]
             extent: Default::default(),
             raw,
             loader: self.wsi().surface.clone(),
@@ -288,24 +288,25 @@ impl crate::VulkanDevice {
         let cx = self.cx.clone();
         let raw = create(&cx.instance._entry, &cx.instance.raw, &window)
             .map_err(|e| self.surface_error(crate::present::Call::Attach, e.into()))?;
+        let native = self.owned_window(raw, window);
+        self.attach(id, size, format, native)
+    }
+
+    fn owned_window<W: 'static>(&self, raw: vk::SurfaceKHR, window: W) -> Rc<NativeSurface> {
+        let cx = &self.cx;
         cx.count(true);
-        self.attach(
-            id,
-            size,
-            format,
-            Rc::new(NativeSurface {
-                #[cfg(all(test, feature = "surface-tests"))]
-                lost: Default::default(),
-                #[cfg(all(test, feature = "surface-tests"))]
-                extent: Default::default(),
-                raw,
-                loader: cx.wsi().surface.clone(),
-                _instance: cx.instance.clone(),
-                #[cfg(test)]
-                trace: cx.trace.clone(),
-                _window: Box::new(window),
-            }),
-        )
+        Rc::new(NativeSurface {
+            #[cfg(all(test, feature = "surface-tests"))]
+            lost: Default::default(),
+            #[cfg(feature = "surface-tests")]
+            extent: Default::default(),
+            raw,
+            loader: cx.wsi().surface.clone(),
+            _instance: cx.instance.clone(),
+            #[cfg(test)]
+            trace: cx.trace.clone(),
+            _window: Box::new(window),
+        })
     }
 }
 
@@ -351,6 +352,7 @@ impl NativeSurface {
         cx: &Context,
         size: Size,
         format: Format,
+        convert: bool,
     ) -> std::result::Result<Configuration, Error> {
         #[cfg(all(test, feature = "surface-tests"))]
         if self.lost.get() {
@@ -439,11 +441,12 @@ impl NativeSurface {
         };
         let current = caps.current_extent;
         #[cfg(all(test, feature = "surface-tests"))]
-        let current = self
-            .extent
-            .get()
-            .or_else(|| cx.boundary(|b| b.current_extent).flatten())
+        let current = cx
+            .boundary(|b| b.current_extent)
+            .flatten()
             .unwrap_or(current);
+        #[cfg(feature = "surface-tests")]
+        let current = self.extent.get().unwrap_or(current);
         let size_ok = |x, lo, hi| (lo..=hi).contains(&x);
         if (current.width != u32::MAX && current != extent)
             || !size_ok(
@@ -459,10 +462,34 @@ impl NativeSurface {
         {
             return Err(Error::Extent(size));
         }
+        #[cfg(all(test, feature = "surface-tests"))]
+        let formats = if cx.boundary(|b| b.bgra_only) == Some(true) {
+            formats
+                .into_iter()
+                .filter(|f| f.format == vk::Format::B8G8R8A8_UNORM)
+                .collect()
+        } else {
+            formats
+        };
         let format = crate::convert::format(format);
         let f = formats
             .iter()
             .find(|f| f.format == format || f.format == vk::Format::UNDEFINED)
+            .or_else(|| {
+                use vk::FormatFeatureFlags as F;
+                let bgra = vk::Format::B8G8R8A8_UNORM;
+                (convert
+                    && cx
+                        .format_features(format)
+                        .optimal_tiling_features
+                        .contains(F::BLIT_SRC)
+                    && cx
+                        .format_features(bgra)
+                        .optimal_tiling_features
+                        .contains(F::BLIT_DST))
+                .then(|| formats.iter().find(|f| f.format == bgra))
+                .flatten()
+            })
             .ok_or_else(|| {
                 format!(
                     "unsupported surface format {format:?}; fix: attach in an advertised format"
@@ -476,7 +503,6 @@ impl NativeSurface {
                     .into(),
             );
         }
-        #[cfg(all(test, feature = "surface-tests"))]
         let usage = usage | (caps.supported_usage_flags & vk::ImageUsageFlags::TRANSFER_SRC);
         let alpha = [
             vk::CompositeAlphaFlagsKHR::OPAQUE,
@@ -495,7 +521,11 @@ impl NativeSurface {
             } else {
                 count.min(caps.max_image_count)
             })
-            .image_format(format)
+            .image_format(if f.format == vk::Format::UNDEFINED {
+                format
+            } else {
+                f.format
+            })
             .image_color_space(f.color_space)
             .image_extent(extent)
             .image_array_layers(1)
@@ -600,8 +630,14 @@ impl NativeSurface {
     }
 }
 
-#[cfg(all(test, feature = "surface-tests"))]
 impl Configuration {
+    pub fn format(&self) -> Format {
+        match self.info.image_format {
+            vk::Format::B8G8R8A8_UNORM => Format::Bgra8Unorm,
+            _ => Format::Rgba8Unorm,
+        }
+    }
+
     pub fn readable(&self) -> bool {
         self.info
             .image_usage
@@ -811,5 +847,80 @@ impl Chain {
                 .chain
                 .acquire_next_image(self.raw, timeout, semaphore, fence)
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl crate::VulkanDevice {
+    /// Attaches an owned desktop window. The game's target is RGBA8. On a
+    /// BGRA8-only window the presentation copy converts the channels.
+    pub fn attach_window<W>(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        window: Arc<W>,
+    ) -> std::result::Result<(), String>
+    where
+        W: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle + 'static,
+    {
+        self.desktop_window(id, size, window, crate::present::Attachment::Window)
+            .map(drop)
+    }
+
+    /// Reattaches from the retained window. A surface lost again before attachment
+    /// returns false. A raced extent defers the first image until a matching resize.
+    pub fn reattach_window<W>(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        window: Arc<W>,
+    ) -> std::result::Result<bool, String>
+    where
+        W: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle + 'static,
+    {
+        self.desktop_window(id, size, window, crate::present::Attachment::Renewal)
+    }
+
+    fn desktop_window<W>(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        window: Arc<W>,
+        attachment: crate::present::Attachment,
+    ) -> std::result::Result<bool, String>
+    where
+        W: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle + 'static,
+    {
+        use raw_window_handle::{RawDisplayHandle as Display, RawWindowHandle as Window};
+        let format = Format::Rgba8Unorm;
+        self.check_attach(id, size, format)?;
+        let display = window
+            .display_handle()
+            .map_err(|e| format!("window display: {e}; fix: attach a live window"))?;
+        let handle = window
+            .window_handle()
+            .map_err(|e| format!("window handle: {e}; fix: attach a live window"))?;
+        let instance = &self.cx.instance;
+        // SAFETY: The borrowed handles are live for creation. The native surface keeps
+        // their window owner through its destruction, after the last swapchain. Each
+        // call uses this instance's enabled extension and the default allocator.
+        let raw = unsafe {
+            match (self.cx.platform(), display.as_raw(), handle.as_raw()) {
+                (Some(SurfacePlatform::Xlib), Display::Xlib(d), Window::Xlib(w)) => {
+                    let display = d.display.ok_or("no Xlib display; fix: attach a window with a display connection")?;
+                    let info = vk::XlibSurfaceCreateInfoKHR::default().dpy(display.as_ptr().cast()).window(w.window);
+                    khr::xlib_surface::Instance::new(&instance._entry, &instance.raw).create_xlib_surface(&info, None)
+                }
+                (Some(SurfacePlatform::Wayland), Display::Wayland(d), Window::Wayland(w)) => {
+                    let info = vk::WaylandSurfaceCreateInfoKHR::default().display(d.display.as_ptr().cast()).surface(w.surface.as_ptr().cast());
+                    khr::wayland_surface::Instance::new(&instance._entry, &instance.raw).create_wayland_surface(&info, None)
+                }
+                _ => return Err("Vulkan window system differs from the device's; fix: open the device for this window's display".into()),
+            }
+        };
+        let native = raw
+            .map(|raw| self.owned_window(raw, window))
+            .map_err(Error::from);
+        self.attach_created(id, size, format, native, attachment)
     }
 }

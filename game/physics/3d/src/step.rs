@@ -154,6 +154,13 @@ pub(super) fn ordinary(w: &mut World) -> Result<StepReport, StepError> {
 }
 
 pub(super) fn with_walk(w: &mut World, walk: &mut impl Walk) -> Result<StepReport, StepError> {
+    with_ground(w, walk, &mut ())
+}
+pub(super) fn with_ground(
+    w: &mut World,
+    walk: &mut impl Walk,
+    ground: &mut impl ground::Ground,
+) -> Result<StepReport, StepError> {
     w.capability_mut::<Physics3D>().settle_unopened();
     let mut state = std::mem::take(&mut w.capability_mut::<Physics3D>().state);
     state.0.rolling = w.capability::<Physics3D>().rolling;
@@ -184,7 +191,7 @@ pub(super) fn with_walk(w: &mut World, walk: &mut impl Walk) -> Result<StepRepor
     let result = loop {
         #[cfg(test)]
         state.2.probe.clear_tick();
-        if let Some(result) = attempt(w, &mut state, walk).transpose() {
+        if let Some(result) = attempt(w, &mut state, walk, ground).transpose() {
             break result;
         }
     };
@@ -329,6 +336,7 @@ fn attempt(
     w: &mut World,
     (d, b, scratch): &mut Workspace,
     walk: &mut impl Walk,
+    ground: &mut impl ground::Ground,
 ) -> Result<Option<ToolReport>, StepError> {
     let engine_key = w.capability::<Physics3D>().key;
     admit(w)?;
@@ -380,6 +388,8 @@ fn attempt(
         "refresh proxies and read marks",
         b.frontier.len()
     );
+    let before = b.frontier.len();
+    ground.wake(w, d, &mut b.frontier)?;
     if wake {
         for p in d.slots.iter_mut().flatten() {
             p.body.wake = true;
@@ -390,9 +400,14 @@ fn attempt(
     capacity("max_bodies", d.bodies as u64, l.max_bodies)?;
     capacity("max_colliders", d.colliders as u64, l.max_colliders)?;
     capacity("max_joints", d.joints.len() as u64, l.max_joints)?;
-    if !fresh && cold.pending == 0 && b.frontier.is_empty() && d.movers.is_empty() {
+    if !fresh
+        && cold.pending == 0
+        && b.frontier.is_empty()
+        && d.movers.is_empty()
+        && !ground.pending()
+    {
         scratch.clear();
-        return commit::finalize(w, d, scratch, None).map(Some);
+        return commit::finalize(w, d, scratch, None, ground).map(Some);
     }
     b.epoch = b.epoch.wrapping_add(1);
     if b.epoch == 0 {
@@ -408,6 +423,8 @@ fn attempt(
     b.required.clone_from(&d.movers);
     if !fresh || wake {
         b.required.extend_from_slice(&b.frontier);
+    } else {
+        ground.reopened(&b.frontier, before, &mut b.required);
     }
     if fresh && d.shape_changed {
         w.query::<&ShapeRef>().for_each_entity(|e, _| {
@@ -427,6 +444,7 @@ fn attempt(
     }
     b.frontier.extend_from_slice(&d.movers);
     scratch.clear();
+    ground.retire(d, &mut scratch.previous);
     let removed = std::mem::take(&mut d.removed);
     #[cfg(test)]
     let removed = removed && d.cold_seed != 2;
@@ -544,6 +562,13 @@ fn attempt(
         );
     }
     profile_start!(gather);
+    ground.discover(
+        w,
+        d,
+        &|id| marked(&b.awake, id),
+        &mut b.required,
+        &mut b.tested,
+    )?;
     boundary::sort_unique_pairs(&mut b.tested, &mut b.pair_tmp, &mut b.pair_counts);
     capacity(
         "max_active_pairs",
@@ -587,8 +612,13 @@ fn attempt(
     }
 
     sort_unique(&mut b.required);
+    ground.reserve_roots(&mut b.slot, &b.required);
     for &i in b.required.iter() {
-        if let Some(p) = d.get(i).filter(|p| p.id == p.body.id) {
+        if let Some(p) = d
+            .get(i)
+            .filter(|p| p.id == p.body.id)
+            .or_else(|| ground.root(i))
+        {
             b.slot[i as usize] = scratch.bodies.len();
             scratch.gather(&p.body);
         }
@@ -602,7 +632,7 @@ fn attempt(
     let slot = |i: u32| b.slot[i as usize];
     // Every scheduled sweep is charged against the scratch limit before it is
     // appended, on top of the pairs and bodies already admitted.
-    let admitted = l.scratch_bytes(0, b.tested.len() as u64, 128)?;
+    let admitted = l.scratch_bytes(ground.scratch(), b.tested.len() as u64, 128)?;
     let admitted = l.scratch_bytes(admitted, scratch.bodies.len() as u64, 256)?;
     let soft = SoftCoeffs::compute(h, c.contact_hertz, c.contact_damping_ratio);
     let metas = w.resource::<ManifoldMetas3D>();
@@ -618,8 +648,9 @@ fn attempt(
         let active = marked(&b.awake, pair.low.index) || marked(&b.awake, pair.high.index);
         let mut touch = false;
         let cold_only = b.cold_only.binary_search(&pair).is_ok();
-        let swept_candidate = b.extra.contains(&pair);
-        let ends = d.body(pair.low).zip(d.body(pair.high));
+        let selected = ground.select(pair);
+        let swept_candidate = b.extra.contains(&pair) || selected.is_some_and(|s| !s.is_empty());
+        let ends = ground.base(d, pair.low).zip(ground.base(d, pair.high));
         // A saved pair whose parts now share a root (a reparent) is retired like a
         // separated one: a row needs two distinct bodies.
         let Some((a, b)) = ends.filter(|(a, b)| {
@@ -630,6 +661,9 @@ fn attempt(
             scratch.observations.push((pair, false));
             continue;
         };
+        let active = active
+            || selected.is_some_and(|s| !s.is_empty())
+                && (a.body.moving_prescription() || b.body.moving_prescription());
         let solid = [a, b].iter().all(|p| p.collider.is_some_and(|c| !c.sensor));
         let mechanical = solid && (a.body.dynamic() || b.body.dynamic());
         let blocking =
@@ -645,13 +679,16 @@ fn attempt(
             .take_while(|&&k| boundary::pair(k) == pair)
             .map(|k| (k.low_subshape as usize, k.high_subshape as usize));
         let full = walk.active(pair, a, b, c.slop, !cold_only);
-        for (i, j) in full.chain(parts) {
+        for (i, j) in ground.parts(selected, full.chain(parts)) {
             #[cfg(test)]
             {
                 *part_visits += 1;
             }
             let k = boundary::key(pair, i as u32, j as u32);
+            let ([a, b], local) = ground.resolve([a, b], k);
+            let (i, j) = (local.low_subshape as usize, local.high_subshape as usize);
             if !swept_candidate
+                && selected.is_none()
                 && (!a.placed.cluster_intersects(i, b.bound, c.slop)
                     || !b.placed.cluster_intersects(j, a.bound, c.slop))
             {
@@ -671,7 +708,7 @@ fn attempt(
             let edited =
                 |p: &Proxy| !p.body.dynamic() && d.reread.binary_search(&p.id.index).is_ok();
             let approach = old
-                .filter(|_| !d.shape_changed && !edited(a) && !edited(b))
+                .filter(|_| !d.shape_changed && !edited(a) && !edited(b) && !ground.invalid(k))
                 .map_or(V::ZERO, |(m, _)| {
                     ccd::Drift::approach(a, i, b, j, vec3(m.normal))
                 });
@@ -685,11 +722,11 @@ fn attempt(
                 1
             );
             let mut test = || {
-                geometry::contact(
+                ground.narrow(
+                    k,
                     &a.placed.part(i),
                     &b.placed.part(j),
-                    approach,
-                    c.slop,
+                    (approach, c.slop),
                     &mut scratch.geometry,
                 )
             };
@@ -703,7 +740,11 @@ fn attempt(
                 }
             }
             profile_start!(narrow);
-            let p = test();
+            let mut p = test();
+            ground.name(k, &mut p);
+            if !ground.merge(d, k, approach, V::ZERO, &mut p) {
+                continue;
+            }
             #[cfg(physics_profile)]
             scratch.profile.narrow(
                 narrow,
@@ -748,7 +789,9 @@ fn attempt(
                 ..Default::default()
             };
             let prior = impulse_at(&k);
-            let seed = old.zip(prior).filter(|_| !clear_seeds);
+            let seed = old
+                .zip(prior)
+                .filter(|_| !clear_seeds && !ground.invalid(k));
             let depth = a.parts.sweep_slop(c.slop).min(b.parts.sweep_slop(c.slop));
             #[cfg(test)]
             let depth =
@@ -756,6 +799,7 @@ fn attempt(
                     .ccd
                     .fault
                     .depth(a.body.dynamic() && b.body.dynamic(), depth, c.slop);
+            let depth = ground.depth(k, depth);
             let thin = depth < c.slop;
             let mut r = Row {
                 ids,
@@ -813,7 +857,13 @@ fn attempt(
                         Some(i)
                     } else {
                         features.iter().position(|f| {
-                            [named[0].canonical(f[0]), named[1].canonical(f[1])] == pt.feature
+                            [0, 1].map(|e| {
+                                if ground.surface_end(k) == Some(e) {
+                                    f[e]
+                                } else {
+                                    named[e].canonical(f[e])
+                                }
+                            }) == pt.feature
                         })
                     };
                     if let Some(j) = found {
@@ -965,9 +1015,13 @@ fn attempt(
     let sweeps = scratch.ccd.sweeps.len() as u64;
     let bytes = l.scratch_bytes(admitted, sweeps, SWEEP_STRIDE)?;
     let bytes = l.scratch_bytes(bytes, rows, 192)?;
-    scratch.solve(w, d, u64::from(l.max_scratch_bytes) - bytes, |paths| {
-        walk.record(paths)
-    })?;
+    scratch.solve(
+        w,
+        d,
+        ground,
+        u64::from(l.max_scratch_bytes) - bytes,
+        |paths| walk.record(paths),
+    )?;
     let mut expanded = false;
     let n = b.extra.len();
     b.culled = culled;
@@ -983,10 +1037,10 @@ fn attempt(
             b.extra.push(p);
         }
     }
-    if expanded || b.extra.len() > n {
+    if ground.retry() || expanded || b.extra.len() > n {
         return Ok(None);
     }
-    commit::finalize(w, d, scratch, next).map(Some)
+    commit::finalize(w, d, scratch, next, ground).map(Some)
 }
 
 #[path = "part_walk.rs"]

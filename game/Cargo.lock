@@ -666,8 +666,10 @@ dependencies = [
  "exact-gpu-device",
  "exact-gpu-manifest",
  "exact-gpu-metal",
+ "exact-gpu-vulkan",
  "exact-gpu-wgpu",
  "pollster",
+ "rustix 1.1.6",
 ]
 
 [[package]]
@@ -892,8 +894,10 @@ dependencies = [
  "exact-gpu-device",
  "exact-gpu-manifest",
  "exact-gpu-metal",
+ "exact-gpu-vulkan",
  "exact-gpu-wgpu",
  "winit",
+ "x11rb",
 ]
 
 [[package]]
@@ -911,6 +915,7 @@ dependencies = [
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
+ "exact-gpu-vulkan",
 ]
 
 [[package]]
@@ -940,6 +945,7 @@ dependencies = [
  "exact-game-data",
  "exact-game-math",
  "exact-game-physics-core",
+ "exact-game-physics-sources",
  "exact-game-replay",
  "exact-game-spatial",
 ]
@@ -953,6 +959,7 @@ dependencies = [
  "exact-game-data",
  "exact-game-math",
  "exact-game-physics-core",
+ "exact-game-physics-sources",
  "exact-game-replay",
  "exact-game-spatial",
 ]
@@ -998,6 +1005,18 @@ dependencies = [
  "exact-game-data",
  "exact-game-math",
  "exact-game-spatial",
+]
+
+[[package]]
+name = "exact-game-physics-sources"
+version = "0.1.0"
+dependencies = [
+ "exact-game-collide",
+ "exact-game-core",
+ "exact-game-data",
+ "exact-game-physics-core",
+ "exact-game-rigid-source",
+ "exact-game-tiles",
 ]
 
 [[package]]
@@ -1286,6 +1305,7 @@ dependencies = [
  "exact-gpu-manifest",
  "naga",
  "naga-types",
+ "spirv",
 ]
 
 [[package]]
@@ -1317,6 +1337,17 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "raw-window-handle",
  "raw-window-metal",
+]
+
+[[package]]
+name = "exact-gpu-vulkan"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "gpu-allocator",
+ "raw-window-handle",
 ]
 
 [[package]]

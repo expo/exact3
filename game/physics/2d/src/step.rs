@@ -130,6 +130,12 @@ impl Buffers {
 /// The portable scratch charge of one scheduled sweep.
 const SWEEP_STRIDE: u64 = 64;
 pub fn step(w: &mut World) -> Result<StepReport, StepError> {
+    with_ground(w, &mut ())
+}
+pub(crate) fn with_ground(
+    w: &mut World,
+    ground: &mut impl ground::Ground,
+) -> Result<StepReport, StepError> {
     check_subnormals()?;
     if !w.capability::<Physics2D>().initialised && !Physics2D::initialised(w) {
         return Err(StepError::Invalid("physics resources not set"));
@@ -164,7 +170,7 @@ pub fn step(w: &mut World) -> Result<StepReport, StepError> {
     let result = loop {
         #[cfg(test)]
         state.2.probe.clear_tick();
-        if let Some(result) = attempt(w, &mut state).transpose() {
+        if let Some(result) = attempt(w, &mut state, ground).transpose() {
             break result;
         }
     };
@@ -306,6 +312,7 @@ impl Tier for Physics2D {
 fn attempt(
     w: &mut World,
     (d, b, scratch): &mut Workspace,
+    ground: &mut impl ground::Ground,
 ) -> Result<Option<ToolReport>, StepError> {
     let engine_key = w.capability::<Physics2D>().key;
     admit(w)?;
@@ -350,6 +357,8 @@ fn attempt(
         "refresh proxies and read marks",
         b.frontier.len()
     );
+    let before = b.frontier.len();
+    ground.wake(w, d, &mut b.frontier)?;
     if wake {
         for p in d.slots.iter_mut().flatten() {
             p.body.wake = true;
@@ -373,6 +382,8 @@ fn attempt(
     b.required.clone_from(&d.movers);
     if !fresh || wake {
         b.required.extend_from_slice(&b.frontier);
+    } else {
+        ground.reopened(&b.frontier, before, &mut b.required);
     }
     if fresh && d.shape_changed {
         w.query::<&ShapeRef>().for_each_entity(|e, _| {
@@ -392,6 +403,7 @@ fn attempt(
     }
     b.frontier.extend_from_slice(&d.movers);
     scratch.clear();
+    ground.retire(d, &mut scratch.previous);
     let removed = std::mem::take(&mut d.removed);
     #[cfg(test)]
     let removed = removed && d.cold_seed != 2;
@@ -486,6 +498,13 @@ fn attempt(
         );
     }
     profile_start!(gather);
+    ground.discover(
+        w,
+        d,
+        &|id| marked(&b.awake, id),
+        &mut b.required,
+        &mut b.tested,
+    )?;
     boundary::sort_unique_pairs(&mut b.tested, &mut b.pair_tmp, &mut b.pair_counts);
     capacity(
         "max_active_pairs",
@@ -528,8 +547,13 @@ fn attempt(
     }
 
     sort_unique(&mut b.required);
+    ground.reserve_roots(&mut b.slot, &b.required);
     for &i in b.required.iter() {
-        if let Some(p) = d.get(i).filter(|p| p.id == p.body.id) {
+        if let Some(p) = d
+            .get(i)
+            .filter(|p| p.id == p.body.id)
+            .or_else(|| ground.root(i))
+        {
             b.slot[i as usize] = scratch.bodies.len();
             scratch.gather(&p.body);
         }
@@ -543,7 +567,7 @@ fn attempt(
     let slot = |i: u32| b.slot[i as usize];
     // Every scheduled sweep is charged against the scratch limit before it is
     // appended, on top of the pairs and bodies already admitted.
-    let admitted = l.scratch_bytes(0, b.tested.len() as u64, 128)?;
+    let admitted = l.scratch_bytes(ground.scratch(), b.tested.len() as u64, 128)?;
     let admitted = l.scratch_bytes(admitted, scratch.bodies.len() as u64, 256)?;
     let soft = SoftCoeffs::compute(h, c.contact_hertz, c.contact_damping_ratio);
     let metas = w.resource::<ManifoldMetas2D>();
@@ -560,8 +584,9 @@ fn attempt(
         let active = marked(&b.awake, pair.low.index) || marked(&b.awake, pair.high.index);
         let mut touch = false;
         let cold_only = b.cold_only.binary_search(&pair).is_ok();
-        let swept_candidate = b.extra.contains(&pair);
-        let ends = d.body(pair.low).zip(d.body(pair.high));
+        let selected = ground.select(pair);
+        let swept_candidate = b.extra.contains(&pair) || selected.is_some_and(|s| !s.is_empty());
+        let ends = ground.base(d, pair.low).zip(ground.base(d, pair.high));
         let Some((a, b)) = ends.filter(|(a, b)| {
             a.body.id != b.body.id
                 && a.allows(b)
@@ -570,6 +595,9 @@ fn attempt(
             scratch.observations.push((pair, false));
             continue;
         };
+        let active = active
+            || selected.is_some_and(|s| !s.is_empty())
+                && (a.body.moving_prescription() || b.body.moving_prescription());
         let solid = [a, b].iter().all(|p| p.collider.is_some_and(|c| !c.sensor));
         let mechanical = solid && (a.body.dynamic() || b.body.dynamic());
         let blocking =
@@ -587,12 +615,14 @@ fn attempt(
             .into_iter()
             .flatten()
             .map(|k| (k.low_subshape as usize, k.high_subshape as usize));
-        for (i, j) in full.chain(parts) {
+        for (i, j) in ground.parts(selected, full.chain(parts)) {
             #[cfg(test)]
             {
                 *part_visits += 1;
             }
             let k = boundary::key(pair, i as u32, j as u32);
+            let ([a, b], local) = ground.resolve([a, b], k);
+            let (i, j) = (local.low_subshape as usize, local.high_subshape as usize);
             let swept = (a.body.rigid.ccd_mode | b.body.rigid.ccd_mode) & !NO_SLEEP == 1;
             let restitution =
                 || combine_restitution(a.material.restitution, b.material.restitution);
@@ -611,7 +641,7 @@ fn attempt(
             let edited =
                 |p: &Proxy| !p.body.dynamic() && d.retry.binary_search(&p.id.index).is_ok();
             let approach = old
-                .filter(|_| !d.shape_changed && !edited(a) && !edited(b))
+                .filter(|_| !d.shape_changed && !edited(a) && !edited(b) && !ground.invalid(k))
                 .map_or(V::ZERO, |(m, _)| {
                     ccd::Drift::approach(a, i, b, j, vec2(m.normal))
                 });
@@ -623,8 +653,10 @@ fn attempt(
             let about = (swept && coarse)
                 .then(|| [(a, i), (b, j)].map(|(p, k)| p.parts.placed_about(&p.body, k, o)));
             let test = || match &about {
-                Some([(ga, ia), (gb, ib)]) => patch(&ga.part(*ia), &gb.part(*ib), approach),
-                None => patch(&a.placed.part(i), &b.placed.part(j), approach),
+                Some([(ga, ia), (gb, ib)]) => {
+                    ground.narrow::<false>(k, &ga.part(*ia), &gb.part(*ib), approach)
+                }
+                None => ground.narrow::<false>(k, &a.placed.part(i), &b.placed.part(j), approach),
             };
             let shift = if about.is_some() { o } else { V::ZERO };
             #[cfg(test)]
@@ -637,7 +669,8 @@ fn attempt(
                 }
             }
             profile_start!(narrow);
-            let p = test();
+            let mut p = test();
+            ground.name(k, &mut p);
             #[cfg(physics_profile)]
             scratch.profile.narrow(
                 narrow,
@@ -647,7 +680,7 @@ fn attempt(
             );
             profile_start!(match_points);
             #[cfg(test)]
-            let p = if single_capsule_seed
+            let mut p = if single_capsule_seed
                 && [a, b].iter().any(|p| {
                     p.collider.is_some_and(|c| {
                         matches!(c.shape, exact_game_collide::Shape::Capsule { .. })
@@ -670,6 +703,14 @@ fn attempt(
                     ccd::Support::at_gap(gap, c.slop),
                 ));
             }
+            if !ground.merge(d, k, approach, shift, &mut p) {
+                continue;
+            }
+            let gap = if selected.is_some() {
+                p.nearest().map_or(f32::INFINITY, |p| p.0)
+            } else {
+                gap
+            };
             touch |= gap <= 0.;
             if p.count == 0
                 || !mechanical
@@ -695,7 +736,9 @@ fn attempt(
                 ..Default::default()
             };
             let prior = impulse_at(&k);
-            let seed = old.zip(prior).filter(|_| !clear_seeds);
+            let seed = old
+                .zip(prior)
+                .filter(|_| !clear_seeds && !ground.invalid(k));
             let depth = a.parts.sweep_slop(c.slop).min(b.parts.sweep_slop(c.slop));
             #[cfg(test)]
             let depth =
@@ -703,6 +746,7 @@ fn attempt(
                     .ccd
                     .fault
                     .depth(a.body.dynamic() && b.body.dynamic(), depth, c.slop);
+            let depth = ground.depth(k, depth);
             let thin = depth < c.slop;
             let mut r = Row {
                 ids,
@@ -899,17 +943,17 @@ fn attempt(
     let bytes = l.scratch_bytes(bytes, rows, 192)?;
     // The rolling solve order holds one index per row: eight bytes on every target.
     let bytes = l.scratch_bytes(bytes, scratch.rolls.len() as u64, 8)?;
-    scratch.solve(w, d, u64::from(l.max_scratch_bytes) - bytes)?;
+    scratch.solve(w, d, ground, u64::from(l.max_scratch_bytes) - bytes)?;
     let n = b.extra.len();
     for p in scratch.ccd.discovered.drain(..) {
         if b.tested.binary_search(&p).is_err() && !b.extra.contains(&p) {
             b.extra.push(p);
         }
     }
-    if b.extra.len() > n {
+    if ground.retry() || b.extra.len() > n {
         return Ok(None);
     }
-    commit::finalize(w, d, scratch, next).map(Some)
+    commit::finalize(w, d, scratch, next, ground).map(Some)
 }
 
 #[cfg(test)]

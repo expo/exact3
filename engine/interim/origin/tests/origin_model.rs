@@ -23,7 +23,7 @@ use exact_collection_api::Value as Field;
 use exact_collection_door::Write;
 use exact_collection_door::*;
 use exact_engine_api::*;
-use exact_engine_origin::CollectionCapability;
+use exact_engine_origin::{field_number, CollectionCapability};
 use exact_runner::runner::Draws;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -111,6 +111,8 @@ fn bytes_of(key: &str) -> [u8; 16] {
 enum P {
     Add(String, String),
     Put(String, String),
+    /// A set of the title of the row of a typed key.
+    Set(String, String),
     Remove(String),
 }
 
@@ -139,13 +141,15 @@ struct Double {
 }
 
 impl Double {
-    /// Perform an edit whole, or refuse it at an add of a present key.
+    /// Perform an edit whole, or refuse it at an add of a present key or a set of an
+    /// absent one: a set changes only the field it names, of a row that is there.
     fn edit(&mut self, op: Op, points: &[P]) -> bool {
         let mut rows = self.rows.clone();
         for point in points {
             match point {
                 P::Add(k, _) if rows.contains_key(k) => return false,
-                P::Add(k, t) | P::Put(k, t) => {
+                P::Set(k, _) if !rows.contains_key(k) => return false,
+                P::Add(k, t) | P::Put(k, t) | P::Set(k, t) => {
                     rows.insert(k.clone(), t.clone());
                 }
                 P::Remove(k) => {
@@ -228,7 +232,7 @@ impl Model {
                         rows.insert(k.clone(), t.clone());
                     }
                 }
-                P::Put(k, t) => {
+                P::Put(k, t) | P::Set(k, t) => {
                     if let Some(title) = rows.get_mut(k) {
                         *title = t.clone();
                     }
@@ -265,17 +269,24 @@ fn payload(writes: &[Write]) -> Vec<P> {
                 [Field::Text(k)] => P::Remove(k.clone()),
                 other => panic!("a text key, not {other:?}"),
             },
+            Write::Set { key, fields } => match (&key[..], &fields[..]) {
+                ([Field::Text(k)], [(n, Field::Text(t))]) if *n == field_number(1) => {
+                    P::Set(k.clone(), t.clone())
+                }
+                other => panic!("a set of the title by a text key, not {other:?}"),
+            },
         })
         .collect()
 }
 
-/// Notes with test identities, a remove of the typed key, a turn of two adds, and a list
-/// whose start edge adds a row and whose end edge traps, both reached on every scroll.
+/// Notes with test identities, a remove of the typed key, a set of the typed key's title
+/// to the draft, a turn of two adds, and a list whose start edge adds a row and whose end
+/// edge traps, both reached on every scroll.
 fn source() -> String {
     let mut source = once(
         &notes(false),
         "  state draft = \"\"\n",
-        "  state draft = \"\"\n  state zero = 0\n  state count = 0\n",
+        "  state draft = \"\"\n  state typed = \"\"\n  state zero = 0\n  state count = 0\n",
     );
     source = once(
         &source,
@@ -283,6 +294,10 @@ fn source() -> String {
         concat!(
             "  action removeTyped\n",
             "    write notes.remove(draft)\n",
+            "  action typeKey(v: string)\n",
+            "    typed = v\n",
+            "  action setTyped\n",
+            "    write notes.set(typed, title=draft)\n",
             "  action pair\n",
             "    write notes.add(Note(title=draft))\n",
             "    write notes.add(Note(title=`${draft}+`))\n",
@@ -299,6 +314,8 @@ fn source() -> String {
         concat!(
             "      button \"Add note\" press=add testId=\"add\"\n",
             "      button \"Remove typed\" press=removeTyped testId=\"remove-typed\"\n",
+            "      input value=typed input=typeKey aria-label=\"Key\" testId=\"typed\"\n",
+            "      button \"Set typed\" press=setTyped testId=\"set-typed\"\n",
             "      button \"Pair\" press=pair testId=\"pair\"\n",
         ),
     );
@@ -333,6 +350,9 @@ struct Reach {
     port_refused_with_waiting: usize,
     resize_between: usize,
     refused_turn: usize,
+    set_committed: usize,
+    set_missing: usize,
+    set_unchanged: usize,
 }
 
 impl Reach {
@@ -360,7 +380,10 @@ impl Reach {
             superseded_window,
             port_refused_with_waiting,
             resize_between,
-            refused_turn
+            refused_turn,
+            set_committed,
+            set_missing,
+            set_unchanged
         );
         for i in 0..3 {
             self.at_limit[i] += o.at_limit[i];
@@ -407,6 +430,9 @@ impl Reach {
             ),
             ("resize between admissions", self.resize_between, 20),
             ("refused public turn", self.refused_turn, 10),
+            ("set committed", self.set_committed, 20),
+            ("set refused as missing", self.set_missing, 10),
+            ("set of the title a row holds", self.set_unchanged, 5),
         ]
     }
 }
@@ -430,6 +456,8 @@ struct Session {
     model: Model,
     forced: Forced,
     rng: Lcg,
+    /// The sets' own choices, apart from `rng`'s.
+    sets: Lcg,
     seed: u64,
     step: usize,
     height: f32,
@@ -497,6 +525,7 @@ impl Session {
             model,
             forced,
             rng,
+            sets: Lcg(seed ^ 0x5e75),
             seed,
             step: 0,
             height: 384.0,
@@ -759,6 +788,44 @@ impl Session {
         self.reach.remove_last_then_add += usize::from(removed && shown);
     }
 
+    /// Type a key and a title and press set. The key is a presented row's, a row's the
+    /// double holds (perhaps past the window), or one no row holds; the title is fresh or,
+    /// now and then, the one the row presents.
+    fn press_set(&mut self) {
+        let presented = self.model.presented();
+        let (k, shown) = match self.sets.below(4) {
+            0 | 1 if !presented.is_empty() => presented[self.sets.below(presented.len())].clone(),
+            0..=2 => {
+                let rows = &self.model.double.rows;
+                let (k, t) = rows.iter().nth(self.sets.below(rows.len())).unwrap();
+                (k.clone(), t.clone())
+            }
+            _ => (key(&self.sets.bytes(0x00)), String::new()),
+        };
+        let held = !shown.is_empty() && self.sets.below(4) == 0;
+        let title = if held {
+            shown
+        } else {
+            format!("s{}", self.step)
+        };
+        let node = self.world.node("typed").expect("the typed key's field");
+        let event = Event::Text {
+            node,
+            text: k.clone(),
+        };
+        assert_eq!(self.world.engine.post(event), Verdict::Queued);
+        assert_eq!(self.world.engine.run(), Verdict::Accepted);
+        self.world.present();
+        self.world.type_draft(&title);
+        let busy = self.busy();
+        self.press("set-typed");
+        if !busy {
+            self.reach.set_unchanged +=
+                usize::from(held && presented.contains(&(k.clone(), title.clone())));
+            self.admit(vec![P::Set(k, title)]);
+        }
+    }
+
     /// The port performs the posted edit; its reply is held or delivered.
     fn perform_edit(&mut self, hold: bool) -> bool {
         let Some((index, work)) = self.posted.take() else {
@@ -768,6 +835,20 @@ impl Session {
         let points = self.model.edits[index].points.clone();
         let committed = self.model.double.edit(op, &points);
         let reply = self.world.perform(&work.op);
+        if let [P::Set(..)] = &points[..] {
+            let missing = CollectionReply::Edited(EditDelivery::Answer(EditReply::Refused {
+                op: OperationId {
+                    epoch: op.0,
+                    counter: op.1,
+                },
+                why: OriginRefusal::KeyMissing { index: 0 },
+            }));
+            if !committed {
+                assert_eq!(reply, missing, "{}: a set of an absent key", self.at());
+            }
+            self.reach.set_committed += usize::from(committed);
+            self.reach.set_missing += usize::from(!committed);
+        }
         let port = matches!(
             reply,
             CollectionReply::Edited(EditDelivery::Answer(EditReply::Committed { .. }))
@@ -963,6 +1044,7 @@ impl Session {
             }
             19 => self.resize(),
             20 if self.rng.below(3) == 0 => self.refused_turn(),
+            21 => self.press_set(),
             _ => {}
         }
         self.compare();

@@ -1,7 +1,7 @@
 use super::{store_reason, Origin};
 use crate::storage::{family_key, order_prefix, read_primary, PrimaryRecord};
 use exact_collection_api::{
-    origin::*, Collection, Cut, Holding, Identity, Invalid, Position, Scalar, Wire,
+    origin::*, Collection, Cut, Holding, Identity, Invalid, Key, Position, Scalar, Value, Wire,
 };
 use exact_store_api::{Batch, Bound, Operation, Range, Store};
 use std::collections::BTreeMap;
@@ -86,32 +86,44 @@ pub(super) fn check_catalog(origin: &Origin<'_>, installed: &[u8]) -> Result<(),
     Err(Descriptor)
 }
 
+/// What a point does to its key's row: a put's or an add's encoded record, a set's named
+/// fields, or a removal. A set's fields are boxed so the point is the size of `main`'s.
+enum Change {
+    Put(Vec<u8>),
+    Set(Box<[(u32, Value)]>),
+    Remove,
+}
+
+const _: () = assert!(std::mem::size_of::<Change>() == std::mem::size_of::<Option<Vec<u8>>>());
+
 struct Point {
     primary: Vec<u8>,
     locator: Vec<u8>,
-    row: Option<Vec<u8>>,
+    change: Change,
     add: bool,
 }
 
 impl Point {
     fn new(collection: &Collection<'_>, write: Write, stamp: u64) -> Result<Self, Invalid> {
         let add = matches!(write, Write::Add(_));
-        let (position, row) = match write {
-            Write::Add(row) | Write::Put(row) => (collection.position(&row)?, Some(row)),
-            Write::Remove(key) => (
-                Position {
-                    order: key.clone(),
-                    key,
-                },
-                None,
-            ),
+        let at = |key: Key| Position {
+            order: key.clone(),
+            key,
+        };
+        let (position, row, set) = match write {
+            Write::Add(row) | Write::Put(row) => (collection.position(&row)?, Some(row), None),
+            Write::Set { key, fields } => {
+                collection.check_set(&fields)?;
+                (at(key), None, Some(fields))
+            }
+            Write::Remove(key) => (at(key), None, None),
         };
         let mut locator = order_prefix(collection.id, &[], 0);
         locator.extend(collection.position_key(&position)?);
         let mut primary = family_key(collection.id, 1, false);
         primary.extend(collection.key(&position.key)?);
-        let row = row
-            .map(|body| {
+        let change = match (row, set) {
+            (Some(body), _) => Change::Put(
                 PrimaryRecord {
                     body,
                     identity: Identity {
@@ -123,13 +135,15 @@ impl Point {
                     stamp,
                     apart: Vec::new(),
                 }
-                .encode(None)
-            })
-            .transpose()?;
+                .encode(None)?,
+            ),
+            (None, Some(fields)) => Change::Set(fields.into_boxed_slice()),
+            (None, None) => Change::Remove,
+        };
         Ok(Self {
             primary,
             locator,
-            row,
+            change,
             add,
         })
     }
@@ -179,6 +193,11 @@ pub(super) fn stage(
     if values.len() != keys.len() {
         return Err(Damaged);
     }
+    // A stored row stays decoded only for a key some point of the edit sets.
+    let set = |key: &[u8]| {
+        (points.iter().flatten()).any(|p| p.primary == key && matches!(p.change, Change::Set(_)))
+    };
+    let mut kept = BTreeMap::new();
     let mut values = values.into_iter();
     for (key, entry) in &mut staged {
         let prior = read_primary(origin.collection, key, values.next().ok_or(Damaged)?)
@@ -188,6 +207,9 @@ pub(super) fn stage(
             (Some(prior), Some([])) => {
                 check_primary(&prior, next.seq - 1)?;
                 entry.prior = true;
+                if set(key) {
+                    kept.insert(key.clone(), prior);
+                }
             }
             (None, None) => {}
             _ => return Err(Damaged),
@@ -204,7 +226,24 @@ pub(super) fn stage(
         if point.add && exists {
             return Err(KeyPresent { index });
         }
-        entry.outcome = Some(point.row.map_or(Outcome::Remove, Outcome::Put));
+        entry.outcome = Some(match point.change {
+            Change::Put(row) => Outcome::Put(row),
+            Change::Set(fields) if exists => {
+                // The row this edit last staged for the key, decoded now, or the stored row
+                // the gather kept: never read again.
+                let invalid = |reason| InvalidWrite { index, reason };
+                let mut record = match &entry.outcome {
+                    Some(Outcome::Put(row)) => PrimaryRecord::decode(row, None).map_err(invalid)?,
+                    _ => kept.remove(&point.primary).ok_or(Damaged)?,
+                };
+                record.stamp = next.seq;
+                let fields = fields.into_vec();
+                (origin.collection.merge(&mut record.body, fields)).map_err(invalid)?;
+                Outcome::Put(record.encode(None).map_err(invalid)?)
+            }
+            Change::Set(_) => return Err(KeyMissing { index }),
+            Change::Remove => Outcome::Remove,
+        });
     }
     let mut operations = vec![Operation::Put(origin.head_key.clone(), encode_head(next))];
     for (key, entry) in staged {

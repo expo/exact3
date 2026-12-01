@@ -152,14 +152,25 @@ impl LeaseState {
 }
 
 #[derive(Default)]
-struct Leases(Rc<RefCell<LeaseRegistry>>);
+pub struct Leases(Rc<RefCell<LeaseRegistry>>);
 
-struct OpenLease {
+pub struct OpenLease {
     registry: Weak<RefCell<LeaseRegistry>>,
     directory: PathBuf,
 }
 
-impl Leases {
+/// Lease bookkeeping for a directory, selected by its host.
+pub trait LeasePolicy {
+    type Guard;
+
+    fn exclusive(&self, dir: &Path) -> bool;
+    fn claim(&self, dir: &Path, exclusive: bool) -> Result<Self::Guard, Refusal>;
+    fn record(&self, dir: &Path, generation: u64, epoch: Epoch);
+}
+
+impl LeasePolicy for Leases {
+    type Guard = OpenLease;
+
     fn exclusive(&self, dir: &Path) -> bool {
         let registry = self.0.borrow();
         if dir.as_os_str().is_empty() {
@@ -186,6 +197,12 @@ impl Leases {
             directory: dir.to_owned(),
         })
     }
+
+    fn record(&self, dir: &Path, generation: u64, epoch: Epoch) {
+        let mut registry = self.0.borrow_mut();
+        let lease = registry.registered(dir);
+        lease.published = lease.published.max((generation, epoch));
+    }
 }
 
 impl Drop for OpenLease {
@@ -206,9 +223,29 @@ impl Drop for OpenLease {
     }
 }
 
-pub struct WebDirectory<H> {
+/// The browser worker has the two manifest handles under an exclusive file grant
+/// and keeps at most one open store in its session.
+#[cfg(target_arch = "wasm32")]
+pub struct WorkerGrant;
+
+#[cfg(target_arch = "wasm32")]
+impl LeasePolicy for WorkerGrant {
+    type Guard = ();
+
+    fn exclusive(&self, _: &Path) -> bool {
+        false
+    }
+
+    fn claim(&self, _: &Path, _: bool) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn record(&self, _: &Path, _: u64, _: Epoch) {}
+}
+
+pub struct WebDirectory<H, L = Leases> {
     host: Rc<H>,
-    leases: Leases,
+    leases: L,
     options: Options,
     commit_slice_limit: usize,
     #[cfg(test)]
@@ -217,26 +254,48 @@ pub struct WebDirectory<H> {
 
 impl<H> WebDirectory<H> {
     pub fn new(host: H) -> Self {
+        Self::with_leases(host, Leases::default(), Options::default())
+    }
+
+    pub fn with_options(host: H, options: Options) -> Result<Self, Refusal> {
+        Self::with_lease_options(host, Leases::default, options)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl<H> WebDirectory<H, WorkerGrant> {
+    pub fn with_file_grant(host: H) -> Self {
+        Self::with_leases(host, WorkerGrant, Options::default())
+    }
+
+    pub fn with_granted_options(host: H, options: Options) -> Result<Self, Refusal> {
+        Self::with_lease_options(host, || WorkerGrant, options)
+    }
+}
+
+impl<H, L> WebDirectory<H, L> {
+    fn with_leases(host: H, leases: L, options: Options) -> Self {
         Self {
             host: Rc::new(host),
-            leases: Leases::default(),
-            options: Options::default(),
+            leases,
+            options,
             commit_slice_limit: 1,
             #[cfg(test)]
             defect: checks::Defect::None,
         }
     }
 
-    pub fn with_options(host: H, options: Options) -> Result<Self, Refusal> {
+    fn with_lease_options(
+        host: H,
+        leases: impl FnOnce() -> L,
+        options: Options,
+    ) -> Result<Self, Refusal> {
         Self::admit(
             &options,
             #[cfg(test)]
             checks::Defect::None,
         )?;
-        Ok(Self {
-            options,
-            ..Self::new(host)
-        })
+        Ok(Self::with_leases(host, leases(), options))
     }
 
     fn admit(options: &Options, #[cfg(test)] defect: checks::Defect) -> Result<(), Refusal> {
@@ -283,7 +342,7 @@ impl From<Refusal> for OpenFailure {
     }
 }
 
-pub struct WebStore<F> {
+pub struct WebStore<F, L = OpenLease> {
     files: RefCell<F>,
     state: Manifest,
     slot: FileNumber,
@@ -330,7 +389,7 @@ pub struct WebStore<F> {
     backpressure_count: u64,
     written: (u64, u64),
     shared: u64,
-    _lease: OpenLease,
+    _lease: L,
     #[cfg(test)]
     defect: checks::Defect,
 }
@@ -352,14 +411,14 @@ impl FileRequests for Requests {
     }
 }
 
-impl<F> WebStore<F> {
+impl<F, L> WebStore<F, L> {
     /// Number of commits this handle acknowledged after running maintenance for space.
     pub fn backpressure_count(&self) -> u64 {
         self.backpressure_count
     }
 }
 
-impl<F> FileRequests for WebStore<F> {
+impl<F, L> FileRequests for WebStore<F, L> {
     fn needed(&self) -> &[FileNumber] {
         self.requests.needed()
     }
@@ -388,7 +447,7 @@ impl Manifests {
     }
 }
 
-impl<H: Host> WebDirectory<H> {
+impl<H: Host, L: LeasePolicy> WebDirectory<H, L> {
     fn latest(&self, files: &mut H::Files) -> Result<Option<(FileNumber, Manifest)>, Refusal> {
         manifest::latest(
             files,
@@ -449,7 +508,11 @@ impl<H: Host> WebDirectory<H> {
         Ok(requests(&present, &[], live))
     }
 
-    pub fn open_checked(&self, dir: &Path, epoch: Epoch) -> Result<WebStore<H::Files>, OpenFailure>
+    pub fn open_checked(
+        &self,
+        dir: &Path,
+        epoch: Epoch,
+    ) -> Result<WebStore<H::Files, L::Guard>, OpenFailure>
     where
         H: 'static,
     {
@@ -462,26 +525,13 @@ impl<H: Host> WebDirectory<H> {
         dir: &Path,
         epoch: Epoch,
         read: Option<Manifests>,
-    ) -> Result<WebStore<H::Files>, OpenFailure>
+    ) -> Result<WebStore<H::Files, L::Guard>, OpenFailure>
     where
         H: 'static,
     {
-        self.open_selected(dir, Some(epoch), read)
+        let lease = self.leases.claim(dir, false)?;
+        self.open_selected(dir, Some(epoch), read, lease)
             .map(|(store, _)| store)
-    }
-
-    /// Takes the next epoch using manifests already read under the host's exclusive
-    /// file grant. The grant must still be held when this call is made. A superseded
-    /// read must be refreshed under the grant.
-    pub fn open_next_read(
-        &self,
-        dir: &Path,
-        read: Manifests,
-    ) -> Result<(WebStore<H::Files>, Epoch), OpenFailure>
-    where
-        H: 'static,
-    {
-        self.open_selected(dir, None, Some(read))
     }
 
     fn open_selected(
@@ -489,24 +539,12 @@ impl<H: Host> WebDirectory<H> {
         dir: &Path,
         requested: Option<Epoch>,
         read: Option<Manifests>,
-    ) -> Result<(WebStore<H::Files>, Epoch), OpenFailure>
+        lease: L::Guard,
+    ) -> Result<(WebStore<H::Files, L::Guard>, Epoch), OpenFailure>
     where
         H: 'static,
     {
         let next_writer = requested.is_none();
-        let lease = self.leases.claim(dir, next_writer)?;
-        if next_writer && self.host.busy(dir) {
-            return Err(Refusal::Busy.into());
-        }
-        if let Some(read) = read.as_ref().filter(|_| next_writer) {
-            let (generation, epoch) = read
-                .0
-                .map_or((0, 0), |(_, state)| (state.generation, state.epoch));
-            let published = self.leases.0.borrow_mut().registered(dir).published;
-            if generation <= published.0 {
-                fence(epoch, published.1)?;
-            }
-        }
         let mut files = self.host.files(dir)?;
         let present = files.present();
         if !present.contains(&0) || !present.contains(&1) {
@@ -750,11 +788,8 @@ impl<H: Host> WebDirectory<H> {
         } else if store.stopped.is_none() {
             store.requests.needed = upcoming(next);
         }
-        let mut registry = self.leases.0.borrow_mut();
-        let lease = registry.registered(dir);
-        lease.published = lease
-            .published
-            .max((store.state.generation, store.state.epoch));
+        self.leases
+            .record(dir, store.state.generation, store.state.epoch);
         Ok((store, epoch))
     }
 
@@ -764,6 +799,40 @@ impl<H: Host> WebDirectory<H> {
             return Ok(());
         }
         fence(requested, recorded)
+    }
+}
+
+impl<H: Host + 'static> WebDirectory<H> {
+    /// Takes the next epoch using manifests already read under the host's exclusive
+    /// file grant. The grant must still be held when this call is made. A superseded
+    /// read must be refreshed under the grant.
+    pub fn open_next_read(
+        &self,
+        dir: &Path,
+        read: Manifests,
+    ) -> Result<(WebStore<H::Files>, Epoch), OpenFailure> {
+        self.open_next_selected(dir, Some(read))
+    }
+
+    fn open_next_selected(
+        &self,
+        dir: &Path,
+        read: Option<Manifests>,
+    ) -> Result<(WebStore<H::Files>, Epoch), OpenFailure> {
+        let lease = self.leases.claim(dir, true)?;
+        if self.host.busy(dir) {
+            return Err(Refusal::Busy.into());
+        }
+        if let Some(read) = &read {
+            let (generation, epoch) = read
+                .0
+                .map_or((0, 0), |(_, state)| (state.generation, state.epoch));
+            let published = self.leases.0.borrow_mut().registered(dir).published;
+            if generation <= published.0 {
+                fence(epoch, published.1)?;
+            }
+        }
+        self.open_selected(dir, None, read, lease)
     }
 }
 
@@ -820,7 +889,7 @@ impl<H: Host + 'static> StoreDirectory for WebDirectory<H> {
 
     /// Uses the host's file grant and refuses Busy while another handle holds the directory.
     fn open_next(&self, dir: &Path) -> Result<(Self::Handle, Epoch), Refusal> {
-        self.open_selected(dir, None, None)
+        self.open_next_selected(dir, None)
             .map_err(|failure| failure.refusal)
     }
 
@@ -908,7 +977,7 @@ fn append_error(error: exact_store_files::Refusal) -> Refusal {
     file_error(error)
 }
 
-impl<F: FileLayer + FileInventory> WebStore<F> {
+impl<F: FileLayer + FileInventory, L> WebStore<F, L> {
     /// What a host paces maintenance by (LLP 1172.026.004 §5).
     pub fn written(&self) -> Pace {
         let ((records, entries), options) = (self.replay(), &self.options);
@@ -1005,7 +1074,7 @@ impl<F: FileLayer + FileInventory> WebStore<F> {
     }
 }
 
-impl<F: FileLayer + FileInventory> Store for WebStore<F> {
+impl<F: FileLayer + FileInventory, L> Store for WebStore<F, L> {
     fn get(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
         validate_key(key)?;
         self.get_row(key)

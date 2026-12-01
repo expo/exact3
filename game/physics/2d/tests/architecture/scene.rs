@@ -127,3 +127,6 @@ fn write_hertz(w: &mut World, hertz: f32) {
         .config
         .contact_hertz = hertz;
 }
+
+#[path = "../../../sources/tests/terrain/continuation.rs"]
+pub mod obstacles;

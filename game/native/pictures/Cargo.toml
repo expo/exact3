@@ -23,3 +23,8 @@ exact-gpu-device = { workspace = true }
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 exact-gpu-bake = { path = "../../../gpu/bake" }
 exact-gpu-manifest = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+exact-gpu-vulkan = { path = "../../../gpu/vulkan", features = ["surface-tests"] }
+exact-gpu-bake = { path = "../../../gpu/bake", features = ["vulkan"] }
+exact-gpu-manifest.workspace = true

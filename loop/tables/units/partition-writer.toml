@@ -4,4 +4,5 @@ budget_ms = 8800
 readings_ms = [4235, 4396, 4321, 4342, 3959]
 gate = true
 package = "exact-partition-writer"
+paths = ["contract/corpus/origin-collection-set.contract"]
 reason = "The partition's one writer: Notes over SQLite and the native file directory across relaunches, each seeded property and repair, and its counted work at 200 and 1,600 rows on both stores."

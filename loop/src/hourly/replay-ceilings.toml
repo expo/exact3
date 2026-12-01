@@ -225,6 +225,8 @@ grow = [
   [2, "The island's native tests and browser page each use the shared build directory."],
   [2, "The arena shooter tests and its wasm32 pin example each build in the shared game directory."],
   [1, "The rigid source boundary's tests build in the shared build directory."],
+  [1, "The planar and spatial source ground judge builds in the shared game build directory."],
+  [1, "The wide terrain draw builds its planar and spatial tests in the shared game build directory."],
 ]
 
 [measured_seconds]

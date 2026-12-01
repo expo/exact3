@@ -124,6 +124,31 @@ impl Collection<'_> {
         })
     }
 
+    /// Check a `set`'s named fields (LLP 1203.001 §3) as a put's fields are checked: each
+    /// names a field of the shape by its number, ascending and once, never the key's field,
+    /// and at least one is named.
+    pub fn check_set(&self, fields: &[(u32, Value)]) -> Result<(), Invalid> {
+        let ascending = fields.windows(2).all(|pair| pair[0].0 < pair[1].0);
+        require(!fields.is_empty() && ascending, Invalid::Projection)?;
+        for (number, value) in fields {
+            require(!self.primary.contains(number), Invalid::Projection)?;
+            let field = &self.fields[self.slot(*number)?];
+            if value != &Value::Null || !field.nullable {
+                field.check(value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Put a checked `set`'s named fields into `row`; the others stay.
+    pub fn merge(&self, row: &mut Row, fields: Vec<(u32, Value)>) -> Result<(), Invalid> {
+        for (number, value) in fields {
+            let slot = self.slot(number)?;
+            *row.fields.get_mut(slot).ok_or(Invalid::Projection)? = value;
+        }
+        Ok(())
+    }
+
     pub fn key(&self, key: &[Value]) -> Result<Vec<u8>, Invalid> {
         // The primary family takes seven bytes. A field stored apart adds its number.
         let apart = self.fields.iter().any(|field| field.apart.is_some());

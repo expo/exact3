@@ -6,8 +6,9 @@ use exact_plan::{
         Admission, CollectionPlan, Declaration, Error, Operation, Refusal, WriteSite, DIGEST,
         KEY_ASCENDING, MAGIC, ORIGIN,
     },
-    ActionsId, ArmsId, BindingKind, BindingsRow, Code, FieldsId, Opcode, Plan, PlanError,
-    RegionKind, RegionsId, SlotsId, StrId, TypeKind, TypesId, Value,
+    ActionsId, ArmsId, BindingKind, BindingsRow, Code, FieldsId, FieldsRange, FieldsRow,
+    ListMaximaRow, Opcode, Plan, PlanError, RegionKind, RegionsId, SlotsId, StrId, TypeKind,
+    TypesId, TypesRow, Value,
 };
 use std::num::NonZeroU32;
 
@@ -222,28 +223,7 @@ fn type_id(plan: &Plan, kind: TypeKind) -> TypesId {
 }
 
 fn assert_refused(reason: Refusal, mutate: impl Fn(&mut Plan, &mut Declaration)) {
-    let actual = [false, true].map(|maxima| {
-        let (mut plan, mut decl) = notes(maxima);
-        let control = CollectionPlan::encode(&plan, std::slice::from_ref(&decl)).unwrap();
-        let (_, guarded) = split(&control);
-        let guard_at = plan
-            .encode()
-            .iter()
-            .zip(guarded)
-            .position(|(ordinary, guarded)| ordinary != guarded)
-            .unwrap();
-        mutate(&mut plan, &mut decl);
-        let mut body = plan.encode();
-        assert_eq!(Plan::decode(&body), Ok(plan.clone()));
-        assert_eq!(body[guard_at], RegionKind::Each as u8);
-        body[guard_at] = guarded[guard_at];
-        let encoded = CollectionPlan::encode(&plan, std::slice::from_ref(&decl));
-        let opened = CollectionPlan::decode(
-            &envelope(&declaration_block(&[decl]), &body),
-            Admission::Open,
-        );
-        (encoded.err(), opened.err())
-    });
+    let actual = outcomes(&mutate).map(|(_, _, encoded, opened)| (encoded, opened));
     let expected = Some(named(reason));
     assert_eq!(
         actual,
@@ -253,6 +233,45 @@ fn assert_refused(reason: Refusal, mutate: impl Fn(&mut Plan, &mut Declaration))
         ],
         "typed encode and Open for both v6 formats"
     );
+}
+
+type Outcome = (Plan, Declaration, Option<Error>, Option<Error>);
+
+/// The mutated plan, and its typed encode and Open, in both v6 formats.
+fn outcomes(mutate: &dyn Fn(&mut Plan, &mut Declaration)) -> [Outcome; 2] {
+    // The region's guard byte and its offset in the ordinary body.
+    let guard = |plan: &Plan, decl: &Declaration| {
+        let control = CollectionPlan::encode(plan, std::slice::from_ref(decl)).ok()?;
+        let (_, guarded) = split(&control);
+        let at = plan
+            .encode()
+            .iter()
+            .zip(guarded)
+            .position(|(o, g)| o != g)?;
+        Some((at, guarded[at]))
+    };
+    [false, true].map(|maxima| {
+        let (mut plan, mut decl) = notes(maxima);
+        let before = guard(&plan, &decl).unwrap();
+        let sites = decl.sites.clone();
+        mutate(&mut plan, &mut decl);
+        // A mutation that grows the plan moves the guard; find it with the original sites.
+        let probe = Declaration {
+            sites,
+            ..decl.clone()
+        };
+        let (guard_at, guarded) = guard(&plan, &probe).unwrap_or(before);
+        let mut body = plan.encode();
+        assert_eq!(Plan::decode(&body), Ok(plan.clone()));
+        assert_eq!(body[guard_at], RegionKind::Each as u8);
+        body[guard_at] = guarded;
+        let encoded = CollectionPlan::encode(&plan, std::slice::from_ref(&decl));
+        let opened = CollectionPlan::decode(
+            &envelope(&declaration_block(std::slice::from_ref(&decl)), &body),
+            Admission::Open,
+        );
+        (plan, decl, encoded.err(), opened.err())
+    })
 }
 
 #[test]
@@ -788,4 +807,234 @@ mod collection_symbols;
 #[ignore = "link check requires an unstripped test binary"]
 fn selected_collection_symbols_are_detected_by_the_link_check() {
     assert!(collection_symbols::has_collection_code());
+}
+
+/// Push a record type of string fields named `fields`.
+fn push_record(plan: &mut Plan, name: &str, fields: &[&str]) -> TypesId {
+    let string = type_id(plan, TypeKind::String);
+    let start = plan.fields.len() as u32;
+    for field in fields {
+        plan.strings.push(*field);
+        let name = StrId(plan.strings.len() as u32 - 1);
+        plan.fields.push(FieldsRow { name, ty: string });
+    }
+    plan.strings.push(name);
+    plan.types.push(TypesRow {
+        kind: TypeKind::Record,
+        elem: None,
+        fields: FieldsRange {
+            start,
+            len: fields.len() as u32,
+        },
+        name: StrId(plan.strings.len() as u32 - 1),
+    });
+    if !plan.list_maxima.is_empty() {
+        plan.list_maxima.push(ListMaximaRow { maximum: 0 });
+    }
+    TypesId(plan.types.len() as u32 - 1)
+}
+
+/// Point the declaration at a row of string fields `row` keyed by its field
+/// `key`, and make the save site a set whose argument builds a record of
+/// `draft`'s fields (the row itself when `None`), one string per field.
+fn set_in(
+    row: &'static [&'static str],
+    key: u32,
+    draft: Option<&'static [&'static str]>,
+) -> impl Fn(&mut Plan, &mut Declaration) {
+    move |plan, decl| {
+        let shape = push_record(plan, "Row", row);
+        let (ty, count) = match draft {
+            Some(fields) => (push_record(plan, "#collection-set", fields), fields.len()),
+            None => (shape, row.len()),
+        };
+        decl.shape = shape;
+        decl.key = FieldsId(plan.type_(shape).fields.start + key);
+        if key != 0 {
+            // The window's repeat keys each row by the declared key's field.
+            let mut asm = Asm::new();
+            asm.load_item(0).field(key as u16);
+            plan.regions[decl.region.0 as usize].key = append_code(plan, asm);
+        }
+        let mut asm = Asm::new();
+        for _ in 0..count {
+            asm.str(StrId(0));
+        }
+        asm.record(ty);
+        decl.sites[1].operation = Operation::Set;
+        decl.sites[1].argument = append_code(plan, asm);
+    }
+}
+
+/// Point the declaration at a row `(id, title, body)` and make the save site a
+/// set whose argument builds a record of `fields`, by name.
+fn set_of(fields: &'static [&'static str]) -> impl Fn(&mut Plan, &mut Declaration) {
+    set_in(&["id", "title", "body"], 0, Some(fields))
+}
+
+/// The numbers a decoded envelope gives the save site.
+fn opened_numbers(plan: &Plan, decl: &Declaration) -> Option<Vec<u32>> {
+    let bytes = CollectionPlan::encode(plan, std::slice::from_ref(decl)).unwrap();
+    let opened = CollectionPlan::decode(&bytes, Admission::Open).unwrap();
+    opened.set_fields(&opened.declaration().sites[1])
+}
+
+#[test]
+fn a_set_that_builds_the_row_itself_changes_every_field_after_a_leading_key() {
+    for (plan, decl, encoded, opened) in outcomes(&set_in(&["id", "title", "body"], 0, None)) {
+        assert_eq!((encoded, opened), (None, None));
+        assert_eq!(opened_numbers(&plan, &decl), Some(vec![1, 2]));
+    }
+    // Places are identity: a row draft's first field is the key, however the
+    // row's fields are named. Here it would be `"decoy"` beside the key `"actual-key"`.
+    assert_refused(Refusal::SetFields, set_in(&["id", "id", "title"], 1, None));
+}
+
+#[test]
+fn a_set_draft_of_another_type_needs_names_that_identify_one_row_field() {
+    assert_refused(
+        Refusal::SetFields,
+        set_in(&["id", "title", "title"], 0, Some(&["id", "title"])),
+    );
+    assert_refused(
+        Refusal::SetFields,
+        set_in(&["id", "id", "title"], 1, Some(&["id", "id", "title"])),
+    );
+}
+
+#[test]
+fn a_set_site_names_fields_of_the_row_after_its_key() {
+    for (fields, numbers) in [
+        (&["id", "body"][..], vec![2]),
+        (&["id", "title", "body"][..], vec![1, 2]),
+    ] {
+        for (plan, decl, encoded, opened) in outcomes(&set_of(fields)) {
+            assert_eq!((encoded, opened), (None, None), "{fields:?}");
+            let bytes = CollectionPlan::encode(&plan, std::slice::from_ref(&decl)).unwrap();
+            let opened = CollectionPlan::decode(&bytes, Admission::Open).unwrap();
+            let site = &opened.declaration().sites[1];
+            assert_eq!(opened.set_fields(site), Some(numbers.clone()));
+            assert_eq!(opened.set_fields(&opened.declaration().sites[0]), None);
+        }
+    }
+}
+
+#[test]
+fn a_set_site_whose_argument_lies_outside_the_plan_has_no_fields() {
+    let (mut plan, mut decl) = notes(false);
+    set_of(&["id", "title", "body"])(&mut plan, &mut decl);
+    let bytes = CollectionPlan::encode(&plan, std::slice::from_ref(&decl)).unwrap();
+    let opened = CollectionPlan::decode(&bytes, Admission::Open).unwrap();
+    let pool = opened.plan().code.len() as u32;
+    let mut site = opened.declaration().sites[1].clone();
+    for argument in [
+        Code {
+            offset: pool,
+            len: 4,
+        },
+        Code {
+            offset: pool - 1,
+            len: 2,
+        },
+        Code {
+            offset: u32::MAX,
+            len: u32::MAX,
+        },
+    ] {
+        site.argument = argument;
+        assert_eq!(opened.set_fields(&site), None, "{argument:?}");
+    }
+}
+
+const SET_CASES: [(&str, &[&str]); 7] = [
+    ("the key's field", &["id", "id"]),
+    ("an unknown number", &["id", "note"]),
+    ("a repeated number", &["id", "title", "title"]),
+    ("descending numbers", &["id", "body", "title"]),
+    ("no number", &["id"]),
+    ("the key after a field", &["title", "id"]),
+    ("no key", &["title"]),
+];
+
+/// The cases an admission does not refuse as `SetFields`, by typed encode and by Open.
+fn admitted_set_cases(
+    admission: impl Fn(&Plan, &Declaration, Option<Error>) -> Option<Error>,
+) -> Vec<&'static str> {
+    SET_CASES
+        .iter()
+        .filter(|(_, fields)| {
+            outcomes(&set_of(fields))
+                .into_iter()
+                .any(|(plan, decl, encoded, opened)| {
+                    [encoded, opened].into_iter().any(|error| {
+                        admission(&plan, &decl, error) != Some(named(Refusal::SetFields))
+                    })
+                })
+        })
+        .map(|(case, _)| *case)
+        .collect()
+}
+
+#[test]
+fn a_set_site_is_refused_at_decode_unless_its_numbers_are_fields_ascending_after_the_key() {
+    assert_eq!(admitted_set_cases(|_, _, error| error), Vec::<&str>::new());
+}
+
+#[test]
+fn seeded_admission_of_a_set_with_no_number_is_found() {
+    // The seed admits a set whose draft holds the key alone.
+    let seeded = |plan: &Plan, decl: &Declaration, error: Option<Error>| {
+        let code = plan.code(decl.sites[1].argument);
+        let draft = u32::from_le_bytes(code[code.len() - 5..code.len() - 1].try_into().unwrap());
+        let key_alone = plan.type_(TypesId(draft)).fields.len == 1
+            && plan.str(
+                plan.field(plan.type_(TypesId(draft)).fields.iter().next().unwrap())
+                    .name,
+            ) == "id";
+        if key_alone {
+            None
+        } else {
+            error
+        }
+    };
+    assert_eq!(admitted_set_cases(seeded), ["no number"]);
+}
+
+#[test]
+fn a_set_argument_that_is_a_scalar_is_refused_as_a_set() {
+    assert_refused(Refusal::SetFields, |plan, decl| {
+        set_of(&["id", "title"])(plan, decl);
+        let mut asm = Asm::new();
+        asm.str(StrId(0));
+        decl.sites[1].argument = append_code(plan, asm);
+    });
+}
+
+#[test]
+fn a_set_argument_must_build_its_draft_last() {
+    // The draft is built, then a field of it is returned.
+    assert_refused(Refusal::SetFields, |plan, decl| {
+        set_of(&["id", "title"])(plan, decl);
+        let draft = plan.types.len() as u32 - 1;
+        let mut asm = Asm::new();
+        asm.str(StrId(0))
+            .str(StrId(0))
+            .record(TypesId(draft))
+            .field(0);
+        decl.sites[1].argument = append_code(plan, asm);
+    });
+    // A branch passes the draft to the final `Return`.
+    assert_refused(Refusal::SetFields, |plan, decl| {
+        set_of(&["id", "title"])(plan, decl);
+        let draft = plan.types.len() as u32 - 1;
+        let mut asm = Asm::new();
+        let end = asm.label();
+        asm.str(StrId(0))
+            .str(StrId(0))
+            .bool(true)
+            .jump_if_false(end)
+            .record(TypesId(draft));
+        asm.place(end);
+        decl.sites[1].argument = append_code(plan, asm);
+    });
 }

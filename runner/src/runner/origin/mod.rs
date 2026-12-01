@@ -50,7 +50,7 @@ use std::collections::{BTreeMap, VecDeque};
 mod answers;
 mod capture;
 mod fold;
-use fold::{Run, Shape, Step};
+use fold::{merged, Run, Shape, Step};
 
 type ActionEntry<D> = fn(&Runner<D>, ActionsId, &[u8], &Env<'_>, &[u32]) -> Result<Outcome, Trap>;
 
@@ -104,13 +104,31 @@ pub enum Field {
     Bool(bool),
 }
 
+impl Field {
+    /// The field as a row holds it.
+    #[inline]
+    pub(crate) fn value(&self) -> Value {
+        match self {
+            Field::Text(s) => Value::str(s),
+            Field::Number(n) => Value::Number(*n),
+            Field::Bool(b) => Value::Bool(*b),
+        }
+    }
+}
+
 /// One captured point, in execution order, checked against the row's declared fields.
-/// An `Add` row already holds its made key.
+/// An `Add` row already holds its made key. A `Set` names its fields as `(place, value)`:
+/// places in the row, ascending, never the key's (LLP 1203.001 §3). Only the port turns a
+/// place into a field's number.
 #[derive(Clone, PartialEq)]
 #[allow(missing_docs)]
 pub enum Point {
     Add(Vec<Field>),
     Put(Vec<Field>),
+    Set {
+        key: String,
+        fields: Vec<(u32, Field)>,
+    },
     Remove(String),
 }
 
@@ -336,6 +354,8 @@ pub struct OriginState {
     declaration: Declaration,
     window: SlotsId,
     markers: BTreeMap<u32, (Vec<u32>, Vec<usize>)>,
+    /// Each `Set` site's field places by its index, read from the plan once at open.
+    sets: BTreeMap<usize, Vec<u32>>,
     key_index: usize,
     limit: usize,
     phase: Phase,
@@ -376,12 +396,15 @@ pub const WINDOW_LEAD: usize = 128;
 
 impl OriginState {
     /// State for `declaration`, whose rows the plan's `window` slot presents. `key_index`
-    /// is the key's position among the row's fields; `viewport` bounds the list's height.
+    /// is the key's position among the row's fields; `sets` holds each `Set` site's field
+    /// places by the site's index (`CollectionPlan::set_fields`, read once at open, and
+    /// empty for a plan with no set); `viewport` bounds the list's height.
     #[inline]
     pub fn new(
         declaration: Declaration,
         window: SlotsId,
         key_index: usize,
+        sets: BTreeMap<usize, Vec<u32>>,
         viewport: f64,
         epoch: u64,
         draws: Draws,
@@ -396,6 +419,7 @@ impl OriginState {
             declaration,
             window,
             markers,
+            sets,
             key_index,
             limit: 0,
             phase: Phase::Opening,

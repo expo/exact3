@@ -333,15 +333,19 @@ fn values_of_one_and_two_kib_write_at_most_their_bounds() {
     println!("{refusal}");
 }
 
-/// Histories whose values are under 1,024 bytes or 4,096 and more write what they wrote
-/// with the threshold at 4,096, byte for byte. Optional log zeros are counted apart.
+/// Histories whose values are under 1,024 bytes or 4,096 and more write the same bytes
+/// at both thresholds. The pinned bytes are log headers, segment frames, groups, copies and
+/// floors, run headers, rows, values and tables, slot roots and heads; each synced root
+/// publication adds one 4,096-byte head witness (LLP 1172.026.004.002.003 §3). Optional log
+/// zeros are counted apart.
 #[test]
 #[ignore = "1,000 strict batches of the mixed 24,000 and 64,000 rows of 600 bytes, hourly"]
 fn histories_of_values_that_keep_their_form_write_the_same_bytes() {
-    for (rows, values, main) in [
-        (24_000, Values::Mixed, 1_738_165_736),
-        (64_000, Values::Uniform(600), 460_168_254),
+    for (rows, values, base, witnesses) in [
+        (24_000, Values::Mixed, 1_738_165_736, 624),
+        (64_000, Values::Uniform(600), 460_168_254, 134),
     ] {
+        let expected = base + witnesses * 4_096;
         let (_dir, _h, w) = history(rows, values, 1_000, Seed::None);
         let (_dir, _h, before) = history(rows, values, 1_000, Seed::ApartAt4096);
         let required = w.written - w.fill_bytes;
@@ -350,7 +354,11 @@ fn histories_of_values_that_keep_their_form_write_the_same_bytes() {
             "{values:?} at {rows} rows: {required} B and {} B of fills",
             w.fill_bytes
         );
-        assert_eq!((required, before_required), (main, main), "{values:?}");
+        assert_eq!(
+            (required, before_required),
+            (expected, expected),
+            "{values:?} expected {base} B + {witnesses} × 4,096 B for head witnesses"
+        );
         assert_eq!(w.fill_bytes, before.fill_bytes, "{values:?} fill bytes");
     }
 }

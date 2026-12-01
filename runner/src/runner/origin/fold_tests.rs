@@ -111,28 +111,127 @@ fn a_full_run_presents_its_first_rows_and_hides_adds_past_the_base() {
     assert_eq!(listed(&whole), pairs(&[("b", "base b"), ("z", "end")]));
 }
 
-#[test]
-fn folding_point_by_point_equals_folding_from_the_base_and_shares_rows() {
-    let s = shape(4);
-    let start = base(4, &["b", "d", "f"]);
+/// Point by point and from the base, a fold shows equal rows and shares every row no point
+/// changed: an add's or put's row is the step's own object, and a set that changes nothing
+/// keeps the row it names, the base's or a put's (LLP 1203.001 §3); a set that changed its
+/// row keeps the row it made when its row did not change since. `apply` applies one edit's
+/// steps point by point; `refold` folds the edits again from the base.
+fn shares_rows(
+    apply: impl Fn(Shape, &mut Run, &[Step]) -> Moved,
+    refold: impl Fn(Shape, &Run, &[Vec<Step>]) -> Run,
+) -> Result<(), String> {
+    let s = shape(8);
+    let start = base(8, &["b", "d", "f"]);
+    let put = row("d", "two");
     let edits: Vec<Vec<Step>> = vec![
-        vec![Step::Add(row("a", "one")), Step::Put(row("d", "two"))],
-        vec![Step::Remove("f".into())],
+        vec![Step::Add(row("a", "one")), Step::Put(put.clone())],
+        vec![Step::Remove("f".into()), set("a", &[(1, "five")])],
         vec![Step::Add(row("c", "three")), Step::Add(row("e", "four"))],
+        vec![set("b", &[(1, "base b")]), set("d", &[(1, "two")])],
     ];
     let mut run = start.clone();
+    let mut changed = 0;
     for steps in &edits {
-        s.apply(&mut run, steps);
+        changed += apply(s, &mut run, steps).changed;
     }
-    let (folded, _) = s.fold(&start, edits.iter().map(Vec::as_slice));
-    assert_eq!(listed(&run), listed(&folded));
-    assert!(run
-        .rows
-        .iter()
-        .zip(&folded.rows)
-        .all(|(a, b)| crate::compare::same(a, b)));
-    let b = &start.rows[0];
-    assert!(folded.rows.iter().any(|r| crate::compare::same(r, b)));
+    let folded = refold(s, &start, &edits);
+    if listed(&run) != listed(&folded) {
+        return Err(format!(
+            "{:?} point by point, {:?} folded",
+            listed(&run),
+            listed(&folded)
+        ));
+    }
+    // Nothing changed between the runs: every row is one object in both, "a" too, which
+    // a set changed.
+    for (a, b) in run.rows.iter().zip(&folded.rows) {
+        if !crate::compare::same(a, b) {
+            return Err(format!("{} is two objects", s.key_of(a)));
+        }
+    }
+    let kept = |of: &Value| folded.rows.iter().any(|f| same(f, of));
+    if !kept(&start.rows[0]) || !kept(&put) {
+        return Err("a set that changes nothing replaced the row it names".into());
+    }
+    if changed != 2 {
+        return Err(format!(
+            "{changed} rows changed in view, not the put's and the set's"
+        ));
+    }
+    Ok(())
+}
+
+fn folded(s: Shape, start: &Run, edits: &[Vec<Step>]) -> Run {
+    s.fold(start, edits.iter().map(Vec::as_slice)).0
+}
+
+#[test]
+fn folding_point_by_point_equals_folding_from_the_base_and_shares_rows() {
+    shares_rows(|s, run, steps| s.apply(run, steps), folded).unwrap();
+}
+
+/// Seed: a fold again whose sets forget the rows they made, merging into a new row.
+#[test]
+fn seeded_refold_whose_sets_make_new_rows_is_refused() {
+    let forgetting = |s: Shape, start: &Run, edits: &[Vec<Step>]| {
+        let fresh = |step: &Step| match step {
+            Step::Set(key, fields, _) => Step::Set(key.clone(), fields.clone(), Made::default()),
+            step => step.clone(),
+        };
+        let edits: Vec<Vec<Step>> = (edits.iter())
+            .map(|steps| steps.iter().map(fresh).collect())
+            .collect();
+        folded(s, start, &edits)
+    };
+    let error = shares_rows(|s, run, steps| s.apply(run, steps), forgetting).unwrap_err();
+    assert_eq!(error, "a is two objects");
+}
+
+/// One press sets a's title and then a missing key; a second sets b's. The first is
+/// refused and folded out: b's row is the object shown before the refusal.
+#[test]
+fn folding_out_a_refused_edit_keeps_the_row_object_of_another_pending_set() {
+    let s = shape(8);
+    let start = base(8, &["a", "b"]);
+    let first = vec![set("a", &[(1, "A")]), set("z", &[(1, "missing")])];
+    let second = vec![set("b", &[(1, "B")])];
+    let mut shown = start.clone();
+    s.apply(&mut shown, &first);
+    s.apply(&mut shown, &second);
+    let refolded = folded(s, &start, std::slice::from_ref(&second));
+    assert_eq!(listed(&refolded), pairs(&[("a", "base a"), ("b", "B")]));
+    assert!(
+        same(&start.rows[0], &refolded.rows[0]),
+        "a is not the base's row"
+    );
+    assert!(same(&shown.rows[1], &refolded.rows[1]), "b is a new object");
+}
+
+/// Seed: a set that makes a new row whatever it names (the merge always allocating).
+#[test]
+fn seeded_set_that_always_allocates_is_refused() {
+    let always_allocating = |s: Shape, run: &mut Run, steps: &[Step]| {
+        let mut moved = Moved::default();
+        for step in steps {
+            let step = match step {
+                Step::Set(key, fields, _) => match run.rows.iter().find(|r| s.key_of(r) == key) {
+                    Some(Value::Record(items)) => {
+                        let mut items = items.to_vec();
+                        for (place, value) in fields {
+                            items[*place as usize] = value.clone();
+                        }
+                        Step::Put(Value::record(items))
+                    }
+                    _ => step.clone(),
+                },
+                step => step.clone(),
+            };
+            moved.changed += s.apply(run, &[step]).changed;
+        }
+        moved
+    };
+    let error = shares_rows(always_allocating, folded).unwrap_err();
+    assert!(error.contains("is two objects"), "{error}");
 }
 
 #[test]
@@ -165,9 +264,14 @@ fn within_law(
             (0..8)
                 .map(|p| {
                     let at = (e * 8 + p) * limit / 64;
-                    match p % 3 {
+                    match p % 4 {
                         0 => Step::Add(row(&format!("k{:06}", 2 * at + 1), "added")),
                         1 => Step::Put(row(&keys[at], "put")),
+                        2 => Step::Set(
+                            keys[at].clone(),
+                            vec![(1, Value::str("set"))],
+                            Default::default(),
+                        ),
                         _ => Step::Remove(keys[at].clone()),
                     }
                 })
@@ -213,7 +317,7 @@ fn the_fold_law_refuses_a_fold_that_rescans_every_edit_per_row() {
                     probes += 1;
                     let key = match step {
                         Step::Add(r) | Step::Put(r) => s.key_of(r),
-                        Step::Remove(k) => k,
+                        Step::Set(k, ..) | Step::Remove(k) => k,
                     };
                     let _ = key == s.key_of(row);
                 }
@@ -225,4 +329,202 @@ fn the_fold_law_refuses_a_fold_that_rescans_every_edit_per_row() {
     };
     let refused = within_law(256, rescanning).unwrap_err();
     assert!(refused.contains("rows read for 64 points"), "{refused}");
+}
+
+fn note(key: &str, title: &str, body: &str) -> Value {
+    Value::record(vec![Value::str(key), Value::str(title), Value::str(body)])
+}
+
+fn set(key: &str, fields: &[(u32, &str)]) -> Step {
+    let fields = fields
+        .iter()
+        .map(|(place, v)| (*place, Value::str(v)))
+        .collect();
+    Step::Set(key.into(), fields, Default::default())
+}
+
+#[test]
+fn a_set_shows_the_merged_row_and_a_refused_set_folds_out() {
+    let s = shape(2);
+    let start = s.base(vec![note("a", "title", "body"), note("c", "c", "c")], 2);
+    let edit = vec![set("a", &[(1, "renamed")]), set("b", &[(1, "absent")])];
+    let (run, moved) = s.fold(&start, [edit.as_slice()]);
+    assert_eq!(run.rows[0], note("a", "renamed", "body"), "the others stay");
+    assert_eq!(
+        run.rows[1..],
+        start.rows[1..],
+        "an absent key shows nothing"
+    );
+    assert_eq!((moved.entering, moved.changed, moved.leaving), (0, 1, 0));
+    let past = vec![set("d", &[(2, "past the end")])];
+    assert_eq!(s.fold(&start, [past.as_slice()]).0.rows, start.rows);
+    // The port refuses the edit: the run is folded again without it, as it was.
+    let (refolded, _) = s.fold(&start, std::iter::empty());
+    assert_eq!(refolded.rows, start.rows);
+}
+
+/// Generated steps over a run that holds the whole collection, against a sorted map that
+/// states each point's rule on its own: add inserts an absent key, put replaces a present
+/// row, set changes a present row's named fields, remove takes it out.
+fn folds_as_the_model_states(apply: impl Fn(Shape, &mut Run, Step)) -> Result<usize, String> {
+    use std::collections::BTreeMap;
+    let s = shape(64);
+    let mut run = s.base(vec![], 64);
+    let mut model: BTreeMap<String, [String; 3]> = BTreeMap::new();
+    let (mut bits, mut sets) = (7u64, 0);
+    for _ in 0..2_000 {
+        bits = bits
+            .rotate_right(3)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            .wrapping_add(1);
+        let key = ["a", "b", "c", "d", "e"][(bits % 5) as usize];
+        let value = format!("v{}", bits >> 40 & 7);
+        let step = match bits >> 20 & 3 {
+            0 => {
+                let slot = model.entry(key.into());
+                if let std::collections::btree_map::Entry::Vacant(v) = slot {
+                    v.insert([key.into(), value.clone(), "body".into()]);
+                }
+                Step::Add(note(key, &value, "body"))
+            }
+            1 => {
+                if let Some(row) = model.get_mut(key) {
+                    *row = [key.into(), value.clone(), "put".into()];
+                }
+                Step::Put(note(key, &value, "put"))
+            }
+            2 => {
+                let place = 1 + (bits >> 30 & 1) as usize;
+                if let Some(row) = model.get_mut(key) {
+                    row[place].clone_from(&value);
+                    sets += 1;
+                }
+                set(key, &[(place as u32, &value)])
+            }
+            _ => {
+                model.remove(key);
+                Step::Remove(key.into())
+            }
+        };
+        apply(s, &mut run, step);
+        let expected: Vec<Value> = (model.values()).map(|[k, t, b]| note(k, t, b)).collect();
+        if run.rows != expected {
+            let (folded, stated) = (listed3(&run.rows), listed3(&expected));
+            return Err(format!("{folded:?} folded, {stated:?} stated"));
+        }
+    }
+    Ok(sets)
+}
+
+fn listed3(rows: &[Value]) -> Vec<Vec<String>> {
+    let text = |f: &Value| f.as_str().unwrap_or_default().to_owned();
+    (rows.iter())
+        .map(|r| match r {
+            Value::Record(f) => f.iter().map(text).collect(),
+            _ => vec![],
+        })
+        .collect()
+}
+
+#[test]
+fn generated_steps_fold_as_the_map_model_states() {
+    let sets = folds_as_the_model_states(|s, run, step| {
+        s.apply(run, &[step]);
+    })
+    .unwrap();
+    assert!(sets >= 200, "{sets} sets of a present row");
+}
+
+#[test]
+fn seeded_set_folded_as_a_put_with_defaults_is_refused() {
+    let error = folds_as_the_model_states(|s, run, step| {
+        let step = match step {
+            Step::Set(key, fields, _) => {
+                let mut row = vec![Value::str(&key), Value::str(""), Value::str("")];
+                for (place, value) in fields {
+                    row[place as usize] = value;
+                }
+                Step::Put(Value::record(row))
+            }
+            step => step,
+        };
+        s.apply(run, &[step]);
+    })
+    .unwrap_err();
+    assert!(error.contains("folded"), "{error}");
+    println!("{error}");
+}
+
+/// A committed window that holds a row a set showed keeps the object the list shows
+/// (LLP 1203.001 §3): the fold and the reconciliation each merge, and the reconciliation
+/// takes the shown row when the committed one equals it.
+#[test]
+fn a_window_that_holds_a_shown_set_keeps_the_shown_row() {
+    use super::super::{Admitted, Draws, Head, Op, OriginState};
+    use exact_plan::collection::Declaration;
+    use exact_plan::{FieldsId, RegionsId, SlotsId, TypesId};
+    let declaration = Declaration {
+        name: "notes".into(),
+        shape: TypesId(0),
+        key: FieldsId(0),
+        authority: 0,
+        order: vec![],
+        region: RegionsId(0),
+        pitch: 48.,
+        pending: SlotsId(0),
+        current: SlotsId(1),
+        failure: SlotsId(2),
+        sites: vec![],
+    };
+    let replay = Draws::Replay(Default::default());
+    let mut state = OriginState::new(
+        declaration,
+        SlotsId(3),
+        0,
+        Default::default(),
+        384.,
+        1,
+        replay,
+    );
+    let s = shape(8);
+    state.base = s.base(vec![note("a", "title", "body"), note("b", "b", "b")], 8);
+    let steps = vec![set("a", &[(1, "renamed")]), set("b", &[(2, "b")])];
+    state.presented = s.fold(&state.base, [steps.as_slice()]).0;
+    let posted = Some(Head::default());
+    state.admitted.push(Admitted {
+        op: Op {
+            epoch: 1,
+            counter: 1,
+        },
+        points: vec![],
+        steps,
+        named: vec![],
+        posted,
+        committed: true,
+        covered: false,
+    });
+    let committed = vec![note("a", "renamed", "body"), note("b", "b", "b")];
+    let window = state.based(
+        Head {
+            seq: 1,
+            last_op: None,
+        },
+        &committed,
+    );
+    let held = |at: usize| same(&window.rows[at], &state.presented.rows[at]);
+    assert!(held(0), "the set's row is replaced by an equal one");
+    assert!(held(1) && same(&window.rows[1], &state.base.rows[1]));
+}
+
+/// The sets the worker's check posts through the port (`worker_tests`,
+/// `sets_change_the_field_at_their_place`) fold to the rows the store holds after each:
+/// the field at the set's place changes and no other.
+#[test]
+fn a_set_of_one_place_folds_as_the_store_holds_it() {
+    let s = shape(8);
+    let mut run = s.base(vec![note("a", "title", "body")], 8);
+    s.apply(&mut run, &[set("a", &[(1, "renamed")])]);
+    assert_eq!(run.rows, [note("a", "renamed", "body")]);
+    s.apply(&mut run, &[set("a", &[(2, "rewritten")])]);
+    assert_eq!(run.rows, [note("a", "renamed", "rewritten")]);
 }

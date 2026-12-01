@@ -217,9 +217,9 @@ pub(crate) fn store_reason(error: StoreRefusal) -> OriginRefusal {
         StoreRefusal::Full => StoreWhy::FreeSpaceAndRetry,
         StoreRefusal::HostFailure(_) => StoreWhy::ReopenStore,
         StoreRefusal::NotAByteStore => StoreWhy::UseByteStoreDirectory,
-        StoreRefusal::UnsupportedFormat { .. } | StoreRefusal::DifferentStoreKind { .. } => {
-            StoreWhy::UseCompatibleBuild
-        }
+        StoreRefusal::UnsupportedFormat { .. } => StoreWhy::UseCompatibleBuild,
+        #[cfg(not(target_arch = "wasm32"))]
+        StoreRefusal::DifferentStoreKind { .. } => StoreWhy::UseCompatibleBuild,
         StoreRefusal::CannotRecover(_) => StoreWhy::RestoreIntactStore,
     };
     OriginRefusal::Store(why)

@@ -1481,6 +1481,8 @@ mod committed_tests;
 mod held_tests;
 mod origin;
 #[cfg(test)]
+mod set_capture_tests;
+#[cfg(test)]
 mod staged_tests;
 #[cfg(test)]
 mod stream_tests;

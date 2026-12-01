@@ -1,0 +1,13 @@
+# test: a_close_after_present_loss_ends_before_requesting_a_window
+# expect: a renewal was requested after close
+--- a/game/native/src/world.rs
++++ b/game/native/src/world.rs
+@@ -883,7 +883,7 @@
+                 // A size that came during the wait discards the texture held: it is
+                 // followed, and the texture acquired again, before input is read.
+                 let mut acquires =
+-                    draws && !(self.on.closed || hidden(&self.on) || late || by_ticks);
++                    draws && !(hidden(&self.on) || late || by_ticks);
+                 while std::mem::take(&mut acquires) {
+                     self.follow()?;
+                     let acquired = Some((self.display.acquire()?, self.display.configured()));

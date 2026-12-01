@@ -10,6 +10,22 @@ mod scenes;
 
 include!(concat!(env!("OUT_DIR"), "/baked.rs"));
 
+#[test]
+#[ignore = "requires a Vulkan device"]
+fn resealing_a_modified_module_does_not_authorize_its_words() {
+    let mut d = native(Capabilities::default());
+    let mut entry = baked().remove(0).1;
+    entry.modules[0][2] ^= 1; // SPIR-V generator word, outside the instruction stream.
+    entry.manifest_sha256 = entry.digest();
+    let bytes = exact_gpu_manifest::encode_vulkan_manifest(&[entry]).unwrap();
+    let error = d.register_manifest(&bytes).unwrap_err();
+    assert!(
+        error.contains("outside this build's validated set"),
+        "{error}"
+    );
+    assert!(d.shaders.is_empty());
+}
+
 pub(super) fn oracle(caps: Capabilities) -> WgpuDevice {
     pollster::block_on(WgpuDevice::new_native_comparison(caps)).unwrap()
 }

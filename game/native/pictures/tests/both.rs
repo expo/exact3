@@ -1,9 +1,9 @@
 //! Each game that opens the native host's window and that plain Cargo builds
-//! whole, drawn on the Metal executor and on wgpu on this Mac: Belfry, the
+//! whole, drawn on the native executor and on wgpu on the same device: Belfry, the
 //! guide and Easel, each at its first frame and after one and sixty held
 //! ticks, from its window's own start. None of them gives a shader bundle, so the check gives each the
 //! bundle its build would (gpu/census README, "A game's shader bundle") and
-//! draws it on Metal from that, with no shader source compiled. Equal bytes,
+//! draws it on the native executor from that, with no shader source compiled. Equal bytes,
 //! or each difference counted and placed.
 //!
 //! Look rows and Plant Life are not drawn here, and are not comparable from a
@@ -12,21 +12,22 @@
 //! Built by Cargo alone, Look rows refuses its first present (E0751), before
 //! either executor draws it. Their pictures are their own builds' to compare.
 //!
-//! These bake Metal shaders (`xcrun metal`), so they are ignored by default:
+//! These bake shaders for the platform executor, so they are ignored by default:
 //! `cargo test -p exact-game-native-pictures -- --ignored --nocapture`.
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "../../tests/bundle/mod.rs"]
 mod bundle;
 #[path = "../../tests/pictures/mod.rs"]
 mod pictures;
 
 use exact_game_core::Game;
-use exact_game_native::metal::Metal;
+#[cfg(target_os = "macos")]
+use exact_game_native::metal::Metal as Native;
+#[cfg(target_os = "linux")]
+use exact_game_native::vulkan::Vulkan as Native;
 use exact_game_native::{held, Command, Options, Renderer, Wgpu};
 use exact_game_web::WebGame;
 use std::path::{Path, PathBuf};
-
-const BAKES: &str = "bakes the games' Metal shaders with xcrun metal";
 
 /// The directory of one invocation of a check, named for it: its frames, its
 /// pictures and its baked assets are written there and nowhere else, so two
@@ -83,9 +84,9 @@ fn seeded_one_directory_for_every_invocation_is_refused() {
 }
 
 /// A game's window, drawn after each of `ticks` held ticks (none is the first
-/// frame shown, with all of its start on the device) on the Metal
+/// frame shown, with all of its start on the device) on the native
 /// executor, from the bundle of its `producers`, and on wgpu, from its text:
-/// how many pictures were compared and found equal. `seed` changes each Metal
+/// how many pictures were compared and found equal. `seed` changes each native
 /// picture as a wrong pixel would.
 fn on_both<G: Game>(
     scratch: &Path,
@@ -111,15 +112,15 @@ fn on_both<G: Game>(
             ..Command::default()
         };
         let what = format!("{name} after {ticks} ticks");
-        let (_, metal) = held::run_with::<Metal, G>(&keyed, &shot("metal"))?;
+        let (_, native) = held::run_with::<Native, G>(&keyed, &shot("native"))?;
         let (_, reference) = held::run_with::<Wgpu, G>(&plain, &shot("reference"))?;
-        let size = metal.report.pixels;
-        if size != reference.report.pixels || metal.hash != reference.hash {
+        let size = native.report.pixels;
+        if size != reference.report.pixels || native.hash != reference.hash {
             return Err(format!(
                 "{what}: the two runs are not one world at one size"
             ));
         }
-        let mut picture = metal.picture.ok_or("no picture on Metal")?;
+        let mut picture = native.picture.ok_or("no native picture")?;
         seed(&mut picture);
         let reference = reference.picture.ok_or("no picture on the reference")?;
         pictures::the_references(&what, &picture, &reference, size)?;
@@ -193,19 +194,18 @@ fn every_window(invocation: &str, seed: impl Fn(&mut [u8]) + Copy) -> Result<usi
 }
 
 #[test]
-#[ignore = "bakes the games' Metal shaders with xcrun metal"]
-fn metal_every_window_fixtures_picture_is_the_references_byte_for_byte() {
-    let _ = BAKES;
+#[ignore = "bakes native shaders and draws on the device"]
+fn every_window_fixtures_picture_is_the_references_byte_for_byte() {
     let compared = every_window("the pictures", |_| {}).unwrap();
     assert_eq!(compared, 9, "three games, each at three ticks");
     println!("{compared} pictures of 3 games' windows compared, each equal bytes");
 }
 
-/// One channel of one pixel off by one on Metal is refused in every game's
+/// One channel of one pixel off by one on the native executor is refused in every game's
 /// window, counted and placed.
 #[test]
-#[ignore = "bakes the games' Metal shaders with xcrun metal"]
-fn metal_seeded_a_window_fixtures_picture_one_channel_off_is_refused() {
+#[ignore = "bakes native shaders and draws on the device"]
+fn seeded_a_window_fixtures_picture_one_channel_off_is_refused() {
     let seeded = |picture: &mut [u8]| picture[4 * 7 + 1] ^= 1;
     let refusal = every_window("the seeded picture", seeded).unwrap_err();
     for game in ["Belfry", "the guide", "Easel"] {

@@ -9,6 +9,7 @@
 use super::*;
 use crate::instance::RefusalFault;
 use crate::{Answer, Outcome, Store};
+use exact_plan::collection::{CollectionPlan, WriteSite};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -301,7 +302,7 @@ fn an_error_after_a_routes_commit_keeps_the_route_and_says_committed() {
 /// The source of a runner whose plan has an origin collection. Every commit's conclusion
 /// reaches the collection through it, as the selected engine's source does.
 #[derive(Default)]
-struct Collected(Option<Box<OriginState>>);
+pub(super) struct Collected(Option<Box<OriginState>>);
 impl DataSource for Collected {
     fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
         Err(DataError::UnknownSource(source.into()))
@@ -347,19 +348,31 @@ component Notes
             text n.title
 "#;
 
-/// A runner over the collection's plan, lowered for the port, with the collection's
-/// state installed: the window in a root slot of its own, initialised as the declared
-/// repeat's subject is.
 fn collecting() -> Runner<Collected> {
+    collecting_from(COLLECTION, |_, _| None, Draws::Live(Box::new(|| [7; 16])))
+}
+
+/// A runner over `source`'s collection plan, lowered for the port, with the collection's
+/// state installed: the window in a root slot of its own, initialised as the declared
+/// repeat's subject is. `read` gives each site's set field places, once a site, at open;
+/// a test may hand-make the site as it reads it.
+pub(super) fn collecting_from(
+    source: &str,
+    mut read: impl FnMut(&CollectionPlan, &mut WriteSite) -> Option<Vec<u32>>,
+    draws: Draws,
+) -> Runner<Collected> {
     use exact_plan::{SlotsId, SlotsRow, TypeKind, TypesId, TypesRow};
-    let file = contract_syntax::parse(COLLECTION).unwrap();
+    let file = contract_syntax::parse(source).unwrap();
     let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
     let lowered = contract_lower::lower_with_collection_port(&checked, &analysis, None).unwrap();
     let contract_lower::LoweredPlan::Collection(opened, _) = lowered else {
         panic!("a collection selects an envelope");
     };
-    let declaration = opened.declaration().clone();
+    let mut declaration = opened.declaration().clone();
+    let sets = (declaration.sites.iter_mut().enumerate())
+        .filter_map(|(at, site)| read(&opened, site).map(|places| (at, places)))
+        .collect();
     let mut plan = Plan::decode(&opened.plan().encode()).unwrap();
     let shape = declaration.shape;
     let key_index = (declaration.key.0 - plan.type_(shape).fields.start) as usize;
@@ -384,13 +397,12 @@ fn collecting() -> Runner<Collected> {
     });
     let kernel = exact_kernel::Kernel::with_monospace();
     let mut r = Runner::boot(plan, Collected::default(), kernel, Default::default(), "/").unwrap();
-    let draws = Draws::Live(Box::new(|| [7; 16]));
-    let state = OriginState::new(declaration, window, key_index, 384., 1, draws);
+    let state = OriginState::new(declaration, window, key_index, sets, 384., 1, draws);
     r.data.0 = Some(Box::new(state));
     r
 }
 
-fn collection(r: &mut Runner<Collected>) -> &mut OriginState {
+pub(super) fn collection(r: &mut Runner<Collected>) -> &mut OriginState {
     r.data.0.as_deref_mut().unwrap()
 }
 

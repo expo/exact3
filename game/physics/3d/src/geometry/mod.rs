@@ -355,6 +355,11 @@ impl Part<'_> {
     /// Face clipping selects the response normal. At a rim that plane may
     /// intersect both whole cores. Search their finite separating axes.
     pub(crate) fn separating_axis(&self, other: &Part, first: V) -> V {
+        // A mesh carrier certifies its contact normal against the authored
+        // supports. Only a convex pair has the axes enumerated below.
+        if self.is_mesh() || other.is_mesh() {
+            return first;
+        }
         let (a, b) = (self.0, other.0);
         let gap = |n: V| a.lowest(-n) + b.lowest(n);
         let mut best = (first, gap(first));
@@ -580,8 +585,8 @@ pub(crate) fn contact(a: &Part, b: &Part, last: V, slop: f32, s: &mut GeoScratch
     let cap = s.iteration_limit.unwrap_or(cap);
     let patch = match (&a.0.kind, &b.0.kind) {
         (Kind::Empty, _) | (_, Kind::Empty) | (Kind::Mesh(_), Kind::Mesh(_)) => Patch::default(),
-        (Kind::Mesh(m), _) => mesh::contact(a.0, m, a.1, b.0, (last, slop), s),
-        (_, Kind::Mesh(m)) => mesh::contact(b.0, m, b.1, a.0, (-last, slop), s).flip(),
+        (Kind::Mesh(m), _) => mesh::contact::<false>(a.0, m, a.1, b.0, (last, slop), s),
+        (_, Kind::Mesh(m)) => mesh::contact::<false>(b.0, m, b.1, a.0, (-last, slop), s).flip(),
         (Kind::Round { .. }, Kind::Round { .. }) => rounded::pair(a.0, b.0, last),
         (Kind::Round { .. }, _) => rounded::against(a.0, b.0, cap),
         (_, Kind::Round { .. }) => rounded::against(b.0, a.0, cap).flip(),
@@ -603,6 +608,22 @@ pub(crate) fn contact(a: &Part, b: &Part, last: V, slop: f32, s: &mut GeoScratch
     patch
 }
 
+pub(crate) fn source_contact(
+    end: Option<usize>,
+    a: &Part,
+    b: &Part,
+    (last, slop): (V, f32),
+    s: &mut GeoScratch,
+) -> Patch {
+    match (end, &a.0.kind, &b.0.kind) {
+        (_, Kind::Mesh(_), Kind::Mesh(_)) => Patch::default(),
+        (Some(0), Kind::Mesh(m), _) => mesh::contact::<true>(a.0, m, a.1, b.0, (last, slop), s),
+        (Some(1), _, Kind::Mesh(m)) => {
+            mesh::contact::<true>(b.0, m, b.1, a.0, (-last, slop), s).flip()
+        }
+        _ => contact(a, b, last, slop, s),
+    }
+}
 pub(crate) fn sweep_patch(a: &Part, b: &Part, (last, slop): (V, f32), s: &mut GeoScratch) -> Patch {
     contact(a, b, last, slop, s)
 }
@@ -677,3 +698,18 @@ pub(crate) fn sweep_regions(
 mod progress_shapes;
 
 pub(crate) mod mesh_window;
+
+impl Geometry {
+    pub(super) fn source_offset(&self) -> V {
+        self.centre
+    }
+    pub(super) fn source_patch(
+        face: &[exact_game_physics_sources::Triangle],
+    ) -> Result<Self, StepError> {
+        Ok(Self {
+            kind: Kind::Mesh(Shared::new(TriMesh3D::source_patch(face)?)),
+            centre: V::ZERO,
+            axes: [V::X, V::Y, V::Z],
+        })
+    }
+}

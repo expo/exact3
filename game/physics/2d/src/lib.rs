@@ -230,3 +230,16 @@ mod tunnel_tests;
 #[cfg(test)]
 #[path = "../../core/tests/shared/capture.rs"]
 mod capture;
+
+#[path = "../../sources/src/tier.rs"]
+pub mod sources;
+const SOURCE_PLANAR: bool = true;
+#[path = "../../sources/src/contact_world.rs"]
+mod contact_world;
+#[path = "../../sources/src/hooks.rs"]
+mod ground;
+mod source_geometry;
+
+#[cfg(test)]
+#[path = "../tests/common/ground.rs"]
+mod ground_fixture;

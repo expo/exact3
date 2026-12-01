@@ -240,8 +240,9 @@ plan; a host carries none.
 | `order (field)` | The sole indented row in the declaration. Use its key field. |
 | `write name.add(Shape(…))` | In an action, give every field except the generated key. |
 | `write name.put(Shape(…))` | In an action, give every field, including the key. |
+| `write name.set(key, field=value, …)` | In an action, give the row's string key, then one or more of its other fields. The named fields change and the others stay; an absent row is refused, *missing*. A key does not change: remove the row and write it again. The key and values are evaluated in the shape's field order, as a record literal's are, whatever order they are written in. |
 | `write name.remove(key)` | In an action, give one string key. |
-| `write result = name.put(Shape(…))` | Bind a distinct name to this write. Read it with `pending(result)`, `failed(result)` or `failure(result)`. The same prefix names an `add` or `remove` result. |
+| `write result = name.put(Shape(…))` | Bind a distinct name to this write. Read it with `pending(result)`, `failed(result)` or `failure(result)`. The same prefix names an `add`, `set` or `remove` result. |
 | `for row in name` | Read a collection once, directly under `list virtualized=true` with literal `height` and `estimated-item-height`. The repeat uses the declared key. |
 | Target admission | The target must provide the collection port. A target without it refuses at the declaration. |
 | Action path | An action can reach at most eight writes in one turn. A branch contributes the larger arm and an action call contributes its callee's bound. Split a turn that needs more. |

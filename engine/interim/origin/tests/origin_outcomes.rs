@@ -896,3 +896,191 @@ fn an_edge_handler_that_grows_its_own_list_runs_again_in_one_scroll_and_a_press_
     let edit = world.held.pop_front().expect("the press's edit");
     assert_eq!(added_titles(&edit.op), ["pressed"], "the press ran once");
 }
+
+/// A refusal the port names `KeyMissing` (a set of an absent key, LLP 1203.001 §3) is told
+/// by that name, and its edit folds out: the list shows what it showed before the write.
+#[test]
+fn a_refusal_as_missing_names_its_reason_and_folds_the_edit_out() {
+    let mut world = opened(&source(&[]), counting(1));
+    let before = world.shown_titles();
+    world.type_draft("one");
+    assert_eq!(world.press("named"), Verdict::Accepted);
+    assert_eq!(
+        world.shown_titles(),
+        ["one"],
+        "the admitted write shows at once"
+    );
+    let work = held(&mut world);
+    let CollectionOp::Edit(edit) = &work.op else {
+        panic!("an edit")
+    };
+    let refused = CollectionReply::Edited(EditDelivery::Answer(EditReply::Refused {
+        op: edit.op,
+        why: OriginRefusal::KeyMissing { index: 0 },
+    }));
+    assert_eq!(deliver(&mut world, &work, refused), Verdict::Accepted);
+    assert_eq!(
+        failure(&world, "#collection:failure:added").map(|f| f.1),
+        Some("KeyMissing".into())
+    );
+    assert_eq!(world.shown_titles(), before, "the window is as it was");
+}
+
+/// Notes saved by `set`: a row's save sets its title to the draft, and a set of a typed
+/// key's title, named `saved`, reaches a row no control shows.
+fn saved_by_set() -> String {
+    let source = once(
+        &notes(false),
+        "    write notes.put(Note(id=n.id, title=draft))\n",
+        "    write notes.set(n.id, title=draft)\n",
+    );
+    let source = once(
+        &source,
+        "  state draft = \"\"\n",
+        "  state draft = \"\"\n  state typed = \"\"\n",
+    );
+    let source = once(
+        &source,
+        "  action remove(k: string)\n",
+        concat!(
+            "  action typeKey(v: string)\n",
+            "    typed = v\n",
+            "  action setTyped\n",
+            "    write saved = notes.set(typed, title=draft)\n",
+            "  action remove(k: string)\n",
+        ),
+    );
+    once(
+        &source,
+        "      button \"Add note\" press=add testId=\"add\"\n",
+        concat!(
+            "      button \"Add note\" press=add testId=\"add\"\n",
+            "      input value=typed input=typeKey aria-label=\"Key\" testId=\"typed\"\n",
+            "      button \"Set typed\" press=setTyped testId=\"set-typed\"\n",
+        ),
+    )
+}
+
+fn type_into(world: &mut World, id: &str, text: &str) {
+    let node = world.node(id).unwrap_or_else(|| panic!("no field {id}"));
+    let event = Event::Text {
+        node,
+        text: text.into(),
+    };
+    assert_eq!(world.engine.post(event), Verdict::Queued);
+    assert_eq!(world.engine.run(), Verdict::Accepted);
+    world.present();
+}
+
+/// Perform the oldest released edit through `port` and deliver its answer.
+fn answer(
+    world: &mut World,
+    port: &dyn Fn(&mut World, &CollectionOp) -> CollectionReply,
+) -> CollectionReply {
+    world.take();
+    let edit = (world.held.iter()).position(|w| matches!(w.op, CollectionOp::Edit(_)));
+    let work = world.held.remove(edit.expect("an edit")).unwrap();
+    let reply = port(world, &work.op);
+    assert_eq!(deliver(world, &work, reply.clone()), Verdict::Accepted);
+    reply
+}
+
+/// The window of a set, with the port's answers made by `port`: a set of a row in the
+/// run shows the merged row before its answer; a set that changes nothing counts no
+/// visible change; a set of a row an earlier committed edit removed is refused as
+/// missing, the list stays as it was and the named failure holds the reason.
+fn a_set_in_the_window(
+    port: &dyn Fn(&mut World, &CollectionOp) -> CollectionReply,
+) -> Result<(), String> {
+    let mut world = World::with_rows(&saved_by_set(), counting(1), 3);
+    world.open();
+    assert_eq!(world.serve(), [Verdict::Accepted, Verdict::Accepted]);
+    let first = world.window();
+    let row = |k: &str, t: &str| (k.to_owned(), t.to_owned());
+    world.type_draft("renamed");
+    assert_eq!(world.press("save-note 0"), Verdict::Accepted);
+    let mut merged = first.clone();
+    merged[0] = row("r00000000", "renamed");
+    if world.window() != merged || world.shown_titles()[0] != "renamed" {
+        return Err(format!("before the answer: {:?}", world.window()));
+    }
+    answer(&mut world, port);
+    world.serve();
+    if world.window() != merged {
+        return Err(format!("after the answer: {:?}", world.window()));
+    }
+    let counts = world.engine.counts();
+    assert_eq!(world.press("save-renamed"), Verdict::Accepted);
+    let after = world.engine.counts();
+    let moved = |c: &exact_runner::runner::OriginCounts| (c.entering, c.changed, c.leaving);
+    if (after.captures, moved(&after)) != (counts.captures + 1, moved(&counts)) {
+        return Err(format!(
+            "a set that changes nothing moved (entering, changed, leaving) from {:?} to {:?}",
+            moved(&counts),
+            moved(&after)
+        ));
+    }
+    answer(&mut world, port);
+    world.serve();
+    assert_eq!(world.press("remove-note 1"), Verdict::Accepted);
+    type_into(&mut world, "typed", "r00000001");
+    world.type_draft("again");
+    assert_eq!(world.press("set-typed"), Verdict::Accepted);
+    let removed = vec![merged[0].clone(), merged[2].clone()];
+    if world.window() != removed {
+        return Err(format!("the set of a removed row: {:?}", world.window()));
+    }
+    let reply = answer(&mut world, port);
+    if !matches!(
+        reply,
+        CollectionReply::Edited(EditDelivery::Answer(EditReply::Committed { .. }))
+    ) {
+        return Err(format!("the remove: {reply:?}"));
+    }
+    let reply = answer(&mut world, port);
+    let missing = |why: &OriginRefusal| matches!(why, OriginRefusal::KeyMissing { .. });
+    let refused = matches!(
+        &reply,
+        CollectionReply::Edited(EditDelivery::Answer(EditReply::Refused { why, .. })) if missing(why)
+    );
+    world.serve();
+    let failed = failure(&world, "#collection:failure:saved").map(|f| f.1);
+    if !refused || world.window() != removed || failed.as_deref() != Some("KeyMissing") {
+        return Err(format!(
+            "the set of a removed row: {reply:?}, {:?}, failure {failed:?}",
+            world.window()
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_set_shows_its_merged_row_before_the_answer_and_one_of_a_removed_row_is_missing() {
+    a_set_in_the_window(&|world, op| world.perform(op)).unwrap();
+}
+
+/// Seed: a port that is handed a put of the draft where the capture made a set.
+#[test]
+fn a_set_performed_as_a_put_of_the_draft_is_refused() {
+    let as_put = |world: &mut World, op: &CollectionOp| {
+        let mut op = op.clone();
+        if let CollectionOp::Edit(edit) = &mut op {
+            for write in &mut edit.writes {
+                if let Write::Set { key, fields } = write {
+                    let mut row = key.clone();
+                    row.extend(fields.iter().map(|(_, value)| value.clone()));
+                    let shape = world.shape;
+                    *write = Write::Put(exact_collection_api::Row {
+                        shape,
+                        version: VERSION,
+                        fields: row,
+                    });
+                }
+            }
+        }
+        world.perform(&op)
+    };
+    let refused = a_set_in_the_window(&as_put).unwrap_err();
+    assert!(refused.starts_with("the set of a removed row"), "{refused}");
+    println!("{refused}");
+}

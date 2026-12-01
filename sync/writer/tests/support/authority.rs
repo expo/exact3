@@ -671,6 +671,7 @@ fn nonsuperseded_open_refusals_leave_a_held_call_recoverable() {
             StoreRefusal::UnsupportedFormat { version: 99 },
             CollectionRefusal::IncompatibleStore,
         ),
+        #[cfg(not(target_arch = "wasm32"))]
         (
             StoreRefusal::DifferentStoreKind {
                 found: StoreKind::NumberedFiles,

@@ -236,6 +236,7 @@ test('same-build store and collection publications report Brotli bytes', async (
   // Each ceiling is its base plus [bytes, reason] growth.
   const combinedGrow = [
     [2002, 'The all-inline publication measures 132,189 Brotli bytes on macOS, where this row runs, and 132,045 on Linux. Every collection checks the stored layout and dispatches on the mark in its store-generic paths. Moving the dispatch out of those paths would require a second copy behind a type-erased store. A marked schema links the layout comparison, record codec, row fill, patch completion and hash through APART, adding 6,414 bytes.'],
+    [1320, 'The all-inline publication measures 133,509 Brotli bytes on macOS and 133,492 on Linux. An open checks the stored ownership and field set of each collection, key and order encodings are bounded as they are written, a repeated binary delivery answers with the committed head, and a resumed image says whether it is durable (LLP 1172.026.005 §§3 to 6). The store in the same module checks its pool\'s file names and each log record\'s length, takes back file hand-outs a worker abandoned and opens at the epoch its caller gives (LLP 1172.026.004.000 §§1, 5 and 6). The lease registry by directory, the refusal of another kind of store and layout editing are not in this publication: a browser store cannot reach them.'],
   ];
   const combinedLimit = combinedGrow.reduce((sum, [bytes]) => sum + bytes, 130187);
   for (const [name, bytes, limit] of [['store-only', store, 62513], ['combined', collection, combinedLimit]]) {

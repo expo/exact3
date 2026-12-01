@@ -216,7 +216,7 @@ budget_ms = 1300
 measured_ms = 606
 # Processor readings_ms = [606, 540, 493, 516, 504]
 package = "contract-lower"
-paths = ["contract/lower", "contract/cli/tests/fixtures/termination", "diag/fixtures/lower-termination-bound", "kernel/tables/schema.json", "plan/tables/format.json"]
+paths = ["contract/lower", "contract/cli/tests/fixtures/termination", "contract/corpus/origin-collection.contract", "contract/corpus/origin-collection-set.contract", "diag/fixtures/lower-termination-bound", "kernel/tables/schema.json", "plan/tables/format.json"]
 warm_wall_seconds = 0.457
 passed = 58
 

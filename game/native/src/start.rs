@@ -97,6 +97,11 @@ impl<G: Game> Start<G> {
         self.shaders.as_deref()
     }
 
+    #[cfg(all(feature = "wgpu", any(target_os = "macos", target_os = "linux")))]
+    pub(crate) fn shared_bundle(&self) -> Option<Arc<[u8]>> {
+        self.shaders.clone()
+    }
+
     pub fn seed(self, seed: u64) -> Self {
         Start { seed, ..self }
     }

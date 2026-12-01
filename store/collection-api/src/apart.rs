@@ -192,6 +192,15 @@ impl<'a> Layout<'a> {
         })
     }
 
+    /// An unmarked schema requires an empty stored field set.
+    pub fn require_unmarked(&self, id: CollectionId) -> Result<(), DescriptorError> {
+        if self.fields.is_empty() {
+            Ok(())
+        } else {
+            Err(DescriptorError::OpenStore(id, Refusal::SchemaChanged))
+        }
+    }
+
     /// A schema without fields apart passes `None` and requires an empty stored field set.
     pub fn edit(
         self,
@@ -210,6 +219,9 @@ impl<'a> Layout<'a> {
             if has_entry(store, prefix, &end[..=last]).map_err(opened)? {
                 return Err(DescriptorError::OwnershipChanged(id));
             }
+        } else if wanted.is_none() {
+            self.require_unmarked(id)?;
+            return Ok(None);
         } else if changed {
             // Records and fields apart must be gone before changing their layout.
             let holds = |family| {
@@ -217,7 +229,7 @@ impl<'a> Layout<'a> {
                 (lo[6], hi[6]) = (family, family + 1);
                 has_entry(store, &lo, &hi).map_err(opened)
             };
-            if wanted.is_none() || holds(1)? || holds(6)? {
+            if holds(1)? || holds(6)? {
                 return Err(DescriptorError::OpenStore(id, Refusal::SchemaChanged));
             }
         } else {

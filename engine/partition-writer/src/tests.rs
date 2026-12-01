@@ -9,7 +9,7 @@ use exact_engine_api::{
     Acknowledgement, Answered, Engine, Event, Metrics, Node, Platform, Question, Verdict, Viewport,
 };
 use exact_engine_interim::Links;
-use exact_engine_origin::{Collecting, CollectionCapability, Origin};
+use exact_engine_origin::{field_number, Collecting, CollectionCapability, Origin};
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_plan::{TypeKind, Value as PlanValue};
 use exact_runner::runner::Draws;
@@ -94,10 +94,12 @@ pub fn partition(bytes: &[u8]) -> Partition<'static> {
 pub fn descriptor(bytes: &[u8]) -> Descriptor<'static> {
     let opened = CollectionPlan::decode(bytes, Admission::Open).unwrap();
     let (plan, declaration) = (opened.plan(), opened.declaration());
-    let fields: Vec<_> = (plan.type_(declaration.shape).fields.iter())
-        .enumerate()
-        .map(|(number, id)| exact_collection_api::Field {
-            number: number as u32,
+    let shape = plan.type_(declaration.shape).fields;
+    let key = field_number(declaration.key.0 - shape.start);
+    let fields: Vec<_> = (0..)
+        .zip(shape.iter())
+        .map(|(place, id)| exact_collection_api::Field {
+            number: field_number(place),
             scalar: match plan.type_(plan.field(id).ty).kind {
                 TypeKind::Number => exact_collection_api::Scalar::Number,
                 TypeKind::Bool => exact_collection_api::Scalar::Boolean,
@@ -113,11 +115,11 @@ pub fn descriptor(bytes: &[u8]) -> Descriptor<'static> {
         shape: exact_engine_origin::shape_id(&opened).unwrap(),
         version: 1,
         fields: Box::leak(fields.into_boxed_slice()),
-        primary: &[0],
-        order: &[Projection {
-            field: 0,
+        primary: Box::leak(Box::new([key])),
+        order: Box::leak(Box::new([Projection {
+            field: key,
             descending: false,
-        }],
+        }])),
         prefix_len: 0,
     }]));
     Descriptor {

@@ -46,8 +46,8 @@ pub fn catalog(
     let key = (declaration.key.0 - inner.type_(declaration.shape).fields.start) as usize;
     let fields: Vec<_> = (kinds.into_iter().enumerate())
         .map(|(place, kind)| records::Field {
-            // A compiled shape numbers a field by its place from 0 (`field_number`).
-            number: place as u32,
+            // A compiled shape numbers a field through `field_number`.
+            number: field_number(place as u32),
             scalar: match kind {
                 TypeKind::Number => Scalar::Number,
                 TypeKind::Bool => Scalar::Boolean,

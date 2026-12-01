@@ -23,10 +23,9 @@ pub(crate) fn ready<T>(future: impl std::future::Future<Output = T>) -> Result<T
     }
 }
 
-/// What the main thread, which alone makes and drops a window's surfaces, and the
-/// world's display hand each other: a surface made again (or why none could be),
-/// and the surfaces the display is done with. The main thread holds it until the
-/// world has ended, so whatever is left in it is dropped there.
+/// Window attachments exchanged between the event loop and the world's display.
+/// The event loop gives the display a replacement and takes back retired ones.
+/// It keeps these slots until the world ends and drops what remains there.
 pub struct Surfaces<S> {
     pub made: Option<Result<S, String>>,
     pub retired: Vec<S>,
@@ -111,6 +110,10 @@ pub trait Screen: Device {
     /// Asks the next present to read the window's texture back as `into`; refuses
     /// where the platform will not copy it.
     fn read_window(&mut self, into: exact_gpu_device::ReadbackId) -> Result<(), String>;
+    /// Whether a lost window may ask for its next replacement now.
+    fn renewal_due(&mut self) -> Result<bool, String> {
+        Ok(true)
+    }
     /// Puts a surface made again in the lost one's place and gives back the one it
     /// replaces; a refusal gives back the one it was given.
     fn renew(
@@ -133,9 +136,8 @@ pub trait Screen: Device {
 #[cfg(feature = "wgpu")]
 const SURFACE: exact_gpu_device::SurfaceId = exact_gpu_device::SurfaceId(VIEW.0);
 
-/// Which executor a binary presents through. A binary names one by the entry
-/// point it calls (`run_with` for any, `metal::run` for the Metal executor), and
-/// then only that one's code is linked; `run` is the host's choice for the system.
+/// The executor a binary presents through. A game can name one executor with
+/// `run_with`, `metal::run` or `vulkan::run`. The default `run` chooses at start.
 pub trait Executor: 'static {
     type Screen: Screen;
     /// What the main thread makes windows' surfaces with.
@@ -240,6 +242,13 @@ impl Screen for WgpuDevice {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replacement {
+    Current,
+    Waiting,
+    Asked,
+}
+
 /// A device and the surface view zero presents to. A visible window paces the
 /// world: a turn waits for its next texture before it reads input, and presents
 /// to it; one the turn did not present is discarded before the world waits. A
@@ -256,9 +265,11 @@ impl Screen for WgpuDevice {
 /// the window. The surface keeps what it needs of the device alive by reference.
 pub struct Gpu<D: Screen = DefaultScreen> {
     device: D,
+    #[cfg(target_os = "linux")]
+    held_window: Option<Arc<winit::window::Window>>,
     submission: u64,
-    /// The window's renewal, and whether a surface has been asked for.
-    window: Option<(Renewal<D::Surface>, bool)>,
+    /// The window's renewal and the state of its request.
+    window: Option<(Renewal<D::Surface>, Replacement)>,
     /// The device is lost; it was lost as a driver loses it; recoveries failed.
     lost: (bool, bool, u32),
     /// Times the window's surface was configured or replaced.
@@ -297,9 +308,11 @@ impl Gpu<WgpuDevice> {
 
 impl<D: Screen> Gpu<D> {
     pub(crate) fn on(device: D, window: Option<Renewal<D::Surface>>) -> Self {
-        let window = window.map(|renewal| (renewal, false));
+        let window = window.map(|renewal| (renewal, Replacement::Current));
         let (submission, lost, configured, seed) = (0, (false, false, 0), 0, None);
         Gpu {
+            #[cfg(target_os = "linux")]
+            held_window: None,
             device,
             submission,
             window,
@@ -307,6 +320,12 @@ impl<D: Screen> Gpu<D> {
             configured,
             seed,
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn held_window(mut self, window: Option<Arc<winit::window::Window>>) -> Self {
+        self.held_window = window;
+        self
     }
 
     /// The window's display on the device `made` from its surface; a device that
@@ -331,12 +350,23 @@ impl<D: Screen> Gpu<D> {
     }
 
     /// Asks the main thread for the window's surface again, once until it comes.
-    fn renew(&mut self) {
-        if let Some((renewal, asked)) = &mut self.window {
-            if !std::mem::replace(asked, true) {
+    fn renew(&mut self) -> Result<(), String> {
+        let Some((renewal, state)) = &mut self.window else {
+            return Ok(());
+        };
+        if *state != Replacement::Asked {
+            if self.device.renewal_due()? {
+                *state = Replacement::Asked;
                 (renewal.ask)(Note::Renew);
+            } else {
+                *state = Replacement::Waiting;
             }
         }
+        Ok(())
+    }
+
+    fn waiting(&self) -> bool {
+        matches!(self.window, Some((_, Replacement::Waiting)))
     }
 
     pub fn device(&mut self) -> &mut D {
@@ -447,7 +477,7 @@ impl<D: Screen> Display for Gpu<D> {
         }
         Ok(match presented.map(|p| p.1) {
             Some(Presented::Lost) => {
-                self.renew();
+                self.renew()?;
                 Shown::Again
             }
             Some(Presented::Again) => Shown::Again,
@@ -462,8 +492,18 @@ impl<D: Screen> Display for Gpu<D> {
     /// Whether a frame may be presented: not while a surface asked for is being
     /// made. Takes the one the main thread made; refuses when it could make none.
     fn ready(&mut self) -> Result<bool, String> {
+        if self.waiting() {
+            self.renew()?;
+            if self.waiting() {
+                return Ok(false);
+            }
+        }
         let unasked = self.seeded(Seed::RenewsUnasked);
-        let Some((renewal, asked)) = self.window.as_mut().filter(|w| w.1 && !unasked) else {
+        let Some((renewal, state)) = self
+            .window
+            .as_mut()
+            .filter(|w| w.1 == Replacement::Asked && !unasked)
+        else {
             return Ok(true);
         };
         let made = lock(&renewal.surfaces).made.take();
@@ -472,7 +512,7 @@ impl<D: Screen> Display for Gpu<D> {
             Some(Err(e)) => return Err(format!("the window's surface was not made again: {e}")),
             Some(Ok(surface)) => self.device.renew(surface),
         };
-        (*asked, self.configured) = (false, self.configured + 1);
+        (*state, self.configured) = (Replacement::Current, self.configured + 1);
         match renewed {
             Ok(old) => old.into_iter().for_each(|old| renewal.retire(old)),
             Err((e, surface)) => {
@@ -484,6 +524,13 @@ impl<D: Screen> Display for Gpu<D> {
     }
 
     fn resize(&mut self, pixels: [u32; 2]) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        if let Some(window) = &self.held_window {
+            let size = winit::dpi::PhysicalSize::new(pixels[0], pixels[1]);
+            if window.inner_size() != size {
+                let _ = window.request_inner_size(size);
+            }
+        }
         self.configured += 1;
         self.device.resize(pixels)
     }
@@ -498,10 +545,16 @@ impl<D: Screen> Display for Gpu<D> {
 
     /// Waits for the window's next texture, once a surface made again is taken;
     /// holds none while its device or its surface is being made again. A lost
-    /// surface is asked of the main thread at once; a lost device, of a window or
+    /// surface is asked of the main thread when its retry is due; a lost device, of a window or
     /// an offscreen target, is recovered at the next frame.
     fn acquire(&mut self) -> Result<Presented, String> {
-        if self.lost.0 || !self.ready()? {
+        if self.lost.0 {
+            return Ok(Presented::Shown);
+        }
+        if !self.ready()? {
+            if self.waiting() {
+                return Ok(Presented::Again);
+            }
             return Ok(Presented::Shown);
         }
         let acquired = self.device.acquire()?;
@@ -510,7 +563,12 @@ impl<D: Screen> Display for Gpu<D> {
                 return Err("window acquire: the device is lost".into())
             }
             Presented::Device => self.lose(),
-            Presented::Lost => self.renew(),
+            Presented::Lost => {
+                self.renew()?;
+                if self.waiting() {
+                    return Ok(Presented::Again);
+                }
+            }
             _ => {}
         }
         Ok(acquired)

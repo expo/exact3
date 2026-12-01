@@ -159,3 +159,8 @@ pub fn position_difference(sim: &Sim, bodies: &[u32], row: &str) -> f32 {
     assert!(coords.next().is_none());
     peak
 }
+
+/// The terrain fixture registers only the stores it supplies.
+pub fn ground_registration<const TILES: bool, const FIELD: bool>() -> Registration {
+    sources::register_tiles(Registration::new())
+}

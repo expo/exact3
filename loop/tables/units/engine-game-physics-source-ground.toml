@@ -1,0 +1,7 @@
+check = "cargo test -j 4 --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test source_ground"
+measured_ms = 1995
+budget_ms = 4000
+readings_ms = [1945, 1941, 1995, 1900, 1907]
+gate = true
+paths = ["game/physics/sources", "game/physics/2d", "game/physics/3d", "game/physics/core", "game/collide/rigid", "game/tiles"]
+reason = "Both rigid tiers check source contacts, prescribed paths, refusal, edited continuation and the charged work on sleeping terrain."

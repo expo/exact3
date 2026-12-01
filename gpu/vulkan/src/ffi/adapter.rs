@@ -9,6 +9,7 @@ pub(super) struct Adapter {
     #[cfg(all(test, feature = "surface-tests"))]
     pub fixed_fifo: bool,
     pub properties: vk::PhysicalDeviceProperties,
+    pub driver_id: Option<vk::DriverId>,
     pub profile: Profile,
     pub max_buffer_size: u64,
     #[cfg(all(test, feature = "corpus"))]
@@ -111,14 +112,12 @@ impl Adapter {
 
             let mut maintenance3 = vk::PhysicalDeviceMaintenance3Properties::default();
             let mut maintenance4 = vk::PhysicalDeviceMaintenance4Properties::default();
-            #[cfg(all(test, feature = "corpus"))]
             let mut about = vk::PhysicalDeviceDriverProperties::default();
             let mut chain = vk::PhysicalDeviceProperties2::default().push_next(&mut maintenance3);
             if api >= vk::API_VERSION_1_3 {
                 chain = chain.push_next(&mut maintenance4);
             }
             // Driver identity is observational. Use the real adapter's properties even in a restricted test.
-            #[cfg(all(test, feature = "corpus"))]
             if properties.api_version >= vk::API_VERSION_1_2
                 || extensions.iter().any(|e| {
                     CStr::from_ptr(e.extension_name.as_ptr()) == khr::driver_properties::NAME
@@ -167,6 +166,7 @@ impl Adapter {
                 physical,
                 family,
                 properties,
+                driver_id: (about.driver_id.as_raw() != 0).then_some(about.driver_id),
                 profile,
                 max_buffer_size,
                 present_fences,

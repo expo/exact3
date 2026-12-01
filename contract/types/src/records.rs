@@ -48,6 +48,8 @@ pub(crate) enum Fields<'a> {
     Record,
     Add(&'a str),
     Put,
+    /// `set`'s named fields: any subset of the fields other than this key.
+    Set(&'a str),
 }
 
 pub(crate) fn infer_fields(
@@ -95,6 +97,11 @@ pub(crate) fn infer_fields(
             );
         }
     }
+    let call = if matches!(mode, Fields::Set(_)) {
+        "set"
+    } else {
+        shape
+    };
     let mut given: Vec<&str> = Vec::new();
     for arg in args {
         let Expr::NamedArg(name, value, at) = arg else {
@@ -109,6 +116,13 @@ pub(crate) fn infer_fields(
                 *at,
             );
         }
+        if matches!(mode, Fields::Set(key) if key == name) {
+            return err(
+                "type-write-key-change",
+                format!("`set` cannot change the key `{name}`; `remove` the row and write it again with `add` or `put`"),
+                *at,
+            );
+        }
         let Some((_, want)) = shapes.field(shape, name) else {
             return err(
                 "type-record-unknown-field",
@@ -119,7 +133,7 @@ pub(crate) fn infer_fields(
         if given.contains(&name.as_str()) {
             return err(
                 "type-record-duplicate",
-                format!("`{name}` is given twice in `{shape}(…)`"),
+                format!("`{name}` is given twice in `{call}(…)`"),
                 *at,
             );
         }
@@ -133,7 +147,7 @@ pub(crate) fn infer_fields(
             );
         }
     }
-    if base.is_none() {
+    if base.is_none() && !matches!(mode, Fields::Set(_)) {
         let missing: Vec<&str> = fields
             .iter()
             .map(|(f, _)| f.as_str())

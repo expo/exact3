@@ -18,6 +18,7 @@ native-belfry	2	2	61092
 native-default-entry	1	1	38335
 native-drift	2	2	37058
 native-drift-metal	2	2	37058
+native-drift-vulkan	2	2	37058
 native-easel	2	2	47540
 native-guide	2	2	62658
 native-lantern-field	1	2	162996
@@ -26,6 +27,7 @@ native-plant-life	3	5	495120
 native-sounding	2	2	37058
 native-wharf	1	1	38335
 native-wharf-metal	1	1	38335
+native-wharf-vulkan	1	1	38335
 plant-life	2	4	474251
 plant-life-frame	2	4	474251
 plant-life-gallery	3	5	495120

@@ -1,10 +1,11 @@
 //! The host's default entry as a check drives it: Wharf started through
 //! `exact_game_native::run`, with `wharf.shaders` beside the executable where
-//! there is one. On a Mac the binary holds both screens and `run` chooses
+//! there is one. On macOS and Linux the binary holds both screens and `run` chooses
 //! between them at start, which the first line it logs says. The link check
 //! builds it in release and runs it held (`tests/links.rs`), and the window
-//! check runs it in a window (`tests/window.rs`). It is no game's example:
-//! the examples on the Metal screen call that screen's own entry.
+//! check on macOS runs it in a window. Linux window checks request Vulkan directly.
+//! It is no game's example:
+//! the examples with one native screen call that screen's own entry.
 use exact_game_native::{run, Options, Start};
 use exact_game_wharf::{producers, Args, WharfGame, IDENTITY};
 

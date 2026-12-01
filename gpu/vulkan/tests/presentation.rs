@@ -56,6 +56,7 @@ impl Hazards {
 struct VulkanDevice {
     cx: Rc<ffi::Context>,
     surfaces: BTreeMap<u32, present::Surface>,
+    offscreen: BTreeMap<u32, Size>,
     table: ResourceTable,
     serial: u64,
     completed: u64,
@@ -78,6 +79,7 @@ impl VulkanDevice {
         Self {
             cx,
             surfaces: Default::default(),
+            offscreen: Default::default(),
             table: ResourceTable::new(1, Capabilities::default()),
             serial: 0,
             completed: 0,

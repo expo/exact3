@@ -147,7 +147,7 @@ pub(super) struct Trace {
     pub seed: Seed,
     #[cfg(feature = "surface-tests")]
     pub read_surface: bool,
-    #[cfg(feature = "surface-tests")]
+    #[cfg(all(test, feature = "surface-tests"))]
     pub boundary: Option<crate::surface_boundary::Boundary>,
     /// Calls at a point fail with a result, the given number of times.
     pub faults: Vec<(crate::ffi::Point, vk::Result, u32)>,
@@ -171,7 +171,7 @@ impl Default for Trace {
             seed: Seed::None,
             #[cfg(feature = "surface-tests")]
             read_surface: false,
-            #[cfg(feature = "surface-tests")]
+            #[cfg(all(test, feature = "surface-tests"))]
             boundary: None,
             faults: vec![],
             held: None,
@@ -214,7 +214,7 @@ impl Trace {
     }
 
     pub fn fire(&mut self, point: crate::ffi::Point) -> Option<vk::Result> {
-        #[cfg(feature = "surface-tests")]
+        #[cfg(all(test, feature = "surface-tests"))]
         if let Some(result) = self.boundary.as_mut().and_then(|b| b.call(point)) {
             return Some(result);
         }

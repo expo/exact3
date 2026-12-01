@@ -254,3 +254,156 @@ fn notes_origin_session_relaunches_through_the_worker() {
     relaunches_through_the_worker::<Lite>();
     relaunches_through_the_worker::<Native>();
 }
+
+/// The Notes screen of `contract/corpus/origin-collection-set.contract`, which saves a
+/// title by `set`, with the test identities `NOTES` gives its controls.
+fn notes_by_set() -> String {
+    let mut source =
+        include_str!("../../../contract/corpus/origin-collection-set.contract").to_owned();
+    let label = "aria-label=\"New or replacement title\"";
+    let save = "aria-label=`Replace title of ${n.title}`";
+    let remove = "aria-label=`Remove ${n.title}`";
+    let identities = [
+        (label, format!("{label} testId=\"draft\"")),
+        ("press=add\n", "press=add testId=\"add\"\n".into()),
+        (
+            "row height=48\n",
+            "row height=48 testId=`row-${n.id}`\n".into(),
+        ),
+        (save, format!("{save} testId=`save-${{n.title}}`")),
+        (remove, format!("{remove} testId=`remove-${{n.title}}`")),
+    ];
+    for (from, to) in identities {
+        assert_eq!(source.matches(from).count(), 1, "anchor {from:?}");
+        source = source.replacen(from, &to, 1);
+    }
+    source
+}
+
+/// Notes saved by `set` through the worker: an add, then a save of its title, posted as a
+/// set of that one field. The window reads the merged title in place, and again after the
+/// worker is dropped and engine and worker relaunch.
+fn a_save_by_set_through_the_worker<B: Backing>() {
+    let (_root, path) = directory();
+    let dir = Dir::<B>::default();
+    let bytes = envelope(&notes_by_set());
+    let next = Rc::new(Cell::new(1));
+    let launch = || {
+        let mut session = Session::new(&dir, &path, &bytes, counting(next.clone()));
+        let opened = [(Open, Verdict::Accepted), (Read, Verdict::Accepted)];
+        assert_eq!(session.serve(), opened);
+        session
+    };
+    let mut session = launch();
+    type_draft(&mut session.engine, "alpha");
+    assert_eq!(press(&mut session.engine, "add"), Verdict::Accepted);
+    session.serve();
+    type_draft(&mut session.engine, "alpha two");
+    assert_eq!(press(&mut session.engine, "save-alpha"), Verdict::Accepted);
+    let mut work = session.engine.take_collection_work();
+    assert_eq!(work.len(), 1, "the save's edit");
+    let work = work.remove(0);
+    let exact_collection_door::CollectionOp::Edit(edit) = &work.op else {
+        panic!("an edit");
+    };
+    let text = |s: &str| exact_collection_api::Value::Text(s.into());
+    let set = exact_collection_door::Write::Set {
+        key: vec![text(&drawn(1))],
+        fields: vec![(exact_engine_origin::field_number(1), text("alpha two"))],
+    };
+    assert_eq!(edit.writes, [set], "the save posts a set of the title");
+    session.worker.post(Posted::Origin(work)).unwrap();
+    session.outstanding += 1;
+    let verdicts = session.serve();
+    assert!(
+        verdicts.contains(&(Edit, Verdict::Accepted)),
+        "{verdicts:?}"
+    );
+    let merged = vec![(drawn(1), "alpha two".to_owned())];
+    assert_eq!(window(&session.engine), merged, "in place");
+    drop(session);
+    let session = launch();
+    assert_eq!(window(&session.engine), merged, "relaunched");
+    let seq = session.engine.head().map(|head| head.seq);
+    assert_eq!(seq, Some(2), "the add and the set committed");
+}
+
+#[test]
+fn notes_saved_by_set_read_the_merged_title_after_a_relaunch_through_the_worker() {
+    a_save_by_set_through_the_worker::<Lite>();
+    a_save_by_set_through_the_worker::<Native>();
+}
+
+/// Notes whose key is the middle field: the store's primary is the declared key.
+const KEY_IN_THE_MIDDLE: &str = r#"shape Note
+  title: string
+  id: string
+  body: string
+collection notes: Note key id origin
+  order (id)
+component Notes
+  action create
+    write notes.put(Note(title="t", id="k", body="b"))
+  action save
+    write notes.set("k", body="B", title="T")
+  view
+    column
+      button "Create" press=create testId="create"
+      button "Save" press=save testId="save"
+      list virtualized=true height=384 estimated-item-height=48
+        for n in notes
+          row height=48
+            text n.title
+"#;
+
+/// The presented window's rows, every field.
+fn rows(engine: &Collecting) -> Vec<Vec<String>> {
+    let runner = engine.runner().expect("open");
+    let Some(exact_plan::Value::List(rows)) = runner.slot(NAME) else {
+        panic!("the window is a list");
+    };
+    (rows.iter())
+        .map(|row| {
+            let exact_plan::Value::Record(fields) = row else {
+                panic!("a row")
+            };
+            (fields.iter())
+                .map(|f| f.as_str().unwrap().to_owned())
+                .collect()
+        })
+        .collect()
+}
+
+/// A put of `("t", "k", "b")`, then `notes.set("k", body="B", title="T")`: the set
+/// commits both fields and leaves the key, in place and after a relaunch.
+fn a_set_around_a_key_in_the_middle_through_the_worker<B: Backing>() {
+    let (_root, path) = directory();
+    let dir = Dir::<B>::default();
+    let bytes = envelope(KEY_IN_THE_MIDDLE);
+    let launch = || {
+        let mut session = Session::new(&dir, &path, &bytes, counting(Rc::new(Cell::new(1))));
+        let opened = [(Open, Verdict::Accepted), (Read, Verdict::Accepted)];
+        assert_eq!(session.serve(), opened);
+        session
+    };
+    let mut session = launch();
+    assert_eq!(press(&mut session.engine, "create"), Verdict::Accepted);
+    session.serve();
+    assert_eq!(rows(&session.engine), [["t", "k", "b"]], "put");
+    assert_eq!(press(&mut session.engine, "save"), Verdict::Accepted);
+    let verdicts = session.serve();
+    assert!(
+        verdicts.contains(&(Edit, Verdict::Accepted)),
+        "{verdicts:?}"
+    );
+    assert_eq!(rows(&session.engine), [["T", "k", "B"]], "in place");
+    drop(session);
+    let session = launch();
+    assert_eq!(rows(&session.engine), [["T", "k", "B"]], "relaunched");
+}
+
+#[test]
+fn notes_saved_by_set_around_a_key_in_the_middle_through_the_worker() {
+    a_set_around_a_key_in_the_middle_through_the_worker::<Lite>();
+    a_set_around_a_key_in_the_middle_through_the_worker::<Native>();
+}

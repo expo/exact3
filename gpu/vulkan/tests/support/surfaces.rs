@@ -203,9 +203,115 @@ fn validated_surface_frames() {
     }
 }
 
+/// A desktop may advertise BGRA only. Render the game's RGBA texture,
+/// present it to a real BGRA chain, and read both sides of the conversion.
+#[test]
+#[ignore = "requires a real headless surface and synchronization validation"]
+fn validated_rgba_game_on_a_bgra_window() {
+    let mut d = open(true, true);
+    d.cx.trace.borrow_mut().boundary.as_mut().unwrap().bgra_only = true;
+    let native = d.cx.headless().unwrap();
+    // The strict attach refuses RGBA on this surface. The desktop path must
+    // actually select its advertised BGRA chain before the host announces it.
+    assert!(
+        d.attach(SurfaceId(0), SIZE, Format::Rgba8Unorm, native.clone())
+            .is_err()
+    );
+    assert!(
+        d.attach_created(
+            SurfaceId(0),
+            SIZE,
+            Format::Rgba8Unorm,
+            Ok(native),
+            present::Attachment::Window
+        )
+        .unwrap()
+    );
+    let mut f = setup(0, SIZE, 1);
+    let Command::CreateTexture(_, desc) = &mut f.commands[0] else {
+        unreachable!()
+    };
+    desc.format = Format::Rgba8Unorm;
+    f.commands.push(present(0));
+    d.read_surface(SurfaceId(0), 2).unwrap();
+    d.submit(SubmissionId(1), &f);
+    let replies = output(&mut d);
+    committed(&replies, 1);
+    for (id, format, pixel) in [
+        (1, Format::Rgba8Unorm, [255, 128, 0, 255]),
+        (2, Format::Bgra8Unorm, [0, 128, 255, 255]),
+    ] {
+        let read = replies
+            .iter()
+            .find_map(|r| match &r.body {
+                ReplyBody::Readback {
+                    id: key,
+                    width,
+                    height,
+                    format,
+                    bytes,
+                } if id == *key => Some((
+                    Size {
+                        width: *width,
+                        height: *height,
+                    },
+                    format,
+                    bytes,
+                )),
+                _ => None,
+            })
+            .expect("requested readback");
+        assert_eq!((read.0, *read.1), (SIZE, format));
+        assert_eq!(read.2, &pixel.repeat((SIZE.width * SIZE.height) as usize));
+    }
+    d.detach_surface(SurfaceId(0)).unwrap();
+    clean(d);
+}
+
+#[test]
+#[ignore = "requires a real headless surface and synchronization validation"]
+fn validated_window_resize_skips_until_its_native_extent_matches() {
+    let mut d = open(true, true);
+    attach(&mut d, 0);
+    let extent = |size: Size| vk::Extent2D {
+        width: size.width,
+        height: size.height,
+    };
+    d.surfaces[&0].native.extent.set(Some(extent(SIZE)));
+    let size = Size {
+        width: SIZE.width + 1,
+        height: SIZE.height,
+    };
+    let id = SurfaceId(0);
+    assert!(d.resize_surface(id, size).is_err());
+    d.resize_window(id, size).unwrap();
+    let mut first = setup(0, size, 1);
+    first.commands.push(present(0));
+    d.submit(SubmissionId(1), &first);
+    let replies = output(&mut d);
+    assert!(
+        replies
+            .iter()
+            .any(|r| r.body == ReplyBody::PresentSkipped { surface: id })
+    );
+    assert!(
+        replies
+            .iter()
+            .all(|r| !matches!(r.body, ReplyBody::Refused(_) | ReplyBody::Fault { .. }))
+    );
+    d.surfaces[&0].native.extent.set(Some(extent(size)));
+    d.submit(SubmissionId(2), &frame(vec![present(0)]));
+    committed(&output(&mut d), 2);
+    d.detach_surface(id).unwrap();
+    clean(d);
+}
+
 fn real_frames(d: &mut VulkanDevice, size: Size) {
     let s = &d.surfaces[&0];
-    let config = s.native.configuration(&d.cx, s.size, s.format).unwrap();
+    let config = s
+        .native
+        .configuration(&d.cx, s.size, s.format, false)
+        .unwrap();
     let s = s.account().unwrap();
     eprintln!(
         "Vulkan adapter {:?}, {:?}",

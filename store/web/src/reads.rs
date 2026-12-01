@@ -9,7 +9,7 @@ use exact_store_api::{validate_key, Range, Refusal, Value};
 use exact_store_files::FileLayer;
 use std::{cmp::Ordering, ops::RangeBounds, rc::Rc};
 
-impl<F: FileLayer> WebStore<F> {
+impl<F: FileLayer, L> WebStore<F, L> {
     pub(crate) fn read_checksum_bytes(&self) -> usize {
         if self.options.index_cache_bytes / 8 >= WIDE_BYTES {
             WIDE_BYTES

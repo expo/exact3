@@ -510,6 +510,21 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
                 let (key, title) = self.texts(row)?;
                 Intent::Replace { key, title }
             }
+            // Version 1's replace is a set of the title alone (LLP 1203.001 §3). The binding
+            // holds no other set.
+            TurnWrite::Set { mut key, fields } => match <[_; 1]>::try_from(fields) {
+                Ok([(number, title)]) if number == self.notes.fields[1].number => {
+                    key.push(title);
+                    let (shape, version) = (self.app.shape, self.app.version);
+                    let (key, title) = self.texts(Row {
+                        shape,
+                        version,
+                        fields: key,
+                    })?;
+                    Intent::Replace { key, title }
+                }
+                _ => return Err(refusals::invalid_write(Invalid::Projection)),
+            },
             TurnWrite::Remove(key) => {
                 let Ok([key]) = <[_; 1]>::try_from(key) else {
                     return Err(refusals::invalid_write(Invalid::Projection));

@@ -36,3 +36,6 @@ pollster = "0.4"
 [dev-dependencies]
 ash = "0.38"
 exact-gpu-device = { path = "../device" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = "0.6"

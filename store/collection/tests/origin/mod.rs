@@ -8,8 +8,10 @@ mod catalog;
 mod edges;
 mod faults;
 mod generated;
+mod held;
 mod probe;
 mod records;
+mod set;
 mod work;
 
 mod fixture;

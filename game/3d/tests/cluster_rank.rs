@@ -59,3 +59,47 @@ fn seeded_cone_blind_rank_is_refused() {
     }
     assert!(!accepts(&f, at));
 }
+/// The lamp positions the frame uploads, with 256 visible lamps behind one that ends
+/// in front of the near plane by `gap`.
+fn past_the_near_plane(gap: f32) -> (Vec<[f32; 3]>, [f32; 3], [f32; 3]) {
+    let mut s = State {
+        count: 257,
+        ..State::default()
+    };
+    // Radius one, ending `gap` before the near plane at depth 0.1.
+    s.lights[0].range = 1.0;
+    s.lights[0].pose.translation = Vec3::new(0.0, 0.0, 0.9 + gap);
+    for i in 1..257 {
+        let l = &mut s.lights[i];
+        l.range = 0.5;
+        l.pose.translation = Vec3::new(0.0, 0.0, -3.0 - i as f32 * 0.1);
+    }
+    let at = |v: Vec3| [v.x, v.y, v.z];
+    let hidden = at(s.lights[0].pose.translation);
+    let farthest = at(s.lights[256].pose.translation);
+    let (sim, v, mut r) = prepare(s, SIZE);
+    let mut storage = buffers::Storage::default();
+    storage.apply(&draw(&sim, &v, &mut r, SIZE, true));
+    let float = |b: &[u8]| f32::from_le_bytes(b.try_into().unwrap());
+    let uploaded = storage
+        .get(11)
+        .chunks(64)
+        .map(|l| [float(&l[0..4]), float(&l[4..8]), float(&l[8..12])])
+        .collect();
+    (uploaded, hidden, farthest)
+}
+/// A lamp wholly in front of the near plane lights no fragment, so it takes no place
+/// among the 256: the farthest visible lamp keeps its contribution. Its gap, `1e-5`,
+/// is under any widening of a depth range by a part in `2^16` of its size.
+#[test]
+fn a_lamp_before_the_near_plane_displaces_no_visible_lamp() {
+    let (uploaded, hidden, farthest) = past_the_near_plane(0.00001);
+    assert!(
+        uploaded.contains(&farthest),
+        "the farthest visible lamp is dropped"
+    );
+    assert!(
+        !uploaded.contains(&hidden),
+        "a lamp before the near plane is uploaded"
+    );
+}

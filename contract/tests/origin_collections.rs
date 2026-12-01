@@ -844,3 +844,206 @@ fn canonical_notes_corpus_selects_its_collection_envelope() {
         bytes.len()
     );
 }
+
+/// The selected plan of `source`, opened.
+fn set_plan(source: &str) -> exact_plan::collection::CollectionPlan {
+    use exact_plan::collection::{Admission, CollectionPlan};
+    let file = contract_syntax::parse(source).unwrap();
+    let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    let contract_lower::LoweredPlan::Collection(_, bytes) =
+        contract_lower::lower_with_collection_port(&checked, &analysis, None).unwrap()
+    else {
+        panic!("expected the selected envelope");
+    };
+    CollectionPlan::decode(&bytes, Admission::Open).unwrap()
+}
+
+/// Evaluate `code` with `slots` and `params` and nothing else.
+fn eval_bare(
+    plan: &exact_plan::Plan,
+    code: exact_plan::Code,
+    slots: &[exact_plan::Value],
+    params: &[exact_plan::Value],
+) -> Result<exact_plan::Value, exact_runner::Trap> {
+    use exact_runner::vm::{self, Env};
+    let strings = vm::intern(plan);
+    let env = Env {
+        demand: None,
+        plan,
+        strings: &strings,
+        router: None,
+        lists: None,
+        format: None,
+        geometry: None,
+        slots,
+        derives: &[],
+        resources: (&[]).into(),
+        params,
+        frames: &[],
+        now_ms: 0.0,
+        pending_resources: (&[]).into(),
+        current_resources: (&[]).into(),
+        failed_resources: (&[]).into(),
+        failed_why: (&[]).into(),
+        pending_mutations: &[],
+        failed_mutations: &[],
+        store_dependent_derives: &[],
+        store_dependent_resources: (&[]).into(),
+    };
+    vm::eval(plan.code(code), &env, &[]).map(|outcome| outcome.value)
+}
+
+fn set_site(
+    opened: &exact_plan::collection::CollectionPlan,
+) -> (usize, &exact_plan::collection::WriteSite) {
+    let sites = &opened.declaration().sites;
+    let set = exact_plan::collection::Operation::Set;
+    sites
+        .iter()
+        .enumerate()
+        .find(|(_, site)| site.operation == set)
+        .unwrap()
+}
+
+#[test]
+fn a_set_argument_evaluates_to_the_key_and_the_named_fields_in_the_ordinary_vm() {
+    use exact_plan::Value;
+
+    let source = include_str!("../corpus/origin-collection-set.contract")
+        .replace("  title: string\n", "  title: string\n  body: string\n")
+        .replace("Note(title=draft)", "Note(title=draft, body=draft)");
+    let opened = set_plan(&source);
+    let plan = opened.plan();
+    let (_, site) = set_site(&opened);
+    assert_eq!(opened.set_fields(site), Some(vec![1]));
+    let mut slots: Vec<_> = plan.slots.iter().map(|_| Value::Unit).collect();
+    let draft = plan
+        .slots
+        .iter()
+        .position(|slot| plan.str(slot.name) == "draft")
+        .unwrap();
+    slots[draft] = Value::str("captured draft");
+    let row = Value::record(vec![
+        Value::str("target"),
+        Value::str("old title"),
+        Value::str("old body"),
+    ]);
+    // The key, then the title: the body is not carried.
+    assert_eq!(
+        eval_bare(plan, site.argument, &slots, std::slice::from_ref(&row)),
+        Ok(Value::record(vec![
+            Value::str("target"),
+            Value::str("captured draft")
+        ]))
+    );
+}
+
+#[test]
+fn admission_proves_a_set_draft_by_its_declared_types_not_its_values() {
+    use exact_plan::collection::{Admission, CollectionPlan};
+    use exact_plan::{asm::Asm, Code, Value};
+
+    let opened = set_plan(include_str!("../corpus/origin-collection-set.contract"));
+    let (mut plan, mut decl) = (opened.plan().clone(), opened.declaration().clone());
+    let (at, _) = set_site(&opened);
+    // `Number 7; Bool true; Record Note; Return`: `Note` is two strings.
+    let mut asm = Asm::new();
+    asm.number(7.0).bool(true).record(decl.shape);
+    let bytes = asm.finish();
+    let code = Code {
+        offset: plan.code.len() as u32,
+        len: bytes.len() as u32,
+    };
+    plan.code.to_mut().extend_from_slice(&bytes);
+    decl.sites[at].argument = code;
+    let envelope = CollectionPlan::encode(&plan, std::slice::from_ref(&decl)).unwrap();
+    let admitted = CollectionPlan::decode(&envelope, Admission::Open).unwrap();
+    let site = &admitted.declaration().sites[at];
+    assert_eq!(admitted.set_fields(site), Some(vec![1]));
+    assert_eq!(
+        eval_bare(admitted.plan(), site.argument, &[], &[]),
+        Ok(Value::record(vec![Value::Number(7.0), Value::Bool(true)]))
+    );
+}
+
+/// The Notes screen on a row `(title, id, body)` whose save is `set`, as `set` writes it:
+/// its key, body and title read the slots `a`, `c` and `b`.
+fn key_in_the_middle(set: &str) -> exact_plan::collection::CollectionPlan {
+    let source = include_str!("../corpus/origin-collection-set.contract")
+        .replace(
+            "  id: string\n  title: string\n",
+            "  title: string\n  id: string\n  body: string\n",
+        )
+        .replace(
+            "  state draft = \"\"\n",
+            "  state draft = \"\"\n  state a = 0\n  state b = 0\n  state c = 0\n",
+        )
+        .replace("Note(title=draft)", "Note(title=draft, body=draft)")
+        .replace("notes.set(n.id, title=draft)", set);
+    set_plan(&source)
+}
+
+const SET_BODY_THEN_TITLE: &str =
+    "notes.set(floor(a).toString(), body=floor(c).toString(), title=floor(b).toString())";
+
+/// The draft a set's argument builds with `a`, `b` and `c` holding 1, 2 and 3, and each
+/// slot `traps` names holding a string instead.
+fn drafted(
+    opened: &exact_plan::collection::CollectionPlan,
+    traps: &[&str],
+) -> Result<exact_plan::Value, String> {
+    use exact_plan::Value;
+    let plan = opened.plan();
+    let (_, site) = set_site(opened);
+    let slot = |name: &str| {
+        let mut slots = plan.slots.iter();
+        slots.position(|slot| plan.str(slot.name) == name).unwrap()
+    };
+    let mut slots: Vec<_> = plan.slots.iter().map(|_| Value::Number(0.0)).collect();
+    for (name, n) in [("a", 1.0), ("b", 2.0), ("c", 3.0)] {
+        slots[slot(name)] = Value::Number(n);
+    }
+    for name in traps {
+        slots[slot(name)] = Value::str("not a number");
+    }
+    eval_bare(plan, site.argument, &slots, &[]).map_err(|e| format!("{e:?}"))
+}
+
+/// The key, then the title and the body in the row's order, each its own value.
+fn draft_in_row_order() -> exact_plan::Value {
+    use exact_plan::Value;
+    Value::record(vec![Value::str("1"), Value::str("2"), Value::str("3")])
+}
+
+#[test]
+fn a_set_evaluates_its_values_in_the_row_order_as_a_record_literal_does() {
+    // The row is (title, id, body); the set writes its body before its title.
+    let opened = key_in_the_middle(SET_BODY_THEN_TITLE);
+    let (_, site) = set_site(&opened);
+    assert_eq!(opened.set_fields(site), Some(vec![0, 2]));
+    assert_eq!(drafted(&opened, &[]), Ok(draft_in_row_order()));
+    // `floor` of a string traps: each of `traps` holds one.
+    let run = |traps: &[&str]| drafted(&opened, traps);
+    let (key, title, body) = (run(&["a"]), run(&["b"]), run(&["c"]));
+    assert!(key.is_err() && title.is_err() && body.is_err());
+    assert!(key != title && title != body && key != body);
+    // Row order: the title's refusal is the one the author sees.
+    assert_eq!(run(&["a", "b", "c"]), title);
+    assert_eq!(run(&["a", "c"]), key);
+}
+
+/// Seed: the title's and the body's values exchanged in the source. The draft the same
+/// check reads is not the one in row order.
+#[test]
+fn seeded_set_whose_values_are_exchanged_is_refused_by_the_same_draft() {
+    let exchanged = SET_BODY_THEN_TITLE
+        .replace("body=floor(c)", "body=floor(b)")
+        .replace("title=floor(b)", "title=floor(c)");
+    let opened = key_in_the_middle(&exchanged);
+    let draft = drafted(&opened, &[]);
+    assert!(
+        draft.is_ok() && draft != Ok(draft_in_row_order()),
+        "{draft:?}"
+    );
+}

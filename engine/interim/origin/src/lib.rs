@@ -170,6 +170,7 @@ struct Pending {
     declaration: Declaration,
     window: SlotsId,
     key_index: usize,
+    sets: BTreeMap<usize, Vec<u32>>,
     epoch: u64,
     draws: Draws,
 }
@@ -220,6 +221,10 @@ impl Collecting {
         let fields = row_fields(&plan, &declaration)?;
         let shape = shape_id(&opened)?;
         let key_index = (declaration.key.0 - plan.type_(declaration.shape).fields.start) as usize;
+        // Each set site's field places, read once here; a plan with no set allocates none.
+        let sets = (declaration.sites.iter().enumerate())
+            .filter_map(|(at, site)| opened.set_fields(site).map(|places| (at, places)))
+            .collect();
         let window = feed_window(&mut plan, &declaration)?;
         let collection = collection_id(&origin.app_id, &declaration.name)
             .map_err(|e| format!("collection {:?}: {e:?}", declaration.name))?;
@@ -240,6 +245,7 @@ impl Collecting {
                 declaration,
                 window,
                 key_index,
+                sets,
                 epoch: origin.epoch,
                 draws: origin.draws,
             }),
@@ -322,23 +328,6 @@ impl Collecting {
     /// The shape and version this engine's rows carry.
     pub fn shape(&self) -> (u32, u32) {
         (self.shape, SHAPE_VERSION)
-    }
-
-    /// A captured row as the port takes it; the runner checked its fields at capture.
-    fn row(&self, fields: &[Field]) -> Row {
-        let fields = fields
-            .iter()
-            .map(|field| match field {
-                Field::Text(s) => records::Value::Text(s.clone()),
-                Field::Number(n) => records::Value::Number(*n),
-                Field::Bool(b) => records::Value::Boolean(*b),
-            })
-            .collect();
-        Row {
-            shape: self.shape,
-            version: SHAPE_VERSION,
-            fields,
-        }
     }
 
     fn value(&self, row: &Row) -> Result<Value, &'static str> {
@@ -430,15 +419,8 @@ impl Collecting {
                 collection: self.collection,
                 op: port_op_id(op),
                 expected_head: port_head(expected),
-                writes: points
-                    .iter()
-                    .map(|point| match point {
-                        Point::Add(row) => Write::Add(self.row(row)),
-                        Point::Put(row) => Write::Put(self.row(row)),
-                        Point::Remove(key) => {
-                            Write::Remove(vec![records::Value::Text(key.clone())])
-                        }
-                    })
+                writes: (points.iter())
+                    .map(|point| port_write(self.shape, point))
                     .collect(),
             }),
         }
@@ -498,6 +480,45 @@ fn port_refusal(code: &'static str, why: OriginRefusal) -> PortRefusal {
     let reason = format!("{why:?}");
     let reason = reason.split(['(', ' ', '{']).next().unwrap_or_default();
     refusal(code, &why.to_string(), reason)
+}
+
+/// The number of the field at `place` in a row of a shape compiled from Contract: its
+/// place plus one, counting every declared field, so the key of a key-first shape is 1 and
+/// its title 2, as the sync catalogs number them. The descriptor a shape's collection is
+/// built with numbers its fields through this function, and [`port_write`] turns a set's
+/// places into numbers through it; nothing else turns one into the other.
+pub const fn field_number(place: u32) -> u32 {
+    place + 1
+}
+
+/// A captured point of shape `shape` as the port takes it: the runner names a set's fields
+/// by place and checked them at capture; the port names them by number.
+pub fn port_write(shape: u32, point: &Point) -> Write {
+    let key = |key: &String| vec![records::Value::Text(key.clone())];
+    let row = |fields: &[Field]| Row {
+        shape,
+        version: SHAPE_VERSION,
+        fields: fields.iter().map(port_value).collect(),
+    };
+    match point {
+        Point::Add(fields) => Write::Add(row(fields)),
+        Point::Put(fields) => Write::Put(row(fields)),
+        Point::Set { key: k, fields } => Write::Set {
+            key: key(k),
+            fields: (fields.iter())
+                .map(|(place, value)| (field_number(*place), port_value(value)))
+                .collect(),
+        },
+        Point::Remove(k) => Write::Remove(key(k)),
+    }
+}
+
+fn port_value(field: &Field) -> records::Value {
+    match field {
+        Field::Text(s) => records::Value::Text(s.clone()),
+        Field::Number(n) => records::Value::Number(*n),
+        Field::Bool(b) => records::Value::Boolean(*b),
+    }
 }
 
 fn runner_op(op: OperationId) -> Op {
@@ -657,6 +678,7 @@ impl Engine for Collecting {
                 pending.declaration,
                 pending.window,
                 pending.key_index,
+                pending.sets,
                 height,
                 pending.epoch,
                 pending.draws,

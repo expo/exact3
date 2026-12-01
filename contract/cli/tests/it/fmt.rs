@@ -136,7 +136,10 @@ fn round_trip(path: &Path, ahead: &super::ahead::Ahead) -> String {
                 formatted.lines().count()
             )
         }
-        Err(error) if name == "contract/corpus/origin-collection.contract" => {
+        Err(error)
+            if name == "contract/corpus/origin-collection.contract"
+                || name == "contract/corpus/origin-collection-set.contract" =>
+        {
             origin_collections::assert_port_refusal(&error);
             let after = contract::compile_path_source(path, &formatted).unwrap_err();
             assert_eq!(error, after, "{name}: the collection refusal changed");

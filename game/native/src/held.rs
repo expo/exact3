@@ -321,10 +321,10 @@ pub fn run_with<E: crate::Executor, G: Game>(
     run_on_with::<E, G>(options, command, None, &mut Instant::now())
 }
 
-/// Runs as `run` does, presenting to a window's display when one is given, with
-/// its events, which the script's run ignores. A frame the window does not show
-/// is drawn again, once a surface being made again has come, for up to ten
-/// seconds by `time`; the held ticks wait. Its picture is of a frame shown.
+/// Runs as `run` does, presenting to a window's display when one is given.
+/// The script supplies input. A close ends a pending draw. Otherwise the held
+/// ticks wait up to ten seconds by `time` for the window to show the frame,
+/// retrying when a replacement surface arrives. Its picture is of a frame shown.
 #[cfg(feature = "wgpu")]
 pub fn run_on<G: Game>(
     options: &Options<G>,
@@ -459,8 +459,10 @@ pub(crate) fn run_on_by<G: Game>(
             }
             let Some(events) = events else { break };
             // A surface made again wakes the wait; at most 5 ms between tries.
-            if let Err(RecvTimeoutError::Disconnected) = time.wait(events, Duration::from_millis(5))
-            {
+            if matches!(
+                time.wait(events, Duration::from_millis(5)),
+                Ok(Event::Close) | Err(RecvTimeoutError::Disconnected)
+            ) {
                 return Err("the window closed during a held run".into());
             }
         }

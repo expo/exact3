@@ -264,9 +264,11 @@ pub fn store_refusal(error: StoreRefusal) -> Refusal {
         StoreRefusal::Superseded { .. } => Refusal::LostAuthority,
         StoreRefusal::Busy => Refusal::Busy,
         StoreRefusal::Full => Refusal::Full,
-        StoreRefusal::NotAByteStore
-        | StoreRefusal::UnsupportedFormat { .. }
-        | StoreRefusal::DifferentStoreKind { .. } => Refusal::IncompatibleStore,
+        StoreRefusal::NotAByteStore | StoreRefusal::UnsupportedFormat { .. } => {
+            Refusal::IncompatibleStore
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        StoreRefusal::DifferentStoreKind { .. } => Refusal::IncompatibleStore,
         StoreRefusal::HostFailure(_) => Refusal::HostFailure,
         StoreRefusal::BatchOutOfBounds | StoreRefusal::CannotRecover(_) => {
             Refusal::IncompatibleStore

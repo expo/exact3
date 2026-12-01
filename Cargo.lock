@@ -3624,9 +3624,16 @@ dependencies = [
 name = "exact-sync-door"
 version = "0.1.0"
 dependencies = [
+ "contract-analyze",
+ "contract-lower",
+ "contract-syntax",
+ "contract-types",
  "exact-collection-api",
  "exact-collection-door",
+ "exact-engine-origin",
  "exact-partition-writer",
+ "exact-plan",
+ "exact-runner",
  "exact-store-api",
  "exact-store-file-host",
  "exact-store-sqlite",

@@ -454,6 +454,7 @@ impl SolverScratch {
         &mut self,
         w: &World,
         d: &Derived,
+        ground: &mut impl ground::Ground,
         room: u64,
         mut paths: impl FnMut(&[(u32, exact_game_spatial::Aabb)]),
     ) -> Result<(), StepError> {
@@ -756,7 +757,8 @@ impl SolverScratch {
             profile_start!(drift);
             #[cfg(test)]
             self.probe.before_drift(b, h);
-            self.ccd.drift(b, (w, d), sub, c, l)?;
+            self.ccd.drift(b, (w, d, &*ground), sub, c, l)?;
+            ground.paths(d, &self.ccd.changed_paths);
             paths(&self.ccd.changed_paths);
             #[cfg(physics_profile)]
             if self.ccd.sweeps.is_empty() {
@@ -949,7 +951,7 @@ impl SolverScratch {
             #[cfg(physics_lanes_check)]
             shadow.finish(rows);
         }
-        if d.swept_colliders != 0 {
+        if d.swept_colliders != 0 || ground.swept() {
             for body in b.iter() {
                 body.check_sweep_domain(h, f32::INFINITY)?;
             }

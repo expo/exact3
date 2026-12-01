@@ -227,6 +227,9 @@ pub fn validate_shader<N: AsRef<str>, S: AsRef<str>>(name: N, source: S) {
 }
 
 #[cfg(any(debug_assertions, not(target_arch = "wasm32")))]
+// Keep the validator with the snippet that calls it. An ELF link can retain
+// unwind data from an archive pulled in by even an unused reference.
+#[inline]
 fn validate(name: &str, source: &str, signature: bool) {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
     let check = if signature {

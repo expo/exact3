@@ -207,7 +207,9 @@ pub struct NativeSurface {
 }
 pub struct Configuration;
 impl Configuration {
-    #[cfg(feature = "surface-tests")]
+    pub fn format(&self) -> Format {
+        Format::Bgra8Unorm
+    }
     pub fn readable(&self) -> bool {
         false
     }
@@ -229,6 +231,7 @@ impl NativeSurface {
         cx: &Context,
         size: Size,
         _: Format,
+        _: bool,
     ) -> Result<Configuration, Error> {
         if self.lost.get() {
             return Err(R::ERROR_SURFACE_LOST_KHR.into());

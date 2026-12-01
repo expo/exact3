@@ -183,3 +183,13 @@ pub fn select_sweep(w: &mut World, e: Entity, swept: bool) {
         set(w, e, row);
     }
 }
+
+/// The terrain fixture registers only the stores it supplies.
+pub fn ground_registration<const TILES: bool, const FIELD: bool>() -> Registration {
+    let reg = Registration::new();
+    match (TILES, FIELD) {
+        (true, true) => sources::register_kind::<sources::Receipt>(reg),
+        (false, true) => sources::register_kind::<sources::rigid::HeightReceipt>(reg),
+        _ => sources::register_tiles(reg),
+    }
+}

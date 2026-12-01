@@ -14,6 +14,8 @@ paths = [
   "engine/calls/src/source.rs",
   "contract/cli/src/map.rs",
   "runner/src/runner/modules/retirement_tests.rs",
+  "plan/src/collection.rs",
+  "runner/src/runner/origin",
 ]
 
-reason = "Optimized binary construction exceeds the blocking gate budget and checks reader and text measurer stripping with a retained development seed, and that every product whose registry selects no lists row (Hello, Notes, the navigation product, the calls host) links no staged document commit, nothing that undoes one and no copy of the arena, while a product with a list plan does and a no-list product keeping one such symbol alive is refused."
+reason = "Optimized binary construction exceeds the blocking gate budget and checks reader and text measurer stripping with a retained development seed, and that every product whose registry selects no lists row (Hello, Notes, the navigation product, the calls host) links no staged document commit, nothing that undoes one and no copy of the arena, while a product with a list plan does and a no-list product keeping one such symbol alive is refused; and that a product with no origin collection (Hello, a list) links no origin code and no more text than the same product built from main."

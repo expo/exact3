@@ -165,7 +165,7 @@ pub(super) fn turning_advance(
 /// meet. Prove the entire proposed interval on a plane from its far end.
 pub(super) fn next_plane(
     (b, flight): (&[Body], &[Flight]),
-    d: &Derived,
+    (d, ground): (&Derived, &impl ground::Ground),
     &(key, ids, _, approach, support): &Sweep,
     (clock, least, horizon): (f32, f32, f32),
     c: PhysicsConfig,
@@ -179,7 +179,7 @@ pub(super) fn next_plane(
     {
         return Ok(None);
     }
-    let proxies = [key.low, key.high].map(|k| d.body(k).unwrap());
+    let (proxies, key) = ground.shapes(d, key);
     let parts = [key.low_subshape as usize, key.high_subshape as usize];
     let reach = proxies.map(|p| p.core_reach);
     let rates = ids.map(|i| {

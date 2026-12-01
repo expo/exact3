@@ -1141,15 +1141,34 @@ impl Drift {
     pub(crate) fn retained_faces(
         &self,
         d: &Derived,
+        ground: &impl crate::ground::Ground,
         b: &[Body],
         mut keep: impl FnMut(ManifoldKey, V),
     ) {
         for &(k, ids, _, prior, _) in &self.sweeps {
-            let a = d.body(k.low).unwrap();
-            let z = d.body(k.high).unwrap();
+            if !ground.persistent(k) {
+                continue;
+            }
+            let ([a, z], local) = ground.shapes(d, k);
             for (face, i, body, j, fi, bi, sign) in [
-                (a, k.low_subshape, z, k.high_subshape, ids[0], ids[1], 1.),
-                (z, k.high_subshape, a, k.low_subshape, ids[1], ids[0], -1.),
+                (
+                    a,
+                    local.low_subshape,
+                    z,
+                    local.high_subshape,
+                    ids[0],
+                    ids[1],
+                    1.,
+                ),
+                (
+                    z,
+                    local.high_subshape,
+                    a,
+                    local.low_subshape,
+                    ids[1],
+                    ids[0],
+                    -1.,
+                ),
             ] {
                 let start = face.placed.part(i as usize);
                 let Some(n) = start.front() else { continue };
@@ -1163,7 +1182,7 @@ impl Drift {
                 let f = fp.part(i as usize);
                 let o = op.part(j as usize);
                 if f.face_height(&o) < 0. && f.covers(&o) {
-                    keep(k, f.front().unwrap() * sign);
+                    keep(ground.logical(k), f.front().unwrap() * sign);
                 }
             }
         }

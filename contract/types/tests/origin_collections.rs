@@ -612,3 +612,105 @@ fn origin_result_is_in_scope_above_its_action_in_a_component_body() {
         );
     }
 }
+
+#[test]
+fn origin_set_refusals_are_located_with_their_remedies() {
+    let action =
+        |statement: &str| format!("{DECL}component Notes\n  action edit\n    {statement}\n{VIEW}");
+    // Each statement, its refusal, the column range of its eighth line, and its remedy.
+    for (statement, id, (col, end), remedy) in [
+        (
+            "write notes.set(\"a\")",
+            "type-write-set-field",
+            (17, 20),
+            "name at least one field for `set` to change: `notes.set(row.id, title=value)`",
+        ),
+        (
+            "write notes.set(\"a\", id=\"b\")",
+            "type-write-key-change",
+            (26, 28),
+            "`set` cannot change the key `id`; `remove` the row and write it again with `add` or `put`",
+        ),
+        (
+            "write notes.set(\"a\", title=\"b\", title=\"c\")",
+            "type-record-duplicate",
+            (37, 42),
+            "`title` is given twice in `set(…)`",
+        ),
+        (
+            "write notes.set(\"a\", body=\"b\")",
+            "type-record-unknown-field",
+            (26, 30),
+            "`Note` has no field `body`; its fields are id, title",
+        ),
+        (
+            "write notes.set(\"a\", title=1)",
+            "type-argument",
+            (32, 33),
+            "field `title` of `Note` is `string`, given `number`",
+        ),
+        (
+            "write notes.set(1, title=\"b\")",
+            "type-write-set-key",
+            (21, 22),
+            "give `set` the row's string key first: `notes.set(row.id, title=value)`",
+        ),
+        (
+            "write notes.set(title=\"b\")",
+            "type-write-set-key",
+            (21, 26),
+            "give `set` the row's string key first",
+        ),
+        (
+            "write notes.set()",
+            "type-write-set-key",
+            (17, 20),
+            "give `set` the row's string key first",
+        ),
+        (
+            "write notes.set(\"a\", \"b\")",
+            "type-write-set-field",
+            (26, 29),
+            "after the key, name each field `set` changes",
+        ),
+        (
+            "write notes.update(\"a\")",
+            "syntax-collection-operation",
+            (17, 23),
+            "use `add`, `put`, `set` or `remove`",
+        ),
+    ] {
+        let source = action(statement);
+        let (found, span, text) = match parse(&source) {
+            Err(e) => (e.id, e.span, e.message),
+            Ok(file) => {
+                let e = refusal(&file);
+                (e.id, e.span, e.message)
+            }
+        };
+        assert_eq!(found, id, "{statement}: {text}");
+        assert_eq!(span, contract_syntax::Span::at(8, col, end, 0), "{statement}: {text}");
+        assert!(text.contains(remedy), "{statement}: {text}");
+    }
+    // A shape whose only field is its key has nothing for `set` to change.
+    let key_only = action("write notes.set(\"a\")").replace("  title: string\n", "");
+    let e = refusal(&parse(&key_only).unwrap());
+    assert_eq!(
+        (e.id, e.span, e.message.as_str()),
+        (
+            "type-write-set-field",
+            contract_syntax::Span::at(7, 17, 20, 0),
+            "shape `Note` has no field but its key `id` for `set` to change"
+        )
+    );
+    // A collection without `origin` authority is refused at its declaration, before a `set`.
+    let replica = action("write notes.set(\"a\", title=\"b\")").replace("id origin", "id replica");
+    assert_eq!(
+        parse(&replica).unwrap_err().id,
+        "syntax-collection-authority"
+    );
+    let accepted = format!(
+        "{DECL}component Notes\n  state draft = \"\"\n  action save(n: Note)\n    write saved = notes.set(n.id, title=draft)\n{VIEW}"
+    );
+    contract_types::check(&parse(&accepted).unwrap(), |_| false).unwrap();
+}

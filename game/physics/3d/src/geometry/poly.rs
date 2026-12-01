@@ -382,3 +382,52 @@ mod face_preference_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/seam.rs"]
 mod seam_tests;
+
+impl Geometry {
+    /// A finite facet used as the prescribed partner of another terrain.
+    /// Both windings give clipping its incident polygon. Its three side
+    /// planes bound the footprint, including in an edge-on encounter.
+    pub(crate) fn source_material(
+        m: exact_game_physics_sources::MaterialShape,
+    ) -> Result<Self, StepError> {
+        use exact_game_physics_sources::MaterialShape;
+        match m {
+            MaterialShape::Box(b) => {
+                let mut c = exact_game_collide::Collider::new(exact_game_collide::Shape::Box {
+                    half: (b.max - b.min) * 0.5,
+                });
+                c.offset = (b.min + b.max) * 0.5;
+                Self::from_shape(c, None, None, MotionKind::STATIC)
+            }
+            MaterialShape::Facet(points) => {
+                let v = points.map(vec3);
+                let normal = super::mesh::unit_normal(points)?;
+                let mut normals = vec![normal, -normal];
+                let mut faces = vec![vec![0, 1, 2], vec![2, 1, 0]];
+                let mut edges = Vec::new();
+                for i in 0..3 {
+                    let j = (i + 1) % 3;
+                    normals.push((v[j] - v[i]).cross(normal).normalize_or_zero());
+                    faces.push(vec![i as u32, j as u32]);
+                    edges.push([i as u32, j as u32, 0, 1]);
+                }
+                let bb = bounds(&v, 0.);
+                let h = ConvexHull3D {
+                    vertices: v.to_vec(),
+                    faces,
+                    normals,
+                    edges,
+                    lo: bb.min,
+                    hi: bb.max,
+                    inner_radius: f32::INFINITY,
+                };
+                Ok(Self {
+                    kind: Kind::Hull(Shared::new(h)),
+                    axes: [V::X, V::Y, V::Z],
+                    centre: V::ZERO,
+                })
+            }
+            MaterialShape::Line(_) => Err(StepError::Invalid("planar terrain in spatial material")),
+        }
+    }
+}

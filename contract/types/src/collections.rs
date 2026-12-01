@@ -391,6 +391,9 @@ pub(super) fn check_write(
             return result_name_error(name, *at);
         }
     }
+    if write.op == CollectionOp::Set {
+        return check_set(decl, args, scope, shapes, write.op_span);
+    }
     let [arg] = args else {
         return err(
             "type-write-argument",
@@ -441,4 +444,59 @@ pub(super) fn check_write(
         _ => records::Fields::Put,
     };
     records::infer_fields(shape, fields, *at, scope, shapes, fields_mode).map(|_| ())
+}
+
+// `set(key, field=value, …)` changes the named fields of the row at `key`
+// (LLP 1203.001 §3). A refusal of the call as a whole points at `set`.
+fn check_set(
+    decl: &CollectionDecl,
+    args: &[Expr],
+    scope: &Scope,
+    shapes: &Shapes,
+    call: Span,
+) -> Result<(), TypeError> {
+    let Some((field, _)) = shapes.map[&decl.shape]
+        .iter()
+        .find(|(name, _)| name != &decl.key)
+    else {
+        return err(
+            "type-write-set-field",
+            format!(
+                "shape `{}` has no field but its key `{}` for `set` to change",
+                decl.shape, decl.key
+            ),
+            call,
+        );
+    };
+    let form = format!("`{}.set(row.{}, {field}=value)`", decl.name, decl.key);
+    let key_error = |at| {
+        err(
+            "type-write-set-key",
+            format!("give `set` the row's string key first: {form}"),
+            at,
+        )
+    };
+    match args.first() {
+        Some(Expr::NamedArg(_, _, at)) => return key_error(*at),
+        None => return key_error(call),
+        Some(key) if !infer(key, scope, shapes)?.is_string() => return key_error(key.span()),
+        Some(_) => {}
+    }
+    let fields = &args[1..];
+    if let Some(stray) = fields.iter().find(|a| !matches!(a, Expr::NamedArg(..))) {
+        return err(
+            "type-write-set-field",
+            format!("after the key, name each field `set` changes: {form}"),
+            stray.span(),
+        );
+    }
+    if fields.is_empty() {
+        return err(
+            "type-write-set-field",
+            format!("name at least one field for `set` to change: {form}"),
+            call,
+        );
+    }
+    let mode = records::Fields::Set(&decl.key);
+    records::infer_fields(&decl.shape, fields, call, scope, shapes, mode).map(|_| ())
 }
