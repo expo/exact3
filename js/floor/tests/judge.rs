@@ -299,6 +299,9 @@ fn the_classes_that_differed_drawn() {
          v.setInt16(0,i);n+=v.getInt16(0)*10;\
          const at={valueOf(){b.transfer();return 0}};\
          try{v.getInt8(at)}catch(e){n+=e instanceof TypeError?1000:0}return n}",
+        // The global object reads `Object.prototype`'s members.
+        "export function main(i){return (typeof globalThis.hasOwnProperty==='function'?1:0)\
+         +(globalThis.propertyIsEnumerable('Math')?0:10)+(globalThis.hasOwnProperty('Math')?100:0)+i}",
     ];
     for (k, source) in PROGRAMS.iter().enumerate() {
         let p = Program::new(source);

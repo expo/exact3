@@ -473,7 +473,8 @@ impl Vm {
                     return Err(self.leaves_out(&format!("the global {name} is left out")));
                 }
             }
-            return Ok(None);
+            // Otherwise the global object reads `Object.prototype`'s
+            // members as any record does.
         }
         if is_kind(recv, K_OBJ) && *ptr(recv) & (F_NAMESPACE << 40) != 0 {
             let ns = self.atom(b"\0namespace");
@@ -547,6 +548,23 @@ impl Vm {
                         && self.realm_group(o, false) == Some(&b"iterator"[..]))
                 {
                     return self.builtin_member(o, atom);
+                }
+                o = self.proto_of(o);
+            }
+        }
+        if is_obj(recv) && matches!(kind_of(ptr(recv)), K_FUN | K_BOUND) {
+            // A class under a built-in constructor inherits its statics,
+            // most of which construct their receiver: refused, not absent.
+            let mut o = self.proto_of(recv);
+            while is_obj(o) && o != self.function_proto {
+                if is_kind(o, K_NATIVE) && is_str(*ptr(o).add(3)) {
+                    let named = self.atom_of(*ptr(o).add(3)) | NAMED;
+                    if self.member(named, atom, true)?.is_some() {
+                        return Err(self.leaves_out(
+                            "a built-in's static read through a subclass is left out",
+                        ));
+                    }
+                    break;
                 }
                 o = self.proto_of(o);
             }
@@ -635,6 +653,10 @@ impl Vm {
             groups = [(NUMBER, UNDEF), object, (u32::MAX, UNDEF)];
         } else if recv >> 48 == T_BOOL >> 48 {
             groups = [(BOOLEAN, UNDEF), object, (u32::MAX, UNDEF)];
+        } else if is_str(recv) {
+            // A symbol reads `Symbol.prototype`'s members.
+            let named = self.atom(b"symbol") | NAMED;
+            groups = [(named, UNDEF), object, (u32::MAX, UNDEF)];
         }
         for (group, holder) in groups {
             if group == u32::MAX {
