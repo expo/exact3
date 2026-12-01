@@ -1,10 +1,19 @@
 //! `JSON.parse`: the text read once, each byte charged, into the floor's
 //! own records; a reviver walks the result as the specification's
-//! `InternalizeJSONProperty` does.
+//! `InternalizeJSONProperty` does. `JSON.stringify`: plain records, arrays
+//! and primitives written directly, a replacer's value rebuilt first.
 use crate::heap::*;
 use crate::value::*;
 
 type Run<T> = Result<T, V>;
+
+unsafe fn arg(args: *mut V, argc: usize, i: usize) -> V {
+    if i < argc {
+        *args.add(i)
+    } else {
+        UNDEF
+    }
+}
 
 struct Parser<'a> {
     text: &'a [u8],
@@ -231,4 +240,182 @@ pub unsafe fn parse(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
         return Err(vm.leaves_out("JSON.parse with a reviver is left out"));
     }
     Ok(v)
+}
+
+fn quote(text: &[u8], out: &mut Vec<u8>) {
+    out.push(b'"');
+    let mut i = 0;
+    while i < text.len() {
+        let b = text[i];
+        i += 1;
+        if b == 0xed && text.get(i).is_some_and(|&c| c >= 0xa0) {
+            // A lone surrogate, written as its escape (well-formed JSON).
+            let u = crate::wtf8::units(&text[i - 1..(i + 2).min(text.len())]);
+            out.extend(format!("\\u{:04x}", u[0]).bytes());
+            i += 2;
+            continue;
+        }
+        match b {
+            b'"' => out.extend(b"\\\""),
+            b'\\' => out.extend(b"\\\\"),
+            8 => out.extend(b"\\b"),
+            12 => out.extend(b"\\f"),
+            b'\n' => out.extend(b"\\n"),
+            b'\r' => out.extend(b"\\r"),
+            b'\t' => out.extend(b"\\t"),
+            b if b < 0x20 => out.extend(format!("\\u{b:04x}").bytes()),
+            b => out.push(b),
+        }
+    }
+    out.push(b'"');
+}
+/// Writes `v` as JSON and answers whether it has any. Plain records,
+/// arrays and primitives are taken; nothing here allocates.
+unsafe fn json(vm: &mut Vm, v: V, gap: &[u8], indent: &[u8], out: &mut Vec<u8>) -> Run<bool> {
+    json_in(vm, v, gap, indent, out, &mut vec![])
+}
+/// `json` with the records being written: one met again is a cycle, a
+/// TypeError; past 4,096 levels the nesting is left out, as the walk is
+/// the native stack's.
+unsafe fn json_in(
+    vm: &mut Vm,
+    v: V,
+    gap: &[u8],
+    indent: &[u8],
+    out: &mut Vec<u8>,
+    open: &mut Vec<V>,
+) -> Run<bool> {
+    if crate::bigints::is_big(v) {
+        // A BigInt has no JSON, unless a program gave it a toJSON.
+        let to_json = vm.atom(b"toJSON");
+        if vm.find(v, to_json).is_some() {
+            return Err(vm.leaves_out("a BigInt's toJSON is left out"));
+        }
+        return Err(vm.type_error("JSON.stringify of a BigInt"));
+    }
+    if !is_obj(v) {
+        if is_str(v) && kind_of(ptr(v)) == K_STR {
+            vm.visit(*ptr(v).add(1))?;
+            vm.counted(*ptr(v).add(1));
+            quote(vm.bytes(v), out);
+        } else if is_num(v) {
+            let text = if to_f64(v).is_finite() {
+                vm.to_text(v)?
+            } else {
+                b"null".to_vec()
+            };
+            out.extend(text);
+        } else if v == TRUE || v == FALSE || v == NULL {
+            out.extend(vm.to_text(v)?);
+        } else {
+            return Ok(false);
+        }
+        return Ok(true);
+    }
+    let kind = kind_of(ptr(v));
+    if matches!(kind, K_FUN | K_NATIVE | K_BOUND) {
+        return Ok(false);
+    }
+    if vm.is_date(v) {
+        // A date's own toJSON: its ISO text, or null when it is invalid.
+        let atom = vm.atom(b"\0dateTime");
+        let t = to_f64(*vm.own(v, atom).unwrap().0);
+        match exact_js_builtins_core::format_date(t, exact_js_builtins_core::DateFormat::Iso) {
+            Some(s) if t.is_finite() => quote(s.as_bytes(), out),
+            _ => out.extend(b"null"),
+        }
+        return Ok(true);
+    }
+    let to_json = vm.atom(b"toJSON");
+    if kind > K_ARR || vm.find(v, to_json).is_some() {
+        return Err(vm.leaves_out("JSON of a record that is not plain is left out"));
+    }
+    if open.contains(&v) {
+        return Err(vm.type_error("JSON.stringify of a cyclic structure"));
+    }
+    if open.len() >= 4096 {
+        return Err(vm.leaves_out("JSON nested past 4,096 levels is left out"));
+    }
+    open.push(v);
+    let inner = [indent, gap].concat();
+    let mut parts: Vec<Vec<u8>> = vec![];
+    if kind == K_ARR {
+        for i in 0..vm.array_len(v) {
+            vm.visit(1)?;
+            let mut part = vec![];
+            if !json_in(vm, vm.array_get(v, i), gap, &inner, &mut part, open)? {
+                part.extend(b"null");
+            }
+            parts.push(part);
+        }
+    } else {
+        for (i, (k, attrs)) in vm.charged_keys(*ptr(v) as u32)?.into_iter().enumerate() {
+            let key = vm.atom_values[k as usize];
+            if attrs & A_HIDDEN != 0 || kind_of(ptr(key)) != K_STR {
+                continue;
+            }
+            if attrs & A_ACCESSOR != 0 {
+                return Err(vm.leaves_out("JSON of an accessor is left out"));
+            }
+            let mut part = vec![];
+            vm.visit(*ptr(key).add(1))?;
+            quote(vm.bytes(key), &mut part);
+            part.push(b':');
+            if !gap.is_empty() {
+                part.push(b' ');
+            }
+            if json_in(vm, *vm.slot(ptr(v), i as u32), gap, &inner, &mut part, open)? {
+                parts.push(part);
+            }
+        }
+    }
+    open.pop();
+    let (open, close) = if kind == K_ARR {
+        (b'[', b']')
+    } else {
+        (b'{', b'}')
+    };
+    out.push(open);
+    if !parts.is_empty() {
+        let line = |at: &[u8]| {
+            if gap.is_empty() {
+                vec![]
+            } else {
+                [b"\n", at].concat()
+            }
+        };
+        out.extend(line(&inner));
+        out.extend(parts.join(&[&b","[..], &line(&inner)].concat()[..]));
+        out.extend(line(indent));
+    }
+    out.push(close);
+    Ok(true)
+}
+/// `JSON.stringify(value, replacer, space)`.
+pub unsafe fn stringify(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let replacer = arg(args, argc, 1);
+    if replacer != UNDEF && replacer != NULL {
+        // The value is first rebuilt through the replacer, every part
+        // rooted, and the rebuilt value written as any other.
+        let replaced = crate::reflect::replace_for_json(vm, arg(args, argc, 0), replacer)?;
+        let at = vm.scratch.len();
+        vm.scratch.push(replaced);
+        let mut rest = [replaced, UNDEF, arg(args, argc, 2)];
+        let out = stringify(vm, UNDEF, rest.as_mut_ptr(), 3);
+        vm.scratch.truncate(at);
+        return out;
+    }
+    let gap = match arg(args, argc, 2) {
+        g if is_num(g) => vec![b' '; to_f64(g).clamp(0.0, 10.0) as usize],
+        g if is_str(g) && kind_of(ptr(g)) == K_STR => {
+            vm.bytes(g).iter().copied().take(10).collect()
+        }
+        _ => vec![],
+    };
+    let mut out = vec![];
+    if !json(vm, arg(args, argc, 0), &gap, b"", &mut out)? {
+        return Ok(UNDEF);
+    }
+    vm.make_room(4 + out.len() / 8)?;
+    Ok(vm.new_string(&out))
 }
