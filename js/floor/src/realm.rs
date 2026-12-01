@@ -516,6 +516,8 @@ impl JsRealm for FloorRealm {
             vm.scratch.truncate(at);
             out
         };
+        // SAFETY: the answer is read between turns, on this thread, before
+        // anything allocates.
         let outcome = unsafe {
             match out {
                 Err((status, text)) => CallOutcome::Settled(Err(self.failure(status, text))),
@@ -571,6 +573,7 @@ impl JsRealm for FloorRealm {
         // SAFETY: as in `start_call`.
         let out = unsafe { self.vm.get_mut().deliver_with(request, completion, host) };
         let mut turn = TurnOutcome::default();
+        // SAFETY: the realm is between turns and used on this thread alone.
         unsafe {
             if let Err((status, text)) = out {
                 turn.failed = Some(self.failure(status, text));
@@ -597,6 +600,7 @@ impl JsRealm for FloorRealm {
         // The floor runs a call's microtasks as the call ends and has no
         // weak cleanups: a task turn answers the calls that have settled.
         let mut turn = TurnOutcome::default();
+        // SAFETY: as in `deliver`.
         unsafe {
             turn.settled = self.settled();
         }
