@@ -472,9 +472,14 @@ function begin(input, init) {
         if (hooks === undefined) return;
         // A streamed request body: the streams unit reads it and hands
         // each chunk here to write.
-        reader = hooks.upload(body.stream, chunk => write(transfer.id, chunk), () => transfer.cancelled, error => {
+        // The source failed, or the host could not send a chunk: the
+        // second is a transfer already over, with nothing to cancel.
+        // Either rejects the fetch, or fails the body of its response.
+        reader = hooks.upload(body.stream, chunk => write(transfer.id, chunk), () => transfer.cancelled, (error, over) => {
+            if (over) transfer.over = true;
             stop(transfer);
             refuse(new TypeError("fetch failed", { cause: error }));
+            if (response !== null) fail(bodyOf(response), undefined, String(error));
         });
     });
 }

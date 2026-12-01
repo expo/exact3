@@ -38,8 +38,10 @@ const TIMEOUT = ["TimeoutError", "The operation was aborted due to timeout"];
 let current = null;
 
 class Run {
-  constructor(script) {
+  constructor(script, late) {
     this.script = script.map(event => ({ ...event }));
+    // A late host's event due at a timer's instant comes after the timer.
+    this.late = late;
     this.now = 0;
     this.order = 0;
     this.timers = new Map();
@@ -191,7 +193,7 @@ class Run {
       if (timer === null || entry.due < timer.due || (entry.due === timer.due && entry.order < timer.order)) timer = { id, ...entry };
     }
     const event = this.script[0];
-    if (event && (timer === null || event.at <= timer.due)) {
+    if (event && (timer === null || (this.late ? event.at < timer.due : event.at <= timer.due))) {
       this.script.shift();
       this.now = Math.max(this.now, event.at);
       return () => this.deliver(event);
@@ -229,7 +231,7 @@ process.on("uncaughtException", error => {
 }
 
 async function record(program) {
-  const run = current = new Run(program.script);
+  const run = current = new Run(program.script, Boolean(program.late));
   const body = `${program.prelude}\n${program.body}\nreturn out;`;
   let log, failure, settled = false;
   new AsyncFunction("setTimeout", "clearTimeout", body)(run.setTimeout, run.clearTimeout)
@@ -241,7 +243,8 @@ async function record(program) {
   }
   if (!settled) failure = new Error("pending when the script and the clock ran out");
   if (failure) throw new Error(`${program.name}: ${failure?.stack ?? failure}\n${body}`);
-  return { name: program.name, kind: program.kind, prelude: program.prelude, body: program.body, script: program.script, log, host: run.records };
+  return { name: program.name, kind: program.kind, prelude: program.prelude, body: program.body, script: program.script, log, host: run.records,
+    ...(program.late ? { late: true } : {}) };
 }
 
 const programs = draw();

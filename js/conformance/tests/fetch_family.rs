@@ -36,6 +36,14 @@ const INTENDED: &[(&str, Option<&str>, &str)] = &[
          reads the target and the at-target phase",
     ),
     (
+        " across a release ",
+        Some(" rejected TypeError/TypeError: Invalid state: Releasing reader"),
+        "the reference holds a chunk that has arrived in the stream's queue, \
+         and a read made in the job that releases its reader takes it; here \
+         a body stays with the host until a read completes, a turn later, so \
+         that read is still waiting at the release and is rejected as one is",
+    ),
+    (
         "late in the adding dispatch",
         None,
         "the reference runs a listener added during a dispatch in that \
@@ -358,7 +366,7 @@ fn every_program_of_the_family_logs_and_sends_what_the_reference_did() {
         report.push_str(&format!("{}\t{kind}\t{class}\n\t{}\n", list.len(), list[0]));
     }
     assert!(differing.is_empty(), "\n{report}");
-    assert_eq!(results.len(), 416);
+    assert_eq!(results.len(), 456);
 }
 
 /// Runs each program on eight threads, in order.
@@ -417,7 +425,7 @@ fn every_reply_a_host_may_send_settles_every_promise_and_fails_no_turn() {
         ));
     }
     assert!(failing.is_empty(), "\n{report}");
-    assert_eq!(programs.len(), 640);
+    assert_eq!(programs.len(), 704);
     for kind in ["head", "read", "write"] {
         assert!(
             replaced.get(kind).copied().unwrap_or(0) >= 4,
@@ -432,7 +440,7 @@ fn every_reply_a_host_may_send_settles_every_promise_and_fails_no_turn() {
 #[test]
 fn seeded_host_that_keeps_a_queued_completion_past_a_cancel_fails_the_turn() {
     let mut programs = hostile::draw();
-    programs.retain(|program| program["name"].as_str().unwrap().contains("fetch"));
+    programs.retain(|program| !program["name"].as_str().unwrap().contains("socket"));
     let live = each(&programs, |program| replayed(program, None));
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     let mut seeded = vec![];
@@ -459,6 +467,51 @@ fn seeded_host_that_keeps_a_queued_completion_past_a_cancel_fails_the_turn() {
             "{kind}: {seen:?}"
         );
     }
+}
+
+/// A binary frame for a socket that takes blobs is refused by name: the
+/// turn that delivers it fails with the fix, and the socket listens on.
+#[test]
+fn a_binary_frame_for_a_socket_that_takes_blobs_fails_its_turn_by_name() {
+    let program = serde_json::json!({
+        "prelude": "const out = []; const sleep = ms => new Promise(done => setTimeout(done, ms)); const bytes = new Uint8Array(1);",
+        "body": "const ws = new WebSocket('wss://fixture.invalid/s');\nws.onmessage = e => out.push(typeof e.data);\nws.onclose = e => out.push('closed ' + e.code);\nawait sleep(50);",
+        "script": [{"at": 5, "socket": 1, "open": true}, {"at": 15, "socket": 1, "binary": "0102"},
+            {"at": 25, "socket": 1, "text": "after"}, {"at": 35, "socket": 1, "close": [1000, ""]}],
+    });
+    let manifest = manifest();
+    let mut host = Script::new(&program["script"]);
+    let started = exact_js_authoring::start(
+        &manifest,
+        &source(&program),
+        |_, _| None,
+        LIMITS,
+        SessionInputs::default(),
+        &mut host,
+    )
+    .unwrap_or_else(|errors| panic!("{errors:?}"));
+    let mut realm = started.realm;
+    let CallOutcome::Pending(call) = realm.start_call("run", &[], &[], &Shape::String, &mut host)
+    else {
+        panic!("the program did not wait")
+    };
+    let (mut failures, mut log) = (vec![], None);
+    while let Some((request, completion)) = host.next() {
+        let turn = realm.deliver(realm.generation(), request, completion, &mut host);
+        failures.extend(turn.failed.map(thrown));
+        for (id, result) in turn.settled {
+            if id == call {
+                log = Some(result.map_err(thrown).unwrap().text().to_owned());
+            }
+        }
+    }
+    assert_eq!(host.refusal, None);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(
+        failures[0].contains(r#"set binaryType = "arraybuffer""#),
+        "{failures:?}"
+    );
+    assert_eq!(log.as_deref(), Some(r#"["string","closed 1000"]"#));
 }
 
 /// The first program of a kind that `wanted` picks.

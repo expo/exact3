@@ -116,7 +116,9 @@ pub struct HostEntry<'a> {
 /// host then completes every other request of that fetch or socket still
 /// outstanding once, with null, and delivers no further completion for it:
 /// whatever else it had queued it drops, and whatever arrives later it
-/// does not deliver.
+/// does not deliver. A request the module posts before the completion
+/// that ends the fetch or socket has been delivered is one of those
+/// requests, and is completed with null.
 ///
 /// A completion is any host value. Where it is not what the operation
 /// says, the module does what the operation says of such a completion: it
@@ -191,7 +193,15 @@ pub enum Operation {
     FetchRead = 264,
     /// A fetch identity and the next chunk of a streamed request body as
     /// bytes, or null at its end. The completion is the host's demand for
-    /// the chunk after it.
+    /// the chunk after it: undefined, and a module reads no other value
+    /// differently. One write is outstanding at a time, and the module
+    /// sends the next only after that completion. A failure completion is
+    /// a request body the host could not send: the fetch is over, the
+    /// module sends no further chunk and no cancel, cancels the program's
+    /// stream, rejects the fetch with a `TypeError` if its head has not
+    /// been delivered, and fails the body of its response if it has. A
+    /// write whose fetch ended by another request's failure is completed
+    /// with null, and the module sends none after it.
     FetchWrite = 265,
     /// A fetch identity, sent synchronously when the program abandons the
     /// fetch: its signal aborts, its body is cancelled, or a completion

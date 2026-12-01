@@ -50,17 +50,25 @@ unknown completion as stale, and must reach the original's answer, fuel,
 charged bytes, host records and final image. An operation that never suspends
 is checked after it settles.
 
-`family.mjs` draws 416 programs over the fetch family of globals from fixed
+`family.mjs` draws 456 programs over the fetch family of globals from fixed
 seeds (`family-programs.mjs`): event targets, abort signals, requests,
 responses and their bodies, fetches and sockets, each a different order of
-acts with its host replies at different turns of a virtual clock. It runs
-each on node's own classes with only the transport and the clock scripted,
-and writes the program, its script, its log and what it sent the host to
-`traces/family.jsonl`. `tests/fetch_family.rs` builds each program through
-the bridge, runs it against the same script, and holds it to the log and
-the host record, live and from a fork and a restore at every turn boundary.
-The differences that are intended are named there. Record again with
-`node js/conformance/family.mjs`.
+acts with its host replies at different turns of a virtual clock, and forty
+over five things a data module relies on (a body read whole while a reader
+holds it, a signal aborted in the reaction that receives the response, a
+timeout due at the instant of a host reply, a socket listener added with a
+signal, a close from inside a handler). It runs each on node's own classes
+with only the transport and the clock scripted, and writes the program, its
+script, its log and what it sent the host to `traces/family.jsonl`.
+`tests/fetch_family.rs` builds each program through the bridge, runs it
+against the same script, and holds it to the log and the host record, live
+and from a fork and a restore at every turn boundary. The differences that
+are intended are named there. Record again with `node js/conformance/family.mjs`.
+
+`tests/family/hostile.rs` draws 704 more programs that no reference
+records: their host completes each operation with any value, fails a write,
+and queues a reply behind the turn that cancels it. Each is held to one law:
+every promise the program holds settles and no turn fails.
 
 `platform.toml` holds one recorded case per platform unit. `reference.mjs`
 records node's own answers to generated URL, UTF-8, header, response and

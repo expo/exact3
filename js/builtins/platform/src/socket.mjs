@@ -140,9 +140,14 @@ class WebSocket extends EventTarget {
             // A frame that arrives after the program began to close is dropped.
             if (this.#state === 1) {
                 if (typeof frame !== "string" && this.#binary !== "arraybuffer") {
-                    throw new TypeError('A binary frame is delivered as an ArrayBuffer: set binaryType = "arraybuffer" before it arrives');
+                    // Refused by name as the turn's own failure, in a
+                    // later job: the socket goes on listening.
+                    queueMicrotask(() => {
+                        throw new TypeError('A binary frame is delivered as an ArrayBuffer: set binaryType = "arraybuffer" before it arrives');
+                    });
+                } else {
+                    this.dispatchEvent(new MessageEvent("message", { data: frame }));
                 }
-                this.dispatchEvent(new MessageEvent("message", { data: frame }));
             }
             this.#listen();
         }, error => {

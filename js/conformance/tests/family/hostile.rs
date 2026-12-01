@@ -370,11 +370,82 @@ fn socket(r: &mut Draw, index: usize) -> Json {
         "prelude": PRELUDE, "body": lines.join("\n"), "script": script, "late": r.chance(0.5)})
 }
 
-/// The hostile draws: 512 fetches and 128 sockets, from fixed seeds.
+/// A streamed request body against a host that demands the next chunk
+/// with any value, cannot send one, or fails the head while a write is
+/// out. With no head in the script, the first write is the one refused:
+/// the fetch has then nothing else to settle it.
+fn upload(r: &mut Draw, index: usize) -> Json {
+    let mut script = vec![];
+    let head = r.pick(&["plain", "plain", "failed", "none", "none"]);
+    let mut at = 0;
+    for i in 0..1 + r.below(4) {
+        at += 5 * r.below(3) as u64;
+        script.push(if (head == "none" && i == 0) || r.chance(0.25) {
+            json!({"at": at, "fetch": 1, "unsent": "request body refused"})
+        } else if r.chance(0.3) {
+            json!({"at": at, "fetch": 1, "want": parse(r.pick(DEMANDS))})
+        } else {
+            json!({"at": at, "fetch": 1, "want": true})
+        });
+    }
+    let head_at = r.instant(3);
+    if head == "failed" {
+        script.push(json!({"at": head_at, "fetch": 1, "fail": "connection refused"}));
+    } else if head == "plain" {
+        script.push(json!({"at": head_at, "fetch": 1, "head":
+            {"status": 200, "statusText": "OK", "headers": []}}));
+        script.push(json!({"at": head_at + 5 * r.below(3) as u64, "fetch": 1, "chunk": "6162"}));
+        script.push(json!({"at": head_at + 10 + 5 * r.below(3) as u64, "fetch": 1, "end": true}));
+    }
+    script.sort_by_key(|event| event["at"].as_u64());
+    let steps = (at.max(head_at) / 10) as usize + 4;
+    let source = r.pick(&[
+        "if (sent < 3) k.enqueue(new Uint8Array([sent++])); else k.close();",
+        "if (sent < 3) k.enqueue(new Uint8Array([sent++])); else k.close();",
+        r#"if (sent < 2) k.enqueue(new Uint8Array([sent++])); else k.error(new Error("source failed"));"#,
+        r#"if (sent < 1) k.enqueue(new Uint8Array([sent++])); else k.enqueue("text");"#,
+    ]);
+    let mut lines = vec![
+        "const c = new AbortController();".to_owned(),
+        "let resp;".into(),
+        format!(
+            r#"let sent = 0; const up = new ReadableStream({{ pull(k) {{ {source} }}, cancel(reason) {{ log("source cancelled"); }} }});"#
+        ),
+        format!(
+            r#"track("fetch", fetch("https://fixture.invalid/u?k={index}", {{method: "POST", body: up, duplex: "half", signal: c.signal}})).then(v => {{ resp = v; log("head", v.status); }}, () => {{}});"#
+        ),
+    ];
+    let taken = r.pick(&[
+        r#"track("text", resp.text());"#,
+        r#"track("text", resp.text());"#,
+        r#"{ const reader = resp.body.getReader(); const pump = () => track("read", reader.read()).then(step => step.done ? undefined : pump(), () => {}); pump(); }"#,
+        "",
+    ]);
+    let consume_at = head_at as usize / 10 + 1 + r.below(3);
+    let abort_at = if r.chance(0.3) { 1 + r.below(steps) } else { 0 };
+    for step in 1..=steps {
+        lines.push("await sleep(10);".into());
+        if step == abort_at {
+            lines.push("c.abort();".into());
+        }
+        if step == consume_at && !taken.is_empty() {
+            lines.push(format!("if (resp) {taken}"));
+        }
+    }
+    lines.push("await sleep(10);".into());
+    lines.push(r#"log("unsettled", [...open].join(","));"#.into());
+    json!({"name": format!("hostile-upload-{index}"), "kind": super::HOSTILE, "shape": format!("upload, head {head}"),
+        "prelude": PRELUDE, "body": lines.join("\n"), "script": script, "late": r.chance(0.5)})
+}
+
+/// The hostile draws: 512 fetches, 128 sockets and 64 streamed request
+/// bodies, from fixed seeds.
 pub fn draw() -> Vec<Json> {
     let mut r = Draw(0x7189);
     let mut programs: Vec<Json> = (0..512).map(|index| fetch(&mut r, index)).collect();
     let mut r = Draw(0x8189);
     programs.extend((0..128).map(|index| socket(&mut r, index)));
+    let mut r = Draw(0xa189);
+    programs.extend((0..64).map(|index| upload(&mut r, index)));
     programs
 }

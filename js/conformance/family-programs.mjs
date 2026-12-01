@@ -364,7 +364,122 @@ function sockets(r, index) {
   return program("socket", index, lines, script);
 }
 
-const FAMILY = [[events, 48, 0x1189], [aborts, 64, 0x2189], [requests, 40, 0x3189], [responses, 64, 0x4189], [fetches, 144, 0x5189], [sockets, 56, 0x6189]];
+// Five things a data module relies on, each drawn eight ways: a body read
+// whole while a reader holds it; a signal aborted in the reaction that
+// receives the response; a timeout due at the instant of a host reply,
+// with the reply first and, in a `late` program, the timer first; a
+// socket listener added with a signal; and a close from inside a handler.
+function relied(r, index) {
+  const which = ["locked", "reaction", "instant", "listener", "closing"][index % 5];
+  const lines = [], script = [];
+  const reason = pick(r, REASONS);
+  let late = false, steps;
+  if (which === "listener" || which === "closing") {
+    lines.push(`const ws = new WebSocket("wss://fixture.invalid/s?k=${index}");`, `ws.binaryType = "arraybuffer";`,
+      `const data = e => typeof e.data === "string" ? JSON.stringify(e.data) : e.data.constructor.name + ":" + hex(e.data);`);
+    const openGap = int(r, 2), frames = 2 + int(r, 3), acts = new Map();
+    script.push({ at: 10 * openGap + 5, socket: 1, open: true });
+    let gap = openGap;
+    for (let i = 0; i < frames; ++i) {
+      gap += int(r, 2);
+      script.push({ at: 10 * gap + 6 + i, socket: 1, ...(chance(r, 0.25) ? { binary: pick(r, ["0102", ""]) } : { text: `m${i}` }) });
+    }
+    let close = [1000, "done"];
+    if (which === "listener") {
+      const mode = pick(r, ["step", "step", "inside", "inside", "already", "once"]);
+      lines.push(`const c = new AbortController();`);
+      if (mode === "already") lines.push(`c.abort(${reason});`);
+      lines.push(`ws.addEventListener("message", e => { log("first", data(e));${mode === "inside" ? ` if (e.data === "m${int(r, frames)}") { c.abort(${reason}); log("aborted inside", c.signal.aborted); }` : ""} });`,
+        `ws.addEventListener("message", e => log("signalled", data(e), e.target === ws), {signal: c.signal${mode === "once" ? ", once: true" : ""}});`,
+        `ws.addEventListener("open", () => log("open signalled", ws.readyState), {signal: c.signal});`,
+        `ws.addEventListener("close", e => log("close", e.code, e.wasClean), {signal: ${pick(r, ["c.signal", "AbortSignal.abort()", "new AbortController().signal"])}});`,
+        `ws.onmessage = e => log("onmessage", data(e));`, `ws.onclose = e => log("onclose", e.code, ws.readyState);`);
+      if (mode === "step" || mode === "once") acts.set(openGap + 1 + int(r, 3), `c.abort(${reason}); log("aborted", c.signal.aborted);`);
+    } else {
+      const args = pick(r, [[], [1000, "bye"], [3001, "enough"]]);
+      const call = `ws.close(${args.map(item => JSON.stringify(item)).join(", ")}); log("closing", ws.readyState);`;
+      const where = pick(r, ["message", "message", "message", "open"]);
+      close = args;
+      lines.push(`ws.onopen = e => { log("onopen", ws.readyState);${where === "open" ? " " + call : ""} };`,
+        `ws.onmessage = e => { log("onmessage", data(e), ws.readyState); if (e.data === "m${int(r, frames)}") { ${call}${chance(r, 0.5) ? ` attempt("send while closing", () => ws.send("late"));` : ""} } };`,
+        `ws.onclose = e => log("onclose", e.code, JSON.stringify(e.reason), e.wasClean, ws.readyState);`, `ws.onerror = e => log("onerror", ws.readyState);`);
+      if (chance(r, 0.5)) lines.push(`ws.addEventListener("message", e => log("heard", data(e), ws.readyState));`);
+    }
+    gap += 1 + int(r, 2);
+    script.push({ at: 10 * gap + 5, socket: 1, close });
+    for (let step = 1; step <= gap + 2; ++step) {
+      lines.push(`await sleep(10); log("step ${step}", ws.readyState);`);
+      if (acts.has(step)) lines.push(acts.get(step));
+    }
+    return program("relied", index, lines, script);
+  }
+  // A fetch whose head, chunks and end each fall in a gap of their own.
+  // In an `instant` program one of them falls on a step's own instant.
+  const chunks = pick(r, CHUNKS.filter(list => list.length > 0));
+  const on = which === "instant" ? pick(r, ["head", "head", "chunk", "end"]) : "";
+  let gap = int(r, 2), instant = 0;
+  const place = (name, event) => {
+    gap += 1;
+    if (name === on && instant === 0) { instant = 10 * gap; script.push({ at: instant, fetch: 1, ...event }); }
+    else script.push({ at: 10 * gap + 5, fetch: 1, ...event });
+  };
+  place("head", { head: { status: 200, statusText: "OK", headers: [["content-type", "text/plain"]] } });
+  const headGap = gap;
+  chunks.forEach((chunk, i) => place(i === 0 ? "chunk" : "", { chunk }));
+  place("end", { end: true });
+  steps = gap + 2;
+  const url = `"https://fixture.invalid/r?k=${index}"`;
+  const taken = pick(r, ["text", "text", "json", "arrayBuffer", "bytes"]);
+  lines.push(`let resp;`);
+  if (which === "locked") {
+    lines.push(`fetch(${url}).then(v => { resp = v; log("resolved", v.status); }, e => log("rejected", show(e)));`);
+    const after = pick(r, ["release", "release", "drain", "drain", "leave"]);
+    const reading = chance(r, 0.5);
+    const at = headGap + 1 + int(r, 2);
+    for (let step = 1; step <= steps; ++step) {
+      lines.push(`await sleep(10); log("step ${step}");`);
+      if (step !== at) continue;
+      lines.push(`const reader = resp.body.getReader(); log("locked", resp.body.locked, resp.bodyUsed);`);
+      // A read made in the job that releases its reader: marked, and compared as an intended difference.
+      const label = after === "release" ? "read across a release" : "chunk";
+      if (reading) lines.push(`reader.read().then(step => log("${label}", step.done ? "done" : hex(step.value)), e => log("${label}", "rejected", show(e)));`);
+      lines.push(`await read("held", resp, "${taken}");`);
+      if (after === "release") lines.push(`reader.releaseLock(); log("released", resp.body.locked, resp.bodyUsed);`, `read("freed", resp, "${pick(r, READS)}");`);
+      else if (after === "drain") lines.push(`(async () => { try { for (;;) { const step = await reader.read(); log("chunk", step.done ? "done" : hex(step.value)); if (step.done) break; } log("drained", resp.bodyUsed); } catch (e) { log("drain threw", show(e)); } })();`);
+    }
+    lines.push(`await sleep(10); log("end", resp.bodyUsed);`);
+    return program("relied", index, lines, script);
+  }
+  if (which === "reaction") {
+    const how = pick(r, [`r.text()`, `r.text()`, `r.json()`, `r.arrayBuffer()`, `r.bytes()`, `r.body.getReader().read()`, `r.clone().text()`]);
+    lines.push(`const c = new AbortController();`, `c.signal.addEventListener("abort", () => log("signal fired", show(c.signal.reason)));`,
+      `fetch(${url}, {signal: c.signal}).then(r => { resp = r; c.abort(${reason}); log("aborted in the reaction", c.signal.aborted, r.bodyUsed); return ${how}; }).then(v => log("fulfilled", typeof v), e => log("rejected", show(e), e === c.signal.reason));`);
+    for (let step = 1; step <= steps; ++step) {
+      lines.push(`await sleep(10); log("step ${step}");`);
+      if (step === headGap + 1 && chance(r, 0.5)) lines.push(`read("later", resp, "${taken}");`);
+    }
+    lines.push(`await sleep(10); log("end", resp ? resp.bodyUsed : "none");`);
+    return program("relied", index, lines, script);
+  }
+  late = chance(r, 0.5);
+  const any = chance(r, 0.4);
+  lines.push(any ? `const c = new AbortController(); const signal = AbortSignal.any([c.signal, AbortSignal.timeout(${instant})]);` : `const signal = AbortSignal.timeout(${instant});`,
+    `signal.addEventListener("abort", () => log("signal fired", show(signal.reason)));`,
+    `fetch(${url}, {signal}).then(v => { resp = v; log("resolved", v.status, signal.aborted); }, e => log("rejected", show(e), e === signal.reason));`);
+  const consume = pick(r, ["read", "read", "reader", "none"]);
+  const at = headGap + int(r, 2);
+  for (let step = 1; step <= steps; ++step) {
+    lines.push(`await sleep(10); log("step ${step}", signal.aborted);`);
+    if (step !== at) continue;
+    if (consume === "read") lines.push(`if (resp) read("body", resp, "${taken}"); else log("no response");`);
+    else if (consume === "reader") lines.push(`if (resp) { const reader = resp.body.getReader(); const pump = () => reader.read().then(step => { log("chunk", step.done ? "done" : hex(step.value)); if (!step.done) return pump(); }, e => log("read rejected", show(e))); pump(); } else log("no response");`);
+  }
+  lines.push(`await sleep(10); log("end", resp ? resp.bodyUsed : "none", signal.aborted);`);
+  return { ...program("relied", index, lines, script), ...(late ? { late: true } : {}) };
+}
+
+const FAMILY = [[events, 48, 0x1189], [aborts, 64, 0x2189], [requests, 40, 0x3189], [responses, 64, 0x4189], [fetches, 144, 0x5189], [sockets, 56, 0x6189],
+  [relied, 40, 0x9189]];
 
 export function draw() {
   const programs = [];

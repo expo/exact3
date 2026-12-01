@@ -470,9 +470,10 @@ function drain(flow) {
 }
 
 // A stream sent as a request body. The first chunk is written at once
-// and each later one when the host has taken the one before; one chunk is
-// read ahead of that demand, and a source that fails drops it. A chunk's
-// buffer is lent when the chunk is all of it, and its part copied otherwise.
+// and each later one when the host has taken the one before, whatever
+// value its completion carries; one chunk is read ahead of that demand,
+// and a source that fails drops it. A chunk's buffer is lent when the
+// chunk is all of it, and its part copied otherwise.
 function upload(flow, write, stopped, broken) {
     const reader = new ReadableStreamDefaultReader(flow);
     let ahead, wanted = true, failed = false, failure;
@@ -484,7 +485,7 @@ function upload(flow, write, stopped, broken) {
         ahead = undefined;
         wanted = false;
         if (item.done) {
-            quiet(write(null));
+            chain(write(null), undefined, unsent);
         } else if (!(item.value instanceof Bytes)) {
             failed = wanted = true;
             failure = new TypeError("Received non-Uint8Array chunk");
@@ -495,9 +496,16 @@ function upload(flow, write, stopped, broken) {
             chain(write(whole ? view.buffer : view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength)), () => {
                 wanted = true;
                 send();
-            }, () => {});
+            }, unsent);
             advance();
         }
+    };
+    // A write the host completes with a failure: the transfer is over,
+    // the source is told and nothing more is sent.
+    const unsent = error => {
+        if (stopped()) return;
+        broken(error, true);
+        quiet(reader.cancel(error));
     };
     const lost = error => {
         failed = true;

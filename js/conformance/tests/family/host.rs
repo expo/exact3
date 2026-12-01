@@ -37,6 +37,8 @@ struct Transfer {
     sent: bool,
     /// Answers a script holds for the reads to come, whatever they ask.
     forced: VecDeque<Json>,
+    /// One of its requests was completed with a failure: the fetch is over.
+    told: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -268,12 +270,16 @@ impl Script {
             transfer.forced.push_back(answer.clone());
             self.pump(id);
         } else if let Some(message) = event["unsent"].as_str() {
+            // A request body the host could not send: the fetch is over.
             if let Some(request) = transfer.write.take() {
+                transfer.over = true;
+                transfer.told = true;
                 let failure = Completion::Err {
                     code: "Network".into(),
                     message: message.into(),
                 };
                 self.ready.push_back((request, failure));
+                self.hush(id, Some(request));
             }
         } else if let Some(head) = event.get("head") {
             transfer.started = true;
@@ -308,6 +314,7 @@ impl Script {
         } else if let Some(message) = event["fail"].as_str() {
             transfer.over = true;
             if let Some(request) = transfer.head.take() {
+                transfer.told = true;
                 let failure = Completion::Err {
                     code: "Network".into(),
                     message: message.into(),
@@ -315,15 +322,11 @@ impl Script {
                 self.ready.push_back((request, failure));
                 self.hush(id, Some(request));
             } else {
+                // The read that is told of the failure ends the fetch for
+                // its other requests: the one out now, or the next.
                 transfer.failed = Some(message.into());
                 transfer.arrived.clear();
-                let read = transfer.read.map(|read| read.0);
                 self.pump(id);
-                // The read that is told of the failure ends the fetch for
-                // its other requests; with no read out, a later one does.
-                if read.is_some() {
-                    self.hush(id, read);
-                }
             }
         } else if event["want"] == json!(true) && !transfer.sent {
             if let Some(request) = transfer.write.take() {
@@ -371,7 +374,12 @@ impl Script {
             ))
         };
         transfer.read = None;
+        let failed = matches!(answer, Completion::Err { .. });
+        transfer.told |= failed;
         self.ready.push_back((request, answer));
+        if failed {
+            self.hush(id, Some(request));
+        }
     }
 
     fn socket_event(&mut self, id: u64, event: &Json) {
@@ -474,6 +482,21 @@ impl Host for Script {
             WRITE => "write",
             _ => "",
         };
+        // A request posted for a fetch that ended by a failure the program
+        // has not been told of yet is completed with null, as its others.
+        let owner = &self.owner;
+        let untold = |(request, _): &(RequestId, Completion)| {
+            owner.get(request).is_some_and(|held| held.0 == id)
+        };
+        if matches!(op, READ | WRITE)
+            && self.fetches.get(&id).is_some_and(|transfer| transfer.told)
+            && self.ready.iter().any(untold)
+        {
+            self.owner.insert(request, (id, kind));
+            self.ready
+                .push_back((request, Completion::Ok(HostValue::Null)));
+            return;
+        }
         if !kind.is_empty() {
             self.owner.insert(request, (id, kind));
         }
@@ -508,7 +531,9 @@ impl Host for Script {
             READ => {
                 let mode = number(&args, 1) as u32;
                 match self.fetches.get_mut(&id) {
-                    Some(transfer) if transfer.read.is_none() && !transfer.cancelled => {
+                    Some(transfer)
+                        if transfer.read.is_none() && !transfer.cancelled && !transfer.told =>
+                    {
                         transfer.read = Some((request, mode));
                         self.pump(id);
                     }
@@ -519,6 +544,9 @@ impl Host for Script {
                 let Some(transfer) = self.fetches.get_mut(&id) else {
                     return self.refuse(format!("write to unknown fetch {id}"));
                 };
+                if transfer.cancelled || transfer.told {
+                    return self.refuse(format!("write to fetch {id}, which is over"));
+                }
                 match args.get(1) {
                     Some(HostValue::Bytes(bytes)) => {
                         transfer.write = Some(request);
@@ -604,8 +632,13 @@ impl Host for Script {
                     return Err(format!("cancel of unknown fetch {id}"));
                 };
                 let twice = std::mem::replace(&mut transfer.cancelled, true);
-                // A transfer that ended here has only its body to drop.
-                if !transfer.over {
+                // A transfer that ended here, and whose end the program was
+                // told of, has only its body to drop.
+                let owner = &self.owner;
+                let untold = |(request, _): &(RequestId, Completion)| {
+                    owner.get(request).is_some_and(|held| held.0 == id)
+                };
+                if !transfer.over || self.ready.iter().any(untold) {
                     self.records
                         .push(json!({"op": "fetch.cancel", "fetch": id}));
                 }
