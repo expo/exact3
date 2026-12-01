@@ -1300,7 +1300,8 @@ impl Vm {
         // member, and so collect: both operands are kept rooted and read
         // again after each.
         let at = self.scratch.len();
-        self.scratch.extend([v, class]);
+        self.scratch.push(v);
+        self.scratch.push(class);
         let proto = self.instance_handler(at);
         let v = self.scratch[at];
         self.scratch.truncate(at);
@@ -1323,6 +1324,7 @@ impl Vm {
     }
     /// For `instanceof` with its operands at `scratch[at..at + 2]`: the
     /// class's own handler's answer, or the `prototype` to walk to.
+    #[inline(always)]
     unsafe fn instance_handler(&mut self, at: usize) -> Run<Result<V, bool>> {
         let class = self.scratch[at + 1];
         if let Some((holder, slot, _, _)) = self.find(class, self.has_instance_atom) {

@@ -96,7 +96,11 @@ unsafe fn now(_: &mut Vm, _: V, _: *mut V, _: usize) -> Run<V> {
 /// An argument as a number without running a program: a primitive is
 /// converted; an object, whose conversion would call its methods, is left
 /// out here.
+#[inline]
 pub unsafe fn plain_number(vm: &mut Vm, v: V) -> Run<f64> {
+    if is_num(v) {
+        return Ok(to_f64(v));
+    }
     if is_obj(v) {
         return Err(vm.leaves_out("an object converted to a number here is left out"));
     }
