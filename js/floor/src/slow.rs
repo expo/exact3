@@ -1168,7 +1168,11 @@ impl Vm {
                     // A second shape: the site stores through the table.
                     *pc = (*pc & !0xffff) | X_SET_MANY as u64;
                     *pc.add(1) = atom as u64;
-                } else if !pc.is_null() {
+                } else if !pc.is_null()
+                    && !(kind_of(ptr(recv)) == K_FUN && atom == self.prototype_atom)
+                {
+                    // A function's `prototype` is stored here each time: the
+                    // store forgets the shape its instances were made with.
                     let code = self.slot_code(ptr(recv), index) as u32 as u64;
                     *pc = (*pc & !0xffff) | X_SET_OWN as u64;
                     *pc.add(1) = atom as u64 | (*ptr(recv) as u32 as u64) << 32;

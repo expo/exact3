@@ -306,6 +306,11 @@ fn the_classes_that_differed_drawn() {
         "export function main(i){let n=0;const k='proto'+'type';try{class C{static [k](){}}}\
          catch(e){n+=e instanceof TypeError?1:0}try{class D{static get [k](){return 1}}}\
          catch(e){n+=e instanceof TypeError?10:0}class E{static m(){return i}}return n+E.m()*100}",
+        // A function's `prototype` replaced at a site that has stored it
+        // before: the instances made after it take the new one.
+        "export function main(i){function P(v){this.v=v}let n=new P(i).v;P.prototype={w(){return 6}};\
+         n+=new P(i).w();function F(){}const x=new F();F.prototype={};const y=new F();\
+         return n+(y instanceof F?10:0)+(x instanceof F?100:0)}",
     ];
     for (k, source) in PROGRAMS.iter().enumerate() {
         let p = Program::new(source);
