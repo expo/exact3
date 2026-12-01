@@ -177,7 +177,19 @@ struct Ready {
 enum Frame {
     Text(String),
     Refused(String),
+    /// The server closed it: its code, reason and whether cleanly.
+    Closed(u16, String, bool),
     End,
+}
+
+/// How a socket's stream ended.
+enum Ended {
+    /// The server or the transport closed it.
+    Closed(u16, String, bool),
+    /// The executor failed it.
+    Failed(exact_runner::FailureKind, String),
+    /// The host stopped it.
+    Stopped,
 }
 
 /// One socket: its stream's token, its requests waiting for the stream, and

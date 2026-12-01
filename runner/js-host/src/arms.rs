@@ -1,6 +1,6 @@
 //! One arm for each row of the host's table (LLP 1189 §5.12 H3), and what
 //! each makes of the runner's outcome (H4).
-use super::{failed, Frame, Held, ModuleHost, Ready, Socket, Work};
+use super::{failed, Ended, Frame, Held, ModuleHost, Ready, Socket, Work};
 use super::{CLOSE_REASON_BYTES, STAGED_BYTES};
 use exact_js_vm_api::{Completion, HostArg, HostValue, RequestId, Shape, Value};
 use exact_request_rule as rule;
@@ -72,6 +72,22 @@ fn pairs(
         out.push((name.to_owned(), value.to_owned()));
     }
     Ok(out)
+}
+
+/// A close the server made, as the adapter's receive takes it: its code,
+/// its reason and whether it closed cleanly.
+fn closed(code: u16, reason: &str, clean: bool) -> Completion {
+    let value = Value::record(vec![
+        Value::Number(code.into()),
+        Value::str(reason),
+        Value::Bool(clean),
+    ]);
+    let shape = Shape::Record(vec![
+        ("code".into(), Shape::Number),
+        ("reason".into(), Shape::String),
+        ("wasClean".into(), Shape::Bool),
+    ]);
+    Completion::Ok(HostValue::Plan(value, shape))
 }
 
 /// `text` pushed onto `line` as far as `max` bytes reach, cut at a
@@ -329,6 +345,9 @@ impl ModuleHost {
         }
         let reason = reason.to_owned();
         let (id, socket) = self.socket(args)?;
+        if socket.close.is_some() {
+            return Err(format!("socket {id} is already closing"));
+        }
         let (token, opening) = (socket.token, socket.open.is_some());
         if !self.held.contains_key(&token) {
             self.complete(self.now, request, Completion::Ok(HostValue::Undefined));
@@ -339,7 +358,7 @@ impl ModuleHost {
             // No close frame can be sent on a stream that has not opened:
             // it is stopped, and the open fails.
             self.stop(token, format!("socket {id} was closed before it opened"));
-            self.ended(self.now, id, None);
+            self.ended(self.now, id, Ended::Stopped);
             return Ok(());
         }
         let op = SocketOp::Close { code, reason };
@@ -363,11 +382,17 @@ impl ModuleHost {
         let messages = match outcome {
             Outcome::Message(message) => vec![message],
             Outcome::Messages(messages) => messages,
-            Outcome::Closed { .. } => return self.ended(now, id, None),
-            Outcome::Failed { kind, message } => return self.ended(now, id, Some((kind, message))),
+            Outcome::Closed {
+                code,
+                reason,
+                was_clean,
+            } => return self.ended(now, id, Ended::Closed(code, reason, was_clean)),
+            Outcome::Failed { kind, message } => {
+                return self.ended(now, id, Ended::Failed(kind, message))
+            }
             other => {
                 let message = format!("a socket was answered with {}", other.summary());
-                return self.ended(now, id, Some((FailureKind::Refused, message)));
+                return self.ended(now, id, Ended::Failed(FailureKind::Refused, message));
             }
         };
         let (max, queued) = (self.bounds.frame, self.bounds.queued);
@@ -402,39 +427,58 @@ impl ModuleHost {
                 .frames
                 .push_back((now, Frame::Refused(refusal.clone())));
             self.stop(token, refusal);
-            self.ended(now, id, None);
+            self.ended(now, id, Ended::Stopped);
             return;
         }
         self.pump(now, id);
     }
 
-    /// Socket `id`'s stream ended at `now`, with the executor's failure if
-    /// it failed.
-    fn ended(&mut self, now: i64, id: u64, failure: Option<(FailureKind, String)>) {
+    /// Socket `id`'s stream ended at `now`, as `how` says. A local close
+    /// waiting for it is answered: done, or the failure. A socket that
+    /// never opened fails its open and is forgotten; one that did is
+    /// forgotten once its receive has taken the end.
+    fn ended(&mut self, now: i64, id: u64, how: Ended) {
         let Some(socket) = self.sockets.get_mut(&id) else {
             return;
         };
         let token = socket.token;
-        let open = socket.open.take();
-        let close = socket.close.take();
+        let (open, close) = (socket.open.take(), socket.close.take());
+        let opened = open.is_none();
         let mut done = Vec::new();
-        match (open, failure) {
-            (Some(open), Some((kind, message))) => done.push((open, failed(kind, message))),
-            (Some(open), None) => {
-                let message = format!("socket {id} closed before it opened");
-                done.push((open, failed(FailureKind::Refused, message)));
+        match (open, close, how) {
+            (Some(open), close, how) => {
+                let failure = match how {
+                    Ended::Failed(kind, message) => failed(kind, message),
+                    _ => failed(
+                        FailureKind::Refused,
+                        format!("socket {id} closed before it opened"),
+                    ),
+                };
+                done.push((open, failure));
+                done.extend(close.map(|close| (close, Completion::Ok(HostValue::Undefined))));
             }
-            (None, Some((kind, message))) => {
+            (None, Some(close), Ended::Failed(kind, message)) => {
+                done.push((close, failed(kind, message)));
+            }
+            (None, Some(close), _) => done.push((close, Completion::Ok(HostValue::Undefined))),
+            (None, None, Ended::Failed(kind, message)) => {
                 let why = format!("{kind:?}: {message}");
                 socket.frames.push_back((now, Frame::Refused(why)));
             }
-            (None, None) => {}
+            (None, None, Ended::Closed(code, reason, clean)) => {
+                let closed = Frame::Closed(code, reason, clean);
+                socket.frames.push_back((now, closed));
+            }
+            (None, None, Ended::Stopped) => {}
         }
         socket.frames.push_back((now, Frame::End));
-        done.extend(close.map(|close| (close, Completion::Ok(HostValue::Undefined))));
         self.settled(token);
         for (request, completion) in done {
             self.complete(now, request, completion);
+        }
+        if !opened {
+            self.sockets.remove(&id);
+            return;
         }
         self.pump(now, id);
     }
@@ -458,12 +502,19 @@ impl ModuleHost {
                 (Completion::Ok(HostValue::String(frame)), Some((id, n)))
             }
             Frame::Refused(why) => (failed(FailureKind::Refused, why), None),
-            Frame::End => {
-                socket.frames.push_front((at, Frame::End));
-                (Completion::Ok(HostValue::Null), None)
-            }
+            Frame::Closed(code, reason, clean) => (closed(code, &reason, clean), None),
+            Frame::End => (Completion::Ok(HostValue::Null), None),
         };
-        socket.receive = None;
+        // A socket whose stream has ended is forgotten once its receive has
+        // taken the end, or an error or a close after which the adapter
+        // asks no more.
+        let token = socket.token;
+        if held.is_none() && !self.held.contains_key(&token) {
+            self.sockets.remove(&id);
+        }
+        if let Some(socket) = self.sockets.get_mut(&id) {
+            socket.receive = None;
+        }
         self.taken += 1;
         let ready = Ready {
             request,

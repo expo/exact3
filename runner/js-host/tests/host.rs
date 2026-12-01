@@ -734,3 +734,128 @@ fn a_bound_may_narrow_the_stated_one_never_widen_it() {
         assert!(ModuleHost::new("", wider, 1).is_err(), "{wider:?}");
     }
 }
+
+/// `body` run with socket 1 opened at 0, then each of `outcomes` arriving
+/// after the turns it opened ran.
+fn socket_answer(body: &str, outcomes: Vec<Outcome>) -> String {
+    let mut turns = start(
+        &compile(&module(body)),
+        &app_grants(),
+        Bounds::default(),
+        Limits::default(),
+    );
+    let (_, work) = drive(&mut turns);
+    let token = token_of(&work);
+    turns.host.arrived(0, token, message("open", "")).unwrap();
+    let mut answer = drive_on(&mut turns);
+    for outcome in outcomes {
+        turns.host.take_work();
+        turns.host.arrived(1, token, outcome).unwrap();
+        let next = drive_on(&mut turns);
+        if next != "pending" {
+            answer = next;
+        }
+    }
+    answer
+}
+
+#[test]
+fn a_remote_close_reports_closed_and_runs_onclose() {
+    let answer = socket_answer(
+        r#"return await new Promise(resolve => {
+            const socket = new WebSocket("wss://feed.test/live");
+            socket.onclose = e => resolve(`closed ${e.code} ${e.reason} ${e.wasClean} ${socket.readyState}`);
+        });"#,
+        vec![Outcome::Closed {
+            code: 1001,
+            reason: "restart".into(),
+            was_clean: true,
+        }],
+    );
+    assert_eq!(answer, "closed 1001 restart true 3");
+}
+
+#[test]
+fn a_failed_local_close_reports_the_failure() {
+    let answer = socket_answer(
+        r#"return await new Promise(resolve => {
+            const socket = new WebSocket("wss://feed.test/live");
+            socket.onopen = () => socket.close(1000, "bye");
+            socket.onclose = e => resolve("closed clean " + e.wasClean);
+            socket.onerror = e => resolve("error " + e.message);
+        });"#,
+        vec![Outcome::Failed {
+            kind: FailureKind::Network,
+            message: "down".into(),
+        }],
+    );
+    assert_eq!(answer, "error Network: down");
+}
+
+#[test]
+fn a_second_close_does_not_overwrite_a_pending_one() {
+    let (mut host, token) = open_socket();
+    host.post(
+        RequestId(2),
+        Operation::SocketClose as u32,
+        close_args(1000., "a"),
+    );
+    host.post(
+        RequestId(3),
+        Operation::SocketClose as u32,
+        close_args(1000., "b"),
+    );
+    let refused = host.next();
+    assert!(
+        matches!(refused, Some((_, RequestId(3), Completion::Err { .. }))),
+        "{refused:?}"
+    );
+    let closed = Outcome::Closed {
+        code: 1000,
+        reason: "a".into(),
+        was_clean: true,
+    };
+    host.arrived(1, token, closed).unwrap();
+    let done = host.next();
+    assert!(
+        matches!(done, Some((_, RequestId(2), Completion::Ok(_)))),
+        "{done:?}"
+    );
+}
+
+#[test]
+fn a_closed_socket_is_forgotten() {
+    let (mut host, token) = open_socket();
+    host.post(
+        RequestId(2),
+        Operation::SocketClose as u32,
+        close_args(1000., ""),
+    );
+    let closed = Outcome::Closed {
+        code: 1000,
+        reason: String::new(),
+        was_clean: true,
+    };
+    host.arrived(1, token, closed).unwrap();
+    let receive = vec![HostArg::Number(1.)];
+    host.post(
+        RequestId(3),
+        Operation::SocketReceive as u32,
+        receive.clone(),
+    );
+    host.post(RequestId(4), Operation::SocketReceive as u32, receive);
+    let mut answers = Vec::new();
+    while let Some((_, request, completion)) = host.next() {
+        answers.push((request.0, format!("{request:?} {completion:?}")));
+    }
+    answers.sort();
+    let answers: Vec<String> = answers.into_iter().map(|(_, a)| a).collect();
+    assert_eq!(
+        answers[1..],
+        [
+            "RequestId(3) Ok(Null)",
+            "RequestId(4) Err { code: \"Refused\", message: \"no socket 1\" }"
+        ],
+        "{answers:?}"
+    );
+}

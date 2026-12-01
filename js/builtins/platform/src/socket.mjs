@@ -52,13 +52,23 @@ class WebSocket {
     }
 
     // One receive is outstanding while the socket is open: the host completes
-    // it with the next frame the server sent, or null once the socket closed.
+    // it with the next frame the server sent, the server's close (its code,
+    // reason and whether it closed cleanly), or null once the socket closed.
     #listen() {
         apply(then, receive(this.#id), [data => {
             if (data === null) return;
+            if (typeof data !== "string") {
+                if (this.#state === 3) return;
+                this.#state = 3;
+                this.onclose?.({ type: "close", code: data.code, reason: data.reason, wasClean: data.wasClean });
+                return;
+            }
             if (this.#state === 1) this.onmessage?.({ type: "message", data });
             this.#listen();
-        }, error => { this.onerror?.({ type: "error", message: String(error) }); }]);
+        }, error => {
+            this.#state = 3;
+            this.onerror?.({ type: "error", message: String(error) });
+        }]);
     }
 
     get readyState() { return this.#state; }

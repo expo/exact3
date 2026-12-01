@@ -100,7 +100,8 @@ pub enum Operation {
     /// A socket identity, close code and reason. The completion signals closure.
     SocketClose = 262,
     /// A socket identity. The completion is the next text frame the server
-    /// sent on that socket, or null once the socket has closed.
+    /// sent on that socket; the server's close, a record of its `code`,
+    /// `reason` and `wasClean`; or null once the socket has closed.
     SocketReceive = 263,
 }
 
