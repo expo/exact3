@@ -5,26 +5,55 @@
 //! writer once at each answer's wake (2 posts, 2 pumps). Two adds admitted in one run
 //! before any answer post four: the first edit; at its answer the second edit and the read
 //! the first demands, together; at the second's answer its read. Answers ready together
-//! may share one wake, so they pump three or four times. A turn that touches no collection
-//! and a quiet second post nothing and pump nothing. The seed is a door that pumps the
-//! writer after every post as well, which the same check refuses.
+//! may share one wake, so they pump three or four times. The door is held over that run,
+//! so both adds are shown admitted while their first edit waits unanswered. Two adds one
+//! after the other, each answered first, are a row of their own (4 posts, 4 pumps). A turn
+//! that touches no collection and a quiet second post nothing and pump nothing. The seed
+//! is a door that pumps the writer after every post as well, which the same check refuses.
 
 use super::*;
 use crate::api::{Answer, Op, Until};
 use crate::client::Client;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
-/// What reached the writer: posts and pumps.
+/// What reached the writer: posts and pumps; and the door's hold.
 #[derive(Default)]
 struct Tally {
     posts: AtomicU64,
     pumps: AtomicU64,
+    /// While `Some`, a post waits here instead of reaching the writer: the door is held.
+    held: Mutex<Option<Vec<Posted<CollectionCapability>>>>,
+    /// The writer, to be given what was held.
+    worker: Mutex<Weak<Worker<CollectionCapability>>>,
 }
 
 impl Tally {
     fn read(&self) -> [u64; 2] {
         [self.posts.load(SeqCst), self.pumps.load(SeqCst)]
+    }
+
+    fn hold(&self) {
+        *self.held.lock().unwrap() = Some(Vec::new());
+    }
+
+    /// How many posts wait at the held door.
+    fn holding(&self) -> usize {
+        self.held.lock().unwrap().as_ref().map_or(0, Vec::len)
+    }
+
+    /// Give the writer what the door held, in order, and stop holding.
+    fn release(&self) {
+        let held = self.held.lock().unwrap().take().unwrap_or_default();
+        let worker = self
+            .worker
+            .lock()
+            .unwrap()
+            .upgrade()
+            .expect("the writer runs");
+        for work in held {
+            Door::post(&*worker, work).expect("the writer takes what was held");
+        }
     }
 
     /// The tally once it has reached `least` and then held still for 300 ms: what a turn
@@ -51,7 +80,7 @@ impl Tally {
 
 /// The writer, each post and pump tallied; `excess` is the seed, a pump after every post.
 struct Tallied {
-    worker: Worker<CollectionCapability>,
+    worker: Arc<Worker<CollectionCapability>>,
     tally: Arc<Tally>,
     excess: bool,
 }
@@ -62,7 +91,11 @@ impl Door for Tallied {
         work: Posted<CollectionCapability>,
     ) -> Result<(), Box<NotPosted<CollectionCapability>>> {
         self.tally.posts.fetch_add(1, SeqCst);
-        let posted = Door::post(&self.worker, work);
+        if let Some(held) = self.tally.held.lock().unwrap().as_mut() {
+            held.push(work);
+            return Ok(());
+        }
+        let posted = Door::post(&*self.worker, work);
         if self.excess {
             self.pumped();
         }
@@ -102,8 +135,9 @@ fn run(client: &Client) {
 }
 
 /// Each kind of turn's [posts, pumps] on a collection of `rows` notes, through `serve`:
-/// an add, two adds in one run, a typed turn, and a quiet second.
-fn served(rows: usize, excess: bool) -> [[u64; 2]; 4] {
+/// an add, two adds in one run, two adds one after the other, a typed turn, and a quiet
+/// second.
+fn served(rows: usize, excess: bool) -> [[u64; 2]; 5] {
     let data = seeded(rows);
     let path = data.path().canonicalize().unwrap();
     let scratch = tempfile::tempdir().unwrap();
@@ -112,10 +146,14 @@ fn served(rows: usize, excess: bool) -> [[u64; 2]; 4] {
     let counted = tally.clone();
     let started = crate::begin(Some(&app()), &dir, Hosts::default(), move |begun, ready| {
         let app = begun.app.clone().expect("an app session");
-        let door = move |worker| Tallied {
-            worker,
-            tally: counted,
-            excess,
+        let door = move |worker| {
+            let worker = Arc::new(worker);
+            *counted.worker.lock().unwrap() = Arc::downgrade(&worker);
+            Tallied {
+                worker,
+                tally: counted,
+                excess,
+            }
         };
         super::super::origin::start_with(begun, ready, &app, Some(path), door)
     });
@@ -150,21 +188,39 @@ fn served(rows: usize, excess: bool) -> [[u64; 2]; 4] {
         run(client);
     });
     let two = turn(&|client| {
+        tally.hold();
         typed(client, "two");
         press(client, "add");
+        press(client, "add");
+        run(client);
+        // Both adds are admitted and shown, the draft's and two rows, while the first
+        // edit waits at the door: neither is answered.
+        let Ok(Answer::Screen(Ok(screen))) = client.call(Op::Screen) else {
+            panic!("the screen");
+        };
+        let shown = screen.iter().filter(|t| *t == "two").count();
+        assert_eq!((tally.holding(), shown), (1, 3), "{screen:?}");
+        tally.release();
+    });
+    let serial = turn(&|client| {
+        let from = tally.read();
+        typed(client, "three");
+        press(client, "add");
+        run(client);
+        tally.settled([from[0] + 2, from[1] + 2]);
         press(client, "add");
         run(client);
     });
     let typing = turn(&|client| typed(client, "no collection"));
     let quiet = turn(&|_| std::thread::sleep(Duration::from_secs(1)));
     client.call(Op::Close).unwrap();
-    [add, two, typing, quiet]
+    [add, two, serial, typing, quiet]
 }
 
 /// Per kind of turn: its posts, and the fewest and most pumps.
-const LAW: [(u64, u64, u64); 4] = [(2, 2, 2), (4, 3, 4), (0, 0, 0), (0, 0, 0)];
+const LAW: [(u64, u64, u64); 5] = [(2, 2, 2), (4, 3, 4), (4, 4, 4), (0, 0, 0), (0, 0, 0)];
 
-fn lawful(counts: [[u64; 2]; 4]) -> bool {
+fn lawful(counts: [[u64; 2]; 5]) -> bool {
     (counts.iter().zip(LAW)).all(|([posts, pumps], (law, fewest, most))| {
         *posts == law && (fewest..=most).contains(pumps)
     })

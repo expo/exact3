@@ -1,8 +1,8 @@
 //! The development session on an app whose plan has one origin collection (LLP 1172.026.006
 //! §9). The partition's writer runs on its own thread, `exact.partition`, over the data
-//! directory the session's caller gives; the engine is `Collecting` at the writer's epoch.
-//! The session's one thread posts what each turn releases and, at each wake, delivers every
-//! answer the writer queued.
+//! directory the session's caller gives, else `<app>/.exact/data`; the engine is
+//! `Collecting` at the writer's epoch. The session's one thread posts what each turn
+//! releases and, at each wake, delivers every answer the writer queued.
 //!
 //! An app is an origin app when its ordinary compile refuses it only for want of the
 //! collection port (`lower-collection-port`) and the session's compile, which carries the
@@ -13,13 +13,13 @@
 //! - A draw that fails ends the process (`panic = "abort"`): a `Draws::Live` that can refuse is the runner's.
 //! - The launch wait cannot end a store call that never returns.
 //! - Each start leaks its catalog (a few hundred bytes), because `Start`'s schema is `'static`.
-//! - `exact open` passes no data directory, so the ordinary command cannot start an origin app yet.
 
 use super::*;
 use exact_collection_api::origin::StoreWhy;
 use exact_collection_api::Descriptor;
 use exact_collection_door::{
-    CollectionOp, CollectionReply, Collections, EditDelivery, EditReply, OriginRefusal,
+    CollectionOp, CollectionReply, CollectionWork, Collections, EditDelivery, EditReply,
+    OriginRefusal,
 };
 use exact_engine_api::{
     Acknowledgement, Answered, CapabilityInfo, Question, Refusal, Revision, Ticket, Turn, Viewport,
@@ -134,20 +134,30 @@ pub(crate) fn launch<D: Door>(
 ) -> Result<Collected<D>, String> {
     let compiled = contract::compile_path_collection_mapped(&app.join("app.contract"))
         .map_err(|e| e.to_string())?;
+    launch_compiled(inbox, tell, app, compiled, data, door)
+}
+
+/// [`launch`] of the app as `compiled`.
+pub(crate) fn launch_compiled<D: Door>(
+    inbox: &mpsc::Receiver<Msg>,
+    tell: mpsc::Sender<Msg>,
+    app: &Path,
+    compiled: contract::CompiledCollection,
+    data: Option<PathBuf>,
+    door: impl FnOnce(Worker<CollectionCapability>) -> D,
+) -> Result<Collected<D>, String> {
     let name = compiled.plan.declaration().name.clone();
-    let Some(path) = data else {
-        return Err(format!(
-            "the collection `{name}` keeps its rows in a data directory, and the session was \
-             started with none: start it with an absolute data directory"
-        ));
+    let path = match data {
+        Some(path) => path,
+        None => crate::data_dir(app).map_err(|e| format!("{}: {e}", app.display()))?,
     };
-    let manifest = contract::Manifest::read(app)?;
-    if !manifest.declared {
+    // The identity the compile read; the authored manifest must state it.
+    let app_id = compiled.plan.plan().app_id.clone();
+    if app_id.is_empty() || !states_id(app)? {
         return Err(format!(
             "the collection `{name}` is kept under the app's id; state `id` in app.json"
         ));
     }
-    let app_id = manifest.id;
     let refused = |why: exact_partition_writer::Refused| {
         format!(
             "the collection `{name}` cannot open {}: {why}",
@@ -203,7 +213,9 @@ pub(crate) fn launch<D: Door>(
         }) => {
             return Err(format!(
                 "the collection `{name}` was written by another declaration of its shape; \
-                 this build has no migration yet"
+                 this build has no migration yet; its rows are in `{}`: restore that \
+                 declaration, or move or delete them to start with none",
+                path.display()
             ))
         }
         Report::Answered(Answer::Origin {
@@ -222,6 +234,21 @@ pub(crate) fn launch<D: Door>(
     Ok(engine)
 }
 
+/// Whether the app's authored `app.json` states `app.id`. A generated `.shells/app.json`,
+/// which the compile reads in its place, does not count.
+fn states_id(app: &Path) -> Result<bool, String> {
+    let path = app.join("app.json");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let json: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let id = json.pointer("/app/id").and_then(serde_json::Value::as_str);
+    Ok(id.is_some_and(|id| !id.is_empty()))
+}
+
 /// 16 bytes from the platform's secure source. The draw has no way to refuse, so a failure
 /// ends the session's thread with the reason, before the add is made.
 fn draw() -> [u8; 16] {
@@ -232,29 +259,47 @@ fn draw() -> [u8; 16] {
     bytes
 }
 
-/// `op` as the session's state answers it, except that an engine which cannot be rebuilt
-/// ([`Carries::fixed`]) answers each operation that would rebuild it or edit the app's
-/// sources with why, before any compile, sync or journal write.
-pub(crate) fn handled<E: Carries + Resolved + Provenance>(
-    state: &mut state::State<E>,
-    op: Op,
-) -> Result<api::Answer, api::Refused> {
-    use exact_studio::api::Op as Board;
-    let remakes = matches!(
-        op,
-        Op::SetStyle { .. }
-            | Op::EditStyle { host: None, .. }
-            | Op::EditToken { .. }
-            | Op::Sync(Question::SetToken { .. })
-            | Op::Studio {
-                op: Board::Edit { .. },
-                ..
-            }
-            | Op::Reopen(_)
-    );
-    match state.engine.fixed().filter(|_| remakes) {
+/// `op`, or why an engine that cannot be rebuilt ([`Carries::fixed`]) refuses it: each
+/// operation that would rebuild the engine or write the app's sources, whether the session
+/// or a host would apply it, is answered with why before any compile, host, source write
+/// or journal write. A host's records that change only that host are admitted.
+pub(crate) fn admitted<E: Carries>(engine: &E, op: Op) -> Result<Op, api::Refused> {
+    match engine.fixed().filter(|_| writes(&op)) {
         Some(why) => Err(api::Refused::new(api::Code::EditRefused, why)),
-        None => state.handle(op),
+        None => Ok(op),
+    }
+}
+
+/// [`admitted`] for an edit the web paint ingress took: each writes the app's sources.
+pub(crate) fn edit_admitted<E: Carries>(engine: &E) -> Result<(), api::Refused> {
+    match engine.fixed() {
+        Some(why) => Err(api::Refused::new(api::Code::EditRefused, why)),
+        None => Ok(()),
+    }
+}
+
+/// Whether `op` rebuilds the engine or writes the app's sources: a style or token edit,
+/// the session's or a host's, a host's undo of one, a board edit, a reopen.
+fn writes(op: &Op) -> bool {
+    use exact_session_host::Record;
+    use exact_studio::api::Op as Board;
+    match op {
+        Op::SetStyle { .. }
+        | Op::EditStyle { .. }
+        | Op::EditToken { .. }
+        | Op::EditHostToken { .. }
+        | Op::UndoHost { .. }
+        | Op::Sync(Question::SetToken { .. })
+        | Op::Studio {
+            op: Board::Edit { .. },
+            ..
+        }
+        | Op::Reopen(_) => true,
+        Op::Host { record, .. } => matches!(
+            serde_json::from_value(record.clone()),
+            Ok(Record::SetToken { .. } | Record::SetStyle { .. })
+        ),
+        _ => false,
     }
 }
 
@@ -264,34 +309,45 @@ impl<D: Door> Collected<D> {
     /// room: that is a defect, asserted in a development build. A post given back, for any
     /// reason, is answered at once with a refusal for its capability, so nothing waits on
     /// an answer that cannot come: a read is to be retried when the store is available,
-    /// and an open or an edit fails as a writer that must recover fails it.
+    /// and an open or an edit fails as a writer that must recover fails it. That refusal can
+    /// release the next edit, and nothing else would wake the session for it, so the pass
+    /// repeats until one releases nothing.
     fn post_released(&mut self) {
-        for work in self.engine.take_collection_work() {
-            let Err(not) = self.door.post(Posted::Origin(work)) else {
-                self.outstanding += 1;
-                continue;
-            };
-            let stopped = matches!(not.why, exact_partition_writer::Refused::Ended);
-            debug_assert!(stopped, "the writer gave back a post: {not:?}");
-            let Posted::Origin(work) = not.work else {
-                unreachable!("the session posts only an origin's work");
-            };
-            let recover = OriginRefusal::RecoveryRequired;
-            let reply = match work.op {
-                CollectionOp::Read { .. } => {
-                    CollectionReply::Read(Err(OriginRefusal::Store(StoreWhy::RetryWhenAvailable)))
-                }
-                CollectionOp::Open { .. } => CollectionReply::Opened(Err(recover)),
-                CollectionOp::Edit(edit) => {
-                    let refused = EditReply::Refused {
-                        op: edit.op,
-                        why: recover,
-                    };
-                    CollectionReply::Edited(EditDelivery::Answer(refused))
-                }
-            };
-            self.engine.deliver_collection(&work.capability, reply);
+        loop {
+            let released = self.engine.take_collection_work();
+            if released.is_empty() {
+                return;
+            }
+            released.into_iter().for_each(|work| self.post_work(work));
         }
+    }
+
+    /// Post `work`, or answer it at once with a refusal for its capability.
+    fn post_work(&mut self, work: CollectionWork<CollectionCapability>) {
+        let Err(not) = self.door.post(Posted::Origin(work)) else {
+            self.outstanding += 1;
+            return;
+        };
+        let stopped = matches!(not.why, exact_partition_writer::Refused::Ended);
+        debug_assert!(stopped, "the writer gave back a post: {not:?}");
+        let Posted::Origin(work) = not.work else {
+            unreachable!("the session posts only an origin's work");
+        };
+        let recover = OriginRefusal::RecoveryRequired;
+        let reply = match work.op {
+            CollectionOp::Read { .. } => {
+                CollectionReply::Read(Err(OriginRefusal::Store(StoreWhy::RetryWhenAvailable)))
+            }
+            CollectionOp::Open { .. } => CollectionReply::Opened(Err(recover)),
+            CollectionOp::Edit(edit) => {
+                let refused = EditReply::Refused {
+                    op: edit.op,
+                    why: recover,
+                };
+                CollectionReply::Edited(EditDelivery::Answer(refused))
+            }
+        };
+        self.engine.deliver_collection(&work.capability, reply);
     }
 
     /// The wake rule: the loop keeps no mark of its own beyond the message. Mark the

@@ -16,7 +16,8 @@
     { "name": "pending", "codec": "idx:slots" },
     { "name": "current", "codec": "idx:slots" },
     { "name": "failure", "codec": "idx:slots" },
-    { "name": "sites", "codec": "sites32" }
+    { "name": "sites", "codec": "sites32" },
+    { "name": "entities", "codec": "strings8" }
   ],
   "site": [
     { "name": "action", "codec": "idx:actions" },

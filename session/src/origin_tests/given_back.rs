@@ -91,7 +91,40 @@ fn a_post_given_back_fails_its_edit_and_the_next_add_commits() {
     assert_eq!(given_back(false), (true, vec!["next".to_owned()]));
 }
 
+/// The seed: the swallowed add never fails its named status, and the next add's edit is
+/// never released behind it, so the next launch shows no note.
 #[test]
 fn a_post_dropped_with_no_answer_is_refused() {
-    assert_ne!(given_back(true).1, ["next"]);
+    assert_eq!(given_back(true), (false, vec![]));
+}
+
+/// Two presses queued on add, drained by one synchronous question: the door gives back the
+/// first edit, and delivering its refusal releases the second inside the same posting pass.
+/// The pass posts it too, so an end right after the question commits it and the next
+/// launch shows it. Nothing else wakes the session: no post is outstanding.
+#[test]
+fn a_refusal_that_releases_the_next_edit_is_posted_in_the_same_pass() {
+    let app = named();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap();
+    let door = move |worker, count| GivesBack {
+        counting: Counting(worker, count),
+        gave: Cell::new(false),
+        swallow: false,
+    };
+    let mut first = launched_at(app.path(), &path, door).unwrap();
+    first.typed("twice");
+    let node = first.node("add");
+    for _ in 0..2 {
+        let press = Event::Press { node: node.clone() };
+        assert_eq!(first.engine.post(press), Verdict::Queued);
+    }
+    let find = Question::Find {
+        test_id: "draft".into(),
+    };
+    assert!(first.engine.sync(find).is_ok(), "one question drains both");
+    drop(first);
+    let second = launched_at(app.path(), &path, Counting).unwrap();
+    let titles: Vec<String> = second.window().into_iter().map(|(_, t)| t).collect();
+    assert_eq!(titles, ["twice"], "the second add committed");
 }

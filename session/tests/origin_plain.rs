@@ -1,7 +1,7 @@
 //! An app with no origin collection starts no partition writer. The portable instrument is
-//! the data directory, which a writer cannot start without creating: started with one, a
-//! plain app never creates it, from start to close (sampled while it runs and after it
-//! closes). On Linux the threads named `exact.partition` are counted as well, while it
+//! the data directory, which a writer cannot start without creating: started with one, or
+//! with none and so the app's own `.exact/data`, a plain app never creates it, from start to
+//! close (sampled while it runs and after it closes). On Linux the threads named `exact.partition` are counted as well, while it
 //! runs. The same instruments run on the origin app see its writer, so they refuse a
 //! writer started for every app. One test, so no other test's writer runs in this process
 //! meanwhile.
@@ -35,12 +35,13 @@ struct Seen {
 }
 
 /// Start `app` in `<scratch>/<name>` with `data`, open it, sample the instruments, close it
-/// and sample the directory again.
-fn seen(scratch: &Scratch, name: &str, app: &Path, data: &Path) -> Seen {
+/// and sample the directory again: `data`, or with none `<app>/.exact/data`.
+fn seen(scratch: &Scratch, name: &str, app: &Path, data: Option<&Path>) -> Seen {
     let dir = scratch.0.join(name);
     let hosts = exact_session::Hosts::default();
     let unused = Arc::new(|_: &Path| unreachable!("the app has no app source"));
-    let given = Some(data.to_path_buf());
+    let given = data.map(Path::to_path_buf);
+    let data = &given.clone().unwrap_or_else(|| app.join(".exact/data"));
     let started = exact_session::start_app_with_data(&dir, app, hosts, unused, given).unwrap();
     assert!(matches!(started, Started::New(_)));
     let client = Client::connect(&dir).unwrap();
@@ -98,26 +99,23 @@ fn an_app_with_no_origin_collection_starts_no_writer() {
     exact_session::copy_app(&origin, &app).unwrap();
     std::fs::write(app.join("app.contract"), plain).unwrap();
     let data = scratch.0.join("data");
-    let plain = seen(&scratch, "a", &app, &data);
-    assert_eq!(
-        plain,
-        Seen {
-            running: false,
-            closed: false,
-            #[cfg(target_os = "linux")]
-            writers: 0,
-        },
-        "no directory is opened and no writer runs for a plain app"
-    );
-    // The instruments see a writer where one runs.
-    let origin = seen(&scratch, "b", &origin, &data);
-    assert_eq!(
-        origin,
-        Seen {
-            running: true,
-            closed: true,
-            #[cfg(target_os = "linux")]
-            writers: 1,
-        }
-    );
+    let none = Seen {
+        running: false,
+        closed: false,
+        #[cfg(target_os = "linux")]
+        writers: 0,
+    };
+    let plain = seen(&scratch, "a", &app, Some(&data));
+    assert_eq!(plain, none, "no directory is opened and no writer runs");
+    let plain = seen(&scratch, "c", &app, None);
+    assert_eq!(plain, none, "nothing is made in the app's own .exact");
+    // The instruments see a writer where one runs, in each place.
+    let running = Seen {
+        running: true,
+        closed: true,
+        #[cfg(target_os = "linux")]
+        writers: 1,
+    };
+    assert_eq!(seen(&scratch, "b", &origin, Some(&data)), running);
+    assert_eq!(seen(&scratch, "d", &origin, None), running);
 }

@@ -95,12 +95,24 @@ pub fn id(app: &Path) -> io::Result<String> {
 
 /// `<app>/.exact/<id>`, created, where `.exact` holds a `.gitignore` that ignores itself.
 pub fn default_dir(app: &Path) -> io::Result<PathBuf> {
+    Ok(exact_root(app)?.join(id(app)?))
+}
+
+/// `<app>/.exact/data`, under `.exact` created: where the development session keeps an
+/// origin app's rows, beside its own state, across sessions and rebuilds, one per checkout.
+/// Nothing removes it; only the start of an app with an origin collection asks for it.
+pub(crate) fn data_dir(app: &Path) -> io::Result<PathBuf> {
+    Ok(exact_root(app)?.join("data"))
+}
+
+/// `<app>/.exact`, created, holding a `.gitignore` that ignores it.
+fn exact_root(app: &Path) -> io::Result<PathBuf> {
     let root = app.join(".exact");
     std::fs::create_dir_all(&root)?;
     if !root.join(".gitignore").exists() {
         std::fs::write(root.join(".gitignore"), "*\n")?;
     }
-    Ok(root.join(id(app)?))
+    Ok(root)
 }
 
 /// A copy of the app directory `from` at `to`, without any session's state under `.exact`,
@@ -533,8 +545,9 @@ pub fn start_app(
 }
 
 /// [`start_app`] with a data directory, absolute, for an app whose plan has an origin
-/// collection: the partition's writer keeps its rows there while the session runs. An app
-/// with an origin collection started with none is refused; any other app does not read it.
+/// collection: the partition's writer keeps its rows there while the session runs. With
+/// none, they are kept in `<app>/.exact/data`, as [`start_app`] keeps them; an app with no
+/// origin collection reads neither and creates nothing there.
 pub fn start_app_with_data(
     dir: &Path,
     app: &Path,
@@ -1088,14 +1101,15 @@ fn serve<E: Carries + Resolved + Provenance>(
                 }
             }
             Ok(Msg::Edit(seq, host, record, tell, permit)) => {
-                let result = match handles.blocked_host(&host) {
+                let blocked = origin::edit_admitted(&state.engine).err();
+                let result = match blocked.or_else(|| handles.blocked_host(&host)) {
                     Some(why) => Err(why),
                     None => hosts.checked_edit(&host, record, &permit),
                 };
                 let _ = tell.send(reply(hosts.checkpoint(&host), seq, result));
             }
             Ok(Msg::Call(seq, op, tell)) => {
-                let (result, host) = match op {
+                let (result, host) = match op.and_then(|op| origin::admitted(&state.engine, op)) {
                     Ok(Op::Why(subject)) if subject.ends_with("/publication") => (
                         Ok(api::Answer::Why(hosts.why_build(&subject).map(Box::new))),
                         None,
@@ -1134,7 +1148,7 @@ fn serve<E: Carries + Resolved + Provenance>(
                     Ok(Op::ReopenHost { host, checkpoint }) => {
                         (hosts.reopen(&host, &checkpoint), Some(host))
                     }
-                    op => (op.and_then(|op| origin::handled(&mut state, op)), None),
+                    op => (op.and_then(|op| state.handle(op)), None),
                 };
                 ask(
                     &mut state,

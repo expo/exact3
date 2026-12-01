@@ -8,7 +8,7 @@
 mod support;
 
 use exact_engine_api::{Answered, Event, Node, Question, Verdict};
-use exact_session::api::{Answer, Handler, Op, Range, Until};
+use exact_session::api::{Answer, Handler, Input, Op, Range, Until};
 use exact_session::client::Client;
 use exact_session::Started;
 use std::path::{Path, PathBuf};
@@ -119,20 +119,6 @@ fn started(scratch: &Scratch, name: &str, app: &Path, data: Option<PathBuf>) -> 
     exact_session::start_app_with_data(&dir, app, hosts, unused, data).map(drop)
 }
 
-/// An origin app started with no data directory is refused at start, by the collection's
-/// name and the missing directory.
-#[test]
-fn an_origin_app_with_no_data_directory_is_refused_at_start() {
-    let scratch = Scratch::new("origin-no-data");
-    let app = scratch.0.join("app");
-    exact_session::copy_app(&fixture(), &app).unwrap();
-    let refused = started(&scratch, "s", &app, None).expect_err("refused at start");
-    assert!(
-        refused.contains("`notes`") && refused.contains("data directory"),
-        "{refused}"
-    );
-}
-
 /// A second session on a directory another holds fails its start with the launch's reason,
 /// and the first keeps working.
 #[test]
@@ -239,14 +225,32 @@ fn an_origin_apps_ordinary_request_is_answered_and_an_add_still_commits() {
         "the answer is accepted"
     );
     shown(&client, "answer", "value 42");
+    let Ok(Answer::Record(turns)) = client.call(Op::Record(Range::Since(None))) else {
+        panic!("the turn record");
+    };
+    // The writer's answers are turns too, journaled with no reply: an origin session
+    // never replays. The request's answer is one turn, its reply journaled.
+    let ticket = work[0].capability.ticket;
+    let delivered: Vec<_> = (turns.iter())
+        .filter_map(|turn| match &turn.input {
+            Input::Deliver { ticket: t, reply } if *t == ticket => Some(reply.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(delivered, ["response 200"], "one delivery, journaled");
     add(&client, "after the answer");
     shows(&client, "after the answer");
     client.call(Op::Close).expect("the session ends");
+    let again = start(&scratch, "s", &app, &data).expect("the session starts again");
+    shows(&again, "after the answer");
+    again.call(Op::Close).expect("the session ends again");
 }
 
 /// Every operation that would rebuild an origin session's engine or edit its app's sources
 /// is refused by name before anything moves: with an add's press queued and not run, each
-/// is refused with the sentence, no turn is recorded, and the press is still queued.
+/// is refused with the sentence, the turn record and the checkpoint (the journal's digest)
+/// are as they were, and the press is still queued. The source is broken first, so a
+/// compile, had one run, would have answered with the source's diagnostic instead.
 #[test]
 fn every_edit_is_refused_by_name_before_anything_moves() {
     use exact_session_host::StyleChange;
@@ -268,11 +272,13 @@ fn every_edit_is_refused_by_name_before_anything_moves() {
         client.call(Op::Post(press)),
         Ok(Answer::Verdict(Verdict::Queued))
     ));
-    let turns = |client: &Client| match client.call(Op::Turns(0)) {
-        Ok(Answer::Turns(turns)) => turns.len(),
-        other => panic!("turns: {other:?}"),
+    let journal = |client: &Client| {
+        let record = client.call(Op::Record(Range::Since(None)));
+        (format!("{record:?}"), client.checkpoint())
     };
-    let before = turns(&client);
+    let before = journal(&client);
+    let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
+    std::fs::write(app.join("app.contract"), format!("{source}\nbroken (\n")).unwrap();
     let color = || StyleChange::Set("red".to_owned());
     let edits = [
         Op::SetStyle {
@@ -312,7 +318,7 @@ fn every_edit_is_refused_by_name_before_anything_moves() {
             "an app with an origin collection does not reload in place yet; restart the session",
             "{name}"
         );
-        assert_eq!(turns(&client), before, "{name}: no turn ran");
+        assert!(journal(&client) == before, "{name}: the journal moved");
     }
     let Ok(Answer::Screen(Ok(screen))) = client.call(Op::Screen) else {
         panic!("the screen");
@@ -353,6 +359,208 @@ fn an_origin_sessions_records_name_the_apps_sources() {
         target: "notes".into(),
         property: "height".into(),
     });
-    assert!(matches!(trace, Ok(Answer::StyleTrace(Ok(_)))), "{trace:?}");
+    let Ok(Answer::StyleTrace(Ok(values))) = &trace else {
+        panic!("the style trace: {trace:?}");
+    };
+    // The list's height traces to its authored `384` in app.contract, on the list's line.
+    let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
+    let line = source
+        .lines()
+        .position(|l| l.contains("list virtualized"))
+        .unwrap()
+        + 1;
+    let ranges: Vec<_> = (values.iter())
+        .filter_map(|value| match &value.origin {
+            exact_style_api::StyleOrigin::Authored { range } => Some(range),
+            _ => None,
+        })
+        .map(|r| {
+            let text = &source[r.start as usize..r.end as usize];
+            (r.file.as_str(), r.line, text)
+        })
+        .collect();
+    assert_eq!(ranges.len(), 1, "{trace:?}");
+    let (file, at, text) = ranges[0];
+    assert_eq!((file, at), ("app.contract", line as u32), "{trace:?}");
+    assert!(text.contains("384"), "{text:?}");
+    client.call(Op::Close).expect("the session ends");
+}
+
+/// `exact <words>` in `dir`, as a person runs it, passing; its result.
+fn ran(dir: &Path, words: &[&str]) -> serde_json::Value {
+    let envelope = support::exact(dir, words).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(envelope["verdict"], "pass", "exact {words:?}: {envelope}");
+    envelope["result"].clone()
+}
+
+/// `exact open /` in `app` until the collection is presented, as a person starts it.
+fn opened(app: &Path) {
+    ran(app, &["open", "/"]);
+    let within = BOUND_MS.to_string();
+    ran(
+        app,
+        &["wait", "ready", "--shows", "Ready", "--within", &within],
+    );
+}
+
+/// Type `title` and press add through the built `exact`, then wait until the list shows it.
+fn added(app: &Path, title: &str) {
+    ran(app, &["type", "draft", "--text", title]);
+    ran(app, &["press", "add"]);
+    let within = BOUND_MS.to_string();
+    ran(
+        app,
+        &["wait", "notes", "--shows", title, "--within", &within],
+    );
+}
+
+/// The texts the list shows, read through the built `exact`.
+fn listed(app: &Path) -> Vec<String> {
+    let texts = ran(app, &["show", "notes"])["texts"].clone();
+    serde_json::from_value(texts).expect("the list's texts")
+}
+
+/// The sessions `exact open` started for these apps, closed when a check ends, passing or not.
+struct Closes(Vec<PathBuf>);
+
+impl Drop for Closes {
+    fn drop(&mut self) {
+        for app in &self.0 {
+            if let Ok(dir) = exact_session::default_dir(app) {
+                let _ = exact_session::close(&dir);
+            }
+        }
+    }
+}
+
+/// `exact open` gives an origin app its rows under `<app>/.exact/data`: a note added in one
+/// session is there in the next; a second session on the app while the first runs attaches
+/// (one session, one writer); a copy of the app directory keeps its own rows.
+#[test]
+fn exact_open_keeps_an_origin_apps_rows_beside_its_session() {
+    let scratch = Scratch::new("origin-open");
+    let app = scratch.0.join("app");
+    let copy = scratch.0.join("copy");
+    let _closes = Closes(vec![app.clone(), copy.clone()]);
+    exact_session::copy_app(&fixture(), &app).unwrap();
+    opened(&app);
+    added(&app, "first note");
+    let data = app.join(".exact/data");
+    assert!(data.is_dir(), "the rows are kept under {}", data.display());
+    let second = std::process::Command::new(support::exact_binary())
+        .arg("--session")
+        .arg(&app)
+        .arg(exact_session::default_dir(&app).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&second.stdout).trim(), "attached");
+    exact_session::copy_app(&app, &copy).unwrap();
+    opened(&copy);
+    assert!(!listed(&copy).contains(&"first note".to_string()));
+    added(&copy, "copied note");
+    assert_eq!(ran(&copy, &["close"])["session"], "closed");
+    assert_eq!(ran(&app, &["close"])["session"], "closed");
+    opened(&app);
+    let shown = listed(&app);
+    assert!(shown.contains(&"first note".to_string()), "{shown:?}");
+    assert!(!shown.contains(&"copied note".to_string()), "{shown:?}");
+    ran(&app, &["close"]);
+    opened(&copy);
+    let shown = listed(&copy);
+    assert!(shown.contains(&"copied note".to_string()), "{shown:?}");
+    assert!(!shown.contains(&"first note".to_string()), "{shown:?}");
+    ran(&copy, &["close"]);
+}
+
+/// Every edit a host would write to the app's sources is refused by name on an origin
+/// session before any host is asked: a hosted token edit, a host's token and style records,
+/// a hosted style edit and a host's undo, sent as a client sends them, both through the web
+/// paint ingress (a `web` carrier that edits in place) and to a host that does not. The
+/// app's files and the turn record are as they were.
+#[test]
+fn every_hosted_source_edit_is_refused_by_name() {
+    use exact_session_host::{InPlaceStyle, Record, StyleChange};
+    let scratch = Scratch::new("origin-hosted");
+    let app = scratch.0.join("app");
+    exact_session::copy_app(&fixture(), &app).unwrap();
+    let design = "forma notes\n\ntheme\n  note.ink = #1d4ed8  scheme=fixed\n";
+    std::fs::write(app.join("app.forma"), design).unwrap();
+    let dir = scratch.0.join("s");
+    // `web` edits in place, so the paint ingress takes its edits; `ios` is not registered.
+    let never = |_: &Path, _: &Path| -> Result<Box<dyn InPlaceStyle>, String> {
+        unreachable!("no host launches for a refused edit")
+    };
+    let hosts = exact_session::Hosts::default().carrier_with_in_place_style("web", Arc::new(never));
+    let unused = Arc::new(|_: &Path| unreachable!("the app has no app source"));
+    let data = Some(scratch.0.join("data"));
+    let started = exact_session::start_app_with_data(&dir, &app, hosts, unused, data).unwrap();
+    assert!(matches!(started, Started::New(_)));
+    let client = Client::connect(&dir).unwrap();
+    assert!(matches!(
+        client.call(Op::Open("/".into())),
+        Ok(Answer::Opened(_))
+    ));
+    shown(&client, "ready", "Ready");
+    let files =
+        || ["app.contract", "app.forma", "app.json"].map(|f| std::fs::read(app.join(f)).unwrap());
+    let record = |client: &Client| format!("{:?}", client.call(Op::Record(Range::Since(None))));
+    let (before, recorded) = (files(), record(&client));
+    let token = |host: &str| Op::EditHostToken {
+        host: host.into(),
+        name: "note.ink".into(),
+        value: "#ff0000".into(),
+        range: None,
+    };
+    let host_record = |host: &str, record: serde_json::Value| Op::Host {
+        host: host.into(),
+        record,
+    };
+    let set_token = serde_json::to_value(Record::SetToken {
+        name: "note.ink".into(),
+        value: "#ff0000".into(),
+        range: None,
+    })
+    .unwrap();
+    let set_style = serde_json::to_value(Record::SetStyle {
+        test_id: "draft".into(),
+        property: "color".into(),
+        value: StyleChange::Set("red".to_owned()),
+    })
+    .unwrap();
+    let style = |host: &str, expect: Option<&str>| Op::EditStyle {
+        host: Some(host.into()),
+        test_id: Some("draft".into()),
+        property: "color".into(),
+        value: StyleChange::Set("red".to_owned()),
+        expect: expect.map(str::to_owned),
+    };
+    let undo = |host: &str| Op::UndoHost {
+        host: host.into(),
+        expect: None,
+    };
+    let edits = [
+        token("web"),
+        token("ios"),
+        host_record("web", set_token.clone()),
+        host_record("ios", set_token),
+        host_record("web", set_style.clone()),
+        host_record("ios", set_style),
+        style("web", None),
+        style("web", Some("1.abc")),
+        style("ios", None),
+        undo("web"),
+        undo("ios"),
+    ];
+    let sentence =
+        "an app with an origin collection does not reload in place yet; restart the session";
+    let answered: Vec<_> = (edits.into_iter())
+        .map(|edit| (format!("{edit:?}"), client.call(edit)))
+        .filter(|(_, answer)| !matches!(answer, Err(r) if r.message == sentence))
+        .collect();
+    assert!(answered.is_empty(), "not refused by name: {answered:#?}");
+    assert!(files() == before, "the app's files are as they were");
+    assert_eq!(record(&client), recorded, "no turn was recorded");
+    add(&client, "after the refusals");
+    shows(&client, "after the refusals");
     client.call(Op::Close).expect("the session ends");
 }

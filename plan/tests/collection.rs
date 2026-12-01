@@ -134,6 +134,7 @@ fn notes(maxima: bool) -> (Plan, Declaration) {
             current,
             failure: collection_failure,
             sites: sites.into(),
+            entities: vec![String::new(); 2],
         },
     )
 }
@@ -154,6 +155,7 @@ fn declaration_block(declarations: &[Declaration]) -> Vec<u8> {
             current,
             failure,
             sites,
+            entities,
         } = decl;
         w.string(name);
         w.u32(shape.0);
@@ -183,6 +185,10 @@ fn declaration_block(declarations: &[Declaration]) -> Vec<u8> {
             w.u32(*len);
             w.u32(result.map_or(u32::MAX, |id| id.0));
             w.u32(pending.map_or(u32::MAX, |id| id.0));
+        }
+        w.u8(entities.len().try_into().unwrap());
+        for entity in entities {
+            w.string(entity);
         }
     }
     w.into_vec()
@@ -550,6 +556,19 @@ fn ordinary_tail_refusal_precedes_argument_instruction_refusal() {
 }
 
 #[test]
+fn entities_name_each_field_of_the_shape() {
+    let (plan, mut decl) = notes(false);
+    decl.entities.pop();
+    assert_eq!(
+        CollectionPlan::encode(&plan, &[decl]),
+        Err(Error::Collection {
+            name: "notes".into(),
+            reason: Refusal::Shape,
+        })
+    );
+}
+
+#[test]
 fn collection_envelope_roundtrips_the_notes_declaration() {
     for maxima in [false, true] {
         let (plan, decl) = notes(maxima);
@@ -564,8 +583,8 @@ fn collection_envelope_roundtrips_the_notes_declaration() {
         );
         let (block, body) = split(&bytes);
         assert_eq!(block, declaration_block(&[decl]));
-        assert_eq!(block.len(), 124);
-        assert_eq!(bytes.len() - body.len(), 144);
+        assert_eq!(block.len(), 133);
+        assert_eq!(bytes.len() - body.len(), 153);
         let original = plan.encode();
         assert_eq!(body.len(), original.len());
         let differences: Vec<_> = original
@@ -849,6 +868,7 @@ fn set_in(
             None => (shape, row.len()),
         };
         decl.shape = shape;
+        decl.entities = vec![String::new(); row.len()];
         decl.key = FieldsId(plan.type_(shape).fields.start + key);
         if key != 0 {
             // The window's repeat keys each row by the declared key's field.

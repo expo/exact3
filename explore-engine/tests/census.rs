@@ -280,6 +280,18 @@ const MAPPING: &[(&str, Coverage)] = &[
         "ImageObservations::image_sizes",
         Awaited("no image-size observation carrier"),
     ),
+    (
+        "Collections::collection_info",
+        Awaited("the explorer drives the interim engine, which has no origin collection"),
+    ),
+    (
+        "Collections::take_collection_work",
+        Awaited("the explorer drives the interim engine, which releases no collection work"),
+    ),
+    (
+        "Collections::deliver_collection",
+        Awaited("the explorer drives the interim engine, which has no collection door"),
+    ),
 ];
 
 fn compare(methods: &Methods, mapping: &[(&str, Coverage)]) -> Vec<String> {

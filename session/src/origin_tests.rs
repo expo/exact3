@@ -17,7 +17,9 @@ use exact_partition_writer::{Answer, NotPosted, Partition, Posted, Step, Worker,
 use std::cell::Cell;
 use std::rc::Rc;
 
+mod declared;
 mod given_back;
+mod manifest;
 mod served;
 mod shape;
 

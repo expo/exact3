@@ -21,6 +21,8 @@ pub(super) struct Origin {
     outcomes: HashMap<Span, Outcome>,
     statuses: Option<(SlotsId, SlotsId, SlotsId)>,
     types: Option<(TypesId, FieldsId, Option<TypesId>)>,
+    /// Per field of the row shape, the entity an `Id` field names, else empty.
+    entities: Vec<String>,
     region: Option<RegionsId>,
     pitch: Option<f64>,
     // A set's draft type by the field numbers it carries, the key's first.
@@ -57,6 +59,7 @@ impl Origin {
             outcomes: HashMap::new(),
             statuses: None,
             types: None,
+            entities: Vec::new(),
             region: None,
             pitch: None,
             drafts: HashMap::new(),
@@ -91,6 +94,7 @@ impl Origin {
             current,
             failure,
             sites: std::mem::take(&mut self.sites),
+            entities: std::mem::take(&mut self.entities),
         };
         #[cfg(test)]
         {
@@ -154,6 +158,13 @@ impl Lowerer<'_> {
             origin.work.declaration += 1;
         }
         let shape = self.ty_id(&Ty::Record(origin.decl.shape.clone()))?;
+        let declared = self.types.shapes.map.get(&origin.decl.shape);
+        origin.entities = (declared.into_iter().flatten())
+            .map(|(_, ty)| match ty {
+                Ty::Id(entity, _) => entity.clone(),
+                _ => String::new(),
+            })
+            .collect();
         let mut names = Vec::new();
         let mut seen = HashSet::new();
         let mut add = false;

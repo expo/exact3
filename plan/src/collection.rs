@@ -98,6 +98,9 @@ pub struct Declaration {
     pub failure: SlotsId,
     /// Write placements in compiler order.
     pub sites: Vec<WriteSite>,
+    /// For each field of the row shape, in order, the entity an `Id` field names, else
+    /// empty: the plan's types carry an id by its carrier alone.
+    pub entities: Vec<String>,
 }
 
 /// The purpose for which the caller reads an envelope.
@@ -378,7 +381,7 @@ impl Declaration {
         if !self.pitch.is_finite() || self.pitch <= 0.0 {
             return Err(bad(Refusal::Pitch));
         }
-        if self.sites.len() > MAX_COUNT {
+        if self.sites.len() > MAX_COUNT || self.entities.len() > usize::from(u8::MAX) {
             return Err(bad(Refusal::TooLarge));
         }
         Ok(())
@@ -475,6 +478,9 @@ impl Declaration {
                     return Err(named(&self.name, Refusal::ResultSlot));
                 }
             }
+        }
+        if self.entities.len() != plan.type_(self.shape).fields.len as usize {
+            return Err(named(&self.name, Refusal::Shape));
         }
         Ok(())
     }

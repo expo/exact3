@@ -37,6 +37,13 @@ component Notes
 const REFUSED: &str = "the collection `notes` was written by another declaration of its \
                        shape; this build has no migration yet";
 
+/// The refusal of a start on `data`, which another declaration wrote: it names the rows.
+fn refused(data: &Path) -> String {
+    let at = data.display();
+    let remedy = "restore that declaration, or move or delete them to start with none";
+    format!("{REFUSED}; its rows are in `{at}`: {remedy}")
+}
+
 /// Each edit of the base source, as replacements that must each match exactly once.
 const EDITS: [(&str, &[(&str, &str)]); 7] = [
     (
@@ -135,7 +142,7 @@ type Outcome = (&'static str, Result<Vec<String>, String>);
 /// the base shows when started again after every edit was tried.
 fn started<D: Door>(
     door: fn(Worker<CollectionCapability>, Shared) -> D,
-) -> (Vec<Outcome>, Vec<String>) {
+) -> (Vec<Outcome>, Vec<String>, PathBuf) {
     let data = tempfile::tempdir().unwrap();
     let data = data.path().canonicalize().unwrap();
     let titles = |launched: Hostless<D>| launched.window().into_iter().map(|(_, t)| t).collect();
@@ -151,16 +158,16 @@ fn started<D: Door>(
         })
         .collect();
     let restored = launched_at(base.path(), &data, door).unwrap();
-    (outcomes, titles(restored))
+    (outcomes, titles(restored), data)
 }
 
 #[test]
 fn another_declaration_of_the_shape_is_refused_and_the_rows_kept() {
-    let (outcomes, restored) = started(Counting);
+    let (outcomes, restored, data) = started(Counting);
     for (name, outcome) in &outcomes {
         match *name {
             "unrelated" => assert_eq!(outcome, &Ok(vec!["kept".to_owned()]), "{name}"),
-            _ => assert_eq!(outcome, &Err(REFUSED.to_owned()), "{name}"),
+            _ => assert_eq!(outcome, &Err(refused(&data)), "{name}"),
         }
     }
     assert_eq!(restored, ["kept"], "the rows, after every edit was refused");
@@ -168,12 +175,12 @@ fn another_declaration_of_the_shape_is_refused_and_the_rows_kept() {
 
 #[test]
 fn a_catalog_that_knows_the_shape_by_its_type_id_is_refused() {
-    let (outcomes, _) = started(|worker, count| TypeId(Counting(worker, count)));
+    let (outcomes, _, data) = started(|worker, count| TypeId(Counting(worker, count)));
     let outcome = |name| &outcomes.iter().find(|(n, _)| *n == name).unwrap().1;
     assert!(outcome("reorder").is_ok(), "the seed admits a reorder");
     assert_eq!(
         outcome("unrelated"),
-        &Err(REFUSED.to_owned()),
+        &Err(refused(&data)),
         "and refuses an unrelated shape"
     );
 }

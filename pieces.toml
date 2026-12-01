@@ -801,6 +801,7 @@ grow = [
   [105, "Report the reply cause from its own turn and compare delivered replies on hosted replay."],
   [397, "An app with one origin collection runs through the partition's writer over a data directory its caller gives (LLP 1172.026.006 §9): the start parameter and the origin branch (lib.rs, +23), the engine over its writer with the wake rule, the post after every turn, the draws, the catalog, the remake refused by name and an end that waits for what it posted (origin.rs, 370), and the loop's delivery of the writer's answers (state.rs, +4)."],
   [69, "The origin session builds its catalog with the engine's builder and opens the collection once at start, refusing another declaration of its shape and an app with no stated id by name; forwards ordinary replies; refuses every edit and rebuild by name before anything moves; answers a post given back with a refusal; starts behind a given door for its counted law (origin.rs +64, lib.rs +5)."],
+  [326, "exact open keeps an origin app's rows in <app>/.exact/data; the posting pass repeats until it releases nothing; the start uses the compile's identity and the authored manifest; one guard refuses every source-writing edit, a host's included (lib.rs +7, origin.rs 422 to 463); the origin checks under src/origin_tests count 278 of it (declared.rs 141, manifest.rs 62, served.rs +44, given_back.rs +26, shape.rs +5)."],
 ]
 # +4 buys `scroll --to <px>` (session/src/cli.rs).
 ceiling = 5202 # 3897: +15 records the app once for engine edits, hosts and board copies; +5 retains the named refusal for an unregistered host. Includes the qualified 516 lines for handles and stages.
@@ -1051,6 +1052,7 @@ grow = [
   [1, "A shape's field number is its place, stated by one function the port and the descriptor share, and a point becomes the port's write in one function (engine piece 23,478 to 23,479 counted)."],
   [68, "The origin engine opens from an app compiled with its source map and gives a development host its inner engine to read and three entries that publish what their turns left owed (engine/interim/origin, lib.rs +15, development.rs 53)."],
   [119, "The origin catalog's one builder and the shape's id, a digest of its declaration, so another declaration's rows are refused at open; the collection's open minted for a start that checks it; the inner engine opened as an ordinary development app's (the kernel's measure, the app's directory and declarations) through Compiled::mapped; ordinary replies delivered recorded; a style trace compiled through the collection entry (engine/interim/origin, catalog.rs 82, lib.rs +17, development.rs +10; engine/interim/src/build.rs +10)."],
+  [15, "The shape's digest reads each field's declared type: a string enum's members from the plan's type row and an id's entity from the collection declaration (engine/interim/origin, catalog.rs 63 to 78)."],
 ]
 # +39: the development screen read and the state read (root paths in, persisted values out),
 # generic over the engine so an app that never asks links none of it; the evaluator is the session's.

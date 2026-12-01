@@ -475,6 +475,7 @@ fn a_window_that_holds_a_shown_set_keeps_the_shown_row() {
         current: SlotsId(1),
         failure: SlotsId(2),
         sites: vec![],
+        entities: vec![],
     };
     let replay = Draws::Replay(Default::default());
     let mut state = OriginState::new(

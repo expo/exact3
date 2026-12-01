@@ -95,7 +95,7 @@ type Case = (
     &'static str,
 );
 
-const CASES: [Case; 4] = [
+const CASES: [Case; 5] = [
     (
         "unused-component",
         &[(
@@ -125,6 +125,15 @@ const CASES: [Case; 4] = [
         &[],
         &[("app.json", MANIFEST), (".shells/surfaces.json", "{")],
         "analyze-surface-declaration",
+    ),
+    (
+        "native-view",
+        &[(
+            "            text n.title\n",
+            "            text n.title\n            swatch-bx\n",
+        )],
+        &[("app.json", MANIFEST)],
+        "bake-unknown-module",
     ),
 ];
 
@@ -183,4 +192,33 @@ fn the_collection_entry_alone_admits_each_defect() {
     for (name, _, collection) in refusals("alone", alone) {
         assert_eq!(collection, Ok(()), "{name}: the seed admits it");
     }
+}
+
+/// A design whose `control.accent` aliases an inherited dial.
+const DESIGN: &str =
+    "forma notes\n\ndials\n  accent: color = inherit\n\ntheme\n  control.accent = accent\n";
+
+/// A child coloured by that alias under a parent with its own colour: lowering omits the
+/// child's row and keeps the omission for the style reader. Both entries' maps keep it.
+#[test]
+fn an_omitted_style_row_is_in_both_maps() {
+    let edits = [(
+        "      list virtualized=true",
+        "      column color=\"#123456\"\n        text \"Child\" color=\"control.accent\"\n      list virtualized=true",
+    )];
+    let source = replaced(NOTES, &edits);
+    let files = [("app.json", MANIFEST), ("app.forma", DESIGN)];
+    let notes = App::new("omitted-notes", &source, &files);
+    let ordinary = App::new("omitted-plain", &plain(&source), &files);
+    let (_, map) = contract::compile_path_mapped(&ordinary.path()).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&notes.path()).unwrap();
+    let counts = (
+        map.omitted_style_record_count(),
+        compiled.map.omitted_style_record_count(),
+    );
+    assert_eq!(
+        counts,
+        (1, 1),
+        "the ordinary map's omissions, then the collection's"
+    );
 }
