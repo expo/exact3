@@ -7,6 +7,7 @@
 mod cases;
 #[allow(dead_code)]
 mod support;
+use exact_js_floor::value::to_f64;
 use support::*;
 
 fn print(what: &str, t: &Tally) {
@@ -130,4 +131,60 @@ fn a_site_of_many_shapes_reads_fresh_functions() {
     let t = judge(&p, &case, None, 100);
     print("fresh functions", &t);
     assert!(agrees(&t), "{t:?}");
+}
+
+/// At every call boundary of each kernel and of a program that keeps state,
+/// a realm read from its image is the realm a fork makes, word for word,
+/// and its next calls answer, spend and hold what a fresh run's do.
+#[test]
+fn a_restore_is_a_fork_and_a_fresh_run_at_every_boundary() {
+    use exact_js_floor::heap::Vm;
+    let mut programs: Vec<Program> = kernels::KERNELS
+        .iter()
+        .map(|k| Program::new(&kernels::source(k, 6)))
+        .collect();
+    programs.push(Program::new(
+        "let n=0;const kept=new Map();export function main(){n+=1;kept.set(n,{v:[n,String(n)]});\
+         let s=0;for(const [k,v] of kept)s+=k+v.v[0];return s+Symbol.for('k').toString().length}",
+    ));
+    let mut boundaries = 0;
+    for p in &programs {
+        // SAFETY: each realm is local to this test.
+        unsafe {
+            let fresh = |calls: usize| {
+                let mut r = p.floor();
+                let mut out = vec![];
+                for _ in 0..calls {
+                    r.fuel = 1 << 40;
+                    let v = r.run_export("main", &[]).map(|v| to_f64(v).to_bits());
+                    out.push((v.map_err(|e| e.0), (1i64 << 40) - r.fuel));
+                }
+                out
+            };
+            let want = fresh(4);
+            for at in 0..3 {
+                let mut r = p.floor();
+                for _ in 0..=at {
+                    r.fuel = 1 << 40;
+                    let _ = r.run_export("main", &[]);
+                }
+                let image = r.write_image();
+                let mut restored = Vm::read_image(&image, r.arena_words, &p.artifact, config().options());
+                let mut forked = r.fork(&p.artifact, config().options());
+                config().install(&mut restored);
+                config().install(&mut forked);
+                assert_eq!(restored.image(), forked.image(), "the restored realm is the fork");
+                for (k, realm) in [&mut restored, &mut forked].into_iter().enumerate() {
+                    for want in &want[at + 1..] {
+                        realm.fuel = 1 << 40;
+                        let v = realm.run_export("main", &[]).map(|v| to_f64(v).to_bits());
+                        let got = (v.map_err(|e| e.0), (1i64 << 40) - realm.fuel);
+                        assert_eq!(&got, want, "{} after boundary {at}", ["restore", "fork"][k]);
+                    }
+                }
+                boundaries += 1;
+            }
+        }
+    }
+    eprintln!("boundaries {boundaries}: restored = forked = fresh in answer and fuel");
 }

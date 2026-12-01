@@ -14,6 +14,7 @@ pub mod gc;
 pub mod generator;
 pub mod heap;
 pub mod helpers;
+pub mod image;
 pub mod interp;
 pub mod json;
 pub mod load;

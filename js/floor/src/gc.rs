@@ -32,6 +32,15 @@ unsafe fn values(p: *mut u64) -> std::ops::Range<usize> {
     }
 }
 
+/// A record's words, for a reader of the heap outside the collector.
+pub(crate) unsafe fn record_words(p: *mut u64) -> usize {
+    size_of(p)
+}
+/// The words of a record that may hold values.
+pub(crate) unsafe fn record_values(p: *mut u64) -> std::ops::Range<usize> {
+    values(p)
+}
+
 struct Copier {
     from: *mut u64,
     from_end: *mut u64,

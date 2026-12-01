@@ -15,8 +15,8 @@
 //!   monotone in the limit, so every one of them must complete.
 //!
 //! A limit retires a `js/vm` realm, so a cut is observable only as its
-//! refusal. The floor has no image reader: its restore is a fork, and a
-//! restored realm is compared by what its next calls answer.
+//! refusal. The floor's restore reads its own image; `js/vm`'s restores
+//! its checkpoint.
 pub mod kernels;
 use exact_js_floor::{gc, heap::Vm, value::*, Config, Stop};
 use exact_js_syntax::Mode;
@@ -229,7 +229,14 @@ fn run_floor(
         }
         if case.boundary.1 == i && case.boundary.0 != Boundary::None {
             // SAFETY: the copy is of a realm this test owns.
-            r = unsafe { r.fork(&p.artifact, config().options()) };
+            r = unsafe {
+                if case.boundary.0 == Boundary::Restore {
+                    let image = r.write_image();
+                    Vm::read_image(&image, r.arena_words, &p.artifact, config().options())
+                } else {
+                    r.fork(&p.artifact, config().options())
+                }
+            };
             config().install(&mut r);
         }
     }

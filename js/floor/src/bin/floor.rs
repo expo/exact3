@@ -121,7 +121,29 @@ fn carried(
             e => panic!("{e:?}"),
         }
     }
-    (answer, r.carry())
+    // The migration's first half: a js/vm realm restored from its image,
+    // then read out as plain data.
+    let t = Instant::now();
+    let image = Realm::encode_snapshot(&r.snapshot().unwrap());
+    let encoded = t.elapsed().as_secs_f64() * 1000.;
+    let t = Instant::now();
+    let mut r = reference(a.required_units)
+        .restore_in_session(
+            &image,
+            Limits {
+                heap_bytes: 256 << 20,
+                call_fuel: 2_000_000_000,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    let restored = t.elapsed().as_secs_f64() * 1000.;
+    let t = Instant::now();
+    let carry = r.carry();
+    let read = t.elapsed().as_secs_f64() * 1000.;
+    eprintln!("migrate,{},{encoded:.6},{restored:.6},{read:.6}", image.bytes.len());
+    (answer, carry)
 }
 
 fn main() {
@@ -173,7 +195,9 @@ fn main() {
         let mut evaluated = 0.;
         if let Some(calls) = carry {
             let (answer, heap) = carried(&a, calls);
+            let t = Instant::now();
             vm.adopt(&heap);
+            eprintln!("adopt,{:.6}", t.elapsed().as_secs_f64() * 1000.);
             expected = Some(answer).filter(|_| calls > 0);
         } else {
             let t = Instant::now();
@@ -271,6 +295,20 @@ fn main() {
                 "fork,{imaged:.6},{forked:.6},{},{cold:.6},{warm:.6}",
                 image.len()
             );
+            // The floor's own image: written, read into a fresh realm, run.
+            let t = Instant::now();
+            let words = vm.write_image();
+            let written = ms(t);
+            let t = Instant::now();
+            let mut g = Vm::read_image(&words, vm.arena_words, &a, config.options());
+            let read = ms(t);
+            config.install(&mut g);
+            g.fuel = fuel;
+            let t = Instant::now();
+            let first = g.run_export("main", &[]);
+            let cold = ms(t);
+            assert_eq!(first.ok(), Some(v));
+            println!("image,{written:.6},{read:.6},{},{cold:.6}", words.len() * 8);
         }
     }
 }
