@@ -496,7 +496,14 @@ impl Vm {
     /// The group a collection's methods are found in: the name of the
     /// class whose prototype is on its chain.
     pub unsafe fn collection_group(&mut self, recv: V) -> Option<&'static [u8]> {
-        for name in [&b"Map"[..], b"Set", b"WeakMap", b"WeakSet", b"Promise"] {
+        for name in [
+            &b"Map"[..],
+            b"Set",
+            b"WeakMap",
+            b"WeakSet",
+            b"Promise",
+            b"RegExp",
+        ] {
             let mut key = b"%".to_vec();
             key.extend_from_slice(name);
             let atom = self.atom(&key);
@@ -511,6 +518,7 @@ impl Vm {
                         b"Set" => b"set",
                         b"WeakMap" => b"weakMap",
                         b"Promise" => b"promise",
+                        b"RegExp" => b"regexp",
                         _ => b"weakSet",
                     });
                 }

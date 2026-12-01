@@ -15,6 +15,49 @@ use pattern::{
     DOT_ALL, FLAGS, GLOBAL, IGNORE_CASE, INDICES, MULTILINE, STICKY, UNICODE, UNICODE_SETS,
 };
 
+/// The engine at its seam with a realm: a pattern's flags and program from
+/// code units, and a match over code units a host gives, charging the
+/// host's budget. A realm's protocol (lastIndex, result arrays, replace
+/// and split) is the host's own.
+pub mod engine {
+    pub use crate::matcher::{Budget, Match};
+    pub use crate::pattern::{
+        DOT_ALL, GLOBAL, IGNORE_CASE, INDICES, MULTILINE, STICKY, UNICODE, UNICODE_SETS,
+    };
+    use exact_js_vm_api::Failure;
+
+    /// The flags and program of `source` under `flags`.
+    pub fn program(
+        source: &[u16],
+        flags: &[u16],
+        budget: &mut dyn Budget,
+    ) -> Result<(u8, Vec<u8>), Failure> {
+        let flags = crate::pattern::flags(flags).map_err(crate::pattern_error)?;
+        let tree = crate::pattern::parse(source, flags).map_err(crate::pattern_error)?;
+        let code =
+            crate::program::compile(tree, flags, Some(&crate::properties::PROPERTIES), budget)?;
+        Ok((flags, code))
+    }
+
+    /// The first match of `code` at or after `start` in `len` units.
+    pub fn find(
+        code: &[u8],
+        flags: u8,
+        len: usize,
+        start: usize,
+        budget: &mut dyn Budget,
+    ) -> Result<Option<Match>, Failure> {
+        crate::matcher::find(code, flags, len, start, budget)
+    }
+
+    /// The capture group names of a program, in group order.
+    pub fn names(code: &[u8]) -> Vec<Option<Vec<u8>>> {
+        crate::program::Program::read(code)
+            .map(|p| p.names().map(|n| n.map(|(_, b)| b.to_vec())).collect())
+            .unwrap_or_default()
+    }
+}
+
 pub struct RegExp {
     properties: Option<&'static properties::Table>,
 }

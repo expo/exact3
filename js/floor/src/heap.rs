@@ -232,6 +232,10 @@ pub struct Vm {
     pub error_protos: Vec<(u32, V)>,
     /// The microtask queue: jobs not yet run.
     pub jobs: Vec<V>,
+    /// Each regexp's flags and program, and the index of each source and
+    /// flags compiled.
+    pub regexps: Vec<(u8, Vec<u8>)>,
+    pub regexp_index: HashMap<(Vec<u8>, Vec<u8>), usize>,
     pub symbol_registry: Vec<(Vec<u8>, V)>,
     pub block_fuel: bool,
     pub block_fuel_configured: bool,

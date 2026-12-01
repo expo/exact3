@@ -350,6 +350,8 @@ impl Vm {
             .map(|&(a, v)| (a, fix(v)))
             .collect();
         f.jobs = self.jobs.iter().map(|&v| fix(v)).collect();
+        f.regexps = self.regexps.clone();
+        f.regexp_index = self.regexp_index.clone();
         f.members = self
             .members
             .iter()

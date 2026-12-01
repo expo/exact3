@@ -267,9 +267,14 @@ pub unsafe fn exec(
             pc.add(3)
         }
         RegExpGlobal => {
-            // The constructor, refused where it is used.
             r!(a) = vm.core_global(b"RegExp");
             pc.add(1)
+        }
+        RegExpLiteral => {
+            let (p, f) = (vm.atom_values[y], vm.atom_values[z]);
+            let re = crate::regexps::literal(vm, p, f)?;
+            *vm.regs.add(a) = re;
+            pc.add(3)
         }
         _ => {
             let text = format!("the instruction {op:?} is left out");

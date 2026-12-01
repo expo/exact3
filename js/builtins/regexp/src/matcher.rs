@@ -3,7 +3,7 @@ use crate::program::{canonical, Op, Program, MODIFIERS};
 use exact_js_vm_api::{Failure, LimitKind};
 use std::ops::Range;
 
-pub(crate) trait Budget {
+pub trait Budget {
     fn unit(&self, index: usize) -> Option<u16>;
     fn spend(&mut self, n: usize) -> Result<(), Failure>;
     fn memory(&mut self, bytes: usize) -> Result<(), Failure>;

@@ -45,7 +45,7 @@ impl Vm {
                 b"Array" => self.array_proto,
                 b"Function" => self.function_proto,
                 b"String" => self.string_proto,
-                n @ (b"Map" | b"Set" | b"WeakMap" | b"WeakSet" | b"Promise") => {
+                n @ (b"Map" | b"Set" | b"WeakMap" | b"WeakSet" | b"Promise" | b"RegExp") => {
                     self.collection_proto(n)
                 }
                 n if crate::objects::ERRORS.contains(&String::from_utf8_lossy(n).as_ref()) => {
@@ -174,6 +174,11 @@ impl Vm {
         let mut groups: [(u32, V); 3] = [(u32::MAX, UNDEF); 3];
         let mut lacking = false;
         let object = (OBJECT, self.object_proto);
+        if self.is_regexp(recv) {
+            if let Some(v) = crate::regexps::regexp_member(self, recv, atom)? {
+                return Ok(Some(v));
+            }
+        }
         // A prototype read as itself answers its own group's methods.
         let own_group = [
             (self.array_proto, ARRAY),
