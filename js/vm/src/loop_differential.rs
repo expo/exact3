@@ -1041,7 +1041,7 @@ fn readings(seed: u8) -> u64 {
 }
 
 /// The readings every build computes.
-const READINGS: u64 = 0x77fa_2180_893c_5de1;
+const READINGS: u64 = 0xbc12_9878_0d57_3677;
 
 /// An optimized build compiles the run loop's text in `dispatch` and an
 /// unoptimized one compiles it as `span` (`run_loop!`, LLP 1189 E1). This
@@ -1057,7 +1057,7 @@ fn both_builds_compute_the_pinned_readings() {
     let computed = readings(0);
     assert_eq!(
         computed, READINGS,
-        "schedule 12 changes the emitted words, their fuel cuts and snapshot digests; computed {computed:#018x}"
+        "schedule 12 selects different register windows and words, changing fuel cuts and snapshot digests (computed {computed:#018x})"
     );
 }
 
