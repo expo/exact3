@@ -231,8 +231,13 @@ process.on("uncaughtException", error => {
 }
 
 async function record(program) {
+  const made = await recordOne(program, program.body);
+  return program.twin ? { ...made, twin: await recordOne(program, program.twin).then(twin => ({ log: twin.log, host: twin.host })) } : made;
+}
+
+async function recordOne(program, text) {
   const run = current = new Run(program.script, Boolean(program.late));
-  const body = `${program.prelude}\n${program.body}\nreturn out;`;
+  const body = `${program.prelude}\n${text}\nreturn out;`;
   let log, failure, settled = false;
   new AsyncFunction("setTimeout", "clearTimeout", body)(run.setTimeout, run.clearTimeout)
     .then(value => { log = value; settled = true; }, error => { failure = error; settled = true; });

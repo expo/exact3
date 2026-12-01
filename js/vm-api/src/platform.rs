@@ -181,12 +181,15 @@ pub enum Operation {
     SocketReceive = 263,
     /// A fetch identity and a mode, sent after the head was delivered.
     /// Mode 0: the completion is every byte of the response body that has
-    /// arrived and not been read, which may be none, or null at its end.
-    /// Mode 1: the rest of the body as text, decoded as UTF-8 with a
-    /// leading byte order mark dropped. Mode 2: the rest of the body as
-    /// bytes. One read is outstanding at a time. A failure completion is
-    /// a transfer that failed mid-body: the read is rejected with a
-    /// `TypeError` and the fetch is over. Any other completion (text
+    /// arrived and not been read, delivered once at least one has, or
+    /// null at its end. Mode 1: the rest of the body as text, decoded as
+    /// UTF-8 with a leading byte order mark dropped. Mode 2: the rest of
+    /// the body as bytes. An empty body is the empty text or no bytes,
+    /// never null. One read is outstanding at a time. A failure
+    /// completion is a transfer that failed mid-body: the read is
+    /// rejected with a `TypeError` and the fetch is over. No bytes in mode
+    /// 0 is read as an empty chunk, and a host that answers each read at
+    /// once that way makes the program spin. Any other completion (text
     /// where bytes are asked or bytes where text is, null in mode 1 or 2,
     /// any other value) is no answer: the module sends `FetchCancel` and
     /// rejects the read with a `TypeError` that names the fault.
@@ -211,8 +214,14 @@ pub enum Operation {
     /// completed once, with null, in place of any completion queued for
     /// it. The reply is undefined, or the failure as text when the
     /// transfer had already failed and no read had been answered with
-    /// it; any other reply is read as undefined. The module sends it once
-    /// a fetch, and not for a fetch that is over.
+    /// it; any other reply is read as undefined. The module sends it at
+    /// most once a fetch and not for a fetch that is over, and a host
+    /// answers a second as the first. The host keeps a transfer until the
+    /// end of its body has been delivered to a read, a failure of it has
+    /// been delivered, or it is cancelled: a cancel can arrive at any
+    /// time before that, also after the last byte has arrived, and a
+    /// body the program neither reads to its end nor cancels stays with
+    /// the host for the session.
     FetchCancel = 266,
 }
 

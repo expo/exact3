@@ -66,7 +66,8 @@ class Headers {
         const key = headerName(name);
         const text = headerValue(value);
         const old = this.#values.get(key);
-        this.#values.set(key, old === undefined ? [text] : [...old, text]);
+        if (old === undefined) this.#values.set(key, [text]);
+        else old.push(text);
     }
     get(name) {
         const values = this.#values.get(headerName(name));
@@ -407,12 +408,14 @@ function describe(input, init) {
         if (unusable(base.content)) {
             throw new TypeError("Cannot construct a Request with a Request object that has already been used.");
         }
-        // The input's body moves to this request and the input is spent.
-        content = base.take();
+        content = base.content;
     }
     if ((method === "GET" || method === "HEAD") && content !== null) {
         throw new TypeError("Request with GET/HEAD method cannot have body.");
     }
+    // The input's body moves to this request, once nothing can refuse
+    // the request, and the input is spent.
+    if (content !== null && base !== null && content === base.content) base.take();
     return { method, url, headers, content, signal };
 }
 

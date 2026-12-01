@@ -44,6 +44,16 @@ const INTENDED: &[(&str, Option<&str>, &str)] = &[
          that read is still waiting at the release and is rejected as one is",
     ),
     (
+        "a later listener",
+        None,
+        "the reference follows a signal by an abort listener, so a listener \
+         added earlier that stops the event keeps the fetch from being \
+         cancelled and a Request's own signal from firing; here both follow \
+         the signal's own steps, which no listener stops. Such a program is \
+         held to the reference's record of its twin, the same program \
+         without the stop, less the listener the stop silences",
+    ),
+    (
         "late in the adding dispatch",
         None,
         "the reference runs a listener added during a dispatch in that \
@@ -174,6 +184,7 @@ fn compare(program: &Json, outcome: &Outcome) -> Result<(), String> {
         return settled(outcome);
     }
     let ours: Vec<String> = serde_json::from_str(&outcome.log).map_err(|e| e.to_string())?;
+    let program = program.get("twin").unwrap_or(program);
     let reference: Vec<&str> = program["log"]
         .as_array()
         .unwrap()
@@ -366,7 +377,7 @@ fn every_program_of_the_family_logs_and_sends_what_the_reference_did() {
         report.push_str(&format!("{}\t{kind}\t{class}\n\t{}\n", list.len(), list[0]));
     }
     assert!(differing.is_empty(), "\n{report}");
-    assert_eq!(results.len(), 456);
+    assert_eq!(results.len(), 480);
 }
 
 /// Runs each program on eight threads, in order.

@@ -115,7 +115,10 @@ class EventTarget {
         const capture = typeof options === "boolean" ? options : Boolean(options?.capture);
         const once = typeof options === "object" && options !== null && Boolean(options.once);
         const signal = typeof options === "object" && options !== null ? options.signal : undefined;
-        if (signal !== undefined && signal !== null && signal.aborted) return;
+        if (signal !== undefined) {
+            if (!isSignal(signal)) throw new TypeError("addEventListener: signal is not an AbortSignal");
+            if (signal.aborted) return;
+        }
         const key = String(type);
         const listeners = this.#listeners ??= new Map();
         let list = listeners.get(key);
@@ -123,7 +126,7 @@ class EventTarget {
         for (const entry of list) if (entry.callback === callback && entry.capture === capture) return;
         const entry = { callback, capture, once, removed: false };
         list.push(entry);
-        if (signal !== undefined && signal !== null) follow(signal, () => this.#remove(key, entry));
+        if (signal !== undefined) follow(signal, () => this.#remove(key, entry));
     }
     removeEventListener(type, callback, options = undefined) {
         const capture = typeof options === "boolean" ? options : Boolean(options?.capture);
@@ -219,7 +222,10 @@ class AbortSignal extends EventTarget {
             throw new TypeError("AbortSignal.timeout takes a whole number of milliseconds");
         }
         const signal = new AbortSignal(MADE);
-        arm(() => abort(signal, new DOMException("The operation was aborted due to timeout", "TimeoutError")), Math.trunc(delay));
+        // A timer holds at most 2^31 - 1 milliseconds: a longer wait is several.
+        const wait = left => left > 0x7fffffff ? arm(() => wait(left - 0x7fffffff), 0x7fffffff)
+            : arm(() => abort(signal, new DOMException("The operation was aborted due to timeout", "TimeoutError")), left);
+        wait(Math.trunc(delay));
         return signal;
     }
     static any(signals) {
@@ -265,9 +271,9 @@ class AbortController {
 }
 
 // What a fetch needs of signals, for the fetch module, which links this
-// one only in a program that names a signal: it follows a signal as a
-// program would, by an abort listener added when the fetch is called.
-const listen = EventTarget.prototype.addEventListener;
+// one only in a program that names a signal. It follows a signal by the
+// signal's own steps, which run before the abort event is dispatched: a
+// listener that stops the event does not stop a fetch being cancelled.
 const aborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted").get;
 const reason = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "reason").get;
 Object.defineProperty(globalThis, Symbol.for("exact:abort"), {
@@ -276,18 +282,10 @@ Object.defineProperty(globalThis, Symbol.for("exact:abort"), {
         isSignal,
         aborted: signal => apply(aborted, signal, []),
         reason: signal => apply(reason, signal, []),
-        listen: (signal, callback) => { apply(listen, signal, ["abort", callback]); },
-        // A signal of its own that fires when `source` does.
-        following: source => {
-            const signal = new AbortSignal(MADE);
-            if (source === null) return signal;
-            if (apply(aborted, source, [])) {
-                abort(signal, apply(reason, source, []));
-            } else {
-                apply(listen, source, ["abort", () => abort(signal, apply(reason, source, []))]);
-            }
-            return signal;
-        },
+        listen: follow,
+        // A signal of its own that fires when `source` does, after the
+        // source's own listeners have heard.
+        following: source => source === null ? new AbortSignal(MADE) : AbortSignal.any([source]),
     }),
 });
 

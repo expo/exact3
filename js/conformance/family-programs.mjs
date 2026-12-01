@@ -478,8 +478,83 @@ function relied(r, index) {
   return { ...program("relied", index, lines, script), ...(late ? { late: true } : {}) };
 }
 
+// Four more, each drawn six ways: an abort listener that stops its event
+// before a fetch or a Request follows the signal; a streamed request body
+// whose source fails after the head; a Request refused when made from
+// another, which keeps its body; and a listener refused for its signal.
+function checked(r, index) {
+  const which = ["stopped", "broken", "kept", "refused"][index % 4];
+  const lines = [], script = [];
+  const reason = pick(r, REASONS);
+  if (which === "kept") {
+    const body = pick(r, [...TEXTS, ...BYTES]);
+    lines.push(`const q = new Request("https://fixture.invalid/k?k=${index}", {method: "POST", body: ${body}});`,
+      pick(r, [`attempt("get from a post", () => new Request(q, {method: "GET"}).method);`, `attempt("head from a post", () => new Request(q, {method: "HEAD"}).method);`,
+        `attempt("forbidden from a post", () => new Request(q, {method: "TRACE"}).method);`, `attempt("option from a post", () => new Request(q, {mode: "no-cors", method: "a b"}).method);`]),
+      `log("kept", q.bodyUsed, q.method);`, `await read("q", q, "${pick(r, READS)}");`,
+      `attempt("spent", () => new Request(q).method);`, `log("after", q.bodyUsed);`);
+    return program("checked", index, lines, script);
+  }
+  if (which === "refused") {
+    const bad = pick(r, [`{}`, `{aborted: true}`, `{aborted: false}`, `"signal"`, `new EventTarget()`]);
+    lines.push(`const t = new EventTarget(); const heard = e => log("heard", e.type);`,
+      `try { t.addEventListener("a", heard, {signal: ${bad}}); log("added"); } catch (e) { log("refused", e.constructor.name); }`,
+      `log("dispatch a", t.dispatchEvent(new Event("a")));`,
+      `try { t.addEventListener("a", heard, {signal: ${pick(r, ["null", "undefined", "new AbortController().signal", "AbortSignal.abort()"])}}); log("added"); } catch (e) { log("refused", e.constructor.name); }`,
+      `log("dispatch a", t.dispatchEvent(new Event("a")));`);
+    return program("checked", index, lines, script);
+  }
+  const chunks = pick(r, CHUNKS.filter(list => list.length > 0));
+  let gap = 1 + int(r, 2);
+  const headGap = gap;
+  script.push({ at: 10 * gap + 5, fetch: 1, head: { status: 200, statusText: "OK", headers: [] } });
+  chunks.forEach(chunk => { gap += 1; script.push({ at: 10 * gap + 5, fetch: 1, chunk }); });
+  gap += 1;
+  script.push({ at: 10 * gap + 5, fetch: 1, end: true });
+  const url = `"https://fixture.invalid/c?k=${index}"`;
+  const taken = pick(r, ["text", "text", "arrayBuffer", "bytes"]);
+  lines.push(`let resp;`);
+  if (which === "stopped") {
+    const when = pick(r, ["head", "head", "body", "body", "request"]);
+    lines.push(`const c = new AbortController();`, `c.signal.addEventListener("abort", e => { e.stopImmediatePropagation(); log("stopped the event"); });`,
+      `c.signal.addEventListener("abort", () => log("a later listener"));`);
+    if (when === "request") lines.push(`const q = new Request(${url}, {signal: c.signal});`,
+      `q.signal.addEventListener("abort", () => log("the request's signal fired", show(q.signal.reason)));`);
+    lines.push(`fetch(${when === "request" ? "q" : `${url}, {signal: c.signal}`}).then(v => { resp = v; log("resolved", v.status); }, e => log("rejected", show(e), e === c.signal.reason));`);
+    const at = when === "body" ? headGap + 1 + int(r, 2) : 1 + int(r, headGap);
+    for (let step = 1; step <= gap + 2; ++step) {
+      lines.push(`await sleep(10); log("step ${step}");`);
+      if (step === headGap + 1) lines.push(`if (resp) read("body", resp, "${taken}"); else log("no response");`);
+      if (step === at) lines.push(`c.abort(${reason}); log("abort returned", c.signal.aborted${when === "request" ? ", q.signal.aborted" : ""});`);
+    }
+  } else {
+    // The source of a streamed request body fails, or ends, after the head.
+    const first = pick(r, ["", "ctl.enqueue(new Uint8Array([1, 2]));"]);
+    lines.push(`let ctl;`, `const up = new ReadableStream({ start(k) { ctl = k; ${first} }, cancel(reason) { log("up cancel", show(reason)); } });`,
+      `fetch(${url}, {method: "POST", body: up, duplex: "half"}).then(v => { resp = v; log("resolved", v.status); }, e => log("rejected", show(e)));`);
+    // The host takes the chunk the source began with, and asks for no other.
+    if (first) script.push({ at: 1, fetch: 1, want: true });
+    const order = pick(r, ["read first", "read first", "break first"]);
+    const at = headGap + 1 + int(r, 2);
+    const act = pick(r, [`ctl.error(new Error("upload broke")); log("broke");`, `ctl.error(new Error("upload broke")); log("broke");`, `ctl.close(); log("closed");`]);
+    for (let step = 1; step <= gap + 3; ++step) {
+      lines.push(`await sleep(10); log("step ${step}");`);
+      if (step !== at) continue;
+      const reading = `if (resp) read("body", resp, "${taken}"); else log("no response");`;
+      lines.push(...(order === "read first" ? [reading, act] : [act, reading]));
+    }
+  }
+  lines.push(`await sleep(10); log("end", resp ? resp.bodyUsed : "none");`);
+  script.sort((a, b) => a.at - b.at);
+  const made = program("checked", index, lines, script);
+  // The reference follows a signal by an abort listener, which the stop
+  // silences. The twin is the same program without the stop: its record
+  // is what a fetch that follows the signal's own steps must give.
+  return which === "stopped" ? { ...made, twin: made.body.replace("e.stopImmediatePropagation(); ", "") } : made;
+}
+
 const FAMILY = [[events, 48, 0x1189], [aborts, 64, 0x2189], [requests, 40, 0x3189], [responses, 64, 0x4189], [fetches, 144, 0x5189], [sockets, 56, 0x6189],
-  [relied, 40, 0x9189]];
+  [relied, 40, 0x9189], [checked, 24, 0xb189]];
 
 export function draw() {
   const programs = [];
