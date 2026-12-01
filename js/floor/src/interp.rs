@@ -686,7 +686,54 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
         O_CALL_METHOD => {
             let f = r!(b!());
             let w1 = *(*pc).add(1);
-            if is_obj(f) && w1 & (1 << 31) != 0 {
+            if is_obj(f) && w1 & (1 << 31) == 0 {
+                // A closure called with a receiver and arguments that are no
+                // window: they are copied above the caller's registers, the
+                // frame the slow path's call would push, with its checks.
+                let p = ptr(f);
+                if kind_of(p) == K_FUN {
+                    let body = *p.add(FUN_BODY) as *const Body;
+                    let own = *ptr((**fp).closure).add(FUN_BODY) as *const Body;
+                    let count = ((w1 >> 16) & 0x7fff) as usize;
+                    let n = (*body).nregs as usize;
+                    let base = (*regs).add((*own).nregs as usize);
+                    if !(*body).keep_args
+                        && !(*own).keep_args
+                        && (C & MEM == 0 || base.add(n + count + 1) <= (*vm).stack_limit)
+                    {
+                        let from = (*regs).add(w1 as u16 as usize);
+                        *base = r!(c!());
+                        let mut i = 0;
+                        while i < count {
+                            *base.add(1 + i) = *from.add(i);
+                            i += 1;
+                        }
+                        let fill = if C & CLEAR != 0 {
+                            n
+                        } else {
+                            (*body).fill as usize
+                        };
+                        let mut i = count + 1;
+                        while i < fill {
+                            *base.add(i) = UNDEF;
+                            i += 1;
+                        }
+                        let frame = (*fp).add(1);
+                        *frame = Frame {
+                            ret_pc: (*pc).add(2),
+                            regs: *regs,
+                            dst: (*regs).add(a!()),
+                            closure: f,
+                            argc: (count + 1) as u64,
+                        };
+                        *fp = frame;
+                        *regs = base;
+                        *pc = (*body).code;
+                        charge!((*body).entry_cost);
+                        return GO;
+                    }
+                }
+            } else if is_obj(f) {
                 let p = ptr(f);
                 if kind_of(p) == K_FUN {
                     let body = *p.add(FUN_BODY) as *const Body;
