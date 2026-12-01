@@ -1254,7 +1254,20 @@ impl Vm {
                 let atom = self.atom(i.to_string().as_bytes());
                 self.get(o, atom)
             }
-            Err(atom) => self.get(o, atom),
+            Err(atom) => {
+                // A plain record's own data slot under a key that names its
+                // atom: the step answers the next read of this shape by it.
+                if is_kind(o, K_OBJ) && !self.is_proxy(o) && is_str(k) && *ptr(k) as u32 != 0 {
+                    if let Some((_, attrs, index)) = self.own(o, atom) {
+                        if attrs & A_ACCESSOR == 0 {
+                            let shape = *ptr(o) as u32;
+                            let code = self.slot_code(ptr(o), index) as u32;
+                            self.probes[probe(shape, atom | KEYED)] = [shape, atom | KEYED, code, 0];
+                        }
+                    }
+                }
+                self.get(o, atom)
+            }
         }
     }
     pub unsafe fn set_elem(&mut self, o: V, k: V, v: V) -> Run<()> {

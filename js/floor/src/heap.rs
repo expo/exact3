@@ -466,6 +466,9 @@ impl Drop for Vm {
 pub const PROBES: usize = 4096;
 /// Marks a table key as a lookup for a store: an own writable slot.
 pub const STORES: u32 = 1 << 31;
+/// Marks a table key as a read by a computed key: a plain record's own
+/// data slot under a text or a symbol that is no index.
+pub const KEYED: u32 = 1 << 30;
 #[inline(always)]
 pub fn probe(shape: u32, atom: u32) -> usize {
     (shape.wrapping_mul(0x9e37_79b1) ^ atom.wrapping_mul(0x85eb_ca6b)) as usize >> 20 & (PROBES - 1)
