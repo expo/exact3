@@ -371,6 +371,9 @@ pub struct Vm {
     /// Recent lookups a shape's own keys answer: shape, key, slot code and
     /// the epoch, for the sites of many shapes.
     pub probes: Box<[[u32; 4]; PROBES]>,
+    /// Reads by a computed key that a prototype's data slot answered: the
+    /// shape and the marked key in one word, the slot, and the epoch.
+    pub far: Box<[[u64; 3]; FAR]>,
     /// Instructions run, by their first word's number, when counting.
     pub ops: Box<[u64; 256]>,
     pub exports: Vec<(String, u32)>,
@@ -472,6 +475,11 @@ pub const STORES: u32 = 1 << 31;
 /// Marks a table key as a read by a computed key: a plain record's own
 /// data slot under a text or a symbol that is no index.
 pub const KEYED: u32 = 1 << 30;
+pub const FAR: usize = 256;
+#[inline(always)]
+pub fn far(shape: u32, key: u32) -> usize {
+    probe(shape, key) & (FAR - 1)
+}
 #[inline(always)]
 pub fn probe(shape: u32, atom: u32) -> usize {
     (shape.wrapping_mul(0x9e37_79b1) ^ atom.wrapping_mul(0x85eb_ca6b)) as usize >> 20 & (PROBES - 1)

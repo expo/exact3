@@ -699,6 +699,13 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
                         };
                         next!(1)
                     }
+                    // Or the prototype's slot noted for them, while no
+                    // prototype has changed and nothing has moved.
+                    let f = *(*vm).far.as_ptr().add(far(shape, key));
+                    if f[0] == shape as u64 | (key as u64) << 32 && f[2] == (*vm).epoch as u64 {
+                        r!(a!()) = *(f[1] as *const V);
+                        next!(1)
+                    }
                 }
             }
             slow!()
