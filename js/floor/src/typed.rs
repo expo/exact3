@@ -29,7 +29,7 @@ const WIDTH: [usize; 11] = [1, 1, 1, 2, 2, 4, 4, 4, 8, 8, 8];
 pub const BIG_KINDS: usize = 9;
 
 /// A BigInt's low 64 bits, two's complement for a negative one.
-unsafe fn big_bits(vm: &Vm, v: V) -> u64 {
+pub(crate) unsafe fn big_bits(vm: &Vm, v: V) -> u64 {
     let b = vm.bytes(v);
     let word = |i: usize| -> u64 {
         b.get(4 + 4 * i..8 + 4 * i)
@@ -43,7 +43,7 @@ unsafe fn big_bits(vm: &Vm, v: V) -> u64 {
     }
 }
 /// The BigInt of a 64-bit element: its sign word, then its limbs.
-unsafe fn big_of(vm: &mut Vm, bits: u64, signed: bool) -> V {
+pub(crate) unsafe fn big_of(vm: &mut Vm, bits: u64, signed: bool) -> V {
     let negative = signed && (bits as i64) < 0;
     let magnitude = if negative { bits.wrapping_neg() } else { bits };
     let mut bytes = (negative as u32).to_le_bytes().to_vec();

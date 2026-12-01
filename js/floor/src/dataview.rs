@@ -187,3 +187,33 @@ parts! {
     get_byte_length, 1;
     get_byte_offset, 2;
 }
+
+macro_rules! big_accessors {
+    ($($get:ident, $set:ident, $signed:literal, $name:literal;)*) => {$(
+        pub unsafe fn $get(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+            let little = vm.truthy(arg(args, argc, 1));
+            let p = place(vm, this, arg(args, argc, 0), 8, concat!("get", $name))?;
+            let mut b = [0u8; 8];
+            std::ptr::copy_nonoverlapping(p, b.as_mut_ptr(), 8);
+            let bits = if little { u64::from_le_bytes(b) } else { u64::from_be_bytes(b) };
+            vm.make_room(8)?;
+            Ok(crate::typed::big_of(vm, bits, $signed))
+        }
+        pub unsafe fn $set(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+            let x = vm.primitive(arg(args, argc, 1), false)?;
+            if !crate::bigints::is_big(x) {
+                return Err(vm.type_error("a BigInt DataView store of a value that is not a BigInt"));
+            }
+            let bits = crate::typed::big_bits(vm, x);
+            let little = vm.truthy(arg(args, argc, 2));
+            let p = place(vm, this, arg(args, argc, 0), 8, concat!("set", $name))?;
+            let b = if little { bits.to_le_bytes() } else { bits.to_be_bytes() };
+            std::ptr::copy_nonoverlapping(b.as_ptr(), p, 8);
+            Ok(UNDEF)
+        }
+    )*};
+}
+big_accessors! {
+    get_big_int64, set_big_int64, true, "BigInt64";
+    get_big_uint64, set_big_uint64, false, "BigUint64";
+}
