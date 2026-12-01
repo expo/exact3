@@ -360,11 +360,44 @@ pub(crate) unsafe fn construct(
             } else {
                 target
             };
+            if vm.bytes(*ptr(target).add(3)) == b"AggregateError" {
+                return Err(vm.leaves_out("constructing the built-in AggregateError is left out"));
+            }
             let proto = vm.get(from, vm.prototype_atom)?;
+            vm.scratch.push(proto);
+            let room = vm.make_room(16);
+            let proto = vm.scratch.pop().unwrap();
+            room?;
             let shape = vm.root_shape(proto, K_OBJ, 4);
             let o = vm.new_object(shape);
-            let message = vm.atom(b"message");
-            vm.add(o, message, A_HIDDEN, arg(args, argc, 2));
+            // The message, as text, only where one is given; the cause only
+            // where the options have one.
+            let at = vm.scratch.len();
+            vm.scratch.push(o);
+            let out = (|| -> Run<()> {
+                let message = arg(args, argc, 2);
+                if message != UNDEF {
+                    let text = vm.to_text(message)?;
+                    vm.make_room(16 + text.len() / 8)?;
+                    let m = vm.new_string(&text);
+                    let a = vm.atom(b"message");
+                    vm.add(vm.scratch[at], a, A_HIDDEN, m);
+                }
+                let options = arg(args, argc, 3);
+                let cause = vm.atom(b"cause");
+                if is_obj(options) && vm.has(options, vm.atom_values[cause as usize])? {
+                    let c = vm.get(arg(args, argc, 3), cause)?;
+                    vm.scratch.push(c);
+                    let room = vm.make_room(16);
+                    let c = vm.scratch.pop().unwrap();
+                    room?;
+                    vm.add(vm.scratch[at], cause, A_HIDDEN, c);
+                }
+                Ok(())
+            })();
+            let o = vm.scratch[at];
+            vm.scratch.truncate(at);
+            out?;
             *dst = o;
             return Ok(ret);
         }

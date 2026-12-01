@@ -729,6 +729,14 @@ impl Vm {
                 // A built-in that answers without a frame continues into
                 // the block after the call, whose charge the call holds.
                 let after = (*ret.sub(1) >> 32) as u32;
+                if id == native::N_ERROR {
+                    // An error class called is the class constructed.
+                    let mut all = vec![f, f];
+                    all.extend_from_slice(std::slice::from_raw_parts(args, argc));
+                    *dst = self.construct_nested(&all)?;
+                    self.block_charge(after);
+                    return Ok(ret);
+                }
                 if id == native::N_MATH {
                     *dst = crate::members::math(self, *p.add(3), args, argc)?;
                     self.block_charge(after);
