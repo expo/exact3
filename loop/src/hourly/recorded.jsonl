@@ -1155,7 +1155,7 @@
 {"command":"cargo test -p exact-sync-device --test fillcheck","seconds":5.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-partition-writer -- --ignored the_writers_work_is_bounded_and_equal_at_1000_and_8000_rows the_writers_work_on_the_native_store_is_bounded_and_equal the_workers_work_is_bounded_and_equal_at_1000_and_8000_rows untended_store a_bulk_edit_refused_busy seeded_a_bulk_edit_answered_busy","seconds":60.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sync-transport","seconds":0.200,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test --locked -p exact-js-vm --lib words_differential::many_drawn_programs_compute_the_pinned_readings -- --ignored --exact","seconds":2391.9,"build_seconds":0.0,"evidence":"measured"}
+{"command":"cargo test --locked -p exact-js-vm --lib words_differential::many_drawn_programs_compute_the_pinned_readings -- --ignored --exact","seconds":1626.1,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test --locked --release -p exact-js-vm --lib words_differential -- --include-ignored","seconds":162.2,"build_seconds":0.0,"evidence":"measured"}
 {"command":"env CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo test --locked --release -p exact-js-vm --lib words_differential::a_long_run","seconds":14.3,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-rigid-source","seconds":1.07,"build_seconds":0.0,"evidence":"apportioned"}

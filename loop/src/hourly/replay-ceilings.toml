@@ -227,6 +227,7 @@ grow = [
   [1, "The rigid source boundary's tests build in the shared build directory."],
   [1, "The planar and spatial source ground judge builds in the shared game build directory."],
   [1, "The wide terrain draw builds its planar and spatial tests in the shared game build directory."],
+  [1, "The words' level-zero table row compiles the engine's tests unoptimized in the shared build directory."],
 ]
 
 [measured_seconds]
