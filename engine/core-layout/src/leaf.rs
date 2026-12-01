@@ -42,6 +42,9 @@ impl CoreLeaf {
 }
 
 impl MeasureLeaf for CoreLeaf {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let u = LayoutUnit::from_raw;
         match self.kind {

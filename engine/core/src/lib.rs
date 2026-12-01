@@ -570,9 +570,9 @@ impl CoreSession {
                 #[cfg(debug_assertions)]
                 &mut self.counters,
             )?;
-            reader.set(
+            let new = reader.set(
                 id.slot,
-                new.clone(),
+                new,
                 #[cfg(debug_assertions)]
                 &mut self.counters,
             )?;

@@ -86,10 +86,32 @@ impl CoreSession {
         }
         Ok(false)
     }
-    pub(crate) fn append_child(&mut self, p: SlotId, id: SlotId) -> Result<(), CoreFault> {
+    pub(crate) fn insert_child(
+        &mut self,
+        p: SlotId,
+        id: SlotId,
+        before: Option<SlotId>,
+    ) -> Result<(), CoreFault> {
         self.scratch.journal.before_keyed(&self.keyed)?;
         let order = self.keyed.children(p);
-        let index = order.insert_in_turn(order.len(), id, 1)?;
+        let at = match before {
+            Some(anchor) => order.rank_logical(anchor)?,
+            None => order.len(),
+        };
+        let index = order.insert_in_turn(at, id, 1)?;
+        // Mount appended the physical box. Only a following rendered sibling
+        // changes its placement; a trailing zero-width site is already in place.
+        if index + 1 < order.rendered_len() {
+            let next = order.select_rendered(index + 1)?.0;
+            self.layout.place_before(
+                id,
+                p,
+                Some(next),
+                None,
+                &mut self.scratch.journal,
+                &mut self.layout_links.driver,
+            )?;
+        }
         self.stage_children(
             p,
             [SpliceEdit::Replace {

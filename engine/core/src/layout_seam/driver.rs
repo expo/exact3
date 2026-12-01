@@ -106,6 +106,8 @@ pub struct DriverStats {
     pub full_roots: u64,
     pub short_circuits: u64,
     pub child_questions: u64,
+    #[cfg(debug_assertions)]
+    pub measured_leaf_questions: u64,
     pub host_measurements: u64,
 }
 

@@ -253,6 +253,7 @@ impl SolverFrame for DropExclusion {
         };
         self.0.step(
             &mut StepContext {
+                prior: None,
                 tree: &view,
                 ..*ctx
             },

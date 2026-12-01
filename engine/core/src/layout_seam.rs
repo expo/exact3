@@ -266,6 +266,8 @@ pub struct LayoutCounters {
     pub host_measurements: u64,
     /// Questions the delegated solver asked its children's solvers.
     pub solver_questions: u64,
+    #[cfg(debug_assertions)]
+    pub measured_leaf_questions: u64,
 }
 /// A committed scroll container's inner clip and furthest vertical offset in pixels.
 pub struct ScrollPort {
@@ -858,6 +860,7 @@ impl LayoutSeam {
             self.counters.boundary_short_circuits += stats.short_circuits;
             self.counters.child_visits += stats.child_questions;
             self.counters.solver_questions += stats.child_questions;
+            self.counters.measured_leaf_questions += stats.measured_leaf_questions;
             self.counters.host_measurements += stats.host_measurements;
         }
         #[cfg(not(debug_assertions))]

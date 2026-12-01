@@ -14,7 +14,7 @@ use alloc::rc::Rc;
 use alloc::{string::String, vec::Vec};
 #[cfg(debug_assertions)]
 use core::cell::Cell;
-use core::fmt;
+use core::{cell::RefCell, fmt};
 
 #[derive(Clone)]
 pub struct Text(pub(crate) Handle<String>);
@@ -448,13 +448,18 @@ impl ReaderProjection {
         slot: u32,
         node: Option<TextNode>,
         #[cfg(debug_assertions)] counts: &mut CoreCounters,
-    ) -> Result<(), CoreFault> {
-        self.nodes.set(
+    ) -> Result<Option<Handle<TextNode>>, CoreFault> {
+        if slot >= SLOT_LIMIT {
+            return Err(CoreFault::OutOfBounds);
+        }
+        let row = node.map(|n| self.nodes.values.put(n)).transpose()?;
+        self.nodes.set_handle(
             slot,
-            node,
+            row.clone(),
             #[cfg(debug_assertions)]
             counts,
-        )
+        )?;
+        Ok(row)
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -470,14 +475,34 @@ impl NodeEdit {
             Self::Removed(id) => *id,
         }
     }
-    // Tag, slot and generation, optional length-prefixed UTF-8 and optional root splice index.
+}
+#[derive(Clone)]
+enum StoredEdit {
+    Created(Handle<TextNode>),
+    Updated(Handle<TextNode>),
+    Removed(SlotId),
+}
+impl StoredEdit {
+    fn id(&self) -> SlotId {
+        match self {
+            Self::Created(n) | Self::Updated(n) => n.read(|n| n.id),
+            Self::Removed(id) => *id,
+        }
+    }
+    fn unpack(self) -> NodeEdit {
+        match self {
+            Self::Created(n) => NodeEdit::Created(n.read(Clone::clone)),
+            Self::Updated(n) => NodeEdit::Updated(n.read(Clone::clone)),
+            Self::Removed(id) => NodeEdit::Removed(id),
+        }
+    }
     fn encoded_len(&self) -> usize {
         match self {
-            Self::Created(n) => {
-                17 + n.text.len() + n.properties.bytes() + n.layout.map_or(0, |l| l.wire_size())
-            }
-            Self::Updated(n) => {
-                13 + n.text.len() + n.properties.bytes() + n.layout.map_or(0, |l| l.wire_size())
+            Self::Created(n) | Self::Updated(n) => {
+                13 + usize::from(matches!(self, Self::Created(_))) * 4
+                    + n.read(|n| {
+                        n.text.len() + n.properties.bytes() + n.layout.map_or(0, |l| l.wire_size())
+                    })
             }
             Self::Removed(_) => 13,
         }
@@ -496,7 +521,10 @@ pub(crate) struct SpliceBatch {
 }
 #[derive(Clone)]
 struct EditRecord {
-    edit: NodeEdit,
+    /// Retained only while this update can still compose with a later turn.
+    /// Freezing releases it before the revision leaves the session.
+    original: RefCell<Option<Handle<TextNode>>>,
+    edit: StoredEdit,
     directed: bool,
     promoted: bool,
     /// Which of a border and scroll bounds follow the record's layout, and in
@@ -509,70 +537,30 @@ impl EditRecord {
         self.edit.encoded_len()
             + Extended::wire_size(self.extended & 3)
             + usize::from(self.promoted) * 4
-            - usize::from(self.directed && !matches!(self.edit, NodeEdit::Updated(_))) * 4
+            - usize::from(self.directed && !matches!(self.edit, StoredEdit::Updated(_))) * 4
     }
 }
-// One updated row needs no directory. Larger suffixes use the reader's
-// existing page pool and retain only the rows that have an unpublished update.
-#[derive(Clone, Default)]
-enum Originals {
-    #[default]
-    Empty,
-    One(u32, Handle<TextNode>),
-    Many(Link<TextNode>),
-}
-impl Originals {
-    fn get(&self, slot: u32, nodes: &Tree<TextNode>) -> Option<Handle<TextNode>> {
-        match self {
-            Self::Empty => None,
-            Self::One(at, row) => (*at == slot).then(|| row.clone()),
-            Self::Many(root) => {
-                let mut rows = nodes.empty_like();
-                rows.root = Some(root.clone());
-                rows.at(slot, Clone::clone)
-            }
-        }
-    }
-    fn set(
-        &mut self,
-        slot: u32,
-        row: Option<Handle<TextNode>>,
-        nodes: &Tree<TextNode>,
-        #[cfg(debug_assertions)] counts: &mut CoreCounters,
-    ) -> Result<(), CoreFault> {
-        let mut rows = nodes.empty_like();
-        match self {
-            Self::Empty => {
-                if let Some(row) = row {
-                    *self = Self::One(slot, row);
+impl Link<EditRecord> {
+    fn release_originals(&self) {
+        self.page.read(|page| match page {
+            Page::Branch(links) => {
+                for link in links.iter().flatten() {
+                    link.release_originals();
                 }
-                return Ok(());
             }
-            Self::One(at, _) if *at == slot => {
-                *self = Self::Empty;
-                return Ok(());
+            Page::Leaf { rows, .. } => {
+                for row in rows.iter().flatten() {
+                    row.read(|r| drop(r.original.take()));
+                }
             }
-            Self::One(at, first) => rows.set_handle(
-                *at,
-                Some(first.clone()),
-                #[cfg(debug_assertions)]
-                counts,
-            )?,
-            Self::Many(root) => rows.root = Some(root.clone()),
-        }
-        rows.set_handle(
-            slot,
-            row,
-            #[cfg(debug_assertions)]
-            counts,
-        )?;
-        *self = rows.root.map_or(Self::Empty, Self::Many);
-        Ok(())
+        })
     }
 }
 #[derive(Clone, Default)]
 pub(crate) struct Pending {
-    originals: Originals,
+    updates: u32,
+    /// XOR of the updated slots, naming the remaining original when only one stands.
+    updated_slots: u32,
     edits: Tree<EditRecord>,
     children: Option<Tree<PendingSplices>>,
     bytes: usize,
@@ -583,7 +571,8 @@ impl Pending {
     }
     pub fn empty_like(&self) -> Self {
         Self {
-            originals: Originals::Empty,
+            updates: 0,
+            updated_slots: 0,
             edits: Tree {
                 pool: self.edits.pool.clone(),
                 values: self.edits.values.clone(),
@@ -640,7 +629,7 @@ impl Pending {
         &mut self,
         base: &ReaderProjection,
         id: SlotId,
-        new: Option<TextNode>,
+        new: Option<Handle<TextNode>>,
         extended: Option<Extended>,
         directed: bool,
         #[cfg(debug_assertions)] counts: &mut CoreCounters,
@@ -648,10 +637,9 @@ impl Pending {
         let previous = self.edits.get(id.slot);
         let was_update = previous
             .as_ref()
-            .is_some_and(|r| matches!(r.edit, NodeEdit::Updated(_)));
+            .is_some_and(|r| matches!(r.edit, StoredEdit::Updated(_)));
         let original = match &previous {
-            Some(_) if was_update => self.originals.get(id.slot, &base.nodes),
-            Some(_) => None,
+            Some(r) => r.original.borrow().clone(),
             None => base.nodes.at(id.slot, Clone::clone),
         };
         // A row's border and scroll bounds are known exactly at its first edit; past it the
@@ -676,27 +664,22 @@ impl Pending {
         let directed = directed || (old_directed && new.is_none());
         let edit = match (old, new) {
             (None, None) => None,
-            (Some(old), None) => Some(NodeEdit::Removed(old.id)),
-            (None, Some(new)) => Some(NodeEdit::Created(new)),
+            (Some(old), None) => Some(StoredEdit::Removed(old.id)),
+            (None, Some(new)) => Some(StoredEdit::Created(new)),
             (Some(old), Some(new))
-                if old != new || original_extended != extended || had && previous.is_some() =>
+                if new.read(|n| n != &old)
+                    || original_extended != extended
+                    || had && previous.is_some() =>
             {
-                Some(NodeEdit::Updated(new))
+                Some(StoredEdit::Updated(new))
             }
             _ => None,
         };
-        let is_update = matches!(edit, Some(NodeEdit::Updated(_)));
-        if is_update != was_update {
-            self.originals.set(
-                id.slot,
-                if is_update { original } else { None },
-                &base.nodes,
-                #[cfg(debug_assertions)]
-                counts,
-            )?;
-        }
+        let is_update = matches!(edit, Some(StoredEdit::Updated(_)));
         let extended = match &edit {
-            Some(NodeEdit::Created(n) | NodeEdit::Updated(n)) if n.layout.is_some() => {
+            Some(StoredEdit::Created(n) | StoredEdit::Updated(n))
+                if n.read(|n| n.layout.is_some()) =>
+            {
                 extended.map_or(0, |e| e.bits())
             }
             _ => 0,
@@ -706,6 +689,7 @@ impl Pending {
             0
         };
         let edit = edit.map(|edit| EditRecord {
+            original: RefCell::new(original.filter(|_| is_update)),
             edit,
             directed,
             promoted,
@@ -720,6 +704,10 @@ impl Pending {
             #[cfg(debug_assertions)]
             counts,
         )?;
+        if is_update != was_update {
+            self.updates = self.updates - u32::from(was_update) + u32::from(is_update);
+            self.updated_slots ^= id.slot;
+        }
         self.bytes = bytes;
         Ok(())
     }
@@ -752,6 +740,7 @@ impl SceneDelta {
                 promoted,
                 ..
             } = self.pending.edits.select(i)?;
+            let edit = edit.unpack();
             let id = edit.id();
             let splice = match edit {
                 _ if directed => None,
@@ -988,7 +977,7 @@ impl Scene {
     pub fn visible(&self, id: SlotId) -> bool {
         // A removed published slot cannot be live again until its removal is acknowledged.
         match self.pending.edits.get(id.slot) {
-            Some(r) => r.edit.id() == id && !matches!(r.edit, NodeEdit::Created(_)),
+            Some(r) => r.edit.id() == id && !matches!(r.edit, StoredEdit::Created(_)),
             None => self.reader.get(id).is_some(),
         }
     }
@@ -1001,7 +990,17 @@ impl Scene {
         }
         let empty = self.pending.empty_like();
         let mut pending = core::mem::replace(&mut self.pending, empty);
-        pending.originals = Originals::Empty;
+        match pending.updates {
+            0 => (),
+            1 => {
+                pending.edits.at(pending.updated_slots, |row| {
+                    row.read(|r| drop(r.original.take()))
+                });
+            }
+            _ => pending.edits.root.as_ref().unwrap().release_originals(),
+        }
+        pending.updates = 0;
+        pending.updated_slots = 0;
         #[cfg(debug_assertions)]
         {
             counts.published_bytes += pending.bytes as u64;
@@ -1049,10 +1048,10 @@ impl crate::CoreSession {
         for i in 0..pending.edits.len() {
             match pending.edits.select(i)? {
                 EditRecord {
-                    edit: NodeEdit::Updated(node),
+                    edit: StoredEdit::Updated(node),
                     promoted: false,
                     ..
-                } => updates.push(node),
+                } => updates.push(node.read(Clone::clone)),
                 _ => return None,
             }
         }
@@ -1074,10 +1073,10 @@ impl crate::CoreSession {
             } = pending.edits.select(i)?;
             match edit {
                 _ if promoted => return None,
-                NodeEdit::Updated(node) => change.updated.push(node),
-                NodeEdit::Created(node) if directed => change.created.push(node.id),
-                NodeEdit::Removed(id) if directed => change.removed.push(id),
-                NodeEdit::Created(_) | NodeEdit::Removed(_) => return None,
+                StoredEdit::Updated(node) => change.updated.push(node.read(Clone::clone)),
+                StoredEdit::Created(node) if directed => change.created.push(node.read(|n| n.id)),
+                StoredEdit::Removed(id) if directed => change.removed.push(id),
+                StoredEdit::Created(_) | StoredEdit::Removed(_) => return None,
             }
         }
         let created = |id: SlotId| {
@@ -1085,7 +1084,7 @@ impl crate::CoreSession {
             matches!(
                 edit,
                 Some(EditRecord {
-                    edit: NodeEdit::Created(_),
+                    edit: StoredEdit::Created(_),
                     ..
                 })
             )
@@ -1138,12 +1137,16 @@ mod tests {
             .unwrap();
         session.turn(|t| t.set_text(a, "a")).unwrap();
         let pending = &session.scene.pending;
-        let nodes = &session.scene.reader.nodes;
-        assert!(pending.originals.get(a.slot, nodes).is_none());
-        assert!(pending.originals.get(b.slot, nodes).is_some());
+        let holds = |p: &Pending, id: SlotId| {
+            p.edits
+                .get(id.slot)
+                .is_some_and(|r| r.original.into_inner().is_some())
+        };
+        assert!(!holds(pending, a));
+        assert!(holds(pending, b));
         let update = session.take_revision().unwrap();
-        assert!(matches!(update.delta.pending.originals, Originals::Empty));
-        assert!(matches!(session.scene.pending.originals, Originals::Empty));
+        assert!(!holds(&update.delta.pending, b));
+        assert!(!holds(&session.scene.pending, b));
         assert_eq!(update.delta.records().count(), 1);
     }
 }

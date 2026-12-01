@@ -132,6 +132,7 @@ fn run_frame(
     };
     let mut frame = GridFrame::new(&kind);
     let mut ctx = StepContext {
+        prior: None,
         tree,
         arena,
         node: root,
@@ -158,6 +159,7 @@ fn run_frame(
                     QuestionKind::Intrinsic(_) => None,
                 };
                 let mut context = StepContext {
+                    prior: None,
                     node: question.node,
                     key,
                     child: None,
@@ -1134,6 +1136,7 @@ fn assert_grid_refusal(tree: SimpleTree, root: NodeKey, expected: LayoutRefusal)
     let key = arena.intern_space(&space, tree.deps(root));
     let mut frame = GridFrame::new(&QuestionKind::Layout(space));
     let mut context = StepContext {
+        prior: None,
         tree: &tree,
         arena: &arena,
         node: root,

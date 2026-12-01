@@ -1,0 +1,13 @@
+# test: exact-core-cost column_edits resuming_a_column_one_list_length_early_is_refused
+# expect: tail insert LayoutCounters
+--- a/layout/api/src/incremental/children.rs
++++ b/layout/api/src/incremental/children.rs
+@@ -79,7 +79,7 @@
+             return None;
+         }
+         let len = self.tree.children(node).len();
+-        let first = mark.first.min(len);
++        let first = 0;
+         let end = mark.end.min(len);
+         let old = self.state.arena.get(mark.fragment);
+         let mut updates = Vec::new();

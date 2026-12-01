@@ -1,0 +1,12 @@
+# test: exact-core-layout rollback columns::drawn_column_edits_match_fresh
+# expect: shortest failing subsequence
+--- a/layout/api/src/incremental/children.rs
++++ b/layout/api/src/incremental/children.rs
+@@ -73,7 +73,6 @@
+         let obs = self.state.observed.get(&node)?;
+         if obs.accepted != Some(mark.fragment)
+             || obs.run_serial != mark.serial
+-            || self.state.arena.get(mark.fragment).key.0 != space
+             || mark.first == usize::MAX
+         {
+             return None;

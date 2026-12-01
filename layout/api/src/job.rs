@@ -224,6 +224,12 @@ impl From<UnitDiagnostic> for FrameStep {
     }
 }
 pub trait SolverFrame {
+    /// Keep a finished layout only when each direct child's offer is independent.
+    fn finished_children(&self, _: CompletedChildren<'_>) {}
+    /// Prepare a run from that layout under the same constraint space.
+    fn resume(&mut self, _: &SavedChildren<'_>) -> bool {
+        false
+    }
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep;
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,6 +240,7 @@ pub enum ShapeFailure {
 }
 pub type ShapeResult = Result<Rc<ShapedRun>, ShapeFailure>;
 pub struct StepContext<'a> {
+    pub prior: Option<ChildAnswers<'a>>,
     pub tree: &'a dyn LayoutTree,
     pub arena: &'a FragmentArena,
     pub node: NodeKey,
@@ -346,6 +353,7 @@ pub(crate) struct JobState {
     /// For each node above a patched boundary, how many lie below it.
     pub(crate) patched_above: HashMap<NodeKey, u32>,
     pub(crate) txn: crate::incremental::TxnState,
+    pub(crate) bookmarks: HashMap<NodeKey, crate::incremental::Bookmark>,
     pub(crate) pass_serial: u64,
     pub(crate) last_root_run_serial: u64,
     pub(crate) current: Option<Work>,
@@ -543,7 +551,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         }
         let frame = self.registry.frame(&self.tree, &q);
         match frame {
-            Ok(solver) => {
+            Ok(mut solver) => {
                 self.state
                     .caches
                     .entry(q.node)
@@ -551,11 +559,19 @@ impl<T: LayoutTree> LayoutJob<T> {
                 let run_serial = if work.record_observations
                     && matches!(input, CacheInput::Box(CacheKind::Layout, _, _))
                 {
-                    self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
-                    self.state.pass_serial
+                    let CacheInput::Box(_, space, _) = input else {
+                        unreachable!()
+                    };
+                    self.resume_children(&mut *solver, q.node, space)
+                        .unwrap_or_else(|| {
+                            self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
+                            self.state.pass_serial
+                        })
                 } else {
                     0
                 };
+                self.state.bookmarks.remove(&q.node);
+                self.state.txn.isolated.remove(&q.node);
                 work.stack.push(ActiveFrame {
                     solver_id: q.solver,
                     node: q.node,
@@ -592,6 +608,7 @@ impl<T: LayoutTree> LayoutJob<T> {
     /// }
     /// ```
     pub fn write(&mut self, edit: impl FnOnce(&mut T) + 'static) -> WriteDisposition {
+        self.state.bookmarks.clear();
         if self.tree.mutations().is_none() {
             return WriteDisposition::ReadOnly;
         }
@@ -777,6 +794,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                 _ => None,
             };
             let mut ctx = StepContext {
+                prior: None,
                 tree: &self.tree,
                 arena: &self.state.arena,
                 node: frame.node,

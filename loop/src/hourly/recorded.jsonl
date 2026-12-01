@@ -1147,6 +1147,7 @@
 {"command":"prepare: bun game/scripts/optimizer.mjs --install\ncheck: bun game/fixtures/lantern-isle/web/check.mjs","seconds":25.572,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sync-writer -- --ignored --test-threads=1","seconds":30.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sync-writer","seconds":2.019,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-core-cost --test counted --test column_edits -- --include-ignored --nocapture --test-threads=1","seconds":56.97,"build_seconds":0.47,"evidence":"measured"}
 {"command":"cargo test --offline --manifest-path game/Cargo.toml -p exact-game-arena-shooter","seconds":1.323,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"prepare: cargo build --offline --release --manifest-path game/Cargo.toml -p exact-game-arena-shooter --example arena_pins_wasm --target wasm32-unknown-unknown\ncheck: bun game/fixtures/arena-shooter/tests/wasm-pins.mjs \"${CARGO_TARGET_DIR:-game/target}/wasm32-unknown-unknown/release/examples/arena_pins_wasm.wasm\"","seconds":0.39,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sync-door -- --test-threads=1","seconds":20.0,"build_seconds":0.0,"evidence":"apportioned"}

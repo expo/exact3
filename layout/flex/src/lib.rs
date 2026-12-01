@@ -8,6 +8,7 @@ mod geometry;
 mod intrinsic;
 mod item;
 mod layout;
+mod resume;
 
 use exact_layout::*;
 pub use fast_path::{diagnose_fast_path_exit, FastPathExitReason};
@@ -21,6 +22,7 @@ enum State {
 pub struct FlexFrame {
     state: State,
     enable_fast: bool,
+    resume: Option<resume::Resume>,
 }
 
 impl FlexFrame {
@@ -28,11 +30,26 @@ impl FlexFrame {
         Self {
             state: State::Initial(kind.clone()),
             enable_fast,
+            resume: None,
         }
     }
 }
 
 impl SolverFrame for FlexFrame {
+    fn finished_children(&self, run: CompletedChildren<'_>) {
+        if matches!(&self.state, State::Layout(f) if f.independent) {
+            run.keep();
+        }
+    }
+    fn resume(&mut self, saved: &SavedChildren<'_>) -> bool {
+        let State::Initial(QuestionKind::Layout(space)) = &self.state else {
+            return false;
+        };
+        self.resume = saved
+            .placements()
+            .and_then(|ctx| resume::Resume::new(ctx, space));
+        self.resume.is_some()
+    }
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
         if !budget.charge(1) {
             return FrameStep::Continue;
@@ -62,8 +79,14 @@ impl SolverFrame for FlexFrame {
                 }
                 let initialized = match kind {
                     QuestionKind::Layout(space) | QuestionKind::Measure(space) => {
-                        layout::Layout::new(ctx.node, space.clone(), ctx, self.enable_fast)
-                            .map(|frame| State::Layout(Box::new(frame)))
+                        layout::Layout::new(ctx.node, space.clone(), ctx, self.enable_fast).map(
+                            |mut frame| {
+                                if let Some(resume) = self.resume.take() {
+                                    frame.resume(resume);
+                                }
+                                State::Layout(Box::new(frame))
+                            },
+                        )
                     }
                     QuestionKind::Intrinsic(input) => {
                         intrinsic::Intrinsic::new(ctx.node, *input, ctx)
@@ -86,7 +109,8 @@ impl SolverFrame for FlexFrame {
                 );
                 #[cfg(debug_assertions)]
                 {
-                    budget.layout_work.scroll_rectangles += frame.scroll_visits() - before;
+                    budget.layout_work.scroll_rectangles +=
+                        frame.scroll_visits().saturating_sub(before);
                 }
                 step
             }

@@ -65,6 +65,7 @@ fn ask(
             _ => None,
         };
         let mut ctx = StepContext {
+            prior: None,
             tree,
             arena,
             node: q.node,

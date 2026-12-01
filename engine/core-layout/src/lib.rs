@@ -894,18 +894,19 @@ impl LayoutDriver for CoreLayoutDriver {
             return Err(CoreFault::StaleSlot);
         };
         let children = self.job.tree().children(parent_key);
-        let old_idx = children
-            .iter()
-            .position(|&c| c == key)
-            .ok_or(CoreFault::StaleBase)?;
+        let index = |key| {
+            self.job
+                .tree()
+                .child_index(key)
+                .filter(|&i| children.get(i) == Some(&key))
+                .ok_or(CoreFault::StaleBase)
+        };
+        let old_idx = index(key)?;
         let post_removal_idx = match before {
             None => children.len() - 1,
             Some(b) => {
                 let b_key = self.key_of(b).ok_or(CoreFault::StaleBase)?;
-                let b_idx = children
-                    .iter()
-                    .position(|&c| c == b_key)
-                    .ok_or(CoreFault::StaleBase)?;
+                let b_idx = index(b_key)?;
                 if b_idx > old_idx {
                     b_idx - 1
                 } else {
@@ -1244,6 +1245,8 @@ impl LayoutDriver for CoreLayoutDriver {
             full_roots: u64::from(res.full_roots),
             short_circuits: u64::from(res.short_circuits),
             child_questions: u64::from(res.child_questions),
+            #[cfg(debug_assertions)]
+            measured_leaf_questions: u64::from(res.measured_leaf_questions),
             host_measurements: self.asked.get(),
         })
     }

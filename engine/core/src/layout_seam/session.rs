@@ -158,6 +158,17 @@ impl Turn<'_> {
         space: Constraints,
         site: StyleSite,
     ) -> Result<SlotId, CoreFault> {
+        self.layout_node_before(text, parent, kind, space, site, None)
+    }
+    pub(crate) fn layout_node_before(
+        &mut self,
+        text: &str,
+        parent: Option<SlotId>,
+        kind: LayoutKind,
+        space: Constraints,
+        site: StyleSite,
+        before: Option<SlotId>,
+    ) -> Result<SlotId, CoreFault> {
         let id = self.create_text(text)?;
         self.stage(|s| {
             let Some(Write::Create(_, text_val)) = s.scratch.writes.last() else {
@@ -194,7 +205,7 @@ impl Turn<'_> {
                 &mut s.layout_links.driver,
             )?;
             if let Some(p) = parent {
-                s.append_child(p, id)?;
+                s.insert_child(p, id, before)?;
             }
             Ok(id)
         })

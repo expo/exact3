@@ -21,8 +21,8 @@ impl SimpleTree {
             let leaf = leaf.map(|source| source.map(|s| std::rc::Rc::as_ptr(s).cast::<()>()));
             let _ = writeln!(
                 out,
-                " parent {:?} children {:?} epoch {:?} deps {:?} unsupported {} leaf {leaf:?} text {:?} limit {:?}\n  {:?}\n  {:?}",
-                n.parent, n.children, n.epoch, n.deps, n.unsupported_boxes, n.text,
+                " parent {:?} ordinal {:?} children {:?} epoch {:?} deps {:?} unsupported {} leaf {leaf:?} text {:?} limit {:?}\n  {:?}\n  {:?}",
+                n.parent, self.child_index(key), n.children, n.epoch, n.deps, n.unsupported_boxes, n.text,
                 n.paragraph_limit, n.style, n.text_style,
             );
         }

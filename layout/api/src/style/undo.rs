@@ -48,7 +48,7 @@ impl SimpleTree {
     /// turn gave it, with what it counted there, and leave it a root again.
     pub(crate) fn undo_adoption(&mut self, k: NodeKey) {
         let Some(p) = self.parent(k) else { return };
-        self.node_mut(p).children.retain(|&child| child != k);
+        self.detach_at(p, k);
         self.adjust_unsupported(Some(p), self.unsupported_boxes(k), 0);
         self.adjust_keywords(Some(p), self.node(k).keyword_uses(), KeywordUses::default());
         self.adjust(Some(p), *self.deps(k), SubtreeDeps::default());
@@ -70,12 +70,7 @@ impl SimpleTree {
     /// without advancing generation.
     pub(crate) fn undo_insert(&mut self, k: NodeKey, grew_slots: bool) {
         if let Some(p) = self.parent(k) {
-            let children = &mut self.node_mut(p).children;
-            if children.last() == Some(&k) {
-                children.pop();
-            } else {
-                children.retain(|&c| c != k);
-            }
+            self.detach_at(p, k);
             self.adjust_unsupported(Some(p), self.unsupported_boxes(k), 0);
             self.adjust_keywords(Some(p), self.node(k).keyword_uses(), KeywordUses::default());
             self.adjust(Some(p), *self.deps(k), SubtreeDeps::default());
@@ -91,6 +86,9 @@ impl SimpleTree {
             self.free.push(k.index);
         }
     }
+    pub(crate) fn slot_count(&self) -> usize {
+        self.slots.len()
+    }
     pub(crate) fn will_grow_slots(&self) -> bool {
         self.free.is_empty()
     }
@@ -102,15 +100,10 @@ impl SimpleTree {
         save_leaf: bool,
     ) -> RemovedNode {
         let parent = self.parent(k);
-        let index = parent.map(|p| {
-            self.children(p)
-                .iter()
-                .position(|&c| c == k)
-                .expect("child in parent")
-        });
+        let index = self.child_index(k);
         let parent_epoch = parent.map(|p| self.epoch(p));
         if let Some(p) = parent {
-            self.node_mut(p).children.remove(index.unwrap());
+            self.detach_at(p, k);
             self.adjust_unsupported(Some(p), self.unsupported_boxes(k), 0);
             self.adjust_keywords(Some(p), self.node(k).keyword_uses(), KeywordUses::default());
             self.adjust_crossed(Some(p), *self.deps(k), SubtreeDeps::default(), crossed);
@@ -167,13 +160,14 @@ impl SimpleTree {
         if let Some(table) = &mut self.leaves {
             table.restore(removed.key, removed.has_leaf);
         }
-        for (c, epoch) in removed.child_epochs {
+        for (i, (c, epoch)) in removed.child_epochs.into_iter().enumerate() {
+            self.node_mut(c).ordinal = i as u32;
             let child = self.node_mut(c);
             child.parent = Some(removed.key);
             child.epoch = epoch;
         }
         if let (Some(p), Some(idx)) = (removed.parent, removed.index) {
-            self.node_mut(p).children.insert(idx, removed.key);
+            self.insert_at(p, idx, removed.key);
             self.adjust_unsupported(Some(p), 0, vert);
             self.adjust_keywords(Some(p), KeywordUses::default(), keywords);
             self.adjust(Some(p), SubtreeDeps::default(), deps);
@@ -197,7 +191,7 @@ pub(crate) struct RemovedNode {
     pub(crate) key: NodeKey,
     parent: Option<NodeKey>,
     parent_epoch: Option<Epoch>,
-    index: Option<usize>,
+    pub(crate) index: Option<usize>,
     node: Box<TreeNode>,
     pub(crate) child_epochs: Vec<(NodeKey, Epoch)>,
     has_leaf: bool,

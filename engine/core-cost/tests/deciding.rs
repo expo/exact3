@@ -190,54 +190,29 @@ fn rows_on_both_engines() {
     assert!(failures.is_empty(), "{} bounds fail", failures.len());
 }
 
-/// An insert, a removal or a keyed move against the current engine (LLP 1190 C9.2), in
-/// each cell `OVER` does not name.
-const EDIT: f64 = 1.5;
-/// What a cell in `OVER` may read above its reading there: the difference between two
-/// builds' readings, 0.005 as read.
-const BETWEEN_BUILDS: f64 = 0.02;
-
-/// The cells read over `EDIT`: by operation and position, the reading at 10, 1,000 and
-/// 10,000 rows, and `None` where the cell meets `EDIT` and is held to it. A cell is held
-/// to its own reading and `BETWEEN_BUILDS`, so one that rises is refused though another
-/// reads higher. Two things the core does put them over (LLP 1190 C9.2): the column's
-/// layout in the solvers' kept job asks every row two questions wherever the edit falls,
-/// and a pending delta keeps the original of each row an edit moves.
-const OVER: [(&str, [Option<f64>; 3]); 7] = [
-    // The walk, and an original kept for each row after the edit. An insert at 10 rows
-    // meets `EDIT` where a removal does not: the core adds about as much to each, and
-    // the current engine inserts a row for more than it removes one.
-    ("insert-head", [None, Some(1.555), Some(1.554)]),
-    ("insert-middle", [None, Some(1.562), Some(1.552)]),
-    ("remove-head", [Some(1.540), Some(1.565), Some(1.553)]),
-    ("remove-middle", [Some(1.567), Some(1.581), Some(1.552)]),
-    // The walk alone: an edit at the tail moves no row.
-    ("insert-tail", [None, Some(1.583), Some(1.555)]),
-    ("remove-tail", [Some(1.594), Some(1.578), Some(1.546)]),
-    // The walk, and every row an updated record, against a current engine that moves a
-    // row for less than it inserts one.
-    ("move-head-to-tail", [Some(1.578), Some(1.738), Some(1.719)]),
+/// The largest product reading across the three sizes, to the nearest hundredth,
+/// plus 0.02 for variation between builds (LLP 1190 C9.2).
+const ROW_BOUNDS: [(&str, f64); 9] = [
+    ("insert-head", 1.01),
+    ("insert-middle", 0.94),
+    ("insert-tail", 0.84),
+    ("remove-head", 1.09),
+    ("remove-middle", 1.03),
+    ("remove-tail", 0.94),
+    ("move-head-to-tail", 1.12),
+    ("boot", 1.43),
+    ("reply-all", 1.29),
 ];
+const NOTES_OPEN: f64 = 2.01;
 
-/// The bound a structural edit is held to at `n` rows: its own reading and the difference
-/// between builds where `OVER` names the cell, and `EDIT` in every other.
-fn edit(name: &str, n: usize) -> f64 {
-    let read = SIZES.iter().position(|&size| size == n).and_then(|at| {
-        let (_, sizes) = OVER.iter().find(|(op, _)| *op == name)?;
-        sizes[at]
-    });
-    read.map_or(EDIT, |r| r + BETWEEN_BUILDS)
-}
-
-/// The bound an operation the record says passes is held to against the current engine
-/// at `n` rows, and its frames' class: every frame of both cores equal.
+/// The bound an operation the record says passes is held to against the current engine,
+/// at every size, and its frames' class: every frame of both cores equal.
 fn decided(name: &str, n: usize, ratio: f64, classes: &[String]) -> Vec<String> {
     let mut out = vec![];
     let bound = match name.split('-').next() {
         Some("press") => Some(2.),
         Some("reply") if name.starts_with("reply-one") => Some(2.),
-        Some("insert" | "remove" | "move") => Some(edit(name, n)),
-        _ => None,
+        _ => ROW_BOUNDS.iter().find(|&&(op, _)| op == name).map(|x| x.1),
     };
     if let Some(b) = bound.filter(|&b| ratio > b) {
         out.push(format!(
@@ -416,6 +391,15 @@ fn judge(
             "reads": format!("{reads:?}")})
     );
     let mut out = vec![];
+    if bar.name == "open" {
+        for (n, &ratio) in SIZES.iter().zip(&ratios) {
+            if ratio > NOTES_OPEN {
+                out.push(format!(
+                    "{tag} open at {n}: {ratio:.3} times the current engine, over {NOTES_OPEN}"
+                ));
+            }
+        }
+    }
     if bar.twice && twice != bar.met[0] {
         out.push(format!(
             "{tag} {}: twice the current engine is {}, the record says {}",
@@ -779,38 +763,19 @@ fn every_interval_and_every_larger_size_is_judged() {
     assert!(holds(Law::Flat, [100., 110., 120.]));
 }
 
-/// Seed: a cell that meets 1.5 is refused just over it, though the same operation at
-/// another size is allowed more; a cell read over 1.5 passes at its own reading and is
-/// refused just over its own bound, at a ratio another cell is allowed; and a frame class
-/// that is not equal is refused at any ratio.
+/// Seed each named operation just over the bound at which it passes.
 #[test]
 fn an_edit_over_its_bound_is_refused() {
     let equal = ["core: Equal".to_string()];
-    let refused = |name: &str, n: usize, ratio: f64| decided(name, n, ratio, &equal).len() == 1;
-    for name in ["insert-head", "insert-middle", "insert-tail"] {
-        assert!(!refused(name, 10, 1.5), "{name}");
-        assert!(refused(name, 10, 1.51), "{name}");
-        assert!(!refused(name, 1_000, 1.51), "{name}");
-    }
-    let mut over = 0;
-    for (name, sizes) in OVER {
-        for (n, read) in SIZES.iter().zip(sizes) {
-            let Some(read) = read else { continue };
-            assert!(read > EDIT, "{name} at {n} is no exception");
-            assert!(!refused(name, *n, read), "{name} at {n}");
-            assert!(refused(name, *n, read + 0.03), "{name} at {n}");
-            over += 1;
+    for (name, limit) in ROW_BOUNDS {
+        if name.starts_with("insert-") || name.starts_with("remove-") || name.starts_with("move-") {
+            assert!(limit <= 1.5, "{name} exceeds the list edit ceiling");
         }
+        assert!(decided(name, 10, limit, &equal).is_empty());
+        assert_eq!(decided(name, 10, limit + 0.001, &equal).len(), 1);
     }
-    assert_eq!(over, 18);
-    assert!(!refused("move-head-to-tail", 1_000, 1.74));
-    assert!(refused("move-head-to-tail", 10, 1.61));
-    assert!(refused("move-head-to-tail", 10_000, 1.75));
-    assert!(!refused("remove-tail", 10, 1.61));
-    assert!(refused("remove-tail", 10_000, 1.58));
-    assert!(refused("insert-tail", 1_000, 1.61));
     assert_eq!(
-        decided("insert-tail", 10, 1., &["core: Unit".to_string()]).len(),
+        decided("insert-tail", 10, 0.5, &["core: Unit".to_string()]).len(),
         1
     );
 }

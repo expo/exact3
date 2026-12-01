@@ -22,6 +22,7 @@ impl LayoutJob {
                     parent_epoch,
                 } => {
                     self.tree.undo_insert(key, grew_slots);
+                    self.state.bookmarks.remove(&key);
                     if let Some((p, ep)) = parent_epoch {
                         if self.tree.contains(p) {
                             self.tree.set_epoch(p, ep);

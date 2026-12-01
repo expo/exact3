@@ -258,6 +258,11 @@ reason = "The flex factors are read from computed style, tested against zero and
 "item" = "comparison 1, call 1, constant 1, field 2"
 "step" = "call 1, field 1"
 
+["layout/flex/src/resume.rs"]
+class = "distribution"
+reason = "Independent children have a zero grow factor and zero margins, both read from computed style."
+"item" = "comparison 1, constant 2, field 1"
+
 ["layout/flex/src/intrinsic.rs"]
 class = "distribution"
 reason = "The flex factors are tested against zero to decide which items a container sizes by; no share is computed from a float."
