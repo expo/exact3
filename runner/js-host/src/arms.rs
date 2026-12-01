@@ -2,6 +2,7 @@
 //! each makes of the runner's outcome (H4).
 use super::{failed, Frame, Held, ModuleHost, Socket, Work};
 use exact_js_vm_api::{Completion, HostArg, HostValue, RequestId, Shape, Value};
+use exact_request_rule as rule;
 use exact_runner::{Console, FailureKind, Outcome, Request, SocketOp, MAX_HOST_WORK_BYTES};
 use std::collections::VecDeque;
 
@@ -61,12 +62,6 @@ fn pairs(arg: Option<&HostArg>) -> Result<Vec<(String, String)>, String> {
         .collect()
 }
 
-/// Whether `url`'s scheme is one of `schemes`.
-fn scheme(url: &str, schemes: &[&str]) -> bool {
-    let named = url.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
-    named.is_some_and(|s| schemes.contains(&s.as_str()))
-}
-
 /// `line` cut to at most `max` bytes, at a character boundary.
 fn cut(mut line: String, max: usize) -> String {
     if line.len() > max {
@@ -96,19 +91,27 @@ impl ModuleHost {
         Ok(HostValue::Undefined)
     }
 
-    /// `Fetch`: the runner's request, admitted by the line of the app's
-    /// grants a declared source's would be, which becomes its scope.
+    /// `Fetch`: the runner's request, held to the rule a declared source's
+    /// is (its URL, method, headers and body), and admitted by the line of
+    /// the app's grants a declared source's would be, which becomes its
+    /// scope.
     pub(super) fn fetch(&mut self, request: RequestId, args: &[HostArg]) -> Result<(), String> {
         let method = text(args, 0, "a method")?;
         let url = text(args, 1, "a URL")?;
+        rule::origin(&url, &rule::FETCH)?;
+        rule::method(&method)?;
         let headers = pairs(args.get(2))?;
+        for (name, value) in &headers {
+            rule::header(name)?;
+            rule::value(name, value)?;
+        }
         let body = match args.get(3) {
             Some(HostValue::String(s)) => s.as_bytes().to_vec(),
             Some(HostValue::Null | HostValue::Undefined) | None => Vec::new(),
             Some(other) => return Err(format!("a fetch's body is text, not {other:?}")),
         };
-        if !scheme(&url, &["http", "https"]) {
-            return Err(format!("fetch reaches http and https, not {url}"));
+        if !body.is_empty() {
+            rule::body(&method)?;
         }
         if body.len() > MAX_HOST_WORK_BYTES {
             let (n, max) = (body.len(), MAX_HOST_WORK_BYTES);
@@ -117,13 +120,6 @@ impl ModuleHost {
         let line = exact_runner::grants::admitting(&self.grants, None, &url)
             .ok_or(OUTSIDE_FETCH)?
             .to_owned();
-        for (name, value) in &headers {
-            if [name, value].iter().any(|s| s.contains(['\r', '\n', '\0'])) {
-                return Err(format!(
-                    "fetch: the header `{name}` would have a line break"
-                ));
-            }
-        }
         let mut out = Request::get(&url);
         out.method = method;
         out.headers = headers;
@@ -224,14 +220,12 @@ impl ModuleHost {
         Ok(HostValue::Undefined)
     }
 
-    /// `SocketOpen`: a two-way socket stream, admitted by its
-    /// `net.websocket` line.
+    /// `SocketOpen`: a two-way socket stream, its URL held to the rule a
+    /// declared source's is, admitted by its `net.websocket` line.
     pub(super) fn open(&mut self, request: RequestId, args: &[HostArg]) -> Result<(), String> {
         let id = identity(args, "a socket")?;
         let url = text(args, 1, "a URL")?;
-        if !scheme(&url, &["ws", "wss"]) {
-            return Err(format!("a socket reaches ws and wss, not {url}"));
-        }
+        rule::origin(&url, &rule::SOCKET)?;
         if self.sockets.contains_key(&id) {
             return Err(format!("socket {id} is already open"));
         }

@@ -4,6 +4,6 @@ gate = false
 platform = "linux"
 
 package = "exact-runner-js-host"
-paths = ["runner/js-host", "runner/src/request.rs", "runner/src/grants.rs", "js/vm-api", "js/vm", "js/builtins/platform", "js/bridge", "js/conformance/platform.toml", "js/conformance/traces"]
+paths = ["runner/js-host", "runner/request-rule", "contract/lower/src/fetches.rs", "runner/src/request.rs", "runner/src/grants.rs", "js/vm-api", "js/vm", "js/builtins/platform", "js/bridge", "js/conformance/platform.toml", "js/conformance/traces"]
 
 reason = "Run the product host's checks with the wider family of 192 drawn arrival schedules, each live, forked and restored at every turn boundary."

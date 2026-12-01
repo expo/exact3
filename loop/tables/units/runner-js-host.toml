@@ -1,4 +1,4 @@
-check = "cargo test --locked -p exact-runner-js-host"
+check = "cargo test --locked -p exact-runner-js-host -p exact-request-rule"
 measured_ms = 10213
 budget_ms = 20500
 readings_ms = [10204, 9971, 10164, 10078, 10213]
@@ -6,6 +6,6 @@ readings_ms = [10204, 9971, 10164, 10078, 10213]
 gate = true
 
 package = "exact-runner-js-host"
-paths = ["runner/js-host", "runner/src/request.rs", "runner/src/grants.rs", "js/vm-api", "js/vm", "js/builtins/platform", "js/bridge", "js/conformance/platform.toml", "js/conformance/traces"]
+paths = ["runner/js-host", "runner/request-rule", "contract/lower/src/fetches.rs", "runner/src/request.rs", "runner/src/grants.rs", "js/vm-api", "js/vm", "js/builtins/platform", "js/bridge", "js/conformance/platform.toml", "js/conformance/traces"]
 
 reason = "Replay the recorded platform traces and node's timer programs through the product's host with the runner faked at its seams, run a drawn family of arrival schedules live, forked and restored at every turn boundary, and check the host's grants against a declared source's, its bounds, its table and a retired realm."

@@ -384,6 +384,7 @@ dependencies = [
  "exact-motion",
  "exact-num",
  "exact-plan",
+ "exact-request-rule",
  "exact-route",
  "exact-svg-file",
  "icu_locale",
@@ -3093,6 +3094,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-request-rule"
+version = "0.1.0"
+
+[[package]]
 name = "exact-route"
 version = "0.1.0"
 dependencies = [
@@ -3140,6 +3145,7 @@ dependencies = [
  "exact-js-typed-arrays",
  "exact-js-vm",
  "exact-js-vm-api",
+ "exact-request-rule",
  "exact-runner",
  "serde",
  "serde_json",

@@ -1,0 +1,9 @@
+# What a request a source sends may carry: the one rule a declared source is
+# checked by when it is lowered and a data module's request when its host
+# hands it to the runner (LLP 1162.001 D1, D3; LLP 1189 §5.12 H3).
+[package]
+name = "exact-request-rule"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false

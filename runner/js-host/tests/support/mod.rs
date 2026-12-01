@@ -54,7 +54,7 @@ pub fn start(bytes: &[u8], grants: &str, bounds: Bounds, limits: Limits) -> Modu
     realm
         .load(exact_js_vm::verify_with_units(bytes, UNITS).unwrap())
         .unwrap();
-    let mut turns = ModuleTurns::new(realm, ModuleHost::new(grants, bounds));
+    let mut turns = ModuleTurns::new(realm, ModuleHost::new(grants, bounds).unwrap());
     match turns.start_call(0, "__init__", &[], &[], &Shape::Unit) {
         CallOutcome::Settled(Ok(_)) => turns,
         other => panic!("the module did not evaluate: {other:?}"),

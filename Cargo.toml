@@ -188,6 +188,7 @@ members = [
     "route",
     "runner",
     "runner/js-host",
+    "runner/request-rule",
     "scene",
     "scene/focus",
     "scene/images",

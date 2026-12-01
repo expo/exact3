@@ -21,6 +21,8 @@ contract-types = { path = "../types" }
 exact-kernel = { path = "../../kernel" }
 exact-svg-file = { path = "../../host/svg-file" }
 exact-plan = { path = "../../plan" }
+# The rule a declared source's request keeps, which a data module's keeps too.
+exact-request-rule = { path = "../../runner/request-rule" }
 # The route table a warning matches locations against (`lower-replace-root`).
 exact-route = { path = "../../route" }
 exact-motion = { path = "../../motion" }

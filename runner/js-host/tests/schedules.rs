@@ -167,7 +167,7 @@ fn run(program: &ModuleTurns<Engine>, seed: u64, mode: Mode) -> Vec<String> {
         Mode::Restored => turns.restore(limits).unwrap(),
         Mode::ForkedWithoutHost => {
             let mut fork = turns.fork().unwrap();
-            fork.host = ModuleHost::new(GRANTS, Bounds::default());
+            fork.host = ModuleHost::new(GRANTS, Bounds::default()).unwrap();
             fork
         }
     };

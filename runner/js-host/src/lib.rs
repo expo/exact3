@@ -152,9 +152,11 @@ pub struct ModuleHost {
 impl ModuleHost {
     /// A host for a module of an app that holds `grants`: the module's
     /// lines with each declared source's beside them, as the runner reports
-    /// them.
-    pub fn new(grants: &str, bounds: Bounds) -> Self {
-        Self {
+    /// them. A set with a line that does not parse admits nothing, as the
+    /// executor reads it, so no host is made for it.
+    pub fn new(grants: &str, bounds: Bounds) -> Result<Self, String> {
+        exact_runner::grants::parse(grants).map_err(|e| exact_runner::grants::refusal(&e))?;
+        Ok(Self {
             grants: grants.into(),
             bounds,
             now: 0,
@@ -167,7 +169,7 @@ impl ModuleHost {
             work: Vec::new(),
             logs: VecDeque::new(),
             retired: false,
-        }
+        })
     }
 
     /// The time the turn about to run reads: `now`, never less than the

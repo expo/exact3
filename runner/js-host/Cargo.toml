@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 exact-js-vm-api = { path = "../../js/vm-api" }
 exact-runner = { path = ".." }
+exact-request-rule = { path = "../request-rule" }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

@@ -5,36 +5,8 @@
 use crate::LowerError;
 use contract_syntax::{SourceDecl, Span};
 use contract_types::Ty;
+use exact_request_rule as rule;
 use std::collections::BTreeMap;
-
-/// The methods a declaration may name (LLP 1162.001 D1).
-const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
-
-/// Fetch's forbidden request-header names, which a browser drops
-/// (fetch.spec.whatwg.org, "forbidden request-header"), and the prefixes.
-const FORBIDDEN: [&str; 21] = [
-    "accept-charset",
-    "accept-encoding",
-    "access-control-request-headers",
-    "access-control-request-method",
-    "connection",
-    "content-length",
-    "cookie",
-    "cookie2",
-    "date",
-    "dnt",
-    "expect",
-    "host",
-    "keep-alive",
-    "origin",
-    "referer",
-    "set-cookie",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-    "via",
-];
 
 /// A declaration, checked: what `PlanBuilder::fetch` writes.
 pub(crate) struct Fetch {
@@ -81,52 +53,6 @@ fn expressions(template: &str) -> Result<Vec<&str>, String> {
             _ => return Err("a `}` closes no expression".into()),
         }
     }
-}
-
-/// `scheme://host[:port]`, lowercased, the default port left out, from the
-/// literal head of `url`; or why the head names no origin.
-fn origin(url: &str) -> Result<String, String> {
-    let head = &url[..url.find('{').unwrap_or(url.len())];
-    let (scheme, rest) = head
-        .split_once("://")
-        .ok_or("the URL is absolute: `https://host/path`")?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "https" && scheme != "http" {
-        return Err(format!(
-            "the URL's scheme is `https` or `http`, not `{scheme}`"
-        ));
-    }
-    // The authority ends at a path, a query or a fragment, or at the end of
-    // a URL with no `{…}` at all (`https://api.example.com`).
-    let end = match rest.find(['/', '?', '#']) {
-        Some(end) => end,
-        None if head.len() == url.len() => rest.len(),
-        None => return Err("the URL's origin is written out, before any `{…}`: `https://host/{id}`, not `https://{host}/…`".into()),
-    };
-    let authority = &rest[..end];
-    if authority.is_empty() {
-        return Err("the URL names no host".into());
-    }
-    if authority.contains('@') {
-        return Err("the URL has no user or password".into());
-    }
-    if authority.contains(char::is_whitespace) || authority.contains('\\') {
-        return Err("the URL's host has a space or `\\`".into());
-    }
-    let authority = authority.to_ascii_lowercase();
-    let authority = match (scheme.as_str(), authority.rsplit_once(':')) {
-        ("https", Some((host, "443"))) | ("http", Some((host, "80"))) => host.to_string(),
-        _ => authority,
-    };
-    Ok(format!("{scheme}://{authority}"))
-}
-
-/// Whether `name` is an HTTP field name (RFC 9110 §5.6.2, a `token`).
-fn token(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
 /// A kept secret's name, as `secret.keep` takes one.
@@ -209,7 +135,7 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     if url.contains('#') {
                         bad("the URL has no fragment (`#…`): a fragment never reaches the server".into());
                     }
-                    match (origin(&url), template(&url, false)) {
+                    match (rule::origin(&url, &rule::FETCH), template(&url, false)) {
                         (Ok(o), Ok(())) => fetch.origin = o,
                         (Err(why), _) | (_, Err(why)) => bad(why),
                     }
@@ -218,25 +144,22 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                 None => bad("`url` takes the URL in quotes: `url \"https://api.example.com/items/{id}\"`".into()),
             },
             "method" => match one(&line.words) {
-                Some(m) if METHODS.contains(&m.as_str()) => method = Some(m),
-                _ => bad(format!("`method` is one of {}, in capitals", METHODS.map(|m| format!("`\"{m}\"`")).join(", "))),
+                Some(m) => match rule::method(&m) {
+                    Ok(()) => method = Some(m),
+                    Err(why) => bad(why),
+                },
+                None => bad(rule::method("").unwrap_err()),
             },
             "header" => match line.words.as_slice() {
                 [field, value] => {
-                    let lower = field.to_ascii_lowercase();
-                    if !token(field) {
-                        bad(format!("`{field}` is not a header name"));
-                    } else if FORBIDDEN.contains(&lower.as_str())
-                        || lower.starts_with("proxy-")
-                        || lower.starts_with("sec-")
-                    {
-                        bad(format!("`{field}` is a header the browser sets itself and drops from a request; leave it to the host"));
+                    if let Err(why) = rule::header(field) {
+                        bad(why);
                     } else if fetch.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(field)) {
                         bad(format!("the header `{field}` is written twice"));
                     } else if let Err(why) = template(value, true) {
                         bad(why);
-                    } else if value.contains(['\r', '\n', '\0']) {
-                        bad(format!("the header `{field}`'s value has a line break"));
+                    } else if let Err(why) = rule::value(field, value) {
+                        bad(why);
                     }
                     fetch.headers.push((field.clone(), value.clone()));
                 }
@@ -278,10 +201,11 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
     }
     fetch.method = match (&method, fetch.body) {
         (_, "graphql") => "POST".into(),
-        (Some(m), "json") if m == "GET" => {
+        (Some(m), "json") if rule::body(m).is_err() => {
+            let why = rule::body(m).unwrap_err();
             errors.push(fail(
                 "source-line",
-                format!("`source {name}` sends a body, which a `GET` cannot: name its `method`"),
+                format!("`source {name}` {why}"),
                 decl.span,
             ));
             m.clone()
@@ -409,37 +333,6 @@ fn pointer_ok(p: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_origin_is_the_literal_head_of_the_url() {
-        // A URL that is its origin alone ends the authority at its end.
-        assert_eq!(
-            origin("https://api.example.com"),
-            Ok("https://api.example.com".into())
-        );
-        assert_eq!(
-            origin("http://127.0.0.1:8080"),
-            Ok("http://127.0.0.1:8080".into())
-        );
-        assert_eq!(
-            origin("https://API.example.com/v1/{id}"),
-            Ok("https://api.example.com".into())
-        );
-        assert_eq!(
-            origin("https://api.example.com:443/x"),
-            Ok("https://api.example.com".into())
-        );
-        assert_eq!(
-            origin("http://127.0.0.1:8080/x?q={q}"),
-            Ok("http://127.0.0.1:8080".into())
-        );
-        assert_eq!(origin("http://[::1]:80/x"), Ok("http://[::1]".into()));
-        assert!(origin("https://{host}/x").is_err());
-        assert!(origin("https://api.example.com{path}").is_err());
-        assert!(origin("ftp://example.com/x").is_err());
-        assert!(origin("https://user@example.com/x").is_err());
-        assert!(origin("/relative").is_err());
-    }
 
     #[test]
     fn braces_open_and_close_expressions() {

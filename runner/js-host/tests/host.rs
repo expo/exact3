@@ -397,7 +397,7 @@ fn each_declared_operation_is_one_row_and_an_unknown_one_is_refused_by_number() 
     }
     assert_eq!(rows, 8);
     assert_eq!(answers(Operation::SocketReceive as u32 + 1), None);
-    let mut host = ModuleHost::new("", Bounds::default());
+    let mut host = ModuleHost::new("", Bounds::default()).unwrap();
     host.post(RequestId(7), 264, vec![HostArg::Number(1.)]);
     let (_, request, completion) = host.next().unwrap();
     assert_eq!(request, RequestId(7));
