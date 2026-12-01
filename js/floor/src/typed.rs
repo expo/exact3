@@ -83,6 +83,8 @@ pub struct View {
     pub offset: usize,
     pub length: usize,
     pub kind: usize,
+    /// The buffer is detached, or no longer reaches the view's bytes.
+    pub out: bool,
 }
 
 impl Vm {
@@ -90,9 +92,26 @@ impl Vm {
         let atom = self.atom(name);
         self.own(o, atom).map(|(s, _, _)| *s)
     }
+    /// A buffer's bytes and its length now: a resizable buffer holds its
+    /// maximum and keeps its length apart; a detached one has none.
     pub unsafe fn buffer_bytes(&mut self, buffer: V) -> Option<(*mut u8, usize)> {
         let bytes = self.hidden_of(buffer, b"\0bufferBytes")?;
-        Some((ptr(bytes).add(2) as *mut u8, *ptr(bytes).add(1) as usize))
+        let p = ptr(bytes).add(2) as *mut u8;
+        if self.hidden_of(buffer, b"\0bufferDetached").is_some() {
+            return Some((p, 0));
+        }
+        let length = match self.hidden_of(buffer, b"\0bufferLength") {
+            Some(n) => as_int(n) as usize,
+            None => *ptr(bytes).add(1) as usize,
+        };
+        Some((p, length))
+    }
+    pub unsafe fn buffer_detached(&mut self, buffer: V) -> bool {
+        self.hidden_of(buffer, b"\0bufferDetached").is_some()
+    }
+    /// A resizable buffer's maximum length.
+    pub unsafe fn buffer_max(&mut self, buffer: V) -> Option<usize> {
+        self.hidden_of(buffer, b"\0bufferMax").map(|n| as_int(n) as usize)
     }
     pub unsafe fn is_buffer(&mut self, v: V) -> bool {
         is_kind(v, K_OBJ) && *ptr(v) & (F_TYPED << 40) != 0 && self.buffer_bytes(v).is_some()
@@ -109,11 +128,26 @@ impl Vm {
         if kind == crate::dataview::DATA_VIEW {
             return None;
         }
+        // A view on a resizable buffer made without a length tracks it;
+        // any view whose bytes the buffer no longer has is out of bounds.
+        let (_, size) = self.buffer_bytes(buffer)?;
+        let detached = self.buffer_detached(buffer);
+        let tracks = self.hidden_of(v, b"\0viewTracks").is_some();
+        let (length, out) = if detached || offset > size {
+            (0, true)
+        } else if tracks {
+            ((size - offset) / WIDTH[kind], false)
+        } else if offset + length * WIDTH[kind] > size {
+            (0, true)
+        } else {
+            (length, false)
+        };
         Some(View {
             buffer,
             offset,
             length,
             kind,
+            out,
         })
     }
     /// A new buffer of `n` zero bytes.
@@ -248,10 +282,120 @@ impl Vm {
 pub unsafe fn construct_buffer(vm: &mut Vm, args: *mut V, argc: usize) -> Run<V> {
     let n = vm.to_number(arg(args, argc, 0))?;
     let n = if n.is_nan() { 0.0 } else { n.trunc() };
-    if n < 0.0 {
+    if !(0.0..=9007199254740991.0).contains(&n) {
         return Err(vm.type_error("RangeError: an invalid array buffer length"));
     }
-    vm.new_buffer(n as usize)
+    let options = arg(args, argc, 1);
+    let max = if is_obj(options) {
+        let a = vm.atom(b"maxByteLength");
+        match vm.get(options, a)? {
+            UNDEF => None,
+            m => {
+                let m = vm.to_number(m)?;
+                let m = if m.is_nan() { 0.0 } else { m.trunc() };
+                if !(0.0..=9007199254740991.0).contains(&m) || n > m {
+                    return Err(vm.type_error("RangeError: an invalid maximum buffer length"));
+                }
+                Some(m as usize)
+            }
+        }
+    } else {
+        None
+    };
+    let Some(max) = max else {
+        return vm.new_buffer(n as usize);
+    };
+    resizable(vm, n as usize, max)
+}
+/// A resizable buffer: its maximum's bytes, its length kept apart.
+unsafe fn resizable(vm: &mut Vm, n: usize, max: usize) -> Run<V> {
+    let b = vm.new_buffer(max)?;
+    vm.scratch.push(b);
+    let made = vm.make_room(16);
+    let b = vm.scratch.pop().unwrap();
+    made?;
+    for (name, v) in [(&b"\0bufferLength"[..], n), (b"\0bufferMax", max)] {
+        let a = vm.atom(name);
+        vm.add(b, a, A_HIDDEN, int(v as i32));
+    }
+    Ok(b)
+}
+unsafe fn this_buffer(vm: &mut Vm, this: V, what: &str) -> Run<()> {
+    if !vm.is_buffer(this) {
+        return Err(vm.type_error(&format!("ArrayBuffer.prototype.{what} of a value that is not one")));
+    }
+    if vm.buffer_detached(this) {
+        return Err(vm.type_error(&format!("ArrayBuffer.prototype.{what} of a detached buffer")));
+    }
+    Ok(())
+}
+/// `buffer.resize(newLength)`.
+pub unsafe fn resize(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    this_buffer(vm, this, "resize")?;
+    let Some(max) = vm.buffer_max(this) else {
+        return Err(vm.type_error("resizing a buffer that is not resizable"));
+    };
+    let n = vm.to_number(arg(args, argc, 0))?;
+    let n = if n.is_nan() { 0.0 } else { n.trunc() };
+    if !(0.0..=max as f64).contains(&n) {
+        return Err(vm.type_error("RangeError: a length past the buffer's maximum"));
+    }
+    let (p, old) = vm.buffer_bytes(this).unwrap();
+    let n = n as usize;
+    vm.visit(n.abs_diff(old) as u64)?;
+    if n > old {
+        std::ptr::write_bytes(p.add(old), 0, n - old);
+    }
+    let a = vm.atom(b"\0bufferLength");
+    *vm.own(this, a).unwrap().0 = int(n as i32);
+    Ok(UNDEF)
+}
+/// `buffer.transfer(newLength)` and `transferToFixedLength`: a new buffer
+/// with the bytes, the old one detached.
+unsafe fn transfer_with(vm: &mut Vm, this: V, args: *mut V, argc: usize, fixed: bool) -> Run<V> {
+    this_buffer(vm, this, "transfer")?;
+    let (_, old) = vm.buffer_bytes(this).unwrap();
+    let n = match arg(args, argc, 0) {
+        UNDEF => old,
+        v => {
+            let n = vm.to_number(v)?;
+            let n = if n.is_nan() { 0.0 } else { n.trunc() };
+            if !(0.0..=9007199254740991.0).contains(&n) {
+                return Err(vm.type_error("RangeError: an invalid buffer length"));
+            }
+            n as usize
+        }
+    };
+    let max = if fixed { None } else { vm.buffer_max(this) };
+    if max.is_some_and(|m| n > m) {
+        return Err(vm.type_error("RangeError: a length past the buffer's maximum"));
+    }
+    let at = vm.scratch.len();
+    vm.scratch.push(this);
+    let made = match max {
+        Some(m) => resizable(vm, n, m),
+        None => vm.new_buffer(n),
+    };
+    let this = vm.scratch[at];
+    vm.scratch.truncate(at);
+    let out = made?;
+    let (from, old) = vm.buffer_bytes(this).unwrap();
+    let (to, _) = vm.buffer_bytes(out).unwrap();
+    vm.visit(n.min(old) as u64)?;
+    std::ptr::copy_nonoverlapping(from, to, n.min(old));
+    vm.scratch.push(out);
+    let made = vm.make_room(16);
+    let out = vm.scratch.pop().unwrap();
+    made?;
+    let a = vm.atom(b"\0bufferDetached");
+    vm.add(this, a, A_HIDDEN, TRUE);
+    Ok(out)
+}
+pub unsafe fn transfer(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    transfer_with(vm, this, args, argc, false)
+}
+pub unsafe fn transfer_fixed(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    transfer_with(vm, this, args, argc, true)
 }
 /// `new <Type>Array(length | array | typed array | iterable | buffer, ...)`.
 pub unsafe fn construct_view(vm: &mut Vm, kind: usize, args: *mut V, argc: usize) -> Run<V> {
@@ -267,7 +411,9 @@ pub unsafe fn construct_view(vm: &mut Vm, kind: usize, args: *mut V, argc: usize
             return Err(vm.type_error("RangeError: an invalid typed array offset"));
         }
         let offset = offset as usize;
+        let tracks = arg(args, argc, 2) == UNDEF && vm.buffer_max(*args).is_some();
         let length = match arg(args, argc, 2) {
+            UNDEF if tracks => 0,
             UNDEF => {
                 if (size - offset) % width != 0 {
                     return Err(vm.type_error("RangeError: an invalid typed array length"));
@@ -282,7 +428,17 @@ pub unsafe fn construct_view(vm: &mut Vm, kind: usize, args: *mut V, argc: usize
                 l as usize
             }
         };
-        return vm.new_view(kind, *args, offset, length);
+        let view = vm.new_view(kind, *args, offset, length)?;
+        if tracks {
+            vm.scratch.push(view);
+            let made = vm.make_room(8);
+            let view = vm.scratch.pop().unwrap();
+            made?;
+            let a = vm.atom(b"\0viewTracks");
+            vm.add(view, a, A_HIDDEN, TRUE);
+            return Ok(view);
+        }
+        return Ok(view);
     }
     if !is_obj(first) {
         let n = match first {
@@ -300,7 +456,13 @@ pub unsafe fn construct_view(vm: &mut Vm, kind: usize, args: *mut V, argc: usize
     let items = if let Some(v) = vm.view(first) {
         (0..v.length).map(|i| vm.view_get(v, i)).collect::<Vec<_>>()
     } else {
-        crate::reflect::iterate_all(vm, first)?
+        let method = vm.get(first, vm.iterator_atom)?;
+        let first = arg(args, argc, 0);
+        if matches!(method, UNDEF | NULL) {
+            crate::arrays::array_like(vm, first)?
+        } else {
+            crate::reflect::iterate_all(vm, first)?
+        }
     };
     let at = vm.scratch.len();
     vm.scratch.extend_from_slice(&items);
@@ -343,10 +505,14 @@ pub unsafe fn typed_member(vm: &mut Vm, o: V, atom: u32) -> Run<Option<V>> {
     }
     if vm.is_buffer(o) {
         let (_, size) = vm.buffer_bytes(o).unwrap();
+        let max = vm.buffer_max(o);
+        let detached = vm.buffer_detached(o);
         return Ok(match name.as_slice() {
             b"byteLength" => Some(int(size as i32)),
-            b"detached" | b"resizable" => Some(FALSE),
-            b"maxByteLength" => Some(int(size as i32)),
+            b"detached" => Some(boolean(detached)),
+            b"resizable" => Some(boolean(max.is_some())),
+            b"maxByteLength" if detached => Some(int(0)),
+            b"maxByteLength" => Some(int(max.unwrap_or(size) as i32)),
             _ => None,
         });
     }
@@ -354,6 +520,9 @@ pub unsafe fn typed_member(vm: &mut Vm, o: V, atom: u32) -> Run<Option<V>> {
 }
 unsafe fn this_view(vm: &mut Vm, this: V, what: &str) -> Run<View> {
     match vm.view(this) {
+        Some(v) if v.out => Err(vm.type_error(&format!(
+            "{what} of a typed array whose buffer is detached or out of bounds"
+        ))),
         Some(v) => Ok(v),
         None => Err(vm.type_error(&format!("{what} of a value that is not a typed array"))),
     }

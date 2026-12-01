@@ -1041,6 +1041,11 @@ impl Vm {
         let id = carried(name);
         let v = self.native_perm(if id != N_UNSUPPORTED { id } else { N_UNSUPPORTED }, atom);
         self.members.insert((GLOBALS, atom), Some(v));
+        if crate::typed::type_of(name).is_some() {
+            // Each typed array constructor inherits from %TypedArray%.
+            let parent = self.core_global(b"TypedArray");
+            self.set_proto(v, parent);
+        }
         v
     }
     /// Whether an array's iteration is the realm's own: nothing has

@@ -24,6 +24,8 @@ export function names() {
     ["Math", Math], ["JSON", JSON], ["Reflect", Reflect],
     ["generator", Object.getPrototypeOf(function* () {}).prototype],
     ["Iterator", it], ["iterator", it && it.prototype], ["Error", Error], ["error", Error.prototype],
+    ["TypedArray", Object.getPrototypeOf(Uint8Array)], ["DataView", DataView],
+    ["dataView", DataView.prototype],
   ];
   let out = "";
   for (const [g, o] of roots) {

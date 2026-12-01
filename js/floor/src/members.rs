@@ -56,7 +56,10 @@ impl Vm {
                     self.prim_protos[i] = p;
                     p
                 }
-                n if n == b"ArrayBuffer" || crate::typed::type_of(n).is_some() => {
+                n if n == b"ArrayBuffer"
+                    || n == b"TypedArray"
+                    || crate::typed::type_of(n).is_some() =>
+                {
                     self.collection_proto(n)
                 }
                 n if crate::objects::ERRORS.contains(&String::from_utf8_lossy(n).as_ref()) => {
@@ -211,7 +214,9 @@ impl Vm {
             k.extend_from_slice(name);
             names.contains(&k)
         };
-        has(group) || (group == "generator" && has("iterator"))
+        has(group)
+            || (group == "generator" && has("iterator"))
+            || (crate::typed::type_of(group.as_bytes()).is_some() && has("TypedArray"))
     }
     /// Whether `holder` is on the chain a read of `recv` walks.
     unsafe fn on_chain(&self, recv: V, holder: V) -> bool {
