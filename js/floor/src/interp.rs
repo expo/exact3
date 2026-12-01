@@ -268,6 +268,7 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
     const O_ARRAY_LEN: u16 = op!(ArrayLen);
     const O_CALL_METHOD: u16 = op!(CallMethod);
     const O_CONSTRUCT: u16 = op!(Construct);
+    const O_HAS_PROPERTY: u16 = op!(HasProperty);
     const O_ENSURE_ARRAY: u16 = op!(EnsureArray);
     const O_LAZY_ARRAY_LEN: u16 = op!(LazyArrayLen);
     const O_ARGUMENT_COUNT: u16 = op!(ArgumentCount);
@@ -630,6 +631,27 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
         O_ARRAY_LEN => {
             r!(a!()) = int(*ptr(r!(b!())).add(3) as i32);
             next!(1)
+        }
+        O_HAS_PROPERTY => {
+            // `key in record` where a computed read has noted the key's
+            // data slot for the record's shape, its own or a prototype's.
+            let w1 = *(*pc).add(1);
+            let (k, o) = (r!(w1 as u32 as usize), r!((w1 >> 32) as usize));
+            if is_obj(o) && is_str(k) {
+                let (named, h) = (*ptr(k) as u32, *ptr(o));
+                if named != 0 && (h >> 32) as u16 & (0xff | (F_CLASS as u16) << 8) == K_OBJ as u16 {
+                    let (shape, key) = (h as u32, (named - 1) | KEYED);
+                    let e = *(*vm).probes.as_ptr().add(probe(shape, key));
+                    let f = *(*vm).far.as_ptr().add(far(shape, key));
+                    if (e[0] == shape && e[1] == key)
+                        || (f[0] == shape as u64 | (key as u64) << 32 && f[2] == (*vm).epoch as u64)
+                    {
+                        r!(a!()) = TRUE;
+                        next!(3)
+                    }
+                }
+            }
+            slow!()
         }
         O_ARGUMENT_COUNT => {
             r!(a!()) = int(((**fp).argc as i32 - 1).max(0));

@@ -1262,6 +1262,36 @@ impl Vm {
         let text = self.to_text(k)?;
         Ok(Err(self.atom(&text)))
     }
+    /// Notes, for a plain record and a key that names its atom, the data
+    /// slot the key reads: the record's own, or a prototype's within the
+    /// walk an instruction's unit covers, that one with the epoch, as a
+    /// site's read through a prototype is noted.
+    unsafe fn note_keyed(&mut self, o: V, k: V, atom: u32) {
+        if !(is_kind(o, K_OBJ) && !self.is_proxy(o) && is_str(k) && *ptr(k) as u32 != 0) {
+            return;
+        }
+        let shape = *ptr(o) as u32;
+        if let Some((_, attrs, index)) = self.own(o, atom) {
+            if attrs & A_ACCESSOR == 0 {
+                let code = self.slot_code(ptr(o), index) as u32;
+                self.probes[probe(shape, atom | KEYED)] = [shape, atom | KEYED, code, 0];
+            }
+            return;
+        }
+        let mut q = self.shapes[shape as usize].proto;
+        let mut walked = 1;
+        while is_obj(q) && walked < WALK_FREE {
+            walked += 1;
+            if let Some((slot, attrs, _)) = self.own(q, atom) {
+                if attrs & A_ACCESSOR == 0 {
+                    let key = shape as u64 | ((atom | KEYED) as u64) << 32;
+                    self.far[far(shape, atom | KEYED)] = [key, slot as u64, self.epoch as u64];
+                }
+                return;
+            }
+            q = self.shapes[*ptr(q) as u32 as usize].proto;
+        }
+    }
     pub unsafe fn get_elem(&mut self, o: V, k: V) -> Run<V> {
         match self.key(k)? {
             Ok(i) => {
@@ -1298,33 +1328,7 @@ impl Vm {
             Err(atom) => {
                 // A plain record's own data slot under a key that names its
                 // atom: the step answers the next read of this shape by it.
-                if is_kind(o, K_OBJ) && !self.is_proxy(o) && is_str(k) && *ptr(k) as u32 != 0 {
-                    let shape = *ptr(o) as u32;
-                    if let Some((_, attrs, index)) = self.own(o, atom) {
-                        if attrs & A_ACCESSOR == 0 {
-                            let code = self.slot_code(ptr(o), index) as u32;
-                            self.probes[probe(shape, atom | KEYED)] = [shape, atom | KEYED, code, 0];
-                        }
-                    } else {
-                        // Or a prototype's data slot, within the walk an
-                        // instruction's unit covers: noted with the epoch,
-                        // as a site's read through a prototype is.
-                        let mut q = self.shapes[shape as usize].proto;
-                        let mut walked = 1;
-                        while is_obj(q) && walked < WALK_FREE {
-                            walked += 1;
-                            if let Some((slot, attrs, _)) = self.own(q, atom) {
-                                if attrs & A_ACCESSOR == 0 {
-                                    let key = shape as u64 | ((atom | KEYED) as u64) << 32;
-                                    self.far[far(shape, atom | KEYED)] =
-                                        [key, slot as u64, self.epoch as u64];
-                                }
-                                break;
-                            }
-                            q = self.shapes[*ptr(q) as u32 as usize].proto;
-                        }
-                    }
-                }
+                self.note_keyed(o, k, atom);
                 self.get(o, atom)
             }
         }
@@ -1421,7 +1425,10 @@ impl Vm {
                 let atom = self.atom(i.to_string().as_bytes());
                 self.find(o, atom).is_some()
             }
-            Err(atom) => self.find(o, atom).is_some() || self.builtin_member(o, atom)?.is_some(),
+            Err(atom) => {
+                self.note_keyed(o, k, atom);
+                self.find(o, atom).is_some() || self.builtin_member(o, atom)?.is_some()
+            }
         })
     }
     pub unsafe fn instance_of(&mut self, v: V, class: V) -> Run<bool> {
