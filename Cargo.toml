@@ -187,6 +187,7 @@ members = [
     "process",
     "route",
     "runner",
+    "runner/js-host",
     "scene",
     "scene/focus",
     "scene/images",

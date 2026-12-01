@@ -1,0 +1,28 @@
+# The product's host for an app data module (LLP 1189 §5.12): the platform
+# operations its globals call, answered by the runner's own requests,
+# sockets, timer continuations and logs. Only a product whose plan has a
+# data module depends on it; the runner does not.
+[package]
+name = "exact-runner-js-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-js-vm-api = { path = "../../js/vm-api" }
+exact-runner = { path = ".." }
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
+exact-js-authoring = { path = "../../js/bridge/build" }
+exact-js-bigint = { path = "../../js/builtins/bigint" }
+exact-js-bridge = { path = "../../js/bridge" }
+exact-js-platform = { path = "../../js/builtins/platform" }
+exact-js-regexp = { path = "../../js/builtins/regexp" }
+exact-js-syntax = { path = "../../js/syntax" }
+exact-js-typed-arrays = { path = "../../js/builtins/typed-arrays" }
+exact-js-vm = { path = "../../js/vm" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"

@@ -286,6 +286,18 @@ pub const BODY_WRITTEN: &str = ":exact-body-to";
 /// The longest request deadline a source may ask for: one hour.
 pub const MAX_TIMEOUT_MS: u32 = 3_600_000;
 
+/// The most a data module's host copies into the module's heap of a fetch's
+/// response body: what any host work carries (LLP 1189 §5.12 H4).
+pub const MODULE_BODY_BYTES: usize = MAX_HOST_WORK_BYTES;
+
+/// The most it copies of a socket's text frame: the most a socket stream
+/// takes ([`Request::socket`]).
+pub const MODULE_FRAME_BYTES: usize = 1 << 20;
+
+/// The longest `console` line it hands the runner, cut at a character
+/// boundary; it holds at most [`crate::JOURNAL_RING`] lines between takes.
+pub const MODULE_LINE_BYTES: usize = 64 << 10;
+
 /// The URL of a long native call (`native.later` in TypeScript): not HTTP.
 /// A host hands its body to the source's [`crate::Native`] handler (the app's
 /// native module; on the web, its page module) instead of the network.

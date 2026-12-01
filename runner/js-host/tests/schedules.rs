@@ -1,0 +1,271 @@
+//! A drawn family of schedules over the turn at which each reply, frame and
+//! timer arrives (LLP 1189 §5.12), each run live, forked at every turn
+//! boundary and restored from its image at every turn boundary: all three
+//! give one log, entry for entry.
+mod support;
+use exact_js_vm_api::{JsRealm, Limits, Shape};
+use exact_runner::{Outcome, SocketOp};
+use exact_runner_js_host::{Bounds, ModuleHost, ModuleTurns, Work};
+use std::collections::{BTreeMap, VecDeque};
+use support::*;
+
+const GRANTS: &str = "net.fetch https://api.test\nnet.websocket wss://feed.test";
+
+/// Each program reaches fetches, a socket and timers whose arrivals the
+/// schedule orders. Every one ends once its replies, frames and timers have
+/// all arrived, whatever the order.
+const PROGRAMS: [&str; 3] = [
+    r#"export async function run() {
+        const seen = [];
+        const log = x => { seen.push(String(x)); };
+        const socket = new WebSocket("wss://feed.test/live");
+        const closed = new Promise(resolve => {
+            socket.onopen = () => socket.send("hello");
+            socket.onmessage = event => { log("frame " + event.data); if (event.data === "last") socket.close(1000, "done"); };
+            socket.onclose = event => { log("closed " + event.reason); resolve(); };
+        });
+        setTimeout(log, 7, "t7");
+        setTimeout(() => { log("t0"); setTimeout(log, 0, "t0.0"); }, 0);
+        const a = fetch("https://api.test/a").then(r => r.text()).then(t => log("a " + t));
+        const b = fetch("https://api.test/b", { method: "POST", body: "x" }).then(r => r.json()).then(j => log("b " + j.n));
+        console.log("asked", Date.now());
+        await Promise.all([a, b, closed]);
+        console.info("done", seen.length, Date.now());
+        return seen.join(",");
+    }"#,
+    r#"export async function run() {
+        const seen = [];
+        let ticks = 0;
+        const done = new Promise(resolve => {
+            const id = setInterval(() => { seen.push("tick " + Date.now()); if (++ticks === 3) { clearInterval(id); resolve(); } }, 4);
+        });
+        const later = setTimeout(() => seen.push("never"), 9);
+        const reply = await fetch("https://api.test/c");
+        clearTimeout(later);
+        seen.push("c " + reply.status + " " + performance.now());
+        await done;
+        return seen.join(",");
+    }"#,
+    r#"export async function run() {
+        const seen = [];
+        const one = new WebSocket("wss://feed.test/one");
+        const two = new WebSocket("wss://feed.test/two");
+        const ended = socket => new Promise(resolve => {
+            socket.onmessage = event => seen.push(socket.url + " " + event.data);
+            socket.onclose = event => { seen.push(socket.url + " closed " + event.code); resolve(); };
+        });
+        const timer = new Promise(resolve => setTimeout(() => { seen.push("t3"); resolve(); }, 3));
+        await Promise.all([ended(one), ended(two), timer]);
+        return seen.join(",");
+    }"#,
+];
+
+/// A small deterministic stream of draws.
+struct Draws(u64);
+
+impl Draws {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Live,
+    Forked,
+    Restored,
+    /// Seeded: forked with a fresh host, as if the host's state were lost.
+    ForkedWithoutHost,
+}
+
+/// The runner faked at its seams: what each token will receive, in order,
+/// once it is asked, and the timers it keeps back.
+#[derive(Default)]
+struct Runner {
+    now: i64,
+    waiting: BTreeMap<u64, VecDeque<Outcome>>,
+    held: Vec<(i64, u64)>,
+}
+
+impl Runner {
+    fn work(&mut self, work: &Work) {
+        match work {
+            Work::Run { token, request } if request.continuation.is_some() => {
+                self.held.push((request.due_ms.unwrap() as i64, *token));
+            }
+            Work::Run { token, request } if request.socket => {
+                let path = request.url.rsplit('/').next().unwrap_or_default();
+                let frames = match path {
+                    "live" => vec![message("open", "")],
+                    _ => vec![
+                        message("open", ""),
+                        message("", "x"),
+                        Outcome::Closed {
+                            code: 1001,
+                            reason: String::new(),
+                            was_clean: true,
+                        },
+                    ],
+                };
+                self.waiting.entry(*token).or_default().extend(frames);
+            }
+            Work::Run { token, request } => {
+                let body = match request.url.as_str() {
+                    "https://api.test/b" => r#"{"n":2}"#,
+                    _ => "A",
+                };
+                let queue = self.waiting.entry(*token).or_default();
+                queue.push_back(response(200, &[], body));
+            }
+            Work::Send { token, op } => {
+                let queue = self.waiting.entry(*token).or_default();
+                match op {
+                    SocketOp::Text(_) => {
+                        queue.push_back(message("", "one"));
+                        queue.push_back(message("", "last"));
+                    }
+                    SocketOp::Close { code, reason } => queue.push_back(Outcome::Closed {
+                        code: *code,
+                        reason: reason.clone(),
+                        was_clean: true,
+                    }),
+                    _ => {}
+                }
+            }
+            Work::Cancel { token } => {
+                self.held.retain(|(_, t)| t != token);
+                self.waiting.remove(token);
+            }
+        }
+    }
+}
+
+/// One schedule of `program` drawn from `seed`, run in `mode`: its log.
+fn run(program: &str, seed: u64, mode: Mode) -> Vec<String> {
+    let limits = Limits::default();
+    let mut turns = start(&compile(program), GRANTS, Bounds::default(), limits);
+    let mut runner = Runner::default();
+    let mut draws = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let mut log = Vec::new();
+    let answer = turns.start_call(0, "run", &[], &[], &Shape::String);
+    log.push(format!("call {answer:?}"));
+    let boundary = |turns: ModuleTurns<Engine>| match mode {
+        Mode::Live => turns,
+        Mode::Forked => turns.fork().unwrap(),
+        Mode::Restored => turns.restore(limits).unwrap(),
+        Mode::ForkedWithoutHost => {
+            let mut fork = turns.fork().unwrap();
+            fork.host = ModuleHost::new(GRANTS, Bounds::default());
+            fork
+        }
+    };
+    let mut turns = boundary(turns);
+    for _ in 0..400 {
+        for work in turns.host.take_work() {
+            log.push(format!("work {work:?}"));
+            runner.work(&work);
+        }
+        log.extend(turns.host.take_logs());
+        // What may happen next: a turn, an arrival on any token that has
+        // one waiting, or the clock reaching the earliest timer kept back.
+        let ready = turns.host.peek().is_some();
+        let tokens: Vec<u64> = (runner.waiting.iter())
+            .filter(|(_, q)| !q.is_empty())
+            .map(|(t, _)| *t)
+            .collect();
+        let timer = runner.held.iter().map(|(due, _)| *due).min();
+        let choices = usize::from(ready) + tokens.len() + usize::from(timer.is_some());
+        if choices == 0 {
+            break;
+        }
+        let mut pick = draws.below(choices);
+        if ready {
+            if pick == 0 {
+                let turn = turns.step().unwrap();
+                log.push(format!(
+                    "turn {:?} {:?} {:?}",
+                    turn.settled, turn.posted, turn.failed
+                ));
+                turns = boundary(turns);
+                continue;
+            }
+            pick -= 1;
+        }
+        if let Some(token) = tokens.get(pick) {
+            let outcome = runner.waiting.get_mut(token).unwrap().pop_front().unwrap();
+            runner.now += draws.below(3) as i64;
+            let arrived = turns.host.arrived(runner.now, *token, outcome);
+            log.push(format!("arrived {token} at {} {arrived:?}", runner.now));
+            continue;
+        }
+        let due = timer.unwrap();
+        runner.now = runner.now.max(due);
+        let now = runner.now;
+        let (due, kept) = runner.held.drain(..).partition(|(d, _)| *d <= now);
+        runner.held = kept;
+        for (_, token) in due {
+            let arrived = turns.host.arrived(now, token, Outcome::Storage(Vec::new()));
+            log.push(format!("timer {token} at {now} {arrived:?}"));
+        }
+    }
+    log.push(format!(
+        "fuel {} record {:?}",
+        turns.realm.fuel_spent(),
+        turns.record()
+    ));
+    log
+}
+
+#[test]
+fn every_drawn_schedule_gives_one_log_live_forked_and_restored() {
+    let (mut schedules, mut entries, mut answers) = (0, 0, std::collections::BTreeSet::new());
+    for program in PROGRAMS {
+        for seed in 1..=24 {
+            let live = run(program, seed, Mode::Live);
+            let settled = live.iter().filter(|l| l.starts_with("turn [(")).count();
+            assert_eq!(settled, 1, "seed {seed}: {live:#?}");
+            answers.extend(live.iter().filter(|l| l.starts_with("turn [(")).cloned());
+            for mode in [Mode::Forked, Mode::Restored] {
+                let other = run(program, seed, mode);
+                let first = live.iter().zip(&other).position(|(a, b)| a != b);
+                assert!(
+                    first.is_none() && live.len() == other.len(),
+                    "seed {seed}: first difference at {first:?}: {:?} / {:?}",
+                    first.map(|i| &live[i]),
+                    first.map(|i| &other[i])
+                );
+            }
+            schedules += 1;
+            entries += live.len();
+        }
+    }
+    println!(
+        "{schedules} schedules, {entries} log entries, {} distinct answers",
+        answers.len()
+    );
+    assert!(
+        answers.len() > PROGRAMS.len(),
+        "the draws reached one order a program"
+    );
+}
+
+#[test]
+fn seeded_a_fork_that_loses_the_hosts_state_is_refused() {
+    let differs = (1..=8).filter(|seed| {
+        run(PROGRAMS[0], *seed, Mode::Live) != run(PROGRAMS[0], *seed, Mode::ForkedWithoutHost)
+    });
+    assert_eq!(differs.count(), 8);
+}
+
+#[test]
+fn a_call_that_settles_has_its_answer_in_the_log() {
+    let live = run(PROGRAMS[1], 3, Mode::Live);
+    assert!(
+        live.iter()
+            .any(|l| l.starts_with("turn [(") && l.contains("tick")),
+        "{live:#?}"
+    );
+}

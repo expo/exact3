@@ -3127,6 +3127,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-runner-js-host"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-js-authoring",
+ "exact-js-bigint",
+ "exact-js-bridge",
+ "exact-js-platform",
+ "exact-js-regexp",
+ "exact-js-syntax",
+ "exact-js-typed-arrays",
+ "exact-js-vm",
+ "exact-js-vm-api",
+ "exact-runner",
+ "serde",
+ "serde_json",
+ "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
 name = "exact-scene"
 version = "0.1.0"
 dependencies = [
