@@ -692,17 +692,31 @@ impl Vm {
             }
             K_BOUND => {
                 let (target, bound_this, extra) = (*p.add(2), *p.add(3), *p.add(4));
-                let mut all = vec![];
-                if extra != UNDEF {
-                    for i in 0..self.array_len(extra) {
-                        all.push(self.array_get(extra, i));
-                    }
+                // The bound arguments, then the call's: gathered apart from
+                // the scratch roots, which the call's may lie in, and on the
+                // stack where they are few.
+                let bound = if extra != UNDEF {
+                    self.array_len(extra)
+                } else {
+                    0
+                };
+                let n = bound + argc;
+                let mut few = [UNDEF; 16];
+                let mut many = vec![];
+                let all: &mut [V] = if n <= few.len() {
+                    &mut few[..n]
+                } else {
+                    many.resize(n, UNDEF);
+                    &mut many
+                };
+                for (i, v) in all.iter_mut().enumerate().take(bound) {
+                    *v = self.array_get(extra, i);
                 }
-                all.extend_from_slice(std::slice::from_raw_parts(args, argc));
+                std::ptr::copy_nonoverlapping(args, all.as_mut_ptr().add(bound), argc);
                 let at = self.scratch.len();
-                self.scratch.extend_from_slice(&all);
+                self.scratch.extend_from_slice(all);
                 let from = self.scratch.as_mut_ptr().add(at);
-                let out = self.call_value(dst, target, bound_this, from, all.len(), true, ret);
+                let out = self.call_value(dst, target, bound_this, from, n, true, ret);
                 self.scratch.truncate(at);
                 out
             }
