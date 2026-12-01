@@ -508,7 +508,9 @@ pub unsafe fn native_length(vm: &mut Vm, f: V) -> Option<i32> {
     let full = String::from_utf8_lossy(vm.bytes(*ptr(f).add(3))).into_owned();
     // The floor's own built-ins the core's table does not list.
     match full.as_str() {
-        "iterator.toArray" | "iteratorHelper.next" | "iteratorHelper.return" => return Some(0),
+        "iterator.toArray" | "iteratorHelper.next" | "iteratorHelper.return" | "symbol.valueOf" => {
+            return Some(0)
+        }
         "iterator.map" | "iterator.filter" | "iterator.take" | "iterator.drop"
         | "iterator.flatMap" | "iterator.reduce" | "iterator.forEach" | "iterator.some"
         | "iterator.every" | "iterator.find" | "Iterator.from" | "error.toString" => {

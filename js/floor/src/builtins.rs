@@ -1018,6 +1018,15 @@ unsafe fn set_prototype_of(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<
     }
     Ok(o)
 }
+/// `Symbol.prototype.valueOf`: the symbol, or the one its wrapper holds.
+unsafe fn symbol_value_of(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    let v = vm.unwrapped(this);
+    if is_str(v) && kind_of(ptr(v)) == K_SYM {
+        Ok(v)
+    } else {
+        Err(vm.type_error("Symbol.prototype.valueOf of a value that is not a symbol"))
+    }
+}
 /// `\0protoLiteral(object, value)`: an object literal's `__proto__: value`
 /// sets the fresh literal's prototype when the value is an object or
 /// null, and is ignored otherwise.
@@ -1426,6 +1435,7 @@ pub const TABLE: &[(Native, &str)] = &[
     (crate::helpers::from_char_code, "String.fromCharCode"),
     (crate::objects::define_property, "Object.defineProperty"),
     (crate::objects::error_to_string, "error.toString"),
+    (symbol_value_of, "symbol.valueOf"),
     (crate::iterhelp::map, "iterator.map"),
     (crate::iterhelp::filter, "iterator.filter"),
     (crate::iterhelp::take, "iterator.take"),

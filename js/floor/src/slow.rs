@@ -177,6 +177,66 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
             };
             pc.add(1)
         }
+        Increment | Decrement if is_obj(r!(b)) => {
+            // `x++` of a record: its numeric value, then the step.
+            let px = vm.to_primitive(r!(b), HINT_NUMBER)?;
+            let v = if crate::bigints::is_big(px) {
+                vm.scratch.push(px);
+                let step = vm.big_from_number(to_f64(r!(c)));
+                let px = vm.scratch.pop().unwrap();
+                vm.big_binary(op, px, step?)?
+            } else {
+                let x = vm.to_number(px)?;
+                let y = to_f64(r!(c));
+                dbl(if op == Increment { x + y } else { x - y })
+            };
+            *vm.regs.add(a) = v;
+            pc.add(1)
+        }
+        Sub | Mul | Div | Mod | BitAnd | BitOr | BitXor | Shl | Shr | UShr
+            if is_obj(r!(b)) || is_obj(r!(c)) =>
+        {
+            // ToNumeric of each operand, the left first; then the operation
+            // on the primitives, a BigInt's if either is one.
+            // ToNumeric: a BigInt as it is, anything else its number (a
+            // symbol throws here, before the right operand converts).
+            let numeric = |vm: &mut Vm, v: V| -> Run<V> {
+                let p = vm.to_primitive(v, HINT_NUMBER)?;
+                if crate::bigints::is_big(p) {
+                    Ok(p)
+                } else {
+                    Ok(num(vm.to_number(p)?))
+                }
+            };
+            let px = numeric(vm, r!(b))?;
+            vm.scratch.push(px);
+            let py = numeric(vm, r!(c));
+            let px = vm.scratch.pop().unwrap();
+            let py = py?;
+            let v = if crate::bigints::is_big(px) || crate::bigints::is_big(py) {
+                vm.big_binary(op, px, py)?
+            } else if matches!(op, Sub | Mul | Div | Mod) {
+                let (x, y) = (vm.to_number(px)?, vm.to_number(py)?);
+                dbl(match op {
+                    Sub => x - y,
+                    Mul => x * y,
+                    Div => x / y,
+                    _ => x % y,
+                })
+            } else {
+                let (x, y) = (vm.to_int32(px)?, vm.to_int32(py)?);
+                match op {
+                    BitAnd => int(x & y),
+                    BitOr => int(x | y),
+                    BitXor => int(x ^ y),
+                    Shl => int(x.wrapping_shl(y as u32 & 31)),
+                    Shr => int(x >> (y as u32 & 31)),
+                    _ => num(((x as u32) >> (y as u32 & 31)) as f64),
+                }
+            };
+            *vm.regs.add(a) = v;
+            pc.add(1)
+        }
         Sub | Mul | Div | Mod | Increment | Decrement
             if crate::bigints::is_big(r!(b)) || crate::bigints::is_big(r!(c)) =>
         {
@@ -197,6 +257,35 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
                 Mod => x % y,
                 _ => x + y,
             });
+            pc.add(1)
+        }
+        Neg | BitNot | ToNumeric if is_obj(r!(b)) => {
+            // ToNumeric of the record, then the operation on its primitive.
+            let px = vm.to_primitive(r!(b), HINT_NUMBER)?;
+            let v = if crate::bigints::is_big(px) {
+                if op == ToNumeric {
+                    px
+                } else {
+                    vm.scratch.push(px);
+                    let zero = vm.big_from_number(0.0);
+                    let px = vm.scratch.pop().unwrap();
+                    let mut v = vm.big_binary(Sub, zero?, px)?;
+                    if op == BitNot {
+                        vm.scratch.push(v);
+                        let one = vm.big_from_number(1.0);
+                        v = vm.scratch.pop().unwrap();
+                        v = vm.big_binary(Sub, v, one?)?;
+                    }
+                    v
+                }
+            } else {
+                match op {
+                    Neg => dbl(-vm.to_number(px)?),
+                    BitNot => int(!vm.to_int32(px)?),
+                    _ => num(vm.to_number(px)?),
+                }
+            };
+            *vm.regs.add(a) = v;
             pc.add(1)
         }
         Neg | BitNot if crate::bigints::is_big(r!(b)) => {
