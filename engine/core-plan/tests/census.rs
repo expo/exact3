@@ -128,6 +128,7 @@ fn census() {
     );
     let mut all = Counts::new();
     let mut missing: BTreeMap<String, (BTreeSet<String>, usize)> = BTreeMap::new();
+    let mut refused_plans = Counts::new();
     let mut per_app = BTreeMap::<String, (usize, Counts)>::new();
     let mut read = BTreeSet::new();
     for ((app, entry), compiled) in corpus {
@@ -161,6 +162,7 @@ fn census() {
             *all.entry(key).or_default() += n;
         }
         for (key, n) in gaps {
+            *refused_plans.entry(key.clone()).or_default() += 1;
             let (apps, total) = missing.entry(key).or_default();
             apps.insert(app.clone());
             *total += n;
@@ -187,6 +189,27 @@ fn census() {
     rank.sort();
     for (apps, uses, key) in rank {
         writeln!(ledger, "missing\t{key}\t{}\t{}", apps.0, uses.0).unwrap();
+    }
+    // The request and route dispositions are counted by plan, including separate
+    // entries of the same app. Their remedy is recorded with each refusal.
+    for record in include_str!("awaited.tsv").lines() {
+        let Some((key, _)) = record.split_once('\t') else {
+            continue;
+        };
+        if !matches!(
+            key,
+            "opcode.FailureResource"
+                | "opcode.FailureMutation"
+                | "resources.signature"
+                | "resources.each"
+                | "routes.render.request"
+                | "regions.match-keyed-generation"
+        ) {
+            continue;
+        }
+        if let Some((_, uses)) = missing.get(key) {
+            writeln!(ledger, "refused\t{key}\t{}\t{uses}", refused_plans[key]).unwrap();
+        }
     }
     let catalogue = format!("census{}.tsv", exact_core_plan::CATALOGUE);
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

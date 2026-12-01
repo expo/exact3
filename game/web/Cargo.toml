@@ -12,8 +12,13 @@ exact-game-core.workspace = true
 exact-game-session.workspace = true
 exact-gpu-device.workspace = true
 
+# The proof's hooks, which `export!` expands in the proof's build of a page's module
+# and in no other (LLP 1183.009 O1): no other build compiles or links the scenario crate.
+[target.'cfg(exact_architecture)'.dependencies]
+exact-game-scenario.workspace = true
+
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(web_seed_sessions)', 'cfg(web_seed_linked)', 'cfg(exact_sound_seed, values(any()))', 'cfg(panic, values("immediate-abort"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_architecture)', 'cfg(web_seed_sessions)', 'cfg(web_seed_linked)', 'cfg(exact_sound_seed, values(any()))', 'cfg(panic, values("immediate-abort"))'] }
 
 [dev-dependencies]
 exact-game-web-store = { path = "store" }

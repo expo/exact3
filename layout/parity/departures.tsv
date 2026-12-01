@@ -53,6 +53,8 @@ layout_equality/size_cache.rs/multicol/0000002a/baseline	turn 20 #2 height expec
 layout_equality/size_cache.rs/multicol/0000002a/geometry	turn 20 #2 height expected 284.3999938964844 got 284.390625	284.390625	exact	3a879ce45460d894
 layout_equality/size_cache.rs/multicol/0000002b/baseline	turn 26 #1 scrollport width expected 3.1999998092651367 got 3.1875	3.1875	exact	1e9a9f8fe0ef3a88
 layout_equality/size_cache.rs/multicol/0000002b/geometry	turn 26 #1 scrollport width expected 3.1999998092651367 got 3.1875	3.1875	exact	3b7482f12c2036d8
+layout_equality/size_cache.rs/multicol/0000002c/baseline	turn 9 #20 content-width expected 52 got 52.015625	52.015625	border-minimum@52	d8b85ae7a1adbb4b
+layout_equality/size_cache.rs/multicol/0000002c/geometry	turn 9 #20 content-width expected 52 got 52.015625	52.015625	border-minimum@52	10ca68f46970522c
 layout_equality/size_cache.rs/multicol/0000002e/baseline	turn 15 #1 content-width expected 58 got 61.515625	62	whole-pixel@0	5f619518425abf0c
 layout_equality/size_cache.rs/multicol/0000002e/geometry	turn 15 #1 content-width expected 58 got 61.515625	62	whole-pixel@0	560f8b3bf2622a05
 layout_equality/size_cache.rs/multicol/00000030/baseline	turn 0 #3 content-width expected 127 got 129	129	whole-pixel@0	b834ca88a179b653
@@ -87,6 +89,7 @@ layout_equality/size_cache.rs/multicol/0000004a/baseline	turn 29 #1 content-widt
 layout_equality/size_cache.rs/multicol/0000004a/geometry	turn 29 #1 content-width expected 107 got 65	65	whole-pixel@0	31482d63f8c3b1a8
 layout_equality/size_cache.rs/multicol/0000004e/baseline	turn 17 #9 x expected 9 got 8.984375	8.984375	exact	15eaf6be7284dc7a
 layout_equality/size_cache.rs/multicol/0000004e/geometry	turn 17 #9 x expected 9 got 8.984375	8.984375	exact	1bb05aa4b6a2c923
+layout_equality/size_cache.rs/multicol/0000004f/baseline	turn 16 #1 content-height expected 133.39999389648438 got 133.390625	133.390625	exact	804d42a1a2daf2f8
 layout_equality/size_cache.rs/multicol/00000051/baseline	turn 5 #1 content-width expected 82 got 113.609375	114	whole-pixel@0	bbf272979a07e995
 layout_equality/size_cache.rs/multicol/00000051/geometry	turn 5 #1 content-width expected 82 got 113.609375	114	whole-pixel@0	12633e2c751a60c7
 layout_equality/size_cache.rs/multicol/00000053/baseline	turn 11 #32 scrollport width expected 13.324999809265137 got 13.3125	13.3125	exact	3b6f4f3e7c72b89a
@@ -99,6 +102,10 @@ layout_equality/size_cache.rs/multicol/0000005b/baseline	turn 24 #1 height expec
 layout_equality/size_cache.rs/multicol/0000005b/geometry	turn 24 #1 height expected 260.20001220703125 got 260.1875	260.1875	exact	1013de5c415bcbdf
 layout_equality/size_cache.rs/multicol/0000005c/baseline	turn 12 #1 height expected 171.1300048828125 got 196.5	196.5	exact	f282c358154a3714
 layout_equality/size_cache.rs/multicol/0000005c/geometry	turn 12 #1 height expected 171.1300048828125 got 196.5	196.5	exact	4efd48bc519a5649
+layout_equality/size_cache.rs/multicol/0000005d/baseline	turn 26 #1 content-width expected 190.79998779296875 got 190.8125	190.8125	border-minimum@191	a5a0234de95319ae
+layout_equality/size_cache.rs/multicol/0000005d/geometry	turn 26 #1 content-width expected 190.79998779296875 got 190.8125	190.8125	border-minimum@191	eb6004fa3ae59b0a
+layout_equality/size_cache.rs/multicol/0000005e/baseline	turn 19 #29 content-width expected 85.79999542236328 got 85.8125	85.8125	border-minimum@86	06f1ce49529cd8cc
+layout_equality/size_cache.rs/multicol/0000005e/geometry	turn 19 #29 content-width expected 85.79999542236328 got 85.8125	85.8125	border-minimum@86	7f841835f9e60342
 layout_equality/size_cache.rs/multicol/0000005f/baseline	turn 14 #18 content-height expected 81.4000015258789 got 68	68	whole-pixel@0	d4919d29eb3914aa
 layout_equality/size_cache.rs/multicol/0000005f/geometry	turn 14 #18 content-height expected 81.4000015258789 got 68	68	whole-pixel@0	fee84ba1de5fcadc
 layout_equality/size_cache.rs/multicol/00000061/baseline	turn 28 #1 content-width expected 23 got 79	79	whole-pixel@0	c45173715e23c12f
@@ -117,11 +124,14 @@ layout_equality/size_cache.rs/multicol/0000006a/baseline	turn 4 #17 content-widt
 layout_equality/size_cache.rs/multicol/0000006a/geometry	turn 4 #17 content-width expected 220 got 175.015625	175	whole-pixel@0	968855784088e566
 layout_equality/size_cache.rs/multicol/0000006b/baseline	turn 0 #25 scrollport width expected 12.039999961853027 got 12.03125	12.03125	exact	afefe74b4dc9d16c
 layout_equality/size_cache.rs/multicol/0000006b/geometry	turn 0 #25 scrollport width expected 12.039999961853027 got 12.03125	12.03125	exact	cd90ec794abe91b0
+layout_equality/size_cache.rs/multicol/0000006c/baseline	turn 0 #9 width expected 30.373334884643555 got 30.359375	30.359375	exact	504de94e46278cbe
+layout_equality/size_cache.rs/multicol/0000006c/geometry	turn 0 #9 width expected 30.373334884643555 got 30.359375	30.359375	exact	4a4f939777671637
 layout_equality/size_cache.rs/multicol/0000006d/baseline	turn 11 #1 content-height expected 3 got 0	0	whole-pixel@0	00e575cb9379c628
 layout_equality/size_cache.rs/multicol/0000006d/geometry	turn 11 #1 content-height expected 3 got 0	0	whole-pixel@0	ec3d8b26b11f37d1
 layout_equality/size_cache.rs/multicol/0000006e/baseline	turn 19 #1 height expected 202 got 109.75	109.75	exact	ebab05f0f5c2dd75
 layout_equality/size_cache.rs/multicol/0000006e/geometry	turn 19 #1 height expected 202 got 109.75	109.75	exact	7818c874e6692a4e
 layout_equality/size_cache.rs/multicol/0000006f/baseline	turn 5 #3 y expected 44.099998474121094 got 43.5	43.5	exact	76db764593d8ae22
+layout_equality/size_cache.rs/multicol/0000006f/geometry	turn 7 #1 content-width expected 235 got 235.015625	235.015625	exact	3bfa3a0590b01781
 layout_equality/size_cache.rs/multicol/00000070/baseline	turn 27 #38 y expected 41.31999206542969 got 41.328125	41.328125	exact	018828186c10e39e
 layout_equality/size_cache.rs/multicol/00000070/geometry	turn 27 #38 y expected 41.31999206542969 got 41.328125	41.328125	exact	99ee1376816739b0
 layout_equality/size_cache.rs/multicol/00000071/baseline	turn 4 #1 content-width expected 484 got 320	320	whole-pixel@0	46031f887c8a147e
@@ -252,6 +262,8 @@ layout_equality/size_cache.rs/multicol/000000ce/baseline	turn 29 #1 content-widt
 layout_equality/size_cache.rs/multicol/000000ce/geometry	turn 29 #1 content-width expected 320 got 365.015625	365	whole-pixel@0	6310ac2ec2a1e60a
 layout_equality/size_cache.rs/multicol/000000cf/baseline	turn 7 #3 width expected 34.19999694824219 got 34.1875	34.1875	exact	73d614b0671b063c
 layout_equality/size_cache.rs/multicol/000000cf/geometry	turn 7 #3 width expected 34.19999694824219 got 34.1875	34.1875	exact	cee2196cfdf6dd28
+layout_equality/size_cache.rs/multicol/000000d3/baseline	turn 12 #1 content-width expected 177.79998779296875 got 177.8125	177.8125	exact	b792f4e5a452dc6d
+layout_equality/size_cache.rs/multicol/000000d3/geometry	turn 12 #1 content-width expected 177.79998779296875 got 177.8125	177.8125	exact	1388caa851b6fd09
 layout_equality/size_cache.rs/multicol/000000d4/baseline	turn 12 #25 y expected 46.53000259399414 got 46.515625	46.515625	exact	816bdf3d976f870f
 layout_equality/size_cache.rs/multicol/000000d4/geometry	turn 12 #25 y expected 46.53000259399414 got 46.515625	46.515625	exact	bc4a65f4ef2a77ab
 layout_equality/size_cache.rs/multicol/000000d6/baseline	turn 20 #25 content-height expected 15.989999771118164 got 37	37	whole-pixel@0.5	54a0dd2f42642642
@@ -274,6 +286,8 @@ layout_equality/size_cache.rs/multicol/000000e1/baseline	turn 4 #3 height expect
 layout_equality/size_cache.rs/multicol/000000e1/geometry	turn 4 #3 height expected 222.33999633789063 got 222.328125	222.328125	exact	0578415d92af898e
 layout_equality/size_cache.rs/multicol/000000e2/baseline	turn 13 #5 scrollport height expected 267.0480041503906 got 267.03125	267.03125	exact	a2a4cb15ad855482
 layout_equality/size_cache.rs/multicol/000000e2/geometry	turn 13 #5 scrollport height expected 267.0480041503906 got 267.03125	267.03125	exact	8a6fa2cf92fbd4e1
+layout_equality/size_cache.rs/multicol/000000e4/baseline	turn 4 #4 content-width expected 95.99999237060547 got 96.015625	96.015625	border-minimum@96	7bd7588040f8be20
+layout_equality/size_cache.rs/multicol/000000e4/geometry	turn 4 #4 content-width expected 95.99999237060547 got 96.015625	96.015625	border-minimum@96	063e4b12fca8c2ec
 layout_equality/size_cache.rs/multicol/000000e6/baseline	turn 0 #21 scrollport width expected 35.852325439453125 got 35.84375	35.84375	exact	a680219e80fb88f0
 layout_equality/size_cache.rs/multicol/000000e6/geometry	turn 0 #21 scrollport width expected 35.852325439453125 got 35.84375	35.84375	exact	9b60b7bb3d8fa4c3
 layout_equality/size_cache.rs/multicol/000000e7/baseline	turn 26 #1 scrollport height expected 335.20001220703125 got 335.1875	335.1875	exact	71eb5929a1978e36
@@ -347,6 +361,8 @@ layout_equality/size_cache.rs/multicol/0000011b/baseline	turn 15 #33 width expec
 layout_equality/size_cache.rs/multicol/0000011b/geometry	turn 15 #33 width expected 17.400001525878906 got 17.390625	17.390625	exact	0df7d39ffefd65a9
 layout_equality/size_cache.rs/multicol/0000011d/baseline	turn 17 #19 scrollport height expected 35.72999954223633 got 35.71875	35.71875	exact	2f65da99a8ff0a63
 layout_equality/size_cache.rs/multicol/0000011d/geometry	turn 17 #19 scrollport height expected 35.72999954223633 got 35.71875	35.71875	exact	b809bd602f57ccb9
+layout_equality/size_cache.rs/multicol/0000011f/baseline	turn 6 #1 content-height expected 195.63999938964844 got 195.625	195.625	exact	58b81d86b41ca239
+layout_equality/size_cache.rs/multicol/0000011f/geometry	turn 6 #1 content-height expected 195.63999938964844 got 195.625	195.625	exact	f492331c78e506ef
 layout_equality/size_cache.rs/multicol/00000120/baseline	turn 0 #3 scrollport height expected 205.3000030517578 got 206.5	206.5	exact	ced5beac63ef3966
 layout_equality/size_cache.rs/multicol/00000120/geometry	turn 0 #22 height expected 1.399999976158142 got 1.390625	1.390625	exact	25af409c1eca949c
 layout_equality/size_cache.rs/multicol/00000121/baseline	turn 1 #2 height expected 410.1999816894531 got 410.1875	410.1875	exact	375ba8d8d6c6a736
@@ -377,6 +393,8 @@ layout_equality/size_cache.rs/multicol/00000131/baseline	turn 29 #1 y expected 2
 layout_equality/size_cache.rs/multicol/00000131/geometry	turn 29 #1 y expected 275.3999938964844 got 275.390625	275.390625	exact	a6133b77fea12214
 layout_equality/size_cache.rs/multicol/00000133/baseline	turn 0 #1 scrollport height expected 216.91500854492188 got 216.90625	216.90625	exact	57c47a78e5a71ac8
 layout_equality/size_cache.rs/multicol/00000133/geometry	turn 0 #1 scrollport height expected 216.91500854492188 got 216.90625	216.90625	exact	6abfc05803048e66
+layout_equality/size_cache.rs/multicol/00000134/baseline	turn 27 #8 content-width expected 76.79999542236328 got 76.8125	76.8125	border-minimum@77	1fff85f18fd0c21b
+layout_equality/size_cache.rs/multicol/00000134/geometry	turn 27 #8 content-width expected 76.79999542236328 got 76.8125	76.8125	border-minimum@77	f0eeaf458b5ce0eb
 layout_equality/size_cache.rs/multicol/00000135/baseline	turn 29 #1 content-width expected 55.5 got 64.859375	65	whole-pixel@0.5	625c1a32a3c43f01
 layout_equality/size_cache.rs/multicol/00000135/geometry	turn 29 #1 content-width expected 55.5 got 64.859375	65	whole-pixel@0.5	86f2d7b998cc93e9
 layout_equality/size_cache.rs/multicol/00000137/baseline	turn 23 #1 y expected 70.4000015258789 got 70.390625	70.390625	exact	63ba11cae60bfd11
@@ -569,12 +587,16 @@ layout_equality/size_cache.rs/multicol/000001c8/baseline	turn 19 #5 y expected 6
 layout_equality/size_cache.rs/multicol/000001c8/geometry	turn 19 #5 y expected 68.55999755859375 got 68.546875	68.546875	exact	96bb49ae0f9acb6f
 layout_equality/size_cache.rs/multicol/000001c9/baseline	turn 14 #29 y expected 314.4000244140625 got 314.390625	314.390625	exact	691ad81282a59539
 layout_equality/size_cache.rs/multicol/000001c9/geometry	turn 14 #29 y expected 314.4000244140625 got 314.390625	314.390625	exact	3ad4c7fbf678b365
+layout_equality/size_cache.rs/multicol/000001cc/baseline	turn 18 #6 content-height expected 66.10000610351563 got 66.109375	66.109375	exact	8255a64fae2e81ad
+layout_equality/size_cache.rs/multicol/000001cc/geometry	turn 18 #6 content-height expected 66.10000610351563 got 66.109375	66.109375	exact	94ab8d027a7bba73
 layout_equality/size_cache.rs/multicol/000001cf/baseline	turn 16 #5 width expected 19.885000228881836 got 19.875	19.875	exact	35ce9262ffbe7d8f
 layout_equality/size_cache.rs/multicol/000001cf/geometry	turn 16 #5 width expected 19.885000228881836 got 19.875	19.875	exact	5439e21efe521231
 layout_equality/size_cache.rs/multicol/000001d1/baseline	turn 13 #8 scrollport height expected 7.988006591796875 got 8	8	exact	2cee6b65d94b28e5
 layout_equality/size_cache.rs/multicol/000001d1/geometry	turn 13 #8 scrollport height expected 7.988006591796875 got 8	8	exact	9209459eaff22e12
 layout_equality/size_cache.rs/multicol/000001d3/baseline	turn 15 #7 scrollport width expected 36 got 36.015625	36.015625	exact	77118a2d795e7af1
 layout_equality/size_cache.rs/multicol/000001d3/geometry	turn 15 #7 scrollport width expected 36 got 36.015625	36.015625	exact	159c14c79cc468a1
+layout_equality/size_cache.rs/multicol/000001d4/baseline	turn 10 #12 content-height expected 33.20000076293945 got 33.1875	33.1875	exact	b90338396517cd05
+layout_equality/size_cache.rs/multicol/000001d4/geometry	turn 10 #12 content-height expected 33.20000076293945 got 33.1875	33.1875	exact	fb2d54acd061f661
 layout_equality/size_cache.rs/multicol/000001d7/baseline	turn 7 #1 content-width expected 329 got 402.5	403	whole-pixel@0	9642ea8026f5d98c
 layout_equality/size_cache.rs/multicol/000001d7/geometry	turn 7 #1 content-width expected 329 got 402.5	403	whole-pixel@0	c14910be01072d89
 layout_equality/size_cache.rs/multicol/000001db/baseline	turn 5 #26 y expected 176.6999969482422 got 176.6875	176.6875	exact	39987536d3b850af
@@ -1186,6 +1208,7 @@ layout_equality/size_cache.rs/random/00000002/baseline	turn 17 #1 content-height
 layout_equality/size_cache.rs/random/00000002/geometry	turn 17 #4 y expected 151.70001220703125 got 151.6875	151.6875	exact	028df6f7aef028b4
 layout_equality/size_cache.rs/random/00000003/baseline	turn 0 #4 height expected 12.5 got 155.5	155.5	exact	3aca7ade482c3899
 layout_equality/size_cache.rs/random/00000003/geometry	turn 0 #15 y expected 19.165000915527344 got 19.15625	19.15625	exact	6dfd291f905679e4
+layout_equality/size_cache.rs/random/00000005/baseline	turn 27 #13 content-height expected 58.75 got 59.328125	59.328125	border-minimum@59	03522ffa5c90aeb0
 layout_equality/size_cache.rs/random/00000005/geometry	turn 27 #35 scrollport height expected 30.089998245239258 got 30.078125	30.078125	exact	12df3d86bee5b6b2
 layout_equality/size_cache.rs/random/00000006/baseline	turn 7 #5 height expected 0.6499999761581421 got 0.640625	0.640625	exact	2f99a619d4561288
 layout_equality/size_cache.rs/random/00000006/geometry	turn 7 #5 height expected 0.6499999761581421 got 0.640625	0.640625	exact	9f12242ab2b7bd4f
@@ -1222,6 +1245,8 @@ layout_equality/size_cache.rs/random/0000001b/baseline	turn 0 #2 y expected 39.5
 layout_equality/size_cache.rs/random/0000001e/baseline	turn 8 #1 height expected 129.04000854492188 got 130.40625	130.40625	exact	2471b92f6cb413c9
 layout_equality/size_cache.rs/random/0000001f/baseline	turn 14 #1 content-width expected 71.7750015258789 got 74.78125	75	whole-pixel@0	6a2193486de843bd
 layout_equality/size_cache.rs/random/0000001f/geometry	turn 14 #1 content-width expected 52 got 55	55	whole-pixel@0	e37888e9d491d608
+layout_equality/size_cache.rs/random/00000020/baseline	turn 19 #32 content-width expected 49 got 49.015625	49.015625	border-minimum@49	db18e70745dfd3d5
+layout_equality/size_cache.rs/random/00000020/geometry	turn 19 #32 content-width expected 49 got 49.015625	49.015625	border-minimum@49	2db63d2657dce759
 layout_equality/size_cache.rs/random/00000021/baseline	turn 0 #1 content-height expected 593.3399658203125 got 594.703125	595	whole-pixel@0	a437690e0507a8ab
 layout_equality/size_cache.rs/random/00000022/baseline	turn 23 #5 height expected 59.60000228881836 got 45.21875	45.21875	exact	b2cddaed768f25a5
 layout_equality/size_cache.rs/random/00000022/geometry	turn 23 #5 height expected 59.60000228881836 got 45.21875	45.21875	exact	715dfd136b39569a
@@ -1262,6 +1287,8 @@ layout_equality/size_cache.rs/random/0000003d/baseline	turn 0 #4 width expected 
 layout_equality/size_cache.rs/random/0000003d/geometry	turn 0 #4 width expected 57.60000228881836 got 57.609375	57.609375	exact	00d10df6378ee466
 layout_equality/size_cache.rs/random/0000003e/baseline	turn 39 #28 overflow x expected 0 got -6	-6	minimum-scroll-offset	930284586a70c549
 layout_equality/size_cache.rs/random/0000003e/geometry	turn 39 #28 overflow x expected 0 got -6	-6	minimum-scroll-offset	4cf0e89b92af4358
+layout_equality/size_cache.rs/random/00000041/baseline	turn 10 #1 content-height expected 482.1000061035156 got 482.109375	482.109375	border-minimum@482	d6630f33b37ce62c
+layout_equality/size_cache.rs/random/00000041/geometry	turn 10 #1 content-height expected 482.1000061035156 got 482.109375	482.109375	border-minimum@482	f2c2cb93290b32c4
 layout_equality/size_cache.rs/random/00000042/baseline	turn 21 #1 y expected 137.39999389648438 got 137.390625	137.390625	exact	784984f5d229ae61
 layout_equality/size_cache.rs/random/00000042/geometry	turn 21 #1 y expected 137.39999389648438 got 137.390625	137.390625	exact	4155d76b7e63f027
 layout_equality/size_cache.rs/random/00000043/baseline	turn 9 #1 content-width expected 76.79999542236328 got 60	60	whole-pixel@0.5	f7960662017399ba
@@ -1395,6 +1422,8 @@ layout_equality/size_cache.rs/random/000000a2/geometry	turn 16 #1 overflow x exp
 layout_equality/size_cache.rs/random/000000a4/baseline	turn 25 #13 scrollport height expected 45.540000915527344 got 45.53125	45.53125	exact	7e190822724da231
 layout_equality/size_cache.rs/random/000000a4/geometry	turn 17 #30 y expected -61.790000915527344 got -61.78125	-61.78125	exact	26436d5fed2a0390
 layout_equality/size_cache.rs/random/000000a5/baseline	turn 30 #28 y expected 63.650001525878906 got 63.046875	63.046875	exact	9f1a0474937b8f58
+layout_equality/size_cache.rs/random/000000a7/baseline	turn 9 #3 content-height expected 198.22999572753906 got 198.21875	198.21875	exact	01d80a4420f2d583
+layout_equality/size_cache.rs/random/000000a7/geometry	turn 9 #3 content-height expected 198.22999572753906 got 198.21875	198.21875	exact	01d80a4420f2d583
 layout_equality/size_cache.rs/random/000000a8/baseline	turn 37 #2 width expected 19.540000915527344 got 19.53125	19.53125	exact	c32080017523daa0
 layout_equality/size_cache.rs/random/000000a8/geometry	turn 37 #2 width expected 19.540000915527344 got 19.53125	19.53125	exact	5091a0df8728613c
 layout_equality/size_cache.rs/random/000000a9/baseline	turn 0 #1 content-height expected 547.8499755859375 got 614.75	615	whole-pixel@0	de2bb13b6cdc9ca7
@@ -1487,6 +1516,8 @@ layout_equality/size_cache.rs/random/000000e7/baseline	turn 16 #32 scrollport wi
 layout_equality/size_cache.rs/random/000000e7/geometry	turn 16 #32 scrollport width expected 36 got 36.015625	36.015625	exact	855f2a7ddc9bff87
 layout_equality/size_cache.rs/random/000000ea/baseline	turn 19 #1 scrollport height expected 399.3999938964844 got 399.390625	399.390625	exact	8ff564885f036295
 layout_equality/size_cache.rs/random/000000ea/geometry	turn 19 #1 scrollport height expected 399.3999938964844 got 399.390625	399.390625	exact	95b42c080747146d
+layout_equality/size_cache.rs/random/000000eb/baseline	turn 10 #1 content-width expected 62 got 62.015625	62.015625	exact	7a70db68111ae628
+layout_equality/size_cache.rs/random/000000eb/geometry	turn 10 #1 content-width expected 62 got 62.015625	62.015625	exact	979c474c52fd89b8
 layout_equality/size_cache.rs/random/000000ec/baseline	turn 32 #1 width expected 9.399999618530273 got 9.390625	9.390625	exact	3517f164794398e3
 layout_equality/size_cache.rs/random/000000ec/geometry	turn 32 #1 width expected 9.399999618530273 got 9.390625	9.390625	exact	3517f164794398e3
 layout_equality/size_cache.rs/random/000000ed/baseline	turn 22 #38 width expected 95.99999237060547 got 96.015625	96.015625	exact	8e411356d38800bc
@@ -1557,6 +1588,7 @@ layout_equality/size_cache.rs/random/0000011d/geometry	turn 0 #3 scrollport heig
 layout_equality/size_cache.rs/random/0000011e/baseline	turn 0 #20 width expected 91.13999938964844 got 40.609375	40.609375	exact	f48f69e02f31d773
 layout_equality/size_cache.rs/random/0000011e/geometry	turn 0 #20 width expected 91.13999938964844 got 40.609375	40.609375	exact	32e73c1698b107c1
 layout_equality/size_cache.rs/random/00000120/baseline	turn 0 #3 scrollport height expected 205.3000030517578 got 206.5	206.5	exact	0649abf3c97eecc1
+layout_equality/size_cache.rs/random/00000120/geometry	turn 0 #3 content-height expected 543.9000244140625 got 543.890625	543.890625	exact	1f9a6bdabf8c49c5
 layout_equality/size_cache.rs/random/00000121/baseline	turn 1 #2 height expected 410.1999816894531 got 410.1875	410.1875	exact	0a1aebdad5b4edc4
 layout_equality/size_cache.rs/random/00000121/geometry	turn 1 #2 height expected 410.1999816894531 got 410.1875	410.1875	exact	a907eba155ec8e84
 layout_equality/size_cache.rs/random/00000122/baseline	turn 15 #1 scrollport height expected 342.20001220703125 got 342.1875	342.1875	exact	e2adcba16be229b5
@@ -1583,6 +1615,8 @@ layout_equality/size_cache.rs/random/00000132/baseline	turn 8 #23 height expecte
 layout_equality/size_cache.rs/random/00000132/geometry	turn 8 #23 height expected 457.260009765625 got 457.25	457.25	exact	a634346d03a6afb3
 layout_equality/size_cache.rs/random/00000135/baseline	turn 0 #21 height expected 51.14999771118164 got 51.140625	51.140625	exact	39fa7779cd69786a
 layout_equality/size_cache.rs/random/00000135/geometry	turn 0 #21 height expected 51.14999771118164 got 51.140625	51.140625	exact	fc1b2044d0d04da2
+layout_equality/size_cache.rs/random/00000137/baseline	turn 20 #1 content-height expected 812.9000244140625 got 812.875	812.875	exact	c9533a81ea8df3ed
+layout_equality/size_cache.rs/random/00000137/geometry	turn 20 #1 content-height expected 812.9000244140625 got 812.875	812.875	exact	57720853101dce6f
 layout_equality/size_cache.rs/random/00000139/baseline	turn 25 #1 y expected 150.39999389648438 got 150.390625	150.390625	exact	0a45625e600fd34e
 layout_equality/size_cache.rs/random/00000139/geometry	turn 25 #1 y expected 150.39999389648438 got 150.390625	150.390625	exact	991da4bbfc4845dc
 layout_equality/size_cache.rs/random/0000013b/baseline	turn 8 #1 scrollport height expected 79.60000610351563 got 79.609375	79.609375	exact	006ae092f4184504
@@ -1623,6 +1657,8 @@ layout_equality/size_cache.rs/random/00000151/geometry	turn 8 #1 y expected 230.
 layout_equality/size_cache.rs/random/00000153/baseline	turn 0 #1 content-height expected 667 got 664.9375	665	whole-pixel@0	d9152eed1393b0ac
 layout_equality/size_cache.rs/random/00000154/baseline	turn 11 #31 y expected 130.39999389648438 got 131	131	exact	a3ddb5955fd9e719
 layout_equality/size_cache.rs/random/00000154/geometry	turn 13 #30 y expected 382.8999938964844 got 382.890625	382.890625	exact	b6124bfd42576b52
+layout_equality/size_cache.rs/random/00000157/baseline	turn 4 #3 content-width expected 95.99999237060547 got 96.015625	96.015625	border-minimum@96	4b01c79b61e89f70
+layout_equality/size_cache.rs/random/00000157/geometry	turn 4 #3 content-width expected 95.99999237060547 got 96.015625	96.015625	border-minimum@96	63f77fc6adb8c3c6
 layout_equality/size_cache.rs/random/00000159/baseline	turn 26 #1 width expected 90.4000015258789 got 90.390625	90.390625	exact	da2f3eaa8dbc0604
 layout_equality/size_cache.rs/random/00000159/geometry	turn 26 #1 width expected 90.4000015258789 got 90.390625	90.390625	exact	9e9205d4acf4b037
 layout_equality/size_cache.rs/random/0000015a/baseline	turn 11 #6 scrollport width expected 81 got 81.015625	81.015625	exact	445e4a4ae7c8bb45
@@ -1717,6 +1753,8 @@ layout_equality/size_cache.rs/random/0000019e/baseline	turn 8 #1 y expected 259.
 layout_equality/size_cache.rs/random/0000019e/geometry	turn 8 #1 y expected 259.20001220703125 got 259.1875	259.1875	exact	434d04fb112fe011
 layout_equality/size_cache.rs/random/0000019f/baseline	turn 26 #15 scrollport height expected 6.640000343322754 got 6.625	6.625	exact	7192a5205959f3a7
 layout_equality/size_cache.rs/random/0000019f/geometry	turn 26 #15 scrollport height expected 6.640000343322754 got 6.625	6.625	exact	83104fcd6ca026bf
+layout_equality/size_cache.rs/random/000001a0/baseline	turn 22 #1 content-height expected 556.6000366210938 got 556.578125	556.578125	exact	6ae37ecbe6db8fc1
+layout_equality/size_cache.rs/random/000001a0/geometry	turn 22 #1 content-height expected 556.6000366210938 got 556.578125	556.578125	exact	d99f2fa12bcf7a5f
 layout_equality/size_cache.rs/random/000001a1/baseline	turn 11 #12 content-width expected 90.79999542236328 got 83	83	whole-pixel@0	bd9446d304f36152
 layout_equality/size_cache.rs/random/000001a1/geometry	turn 11 #12 content-width expected 90.79999542236328 got 83	83	whole-pixel@0	8b7c1ace782ac49a
 layout_equality/size_cache.rs/random/000001a2/baseline	turn 11 #4 scrollport width expected 110.99999237060547 got 111.015625	111.015625	exact	57cb079fb1d485a7
@@ -1786,6 +1824,8 @@ layout_equality/size_cache.rs/random/000001d7/baseline	turn 0 #6 scrollport widt
 layout_equality/size_cache.rs/random/000001d7/geometry	turn 0 #6 scrollport width expected 9 got 48.125	48.125	exact	e6b172f3efda46ad
 layout_equality/size_cache.rs/random/000001d8/baseline	turn 2 #8 y expected 294.3999938964844 got 294.390625	294.390625	exact	b82830ed87455950
 layout_equality/size_cache.rs/random/000001d8/geometry	turn 2 #8 y expected 294.3999938964844 got 294.390625	294.390625	exact	193c6df29103286e
+layout_equality/size_cache.rs/random/000001d9/baseline	turn 0 #1 content-width expected 248 got 248.015625	248.015625	border-minimum@248	0c0f2ed1c08b227b
+layout_equality/size_cache.rs/random/000001d9/geometry	turn 0 #1 content-width expected 248 got 248.015625	248.015625	border-minimum@248	38b053f8aeedfca3
 layout_equality/size_cache.rs/random/000001db/baseline	turn 25 #1 y expected 310.4000244140625 got 310.390625	310.390625	exact	1ee590198c2a77bc
 layout_equality/size_cache.rs/random/000001db/geometry	turn 25 #1 y expected 310.4000244140625 got 310.390625	310.390625	exact	8ae394676275f00e
 layout_equality/size_cache.rs/random/000001dc/baseline	turn 34 #40 width expected 31.280000686645508 got 31.265625	31.265625	exact	7a69f23df050767a
@@ -1830,6 +1870,8 @@ layout_equality/size_cache.rs/random/000001f5/baseline	turn 0 #8 scrollport widt
 layout_equality/size_cache.rs/random/000001f5/geometry	turn 0 #8 scrollport width expected 185.1999969482422 got 185.1875	185.1875	exact	8cefe0601f72ae3d
 layout_equality/size_cache.rs/random/000001f7/baseline	turn 13 #26 x expected 268 got 267.984375	267.984375	exact	b57c896628814370
 layout_equality/size_cache.rs/random/000001f7/geometry	turn 13 #26 x expected 268 got 267.984375	267.984375	exact	76440a710d528f17
+layout_equality/size_cache.rs/random/000001fd/baseline	turn 5 #1 content-height expected 688.4000244140625 got 688.390625	688.390625	exact	8028ace9f1f52653
+layout_equality/size_cache.rs/random/000001fd/geometry	turn 5 #1 content-height expected 688.4000244140625 got 688.390625	688.390625	exact	fde52a22d36fac43
 layout_equality/size_cache.rs/random/000001ff/baseline	turn 34 #1 content-width expected 363.79998779296875 got 323	323	whole-pixel@0	b7e5f23ff44b5c5b
 layout_equality/size_cache.rs/random/000001ff/geometry	turn 34 #1 content-width expected 363.79998779296875 got 323	323	whole-pixel@0	d0895735e8a48a36
 layout_equality/size_cache.rs/random/00000200/baseline	turn 0 #8 y expected 159.36973571777344 got 159.359375	159.359375	exact	d72a9236b3259d73

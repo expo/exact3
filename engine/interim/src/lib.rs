@@ -323,6 +323,8 @@ pub struct Interim<S: Answering = Declared> {
     initial_insets: SafeAreaInsets,
     #[cfg(exact_native)]
     input_slots: input_slots::InputSlots<S>,
+    #[cfg(exact_native)]
+    native_given: native::Given,
 }
 #[derive(Default)]
 struct Ledger {
@@ -616,6 +618,8 @@ impl<S: Answering> Interim<S> {
             initial_insets: SafeAreaInsets::default(),
             #[cfg(exact_native)]
             input_slots: Default::default(),
+            #[cfg(exact_native)]
+            native_given: Default::default(),
         })
     }
     /// The settled kernel, for a comparison that reads what each node holds.
@@ -667,6 +671,14 @@ impl<S: Answering> Interim<S> {
             ..facts
         };
         self.scene.walk(runner.kernel(), &facts).map(Some)
+    }
+    /// The links a runner of this session is built with: under a native host, with its check
+    /// of each commit's tree.
+    fn runner_links(&self) -> RunnerSelection<S> {
+        #[cfg(exact_native)]
+        return self.links.with_tree_check(self.native_tree_check());
+        #[cfg(not(exact_native))]
+        self.links
     }
     #[inline(always)]
     fn turn(&mut self, cause: Cause<Firing<S>>, act: impl FnOnce(&mut Self) -> Verdict) -> Verdict {
@@ -1262,6 +1274,7 @@ macro_rules! engine {
             }
         };
         let url = canonical.as_str();
+        let mut refused = None;
         let verdict = self.turn(Cause::Open(url.into()), |me| match me.runner.as_mut() {
             Some(runner) => committed(&mut me.at.refusal, runner.host_go(url)),
             None => {
@@ -1274,7 +1287,7 @@ macro_rules! engine {
                 // Fresh boot keeps deadline restoration out of this link.
                 #[cfg(not(exact_canvas_draw))]
                 let booted = Runner::boot_fresh_with_delivery_linked(
-                    me.links,
+                    me.runner_links(),
                     me.plan.clone(),
                     Answering::fresh(),
                     kernel,
@@ -1286,7 +1299,14 @@ macro_rules! engine {
                     ),
                     url,
                 );
+                // A session whose first tree is refused does not open, and says why.
+                if let Err(e) = &booted {
+                    me.at.refusal = Some(format!("{e:?}"));
+                    refused.clone_from(&me.at.refusal);
+                }
                 me.runner = booted.map(Runner::observing_assignments).ok();
+                #[cfg(all(test, exact_native))]
+                me.seed_late_check();
                 #[cfg(exact_native)]
                 if let (Some(carrier), Some(runner)) = (&me.dialogs, &mut me.runner) {
                     if carrier.publication().commands_selected() {
@@ -1305,7 +1325,7 @@ macro_rules! engine {
             Verdict::Accepted => Ok(self.at.url.clone()),
             v => Err(Refusal {
                 reason: Reason::Table,
-                detail: format!("{v:?}"),
+                detail: refused.map_or(format!("{v:?}"), |why| format!("{v:?}: {why}")),
                 fix: v.fix(),
             }),
         }
@@ -1401,6 +1421,8 @@ pub use shown_input::CompanionInput;
 pub use shown_input::ShownQueue;
 
 pub use build::never_wakes;
+#[cfg(all(test, exact_native))]
+mod cover_tests;
 #[cfg(all(test, exact_native))]
 mod native_tests;
 #[cfg(test)]

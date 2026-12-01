@@ -55,3 +55,39 @@ pub fn half(bits: u16) -> f32 {
         magnitude
     }
 }
+
+/// Recolours each one-texel array in the setup commands before the device sees it.
+#[cfg(debug_assertions)]
+pub fn recolour_placeholders(frame: &mut Frame, expected: usize) {
+    use exact_gpu_device::Command;
+    let placeholders: Vec<_> = frame
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            Command::CreateTexture(h, d)
+                if d.layers == 1 && d.size.width == 1 && d.size.height == 1 =>
+            {
+                Some(*h)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        placeholders.len(),
+        expected,
+        "absent pools need one texel each"
+    );
+    for h in placeholders {
+        let texel = frame
+            .commands
+            .iter()
+            .find_map(|c| match c {
+                Command::WriteTexture(texture, _, bytes, 4, 0) if *texture == h => Some(*bytes),
+                _ => None,
+            })
+            .expect("each placeholder reaches the device");
+        let pixel = &mut frame.bytes[texel.offset as usize..(texel.offset + texel.length) as usize];
+        assert_eq!(pixel, [255; 4]);
+        pixel.copy_from_slice(&[31, 71, 121, 0]);
+    }
+}

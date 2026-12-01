@@ -2,11 +2,11 @@ use exact_layout::{CalcExpression, CalcFunction, CalcValue};
 
 const LIMIT: usize = 64;
 
-pub(super) fn calculation(value: &str) -> Result<CalcValue, &'static str> {
-    parse(value.trim(), 0)
+pub(super) fn calculation(value: &str, zoom: f32) -> Result<CalcValue, &'static str> {
+    parse(value.trim(), 0, f64::from(zoom))
 }
 
-fn parse(value: &str, depth: usize) -> Result<CalcValue, &'static str> {
+fn parse(value: &str, depth: usize, zoom: f64) -> Result<CalcValue, &'static str> {
     if depth >= LIMIT {
         return Err("calc");
     }
@@ -15,9 +15,9 @@ fn parse(value: &str, depth: usize) -> Result<CalcValue, &'static str> {
         match name {
             "calc" => {
                 if body.contains('(') {
-                    return parse(body.trim(), depth + 1);
+                    return parse(body.trim(), depth + 1, zoom);
                 }
-                return Ok(linear(body)?.into());
+                return Ok(linear(body, zoom)?.into());
             }
             "min" | "max" | "clamp" => {
                 let fun = match name {
@@ -28,14 +28,14 @@ fn parse(value: &str, depth: usize) -> Result<CalcValue, &'static str> {
                 let arguments = arguments(body)?;
                 let arguments = arguments
                     .into_iter()
-                    .map(|arg| parse(arg.trim(), depth + 1))
+                    .map(|arg| parse(arg.trim(), depth + 1, zoom))
                     .collect::<Result<_, _>>()?;
                 return CalcValue::compare(fun, arguments);
             }
             _ => return Err("calc"),
         }
     }
-    Ok(linear(value)?.into())
+    Ok(linear(value, zoom)?.into())
 }
 
 fn arguments(body: &str) -> Result<Vec<&str>, &'static str> {
@@ -63,7 +63,7 @@ fn arguments(body: &str) -> Result<Vec<&str>, &'static str> {
     Ok(args)
 }
 
-fn linear(input: &str) -> Result<CalcExpression, &'static str> {
+fn linear(input: &str, zoom: f64) -> Result<CalcExpression, &'static str> {
     let mut result = CalcExpression::default();
     let mut words = input.split_ascii_whitespace();
     let mut sign = 1.;
@@ -82,7 +82,7 @@ fn linear(input: &str) -> Result<CalcExpression, &'static str> {
             if !px.is_finite() || !term.ends_with("px") && px != 0. {
                 return Err("calc");
             }
-            result.px += sign * px;
+            result.px += sign * px * zoom;
         }
         sign = match words.next() {
             Some("+") => 1.,
@@ -96,6 +96,7 @@ fn linear(input: &str) -> Result<CalcExpression, &'static str> {
 #[test]
 fn nested_math_and_invalid_shapes_use_the_same_admission() {
     use exact_layout::{resolve_length, CalcTable, LayoutUnit, LengthValue};
+    let calculation = |v: &str| calculation(v, 1.);
     let expression = calculation("clamp(20px, max(10%, calc(15% + 1px)), 100px)").unwrap();
     let mut table = CalcTable::default();
     let length = LengthValue::Calc(table.insert_value(expression));

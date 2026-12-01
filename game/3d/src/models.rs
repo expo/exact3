@@ -104,6 +104,8 @@ struct State {
     catalogue: Vec<u8>,
     models: Vec<HeldModel>,
     layers: [u32; 6],
+    /// Empty pools whose white texels still need the first group upload.
+    unwritten_placeholders: u8,
     /// Each pool's layers a completed write holds, a bit a layer.
     resident: [[u64; 4]; 6],
     /// Development counts: batches given to passes, and owners visited at sync.
@@ -169,6 +171,12 @@ fn pool(e: &Entry) -> usize {
     (e.size[0].trailing_zeros() - 8) as usize + if e.border == 1 { 0 } else { 3 }
 }
 
+/// The allocated side, layer count and bytes per mip chain of a model pool.
+fn pool_shape(i: usize, count: u32) -> (u32, u32, u32) {
+    let side = if count == 0 { 1 } else { 256u32 << (i % 3) };
+    (side, count.max(1), (side * side * 4 - 1) / 3 * 4)
+}
+
 impl ModelAssets {
     /// Checks catalogue counts before reserving storage. Shares the host's shelf
     /// and arrival's digest checks; refuses malformed catalogue bytes, and panics
@@ -213,9 +221,9 @@ impl ModelAssets {
         let pool_bytes: u64 = layers
             .iter()
             .enumerate()
-            .map(|(i, n)| {
-                let side = 256u64 << (i % 3);
-                (side * side * 4 - 1) / 3 * 4 * u64::from(*n)
+            .map(|(i, &n)| {
+                let (_, layers, length) = pool_shape(i, n);
+                u64::from(layers) * u64::from(length)
             })
             .sum();
         if pool_bytes + geometry_bytes > 512 << 20 {
@@ -251,6 +259,10 @@ impl ModelAssets {
                 catalogue: catalogue.to_vec(),
                 models,
                 layers,
+                unwritten_placeholders: layers
+                    .iter()
+                    .enumerate()
+                    .fold(0, |mask, (i, &n)| mask | (u8::from(n == 0) << i)),
                 resident: [[0; 4]; 6],
                 work: Default::default(),
                 registered: false,
@@ -496,6 +508,7 @@ impl ModelAssets {
                 catalogue: s.catalogue.clone(),
                 models: s.models.clone(),
                 layers: s.layers,
+                unwritten_placeholders: s.unwritten_placeholders,
                 resident: s.resident,
                 work: Default::default(),
                 registered: false,

@@ -89,3 +89,110 @@ fn a_model_of_more_parts_than_its_owner_leaves_is_refused() {
     let refused = refused.downcast_ref::<String>().unwrap();
     assert!(refused.ends_with("E0824"), "{refused}");
 }
+
+#[test]
+fn different_picture_pools_register_one_model_shader_and_layout() {
+    use exact_game_3d::{Shadows, Solids};
+    use exact_game_render_core::{text_key, Renderer};
+    use exact_gpu_device::{BindingKind, Command, Format, Stages};
+
+    let pictures: Vec<_> = [1, 0]
+        .into_iter()
+        .flat_map(|border| {
+            exact_game_asset::model_picture::CLASSES
+                .into_iter()
+                .map(move |side| (border, side))
+        })
+        .enumerate()
+        .map(|(i, (border, side))| Entry {
+            border,
+            size: [side; 2],
+            cells: Cells::Grid([side.trailing_zeros() + 1, 1]),
+            bytes: 16 + (side * side * 4 - 1) / 3 * 4,
+            ..picture(i as u64 + 1, i as u64, 0)
+        })
+        .collect();
+
+    let register = |entries: &[Entry]| {
+        let catalogue = exact_game_asset::catalogue::write(256, [0; 2], entries, &[]);
+        let mut r = Renderer::new(Default::default(), 1, 1);
+        r.record_selections().unwrap();
+        let mut solids = Solids::new();
+        solids.models(ModelAssets::new(Shelf::default(), &catalogue).unwrap());
+        solids.shadows(Shadows::new().cascades(3).size(16));
+        solids.lamps();
+        r.add(solids);
+        let text = r.shaders().pop().unwrap().text;
+        let selection = r.selections().pop().unwrap().unwrap();
+        r.write_layer("models.colour.256", 0, [0, 0, 1, 1], &[0; 4]);
+        let frame = r.upload();
+        let arrays: Vec<_> = frame
+            .commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                Command::CreateTexture(_, d) if d.layers != 0 => Some((d, 1)),
+                Command::CreateMipTexture(_, d, levels) => Some((d, *levels)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(arrays.len(), pictures.len());
+        for ((desc, levels), pool) in arrays.into_iter().zip(&pictures) {
+            let side = if entries.contains(pool) {
+                pool.size[0]
+            } else {
+                1
+            };
+            assert_eq!([desc.size.width, desc.size.height], [side; 2]);
+            assert_eq!(desc.layers, 1);
+            assert_eq!(levels, side.trailing_zeros() + 1);
+            assert_eq!(
+                desc.format,
+                if pool.border == 1 {
+                    Format::Rgba8UnormSrgb
+                } else {
+                    Format::Rgba8Unorm
+                }
+            );
+        }
+        let groups: Vec<_> = frame
+            .commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                Command::CreateBindGroupLayout(handle, entries) => Some((*handle, entries.clone())),
+                _ => None,
+            })
+            .collect();
+        let mut widest = 0;
+        for cmd in &frame.commands {
+            if let Command::CreatePipelineLayout(_, layout) = cmd {
+                let count = layout
+                    .iter()
+                    .flat_map(|h| &groups.iter().find(|(g, _)| g == h).unwrap().1)
+                    .filter(|b| {
+                        b.visibility != Stages::Vertex
+                            && matches!(
+                                b.kind,
+                                BindingKind::Texture
+                                    | BindingKind::TextureArray
+                                    | BindingKind::DepthTexture
+                            )
+                    })
+                    .count();
+                widest = widest.max(count);
+            }
+        }
+        let layouts: Vec<_> = groups.into_iter().map(|(_, entries)| entries).collect();
+        (text, selection, layouts, widest)
+    };
+    let (base, all) = (register(&pictures[..1]), register(&pictures));
+    assert_eq!(
+        text_key(&base.0),
+        text_key(&all.0),
+        "catalogues register different keys"
+    );
+    assert_eq!(base.0, all.0);
+    assert_eq!(base.1, all.1);
+    assert_eq!(base.2, all.2);
+    assert_eq!(base.3, 9);
+    assert_eq!(base, register(&[]));
+}

@@ -173,6 +173,7 @@ mod time;
 mod transport;
 #[cfg(test)]
 mod transport_tests;
+mod tree_check;
 mod uploads;
 mod viewport;
 mod writes;
@@ -180,6 +181,7 @@ pub use carry::{Carried, CarriedTask};
 pub use checkpoint::Checkpoint;
 pub use router::{launch_matches, routing, RouterChange, Routing};
 pub use split::{press_writes_router, StackSplit};
+pub use tree_check::TreeCheck;
 pub use uploads::{UploadEnd, UploadMark};
 pub use writes::refresh_blocked;
 
@@ -255,18 +257,11 @@ struct ResourceState {
     /// for a compiled answer standing in for newer arguments until the
     /// source can answer. An overlay lays writes over it for these.
     answered_for: Option<Vec<Value>>,
-    /// Its `when` was false at the last settlement: idle, asked nothing
-    /// (LLP 1161.002 D2).
+    /// Its `when` was false at the last settlement: idle, asked nothing (LLP 1161.002 D2).
     asleep: bool,
     /// The value was kept across idleness: no answer to the arguments it
     /// has now until a fresh one lands (LLP 1161.001 D1).
     slept: bool,
-}
-
-impl ResourceState {
-    fn answered_args(&self) -> &[Value] {
-        self.answered_for.as_deref().unwrap_or(&self.args)
-    }
 }
 
 /// What a boot starts from besides the plan and the launch.
@@ -569,6 +564,8 @@ pub struct Runner<D: DataSource> {
     turn: Option<crate::instance::Turn>,
     /// The last commit's record, emptied: its buffer serves the next.
     spare_turn: Option<crate::instance::Turn>,
+    /// The host's check of each commit's tree.
+    tree_check: Option<TreeCheck>,
     #[cfg(test)]
     refusal_fault: Option<std::rc::Rc<std::cell::RefCell<crate::instance::RefusalFault>>>,
     /// Journal lines an update produced, written once its batch applies.
@@ -727,6 +724,7 @@ impl<D: DataSource> Runner<D> {
             reply,
             request_entry,
             list_feedback,
+            tree_check,
         }: RunnerSelection<D>,
         plan: impl Into<crate::Program>,
         mut data: D,
@@ -1026,6 +1024,7 @@ impl<D: DataSource> Runner<D> {
             row_writes: Default::default(),
             turn: None,
             spare_turn: None,
+            tree_check,
             #[cfg(test)]
             refusal_fault: None,
             notes: Vec::new(),
@@ -1477,6 +1476,8 @@ impl<D: DataSource> Runner<D> {
 }
 #[cfg(test)]
 mod committed_tests;
+#[cfg(test)]
+pub(crate) mod font_turn_tests;
 #[cfg(test)]
 mod held_tests;
 mod origin;

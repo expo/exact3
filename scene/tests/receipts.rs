@@ -503,6 +503,8 @@ fn native_cross_node_side_tables_stay_in_sync_with_walk() {
                 Op::SetChildren { id: 1, children: vec![2] },
                 Op::SetChildren { id: 2, children: vec![3] },
                 Op::SetChildren { id: 3, children: vec![4] },
+                // The outlet that holds the route names Back, as the compiler names the root's.
+                Op::SetProp { id: 1, prop: PropId::NavigationBack, value: "back".into() },
                 Op::SetProp { id: 2, prop: PropId::NavigationKey, value: "7".into() },
                 Op::SetProp { id: 3, prop: PropId::SemanticTag, value: "header".into() },
                 Op::SetProp { id: 4, prop: PropId::AccessibilityRole, value: "heading".into() },

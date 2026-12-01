@@ -268,3 +268,59 @@ fn comparison_refuses_changes_to_either_content_extent() {
         assert!(matches!(outcome, Outcome::Differs(detail) if detail.contains(edge)));
     }
 }
+
+#[test]
+fn a_protected_height_after_the_first_recorded_difference() {
+    use super::super::{agreements::Turns, attribution};
+    let id = "layout_equality/size_cache.rs/multicol/00000055/baseline";
+    let drawn = attribution::draw(id, ("multicol", 0x55, 30, true), 11, None);
+    let mut frames = frames(&drawn.case).unwrap();
+    let read = |frames: &Frames| {
+        let mut fields = Fields::default();
+        let result = compare_fields(&drawn.case, &drawn.expected, frames, 0., &mut fields);
+        let mut turns = Turns::default();
+        turns.push(11, fields);
+        (result, turns.encode())
+    };
+    let (before, kept) = read(&frames);
+    assert!(matches!(&before, Outcome::Differs(s) if s.starts_with("#22 height expected ")));
+    let box_ = frames.nodes.get_mut(&6).unwrap();
+    assert_eq!(box_.edges[3], 24.);
+    box_.edges[3] = 25.;
+    let (after, changed) = read(&frames);
+    assert_eq!(before, after);
+    assert_eq!(
+        Turns::losses(id, &kept, &changed),
+        [format!("{id} turn 11 #6 height")]
+    );
+}
+
+#[test]
+fn the_farther_grid_neighbour_after_a_first_difference_is_refused() {
+    use super::super::{agreements::Turns, attribution};
+    let id = "layout_equality/size_cache.rs/multicol/00000055/baseline";
+    let drawn = attribution::draw(id, ("multicol", 0x55, 30, true), 11, None);
+    let mut frames = frames(&drawn.case).unwrap();
+    let read = |frames: &Frames| {
+        let mut fields = Fields::default();
+        let outcome = compare_fields(&drawn.case, &drawn.expected, frames, 0., &mut fields);
+        let mut turns = Turns::default();
+        turns.push(11, fields);
+        (outcome, turns.encode())
+    };
+    let (before, previous) = read(&frames);
+    assert!(
+        matches!(&before, Outcome::Differs(detail) if detail.starts_with("#22 height expected "))
+    );
+    let want = drawn.expected.iter().find(|(id, _)| *id == 22).unwrap().1[4].unwrap();
+    assert_eq!(want, 101.33333587646484);
+    let extent = &mut frames.nodes.get_mut(&22).unwrap().edges[4];
+    assert_eq!(*extent, 101.328125);
+    *extent = 101.34375;
+    let (after, changed) = read(&frames);
+    assert_eq!(before, after);
+    assert_eq!(
+        Turns::losses(id, &previous, &changed),
+        [format!("{id} turn 11 #22 content-width (recording unit)")]
+    );
+}

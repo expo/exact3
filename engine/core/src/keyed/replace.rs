@@ -32,15 +32,21 @@ impl Turn<'_> {
         for row in &rows {
             *wanted.entry(string_key(row)?).or_default() += 1;
         }
-        let mut edits = Vec::new();
+        let mut retired = Vec::new();
         let mut remaining = BTreeSet::new();
         for (key, occurrences) in &mut old {
             let keep = wanted.get(key).copied().unwrap_or(0);
-            for (_, id, _) in occurrences.drain(keep.min(occurrences.len())..) {
-                edits.push(KeyedEdit::Delete(id));
+            for (position, id, _) in occurrences.drain(keep.min(occurrences.len())..) {
+                retired.push((position, id));
             }
             remaining.extend(occurrences.iter().map(|(index, ..)| *index));
         }
+        // Retirement follows the previous display order, also after rows have moved.
+        retired.sort_unstable_by_key(|(position, _)| *position);
+        let mut edits: Vec<_> = retired
+            .into_iter()
+            .map(|(_, id)| KeyedEdit::Delete(id))
+            .collect();
         for (i, row) in rows.into_iter().enumerate() {
             let at = u32::try_from(i).map_err(|_| CoreFault::IntegerOverflow)?;
             let reused = old

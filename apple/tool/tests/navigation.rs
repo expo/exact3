@@ -144,16 +144,30 @@ fn navigation_and_viewport_match_independent_uikit_controllers() -> Result<()> {
             },
             "apple-navigation",
         )?;
-        for (seed, refusal) in [
-            ("control", ""),
-            ("href-lost", "href route URL"),
-            ("chrome-bar", "bar presence"),
-            ("chrome-scroll", "authored navigationScroll"),
-            ("chrome-large", "large title preference"),
-            ("viewport-cover", "viewport frame"),
-            ("viewport-never-insets", "automatic inset of 116 points"),
-            ("viewport-loses-scroll-origin", "stage 4 hittable Details"),
-            ("release", ""),
+        // The reset runs as two sequences: one uncovers the window with no bar and then
+        // restores the bar, the other does both in one turn. The seed that drops the origin
+        // write is held on the first only: the direct reset makes no such write, so the seed
+        // changes nothing there, and a direct reset that comes to write one is a finding.
+        for (reset, seed, refusal) in [
+            ("uncover", "control", ""),
+            ("uncover", "href-lost", "href route URL"),
+            ("uncover", "chrome-bar", "bar presence"),
+            ("uncover", "chrome-scroll", "authored navigationScroll"),
+            ("uncover", "chrome-large", "large title preference"),
+            ("uncover", "viewport-cover", "viewport frame"),
+            (
+                "uncover",
+                "viewport-never-insets",
+                "automatic inset of 116 points",
+            ),
+            (
+                "uncover",
+                "viewport-loses-scroll-origin",
+                "uncovered scroll returns to automatic insets at its origin",
+            ),
+            ("direct", "control", ""),
+            ("uncover", "release", ""),
+            ("direct", "release", ""),
         ] {
             let product = if seed == "release" {
                 device.install(&release)?;
@@ -161,25 +175,87 @@ fn navigation_and_viewport_match_independent_uikit_controllers() -> Result<()> {
             } else {
                 &product
             };
-            let row = read_navigation(&mut device, product, &["--applier-seed", seed])?;
+            let row = read_navigation(
+                &mut device,
+                product,
+                &["--applier-seed", seed, "--navigation-reset", reset],
+            )?;
             let f = row["failures"].as_array().ok_or("missing failures")?;
             if refusal.is_empty() {
-                eprintln!("{seed}: {}", row["geometry"]);
-                if !f.is_empty() || row["comparisons"] != 55 || row["geometryComparisons"] != 8 {
-                    findings.push(format!("{seed}: {row}"));
+                eprintln!("{reset} {seed}: {}", row["geometry"]);
+                let counts = if reset == "direct" { (57, 8) } else { (58, 9) };
+                if !f.is_empty()
+                    || row["comparisons"] != counts.0
+                    || row["geometryComparisons"] != counts.1
+                {
+                    findings.push(format!("{reset} {seed}: {row}"));
+                }
+                let writes = row["geometry"].as_array().and_then(|rows| {
+                    rows.iter()
+                        .rev()
+                        .find_map(|row| row["originWrites"].as_u64())
+                });
+                if reset == "direct" && seed == "control" && writes != Some(0) {
+                    findings.push(format!(
+                        "the direct reset writes a scroll origin; hold its seed there: {row}"
+                    ));
                 }
             } else if !f.iter().any(|entry| {
                 entry
                     .as_str()
                     .is_some_and(|message| message.contains(refusal))
             }) {
-                findings.push(format!("{seed}: expected {refusal}: {row}"));
+                findings.push(format!("{reset} {seed}: expected {refusal}: {row}"));
             }
             eprintln!(
-                "{seed}: {} comparisons; {} refusals",
+                "{reset} {seed}: {} comparisons; {} refusals",
                 row["comparisons"],
                 f.len()
             );
+        }
+        // The covered stage with no bar is held to the independent controller's page. A
+        // fixture whose header is given a height, none (what a header's cover kept from the
+        // stage before leaves) or one point, is refused there by both of its lines.
+        let fixture = fs::read_to_string(root().join("apps/apple-navigation/app.contract"))
+            .map_err(|error| error.to_string())?;
+        for height in [0, 1] {
+            let seeded = fixture.replacen("header ", &format!("header height={height} "), 1);
+            assert_ne!(seeded, fixture, "the fixture's first header takes a height");
+            let source = root().join(format!("target/navigation-header-height-{height}"));
+            fs::create_dir_all(&source).map_err(|error| error.to_string())?;
+            fs::copy(
+                root().join("apps/apple-navigation/app.json"),
+                source.join("app.json"),
+            )
+            .map_err(|error| error.to_string())?;
+            let path = source.join("app.contract");
+            fs::write(&path, seeded).map_err(|error| error.to_string())?;
+            let seeded = build::build_app_from(
+                Options {
+                    simulator: true,
+                    development: true,
+                    reference: false,
+                },
+                "apple-navigation",
+                &path,
+            )?;
+            device.install(&seeded)?;
+            let row = read_navigation(&mut device, &seeded, &["--applier-seed", "control"])?;
+            let f = row["failures"].as_array().ok_or("missing failures")?;
+            eprintln!("header height {height}: {f:?}");
+            let wanted = [
+                "stage 3 page header frame ",
+                "stage 3 scroll content origin ",
+            ];
+            let refused = |line: &&str| {
+                f.iter()
+                    .any(|entry| entry.as_str().is_some_and(|m| m.starts_with(*line)))
+            };
+            if f.len() != 2 || !wanted.iter().all(refused) {
+                findings.push(format!(
+                    "header height {height}: expected {wanted:?}: {row}"
+                ));
+            }
         }
         if findings.is_empty() {
             Ok(())

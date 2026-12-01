@@ -737,6 +737,105 @@ fn names_segment(s: &str) -> bool {
     s.as_bytes().windows(NAME.len()).any(|w| w == NAME)
 }
 
+/// A plan and every code unit it can run: what a scan of its calls and commands walks
+/// whole. An ordinary plan's units are the ranges its tables name; a
+/// [`exact_plan::collection::CollectionPlan`]'s are those, then each write site's argument, which no table
+/// names. Only an origin collection's path reads a plan through it; it lives here, not
+/// in the plan crate every product compiles, and its methods are inline.
+pub trait Units {
+    /// The plan whose tables the scan reads.
+    fn plan(&self) -> &exact_plan::Plan;
+    /// Call `f` with every code unit, each a validated body.
+    fn each_unit(&self, f: &mut dyn FnMut(exact_plan::Code));
+}
+
+impl Units for exact_plan::Plan {
+    #[inline]
+    fn plan(&self) -> &exact_plan::Plan {
+        self
+    }
+    #[inline]
+    fn each_unit(&self, f: &mut dyn FnMut(exact_plan::Code)) {
+        self.each_code(f)
+    }
+}
+
+impl Units for exact_plan::collection::CollectionPlan {
+    #[inline]
+    fn plan(&self) -> &exact_plan::Plan {
+        exact_plan::collection::CollectionPlan::plan(self)
+    }
+    /// The ranges the inner plan's tables name, then each site's argument.
+    #[inline]
+    fn each_unit(&self, f: &mut dyn FnMut(exact_plan::Code)) {
+        exact_plan::collection::CollectionPlan::plan(self).each_code(f);
+        for site in &self.declaration().sites {
+            f(site.argument);
+        }
+    }
+}
+
+impl<T: Units + ?Sized> Units for &T {
+    #[inline]
+    fn plan(&self) -> &exact_plan::Plan {
+        (**self).plan()
+    }
+    #[inline]
+    fn each_unit(&self, f: &mut dyn FnMut(exact_plan::Code)) {
+        (**self).each_unit(f)
+    }
+}
+
+/// [`uses`] of the plan, and what each code unit it runs calls ([`Units`]): a
+/// collection plan's write arguments too. Only the origin path reads a plan this way; an
+/// ordinary product calls [`uses`], unchanged. It is generic, so only a crate that calls it
+/// compiles it.
+pub fn uses_units(units: &(impl Units + ?Sized)) -> Uses {
+    let plan = units.plan();
+    let mut used = uses(plan);
+    units.each_unit(&mut |code| {
+        for i in crate::vm::instructions(plan.read_code(plan.code(code)).0).flatten() {
+            let capability = match i.op {
+                Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
+                    Some(
+                        Stdlib::FormatDate
+                        | Stdlib::FormatNumber
+                        | Stdlib::ToFixed
+                        | Stdlib::FormatDecimal
+                        | Stdlib::FormatDay,
+                    ) => Capability::Format,
+                    Some(Stdlib::FormatTime) if plan.format.is_some() => Capability::Format,
+                    Some(
+                        Stdlib::Frame
+                        | Stdlib::RangeFrame
+                        | Stdlib::Measure
+                        | Stdlib::ElementFromPoint
+                        | Stdlib::ElementsFromPoint
+                        | Stdlib::QuerySelectorAll,
+                    ) => Capability::Geometry,
+                    Some(Stdlib::ToLowerCase | Stdlib::ToUpperCase) => Capability::TextTransform,
+                    _ => continue,
+                },
+                Opcode::Command if plan.strings.get(i.args[0] as usize).is_some() => {
+                    match plan.str(StrId(i.args[0] as u32)) {
+                        "share" => Capability::Share,
+                        "saveFile"
+                        | "showOpenFilePicker"
+                        | "showDirectoryPicker"
+                        | "showSaveFilePicker"
+                        | "requestPermission" => Capability::Documents,
+                        "showPicker" => Capability::Picker,
+                        _ => continue,
+                    }
+                }
+                _ => continue,
+            };
+            used = used.with(capability);
+        }
+    });
+    used
+}
+
 #[cfg(test)]
 mod grant_tests {
     use super::{Capability, Uses};

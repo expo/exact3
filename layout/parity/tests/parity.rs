@@ -2,6 +2,8 @@
 //! The first line of the ledger gives the totals of the full comparison.
 #[path = "suite/admission.rs"]
 mod admission;
+#[path = "suite/agreements.rs"]
+mod agreements;
 #[path = "suite/attribution.rs"]
 mod attribution;
 #[path = "suite/attribution_checks.rs"]
@@ -26,12 +28,18 @@ mod departures;
 mod document;
 #[path = "suite/engine.rs"]
 mod engine;
+#[path = "suite/extent_edge.rs"]
+mod extent_edge;
+#[path = "suite/fixture_geometry.rs"]
+mod fixture_geometry;
 #[path = "suite/floor.rs"]
 mod floor;
 #[path = "suite/generated.rs"]
 mod generated;
 #[path = "suite/host.rs"]
 mod host;
+#[path = "suite/offset_extent.rs"]
+mod offset_extent;
 #[path = "suite/paint.rs"]
 mod paint;
 #[path = "suite/sticky.rs"]
@@ -40,6 +48,8 @@ mod sticky;
 mod style;
 #[path = "suite/style_census.rs"]
 mod style_census;
+#[path = "suite/word_extent.rs"]
+mod word_extent;
 #[path = "suite/wrapper.rs"]
 mod wrapper;
 use exact_layout::Available;
@@ -296,10 +306,16 @@ fn check(stride: usize, refresh: bool) {
     let ledger = floor::live(&ledger_path());
     let (header, rows) = ledger.split_once('\n').unwrap();
     let expected: Vec<_> = rows.lines().collect();
+    let by_name: std::collections::HashMap<_, _> = expected
+        .iter()
+        .map(|&row| (row.split_once('\t').unwrap().0, row))
+        .collect();
+    let mut lost_fields = Vec::new();
     let mut file: BTreeMap<String, [usize; 8]> = BTreeMap::new();
     let mut contexts: BTreeMap<String, [usize; 8]> = BTreeMap::new();
     let departures = departures::Departures::load();
     let attributed = attribution::load();
+    let mut fixture_geometry = fixture_geometry::load();
     let fixture_controls = corpus::fixture_controls();
     let mut clamp_rows = clamp_verdicts::load();
     let mut replay = generated::Replay::default();
@@ -322,7 +338,7 @@ fn check(stride: usize, refresh: bool) {
     let (mut accepted, mut turns, mut matched_turns, mut unit_turns) = (0, 0, 0, 0);
     for (index, entry) in entries.iter().enumerate().step_by(stride) {
         let mut recording_turns = 0;
-        let (context, outcome, digest) = match &entry.input {
+        let (context, outcome, digest, fields) = match &entry.input {
             corpus::Input::Generated(family, seed, rounds, baseline) => {
                 let row = clamp_rows.remove(&entry.id);
                 let world = replay.run(
@@ -376,7 +392,7 @@ fn check(stride: usize, refresh: bool) {
                         unattributed.push(stale);
                     }
                 }
-                (world.context, outcome, Some(world.digest))
+                (world.context, outcome, Some(world.digest), world.fields)
             }
             input => {
                 let mut c = match input {
@@ -386,6 +402,9 @@ fn check(stride: usize, refresh: bool) {
                     }
                     _ => unreachable!(),
                 };
+                c.geometry = fixture_geometry
+                    .remove(&entry.id)
+                    .map(|capture| capture.bind(&entry.id, &c));
                 let browser = fixture_controls
                     .get(entry.id.as_str())
                     .map(|(digest, rects)| {
@@ -402,7 +421,8 @@ fn check(stride: usize, refresh: bool) {
                         held.insert(entry.id.as_str());
                         rects
                     });
-                let recorded = match engine::evaluate_fixture(&c, 0., browser) {
+                let mut fields = agreements::Fields::default();
+                let recorded = match engine::fixture_fields(&c, 0., browser, &mut fields) {
                     Outcome::Matched if c.paint.is_some() => Outcome::Partial(format!(
                         "paint hit stacks agree; 0/{} frame edges compared; unrecorded {}",
                         c.nodes.len() * 4,
@@ -449,11 +469,24 @@ fn check(stride: usize, refresh: bool) {
                 let derived = (entry.file == "browser_controls.rs")
                     .then(|| wrapper::observe(&mut c))
                     .flatten()
-                    .map(|rule| (rule, engine::evaluate(&c, 0.)));
+                    .map(|rule| {
+                        let mut observed = agreements::Fields::default();
+                        let result = engine::fixture_fields(&c, 0., None, &mut observed);
+                        fields.keep_rectangles(
+                            observed,
+                            Some(c.nodes[0].id),
+                            agreements::Field::DerivedFrame,
+                            agreements::DERIVED_RECT,
+                        );
+                        (rule, result)
+                    });
+                let mut turns = agreements::Turns::default();
+                turns.push(0, fields);
                 (
                     engine::context(&c).to_owned(),
                     with_derived(recorded, derived),
                     None,
+                    turns,
                 )
             }
         };
@@ -480,16 +513,25 @@ fn check(stride: usize, refresh: bool) {
             write!(line, "\trecording-only-turns={recording_turns}").unwrap();
         }
         println!("{line}");
+        write!(line, "\tfields={}", fields.encode()).unwrap();
         if refresh {
             writeln!(new_rows, "{line}").unwrap();
         }
         if expected.get(index) != Some(&line.as_str()) {
+            if let Some(old) = by_name.get(entry.id.as_str()) {
+                lost_fields.extend(agreements::row_losses(old, &line));
+            }
+            let summary = |row: &str| row.split("\tfields=").next().unwrap().to_owned();
             changes.push(format!(
-                "{} => {line}",
-                expected.get(index).unwrap_or(&"(absent)")
+                "{} => {}",
+                expected
+                    .get(index)
+                    .map_or_else(|| "(absent)".into(), |row| summary(row)),
+                summary(&line)
             ));
         }
     }
+    assert!(lost_fields.is_empty(), "{}", lost_fields.join("\n"));
     assert!(stale_clamps.is_empty(), "{}", stale_clamps.join("\n"));
     println!("{solver_layouts} generated solver layouts in {turns} turns; {reference_layouts} recording layouts projecting {reference_boxes} boxes");
     for (rule, outcomes) in &rules {
@@ -515,6 +557,7 @@ fn check(stride: usize, refresh: bool) {
             "orphaned clamp verdicts: {:?}",
             clamp_rows.keys()
         );
+        assert!(fixture_geometry.is_empty(), "orphaned fixture captures");
         census.print();
         columns.print();
         styles.print();
@@ -575,7 +618,13 @@ fn check(stride: usize, refresh: bool) {
             departs.join("\n")
         );
         println!("{} stored departures", departures.len());
-        if let Err(lost) = floor::refresh(&ledger_path(), matched, &current, &written) {
+        if let Err(lost) = floor::refresh_checked(
+            &ledger_path(),
+            matched,
+            &current,
+            &written,
+            agreements::ledger_losses,
+        ) {
             panic!("{}", lost.join("\n"));
         }
         return;
@@ -889,5 +938,33 @@ fn adapter_names_unsupported_fit_content_tracks() {
     assert_eq!(
         engine::evaluate(&case, 0.),
         Outcome::unsupported("grid-fit-content-track")
+    );
+}
+
+#[test]
+fn a_second_difference_loses_an_agreeing_field_by_name() {
+    let source = include_str!("../cases/browser_zoom.cases");
+    let line = source
+        .lines()
+        .find(|line| line.starts_with("[\"19/5\""))
+        .unwrap();
+    let mut case = corpus::rust_case(line);
+    case.expected[0].1 = [Some(1.), Some(0.), Some(100.), Some(0.), None, None];
+    let id = "browser_zoom.rs/19/5";
+    let read = |case: &corpus::RecordedCase| {
+        let mut fields = agreements::Fields::default();
+        let outcome = engine::fixture_fields(case, 0., None, &mut fields);
+        let mut turns = agreements::Turns::default();
+        turns.push(0, fields);
+        (outcome, turns.encode())
+    };
+    let (before, old) = read(&case);
+    case.nodes[1].css.push_str(";width:99px");
+    let (after, new) = read(&case);
+    assert_eq!(before, Outcome::Differs("#2 x expected 1 got 0".into()));
+    assert_eq!(before, after);
+    assert_eq!(
+        agreements::Turns::losses(id, &old, &new),
+        ["browser_zoom.rs/19/5 turn 0 #2 width"]
     );
 }

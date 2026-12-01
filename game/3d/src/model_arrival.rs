@@ -15,6 +15,7 @@ pub struct ModelArrival<M: Mode = ()> {
     stage: u32,
     at: usize,
     models: Vec<usize>,
+    materials: Vec<[u8; PAYLOAD]>,
     done: bool,
     fault: Option<ArrivalFault>,
 }
@@ -51,6 +52,7 @@ impl $($generic)* ModelArrival<$mode> {
             stage: 0,
             at: 0,
             models: Vec::new(),
+            materials: Vec::new(),
             done: false,
             fault: None,
         })
@@ -121,145 +123,6 @@ arrival!((););
 arrival!(M; <M: Moving>);
 
 impl ModelArrival {
-    fn write_model(
-        &mut self,
-        renderer: &mut Renderer,
-        e: Entry,
-        data: &[u8],
-        mut room: u32,
-    ) -> Result<bool, Refused> {
-        let mut s = self.assets.0.borrow_mut();
-        let i = s
-            .models
-            .binary_search_by_key(&e.handle, |m| m.entry.handle)
-            .map_err(|_| Refused::Absent)?;
-        // Arrival validates the whole record before any geometry is written.
-        if self.stage == 0 {
-            let record = ModelRecord::read(data)?;
-            let n = record.counts();
-            let m = &mut s.models[i];
-            #[cfg(debug_assertions)]
-            if m.parts.is_empty()
-                && (0..n[3]).any(|p| {
-                    record.material(p).expect("checked material").pictures[1..]
-                        .iter()
-                        .any(|p| p[0] != NONE)
-                })
-            {
-                eprintln!("M-slots: only base colour is drawn for model {:016x}; keep other slots for a later lit producer", e.handle);
-            }
-            m.parts = (0..n[2])
-                .map(|p| record.part(p).expect("checked part"))
-                .collect();
-            m.nodes = (0..n[4])
-                .map(|p| record.node(p).expect("checked node"))
-                .collect();
-            self.models.push(i);
-            self.stage = 1;
-        }
-        let n = e.size;
-        let geometry = s.models[i].geometry.ok_or(Refused::Place)?;
-        if self.stage == 1 {
-            let count = ((room / 36) as usize).min(n[0] as usize - self.at);
-            if count > 0 {
-                let start = 40 + self.at * 36;
-                renderer.write_vertices(geometry, self.at as u32, &data[start..start + count * 36]);
-                self.at += count;
-                room -= count as u32 * 36;
-                self.written += count as u32 * 36;
-            }
-            if self.at != n[0] as usize {
-                return Ok(false);
-            }
-            self.stage = 2;
-            self.at = 0;
-        }
-        if self.stage == 2 {
-            let count = ((room / 24) as usize * 3).min(n[1] as usize - self.at);
-            if count > 0 {
-                let start = 40 + n[0] as usize * 36 + self.at * 4;
-                let indices: Vec<_> = data[start..start + count * 4]
-                    .chunks_exact(4)
-                    .map(|b| u32::from_le_bytes(b.try_into().expect("word")))
-                    .collect();
-                renderer.write_indices(geometry, self.at as u32, &indices);
-                let reversed: Vec<_> = indices
-                    .chunks_exact(3)
-                    .flat_map(|t| [t[0], t[2], t[1]])
-                    .collect();
-                renderer.write_indices(geometry, n[1] + self.at as u32, &reversed);
-                self.at += count;
-                room -= count as u32 * 8;
-                self.written += count as u32 * 8;
-            }
-            if self.at != n[1] as usize {
-                return Ok(false);
-            }
-            self.stage = 3;
-            self.at = 0;
-        }
-        let m = &s.models[i];
-        let Cells::Grid([parts, materials]) = e.cells else {
-            return Err(Refused::Field);
-        };
-        let material_start = 40 + n[0] as usize * 36 + n[1] as usize * 4 + parts as usize * 48;
-        let nodes = u32::from_le_bytes(data[24..28].try_into().expect("header"));
-        let picture_start = material_start + materials as usize * 96 + nodes as usize * 80;
-        while self.at < m.parts.len() && room >= PAYLOAD as u32 {
-            let part = m.parts[self.at];
-            let at = material_start + part.material as usize * 96;
-            let b = &data[at..at + 96];
-            let f = |p: usize| f32::from_le_bytes(b[p..p + 4].try_into().expect("float"));
-            let flags = u32::from_le_bytes(b[40..44].try_into().expect("flags"));
-            let material = Material {
-                base: [0, 4, 8, 12].map(f),
-                emissive: [16, 20, 24].map(f),
-                metallic: f(28),
-                roughness: f(32),
-                alpha: match flags & 3 {
-                    1 => AlphaMode::CutOut(f(36)),
-                    2 => AlphaMode::Blended,
-                    _ => AlphaMode::Opaque,
-                },
-                double_sided: flags & 4 != 0,
-                casts: true,
-                receives: true,
-            };
-            let mut bytes = encode(&material);
-            bytes[44..48].copy_from_slice(&(part.material as f32).to_le_bytes());
-            let picture = u32::from_le_bytes(b[48..52].try_into().expect("picture"));
-            if picture != NONE {
-                let at = picture_start + picture as usize * 8;
-                let handle = u64::from_le_bytes(data[at..at + 8].try_into().expect("handle"));
-                let p = s.shelf.entry(handle).ok_or(Refused::Absent)?;
-                for (at, value) in [
-                    (48, pool(&p) as f32 + 1.0),
-                    (52, p.layer as f32),
-                    (
-                        56,
-                        u32::from_le_bytes(b[52..56].try_into().expect("address")) as f32,
-                    ),
-                ] {
-                    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
-                }
-            }
-            renderer.write_payload(m.payloads[self.at], &bytes);
-            self.at += 1;
-            room -= PAYLOAD as u32;
-            self.written += PAYLOAD as u32;
-        }
-        let finished = self.at == m.parts.len();
-        if finished {
-            let m = &mut s.models[i];
-            for (kind, part) in m.kinds.iter_mut().zip(&m.parts) {
-                let at = material_start + part.material as usize * 96;
-                let flags = u32::from_le_bytes(data[at + 40..at + 44].try_into().expect("flags"));
-                *kind = ((flags & 3) * 2 + ((flags >> 2) & 1)) as usize;
-            }
-        }
-        Ok(finished)
-    }
-
     pub fn record(&mut self, digest: u64, bytes: Vec<u8>) -> Result<(), Missed> {
         self.arrival.record(digest, bytes)
     }
@@ -275,12 +138,7 @@ impl ModelArrival {
                 self.at = 0;
                 if self.pending.is_none() {
                     if self.arrival.is_complete() {
-                        let mut s = self.assets.0.borrow_mut();
-                        for &i in &self.models {
-                            s.models[i].ready = true;
-                        }
-                        renderer.asset_ready();
-                        self.done = true;
+                        self.finish(renderer);
                     }
                     break;
                 }
@@ -293,7 +151,7 @@ impl ModelArrival {
             // A picture's layer is its own: one a completed write holds is not
             // written again, and a rebuilt device is written from what is kept.
             let complete = if e.kind == Kind::Model {
-                self.write_model(renderer, e, &data, room)?
+                self.write_model(renderer, e, &data, room, |_, _| {})?
             } else {
                 let (word, bit) = (e.layer as usize / 64, 1 << (e.layer % 64));
                 let held = self.assets.0.borrow().resident[pool(&e)][word] & bit != 0;
@@ -312,148 +170,6 @@ impl ModelArrival {
 }
 
 impl<M: Moving> ModelArrival<M> {
-    fn write_model(
-        &mut self,
-        renderer: &mut Renderer,
-        e: Entry,
-        data: &[u8],
-        mut room: u32,
-    ) -> Result<bool, Refused> {
-        let mut s = self.assets.0.borrow_mut();
-        let i = s
-            .models
-            .binary_search_by_key(&e.handle, |m| m.entry.handle)
-            .map_err(|_| Refused::Absent)?;
-        // Arrival validates the whole record before any geometry is written.
-        if self.stage == 0 {
-            let record = ModelRecord::read(data)?;
-            let n = record.counts();
-            let m = &mut s.models[i];
-            #[cfg(debug_assertions)]
-            if m.parts.is_empty()
-                && (0..n[3]).any(|p| {
-                    record.material(p).expect("checked material").pictures[1..]
-                        .iter()
-                        .any(|p| p[0] != NONE)
-                })
-            {
-                eprintln!("M-slots: only base colour is drawn for model {:016x}; keep other slots for a later lit producer", e.handle);
-            }
-            m.parts = (0..n[2])
-                .map(|p| record.part(p).expect("checked part"))
-                .collect();
-            m.nodes = (0..n[4])
-                .map(|p| record.node(p).expect("checked node"))
-                .collect();
-            self.models.push(i);
-            self.stage = 1;
-        }
-        let n = e.size;
-        let geometry = s.models[i].geometry.ok_or(Refused::Place)?;
-        if self.stage == 1 {
-            let count = ((room / 36) as usize).min(n[0] as usize - self.at);
-            if count > 0 {
-                let start = 40 + self.at * 36;
-                renderer.write_vertices(geometry, self.at as u32, &data[start..start + count * 36]);
-                self.at += count;
-                room -= count as u32 * 36;
-                self.written += count as u32 * 36;
-            }
-            if self.at != n[0] as usize {
-                return Ok(false);
-            }
-            self.stage = 2;
-            self.at = 0;
-        }
-        if self.stage == 2 {
-            let count = ((room / 24) as usize * 3).min(n[1] as usize - self.at);
-            if count > 0 {
-                let start = 40 + n[0] as usize * 36 + self.at * 4;
-                let indices: Vec<_> = data[start..start + count * 4]
-                    .chunks_exact(4)
-                    .map(|b| u32::from_le_bytes(b.try_into().expect("word")))
-                    .collect();
-                renderer.write_indices(geometry, self.at as u32, &indices);
-                let reversed: Vec<_> = indices
-                    .chunks_exact(3)
-                    .flat_map(|t| [t[0], t[2], t[1]])
-                    .collect();
-                renderer.write_indices(geometry, n[1] + self.at as u32, &reversed);
-                self.at += count;
-                room -= count as u32 * 8;
-                self.written += count as u32 * 8;
-            }
-            if self.at != n[1] as usize {
-                return Ok(false);
-            }
-            self.stage = 3;
-            self.at = 0;
-        }
-        let m = &s.models[i];
-        let Cells::Grid([parts, materials]) = e.cells else {
-            return Err(Refused::Field);
-        };
-        let material_start = 40 + n[0] as usize * 36 + n[1] as usize * 4 + parts as usize * 48;
-        let nodes = u32::from_le_bytes(data[24..28].try_into().expect("header"));
-        let picture_start = material_start + materials as usize * 96 + nodes as usize * 80;
-        while self.at < m.parts.len() && room >= PAYLOAD as u32 {
-            let part = m.parts[self.at];
-            let at = material_start + part.material as usize * 96;
-            let b = &data[at..at + 96];
-            let f = |p: usize| f32::from_le_bytes(b[p..p + 4].try_into().expect("float"));
-            let flags = u32::from_le_bytes(b[40..44].try_into().expect("flags"));
-            let material = Material {
-                base: [0, 4, 8, 12].map(f),
-                emissive: [16, 20, 24].map(f),
-                metallic: f(28),
-                roughness: f(32),
-                alpha: match flags & 3 {
-                    1 => AlphaMode::CutOut(f(36)),
-                    2 => AlphaMode::Blended,
-                    _ => AlphaMode::Opaque,
-                },
-                double_sided: flags & 4 != 0,
-                casts: true,
-                receives: true,
-            };
-            let mut bytes = encode(&material);
-            bytes[44..48].copy_from_slice(&(part.material as f32).to_le_bytes());
-            let picture = u32::from_le_bytes(b[48..52].try_into().expect("picture"));
-            if picture != NONE {
-                let at = picture_start + picture as usize * 8;
-                let handle = u64::from_le_bytes(data[at..at + 8].try_into().expect("handle"));
-                let p = s.shelf.entry(handle).ok_or(Refused::Absent)?;
-                for (at, value) in [
-                    (48, pool(&p) as f32 + 1.0),
-                    (52, p.layer as f32),
-                    (
-                        56,
-                        u32::from_le_bytes(b[52..56].try_into().expect("address")) as f32,
-                    ),
-                ] {
-                    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
-                }
-            }
-            if let Some(motion) = self.assets.1.motion() {
-                motion.borrow().material(e.handle, self.at, &mut bytes);
-            }
-            renderer.write_payload(m.payloads[self.at], &bytes);
-            self.at += 1;
-            room -= PAYLOAD as u32;
-            self.written += PAYLOAD as u32;
-        }
-        let finished = self.at == m.parts.len();
-        if finished {
-            let m = &mut s.models[i];
-            for (kind, part) in m.kinds.iter_mut().zip(&m.parts) {
-                let at = material_start + part.material as usize * 96;
-                let flags = u32::from_le_bytes(data[at + 40..at + 44].try_into().expect("flags"));
-                *kind = ((flags & 3) * 2 + ((flags >> 2) & 1)) as usize;
-            }
-        }
-        Ok(finished)
-    }
-
     pub fn record(&mut self, digest: u64, bytes: Vec<u8>) -> Result<(), Missed> {
         self.assets
             .1
@@ -480,12 +196,7 @@ impl<M: Moving> ModelArrival<M> {
                 self.at = 0;
                 if self.pending.is_none() {
                     if self.arrival.is_complete() {
-                        let mut s = self.assets.0.borrow_mut();
-                        for &i in &self.models {
-                            s.models[i].ready = true;
-                        }
-                        renderer.asset_ready();
-                        self.done = true;
+                        self.finish(renderer);
                     }
                     break;
                 }
@@ -498,7 +209,12 @@ impl<M: Moving> ModelArrival<M> {
             // A picture's layer is its own: one a completed write holds is not
             // written again, and a rebuilt device is written from what is kept.
             let complete = if e.kind == Kind::Model {
-                self.write_model(renderer, e, &data, room)?
+                let motion = self.assets.1.motion().cloned();
+                self.write_model(renderer, e, &data, room, |part, bytes| {
+                    if let Some(motion) = &motion {
+                        motion.borrow().material(e.handle, part, bytes);
+                    }
+                })?
             } else {
                 let (word, bit) = (e.layer as usize / 64, 1 << (e.layer % 64));
                 let held = self.assets.0.borrow().resident[pool(&e)][word] & bit != 0;
@@ -514,4 +230,161 @@ impl<M: Moving> ModelArrival<M> {
         }
         Ok(self.done)
     }
+}
+
+impl<M: Mode> ModelArrival<M> {
+    fn finish(&mut self, renderer: &mut Renderer) {
+        let mut s = self.assets.0.borrow_mut();
+        while s.unwritten_placeholders != 0 {
+            if self.bound.saturating_sub(self.written) < 4 {
+                return;
+            }
+            let i = s.unwritten_placeholders.trailing_zeros() as usize;
+            renderer.write_layer_mip(POOLS[i], 0, 0, [0, 0, 1, 1], &[255; 4]);
+            s.unwritten_placeholders &= !(1 << i);
+            self.written += 4;
+        }
+        for &i in &self.models {
+            s.models[i].ready = true;
+        }
+        renderer.asset_ready();
+        self.done = true;
+    }
+
+    fn write_model(
+        &mut self,
+        renderer: &mut Renderer,
+        e: Entry,
+        data: &[u8],
+        mut room: u32,
+        bind: impl Fn(usize, &mut [u8]),
+    ) -> Result<bool, Refused> {
+        let mut s = self.assets.0.borrow_mut();
+        let i = s
+            .models
+            .binary_search_by_key(&e.handle, |m| m.entry.handle)
+            .map_err(|_| Refused::Absent)?;
+        // Arrival validates the whole record before any geometry is written.
+        if self.stage == 0 {
+            let record = ModelRecord::read(data)?;
+            let n = record.counts();
+            self.materials.clear();
+            for j in 0..n[2] {
+                let part = record.part(j).expect("checked part");
+                let m = record.material(part.material).expect("checked material");
+                self.materials
+                    .push(material_payload(&s.shelf, &record, part.material, &m)?);
+                s.models[i].kinds[j as usize] = ((m.flags & 3) * 2 + ((m.flags >> 2) & 1)) as usize;
+            }
+            let m = &mut s.models[i];
+            m.parts = (0..n[2])
+                .map(|p| record.part(p).expect("checked part"))
+                .collect();
+            m.nodes = (0..n[4])
+                .map(|p| record.node(p).expect("checked node"))
+                .collect();
+            self.models.push(i);
+            self.stage = 1;
+        }
+        let n = e.size;
+        let geometry = s.models[i].geometry.ok_or(Refused::Place)?;
+        if self.stage == 1 {
+            let count = ((room / 36) as usize).min(n[0] as usize - self.at);
+            if count > 0 {
+                let start = 40 + self.at * 36;
+                renderer.write_vertices(geometry, self.at as u32, &data[start..start + count * 36]);
+                self.at += count;
+                room -= count as u32 * 36;
+                self.written += count as u32 * 36;
+            }
+            if self.at != n[0] as usize {
+                return Ok(false);
+            }
+            self.stage = 2;
+            self.at = 0;
+        }
+        if self.stage == 2 {
+            let count = ((room / 24) as usize * 3).min(n[1] as usize - self.at);
+            if count > 0 {
+                let start = 40 + n[0] as usize * 36 + self.at * 4;
+                let indices: Vec<_> = data[start..start + count * 4]
+                    .chunks_exact(4)
+                    .map(|b| u32::from_le_bytes(b.try_into().expect("word")))
+                    .collect();
+                renderer.write_indices(geometry, self.at as u32, &indices);
+                let reversed: Vec<_> = indices
+                    .chunks_exact(3)
+                    .flat_map(|t| [t[0], t[2], t[1]])
+                    .collect();
+                renderer.write_indices(geometry, n[1] + self.at as u32, &reversed);
+                self.at += count;
+                room -= count as u32 * 8;
+                self.written += count as u32 * 8;
+            }
+            if self.at != n[1] as usize {
+                return Ok(false);
+            }
+            self.stage = 3;
+            self.at = 0;
+        }
+        let m = &s.models[i];
+        while self.at < m.parts.len() && room >= PAYLOAD as u32 {
+            let bytes = &mut self.materials[self.at];
+            bind(self.at, bytes);
+            renderer.write_payload(m.payloads[self.at], bytes);
+            self.at += 1;
+            room -= PAYLOAD as u32;
+            self.written += PAYLOAD as u32;
+        }
+        Ok(self.at == m.parts.len())
+    }
+}
+
+fn material_payload(
+    shelf: &Shelf,
+    record: &ModelRecord<'_>,
+    index: u32,
+    m: &exact_game_asset::model::Material,
+) -> Result<[u8; PAYLOAD], Refused> {
+    let mut bytes = encode(&Material {
+        base: m.base,
+        emissive: m.emissive,
+        metallic: m.metallic,
+        roughness: m.roughness,
+        alpha: match m.flags & 3 {
+            1 => AlphaMode::CutOut(m.cutoff),
+            2 => AlphaMode::Blended,
+            _ => AlphaMode::Opaque,
+        },
+        double_sided: m.flags & 4 != 0,
+        casts: true,
+        receives: true,
+    });
+    let mut put = |at: usize, v: f32| bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    put(44, index as f32);
+    // The base slot has three words. Bytes 64..80 belong to the animation binding.
+    // Each other slot packs pool plus one, eight layer bits and four address bits.
+    for (slot, [picture, address]) in m.pictures.into_iter().enumerate() {
+        if picture == NONE {
+            continue;
+        }
+        let handle = record.picture(picture).ok_or(Refused::Index)?;
+        let p = shelf.entry(handle).ok_or(Refused::Absent)?;
+        let class = pool(&p) as u32 + 1;
+        if slot == 0 {
+            put(48, class as f32);
+            put(52, p.layer as f32);
+            put(56, address as f32);
+        } else {
+            let word = (class << 12) | (p.layer << 4) | address;
+            put(80 + (slot - 1) * 4, word as f32);
+        }
+    }
+    if m.pictures[1][0] != NONE {
+        put(96, m.normal_scale);
+    }
+    if m.pictures[4][0] != NONE {
+        put(100, m.occlusion_strength);
+    }
+    Ok(bytes)
 }

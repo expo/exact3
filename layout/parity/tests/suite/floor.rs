@@ -37,17 +37,29 @@ pub fn refresh(
     current: &[&str],
     contents: &str,
 ) -> Result<(), Vec<String>> {
+    refresh_checked(path, matched, current, contents, |_, _| Vec::new())
+}
+
+pub fn refresh_checked(
+    path: &Path,
+    matched: impl Fn(&str) -> Vec<String>,
+    current: &[&str],
+    contents: &str,
+    validate: impl FnOnce(&str, &str) -> Vec<String>,
+) -> Result<(), Vec<String>> {
     let directory = path.parent().expect("a ledger lives in a directory");
     let lock = fs::File::open(directory)
         .unwrap_or_else(|error| panic!("open {}: {error}", directory.display()));
     lock.lock()
         .unwrap_or_else(|error| panic!("lock {}: {error}", directory.display()));
-    let recorded = matched(&live(path));
-    let lost = changes(
+    let disk = live(path);
+    let recorded = matched(&disk);
+    let mut lost = changes(
         recorded.iter().map(String::as_str),
         current.iter().copied(),
         true,
     );
+    lost.extend(validate(&disk, contents));
     if !lost.is_empty() {
         return Err(lost);
     }

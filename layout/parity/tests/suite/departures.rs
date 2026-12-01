@@ -168,6 +168,7 @@ pub fn digest(page: &str) -> u64 {
 pub enum Reading {
     Exact,
     WholePixel(Option<f64>),
+    BorderMinimum(u32),
     MinimumOffset,
 }
 
@@ -175,6 +176,7 @@ impl Reading {
     pub fn name(self) -> String {
         match self {
             Self::Exact => "exact".into(),
+            Self::BorderMinimum(getter) => format!("border-minimum@{getter}"),
             Self::MinimumOffset => "minimum-scroll-offset".into(),
             Self::WholePixel(None) => "whole-pixel@unknown".into(),
             Self::WholePixel(Some(f)) => format!("whole-pixel@{f}"),
@@ -184,6 +186,11 @@ impl Reading {
     fn parse(name: &str) -> Option<Self> {
         match name {
             "exact" => Some(Self::Exact),
+            _ if name.starts_with("border-minimum@") => name
+                .strip_prefix("border-minimum@")?
+                .parse()
+                .ok()
+                .map(Self::BorderMinimum),
             "minimum-scroll-offset" => Some(Self::MinimumOffset),
             "whole-pixel@unknown" => Some(Self::WholePixel(None)),
             _ => {
@@ -213,6 +220,12 @@ pub fn reads(browser: f64, value: f64, reading: Reading, side: Side) -> bool {
             browser as f32 == value as f32
                 || (side == Side::Recording
                     && super::ComparisonRule::recording_unit(browser, value))
+        }
+        Reading::BorderMinimum(getter) => {
+            value.round() == f64::from(getter)
+                && (value >= browser
+                    || (side == Side::Recording
+                        && super::ComparisonRule::recording_unit(browser, value)))
         }
         Reading::MinimumOffset => value.trunc() == browser,
         Reading::WholePixel(_) => value >= 0. && value.round() == browser,
@@ -320,10 +333,35 @@ impl Departures {
         if row.difference != *difference || page != Some(row.page) || !departs {
             return outcome;
         }
+        let observation = match row.reading {
+            Reading::BorderMinimum(getter) => format!("at least {}, getter {getter}", row.browser),
+            _ => row.browser.to_string(),
+        };
         Outcome::Departs(format!(
-            "{difference}; browser {}; control departures.tsv/{id}",
-            row.browser
+            "{difference}; browser {observation}; control departures.tsv/{id}"
         ))
+    }
+}
+
+#[test]
+fn a_positive_child_border_can_exclude_one_of_two_rounded_scroll_sizes() {
+    let capture = "world\tturn 0 #1 content-width expected 96 got 96.015625\t96.015625\tborder-minimum@96\t0000000000000001";
+    let rows = Departures::parse(capture).expect("a constrained getter");
+    let disputed = Outcome::Differs("turn 0 #1 content-width expected 96 got 96.015625".into());
+    assert!(matches!(
+        rows.classify("world", disputed.clone(), Some(1)),
+        Outcome::Departs(_)
+    ));
+    for changed in [
+        capture.replace("96.015625\tborder", "95.875\tborder"),
+        capture.replace("minimum@96", "minimum@97"),
+    ] {
+        assert_eq!(
+            Departures::parse(&changed)
+                .unwrap()
+                .classify("world", disputed.clone(), Some(1)),
+            disputed
+        );
     }
 }
 

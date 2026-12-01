@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs the engine's tool for this game: ./game test, ./game prove, ./game ship.
+# The engine is the checkout the `engine` link leads to, or, for a member of an
+# engine's workspace, the checkout this directory is in.
+set -eu
+here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+engine=$here/engine
+# A checkout this game is being pointed at runs its own tool, which reads it before the link changes.
+if [ "${1:-}" = engine ] && [ "${2:-}" = --at ] && [ -e "${3:-}/game/dev/game.mjs" ]; then engine=$3; fi
+[ -e "$engine/game/dev/game.mjs" ] || engine=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null || true)
+if [ ! -e "$engine/game/dev/game.mjs" ]; then
+  echo 'refused: this game has no engine; fix: ./game engine --at <an engine checkout>' >&2
+  exit 2
+fi
+exec bun "$engine/game/dev/game.mjs" --dir "$here" "$@"

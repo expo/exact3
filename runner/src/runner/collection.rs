@@ -19,7 +19,7 @@ pub(super) type FeedbackTransaction<D> = fn(
 /// commits. `apply` carries a reorder's queued patches and stages the commit a moved grip
 /// needs; `held` stages the commit that wakes a held edge. A plan with no list has no
 /// entry, commits in one phase, and links neither these nor the kernel's staged commit and
-/// what undoes it (LLP 1172 P9).
+/// what undoes it (LLP 1172 P9), even where its host checks trees ([`super::TreeCheck`]).
 pub(super) struct ListEntries<D: DataSource> {
     pub(super) feedback: FeedbackTransaction<D>,
     pub(super) apply:
@@ -218,7 +218,7 @@ impl<D: DataSource> Runner<D> {
         let saved_last_work = tree.last_work;
         let mut ids = std::mem::take(&mut self.ids);
         // A report is its own transaction: refused, the lists are as they were.
-        let mut turn = self.spare_turn.take().unwrap_or_default();
+        let mut turn = self.open_turn();
         ids.mark(&mut turn);
         let (turn, updated) = {
             let cell_margins = |view| super::collection::cell_margins(&self.kernel, view);
@@ -418,7 +418,7 @@ impl<D: DataSource> Runner<D> {
         }
         let mut tree = self.tree.take().expect("booted");
         let mut ids = std::mem::take(&mut self.ids);
-        let mut turn = self.spare_turn.take().unwrap_or_default();
+        let mut turn = self.open_turn();
         ids.mark(&mut turn);
         let (turn, shown) = {
             let mut update = Update::new(self.env(&[], &[]), &self.sites, &mut ids);
@@ -508,7 +508,7 @@ impl<D: DataSource> Runner<D> {
         };
         let local_turn = self.turn.is_none();
         if local_turn {
-            self.turn = Some(self.spare_turn.take().unwrap_or_default());
+            self.turn = Some(self.open_turn());
         }
         let saved = self.deferred_edges.clone();
         let result = (|| -> Result<(), RunnerError> {

@@ -1,0 +1,10 @@
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-starter-2d"
+measured_ms = 211
+budget_ms = 500
+readings_ms = [211, 203, 207, 203, 205]
+
+gate = true
+
+paths = ["game/starter", "game/core", "game/2d", "game/render-core/src", "game/web", "game/native", "game/scenario"]
+
+reason = "The starter's first tick, its scenario from arguments, its drive's pins, a save loaded back to an equal hash and the three seeds they refuse block changes to the starter and to the crates it is built from (LLP 1183.009 O5). The render core is named by its sources: its manifest's blocking sum is 29,469 of 29,500 ms without this row."

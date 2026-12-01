@@ -27,11 +27,16 @@ fn a_model_declaration_names_the_model_kind() {
 fn a_writer_and_reader_agree_on_each_section() {
     let bytes = models::triangle();
     let r = ModelRecord::read(&bytes).unwrap();
+    let material = r.material(0).unwrap();
+    assert_eq!(
+        (material.normal_scale, material.occlusion_strength),
+        (1.0, 1.0)
+    );
     let out = exact_game_asset::model::write(
         r.vertices(),
         &[0, 1, 2],
         &[r.part(0).unwrap()],
-        &[r.material(0).unwrap()],
+        &[material],
         &[r.node(0).unwrap()],
         &[],
     )
@@ -64,10 +69,39 @@ fn each_truncation_and_each_false_range_is_refused() {
         (60, 0, Refused::Field),
         (256, 0, Refused::Place),
         (248, 3, Refused::Field),
+        (252, 2, Refused::Field),
+        (296, 1.0f32.to_bits(), Refused::Field),
         (312, 0, Refused::Order),
     ] {
         let mut bad = bytes.clone();
         models::word(&mut bad, at, value);
         assert_eq!(ModelRecord::read(&bad).unwrap_err(), refused, "word {at}");
+    }
+}
+
+#[test]
+fn zero_normal_scale_and_occlusion_strength_are_explicit_factors() {
+    let bytes = models::triangle();
+    let r = ModelRecord::read(&bytes).unwrap();
+    let mut material = r.material(0).unwrap();
+    material.normal_scale = 0.0;
+    material.occlusion_strength = 0.0;
+    let out = exact_game_asset::model::write(
+        r.vertices(),
+        &[0, 1, 2],
+        &[r.part(0).unwrap()],
+        &[material],
+        &[r.node(0).unwrap()],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out.len(), bytes.len());
+    let m = ModelRecord::read(&out).unwrap().material(0).unwrap();
+    assert_eq!((m.normal_scale, m.occlusion_strength), (0.0, 0.0));
+    #[cfg(debug_assertions)]
+    for (at, value) in [(296, f32::NAN), (300, -0.1), (300, 1.1)] {
+        let mut bad = out.clone();
+        models::word(&mut bad, at, value.to_bits());
+        assert_eq!(ModelRecord::read(&bad).unwrap_err(), Refused::Field);
     }
 }

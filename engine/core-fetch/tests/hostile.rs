@@ -58,6 +58,19 @@ fn decode(plan: &Plan, body: &[u8]) -> (Option<Value>, usize) {
     (value, PEAK.load(Relaxed) - start)
 }
 
+/// The same body through the entry for a reply bound to a collection.
+fn decode_bound(plan: &Plan, body: &[u8]) -> (Option<Value>, usize) {
+    let row = &plan.fetches[0];
+    let ty = plan.resources[0].ty;
+    PEAK.store(LIVE.load(Relaxed), Relaxed);
+    let start = LIVE.load(Relaxed);
+    let value = exact_core_fetch::decode_bound(plan, row, ty, body).0;
+    (value, PEAK.load(Relaxed) - start)
+}
+
+/// Cases whose selected number no `f64` holds: refused converted, handed over bound.
+const SPELLED: [&str; 2] = ["huge number", "long integer"];
+
 fn bodies() -> Vec<(&'static str, Vec<u8>, bool)> {
     let valid = |count: &str, rest: &str| {
         format!(r#"{{"item":{{"name":"hostile"}},"count":{count}{rest}}}"#).into_bytes()
@@ -125,17 +138,34 @@ fn hostile_replies_settle_within_the_decoder_budget_on_a_small_stack() {
         .spawn(move || {
             let mut over = Vec::new();
             for (name, body, settles) in &cases {
-                let (value, peak) = decode(&plan, body);
-                println!(
-                    "{name}: {} bytes, {}, peak heap {peak} B",
-                    body.len(),
-                    if value.is_some() { "settled" } else { "failed" }
-                );
-                if value.is_some() != *settles {
-                    over.push(format!("{name}: settled {}", value.is_some()));
-                }
-                if peak > PEAK_BUDGET {
-                    over.push(format!("{name}: peak {peak} B over {PEAK_BUDGET} B"));
+                let bound = *settles || SPELLED.contains(name);
+                for (entry, (value, peak), settles) in [
+                    ("decode", decode(&plan, body), *settles),
+                    ("decode_bound", decode_bound(&plan, body), bound),
+                ] {
+                    println!(
+                        "{name} ({entry}): {} bytes, {}, peak heap {peak} B",
+                        body.len(),
+                        if value.is_some() { "settled" } else { "failed" }
+                    );
+                    if value.is_some() != settles {
+                        over.push(format!("{name} ({entry}): settled {}", value.is_some()));
+                    }
+                    // The long integer is handed over bound digit for digit.
+                    let count = match &value {
+                        Some(Value::Record(fields)) => fields[1].as_str(),
+                        _ => None,
+                    };
+                    let digits = "9".repeat(400);
+                    if (*name, entry) == ("long integer", "decode_bound") && count != Some(&digits)
+                    {
+                        over.push(format!("{name} ({entry}): count {count:?}"));
+                    }
+                    if peak > PEAK_BUDGET {
+                        over.push(format!(
+                            "{name} ({entry}): peak {peak} B over {PEAK_BUDGET} B"
+                        ));
+                    }
                 }
             }
             over

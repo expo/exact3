@@ -61,11 +61,11 @@ function native(directory, attached, settled) {
   return out.map(file => createHash('sha256').update(readFileSync(file)).digest('hex'));
 }
 /** The SHA-256 of each encoded frame: opening, night, storm, grown, twilight, rain, snow and overview, the same on every build, and with `--seed crop-late`. */
-const PINS = { overview: '6c246afb25d0a548206be57c490f06064c5ace3fecae168b8d730202b91e5119', opening: 'a5b75dffe49b68d4e6c668cacb5a98a036d9e547117672227a5104ce934de672', night: '8548659ef00115e9e891fd981772f099af3a1c6da25827bda482104b02e44dd9', storm: 'e13b6a99dc8541fec5b4be03503fb1488358ae9dc878b3b0fcaf5019ded1e6c1', grown: '32a29ff1eb01d8fea98aaada1f8d9934cd43ae23c0c92d4344f49cc834c3cd0f', twilight: '3857977fbd8a1a9bb41053d5d036ae833e83d38b3189d88ea64c5938de5e28a7', rain: '11f31b0a57443c37765e050bfa777d032fce1da6dba99e177d066b3f88bed57c', snow: '89ff7e14c455cf8a234486bf746245f421541d99072d1548a45077cd07f05c26' };
+const PINS = { overview: 'c0a4aac890bebf5fd15835c7b1759bc3ada2fd5c8e39355efb216186264ecad6', opening: '2a90d741c55ba190e83f50c0c691b7c974552b306768fe062a3b14e3beea3362', night: '96d8c6ecaed182a081a053fc3ad88cfbd6e5f4dee9267ab7a2610f8d94aabd89', storm: 'd170facabb7ce18bbcc9991bcb00e032790328cca1714f437288eb11c8734a7a', grown: '685cec30ea9e3758bf0bb0593a7957d0da4573d95dd8d31173a539d91b9469af', twilight: 'ad8a167547295316b963c3fb0682a0b9c4d5a1a70fb278bb88450b14c296c15e', rain: 'c5cbffa133ea0c0cf864951c5aad603b2450a43ee0bbbf089a65067fd23cff5c', snow: 'ec7517db5397d92d95d6a4066964619c04a0c6204148ef501ef163dca7263d75' };
 // The first dark frame carries the material uploads. Each host has its own preceding draws.
 const DARK_PINS = {
-  twilight: { window: '4d2badfb7fdd1fd12b467ed5fb1ed978f7b2522d0a8abff86da59b271fa12dd9', page: '3b1a5e7e6fc45e3a11b1c804858e5787a4b97ed303848abb25b85a76b8d7665d' },
-  storm: { window: '74b0a2b8bac082e7fe226a12824beb1945fe439f4c8765ff18638310d4cbd867', page: 'f414ff91b04d12ee59c349cf06457b55f0ed4e8c11a27718c941ad8b45bfb1c3' },
+  twilight: { window: '5b03b0c57ad3436c75dff3c3bb370427ff45967337af5dd4b19f090aedf4dec5', page: 'ae288e8b53d0608d9a679a87b0db1fd89e24f4fd0b5fa928cab7e357f184802d' },
+  storm: { window: '1e7535ee8676bff35f1e286e763909cc50bd6de9a83aaa7e0bf64ae7cba76e8a', page: 'e849077908d7fa92a35ef6e6c07bd0186245b8217243ff9740754a79b8d8aff2' },
 };
 // The native replay keeps its renderer; the page reloads halfway through play.
 const NATIVE_GROWN = readFileSync(new URL('../tests/fixtures/native-grown.sha256', import.meta.url), 'utf8').trim();

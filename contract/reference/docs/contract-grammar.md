@@ -237,6 +237,7 @@ plan; a host carries none.
 | Form | Rule |
 | --- | --- |
 | `collection name: Shape key field origin` | Declares rows of one shape with a `string` key field (LLP 1172.026.006). |
+| Row fields | Each field of the shape is a `string`, `number` or `bool`, or a string `enum` or `Id` carried as one; any other field is refused where it is declared (`type-collection-field`). |
 | `order (field)` | The sole indented row in the declaration. Use its key field. |
 | `write name.add(Shape(…))` | In an action, give every field except the generated key. |
 | `write name.put(Shape(…))` | In an action, give every field, including the key. |

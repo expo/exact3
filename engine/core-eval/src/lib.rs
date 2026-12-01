@@ -17,6 +17,14 @@ pub use exact_core_route as routes;
 mod strings;
 use exact_plan::{bytes::Reader, Opcode, Operand, Plan, SlotsId, Value};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuestionSite {
+    Gate,
+    Argument(usize),
+    List,
+    Key,
+}
+
 /// The plan expression whose evaluation refused settlement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadSite {
@@ -28,6 +36,10 @@ pub enum ReadSite {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Trap {
+    Question {
+        site: QuestionSite,
+        cause: Box<Trap>,
+    },
     Reader {
         site: ReadSite,
         cause: Box<Trap>,
@@ -118,9 +130,74 @@ impl Trap {
         }
     }
 
+    pub fn asking(self, site: QuestionSite) -> Self {
+        Self::Question {
+            site,
+            cause: Box::new(self),
+        }
+    }
+
+    fn bound(&self) -> &'static str {
+        match self {
+            Self::StringTooLong { .. } => ": past the 64 MiB a string may hold",
+            Self::ValueTooLarge { .. } => ": past the 16,777,216 nodes or 64 MiB a value may hold",
+            Self::ValueTooDeep { .. } => ": past 64 levels",
+            Self::IterationLimit { .. } => ": past the 65,536 list steps one evaluation may take",
+            Self::CallLimit { .. } => ": past the 65,536 derive calls one evaluation may take",
+            Self::CallDepth { .. } => ": past 64 derive call levels",
+            _ => "",
+        }
+    }
+
+    /// The evaluation recorded in a failed request's public message.
+    pub fn request_message(&self, plan: &Plan) -> String {
+        match self {
+            Self::Reader {
+                site: ReadSite::Derive(id),
+                cause,
+            } => {
+                format!(
+                    "Trap({cause:?}) in derive {:?}{}",
+                    plan.str(plan.derive(*id).name),
+                    cause.bound()
+                )
+            }
+            Self::Reader {
+                site: ReadSite::Resource(index),
+                cause,
+            } => {
+                let name = plan.str(plan.resources[*index].name);
+                match &**cause {
+                    Self::Question { site, cause } => {
+                        let place = match site {
+                            QuestionSite::Gate => "gate".into(),
+                            QuestionSite::Argument(n) => format!("argument {}", n + 1),
+                            QuestionSite::List => "each subject".into(),
+                            QuestionSite::Key => "each key".into(),
+                        };
+                        format!(
+                            "Trap({cause:?}) in resource {name:?} {place}{}",
+                            cause.bound()
+                        )
+                    }
+                    Self::NonFiniteKey { .. } => format!("ResourceKey {{ resource: {name:?} }}"),
+                    _ => self.message(plan),
+                }
+            }
+            Self::Reader {
+                site: ReadSite::Region(region),
+                cause,
+            } if matches!(**cause, Self::NonFiniteKey { .. }) => {
+                format!("Instance(KeyKind {{ region: RegionsId({region}) }})")
+            }
+            _ => self.message(plan),
+        }
+    }
+
     /// Format a trap against the plan that supplied its expression and instruction offset.
     pub fn message(&self, plan: &Plan) -> String {
         match self {
+            Self::Question { cause, .. } => cause.message(plan),
             Self::Reader { site, cause } => {
                 let place = match *site {
                     ReadSite::Derive(id) => format!("derive `{}`", plan.str(plan.derive(id).name)),
@@ -221,6 +298,9 @@ pub trait Scope {
     fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         Err(Trap::BadScope { pc, depth })
     }
+    fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::BadScope { pc, depth })
+    }
     fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         Err(Trap::BadScope { pc, depth })
     }
@@ -231,6 +311,12 @@ pub trait Scope {
         Err(Trap::Malformed { pc })
     }
     fn mutation(&mut self, _index: usize, _failed: bool, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::Malformed { pc })
+    }
+    fn resource_failure(&mut self, _index: usize, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::Malformed { pc })
+    }
+    fn mutation_failure(&mut self, _index: usize, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }
     fn send(
@@ -413,6 +499,12 @@ pub mod op {
     pub fn pending_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         resource(f, s, ResourcePart::Pending)
     }
+    pub fn failure_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let index = f.index(s, f.plan.resources.len())?;
+        f.stack
+            .push(f.scope.resource_failure(index as usize, s.pc)?);
+        Ok(())
+    }
     pub fn failed_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         resource(f, s, ResourcePart::Failed)
     }
@@ -428,6 +520,12 @@ pub mod op {
     }
     pub fn failed_mutation(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         mutation(f, s, true)
+    }
+    pub fn failure_mutation(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let index = f.index(s, f.plan.mutations.len())?;
+        f.stack
+            .push(f.scope.mutation_failure(index as usize, s.pc)?);
+        Ok(())
     }
     fn mutation(f: &mut Frame<'_>, s: &Step, failed: bool) -> Result<(), Trap> {
         let index = f.index(s, f.plan.mutations.len())?;
@@ -481,6 +579,7 @@ macro_rules! handlers {
         pub fn handler(op: Opcode) -> Option<Handler> {
             select(op).map(|(run, _)| run)
         }
+        #[inline(never)]
         pub fn supports(name: &str) -> bool {
             matches!(name, "Call" | $(stringify!($op))|+)
         }
@@ -489,12 +588,12 @@ macro_rules! handlers {
 handlers! {
     Number => number, Str => string, LoadSlot => load_slot,
     LoadDerive => load_derive, StoreSlot => store_slot, Return => finish,
-    LoadResource => load_resource, PendingResource => pending_resource, FailedResource => failed_resource,
+    LoadResource => load_resource, PendingResource => pending_resource, FailedResource => failed_resource, FailureResource => failure_resource,
     Refresh => refresh,
-    Send => send, PendingMutation => pending_mutation, FailedMutation => failed_mutation,
+    Send => send, PendingMutation => pending_mutation, FailedMutation => failed_mutation, FailureMutation => failure_mutation,
     Unit => unit, Bool => boolean, Add => add, Mul => mul, Div => div, Neg => neg, Field => field, Concat => concat, Eq => equal, Ne => equal,
     Gt => greater, Not => not, JumpIfNone => if_none, Pop => pop, Unwrap => unwrap,
-    Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadIndex => index, LoadParam => param,
+    Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
     BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map, Filter => filter,
     Record => record, List => list, Some => some, None => none,
 }

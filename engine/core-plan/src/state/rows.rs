@@ -95,6 +95,11 @@ impl From<Trap> for Failure {
 pub(crate) struct Program<'a> {
     pub links: crate::KeptLinks,
     pub program: &'a dyn std::any::Any,
+    /// Staged member deliveries for direct, index-keyed subjects.
+    pub member_questions: Option<(
+        &'a dyn exact_core_data::Book,
+        &'a BTreeMap<usize, exact_core_data::Question>,
+    )>,
     pub theme: Option<crate::ThemeLink>,
     /// Some body of the plan reads an occurrence's index.
     pub positions: bool,
@@ -600,18 +605,31 @@ impl Rows {
             }
         };
         let (mut first, mut order_edits) = (Vec::new(), Vec::new());
-        if !changed.iter().any(|c| self.subject.contains(c)) {
-            let ids: BTreeSet<&str> = dirty.iter().chain(inner.keys()).copied().collect();
+        let subject_changed = changed.iter().any(|c| self.subject.contains(c));
+        let items = program.member_questions.and_then(|(data, questions)| {
+            if subject_changed {
+                data.indexed_changes(p, self.region, questions)
+            } else {
+                None
+            }
+        });
+        if !subject_changed || items.is_some() {
+            let items = items.unwrap_or_default();
+            let mut ids: BTreeSet<&str> = dirty.iter().chain(inner.keys()).copied().collect();
+            for index in items.keys().copied() {
+                ids.insert(&self.kept.get(index).ok_or(CoreFault::StaleBase)?.identity);
+            }
             for id in ids {
                 let index = self.at[id];
                 let kept = &self.kept[index];
+                let item = items.get(&index);
                 let keyed = Keyed {
                     identity: id.into(),
                     key: kept.key.clone(),
-                    item: kept.item.clone(),
+                    item: item.unwrap_or(&kept.item).clone(),
                     bytes: kept.key_bytes,
                 };
-                if dirty.contains(id) {
+                if item.is_some() || dirty.contains(id) {
                     render.push((keyed, index));
                 } else {
                     stay(keyed, index, &mut staying);

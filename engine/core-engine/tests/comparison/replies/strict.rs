@@ -9,6 +9,11 @@ pub(super) enum Seed {
     LateRelease,
     DropCancellation,
     ExchangeReplies,
+    ChangeFailure,
+    OldGeneration,
+    WiderViewport,
+    WrongUrl,
+    MoveFrame,
     /// The core's first measured text with a height stands two units taller.
     TallerText,
 }
@@ -50,13 +55,38 @@ impl Seeding {
     }
 
     pub(super) fn answer_for(&self, index: usize, answer: Answer) -> Answer {
+        if self.seed == Seed::ChangeFailure && matches!(answer, Answer::Failure(_)) {
+            return Answer::Failure(FailureKind::Network);
+        }
         self.swapped.get(&index).copied().unwrap_or(answer)
     }
 
     pub(super) fn receipt(&mut self, mut receipt: Receipt) -> Receipt {
         self.receipts += 1;
         match self.seed {
-            Seed::None | Seed::ExchangeReplies => {}
+            Seed::None | Seed::ExchangeReplies | Seed::ChangeFailure | Seed::WiderViewport => {}
+            Seed::WrongUrl => receipt.url.push_str("/changed"),
+            Seed::MoveFrame => {
+                if receipt.scene.published && !self.done {
+                    let scene = &mut receipt.scene.scene;
+                    if let Some((_, x)) = scene
+                        .geometry
+                        .iter_mut()
+                        .find(|((_, field), _)| field == "x")
+                    {
+                        *x = (x.as_f64().unwrap() + 1.).into();
+                        self.done = true;
+                    }
+                }
+            }
+            Seed::OldGeneration => {
+                let properties = &mut receipt.scene.scene.properties;
+                if let Some((_, generation)) = properties.iter_mut().find(|((_, field), value)| {
+                    field == "generation" && value.as_u64().is_some_and(|n| n > 1)
+                }) {
+                    *generation = (generation.as_u64().unwrap() - 1).into();
+                }
+            }
             Seed::SecondBody => {
                 for release in &mut receipt.releases {
                     if let Release::Http(work) = release {

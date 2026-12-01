@@ -815,6 +815,11 @@ fn a_hosts_own_mirror_of_the_tree_reads_the_same_rule() {
     authored[2] |= fact::AUTHORED;
     assert_eq!(bars::header_shape_words(&authored, bars::PROJECTED), None);
     assert!(bars::header_shape_words(&authored, 0).is_some());
+    // A header that is a popover or a dialog is the top layer's, never the bar.
+    let mut layer = words;
+    layer[2] |= fact::LAYER;
+    assert_eq!(bars::header_shape_words(&layer, bars::PROJECTED), None);
+    assert!(bars::header_shape_words(&layer, 0).is_some());
     let mut refused = words;
     refused[0] |= fact::NO_BAR;
     assert_eq!(bars::header_shape_words(&refused, bars::PROJECTED), None);
@@ -1079,4 +1084,69 @@ fn a_linked_panel_inside_the_tablist_belongs_to_the_root() {
     assert_eq!(tabs.tablist, 2);
     assert_eq!(tabs.tabs, [3]);
     assert_eq!(tabs.panels, [4]);
+}
+
+/// A native host skips its scan for modal targets on a page with no popover and no node
+/// tagged `dialog`: the kernel counts those nodes as they are tagged, retagged, cleared and
+/// destroyed, and a refused batch changes the count no more than the tree.
+#[cfg(exact_native)]
+#[test]
+fn the_kernel_counts_the_nodes_tagged_dialog() {
+    let mut k = Kernel::with_monospace();
+    let tag = |id, value: &str| Op::SetProp {
+        id,
+        prop: PropId::SemanticTag,
+        value: PropValue::from(value),
+    };
+    let view = |id| Op::CreateView {
+        id,
+        node_type: NodeType::View,
+    };
+    k.apply(
+        0,
+        1,
+        &[
+            view(1),
+            view(2),
+            view(3),
+            Op::SetChildren {
+                id: 1,
+                children: vec![2, 3],
+            },
+            Op::AttachRoot { id: 1 },
+        ],
+    )
+    .unwrap();
+    assert!(!k.has_dialog_tag());
+    k.apply(0, 2, &[tag(2, "dialog"), tag(3, "dialog")])
+        .unwrap();
+    assert!(k.has_dialog_tag());
+    k.apply(0, 3, &[tag(2, "section"), tag(3, "dialog")])
+        .unwrap();
+    assert!(k.has_dialog_tag());
+    k.apply(
+        0,
+        4,
+        &[Op::ClearProp {
+            id: 3,
+            prop: PropId::SemanticTag,
+        }],
+    )
+    .unwrap();
+    assert!(!k.has_dialog_tag());
+    assert!(k.apply(0, 5, &[tag(2, "dialog"), tag(99, "x")]).is_err());
+    assert!(!k.has_dialog_tag());
+    k.apply(0, 6, &[tag(2, "dialog")]).unwrap();
+    assert!(k.has_dialog_tag());
+    k.apply(
+        0,
+        7,
+        &[Op::SetChildren {
+            id: 1,
+            children: vec![3],
+        }],
+    )
+    .unwrap();
+    k.apply(0, 8, &[Op::DestroyView { id: 2 }]).unwrap();
+    assert!(!k.has_dialog_tag());
 }

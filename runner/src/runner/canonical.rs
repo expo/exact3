@@ -99,6 +99,7 @@ impl<D: DataSource> Runner<D> {
             row_writes,
             turn,
             spare_turn,
+            tree_check,
             #[cfg(test)]
             refusal_fault,
             notes,
@@ -163,8 +164,9 @@ impl<D: DataSource> Runner<D> {
         // - Buffers/caches/derived: `spare_turn`, `settled`, `derive_store_dependent`, `forgot`,
         //   `reorder_kept`, `launch`, `data` (generic provider state projected via World::state_key).
         // - Entries linked by use: `data_call_retirement`, `presence_clock`, `presence_retirement`,
-        //   `seek`, `reply`, `request_entry`, `list_feedback`. Each is a function chosen by what
-        //   the plan or the host uses; what it acts on lives in fields projected below.
+        //   `seek`, `reply`, `request_entry`, `list_feedback`, `tree_check`. Each is a function
+        //   chosen by what the plan or the host uses; what it acts on lives in fields projected
+        //   below.
         let _ = (
             strings,
             sites,
@@ -190,6 +192,7 @@ impl<D: DataSource> Runner<D> {
             churn,
             full,
             spare_turn,
+            tree_check,
             notes,
             lookup_rows,
             derives_evaluated,

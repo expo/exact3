@@ -20,10 +20,15 @@ pub(crate) fn layout_position(arena: &NodeArena, slot: u32) -> PositionType {
 /// its author wrote it: a platform start's (the neutral route header's) is
 /// no author's, and the box goes to the top layer as any other popover.
 pub(crate) fn of(style: &crate::StyleProps, props: &crate::PropList) -> PositionType {
+    of_popover(style, props.str(crate::PropId::Popover).is_some())
+}
+
+/// [`of`], with whether the node says `popover`.
+pub(crate) fn of_popover(style: &crate::StyleProps, popover: bool) -> PositionType {
     let authored = style.position_type;
     let sticky =
         authored == PositionType::Sticky && style.written.has(crate::StyleId::PositionType);
-    if props.str(crate::PropId::Popover).is_some() && !sticky {
+    if popover && !sticky {
         PositionType::Absolute
     } else {
         authored

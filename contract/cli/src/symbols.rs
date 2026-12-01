@@ -367,8 +367,13 @@ fn symbols(path: &Path, name: Option<&str>, editor: bool) -> Result<String, Part
     let checked = strings.and_then(|strings| {
         let typed = if file.components.is_empty() {
             contract_types::check_declarations(&file, strings)
-                .map(|shapes| (shapes, Vec::new(), None))
-                .map_err(|e| vec![sources.resolve(e.into())])
+                .map_err(|e| vec![e])
+                .and_then(|shapes| match &shapes.refused[..] {
+                    [] => Ok((shapes, Vec::new(), None)),
+                    refused => Err(refused.to_vec()),
+                })
+                .map_err(|all| all.into_iter().map(|e| sources.resolve(e.into())))
+                .map_err(Vec::from_iter)
         } else {
             contract_types::check_all(&file, false, contract_lower::tags::style, strings)
                 .map(|c| (c.types.shapes, c.types.components, Some(c.expanded)))
@@ -377,10 +382,15 @@ fn symbols(path: &Path, name: Option<&str>, editor: bool) -> Result<String, Part
                         .map(|e| sources.resolve(authored_action_hint(&file, e.into())))
                         .collect()
                 })
-        }?;
-        contract_lower::check_collection_port(&file)
-            .map_err(|e| vec![sources.resolve(e.into())])?;
-        Ok(typed)
+        };
+        // A target without the port refuses the collection whatever else is refused.
+        let port = contract_lower::check_collection_port(&file);
+        match (typed, port) {
+            (Ok(typed), Ok(())) => Ok(typed),
+            (typed, port) => Err((typed.err().into_iter().flatten())
+                .chain(port.err().map(|e| sources.resolve(e.into())))
+                .collect()),
+        }
     });
     let typed = checked.is_ok();
     let mut left_out = Vec::new();

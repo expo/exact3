@@ -36,7 +36,7 @@
 //! ([`Kernel::root_tabs`]). A tablist or a panel inside a route is that
 //! route's, never the root's.
 
-use crate::generated::{Appearance, Display, NodeType, PropId, StyleId};
+use crate::generated::{Appearance, Display, NodeType, PropId, StyleId, Visibility};
 use crate::id::ViewId;
 use crate::kernel::{Kernel, NodeRef};
 use crate::props::PropValue;
@@ -61,6 +61,15 @@ impl NodeRef<'_> {
     /// whether a navigation host projects its tablist or resolves its target.
     pub fn is_neutral_tab(&self) -> bool {
         self.arena.is_neutral_tab(self.slot)
+    }
+
+    /// The node's facts as the bar rule reads them ([`fact::of`]), with its
+    /// effective `visibility`, which is inherited: a node the web does not
+    /// show for it is [`fact::HIDDEN`] as one with `display: none` is.
+    pub fn bar_facts(&self, press: bool, opens: bool, back: Option<&str>) -> u32 {
+        let unseen =
+            self.computed_row(StyleId::Visibility, |s| s.visibility) != Visibility::Visible;
+        fact::of(&self.facts(), press, opens, back) | if unseen { fact::HIDDEN } else { 0 }
     }
 }
 
@@ -87,7 +96,9 @@ pub mod fact {
     pub const BACK: u32 = 1 << 5;
     /// A `header`.
     pub const HEADER: u32 = 1 << 6;
-    /// `display: none`.
+    /// Unshown: `display: none`, or, in a tree that knows it
+    /// ([`NodeRef::bar_facts`]), an effective `visibility` other than
+    /// `visible`. The web shows neither, so neither is the bar's.
     pub const HIDDEN: u32 = 1 << 7;
     /// A route that says it has no bar (`navigationBar="none"`).
     pub const NO_BAR: u32 = 1 << 8;
@@ -418,7 +429,8 @@ pub fn header_shape<T: Tree>(
 /// the page as written, or its header is hidden as authored
 /// (`display: none`): a header the web does not show is no bar's (LLP
 /// 1075.003 §9.10). A header whose author wrote `appearance: none` keeps
-/// its authored bar on every host.
+/// its authored bar on every host. A header that is a `popover` or a
+/// `dialog` is the top layer's, in a block of its own, never the bar.
 pub fn header_bar<T: Tree>(
     tree: &T,
     route: T::Node,
@@ -427,8 +439,9 @@ pub fn header_bar<T: Tree>(
     if tree.facts(route) & fact::NO_BAR != 0 {
         return None;
     }
-    header_shape(tree, route, back_is_platforms)
-        .filter(|shape| tree.facts(shape.header) & (fact::HIDDEN | fact::AUTHORED) == 0)
+    header_shape(tree, route, back_is_platforms).filter(|shape| {
+        tree.facts(shape.header) & (fact::HIDDEN | fact::AUTHORED | fact::LAYER) == 0
+    })
 }
 
 /// A host's own mirror of a route, as words: the route, then the subtree of
@@ -542,7 +555,7 @@ impl Tree for Live<'_> {
             return 0;
         };
         let opens = crate::Invocation::of(self.kernel, &node).is_some_and(|i| i.opens());
-        fact::of(&node.facts(), (self.pressed)(id), opens, self.back)
+        node.bar_facts((self.pressed)(id), opens, self.back)
     }
     fn children(&self, id: ViewId) -> Vec<ViewId> {
         self.kernel
@@ -594,6 +607,58 @@ impl Kernel {
             pressed,
         };
         header_bar(&tree, route, back_is_platforms)
+    }
+
+    /// Whether `id` is a route, whose bar a host projects (LLP 1116 D6,
+    /// LLP 1115 D5): it has a `navigationKey` and an outlet holds it, an
+    /// ancestor that names the stack's Back control (`navigationBack`), as
+    /// the scene binds a route to its outlet. A keyed root no outlet holds is
+    /// no route, so a `header` first in it stays on the page; a keyed child
+    /// that names its own Back control is still its outlet's route. Layout,
+    /// the scene and input ask this one question, with [`header_bar`].
+    pub fn is_route(&self, id: ViewId) -> bool {
+        let Some(node) = self.node(id) else {
+            return false;
+        };
+        if !node.props.contains(PropId::NavigationKey) {
+            return false;
+        }
+        let mut at = node.parent;
+        while let Some(parent) = at.and_then(|p| self.node(p)) {
+            if parent.props.contains(PropId::NavigationBack) {
+                return true;
+            }
+            at = parent.parent;
+        }
+        false
+    }
+
+    /// Whether any node can be a route ([`Kernel::is_route`]): one names a
+    /// Back control, and a node that is not a root has a `navigationKey`.
+    /// Where none can, no route's bar need be looked for.
+    pub fn may_hold_routes(&self) -> bool {
+        let keyed = self.arena().prop_count(PropId::NavigationKey);
+        let keyed_roots = (self.roots().into_iter())
+            .filter(|&root| {
+                (self.node(root)).is_some_and(|n| n.props.contains(PropId::NavigationKey))
+            })
+            .count();
+        self.has_prop(PropId::NavigationBack) && keyed > keyed_roots
+    }
+
+    /// The header the bar of `route` is projected from, or `None` where
+    /// `route` is no route ([`Kernel::is_route`]) or its header is no bar's
+    /// ([`header_bar`]): what layout covers whole and the scene reports
+    /// covered. `pressed` says whether a node hears `press`.
+    pub fn route_bar(
+        &self,
+        route: ViewId,
+        pressed: &dyn Fn(ViewId) -> bool,
+    ) -> Option<HeaderShape<ViewId>> {
+        if !self.is_route(route) {
+            return None;
+        }
+        self.header_shape(route, None, true, pressed)
     }
 
     /// The tabs of the navigation root `root` (LLP 1075.003 §3.7), or

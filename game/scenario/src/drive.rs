@@ -150,11 +150,78 @@ pub struct DriveHash {
     pub world: u64,
     pub emitted: u64,
 }
+/// How a drive's history is run. A proof runs all three on every architecture and
+/// holds their pins equal (LLP 1183.001 A3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum History {
+    /// One world, from its start to the last pin.
+    Uninterrupted,
+    /// At its start and at every pin, before the pin is read, the world is saved and
+    /// loaded back, and the loaded world is the one driven on.
+    Loaded,
+    /// The drive is run to its last pin, and then a world is started again from the
+    /// same arguments and seed in the same process and driven whole: its pins are the
+    /// ones given.
+    Restarted,
+}
+
+impl History {
+    /// Every history, in the order a proof runs them.
+    pub const ALL: [History; 3] = [History::Uninterrupted, History::Loaded, History::Restarted];
+
+    /// The word a drive example and the proof's script name it by.
+    pub fn name(self) -> &'static str {
+        match self {
+            History::Uninterrupted => "uninterrupted",
+            History::Loaded => "loaded",
+            History::Restarted => "restarted",
+        }
+    }
+
+    /// The history a word names, if it names one.
+    pub fn named(name: &str) -> Option<History> {
+        History::ALL
+            .into_iter()
+            .find(|history| history.name() == name)
+    }
+}
+
+/// How a history loads a save back.
+type Load<'a> = &'a dyn Fn(&[u8]) -> Result<Sim, String>;
+
 pub fn drive<G: Game>(bytes: &[u8]) -> Result<Vec<DriveHash>, String> {
+    drive_history::<G>(bytes, History::Uninterrupted)
+}
+
+/// Runs an encoded drive as `history` and gives each pin's hashes. A save that does
+/// not load back is refused with the tick it was made at.
+pub fn drive_history<G: Game>(bytes: &[u8], history: History) -> Result<Vec<DriveHash>, String> {
+    drive_history_with::<G>(bytes, history, &|save| {
+        Sim::load::<G>(save).map_err(|error| error.to_string())
+    })
+}
+
+/// As [`drive_history`], with the call that loads a save back: a check gives one that
+/// loads wrongly, and sees the loaded history's pins differ.
+#[doc(hidden)]
+pub fn drive_history_with<G: Game>(
+    bytes: &[u8],
+    history: History,
+    load: Load,
+) -> Result<Vec<DriveHash>, String> {
     let drive: Drive = data::decode(bytes).map_err(|error| error.to_string())?;
-    let args = data::decode::<G::Args>(&drive.arguments).map_err(|error| error.to_string())?;
-    let sim = Sim::new::<G>(args, drive.seed, drive.identity).map_err(|e| e.to_string())?;
-    continue_drive(sim, drive)
+    let start = || {
+        let args = data::decode::<G::Args>(&drive.arguments).map_err(|e| e.to_string())?;
+        Sim::new::<G>(args, drive.seed, drive.identity).map_err(|e| e.to_string())
+    };
+    if history == History::Restarted {
+        continue_drive(start()?, &drive, None)?;
+    }
+    continue_drive(
+        start()?,
+        &drive,
+        (history == History::Loaded).then_some(load),
+    )
 }
 /// Drives a kept save with its content source. Input ticks and pins are absolute.
 /// Refuses inputs before the saved tick and any malformed drive, as `drive` does.
@@ -165,9 +232,15 @@ pub fn drive_from_save<G: Game>(
 ) -> Result<Vec<DriveHash>, String> {
     let drive = data::decode::<Drive>(bytes).map_err(|e| e.to_string())?;
     let sim = Sim::load_with::<G>(save, source).map_err(|e| e.to_string())?;
-    continue_drive(sim, drive)
+    continue_drive(sim, &drive, None)
 }
-fn continue_drive(mut sim: Sim, drive: Drive) -> Result<Vec<DriveHash>, String> {
+/// Drives `sim` to each pin. With `load`, the world is saved and loaded back where it
+/// starts and at each pin, once the pin's input is enqueued and before it is read.
+fn continue_drive(
+    mut sim: Sim,
+    drive: &Drive,
+    load: Option<Load>,
+) -> Result<Vec<DriveHash>, String> {
     if drive.pins.is_empty()
         || drive.pins.windows(2).any(|p| p[0].tick >= p[1].tick)
         || drive.pins.first().is_some_and(|p| p.tick < sim.tick())
@@ -177,9 +250,17 @@ fn continue_drive(mut sim: Sim, drive: Drive) -> Result<Vec<DriveHash>, String> 
     if drive.inputs.windows(2).any(|p| p[0].enqueue > p[1].enqueue) {
         return Err("drive inputs must be ordered by enqueue tick; order the script".into());
     }
+    let loaded = |sim: Sim| match load {
+        None => Ok(sim),
+        Some(load) => load(&sim.save()).map_err(|error| {
+            let tick = sim.tick().0;
+            format!("the save made at tick {tick} did not load back: {error}")
+        }),
+    };
+    sim = loaded(sim)?;
     let mut next = 0;
     let mut hashes = Vec::with_capacity(drive.pins.len());
-    for pin in drive.pins {
+    for pin in &drive.pins {
         let cursor = usize::try_from(pin.input_cursor)
             .ok()
             .filter(|cursor| *cursor >= next && *cursor <= drive.inputs.len())
@@ -195,6 +276,7 @@ fn continue_drive(mut sim: Sim, drive: Drive) -> Result<Vec<DriveHash>, String> 
         if next != cursor {
             return Err("drive pin precedes one of its inputs; encode the scenario again".into());
         }
+        sim = loaded(sim)?;
         hashes.push(DriveHash {
             tick: pin.tick,
             world: sim.hash(),

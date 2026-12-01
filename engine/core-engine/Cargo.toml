@@ -20,6 +20,7 @@ exact-scene = { path = "../../scene" }
 exact-num = { path = "../../num" }
 
 [dev-dependencies]
+exact-engine-cost = { path = "../cost" }
 exact-core-fetch = { path = "../core-fetch" }
 serde_json = "1"
 exact-core-layout = { path = "../core-layout" }

@@ -1,7 +1,7 @@
 check = "cargo test --locked --release -p exact-layout-parity --test parity -- --exact --test-threads=1 recorded_geometry_full"
-measured_ms = 48965
-budget_ms = 55200
-readings_ms = [45197, 44899, 48499, 48965, 46251]
+measured_ms = 52908
+budget_ms = 105900
+readings_ms = [51156, 51162, 52908, 50668, 50995]
 
 gate = false
 package = "exact-layout-parity"
@@ -40,4 +40,4 @@ paths = [
     "kernel/tests/it/support/reader.rs",
 ]
 
-reason = "Each full reading starts 106,126 solver layouts over 115,969 generated turns. It admits 75,977 turns and projects 1,045,523 boxes from 70,415 recording layouts. It checks every recorded world and asserts the workload."
+reason = "Each full reading starts 106,126 solver layouts over 115,969 generated turns. It admits 75,977 turns and projects 1,045,523 boxes from 70,415 recording layouts. It checks every recorded world, encodes the agreeing fields of each box and turn, and compares them by document name."

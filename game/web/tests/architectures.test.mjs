@@ -62,6 +62,55 @@ test('architecture comparisons run executable x86 on an arm host and both wasm l
   }
 });
 
+test('with --histories every leg runs the drive saved and loaded back and started again, and a history that differs on any leg is refused', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'game-architecture-histories-')), driver = resolve('game/scripts/architectures');
+  const script = async (name, text) => writeFile(join(dir, name), '#!/bin/sh\n' + text, { mode: 0o755 });
+  const pins = 'echo "$leg $history" >> "$TRACE"\nif [ "$FAULT" = "$leg $history" ]; then echo "0 0x9999 0x5678"; else echo "0 0x1234 0x5678"; fi\n';
+  try {
+    await script('cargo', `case "$*" in *--target*x86_64*) leg=x86_64-apple-darwin;; *) leg=arm64;; esac
+      history=$(printf '%s\\n' "$*" | sed -n 's/.* -- \\([a-z]*\\) .*/\\1/p')
+      [ "$history" != write ] || exit 0\n${pins}`);
+    await script('bun', `case "$1" in */artifact.mjs) printf '%s\\n' "$MODULE"; exit 0;; */optimizer.mjs) exit 0;; esac
+      case "$2" in *optimized.wasm) leg=wasm32-optimized;; *) leg=wasm32;; esac
+      history=\${4:-run}\n${pins}`);
+    await script('uname', 'echo arm64\n');
+    await script('arch', '[ "$*" = "-x86_64 /usr/bin/true" ]\n');
+    const legs = ['arm64', 'x86_64-apple-darwin', 'wasm32', 'wasm32-optimized'], histories = ['loaded', 'restarted'];
+    const run = async (fault, args = ['--histories'], path = driver) => {
+      const trace = join(dir, 'trace'), module = join(dir, 'module.wasm');
+      await writeFile(trace, '');
+      await writeFile(module, 'module');
+      const child = Bun.spawn(['sh', path, ...args, 'fixture', 'drive'], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TRACE: trace, FAULT: fault, MODULE: module } });
+      const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      return { code, out, err, ran: (await readFile(trace, 'utf8')).trim().split('\n').sort() };
+    };
+    const whole = legs.flatMap(leg => ['run', ...histories].map(history => `${leg} ${history}`)).sort();
+    const check = good => {
+      assert.equal(good.code, 0, good.err);
+      assert.deepEqual(good.ran, whole);
+      assert.equal(good.out, `0 0x1234 0x5678\narchitecture-status ran-and-agreed=${legs.join(',')} did-not-run=none\nhistory-status ran-and-agreed=uninterrupted,loaded,restarted on-each-of=${legs.join(',')}\n`);
+    };
+    check(await run(''));
+    // Without the option a proof is what it was: one history a leg, and no line of histories.
+    const plain = await run('', []);
+    assert.deepEqual([plain.code, plain.ran, plain.out.includes('history-status')], [0, legs.map(leg => `${leg} run`).sort(), false]);
+    // Seeded: a loaded continuation, or a fresh start, that gives other pins on one leg.
+    for (const leg of legs) for (const history of histories) {
+      const bad = await run(`${leg} ${history}`);
+      assert.notEqual(bad.code, 0, `${history} on ${leg} was accepted`);
+      assert(bad.err.startsWith(`the ${history} history differs from the uninterrupted one on ${leg}\nuninterrupted:\n0 0x1234 0x5678\n${history}:\n0 0x9999 0x5678\n`), bad.err);
+    }
+    // Seeded: the script with its histories left out runs one a leg, which the reading above refuses.
+    const source = await readFile(driver, 'utf8'), skipped = source.replace("histories='loaded restarted'", 'histories=');
+    assert.notEqual(skipped, source);
+    await writeFile(join(dir, 'skipped-histories'), skipped);
+    const one = await run('', ['--histories'], join(dir, 'skipped-histories'));
+    assert.throws(() => check(one), /Expected values to be strictly deep-equal/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('the architecture status self-check refuses helpers changed to accept everything', async () => {
   const original = await readFile('game/scripts/architectures', 'utf8');
   const run = async source => {

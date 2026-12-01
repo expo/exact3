@@ -88,11 +88,12 @@ pub fn paths(m: &Module) -> String {
                 if v[2] > 0 {
                     paths.extend(["3d/src/panes.rs", "3d/src/pane.wgsl"]);
                 }
-                if v[2] >= 2 {
-                    paths.extend(["3d/src/model_draw.rs", "3d/src/model.wgsl"]);
-                }
-                if v[2] > 2 {
-                    paths.insert("3d/src/model_sampling.wgsl");
+                if v[2] == 2 {
+                    paths.extend([
+                        "3d/src/model_draw.rs",
+                        "3d/src/model.wgsl",
+                        "3d/src/model_sampling.wgsl",
+                    ]);
                 }
             }
             other => panic!("identify shader sources for {other}"),

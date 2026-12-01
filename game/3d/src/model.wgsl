@@ -25,3 +25,50 @@ fn model_axis(v: f32, wrap: u32, size: f32) -> f32 {
 fn model_uv(uv: vec2f, address: u32, size: f32) -> vec2f {
     return vec2f(model_axis(uv.x, address & 3u, size), model_axis(uv.y, address >> 2u, size));
 }
+
+// glTF 2.0 §§5.22.1–2, 5.22.5, 5.19.7–8 and 5.21.3. The colour
+// pools decode sRGB; the metallic, roughness and occlusion channels are linear.
+fn model_surface(in: LitOut) -> array<vec4f, 8> {
+    var m = model_material(in);
+    let dx = dpdx(in.uv);
+    let dy = dpdy(in.uv);
+    // glTF 2.0 §5.22.5: B is metallic and G is roughness.
+    let mr = model_texel(in.uv, m[5].y, dx, dy);
+    m[1].w *= mr.b;
+    m[2].x *= mr.g;
+    // glTF 2.0 §5.19.7: emissive RGB modulates the linear emission.
+    m[1] = vec4f(m[1].rgb * model_texel(in.uv, m[5].z, dx, dy).rgb, m[1].w);
+    // glTF 2.0 §§5.19.6, 5.21.3: R attenuates indirect light at the stated strength.
+    m[5].w = mix(1.0, model_texel(in.uv, m[5].w, dx, dy).r, m[6].y);
+    return m;
+}
+
+// glTF 2.0 §§5.19.5, 5.20.3, 5.19.11. Recover the orthonormal tangent frame
+// from the position and UV gradients, preserving mirrored texture coordinates.
+fn model_normal(in: LitOut, front: bool, slot: f32, scale: f32) -> vec3f {
+    let face = lit_normal(in, front);
+    let dx = dpdx(in.uv);
+    let dy = dpdy(in.uv);
+    let px = dpdx(in.world);
+    let py = dpdy(in.world);
+    let det = dx.x * dy.y - dy.x * dx.y;
+    if (slot == 0.0 || abs(det) <= 1e-6 * length(dx) * length(dy)) { return face; }
+    let n = select(-face, face, front);
+    let du = (px * dy.y - py * dx.y) * sign(det);
+    let dv = (py * dx.x - px * dy.x) * sign(det);
+    let t = du - n * dot(n, du);
+    let b = cross(n, t);
+    let handed = dot(b, dv);
+    if (dot(t, t) < 1e-30 || handed == 0.0) { return face; }
+    let sample = model_texel(in.uv, slot, dx, dy).rgb * 2.0 - 1.0;
+    let world = normalize(t) * (scale * sample.x) + normalize(b) * (sign(handed) * scale * sample.y) + n * sample.z;
+    if (dot(world, world) < 1e-30) { return face; }
+    return normalize(world) * select(-1.0, 1.0, front);
+}
+
+// glTF 2.0 §§5.22.1–2: base colour modulates the vertex colour and base factor.
+// Cut-out depth and blended coverage read only its alpha.
+fn model_picture(in: LitOut) -> vec4f {
+    let p = lit_payloads[in.material].v[3];
+    return model_texel(in.uv, p.x * 4096.0 + p.y * 16.0 + p.z, dpdx(in.uv), dpdy(in.uv));
+}

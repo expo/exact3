@@ -1189,6 +1189,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-starter-2d"
+version = "0.1.0"
+dependencies = [
+ "exact-game-2d",
+ "exact-game-core",
+ "exact-game-native",
+ "exact-game-render-core",
+ "exact-game-scenario",
+ "exact-game-web",
+]
+
+[[package]]
 name = "exact-game-steer"
 version = "0.1.0"
 dependencies = [
@@ -1227,6 +1239,7 @@ name = "exact-game-web"
 version = "0.1.0"
 dependencies = [
  "exact-game-core",
+ "exact-game-scenario",
  "exact-game-session",
  "exact-game-web-store",
  "exact-gpu-device",

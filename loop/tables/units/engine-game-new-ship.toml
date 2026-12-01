@@ -1,0 +1,15 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
+check = "env GAME_COPIES=ship CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 bun test game/starter/ship.test.mjs"
+
+builds = "A copy builds the engine in its own target directory for its tests, its proof's legs, both deliveries and a development page; the member copy builds its tests in the shared build directory."
+
+exclusive = ["build-directory"]
+
+hourly_seconds = 401.0
+gate = false
+
+requires = ["rustup run nightly-2026-08-21 rustc --print sysroot", "command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "rustup component list --toolchain nightly-2026-08-21 --installed | grep -Fxq rust-src", "bun game/scripts/optimizer.mjs --check-platform", "test \"$(uname -s)\" != Darwin || rustup component list --toolchain nightly-2026-08-21 --installed | grep -Eq '^llvm-tools(-preview)?-'"]
+
+paths = ["game", "gpu/device", "gpu/ring", "gpu/web"]
+
+reason = "A copy of the starter ships with no file edited: its tests, its proof natively and as wasm32, and its deliveries on stable and on the pinned nightly, held to their tier and first recorded beside its description; its line moves to its engine's commit; a second copy builds a development page; and one member copy passes its tests before the members list is put back (LLP 1183.009 O5)."

@@ -34,6 +34,7 @@ fn compare(
 include!(concat!(env!("OUT_DIR"), "/generators.rs"));
 
 pub struct Reading {
+    pub fields: super::agreements::Turns,
     pub context: String,
     pub outcome: Outcome,
     /// The digest of the first differing turn's browser page.
@@ -369,6 +370,7 @@ fn judge(
     observe_columns: bool,
     stored: Option<&clamp_verdicts::Row>,
 ) -> Reading {
+    let mut fields = super::agreements::Turns::default();
     let mut evidence = clamp_verdicts::Turns::default();
     let mut first_missing = None;
     let mut first_partial = None;
@@ -403,6 +405,7 @@ fn judge(
             context = engine::context(&case).to_string();
         }
         let publication = replay.publication(&case);
+        let mut agreeing = super::agreements::Fields::default();
         let result = match &publication.frames {
             Ok(frames) => {
                 let expected = reference.get_or_insert_with(|| {
@@ -410,10 +413,11 @@ fn judge(
                     reference_boxes += case.nodes.len();
                     kernel_frames(k, &case.nodes)
                 });
-                engine::compare(&case, expected, frames, 0.)
+                engine::compare_fields(&case, expected, frames, 0., &mut agreeing)
             }
             Err(outcome) => outcome.clone(),
         };
+        fields.push(turn, agreeing);
         let recording_only = publication.observe(
             &mut evidence,
             clamp_verdicts::Source::Stored(stored),
@@ -486,6 +490,7 @@ fn judge(
         _ => false,
     };
     Reading {
+        fields,
         clamp_verdict: evidence.finish(),
         recording_comparison: recorded,
         recording_turns,
@@ -949,4 +954,20 @@ fn standard_paragraph_clamp_matches_the_recorded_text_measurement() {
             }
         }
     }
+}
+
+#[test]
+fn hidden_frame_keeps_its_parents_unbroken_column_origin() {
+    let draw = super::attribution::draw(
+        "hidden column origin",
+        ("multicol", 0xe4, 30, true),
+        4,
+        None,
+    );
+    let solved = engine::solved(&draw.case).unwrap();
+    let hidden = 27;
+    let recorded = draw.expected.iter().find(|row| row.0 == hidden).unwrap().1;
+    assert_eq!(&recorded[..4], &[Some(0.), Some(73.5), Some(0.), Some(0.)]);
+    assert_eq!(&solved.nodes[&hidden].0[..4], &[0., 73.5, 0., 0.]);
+    assert_eq!(&solved.nodes[&18].0[..2], &[164., 42.5]);
 }

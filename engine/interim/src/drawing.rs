@@ -22,7 +22,7 @@ impl<S: Answering> Interim<S> {
         if let Some(selection) = &self.draw_surfaces {
             viewport.preferences.dark = selection.dark;
             return Runner::boot_with_canvas_draws(
-                self.links,
+                self.runner_links(),
                 self.plan.clone(),
                 S::fresh(),
                 kernel,
@@ -32,7 +32,7 @@ impl<S: Answering> Interim<S> {
             );
         }
         Runner::boot_fresh_with_delivery_linked(
-            self.links,
+            self.runner_links(),
             self.plan.clone(),
             S::fresh(),
             kernel,

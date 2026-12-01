@@ -40,7 +40,6 @@ enum Destination {
     Derive(SlotsId, exact_plan::TypesId, DerivesId),
 }
 struct MountedRegion {
-    render: crate::RegionRender,
     links: crate::RegionLinks,
     live: Instances<Value>,
     position: RegionPosition,
@@ -65,6 +64,7 @@ struct State {
     #[cfg(test)]
     evaluations: usize,
     data: Option<Box<dyn exact_core_data::Book>>,
+    order_members: bool,
     schedule: bool,
     mutation_start: usize,
     region: Option<MountedRegion>,
@@ -364,7 +364,7 @@ impl MountedRegion {
             }
             None => {
                 let (mut nodes, live) =
-                    (self.render)(self.program.as_ref(), p, image, &self.live, locals)?;
+                    (self.links.render)(self.program.as_ref(), p, image, &self.live, locals)?;
                 if let Some(theme) = theme {
                     (theme.rows)(p, &mut nodes);
                 }
@@ -435,6 +435,8 @@ struct Image<'a, const DATA: bool> {
     journal: Vec<String>,
     context: Context<Value>,
     state: &'a State,
+    deriving: u32,
+    questions: Option<&'a BTreeMap<usize, exact_core_data::Question>>,
     changes: &'a BTreeMap<usize, Value>,
     reads: BTreeSet<usize>,
     params: &'a [Value],
@@ -448,6 +450,8 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
         Self {
             state,
             context: Default::default(),
+            deriving: u32::MAX,
+            questions: None,
             journal: Vec::new(),
             changes,
             reads: BTreeSet::new(),
@@ -467,7 +471,42 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
         if !DATA {
             return Ok(Value::Bool(false));
         }
-        let cell = data::mutation_cell(self.state.mutation_start, index, failed);
+        if failed {
+            return Ok(Value::Bool(matches!(
+                self.mutation_failure(index, pc)?,
+                Value::Option(Some(_))
+            )));
+        }
+        let cell = data::mutation_cell(self.state.mutation_start, index, false);
+        self.state
+            .graph
+            .read(cell, self.changes, &mut self.reads)
+            .cloned()
+            .ok_or(Trap::Malformed { pc })
+    }
+
+    fn resource_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
+        if !DATA {
+            return Err(Trap::Malformed { pc });
+        }
+        let cell = self
+            .state
+            .data
+            .as_ref()
+            .and_then(|d| d.failure_cell(index))
+            .ok_or(Trap::Malformed { pc })?;
+        self.state
+            .graph
+            .read(cell, self.changes, &mut self.reads)
+            .cloned()
+            .ok_or(Trap::Malformed { pc })
+    }
+
+    fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
+        if !DATA {
+            return Err(Trap::Malformed { pc });
+        }
+        let cell = data::mutation_cell(self.state.mutation_start, index, true);
         self.state
             .graph
             .read(cell, self.changes, &mut self.reads)
@@ -553,6 +592,12 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
             .cloned()
             .ok_or(Trap::Malformed { pc })
     }
+    fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        self.context
+            .bound(depth)
+            .cloned()
+            .ok_or(Trap::BadScope { pc, depth })
+    }
     fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         self.context
             .item(depth)
@@ -578,6 +623,11 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
             .get(i as usize)
             .and_then(Option::as_ref)
             .ok_or(Trap::Malformed { pc })?;
+        if i > self.deriving && derived.alias.is_some() {
+            // The graph reserves a source per derive. An alias uses its original
+            // slot, leaving the last reserved source free to record this wait.
+            self.reads.insert(self.state.graph.clock_source() - 1);
+        }
         self.slot(derived.slot, pc)
     }
     fn resource(
@@ -592,7 +642,16 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
         let plan = self.state.data.as_ref().ok_or(Trap::Malformed { pc })?;
         let cell =
             u32::try_from(plan.cell(i as usize, part)).map_err(|_| Trap::Malformed { pc })?;
-        self.slot(SlotsId(cell), pc)
+        let value = self.slot(SlotsId(cell), pc)?;
+        if matches!(part, exact_core_eval::ResourcePart::Value) {
+            if let Some(items) = plan.aggregate(
+                i as usize,
+                self.questions.and_then(|q| q.get(&(i as usize))),
+            ) {
+                return Ok(items.clone());
+            }
+        }
+        Ok(value)
     }
 }
 
@@ -642,6 +701,9 @@ pub fn boot_linked<'p, const DATA: bool, const SELECT: u8>(
         return Err("launch clock must fit the exact nonnegative millisecond range".into());
     }
     let inputs = id.into();
+    let points = inputs
+        .viewport_points
+        .unwrap_or([space.width as f32 / 64., space.height as f32 / 64.]);
     if links.style_column.is_none() {
         return Err("supply the host metric column before boot".into());
     }
@@ -699,6 +761,7 @@ pub fn boot_linked<'p, const DATA: bool, const SELECT: u8>(
         marker,
         &layout,
         location,
+        points,
         links,
     )
 }

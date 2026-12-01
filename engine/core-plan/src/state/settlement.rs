@@ -15,7 +15,7 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
         context: &Context<Value>,
         writes: impl FnOnce(&Plan, &State) -> Result<ActionIntents, ActionError>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
-        reply: Option<(exact_core_data::Capability, Option<Value>)>,
+        reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
@@ -42,7 +42,7 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
                     DoorVerdict::InvalidIdentity,
                 )))?;
                 let ty = data.reply_type(self.plan, target);
-                if value.as_ref().is_some_and(|v| !v.conforms(self.plan, ty)) {
+                if value.as_ref().is_ok_and(|v| !v.conforms(self.plan, ty)) {
                     return Err(ActionError::Core(CoreVerdict::Door(
                         DoorVerdict::WrongClass,
                     )));
@@ -61,14 +61,17 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
                 sends,
                 head,
             } = writes(self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
-            let (reply, mutation_reply) = match (reply, target) {
+            let (reply, mutation_reply, member_reply) = match (reply, target) {
                 (Some((cap, value)), Some(crate::WorkTarget::Mutation { .. })) => {
-                    (None, Some((cap, value)))
+                    (None, Some((cap, value)), None)
                 }
                 (Some((_, value)), Some(crate::WorkTarget::Resource(resource))) => {
-                    (Some((resource, value)), None)
+                    (Some((resource, value)), None, None)
                 }
-                _ => (None, None),
+                (Some((_, value)), Some(crate::WorkTarget::Member { family, id })) => {
+                    (None, None, Some((family, id, value)))
+                }
+                _ => (None, None, None),
             };
             let mutation_changes = if DATA {
                 state
@@ -108,20 +111,44 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
             }
             if let (true, Some(data)) = (DATA, &state.data) {
                 affected.extend(refresh.iter().map(|&resource| data.binding(resource)));
-                for &(target, _) in data.pending_failures() {
-                    let crate::WorkTarget::Resource(resource) = target else {
+                for (target, _, cause) in data.pending_failures() {
+                    let crate::WorkTarget::Resource(resource) = *target else {
                         continue;
                     };
-                    data::stage_flags(
+                    data::stage_reply(
                         self.plan,
                         state,
                         turn,
                         &mut candidate,
                         &mut affected,
                         resource,
-                        false,
-                        true,
+                        Err(cause.clone()),
                     )?;
+                }
+            }
+            if let (true, Some(data)) = (DATA, &state.data) {
+                let owed = data
+                    .pending_failures()
+                    .iter()
+                    .filter_map(|(target, _, cause)| match *target {
+                        crate::WorkTarget::Member { family, id } => {
+                            Some((family, id, Err(cause.clone())))
+                        }
+                        _ => None,
+                    });
+                for (family, id, answer) in owed.chain(member_reply) {
+                    let question =
+                        data.member_answer(family, id, answer, questions.remove(&family));
+                    data::stage_question(
+                        self.plan,
+                        state,
+                        turn,
+                        &mut candidate,
+                        &mut affected,
+                        family,
+                        &question,
+                    )?;
+                    questions.insert(family, question);
                 }
             }
             if let (true, Some((resource, value))) = (DATA, reply) {
@@ -156,6 +183,7 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
                 runs += 1;
                 let binding = &state.graph.bindings[index];
                 let mut scope = Image::<DATA>::new(state, &candidate.changes);
+                scope.questions = Some(&questions);
                 if let (true, Destination::Resource(resource)) = (DATA, &binding.target) {
                     let resource = *resource;
                     let question = data::ask(
@@ -164,6 +192,7 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
                         resource,
                         &mut scope,
                         refresh.contains(&resource),
+                        questions.get(&resource),
                     )
                     .map_err(|e| {
                         refuse(
@@ -173,15 +202,14 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
                     })?;
                     candidate.subscribe(&state.graph, index, scope.reads);
                     if let Some(question) = question {
-                        data::stage_flags(
+                        data::stage_question(
                             self.plan,
                             state,
                             turn,
                             &mut candidate,
                             &mut affected,
                             resource,
-                            question.pending(),
-                            question.failed(),
+                            &question,
                         )?;
                         questions.insert(resource, question);
                     }
@@ -191,6 +219,11 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
                     pc: binding.body.last().map_or(0, |s| s.pc),
                     op: Opcode::Return,
                 };
+                if state.order_members {
+                    if let Destination::Derive(_, _, id) = binding.target {
+                        scope.deriving = id.0;
+                    }
+                }
                 let outcome = eval(state.run, &binding.body, self.plan, &mut scope);
                 let value = match outcome {
                     Err(e)
@@ -282,7 +315,13 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
                 };
                 if touched {
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
+                    image.questions = Some(&questions);
                     let program = region.links.kept.map(|links| rows::Program {
+                        member_questions: if DATA && !questions.is_empty() {
+                            state.data.as_deref().map(|book| (book, &questions))
+                        } else {
+                            None
+                        },
                         links,
                         program: region.program.as_ref(),
                         theme: state.theme,
@@ -339,13 +378,12 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
                             {
                                 runs += work_tests::subtree_size(&rows);
                             }
-                            exact_core::keyed::tree::reconcile(
+                            (region.links.reconcile)(
                                 turn,
                                 region.position.parent,
                                 rows,
                                 &region.live,
                                 &mut live,
-                                Value::text,
                                 &publish_row,
                             )?;
                             let kept = kept.map(|(links, mut k)| {
@@ -390,6 +428,7 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
                     turn,
                     questions,
                     mutation_changes,
+                    &|i| data::root_reads(&state.graph, Some(&candidate), i),
                 )?)
             };
             // Every write, reader, ticket, cancellation and writer count is staged here.
@@ -423,7 +462,24 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
         };
         if let (Some(cap), Some(data)) = (cap, state.data.as_mut()) {
             if matches!(result, Ok(_) | Err(CoreVerdict::Refused(_))) {
-                data.spent(cap, result.is_err());
+                let cause = result.as_ref().err().map(|verdict| {
+                    let message = match refusal.as_ref() {
+                        Some(
+                            ActionError::NonFiniteDerive { name }
+                            | ActionError::NonFiniteValue { name },
+                        ) => format!("NonFiniteValue {{ name: {name:?} }}"),
+                        Some(ActionError::Trap(trap)) => trap.request_message(self.plan),
+                        Some(other) => format!("{other:?}"),
+                        None => match verdict {
+                            CoreVerdict::Refused(exact_core::RefusalCause::Fault(
+                                CoreFault::LayoutRefused(key),
+                            )) => format!("{}: {}", key.key(), key.fix()),
+                            _ => format!("{verdict:?}"),
+                        },
+                    };
+                    exact_core_data::Failure::new("error", &message, "")
+                });
+                data.spent(cap, cause);
             }
         }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;

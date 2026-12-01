@@ -7,7 +7,7 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<CommitReceipt, RunnerError> {
         let local_turn = self.turn.is_none();
         if local_turn {
-            self.turn = Some(self.spare_turn.take().unwrap_or_default());
+            self.turn = Some(self.open_turn());
         }
         let prior_batch = self.batch;
         let result = self.apply_in(ops);
@@ -18,10 +18,21 @@ impl<D: DataSource> Runner<D> {
         result
     }
 
+    /// Commit `ops` through the runner's own commit, its tree check included, as a turn's
+    /// batch: a test's batch, which no plan writes. A development build has it, and a test
+    /// build of either profile through the development link unit.
+    #[cfg(any(debug_assertions, feature = "dev-authority"))]
+    #[doc(hidden)]
+    pub fn commit_ops(&mut self, ops: Vec<exact_kernel::Op>) -> Result<CommitReceipt, RunnerError> {
+        self.apply(ops)
+    }
+
     /// A plan with a list commits through its lists entry, which carries a reorder's queued
     /// patches and may stage the commit. Any other plan commits in one phase: the kernel
     /// validates the whole batch before its first write, so nothing is ever undone, and
-    /// the product links neither a staged commit nor what undoes one (LLP 1172 P9).
+    /// the product links neither a staged commit nor what undoes one (LLP 1172 P9). A host
+    /// that checks each commit's tree is asked of the tree the batch proposes, before that
+    /// write, so a refusal there has nothing to put back.
     fn apply_in(&mut self, ops: Vec<exact_kernel::Op>) -> Result<CommitReceipt, RunnerError> {
         match self.list_feedback {
             Some(entry) => (entry.apply)(self, ops),
@@ -45,11 +56,14 @@ impl<D: DataSource> Runner<D> {
         let checked = self.refusal_checkpoint("apply");
         #[cfg(not(test))]
         let checked = Ok(());
-        let committed = checked.and_then(|()| {
-            self.kernel
-                .apply_document(0, next_batch, &ops, Some((&language, direction)))
-                .map_err(RunnerError::from)
-        });
+        // A host that checks trees is asked of the tree the batch proposes, before it writes.
+        let committed = checked
+            .and_then(|()| self.check_tree(self.tree_check_for(&ops), &ops, &ops))
+            .and_then(|()| {
+                self.kernel
+                    .apply_document(0, next_batch, &ops, Some((&language, direction)))
+                    .map_err(RunnerError::from)
+            });
         match committed {
             Ok(receipt) => self.applied(ops, receipt, shown, axes, change, next_batch),
             Err(error) => {
@@ -114,7 +128,10 @@ impl<D: DataSource> Runner<D> {
             restore_pre_commit(self, live_undos, shown);
             return Err(error);
         }
-        let receipt = if self.reorder_needs_reconcile(&ops) {
+        // A batch the host's check asks of is a document commit too, refused before it is kept.
+        let reconcile = self.reorder_needs_reconcile(&ops);
+        let check = self.tree_check_for(&ops);
+        let receipt = if reconcile || check.is_some() {
             if let Err(e) =
                 self.kernel
                     .begin_document_commit(0, next_batch, &ops, Some((&language, direction)))
@@ -122,7 +139,11 @@ impl<D: DataSource> Runner<D> {
                 restore_pre_commit(self, live_undos, shown);
                 return Err(e.into());
             }
-            let mut cleanup = match self.reconcile_reorder() {
+            let reconciled = match reconcile {
+                true => self.reconcile_reorder(),
+                false => Ok(Vec::new()),
+            };
+            let mut cleanup = match reconciled {
                 Ok(cleanup) => cleanup,
                 Err(error) => {
                     restore_pre_commit(self, live_undos, shown);
@@ -153,6 +174,10 @@ impl<D: DataSource> Runner<D> {
                     return Err(error.into());
                 }
                 ops.extend(cleanup);
+            }
+            if let Err(error) = self.check_tree(check, &[], &ops) {
+                restore_pre_commit(self, live_undos, shown);
+                return Err(error);
             }
             match self.kernel.finish_document_commit() {
                 Ok(receipt) => receipt,

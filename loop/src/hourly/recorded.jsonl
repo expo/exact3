@@ -1125,6 +1125,7 @@
 {"command":"cargo test --release -p exact-layout-block --test bounded_runs -- --include-ignored --test-threads=1 --nocapture","seconds":95.54,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-layout-unit --test unit_throughout -- --include-ignored --nocapture","seconds":4.751,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-layout-unit --test unit_throughout","seconds":0.096,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"bun test host/web/tests/bar-table.test.mjs","seconds":1.073,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-js-structured-clone","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --locked --release -p exact-js-vm --lib loop_differential","seconds":12.46,"build_seconds":0.17,"evidence":"measured"}
 {"command":"DRAWN_SEEDS=0..200000 DRAWN_OUTSIDE=0..20000 DRAWN_THREADS=8 cargo test --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test drawn -- --ignored --exact drawn::wide --nocapture","seconds":208.213,"build_seconds":8.446,"evidence":"measured"}
@@ -1143,10 +1144,13 @@
 {"command":"cargo test -p exact-sync-device","seconds":4.948,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --release -p exact-sync-search -- --ignored --test-threads=1","seconds":436.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sync-search","seconds":11.283,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-starter-2d","seconds":0.211,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"env GAME_COPIES=test CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 bun test game/dev/tests/new.test.mjs","seconds":128.0,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test --offline --manifest-path game/Cargo.toml -p exact-game-lantern-isle","seconds":0.184,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"prepare: bun game/scripts/optimizer.mjs --install\ncheck: bun game/fixtures/lantern-isle/web/check.mjs","seconds":25.572,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sync-writer -- --ignored --test-threads=1","seconds":30.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sync-writer","seconds":2.019,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"env RUSTFLAGS='--cfg exact_native' cargo test -p exact-kernel --test it -- content_region::judge content_region::proposed","seconds":16.658,"build_seconds":19.028,"evidence":"measured"}
 {"command":"cargo test -p exact-core-cost --test counted --test column_edits -- --include-ignored --nocapture --test-threads=1","seconds":56.97,"build_seconds":0.47,"evidence":"measured"}
 {"command":"cargo test --offline --manifest-path game/Cargo.toml -p exact-game-arena-shooter","seconds":1.323,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"prepare: cargo build --offline --release --manifest-path game/Cargo.toml -p exact-game-arena-shooter --example arena_pins_wasm --target wasm32-unknown-unknown\ncheck: bun game/fixtures/arena-shooter/tests/wasm-pins.mjs \"${CARGO_TARGET_DIR:-game/target}/wasm32-unknown-unknown/release/examples/arena_pins_wasm.wasm\"","seconds":0.39,"build_seconds":0.0,"evidence":"apportioned"}
@@ -1154,7 +1158,12 @@
 {"command":"cargo test -p exact-sync-door","seconds":3.552,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sync-device --test fillcheck","seconds":5.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-partition-writer -- --ignored the_writers_work_is_bounded_and_equal_at_1000_and_8000_rows the_writers_work_on_the_native_store_is_bounded_and_equal the_workers_work_is_bounded_and_equal_at_1000_and_8000_rows untended_store a_bulk_edit_refused_busy seeded_a_bulk_edit_answered_busy","seconds":60.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -j 4 --release --manifest-path game/Cargo.toml -p exact-game-starter-2d","seconds":5.555,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-sync-transport","seconds":0.200,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-rigid-source","seconds":1.07,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-3d --test material_maps each_material_fault_is_refused_by_the_processor -- --ignored --exact","seconds":1.66,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test source_ground","seconds":1.995,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test source_ground -- --ignored --exact judge::rest::wide --nocapture","seconds":28.18,"build_seconds":0.0,"evidence":"measured"}
+{"command":"prepare: bun game/scripts/optimizer.mjs --install\ncheck: env GAME_COPIES=ship CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 bun test game/starter/ship.test.mjs","seconds":401.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"bun test game/dev/tests/line.test.mjs","seconds":5.504,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"bun test game/dev/tests/new.test.mjs game/dev/tests/place.test.mjs","seconds":4.848,"build_seconds":0.0,"evidence":"apportioned"}

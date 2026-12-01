@@ -55,6 +55,10 @@ pub struct NodeArena {
     /// props or types skips the walk when no node has them.
     prop_counts: Vec<u32>,
     type_counts: Vec<u32>,
+    /// Live nodes whose semantic tag is `dialog`: a native host's scan for
+    /// modal targets skips the walk when there are none and no popover.
+    #[cfg(exact_native)]
+    dialog_tags: u32,
     flags: Vec<NodeFlags>,
     /// Each root's latest publication, numbered across all roots from
     /// `last_pass` (0: none). A freed root's publications are over.
@@ -186,6 +190,8 @@ impl Clone for NodeArena {
             props: self.props.clone(),
             prop_counts: self.prop_counts.clone(),
             type_counts: self.type_counts.clone(),
+            #[cfg(exact_native)]
+            dialog_tags: self.dialog_tags,
             flags: self.flags.clone(),
             layout_passes: self.layout_passes.clone(),
             last_pass: self.last_pass,
@@ -313,6 +319,10 @@ impl NodeArena {
             self.layout_passes[slot] = 0;
             self.prop_counts.clear();
             self.type_counts.clear();
+            #[cfg(exact_native)]
+            {
+                self.dialog_tags = 0;
+            }
             self.frames[slot] = Frame::default();
             self.contents[slot] = (0.0, 0.0);
             self.taffy[slot] = None;
@@ -1174,9 +1184,17 @@ impl NodeArena {
         id: PropId,
         value: PropValue,
     ) -> Option<PropValue> {
+        #[cfg(exact_native)]
+        let dialog = id == PropId::SemanticTag && value.as_str() == Some("dialog");
         let old = self.props[slot as usize].set(id, value);
         if old.is_none() {
             bump(&mut self.prop_counts, id as usize, true);
+        }
+        #[cfg(exact_native)]
+        {
+            let was = id == PropId::SemanticTag
+                && old.as_ref().and_then(PropValue::as_str) == Some("dialog");
+            self.dialog_tags = self.dialog_tags + u32::from(dialog) - u32::from(was);
         }
         old
     }
@@ -1187,6 +1205,10 @@ impl NodeArena {
         if old.is_some() {
             bump(&mut self.prop_counts, id as usize, false);
         }
+        #[cfg(exact_native)]
+        if id == PropId::SemanticTag && old.as_ref().and_then(PropValue::as_str) == Some("dialog") {
+            self.dialog_tags -= 1;
+        }
         old
     }
 
@@ -1194,11 +1216,26 @@ impl NodeArena {
         for (id, _) in self.props[slot as usize].iter() {
             bump(&mut self.prop_counts, id as usize, false);
         }
+        #[cfg(exact_native)]
+        if self.props[slot as usize].str(PropId::SemanticTag) == Some("dialog") {
+            self.dialog_tags -= 1;
+        }
+    }
+
+    /// Whether any live node's semantic tag is `dialog`.
+    #[cfg(exact_native)]
+    pub fn has_dialog_tag(&self) -> bool {
+        self.dialog_tags > 0
     }
 
     /// Whether any live node (attached or not) has prop `id`.
     pub fn has_prop(&self, id: PropId) -> bool {
         self.prop_counts.get(id as usize).is_some_and(|n| *n > 0)
+    }
+
+    /// How many live nodes (attached or not) have prop `id`.
+    pub fn prop_count(&self, id: PropId) -> usize {
+        self.prop_counts.get(id as usize).map_or(0, |n| *n as usize)
     }
 
     /// Whether any live node (attached or not) is a `node_type`.

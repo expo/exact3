@@ -72,31 +72,13 @@ pub fn decode_source_reply(
         }
         _ => return Err(failed(FailureCode::Error, format!("{source}: no response"))),
     };
-    let json: Json = serde_json::from_slice(&body).map_err(|e| {
-        failed(
-            FailureCode::Error,
-            format!("{source}: the reply is not JSON: {e}"),
-        )
-    })?;
-    if plan.str(row.body) == "graphql" {
-        if let Some((message, code)) = template::graphql_error(&json) {
-            return Err(DataError::Failed(
-                FailureCode::Error,
-                format!("{source}: {message}"),
-                code,
-            ));
+    exact_js_value::declared::project(plan, &row, ty, &body).map_err(|why| match why {
+        exact_js_value::declared::Error::Shape(message) => failed(FailureCode::Shape, message),
+        exact_js_value::declared::Error::Data(message, reason) => {
+            DataError::Failed(FailureCode::Error, message, reason)
         }
-    }
-    let pointer = plan.str(row.pointer);
-    let shaped = |why: String| failed(FailureCode::Shape, format!("{source}: {why}"));
-    let at = template::pointer(&json, pointer)
-        .ok_or_else(|| shaped(format!("the reply has nothing at `{pointer}`")))?;
-    let shape = Shape::from_plan(plan, ty).map_err(DataError::Unavailable)?;
-    let value = exact_js_value::project_json(at, &shape).map_err(&shaped)?;
-    if !value.conforms(plan, ty) {
-        return Err(shaped(crate::conform::mismatch(plan, &value, ty)));
-    }
-    Ok(value)
+        exact_js_value::declared::Error::Unavailable(message) => DataError::Unavailable(message),
+    })
 }
 
 /// Form a declared request; unavailable secrets refuse admission before any work leaves.

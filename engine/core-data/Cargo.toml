@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-num = { path = "../../num" }
 exact-core = { path = "../core" }
 exact-core-eval = { path = "../core-eval" }
 exact-plan = { path = "../../plan" }

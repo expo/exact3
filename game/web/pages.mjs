@@ -26,7 +26,13 @@ const members = await Promise.all(Bun.TOML.parse(await readFile('game/Cargo.toml
   const dir = `game/${member}`, page = await Bun.file(`${dir}/page.mjs`).exists() && (await import(resolve(dir, 'page.mjs'))).default;
   return { dir, pkg: Bun.TOML.parse(await readFile(`${dir}/Cargo.toml`, 'utf8')).package?.name, page };
 }));
-export const games = Object.fromEntries(members.filter(m => m.page).map(m => [m.page.name, { ...m.page, dir: m.dir }]));
+/** The games by their pages' names. Two pages of one name are refused: `--game NAME` would build one and say nothing of the other. */
+export function gamesOf(members) {
+  const paged = members.filter(m => m.page), [second, first] = paged.flatMap((m, i) => paged.slice(0, i).filter(o => o.page.name === m.page.name).map(o => [m, o]))[0] ?? [];
+  assert(!second, `${first?.dir}/page.mjs and ${second?.dir}/page.mjs both name their page ${second?.page.name}, and --game ${second?.page.name} would build one and say nothing of the other; fix: give one of them another name`);
+  return Object.fromEntries(paged.map(m => [m.page.name, { ...m.page, dir: m.dir }]));
+}
+export const games = gamesOf(members);
 /** `--game` names a game in the tree or the directory of a description. */
 export async function selectGame(argv) {
   const at = argv.indexOf('--game'), named = at >= 0 ? argv[at + 1] ?? '' : '', dir = games[named]?.dir ?? named.replace(/\/(?:page\.mjs)?$/, '');
@@ -65,9 +71,9 @@ export async function readPage(dir) {
   const file = `${dir}/page.mjs`, text = await readFile(file, 'utf8'), page = (await import(resolve(file))).default ?? {};
   for (const [field, form] of Object.entries(FIELDS)) assert(page[field] !== undefined, `${file} has no ${field}; fix: add ${field}: ${form}`);
   assert(typeof page.tier === 'string' && Object.hasOwn(TIERS, page.tier), `${file} names the tier ${JSON.stringify(page.tier)}; fix: name one of ${Object.keys(TIERS).join(', ')}`);
-  const manifest = `${dir}/Cargo.toml`, beside = await Bun.file(manifest).exists() && Bun.TOML.parse(await readFile(manifest, 'utf8')).package?.name;
+  const manifest = `${dir}/Cargo.toml`, toml = await Bun.file(manifest).exists() && Bun.TOML.parse(await readFile(manifest, 'utf8')), beside = toml && toml.package?.name;
   assert(page.package === beside, `${file} names the package ${page.package}, and the crate beside it (${manifest}) is ${beside || 'absent'}; fix: put page.mjs beside its game's Cargo.toml and name that crate's [package].name`);
-  assert(members.some(m => m.pkg === page.package), `${file} names the package ${page.package}, which no member of game/Cargo.toml is; fix: name the game's package, and list its directory in the workspace's members`);
+  assert(toml.workspace || members.some(m => m.pkg === page.package), `${file} names the package ${page.package}, which no member of game/Cargo.toml is; fix: name the game's package, and list its directory in the workspace's members`);
   assert(Object.entries(page.keys).every(([code, action]) => /^\w+$/.test(code) && /^[\w-]+$/.test(action)), `${file}'s keys are not key codes to action names; fix: write keys: ${FIELDS.keys}`);
   const { module, exports } = page.check ?? {};
   assert(!module || (Array.isArray(exports) && exports.length && exports.every(name => /^[A-Za-z_$][\w$]*$/.test(name))), `${file} has check.module and no check.exports; fix: add check.exports: ['the names the page imports from ${module}']`);
@@ -83,7 +89,7 @@ export async function readPage(dir) {
   assert(start?.type === 'ArrowFunctionExpression' && !start.async && start.params.map(p => p.name).join() === 'options' && start.body.type === 'ObjectExpression', `${file}'s start is not written options => ({ ... }); fix: write it so, an object of the game's arguments over the page's options`);
   const loose = notAlone(start.body, text);
   assert.deepEqual(loose, [], `${file}'s start does not stand alone: ${loose.join(', ')}; fix: write the value inline, or take it from options (the worker evaluates the object by itself, where only ${ALONE.join(' and ')} are in scope)`);
-  return { ...page, dir, wasm: page.package.replaceAll('-', '_'), dist: join(dir, page.dist ?? 'web/dist'), ceiling: TIERS[page.tier].ceiling + (page.store ? STORE : 0) + (page.embed ? EMBED : 0), startText: text.slice(start.body.start, start.body.end) };
+  return { ...page, dir, own: !!toml.workspace, wasm: page.package.replaceAll('-', '_'), dist: join(dir, page.dist ?? 'web/dist'), ceiling: TIERS[page.tier].ceiling + (page.store ? STORE : 0) + (page.embed ? EMBED : 0), startText: text.slice(start.body.start, start.body.end) };
 }
 /** A page claims no lower tier than its compiler module's links, before optimization merges or inlines their names. */
 export function assertTierLinks(page, rows) {

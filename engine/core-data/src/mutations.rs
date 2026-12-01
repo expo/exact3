@@ -27,8 +27,9 @@ impl Send {
 #[derive(Clone)]
 #[cfg_attr(debug_assertions, derive(Debug))]
 struct Pending {
+    source: exact_plan::StrId,
     fetch: Option<usize>,
-    work: Option<Work>,
+    work: Result<Work, Failure>,
     seq: u64,
 }
 
@@ -58,16 +59,16 @@ pub(crate) struct Mutation {
     armed: Option<(u64, Due)>,
     deferred: bool,
     concluded: u64,
-    failed: bool,
+    failure: Option<Failure>,
 }
 
 impl Mutation {
     /// A send concluded: a newer conclusion stands in parallel mode, any in the others.
-    fn conclude(&mut self, parallel: bool, seq: u64, failed: bool) -> bool {
+    fn conclude(&mut self, parallel: bool, seq: u64, failure: Option<Failure>) -> bool {
         let newest = !parallel || seq >= self.concluded;
         if newest {
             self.concluded = seq;
-            self.failed = failed;
+            self.failure = failure;
         }
         newest
     }
@@ -87,21 +88,21 @@ pub struct MutationChanges {
 }
 
 impl MutationChanges {
-    pub fn flags(&self) -> impl Iterator<Item = (usize, bool, bool)> + '_ {
+    pub fn flags(&self) -> impl Iterator<Item = (usize, bool, Option<Failure>)> + '_ {
         self.rows.iter().map(|(&i, row)| {
             (
                 i,
                 !row.active.is_empty() || !row.waiting.is_empty() || self.opening.contains_key(&i),
-                row.failed,
+                row.failure.clone(),
             )
         })
     }
 
     /// Each unsettled send is a writer of its declared refresh targets. A
     /// failure reconciles only targets whose last writer has gone.
-    fn adjust_refreshes<const S: bool, const C: bool>(
+    fn adjust_refreshes<const S: bool, const C: bool, const M: bool>(
         &mut self,
-        data: &Data<S, C>,
+        data: &Data<S, C, M>,
         plan: &Plan,
         index: usize,
         delta: isize,
@@ -126,7 +127,7 @@ impl MutationChanges {
     }
 }
 
-impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
+impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALLS, MEMBERS> {
     fn refresh_count(&self, resource: usize) -> usize {
         #[cfg(all(test, debug_assertions))]
         self.refresh_reads.set(self.refresh_reads.get() + 1);
@@ -193,13 +194,13 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
         sends: Vec<Send>,
         assigned: BTreeSet<usize>,
         head: Option<usize>,
-        landed: Option<(Capability, Option<Value>)>,
+        landed: Option<(Capability, Answer)>,
     ) -> Result<MutationChanges, CoreFault> {
         let mut result = MutationChanges {
             sent: self.sent,
             ..MutationChanges::default()
         };
-        for &(target, seq) in self.pending_failures() {
+        for &(target, seq, ref cause) in self.pending_failures() {
             let Target::Mutation { index, .. } = target else {
                 continue;
             };
@@ -211,7 +212,7 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
             candidate.conclude(
                 plan.mutations[index].mode == MutationMode::Parallel,
                 seq,
-                true,
+                Some(cause.clone()),
             );
             result.rows.insert(index, candidate);
         }
@@ -231,13 +232,18 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
                 .map(|a| a.1)
                 .ok_or(CoreFault::InvalidPlan)?;
             candidate.active.retain(|(live, _)| *live != cap);
-            candidate.follow |= value.is_some() && row.then.is_some();
-            if candidate.conclude(row.mode == MutationMode::Parallel, seq, value.is_none()) {
+            candidate.follow |= value.is_ok() && row.then.is_some();
+            if candidate.conclude(
+                row.mode == MutationMode::Parallel,
+                seq,
+                value.as_ref().err().cloned(),
+            ) {
                 result.value = value
                     .as_ref()
+                    .ok()
                     .map(|answer| (row.slot, Value::some(answer.clone())));
             }
-            result.adjust_refreshes(self, plan, index, -1, Some(value.is_some()))?;
+            result.adjust_refreshes(self, plan, index, -1, Some(value.is_ok()))?;
             result.rows.insert(index, candidate);
         }
         if let Some(index) = head {
@@ -275,7 +281,7 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
                     })
                 })
             } else if CALLS {
-                Some(host_call(plan.str(row.name), plan.str(source), args))
+                Ok(host_call(plan.str(row.name), plan.str(source), args))
             } else {
                 return Err(CoreFault::InvalidPlan);
             };
@@ -289,6 +295,7 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
                 .checked_add(1)
                 .ok_or(CoreFault::ResourceExhausted)?;
             let pending = Pending {
+                source,
                 fetch,
                 work,
                 seq: result.sent,
@@ -331,7 +338,7 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
                 .rows
                 .remove(&index)
                 .unwrap_or_else(|| self.mutations[index].clone());
-            row.failed = false;
+            row.failure = None;
             if plan.mutations[index].mode == MutationMode::Newest {
                 if !row.active.is_empty() || result.opening.remove(&index).is_some() {
                     result.adjust_refreshes(self, plan, index, -1, None)?;
@@ -369,7 +376,7 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
             prepared.retire(turn, cap)?;
         }
         for (index, pending) in opens {
-            let work = pending.work.ok_or(CoreFault::InvalidPlan)?;
+            let work = pending.work.map_err(|_| CoreFault::InvalidPlan)?;
             let row = &plan.mutations[index];
             let candidate = rows.get_mut(&index).ok_or(CoreFault::InvalidPlan)?;
             if row.mode == MutationMode::Newest {
@@ -384,6 +391,7 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
                 candidate.active.push((capability, pending.seq));
             }
             let target = Target::Mutation {
+                source: pending.source,
                 index,
                 fetch: pending.fetch,
             };
@@ -400,23 +408,26 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
 impl MutationChanges {
     /// A send starts: it is released, or, when its request cannot be assembled, it is a
     /// writer that ends failed in this turn, as a failed reply would end it.
-    fn start<const S: bool, const C: bool>(
+    fn start<const S: bool, const C: bool, const M: bool>(
         &mut self,
-        data: &Data<S, C>,
+        data: &Data<S, C, M>,
         plan: &Plan,
         index: usize,
         candidate: &mut Mutation,
         pending: Pending,
     ) -> Result<(), CoreFault> {
-        if pending.work.is_some() {
-            // A send that starts clears the failure an earlier one left.
-            candidate.failed = false;
-            self.opens.push((index, pending));
-            *self.opening.entry(index).or_default() += 1;
-            return Ok(());
-        }
+        let cause = match &pending.work {
+            Ok(_) => {
+                // A send that starts clears the failure an earlier one left.
+                candidate.failure = None;
+                self.opens.push((index, pending));
+                *self.opening.entry(index).or_default() += 1;
+                return Ok(());
+            }
+            Err(cause) => cause.clone(),
+        };
         let parallel = plan.mutations[index].mode == MutationMode::Parallel;
-        candidate.conclude(parallel, pending.seq, true);
+        candidate.conclude(parallel, pending.seq, Some(cause));
         self.adjust_refreshes(data, plan, index, -1, Some(false))
     }
 }

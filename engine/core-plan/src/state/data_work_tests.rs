@@ -135,3 +135,172 @@ fn mutation_turns_visit_only_the_edited_mutation() {
         }
     }
 }
+
+#[test]
+fn member_deliveries_wake_only_readers_of_changed_family_outputs() {
+    for size in [8, 10_000] {
+        let source = format!(
+            r#"component App
+  state keys = range({size})
+  resource answers = read(id) for id in keys as shape number
+  view
+    column
+      text (match failure(answers) {{ case some(f) => f.message, case none => "" }}) height=24
+      text pending(answers).toString() height=24
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut session = boot_selected(
+            &plan,
+            7,
+            Constraints::new(20480, 40960),
+            "/",
+            0.,
+            crate::DYNAMIC,
+        )
+        .unwrap();
+        let first = session.take_revision().unwrap();
+        session.acknowledge(first.epoch).unwrap();
+        let work = session.take_calls();
+        assert_eq!(work.len(), size);
+        for (index, answer, expected_runs) in [
+            (size / 2, Ok(Value::Number(7.)), 0),
+            (
+                size / 2 + 1,
+                Err(exact_core_data::Failure::new("offline", "lost", "")),
+                1,
+            ),
+            (
+                size / 2 + 2,
+                Err(exact_core_data::Failure::new("timeout", "late", "")),
+                0,
+            ),
+        ] {
+            let reads = session.core.door().admission_record_reads();
+            let runs = session.state.as_ref().unwrap().evaluations;
+            session
+                .deliver_answer_at(work[index].capability, answer, None)
+                .unwrap();
+            let admissions = session.core.door().admission_record_reads() - reads;
+            let runs = session.state.as_ref().unwrap().evaluations - runs;
+            assert_eq!((admissions, runs), (1, expected_runs));
+            let publication = session.take_revision();
+            assert_eq!(publication.is_some(), expected_runs != 0);
+            if let Some(frame) = publication {
+                session.acknowledge(frame.epoch).unwrap();
+            }
+            println!("{size} members, row {index}, {admissions} ticket read, {runs} binding runs");
+        }
+    }
+}
+
+/// A member's changed value reaches just its positions in a directly indexed display.
+/// A computed copy of the complete list must examine its keys again.
+#[test]
+fn one_member_reply_renders_only_its_indexed_row() {
+    for size in [8, 10_000] {
+        for seed in [false, true] {
+            let subject = if seed {
+                "answers.slice(0, answers.length)"
+            } else {
+                "answers"
+            };
+            let source = format!("component App\n  state keys = range({size})\n  resource answers = read(id) for id in keys as shape number\n  view\n    column\n      for answer, i in {subject} key=i\n        text answer.toString() height=24\n");
+            let plan = contract::compile(&source).unwrap();
+            let mut session = boot_selected(
+                &plan,
+                7,
+                Constraints::new(20480, 40960),
+                "/",
+                0.,
+                crate::DYNAMIC,
+            )
+            .unwrap();
+            let first = session.take_revision().unwrap();
+            session.acknowledge(first.epoch).unwrap();
+            let work = session.take_calls();
+            assert_eq!(work.len(), size);
+            for (index, answer, changed) in [
+                (size / 2, Ok(Value::Number(7.)), true),
+                (
+                    size / 2 + 1,
+                    Err(exact_core_data::Failure::new("offline", "lost", "")),
+                    false,
+                ),
+            ] {
+                let before = session.core.table_work().read();
+                session
+                    .deliver_answer_at(work[index].capability, answer, None)
+                    .unwrap();
+                let after = session.core.table_work().read();
+                let rows = after.rows_rendered - before.rows_rendered;
+                let keys = after.keys_compared - before.keys_compared;
+                let edits = after.rows_reconciled - before.rows_reconciled;
+                println!("{size} members, computed={seed}, changed={changed}: {rows} rendered, {edits} reconciled, {keys} keys");
+                assert_eq!((rows, edits), (u64::from(changed), u64::from(changed)));
+                if changed && seed {
+                    assert!(keys >= size as u64);
+                } else {
+                    assert_eq!(keys, 0);
+                }
+                let publication = session.take_revision();
+                assert_eq!(publication.is_some(), changed);
+                if let Some(frame) = publication {
+                    session.acknowledge(frame.epoch).unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_forward_slot_alias_keeps_its_cell_when_member_joins_depend_on_it() {
+    let source = r#"source read(id: string) as shape string
+  url "https://items.example/{id}"
+component App
+  state ids = ["p"]
+  derive listed = copied
+  derive copied = ids
+  resource a = read(x) for x in SUBJECT as shape string
+  SECOND
+  view
+    text a.join(",")
+"#;
+    for (subject, second, tracks) in [
+        ("listed", "", false),
+        (
+            "ids",
+            "resource b = read(x) for x in ids as shape string",
+            false,
+        ),
+        (
+            "listed",
+            "resource b = read(x) for x in ids as shape string",
+            true,
+        ),
+    ] {
+        let p = contract::compile(&source.replace("SUBJECT", subject).replace("SECOND", second))
+            .unwrap();
+        let s = boot_selected(
+            &p,
+            7,
+            Default::default(),
+            "/",
+            0.,
+            crate::Links {
+                fetches: Some(exact_core_fetch::FETCHES),
+                ..crate::DYNAMIC
+            },
+        )
+        .unwrap();
+        let state = s.state.as_ref().unwrap();
+        assert!(state.derives[1].unwrap().alias.is_some());
+        assert_eq!(state.order_members, tracks);
+        assert_eq!(
+            (0..)
+                .map_while(|i| data::root_reads(&state.graph, None, i))
+                .any(|root| root.after_alias),
+            tracks
+        );
+    }
+}

@@ -138,8 +138,13 @@ impl Capture {
         Self(points)
     }
 
-    pub fn compare(&self, boxes: &[(u32, exact_layout::LayoutRect)]) -> Outcome {
-        for &([x, y], ref want) in &self.0 {
+    pub fn compare(
+        &self,
+        boxes: &[(u32, exact_layout::LayoutRect)],
+        fields: &mut super::agreements::Fields,
+    ) -> Outcome {
+        let mut difference = None;
+        for (index, &([x, y], ref want)) in self.0.iter().enumerate() {
             let actual: Vec<_> = boxes
                 .iter()
                 .rev()
@@ -151,13 +156,17 @@ impl Capture {
                     hit.then_some(*id)
                 })
                 .collect();
-            if actual != *want {
-                return Outcome::Differs(format!(
-                    "paint at {x},{y}: expected {want:?} got {actual:?}"
-                ));
+            if actual == *want {
+                fields.keep(0, index, super::agreements::Field::HitStack);
+            } else {
+                difference.get_or_insert_with(|| {
+                    Outcome::Differs(format!(
+                        "paint at {x},{y}: expected {want:?} got {actual:?}"
+                    ))
+                });
             }
         }
-        Outcome::Matched
+        difference.unwrap_or(Outcome::Matched)
     }
 }
 

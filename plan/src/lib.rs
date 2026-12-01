@@ -78,6 +78,8 @@ pub mod generated {
 pub use generated::*;
 pub use shared::{HeapStr, InlineStr, Items, Str};
 pub use value::Value;
+mod mismatch;
+pub use mismatch::mismatch;
 
 /// Interned string index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

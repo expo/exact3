@@ -41,6 +41,38 @@ impl Native {
     }
 }
 
+/// The source admits zoom on an embedded viewport (LLP 1020.002 D6).
+/// Absolute lengths live in its local CSS pixels, percentages in the offer.
+pub fn embedded_zoom(node: &Node) -> Result<Option<f32>, &'static str> {
+    if node.kind != "WebView" {
+        return Ok(None);
+    }
+    let mut zoom = 1.;
+    for value in node
+        .css
+        .split(';')
+        .filter_map(|d| d.split_once(':'))
+        .filter_map(|(name, v)| (name.trim() == "zoom").then_some(v.trim()))
+    {
+        let factor = match value {
+            "normal" => 1.,
+            _ if value.ends_with('%') => {
+                value
+                    .trim_end_matches('%')
+                    .parse::<f32>()
+                    .map_err(|_| "zoom")?
+                    / 100.
+            }
+            _ => value.parse::<f32>().map_err(|_| "zoom")?,
+        };
+        if !factor.is_finite() || factor < 0. {
+            return Err("zoom");
+        }
+        zoom = if factor == 0. { 1. } else { factor };
+    }
+    Ok(Some(zoom))
+}
+
 #[derive(Default)]
 pub struct Host {
     marks: HashMap<(u8, u32), [f32; 2]>,
@@ -53,6 +85,7 @@ impl Host {
         data: &Native,
         style: &mut BoxStyle,
         em: f32,
+        zoom: f32,
     ) -> Result<Option<Box<dyn MeasureLeaf>>, &'static str> {
         let ty = NodeType::from_name(&n.kind).unwrap();
         let declared = |key: &str| {
@@ -142,7 +175,7 @@ impl Host {
                 let default = ty.default_object_size();
                 let (w, h) = default.map_or((0., 0.), |(s, _)| s);
                 let size = data.intrinsic.unwrap_or([w, h]);
-                let mut leaf = fixed(size);
+                let mut leaf = fixed(size.map(|v| v * zoom));
                 let has_natural =
                     data.intrinsic.is_some() || default.is_some_and(|(_, natural)| natural);
                 let view_box = props.str(PropId::ViewBox).map(|v| {

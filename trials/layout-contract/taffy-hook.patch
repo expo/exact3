@@ -60,14 +60,24 @@ diff -ruN a/src/hook.rs b/src/hook.rs
 +        hook(node, inputs, event);
 +    }
 +}
-diff -ruN a/src/lib.rs b/src/lib.rs
---- a/src/lib.rs	2026-11-16 04:07:16
-+++ b/src/lib.rs	2026-11-16 04:07:16
-@@ -83,6 +83,7 @@
- extern crate serde;
- 
+diff -ruN a/src/exports.rs b/src/exports.rs
+--- a/src/exports.rs
++++ b/src/exports.rs
+@@ -1,3 +1,4 @@
  pub mod compute;
 +pub mod hook;
  pub mod geometry;
  pub mod prelude;
- pub mod style;
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -133,9 +133,6 @@
+ lto = true
+ panic = "abort"
+ 
+-[target.'cfg(exact_layout_trial)'.dependencies]
+-trial-grid-engine = { package = "layout-protocol-grid-engine", path = "../../trials/layout-protocol/grid-engine" }
+-
+ [lints.rust]
+ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_layout_trial)', 'cfg(feature, values("document-features"))'] }
+ 

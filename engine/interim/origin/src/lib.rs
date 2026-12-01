@@ -201,18 +201,23 @@ impl Collecting {
         links: impl Into<Linked>,
         origin: Origin,
     ) -> Result<Self, String> {
-        let links = links.into();
-        let inner = |plan: Plan| Calling::new(&plan.encode(), session, host, viewport, links);
+        let links: Linked = links.into();
+        let inner = |plan: Plan, opened: &CollectionPlan| {
+            // The inner plan's check reads no write argument: the collection plan's reads each.
+            links.0.check(opened)?;
+            Calling::new(&plan.encode(), session, host, viewport, links)
+        };
         Self::opened(envelope, session, viewport, origin, inner)
     }
 
-    /// [`Collecting::new`], the inner engine built by `inner` from the plan it runs.
+    /// [`Collecting::new`], the inner engine built by `inner` from the plan it runs and the
+    /// collection plan that holds it.
     fn opened(
         envelope: &[u8],
         session: u64,
         viewport: Viewport,
         origin: Origin,
-        inner: impl FnOnce(Plan) -> Result<Calling<OriginSource>, String>,
+        inner: impl FnOnce(Plan, &CollectionPlan) -> Result<Calling<OriginSource>, String>,
     ) -> Result<Self, String> {
         let opened =
             CollectionPlan::decode(envelope, Admission::Open).map_err(|e| e.to_string())?;
@@ -228,7 +233,7 @@ impl Collecting {
         let window = feed_window(&mut plan, &declaration)?;
         let collection = collection_id(&origin.app_id, &declaration.name)
             .map_err(|e| format!("collection {:?}: {e:?}", declaration.name))?;
-        let engine = inner(plan)?;
+        let engine = inner(plan, &opened)?;
         Ok(Self {
             engine,
             session,

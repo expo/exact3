@@ -122,3 +122,9 @@ pub fn same_resource_arguments(asked: &[Value], now: &[Value]) -> bool {
 pub fn clear_closed_failure<T>(failure: &mut Option<T>) {
     *failure = None;
 }
+
+impl ResourceState {
+    pub(super) fn answered_args(&self) -> &[Value] {
+        self.answered_for.as_deref().unwrap_or(&self.args)
+    }
+}

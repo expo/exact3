@@ -35,6 +35,14 @@ pub fn item(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     f.stack.push(f.scope.item(depth, s.pc)?);
     Ok(())
 }
+pub fn bound(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    let depth = f.cut.checked_add(s.operand as u16).ok_or(Trap::BadScope {
+        pc: s.pc,
+        depth: u16::MAX,
+    })?;
+    f.stack.push(f.scope.bound(depth, s.pc)?);
+    Ok(())
+}
 
 pub fn field(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let Value::Record(fields) = f.pop(s.pc)? else {

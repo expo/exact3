@@ -112,6 +112,8 @@ pub use text::{
     TextEdges, TextMeasureRequest, TextMeasurer, TextMetrics, TextRun, TextStyle, UnderEdge,
 };
 pub use transform::TransformDragBinding;
+#[cfg(exact_native)]
+pub use txn::proposed::Proposed;
 pub use txn::{CommitReceipt, Exit, MAX_DEPTH};
 pub use wire::{look_rows, FrameBuilder, Op, LOOK_FOCUS_VISIBLE, LOOK_HOVER};
 

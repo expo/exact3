@@ -143,6 +143,16 @@ impl Receipts {
                             dirty.insert(n.id);
                         }
                     }
+                    // A box laid out in a block of its own keeps its frame
+                    // while its parent moves; its place from that parent does not.
+                    #[cfg(exact_native)]
+                    for key in kernel.block_roots() {
+                        if let Some(n) = kernel.node_by_key(key) {
+                            if n.parent.is_some_and(|p| dirty.contains(&p)) {
+                                dirty.insert(n.id);
+                            }
+                        }
+                    }
                 }
                 _ => rebuild = true,
             }

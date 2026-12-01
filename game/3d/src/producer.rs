@@ -1169,7 +1169,7 @@ impl $($generic)* Producer for Solids<$mode> {
         r.look::<Environment>();
         r.shader(self.text());
         // The shader's selection: its cascades, panes and lamps, and a development
-        // build's seeds; a catalogue's model pools add theirs as they register.
+        // build's seeds; model registration records an attached catalogue.
         let cascades = self.shadows.map_or(0, |(s, _)| s.cascades);
         let chosen = [
             cascades,
@@ -1190,6 +1190,7 @@ impl $($generic)* Producer for Solids<$mode> {
             (hooks.register)(r);
         }
         if let Some((mut models, hooks)) = self.models.take() {
+            r.shader_part(2, &[]);
             (hooks.register)(&mut models, self, r);
             self.models = Some((models, hooks));
         }

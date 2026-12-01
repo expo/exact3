@@ -331,23 +331,84 @@ impl Kernel {
             if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
                 return Err(LayoutError::InvalidOffer.into());
             }
-            let refused = if self.arena.is_root(slot) {
-                Some("a root is laid out in its offer")
-            } else if self.arena.in_paragraph(slot) {
-                Some("an inline run or image has no box of its own")
-            } else if self.region.is_some() && !self.arena.top_layer_slots.contains(slot) {
-                Some("only a top-layer block while a content region is registered")
-            } else {
-                None
-            };
-            if let Some(why) = refused {
-                return Err(LayoutError::HostBlock(why).into());
-            }
+            self.host_block_refusal(view)?;
         }
         let before = self.arena.blocks.get(slot);
         self.arena.blocks.set(slot, block);
         self.block_changed(slot, before);
         Ok(())
+    }
+
+    /// Why `view` cannot be given a block, as [`Kernel::set_host_block`]
+    /// refuses one whatever its lengths: a root, an inline run or image, or an
+    /// ordinary box while a content region is registered. Writes nothing, so
+    /// a host can ask of every block it means to give before it gives any.
+    pub fn host_block_refusal(&self, view: ViewId) -> Result<(), KernelError> {
+        let slot = self
+            .arena
+            .slot_of(view)
+            .ok_or(LayoutError::UnknownView(view))?;
+        let refused = if self.arena.is_root(slot) {
+            Some("a root is laid out in its offer")
+        } else if self.arena.in_paragraph(slot) {
+            Some("an inline run or image has no box of its own")
+        } else if self.region.is_some() && !self.arena.top_layer_slots.contains(slot) {
+            Some("only a top-layer block while a content region is registered")
+        } else {
+            None
+        };
+        refused.map_or(Ok(()), |why| Err(LayoutError::HostBlock(why).into()))
+    }
+
+    /// `read` of the tree applying `ops` would make, before any of it is written: what
+    /// [`Kernel::apply_document`] validates, with each node's props as the batch leaves
+    /// them and [`Kernel::host_block_refusal`] answered of it once published. A batch the
+    /// kernel refuses is refused here as there. With no `ops`, the tree as it stands, a
+    /// staged commit's written so far as it will be published, and the roots that commit
+    /// added are added here: read against the tree before its first write.
+    #[cfg(exact_native)]
+    pub fn proposed<R>(
+        &self,
+        ops: &[crate::Op],
+        read: impl FnOnce(&crate::Proposed<'_>) -> R,
+    ) -> Result<R, KernelError> {
+        // Publication keeps the region while its owner's generation resolves.
+        let owner = (self.region.as_ref())
+            .and_then(|r| self.arena.resolve(r.binding.owner))
+            .map(|slot| self.arena.local_id(slot));
+        let before = self.document_commit.as_deref().and_then(|c| c.before());
+        crate::txn::proposed::proposed(&self.arena, ops, owner, before, read).map_err(From::from)
+    }
+
+    /// Whether applying `ops` can leave a modal target under a root that cannot be given a
+    /// block where none was: some op writes a tag, role, popover or position row, places a
+    /// node or makes a root of one that is none ([`crate::Proposed::target_refusal`] reads
+    /// which), and the tree holds a `dialog` or a popover or the batch writes a tag or a
+    /// popover. Nothing else can make a modal target, move one under a root, or take a block
+    /// away from one: a node the batch makes is under no root until it is placed, and
+    /// destroying one or the region's owner only ends a refusal. A root attached again
+    /// changes nothing: a batch that destroys and makes it again makes a bare node, and
+    /// what it then writes or places asks for itself.
+    #[cfg(exact_native)]
+    pub fn asks_targets(&self, ops: &[crate::Op]) -> bool {
+        use crate::{Op, PropId};
+        let writes_target = |op: &Op| {
+            matches!(
+                op,
+                Op::SetProp {
+                    prop: PropId::Popover | PropId::SemanticTag,
+                    ..
+                }
+            )
+        };
+        let moves = |op: &Op| match op {
+            Op::AttachRoot { id } => {
+                !(self.arena.slot_of(*id)).is_some_and(|s| self.arena.is_root(s))
+            }
+            op => crate::txn::proposed::may_move_target(op),
+        };
+        let holds = self.arena.has_dialog_tag() || self.arena.has_prop(PropId::Popover);
+        ops.iter().any(moves) && (holds || ops.iter().any(writes_target))
     }
 
     /// Each top-layer box's block made the viewport, and a box that left the
@@ -577,6 +638,19 @@ impl Kernel {
     /// not its parent's.
     pub fn node_unblocked(&self, view: ViewId) -> Option<crate::NodeRef<'_>> {
         self.node(view).filter(|_| self.host_block(view).is_none())
+    }
+
+    /// Whether any live node's semantic tag is `dialog`: with no popover
+    /// either, a host's scan for modal targets has nothing to find.
+    #[cfg(exact_native)]
+    pub fn has_dialog_tag(&self) -> bool {
+        self.arena.has_dialog_tag()
+    }
+
+    /// The nodes laid out in a block of their own, a host's or the
+    /// viewport's: a few routes and open popovers at most.
+    pub fn block_roots(&self) -> impl Iterator<Item = crate::NodeKey> + '_ {
+        self.arena.blocks.roots().map(|slot| self.arena.key(slot))
     }
 
     /// Whether `view`'s block is the one the kernel implies (a top-layer

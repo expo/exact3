@@ -9,6 +9,7 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
     marker: Option<(exact_plan::NodesId, usize)>,
     layout: &[u8],
     location: &str,
+    points: [f32; 2],
     links: crate::Links,
 ) -> Result<Session<'p, DATA, SELECT>, String> {
     let p = session.plan;
@@ -32,8 +33,22 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
         .collect();
     let lower = links.body;
     let evaluator = links.run.ok_or("link the evaluator for a stateful plan")?;
-    let resource_slots = if DATA { p.resources.len() * 3 } else { 0 };
+    let failure_readers = if DATA && used.contains_key("opcode.FailureResource") {
+        data::failure_readers(p)
+    } else {
+        Vec::new()
+    };
+    let resource_slots = if DATA {
+        p.resources.len() * 3 + failure_readers.len()
+    } else {
+        0
+    };
     let mutations = if DATA { p.mutations.len() } else { 0 };
+    let (root_order, dependent_joins) = crate::code::derive_order::<DATA>(
+        p,
+        DATA && links.data.is_some_and(|d| d.members)
+            && used.get("resources.each").is_some_and(|&n| n > 1),
+    )?;
     let mut state = State {
         settled_ms: now_ms,
         now_ms,
@@ -45,6 +60,7 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
         derives: vec![None; p.derives.len()],
         mutation_start: p.slots.len() + resource_slots,
         graph: Bindings::new(p.slots.len() + p.derives.len() + resource_slots + mutations * 2),
+        order_members: !dependent_joins.is_empty(),
         schedule: DATA && SELECT & crate::SCHEDULED != 0 && links.data.is_some_and(|d| d.schedule),
         data: if !DATA || !crate::uses_data(p, used) {
             None
@@ -53,6 +69,9 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
                 p,
                 lower,
                 links.fetches,
+                failure_readers,
+                &dependent_joins,
+                links.data.and_then(|d| d.viewport).map(|p| (p, points)),
             )?)
         },
         ..State::default()
@@ -91,7 +110,7 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
         data::sources(&mut state, core, mutations)?;
     }
     let mut questions = BTreeMap::new();
-    for index in crate::code::derive_order::<DATA>(p)? {
+    for index in root_order {
         if DATA && index >= p.derives.len() {
             data::boot_question(
                 p,
@@ -123,6 +142,10 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
             let name = p.str(row.name);
             let body = lower(p.code(row.body))?;
             let mut image = Image::<DATA>::new(&state, &changes);
+            image.questions = Some(&questions);
+            if state.order_members {
+                image.deriving = index as u32;
+            }
             let value =
                 evaluator(&body, p, &mut image).map_err(|e| format!("derive {name}: {e:?}"))?;
             if !value.conforms(p, row.ty) {
@@ -156,6 +179,7 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
         let link = links.regions.ok_or("link the declared region")?;
         let program = (link.lower)(p, lower, links.styles, links.selected_columns::<SELECT>())?;
         let mut image = Image::<DATA>::new(&state, &changes);
+        image.questions = Some(&questions);
         // The index scan runs only for a region that is kept.
         let keyed = link
             .kept
@@ -169,6 +193,7 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
                     program: program.as_ref(),
                     theme: links.theme,
                     positions,
+                    member_questions: None,
                     publish: &publish_row,
                 };
                 let (rows, kept) = (kept_links.fns.whole)(
@@ -232,6 +257,7 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
             }
             let body = lower(p.code(b.expr))?;
             let mut image = Image::<DATA>::new(&state, &changes);
+            image.questions = Some(&questions);
             let value = match evaluator(&body, p, &mut image) {
                 Err(e) if e.refused() && field.unsets_on_refusal() => None,
                 v => Some(v.map_err(|e| format!("binding {}: {e:?}", index.0))?),
@@ -310,20 +336,23 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
                     owner = Some(site);
                 }
                 if index + 1 == *cut {
-                    exact_core::keyed::tree::attach(turn, owner.ok_or(CoreFault::InvalidPlan)?)?;
+                    (links.regions.ok_or(CoreFault::InvalidPlan)?.attach)(
+                        turn,
+                        owner.ok_or(CoreFault::InvalidPlan)?,
+                    )?;
                 }
             }
             Ok(())
         })?;
         if let Some((_, cut, rows, program, reads, mut live, kept, positions)) = region.take() {
             let parent = owner.ok_or(CoreFault::InvalidPlan)?;
-            exact_core::keyed::tree::reconcile(
+            let region_links = links.regions.ok_or(CoreFault::InvalidPlan)?;
+            (region_links.reconcile)(
                 turn,
                 parent,
                 rows,
                 &Default::default(),
                 &mut live,
-                Value::text,
                 &publish_row,
             )?;
             let kept = kept.map(|(links, mut k)| {
@@ -331,8 +360,7 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
                 (links, k)
             });
             state.region = Some(MountedRegion {
-                render: links.regions.unwrap().render,
-                links: links.regions.unwrap(),
+                links: region_links,
                 live,
                 program,
                 position: RegionPosition { parent, cut },
@@ -348,7 +376,11 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
             state
                 .data
                 .as_mut()
-                .map(|data| data.prepare(p, turn, questions, None))
+                .map(|data| {
+                    data.prepare(p, turn, questions, None, &|i| {
+                        data::root_reads(&state.graph, None, i)
+                    })
+                })
                 .transpose()
         } else {
             Ok(None)

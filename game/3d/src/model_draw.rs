@@ -1,7 +1,7 @@
 //! Model registration and drawing through the lit producer's existing passes.
 
 use super::*;
-use exact_game_core::data::{self, decimal, Replaced};
+use exact_game_core::data::{self, Replaced};
 use exact_game_render_core::Blend;
 
 pub(super) fn register(a: &mut Attached<()>, solids: &mut Solids, r: &mut Registrar<'_>) {
@@ -16,13 +16,6 @@ pub(super) fn register(a: &mut Attached<()>, solids: &mut Solids, r: &mut Regist
         "M-owner: give a catalogue to one lit producer"
     );
     s.registered = true;
-    let pools = [
-        s.layers.iter().any(|n| *n > 0),
-        s.layers[0] > 0,
-        s.layers[1] > 0,
-        s.layers[2] > 0,
-    ];
-    r.shader_part(2, &pools.map(u32::from));
     let placeholder = encode(&Material::new([1.0, 0.0, 1.0]));
     assert_eq!(r.payload_record(&placeholder).index(), 1);
     for model in &mut s.models {
@@ -48,28 +41,7 @@ pub(super) fn register(a: &mut Attached<()>, solids: &mut Solids, r: &mut Regist
             .flat_map(|t| [t[0], t[2], t[1]]),
     );
     a.placeholder = Some(r.geometry(&LAYOUT, vertices, Some(indices)));
-    for (pool, &layers) in s.layers.iter().enumerate().filter(|(_, n)| **n != 0) {
-        let size = 256u32 << (pool % 3);
-        let levels = size.trailing_zeros() + 1;
-        let length = ((u64::from(size) * u64::from(size) * 4 - 1) / 3 * 4) as usize;
-        a.pixels[pool] = (0..layers).map(|_| vec![0; length]).collect();
-        r.mip_array(
-            pool as u32 + 2,
-            POOLS[pool],
-            [size; 2],
-            layers,
-            if pool < 3 {
-                Format::Rgba8UnormSrgb
-            } else {
-                Format::Rgba8Unorm
-            },
-            levels,
-        );
-    }
-    if s.layers.iter().any(|n| *n > 0) {
-        r.sampler_address(8, Filter::Linear, AddressMode::Repeat, Filter::Linear);
-        r.sampler_address(9, Filter::Linear, AddressMode::ClampToEdge, Filter::Linear);
-    }
+    register_pools(&s.layers, &mut a.pixels, r);
     let model = |mut p: Pipeline| {
         p.vertex = "model_vertex".into();
         p.layout = LAYOUT.to_vec();
@@ -208,21 +180,53 @@ pub(super) fn draw(
     }
 }
 
-pub(super) fn text(a: &Attached<()>, text: &mut String) {
-    let vertex = text[exact_game_core::data::find(text, "@vertex\nfn lit_vertex").expect("vertex")
-        ..exact_game_core::data::find(text, "\nfn lit_det").expect("vertex end")]
+fn register_pools(layers: &[u32; 6], pixels: &mut [Vec<Vec<u8>>; 6], r: &mut Registrar<'_>) {
+    for (i, &count) in layers.iter().enumerate() {
+        let (side, layers, length) = pool_shape(i, count);
+        let fill = if count == 0 { 255 } else { 0 };
+        pixels[i] = (0..layers).map(|_| vec![fill; length as usize]).collect();
+        let format = if i < 3 {
+            Format::Rgba8UnormSrgb
+        } else {
+            Format::Rgba8Unorm
+        };
+        r.mip_array(
+            i as u32 + 2,
+            POOLS[i],
+            [side; 2],
+            layers,
+            format,
+            side.trailing_zeros() + 1,
+        );
+    }
+    r.sampler_address(8, Filter::Linear, AddressMode::Repeat, Filter::Linear);
+    r.sampler_address(9, Filter::Linear, AddressMode::ClampToEdge, Filter::Linear);
+}
+
+pub(super) fn text(_: &Attached<()>, text: &mut String) {
+    material_text(text);
+}
+
+fn material_text(text: &mut String) {
+    let vertex = text[data::find(text, "@vertex\nfn lit_vertex").expect("vertex")
+        ..data::find(text, "\nfn lit_det").expect("vertex end")]
         .to_owned();
     let vertex = vertex.replaced("lit_vertex", "model_vertex").replaced("@builtin(instance_index)", "@location(3) uv: vec2f, @builtin(instance_index)").replaced("out.material = record.payload;", "out.material = record.word0;\n    out.over = select(0u, record.payload, (record.word1 & 0x80000000u) != 0u);\n    out.uv = uv;");
     *text = text.replaced("@location(3) @interpolate(flat) material: u32,", "@location(3) @interpolate(flat) material: u32,\n    @location(4) uv: vec2f,\n    @location(5) @interpolate(flat) over: u32,");
     *text = text
         .replaced(
             "let m = lit_payloads[in.material].v;",
-            "let m = model_material(in);",
+            "let m = model_surface(in);",
         )
         .replaced(
             "let base = m[0].rgb * in.colour.rgb;",
             "let base = m[0].rgb * in.colour.rgb * model_picture(in).rgb;",
         )
+        .replaced(
+            "let n = lit_normal(in, front);",
+            "let n = model_normal(in, front, m[5].x, m[6].x);",
+        )
+        .replaced("c += ambient * l[4].w;", "c += ambient * l[4].w * m[5].w;")
         .replaced(
             "lit_payloads[in.material].v[0].a",
             "model_material(in)[0].a * model_picture(in).a",
@@ -238,35 +242,7 @@ pub(super) fn text(a: &Attached<()>, text: &mut String) {
             ),
     );
     text.push_str(crate::text::shader!("model.wgsl"));
-    let s = a.assets.0.borrow();
-    if s.layers.iter().any(|n| *n > 0) {
-        text.push_str(crate::text::shader!("model_sampling.wgsl"));
-        text.push_str("@group(1) @binding(8) var model_repeat: sampler;\n@group(1) @binding(9) var model_clamp: sampler;\n");
-    }
-    for i in 0..3 {
-        if s.layers[i] > 0 {
-            text.push_str(&data::text(&[
-                "@group(1) @binding(",
-                &decimal(i as u64 + 2),
-                ") var model_pic_",
-                &decimal(i as u64),
-                ": texture_2d_array<f32>;\n",
-            ]));
-        }
-    }
-    text.push_str("fn model_picture(in: LitOut) -> vec4f {\nlet m = lit_payloads[in.material].v[3];\nlet dx = dpdx(in.uv); let dy = dpdy(in.uv);\n");
-    for i in 0..3 {
-        if s.layers[i] > 0 {
-            text.push_str(&data::text(&[
-                "if (m.x == ",
-                &decimal(i as u64 + 1),
-                ".0) { return model_sample(model_pic_",
-                &decimal(i as u64),
-                ", in.uv, u32(m.z), i32(m.y), dx, dy); }\n",
-            ]));
-        }
-    }
-    text.push_str("return vec4f(1.0);\n}\n");
+    text.push_str(crate::text::shader!("model_sampling.wgsl"));
 }
 
 pub(super) fn report(a: &Attached<()>, solids: &Solids, view: &ViewMath, out: &mut Reported<'_>) {
@@ -333,14 +309,6 @@ pub(super) mod animated {
             "M-owner: give a catalogue to one lit producer"
         );
         s.registered = true;
-        // The pools, as an unanimated catalogue records them, and the motion's text.
-        let pools = [
-            s.layers.iter().any(|n| *n > 0),
-            s.layers[0] > 0,
-            s.layers[1] > 0,
-            s.layers[2] > 0,
-        ];
-        r.shader_part(2, &pools.map(u32::from));
         if r.records_selection() {
             let sockets = a.motion.animation().borrow().sockets();
             r.shader_part(3, if sockets { &[1] } else { &[] });
@@ -370,28 +338,7 @@ pub(super) mod animated {
                 .flat_map(|t| [t[0], t[2], t[1]]),
         );
         a.placeholder = Some(r.geometry(&LAYOUT, vertices, Some(indices)));
-        for (pool, &layers) in s.layers.iter().enumerate().filter(|(_, n)| **n != 0) {
-            let size = 256u32 << (pool % 3);
-            let levels = size.trailing_zeros() + 1;
-            let length = ((u64::from(size) * u64::from(size) * 4 - 1) / 3 * 4) as usize;
-            a.pixels[pool] = (0..layers).map(|_| vec![0; length]).collect();
-            r.mip_array(
-                pool as u32 + 2,
-                POOLS[pool],
-                [size; 2],
-                layers,
-                if pool < 3 {
-                    Format::Rgba8UnormSrgb
-                } else {
-                    Format::Rgba8Unorm
-                },
-                levels,
-            );
-        }
-        if s.layers.iter().any(|n| *n > 0) {
-            r.sampler_address(8, Filter::Linear, AddressMode::Repeat, Filter::Linear);
-            r.sampler_address(9, Filter::Linear, AddressMode::ClampToEdge, Filter::Linear);
-        }
+        register_pools(&s.layers, &mut a.pixels, r);
         let model = |mut p: Pipeline| {
             p.vertex = "model_vertex".into();
             p.layout = LAYOUT.to_vec();
@@ -617,65 +564,7 @@ pub(super) mod animated {
     }
 
     pub(in crate::producer::models) fn text<M: Moving>(a: &Attached<M>, text: &mut String) {
-        let vertex = text[exact_game_core::data::find(text, "@vertex\nfn lit_vertex")
-            .expect("vertex")
-            ..exact_game_core::data::find(text, "\nfn lit_det").expect("vertex end")]
-            .to_owned();
-        let vertex = vertex.replaced("lit_vertex", "model_vertex").replaced("@builtin(instance_index)", "@location(3) uv: vec2f, @builtin(instance_index)").replaced("out.material = record.payload;", "out.material = record.word0;\n    out.over = select(0u, record.payload, (record.word1 & 0x80000000u) != 0u);\n    out.uv = uv;");
-        *text = text.replaced("@location(3) @interpolate(flat) material: u32,", "@location(3) @interpolate(flat) material: u32,\n    @location(4) uv: vec2f,\n    @location(5) @interpolate(flat) over: u32,");
-        *text = text
-            .replaced(
-                "let m = lit_payloads[in.material].v;",
-                "let m = model_material(in);",
-            )
-            .replaced(
-                "let base = m[0].rgb * in.colour.rgb;",
-                "let base = m[0].rgb * in.colour.rgb * model_picture(in).rgb;",
-            )
-            .replaced(
-                "lit_payloads[in.material].v[0].a",
-                "model_material(in)[0].a * model_picture(in).a",
-            );
-        text.push_str(&vertex);
-        text.push_str(
-            &vertex
-                .replaced("model_vertex", "model_missing_vertex")
-                .replaced("out.material = record.word0;", "out.material = 1u;")
-                .replaced(
-                    "out.over = select(0u, record.payload, (record.word1 & 0x80000000u) != 0u);",
-                    "out.over = 0u;",
-                ),
-        );
-        text.push_str(crate::text::shader!("model.wgsl"));
-        let s = a.assets.0.borrow();
-        if s.layers.iter().any(|n| *n > 0) {
-            text.push_str(crate::text::shader!("model_sampling.wgsl"));
-            text.push_str("@group(1) @binding(8) var model_repeat: sampler;\n@group(1) @binding(9) var model_clamp: sampler;\n");
-        }
-        for i in 0..3 {
-            if s.layers[i] > 0 {
-                text.push_str(&data::text(&[
-                    "@group(1) @binding(",
-                    &decimal(i as u64 + 2),
-                    ") var model_pic_",
-                    &decimal(i as u64),
-                    ": texture_2d_array<f32>;\n",
-                ]));
-            }
-        }
-        text.push_str("fn model_picture(in: LitOut) -> vec4f {\nlet m = lit_payloads[in.material].v[3];\nlet dx = dpdx(in.uv); let dy = dpdy(in.uv);\n");
-        for i in 0..3 {
-            if s.layers[i] > 0 {
-                text.push_str(&data::text(&[
-                    "if (m.x == ",
-                    &decimal(i as u64 + 1),
-                    ".0) { return model_sample(model_pic_",
-                    &decimal(i as u64),
-                    ", in.uv, u32(m.z), i32(m.y), dx, dy); }\n",
-                ]));
-            }
-        }
-        text.push_str("return vec4f(1.0);\n}\n");
+        material_text(text);
         if let Some(motion) = a.motion.motion() {
             motion.borrow().text(text);
         }

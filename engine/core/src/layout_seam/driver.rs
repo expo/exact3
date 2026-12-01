@@ -47,6 +47,7 @@ impl LayoutRefusalKey {
     /// What the author does about the refusal.
     pub fn fix(self) -> &'static str {
         match self {
+            Self::GridTrackLimit => "limit the grid to 4,096 tracks per axis",
             Self::NamedFontBody => {
                 "give the text an explicit font size, or lay it out at the supported 16-point body"
             }

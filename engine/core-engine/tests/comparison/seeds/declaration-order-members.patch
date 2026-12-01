@@ -1,0 +1,10 @@
+--- a/engine/core-data/src/members.rs
++++ b/engine/core-data/src/members.rs
+@@ -366,7 +366,6 @@
+                 Err(reply) => prepared.members.push((index, reply)),
+             }
+         }
+-        sweeps::order(data, &mut edits, reads);
+         let mut issuing = Vec::new();
+         for (at, (family, edit)) in edits.iter_mut().enumerate() {
+             for old in edit.cancel.drain(..) {

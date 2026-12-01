@@ -84,6 +84,7 @@ pub struct CoreEngine<
 > {
     plan: &'p Plan,
     viewport: Constraints,
+    viewport_points: Option<[f32; 2]>,
     /// The host's body font, which the session's roots are styled at.
     body: BodyFont,
     links: Links,
@@ -300,6 +301,8 @@ where
             receiver: submit::Receiver::new(epoch.clone()),
             reply_epoch: (DATA && exact_core_plan::uses_data(plan, &admission.used))
                 .then_some(epoch),
+            viewport_points: (DATA && admission.used.contains_key("resource.exactViewport"))
+                .then_some([host.viewport.width, host.viewport.height]),
             viewport: constraints(host.viewport)
                 .ok_or("use a representable viewport and body font")?,
             body: body_font(host.viewport).ok_or("use a body font on the 1/64-point grid")?,
@@ -555,20 +558,34 @@ where
             return Verdict::AppRefused;
         };
         let body = body_font(viewport).expect("an admitted body font");
-        if next == self.viewport && body == self.body {
+        let points = [viewport.width, viewport.height];
+
+        if next == self.viewport
+            && body == self.body
+            && self.viewport_points.is_none_or(|old| points == old)
+        {
             return Verdict::Accepted;
         }
         if let Some(session) = &mut self.session {
-            let resized = session.resize_session(&self.sites.roots, next, body);
-            if let Err(e) = resized {
+            let resized = session.resize_sample(&self.sites.roots, next, body, points);
+            if let Err(error) = resized {
+                let exact_core_plan::ActionError::Core(e) = error else {
+                    return Verdict::AppRefused;
+                };
                 if let CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) = e
                 {
                     self.resize_refused = Some(key);
                 }
                 return Verdict::CommitRefused;
             }
+            // The host sample issues work outside an input turn. Its carrier queues are
+            // drained normally; the next action records only its own effects.
+            if DATA && self.viewport_points.is_some() {
+                self.work_events();
+            }
             self.publication.changed(false);
         }
+        self.viewport_points = self.viewport_points.map(|_| points);
         self.viewport = next;
         self.body = body;
         Verdict::Accepted
@@ -646,6 +663,7 @@ where
             .expect("kernel font column");
         inputs.measure = Some(self.measure.clone());
         inputs.body = self.body;
+        inputs.viewport_points = self.viewport_points;
         let opened = boot_linked::<DATA, SELECT>(
             self.plan,
             inputs,

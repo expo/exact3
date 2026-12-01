@@ -37,8 +37,8 @@ pub const DYNAMIC: Links = Links {
     routes: Some(ROUTES),
     regions: Some(KEYED_REGIONS),
     clips: Some(CLIPS),
-    data: Some(exact_core_plan::SOURCES),
-    fetches: Some(exact_core_fetch::FETCHES),
+    data: Some(&exact_core_plan::SOURCES.with_members().with_viewport()),
+    fetches: Some(exact_core_fetch::FAILURE_RECORDS),
     theme: Some(exact_core_plan::THEME),
     columns: Some(&exact_core_plan::COLUMNS),
 };
@@ -165,23 +165,40 @@ pub fn emit(p: &Plan) -> Result<String, String> {
     };
     let mut edges = BTreeSet::new();
     let styles = style_entries(p, &mut edges).unwrap_or_else(|| "None".into());
-    let data = if !exact_core_plan::uses_data(p, &admission.used) {
-        "None"
-    } else if !admission.used.contains_key("opcode.Send") {
-        "Some(exact_core_plan::READS)"
-    } else {
-        match (
-            admission.used.contains_key("send.sources"),
-            admission.used.contains_key("send.scheduled"),
-        ) {
-            (true, true) => "Some(exact_core_plan::SOURCES)",
-            (true, false) => "Some(exact_core_plan::CALL_SENDS)",
-            (false, true) => "Some(exact_core_plan::SCHEDULED_HTTP_SENDS)",
-            (false, false) => "Some(exact_core_plan::HTTP_SENDS)",
+    let mut data = "None".to_owned();
+    if exact_core_plan::uses_data(p, &admission.used) {
+        let link = if !admission.used.contains_key("opcode.Send") {
+            "READS"
+        } else {
+            match (
+                admission.used.contains_key("send.sources"),
+                admission.used.contains_key("send.scheduled"),
+            ) {
+                (true, true) => "SOURCES",
+                (true, false) => "CALL_SENDS",
+                (false, true) => "SCHEDULED_HTTP_SENDS",
+                (false, false) => "HTTP_SENDS",
+            }
+        };
+        let mut selectors = String::new();
+        if p.resources.iter().any(|r| r.each.len != 0) {
+            selectors.push_str(".with_members()");
         }
-    };
+        if admission.used.contains_key("resource.exactViewport") {
+            selectors.push_str(".with_viewport()");
+        }
+        data = if !selectors.is_empty() {
+            format!("Some(const {{ &exact_core_plan::{link}{selectors} }})")
+        } else {
+            format!("Some(exact_core_plan::{link})")
+        };
+    }
     let fetches = if p.fetches.is_empty() {
         "None"
+    } else if admission.used.contains_key("opcode.FailureMutation")
+        || admission.used.contains_key("opcode.FailureResource")
+    {
+        "Some(exact_core_fetch::FAILURE_RECORDS)"
     } else {
         "Some(exact_core_fetch::FETCHES)"
     };

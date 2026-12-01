@@ -452,6 +452,34 @@ fn open_selected_with_and_without_provenance(
     opened
 }
 
+/// A file of declarations alone takes the declaration check, not the full one: a row
+/// field its origin cannot hold is refused there too, beside the port's refusal.
+#[test]
+fn symbols_of_a_declaration_only_file_refuse_an_unheld_field_and_the_port() {
+    let sources = Sources::new("declared-only-field");
+    let path = sources.write(
+        "rows.contract",
+        "shape Note\n  id: string\n  tags: string[]\ncollection notes: Note key id origin\n  order (id)\n",
+    );
+    for (entry, symbols) in [
+        (
+            "symbols_json",
+            contract::symbols_json as fn(&Path, Option<&str>) -> _,
+        ),
+        ("editor_symbols_json", contract::editor_symbols_json),
+    ] {
+        let errors = symbols(&path, None)
+            .err()
+            .map_or_else(Vec::new, |p| p.errors);
+        let ids: Vec<&str> = errors.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["type-collection-field", "lower-collection-port"],
+            "{entry}"
+        );
+    }
+}
+
 struct Sources(std::path::PathBuf);
 
 impl Sources {

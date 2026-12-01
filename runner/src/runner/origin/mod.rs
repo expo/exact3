@@ -710,6 +710,53 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// The code units `action` runs, in the order it runs them: its `body`, then the
+    /// argument of each write marker in it, which no table of the plan names. Whatever an
+    /// action prepares before it runs reads these. An action with no marker, every action
+    /// of an ordinary source, runs its body alone.
+    #[inline(always)]
+    pub(super) fn action_units<'a>(
+        plan: &'a Plan,
+        data: &'a D,
+        action: ActionsId,
+        body: exact_plan::Code,
+    ) -> impl Iterator<Item = &'a [u8]> + 'a {
+        let marked = D::origin_hooks()
+            .and_then(|hooks| (hooks.state)(data))
+            .and_then(|state| Some((state, &state.markers.get(&action.0)?.1)));
+        let arguments = marked.into_iter().flat_map(move |(state, sites)| {
+            (sites.iter()).map(move |&at| plan.code(state.declaration.sites[at].argument))
+        });
+        std::iter::once(plan.code(body)).chain(arguments)
+    }
+
+    /// Every `measure` in the code units `action` runs ([`Self::action_units`]), answered
+    /// before it runs. An ordinary source's action runs its body alone, so it is answered
+    /// from the body as one unit: the source's type selects this, as it selects
+    /// [`Self::eval_action`]'s capture.
+    #[inline(always)]
+    pub(super) fn measure_ahead(
+        &mut self,
+        links: &crate::geometry::GeometryLinks,
+        action: ActionsId,
+        body: exact_plan::Code,
+    ) -> crate::geometry::Measured {
+        match D::origin_hooks() {
+            Some(_) => links.ahead_units(
+                &self.plan,
+                Self::action_units(&self.plan, &self.data, action, body),
+                &mut self.kernel,
+                &self.scrolled,
+            ),
+            None => links.ahead(
+                &self.plan,
+                self.plan.code(body),
+                &mut self.kernel,
+                &self.scrolled,
+            ),
+        }
+    }
+
     fn origin(&self) -> Option<&OriginState> {
         D::origin_hooks().and_then(|hooks| (hooks.state)(&self.data))
     }

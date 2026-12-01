@@ -10,6 +10,8 @@ mod actions;
 mod hostile;
 #[path = "replies/plans.rs"]
 mod plans;
+#[path = "replies/requests.rs"]
+mod requests;
 #[path = "replies/strict.rs"]
 mod strict;
 #[path = "replies/summed.rs"]
@@ -17,6 +19,7 @@ mod summed;
 
 #[derive(Clone, Debug)]
 enum Input {
+    Resize(Viewport),
     Open(&'static str),
     Press(&'static str),
     Type(&'static str, &'static str),
@@ -143,6 +146,7 @@ impl Release {
 
 #[derive(Debug, PartialEq)]
 enum Outcome {
+    Resize(Verdict),
     Open(Result<String, exact_location::Reason>),
     Press(Result<(Verdict, Verdict), String>),
     Delivery(Verdict),
@@ -191,6 +195,7 @@ impl<E: Engine + Deadlines> Carrier<E> {
 
     fn receipt(&mut self, input: &Input) -> Receipt {
         let outcome = match *input {
+            Input::Resize(viewport) => Outcome::Resize(self.host.engine.resize(viewport)),
             Input::Open(url) => {
                 Outcome::Open(self.host.engine.open(url).map_err(|refusal| refusal.reason))
             }
@@ -295,6 +300,12 @@ impl<E: Engine + Deadlines> Carrier<E> {
             if let Some(work) = incoming.remove(ticket) {
                 self.issued.push(work);
             }
+        }
+        // A host resize has no input turn. Its synchronous viewport can ask dependent
+        // resources before the host returns, in issuing order.
+        if matches!(outcome, Outcome::Resize(Verdict::Accepted)) {
+            self.issued
+                .extend(std::mem::take(&mut incoming).into_values());
         }
         assert!(
             incoming.is_empty(),
@@ -763,6 +774,9 @@ fn schedules(kind: plans::Kind) -> Vec<(&'static str, Vec<Input>)> {
 }
 
 fn extra_schedules(fixture: &plans::Fixture) -> Vec<(&'static str, Vec<Input>)> {
+    if let Some(schedules) = requests::authored_schedules(&fixture.name) {
+        return schedules;
+    }
     if fixture.name == "web-fixture/turn-shop/app" {
         use Input::{Press, Reply};
         let products = Answer::Bytes(br#"[{"id":0,"price":"4.50"}]"#);
@@ -936,6 +950,7 @@ fn run_schedule<E: Engine + Deadlines>(
     label: &str,
     steps: &[Input],
     current: impl Fn() -> Carrier<E>,
+    host: exact_core_engine::HostInputs,
     against_core: bool,
     seed: strict::Seed,
 ) -> Ran {
@@ -949,8 +964,8 @@ fn run_schedule<E: Engine + Deadlines>(
     }
     let mut right = current();
     let mut left = against_core.then(|| {
-        let (host, _) = hosts(&fixture.plan, false).unwrap();
-        Carrier::new(host, Calls::take_calls)
+        let engine = CoreEngine::new(&fixture.plan, 7, host).unwrap();
+        Carrier::new(Host::new(engine, &fixture.plan), Calls::take_calls)
     });
     let mut run = Run::default();
     let mut controller = Vec::new();
@@ -1038,6 +1053,13 @@ fn run_schedule<E: Engine + Deadlines>(
                 return;
             }
             Some((index, reply, replay)) => actual.deliver(index, reply, replay),
+            None if seed == strict::Seed::WiderViewport && matches!(input, Input::Resize(_)) => {
+                let Input::Resize(mut viewport) = *input else {
+                    unreachable!()
+                };
+                viewport.width += 1.;
+                actual.receipt(&Input::Resize(viewport))
+            }
             None => actual.receipt(input),
         };
         compare_as(&mut run, &step, seeding.receipt(receipt), expected, true);
@@ -1100,6 +1122,7 @@ fn run_named(
             label,
             steps,
             calling_carrier(fixture),
+            measured(),
             against_core,
             seed,
         )
@@ -1109,6 +1132,7 @@ fn run_named(
             label,
             steps,
             current_carrier(fixture),
+            measured(),
             against_core,
             seed,
         )

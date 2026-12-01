@@ -33,6 +33,10 @@ await mkdir(`${dist}/shared`, { recursive: true });
 await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', socketLamps ? 'sockets' : animated ? 'animated' : clusters ? 'cluster_pixels' : models ? 'models' : 'example', socketLamps ? 'the_carried_light_is_clustered_and_lights_pixels_under_the_hand' : animated ? 'the_arm_turns_on_a_device' : clusters ? 'room_picture' : models ? 'three_lit_models_draw_and_an_override_changes_only_its_instance' : 'the_example_is_its_kept_picture', ...((animated || socketLamps) ? ['--', '--ignored'] : [])], { [socketLamps ? 'SOCKET_LAMPS_RECORD' : animated ? 'ANIMATED_RECORD' : clusters ? 'CLUSTER_RECORD' : models ? 'MODEL_RECORD' : 'LIT3D_RECORD']: `${dist}/native.json` });
 if (models) await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', 'sampling', 'repeating_and_clamped_mip_edges_draw_together'], { MODEL_SAMPLING_RECORD: `${dist}/sampling.json` });
 if (models) await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', 'sampling', 'model_shader_addresses_each_axis_at_each_mip'], { MODEL_MIP_RECORD: `${dist}/model-mips.json` });
+if (models) {
+  await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', 'material_maps', 'five_pictures_match_the_processor'], { MODEL_MAPS_RECORD: dist });
+  await copyFile('game/3d/tests/material_maps/frame.hex', `${dist}/material-maps.hex`);
+}
 // Each page is the example's wasm as a delivery builds it: stable as is, and the
 // pinned nightly with the rebuilt library and panics that abort.
 const remaps = [[homedir(), '/home'], [resolve('.'), '/src']].map(([a, b]) => `--remap-path-prefix=${a}=${b}`);
@@ -81,12 +85,14 @@ for (const [name, cargo, rustc, more] of pages) {
   }
   if (models || animated) await run([process.execPath, 'game/scripts/optimizer.mjs', `${dist}/${name}.wasm`, `${dist}/${name}-optimized.wasm`]);
   if (models) {
-    const sampling = await cargoArtifact(['build', '--release', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--example', 'sampling_wasm', '--target', 'wasm32-unknown-unknown', ...cargo], { name: 'sampling_wasm', kind: 'example', extension: 'wasm' }, { env: {
-      ...more, CARGO_TARGET_DIR: target, CARGO_ENCODED_RUSTFLAGS: [...remaps, ...rustc].join('\x1f'),
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: 'z', CARGO_PROFILE_RELEASE_STRIP: 'debuginfo',
-    } });
-    await copyFile(sampling, `${dist}/sampling-${name}.wasm`);
-    await run([process.execPath, 'game/scripts/optimizer.mjs', `${dist}/sampling-${name}.wasm`, `${dist}/sampling-${name}-optimized.wasm`]);
+    for (const [example, file] of [['sampling_wasm', 'sampling'], ['material_maps_wasm', 'material-maps']]) {
+      const module = await cargoArtifact(['build', '--release', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--example', example, '--target', 'wasm32-unknown-unknown', ...cargo], { name: example, kind: 'example', extension: 'wasm' }, { env: {
+        ...more, MODEL_MAPS_ASSETS: `${dist}/material-maps.bin`, CARGO_TARGET_DIR: target, CARGO_ENCODED_RUSTFLAGS: [...remaps, ...rustc].join('\x1f'),
+        CARGO_PROFILE_RELEASE_OPT_LEVEL: 'z', CARGO_PROFILE_RELEASE_STRIP: 'debuginfo',
+      } });
+      await copyFile(module, `${dist}/${file}-${name}.wasm`);
+      await run([process.execPath, 'game/scripts/optimizer.mjs', `${dist}/${file}-${name}.wasm`, `${dist}/${file}-${name}-optimized.wasm`]);
+    }
   }
 }
 const ring = await cargoArtifact(['build', '--release', '--manifest-path', 'gpu/Cargo.toml', '-p', 'exact-gpu-ring-fixture', '--target', 'wasm32-unknown-unknown'], { name: 'exact_gpu_ring_fixture', kind: 'cdylib', extension: 'wasm' }, { env: { ...base, CARGO_TARGET_DIR: resolve('gpu/target/lit-ring'), CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: 'true' } });
@@ -143,6 +149,16 @@ export async function check(name) {
   if (${models}) {
     const sampled = await WebAssembly.instantiate(await (await fetch('./sampling-' + name + '.wasm')).arrayBuffer(), {});
     const { memory, sampling_frame } = sampled.instance.exports;
+    const material = await WebAssembly.instantiate(await (await fetch('./material-maps-' + name + '.wasm')).arrayBuffer(), {});
+    const mapped = material.instance.exports, start = mapped.material_maps_frame();
+    const length = new DataView(mapped.memory.buffer).getUint32(start, true);
+    const mapsFrame = new Uint8Array(mapped.memory.buffer, start + 4, length).slice();
+    const file = async path => new Uint8Array(await (await fetch(path)).arrayBuffer());
+    const [maps] = await drawn([mapsFrame]);
+    const difference = band(maps, await file('./material-maps.rgba'));
+    const pinned = band(maps, hex(await (await fetch('./material-maps.hex')).text()));
+    if (difference > 2 || pinned > 2 || hash(mapsFrame) !== hash(await file('./material-maps.frame'))) failures.push(name + ' five-picture glTF frame or pixels differ from native or the pin');
+    bands.push(difference); kept.push(pinned);
     const sampling = await (await fetch('./sampling.json')).json();
     for (const seed of [0, 1, 2, 3, 4, 5, 6]) {
       const at = sampling_frame(seed), view = new DataView(memory.buffer);

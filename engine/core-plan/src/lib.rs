@@ -19,8 +19,8 @@ pub use computed::{
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
-    Capability as WorkCapability, Due, Events as WorkEvents, Issued as IssuedCall, IssuedHttp,
-    Target as WorkTarget, TicketState,
+    Capability as WorkCapability, Due, Events as WorkEvents, Failure as WorkFailure,
+    Issued as IssuedCall, IssuedHttp, Target as WorkTarget, TicketState,
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 mod field;
@@ -36,7 +36,10 @@ pub use state::{
     MAX_CLOCK,
 };
 /// The source book and optional current-time scheduler named by a generated product.
+#[derive(Clone, Copy)]
 pub struct SourceLinks {
+    viewport: Option<exact_core_data::viewport::Project>,
+    members: bool,
     lower: exact_core_data::DataLink,
     sends: bool,
     calls: bool,
@@ -44,24 +47,50 @@ pub struct SourceLinks {
 }
 
 impl SourceLinks {
+    /// Select synchronous projection in the destination's field order.
+    pub const fn with_viewport(&self) -> Self {
+        Self {
+            viewport: Some(exact_core_data::viewport::project),
+            ..*self
+        }
+    }
+
+    /// Select member reconciliation only for a product that declares a family.
+    pub const fn with_members(&self) -> Self {
+        Self {
+            members: true,
+            lower: match (self.sends, self.calls) {
+                (false, _) => exact_core_data::MEMBER_READS,
+                (true, true) => exact_core_data::MEMBER_SOURCES,
+                (true, false) => exact_core_data::MEMBER_HTTP_SENDS,
+            },
+            ..*self
+        }
+    }
     pub const fn has_schedule(&self) -> bool {
         self.schedule
     }
 }
 
 pub const READS: &SourceLinks = &SourceLinks {
+    viewport: None,
+    members: false,
     lower: exact_core_data::READS,
     sends: false,
     calls: false,
     schedule: false,
 };
 pub const CALL_SENDS: &SourceLinks = &SourceLinks {
+    viewport: None,
+    members: false,
     lower: exact_core_data::SOURCES,
     sends: true,
     calls: true,
     schedule: false,
 };
 pub const HTTP_SENDS: &SourceLinks = &SourceLinks {
+    viewport: None,
+    members: false,
     lower: exact_core_data::HTTP_SENDS,
     sends: true,
     calls: false,
@@ -202,6 +231,16 @@ pub struct RegionLinks {
         Option<&'static StyleUnit>,
         Option<&'static ColumnLink>,
     ) -> Result<Box<dyn std::any::Any>, String>,
+    pub attach:
+        fn(&mut exact_core::Turn<'_>, exact_core::SlotId) -> Result<(), exact_core::CoreFault>,
+    pub reconcile: fn(
+        &mut exact_core::Turn<'_>,
+        exact_core::SlotId,
+        Vec<exact_core::keyed::tree::Node<exact_plan::Value>>,
+        &exact_core::keyed::instances::Instances<exact_plan::Value>,
+        &mut exact_core::keyed::instances::Instances<exact_plan::Value>,
+        &Repeated<'_>,
+    ) -> Result<(), exact_core::CoreFault>,
     pub render: RegionRender,
     /// Kept rows, selected for a plan with a keyed region only: a product whose regions
     /// are all conditional links and runs none of their code.
@@ -260,6 +299,18 @@ pub type RegionRender = fn(
     exact_core_eval::Trap,
 >;
 pub const REGIONS: RegionLinks = RegionLinks {
+    attach: exact_core::keyed::tree::attach,
+    reconcile: |turn, parent, rows, old, live, publish| {
+        exact_core::keyed::tree::reconcile(
+            turn,
+            parent,
+            rows,
+            old,
+            live,
+            exact_plan::Value::text,
+            publish,
+        )
+    },
     shape: |p, styles, columns| regions::shape(p, styles, columns).map(drop),
     interval: exact_core_regions::template::interval,
     lower: |p, body, styles, columns| {
@@ -446,9 +497,16 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
     }
     let mut a = Admission::default();
     let sources = DATA.then(|| Sources::new(p));
+    let viewport = links.data.and_then(|data| data.viewport);
     let mut mapped = |key: String, n| {
-        let supported =
-            lookup(&key).is_some() || (DATA && support::MUTATION_WORK.contains(&key.as_str()));
+        let supported = lookup(&key).is_some()
+            || (DATA && support::MUTATION_WORK.contains(&key.as_str()))
+            || (DATA
+                && viewport.is_some()
+                && matches!(
+                    key.as_str(),
+                    "resource.exactViewport" | "completion.exactViewport"
+                ));
         a.count(key, n, supported);
     };
     if (!DATA || links.data.is_none()) && needs_data(p) {
@@ -473,9 +531,28 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
         // source, or a type too deep or too large for its stand-in, is refused here.
         for r in &p.resources {
             let signature = p.sources.iter().find(|s| s.name == r.source);
-            // A per-row resource's arity is the row's; its own key refuses it.
-            let arity = |s: &exact_plan::SourcesRow| r.each.len != 0 || s.params.len == r.args.len;
-            if signature.is_some_and(|s| s.ty != r.ty || !arity(s)) {
+            if r.each.len != 0 && !links.data.is_some_and(|link| link.members) {
+                mapped("resources.members-unlinked".into(), 1);
+            }
+            // A member settles the element type. The aggregate itself asks nothing.
+            let answer = if r.each.len == 0 {
+                Some(r.ty)
+            } else {
+                p.type_(r.ty).elem
+            };
+            let sampled = viewport.is_some() && p.str(r.source) == "exactViewport";
+            if sampled
+                && (r.args.len != 0
+                    || r.each.len != 0
+                    || viewport
+                        .and_then(|project| project(p, r.ty, [0.; 2]))
+                        .is_none())
+            {
+                mapped("resources.viewport-fields".into(), 1);
+            }
+            if signature
+                .is_some_and(|s| (!sampled && Some(s.ty) != answer) || s.params.len != r.args.len)
+            {
                 mapped("resources.signature".into(), 1);
             }
             if !exact_core_data::stand_in_fits(p, r.ty) {
@@ -651,7 +728,10 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
         let alias = state::direct(p.code(row.body), Opcode::LoadSlot).map(SlotsId);
         if row.unsettled && row.owner.is_none() {
             scan.walk(p.code(row.body), |i| {
-                if matches!(i.op, Opcode::LoadItem | Opcode::LoadIndex) {
+                if matches!(
+                    i.op,
+                    Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound
+                ) {
                     mapped("derives.computed-or-scoped".into(), 1);
                 }
             });
@@ -661,7 +741,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
             }
         }
     }
-    if code::derive_order::<DATA>(p).is_err() {
+    if code::derive_order::<DATA>(p, false).is_err() {
         mapped("derives.cycle".into(), 1);
     }
     if !p.regions.is_empty() {
@@ -1076,6 +1156,14 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
     if let Some(columns) = links.selected_columns::<SELECT>() {
         (columns.admit)(p, &mut a);
     }
+    if DATA
+        && !p.fetches.is_empty()
+        && (a.used.contains_key("opcode.FailureMutation")
+            || a.used.contains_key("opcode.FailureResource"))
+        && links.fetches.is_some_and(|fetch| fetch.failure.is_none())
+    {
+        a.count("fetches.failure-unlinked".into(), 1, false);
+    }
     if (SELECT & STATEFUL == 0 || links.product.is_some()) && needs_session(p, &a.used) {
         if SELECT & STATEFUL == 0 {
             a.count("evaluator.unlinked".into(), 1, false);
@@ -1171,7 +1259,7 @@ const DYNAMIC: Links = Links {
     routes: Some(ROUTES),
     regions: Some(KEYED_REGIONS),
     clips: Some(CLIPS),
-    data: Some(SOURCES),
+    data: Some(&SOURCES.with_members().with_viewport()),
     fetches: None,
     theme: Some(THEME),
     columns: Some(&COLUMNS),

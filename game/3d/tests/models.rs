@@ -319,3 +319,15 @@ fn host_allocation_census() {
     }
     std::hint::black_box((&sim, &view, &renderer));
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn recolouring_the_absent_pools_preserves_both_base_only_pictures() {
+    let mut frames = model_scene::frames();
+    let expected = device::draw(&mut device::device().unwrap(), &frames);
+    device::recolour_placeholders(&mut frames[0], 5);
+    assert_eq!(
+        device::draw(&mut device::device().unwrap(), &frames),
+        expected
+    );
+}

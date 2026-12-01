@@ -476,3 +476,8 @@ impl Session {
         self.staged as u32
     }
 }
+
+/// The scenario crate, for the proof's hooks alone (`proof_exports!`).
+#[cfg(exact_architecture)]
+#[doc(hidden)]
+pub use exact_game_scenario as scenario;

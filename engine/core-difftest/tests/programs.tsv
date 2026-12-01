@@ -2,7 +2,7 @@ family	equal	unit	differs	unverified	refused
 arithmetic	2	0	0	0	0
 controls	4	0	0	0	0
 corpus/actions	26	0	0	0	19
-corpus/components	8	0	0	0	40
+corpus/components	9	0	0	0	39
 corpus/counter.contract	1	0	0	0	0
 corpus/derives	4	0	0	0	1
 corpus/edge	17	0	2	0	36
@@ -15,11 +15,11 @@ corpus/localized-formats-at	0	0	0	0	1
 corpus/logic	8	0	0	0	3
 corpus/mutations	7	0	0	0	10
 corpus/numbers	15	0	0	0	14
-corpus/options	8	0	0	0	3
+corpus/options	11	0	0	0	0
 corpus/persist	0	0	0	0	4
 corpus/properties	12	0	0	0	9
 corpus/records	12	0	0	0	0
-corpus/resources	8	0	0	0	8
+corpus/resources	10	0	0	0	6
 corpus/routes	23	0	0	1	8
 corpus/rows	3	0	0	0	15
 corpus/shell	3	0	1	0	0
@@ -27,7 +27,7 @@ corpus/text	32	0	0	0	3
 corpus/timers	4	0	0	0	32
 corpus/trace	1	0	0	0	3
 corpus/typescript	0	0	14	0	192
-corpus/views	5	0	0	0	11
+corpus/views	6	0	0	0	10
 departures	2	0	2	1	0
 events	2	0	0	0	0
 expression	2	0	0	0	0
@@ -88,7 +88,7 @@ case	corpus/components	"corpus/components/child-derive-nonfinite.contract: child
 case	corpus/components	"corpus/components/curried-capture.contract: a non-finite curried argument refuses no action"	refused	slots.late
 case	corpus/components	"corpus/components/deep-derive.contract: deep"	equal
 case	corpus/components	"corpus/components/derive-fn.contract: derive values leave function calls intact"	refused	slots.late
-case	corpus/components	"corpus/components/derive-view-shadow.contract: a child derive keeps its defining scope under view binders"	refused	opcode.LoadBound
+case	corpus/components	"corpus/components/derive-view-shadow.contract: a child derive keeps its defining scope under view binders"	refused	slots.late
 case	corpus/components	"corpus/components/device-facts.contract: child device facts share declarations and preserve function calls"	refused	completion.exactPage
 case	corpus/components	"corpus/components/fill-per-row.contract: each row's fill counts alone"	refused	opcode.Ge
 case	corpus/components	"corpus/components/fill-state-when.contract: hiding the slot's arm resets the fill's child"	refused	slots.late
@@ -108,7 +108,7 @@ case	corpus/components	"corpus/components/prop-sharing-refused.contract: a share
 case	corpus/components	"corpus/components/prop-sharing.contract: sharing preserves lazy expressions and event-time reads"	refused	opcode.Ge
 case	corpus/components	"corpus/components/props.contract: props follow"	equal
 case	corpus/components	"corpus/components/provide-inject.contract: provided values"	equal
-case	corpus/components	"corpus/components/provide-view-shadow.contract: a provided value keeps its defining scope under root view binders"	refused	opcode.LoadBound
+case	corpus/components	"corpus/components/provide-view-shadow.contract: a provided value keeps its defining scope under root view binders"	equal
 case	corpus/components	"corpus/components/slot-in-rows.contract: fills per row"	refused	opcode.Ge
 case	corpus/components	"corpus/components/state-fn.contract: state values leave function calls intact"	refused	slots.late
 case	corpus/components	"corpus/components/tab-eligibility.contract: literal panels defer across components and fills, stopping at a route"	refused	layout.positioned-paint-order
@@ -288,15 +288,15 @@ case	corpus/numbers	"corpus/numbers/sin-cos-sum.contract: zeros, nonfinite argum
 case	corpus/numbers	"corpus/numbers/sin-cos-sum.contract: argument reduction and updates"	equal
 case	corpus/options	"corpus/options/compare.contract: none none"	equal
 case	corpus/options	"corpus/options/compare.contract: some vs none"	equal
-case	corpus/options	"corpus/options/first-match.contract: first"	refused	opcode.LoadBound
+case	corpus/options	"corpus/options/first-match.contract: first"	equal
 case	corpus/options	"corpus/options/match-expr.contract: none"	equal
 case	corpus/options	"corpus/options/match-expr.contract: some"	equal
 case	corpus/options	"corpus/options/match-stmt.contract: save with nothing"	equal
 case	corpus/options	"corpus/options/match-stmt.contract: save a draft"	equal
 case	corpus/options	"corpus/options/match-stmt.contract: counter option"	equal
 case	corpus/options	"corpus/options/match-stmt.contract: nested none"	equal
-case	corpus/options	"corpus/options/match-view.contract: none arm"	refused	opcode.LoadBound
-case	corpus/options	"corpus/options/match-view.contract: some arm"	refused	opcode.LoadBound
+case	corpus/options	"corpus/options/match-view.contract: none arm"	equal
+case	corpus/options	"corpus/options/match-view.contract: some arm"	equal
 case	corpus/persist	"corpus/persist/settings.contract: the store follows the state"	refused	slots.persist
 case	corpus/persist	"corpus/persist/settings.contract: the store follows the state (stored)"	refused	slots.persist
 case	corpus/persist	"corpus/persist/settings.contract: a refused commit keeps nothing"	refused	slots.persist
@@ -335,7 +335,7 @@ case	corpus/records	"corpus/records/observation-paths.contract: field waits afte
 case	corpus/records	"corpus/records/option-fields.contract: options in records"	equal
 case	corpus/records	"corpus/records/option-fields.contract: option of record"	equal
 case	corpus/resources	"corpus/resources/current.contract: current after each ask"	refused	opcode.CurrentResource
-case	corpus/resources	"corpus/resources/each.contract: each element"	refused	resources.each
+case	corpus/resources	"corpus/resources/each.contract: each element"	equal
 case	corpus/resources	"corpus/resources/gate-status-count-first.contract: status dependency settles at boot"	equal
 case	corpus/resources	"corpus/resources/gate-status-count-first.contract: status dependency settles when the gate opens"	equal
 case	corpus/resources	"corpus/resources/gate-status-more-first.contract: status dependency settles at boot"	equal
@@ -345,7 +345,7 @@ case	corpus/resources	"corpus/resources/gate.contract: wake with new arguments"	
 case	corpus/resources	"corpus/resources/module-unanswered.contract: an unanswered read is no fact"	refused	completion.modules.live
 case	corpus/resources	"corpus/resources/module.contract: the module's status holds through a re-asked source"	refused	completion.modules.live
 case	corpus/resources	"corpus/resources/nonfinite-args.contract: non-finite arguments refuse and signed zeros cross"	equal
-case	corpus/resources	"corpus/resources/pending-failed.contract: never pending"	refused	opcode.FailureResource
+case	corpus/resources	"corpus/resources/pending-failed.contract: never pending"	equal
 case	corpus/resources	"corpus/resources/primitive.contract: requery on change"	equal
 case	corpus/resources	"corpus/resources/record-args.contract: args"	equal
 case	corpus/resources	"corpus/resources/resource-in-rows.contract: renders"	equal
@@ -695,7 +695,7 @@ case	corpus/views	"corpus/views/delete-row-contexts.contract: authored and class
 case	corpus/views	"corpus/views/delete-row-contexts.contract: delete outside an admitted row generates no button"	refused	layout.positioned-paint-order
 case	corpus/views	"corpus/views/delete-rows.contract: a row's delete button runs its action and respects its lock"	refused	layout.positioned-paint-order
 case	corpus/views	"corpus/views/each-empty.contract: empty each"	equal
-case	corpus/views	"corpus/views/nested-regions.contract: regions"	refused	opcode.LoadBound
+case	corpus/views	"corpus/views/nested-regions.contract: regions"	equal
 case	corpus/views	"corpus/views/press-on-child.contract: direct dispatch to a label has no press handler"	equal
 case	corpus/views	"corpus/views/testid-dynamic.contract: duplicate testId goes to the first"	equal
 case	corpus/views	"corpus/views/testid-dynamic.contract: after flip"	equal

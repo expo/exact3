@@ -1,7 +1,9 @@
 #![allow(clippy::field_reassign_with_default)]
 //! Kernel publication only: manual paragraph completion, no host/worker claim.
 mod alert;
+mod judge;
 mod live_time;
+mod proposed;
 mod support;
 mod top_layer;
 use exact_kernel::{region::RegionProfile, *};

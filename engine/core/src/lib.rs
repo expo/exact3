@@ -565,6 +565,7 @@ impl CoreSession {
             });
             let new = self.nodes.get(id).map(|(text, properties)| TextNode {
                 properties: properties.clone(),
+                mount_generation: self.arena.mount(id),
                 id,
                 text: text.clone(),
                 layout,
@@ -926,6 +927,12 @@ impl CoreSession {
         self.scratch.text_memos.push(text.clone());
         Ok(text)
     }
+    fn unmount_node(&mut self, id: SlotId) -> Result<(), CoreFault> {
+        self.end_bindings(id)?;
+        self.detach_order(id)?;
+        self.layout
+            .unmount(id, &mut self.scratch.journal, &mut self.layout_links.driver)
+    }
     fn stage(&mut self, write: Write) -> Result<(), CoreFault> {
         match &write {
             Write::Set(id, text) => self.layout.set_text(
@@ -934,15 +941,7 @@ impl CoreSession {
                 &mut self.scratch.journal,
                 &mut self.layout_links.driver,
             )?,
-            Write::Remove(id) => {
-                self.end_bindings(*id)?;
-                self.detach_order(*id)?;
-                self.layout.unmount(
-                    *id,
-                    &mut self.scratch.journal,
-                    &mut self.layout_links.driver,
-                )?
-            }
+            Write::Remove(id) => self.unmount_node(*id)?,
             Write::Create(..) | Write::Property(..) => {}
         }
         self.scratch.writes.try_reserve(1)?;

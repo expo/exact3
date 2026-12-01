@@ -145,6 +145,104 @@ fn recorded_delta(
     read(&kernel) - kept
 }
 
+/// The earlier difference must still name a source field with the same
+/// value. A field that was equal or within its recording unit proves no repair.
+fn prior_source_edge<'a>(
+    difference: &'a str,
+    expected: &super::Expected,
+) -> Option<(u32, &'a str, f64, f64)> {
+    let edge = difference
+        .split_once(" #")
+        .map_or(difference, |(_, edge)| edge);
+    let (id, rest) = edge.trim_start_matches('#').split_once(' ')?;
+    let id: u32 = id.parse().ok()?;
+    let (field, values) = rest.split_once(" expected ")?;
+    let axis = super::agreements::EDGES
+        .iter()
+        .position(|f| f.name() == field)?;
+    let (wanted, previous) = values.split_once(" got ")?;
+    let (wanted, previous): (f64, f64) = (wanted.parse().ok()?, previous.parse().ok()?);
+    let current = expected.iter().find(|(node, _)| *node == id)?.1[axis]?;
+    (current == wanted
+        && previous as f32 != wanted as f32
+        && !super::ComparisonRule::recording_unit(previous, wanted))
+    .then_some((id, field, wanted, previous))
+}
+
+fn repaired_partial(case: &corpus::RecordedCase, difference: &str) -> bool {
+    let Some((id, field, _, _)) = prior_source_edge(difference, &case.expected) else {
+        return false;
+    };
+    let mut fields = super::agreements::Fields::default();
+    matches!(
+        engine::fixture_fields(case, 0., None, &mut fields),
+        super::Outcome::Partial(_)
+    ) && fields.contains(id, 0, field)
+}
+
+fn repaired_hidden_origin(
+    browser: &mut attribution::Browser,
+    drawn: &attribution::Drawn,
+    solved: &engine::Solved,
+    difference: &str,
+) -> bool {
+    let Some((id, field @ ("x" | "y"), wanted, previous)) =
+        prior_source_edge(difference, &drawn.expected)
+    else {
+        return false;
+    };
+    let Some(current) = solved.field(id, field) else {
+        return false;
+    };
+    if current as f32 != wanted as f32 && !super::ComparisonRule::recording_unit(current, wanted) {
+        return false;
+    }
+    let Some(parent) = drawn
+        .case
+        .nodes
+        .iter()
+        .find(|n| n.id == id)
+        .and_then(|n| n.parent)
+    else {
+        return false;
+    };
+    let pages = browser.measure(std::slice::from_ref(&drawn.page)).unwrap();
+    let page = &pages[0];
+    let axis = usize::from(field == "y");
+    page.get(&id).is_some_and(|b| b.rects == 0)
+        && page
+            .get(&parent)
+            .and_then(|b| b.frame)
+            .is_some_and(|r| r[axis] == previous)
+        && super::document::check(&drawn.case, page).is_empty()
+        && attribution::attribute_one(drawn, page)
+            .browser_solver
+            .is_empty()
+}
+
+#[test]
+fn a_partial_can_clear_only_a_recorded_and_repaired_field() {
+    let source = corpus::inventory().into_iter().find(|entry| entry.id ==
+        "browser_flex.rs/173/display:grid;grid-template-rows:200px;align-items:end;width:100px;height:100px").unwrap();
+    let corpus::Input::Rust(row) = source.input else {
+        unreachable!()
+    };
+    let case = corpus::rust_case(&row);
+    assert!(repaired_partial(
+        &case,
+        "#1 content-width expected 100 got 200"
+    ));
+    assert!(!repaired_partial(
+        &case,
+        "#1 content-width expected 200 got 100"
+    ));
+    assert!(!repaired_partial(&case, "#1 width expected 100 got 200"));
+    assert!(!repaired_partial(
+        &case,
+        "#1 content-width expected 100 got 100"
+    ));
+}
+
 #[test]
 #[ignore = "replays the recording-only cases against their unclamped controls"]
 fn every_recording_comparison_has_a_line_removed_at_its_difference() {
@@ -178,8 +276,14 @@ fn every_recording_comparison_has_a_line_removed_at_its_difference() {
         {
             let difference = old.split_once('\t').unwrap().1;
             let entry = entries.iter().find(|e| e.id == id).unwrap();
+            let prior_difference = old.starts_with("differs\t");
             let verified = match &entry.input {
-                corpus::Input::Fixture(row, variant) if entry.file == "browser_columns.tsv" => {
+                corpus::Input::Rust(row) if class == "partial" && prior_difference => {
+                    repaired_partial(&corpus::rust_case(row), difference)
+                }
+                corpus::Input::Fixture(row, variant)
+                    if class == "unsupported" && entry.file == "browser_columns.tsv" =>
+                {
                     let c = corpus::fixture(&entry.file, row, *variant);
                     c.columns
                         .as_ref()
@@ -187,7 +291,7 @@ fn every_recording_comparison_has_a_line_removed_at_its_difference() {
                         && matches!(engine::solved(&c), Err(super::Outcome::Unsupported(reason))
                             if reason == "anonymous flex paragraph across a column break")
                 }
-                corpus::Input::Generated(f, seed, rounds, baseline) => {
+                corpus::Input::Generated(f, seed, rounds, baseline) if class == "unsupported" => {
                     let turn = attribution::difference_turn(difference).unwrap();
                     let drawn = attribution::draw(id, (f, *seed, *rounds, *baseline), turn, None);
                     let browser =
@@ -212,13 +316,17 @@ fn every_recording_comparison_has_a_line_removed_at_its_difference() {
                                 )
                             }
                         }
-                        Ok(_) => super::columns::confirmed_division(browser, drawn),
+                        Ok(solved) => {
+                            prior_difference
+                                && repaired_hidden_origin(browser, &drawn, &solved, difference)
+                                || super::columns::confirmed_division(browser, drawn)
+                        }
                         _ => false,
                     }
                 }
                 _ => false,
             };
-            if class != "unsupported" || !verified {
+            if !verified {
                 failures += 1;
                 println!("{id} lost its browser verdict: {old} to {class}");
             }

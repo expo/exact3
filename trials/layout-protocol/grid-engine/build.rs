@@ -41,11 +41,6 @@ fn add_grid_hooks(path: &Path, source: String) -> String {
         })
     };
     match path {
-        p if p == Path::new("src/lib.rs") => {
-            let anchor = "pub mod compute;";
-            hook(anchor, anchor);
-            source[source.find(anchor).unwrap()..].to_owned()
-        }
         p if p == Path::new("src/tree/traits.rs") => hook(
             "    /// Set the node's unrounded layout\n    fn set_unrounded_layout(&mut self, node_id: NodeId, layout: &Layout);",
             r#"    /// Trial hook before a baseline's dry child layout.

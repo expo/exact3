@@ -173,7 +173,7 @@ impl<D: DataSource> Runner<D> {
             return self.update_tree_in(settled, update);
         }
         let prior_batch = self.batch;
-        self.turn = Some(self.spare_turn.take().unwrap_or_default());
+        self.turn = Some(self.open_turn());
         let result = self.update_tree_in(settled, update);
         let turn = self.turn.take().expect("opened");
         self.end_turn(turn, result.is_ok() || self.batch != prior_batch);
@@ -306,6 +306,10 @@ impl<D: DataSource> Runner<D> {
             ops.extend(cleanup);
         }
         if let Err(error) = self.release_held_edges() {
+            abort(self, live_undos, saved_reorder, saved_shown);
+            return Err(error);
+        }
+        if let Err(error) = self.check_tree(self.tree_check_for(&ops), &[], &ops) {
             abort(self, live_undos, saved_reorder, saved_shown);
             return Err(error);
         }

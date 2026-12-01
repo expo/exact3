@@ -71,6 +71,38 @@ pub fn collection_count_error<'a>(
     ))
 }
 
+/// Each field of an origin collection's row shape that the origin cannot
+/// hold, refused at its declaration. A row holds strings, numbers and bools
+/// in this slice; a string enum and an `Id` are carried as one of them.
+pub(super) fn unheld_fields(file: &File, shapes: &Shapes) -> Vec<TypeError> {
+    let mut refused = Vec::new();
+    for decl in file.collections() {
+        let Some(shape) = file.shapes.iter().find(|s| s.name == decl.shape) else {
+            continue;
+        };
+        for field in &shape.fields {
+            let Some((_, ty)) = shapes.field(&shape.name, &field.name) else {
+                continue;
+            };
+            if matches!(
+                ty,
+                Ty::String | Ty::Number | Ty::Bool | Ty::Enum(_) | Ty::Id(..)
+            ) {
+                continue;
+            }
+            refused.push(TypeError {
+                id: "type-collection-field",
+                message: format!(
+                    "field `{}` of shape `{}` is `{ty}`, which collection `{}` (at {}) cannot hold: an origin's row holds a string, number or bool in each field, so make `{}` one of these",
+                    field.name, shape.name, decl.name, decl.span, field.name
+                ),
+                span: field.span,
+            });
+        }
+    }
+    refused
+}
+
 pub(super) fn declare(file: &File, shapes: &Shapes) -> Result<Option<Box<Collections>>, TypeError> {
     let mut writes = file.names.collection_writes().peekable();
     if file.collections().is_empty() && writes.peek().is_none() {

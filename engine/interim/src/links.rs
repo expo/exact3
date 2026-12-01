@@ -196,6 +196,26 @@ impl CheckedRouterRequest for RouterSelection {
     }
 }
 
+impl Links {
+    /// The links `units` needs, reading every code unit it runs: a collection plan's
+    /// write arguments too ([`exact_runner::uses::Units`]).
+    pub fn required_units(units: &(impl exact_runner::uses::Units + ?Sized)) -> Self {
+        Self::from(RunnerLinks::required_units(units))
+    }
+
+    /// Refuse each capability a code unit of `plan` needs that these links do not hold, by
+    /// the refusal construction gives an ordinary plan. A selected router stands for the
+    /// runner's, which construction resolves from it.
+    pub fn check(&self, plan: &(impl exact_runner::uses::Units + ?Sized)) -> Result<(), String> {
+        let router = self.router.and(RunnerLinks::ALL.router);
+        RunnerLinks {
+            router,
+            ..self.runner
+        }
+        .check_units(plan)
+    }
+}
+
 #[cfg(test)]
 #[path = "links_tests.rs"]
 mod tests;

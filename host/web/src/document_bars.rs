@@ -6,14 +6,26 @@
 //! instead ([`site_header`]), so it is drawn as written before then too.
 
 use super::Source;
-use exact_kernel::{NodeFacts, PropId, SortedMap, SortedSet, ViewId};
+use exact_kernel::{NodeFacts, PropId, SortedMap, SortedSet, StyleId, ViewId, Visibility};
 use exact_plan::EventKind;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 /// The page's nodes and which hear `press`, as the kernel's header rule reads
-/// a tree ([`exact_kernel::bars::Tree`]).
+/// a tree ([`exact_kernel::bars::Tree`]), with each node's effective
+/// `visibility` as the rule reaches it from the route: one the page does not
+/// show is unshown (`fact::HIDDEN`), as `NodeRef::bar_facts` says of it.
 struct BarTree<'t, S: Source> {
     src: &'t S,
     handlers: &'t SortedMap<ViewId, Vec<EventKind>>,
+    seen: RefCell<BTreeMap<ViewId, Visibility>>,
+}
+
+/// `id`'s effective `visibility`: its own where it sets one, else `inherited`.
+pub(super) fn visibility<S: Source>(src: &S, id: ViewId, inherited: Visibility) -> Visibility {
+    src.facts(id)
+        .filter(|n| n.style.mask.has(StyleId::Visibility))
+        .map_or(inherited, |n| n.style.visibility)
 }
 
 impl<S: Source> exact_kernel::bars::Tree for BarTree<'_, S> {
@@ -21,6 +33,12 @@ impl<S: Source> exact_kernel::bars::Tree for BarTree<'_, S> {
     fn facts(&self, id: ViewId) -> u32 {
         let Some(node) = self.src.facts(id) else {
             return 0;
+        };
+        let unseen = (self.seen.borrow().get(&id)).is_some_and(|v| *v != Visibility::Visible);
+        let unseen = if unseen {
+            exact_kernel::bars::fact::HIDDEN
+        } else {
+            0
         };
         let props = node.props;
         let press = self
@@ -57,21 +75,35 @@ impl<S: Source> exact_kernel::bars::Tree for BarTree<'_, S> {
                         && !is(PropId::Popovertargetaction, &["hide"])
                 }
             };
-        exact_kernel::bars::fact::of(&node, press, opens, None)
+        exact_kernel::bars::fact::of(&node, press, opens, None) | unseen
     }
     fn children(&self, id: ViewId) -> Vec<ViewId> {
-        self.src.children(id).into_owned()
+        let children = self.src.children(id).into_owned();
+        let mut seen = self.seen.borrow_mut();
+        let parent = seen.get(&id).copied().unwrap_or(Visibility::Visible);
+        for &child in &children {
+            seen.insert(child, visibility(self.src, child, parent));
+        }
+        children
     }
 }
 
 /// The header iOS makes `route`'s bar of, if any, unless it is a site's
-/// ([`site_header`]), which the web draws as written.
+/// ([`site_header`]), which the web draws as written. `inherited` is the
+/// effective `visibility` of the route's parent.
 pub(super) fn bar_header<S: Source>(
     src: &S,
     handlers: &SortedMap<ViewId, Vec<EventKind>>,
     route: ViewId,
+    inherited: Visibility,
 ) -> Option<ViewId> {
-    exact_kernel::bars::header_bar(&BarTree { src, handlers }, route, false)
+    let seen = BTreeMap::from([(route, visibility(src, route, inherited))]);
+    let tree = BarTree {
+        src,
+        handlers,
+        seen: RefCell::new(seen),
+    };
+    exact_kernel::bars::header_bar(&tree, route, false)
         .map(|shape| shape.header)
         .filter(|header| !site_header(src, *header))
 }
@@ -86,6 +118,7 @@ pub(super) fn site_header<S: Source>(src: &S, header: ViewId) -> bool {
         &BarTree {
             src,
             handlers: &SortedMap::new(),
+            seen: Default::default(),
         },
         header,
     )
@@ -112,3 +145,7 @@ pub(super) fn mark_sites<S: Source>(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "document_bars_tests.rs"]
+mod tests;

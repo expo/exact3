@@ -266,6 +266,10 @@ pub struct Shapes {
     pub(crate) id_prints: Arc<std::sync::Mutex<std::collections::BTreeSet<Span>>>,
     track_list_maxima: bool,
     collections: Option<Box<collections::Collections>>,
+    /// Declarations refused without stopping the check: each field of an origin
+    /// collection's row the origin cannot hold. A full check reports them with its own;
+    /// a reader of the declarations alone reports them as its refusals.
+    pub refused: Vec<TypeError>,
 }
 
 impl Shapes {
@@ -1109,6 +1113,7 @@ pub fn check_declarations(
         shapes.bounded(&Ty::TaggedEnum(decl.name.clone()), decl.span)?;
     }
     shapes.collections = collections::declare(file, &shapes)?;
+    shapes.refused = collections::unheld_fields(file, &shapes);
     // `fn`s (LLP 1017 P5): signatures first, then each body in a scope of
     // its parameters only — pure by construction — against the declared
     // result; a cycle through calls is refused, since a body is expanded
@@ -1236,6 +1241,9 @@ fn check_with_sites(
         ..ComponentTypes::default()
     });
     let mut sink = Sink::default();
+    for refusal in std::mem::take(&mut types.shapes.refused) {
+        sink.push(refusal);
+    }
     for a in &ambiguous {
         sink.push(TypeError {
             id: contract_syntax::inline::calls::Ambiguous::ID,
@@ -1270,7 +1278,10 @@ fn check_with_sites(
         });
     }
     if let Some(collections) = &types.shapes.collections {
-        collections::check_placements(collections, &expanded, file).map_err(|e| vec![e])?;
+        if let Err(e) = collections::check_placements(collections, &expanded, file) {
+            sink.push(e);
+            return Err(sink.errors);
+        }
     }
     sink.surfaces = capture_sites.then(BTreeMap::new);
     let independent = check_root(file, &mut types, &expanded, &mut sink);

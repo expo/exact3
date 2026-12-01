@@ -47,8 +47,11 @@ impl Platform for Measurer {
 /// The comparison's host inputs: the viewport, the measurer both engines receive and the
 /// column the current engine shows.
 fn measured() -> exact_core_engine::HostInputs {
+    measured_at(VIEWPORT)
+}
+fn measured_at(viewport: Viewport) -> exact_core_engine::HostInputs {
     exact_core_engine::HostInputs {
-        viewport: VIEWPORT,
+        viewport,
         platform: Box::new(SizeOnly(Measurer)),
         column: exact_kernel::style::metrics::column(),
     }
@@ -534,11 +537,22 @@ fn live_against_cold(source: &str, state: &str) -> Option<String> {
 /// value into its authored row. Its host holds the revisions that publisher gives it and
 /// nothing else.
 fn reference_host(plan: &Plan) -> Result<Host<Interim>, String> {
+    reference_host_at(plan, VIEWPORT)
+}
+
+fn reference_host_at(plan: &Plan, viewport: Viewport) -> Result<Host<Interim>, String> {
+    reference_measured(plan, viewport, Box::new(Measurer))
+}
+fn reference_measured(
+    plan: &Plan,
+    viewport: Viewport,
+    platform: Box<dyn Platform>,
+) -> Result<Host<Interim>, String> {
     let links = exact_engine_interim::Linked(
         Links::ALL,
         exact_apple_session::accessibility::ACCESSIBLE_RECEIPTS,
     );
-    let interim = Interim::from_plan(&plan.encode(), 7, Box::new(Measurer), VIEWPORT, links)
+    let interim = Interim::from_plan(&plan.encode(), 7, platform, viewport, links)
         .map_err(|e| format!("interim constructor: {e}"))?;
     Ok(Host::new(field_policy(interim, plan), plan))
 }

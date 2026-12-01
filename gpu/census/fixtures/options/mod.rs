@@ -6,14 +6,6 @@ use exact_game_asset::model_picture::CLASSES;
 use exact_game_asset::{Cells, Entry, Kind, Place, Sampling, Shelf, catalogue};
 use exact_game_post::{Bloom, Grade, Outline, Post, ToneMap, Vignette};
 
-/// The model picture pools, in the engine's order: each class bordered, then each unbordered.
-fn pools() -> Vec<(u32, u32)> {
-    [1, 0]
-        .into_iter()
-        .flat_map(|border| CLASSES.map(|side| (side, border)))
-        .collect()
-}
-
 pub fn enumerate(census: &mut Census) {
     sprites::enumerate(census);
     for alpha in [0, 255] {
@@ -53,11 +45,10 @@ pub fn enumerate(census: &mut Census) {
             "a model picture of {side} with border {border} is accepted; sweep it"
         );
     }
-    let modes = 2 + (1 << pools().len());
-    // Models enable panes. A data pool without a colour pool still enables sampling helpers.
+    // Solids alone, panes, or an attached model catalogue.
     for cascades in 0..=cascades {
         for clustered in [false, true] {
-            for mode in 0..modes {
+            for mode in 0..3 {
                 let mut solids = Solids::new();
                 solids.shape(Shape::plane(1., 1.));
                 if cascades > 0 {
@@ -69,8 +60,8 @@ pub fn enumerate(census: &mut Census) {
                 if mode == 1 {
                     solids.panes();
                 }
-                if mode >= 2 {
-                    solids.models(model_assets(mode - 2));
+                if mode == 2 {
+                    solids.models(model_assets_of(&[]).unwrap());
                 }
                 census.producer(
                     &format!("solids-{cascades}-{}-{mode}", u8::from(clustered)),
@@ -113,16 +104,6 @@ fn add_effect(p: Post, effect: u8) -> Post {
         2 => p.effect::<ToneMap>(),
         _ => p.effect::<Outline>(),
     }
-}
-
-fn model_assets(mask: u32) -> ModelAssets {
-    let chosen = pools()
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| mask & (1 << i) != 0)
-        .map(|(_, pool)| pool)
-        .collect::<Vec<_>>();
-    model_assets_of(&chosen).unwrap()
 }
 
 fn model_assets_of(pools: &[(u32, u32)]) -> Result<ModelAssets, String> {

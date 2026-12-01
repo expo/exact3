@@ -489,7 +489,7 @@ final class SessionView: UIView {
   #if TEST_IDENTIFIERS
     @available(iOS 17.0, *)
     override var automationElements: [Any]? {
-      get { rootAccessibility { accessibleContent(nil, forAutomation: true) } }
+      get { rootAccessibility { automationList(accessibleContent(nil, forAutomation: true)) } }
       set { super.automationElements = newValue }
     }
   #endif

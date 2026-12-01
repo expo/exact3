@@ -254,8 +254,7 @@ impl SharedStyles {
             return found;
         }
         let mut next = base.clone();
-        next.clear(cleared);
-        next.written = written;
+        next.clear_authored(cleared, authored);
         self.hold(hash, next)
     }
 
@@ -989,5 +988,16 @@ mod tests {
         drop((x, y, z, w, c, d));
         shared.trim();
         assert_eq!(shared.len(), 0);
+    }
+}
+
+impl StyleProps {
+    /// Clear the rows in `cleared` to their defaults, written where `authored` (an author's
+    /// explicit clear): what [`crate::Op::ClearStyle`] leaves of a style.
+    pub(crate) fn clear_authored(&mut self, cleared: StyleMask, authored: bool) {
+        self.clear(cleared);
+        if authored {
+            self.written = self.written.union(cleared);
+        }
     }
 }

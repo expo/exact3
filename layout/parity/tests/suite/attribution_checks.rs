@@ -665,6 +665,51 @@ fn check_stored_pages(full: bool) {
     );
 }
 
+#[test]
+fn an_exact_scroll_end_keeps_an_unrelated_browser_disagreement() {
+    let difference = "turn 12 #3 content-width expected 103.99999237060547 got 104.015625";
+    let drawn = attribution::draw(
+        "word end",
+        ("multicol", 0x115, 30, true),
+        12,
+        Some(difference),
+    );
+    let disputed_height = "#4 content-height browser 42 solver 29.75".to_string();
+    let mut result = attribution::classify(
+        Some(difference),
+        attribution::AtField::Read {
+            solver: true,
+            recording: true,
+            reading: Reading::WholePixel(Some(0.)),
+        },
+        Compared {
+            disagreements: vec![disputed_height.clone()],
+            ..Default::default()
+        },
+        Compared {
+            disagreements: vec!["#4 content-height browser 42 recording 29.75".into()],
+            ..Default::default()
+        },
+        &[],
+    );
+    attribution::distinguish_extent(
+        &drawn,
+        &mut result,
+        3,
+        0,
+        104.015625,
+        Reading::BorderMinimum(104),
+        "word end".into(),
+    );
+    assert_eq!(
+        result.field,
+        Some((104.015625, Reading::BorderMinimum(104)))
+    );
+    assert_eq!(result.browser_solver, [disputed_height]);
+    assert_eq!(result.class, "neither");
+    assert!(result.departure.is_none());
+}
+
 /// The comparison and the classes, with the one rounding rule the ledger's
 /// departures share: equal in binary32, a recording's off-grid value beside
 /// its nearest grid value, a whole-pixel scroll size against the half-open

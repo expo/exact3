@@ -28,6 +28,7 @@ Start with [`GUIDE.md`](GUIDE.md) when writing a game. It takes an author from t
 | `exact-game-physics-kinematic` | `kinematic` | The tier with no solver: triggers (`touching::update`), whose state is one saved list of pairs, and a character (`walk`), whose state is its component and transform. |
 | `exact-game-scenario` | `scenario` | Data starts, hostless Rust-value scenario drives and observations, pins, stopping saves and actionable reports. |
 | `exact-game-drift` | `fixtures/drift` | The game the acceptance check runs. |
+| `exact-game-starter-2d` | `starter/2d` | The game `game new` copies (LLP 1183.009 O1): one marker moved by an action, a message, a scenario from arguments, the proof's drive and a page on the simple tier. It builds and proves as any member does, so a copy starts from a game the gate has run. |
 | `exact-game-lantern-field` | `fixtures/lantern-field` | The first whole acceptance game: keeper, lanterns, moths, scenarios and page. |
 | `exact-game-bench` | `bench` | The two measurements of LLP 1183 §8. |
 | `exact-game-compare` | `trials/compare` | A comparison trial over fixed simulations and cost laws. |

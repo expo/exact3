@@ -1,7 +1,7 @@
 //! The declared HTTP source link for format-6 plans.
 #![forbid(unsafe_code)]
 
-use exact_core_data::{FetchLink, HttpRequest};
+use exact_core_data::{Failure, FetchLink, HttpRequest};
 use exact_js_value::Shape;
 
 mod select;
@@ -10,9 +10,29 @@ pub use select::Counts;
 use serde_json::Value as Json;
 use std::fmt::Write;
 
-pub const FETCHES: FetchLink = FetchLink { request, reply };
+pub const FETCHES: FetchLink = FetchLink {
+    request,
+    reply,
+    failure: None,
+};
+pub const FAILURE_RECORDS: FetchLink = FetchLink {
+    failure: Some(failure),
+    ..FETCHES
+};
 
-fn request(plan: &Plan, row: &FetchesRow, args: &[Value]) -> Option<HttpRequest> {
+fn failure(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> exact_core_data::Failure {
+    use exact_core_data::Failure;
+    use exact_js_value::declared::{project, Error};
+    match project(plan, row, ty, body) {
+        Err(Error::Shape(message)) => Failure::new("shape", &message, ""),
+        Err(Error::Data(message, reason)) => Failure::new("error", &message, &reason),
+        Err(Error::Unavailable(message)) => Failure::new("error", &message, ""),
+        Ok(_) => Failure::unspecified(),
+    }
+}
+
+fn request(plan: &Plan, row: &FetchesRow, args: &[Value]) -> Result<HttpRequest, Failure> {
+    let source = plan.str(plan.sources[row.source.0 as usize].name);
     let fields: Vec<_> = plan.fetch_parts(row.params).map(|(n, _)| n).collect();
     let argument = |name: &str| {
         let value = args.get(fields.iter().position(|&field| field == name)?)?;
@@ -22,12 +42,23 @@ fn request(plan: &Plan, row: &FetchesRow, args: &[Value]) -> Option<HttpRequest>
             _ => value.as_str().map(str::to_owned),
         }
     };
-    let url = expand(plan.str(row.url), |name| argument(name).map(|s| encode(&s)))?;
+    let url =
+        expand(plan.str(row.url), |name| argument(name).map(|s| encode(&s))).ok_or_else(|| {
+            Failure::new(
+                "error",
+                &format!("{source}: an argument its URL names is not text"),
+                "",
+            )
+        })?;
     let mut headers = Vec::new();
     for (name, expression) in plan.fetch_parts(row.headers) {
-        let value = expand(expression, argument)?;
+        let value = expand(expression, argument).ok_or_else(|| Failure::new("refused", &format!("{source}: the kept secret `` its header `{name}` names is absent or not granted, so nothing was sent"), ""))?;
         if value.contains(['\r', '\n', '\0']) {
-            return None;
+            return Err(Failure::new(
+                "error",
+                &format!("{source}: the header `{name}` would have a line break"),
+                "",
+            ));
         }
         headers.push((name.to_owned(), value));
     }
@@ -46,8 +77,14 @@ fn request(plan: &Plan, row: &FetchesRow, args: &[Value]) -> Option<HttpRequest>
         let signature = &plan.sources[row.source.0 as usize];
         let mut variables = serde_json::Map::new();
         for ((name, arg), ty) in fields.into_iter().zip(args).zip(signature.params.iter()) {
-            let shape = Shape::from_plan(plan, plan.source_param(ty).ty).ok()?;
-            variables.insert(name.into(), exact_js_value::to_json(arg, &shape).ok()?);
+            let shape = Shape::from_plan(plan, plan.source_param(ty).ty)
+                .map_err(|why| Failure::new("error", &why, ""))?;
+            variables.insert(
+                name.into(),
+                exact_js_value::to_json(arg, &shape).map_err(|why| {
+                    Failure::new("error", &format!("{source}: `{name}`: {why}"), "")
+                })?,
+            );
         }
         let json = if encoding == "graphql" {
             serde_json::json!({ "query": plan.str(row.document), "variables": variables })
@@ -57,7 +94,7 @@ fn request(plan: &Plan, row: &FetchesRow, args: &[Value]) -> Option<HttpRequest>
         encode_json(&json, &mut body);
         default_header(&mut headers, "Content-Type");
     }
-    Some(HttpRequest {
+    Ok(HttpRequest {
         method: plan.str(row.method).to_owned(),
         url,
         headers,
@@ -139,6 +176,43 @@ pub fn decode(
     body: &[u8],
     held: Option<&Value>,
 ) -> (Option<Value>, select::Counts) {
+    let (value, counts) = selected::<select::Converted>(plan, row, ty, body, held);
+    (value.filter(|v| conforms(plan, ty, v, held)), counts)
+}
+
+/// The reply projected against the destination type for a reply bound to a collection,
+/// with the work it took: [`decode`] with each selected `number` handed over as a string
+/// holding its lexeme exactly as the body spells it (`1e3`, `-0`, `12.50`,
+/// `9007199254740993`), for the store's converter to apply the number rules. The lexeme
+/// has passed the JSON number grammar and nothing more, so one no `f64` holds (`1e400`)
+/// is handed over, not refused; a number the type does not select is validated as
+/// [`decode`] validates it, so a document `decode` refuses is refused here too. A bound
+/// reply is compared in the store, so nothing here reads a held value. Where a member is
+/// duplicated and its first list fails on a type error, that list's remaining elements
+/// are validated as ignored, so their order decides the reply: `[false,1e400]` is
+/// refused and `[1e400,false]` is not.
+pub fn decode_bound(
+    plan: &Plan,
+    row: &FetchesRow,
+    ty: TypesId,
+    body: &[u8],
+) -> (Option<Value>, select::Counts) {
+    let (value, counts) = selected::<select::Spelled>(plan, row, ty, body, None);
+    (
+        value.filter(|v| select::conforms_spelled(plan, ty, v)),
+        counts,
+    )
+}
+
+/// The reply at the row's pointer as the type selects it, each number as `P` reads it.
+#[inline(always)]
+fn selected<P: select::Numbers>(
+    plan: &Plan,
+    row: &FetchesRow,
+    ty: TypesId,
+    body: &[u8],
+    held: Option<&Value>,
+) -> (Option<Value>, select::Counts) {
     let refused = (None, select::Counts::default());
     let Ok(shape) = Shape::from_plan(plan, ty) else {
         return refused;
@@ -163,8 +237,7 @@ pub fn decode(
         #[cfg(test)]
         repeat: false,
     };
-    let (value, counts) = select::select(body, &selection);
-    (value.filter(|v| conforms(plan, ty, v, held)), counts)
+    select::select::<P>(body, &selection)
 }
 
 /// Whether `v` conforms to `ty`; what it shares with `held`, which conforms, is not read.

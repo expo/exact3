@@ -10,6 +10,7 @@ import { demangle, stripNames, ledger, compareLedger, assertNoOrderedMap } from 
 import { placeStart } from './head.mjs';
 import { publication } from './plain.mjs';
 import { assertNoDevelopment } from './development-scan.mjs';
+import { placeOf, seedHeld } from '../dev/place.mjs';
 
 assertBunVersion();
 const { rolldown } = await import('./bundler-pin.mjs');
@@ -46,10 +47,10 @@ export function assertToolchainsAgree(miriUnit, cargoCheck) {
 }
 const RECORD = 'game/web/bytes-recorded.json';
 export const recordKindFor = (game, kind) => kind && (game.record?.[kind] || `${game.name}-${kind}`);
-export function recordedRow(records, kind, command) {
+export function recordedRow(records, kind, command, file = RECORD) {
   const row = records[kind];
-  assert(row, `${RECORD} has no "${kind}" row; fix: run ${command}, which records this reading as its row`);
-  assert(Number.isInteger(row.total) && row.total > 0 && Array.isArray(row.grow), `the ${kind} row of ${RECORD} needs a positive integer total and a grow list`);
+  assert(row, `${file} has no "${kind}" row; fix: run ${command}, which records this reading as its row`);
+  assert(Number.isInteger(row.total) && row.total > 0 && Array.isArray(row.grow), `the ${kind} row of ${file} needs a positive integer total and a grow list`);
   assert(row.tierAllowance === undefined || allowanceValid(row.tierAllowance), `the ${kind} tierAllowance needs whole kibibytes and a reason; fix: write "tierAllowance": {"bytes": <a multiple of 1024>, "for": "what exceeds the tier"}`);
   for (const g of row.grow) assert(Number.isInteger(g.bytes) && g.bytes > 0 && typeof g.for === 'string' && g.for.trim(), `a ${kind} grow entry needs a positive integer of bytes and a sentence: ${JSON.stringify(g)}`);
   return row;
@@ -60,11 +61,11 @@ export function recordedRow(records, kind, command) {
 export const SLACK = 512;
 const allowanceValid = a => Number.isInteger(a?.bytes) && a.bytes > 0 && a.bytes % 1024 === 0 && typeof a.for === 'string' && !!a.for.trim();
 export const tierLimit = (ceiling, row) => ceiling + (row?.tierAllowance?.bytes ?? 0) + SLACK;
-export function assertRecorded(bytes, row, kind, ceiling = CEILING, allowance = 0) {
+export function assertRecorded(bytes, row, kind, ceiling = CEILING, allowance = 0, file = RECORD) {
   const limit = row.total + row.grow.reduce((n, g) => n + g.bytes, 0);
   const room = allowance ? `${allowance} are allowed for the page's optional parts, and ${SLACK} for where the tree is checked out` : `${SLACK} are allowed for where the tree is checked out`;
-  assert(bytes <= limit + allowance + SLACK, `the ${kind} delivery is ${bytes} bytes under brotli, ${bytes - limit} over its record of ${limit} (${room}); fix: remove the bytes, or add {"bytes": ${bytes - limit}, "for": "what they buy"} to ${kind}.grow in ${RECORD}`);
-  assert(bytes >= limit - 1024, `the ${kind} delivery is ${bytes} bytes under brotli, ${limit - bytes} under its record of ${limit}; fix: write "total": ${bytes}, "grow": [] for ${kind} in ${RECORD}`);
+  assert(bytes <= limit + allowance + SLACK, `the ${kind} delivery is ${bytes} bytes under brotli, ${bytes - limit} over its record of ${limit} (${room}); fix: remove the bytes, or add {"bytes": ${bytes - limit}, "for": "what they buy"} to ${kind}.grow in ${file}`);
+  assert(bytes >= limit - 1024, `the ${kind} delivery is ${bytes} bytes under brotli, ${limit - bytes} under its record of ${limit}; fix: write "total": ${bytes}, "grow": [] for ${kind} in ${file}`);
   const over = bytes - tierLimit(ceiling, row);
   assert(over <= 0, `the ${kind} delivery is ${bytes} bytes under brotli, ${over} byte${over === 1 ? '' : 's'} over its tier's limit: the ceiling of ${ceiling}${row.tierAllowance ? `, its tierAllowance of ${row.tierAllowance.bytes}` : ''} and ${SLACK} for where the tree is checked out; fix: remove the bytes`);
 }
@@ -112,9 +113,9 @@ export function startEarly(html, say = reason => console.error(`the page's head 
   return `${html.slice(0, at)}<link rel="modulepreload" href="./host.mjs"><script data-worker>{const s=document.currentScript,u=new URL('./worker.mjs',document.baseURI).href,w=s.worker=new Worker(u,{type:'module'});w.url=u;w.onerror=e=>{e.preventDefault();w.failed=e};addEventListener('pagehide',()=>{s.worker?.terminate();delete s.worker})}</script>${html.slice(at)}`;
 }
 export const marked = code => code.replace(/\bMARKS\b/g, 'true');
-export const CHECK_ONLY = { exports: ['sound_hold', 'sound_rewind', 'sound_confirm', 'drift_hash', 'exact_scenario_drive_alloc', 'exact_scenario_drive', 'exact_scenario_drive_free_bytes', 'exact_scenario_drive_free_words'], messages: ['rollback'] };
+export const CHECK_ONLY = { exports: ['sound_hold', 'sound_rewind', 'sound_confirm', 'drift_hash'], proof: 'exact_scenario_', messages: ['rollback'] };
 export function assertNoCheckOnly(exports, code) {
-  const found = [...CHECK_ONLY.exports.filter(n => exports.includes(n) || code.includes(n)), ...CHECK_ONLY.messages.filter(m => new RegExp(`['"\`]${m}['"\`]|\\b${m}:`).test(code)), ...(/\bperformance\.mark\b|\bMARKS\b/.test(code) ? ['the start\'s timing marks'] : [])];
+  const found = [...CHECK_ONLY.exports.filter(n => exports.includes(n) || code.includes(n)), ...exports.filter(n => n.startsWith(CHECK_ONLY.proof)), ...(code.includes(CHECK_ONLY.proof) ? [`the proof's ${CHECK_ONLY.proof} exports`] : []), ...CHECK_ONLY.messages.filter(m => new RegExp(`['"\`]${m}['"\`]|\\b${m}:`).test(code)), ...(/\bperformance\.mark\b|\bMARKS\b/.test(code) ? ['the start\'s timing marks'] : [])];
   assert.deepEqual(found, [], `a delivery holds what a check build alone may: ${found.join(', ')}; fix: export test and architecture hooks only in their check builds`);
 }
 export const protocolOf = (table, capabilities = []) => Object.fromEntries(Object.entries(table)
@@ -403,7 +404,7 @@ export function assertOutputDirectory(dist, tree, home, hasGit) {
 
 export async function build(argv = process.argv) {
   let game = await selectGame(argv);
-  let dist = resolve(process.env.GAME_WEB_DIST ?? game.dist);
+  let dist = resolve(process.env.GAME_WEB_DIST ?? game.dist), place = placeOf(game, RECORD);
   const written = new Set();
   const output = path => {
     const name = relative(dist, resolve(path));
@@ -425,7 +426,7 @@ export async function build(argv = process.argv) {
     const lines = (await readFile(`game/web/${file}`, 'utf8')).trimEnd().split('\n').length;
     if (file.endsWith('.rs')) rustLines += lines;
     else if (file === 'build-ledger.mjs') assert(lines <= 90, 'ledger source ceiling: 90 lines');
-    else if (file === 'pages.mjs') assert(lines <= 112, `page description reader ceiling with the Bun pin: ${lines}/112 lines`);
+    else if (file === 'pages.mjs') assert(lines <= 118, `page description reader ceiling with the Bun pin and the refusal of two pages of one name: ${lines}/118 lines`);
     else if (file === 'plain.mjs') { assert(lines <= 50, `plain conversion ceiling: ${lines}/50`); shippedJsLines += lines; }
     else if (file === 'head.mjs') assert(lines <= 100, `the head's reader ceiling: ${lines}/${100} lines`);
     else if (file === 'bun-pin.mjs' || file === 'bundler-pin.mjs') assert(lines <= 15, `a pin guard's ceiling: ${file} ${lines}/15 lines`);
@@ -446,7 +447,8 @@ export async function build(argv = process.argv) {
   // The shared artifact scanner adds 3 build lines and has its own 20-line ceiling.
   // The maker runs with this Bun when the baker would find no inputs. The asset walk and the baker’s refusal report add 14 build lines.
   // The store's refusals of a hold through a fallback add 3 build lines: a marker for each piece of each of its rows, its note, and this explanation.
-  const ceilings = [946 + 685 + 120 + 120, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3];
+  // A game's own directory as the place a build reads and writes (LLP 1183.009 O4) adds 2 build lines: its import and this explanation; the place is game/dev/place.mjs. The proof's hooks, which `export!` expands in the proof's build alone (O1), add 29 Rust lines, 14 of them past the ceiling: a macro for each build with its statement, the scenario crate's name there, and the call, each after everything a delivery links so that no line a delivery names moves. The refusal of the proof's exports where a module's exports are first read adds 1 build line.
+  const ceilings = [946 + 685 + 120 + 120 + 14, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
@@ -477,22 +479,22 @@ export async function build(argv = process.argv) {
   if (toolchain.nightly) for (const [path, component] of [['lib/rustlib/src/rust/library/Cargo.lock', 'rust-src'], ...(process.platform === 'darwin' ? [[`lib/rustlib/${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin/lib/libLLVM.dylib`, 'llvm-tools']] : [])]) {
     assert(await Bun.file(`${sysroot}/${path}`).exists(), `${toolchain.name} lacks ${component}; fix: rustup component add ${component} --toolchain ${toolchain.name}`);
   }
-  const target = toolchain.nightly ? `game/target/web-${toolchain.name}` : 'game/web/target';
-  const flags = [...sourcePathFlags(sysroot), ...(toolchain.nightly ? NIGHTLY_RUSTC : [])];
+  const target = place.target(toolchain.nightly ? `game/target/web-${toolchain.name}` : 'game/web/target', toolchain.nightly && toolchain.name);
+  const flags = [...sourcePathFlags(sysroot), ...place.remap, ...(toolchain.nightly ? NIGHTLY_RUSTC : [])];
   const env = { ...base, CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f'), CARGO_TARGET_DIR: resolve(target), CARGO_PROFILE_RELEASE_STRIP: 'debuginfo', CARGO_PROFILE_RELEASE_OPT_LEVEL: 'z' };
   const { soundCfg } = await import('./tests/heard.mjs');
-  const cfg = { 'one-session': 'web_seed_sessions', 'raise-unwritten': 'exact_render_seed_unwritten', 'cap-unwritten': 'exact_cap_seed_unwritten', 'hook-drops-payload': 'web_seed_drop_payload', 'delivery-linked': 'web_seed_linked', 'post-picture': 'exact_post_seed', 'bloom-linked': 'exact_post_seed_bloom', 'digest-unchecked': 'web_seed_digest_unchecked', 'rebuild-gate-open': 'web_seed_rebuild_gate_open', 'unlit-post': 'plant_life_seed_unlit', 'crop-late': 'plant_life_seed_crop_late' }[seed] ?? (soundCfg[seed] && `exact_sound_seed="${soundCfg[seed]}"`);
+  const cfg = { 'one-session': 'web_seed_sessions', 'raise-unwritten': 'exact_render_seed_unwritten', 'cap-unwritten': 'exact_cap_seed_unwritten', 'hook-drops-payload': 'web_seed_drop_payload', 'delivery-linked': 'web_seed_linked', 'proof-exported': 'exact_architecture', 'post-picture': 'exact_post_seed', 'bloom-linked': 'exact_post_seed_bloom', 'digest-unchecked': 'web_seed_digest_unchecked', 'rebuild-gate-open': 'web_seed_rebuild_gate_open', 'unlit-post': 'plant_life_seed_unlit', 'crop-late': 'plant_life_seed_crop_late' }[seed] ?? (soundCfg[seed] && `exact_sound_seed="${soundCfg[seed]}"`);
   if (cfg) env.CARGO_ENCODED_RUSTFLAGS += `\x1f--cfg=${cfg}`;
-  const schemaEnv = cfg ? { ...native, CARGO_ENCODED_RUSTFLAGS: `--cfg=${cfg}`, CARGO_TARGET_DIR: resolve('game/target/web-seeded-native') } : native;
+  const schemaEnv = cfg ? { ...native, CARGO_ENCODED_RUSTFLAGS: `--cfg=${cfg}`, CARGO_TARGET_DIR: resolve(place.scratch, 'web-seeded-native') } : native;
   const speed = (process.env.EXACT_GAME_WEB_SPEED ?? '').split(',').filter(Boolean).map(p => p.split(':'));
   assert(speed.every(([p, level = '3']) => ['render-core', 'store', 'core'].includes(p) && ['1', '2', '3', 's', 'z'].includes(level)), 'unknown speed package or level');
   const optimizations = development ? [] : speed.flatMap(([p, level = '3']) => ['--config', `profile.release.package.exact-game-${p}.opt-level=${isNaN(Number(level)) ? JSON.stringify(level) : level}`]);
-  const wasmBuild = (example, pkg = game.package) => pageWasm(['build', '--manifest-path', 'game/Cargo.toml', '-p', pkg, ...(example ? ['--example', example] : []), ...optimizations, '--target', 'wasm32-unknown-unknown', ...(development ? [] : ['--release']), '--locked', ...(toolchain.nightly ? NIGHTLY_CARGO : [])], pkg, example, env, !development);
-  const description = game.looks && resolve('game/target', `${game.wasm}${development ? '.development' : ''}.look-description`);
+  const wasmBuild = (example, pkg = game.package) => pageWasm(['build', '--manifest-path', place.manifest, '-p', pkg, ...(example ? ['--example', example] : ['--lib']), ...optimizations, '--target', 'wasm32-unknown-unknown', ...(development ? [] : ['--release']), '--locked', ...(toolchain.nightly ? NIGHTLY_CARGO : [])], pkg, example, env, !development);
+  const description = game.looks && resolve(place.scratch, `${game.wasm}${development ? '.development' : ''}.look-description`);
   if (game.looks) {
     await run(['cargo', 'run', ...(development ? [] : ['--release']), '--manifest-path', 'game/Cargo.toml', '-p', game.package, '--example', 'description', '--quiet', '--', description], native);
     const lookPackage = game.package.replaceAll('-', '_').toUpperCase();
-    env[`EXACT_LOOK_ROWS_${lookPackage}`] = resolve('game/target', `${game.wasm}.look-constants.rs`);
+    env[`EXACT_LOOK_ROWS_${lookPackage}`] = resolve(place.scratch, `${game.wasm}.look-constants.rs`);
     env[`EXACT_LOOK_DESCRIPTION_${lookPackage}`] = (await readFile(description)).readBigUInt64LE((await readFile(description)).length - 8).toString();
     await run(['cargo', 'run', ...(development ? [] : ['--release']), '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-scene-text', '--bin', 'scene-check', '--quiet', '--', description, join(game.dir, game.looks), '--look-package', game.package, '--look-rust', env[`EXACT_LOOK_ROWS_${lookPackage}`], ...(development ? ['--looks', `${dist}/looks`] : [])], native);
     if (development) written.add('looks');
@@ -500,7 +502,7 @@ export async function build(argv = process.argv) {
   const sourcePath = await wasmBuild(game.entry);
   const profile = development ? 'debug' : 'release';
   const compiler = await readFile(sourcePath), compilerModule = await WebAssembly.compile(compiler);
-  const schema = await run(['cargo', 'run', '--manifest-path', 'game/Cargo.toml', '-p', game.package, '--example', 'schema', '--quiet'], schemaEnv);
+  const schema = seedHeld(await run(['cargo', 'run', '--manifest-path', place.manifest, '-p', game.package, '--example', 'schema', '--quiet'], schemaEnv), game);
   const commandLine = schema.match(/^export const developmentCommands = (.+);$/m);
   assert(commandLine, 'the schema must print `export const developmentCommands = [...];` (use exact_game_web::schema::print)');
   const commandMarkers = JSON.parse(commandLine[1]);
@@ -514,6 +516,7 @@ export async function build(argv = process.argv) {
   await writeFile(`${dist}/names.json`, JSON.stringify(sidecar));
   const exports = WebAssembly.Module.exports(compilerModule).map(e => e.name);
   assertBridgeExports(exports);
+  if (!development) assertNoCheckOnly(exports, ''); // Where the exports are first read: a proof's build taken for a delivery is named as one, before any other scan refuses what else it holds.
   assertStoreLinks(game, exports, functionsOf(inspectWasm(compiler)).names);
   const heard = assertHeard(game.name, sidecar, exports), bridge = exports.includes('bridge_new');
   if (development) {
@@ -550,7 +553,7 @@ export async function build(argv = process.argv) {
   const tables = await Promise.all(refusalSources(game).map(async ([path, n]) => refusalTable(await readFile(path, 'utf8'), n)));
   const refusals = Object.assign({}, ...tables);
   assert.equal(Object.keys(refusals).length, tables.reduce((n, t) => n + Object.keys(t).length, 0), 'refusal codes are unique across crates');
-  if (heard) refusals.names = JSON.parse(await run(['cargo', 'run', '--manifest-path', 'game/Cargo.toml', '-p', game.package, '--example', 'sounds', '--quiet'], schemaEnv));
+  if (heard) refusals.names = JSON.parse(await run(['cargo', 'run', '--manifest-path', place.manifest, '-p', game.package, '--example', 'sounds', '--quiet'], schemaEnv));
   await writeFile(`${dist}/refusals.json`, JSON.stringify(refusals));
   const baseSources = {
     './schema.mjs': shapes + (game.embed && !bridge ? '\nexport const publications = {};\n' : '\n'), './protocol.mjs': protocol(messages),
@@ -662,10 +665,10 @@ export async function build(argv = process.argv) {
   const accounting = inspectWasm(named), { names, kinds } = functionsOf(accounting);
   if (!development) assertKindCeilings(kinds, game.allowances?.[toolchain.kind]);
   const recordKind = recordKindFor(game, toolchain.kind);
-  const ledgerKind = toolchain.kind && (game.record?.[toolchain.kind] ?? `${game.name}-${toolchain.kind}`), wasmLedger = ledger(named, accounting, names);
-  const recordCommand = `bun game/web/build.mjs --game ${game.name}${argv.includes('--store') ? ' --check --store' : ''}${toolchain.name === NIGHTLY ? '' : ` --toolchain ${toolchain.name}`} --record`;
+  const ledgerKind = !game.own && toolchain.kind && (game.record?.[toolchain.kind] ?? `${game.name}-${toolchain.kind}`), wasmLedger = ledger(named, accounting, names);
+  const recordCommand = place.command ?? `bun game/web/build.mjs --game ${game.name}${argv.includes('--store') ? ' --check --store' : ''}${toolchain.name === NIGHTLY ? '' : ` --toolchain ${toolchain.name}`} --record`;
   const recording = argv.includes('--record') && recordKind && !seed;
-  const records = JSON.parse(await readFile(RECORD, 'utf8'));
+  const records = place.records();
   const at = argv.indexOf('--record-allowance'), tierAllowance = at < 0 ? undefined : { bytes: Number(argv[at + 1]), for: argv[at + 2] };
   assert(!tierAllowance || allowanceValid(tierAllowance), '--record-allowance needs whole kibibytes and a reason; fix: pass --record-allowance <a multiple of 1024> "what exceeds the tier"');
   if (recording && !records[recordKind]) {
@@ -695,9 +698,9 @@ export async function build(argv = process.argv) {
     else for (const entry of ['./check/host.mjs', './check/worker.mjs']) { const b = await bundleJs(entry, checkSources, { marks: true }), emitted = b.chunks.map(c => c.file); for (const c of b.chunks) { assertMinifiedJs(c.file, c.code, emitted); await writeFile(`${dist}/check/${c.file}`, c.code); } if (entry.endsWith('worker.mjs')) assertWorkerWasmUrl(b.main.code, true); }
   }
   if (!development) await checkOutput(dist, written, commandMarkers);
-  if (recording && !records[recordKind]) await writeFile(RECORD, JSON.stringify({ ...records, [recordKind]: { total: total.brotli, grow: [], ...(tierAllowance ? { tierAllowance } : {}) } }, null, 2) + '\n');
-  const recorded = recordKind && recordedRow(JSON.parse(await readFile(RECORD, 'utf8')), recordKind, recordCommand);
-  if (argv.includes('--check') && recorded && !seed) assertRecorded(total.brotli, recorded, recordKind, game.ceiling);
+  if (recording && !records[recordKind]) await writeFile(place.record, place.appended(recordKind, { total: total.brotli, grow: [], ...(tierAllowance ? { tierAllowance } : {}) }));
+  const recorded = recordKind && recordedRow(place.records(), recordKind, recordCommand, place.record);
+  if (argv.includes('--check') && recorded && !seed) assertRecorded(total.brotli, recorded, recordKind, game.ceiling, 0, place.record);
   const result = { build: 'plain exports', game: game.name, profile, toolchain: `${toolchain.name} (${toolchain.version})`, seed: seed || null, bytes: total, ceiling: game.ceiling, recorded: recorded ? recorded.total + recorded.grow.reduce((n, g) => n + g.bytes, 0) : null, source: { rustLines, jsLines, shippedJsLines, buildJsLines } };
   if (argv.includes('--bytes')) Object.assign(result, byteTable);
   console.log(JSON.stringify(result));

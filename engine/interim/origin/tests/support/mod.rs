@@ -52,7 +52,7 @@ pub const VIEWPORT: Viewport = Viewport {
     font: 16.,
 };
 
-struct Fixed;
+pub struct Fixed;
 impl Platform for Fixed {
     fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
         Metrics {

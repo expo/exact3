@@ -771,3 +771,58 @@ fn raw_grid_text_content_can_end_inside_the_port() {
         Outcome::Differs("#1 content-width expected 100 got 95".into())
     );
 }
+
+#[test]
+fn an_embedded_view_scales_its_own_lengths_and_default_object() {
+    let source = include_str!("../../cases/browser_zoom.cases");
+    for line in source.lines().filter(|l| l.contains("\"WebView\"")) {
+        let mut c = super::super::corpus::rust_case(line);
+        assert!(
+            matches!(super::evaluate(&c, 0.), Outcome::Partial(_)),
+            "{line}"
+        );
+        let fixed_width = c.nodes[1].css.contains("width:400px");
+        c.nodes[1].css = c.nodes[1]
+            .css
+            .split(';')
+            .filter(|d| !d.starts_with("zoom:"))
+            .collect::<Vec<_>>()
+            .join(";");
+        if fixed_width {
+            assert!(
+                matches!(super::evaluate(&c,0.),Outcome::Differs(detail) if detail.contains("width expected 600 got 400"))
+            );
+        }
+    }
+}
+
+#[test]
+fn embedded_view_zoom_resolves_pixels_before_the_percentage_offer() {
+    let controls = [
+        ("position:absolute;left:calc(10% + 3px);top:4px;width:calc(50% + 10px);max-width:145px;margin-left:2px;padding-left:4px;zoom:150%",[31.5,6.,141.,225.]),
+        ("position:absolute;right:5px;width:min(60%, 70px);height:12px;zoom:2",[90.,0.,140.,24.]),
+        ("width:20px;min-width:40%;max-width:60px;zoom:2",[0.,0.,96.,300.]),
+        ("width:120px;height:4px;border-width:1px;border-style:solid;zoom:1.5",[0.,0.,182.,8.]),
+        ("width:120px;zoom:2;zoom:normal",[0.,0.,120.,150.]),
+        ("zoom:0",[0.,0.,300.,150.]),
+    ];
+    for (css, rect) in controls {
+        let port = serde_json::json!([
+            "embedded viewport",
+            [
+                [
+                    1,
+                    null,
+                    "View",
+                    "width:240px;height:120px;position:relative",
+                    ""
+                ],
+                [2, 1, "WebView", css, ""]
+            ],
+            [[1, [0, 0, 240, 120]], [2, rect]],
+            ""
+        ]);
+        let case = super::super::corpus::rust_case(&port.to_string());
+        assert_eq!(super::evaluate(&case, 0.), Outcome::Matched, "{css}");
+    }
+}

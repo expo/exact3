@@ -1,4 +1,7 @@
-use super::{ComparisonRule, Outcome};
+use super::{
+    agreements::{Field, Fields, Judge},
+    ComparisonRule, Outcome,
+};
 use exact_layout::{Fragment, FragmentArena, LayoutTree, LayoutUnit};
 use std::collections::BTreeMap;
 
@@ -59,23 +62,30 @@ impl Capture {
     }
 
     pub fn compare(&self, actual: &Observations, rule: ComparisonRule) -> Outcome {
-        let unit = &mut None;
+        self.compare_fields(actual, rule, &mut Fields::default())
+    }
+
+    pub fn compare_fields(
+        &self,
+        actual: &Observations,
+        rule: ComparisonRule,
+        fields: &mut Fields,
+    ) -> Outcome {
+        let mut judge = Judge::new(fields);
         let lookup = |id: &u32| actual.nodes.get(id);
         for (id, expected) in &self.boxes {
             let got = lookup(id)
                 .into_iter()
                 .flat_map(|pieces| pieces.values())
                 .map(|p| p.rect);
-            if let Some(difference) = compare(
+            compare(
                 *id,
                 expected,
                 got,
-                ["x", "y", "width", "height"],
+                [Field::X, Field::Y, Field::Width, Field::Height],
                 rule,
-                unit,
-            ) {
-                return difference;
-            }
+                &mut judge,
+            );
         }
         for (id, expected) in &self.scroll {
             let got = lookup(id).and_then(|pieces| {
@@ -96,30 +106,31 @@ impl Capture {
                     }),
                 ))
             });
-            if let Some(difference) = compare(
+            compare(
                 *id,
                 expected,
                 got.into_iter(),
-                ["content-width", "content-height"],
+                [Field::ContentWidth, Field::ContentHeight],
                 rule,
-                unit,
-            ) {
-                return difference;
-            }
+                &mut judge,
+            );
         }
         for (id, expected) in &self.lines {
             let lines = lookup(id)
                 .into_iter()
                 .flat_map(|pieces| pieces.values())
                 .flat_map(|piece| piece.lines.iter().copied());
-            if let Some(difference) =
-                compare(*id, expected, lines, ["line-x", "line-y"], rule, unit)
-            {
-                return difference;
-            }
+            compare(
+                *id,
+                expected,
+                lines,
+                [Field::LineX, Field::LineY],
+                rule,
+                &mut judge,
+            );
         }
         assert!(!self.boxes.is_empty() || !self.scroll.is_empty() || !self.lines.is_empty());
-        unit.take().map_or(Outcome::Matched, Outcome::Unit)
+        judge.finish()
     }
 }
 
@@ -127,30 +138,34 @@ fn compare<const N: usize>(
     id: u32,
     expected: &[[f64; N]],
     mut actual: impl Iterator<Item = [f64; N]>,
-    names: [&str; N],
+    names: [Field; N],
     rule: ComparisonRule,
-    unit: &mut Option<String>,
-) -> Option<Outcome> {
+    judge: &mut Judge<'_>,
+) {
     for (index, want) in expected.iter().enumerate() {
         let Some(got) = actual.next() else {
-            return Some(Outcome::Differs(format!(
-                "#{id} {} record {index} is absent",
-                names[0]
-            )));
+            judge
+                .difference
+                .get_or_insert_with(|| format!("#{id} {} record {index} is absent", names[0]));
+            return;
         };
         for (field, (want, got)) in names.into_iter().zip(want.iter().zip(got)) {
-            match super::engine::field(rule, id, field, *want, Some(got)) {
-                None => (),
-                Some(Ok(detail)) => {
-                    unit.get_or_insert(detail);
-                }
-                Some(Err(detail)) => return Some(Outcome::Differs(detail)),
-            }
+            judge.compare(rule, id, index, field, *want, Some(got));
         }
     }
-    actual
-        .next()
-        .map(|_| Outcome::Differs(format!("#{id} unexpected {} record", names[0])))
+    if actual.next().is_some() {
+        judge
+            .difference
+            .get_or_insert_with(|| format!("#{id} unexpected {} record", names[0]));
+    } else {
+        let count = match names[0] {
+            Field::X => Field::RectangleCount,
+            Field::ContentWidth => Field::ScrollCount,
+            Field::LineX => Field::LineCount,
+            _ => unreachable!(),
+        };
+        judge.fields.keep(id, 0, count);
+    }
 }
 
 /// A one-frame recording can lose a disputed turn when the page and

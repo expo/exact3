@@ -25,6 +25,8 @@ contract = { path = "../../contract/cli" }
 serde_json = "1"
 
 [dev-dependencies]
+# The runner's development surface: a test's own batch (`Runner::commit_ops`) in both profiles.
+exact-runner = { path = "../../runner", features = ["dev-authority"] }
 exact-canvas-fixture = { path = "../carrier/tests/fixtures/rectangle" }
 exact-engine-carrier = { path = "../carrier" }
 tempfile = "3"

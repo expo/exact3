@@ -583,20 +583,12 @@ fn seeds() -> u64 {
         .unwrap_or(256)
 }
 
-/// A scene difference in a node's generation alone: the engines number a node created and
-/// removed between two publications differently, with or without routes
-/// (`an_arm_switched_twice_before_a_take_is_numbered_apart`).
-fn numbering(detail: &str) -> bool {
-    detail.starts_with("node ") && detail.contains(" generation: core ")
-}
-
 #[test]
 fn generated_routes_agree_with_the_current_engine() {
     let (mut drawn, mut admitted, mut constructed, mut sequences) = (0, 0, 0, 0);
     let (mut turns, mut followed, mut queried) = (0, 0, 0);
     let mut passed = std::collections::BTreeMap::<String, usize>::new();
-    let mut apart = std::collections::BTreeSet::new();
-    let (mut facts, mut scenes, mut numbered) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut facts, mut scenes) = (Vec::new(), Vec::new());
     for seed in 0..seeds() {
         let (case, over) = drawn_from(seed);
         for class in over {
@@ -624,36 +616,17 @@ fn generated_routes_agree_with_the_current_engine() {
         if let Some(fact) = fact {
             facts.push(format!("seed {seed}: {fact}\n{}", case.source));
         }
-        // Every difference at every checkpoint is judged, turn indices included. A node's
-        // generation alone is excused only from the checkpoint pinned for that node, and a
-        // scene of several measured texts may sum their units.
         for (step, kind, detail) in &run.every {
-            let at = step.split(' ').next().and_then(|i| i.parse::<usize>().ok());
-            match (*kind, at) {
-                // A node is pinned at the first checkpoint its generation differs at, and
-                // excused at later ones only for that node.
-                ("other", Some(at)) if numbering(detail) => {
-                    let node = detail.split(" generation").next().unwrap_or(detail);
-                    if apart.insert((seed, node.to_string())) {
-                        numbered.push((seed, at));
-                    }
-                }
-                ("summed" | "geometry", _) => {}
-                _ => scenes.push(format!(
+            if !matches!(*kind, "summed" | "geometry") {
+                scenes.push(format!(
                     "seed {seed}: {step}\t{kind}\t{detail}\n{}",
                     case.source
-                )),
+                ));
             }
         }
     }
-    numbered.dedup();
-    let seeds_apart: std::collections::BTreeSet<_> = numbered.iter().map(|(s, _)| *s).collect();
     println!(
-        "{drawn} drawn: {constructed} refused by both constructors, {sequences} ran their steps; {turns} steps refused at commit, {followed} links followed, {queried} accepted with a declared query; passed over {passed:?}; {} seeds differ in a route fact, {} differences outside the pinned numbering, {} seeds numbered apart, {} nodes, each from: {numbered:?}",
-        facts.len(),
-        scenes.len(),
-        seeds_apart.len(),
-        numbered.len(),
+        "{drawn} drawn: {constructed} refused by both constructors, {sequences} ran their steps; {turns} steps refused at commit, {followed} links followed, {queried} accepted with a declared query; passed over {passed:?}"
     );
     assert_eq!(admitted, drawn, "every generated route program is admitted");
     let unlisted: Vec<_> = (passed.keys())
@@ -679,136 +652,19 @@ fn generated_routes_agree_with_the_current_engine() {
     );
     assert!(
         scenes.is_empty(),
-        "{} differences outside the pinned numbering:\n{}",
+        "{} scene differences:\n{}",
         scenes.len(),
         scenes.join("\n")
     );
     assert!(turns > 0, "no drawn step was refused at commit");
     #[cfg(exact_native)]
     assert!(followed > 0, "no followed link was accepted");
-    if seeds() == 256 {
-        assert_eq!(
-            numbered, NUMBERED,
-            "the checkpoints whose node numbering differs"
-        );
-    }
 }
 
-/// The checkpoints of the default run, by seed and step, at which a node's numbering first
-/// differs; a
-/// native host also follows links.
-#[cfg(not(exact_native))]
-const NUMBERED: &[(u64, usize)] = &[
-    (30, 11),
-    (62, 7),
-    (82, 13),
-    (85, 10),
-    (88, 6),
-    (88, 8),
-    (88, 9),
-    (94, 7),
-    (94, 12),
-    (94, 13),
-    (95, 7),
-    (103, 3),
-    (103, 6),
-    (103, 7),
-    (103, 8),
-    (108, 6),
-    (121, 4),
-    (121, 7),
-    (140, 12),
-    (142, 7),
-    (142, 10),
-    (142, 11),
-    (143, 8),
-    (143, 11),
-    (144, 8),
-    (144, 11),
-    (144, 12),
-    (158, 6),
-    (158, 7),
-    (174, 4),
-    (174, 7),
-    (174, 10),
-    (174, 11),
-    (183, 8),
-    (190, 11),
-    (191, 5),
-    (196, 10),
-    (201, 6),
-    (201, 7),
-    (201, 9),
-    (218, 7),
-    (222, 11),
-    (223, 9),
-    (239, 11),
-    (239, 13),
-    (247, 7),
-    (247, 11),
-    (255, 11),
-];
-#[cfg(exact_native)]
-const NUMBERED: &[(u64, usize)] = &[
-    (30, 11),
-    (62, 7),
-    (82, 13),
-    (85, 10),
-    (88, 6),
-    (88, 8),
-    (88, 9),
-    (94, 7),
-    (94, 12),
-    (94, 13),
-    (95, 7),
-    (103, 3),
-    (103, 6),
-    (103, 7),
-    (103, 8),
-    (103, 11),
-    (108, 6),
-    (121, 4),
-    (121, 7),
-    (121, 12),
-    (140, 9),
-    (140, 11),
-    (142, 7),
-    (142, 10),
-    (142, 11),
-    (143, 11),
-    (144, 8),
-    (144, 11),
-    (144, 12),
-    (158, 7),
-    (174, 4),
-    (174, 7),
-    (174, 10),
-    (174, 11),
-    (183, 8),
-    (190, 7),
-    (190, 9),
-    (190, 11),
-    (191, 5),
-    (196, 10),
-    (201, 6),
-    (201, 7),
-    (201, 9),
-    (218, 7),
-    (222, 11),
-    (223, 9),
-    (239, 11),
-    (239, 13),
-    (247, 7),
-    (247, 11),
-    (255, 11),
-];
-
-/// Without routes: an arm created by one turn and removed by the next, before a take, is
-/// numbered by the current engine and not by the core, so a later node's generation
-/// differs. Pinned so that a change to either engine's numbering is seen.
+/// Two arm switches before a take reuse the presentation generation of the old arm.
 #[test]
-fn an_arm_switched_twice_before_a_take_is_numbered_apart() {
-    let source = "component App\n  state mode = \"a\"\n  action set(v: string)\n    mode = v\n  view\n    column\n      text \"set\" input=set testId=\"set\"\n      if mode == \"a\"\n        text \"A\"\n      if mode == \"b\"\n        text \"B\"\n      if mode == \"c\"\n        text \"C\"\n";
+fn an_arm_switched_twice_before_a_take_has_the_same_generation() {
+    let source = "component App\n  state mode = \"a\"\n  action set(v: string)\n    mode = v\n  view\n    column\n      text \"set\" input=set testId=\"set\"\n      if mode == \"a\"\n        text \"A\"\n      if mode == \"b\"\n        text \"B\"\n      if mode == \"c\"\n        text \"C\" testId=\"last\"\n";
     let plan = contract::compile(source).unwrap();
     let (mut core, mut interim) = hosts(&plan, false).unwrap();
     let mut run = Run::default();
@@ -827,10 +683,13 @@ fn an_arm_switched_twice_before_a_take_is_numbered_apart() {
         assert_eq!(answers.0, answers.1);
     }
     run.checkpoint("c", &mut core, &mut interim);
-    assert_eq!(
-        run.other.as_deref(),
-        Some("c\tnode 4 generation: core 1, interim 2")
-    );
+    assert!(run.other.is_none(), "{:?}", run.other);
+    let Ok(Answered::Node(Some(last))) = core.engine.sync(Question::Find {
+        test_id: "last".into(),
+    }) else {
+        panic!("last arm is missing");
+    };
+    assert_eq!(core.scene.item(last).unwrap().node.generation, 2);
 }
 
 // Each route rule has its seed beside this file, a patch to the engine that the

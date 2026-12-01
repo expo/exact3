@@ -37,6 +37,9 @@ export const places = {
   'native example:wharf-metal': { 'native-wharf-metal': 'bridge' },
   'native example:wharf-vulkan': { 'native-wharf-vulkan': 'bridge' },
   'native/sound example:sounding': { 'native-sounding': 'web-sounding' },
+  // The starter registers the one producer the bridge's case registers, on its page and in its window.
+  'starter/2d cdylib': { 'starter-2d': 'bridge' },
+  'starter/2d bin:exact-game-starter-2d': { 'native-starter-2d': 'bridge' },
   'web/fixture cdylib': { 'web-fixture': 'web-fixture' },
   'web/sounding cdylib': { 'web-sounding': 'web-sounding' },
   'trials/compare bin:exact-game-compare': { 'compare-cubes': 'compare-cubes',
@@ -64,6 +67,7 @@ export const notGames = ['fixtures/arena-shooter example:arena_pins', 'fixtures/
   'fixtures/wharf example:schema', 'fixtures/wharf example:wharf_hashes',
   'fixtures/wharf example:wharf_hashes_wasm', 'fixtures/cairn example:cairn_hashes',
   'fixtures/cairn example:cairn_hashes_wasm', 'fixtures/cairn example:schema',
+  'starter/2d example:drive', 'starter/2d example:schema',
   'web cdylib', 'web/fixture example:kept', 'web/fixture example:refusal_probes',
   'web/fixture example:schema', 'web/sounding example:kept', 'web/sounding example:rollback',
   'web/sounding example:schema', 'web/sounding example:sounds',

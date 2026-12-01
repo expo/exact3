@@ -19,7 +19,8 @@ impl Collecting {
         origin: Origin,
     ) -> Result<Self, String> {
         let directory = app.directory.clone();
-        let inner = |plan| {
+        // Every link is selected, so no link check reads the collection plan.
+        let inner = |plan, _: &CollectionPlan| {
             let compiled = exact_engine_interim::Compiled::mapped(plan, &app.map, directory)?;
             Calling::compiled(&compiled, session)
         };

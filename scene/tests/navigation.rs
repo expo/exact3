@@ -204,6 +204,10 @@ fn changing_an_unmatched_id_publishes_no_rows_under_a_projected_header() {
                 prop(8, PropId::SemanticTag, "header"),
                 prop(9, PropId::AccessibilityRole, "heading"),
                 prop(9, PropId::Text, "Title"),
+                // A route has a navigation key and an outlet that names Back holds it, as the
+                // compiler names the root's; its header is the bar's.
+                prop(1, PropId::NavigationBack, "back"),
+                prop(2, PropId::NavigationKey, "1"),
             ],
         )
         .unwrap();

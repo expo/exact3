@@ -457,7 +457,25 @@ const stamp = (index, op) => ({
 const backControl = (nav, route = selectedRoute(nav), name = nav.getAttribute("navigationBack")) => route && name !== null ? route.querySelector(`[id="${CSS.escape(name)}"]`) ?? [...nav.ownerDocument.querySelectorAll(`[id="${CSS.escape(name)}"]`)].find((control) => [null, nav].includes(control.closest("[navigationKey]"))) ?? null : undefined;
 // LLP 1116.000 D4: Back belongs to the header shadow root; bar items proxy the authored controls.
 const BACK = `<style>button{all:unset;display:inline-flex;align-items:center;gap:6px;flex:none;vertical-align:middle;margin-inline:-6px 6px;padding:4px 8px 4px 4px;border-radius:8px;cursor:pointer;white-space:nowrap;-webkit-user-select:none;user-select:none}button[hidden],span[hidden]{display:none}button:focus-visible{outline:2px solid var(--exact-accent,AccentColor);outline-offset:1px}button:active>*{opacity:var(--exact-back-press,.5)}svg{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}button:dir(rtl) svg{scale:-1 1}</style><button part="back" type="button"><svg viewBox="4 4 16 16" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg><span></span></button><slot></slot>`;
-const headerOf = (route) => viewChildren(route).find((child) => child.localName === "header");
+// A route's first `header`, none where it is a popover, the top layer's (kernel/src/bars.rs `header_bar`): no bar, no Back, no title.
+const headerOf = (route) => {
+  const header = viewChildren(route).find((child) => child.localName === "header");
+  return header?.matches("[popover]") ? undefined : header;
+};
+// Whether the page does not show `el`, its `visibility` other than `visible` (`fact::HIDDEN`), read as if its route were
+// shown: the hiding a route that is not its stack's selected one has is the stack's, not its author's.
+const unseen = (el) => {
+  const route = el.closest("[navigationKey]");
+  for (let at = el; at !== route && at.parentElement; at = at.parentElement) {
+    const own = getComputedStyle(at).visibility;
+    if (own !== getComputedStyle(at.parentElement).visibility) return own !== "visible";
+  }
+  const nav = route?.parentElement?.closest("[navigationBack]");
+  const stacked = !!nav && nav.getAttribute("navigationKey") !== route.getAttribute("navigationKey");
+  return getComputedStyle(el).visibility !== "visible" && !stacked;
+};
+// A route is a keyed element an outlet holds, one that names the stack's Back control, as `Kernel::is_route` says.
+const isRoute = (el) => el.hasAttribute("navigationKey") && !!el.parentElement?.closest("[navigationBack]");
 const authored = "[data-exact-said~=\"appearance\"]";
 // a header or a node in one whose author wrote `appearance: none` (element.rs)
 // @ref LLP 1153 D8 — a route's header holding a `nav` anywhere (a popover's too), or more than one link outside a `popover` or `dialog` in it (a menu's links are its button's, as an app bar's are), is a site's, marked `data-exact-site`: drawn as written (index.html, neutral.css), as one whose author wrote `appearance: none` is, it is no app bar and holds no Back. document_bars.rs `site_header` is the Rust renderer's rule.
@@ -478,10 +496,11 @@ const siteHeader = (header, links = 0) => {
 // ported to the elements both runtimes write alike, since the JS target keeps no kernel to ask. `walk` is `Walk::walk`:
 // a bar's header holds one heading, or none and only what the bar places (`unplaced`: a node that is no box), and an item is a pressable it reaches, not the title's, or a disabled button. A header drawn as written is no bar.
 function barItems(route, header) {
-  if (route.getAttribute("data-navigationbar") === "none" || viewChildren(route)[0] !== header || asWritten(header)) {
+  if (route.getAttribute("data-navigationbar") === "none" || viewChildren(route)[0] !== header || asWritten(header) || unseen(header)) {
     return null;
   }
-  const heading = "[data-exact-text][role=heading]", press = "[data-exact-on~=\"press\"]", layer = (el) => el.matches("[popover], dialog");
+  // a layer, or what the page does not show, is none of the bar's (`fact::LAYER`, `fact::HIDDEN`)
+  const heading = "[data-exact-text][role=heading]", press = "[data-exact-on~=\"press\"]", layer = (el) => el.matches("[popover], dialog") || unseen(el);
   const holds = (el) => [...el.children].some((child) => !layer(child) && (child.matches(heading) || holds(child)));
   const disabled = (el) => el.matches("button[disabled]") && !el.hasAttribute("role") && root?.getAttribute("aria-busy") !== "true";
   // `fact::DISABLED`, dimmed whether or not it presses; a `button` element carries no `role` unless it has another one (element.rs); until input is ready, the glue disables every control itself (glue.js)
@@ -525,7 +544,7 @@ export function markBars(node) {
     if (child.hasAttribute("navigationKey")) {
       markSites(child);
     }
-    const header = child.hasAttribute("navigationKey") && !child.hasAttribute("navigationBack") && headerOf(child);
+    const header = isRoute(child) && headerOf(child);
     if (header) {
       header.toggleAttribute("data-exact-bar", !!barItems(child, header));
     }
@@ -546,9 +565,11 @@ function opens(el) {
   return !!document.getElementById(el.getAttribute("popovertarget") || "")?.hasAttribute("popover") && !/^hide$/i.test(el.getAttribute("popovertargetaction") ?? "");
 }
 // LLP 1115.000 D4.1: title precedence is authored head, visible route heading, then app name.
+// A header the page does not show, or a heading it does not, titles nothing.
 const titleOf = (route) => {
-  for (const el of headerOf(route)?.getElementsByTagName("*") ?? []) {
-    if (el.matches("h1, h2, h3, h4, h5, h6, [role=heading]")) return el.textContent.trim();
+  const header = headerOf(route);
+  for (const el of header && !unseen(header) ? header.getElementsByTagName("*") : []) {
+    if (el.matches("h1, h2, h3, h4, h5, h6, [role=heading]") && !unseen(el)) return el.textContent.trim();
   }
   return "";
 };
@@ -572,7 +593,7 @@ function appBarBack(nav, routes, index, split, shown) {
   if (!header) {
     return;
   }
-  const headerShown = getComputedStyle(header).display !== "none";
+  const headerShown = getComputedStyle(header).display !== "none" && !unseen(header);
   // In a split, a detail its list's row pushed has none: the list beside it is its way back (LLP 1116.004 D1). Nor has a route whose shown header is drawn as written, wherever it stands in the route (LLP 1153 D8): its author wrote `appearance: none`, keeping the bar they drew, or it is a site's.
   const pushed = index > 0 && !sheet(route) && route.getAttribute("data-navigationbar") !== "none" && !(split && (index === 1 || rowOf.has(route))) && !(asWritten(header) && headerShown);
   // A header iOS makes no bar of draws Back when it does not show a visible Back control (iOS draws it either way).

@@ -4,6 +4,38 @@ use exact_core_data::{
 };
 use exact_core_eval::ResourcePart::{self, Failed, Pending};
 
+pub(super) fn root_reads<'a>(
+    graph: &'a Bindings<Value, Vec<Step>, Destination>,
+    candidate: Option<&'a Candidate<Value>>,
+    index: usize,
+) -> Option<exact_core_data::RootReads<'a>> {
+    let binding = graph.bindings.get(index)?;
+    let derive = match binding.target {
+        Destination::Derive(slot, _, id) => Some((slot.0 as usize, id.0 as usize)),
+        Destination::Resource(_) => None,
+        _ => return None,
+    };
+    let cells = candidate.map_or(&binding.reads, |c| c.reads(graph, index));
+    let clock = graph.clock_source();
+    Some(exact_core_data::RootReads {
+        cells,
+        derive,
+        after_alias: derive.is_some() && graph.slots.len() < clock && cells.contains(&(clock - 1)),
+    })
+}
+
+pub(super) fn failure_readers(plan: &Plan) -> Vec<usize> {
+    let mut readers = BTreeSet::new();
+    plan.each_code(&mut |row| {
+        crate::code::Scan::default().walk(plan.code(row), |step| {
+            if step.op == Opcode::FailureResource {
+                readers.insert(step.operand as usize);
+            }
+        });
+    });
+    readers.into_iter().collect()
+}
+
 pub(super) fn sources(
     state: &mut State,
     core: &mut CoreSession,
@@ -22,11 +54,21 @@ pub(super) fn sources(
                     .map_err(|e| format!("{e:?}"))?;
             }
         }
+        for _ in data.failure_readers() {
+            state
+                .graph
+                .source(core, Value::NONE)
+                .map_err(|e| format!("{e:?}"))?;
+        }
     }
-    for _ in 0..mutations * 2 {
+    for _ in 0..mutations {
         state
             .graph
             .source(core, Value::Bool(false))
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .graph
+            .source(core, Value::NONE)
             .map_err(|e| format!("{e:?}"))?;
     }
     Ok(())
@@ -43,13 +85,16 @@ pub(super) fn stage_mutations(
     affected: &mut BTreeSet<usize>,
     mutations: &MutationEffects,
 ) -> Result<(), CoreFault> {
-    for &(index, pending, failed) in &mutations.flags {
-        for (is_failed, value) in [(false, pending), (true, failed)] {
+    for (index, pending, failure) in &mutations.flags {
+        for (is_failed, value) in [
+            (false, Value::Bool(*pending)),
+            (true, exact_core_data::Failure::option(failure.as_ref())),
+        ] {
             candidate.stage(
                 &state.graph,
                 turn,
-                mutation_cell(state.mutation_start, index, is_failed),
-                Value::Bool(value),
+                mutation_cell(state.mutation_start, *index, is_failed),
+                value,
                 affected,
                 exact_core_eval::equivalent,
             )?;
@@ -64,6 +109,7 @@ pub(super) fn ask(
     resource: usize,
     scope: &mut dyn Scope,
     force: bool,
+    prior: Option<&Question>,
 ) -> Result<Option<Question>, Trap> {
     let data = state.data.as_ref().ok_or(Trap::Malformed { pc: 0 })?;
     data.ask(
@@ -72,6 +118,7 @@ pub(super) fn ask(
         state.run.ok_or(Trap::Malformed { pc: 0 })?,
         scope,
         force,
+        prior,
     )
 }
 
@@ -83,12 +130,21 @@ pub(super) fn boot_question(
     resource: usize,
 ) -> Result<(), String> {
     let mut scope = Image::<true>::new(state, changes);
-    let question = ask(plan, state, resource, &mut scope, false)
+    scope.questions = Some(questions);
+    let question = ask(plan, state, resource, &mut scope, false, None)
         .map_err(|e| format!("resource {resource}: {e:?}"))?;
     let reads = scope.reads;
     if let Some(question) = question {
+        if let Question::Sample(value) = &question {
+            state.graph.slots[cell(plan, resource, ResourcePart::Value)].value = value.clone();
+        }
         state.graph.slots[cell(plan, resource, Pending)].value = Value::Bool(question.pending());
         state.graph.slots[cell(plan, resource, Failed)].value = Value::Bool(question.failed());
+        let data = state.data.as_ref().expect("selected resource");
+        if let Some(index) = data.failure_cell(resource) {
+            state.graph.slots[index].value =
+                exact_core_data::Failure::option(data.cause(resource, &question));
+        }
         questions.insert(resource, question);
     }
     state
@@ -128,6 +184,61 @@ pub(super) fn stage_flags(
     Ok(())
 }
 
+pub(super) fn stage_question(
+    plan: &Plan,
+    state: &State,
+    turn: &mut Turn<'_>,
+    candidate: &mut Candidate<Value>,
+    affected: &mut BTreeSet<usize>,
+    resource: usize,
+    question: &Question,
+) -> Result<(), CoreFault> {
+    stage_flags(
+        plan,
+        state,
+        turn,
+        candidate,
+        affected,
+        resource,
+        question.pending(),
+        question.failed(),
+    )?;
+    let data = state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
+    if let Some(index) = data.failure_cell(resource) {
+        candidate.stage(
+            &state.graph,
+            turn,
+            index,
+            exact_core_data::Failure::option(data.cause(resource, question)),
+            affected,
+            exact_core_eval::equivalent,
+        )?;
+    }
+    if let Question::Sample(value) = question {
+        candidate.stage(
+            &state.graph,
+            turn,
+            cell(plan, resource, ResourcePart::Value),
+            value.clone(),
+            affected,
+            exact_core_eval::equivalent,
+        )?;
+    }
+    if question.list_changed() {
+        let index = cell(plan, resource, ResourcePart::Value);
+        let turn_value = Value::Bool(state.graph.slots[index].value != Value::Bool(true));
+        candidate.stage(
+            &state.graph,
+            turn,
+            index,
+            turn_value,
+            affected,
+            exact_core_eval::equivalent,
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn stage_reply(
     plan: &Plan,
     state: &State,
@@ -135,7 +246,7 @@ pub(super) fn stage_reply(
     candidate: &mut Candidate<Value>,
     affected: &mut BTreeSet<usize>,
     resource: usize,
-    value: Option<Value>,
+    answer: exact_core_data::Answer,
 ) -> Result<(), CoreFault> {
     stage_flags(
         plan,
@@ -145,9 +256,19 @@ pub(super) fn stage_reply(
         affected,
         resource,
         false,
-        value.is_none(),
+        answer.is_err(),
     )?;
-    if let Some(value) = value {
+    if let Some(index) = state.data.as_ref().and_then(|d| d.failure_cell(resource)) {
+        candidate.stage(
+            &state.graph,
+            turn,
+            index,
+            exact_core_data::Failure::option(answer.as_ref().err()),
+            affected,
+            exact_core_eval::equivalent,
+        )?;
+    }
+    if let Ok(value) = answer {
         candidate.stage(
             &state.graph,
             turn,
@@ -181,9 +302,27 @@ impl<const SELECT: u8> Session<'_, true, SELECT> {
             .map(|d| d.retained_work())
     }
 
+    /// Member record reads and reply writes at this family, including projections.
+    #[cfg(debug_assertions)]
+    pub fn member_work(&self, family: usize) -> Option<(usize, usize)> {
+        self.state.as_ref()?.data.as_ref()?.member_work(family)
+    }
+
+    /// The aggregate recorded by a successful member call, while no member is failed.
+    pub fn member_call_write(&self, family: usize) -> Option<&Value> {
+        let data = self.state.as_ref()?.data.as_ref()?;
+        if data.failed_family(family) {
+            return None;
+        }
+        data.aggregate(family, None)
+    }
+
     pub fn resource_value(&self, index: usize) -> Option<&Value> {
         let state = self.state.as_ref()?;
         self.plan.resources.get(index)?;
+        if let Some(value) = state.data.as_ref().and_then(|d| d.aggregate(index, None)) {
+            return Some(value);
+        }
         Some(&state.graph.slots[cell(self.plan, index, ResourcePart::Value)].value)
     }
     pub fn work_state(&self, cap: Capability) -> TicketState {
@@ -223,6 +362,9 @@ impl<const SELECT: u8> Session<'_, true, SELECT> {
         let target = self.work_target(cap)?;
         let held = match target {
             exact_core_data::Target::Resource(index) => self.resource_value(index),
+            exact_core_data::Target::Member { family, id } => {
+                self.state.as_ref()?.data.as_ref()?.member_value(family, id)
+            }
             _ => None,
         };
         self.state
@@ -230,6 +372,14 @@ impl<const SELECT: u8> Session<'_, true, SELECT> {
             .data
             .as_ref()?
             .decode(self.plan, target, body, held)
+    }
+
+    pub fn body_failure(&self, target: crate::WorkTarget, body: &[u8]) -> crate::WorkFailure {
+        self.state
+            .as_ref()
+            .and_then(|s| s.data.as_ref())
+            .expect("live ticket")
+            .body_failure(self.plan, target, body)
     }
 
     pub fn take_cancelled(&mut self) -> Vec<u64> {
@@ -314,7 +464,11 @@ impl<const SELECT: u8> Session<'_, true, SELECT> {
         cap: Capability,
         value: Option<Value>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        let receipt = self.settle_reply(cap, value, |_, _| Ok(()))?;
+        let receipt = self.settle_reply(
+            cap,
+            value.ok_or_else(exact_core_data::Failure::unspecified),
+            |_, _| Ok(()),
+        )?;
         receipt.refused.map_or(Ok(receipt.writes), |(_, e)| Err(e))
     }
 
@@ -324,6 +478,19 @@ impl<const SELECT: u8> Session<'_, true, SELECT> {
         &mut self,
         cap: Capability,
         value: Option<Value>,
+        now: Option<f64>,
+    ) -> Result<Delivered, ActionError> {
+        self.deliver_answer_at(
+            cap,
+            value.ok_or_else(exact_core_data::Failure::unspecified),
+            now,
+        )
+    }
+
+    pub fn deliver_answer_at(
+        &mut self,
+        cap: Capability,
+        value: exact_core_data::Answer,
         now: Option<f64>,
     ) -> Result<Delivered, ActionError> {
         if SELECT & crate::SCHEDULED != 0 && self.state.as_ref().is_some_and(|s| s.schedule) {
@@ -348,7 +515,7 @@ impl<const SELECT: u8> Session<'_, true, SELECT> {
     pub(super) fn settle_reply(
         &mut self,
         cap: Capability,
-        value: Option<Value>,
+        value: exact_core_data::Answer,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Delivered, ActionError> {
         let before = self.core.outcomes().len();

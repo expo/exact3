@@ -137,6 +137,7 @@ pub fn place<V: Clone + PartialEq>(
     text: fn(&V) -> &str,
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
 ) -> Result<Vec<SlotId>, CoreFault> {
+    let start = turn.session.scratch.writes.len();
     turn.table_work()
         .count(|c| c.rows_reconciled += edits.len() as u64);
     let mut keyed = Vec::with_capacity(edits.len());
@@ -188,6 +189,7 @@ pub fn place<V: Clone + PartialEq>(
         pending.push((id, children));
     }
     descend(turn, pending, None, previous, next, text, publish)?;
+    order_mounts(turn.session, parent, start)?;
     Ok(slots)
 }
 
@@ -223,6 +225,7 @@ pub fn reconcile<V: Clone + PartialEq>(
     text: fn(&V) -> &str,
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
 ) -> Result<(), CoreFault> {
+    let start = turn.session.scratch.writes.len();
     descend(
         turn,
         vec![(parent, nodes)],
@@ -231,7 +234,62 @@ pub fn reconcile<V: Clone + PartialEq>(
         next,
         text,
         publish,
-    )
+    )?;
+    order_mounts(turn.session, parent, start)
+}
+
+/// A keyed receipt allocates siblings together. Public generations follow the mounted
+/// forest in presentation order, including descendants before the next sibling.
+fn order_mounts(session: &mut CoreSession, root: SlotId, start: usize) -> Result<(), CoreFault> {
+    let created = || {
+        session.scratch.writes[start..]
+            .iter()
+            .filter_map(|write| match write {
+                crate::journal::Write::Create(id, _) => Some(*id),
+                _ => None,
+            })
+    };
+    let mut ids = created();
+    let Some(first) = ids.next() else {
+        return Ok(());
+    };
+    let generation = session.arena.mount(first);
+    if ids.all(|id| session.arena.mount(id) == generation) {
+        return Ok(());
+    }
+    let mut mounts = Vec::new();
+    let mut positions = Vec::new();
+    for id in created() {
+        let mut path = Vec::new();
+        let mut node = id;
+        while node != root {
+            let parent = session
+                .layout
+                .output(node)
+                .and_then(|row| row.parent)
+                .ok_or(CoreFault::StaleSlot)?;
+            let order = session
+                .keyed
+                .parents
+                .get(parent.bits())
+                .ok_or(CoreFault::StaleBase)?;
+            path.try_reserve(1)?;
+            path.push(order.rank_logical(node)?);
+            node = parent;
+        }
+        path.reverse();
+        positions.try_reserve(1)?;
+        positions.push((path, id));
+        mounts.try_reserve(1)?;
+        mounts.push(session.arena.mount(id));
+    }
+    positions.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    for ((_, id), generation) in positions.into_iter().zip(mounts) {
+        session
+            .arena
+            .set_mount(id, generation, &mut session.scratch.journal)?;
+    }
+    Ok(())
 }
 
 /// Reconcile each parent's complete children, then theirs. Rows at `region` are counted

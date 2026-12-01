@@ -48,6 +48,10 @@ pub enum InputSeed {
     PublishBeforeScroll,
     KeepBlockedComposition,
     SkipDialogControl,
+    /// The covered-header cache reads a node's bar facts without its computed `visibility`.
+    HeaderFacts,
+    /// A press or text input reaches a control whose computed `visibility` hides it.
+    AcceptHidden,
 }
 
 /// What the engine knows beside the kernel.
@@ -105,6 +109,8 @@ impl Facts<'_> {
     pub const PUBLISH_BEFORE_SCROLL: InputSeed = InputSeed::PublishBeforeScroll;
     pub const KEEP_BLOCKED_COMPOSITION: InputSeed = InputSeed::KeepBlockedComposition;
     pub const SKIP_DIALOG_CONTROL: InputSeed = InputSeed::SkipDialogControl;
+    pub const HEADER_FACTS: InputSeed = InputSeed::HeaderFacts;
+    pub const ACCEPT_HIDDEN: InputSeed = InputSeed::AcceptHidden;
 }
 
 impl Facts<'_> {

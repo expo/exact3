@@ -39,6 +39,10 @@ name = "sampling_wasm"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "material_maps_wasm"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "model_setup_wasm"
 crate-type = ["cdylib"]
 

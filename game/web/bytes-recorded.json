@@ -37,11 +37,11 @@
     "tierAllowance": {"bytes": 23552, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)"}
   },
   "easel-nightly": {
-    "total": 190680,
+    "total": 187931,
     "grow": []
   },
   "easel-stable": {
-    "total": 217402,
+    "total": 214191,
     "grow": []
   },
   "drift-kept-nightly": {
@@ -74,12 +74,16 @@
   },
   "plant-life-nightly": {
     "total": 313213,
-    "grow": [],
-    "tierAllowance": {"bytes": 4096, "for": "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links"}
+    "grow": [
+      {"bytes": 696, "for": "a model's material draws five pictures from one text and one bind group layout"}
+    ],
+    "tierAllowance": {"bytes": 5120, "for": "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a model's material draws five pictures from one text (LLP 1183.007 L6)"}
   },
   "plant-life-stable": {
     "total": 367669,
-    "grow": [],
+    "grow": [
+      {"bytes": 535, "for": "a model's material draws five pictures from one text and one bind group layout"}
+    ],
     "tierAllowance": {"bytes": 59392, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the bloom and the garden's glow this game registers, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links"}
   },
   "look-rows-nightly": {
@@ -115,7 +119,7 @@
   "cairn-stable": {
     "total": 336859,
     "grow": [],
-    "tierAllowance": {"bytes": 31744, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, the spatial physics' free tumble and its sweep, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4), and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)"}
+    "tierAllowance": {"bytes": 29696, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, the spatial physics' free tumble and its sweep, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4), and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)"}
   },
   "lantern-isle-nightly": {
     "total": 316742,
@@ -126,5 +130,14 @@
     "total": 349410,
     "grow": [],
     "tierAllowance": {"bytes": 43008, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)"}
+  },
+  "starter-2d-stable": {
+    "total": 172598,
+    "grow": [],
+    "tierAllowance": {"bytes": 9216, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds"}
+  },
+  "starter-2d-nightly": {
+    "total": 149915,
+    "grow": []
   }
 }

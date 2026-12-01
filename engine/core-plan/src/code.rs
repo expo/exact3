@@ -70,33 +70,54 @@ impl Scan {
 }
 
 /// Rank settled roots once. A successor only enters the queue after every
-/// referenced derive has had a chance to propagate its changed value.
+/// referenced derive has had a chance to propagate its changed value. The same
+/// scan identifies families whose join can wait for a derive or resource.
 pub(super) fn derive_order<const DATA: bool>(
     p: &exact_plan::Plan,
-) -> Result<Vec<usize>, &'static str> {
+    track_joins: bool,
+) -> Result<(Vec<usize>, Vec<usize>), &'static str> {
     let n = p.derives.len();
     let resources = if DATA { p.resources.len() } else { 0 };
     let mut order = exact_core::demand::bindings::DependencyOrder::new(n + resources);
     let mut dependencies = |i, body| {
-        Scan::default().walk(p.code(body), |s| match s.op {
-            Opcode::LoadDerive => order.reads(i, s.operand as usize),
-            Opcode::LoadResource | Opcode::PendingResource | Opcode::FailedResource if DATA => {
-                order.reads(i, n + s.operand as usize)
-            }
-            _ => {}
+        let mut reads_producer = false;
+        Scan::default().walk(p.code(body), |s| {
+            let source = match s.op {
+                Opcode::LoadDerive => s.operand as usize,
+                Opcode::LoadResource
+                | Opcode::PendingResource
+                | Opcode::FailedResource
+                | Opcode::FailureResource
+                    if DATA =>
+                {
+                    n + s.operand as usize
+                }
+                _ => return,
+            };
+            order.reads(i, source);
+            reads_producer = true;
         });
+        reads_producer
     };
     for (i, row) in p.derives.iter().enumerate() {
         dependencies(i, row.body);
     }
+    let mut dependent_joins = Vec::new();
     if DATA {
         for (i, row) in p.resources.iter().enumerate() {
             for id in row.gate.iter().chain(row.args.iter()) {
                 dependencies(n + i, p.arg(id).expr);
             }
+            let mut dependent = false;
+            for id in row.each.iter() {
+                dependent |= dependencies(n + i, p.arg(id).expr);
+            }
+            if track_joins && dependent {
+                dependent_joins.push(i);
+            }
         }
     }
-    order.finish().ok_or("derives.cycle")
+    Ok((order.finish().ok_or("derives.cycle")?, dependent_joins))
 }
 
 mod domain {

@@ -288,11 +288,7 @@ impl HostRow {
     ) -> Result<Self, crate::CoreFault> {
         Ok(Self {
             node,
-            generation: row
-                .id
-                .generation
-                .checked_add(1)
-                .ok_or(crate::CoreFault::IntegerOverflow)?,
+            generation: row.mount_generation,
             children,
             row,
             outlet: None,
@@ -308,8 +304,11 @@ impl NodeNumbers {
         node: u32,
         generation: u32,
     ) -> Option<SlotId> {
-        self.resolve(reader, node)
-            .filter(|id| id.generation.checked_add(1) == Some(generation))
+        self.id(node).filter(|&id| {
+            reader
+                .get(id)
+                .is_some_and(|row| row.mount_generation == generation)
+        })
     }
     pub fn numbers(
         &mut self,
@@ -351,11 +350,7 @@ impl NodeNumbers {
             }
             Ok(HostRow {
                 node,
-                generation: row
-                    .id
-                    .generation
-                    .checked_add(1)
-                    .ok_or(crate::CoreFault::IntegerOverflow)?,
+                generation: row.mount_generation,
                 children: self.numbers(children)?,
                 row,
                 outlet,

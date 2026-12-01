@@ -815,6 +815,15 @@ pub fn attribute(browser: &mut Browser, drawn: &[Drawn]) -> Result<Vec<Attributi
                     .push_str(&format!("; 1em {} {field}", control.class));
             }
         }
+        // Compare both text advances through the same DOM getter before
+        // refining the original page with its measured child borders.
+        for ((d, m), result) in chunk.iter().zip(&measured).zip(&mut results) {
+            refine_extent(d, m, result);
+        }
+        super::word_extent::observe(browser, chunk, &measured, &mut results)?;
+        for ((d, before), result) in chunk.iter().zip(&measured).zip(&mut results) {
+            super::offset_extent::observe(browser, d, before, result)?;
+        }
         out.extend(results);
     }
     Ok(out)
@@ -872,21 +881,100 @@ pub fn attribute_one(d: &Drawn, measured: &HashMap<u32, Measured>) -> Attributio
         .as_deref()
         .and_then(|f| browser_value(f, measured).ok());
     if attribution.class == "departs" {
-        attribution.departure = departure(d, measured);
+        attribution.departure = departure(d, attribution.field);
     }
     attribution
 }
 
-/// The departure row of a case the browser attributes to the recording.
-pub fn departure(d: &Drawn, measured: &HashMap<u32, Measured>) -> Option<String> {
-    let difference = d.difference.as_deref()?;
-    let (browser, reading) = browser_value(difference, measured).ok()?;
+fn departure(d: &Drawn, field: Option<(f64, Reading)>) -> Option<String> {
+    let difference = d.difference.as_ref()?;
+    let (browser, reading) = field?;
     Some(format!(
         "{}\t{difference}\t{browser}\t{}\t{:016x}",
         d.id,
         reading.name(),
         departures::digest(&d.page)
     ))
+}
+
+/// A whole-pixel scroll getter can agree with both sides even when another
+/// field of the page disagrees. Refine the getter in either case.
+pub(super) fn pending_extent(d: &Drawn, result: &Attribution) -> Option<(u32, usize)> {
+    let difference = d.difference.as_deref()?;
+    let field = extent_field(difference)?;
+    match result.class {
+        "unattributable" => (),
+        "neither" => {
+            let (getter, reading @ Reading::WholePixel(_)) = result.field? else {
+                return None;
+            };
+            let (recorded, solver) = values(difference)?;
+            if !reads(getter, recorded, reading, Side::Recording)
+                || !reads(getter, solver, reading, Side::Solver)
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    (engine::context(&d.case) == "replaced").then_some(field)
+}
+
+fn refine_extent(d: &Drawn, measured: &HashMap<u32, Measured>, result: &mut Attribution) {
+    let Some((id, axis)) = pending_extent(d, result) else {
+        return;
+    };
+    let Some((extent, child, reading)) = super::extent_edge::measured(&d.case, measured, id, axis)
+    else {
+        return;
+    };
+    let relation = if reading == Reading::Exact {
+        "at"
+    } else {
+        "at or beyond"
+    };
+    let reason = format!(
+        "positive scroll end {relation} #{child} border; getter {}",
+        measured[&id].scroll[axis]
+    );
+    distinguish_extent(d, result, id, axis, extent, reading, reason);
+}
+
+pub(super) fn distinguish_extent(
+    d: &Drawn,
+    result: &mut Attribution,
+    id: u32,
+    axis: usize,
+    extent: f64,
+    reading: Reading,
+    reason: String,
+) -> bool {
+    let (recorded, solver) = values(d.difference.as_deref().unwrap()).expect("a compared extent");
+    if reads(extent, solver, reading, Side::Solver)
+        && !reads(extent, recorded, reading, Side::Recording)
+    {
+        result.reason = reason;
+        result.field = Some((extent, reading));
+        if result.class == "unattributable" && result.browser_solver.is_empty() {
+            result.class = "departs";
+            result.departure = departure(d, result.field);
+        }
+        result.browser_recording.push(format!(
+            "#{id} {} browser {extent} recording {recorded}",
+            EXTENTS[axis]
+        ));
+        return true;
+    }
+    false
+}
+
+pub(super) fn extent_field(difference: &str) -> Option<(u32, usize)> {
+    let (_, field) = difference.split_once(" #")?;
+    let (id, rest) = field.split_once(' ')?;
+    let axis = EXTENTS
+        .iter()
+        .position(|name| Some(*name) == rest.split_whitespace().next())?;
+    Some((id.parse().ok()?, axis))
 }
 
 pub fn path() -> PathBuf {
@@ -967,6 +1055,9 @@ pub fn record(d: &Drawn, a: &Attribution) -> String {
         }
     };
     let cluster = match a.class {
+        "neither" if !a.reason.is_empty() => {
+            format!("{}; {}", cluster(&d.case, &a.browser_solver[0]), a.reason)
+        }
         "solver" | "neither" => cluster(&d.case, &a.browser_solver[0]),
         _ => a.reason.clone(),
     };

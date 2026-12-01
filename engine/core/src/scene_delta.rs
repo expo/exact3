@@ -64,6 +64,8 @@ pub use properties::{DisplayFields, Field, Operand, Properties, StringProperty};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextNode {
+    /// Presentation generation of this mount, independent of slot quarantine.
+    pub mount_generation: u32,
     pub id: SlotId,
     pub text: Text,
     pub properties: Properties,

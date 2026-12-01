@@ -264,33 +264,83 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u8>
             return empty(verdict);
         }
         let http = session.is_http(cap.record);
-        let resource = match session.work_target(cap.record) {
-            Some(exact_core_plan::WorkTarget::Resource(index)) => Some(index),
-            _ => None,
+        use exact_core_plan::{WorkFailure, WorkTarget};
+        let target = session.work_target(cap.record).expect("admitted ticket");
+        let (source, resource) = match target {
+            WorkTarget::Resource(index) => (self.plan.resources[index].source, Some(index)),
+            WorkTarget::Member { family, .. } => (self.plan.resources[family].source, None),
+            WorkTarget::Mutation { source, .. } => (source, None),
         };
-        let (value, invalid) = match (http, reply) {
-            (true, Reply::Response { status, body, .. }) => {
-                let value = (200..300)
-                    .contains(&status)
-                    .then(|| session.decode_http(cap.record, &body))
-                    .flatten();
-                (value, false)
+        let source = self.plan.str(source);
+        let mut invalid = false;
+        let answer = match (http, reply) {
+            (true, Reply::Response { status, body, .. }) if (200..300).contains(&status) => session
+                .decode_http(cap.record, &body)
+                .ok_or_else(|| session.body_failure(target, &body)),
+            (true, Reply::Response { status, .. }) => {
+                let row = self.plan.fetch_named(source).expect("declared HTTP source");
+                Err(WorkFailure::new(
+                    "error",
+                    &format!("{source}: HTTP {status} from {}", self.plan.str(row.origin)),
+                    "",
+                ))
             }
-            (true, Reply::Failed { .. }) | (false, Reply::Called(Err(_))) => (None, false),
+            (true, Reply::Failed { kind, message }) => {
+                let code = match kind {
+                    FailureKind::Network => "offline",
+                    FailureKind::Timeout => "timeout",
+                    FailureKind::Refused => "refused",
+                    FailureKind::Status | FailureKind::Decode => "error",
+                };
+                Err(WorkFailure::new(code, &message, ""))
+            }
+            (false, Reply::Called(Err(error))) => {
+                Err(WorkFailure::new("error", &error.message, ""))
+            }
             (false, Reply::Called(Ok(bytes))) => {
                 let ty = session
                     .call_type(cap.record)
                     .expect("live source signature");
-                let value = exact_plan::Value::from_bytes(&bytes)
-                    .ok()
-                    .filter(|v| v.conforms(self.plan, ty));
-                let invalid = value.is_none();
-                (value, invalid)
+                match exact_plan::Value::from_bytes(&bytes) {
+                    Ok(value) if value.conforms(self.plan, ty) => Ok(value),
+                    other => {
+                        invalid = true;
+                        let seen = other.map_or_else(
+                            |e| e.to_string(),
+                            |v| {
+                                let mut text = String::new();
+                                exact_core_plan::untyped(&v, &mut text);
+                                text
+                            },
+                        );
+                        Err(WorkFailure::new(
+                            "error",
+                            &format!(
+                                "{source} answered a value that is not its declared type: {seen}"
+                            ),
+                            "",
+                        ))
+                    }
+                }
             }
-            _ => (None, true),
+            (_, other) => {
+                invalid = true;
+                let why = if !http {
+                    format!("{source} is an app call; {other:?} is not its answer")
+                } else {
+                    match other {
+                        Reply::Called(_) => "an app call's answer was delivered to HTTP work",
+                        Reply::Durable(_) => "a durable completion was delivered to HTTP work",
+                        _ => "a canvas draw's answer was delivered to HTTP work",
+                    }
+                    .into()
+                };
+                Err(WorkFailure::new("error", &why, ""))
+            }
         };
+        let value = answer.as_ref().ok().cloned();
         let now = self.clock.as_mut().map(|clock| clock());
-        let receipt = match session.deliver_at(cap.record, value.clone(), now) {
+        let receipt = match session.deliver_answer_at(cap.record, answer, now) {
             Ok(receipt) => receipt,
             Err(error) if matches!(session.work_state(cap.record), TicketState::Live) => {
                 return empty(match error {
@@ -318,18 +368,22 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u8>
                 session.slot(slot).expect("committed slot"),
             ));
         }
-        if let (Some(value), Some(index)) = (
-            value.filter(|_| !http && receipt.answer_committed),
-            resource,
-        ) {
-            let row = &self.plan.resources[index];
-            let mut text = String::new();
-            exact_core_plan::untyped(&value, &mut text);
-            writes.push(Write {
-                slot: self.plan.str(row.name).to_owned(),
-                value: text,
-                source: None,
-            });
+        if let Some(answer) = value.as_ref().filter(|_| !http && receipt.answer_committed) {
+            let landed = match target {
+                WorkTarget::Member { family, .. } => {
+                    session.member_call_write(family).map(|v| (family, v))
+                }
+                _ => resource.map(|i| (i, answer)),
+            };
+            if let Some((index, value)) = landed {
+                let mut text = String::new();
+                exact_core_plan::untyped(value, &mut text);
+                writes.push(Write {
+                    slot: self.plan.str(self.plan.resources[index].name).into(),
+                    value: text,
+                    source: None,
+                });
+            }
         }
         let routed =
             ROUTES && (self.plan.router).is_some_and(|slot| receipt.writes.contains(&slot));

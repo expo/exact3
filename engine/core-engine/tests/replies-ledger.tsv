@@ -886,6 +886,7 @@ notes/app	late-detail	unit
 notes/app	missing	equal
 notes/app	never	equal
 notes/app	save-and-refresh	unit
+web-fixture/counter/app	reopen-counter	unit
 web-fixture/delivery-turn/app	ordered	unit
 web-fixture/delivery-turn/app	filled-first	summed node 1 height +3.40 units over 20 measured texts, a unit a measured text
 web-fixture/delivery-turn/app	late-route	unit
@@ -894,15 +895,24 @@ web-fixture/dynamic-controls/app	ordered	equal
 web-fixture/dynamic-controls/app	duplicate	equal
 web-fixture/dynamic-controls/app	missing	equal
 web-fixture/dynamic-controls/app	never	equal
+web-fixture/feed/app	replace-rows	summed node 1 height +1.60 units over 10 measured texts, a unit a measured text
+web-fixture/feed/app	gate-pending	summed node 1 height +1.60 units over 10 measured texts, a unit a measured text
 web-fixture/finite-values/app	ordered	unit
 web-fixture/finite-values/app	duplicate	unit
 web-fixture/finite-values/app	missing	unit
 web-fixture/finite-values/app	never	unit
+web-fixture/layout-defaults/app	rebuild-after-edit	unit
 web-fixture/pages/app	list	unit
 web-fixture/pages/app	deep-link-reversed	unit
 web-fixture/pages/app	late-detail	unit
 web-fixture/pages/app	missing	equal
 web-fixture/pages/app	never	equal
+web-fixture/requests/app	read-save-refresh	summed node 1 height +1.40 units over 8 measured texts, a unit a measured text
+web-fixture/requests/app	failure-retry	summed node 1 height +1.40 units over 8 measured texts, a unit a measured text
+web-fixture/requests/app	replacement	summed node 1 height +1.40 units over 8 measured texts, a unit a measured text
+web-fixture/requests/branches.contract	read-save-refresh	summed node 1 height +1.40 units over 8 measured texts, a unit a measured text
+web-fixture/requests/branches.contract	failure-retry	summed node 1 height +1.40 units over 8 measured texts, a unit a measured text
+web-fixture/requests/branches.contract	replacement	summed node 1 height +1.40 units over 8 measured texts, a unit a measured text
 web-fixture/requests/joined-handler-index.contract	list	unit
 web-fixture/requests/joined-handler-index.contract	deep-link-reversed	unit
 web-fixture/requests/joined-handler-index.contract	late-detail	unit
@@ -924,6 +934,9 @@ web-fixture/requests/reuse.contract	overlap	summed node 1 height +1.40 units ove
 web-fixture/requests/reuse.contract	late-route	summed node 1 height +1.40 units over 11 measured texts, a unit a measured text
 web-fixture/requests/reuse.contract	reversed	summed node 1 height +1.40 units over 11 measured texts, a unit a measured text
 web-fixture/requests/reuse.contract	never	summed node 1 height +1.40 units over 11 measured texts, a unit a measured text
+web-fixture/requests/scalar.contract	failed-refresh	unit
+web-fixture/requests/scalar.contract	refresh-pending	unit
+web-fixture/requests/scalar.contract	shape-retry	unit
 web-fixture/routes/app	ordered	summed node 1 height +1.20 units over 13 measured texts, a unit a measured text
 web-fixture/routes/app	late-route	summed node 1 height +1.20 units over 13 measured texts, a unit a measured text
 web-fixture/routes/app	saved	summed node 1 height +1.20 units over 13 measured texts, a unit a measured text
@@ -940,6 +953,13 @@ web-fixture/routes/gates/boolean.contract	interleaved	unit
 web-fixture/routes/gates/boolean.contract	late-reader	unit
 web-fixture/routes/gates/boolean.contract	late-route	unit
 web-fixture/routes/gates/boolean.contract	never	unit
+web-fixture/routes/navigate/app	deep-link-and-return	unit
+web-fixture/saves/app	queue-retry	summed node 1 height +4.00 units over 28 measured texts, a unit a measured text
+web-fixture/saves/app	assign-pending	summed node 1 height +4.00 units over 28 measured texts, a unit a measured text
+web-fixture/sources/app	nested-answer	summed node 1 height +1.80 units over 9 measured texts, a unit a measured text
+web-fixture/sources/app	field-failure	unit
+web-fixture/src3-items/app	remove-pending	summed node 1 height +1.20 units over 9 measured texts, a unit a measured text
+web-fixture/src3-items/app	retry	summed node 1 height +1.20 units over 9 measured texts, a unit a measured text
 web-fixture/tabs/app	ordered	summed node 1 height +2.00 units over 10 measured texts, a unit a measured text
 web-fixture/tabs/app	late-route	summed node 1 height +2.00 units over 10 measured texts, a unit a measured text
 web-fixture/tabs/app	reversed	summed node 1 height +2.00 units over 10 measured texts, a unit a measured text
@@ -948,6 +968,11 @@ web-fixture/turn-shop/app	save-on-search	unit
 web-fixture/turn-shop/app	supersede-save	unit
 web-fixture/turn-shop/app	save-failed	unit
 web-fixture/turn-shop/app	type-before-answer	unit
+web-fixture/turn-shop/back-members/app	leave-pending	unit
+web-fixture/turn-shop/back-members/app	answered-detail	unit
+web-fixture/turn-shop/push-retained/app	edit-and-revisit	summed node 1 height +1.60 units over 17 measured texts, a unit a measured text
+web-fixture/turn-startup/independent/app	edit-beside-a-tab	unit
+web-fixture/turn-startup/owned-visit/app	choose-and-revisit	unit
 web-fixture/wprops/alerts.contract	ordered	equal
 web-fixture/wprops/alerts.contract	duplicate	equal
 web-fixture/wprops/alerts.contract	missing	equal

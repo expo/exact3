@@ -52,7 +52,7 @@ pub(super) fn step<const SELECT: u8>(
 pub(super) fn deliver<const SELECT: u8>(
     session: &mut Session<'_, true, SELECT>,
     cap: Capability,
-    value: Option<Value>,
+    value: exact_core_data::Answer,
     now: Option<f64>,
 ) -> Result<Delivered, ActionError> {
     let old = session.work_target(cap).and_then(|target| {

@@ -25,8 +25,11 @@ use crate::wire::Op;
 mod capacity;
 mod defaults;
 mod inherited;
+#[cfg(exact_native)]
+pub(crate) mod proposed;
 pub(crate) mod staged;
 use inherited::{inherited_changed, propagate_inherited};
+use staged::{Staged, State, Walk};
 mod text_style;
 
 /// The deepest a node may sit below the top of its tree (a root is 0). Layout
@@ -97,218 +100,6 @@ pub struct CommitReceipt {
     pub revealed: Vec<NodeKey>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum State {
-    Live(NodeType),
-    Created(NodeType),
-    Destroyed,
-    Unknown,
-}
-
-/// How an ancestor walk ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Walk {
-    Ended,
-    TooDeep,
-    Cycle,
-}
-
-/// The batch's view of the tree during validation: the arena plus overrides.
-struct Staged<'a> {
-    arena: &'a NodeArena,
-    created: IdMap<ViewId, NodeType>,
-    destroyed: IdSet<ViewId>,
-    parents: IdMap<ViewId, Option<ViewId>>,
-    children: IdMap<ViewId, Vec<ViewId>>,
-    roots_added: IdSet<ViewId>,
-    roots_removed: IdSet<ViewId>,
-}
-
-impl<'a> Staged<'a> {
-    fn new(arena: &'a NodeArena, capacity: &capacity::Batch) -> Self {
-        Staged {
-            arena,
-            created: IdMap::with_capacity_and_hasher(capacity.created, Default::default()),
-            destroyed: IdSet::with_capacity_and_hasher(capacity.destroyed, Default::default()),
-            parents: IdMap::with_capacity_and_hasher(capacity.parents, Default::default()),
-            children: IdMap::with_capacity_and_hasher(capacity.children, Default::default()),
-            roots_added: IdSet::with_capacity_and_hasher(capacity.roots_added, Default::default()),
-            roots_removed: IdSet::with_capacity_and_hasher(
-                capacity.roots_removed,
-                Default::default(),
-            ),
-        }
-    }
-
-    fn state(&self, id: ViewId) -> State {
-        if self.destroyed.contains(&id) {
-            return State::Destroyed;
-        }
-        if let Some(t) = self.created.get(&id) {
-            return State::Created(*t);
-        }
-        match self.arena.slot_of(id) {
-            Some(slot) => State::Live(self.arena.node_type(slot)),
-            None => State::Unknown,
-        }
-    }
-
-    /// The node type of a live-or-created id, or the rejection for anything else.
-    fn require(&self, op_index: usize, id: ViewId) -> Result<NodeType, ApplyError> {
-        match self.state(id) {
-            State::Live(t) | State::Created(t) => Ok(t),
-            State::Destroyed => Err(ApplyError::DestroyedInBatch { op_index, id }),
-            State::Unknown => Err(ApplyError::UnknownView { op_index, id }),
-        }
-    }
-
-    fn parent_of(&self, id: ViewId) -> Option<ViewId> {
-        if let Some(p) = self.parents.get(&id) {
-            return *p;
-        }
-        let slot = self.arena.slot_of(id)?;
-        self.arena.parent(slot).map(|p| self.arena.local_id(p))
-    }
-
-    /// The staged children of `id`. A child that left in this batch still
-    /// sits in the list it left (so leaving is O(1)); its staged parent
-    /// says it is gone.
-    fn children_of(&self, id: ViewId) -> Vec<ViewId> {
-        let kept = |c: &ViewId| self.parent_of(*c) == Some(id);
-        if let Some(c) = self.children.get(&id) {
-            #[cfg(test)]
-            count(c.len(), 0);
-            return c.iter().copied().filter(kept).collect();
-        }
-        match self.arena.slot_of(id) {
-            Some(slot) => {
-                #[cfg(test)]
-                count(self.arena.children(slot).len(), 0);
-                self.arena
-                    .children(slot)
-                    .iter()
-                    .map(|c| self.arena.local_id(*c))
-                    .filter(kept)
-                    .collect()
-            }
-            None => Vec::new(),
-        }
-    }
-
-    fn is_root(&self, id: ViewId) -> bool {
-        if self.roots_removed.contains(&id) {
-            return false;
-        }
-        if self.roots_added.contains(&id) {
-            return true;
-        }
-        self.arena
-            .slot_of(id)
-            .is_some_and(|s| self.arena.is_root(s))
-    }
-
-    /// Every ancestor of `id`, walked once per `SetChildren` rather than once
-    /// per child, and at most [`MAX_DEPTH`] steps up: with that many above
-    /// `id`, its children would already sit past the bound. Every validated
-    /// SetChildren rejects cycles, so a revisit is impossible; it is refused
-    /// as one rather than looping.
-    fn ancestors(&self, id: ViewId) -> (IdSet<ViewId>, Walk) {
-        let mut out = IdSet::default();
-        let mut cur = self.parent_of(id);
-        while let Some(p) = cur {
-            if !out.insert(p) {
-                return (out, Walk::Cycle);
-            }
-            if out.len() >= MAX_DEPTH as usize {
-                return (out, Walk::TooDeep);
-            }
-            cur = self.parent_of(p);
-        }
-        (out, Walk::Ended)
-    }
-
-    /// Every node this batch attached somewhere, and its subtree, ends at most
-    /// [`MAX_DEPTH`] below the top of its tree. Depths are memoized upward and
-    /// a checked subtree is not entered again, so a batch walks each affected
-    /// node once.
-    fn check_depth(&self, arrivals: &[(usize, ViewId)]) -> Result<(), ApplyError> {
-        let mut depths: IdMap<ViewId, u32> = IdMap::default();
-        let mut checked: IdSet<ViewId> = IdSet::default();
-        for &(op_index, top) in arrivals {
-            if checked.contains(&top)
-                || matches!(self.state(top), State::Destroyed | State::Unknown)
-            {
-                continue;
-            }
-            let mut stack = vec![(top, self.depth(top, &mut depths))];
-            while let Some((id, depth)) = stack.pop() {
-                if depth > MAX_DEPTH {
-                    return Err(ApplyError::TooDeep {
-                        op_index,
-                        id,
-                        depth,
-                    });
-                }
-                if checked.insert(id) {
-                    stack.extend(self.children_of(id).into_iter().map(|c| (c, depth + 1)));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// How many ancestors `id` has in the staged tree, memoized along the way.
-    /// A walk past [`MAX_DEPTH`] stops there: that is already a refusal.
-    fn depth(&self, id: ViewId, memo: &mut IdMap<ViewId, u32>) -> u32 {
-        let mut path = Vec::new();
-        let mut cur = id;
-        let mut depth = loop {
-            if let Some(&known) = memo.get(&cur) {
-                break known;
-            }
-            if path.len() > MAX_DEPTH as usize {
-                return MAX_DEPTH + 1;
-            }
-            match self.parent_of(cur) {
-                Some(parent) => {
-                    path.push(cur);
-                    cur = parent;
-                }
-                None => {
-                    memo.insert(cur, 0);
-                    break 0;
-                }
-            }
-        };
-        for node in path.into_iter().rev() {
-            depth += 1;
-            memo.insert(node, depth);
-        }
-        depth
-    }
-
-    fn destroy(&mut self, id: ViewId) {
-        // Its parent's staged list keeps it; `children_of` filters it out.
-        self.parents.insert(id, None);
-        if self.is_root(id) {
-            self.roots_added.remove(&id);
-            self.roots_removed.insert(id);
-        }
-        // A single op can destroy more nodes than the batch has operations.
-        let mut subtree = vec![id];
-        let mut next = 0;
-        while next < subtree.len() {
-            subtree.extend(self.children_of(subtree[next]));
-            next += 1;
-        }
-        self.destroyed.reserve(subtree.len());
-        for n in subtree {
-            self.destroyed.insert(n);
-            self.created.remove(&n);
-        }
-    }
-}
-
 fn validate(
     arena: &NodeArena,
     ops: &[Op],
@@ -335,6 +126,8 @@ fn validate(
                 State::Destroyed | State::Unknown => {
                     staged.destroyed.remove(id);
                     staged.created.insert(*id, *node_type);
+                    #[cfg(exact_native)]
+                    staged.born.insert(*id, op_index as u32);
                     staged.parents.insert(*id, None);
                     staged.children.insert(*id, Vec::new());
                     creates += 1;
@@ -503,8 +296,12 @@ fn validate(
                 if staged.parent_of(*id).is_some() {
                     return Err(ApplyError::RootHasParent { op_index, id: *id });
                 }
-                staged.roots_removed.remove(id);
-                staged.roots_added.insert(*id);
+                // Only an attachment that changes something is recorded: a root attached
+                // again is no root added.
+                if !staged.is_root(*id) {
+                    staged.roots_removed.remove(id);
+                    staged.roots_added.insert(*id);
+                }
             }
         }
     }

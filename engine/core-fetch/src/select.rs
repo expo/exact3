@@ -4,7 +4,8 @@
 //! validated and dropped as they are read, so retained memory is the projection, one
 //! number lexeme and a frame per open container. Each number lexeme is converted once,
 //! by the parser the current engine uses, so ranges and rounding agree; a document
-//! that parser refuses anywhere, selected or not, is refused here.
+//! that parser refuses anywhere, selected or not, is refused here. A reply bound to a
+//! collection hands each selected number over as its lexeme instead ([`bound`]).
 //!
 //! A reply is decoded against the value its target holds: a string, record or list the
 //! reply leaves equal, in the evaluator's sign-preserving sense, is the held one, so an
@@ -29,6 +30,9 @@ pub struct Counts {
     /// String bytes and list elements written into a new value: what was built anew holds,
     /// and nothing an equal value reads.
     pub copied: u64,
+    /// Number lexemes converted to `f64`, counted in this crate's tests.
+    #[cfg(test)]
+    pub converted: u64,
 }
 
 pub(crate) struct Selection<'a> {
@@ -42,10 +46,11 @@ pub(crate) struct Selection<'a> {
     pub repeat: bool,
 }
 
-struct Reader<'b> {
+pub(crate) struct Reader<'b, P> {
     json: Tokens<core::iter::Copied<core::slice::Iter<'b, u8>>>,
     limit: usize,
     lexeme: String,
+    numbers: core::marker::PhantomData<P>,
     #[cfg(debug_assertions)]
     counts: Counts,
 }
@@ -55,12 +60,15 @@ type Got = Option<Value>;
 
 /// The selected value, `None` when the body is not a document, the pointer finds
 /// nothing, the type refuses what it finds, or a GraphQL reply reports errors.
-pub(crate) fn select(body: &[u8], selection: &Selection<'_>) -> (Option<Value>, Counts) {
+pub(crate) fn select<P: Numbers>(
+    body: &[u8],
+    selection: &Selection<'_>,
+) -> (Option<Value>, Counts) {
     let mut counts = Counts::default();
     // A root that is both projected and checked for errors is read twice.
     let twice = selection.errors && selection.pointer.first().is_none_or(|t| t == "errors");
     let result = if twice {
-        let projected = read(body, &mut counts, |reader| {
+        let projected = read::<P, _>(body, &mut counts, |reader| {
             reader.document(&Selection {
                 pointer: selection.pointer,
                 shape: selection.shape,
@@ -70,14 +78,14 @@ pub(crate) fn select(body: &[u8], selection: &Selection<'_>) -> (Option<Value>, 
                 repeat: false,
             })
         });
-        let errors = read(body, &mut counts, |reader| reader.errors_only());
+        let errors = read::<P::Errors, _>(body, &mut counts, |reader| reader.errors_only());
         projected.map(|value| value.filter(|_| errors == Ok(false)))
     } else {
-        read(body, &mut counts, |reader| reader.document(selection))
+        read::<P, _>(body, &mut counts, |reader| reader.document(selection))
     };
     #[cfg(test)]
     let result = if selection.repeat {
-        read(body, &mut counts, |reader| reader.document(selection)).and(result)
+        read::<P, _>(body, &mut counts, |reader| reader.document(selection)).and(result)
     } else {
         result
     };
@@ -85,7 +93,11 @@ pub(crate) fn select(body: &[u8], selection: &Selection<'_>) -> (Option<Value>, 
 }
 
 /// One traversal of the body, its work added to `counts` in development builds.
-fn read<T>(body: &[u8], counts: &mut Counts, f: impl FnOnce(&mut Reader<'_>) -> T) -> T {
+fn read<P: Numbers, T>(
+    body: &[u8],
+    counts: &mut Counts,
+    f: impl FnOnce(&mut Reader<'_, P>) -> T,
+) -> T {
     let mut reader = Reader::new(body);
     let result = f(&mut reader);
     #[cfg(debug_assertions)]
@@ -95,18 +107,23 @@ fn read<T>(body: &[u8], counts: &mut Counts, f: impl FnOnce(&mut Reader<'_>) -> 
         counts.values += reader.counts.values;
         counts.built += reader.counts.built;
         counts.copied += reader.counts.copied;
+        #[cfg(test)]
+        {
+            counts.converted += reader.counts.converted;
+        }
     }
     let _ = counts;
     result
 }
 
-impl<'b> Reader<'b> {
+impl<'b, P: Numbers> Reader<'b, P> {
     fn new(body: &'b [u8]) -> Self {
         let limit = body.len().saturating_add(1);
         Reader {
             json: Tokens::new(body.iter().copied(), limit),
             limit,
             lexeme: String::new(),
+            numbers: core::marker::PhantomData,
             #[cfg(debug_assertions)]
             counts: Counts::default(),
         }
@@ -276,10 +293,7 @@ impl<'b> Reader<'b> {
                 self.json.string(|_| Ok(()))?;
                 None
             }
-            (_, b'-' | b'0'..=b'9') => {
-                let n = self.number()?;
-                (matches!(shape, Shape::Number) && n.is_finite()).then_some(Value::Number(n))
-            }
+            (_, b'-' | b'0'..=b'9') => P::number(self, shape)?,
             (Shape::List(inner), b'[') => {
                 self.open(depth)?;
                 let kept = match held {
@@ -533,7 +547,7 @@ impl<'b> Reader<'b> {
             b'n' => self.json.literal(b"null"),
             b't' => self.json.literal(b"true"),
             b'f' => self.json.literal(b"false"),
-            b'-' | b'0'..=b'9' => self.number().map(drop),
+            b'-' | b'0'..=b'9' => P::ignored(self),
             b'[' => {
                 self.open(depth)?;
                 self.elements(|reader, _| reader.skip(depth + 1))
@@ -548,29 +562,10 @@ impl<'b> Reader<'b> {
 
     /// One number lexeme, converted once by the current engine's parser.
     fn number(&mut self) -> Result<f64, CoreFault> {
-        self.lexeme.clear();
-        if self.json.peek() == Some(b'-') {
-            self.push()?;
-        }
-        if self.json.peek() == Some(b'0') {
-            self.push()?;
-        } else {
-            self.digits()?;
-        }
-        if self.json.peek() == Some(b'.') {
-            self.push()?;
-            self.digits()?;
-        }
-        if matches!(self.json.peek(), Some(b'e' | b'E')) {
-            self.push()?;
-            if matches!(self.json.peek(), Some(b'+' | b'-')) {
-                self.push()?;
-            }
-            self.digits()?;
-        }
-        #[cfg(debug_assertions)]
+        bound::lexeme!(self);
+        #[cfg(all(test, debug_assertions))]
         {
-            self.counts.numbers += 1;
+            self.counts.converted += 1;
         }
         // A plain integer of at most 15 digits is exact in binary64, as the parser gives it;
         // a negative zero and every other lexeme go to the parser.
@@ -621,6 +616,9 @@ pub(crate) fn identical(a: &Value, b: &Value) -> bool {
         _ => Value::same_str(a, b),
     }
 }
+
+mod bound;
+pub(crate) use bound::{conforms_spelled, Converted, Numbers, Spelled};
 
 #[cfg(all(test, debug_assertions))]
 mod tests;

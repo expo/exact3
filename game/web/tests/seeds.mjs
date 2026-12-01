@@ -92,6 +92,8 @@ export const expectations = {
   'sound-unhooked': { build: /registers sound \(exact_game_audio::list\(\)\) and its wasm exports no sound hook/ },
   'sound-rollback': { build: /a delivery holds what a check build alone may: sound_hold/ },
   'delivery-linked': { build: /drift makes no reader and its wasm links the delivery queue/ },
+  // The proof's own build of a page's module, which `export!` gives the proof's hooks, taken for a delivery.
+  'proof-exported': { build: /a delivery holds what a check build alone may: exact_scenario_drive_buffer/ },
   'cap-unwritten': { check: LANTERN, reason: /nightly steer\.hz_zero/ },
   'hook-drops-payload': { check: LANTERN, reason: /stable lantern\.moths_range/ },
   'drop-barrier-case': /unknown message/,

@@ -7,13 +7,12 @@ use exact_game_3d::{Environment, Fog, Material, Shape, Solid, Solids, SolidsFaul
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
 use exact_game_post::Post;
-use exact_game_render_core::{Place, Renderer, LINEAR_FORMAT, TARGET_FORMAT};
-use exact_gpu_device::{
-    Capabilities, Command, Frame, Handle, PresentTarget, SampleCount, TextureDesc, TextureUsage,
-};
+use exact_game_render_core::{Place, Renderer};
+use exact_gpu_device::{Capabilities, Handle, PresentTarget};
 use std::f32::consts::FRAC_PI_2;
 
-pub const SIDE: u32 = 16;
+mod target;
+pub use target::{read_scene, SIDE};
 
 /// Where the camera is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
@@ -157,43 +156,6 @@ pub fn draw(
     let float = float.chunks_exact(2);
     let float = float.map(|h| device::half(u16::from_le_bytes([h[0], h[1]])));
     Some((read.pop().unwrap(), float.collect()))
-}
-
-/// Makes the host's target first, and reads it and the float scene back last.
-fn read_scene(frame: &mut Frame, target: Handle<exact_gpu_device::Texture>) {
-    let desc = TextureDesc {
-        size: exact_gpu_device::Size {
-            width: SIDE,
-            height: SIDE,
-        },
-        format: TARGET_FORMAT,
-        usage: TextureUsage::RENDER_ATTACHMENT
-            | TextureUsage::COPY_SRC
-            | TextureUsage::TEXTURE_BINDING,
-        samples: SampleCount::One,
-        layers: 0,
-    };
-    frame
-        .commands
-        .insert(0, Command::CreateTexture(target, desc));
-    let mut scene = None;
-    for command in &mut frame.commands {
-        if let Command::CreateTexture(handle, desc) = command {
-            if desc.format == LINEAR_FORMAT {
-                desc.usage = desc.usage | TextureUsage::COPY_SRC;
-                scene = Some(*handle);
-            }
-        }
-    }
-    let scene = scene.expect("a lit view's frame makes its float scene");
-    frame.commands.push(Command::ReadTexture {
-        texture: target,
-        into: 1,
-    });
-    frame.commands.push(Command::ReadTexture {
-        texture: scene,
-        into: 2,
-    });
 }
 
 /// The float scene's red, green and blue at a pixel.

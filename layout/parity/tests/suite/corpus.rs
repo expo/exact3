@@ -285,6 +285,7 @@ use native::Native;
 #[derive(Default)]
 pub(crate) struct RecordedCase {
     pub case: Case,
+    pub geometry: Option<super::fixture_geometry::Capture>,
     pub native: BTreeMap<u32, Native>,
 }
 impl std::ops::Deref for RecordedCase {
@@ -374,7 +375,11 @@ pub fn rust_case(line: &str) -> RecordedCase {
         }
     }
     c.relative_pair = options.relative;
-    RecordedCase { case: c, native }
+    RecordedCase {
+        case: c,
+        native,
+        geometry: None,
+    }
 }
 
 fn geometry(values: Vec<Option<f64>>) -> [Option<f64>; 6] {

@@ -122,7 +122,7 @@ fn sequences(corpus: &Corpus) -> Vec<(String, Table, &Sequence)> {
 #[test]
 fn the_routes_table_sequences_agree_with_the_current_engine() {
     let corpus = corpus();
-    let (mut failures, mut lines, mut numbered) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut failures, mut lines) = (Vec::new(), Vec::new());
     let (mut total, mut refused, mut accepted) = (0, 0, 0);
     for (name, table, sequence) in sequences(&corpus) {
         let source = program(&table, &sequence.steps);
@@ -152,45 +152,18 @@ fn the_routes_table_sequences_agree_with_the_current_engine() {
             if let Some(fact) = compared.facts {
                 failures.push(format!("{name}: {fact}"));
             }
-            // Every difference is judged; a node's generation alone only where it is
-            // pinned, at that checkpoint.
             for (step, kind, detail) in &compared.run.every {
-                let at = step.split(' ').next().and_then(|i| i.parse::<usize>().ok());
-                match (*kind, at) {
-                    ("other", Some(at)) if numbering(detail) => numbered.push((name.clone(), at)),
-                    ("summed" | "geometry", _) => {}
-                    _ => failures.push(format!("{name}: scene {step}\t{kind}\t{detail}")),
+                if !matches!(*kind, "summed" | "geometry") {
+                    failures.push(format!("{name}: scene {step}\t{kind}\t{detail}"));
                 }
             }
         }
     }
-    numbered.dedup();
     println!("{}", lines.join("\n"));
     println!("{total} steps, {accepted} accepted and {refused} refused at commit by both");
-    println!("numbered apart: {numbered:?}");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert_eq!((total, accepted, refused), (218, 107, 22));
-    let pinned: Vec<_> = (NUMBERED.iter())
-        .flat_map(|(name, steps)| {
-            steps
-                .iter()
-                .map(move |at| (format!("{INTERVIEW}{name}"), *at))
-        })
-        .collect();
-    assert_eq!(
-        numbered, pinned,
-        "the checkpoints whose node numbering differs"
-    );
 }
-
-const INTERVIEW: &str = "interview retained tabs, repeated visits, and deep links";
-
-/// The corpus checkpoints, by sequence and step, whose node numbering differs: from the
-/// `go` that reopens a draft, in both launches of one sequence.
-const NUMBERED: &[(&str, &[usize])] = &[
-    (" from /", &[11, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]),
-    ("", &[11, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]),
-];
 
 /// The router a verb leaves, by the route crate.
 fn verb(table: &Table, r: Router, verb: &str, arg: Option<&str>) -> Router {

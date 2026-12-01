@@ -343,6 +343,15 @@ impl SwiftHooks {
     }
 
     fn emit_host_hooks(&self, out: &mut String) {
+        if self.test_identifiers {
+            if self.scroll {
+                out.push_str(include_str!("../../../swift/AutomationScroll.swift"));
+            } else {
+                out.push_str("@available(iOS 17.0, *) extension UIView {\n");
+                out.push_str("  @inline(__always) func automationList(_ elements: [Any]) -> [Any] { elements }\n");
+                out.push_str("}\n");
+            }
+        }
         if self.appearance {
             let surface = if self.scroll || self.notes_acceptance {
                 "view is SceneScroll"

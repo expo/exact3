@@ -1,7 +1,7 @@
 script	equal	unit	differs	joint_refusal	key_refusal
 hello	0	1	0	0	0
-oracle	21	295	39	2	463
-plans	6	19	6	0	59
+oracle	21	302	39	2	456
+plans	7	21	11	0	51
 hello	hello	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
 plan	hello/app	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
 plan	notes/app	equal	applied scenes agree
@@ -10,23 +10,31 @@ plan	web-fixture/counter/app	unit	open	node 1 height: core 38.40625, interim 38.
 plan	web-fixture/delivery-turn/app	unit	open	node 1 height: core 121.203125, interim 121.19999694824219
 plan	web-fixture/draft/app	differs	open	node 1 height: core 168.421875, interim 168.39999389648438, a unit a measured text
 plan	web-fixture/dynamic-controls/app	equal	applied scenes agree
+plan	web-fixture/feed/app	differs	open	node 1 height: core 221.625, interim 221.5999755859375, a unit a measured text
 plan	web-fixture/finite-values/app	unit	open	node 1 height: core 53.203125, interim 53.20000076293945
 plan	web-fixture/form/app	differs	open	node 1 height: core 200.828125, interim 200.79998779296875, a unit a measured text
 plan	web-fixture/form/items/app	unit	open	node 1 height: core 70.8125, interim 70.80000305175781
 plan	web-fixture/layout-defaults/app	unit	open	node 1 height: core 46.40625, interim 46.400001525878906
 plan	web-fixture/pages/app	equal	applied scenes agree
+plan	web-fixture/requests/app	differs	open	node 1 height: core 168.421875, interim 168.39999389648438, a unit a measured text
+plan	web-fixture/requests/branches.contract	differs	open	node 1 height: core 168.421875, interim 168.39999389648438, a unit a measured text
 plan	web-fixture/requests/joined-handler-index.contract	unit	open	node 2 height: core 19.203125, interim 19.200000762939453
 plan	web-fixture/requests/joined-index.contract	equal	applied scenes agree
 plan	web-fixture/requests/resource.contract	unit	open	node 1 height: core 38.40625, interim 38.400001525878906
 plan	web-fixture/requests/reuse.contract	differs	open	node 1 height: core 270.421875, interim 270.3999938964844, a unit a measured text
+plan	web-fixture/requests/scalar.contract	unit	open	node 1 height: core 53.203125, interim 53.20000076293945
 plan	web-fixture/routes/app	differs	open	node 1 height: core 2119.21875, interim 2119.199951171875, a unit a measured text
 plan	web-fixture/routes/gates/app	unit	open	node 1 height: core 212.8125, interim 212.8000030517578
 plan	web-fixture/routes/gates/boolean.contract	unit	open	node 1 height: core 91.609375, interim 91.60000610351563
 plan	web-fixture/routes/navigate/app	unit	open	node 1 height: core 38.40625, interim 38.400001525878906
+plan	web-fixture/saves/app	differs	open	node 1 height: core 690.0625, interim 690.0000610351563, a unit a measured text
 plan	web-fixture/shadow/app	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
+plan	web-fixture/sources/app	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
 plan	web-fixture/src3-constructors/app	unit	open	node 1 height: core 72.40625, interim 72.4000015258789
+plan	web-fixture/src3-items/app	differs	open	node 1 height: core 217.21875, interim 217.1999969482422, a unit a measured text
 plan	web-fixture/tabs/app	differs	open	node 1 height: core 192.03125, interim 191.99998474121094, a unit a measured text
 plan	web-fixture/turn-shop/app	unit	open	node 1 height: core 261.609375, interim 261.6000061035156
+plan	web-fixture/turn-shop/back-members/app	equal	applied scenes agree
 plan	web-fixture/turn-shop/push-retained/app	differs	open	node 1 height: core 459.625, interim 459.60003662109375, a unit a measured text
 plan	web-fixture/turn-startup/independent/app	unit	open	node 1 height: core 427.203125, interim 427.20001220703125
 plan	web-fixture/turn-startup/owned-visit/app	equal	applied scenes agree
@@ -68,6 +76,7 @@ corpus/components	corpus/components/prop-event-time.contract: a bound prop follo
 corpus/components	corpus/components/prop-sharing-refused.contract: a shared prop refusal unsets only its display binding	unit	open	node 1 height: core 53.203125, interim 53.20000076293945
 corpus/components	corpus/components/props.contract: props follow	unit	open	node 1 height: core 91.609375, interim 91.60000610351563
 corpus/components	corpus/components/provide-inject.contract: provided values	unit	open	node 1 height: core 72.40625, interim 72.4000015258789
+corpus/components	corpus/components/provide-view-shadow.contract: a provided value keeps its defining scope under root view binders	unit	open	node 1 height: core 76.8125, interim 76.80000305175781
 corpus/counter.contract	corpus/counter.contract: increments	unit	open	node 1 height: core 87.203125, interim 87.19999694824219
 corpus/derives	corpus/derives/chain.contract: chain	unit	open	node 1 height: core 106.40625, interim 106.4000015258789
 corpus/derives	corpus/derives/chain.contract: propagates	unit	open	node 1 height: core 106.40625, interim 106.4000015258789
@@ -142,12 +151,15 @@ corpus/numbers	corpus/numbers/sin-cos-sum.contract: zeros, nonfinite arguments, 
 corpus/numbers	corpus/numbers/sin-cos-sum.contract: argument reduction and updates	unit	open	node 1 height: core 212.8125, interim 212.8000030517578
 corpus/options	corpus/options/compare.contract: none none	unit	open	node 1 height: core 155.203125, interim 155.1999969482422
 corpus/options	corpus/options/compare.contract: some vs none	unit	open	node 1 height: core 155.203125, interim 155.1999969482422
+corpus/options	corpus/options/first-match.contract: first	unit	open	node 1 height: core 53.203125, interim 53.20000076293945
 corpus/options	corpus/options/match-expr.contract: none	unit	open	node 1 height: core 212.8125, interim 212.8000030517578
 corpus/options	corpus/options/match-expr.contract: some	unit	open	node 1 height: core 212.8125, interim 212.8000030517578
 corpus/options	corpus/options/match-stmt.contract: save with nothing	unit	open	node 1 height: core 174.40625, interim 174.39999389648438
 corpus/options	corpus/options/match-stmt.contract: save a draft	unit	open	node 1 height: core 174.40625, interim 174.39999389648438
 corpus/options	corpus/options/match-stmt.contract: counter option	unit	open	node 1 height: core 174.40625, interim 174.39999389648438
 corpus/options	corpus/options/match-stmt.contract: nested none	unit	open	node 1 height: core 174.40625, interim 174.39999389648438
+corpus/options	corpus/options/match-view.contract: none arm	unit	open	node 1 height: core 87.203125, interim 87.19999694824219
+corpus/options	corpus/options/match-view.contract: some arm	unit	open	node 1 height: core 87.203125, interim 87.19999694824219
 corpus/properties	corpus/properties/false.contract: explored	equal	applied scenes agree
 corpus/properties	corpus/properties/holds.contract: add twice	unit	open	node 1 height: core 53.203125, interim 53.20000076293945
 corpus/properties	corpus/properties/stays-false.contract: explored	equal	applied scenes agree
@@ -172,11 +184,13 @@ corpus/records	corpus/records/observation-paths.contract: field expectations	equ
 corpus/records	corpus/records/observation-paths.contract: field waits after a continuation	equal	applied scenes agree
 corpus/records	corpus/records/option-fields.contract: options in records	unit	open	node 1 height: core 193.609375, interim 193.60000610351563
 corpus/records	corpus/records/option-fields.contract: option of record	unit	open	node 1 height: core 193.609375, interim 193.60000610351563
+corpus/resources	corpus/resources/each.contract: each element	unit	open	node 1 height: core 208.40625, interim 208.39999389648438
 corpus/resources	corpus/resources/gate-status-count-first.contract: status dependency settles at boot	unit	open	node 1 height: core 53.203125, interim 53.20000076293945
 corpus/resources	corpus/resources/gate-status-count-first.contract: status dependency settles when the gate opens	unit	open	node 1 height: core 53.203125, interim 53.20000076293945
 corpus/resources	corpus/resources/gate-status-more-first.contract: status dependency settles at boot	unit	open	node 1 height: core 53.203125, interim 53.20000076293945
 corpus/resources	corpus/resources/gate-status-more-first.contract: status dependency settles when the gate opens	unit	open	node 1 height: core 53.203125, interim 53.20000076293945
 corpus/resources	corpus/resources/nonfinite-args.contract: non-finite arguments refuse and signed zeros cross	unit	open	node 1 height: core 174.40625, interim 174.39999389648438
+corpus/resources	corpus/resources/pending-failed.contract: never pending	unit	open	node 1 height: core 72.40625, interim 72.4000015258789
 corpus/resources	corpus/resources/primitive.contract: requery on change	unit	open	node 1 height: core 96.015625, interim 96.0
 corpus/resources	corpus/resources/record-args.contract: args	unit	open	node 1 height: core 121.203125, interim 121.19999694824219
 corpus/resources	corpus/resources/resource-in-rows.contract: renders	differs	deliver posts	node 15 x: core 201.625, interim 201.60000610351563, a unit a measured text
@@ -264,6 +278,7 @@ corpus/typescript	corpus/typescript/uppercase.contract: 'ὀδυσσεύς'.toUp
 corpus/typescript	corpus/typescript/uppercase.contract: 'i̇'.toUpperCase()	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
 corpus/views	corpus/views/button-without-press.contract: a button without a press handler refuses and the next press runs	unit	open	node 1 height: core 87.203125, interim 87.19999694824219
 corpus/views	corpus/views/each-empty.contract: empty each	unit	open	node 1 height: core 38.40625, interim 38.400001525878906
+corpus/views	corpus/views/nested-regions.contract: regions	unit	open	node 1 height: core 155.203125, interim 155.1999969482422
 corpus/views	corpus/views/press-on-child.contract: direct dispatch to a label has no press handler	unit	open	node 1 height: core 53.203125, interim 53.20000076293945
 corpus/views	corpus/views/testid-dynamic.contract: duplicate testId goes to the first	unit	open	node 1 height: core 121.203125, interim 121.19999694824219
 corpus/views	corpus/views/testid-dynamic.contract: after flip	unit	open	node 1 height: core 121.203125, interim 121.19999694824219

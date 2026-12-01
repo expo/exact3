@@ -19,7 +19,7 @@ impl Arrival {
         if h.finish() != digest && !self.seeds.has(ReadSeed::DigestUnchecked) {
             return Err(refused(Refused::Digest));
         }
-        if self.raw {
+        if self.model_reader.is_some() {
             return self.animated_model_record(&rows, bytes);
         }
         let p = record::opened(&bytes, Seeded::default()).map_err(refused)?;
@@ -50,15 +50,7 @@ impl Arrival {
                 let n = m.counts();
                 let shelf = self.shelf.0.borrow();
                 let c = Catalogue::checked(&shelf.catalogue).ok_or(refused(Refused::Unlike))?;
-                for i in 0..n[5] {
-                    let e = c
-                        .find(m.picture(i).ok_or(refused(Refused::Index))?)
-                        .ok_or(refused(Refused::Absent))?;
-                    if e.kind != crate::Kind::ModelPicture {
-                        return Err(refused(Refused::Kind));
-                    }
-                    dependencies.push(e);
-                }
+                dependencies = model_pictures(&m, &c).map_err(refused)?;
                 (
                     [n[0], n[1]],
                     crate::Cells::Grid([n[2], n[3]]),
@@ -77,6 +69,7 @@ impl Arrival {
         for &i in rows {
             let e = self.wanted[i].entry;
             if e.kind != first.kind
+                || e.border != first.border
                 || e.size != size
                 || e.cells != cells
                 || e.bytes as usize != bytes.len()

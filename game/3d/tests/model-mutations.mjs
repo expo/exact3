@@ -9,10 +9,9 @@ const lifecycle = ['exact-game-3d', 'model_lifecycle', 'replacing_models_and_rem
 const normal = ['exact-game-asset-bake', 'gltf', 'mirrored_nodes_reverse_winding_and_use_the_inverse_normal_transform'];
 const cases = [
   ['override payload retained', model, 'own.filter(|p| Some(*p) != payload)', 'own.filter(|_| false)', lifecycle, 'removing an override must free its private payload'],
-  ['warning repeated', 'game/3d/src/model_arrival.rs', 'if m.parts.is_empty()', 'if true', ['exact-game-3d', 'model_lifecycle', 'unsupported_slots_warn_once_per_model_across_repeated_arrivals'], 'assertion `left == right` failed'],
   ['missing part', model, 'm.payloads.iter().enumerate()', 'm.payloads.iter().take(1).enumerate()', lifecycle, 'all three parts must draw'],
-  ['override skipped', model, 'let overrides = look.base.is_some() || look.emissive.is_some();', 'let overrides = false;', lifecycle, 'all parts must share one private override'],
-  ['override removal skipped', model, 'let overrides = look.base.is_some() || look.emissive.is_some();', 'let overrides = look.base.is_some() || look.emissive.is_some(); if !overrides && had.is_some() { continue; }', lifecycle, 'removing an override must restore each shared material'],
+  ['override skipped', model, 'let overrides = set.contains(&true);', 'let overrides = false;', lifecycle, 'all parts must share one private override'],
+  ['override removal skipped', model, 'let overrides = set.contains(&true);', 'let overrides = set.contains(&true); if !overrides && had.is_some() { continue; }', lifecycle, 'removing an override must restore each shared material'],
   ['replacement leaves old parts', model, 'previous.filter(|i| Some(*i) != next)', 'previous.filter(|_| false)', lifecycle, 'model replacement must retire old parts'],
   ['refusal after removal', model, 'let next = look.map(|look| {', 'if look.is_some_and(|look| look.material == 1) { out.remove(owner, 3); } let next = look.map(|look| {', lifecycle, 'invalid override must refuse before changing any part'],
   ['forward normal', bake, 'inverse[j * 4] * n[0] + inverse[j * 4 + 1] * n[1] + inverse[j * 4 + 2] * n[2]', 'world[j] * n[0] + world[j + 4] * n[1] + world[j + 8] * n[2]', normal, 'assertion `left == right` failed'],
@@ -27,7 +26,9 @@ async function run([crate, suite, test]) {
 }
 for (const [name, path, from, to, command, refusal] of cases) {
   const original = await readFile(path, 'utf8');
-  assert.equal(original.split(from).length, 2, `${name}: one mutation target`);
+  // The lifecycle scene uses the rigid producer. The animated producer has its own checks.
+  const target = path === model ? original.split('\nmod animated_state {')[0] : original;
+  assert.equal(target.split(from).length, 2, `${name}: one mutation target`);
   try {
     await writeFile(path, original.replace(from, to));
     const result = await run(command);

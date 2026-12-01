@@ -93,6 +93,8 @@ pub fn make_with_joints(
         roughness: 1.0,
         cutoff: 0.5,
         flags: 0,
+        normal_scale: 1.0,
+        occlusion_strength: 1.0,
         pictures: [[NONE, 0]; 5],
     };
     let geometry =

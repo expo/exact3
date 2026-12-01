@@ -92,9 +92,8 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
             ("shadows", "probed"),
             ("panes", "swept"),
             ("models", "swept"),
-            // Its text follows the catalogue's pools and the motion; the selections
-            // family (`tests/selections`) registers it.
-            ("animated_models", "asset"),
+            // The selections family sweeps animation with and without sockets.
+            ("animated_models", "swept"),
             // The selections family's socketed animation choice, crossed with its lamp axis.
             ("socket_models", "swept"),
             ("socket_lamps", "swept"),

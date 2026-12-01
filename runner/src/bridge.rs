@@ -21,8 +21,8 @@ pub struct RuntimeFonts {
 impl RuntimeFonts {
     /// Intern a CSS family list, returning its kernel stack id.
     pub fn intern(&mut self, name: &str, compiled: usize) -> Option<u16> {
-        if let Some(id) = self.ids.get(name) {
-            return Some(*id);
+        if let Some(&id) = self.ids.get(name) {
+            return Some(id);
         }
         if runtime_family_members(name).is_empty() {
             return None;
@@ -36,6 +36,26 @@ impl RuntimeFonts {
     /// Runtime lists in id order.
     pub fn names(&self) -> &[String] {
         &self.names
+    }
+
+    /// The map from a list to its id, by list.
+    #[cfg(any(test, debug_assertions, feature = "dev-authority"))]
+    pub(crate) fn interned(&self) -> Vec<(String, u16)> {
+        let mut ids: Vec<_> = self.ids.iter().map(|(n, id)| (n.clone(), *id)).collect();
+        ids.sort();
+        ids
+    }
+
+    /// Forget every list interned after the first `len`, from both tables, as a refused turn
+    /// leaves them.
+    pub(crate) fn truncate(&mut self, len: usize) {
+        for name in self.names.drain(len..) {
+            #[cfg(test)]
+            if crate::runner::font_turn_tests::IDS_KEPT.get() {
+                continue;
+            }
+            self.ids.remove(&name);
+        }
     }
 }
 

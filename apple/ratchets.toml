@@ -2,8 +2,8 @@
 # apple/ledger.toml attributes these bytes by group. The shared list-maximum code
 # in 03bfc8d0 changes attribution within these totals.
 # Formatted with swift-format; applier_lines excludes host shell, image decoding, accessibility, reports and wake files.
-applier_lines = 6323 # A retired dialog unwinds the dialogs presented above it, and the reported stack is the presentation chain; a session whose creation fails is freed; a closed session closes its transport and refuses its pending open; a label inside a native control draws nothing; a scroll view clips only to an authored clip. An empty scroll surface yields to a lower control.
-swift_lines = 8309 # The applier's growth, and accessibility containers that scope to their open modal and reset what a reused element held.
+applier_lines = 6380 # A retired dialog unwinds the dialogs presented above it, and the reported stack is the presentation chain; a session whose creation fails is freed; a closed session closes its transport and refuses its pending open; a label inside a native control draws nothing; a scroll view clips only to an authored clip. An empty scroll surface yields to a lower control. The selected scroll automation filter uses native view ancestry.
+swift_lines = 8366 # The applier's growth, and accessibility containers that scope to their open modal and reset what a reused element held. The session omits scroll descendants that UIKit already exposes to automation.
 
 # Hello links copied plan boot, the interim adapter and the general presenter with ordered mounts, input gates and content geometry.
 # Link cuts on the runner path for the router, collection and Canvas bring the ceiling to the owed figure.

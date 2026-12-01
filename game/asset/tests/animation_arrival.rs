@@ -171,3 +171,98 @@ fn hostile_animation_arrivals_refuse_before_exposing_a_record() {
         assert!(a.take_record().is_none());
     }
 }
+
+#[cfg(debug_assertions)]
+mod models;
+
+#[cfg(debug_assertions)]
+fn aliased_colour_and_data(
+    record: fn(&mut Arrival, u64, Vec<u8>) -> Result<(), exact_game_asset::Missed>,
+) {
+    use exact_game_asset::model::{write, ModelRecord};
+
+    let triangle = models::triangle();
+    let r = ModelRecord::read(&triangle).unwrap();
+    let (picture, pixels) = picture();
+    for (base, occlusion) in [(10, 11), (11, 10)] {
+        let mut material = r.material(0).unwrap();
+        material.pictures[0] = [0, 0];
+        material.pictures[4] = [1, 0];
+        let model = write(
+            r.vertices(),
+            &[0, 1, 2],
+            &[r.part(0).unwrap()],
+            &[material],
+            &[r.node(0).unwrap()],
+            &[base, occlusion],
+        )
+        .unwrap();
+        let row = entry(&model);
+        let mut entries = [
+            row,
+            Entry {
+                handle: base,
+                ..picture
+            },
+            Entry {
+                handle: occlusion,
+                border: 0,
+                ..picture
+            },
+        ];
+        entries.sort_by_key(|e| e.handle);
+        let mut a = arrival(&entries);
+        record(&mut a, row.digest, model).unwrap();
+        let result = record(&mut a, picture.digest, pixels.clone());
+        let waiting = a.wanted().collect::<Vec<_>>();
+        let available = a.take_record().is_some();
+        println!("base {base}, occlusion {occlusion}: {result:?}, {} waiting, upload available {available}", waiting.len());
+        assert_eq!(result, Err((Refused::Unlike, occlusion)));
+        assert_eq!(waiting, [picture.digest; 2]);
+        assert!(!available);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn rigid_admission_rejects_colour_and_data_aliases() {
+    aliased_colour_and_data(Arrival::record);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn animated_admission_rejects_colour_and_data_aliases() {
+    aliased_colour_and_data(Arrival::animated_record);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_material_cannot_name_a_layer_in_an_absent_pool() {
+    use exact_game_asset::model::{write, ModelRecord};
+    let triangle = models::triangle();
+    let r = ModelRecord::read(&triangle).unwrap();
+    let (colour, _) = picture();
+    let mut m = r.material(0).unwrap();
+    m.pictures[1] = [0, 0]; // A normal needs a linear pool.
+    for (handle, refusal) in [(colour.handle, Refused::Unlike), (99, Refused::Absent)] {
+        let bytes = write(
+            r.vertices(),
+            &[0, 1, 2],
+            &[r.part(0).unwrap()],
+            &[m],
+            &[r.node(0).unwrap()],
+            &[handle],
+        )
+        .unwrap();
+        let model = entry(&bytes);
+        for admit in [Arrival::record, Arrival::animated_record] {
+            let mut a = arrival(&[model, colour]);
+            assert_eq!(
+                admit(&mut a, model.digest, bytes.clone()),
+                Err((refusal, model.handle))
+            );
+            assert_eq!(a.wanted().collect::<Vec<_>>(), [model.digest]);
+            assert!(a.take_record().is_none());
+        }
+    }
+}

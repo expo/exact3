@@ -4,24 +4,68 @@
 use exact_core::demand::bindings::Readers;
 use exact_core::door::CapabilityRecord;
 use exact_core::{CoreFault, Turn};
-use exact_core_eval::{ResourcePart, Scope, Step, Trap};
+use exact_core_eval::{QuestionSite, ResourcePart, Scope, Step, Trap};
 use exact_plan::{FetchesRow, Plan, TypeKind, TypesId, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod book;
+mod members;
 mod mutations;
+pub mod viewport;
 pub use book::{Book, MutationEffects};
 use mutations::MutationChanges;
 pub use mutations::{Due, Send};
 
+/// The failure value visible to Contract, with fields in declaration order.
+#[derive(Clone, Debug)]
+pub struct Failure(Value);
+
+impl Failure {
+    pub fn new(code: &str, message: &str, reason: &str) -> Self {
+        let exposed = if reason.is_empty() { code } else { reason };
+        Self(Value::record(vec![
+            Value::str(exposed),
+            Value::str(message),
+            Value::str(reason),
+        ]))
+    }
+
+    pub fn unspecified() -> Self {
+        Self::new("error", "it failed", "")
+    }
+
+    pub fn option(cause: Option<&Self>) -> Value {
+        cause.map_or(Value::NONE, |why| Value::some(why.0.clone()))
+    }
+}
+
+pub type Answer = Result<Value, Failure>;
+
+/// A root binding's candidate reads and, for a computed derive, its cell and declaration.
+pub struct RootReads<'a> {
+    pub cells: &'a BTreeSet<usize>,
+    pub derive: Option<(usize, usize)>,
+    pub after_alias: bool,
+}
+
 pub type Lower = fn(&[u8]) -> Result<Vec<Step>, String>;
 pub type Run = fn(&[Step], &Plan, &mut dyn Scope) -> Result<Value, Trap>;
-pub type DataLink = fn(&Plan, Lower, Option<FetchLink>) -> Result<Box<dyn Book>, String>;
-pub const SOURCES: DataLink = lower::<true, true>;
-pub const READS: DataLink = lower::<false, false>;
-pub const HTTP_SENDS: DataLink = lower::<true, false>;
+pub type DataLink = fn(
+    &Plan,
+    Lower,
+    Option<FetchLink>,
+    Vec<usize>,
+    &[usize],
+    Option<(viewport::Project, [f32; 2])>,
+) -> Result<Box<dyn Book>, String>;
+pub const SOURCES: DataLink = lower::<true, true, false>;
+pub const MEMBER_SOURCES: DataLink = lower::<true, true, true>;
+pub const READS: DataLink = lower::<false, false, false>;
+pub const MEMBER_READS: DataLink = lower::<false, false, true>;
+pub const HTTP_SENDS: DataLink = lower::<true, false, false>;
+pub const MEMBER_HTTP_SENDS: DataLink = lower::<true, false, true>;
 
-pub type FetchRequest = fn(&Plan, &FetchesRow, &[Value]) -> Option<HttpRequest>;
+pub type FetchRequest = fn(&Plan, &FetchesRow, &[Value]) -> Result<HttpRequest, Failure>;
 /// A reply decoded against the value its target holds: what the reply leaves equal is the
 /// held value's own allocation.
 pub type FetchReply = fn(&Plan, &FetchesRow, TypesId, &[u8], Option<&Value>) -> Option<Value>;
@@ -30,6 +74,7 @@ pub type FetchReply = fn(&Plan, &FetchesRow, TypesId, &[u8], Option<&Value>) -> 
 pub struct FetchLink {
     pub request: FetchRequest,
     pub reply: FetchReply,
+    pub failure: Option<fn(&Plan, &FetchesRow, TypesId, &[u8]) -> Failure>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -74,7 +119,15 @@ impl Capability {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Resource(usize),
-    Mutation { index: usize, fetch: Option<usize> },
+    Member {
+        family: usize,
+        id: usize,
+    },
+    Mutation {
+        index: usize,
+        source: exact_plan::StrId,
+        fetch: Option<usize>,
+    },
 }
 
 #[derive(Clone)]
@@ -97,48 +150,86 @@ struct Resource {
     pub placeholder: Value,
     args: Vec<Vec<Step>>,
     gate: Option<Vec<Step>>,
+    held: Asked,
+    family: Option<Box<dyn std::any::Any>>,
+    pub binding: usize,
+    fetch: Option<(FetchesRow, FetchLink)>,
+}
+#[derive(Clone, Default)]
+struct Asked {
     asked: Option<Vec<Value>>,
     active: Option<Capability>,
     closed: bool,
-    pub binding: usize,
-    fetch: Option<(FetchesRow, FetchLink)>,
     in_flight_http: Option<HttpRequest>,
 }
 
 impl Resource {
+    fn family(&self) -> Option<&members::Family> {
+        self.family.as_deref()?.downcast_ref()
+    }
+    fn family_mut(&mut self) -> Option<&mut members::Family> {
+        self.family.as_deref_mut()?.downcast_mut()
+    }
     /// Asking a question equal to the last one preserves its settled state.
-    pub fn ask(
+    pub fn ask<const MEMBERS: bool>(
         &self,
         plan: &Plan,
         run: Run,
         scope: &mut dyn Scope,
         force: bool,
+        prior: Option<&Question>,
+        sample: Option<Value>,
+    ) -> Result<Option<Question>, Trap> {
+        if let Some(family) = MEMBERS.then(|| self.family()).flatten() {
+            let reply = match prior {
+                Some(Question::Family(update)) => update.get::<members::Land>(),
+                _ => None,
+            };
+            return family.ask(self, plan, run, scope, force, reply);
+        }
+        self.ask_one(&self.held, plan, run, scope, force, sample)
+    }
+    fn ask_one(
+        &self,
+        held: &Asked,
+        plan: &Plan,
+        run: Run,
+        scope: &mut dyn Scope,
+        force: bool,
+        sample: Option<Value>,
     ) -> Result<Option<Question>, Trap> {
         if let Some(gate) = self.gate.as_deref() {
-            if run(gate, plan, scope)? != Value::Bool(true) {
-                return Ok((!self.closed).then_some(Question::Close));
+            if run(gate, plan, scope).map_err(|t| t.asking(QuestionSite::Gate))?
+                != Value::Bool(true)
+            {
+                return Ok((!held.closed).then_some(Question::Close));
             }
         }
         let args = self
             .args
             .iter()
-            .map(|arg| run(arg, plan, scope))
+            .enumerate()
+            .map(|(i, arg)| run(arg, plan, scope).map_err(|t| t.asking(QuestionSite::Argument(i))))
             .collect::<Result<Vec<_>, _>>()?;
         arguments(&args, None)?;
-        if !force && self.asked.as_ref() == Some(&args) {
+        if !force && held.asked.as_ref() == Some(&args) {
             return Ok(None);
         }
+        if let Some(value) = sample {
+            return Ok(Some(Question::Sample(value)));
+        }
         let work = if let Some((row, fetch)) = &self.fetch {
-            let Some(request) = (fetch.request)(plan, row, &args) else {
-                return Ok(Some(Question::Rejected { args }));
+            let request = match (fetch.request)(plan, row, &args) {
+                Ok(request) => request,
+                Err(cause) => return Ok(Some(Question::Rejected { args, cause })),
             };
-            if !force && !self.closed && self.in_flight_http.as_ref() == Some(&request) {
+            if !force && !held.closed && held.in_flight_http.as_ref() == Some(&request) {
                 return Ok(Some(Question::Reuse { args }));
             }
             Work::Http(HttpWork {
                 target: self.name.clone(),
                 request,
-                forced: force || self.closed,
+                forced: force || held.closed,
             })
         } else {
             Work::Call(Call {
@@ -183,9 +274,11 @@ pub fn cell(plan: &Plan, resource: usize, part: ResourcePart) -> usize {
 }
 
 pub enum Question {
+    Sample(Value),
+    Family(members::Change),
     Close,
     Reuse { args: Vec<Value> },
-    Rejected { args: Vec<Value> },
+    Rejected { args: Vec<Value>, cause: Failure },
     Ask { args: Vec<Value>, work: Work },
 }
 
@@ -199,11 +292,23 @@ pub enum Work {
 impl Question {
     #[inline]
     pub fn pending(&self) -> bool {
-        matches!(self, Self::Ask { .. } | Self::Reuse { .. })
+        match self {
+            Self::Family(update) => update.pending,
+            _ => matches!(self, Self::Ask { .. } | Self::Reuse { .. }),
+        }
     }
     #[inline]
     pub fn failed(&self) -> bool {
-        matches!(self, Self::Rejected { .. })
+        match self {
+            Self::Family(update) => update.failed,
+            _ => matches!(self, Self::Rejected { .. }),
+        }
+    }
+    pub fn list_changed(&self) -> bool {
+        match self {
+            Self::Family(update) => update.changed,
+            _ => false,
+        }
     }
 }
 
@@ -214,11 +319,15 @@ pub struct Events {
 }
 
 #[cfg_attr(all(test, debug_assertions), derive(Default))]
-struct Data<const SENDS: bool = true, const CALLS: bool = true> {
+struct Data<const SENDS: bool = true, const CALLS: bool = true, const MEMBERS: bool = true> {
     pub resources: Vec<Resource>,
+    viewport: Option<Box<viewport::Samples>>,
     local_slots: usize,
+    failure_readers: Vec<usize>,
     mutation_by_slot: BTreeMap<exact_plan::SlotsId, usize>,
     next: u64,
+    member_rows: usize,
+    derive_cells: std::cell::OnceCell<BTreeMap<usize, (usize, usize)>>,
     issued: Vec<Issued>,
     http: Vec<IssuedHttp>,
     cancelled: Vec<u64>,
@@ -226,7 +335,7 @@ struct Data<const SENDS: bool = true, const CALLS: bool = true> {
     retired: Readers,
     // Each live ticket's target, read at delivery from the issuing record.
     live: HashMap<u64, (Capability, Target)>,
-    pending_failures: Vec<(Target, u64)>,
+    pending_failures: Vec<(Target, u64, Failure)>,
     events: Events,
     mutations: Vec<mutations::Mutation>,
     due: mutations::Deadlines,
@@ -256,10 +365,12 @@ struct PreparedQuestion {
 }
 
 struct Prepared {
+    members: Vec<(usize, Box<dyn std::any::Any>)>,
     changes: Vec<PreparedQuestion>,
     cancelled: Vec<u64>,
     retired: Readers,
     next: u64,
+    member_rows: usize,
     sent: u64,
     sends: Vec<(Capability, Target, Work)>,
     mutations: BTreeMap<usize, mutations::Mutation>,
@@ -288,7 +399,7 @@ impl Prepared {
     }
 }
 
-impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
+impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALLS, MEMBERS> {
     pub fn cell(&self, resource: usize, part: ResourcePart) -> usize {
         self.local_slots + resource * 3 + part as usize
     }
@@ -312,22 +423,25 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
         }
     }
 
-    pub fn prepare(
+    pub fn prepare<'a>(
         &mut self,
         plan: &Plan,
         turn: &mut Turn<'_>,
         questions: BTreeMap<usize, Question>,
         mutations: MutationChanges,
+        reads: &dyn Fn(usize) -> Option<RootReads<'a>>,
     ) -> Result<Prepared, CoreFault> {
         let mut changes = Vec::new();
         let mut cancelled = Vec::new();
         changes.try_reserve(questions.len())?;
         cancelled.try_reserve(questions.len())?;
         let mut prepared = Prepared {
+            members: Vec::new(),
             changes,
             cancelled,
             retired: self.retired.clone(),
             next: self.next,
+            member_rows: self.member_rows,
             sent: self.sent,
             sends: Vec::new(),
             mutations: BTreeMap::new(),
@@ -339,8 +453,17 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
         for &resource in &mutations.refresh {
             *repeats.entry(resource).or_insert(0usize) += 1;
         }
+        let mut families = Vec::new();
         for (index, question) in questions {
+            if let Question::Family(update) = question {
+                if !MEMBERS {
+                    return Err(CoreFault::InvalidPlan);
+                }
+                families.push((index, update.payload));
+                continue;
+            }
             if let Some(cap) = self.resources[index]
+                .held
                 .active
                 .filter(|_| !matches!(&question, Question::Reuse { .. }))
             {
@@ -357,7 +480,13 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
                 }
             }
             let issue = match &question {
-                Question::Close | Question::Reuse { .. } | Question::Rejected { .. } => None,
+                Question::Family(_) => {
+                    unreachable!("prepared family change")
+                }
+                Question::Sample(_)
+                | Question::Close
+                | Question::Reuse { .. }
+                | Question::Rejected { .. } => None,
                 Question::Ask { .. } => Some(prepared.issue(turn)?),
             };
             let http = match &question {
@@ -374,6 +503,9 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
                 http,
                 early,
             });
+        }
+        if MEMBERS {
+            members::Edit::prepare(self, plan, families, turn, &mut prepared, &repeats, reads)?;
         }
         if SENDS {
             self.prepare_mutations(plan, turn, mutations, &mut prepared)?;
@@ -407,6 +539,7 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
 
     pub fn install(&mut self, prepared: Prepared, now: f64) {
         self.next = prepared.next;
+        self.member_rows = prepared.member_rows;
         self.sent = prepared.sent;
         self.retired = prepared.retired;
         for PreparedQuestion {
@@ -419,16 +552,20 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
         {
             let row = &mut self.resources[index];
             if let Question::Reuse { args } = question {
-                row.asked = Some(args);
+                row.held.asked = Some(args);
                 continue;
             }
-            row.active = cap;
-            row.in_flight_http = http;
-            row.closed = matches!(&question, Question::Close);
-            row.asked = match question {
+            row.held.active = cap;
+            row.held.in_flight_http = http;
+            row.held.closed = matches!(&question, Question::Close);
+            row.held.asked = match question {
+                Question::Family(_) => {
+                    unreachable!("prepared family change")
+                }
+                Question::Sample(_) => Some(Vec::new()),
                 Question::Close => None,
                 Question::Reuse { .. } => unreachable!("kept the in-flight request"),
-                Question::Rejected { args } => Some(args),
+                Question::Rejected { args, .. } => Some(args),
                 Question::Ask { args, work } => {
                     for (capability, work) in early {
                         self.events.released.push(capability.ticket);
@@ -447,6 +584,12 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
                     }
                     Some(args)
                 }
+            }
+        }
+        if MEMBERS {
+            for (index, change) in prepared.members {
+                let family = self.resources[index].family_mut().expect("prepared family");
+                members::install(&mut family.live, change);
             }
         }
         for ticket in prepared.cancelled {
@@ -478,7 +621,7 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
         Ok(self.pending_failures.try_reserve(1)?)
     }
 
-    pub fn pending_failures(&self) -> &[(Target, u64)] {
+    pub fn pending_failures(&self) -> &[(Target, u64, Failure)] {
         &self.pending_failures
     }
 
@@ -487,23 +630,29 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
     }
 
     /// The door consumed a live ticket. A refused commit leaves its failure for the next turn.
-    pub fn spent(&mut self, cap: Capability, refused: bool) {
+    pub fn spent(&mut self, cap: Capability, refused: Option<Failure>) {
         let Some((_, target)) = self.live.remove(&cap.ticket) else {
             return;
         };
         match target {
             Target::Resource(index) => {
-                if refused {
-                    self.pending_failures.push((target, 0));
+                if let Some(cause) = refused {
+                    self.pending_failures.push((target, 0, cause));
                 }
-                self.resources[index].active = None;
-                self.resources[index].in_flight_http = None;
+                self.resources[index].held.active = None;
+                self.resources[index].held.in_flight_http = None;
             }
-            Target::Mutation { index, .. } if refused => {
-                let seq = self.remove_mutation(index, cap);
-                self.pending_failures.push((target, seq));
+            Target::Member { .. } => {
+                if let Some(cause) = refused {
+                    self.pending_failures.push((target, 0, cause));
+                }
             }
-            Target::Mutation { .. } => {}
+            Target::Mutation { index, .. } => {
+                if let Some(cause) = refused {
+                    let seq = self.remove_mutation(index, cap);
+                    self.pending_failures.push((target, seq, cause));
+                }
+            }
         }
     }
 
@@ -536,18 +685,22 @@ impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
 }
 
 #[inline(never)]
-fn lower<const SENDS: bool, const CALLS: bool>(
+fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
     plan: &Plan,
     lower: Lower,
     fetch: Option<FetchLink>,
+    failure_readers: Vec<usize>,
+    dependent_joins: &[usize],
+    viewport: Option<(viewport::Project, [f32; 2])>,
 ) -> Result<Box<dyn Book>, String> {
     let fetches: BTreeMap<_, _> = plan
         .fetches
         .iter()
         .map(|row| (plan.sources[row.source.0 as usize].name.0, row))
         .collect();
+    let mut samples = None;
     let mut resources = Vec::with_capacity(plan.resources.len());
-    for row in &plan.resources {
+    for (index, row) in plan.resources.iter().enumerate() {
         let name = plan.str(row.name);
         let source = plan.str(row.source);
         let signature = plan
@@ -556,8 +709,37 @@ fn lower<const SENDS: bool, const CALLS: bool>(
             .find(|s| s.name == row.source)
             .ok_or_else(|| format!("declare the source signature for {source}"))?;
         // A reply settles the resource's own type, which the plan must declare alike.
-        let ty = row.ty;
-        if signature.ty != ty || signature.params.len != row.args.len {
+        let each = if MEMBERS {
+            plan.resource_each(row)
+        } else {
+            None
+        };
+        if !MEMBERS && row.each.len != 0 {
+            return Err("link resource members".into());
+        }
+        let ty = if each.is_some() {
+            plan.type_(row.ty).elem.ok_or("declare a member list")?
+        } else {
+            row.ty
+        };
+        let sampled = source == "exactViewport";
+        if sampled {
+            let (project, points) = viewport.ok_or("link viewport sampling")?;
+            if row.args.len != 0 || each.is_some() || project(plan, ty, points).is_none() {
+                return Err(format!("declare the viewport fields observed by {name}"));
+            }
+            samples
+                .get_or_insert_with(|| {
+                    Box::new(viewport::Samples {
+                        rows: Vec::new(),
+                        points,
+                        project,
+                    })
+                })
+                .rows
+                .push(resources.len());
+        }
+        if (!sampled && signature.ty != ty) || signature.params.len != row.args.len {
             return Err(format!("declare {name} with its source's signature"));
         }
         if !stand_in_fits(plan, ty) {
@@ -578,11 +760,19 @@ fn lower<const SENDS: bool, const CALLS: bool>(
             placeholder,
             args: row.args.iter().map(body).collect::<Result<_, _>>()?,
             gate: row.gate.iter().next().map(body).transpose()?,
-            asked: None,
-            active: None,
-            closed: false,
+            held: Asked::default(),
+            family: each
+                .map(|(list, key)| {
+                    Ok::<Box<dyn std::any::Any>, String>(Box::new(members::Family {
+                        dependent_join: dependent_joins.binary_search(&index).is_ok(),
+                        list: lower(plan.code(list))?,
+                        key: lower(plan.code(key))?,
+                        initial: zero(plan, ty).ok_or("bound the member stand-in")?,
+                        live: Default::default(),
+                    }))
+                })
+                .transpose()?,
             binding: 0,
-            in_flight_http: None,
             fetch: fetches
                 .get(&row.source.0)
                 .map(|r| {
@@ -593,9 +783,11 @@ fn lower<const SENDS: bool, const CALLS: bool>(
                 .transpose()?,
         });
     }
-    Ok(Box::new(Data::<SENDS, CALLS> {
+    Ok(Box::new(Data::<SENDS, CALLS, MEMBERS> {
+        viewport: samples,
         resources,
         local_slots: plan.slots.len(),
+        failure_readers,
         mutation_by_slot: if SENDS {
             plan.mutations
                 .iter()
@@ -606,6 +798,8 @@ fn lower<const SENDS: bool, const CALLS: bool>(
             BTreeMap::new()
         },
         next: 1,
+        member_rows: 0,
+        derive_cells: Default::default(),
         issued: Vec::new(),
         http: Vec::new(),
         cancelled: Vec::new(),
