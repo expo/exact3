@@ -87,6 +87,7 @@ members = [
     "js/vm-api",
     "js/vm-fixtures",
     "js/vm",
+    "js/floor",
     "js/builtins/core",
     "js/builtins/typed-arrays",
     "js/builtins/normalize",

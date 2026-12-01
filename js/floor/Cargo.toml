@@ -1,0 +1,20 @@
+[package]
+name = "exact-js-floor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-js-vm-api = { path = "../vm-api" }
+exact-js-compile = { path = "../compile" }
+exact-js-syntax = { path = "../syntax" }
+exact-js-vm = { path = "../vm" }
+exact-js-typed-arrays = { path = "../builtins/typed-arrays" }
+exact-js-intl = { path = "../builtins/intl" }
+exact-js-bigint = { path = "../builtins/bigint" }
+exact-js-normalize = { path = "../builtins/normalize" }
+exact-js-regexp = { path = "../builtins/regexp" }
+
+[dev-dependencies]
+exact-js-value = { path = "../value" }
