@@ -25,6 +25,49 @@ unsafe fn array(vm: &mut Vm, this: V, what: &str) -> Run<()> {
         )))
     }
 }
+/// A generic method's receiver as a record and its length: an array is
+/// itself; anything else is ToObject'd and its `length` read once.
+unsafe fn receiver(vm: &mut Vm, this: V, what: &str) -> Run<(V, usize)> {
+    if is_kind(this, K_ARR) {
+        return Ok((this, vm.array_len(this)));
+    }
+    if this == UNDEF || this == NULL {
+        return Err(vm.type_error(&format!("{what} of undefined or null")));
+    }
+    let o = if is_obj(this) { this } else { vm.wrapper(this)? };
+    if vm.is_proxy(o) {
+        return Err(vm.leaves_out(&format!("{what} of a proxy is left out")));
+    }
+    vm.scratch.push(o);
+    let len = vm.get(o, vm.length_atom);
+    let o = vm.scratch.pop().unwrap();
+    vm.scratch.push(o);
+    let n = vm.to_number(len?);
+    let o = vm.scratch.pop().unwrap();
+    let n = n?;
+    let n = if n.is_nan() || n <= 0.0 { 0.0 } else { n.trunc().min(9007199254740991.0) };
+    Ok((o, n as usize))
+}
+/// Element `i` of a generic receiver, or a hole where it has none.
+unsafe fn element(vm: &mut Vm, o: V, i: usize, len_now: bool) -> Run<V> {
+    if is_kind(o, K_ARR) {
+        return Ok(if !len_now || i < vm.array_len(o) {
+            vm.array_get(o, i)
+        } else {
+            HOLE
+        });
+    }
+    let at = vm.scratch.len();
+    vm.scratch.push(o);
+    let k = num(i as f64);
+    let out = match vm.has(o, k) {
+        Ok(true) => vm.get_elem(vm.scratch[at], k),
+        Ok(false) => Ok(HOLE),
+        Err(e) => Err(e),
+    };
+    vm.scratch.truncate(at);
+    out
+}
 unsafe fn callable(vm: &mut Vm, f: V, what: &str) -> Run<()> {
     if is_obj(f) && matches!(kind_of(ptr(f)), K_FUN | K_NATIVE | K_BOUND) {
         Ok(())
@@ -60,13 +103,27 @@ unsafe fn each(
     what: &str,
     reverse: bool,
     holes: bool,
+    step: impl FnMut(&mut Vm, usize, V, V) -> Run<Option<V>>,
+) -> Run<Option<V>> {
+    let (this, len) = receiver(vm, this, what)?;
+    each_on(vm, this, len, args, argc, what, reverse, holes, step)
+}
+/// `each` over a receiver already a record, of a length already read.
+#[allow(clippy::too_many_arguments)]
+unsafe fn each_on(
+    vm: &mut Vm,
+    this: V,
+    len: usize,
+    args: *mut V,
+    argc: usize,
+    what: &str,
+    reverse: bool,
+    holes: bool,
     mut step: impl FnMut(&mut Vm, usize, V, V) -> Run<Option<V>>,
 ) -> Run<Option<V>> {
-    array(vm, this, what)?;
     callable(vm, arg(args, argc, 0), what)?;
     let at = vm.scratch.len();
     vm.scratch.push(this);
-    let len = vm.array_len(this);
     let mut out = Ok(None);
     for k in 0..len {
         if let Err(e) = vm.visit(1) {
@@ -75,11 +132,14 @@ unsafe fn each(
         }
         let i = if reverse { len - 1 - k } else { k };
         let list = vm.scratch[at];
-        let v = if i < vm.array_len(list) {
-            vm.array_get(list, i)
-        } else {
-            HOLE
+        let v = match element(vm, list, i, true) {
+            Ok(v) => v,
+            Err(e) => {
+                out = Err(e);
+                break;
+            }
         };
+        let list = vm.scratch[at];
         if v == HOLE && !holes {
             continue;
         }
@@ -174,16 +234,17 @@ pub unsafe fn find_last_index(vm: &mut Vm, this: V, args: *mut V, argc: usize) -
 }
 /// `map` and `filter`: the results gathered in a rooted array.
 unsafe fn gather(vm: &mut Vm, this: V, args: *mut V, argc: usize, keep: bool) -> Run<V> {
-    array(vm, this, if keep { "filter" } else { "map" })?;
+    let (this, len) = receiver(vm, this, if keep { "filter" } else { "map" })?;
     let at = vm.scratch.len();
     vm.scratch.push(this);
-    let made = vm.make_room(16 + vm.array_len(this));
-    let out = vm.new_array(vm.array_len(this));
+    let made = vm.make_room(16 + len);
+    let out = vm.new_array(len);
     vm.scratch.push(out);
     made?;
-    let r = each(
+    let r = each_on(
         vm,
         vm.scratch[at],
+        len,
         args,
         argc,
         "map",
@@ -214,7 +275,6 @@ unsafe fn gather(vm: &mut Vm, this: V, args: *mut V, argc: usize, keep: bool) ->
     );
     let out = vm.scratch[at + 1];
     if r.is_ok() && !keep {
-        let len = vm.array_len(vm.scratch[at]);
         vm.make_room(16 + len)?;
         let out = vm.scratch[at + 1];
         while vm.array_len(out) < len {
@@ -232,24 +292,31 @@ pub unsafe fn filter(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> 
 }
 /// `reduce` and `reduceRight`; the accumulator is a scratch root.
 unsafe fn fold(vm: &mut Vm, this: V, args: *mut V, argc: usize, right: bool) -> Run<V> {
-    array(vm, this, "reduce")?;
+    let (this, len) = receiver(vm, this, "reduce")?;
     callable(vm, arg(args, argc, 0), "reduce")?;
     let at = vm.scratch.len();
     vm.scratch.push(this);
     vm.scratch.push(arg(args, argc, 1));
     let mut have = argc > 1;
-    let len = vm.array_len(this);
     let mut out = Ok(());
     for k in 0..len {
+        if let Err(e) = vm.visit(1) {
+            out = Err(e);
+            break;
+        }
         let i = if right { len - 1 - k } else { k };
         let list = vm.scratch[at];
-        if i >= vm.array_len(list) {
-            continue;
-        }
-        let v = vm.array_get(list, i);
+        let v = match element(vm, list, i, true) {
+            Ok(v) => v,
+            Err(e) => {
+                out = Err(e);
+                break;
+            }
+        };
         if v == HOLE {
             continue;
         }
+        let list = vm.scratch[at];
         if !have {
             vm.scratch[at + 1] = v;
             have = true;
