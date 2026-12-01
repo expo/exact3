@@ -300,6 +300,53 @@ impl Vm {
         }
         false
     }
+    /// The hidden key that marks `atom` deleted from a built-in record.
+    fn gone(&mut self, atom: u32) -> u32 {
+        self.atom(format!("\0gone.{atom}").as_bytes())
+    }
+    /// Whether the program deleted the built-in member `atom` of `o`.
+    pub unsafe fn deleted(&mut self, o: V, atom: u32) -> bool {
+        let gone = self.gone(atom);
+        self.own(o, gone).is_some()
+    }
+    /// Marks a built-in record's member deleted, so it is not made again.
+    pub unsafe fn mark_deleted(&mut self, o: V, atom: u32) -> Run<()> {
+        if !self.is_builtin_record(o) || self.deleted(o, atom) {
+            return Ok(());
+        }
+        let gone = self.gone(atom);
+        self.scratch.push(o);
+        let room = self.make_room(16);
+        let o = self.scratch.pop().unwrap();
+        room?;
+        self.add(o, gone, A_HIDDEN, TRUE);
+        Ok(())
+    }
+    unsafe fn is_builtin_record(&self, o: V) -> bool {
+        is_obj(o)
+            && (kind_of(ptr(o)) == K_NATIVE
+                || *ptr(o) & (F_REALM << 40) != 0
+                || [
+                    self.array_proto,
+                    self.string_proto,
+                    self.function_proto,
+                    self.generator_proto,
+                    self.object_proto,
+                ]
+                .contains(&o))
+    }
+    /// Whether a built-in record (a realm prototype, a built-in function
+    /// or namespace) has `atom` as an own member the floor makes when it is
+    /// first read: the member is made, and kept, here.
+    pub unsafe fn lazy_own(&mut self, o: V, atom: u32) -> Run<bool> {
+        if !self.is_builtin_record(o) || self.deleted(o, atom) {
+            return Ok(false);
+        }
+        self.scratch.push(o);
+        let found = self.builtin_member(o, atom);
+        let o = self.scratch.pop().unwrap();
+        Ok(found?.is_some() && self.own(o, atom).is_some())
+    }
     /// The built-in a read of `atom` on `recv` reaches when no record on
     /// its chain has it.
     pub unsafe fn builtin_member(&mut self, recv: V, atom: u32) -> Run<Option<V>> {
@@ -464,6 +511,10 @@ impl Vm {
             // A prototype group answers only where its prototype is on the
             // chain: a record made with no prototype has no methods.
             if is_obj(holder) && !self.on_chain(recv, holder) {
+                continue;
+            }
+            if is_obj(holder) && self.deleted(holder, atom) {
+                // The program deleted this member of the built-in.
                 continue;
             }
             if group == FUNCTION && (atom == self.name_atom || atom == self.length_atom) {

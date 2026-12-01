@@ -109,6 +109,9 @@ impl Adopt<'_> {
                 let shape = vm.root_shape(proto, K_MAP, 0);
                 let m = vm.new_object(shape);
                 *ptr(m).add(3) = int(0);
+                if matches!(r.kind, CK::Set) {
+                    *ptr(m) |= crate::builtins::F_SET << 40;
+                }
                 m
             }
             CK::Cell => vm.new_cell(UNDEF),

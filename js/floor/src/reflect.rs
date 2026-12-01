@@ -284,11 +284,20 @@ pub unsafe fn delete(vm: &mut Vm, o: V, key: V) -> Run<V> {
         Err(atom) => atom,
     };
     let Some((_, attrs, index)) = vm.own(o, atom) else {
+        // A built-in member not yet made is deleted all the same.
+        vm.mark_deleted(o, atom)?;
         return Ok(TRUE);
     };
     if attrs & A_FIXED != 0 {
         return Err(vm.type_error("deleting a property that is not configurable"));
     }
+    vm.scratch.push(o);
+    let marked = vm.mark_deleted(o, atom);
+    let o = vm.scratch.pop().unwrap();
+    marked?;
+    let Some((_, _, index)) = vm.own(o, atom) else {
+        return Ok(TRUE);
+    };
     let p = ptr(o);
     let keys = vm.charged_keys(*p as u32)?;
     let values: Vec<V> = (0..keys.len()).map(|i| *vm.slot(p, i as u32)).collect();
@@ -310,14 +319,41 @@ pub unsafe fn delete(vm: &mut Vm, o: V, key: V) -> Run<V> {
     vm.epoch += 1;
     Ok(TRUE)
 }
+/// Whether `v` has `[[Construct]]`: a constructor function or class, a
+/// bound one, or a built-in constructor (a global's own name, not a
+/// namespace's).
+pub unsafe fn is_constructor(vm: &mut Vm, v: V) -> bool {
+    if !is_obj(v) {
+        return false;
+    }
+    let p = ptr(v);
+    match kind_of(p) {
+        K_FUN => *p & (F_CTOR << 40) != 0,
+        K_BOUND => is_constructor(vm, *p.add(2)),
+        K_NATIVE => {
+            let name = *p.add(3);
+            if !is_str(name) {
+                return false;
+            }
+            let name = vm.bytes(name);
+            name.first().is_some_and(u8::is_ascii_uppercase)
+                && !name.contains(&b'.')
+                && !matches!(name, b"Math" | b"JSON" | b"Reflect" | b"Atomics" | b"Intl")
+        }
+        _ => false,
+    }
+}
 /// `Reflect.construct(target, arguments, newTarget)`.
 pub unsafe fn reflect_construct(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let target = arg(args, argc, 0);
+    let new_target = if argc > 2 { arg(args, argc, 2) } else { target };
+    if !is_constructor(vm, target) || !is_constructor(vm, new_target) {
+        return Err(vm.type_error("Reflect.construct of a value that is not a constructor"));
+    }
     let list = arg(args, argc, 1);
     if !is_kind(list, K_ARR) {
         return Err(vm.type_error("Reflect.construct with arguments that are not an array"));
     }
-    let target = arg(args, argc, 0);
-    let new_target = if argc > 2 { arg(args, argc, 2) } else { target };
     let mut all = vec![target, new_target];
     for i in 0..vm.array_len(list) {
         vm.visit(1)?;
@@ -405,6 +441,24 @@ pub unsafe fn own_symbols(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V
 /// The state a combinator's element functions share: the results, the
 /// count still waiting, the promise answered, and the kind.
 unsafe fn combinator(vm: &mut Vm, args: *mut V, argc: usize, kind: i32) -> Run<V> {
+    match combine(vm, args, argc, kind) {
+        // A throw while the items are read or subscribed rejects the
+        // answer (IfAbruptRejectPromise); a stop goes on as a stop.
+        Err(e) if vm.status == crate::heap::Status::Running => {
+            vm.scratch.push(e);
+            let room = vm.make_room(16);
+            let e = vm.scratch.pop().unwrap();
+            room?;
+            let p = vm.new_promise();
+            vm.scratch.push(p);
+            let settled = vm.settle(p, 2, e);
+            let p = vm.scratch.pop().unwrap();
+            settled.map(|_| p)
+        }
+        out => out,
+    }
+}
+unsafe fn combine(vm: &mut Vm, args: *mut V, argc: usize, kind: i32) -> Run<V> {
     let items = iterate_all(vm, arg(args, argc, 0))?;
     let at = vm.scratch.len();
     vm.scratch.extend_from_slice(&items);

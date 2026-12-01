@@ -184,8 +184,18 @@ unsafe fn has_own(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
         return Err(vm.leaves_out("hasOwnProperty of a value that is not a record is left out"));
     }
     Ok(boolean(match vm.key(arg(args, argc, 0))? {
-        Err(atom) => vm.own(this, atom).is_some(),
-        Ok(index) => is_kind(this, K_ARR) && index < vm.array_len(this),
+        Err(atom) => vm.own(this, atom).is_some() || vm.lazy_own(this, atom)?,
+        Ok(index) if is_kind(this, K_ARR) => {
+            index < vm.array_len(this) && vm.array_get(this, index) != HOLE
+        }
+        Ok(_) if is_kind(this, K_OBJ) && *ptr(this) & (crate::typed::F_TYPED << 40) != 0 => {
+            return Err(vm.leaves_out("hasOwnProperty of a typed array's index is left out"));
+        }
+        Ok(index) => {
+            // A record's index key is its text's atom.
+            let atom = vm.atom(index.to_string().as_bytes());
+            vm.own(this, atom).is_some()
+        }
     }))
 }
 fn quote(text: &[u8], out: &mut Vec<u8>) {
@@ -400,6 +410,7 @@ unsafe fn refill(vm: &mut Vm, a: V, with: &[V]) {
     }
 }
 unsafe fn splice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let this = crate::arrays::plain_species(vm, this)?;
     if is_kind(this, K_ARR) {
         vm.visit(vm.array_len(this) as u64 + argc as u64)?;
     }
@@ -426,6 +437,7 @@ unsafe fn splice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     Ok(removed)
 }
 unsafe fn slice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let this = crate::arrays::plain_species(vm, this)?;
     let a = array_with_room(vm, this, 0)?;
     let all = items(vm, a);
     let from = relative(vm, arg(args, argc, 0), all.len(), 0)?;
@@ -449,6 +461,7 @@ unsafe fn unshift(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     Ok(int(all.len() as i32))
 }
 unsafe fn concat(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let this = crate::arrays::plain_species(vm, this)?;
     let mut words = 0;
     for i in 0..argc {
         vm.visit(1)?;
@@ -511,6 +524,69 @@ pub unsafe fn map_put(vm: &mut Vm, m: V, key: V, value: V) {
     *ptr(rows).add(2 + used) = key;
     *ptr(rows).add(3 + used) = value;
     *ptr(m).add(MAP_USED) = int(used as i32 + 2);
+}
+/// A collection record's kind, in its header's flags: a set's bit and a
+/// weak collection's bit (a map has neither).
+pub const F_SET: u64 = F_CLASS;
+pub const F_WEAK: u64 = F_ASYNC;
+/// The receiver, when it is a collection of the kind the method is of.
+unsafe fn collection_of(vm: &mut Vm, this: V, set: bool, weak: bool) -> Run<()> {
+    if is_kind(this, K_MAP) {
+        let f = *ptr(this) >> 40;
+        if (f & F_SET != 0) == set && (f & F_WEAK != 0) == weak {
+            return Ok(());
+        }
+    }
+    Err(vm.type_error("the receiver is not a collection of the method's kind"))
+}
+/// A weak collection's key: a record; a symbol is left out.
+unsafe fn weak_key(vm: &mut Vm, args: *mut V, argc: usize) -> Run<()> {
+    let k = arg(args, argc, 0);
+    if is_obj(k) {
+        Ok(())
+    } else if is_heap(k) && kind_of(ptr(k)) == K_SYM {
+        Err(vm.leaves_out("a symbol held weakly is left out"))
+    } else {
+        Err(vm.type_error("a weak collection's key that is not an object"))
+    }
+}
+macro_rules! of_kind {
+    ($($name:ident = $f:path, $set:expr, $weak:expr, $key:expr;)*) => {$(
+        unsafe fn $name(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+            collection_of(vm, this, $set, $weak)?;
+            if $key {
+                weak_key(vm, args, argc)?;
+            }
+            $f(vm, this, args, argc)
+        }
+    )*};
+}
+of_kind! {
+    map_get_ = map_get, false, false, false;
+    map_has_ = map_has, false, false, false;
+    map_set_ = map_set, false, false, false;
+    map_delete_ = map_delete, false, false, false;
+    map_size_ = map_size, false, false, false;
+    map_clear_ = map_clear, false, false, false;
+    map_for_each_ = map_for_each, false, false, false;
+    map_keys_ = crate::reflect::keys, false, false, false;
+    map_values_ = crate::reflect::values, false, false, false;
+    map_entries_ = crate::reflect::entries, false, false, false;
+    set_has_ = map_has, true, false, false;
+    set_add_ = set_add, true, false, false;
+    set_delete_ = map_delete, true, false, false;
+    set_size_ = map_size, true, false, false;
+    set_clear_ = map_clear, true, false, false;
+    set_for_each_ = map_for_each, true, false, false;
+    set_values_ = crate::reflect::values, true, false, false;
+    set_entries_ = crate::reflect::entries, true, false, false;
+    weak_map_get_ = map_get, false, true, false;
+    weak_map_has_ = map_has, false, true, false;
+    weak_map_set_ = map_set, false, true, true;
+    weak_map_delete_ = map_delete, false, true, false;
+    weak_set_has_ = map_has, true, true, false;
+    weak_set_add_ = set_add, true, true, true;
+    weak_set_delete_ = map_delete, true, true, false;
 }
 unsafe fn map_of(vm: &mut Vm, this: V) -> Run<V> {
     if is_kind(this, K_MAP) {
@@ -1018,13 +1094,13 @@ pub const TABLE: &[(Native, &str)] = &[
     (concat, "array.concat"),
     (crate::arrays::index_of, "array.indexOf"),
     (crate::arrays::includes, "array.includes"),
-    (map_get, "map.get"),
-    (map_has, "map.has"),
-    (map_set, "map.set"),
-    (map_delete, "map.delete"),
-    (map_size, "map.size"),
-    (map_clear, "map.clear"),
-    (map_clear, "set.clear"),
+    (map_get_, "map.get"),
+    (map_has_, "map.has"),
+    (map_set_, "map.set"),
+    (map_delete_, "map.delete"),
+    (map_size_, "map.size"),
+    (map_clear_, "map.clear"),
+    (set_clear_, "set.clear"),
     (crate::dataview::get_int8, "dataView.getInt8"),
     (crate::dataview::get_big_int64, "dataView.getBigInt64"),
     (crate::dataview::set_big_int64, "dataView.setBigInt64"),
@@ -1072,19 +1148,19 @@ pub const TABLE: &[(Native, &str)] = &[
     (crate::regexps::get_dot_all, "regexp.get dotAll"),
     (crate::regexps::get_has_indices, "regexp.get hasIndices"),
     (crate::regexps::get_unicode_sets, "regexp.get unicodeSets"),
-    (map_for_each, "map.forEach"),
-    (map_has, "set.has"),
-    (set_add, "set.add"),
-    (map_delete, "set.delete"),
-    (map_size, "set.size"),
-    (map_for_each, "set.forEach"),
-    (map_get, "weakMap.get"),
-    (map_has, "weakMap.has"),
-    (map_set, "weakMap.set"),
-    (map_delete, "weakMap.delete"),
-    (map_has, "weakSet.has"),
-    (set_add, "weakSet.add"),
-    (map_delete, "weakSet.delete"),
+    (map_for_each_, "map.forEach"),
+    (set_has_, "set.has"),
+    (set_add_, "set.add"),
+    (set_delete_, "set.delete"),
+    (set_size_, "set.size"),
+    (set_for_each_, "set.forEach"),
+    (weak_map_get_, "weakMap.get"),
+    (weak_map_has_, "weakMap.has"),
+    (weak_map_set_, "weakMap.set"),
+    (weak_map_delete_, "weakMap.delete"),
+    (weak_set_has_, "weakSet.has"),
+    (weak_set_add_, "weakSet.add"),
+    (weak_set_delete_, "weakSet.delete"),
     (arguments, "\0arguments"),
     (argument_count, "\0argumentCount"),
     (crate::reflect::append_iterable, "\0appendIterable"),
@@ -1185,12 +1261,12 @@ pub const TABLE: &[(Native, &str)] = &[
     (crate::dates::to_date, "date.toDateString"),
     (crate::dates::to_time, "date.toTimeString"),
     (crate::dates::set_time, "date.setTime"),
-    (crate::reflect::keys, "map.keys"),
-    (crate::reflect::values, "map.values"),
-    (crate::reflect::entries, "map.entries"),
-    (crate::reflect::values, "set.values"),
-    (crate::reflect::values, "set.keys"),
-    (crate::reflect::entries, "set.entries"),
+    (map_keys_, "map.keys"),
+    (map_values_, "map.values"),
+    (map_entries_, "map.entries"),
+    (set_values_, "set.values"),
+    (set_values_, "set.keys"),
+    (set_entries_, "set.entries"),
     (crate::reflect::object_entries, "Object.entries"),
     (crate::reflect::object_values, "Object.values"),
     (crate::reflect::own_keys, "Reflect.ownKeys"),

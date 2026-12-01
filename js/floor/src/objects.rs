@@ -602,6 +602,10 @@ pub unsafe fn own_descriptor(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Ru
         if vm.own(o, atom).is_some() {
             return own_descriptor(vm, UNDEF, args, argc);
         }
+        if o != vm.object_proto && vm.own(vm.object_proto, atom).is_some() {
+            // `Object.prototype`'s member, which the read found above.
+            return Ok(UNDEF);
+        }
         // A constant of a namespace or constructor is fixed; a method is
         // writable and configurable.
         let constant = is_num(v);

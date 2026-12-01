@@ -240,9 +240,30 @@ pub unsafe fn find_last_index(vm: &mut Vm, this: V, args: *mut V, argc: usize) -
     )?;
     Ok(r.unwrap_or(int(-1)))
 }
+/// ArraySpeciesCreate's constructor for `o` where the floor makes a plain
+/// array: an array whose `constructor` is neither the realm's `Array` nor
+/// `undefined` is refused.
+/// The receiver comes back, read again after the `constructor` getter a
+/// program may have given it.
+pub(crate) unsafe fn plain_species(vm: &mut Vm, o: V) -> Run<V> {
+    if !is_kind(o, K_ARR) {
+        return Ok(o);
+    }
+    vm.scratch.push(o);
+    let c = vm.get(o, vm.constructor_atom);
+    let o = vm.scratch.pop().unwrap();
+    let c = c?;
+    if c == UNDEF || c == vm.core_global(b"Array") {
+        Ok(o)
+    } else {
+        Err(vm.leaves_out("an array's species constructor is left out"))
+    }
+}
 /// `map` and `filter`: the results gathered in a rooted array.
 unsafe fn gather(vm: &mut Vm, this: V, args: *mut V, argc: usize, keep: bool) -> Run<V> {
     let (this, len) = receiver(vm, this, if keep { "filter" } else { "map" })?;
+    callable(vm, arg(args, argc, 0), if keep { "filter" } else { "map" })?;
+    let this = plain_species(vm, this)?;
     let at = vm.scratch.len();
     vm.scratch.push(this);
     let made = vm.make_room(16 + len);
@@ -693,6 +714,7 @@ pub unsafe fn sort(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
 }
 /// `flat(depth)`, of arrays nested in arrays.
 pub unsafe fn flat(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let this = plain_species(vm, this)?;
     array(vm, this, "flat")?;
     let depth = match arg(args, argc, 0) {
         UNDEF => 1,

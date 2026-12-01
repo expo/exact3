@@ -342,6 +342,25 @@ pub(crate) unsafe fn construct(
             *dst = o;
             return Ok(ret);
         }
+        let new_target = arg(args, argc, 1);
+        if is_kind(target, K_NATIVE) && is_obj(new_target) && new_target != target {
+            // A subclass of a built-in, or a new target given: the built-in
+            // makes its record, which then takes the new target's prototype.
+            vm.scratch.push(new_target);
+            *args = target;
+            *args.add(1) = target;
+            let made = construct(vm, dst, args, argc, ret);
+            let new_target = vm.scratch.pop().unwrap();
+            let next = made?;
+            vm.scratch.push(new_target);
+            let proto = vm.get(new_target, vm.prototype_atom);
+            vm.scratch.pop();
+            let proto = proto?;
+            if is_obj(proto) && is_obj(*dst) && vm.proto_of(*dst) != proto {
+                vm.set_proto(*dst, proto);
+            }
+            return Ok(next);
+        }
         if is_kind(target, K_NATIVE) {
             let name = String::from_utf8_lossy(vm.bytes(*ptr(target).add(3))).into_owned();
             let name = name.strip_prefix("global.").unwrap_or(&name).to_string();
@@ -352,6 +371,10 @@ pub(crate) unsafe fn construct(
                 let shape = vm.root_shape(proto, K_MAP, 0);
                 let mut m = vm.new_object(shape);
                 *ptr(m).add(3) = int(0);
+                let weak = name.starts_with("Weak");
+                *ptr(m) |= (if set { crate::builtins::F_SET } else { 0 }
+                    | if weak { crate::builtins::F_WEAK } else { 0 })
+                    << 40;
                 let items = arg(args, argc, 2);
                 if is_kind(items, K_MAP) {
                     // Another map's entries, or another set's members.
