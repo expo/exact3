@@ -189,6 +189,7 @@ version = "0.1.0"
 dependencies = [
  "exact-canvas",
  "exact-canvas-painter",
+ "exact-canvas-painter-dash",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
@@ -201,6 +202,14 @@ dependencies = [
  "serde_json",
  "tiny-skia",
  "toml",
+]
+
+[[package]]
+name = "exact-canvas-painter-dash"
+version = "0.1.0"
+dependencies = [
+ "exact-canvas-painter",
+ "exact-gpu-painter",
 ]
 
 [[package]]

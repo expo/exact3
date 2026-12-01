@@ -26,11 +26,11 @@ English and with both locale slices, and one that reaches no unit. The
 bytecode verifies and runs without a parser or compiler in the executable.
 
 ```sh
-cargo build --profile web -p exact-js-bench \
+cargo build --manifest-path js/Cargo.toml --profile web -p exact-js-bench \
   --bin intl_core_probe --bin intl_en_probe --bin intl_gb_probe
-target/web/intl_core_probe
-target/web/intl_en_probe
-target/web/intl_gb_probe
+js/target/web/intl_core_probe
+js/target/web/intl_en_probe
+js/target/web/intl_gb_probe
 ```
 
 Use the same profile for the arm64 target. To attribute compiled bytes,

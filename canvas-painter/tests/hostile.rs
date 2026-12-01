@@ -192,7 +192,9 @@ fn hostile_lists_are_drawn_or_refused_by_name_within_their_bounds() {
                 w.finish()
             };
             let mut seeded = [0, 1].map(|_| {
-                let mut cx = Context::new([SIZE; 2]).unwrap();
+                let mut cx = Context::new([SIZE; 2])
+                    .unwrap()
+                    .with_dashes(exact_canvas_painter_dash::DASHES);
                 cx.add_image("a", image(3, 2, [10, 20, 30, 255])).unwrap();
                 let mut w = Writer::new();
                 let mut operands = vec![0.];
@@ -222,7 +224,9 @@ fn hostile_lists_are_drawn_or_refused_by_name_within_their_bounds() {
 
 #[test]
 fn hostile_images_are_refused_by_name_and_charged_while_held() {
-    let mut cx = Context::new([SIZE; 2]).unwrap();
+    let mut cx = Context::new([SIZE; 2])
+        .unwrap()
+        .with_dashes(exact_canvas_painter_dash::DASHES);
     for bad in [
         Image {
             width: 2,
@@ -262,7 +266,9 @@ fn hostile_images_are_refused_by_name_and_charged_while_held() {
     assert!(cx.add_image("tile0", image(1, 1, [0; 4])).is_err());
     // An enormous pattern: the image at the cap, repeated across the canvas
     // under an extreme matrix, every covered pixel sampled once.
-    let mut big = Context::new([SIZE; 2]).unwrap();
+    let mut big = Context::new([SIZE; 2])
+        .unwrap()
+        .with_dashes(exact_canvas_painter_dash::DASHES);
     big.add_image("big", image(4096, 4096, [0, 0, 90, 255]))
         .unwrap();
     let mut w = Writer::new();
@@ -282,10 +288,12 @@ fn hostile_images_are_refused_by_name_and_charged_while_held() {
     assert!(bytes <= PEAK_BYTES);
 }
 
-/// A short list of very large finite cubics, dashed: the measure takes each
-/// chord from the callback's point allowance as it subdivides, so the list
-/// is refused as exhausted and the bytes held do not grow with the number
-/// of curves (each alone halves to a million chords).
+/// Very large finite cubics, dashed. The measure halves each eight times,
+/// as the browser's does: 256 chords, each halving and chord a step taken
+/// from the callback's point allowance. A short list is measured and then
+/// refused by name, its length being more dashes than one stroke may take;
+/// a list of 8,192 is refused as exhausted while it is measured. The bytes
+/// held do not grow with the number of curves.
 #[test]
 fn hostile_dashed_cubics_are_refused_within_the_allowance() {
     let list = |curves: usize| {
@@ -301,14 +309,18 @@ fn hostile_dashed_cubics_are_refused_within_the_allowance() {
         w.op(Op::Stroke, &[]);
         w.finish()
     };
-    let peaks = [2, 16].map(|curves| {
+    let peaks = [4, 16, 8192].map(|curves| {
         let mut cx = setup(SIZE);
         let (result, bytes) = peak(|| cx.translate(&[&list(curves)]).map(|_| ()));
         eprintln!("{curves} hostile dashed cubics: {result:?}, peak {bytes} B");
-        assert!(
-            matches!(result, Err(CanvasError::Exhausted(_))),
-            "{curves} cubics: {result:?}"
-        );
+        let refused = match curves {
+            8192 => matches!(result, Err(CanvasError::Exhausted(_))),
+            _ => matches!(
+                result,
+                Err(CanvasError::Unsupported("setLineDash stroke complexity"))
+            ),
+        };
+        assert!(refused, "{curves} cubics: {result:?}");
         bytes
     });
     assert!(peaks[1] <= peaks[0] + (1 << 20), "{peaks:?}");

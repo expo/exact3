@@ -1,5 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "packs.rs"]
+pub mod packs;
 #[path = "swept.rs"]
 pub mod swept;
 #[path = "../../../core/tests/shared/trace_query.rs"]

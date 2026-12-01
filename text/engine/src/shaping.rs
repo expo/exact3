@@ -4,6 +4,22 @@ use exact_layout::{
     Shaper, ShaperCapabilities, TextStyle,
 };
 use std::{num::NonZeroU32, ops::Range, task::Poll};
+/// The horizontal block ellipsis is shaped in the clamping block's font.
+pub fn block_ellipsis(style: &TextStyle, revision: u64) -> exact_layout::ShapeInput {
+    let text = "…";
+    exact_layout::ShapeInput {
+        paragraph: text.into(),
+        target: 0..text.len(),
+        context: 0..text.len(),
+        font: style.font.font.at_size(style.font.size),
+        features: style.font.features,
+        level: BidiLevel(0),
+        script: Script(exact_text_tables::Script::Common as u32),
+        lang: style.lang,
+        metric_revision: revision,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Joining {
     VirtualJoiner,

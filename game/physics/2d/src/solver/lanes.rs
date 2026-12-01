@@ -100,18 +100,22 @@ impl Ends {
 pub(crate) struct PackAux {
     pub(crate) rows: [u32; L],
     pub(crate) counts: [u8; L],
-    anchors: [[[[f32; 2]; 2]; 2]; L],
-    disc_radius: [[f32; 2]; L],
-    touching: [bool; L],
-    thin: [bool; L],
+    anchors: [[[F; 2]; 2]; 2],
+    disc_radius: [F; 2],
+    touching: M,
+    thin: M,
     restitution: [f32; L],
-    geom_gap: [[f32; 2]; L],
+    geom_gap: [F; 2],
     closing_gap: [[bool; 2]; L],
     approach: [[f32; 2]; L],
-    max_arm: [[f32; 2]; L],
+    max_arm: [F; 2],
     bounced: bool,
     has_closing: bool,
     pub(crate) may_bounce: bool,
+    /// This step's lane refreshes, and those with a rounded lane, a resting swept
+    /// lane's band and a thin lane's band.
+    #[cfg(test)]
+    pub(crate) reached: [u32; 4],
 }
 
 /// Hot SoA pack of two to `L` planar contact rows.
@@ -179,12 +183,15 @@ impl Pack {
                 self.inv_inertia[e].0[k] = b[id].mass.inv_inertia;
                 for p in 0..2 {
                     let a = row.anchors[e][p];
-                    aux.anchors[k][e][p] = [a.x, a.y];
+                    aux.anchors[e][p][0].0[k] = a.x;
+                    aux.anchors[e][p][1].0[k] = a.y;
                 }
             }
-            aux.disc_radius[k] = row.disc_radius;
-            aux.touching[k] = false;
-            aux.thin[k] = row.depth > 0. && row.depth < slop;
+            for e in 0..2 {
+                aux.disc_radius[e].0[k] = row.disc_radius[e];
+            }
+            aux.touching[k] = 0;
+            aux.thin[k] = on(row.depth > 0. && row.depth < slop);
             aux.restitution[k] = row.restitution;
             aux.closing_gap[k] = [false; 2];
             aux.approach[k] = [0.; 2];
@@ -208,6 +215,10 @@ impl Pack {
             self.responded[0][k] = 0;
             self.responded[1][k] = 0;
         }
+        #[cfg(test)]
+        {
+            aux.reached = [0; 4];
+        }
         self.refresh(aux, poses, slop, true);
     }
 
@@ -221,58 +232,87 @@ impl Pack {
         slop: f32,
         start: bool,
     ) {
-        for k in 0..self.len as usize {
-            let a = poses[self.ends[0][k] as usize];
-            let z = poses[self.ends[1][k] as usize];
-            let n = V::new(self.nx.0[k], self.ny.0[k]);
-            let t = V::new(self.tx.0[k], self.ty.0[k]);
-            let anchors = [
-                [vec2(aux.anchors[k][0][0]), vec2(aux.anchors[k][0][1])],
-                [vec2(aux.anchors[k][1][0]), vec2(aux.anchors[k][1][1])],
-            ];
-            let (gap, geom, normal, tangent) = refresh_contact_axes(
-                anchors,
-                aux.disc_radius[k],
-                a.p,
-                a.rot,
-                z.p,
-                z.rot,
-                n,
-                t,
-                self.inv_mass[0].0[k] + self.inv_mass[1].0[k],
-                self.inv_inertia[0].0[k],
-                self.inv_inertia[1].0[k],
-                aux.counts[k] as usize,
-                self.swept[k] != 0,
-                aux.thin[k],
-                slop,
-                start,
-                &mut aux.touching[k],
-                aux.closing_gap[k],
+        let pose = self.ends.map(|ids| ids.map(|id| poses[id as usize]));
+        let radii = aux.disc_radius;
+        let rounded = not(and(radii[0].eq(ZERO), radii[1].eq(ZERO)));
+        let arms = [0, 1].map(|e| {
+            let cos = each(|k| pose[e][k].rot.x);
+            let sin = each(|k| pose[e][k].rot.y);
+            aux.anchors[e].map(|[x, y]| {
+                let v = [cos * x - sin * y, sin * x + cos * y];
+                if rounded == ALL_OFF {
+                    return v;
+                }
+                std::array::from_fn(|i| {
+                    let offset = [self.nx, self.ny][i] * radii[e];
+                    select(
+                        rounded,
+                        if e == 0 { v[i] + offset } else { v[i] - offset },
+                        v[i],
+                    )
+                })
+            })
+        });
+        let dx = each(|k| pose[1][k].p.x - pose[0][k].p.x);
+        let dy = each(|k| pose[1][k].p.y - pose[0][k].p.y);
+        let geom = [0, 1].map(|p| {
+            (ZERO + (dx + (arms[1][p][0] - arms[0][p][0])) * self.nx)
+                + (dy + (arms[1][p][1] - arms[0][p][1])) * self.ny
+        });
+        aux.geom_gap = geom;
+        let slop = F::splat(slop);
+        if start {
+            aux.touching = and(
+                self.swept,
+                or(geom[0].le(slop), and(self.two, geom[1].le(slop))),
             );
-            aux.geom_gap[k] = [geom.x, geom.y];
-            (self.gap[0].0[k], self.gap[1].0[k]) = (gap.x, gap.y);
-            for (dst_arm, dst_diag, dst_off, ax) in [
-                (&mut self.n_arm, &mut self.n_diag, &mut self.n_off, normal),
-                (&mut self.t_arm, &mut self.t_diag, &mut self.t_off, tangent),
-            ] {
-                dst_arm[0][0].0[k] = ax.arm[0].x;
-                dst_arm[0][1].0[k] = ax.arm[0].y;
-                dst_arm[1][0].0[k] = ax.arm[1].x;
-                dst_arm[1][1].0[k] = ax.arm[1].y;
-                dst_diag[0].0[k] = ax.diag.x;
-                dst_diag[1].0[k] = ax.diag.y;
-                dst_off.0[k] = ax.off;
-            }
-            aux.max_arm[k] = if aux.counts[k] > 1 {
-                [
-                    normal.arm[0].x.abs().max(normal.arm[0].y.abs()),
-                    normal.arm[1].x.abs().max(normal.arm[1].y.abs()),
-                ]
-            } else {
-                [normal.arm[0].x.abs(), normal.arm[1].x.abs()]
-            };
         }
+        self.gap = geom;
+        #[cfg(test)]
+        {
+            let lanes = [ALL_ON, rounded, aux.touching, aux.thin];
+            for (n, lanes) in aux.reached.iter_mut().zip(lanes) {
+                *n += u32::from(lanes != ALL_OFF);
+            }
+        }
+        if or(aux.touching, aux.thin) != ALL_OFF {
+            let tolerance = select(
+                aux.touching,
+                slop,
+                select(aux.thin, F::splat(f32::EPSILON), ZERO),
+            );
+            for (p, gap) in geom.into_iter().enumerate() {
+                let near = and(gap.gt(ZERO), gap.le(tolerance));
+                let open = mask(|k| !aux.closing_gap[k][p]);
+                self.gap[p] = select(and(near, open), ZERO, gap);
+            }
+        }
+        let mass = self.inv_mass[0] + self.inv_mass[1];
+        for (dir, arm, diag, off) in [
+            (
+                [self.nx, self.ny],
+                &mut self.n_arm,
+                &mut self.n_diag,
+                &mut self.n_off,
+            ),
+            (
+                [self.tx, self.ty],
+                &mut self.t_arm,
+                &mut self.t_diag,
+                &mut self.t_off,
+            ),
+        ] {
+            *arm = arms.map(|points| points.map(|[x, y]| x * dir[1] - y * dir[0]));
+            let [a, b] = *arm;
+            let u = a.map(|x| x * self.inv_inertia[0]);
+            let v = b.map(|x| x * self.inv_inertia[1]);
+            *diag = [0, 1].map(|p| (mass + a[p] * u[p]) + b[p] * v[p]);
+            *off = (mass + a[0] * u[1]) + b[0] * v[1];
+        }
+        aux.max_arm = self.n_arm.map(|[x, y]| {
+            let x = abs_f(x);
+            select(self.two, each(|k| x.0[k].max(y.0[k].abs())), x)
+        });
     }
 
     /// Warm-start impulses in lanes, matching `Row::warm` bit for bit.
@@ -308,7 +348,7 @@ impl Pack {
             for k in 0..self.len as usize {
                 let (va, wa) = speed_l1[self.ends[0][k] as usize];
                 let (vz, wz) = speed_l1[self.ends[1][k] as usize];
-                let bound = (va + wa * aux.max_arm[k][0]) + (vz + wz * aux.max_arm[k][1]);
+                let bound = (va + wa * aux.max_arm[0].0[k]) + (vz + wz * aux.max_arm[1].0[k]);
                 let long = self.nx.0[k].abs() > 1. || self.ny.0[k].abs() > 1.;
                 if long || !below(bound, threshold) {
                     fast = true;
@@ -330,7 +370,7 @@ impl Pack {
             let swept_rest = self.swept[k] != 0 && aux.restitution[k] > 0.;
             for p in 0..count {
                 let vn = base + self.n_arm[1][p].0[k] * z.spin - self.n_arm[0][p].0[k] * a.spin;
-                let gap = aux.geom_gap[k][p];
+                let gap = aux.geom_gap[p].0[k];
                 let mut resp = self.responded[p][k] != 0;
                 may_bounce |= capture_point_2d(
                     vn,
@@ -393,7 +433,7 @@ impl Pack {
                     self.n_diag[p].0[k],
                     rest,
                     approach,
-                    aux.geom_gap[k][p],
+                    aux.geom_gap[p].0[k],
                 ) {
                     aux.approach[k][p] = f32::INFINITY;
                     aux.bounced = true;
@@ -410,7 +450,7 @@ impl Pack {
     pub(crate) fn bears_load(&self, aux: &PackAux, k: usize) -> bool {
         self.swept[k] != 0
             && (0..aux.counts[k] as usize)
-                .any(|p| self.j[p].0[k] > 0. && aux.geom_gap[k][p] <= self.depth.0[k])
+                .any(|p| self.j[p].0[k] > 0. && aux.geom_gap[p].0[k] <= self.depth.0[k])
     }
 
     /// Write final impulses back to `rows` once after all substeps.
@@ -485,12 +525,20 @@ fn normal_fallback(
 }
 
 #[inline(always)]
-pub(crate) fn solve(pack: &mut Pack, vels: &mut [BodyVel], c: PhysicsConfig, h: f32, relax: bool) {
+pub(crate) fn solve(pack: &mut Pack, vels: &mut [BodyVel], c: &PhysicsConfig, h: f32, relax: bool) {
     kernel::<false>(pack, vels, (c, h), relax);
 }
 
 #[inline(always)]
-fn soft_2d(pack: &Pack, gap: F, held: F, vn: F, fh: F, c: PhysicsConfig, relax: bool) -> (F, F, F) {
+fn soft_2d(
+    pack: &Pack,
+    gap: F,
+    held: F,
+    vn: F,
+    fh: F,
+    c: &PhysicsConfig,
+    relax: bool,
+) -> (F, F, F) {
     if relax {
         return (ONE, ZERO, ZERO);
     }
@@ -522,7 +570,7 @@ fn axis_speed(dv: F, arm: [[F; 2]; 2], spin: [F; 2]) -> [F; 2] {
 fn kernel<const SEED: bool>(
     pack: &mut Pack,
     vels: &mut [BodyVel],
-    (c, h): (PhysicsConfig, f32),
+    (c, h): (&PhysicsConfig, f32),
     relax: bool,
 ) {
     let mut ends = Ends::load(&pack.ends, vels);
@@ -799,18 +847,18 @@ pub(crate) mod check {
         let masses = [0, 1].map(|e| [pack.inv_mass[e].0[k], pack.inv_inertia[e].0[k]]);
         for e in 0..2 {
             r.ids[e] = pack.ends[e][k] as usize;
-            r.disc_radius[e] = aux.disc_radius[k][e];
-            r.anchors[e] = aux.anchors[k][e].map(vec2);
+            r.disc_radius[e] = aux.disc_radius[e].0[k];
+            r.anchors[e] = aux.anchors[e].map(|[x, y]| V::new(x.0[k], y.0[k]));
         }
         r.gap = V::new(pack.gap[0].0[k], pack.gap[1].0[k]);
-        let [g0, g1] = aux.geom_gap[k];
+        let [g0, g1] = aux.geom_gap.map(|v| v.0[k]);
         r.geometric_gap = V::new(g0, g1);
         r.j = V::new(pack.j[0].0[k], pack.j[1].0[k]);
         r.t = V::new(pack.t[0].0[k], pack.t[1].0[k]);
         r.approach = aux.approach[k];
         r.closing_gap = aux.closing_gap[k];
         r.responded = [0, 1].map(|p| pack.responded[p][k] != 0);
-        r.touching = aux.touching[k];
+        r.touching = aux.touching[k] != 0;
         r.swept = pack.swept[k] != 0;
         r.count = aux.counts[k] as usize;
         if pack.two[k] != u32::from(r.count == 2).wrapping_neg() || pack.active[k] != !0 {
@@ -875,7 +923,7 @@ pub(crate) mod check {
                     let want = &self.rows[i];
                     assert!(
                         aux.rows[k] as usize == i
-                            && bits(&got, aux.max_arm[k], masses, slop, threshold)
+                            && bits(&got, aux.max_arm.map(|v| v.0[k]), masses, slop, threshold)
                                 == bits(want, reach(want), self.masses(want), slop, threshold),
                         "{op:?}: lane {k} of row {i} differs from the scalar row"
                     );
@@ -972,7 +1020,7 @@ pub(crate) mod check {
             self.seed = None;
             let flip = |x: &mut f32| *x = f32::from_bits(x.to_bits() ^ 1);
             match op {
-                Op::Prepare if self.reach_seed => flip(&mut aux.max_arm[k][0]),
+                Op::Prepare if self.reach_seed => flip(&mut aux.max_arm[0].0[k]),
                 Op::Prepare | Op::Refresh => flip(&mut pack.n_diag[0].0[k]),
                 Op::Capture => aux.closing_gap[k][0] = !aux.closing_gap[k][0],
                 Op::Warm => flip(&mut pack.t[0].0[k]),

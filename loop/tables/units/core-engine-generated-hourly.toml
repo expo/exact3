@@ -17,6 +17,7 @@ paths = [
     "engine/api",
     "engine/calls",
     "engine/core",
+    "engine/core-cost/src/classes/grid.rs",
     "engine/core-data",
     "engine/core-difftest/tests/fixtures/action.contract",
     "engine/core-engine",

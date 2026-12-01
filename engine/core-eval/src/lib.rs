@@ -116,6 +116,8 @@ pub enum Trap {
         pc: usize,
     },
     NoResult,
+    /// A selected region's refusal key, followed by a sentence with the repair.
+    Constraint(&'static str),
 }
 
 impl Trap {
@@ -194,10 +196,21 @@ impl Trap {
         }
     }
 
+    pub fn constraint(&self) -> Option<&'static str> {
+        match self {
+            Self::Constraint(message) => {
+                Some(message.split_once(". ").map_or(*message, |(key, _)| key))
+            }
+            Self::Reader { cause, .. } | Self::Question { cause, .. } => cause.constraint(),
+            _ => None,
+        }
+    }
+
     /// Format a trap against the plan that supplied its expression and instruction offset.
     pub fn message(&self, plan: &Plan) -> String {
         match self {
             Self::Question { cause, .. } => cause.message(plan),
+            Self::Constraint(message) => (*message).to_owned(),
             Self::Reader { site, cause } => {
                 let place = match *site {
                     ReadSite::Derive(id) => format!("derive `{}`", plan.str(plan.derive(id).name)),
@@ -592,7 +605,7 @@ handlers! {
     Refresh => refresh,
     Send => send, PendingMutation => pending_mutation, FailedMutation => failed_mutation, FailureMutation => failure_mutation,
     Unit => unit, Bool => boolean, Add => add, Mul => mul, Div => div, Neg => neg, Field => field, Concat => concat, Eq => equal, Ne => equal,
-    Gt => greater, Not => not, JumpIfNone => if_none, Pop => pop, Unwrap => unwrap,
+    Gt => greater, Lt => less, Not => not, JumpIfNone => if_none, Pop => pop, Unwrap => unwrap,
     Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
     BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map, Filter => filter,
     Record => record, List => list, Some => some, None => none,

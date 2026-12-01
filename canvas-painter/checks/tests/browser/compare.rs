@@ -41,8 +41,17 @@ pub struct Band {
     pub max: u8,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pixel {
+    pub xy: [usize; 2],
+    pub actual: [u8; 4],
+    pub expected: [u8; 4],
+    pub allowance: u8,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Comparison {
+    pub first_pixel: Option<Pixel>,
     pub interior: Band,
     pub edge: Band,
     /// Signed coverage difference and its allowance, for isolated draws.
@@ -82,6 +91,16 @@ pub fn compare_premultiplied(
     class: &[u8],
     size: usize,
 ) -> Comparison {
+    compare_pixels(actual, expected, class, size, EDGE_DELTA)
+}
+
+fn compare_pixels(
+    actual: &[[u8; 4]],
+    expected: &[[u8; 4]],
+    class: &[u8],
+    size: usize,
+    edge_delta: u8,
+) -> Comparison {
     assert_eq!(size * size, class.len());
     assert_eq!(actual.len(), class.len());
     assert_eq!(expected.len(), class.len());
@@ -109,11 +128,20 @@ pub fn compare_premultiplied(
         };
         band.over += usize::from(delta > ROUNDING);
         band.max = band.max.max(delta);
+        let allowance = if c == 0 { 0 } else { edge_delta };
+        if delta > allowance && out.first_pixel.is_none() {
+            out.first_pixel = Some(Pixel {
+                xy: [i % size, i / size],
+                actual: *a,
+                expected: *e,
+                allowance,
+            });
+        }
         if usize::from(delta) > out.worst[2] {
             out.worst = [i % size, i / size, delta.into()];
         }
     }
-    out.matched = out.interior.max == 0 && out.edge.max <= EDGE_DELTA;
+    out.matched = out.interior.max == 0 && out.edge.max <= edge_delta;
     out
 }
 
@@ -163,8 +191,7 @@ pub fn compare_exact(bgra: &[u8], alpha: &[u8], size: usize) -> Comparison {
 /// and by signed area.
 pub fn compare_fine(bgra: &[u8], alpha: &[u8], size: usize) -> Comparison {
     let (actual, expected, class) = coverage(bgra, alpha, size);
-    let mut out = compare_premultiplied(&actual, &expected, &class, size);
-    out.matched = out.interior.max == 0 && out.edge.max <= GEOMETRY_DELTA;
+    let mut out = compare_pixels(&actual, &expected, &class, size, GEOMETRY_DELTA);
     let at = |x: usize, y: usize| f64::from(alpha[y * size + x]);
     let tiles = size.div_ceil(TILE);
     // Per tile and, last, for the whole draw: signed steps and edge length.
@@ -319,4 +346,25 @@ fn seeded_a_consistent_displacement_fails_the_area_rule() {
         ours[(y * size + 3) * 4 + 3] = if y % 2 == 0 { 128 + 15 } else { 128 - 15 };
     }
     assert!(compare_fine(&ours, &alpha, size).matched);
+}
+
+#[test]
+fn the_first_pixel_outside_the_band_keeps_both_values() {
+    let class = [1, 0, 1, 1];
+    let actual = [[0, 0, 0, 48], [0, 0, 0, 5], [0, 0, 0, 250], [0; 4]];
+    let expected = [[0; 4], [0, 0, 0, 4], [0; 4], [0; 4]];
+    let coarse = compare_premultiplied(&actual, &expected, &class, 2);
+    assert_eq!(coarse.worst, [0, 1, 250]);
+    let first = coarse.first_pixel.unwrap();
+    assert_eq!(
+        (
+            first.xy,
+            first.actual[3],
+            first.expected[3],
+            first.allowance
+        ),
+        ([1, 0], 5, 4, 0)
+    );
+    let fine = compare_pixels(&actual, &expected, &class, 2, GEOMETRY_DELTA);
+    assert_eq!(fine.first_pixel.unwrap().xy, [0, 0]);
 }

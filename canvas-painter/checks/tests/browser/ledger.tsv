@@ -362,9 +362,9 @@ dash-range/00	differs	0/0	263/77	-	35,10/77	71bccdcfeb480eec	bitmap	-
 dash-range/01	differs	0/1	138/51	-	26,31/51	f929c927a1b302c3	bitmap	-
 dash-range/02	differs	0/0	241/77	-	16,35/77	b95c031a1350e568	bitmap	edges
 dash-range/03	matched	0/0	7/17	-	51,12/17	06d49cbac5494fc6	bitmap	-
-dash-range/04	differs	12/27	275/42	-	14,48/42	b8e390b8ba90b7b9	bitmap	sliver
+dash-range/04	differs	12/27	275/42	-	14,48/42	910abd476a2ee86f	bitmap	sliver
 dash-range/05	differs	1/23	248/75	-	51,30/75	c15ea7977a926374	bitmap	-
-dash-range/06	differs	0/0	158/83	-102/39	5,45/83	efa8097a383516b7	shape 0	-
+dash-range/06	differs	0/0	158/83	-102/39	5,45/83	72f4b493849cc5ed	shape 0	-
 dash-range/07	differs	5/13	318/64	-	31,32/64	3856fdda9a22cb38	bitmap	-
 dash-range/08	differs	0/0	282/90	-	8,45/90	44348777d47dcea8	bitmap	edges
 dash-range/09	differs	1/3	248/29	-	29,12/29	ee1109e8977c636c	bitmap	sliver
@@ -755,3 +755,4 @@ recorder/CSS predefined prophoto-rgb	matched	0/0	40/22	-	1,1/22	4bc66772d4a5db3a
 recorder/CSS predefined rec2020 (display-p3)	matched	0/0	40/18	-	1,1/18	106280a3c89bb8d9	bitmap	-
 recorder/CSS predefined a98-rgb (display-p3)	matched	0/0	40/16	-	1,1/16	7821ec9776c71fb6	bitmap	-
 recorder/CSS predefined prophoto-rgb (display-p3)	matched	0/0	40/17	-	1,1/17	28094c632a9e76ad	bitmap	-
+recorder/a dashed stroke says whether its author wrote a rectangle along the axes	differs	1/20	23/35	-	12,9/35	caf4b5aaa9a0a051	coverage 23	-

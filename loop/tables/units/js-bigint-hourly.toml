@@ -1,8 +1,0 @@
-check = "cargo test -p exact-js-bigint"
-
-gate = false
-
-package = "exact-js-bigint"
-paths = ["js/vm", "js/vm-api", "js/compile", "js/syntax", "js/builtins/core", "js/builtins/typed-arrays", "js/value", "plan", "num"]
-
-reason = "The BigInt unit's whole package runs hourly: arbitrary-precision arithmetic and conversion, the signed and unsigned 64-bit typed views, limb records across checkpoint and launch restore, and the counted limb work at two sizes with its excess-work seed."

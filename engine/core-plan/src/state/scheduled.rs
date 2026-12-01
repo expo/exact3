@@ -4,7 +4,7 @@ use super::*;
 use exact_core_data::{Capability, Due};
 
 #[inline(never)]
-pub(super) fn step<const SELECT: u8>(
+pub(super) fn step<const SELECT: u16>(
     session: &mut Session<'_, true, SELECT>,
     at: f64,
     due: Due,
@@ -49,7 +49,7 @@ pub(super) fn step<const SELECT: u8>(
 }
 
 #[inline(never)]
-pub(super) fn deliver<const SELECT: u8>(
+pub(super) fn deliver<const SELECT: u16>(
     session: &mut Session<'_, true, SELECT>,
     cap: Capability,
     value: exact_core_data::Answer,

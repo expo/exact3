@@ -1,8 +1,0 @@
-check = "cargo test --locked -p exact-js-conformance --test intl work_ -- --ignored --nocapture"
-
-gate = false
-
-package = "exact-js-conformance"
-paths = ["js", "text/tables"]
-
-reason = "Count internationalisation work at two sizes eightfold apart, for each locale selection, and refuse repeated work at the same bound; count the loop steps between fuel charges over adversarial inputs and refuse any past the interval."

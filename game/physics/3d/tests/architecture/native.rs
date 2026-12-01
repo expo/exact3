@@ -17,4 +17,5 @@ fn main() {
         free::read_family(1000, |_| {}).unwrap(),
         scene::obstacles::digest::<true>()
     );
+    println!("{:#018x}", scene::packs::digest());
 }

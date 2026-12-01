@@ -122,7 +122,7 @@ fn compare<const SEED: bool>(cases: usize) -> u64 {
             let mut aux = PackAux::default();
             let grp: Vec<usize> = (0..rows.len()).collect();
             pack.fill(&mut aux, &wide, &grp, &wb, &poses, c.slop);
-            kernel::<SEED>(&mut pack, &mut vels, (c, h), relax);
+            kernel::<SEED>(&mut pack, &mut vels, (&c, h), relax);
             pack.writeback(&aux, &mut wide);
             for (k, r) in wide.iter_mut().enumerate() {
                 r.responded = [pack.responded[0][k] != 0, pack.responded[1][k] != 0];
@@ -446,7 +446,7 @@ fn batched(case: &Case) -> Result<(), String> {
                     poses: &[BodyPose],
                     rows: &[Row]| {
             for g in &groups {
-                solve(&mut packs[g.pack as usize], vels, c, h, relax);
+                solve(&mut packs[g.pack as usize], vels, &c, h, relax);
                 shadow.group(op, g, (packs, aux), rows, vels, poses, |r, b| {
                     r.solve_inner(b, c, h, relax)
                 });
@@ -488,7 +488,7 @@ fn batched(case: &Case) -> Result<(), String> {
                     tuned(terms, r);
                 },
             );
-            solve(&mut packs[p], &mut vels, c, h, true);
+            solve(&mut packs[p], &mut vels, &c, h, true);
             shadow.group(
                 Op::RelaxFirst,
                 g,
@@ -888,7 +888,7 @@ fn solve_block(
     let mut aux = PackAux::default();
     pack.fill(&mut aux, rows, &[0, 1, 2, 3], bodies, &poses, c.slop);
     for (k, &(raw, support)) in gaps.iter().enumerate() {
-        assert_eq!(aux.geom_gap[k], raw);
+        assert_eq!(aux.geom_gap.map(|v| v.0[k]), raw);
         assert_eq!([0, 1].map(|i| pack.gap[i].0[k]), support);
     }
     let packed = [false, true].map(|seed| {
@@ -901,13 +901,60 @@ fn solve_block(
             })
             .collect::<Vec<_>>();
         if seed {
-            kernel::<true>(&mut pack, &mut vels, (c, h), relax);
+            kernel::<true>(&mut pack, &mut vels, (&c, h), relax);
         } else {
-            solve(&mut pack, &mut vels, c, h, relax);
+            solve(&mut pack, &mut vels, &c, h, relax);
         }
         let mut out = *rows;
         pack.writeback(&aux, &mut out);
         stored(out)
     });
     [stored(scalar), packed[0], packed[1]]
+}
+
+use crate::step::retained::common;
+#[path = "../architecture/packs.rs"]
+mod packs;
+
+/// The pinned pack trace's digest and what its ticks reached: lane refreshes of a
+/// pack of four rows, and of those the ones with a rounded lane, a resting swept
+/// lane's band and a thin lane's band; `scalar` takes the row walk.
+fn pack_trace(columns: usize, friction: f32, scalar: bool) -> (u64, [u64; 4]) {
+    let mut reached = [0u64; 4];
+    let digest = packs::trace(columns, friction, |tick, w| {
+        let s = &mut w.capability_mut::<Physics2D>().state.2;
+        if tick == 0 {
+            s.scalar = scalar;
+        } else if s.wide {
+            assert!(!scalar, "the row walk fills no pack");
+            for (pack, aux) in s.packs.iter().zip(&s.pack_aux) {
+                for (sum, n) in reached.iter_mut().zip(aux.reached) {
+                    *sum += u64::from(n) * u64::from(pack.len == L as u8);
+                }
+            }
+        }
+    });
+    (digest, reached)
+}
+
+/// The three-architecture pin of the pack trace reaches the lane refresh of whole
+/// packs with each kind of contact band, and the row walk gives the same digest.
+#[test]
+fn the_pinned_pack_trace_refreshes_whole_packs_and_equals_the_row_walk() {
+    let pin = include_str!("../../../scripts/digests.txt")
+        .lines()
+        .find_map(|line| line.strip_prefix("2d-packs 0x"))
+        .map(|hex| u64::from_str_radix(hex, 16).expect("the pack pin is hexadecimal"))
+        .expect("the pack trace has a pin for this tier");
+    let (digest, reached) = pack_trace(4, 0.5, false);
+    println!("2d-packs {digest:#018x}: {reached:?} whole refreshes, rounded, resting swept, thin");
+    assert_eq!(digest, pin, "pack trace through lanes");
+    assert!(reached.iter().all(|&n| n > 0), "unreached: {reached:?}");
+    assert_eq!(pack_trace(4, 0.5, true), (pin, [0; 4]), "row walk");
+    assert_eq!(packs::digest(), pin, "unwatched");
+}
+
+#[test]
+fn seeded_three_columns_refresh_no_whole_pack() {
+    assert_eq!(pack_trace(3, 0.5, false).1, [0; 4]);
 }

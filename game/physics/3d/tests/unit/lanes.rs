@@ -20,6 +20,7 @@ impl Mix {
 /// zeros in its velocity, by `case`; points of every count, open and closed gaps,
 /// swept and frictionless rows.
 fn group(m: &mut Mix, len: usize, case: usize) -> (Vec<Row>, Vec<RowPoints>, Vec<Body>) {
+    let four = len == 4 && case.is_multiple_of(5);
     let bodies: Vec<Body> = (0..2 * len)
         .map(|i| {
             let mut b = Body::default();
@@ -60,7 +61,7 @@ fn group(m: &mut Mix, len: usize, case: usize) -> (Vec<Row>, Vec<RowPoints>, Vec
             ids: [low, high],
             n,
             mu: if m.next() > -0.6 { m.next().abs() } else { 0. },
-            count: 1 + (case + k) % 4,
+            count: if four { 4 } else { 1 + (case + k) % 4 },
             basis: [t, u],
             swept: m.next() > 0.5,
             coeff: Some(SoftCoeffs::compute(1. / 240., 30., 1.)),
@@ -76,6 +77,10 @@ fn group(m: &mut Mix, len: usize, case: usize) -> (Vec<Row>, Vec<RowPoints>, Vec
         }
         let mut rp = RowPoints::default();
         r.prepare(&mut rp);
+        if four {
+            // Exercise the common order with independently drawn arms and masses.
+            rp.order = [0, 2, 1, 3];
+        }
         r.refresh(&mut rp, &bodies, PhysicsConfig::default().slop);
         rows.push(r);
         rps.push(rp);
@@ -123,7 +128,9 @@ fn compare<const SEED: bool>(cases: usize) -> (u64, u64) {
             let mut pack = Pack::default();
             let mut aux = PackAux::default();
             let group: Vec<usize> = (0..rows.len()).collect();
-            pack.fill(&mut aux, &wide, &group, &wrp, &wb);
+            if !pack.prepare_four(&mut aux, &wide, &group, &wrp, &wb, c.slop) {
+                pack.fill(&mut aux, &wide, &group, &wrp, &wb);
+            }
             let mut vels: Vec<BodyVel> = wb
                 .iter()
                 .map(|b| BodyVel {
@@ -131,7 +138,7 @@ fn compare<const SEED: bool>(cases: usize) -> (u64, u64) {
                     spin: b.spin,
                 })
                 .collect();
-            let got = kernel::<SEED>(&mut pack, &mut vels, (c, h), relax);
+            let got = kernel::<SEED>(&mut pack, &mut vels, (&c, h), relax);
             pack.writeback(&aux, &mut wide);
             for (k, rp) in wrp.iter_mut().enumerate() {
                 for s in 0..wide[k].count {
@@ -581,7 +588,7 @@ fn batched(case: &Case) -> Result<(), String> {
                     aux: &mut [PackAux],
                     vels: &mut [BodyVel]| {
             for g in &groups {
-                let visits = solve(&mut packs[g.pack as usize], vels, c, h, relax);
+                let visits = solve(&mut packs[g.pack as usize], vels, &c, h, relax);
                 let parts = (&mut packs[..], &mut aux[..], &rows[..], &points[..]);
                 sh.group(op, g, parts, vels, visits, |r, rp, b| {
                     r.solve_inner(rp, b, c, h, relax)
@@ -620,7 +627,7 @@ fn batched(case: &Case) -> Result<(), String> {
                 r.relax_refresh(rp, b);
                 0
             });
-            let visits = solve(&mut packs[p], &mut vels, c, h, true);
+            let visits = solve(&mut packs[p], &mut vels, &c, h, true);
             let parts = (&mut packs[..], &mut aux[..], &rows[..], &points[..]);
             shadow.group(Op::RelaxFirst, g, parts, &mut vels, visits, |r, rp, b| {
                 r.solve_inner(rp, b, c, h, true)
@@ -1114,9 +1121,9 @@ fn solve_block(
             })
             .collect::<Vec<_>>();
         if seed {
-            kernel::<true>(&mut pack, &mut vels, (c, h), relax);
+            kernel::<true>(&mut pack, &mut vels, (&c, h), relax);
         } else {
-            solve(&mut pack, &mut vels, c, h, relax);
+            solve(&mut pack, &mut vels, &c, h, relax);
         }
         let mut out = *rows;
         pack.writeback(&aux, &mut out);
@@ -1183,4 +1190,58 @@ fn a_gathered_box_corner_with_negative_rounded_diagonal_is_disabled() {
         assert_eq!(point.kn, 1. - x / 256.);
         assert_eq!(row.j[i], 0.);
     });
+}
+
+use crate::fallback_tests::common;
+#[path = "../architecture/packs.rs"]
+mod packs;
+
+/// The pinned pack trace's digest, how often its ticks prepared, warmed and solved
+/// a pack whole, and its packs in all; `scalar` takes the row walk.
+fn pack_trace(columns: usize, friction: f32, scalar: bool) -> (u64, [u64; 3], u64) {
+    let (mut whole, mut all) = ([0u64; 3], 0u64);
+    let digest = packs::trace(columns, friction, |tick, w| {
+        let s = &mut w.capability_mut::<Physics3D>().state.2;
+        if tick == 0 {
+            s.scalar = scalar;
+        } else if s.wide {
+            assert!(!scalar, "the row walk fills no pack");
+            all += s.packs.len() as u64;
+            for pack in &s.packs {
+                for (sum, n) in whole.iter_mut().zip(pack.whole) {
+                    *sum += u64::from(n);
+                }
+            }
+        }
+    });
+    (digest, whole, all)
+}
+
+/// The three-architecture pin of the pack trace reaches the complete-pack
+/// preparation, warm start and solve, and the row walk gives the same digest.
+#[test]
+fn the_pinned_pack_trace_runs_complete_packs_and_equals_the_row_walk() {
+    let pin = include_str!("../../../scripts/digests.txt")
+        .lines()
+        .find_map(|line| line.strip_prefix("3d-packs 0x"))
+        .map(|hex| u64::from_str_radix(hex, 16).expect("the pack pin is hexadecimal"))
+        .expect("the pack trace has a pin for this tier");
+    let (digest, whole, all) = pack_trace(4, 0.5, false);
+    println!("3d-packs {digest:#018x}: {all} packs; whole: {whole:?} prepared, warmed, solved");
+    assert_eq!(digest, pin, "pack trace through lanes");
+    assert!(whole.iter().all(|&n| n > 0), "no complete pack: {whole:?}");
+    assert_eq!(pack_trace(4, 0.5, true), (pin, [0; 3], 0), "row walk");
+    assert_eq!(packs::digest(), pin, "unwatched");
+}
+
+#[test]
+fn seeded_three_columns_fill_no_complete_pack() {
+    let (_, whole, all) = pack_trace(3, 0.5, false);
+    assert!(all > 0 && whole == [0; 3], "{all} packs, {whole:?}");
+}
+
+#[test]
+fn seeded_smooth_columns_take_the_masked_solve() {
+    let (_, [prepared, warmed, solved], _) = pack_trace(4, 0., false);
+    assert!(prepared > 0 && warmed > 0 && solved == 0);
 }

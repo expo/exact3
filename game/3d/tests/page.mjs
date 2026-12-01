@@ -30,11 +30,18 @@ async function run(args, more = {}) {
 }
 await rm(dist, { recursive: true, force: true });
 await mkdir(`${dist}/shared`, { recursive: true });
-await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', socketLamps ? 'sockets' : animated ? 'animated' : clusters ? 'cluster_pixels' : models ? 'models' : 'example', socketLamps ? 'the_carried_light_is_clustered_and_lights_pixels_under_the_hand' : animated ? 'the_arm_turns_on_a_device' : clusters ? 'room_picture' : models ? 'three_lit_models_draw_and_an_override_changes_only_its_instance' : 'the_example_is_its_kept_picture', ...((animated || socketLamps) ? ['--', '--ignored'] : [])], { [socketLamps ? 'SOCKET_LAMPS_RECORD' : animated ? 'ANIMATED_RECORD' : clusters ? 'CLUSTER_RECORD' : models ? 'MODEL_RECORD' : 'LIT3D_RECORD']: `${dist}/native.json` });
-if (models) await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', 'sampling', 'repeating_and_clamped_mip_edges_draw_together'], { MODEL_SAMPLING_RECORD: `${dist}/sampling.json` });
-if (models) await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', 'sampling', 'model_shader_addresses_each_axis_at_each_mip'], { MODEL_MIP_RECORD: `${dist}/model-mips.json` });
+const native = ['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test'];
+const suite = [...native, 'suite'];
+const nativeTest = socketLamps ? 'sockets::the_carried_light_is_clustered_and_lights_pixels_under_the_hand'
+  : animated ? 'animated::the_arm_turns_on_a_device'
+  : clusters ? 'cluster_pixels::room_picture'
+  : models ? 'three_lit_models_draw_and_an_override_changes_only_its_instance'
+  : 'example::the_example_is_its_kept_picture';
+await run([...native, models ? 'models' : 'suite', nativeTest, '--', '--exact', ...((animated || socketLamps) ? ['--ignored'] : [])], { [socketLamps ? 'SOCKET_LAMPS_RECORD' : animated ? 'ANIMATED_RECORD' : clusters ? 'CLUSTER_RECORD' : models ? 'MODEL_RECORD' : 'LIT3D_RECORD']: `${dist}/native.json` });
 if (models) {
-  await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', 'material_maps', 'five_pictures_match_the_processor'], { MODEL_MAPS_RECORD: dist });
+  await run([...suite, 'sampling::repeating_and_clamped_mip_edges_draw_together', '--', '--exact'], { MODEL_SAMPLING_RECORD: `${dist}/sampling.json` });
+  await run([...suite, 'sampling::model_shader_addresses_each_axis_at_each_mip', '--', '--exact'], { MODEL_MIP_RECORD: `${dist}/model-mips.json` });
+  await run([...suite, 'material_maps::five_pictures_match_the_processor', '--', '--exact'], { MODEL_MAPS_RECORD: dist });
   await copyFile('game/3d/tests/material_maps/frame.hex', `${dist}/material-maps.hex`);
 }
 // Each page is the example's wasm as a delivery builds it: stable as is, and the

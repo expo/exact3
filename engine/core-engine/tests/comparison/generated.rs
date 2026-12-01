@@ -154,7 +154,7 @@ pub struct Tally {
     pub refused: BTreeMap<String, usize>,
     pub equal: usize,
     pub unit: usize,
-    /// Each admitted program the engines disagree on, with the first difference.
+    /// Each admitted program the engines disagree on, with every difference past the unit.
     pub differ: Vec<String>,
     pub lines: String,
 }
@@ -171,12 +171,16 @@ impl Tally {
                 ("refused", keys)
             }
             Outcome::Ran(run) if run.refused => {
-                let detail =
+                let mut detail =
                     "both hosts refused a census-admitted generator input at boot".to_string();
+                if let Some(past) = run.past_detail() {
+                    detail.push_str(" | ");
+                    detail.push_str(&past);
+                }
                 self.differ.push(format!("{name}\t{detail}"));
                 ("differs", detail)
             }
-            Outcome::Ran(run) => match (run.other.or(run.summed), run.geometry) {
+            Outcome::Ran(run) => match (run.past_detail(), run.geometry) {
                 (None, None) => {
                     self.equal += 1;
                     ("equal", String::new())
@@ -199,17 +203,23 @@ impl Tally {
     }
 
     /// Writes the per-program lines where `EXACT_CORE_GENERATED_OUTPUT` names a
-    /// directory, and returns a failure for each admitted difference the work list
-    /// does not name, each work-list row whose count moved, each case equal on main
-    /// that is now neither equal, within the unit nor a named difference, and an
-    /// admission under `floor`.
+    /// directory (with the differing cases' lines, each after the table's name, as
+    /// `{table}.differs`: the record is their concatenation, compressed), then compares
+    /// (`compare`).
     ///
     /// The current engine's frame is evidence, not the bar (the bar is the browser's
     /// recording, `browser.rs`): a case the two engines differ on stays admitted where
     /// `work-list.tsv` names its family and says whose the difference is.
     pub fn check(&self, table: &str, floor: usize) -> Vec<String> {
         if let Some(dir) = std::env::var_os("EXACT_CORE_GENERATED_OUTPUT") {
-            std::fs::write(Path::new(&dir).join(format!("{table}.tsv")), &self.lines).unwrap();
+            let dir = Path::new(&dir);
+            std::fs::write(dir.join(format!("{table}.tsv")), &self.lines).unwrap();
+            let differs: String = self
+                .differ
+                .iter()
+                .map(|d| format!("{table}\t{d}\n"))
+                .collect();
+            std::fs::write(dir.join(format!("{table}.differs")), differs).unwrap();
         }
         println!(
             "{table}: {} equal, {} unit, {} differs, {} uncompiled, refused {:?}",
@@ -219,9 +229,20 @@ impl Tally {
             self.uncompiled,
             self.refused
         );
+        self.compare(table, floor)
+    }
+
+    /// A failure for each admitted difference the work list does not name; on the
+    /// default catalogue, each work-list row whose count or digest moved; on every
+    /// catalogue, each line of a differing case that its record holds and the run did
+    /// not give, or the run gave and the record does not hold; each case equal on main
+    /// that is now neither equal, within the unit nor a named difference; and an
+    /// admission under `floor`.
+    pub fn compare(&self, table: &str, floor: usize) -> Vec<String> {
         let column = catalogue_column();
         let list = include_str!("../work-list.tsv");
         let (mut failures, _) = work_list(table, &self.differ, list, column == 0);
+        failures.extend(unrecorded(table, &self.differ, &record()));
         // Every case this table read as equal on main is admitted now, by name.
         let admitted: std::collections::BTreeSet<_> = self
             .lines
@@ -274,16 +295,18 @@ pub fn family(detail: &str) -> String {
 }
 
 /// A failure for each difference of `table` no row of the work list names and, where
-/// `counted`, for each row whose count is not the number of differences it names; with
-/// the number named. A row is `table`, a prefix of the case's name (its fields parted
-/// by `|`), the family of its last difference, the count on the default catalogue, a
-/// class, the recording the class rests on and a note; a difference is counted by the
-/// first row that names it. The class says whose the difference is: `core` where the
-/// named recording of the pinned browser states the differing field for that shape and
-/// gives the solvers' answer, `summed` where the frame is on the grid and within one
-/// unit for each measured text, `precision` where the current engine's binary32 cannot
-/// hold the frame, and `unrecorded` where no recording states the case. `browser.rs`
-/// holds each class to that.
+/// `counted`, for each row whose count is not the number of cases it names or whose
+/// digest is not theirs; with the number and the digest found. A row is `table`, a
+/// prefix of the case's name (its fields parted by `|`), the family of the case's first
+/// unsummed difference (its first summed one where every difference is summed), the
+/// count on the default catalogue, a class, the recording the class rests on, a note
+/// and the digest (`digest`) of every line of the cases it counts; a case is counted
+/// by the first row that names it. The class says whose the difference is: `core`
+/// where the named recording of the pinned browser states the differing field for that
+/// shape and gives the solvers' answer, `summed` where the frame is on the grid and
+/// within one unit for each measured text, `precision` where the current engine's
+/// binary32 cannot hold the frame, and `unrecorded` where no recording states the
+/// case. `browser.rs` holds each class to that.
 pub fn work_list(
     table: &str,
     differ: &[String],
@@ -296,15 +319,24 @@ pub fn work_list(
         .map(|l| l.split('\t').collect())
         .filter(|r: &Vec<&str>| r[0] == table)
         .collect();
-    let mut found = vec![0usize; rows.len()];
+    let mut found = vec![Vec::new(); rows.len()];
     let mut failures = vec![];
     for d in differ {
-        let detail = d.rsplit('\t').next().unwrap();
+        let mut parts = d.split(" | ");
+        let first = parts.next().unwrap();
+        let primary = if first.ends_with(super::coordinate::SUMMED) {
+            parts
+                .find(|part| !part.ends_with(super::coordinate::SUMMED))
+                .unwrap_or(first)
+        } else {
+            first
+        };
+        let detail = primary.rsplit('\t').next().unwrap();
         let last = family(detail);
         let names = |r: &&Vec<&str>| d.starts_with(&r[1].replace('|', "\t")) && last == r[2];
         match rows.iter().position(|r| names(&r)) {
             Some(row) => {
-                found[row] += 1;
+                found[row].push(d.as_str());
                 if rows[row].get(4) == Some(&"precision") {
                     failures.extend(binary32(detail).err().map(|e| format!("{table}\t{d}: {e}")));
                 }
@@ -312,15 +344,83 @@ pub fn work_list(
             None => failures.push(format!("{table}\t{d}")),
         }
     }
-    for (row, &n) in rows.iter().zip(&found) {
+    for (row, cases) in rows.iter().zip(&found) {
+        let n = cases.len();
         if counted && row[3].parse() != Ok(n) {
             failures.push(format!(
                 "{table}: the work list names {} of {:?} {:?}, and {n} differ so",
                 row[3], row[1], row[2]
             ));
         }
+        let digest = digest(cases);
+        if counted && row.get(7) != Some(&digest.as_str()) {
+            failures.push(format!(
+                "{table}: the work list's digest of {:?} {:?} is {:?}, and its {n} cases' lines read {digest}",
+                row[1],
+                row[2],
+                row.get(7).copied().unwrap_or("")
+            ));
+        }
     }
-    (failures, found.iter().sum())
+    (failures, found.iter().map(Vec::len).sum())
+}
+
+/// What a work-list row holds of the cases it counts: the first 16 hexadecimal digits of
+/// the SHA-256 of their lines, sorted bytewise, each ended by a newline. A line is the
+/// case's name and every difference the comparison found past the unit, in the order it
+/// found them (by checkpoint, then as the checkpoint compares: each node's fields, then
+/// what else the hosts were given), each `step\tdetail` with both values, joined by
+/// ` | `.
+pub fn digest(cases: &[&str]) -> String {
+    let mut cases = cases.to_vec();
+    cases.sort_unstable();
+    let text: String = cases.iter().map(|c| format!("{c}\n")).collect();
+    contract::plan_digest(text.as_bytes())[..16].to_string()
+}
+
+/// The lines of every differing case this build's catalogue's tables count, each after
+/// its table's name: the `.differs` files a run with `EXACT_CORE_GENERATED_OUTPUT`
+/// writes, concatenated and compressed (`gzip -9n`). The catalogues that measure text
+/// with the native carrier give the same lines, so they share `work-list-cases-native`;
+/// a catalogue whose lines part from it takes a record of its own.
+pub fn record() -> String {
+    use std::io::Read;
+    let packed: &[u8] = match catalogue_column() {
+        0 => include_bytes!("../work-list-cases.tsv.gz"),
+        _ => include_bytes!("../work-list-cases-native.tsv.gz"),
+    };
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(packed)
+        .read_to_string(&mut text)
+        .unwrap();
+    text
+}
+
+/// A failure for each line of `table`'s differing cases that `record` holds and the run
+/// did not give, and each the run gave that it does not hold, with the line: so a
+/// moved row digest names the cases whose lines moved, and what they read before and
+/// now.
+pub fn unrecorded(table: &str, differ: &[String], record: &str) -> Vec<String> {
+    let prefix = format!("{table}\t");
+    let mut count = BTreeMap::<&str, isize>::new();
+    for line in record.lines().filter_map(|l| l.strip_prefix(&prefix)) {
+        *count.entry(line).or_default() += 1;
+    }
+    for d in differ {
+        *count.entry(d).or_default() -= 1;
+    }
+    let mut failures = vec![];
+    for (line, n) in count {
+        let said = if n > 0 {
+            "recorded, not run"
+        } else {
+            "run, not recorded"
+        };
+        for _ in 0..n.unsigned_abs() {
+            failures.push(format!("{table}\t{said}\t{line}"));
+        }
+    }
+    failures
 }
 
 /// The check a `precision` row names: the core's coordinate is one binary32 cannot
@@ -411,8 +511,8 @@ fn a_pinned_count_or_a_named_case_that_moved_is_refused() {
 }
 
 /// Seeds: a case equal on main and refused now is a failure by name, and one that is
-/// within the unit now is not; a difference no work-list row names, and a row whose
-/// count moved, each fail.
+/// within the unit now is not; a difference no work-list row names, a row whose count
+/// moved and a row whose cases' lines moved each fail.
 #[test]
 fn a_case_no_longer_admitted_or_a_difference_off_the_work_list_is_refused() {
     let column = catalogue_column();
@@ -431,18 +531,32 @@ fn a_case_no_longer_admitted_or_a_difference_off_the_work_list_is_refused() {
     };
     let mut tally = Tally::default();
     tally.note(case, Outcome::Refused("layout.seeded".into()));
-    assert!(was_equal(tally.check(table, 0)));
+    assert!(was_equal(tally.compare(table, 0)));
     let mut tally = Tally::default();
     tally.unit += 1;
     writeln!(tally.lines, "{case}\tunit\tseeded").unwrap();
-    assert!(!was_equal(tally.check(table, 0)));
+    assert!(!was_equal(tally.compare(table, 0)));
 
-    let list = "table\tcase\tfamily\tcount\tclass\tevidence\tnote\nt\tScroll\twidth: core N, interim N\t2\tunrecorded\t-\tnote\n";
     let differ = |detail: &str| vec![format!("Scroll\ta\topen\t{detail}"); 2];
     let named = differ("width: core 1.5, interim -2");
+    let cases: Vec<_> = named.iter().map(String::as_str).collect();
+    let list = format!(
+        "table\tcase\tfamily\tcount\tclass\tevidence\tnote\tdigest\nt\tScroll\twidth: core N, interim N\t2\tunrecorded\t-\tnote\t{}\n",
+        digest(&cases)
+    );
+    let list = list.as_str();
     assert_eq!(work_list("t", &named, list, true), (vec![], 2));
-    assert_eq!(work_list("t", &named[..1], list, true).0.len(), 1);
+    let one = work_list("t", &named[..1], list, true).0;
+    assert!(one[0].contains("names 2"), "{one:?}");
+    assert!(one[1].contains("digest"), "{one:?}");
     assert!(work_list("t", &named[..1], list, false).0.is_empty());
+    let moved = [
+        named[0].clone(),
+        differ("width: core 1.5, interim -3").remove(0),
+    ];
+    let failures = work_list("t", &moved, list, true).0;
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("digest"), "{failures:?}");
     assert_eq!(
         work_list("t", &differ("height: core 1, interim 2"), list, false)
             .0
@@ -450,6 +564,17 @@ fn a_case_no_longer_admitted_or_a_difference_off_the_work_list_is_refused() {
         2
     );
     assert_eq!(work_list("u", &named, list, false).0.len(), 2);
+    // The record names the line that moved, as it was and as it is.
+    let record = format!("t\t{}\nt\t{}\n", named[0], named[1]);
+    let lines = unrecorded("t", &moved, &record);
+    assert_eq!(
+        lines,
+        [
+            format!("t\trecorded, not run\t{}", named[1]),
+            format!("t\trun, not recorded\t{}", moved[1])
+        ]
+    );
+    assert!(unrecorded("t", &named, &record).is_empty());
 }
 
 #[test]

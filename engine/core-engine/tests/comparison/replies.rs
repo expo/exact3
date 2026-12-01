@@ -13,7 +13,7 @@ mod plans;
 #[path = "replies/requests.rs"]
 mod requests;
 #[path = "replies/strict.rs"]
-mod strict;
+pub(super) mod strict;
 #[path = "replies/summed.rs"]
 mod summed;
 
@@ -512,12 +512,31 @@ fn compare_as(run: &mut Run, step: &str, a: Receipt, b: Receipt, explained: bool
         .summed
         .take_if(|_| explained)
         .map(|_| summed::explain(&a.scene.scene, &b.scene.scene));
+    let scene_fields = d.every.len();
     run.journal(step, a.turns, b.turns, &mut d);
-    if let Some(scroll) = d.summed.take_if(|_| explained) {
-        d.other.get_or_insert(scroll);
+    if explained {
+        for (kind, detail) in &mut d.every[scene_fields..] {
+            if *kind == "summed" {
+                *kind = "other";
+                d.other.get_or_insert_with(|| detail.clone());
+            }
+        }
+        d.summed = None;
     }
     match sums {
-        Some(Ok(sums)) => d.summed = sums.first().map(summed::Sum::detail),
+        Some(Ok(sums)) => {
+            let mut entries = d.every[..scene_fields]
+                .iter_mut()
+                .filter(|(kind, _)| *kind == "summed");
+            for sum in &sums {
+                entries.next().expect("classified scene coordinate").1 = sum.detail();
+            }
+            assert!(
+                entries.next().is_none(),
+                "every summed field has its measured stack"
+            );
+            d.summed = sums.first().map(summed::Sum::detail);
+        }
         Some(Err(reason)) => {
             d.other.get_or_insert(reason);
         }
@@ -1039,7 +1058,12 @@ fn run_schedule<E: Engine + Deadlines>(
         let Some(actual) = left.as_mut() else {
             return;
         };
-        let step = format!("{label}/{input:?}");
+        let ordinal = controller.len() - 1;
+        let step = match input {
+            Input::Reply(ticket, _) => format!("{ordinal} reply {ticket}"),
+            Input::Replay(ticket, _) => format!("{ordinal} replay {ticket}"),
+            _ => format!("{ordinal} {input:?}"),
+        };
         let receipt = match shared {
             Some((index, _, _)) if index >= actual.issued.len() => {
                 run.difference(
@@ -1083,11 +1107,11 @@ fn run_schedule<E: Engine + Deadlines>(
     if !against_core {
         return Ran::Summary(controller.join(" | "));
     }
-    if let (None, Some(sum)) = (&run.other, &run.summed) {
-        return Ran::Class("summed", Some(sum.clone()));
+    if run.other.is_none() && run.summed.is_some() {
+        return Ran::Class("summed", run.past_detail());
     }
     let class = ["equal", "unit", "differs", "refused"][run.class()];
-    Ran::Class(class, run.other.or(run.summed))
+    Ran::Class(class, run.past_detail())
 }
 
 fn current_carrier(fixture: &plans::Fixture) -> Box<dyn Fn() -> Carrier<Interim> + '_> {
@@ -1164,12 +1188,9 @@ fn matrix(against_core: bool) {
                     if let Some(detail) = &detail {
                         println!("{}\t{label}\t{class}\t{detail}", fixture.name);
                     }
-                    // A summed case is recorded with the coordinate and its units.
-                    let class = match (class, detail) {
-                        ("summed", Some(detail)) => {
-                            format!("summed {}", detail.rsplit('\t').next().unwrap())
-                        }
-                        (class, _) => class.into(),
+                    let class = match detail {
+                        Some(detail) => format!("{class} {detail}"),
+                        None => class.into(),
                     };
                     ledger.push_str(&format!("{}\t{label}\t{class}\n", fixture.name));
                 }

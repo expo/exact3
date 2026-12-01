@@ -1,6 +1,27 @@
 use super::*;
 
 pub(super) fn plane(poly: &mut Vec<V>, buffer: &mut Vec<V>, origin: V, inward: V) {
+    if let &[a, b, c, d] = poly.as_slice() {
+        let points = [a, b, c, d];
+        let distances = points.map(|p| inward.dot(p - origin));
+        if distances.iter().all(|&d| d >= 0.) {
+            return;
+        }
+        buffer.clear();
+        let mut last = 3;
+        for i in 0..4 {
+            let (before, now) = (distances[last], distances[i]);
+            if (now < 0.) != (before < 0.) {
+                buffer.push(points[last] + (points[i] - points[last]) * (before / (before - now)));
+            }
+            if now >= 0. {
+                buffer.push(points[i]);
+            }
+            last = i;
+        }
+        std::mem::swap(poly, buffer);
+        return;
+    }
     buffer.clear();
     let Some(&mut_last) = poly.last() else { return };
     let mut last = mut_last;
@@ -18,30 +39,57 @@ pub(super) fn plane(poly: &mut Vec<V>, buffer: &mut Vec<V>, origin: V, inward: V
     }
     std::mem::swap(poly, buffer);
 }
-#[allow(clippy::needless_range_loop)]
-pub(super) fn feature(g: &Geometry, face: usize, p: V) -> u32 {
-    if let Kind::Box(h) = g.kind {
-        let d = p - g.centre;
-        let skip = face / 2;
+/// The two free coordinates decide a clipped box witness's feature. All
+/// witnesses on the face share its projection axes and fixed vertex bit.
+struct BoxFace {
+    centre: V,
+    axes: [V; 2],
+    half: [f32; 2],
+    bits: [u32; 2],
+    face: u32,
+}
+
+impl BoxFace {
+    fn new(g: &Geometry, h: V, face: usize) -> Self {
+        let [i, j] = [[1, 2], [0, 2], [0, 1]][face / 2];
         let half = array(h);
-        let mut fixed = 1 << skip;
-        let mut vertex = (face % 2) << skip;
-        for axis in 0..3 {
-            if axis != skip {
-                let coord = g.axes[axis].dot(d);
-                if (coord.abs() - half[axis]).abs() <= 1e-5 {
-                    fixed |= 1 << axis;
-                    vertex |= usize::from(coord > 0.) << axis;
+        Self {
+            centre: g.centre,
+            axes: [g.axes[i], g.axes[j]],
+            half: [half[i], half[j]],
+            bits: [1 << i, 1 << j],
+            face: face as u32,
+        }
+    }
+
+    #[inline]
+    fn feature(&self, p: V) -> u32 {
+        let d = p - self.centre;
+        let normal_bit = 1 << (self.face / 2);
+        let mut fixed = normal_bit;
+        let mut vertex = (self.face % 2) * normal_bit;
+        for i in 0..2 {
+            let coord = self.axes[i].dot(d);
+            if (coord.abs() - self.half[i]).abs() <= 1e-5 {
+                fixed |= self.bits[i];
+                if coord > 0. {
+                    vertex |= self.bits[i];
                 }
             }
         }
-        return match fixed {
-            7 => vertex as u32,
-            6 => 0x40000000 | (vertex >> 1) as u32,
-            5 => 0x40000004 | ((vertex & 1) | ((vertex & 4) >> 1)) as u32,
-            3 => 0x40000008 | (vertex & 3) as u32,
-            _ => 0x80000000 | face as u32,
-        };
+        match fixed {
+            7 => vertex,
+            6 => 0x40000000 | (vertex >> 1),
+            5 => 0x40000004 | ((vertex & 1) | ((vertex & 4) >> 1)),
+            3 => 0x40000008 | (vertex & 3),
+            _ => 0x80000000 | self.face,
+        }
+    }
+}
+
+pub(super) fn feature(g: &Geometry, face: usize, p: V) -> u32 {
+    if let Kind::Box(h) = g.kind {
+        return BoxFace::new(g, h, face).feature(p);
     }
     let ids = g.face(face);
     let eps = 1e-10;
@@ -113,13 +161,26 @@ pub(super) fn faces(a: &Geometry, face: usize, b: &Geometry, n: V, s: &mut GeoSc
     }
     let origin = corner(0);
     s.points.clear();
-    for &q in &s.clip {
-        let p = q - n * n.dot(q - origin);
-        s.points.push(Witness {
-            a: p,
-            b: q,
-            feature: [feature(a, face, p), feature(b, inc, q)],
-        });
+    if let (Kind::Box(ha), Kind::Box(hb)) = (&a.kind, &b.kind) {
+        let first = BoxFace::new(a, *ha, face);
+        let second = BoxFace::new(b, *hb, inc);
+        for &q in &s.clip {
+            let p = q - n * n.dot(q - origin);
+            s.points.push(Witness {
+                a: p,
+                b: q,
+                feature: [first.feature(p), second.feature(q)],
+            });
+        }
+    } else {
+        for &q in &s.clip {
+            let p = q - n * n.dot(q - origin);
+            s.points.push(Witness {
+                a: p,
+                b: q,
+                feature: [feature(a, face, p), feature(b, inc, q)],
+            });
+        }
     }
     reduce(n, &mut s.points)
 }

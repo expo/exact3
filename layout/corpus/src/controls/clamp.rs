@@ -109,6 +109,19 @@ pub(super) fn clamps() -> Vec<(String, Node)> {
             cases.push((format!("{name}{suffix}"), root(vec![subject])));
         }
     }
+    for percent in [4, 60] {
+        for definite in [false, true] {
+            let paragraph = text(clamped(1), 4).with(P::Height(Size::Percent(percent)));
+            let mut container = root(vec![paragraph]);
+            if definite {
+                container = container.with(P::Height(Size::Px(200)));
+            }
+            cases.push((
+                format!("percentage-height-{percent}-definite-{definite}"),
+                container,
+            ));
+        }
+    }
     cases.push((
         "authored-height".into(),
         root(vec![text(clamped(2), 4).with(P::Height(Size::Px(61)))]),
@@ -125,7 +138,97 @@ pub(super) fn clamps() -> Vec<(String, Node)> {
             .with(P::Display(Display::Grid))
             .with(P::AlignItems(AlignItems::Start)),
     ));
+    for limit in [1, 2] {
+        let image = Node {
+            element: Element::image(11, 9),
+            ..Node::default()
+        };
+        let mut subject = clamped(limit).with(P::WhiteSpace(WhiteSpace::Pre));
+        subject.text = "aa\n".into();
+        subject.children = vec![
+            image.clone(),
+            Node {
+                element: Element::Span,
+                text: "\naa\naa".into(),
+                ..Node::default()
+            }
+            .with(P::Display(Display::Contents)),
+        ];
+        cases.push((
+            format!("image-on-line-two-limit-{limit}"),
+            root(vec![subject]),
+        ));
+        cases.push((
+            format!("image-after-paragraph-limit-{limit}"),
+            root(vec![
+                text(clamped(limit), 4),
+                image.with(P::Display(Display::Block)),
+            ]),
+        ));
+    }
+    for width in [37, 51, 61] {
+        for limit in [1, 2] {
+            for words in [4, 8] {
+                for image_first in [false, true] {
+                    let subject = image_and_text(width, limit, words, image_first);
+                    cases.push((
+                        format!(
+                            "image-first-{image_first}-width-{width}-limit-{limit}-words-{words}"
+                        ),
+                        root(vec![subject, Node::default().with(P::Height(Size::Px(1)))]),
+                    ));
+                }
+            }
+        }
+    }
     cases
+}
+
+fn image_and_text(width: u16, limit: u8, words: usize, image_first: bool) -> Node {
+    let mut subject = clamped(limit)
+        .with(P::Width(Size::Px(width)))
+        .with(P::LineHeight(12));
+    let image = Node {
+        element: Element::image(11, 9),
+        ..Node::default()
+    }
+    .with(P::VerticalAlign(crate::property::Vertical::Top));
+    let text = vec!["aa"; words].join(" ");
+    if image_first {
+        subject.children = vec![
+            image,
+            Node {
+                element: Element::Span,
+                text: format!(" {text}"),
+                ..Node::default()
+            }
+            .with(P::Display(Display::Contents)),
+        ];
+    } else {
+        subject.text = format!("{text} ");
+        subject.children = vec![image];
+    }
+    subject
+}
+
+#[test]
+fn a_leading_image_refuses_a_cut_through_its_following_text() {
+    for width in [42, 50] {
+        let subject = image_and_text(width, 1, 8, true);
+        let reading =
+            crate::engine::read_for(super::inline::harness(), &root(vec![subject])).unwrap();
+        assert_eq!(
+            format!("{reading:?}"),
+            r#"Refused("UnlinkedSolver(\"line-clamp-atomic-line\")")"#
+        );
+    }
+    let mut wrapped = image_and_text(61, 1, 8, true);
+    wrapped.children[1].set(P::Display(Display::Inline));
+    let reading = crate::engine::read_for(super::inline::harness(), &root(vec![wrapped])).unwrap();
+    assert_eq!(
+        format!("{reading:?}"),
+        r#"Refused("UnlinkedSolver(\"line-clamp-atomic-line\")")"#
+    );
 }
 
 /// Two levels of blocks, each with its own lines and end edges, then later
@@ -281,4 +384,233 @@ fn browser_clamp_spellings_together() {
 #[test]
 fn the_browser_uses_the_legacy_limit_in_either_declaration_order() {
     super::inline::matches_browser("clamp-spellings", &mixed_spellings());
+}
+
+/// Project the authored contexts of the parity capture onto the layout tree.
+/// Text following an element uses a boxless run. A forced break between these
+/// words is a preserved line feed, with the same soft wraps on either side.
+fn context_document(name: &str, limited: bool) -> (Node, usize) {
+    use crate::property::{ColumnCount, ColumnFill, Justify, Place, Vertical};
+    let fields: Vec<_> = name.split('/').collect();
+    let [context, overflow, position, words, limit, width] = fields[..] else {
+        panic!("{name}")
+    };
+    let width: u16 = width.parse().unwrap();
+    let limit: NonZeroU8 = limit.parse().unwrap();
+    let words: usize = words.parse().unwrap();
+    let columns = P::ColumnCount(ColumnCount(NonZeroU8::new(2).unwrap()));
+    let gap = P::ColumnGap(Extent::Px(0));
+    let mut outer = Node::default().with(P::Width(Size::Px(if context == "columns" {
+        2 * width
+    } else {
+        width
+    })));
+    match context {
+        "columns" => {
+            outer = outer
+                .with(columns.clone())
+                .with(gap.clone())
+                .with(P::Height(Size::Px(360)))
+                .with(P::ColumnFill(ColumnFill::Auto))
+        }
+        "flex-item" => {
+            outer = outer
+                .with(P::Display(Display::Flex))
+                .with(P::FlexDirection(exact_layout::FlexDirection::Column))
+                .with(P::AlignItems(AlignItems::Start))
+        }
+        "grid-item" => {
+            outer = outer
+                .with(P::Display(Display::Grid))
+                .with(P::JustifyItems(Justify::Position {
+                    place: Place::Start,
+                    safe: false,
+                }))
+        }
+        _ => (),
+    }
+    let mut subject = Node::default()
+        .with(P::Width(Size::Px(width)))
+        .with(P::FontSize(10))
+        .with(P::LineHeight(12));
+    match context {
+        "flex-box" => subject.set(P::Display(Display::Flex)),
+        "grid-box" => subject.set(P::Display(Display::Grid)),
+        "scroll-box" => subject.set(P::Overflow(Overflow::Auto)),
+        "column-box" => subject = subject.with(columns).with(gap),
+        _ => (),
+    }
+    if limited && !matches!(context, "flex-box" | "grid-box" | "scroll-box") {
+        subject = subject
+            .with(P::LegacyBox("-webkit-box"))
+            .with(P::LegacyVertical("vertical"))
+            .with(P::LegacyClamp(limit));
+        if overflow == "hidden" {
+            subject.set(P::Overflow(Overflow::Hidden))
+        }
+    }
+    if context == "float" {
+        subject.children.push(
+            super::inline::span("")
+                .with(P::Float(FloatSide::Left))
+                .with(P::Width(Size::Px(14)))
+                .with(P::Height(Size::Px(29))),
+        );
+    }
+    let image = Node {
+        element: Element::EmptyImage,
+        ..Node::default()
+    }
+    .with(P::Width(Size::Px(11)))
+    .with(P::Height(Size::Px(9)))
+    .with(P::VerticalAlign(Vertical::Top));
+    let index = match position {
+        "start" => 0,
+        "end" | "sibling" => words,
+        "limit-line" => usize::from(limit.get() - 1),
+        _ => panic!("{name}"),
+    };
+    let separator = if position == "limit-line" {
+        subject.set(P::WhiteSpace(WhiteSpace::PreLine));
+        "\n"
+    } else {
+        " "
+    };
+    let run = |n: usize| vec!["aa"; n].join(separator);
+    let mut before = run(index);
+    if index > 0 && position != "sibling" {
+        before.push_str(separator);
+    }
+    if subject.children.is_empty() {
+        subject.text = before;
+    } else if !before.is_empty() {
+        subject
+            .children
+            .push(super::inline::span(&before).with(P::Display(Display::Contents)));
+    }
+    let image_index = subject.count() + 1;
+    if position == "sibling" {
+        outer.children.extend([subject, image]);
+    } else {
+        subject.children.push(image);
+        if index < words {
+            subject.children.push(
+                super::inline::span(&format!("{separator}{}", run(words - index)))
+                    .with(P::Display(Display::Contents)),
+            );
+        }
+        outer.children.push(subject);
+    }
+    outer
+        .children
+        .push(Node::default().with(P::Height(Size::Px(1))));
+    (outer, image_index)
+}
+
+fn replay_contexts(mut seed: impl FnMut(&str, bool, usize, &mut crate::engine::Reading)) {
+    use crate::engine::{read_seeded_for, Seeds};
+    let differing = compare_clamp_contexts(|name, limited, image, document| {
+        let seeds = Seeds {
+            source_lines: Some(Default::default()),
+            ..Default::default()
+        };
+        let mut reading = read_seeded_for(super::inline::harness(), document, seeds).unwrap();
+        seed(name, limited, image, &mut reading);
+        reading
+    });
+    let awaited: Vec<_> = include_str!("clamp-awaited.tsv").lines().skip(1).collect();
+    assert_eq!(differing, awaited, "changed clamp-context differences");
+}
+
+#[test]
+fn replay_measured_clamp_contexts() {
+    replay_contexts(|_, _, _, _| {});
+}
+
+#[test]
+#[should_panic(expected = "changed clamp-context differences")]
+fn one_more_clamp_context_differing_is_refused() {
+    replay_contexts(|name, limited, _, reading| {
+        if limited && name == "block/hidden/start/4/1/37" {
+            let crate::engine::Reading::Frames(frames) = reading else {
+                panic!("expected frames")
+            };
+            frames[1].as_mut().unwrap().rect[3] += 1;
+        }
+    });
+}
+
+#[test]
+#[should_panic(expected = "changed clamp-context differences")]
+fn one_awaited_clamp_context_agreeing_is_refused() {
+    replay_contexts(|name, limited, image, reading| {
+        if limited && name == "float/visible/sibling/4/1/37" {
+            let crate::engine::Reading::Frames(frames) = reading else {
+                panic!("expected frames")
+            };
+            frames[image].as_mut().unwrap().rect[0] = 0;
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires the pinned browser and font"]
+fn browser_binds_the_projected_clamp_contexts() {
+    let mut browser = crate::browser::Browser::start_for(super::inline::harness()).unwrap();
+    let differing = compare_clamp_contexts(|_, _, _, document| {
+        crate::engine::Reading::Frames(browser.capture(&[document]).unwrap().pop().unwrap())
+    });
+    assert!(differing.is_empty(), "{differing:?}");
+}
+
+fn compare_clamp_contexts(
+    mut layout: impl FnMut(&str, bool, usize, &Node) -> crate::engine::Reading,
+) -> Vec<String> {
+    use crate::engine::Reading;
+    let table = include_str!("../../../parity/replaced-clamp-contexts.tsv");
+    let rows = table.lines().filter(|r| !r.starts_with('#'));
+    assert_eq!(rows.clone().count(), 576, "measured clamp-context pairs");
+    let mut differing = Vec::new();
+    for row in rows {
+        let v: Vec<_> = row.split('\t').collect();
+        let name = v[0];
+        let mut draws = Vec::new();
+        for (limited, at) in [(true, 3), (false, 6)] {
+            let (document, image) = context_document(name, limited);
+            let reading = layout(name, limited, image, &document);
+            let want: [f64; 4] = serde_json::from_str(v[at + 1]).unwrap();
+            let want = (
+                v[at].parse::<f64>().unwrap(),
+                want,
+                v[at + 2].parse::<f64>().unwrap(),
+            );
+            let got = match &reading {
+                Reading::Frames(frames) => frames[1]
+                    .as_ref()
+                    .zip(frames[image].as_ref())
+                    .zip(frames.last().unwrap().as_ref())
+                    .map(|((p, img), after)| {
+                        (
+                            f64::from(p.rect[3]) / 64.,
+                            img.rect.map(|u| f64::from(u) / 64.),
+                            f64::from(after.rect[1]) / 64.,
+                        )
+                    }),
+                _ => None,
+            };
+            if got != Some(want) {
+                let draw = if limited { "limited" } else { "control" };
+                draws.push(draw);
+                println!(
+                    "{name} {draw}: expected {want:?}, got {}",
+                    got.map_or_else(|| format!("{reading:?}"), |g| format!("{g:?}"))
+                );
+            }
+        }
+        if !draws.is_empty() {
+            differing.push(format!("{name}\t{}", draws.join(" ")));
+        }
+    }
+    differing.sort();
+    differing
 }

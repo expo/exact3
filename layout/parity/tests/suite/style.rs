@@ -221,6 +221,7 @@ fn grid_alignment(value: &str) -> Result<GridAlignment, Missing> {
 }
 
 pub struct Computed {
+    pub web_limit: Option<std::num::NonZeroU32>,
     pub paragraph_limit: Option<std::num::NonZeroU32>,
     pub style: BoxStyle,
     pub text: TextStyle,
@@ -279,6 +280,7 @@ pub fn compute_for_node_with_columns(
     let mut painted = [false; 4];
     let mut columns = [false; 2];
     let mut paragraph_limit = None;
+    let (mut legacy_box, mut vertical, mut web_limit) = (false, false, None);
     let mut justify_items = "normal";
     let mut justify_self = "auto";
     let mut align_self = "auto";
@@ -293,8 +295,9 @@ pub fn compute_for_node_with_columns(
             .expect("malformed CSS declaration");
         match name {
             "display" => {
+                legacy_box = v == "-webkit-box";
                 s.display = match v {
-                    "block" => Display::Block,
+                    "block" | "-webkit-box" => Display::Block,
                     "inline" => Display::Inline,
                     "inline-block" => Display::InlineBlock,
                     "flex" => Display::Flex,
@@ -530,6 +533,8 @@ pub fn compute_for_node_with_columns(
                 }
             }
             "break-before" | "break-after" | "break-inside" | "widows" | "orphans" => (),
+            "-webkit-box-orient" => vertical = v == "vertical",
+            "-webkit-line-clamp" => web_limit = v.parse().ok(),
             "line-clamp" => {
                 paragraph_limit = match v {
                     "none" | "0" => None,
@@ -683,6 +688,7 @@ pub fn compute_for_node_with_columns(
         left,
     };
     Ok(Computed {
+        web_limit: web_limit.filter(|_| legacy_box && vertical && !s.establishes_columns()),
         paragraph_limit,
         style: s,
         text: t,

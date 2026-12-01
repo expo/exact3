@@ -202,8 +202,10 @@ fn engines(plan: &Plan) -> Result<(Host<CoreEngine<'_>>, Host<Interim>), String>
 struct Judged {
     /// Whether the document opened.
     opened: bool,
-    /// The first difference, or the admission key the core refuses the plan by.
+    /// The differences at all checkpoints, or the admission key.
     failure: Option<String>,
+    /// A comparison of two running engines has checkpointed evidence.
+    compared: bool,
     /// The kinds of refusal the model expected of the program's turns (`Refusal::KINDS`).
     expected: [bool; 3],
 }
@@ -282,7 +284,8 @@ fn judge(case: &script::Case) -> Judged {
     }
     Judged {
         opened: model.is_some(),
-        failure: run.other.map(|detail| detail.replace('\t', " ")),
+        failure: run.past_detail(),
+        compared: true,
         expected: kinds,
     }
 }
@@ -345,6 +348,7 @@ struct Tally {
     closed: usize,
     /// The first program that does not agree, with its difference or admission refusal.
     first: Option<String>,
+    differences: Vec<String>,
     /// Agreeing cases that carry an expected refusal of each kind (`Refusal::KINDS`).
     expected: [usize; 3],
 }
@@ -372,6 +376,11 @@ fn function(row: &forms::Row, project: &Path, first_only: bool) -> Tally {
                     }
                     None => {}
                     Some(detail) => {
+                        if judged.compared {
+                            tally
+                                .differences
+                                .push(format!("case\t{}\t{detail}", case.name));
+                        }
                         if tally.first.is_none() {
                             tally.first = Some(format!("{}: {detail}", case.name));
                         }
@@ -436,6 +445,9 @@ fn ledger() -> String {
             row.name, tally.cases, tally.agree, tally.closed
         )
         .unwrap();
+        for difference in tally.differences {
+            writeln!(rows, "{difference}").unwrap();
+        }
     }
     let kinds: Vec<_> = Refusal::KINDS.iter().zip(expected).collect();
     let kinds: Vec<_> = kinds.iter().map(|(k, n)| format!("{k}\t{n}")).collect();
@@ -490,11 +502,7 @@ fn each_function_agrees_with_the_current_engine_as_recorded() {
     if let Some(path) = std::env::var_os("EXACT_CORE_CALLS_OUTPUT") {
         std::fs::write(path, &actual).unwrap();
     }
-    let recorded = include_str!("../calls.tsv");
-    for (index, (a, e)) in actual.lines().zip(recorded.lines()).enumerate() {
-        assert_eq!(a, e, "calls.tsv line {}", index + 1);
-    }
-    assert_eq!(actual.lines().count(), recorded.lines().count());
+    super::ledger::check_ledger(&actual, include_str!("../calls.tsv")).unwrap();
 }
 
 /// The step a seed exchanges a function's for: the next roster function of its arity the

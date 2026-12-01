@@ -5,18 +5,19 @@
 //! state, saved states, clips, current path and gradients change only when
 //! the whole callback is accepted.
 #![forbid(unsafe_code)]
-mod dash;
+pub mod dashes;
 mod gradient;
 mod image;
-mod measure;
 mod records;
 mod shapes;
+mod strokes;
 mod translate;
 
 pub use image::{IMAGE_BYTES, Image};
 pub use translate::{CanvasError, Context, RECORDING_POINTS};
 
-/// Translate the lists of a canvas generation's first callback.
+/// Translate the lists of a canvas generation's first callback, without the
+/// dash unit.
 pub fn canvas_list(
     lists: &[&[u8]],
     size: [u32; 2],
@@ -24,6 +25,8 @@ pub fn canvas_list(
     Context::new(size)?.translate(lists)
 }
 
+#[cfg(test)]
+mod dash_double;
 #[cfg(test)]
 #[path = "canvas_tests.rs"]
 mod tests;

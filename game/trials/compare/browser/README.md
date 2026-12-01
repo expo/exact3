@@ -44,9 +44,11 @@ the retained z page. Additional arguments select settings, such as
 making it the delivery default. Each build retains its log, refusal and byte
 reading; a failed page is never reported as qualified.
 
-`sample.mjs <built page> <named wasm> <output profile> [cell]` samples the
-worker after setup. It prints self and inclusive samples by function, keeping
-names only in that temporary page. The profiler changes timings; use the main
+`sample.mjs <built page> <named wasm> <output profile> [cell] [frames] [interval-us]` samples the
+worker after warmup. The defaults are cell 5, 600 frames and a requested
+100 µs interval. The profile identifies the synchronous submission as
+`sampleFrame` and its timer reads as `readFrameClock`. The raw profile keeps
+each sample and its observed interval. The output gives the frame count and load. The profiler changes timings; use the main
 reading for costs. Remove this directory's `target` and `dist` after measuring.
 
 `--floor --cell 3` also records the lengths and CPU time of the ring's buffer
@@ -84,8 +86,9 @@ The upload oracle records the handle-to-buffer association from each creation,
 compares observed write destinations, and reads the expected destination. Its
 retained wrong-destination seed uses two equally sized buffers. The diagnostic
 `--uploads` build also instruments ring-owned allocations: a warmed moving frame
-has eleven explicit allocations during submission at both instance counts.
-Its remap allocates one ring-owned byte view asynchronously per large upload. The
+has at most eleven explicit allocations during submission at both instance counts.
+A camera-only submission has at most ten.
+Remapping a large upload allocates one ring-owned byte view asynchronously. The
 browser also allocates a mapped ArrayBuffer and mapAsync Promise. The single-upload
 law includes that remap and reads eight. `--seed ring-allocation --uploads`
 adds one allocation in the submission path and must fail the same bound.
@@ -101,3 +104,26 @@ upload time only: no pose format and no shader changes.
 The trial's development tests count whole-page derivation, order evaluations and
 mirror copies for the cube and the sprite scenes turning, sliding along x and
 sliding along y.
+
+`--draw-floor --cell 5` captures a warmed camera submission, checks its device-call sequence
+and both upload lengths, then times only those calls with the same
+resources at animation-frame intervals. GPU error checks and comparison with
+the ordinary frame's pixels run outside the timer. The per-frame microseconds
+are in `readings[].drawFloor`. The other camera cells work the same way.
+`--draw-floor --cell 5 --seed skip-draws` must refuse the picture.
+
+`processor/check.mjs counts <new.ndjson> <main page> <candidate page>` measures the renderer
+and GPU processes with macOS lifetime counters. The page directories need distinct names.
+Five fresh browsers alternate the two pages. Each cell draws 600 frames, then receives
+animation callbacks at rest for the same duration. Both windows finish queued GPU work.
+Each output row contains both snapshots, the resting rate subtracted per drawn frame,
+the dedicated worker's CPU time and the host load. The reading estimates the processor
+work this comparison page adds by drawing in the renderer and GPU processes, including
+the comparison harness, reply polling and compositor. The delivery worker has a different
+loop. GPU execution time is outside these macOS counters.
+
+With `burst` in place of `counts`, the worker advances and draws twice in each of 120
+animation callbacks. Before timing, two draws must send distinct camera matrices to the GPU
+queue, submit a command buffer each and receive both commit replies without a device fault. Consecutive rows give the first and second tick, module frame, ring
+and whole times in microseconds. Both modes accept optional frame count, browser count
+and comma-separated cell indices, in that order. A shorter run checks the instrument.

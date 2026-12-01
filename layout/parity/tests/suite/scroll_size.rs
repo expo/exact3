@@ -121,6 +121,11 @@ pub enum Site {
     OffsetEnd,
     WordEnd,
     PriorExtent,
+    SupersededField,
+    RedrawnGetter,
+    ParagraphExtent,
+    ClientPort,
+    AnonymousEnd,
 }
 
 /// Both verdicts for an engine extent of `extent` layout units against

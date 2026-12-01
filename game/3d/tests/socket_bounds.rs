@@ -1,8 +1,6 @@
-mod device;
-#[allow(dead_code)]
-#[path = "animation_scene/reference.rs"]
-mod reference;
-mod socket_scene;
+use crate::animation_reference as reference;
+use crate::device;
+use crate::socket_scene;
 use exact_game_asset::{animation::*, model};
 use socket_scene::{animation_scene, Args};
 

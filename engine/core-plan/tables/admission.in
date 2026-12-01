@@ -105,6 +105,7 @@ admission! {
         ("table.nodes", Metadata),
         ("table.bindings", Metadata),
         ("table.types", Metadata),
+        ("table.list_maxima", Metadata),
         ("table.fields", Metadata),
         ("table.slots", Metadata),
         ("table.derives", Metadata),
@@ -190,6 +191,13 @@ admission! {
         ("routes.navigation-effect", Metadata),
         ("handlers.event.input", Metadata),
         ("handlers.event.change", Metadata),
+    }
+    lists {
+        ("node.List", Node(LayoutKind::Scroll)),
+        ("prop.virtualized", Metadata),
+        ("prop.initialItemCount", Metadata),
+        ("prop.reachMargin", Metadata),
+        ("handlers.event.reachend", Metadata),
     }
     mutation_work {
         "mutations.then",

@@ -411,9 +411,9 @@ fn places() -> Vec<Place> {
                 let capture = Capture {
                     binding: 0,
                     boxes: vec![
-                        BoxReading(1, frame.rect.unwrap(), Some((port, [16_777_216., extents[1]])), None),
-                        BoxReading(2, frames.fixture_box(2).rect.unwrap(), None, None),
-                        BoxReading(3, frames.fixture_box(3).rect.unwrap(), None, None),
+                        BoxReading(1, frame.rect.unwrap(), Some((port, [16_777_216., extents[1]])), None, None),
+                        BoxReading(2, frames.fixture_box(2).rect.unwrap(), None, None, None),
+                        BoxReading(3, frames.fixture_box(3).rect.unwrap(), None, None, None),
                     ],
                 };
                 let outcome = capture.compare(&frames, &mut Default::default());
@@ -435,7 +435,7 @@ fn places() -> Vec<Place> {
                 case.expected.push((1, [None, None, None, None, Some(16_777_217.), None]));
                 let capture = Capture {
                     binding: 0,
-                    boxes: vec![BoxReading(1, [0.; 4], Some(([0.; 4], [16_777_216., 0.])), None)],
+                    boxes: vec![BoxReading(1, [0.; 4], Some(([0.; 4], [16_777_216., 0.])), None, None)],
                 };
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     capture.check_source("seed", &case)
@@ -515,6 +515,41 @@ fn places() -> Vec<Place> {
                 };
                 word.end(&before, &after(75.25)).is_some() && word.end(&before, &after(76.25)).is_none()
             },
+        },
+        Place {
+            site: Site::RedrawnGetter,
+            file: "clamp_evidence.rs",
+            function: "same_page_getter",
+            compares: "the redrawn getter with the original page's recorded getter",
+            refuses: || !crate::clamp_evidence::same_page_getter(16_777_216., 16_777_217.),
+        },
+        Place {
+            site: Site::SupersededField,
+            file: "superseded.rs",
+            function: "at_measurement",
+            compares: "the solver extent at the precision of the protected browser measurement",
+            refuses: || !crate::superseded::at_measurement("content-height", 262144., departures::Reading::WholePixel(None), 262144.5),
+        },
+        Place {
+            site: Site::ParagraphExtent,
+            file: "replaced_paragraph.rs",
+            function: "same_scroll_extent",
+            compares: "the clamped and full paragraphs' scroll extents in layout units",
+            refuses: || !crate::clamp_evidence::replaced_paragraph::same_scroll_extent(262144., 262144.015625),
+        },
+        Place {
+            site: Site::ClientPort,
+            file: "flex_geometry.rs",
+            function: "client_reads",
+            compares: "the client rectangle getters with the measured inside border edges",
+            refuses: || !crate::fixture_geometry::flex::client_reads(100., 100.5),
+        },
+        Place {
+            site: Site::AnonymousEnd,
+            file: "anonymous_extent.rs",
+            function: "within_getter",
+            compares: "the measured anonymous line end with its owner's scroll getter",
+            refuses: || !crate::anonymous_extent::within_getter(262144.5, 262144.),
         },
         Place {
             site: Site::PriorExtent,
@@ -655,7 +690,7 @@ fn unnamed(places: &[Place], sources: &[(String, String)]) -> Vec<String> {
 #[test]
 fn every_place_that_compares_a_scroll_extent_is_named() {
     let places = places();
-    assert_eq!(places.len(), 10);
+    assert_eq!(places.len(), 15);
     let sources = sources();
     assert_eq!(unnamed(&places, &sources), Vec::<String>::new());
     for place in &places {

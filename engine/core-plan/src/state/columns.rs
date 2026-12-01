@@ -2,7 +2,7 @@
 //! through, and the work a bound column costs.
 use super::*;
 
-impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
+impl<const DATA: bool, const SELECT: u16> Session<'_, DATA, SELECT> {
     /// Replace the carried columns' link, for a check that seeds a defective one.
     #[doc(hidden)]
     pub fn relink_columns(&mut self, link: crate::ColumnLink) {

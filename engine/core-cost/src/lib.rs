@@ -109,7 +109,7 @@ fn compiled(path: &str) -> Vec<u8> {
 
 /// Every named work counter of a core engine, from its development counters' fields, as
 /// `scene.`, `layout.` and `demand.` names.
-pub fn counts<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>(
+pub fn counts<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>(
     e: &CoreEngine<'p, DATA, EDITS, ROUTES, SELECT>,
 ) -> Vec<(String, u64)>
 where

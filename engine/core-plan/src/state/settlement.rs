@@ -1,7 +1,7 @@
 //! Prepare the graph, work and mounted scene in the same core turn.
 use super::*;
 
-impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
+impl<const DATA: bool, const SELECT: u16> Session<'_, DATA, SELECT> {
     pub(super) fn settle(
         &mut self,
         context: &Context<Value>,

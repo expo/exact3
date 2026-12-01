@@ -88,6 +88,10 @@ impl SessionInputs {
     }
 }
 impl CoreSession {
+    /// The installed solver, for comparing a retained layout with a fresh job.
+    pub fn layout_driver(&self) -> Option<&dyn LayoutDriver> {
+        self.layout_links.driver.as_deref()
+    }
     pub fn set_layout_driver(&mut self, driver: Option<Box<dyn LayoutDriver>>) {
         self.layout_links.driver = driver;
     }

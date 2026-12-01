@@ -11,11 +11,7 @@ const MEMORY: u64 = 192 << 20;
 #[test]
 #[ignore = "requires the wasm32-unknown-unknown target and a WebAssembly host"]
 fn bodies_at_the_limits_verify_on_wasm32() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let built = Command::new(env!("CARGO"))
         .current_dir(root)
         .args([

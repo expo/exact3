@@ -1,8 +1,8 @@
-prepare = "cargo test --locked -p exact-layout-parity --test parity attribution_checks:: --no-run --message-format=json > target/layout-parity-evidence-tests.jsonl"
-check = """
+prepare = """
+cargo test --locked --release -p exact-layout-parity --test parity attribution_checks:: --no-run --message-format=json > target/layout-parity-evidence-tests.jsonl &&
 python3 - <<'TESTS'
 import json
-import os
+from pathlib import Path
 
 with open('target/layout-parity-evidence-tests.jsonl') as artifacts:
     tests = [r['executable'] for r in map(json.loads, artifacts)
@@ -10,13 +10,14 @@ with open('target/layout-parity-evidence-tests.jsonl') as artifacts:
              and r['target']['kind'] == ['test']]
 if len(tests) != 1:
     raise SystemExit('Build the parity integration tests')
-os.execv(tests[0], [tests[0], 'attribution_checks::', '--nocapture'])
+Path('target/layout-parity-evidence-test.path').write_text(tests[0])
 TESTS"""
-measured_ms = 201
+check = '"$(cat target/layout-parity-evidence-test.path)" attribution_checks:: superseded:: --nocapture'
+measured_ms = 215
 budget_ms = 500
-readings_ms = [190, 196, 201, 196, 180]
+readings_ms = [213, 199, 208, 201, 215]
 
 gate = true
 package = "exact-layout-parity"
 paths = ["layout/parity", "layout/corpus/src/box_page.rs", "kernel/tests/it/fixtures", "llp/1186-css-layoutng-and-unified-text-engine.rfc.md"]
-reason = "Redraw a sample of the stored case inputs, bind the page and measuring script, and compare every attribution with the ledger in both directions."
+reason = "Redraw a sample of the stored case inputs, bind the page and measuring script, and compare every attribution with the ledger in both directions. Require each protected supersession to retain its pinned observation at the measured precision."

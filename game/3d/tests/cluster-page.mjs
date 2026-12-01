@@ -10,7 +10,7 @@ const dist=resolve('game/target/cluster-revision-page');
 await mkdir(`${dist}/shared`,{recursive:true});
 // The recordings are this run's alone: an earlier revision's, under other names, are not counted with them.
 for(const p of await readdir(dist)) if(p.endsWith('.json')) await rm(`${dist}/${p}`);
-const run=Bun.spawn(['cargo','test','--manifest-path','game/Cargo.toml','-p','exact-game-3d','--test','cluster_revision','--test','cluster_slices'],{stdout:'inherit',stderr:'inherit',env:{...process.env,CARGO_BUILD_JOBS:'4',CARGO_PROFILE_DEV_DEBUG:'0',CARGO_INCREMENTAL:'0',CLUSTER_REVISION_RECORD:dist}});
+const run=Bun.spawn(['cargo','test','--manifest-path','game/Cargo.toml','-p','exact-game-3d','--test','suite','--','cluster_revision::','cluster_slices::'],{stdout:'inherit',stderr:'inherit',env:{...process.env,CARGO_BUILD_JOBS:'4',CARGO_PROFILE_DEV_DEBUG:'0',CARGO_INCREMENTAL:'0',CLUSTER_REVISION_RECORD:dist}});
 assert.equal(await run.exited,0);
 for(const name of ['command-reader.mjs','reply-schema.mjs','page.mjs','ring.mjs']) await copyFile(`gpu/ring/${name}`,`${dist}/${name}`);
 await copyFile('gpu/web/shared/replies.mjs',`${dist}/shared/replies.mjs`);

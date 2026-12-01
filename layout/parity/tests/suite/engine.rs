@@ -638,6 +638,7 @@ fn layout(
     let mut keys = HashMap::new();
     let mut anonymous = HashMap::new();
     let mut clamped = HashSet::new();
+    let mut legacy_limits = HashMap::new();
     let mut computed = HashMap::new();
     let mut fonts = HashMap::new();
     let mut faces = Vec::new();
@@ -796,6 +797,12 @@ fn layout(
             parent
         };
         let key = tree.insert(parent, s.clone());
+        if let Some(limit) = computed_style
+            .web_limit
+            .filter(|_| case.disabled_paragraph_limit != Some(node.id))
+        {
+            legacy_limits.insert(key, limit);
+        }
         if root.is_none() {
             root = Some(key);
             root_solver = solver(s);
@@ -874,6 +881,8 @@ fn layout(
             })
         });
         let has_limits = !clamped.is_empty();
+        let legacy_limits = Rc::new(legacy_limits);
+        let clamp_sizes = exact_layout_block::ClampSizes::default();
         let registry = registry.with_configured_factory(move |question| {
             let metrics = metrics.clone();
             let block = move |kind: &QuestionKind| -> Box<dyn SolverFrame> {
@@ -893,6 +902,20 @@ fn layout(
                 })))
             };
             let node = question.node;
+            let limits = legacy_limits.clone();
+            let sizes = clamp_sizes.clone();
+            let block = move |kind: &QuestionKind| -> Box<dyn SolverFrame> {
+                if limits.is_empty() {
+                    block(kind)
+                } else {
+                    Box::new(exact_layout_block::ClampFrame::with_line_limit(
+                        kind,
+                        limits.get(&node).copied(),
+                        sizes.clone(),
+                        block.clone(),
+                    ))
+                }
+            };
             let frame: Box<dyn SolverFrame> = match (question.solver, buttons.get(&node)) {
                 (Solver::Columns, Some(true)) => {
                     return Some(exact_layout_columns::fitted_button(node, &question.kind))

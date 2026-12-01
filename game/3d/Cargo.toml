@@ -4,6 +4,22 @@ description = "Lit 3D: solids of a physically based material under a sun, a fill
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+autotests = false
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+# Both cluster picture exporters accept CLUSTER_PICTURE as their output file.
+# A run including ignored tests must finish one writer before starting the other.
+[[test]]
+name = "cluster_picture"
+path = "tests/cluster_picture.rs"
+
+# The external model census measures the entire heap of this process by PID.
+[[test]]
+name = "models"
+path = "tests/models.rs"
 
 [dependencies]
 exact-game-core.workspace = true

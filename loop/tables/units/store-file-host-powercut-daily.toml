@@ -1,14 +1,14 @@
-check = "python3 -B store/file-host/powercut/run.py --daily"
+check = "python3 -B store/file-host/powercut/run.py --daily --store sqlite"
 
 gate = false
 hourly_seconds = 240.0
 unavailable_exit = 77
 
-paths = ["store/file-host", "store/api", "store/files", "store/reader", "store/web", "store/web-host/src/debt.rs"]
+paths = ["store/file-host", "store/api", "store/files", "store/reader", "store/sqlite", "store/web", "store/web-host/src/debt.rs"]
 
 package = "exact-store-file-host"
 
-reason = "A daily short schedule compares the recovered byte store with external receipts on ext4 and F2FS after block-log replay and VZ process death."
+reason = "A daily short schedule compares the recovered SQLite store with external receipts on ext4 and F2FS after block-log replay and VZ process death."
 
 builds = "The command builds the static Linux guest in the native file host's worktree, and serializes use of the dedicated Lima instance."
 exclusive = ["build-directory"]

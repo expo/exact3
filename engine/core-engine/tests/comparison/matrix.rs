@@ -100,6 +100,37 @@ fn forms(style: &Value, enums: &Value) -> Option<Vec<Form>> {
     })
 }
 
+/// The wire ids come from the schema even when the general matrix lacks a source form.
+pub(crate) fn window_styles() -> Vec<(u16, String, Vec<exact_plan::Value>)> {
+    use exact_plan::Value as V;
+    let schema = schema();
+    schema["styles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|style| {
+            let id = style["bit"].as_u64().unwrap() as u16;
+            let name = style["field"].as_str().unwrap();
+            let mut values: Vec<_> = forms(style, &schema["enums"])
+                .unwrap_or_default()
+                .into_iter()
+                .map(|f| match f {
+                    Form::Num(n) => V::Number(n.parse().unwrap()),
+                    Form::Str(s) => V::str(&s),
+                })
+                .collect();
+            if style["codec"] == "dimension" {
+                values.extend([V::Number(24.), V::str("7%")]);
+            } else if style["codec"] == "line-height" {
+                values.push(V::str("7%"));
+            } else if style["codec"] == "u16" {
+                values.push(V::Number(500.));
+            }
+            (id, format!("style.{name}"), values)
+        })
+        .collect()
+}
+
 /// The source forms of each node kind; an admitted kind without one is a failure. A
 /// case is labelled by the kind its target compiles to.
 fn tags(kind: NodeType) -> &'static [&'static str] {
@@ -107,6 +138,7 @@ fn tags(kind: NodeType) -> &'static [&'static str] {
         "View" => &["view"],
         "Text" => &["text \"label\""],
         "ScrollView" => &["scroll"],
+        "List" => &["list"],
         "Pressable" => &["link"],
         "Control" => &[
             "button \"Go\"",
@@ -123,7 +155,7 @@ fn content(kind: NodeType) -> &'static str {
     match kind.name() {
         "View" => "text \"inner\"",
         "Pressable" => "text \"Go\"",
-        "ScrollView" => "view height=120",
+        "ScrollView" | "List" => "view height=120",
         _ => "",
     }
 }
@@ -332,7 +364,7 @@ fn source(
     // A scroll child is bounded unless its own height is the declaration.
     let bound = match &property.site {
         Site::Attribute(a) if a == "height" => "",
-        _ if kind == NodeType::ScrollView => " height=40",
+        _ if matches!(kind, NodeType::ScrollView | NodeType::List) => " height=40",
         _ => "",
     };
     s += &format!("{pad}{tag}{bound}{declaration}{paired} testId=\"target\"\n");
@@ -370,7 +402,7 @@ fn cases(kinds: &[NodeType], properties: &[Property]) -> Vec<Case> {
                     for parent in 0..PARENTS.len() {
                         let bare = matches!(property.site, Site::Bare);
                         let mut ports = vec!["port"];
-                        if kind == NodeType::ScrollView {
+                        if matches!(kind, NodeType::ScrollView | NodeType::List) {
                             ports.push("target");
                         }
                         // The static form under every box and size; the computed form
@@ -430,7 +462,7 @@ fn class(outcome: &generated::Outcome) -> usize {
 
 /// The matrix's cases on the default catalogue: equal, within the unit, and differing
 /// (each differing case a row of the work list).
-const MATRIX: (usize, usize, usize) = (7422, 59542, 3694);
+const MATRIX: (usize, usize, usize) = (9519, 66030, 3694);
 
 #[test]
 fn every_admitted_property_on_every_node_kind_and_parent_matches_the_current_engine() {
@@ -522,9 +554,13 @@ fn every_admitted_property_on_every_node_kind_and_parent_matches_the_current_eng
     }
     let mut grid = BTreeMap::<(String, &str), [usize; 6]>::new();
     let mut compiled: BTreeMap<String, usize> = BTreeMap::new();
+    let mut lists = [0usize; 5];
     for (i, kind, outcome, _) in results {
         let case = &all[i];
         let c = class(&outcome);
+        if kind == "List" {
+            lists[c] += 1;
+        }
         // A shape equal on main still runs: its frames agree, or the work list names it.
         if c <= 2 {
             if let Some(mask) = expected.get_mut(case.witness.as_str()) {
@@ -553,6 +589,10 @@ fn every_admitted_property_on_every_node_kind_and_parent_matches_the_current_eng
     for ((property, parent), [e, unit, d, r, u, no]) in &grid {
         println!("{property}\t{parent}\t{e}\t{unit}\t{d}\t{r}\t{u}\t{no}");
     }
+    let [exact, unit, differs, refused, uncompiled] = lists;
+    println!("compiled list cases: {exact} exact, {unit} within a unit, {refused} refused, {differs} differing");
+    assert_eq!(exact + unit + refused, 12_420);
+    assert_eq!((differs, uncompiled), (0, 0));
     for ((field, _), counts) in &grid {
         if field == "style.box_shadow" {
             assert_eq!(&counts[..3], &[0; 3]);

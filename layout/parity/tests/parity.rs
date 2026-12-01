@@ -4,6 +4,8 @@
 mod admission;
 #[path = "suite/agreements.rs"]
 mod agreements;
+#[path = "suite/anonymous_extent.rs"]
+mod anonymous_extent;
 #[path = "suite/attribution.rs"]
 mod attribution;
 #[path = "suite/attribution_checks.rs"]
@@ -12,6 +14,8 @@ mod attribution_checks;
 mod buttons;
 #[path = "suite/census.rs"]
 mod census;
+#[path = "suite/clamp_contexts.rs"]
+mod clamp_contexts;
 #[path = "suite/clamp_evidence.rs"]
 mod clamp_evidence;
 #[path = "suite/clamp_verdicts.rs"]
@@ -44,6 +48,8 @@ mod invocations;
 mod offset_extent;
 #[path = "suite/paint.rs"]
 mod paint;
+#[path = "suite/replaced_inputs.rs"]
+mod replaced_inputs;
 #[path = "suite/scroll_size.rs"]
 mod scroll_size;
 #[path = "suite/sticky.rs"]
@@ -52,6 +58,8 @@ mod sticky;
 mod style;
 #[path = "suite/style_census.rs"]
 mod style_census;
+#[path = "suite/superseded.rs"]
+mod superseded;
 #[path = "suite/word_extent.rs"]
 mod word_extent;
 #[path = "suite/wrapper.rs"]
@@ -112,6 +120,7 @@ struct Case {
     fractional_font_metrics: bool,
     inherit_button_font: bool,
     recording_clamp: bool,
+    input_encoding: replaced_inputs::Encoding,
     disabled_paragraph_limit: Option<u32>,
     scroll_sizes: bool,
     raw_content: Vec<u32>,
@@ -141,6 +150,7 @@ impl Default for Case {
             fractional_font_metrics: false,
             inherit_button_font: false,
             recording_clamp: false,
+            input_encoding: Default::default(),
             disabled_paragraph_limit: None,
             scroll_sizes: false,
             raw_content: vec![],
@@ -319,12 +329,14 @@ fn check(stride: usize, refresh: bool) {
     let mut contexts: BTreeMap<String, [usize; 8]> = BTreeMap::new();
     let departures = departures::Departures::load();
     let attributed = attribution::load();
+    let measurements = superseded::Ledger::load();
     let mut fixture_geometry = fixture_geometry::load();
     let fixture_controls = corpus::fixture_controls();
     let mut clamp_rows = clamp_verdicts::load();
     let mut replay = generated::Replay::default();
     let mut stale_clamps = Vec::new();
     let mut solver_layouts = 0;
+    let (mut source_turns, mut source_layouts) = (0, 0);
     let (mut reference_layouts, mut reference_boxes) = (0, 0);
     let mut agreements = 0;
     let mut unattributed = Vec::new();
@@ -349,6 +361,7 @@ fn check(stride: usize, refresh: bool) {
                     (family, *seed, *rounds, *baseline),
                     stride == 1,
                     row.as_ref(),
+                    measurements.for_document(&entry.id),
                 );
                 if let Err(why) =
                     clamp_verdicts::verify(&entry.id, world.clamp_verdict.as_ref(), row.as_ref())
@@ -358,6 +371,8 @@ fn check(stride: usize, refresh: bool) {
                 solver_layouts += world.layouts;
                 reference_layouts += world.reference_layouts;
                 reference_boxes += world.reference_boxes;
+                source_turns += world.source_turns;
+                source_layouts += world.source_layouts;
                 assert!(
                     world.most_layouts_per_turn <= 1,
                     "{}: repeated turn layout",
@@ -517,6 +532,7 @@ fn check(stride: usize, refresh: bool) {
             write!(line, "\trecording-only-turns={recording_turns}").unwrap();
         }
         println!("{line}");
+        measurements.append(&entry.id, &mut line);
         write!(line, "\tfields={}", fields.encode()).unwrap();
         if refresh {
             writeln!(new_rows, "{line}").unwrap();
@@ -537,6 +553,7 @@ fn check(stride: usize, refresh: bool) {
     }
     assert!(lost_fields.is_empty(), "{}", lost_fields.join("\n"));
     assert!(stale_clamps.is_empty(), "{}", stale_clamps.join("\n"));
+    println!("{source_layouts} additional source layouts to protect {source_turns} retained turns");
     println!("{solver_layouts} generated solver layouts in {turns} turns; {reference_layouts} recording layouts projecting {reference_boxes} boxes");
     for (rule, outcomes) in &rules {
         println!("adapter rule {rule}: {outcomes:?}");
@@ -578,9 +595,9 @@ fn check(stride: usize, refresh: bool) {
         unattributed.join("\n")
     );
     let (acceptance_floor, workload) = if stride == 1 {
-        (75_977, (106_126, 115_969, 70_415, 1_045_523))
+        (76_001, (106_134, 115_969, 70_547, 1_047_529))
     } else {
-        (3_633, (5_463, 5_804, 3_385, 49_929))
+        (3_633, (5_463, 5_804, 3_387, 49_916))
     };
     assert_eq!(
         (solver_layouts, turns, reference_layouts, reference_boxes),

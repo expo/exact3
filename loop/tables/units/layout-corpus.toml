@@ -12,6 +12,7 @@ paths = [
     "layout/corpus",
     "layout/flex",
     "layout/grid",
+    "layout/parity/replaced-clamp-contexts.tsv",
     "layout/parity/tests/suite/effects.rs",
     "layout/unit",
     "text/engine",

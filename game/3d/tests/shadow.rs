@@ -1,8 +1,7 @@
 //! The sun's shadows (LLP 1183.007 L3, laws 6 and 9), and what a pose's scale
 //! does to a solid: drawn on this machine's adapter, read from the float scene.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
-mod stage;
+use crate::stage;
 
 use exact_game_3d::{Shadows, Solids, SolidsFault};
 use exact_game_core::math::Vec3;

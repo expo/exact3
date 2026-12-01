@@ -6,6 +6,7 @@ use exact_kernel::{
     AlignItems, Dimension, Display, FlexDirection, JustifyContent, Kernel, NodeType, Offer, Op,
     Overflow, PositionType, PropId, StyleId, StyleProps,
 };
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Comparison {
@@ -49,6 +50,8 @@ pub struct Reading {
     pub layouts: usize,
     pub reference_layouts: usize,
     pub reference_boxes: usize,
+    pub source_layouts: usize,
+    pub source_turns: usize,
     pub most_layouts_per_turn: usize,
     pub digest: Digest,
     pub columns: column_census::Uses,
@@ -66,6 +69,7 @@ struct Publication {
 #[derive(Default)]
 pub struct Replay {
     seed: Option<(String, u64)>,
+    encoding: super::replaced_inputs::Source,
     publications: std::collections::HashMap<Vec<Node>, Publication>,
 }
 
@@ -75,16 +79,45 @@ impl Replay {
         world: (&str, u64, usize, bool),
         observe_columns: bool,
         stored: Option<&clamp_verdicts::Row>,
+        measurements: Option<&BTreeMap<usize, Vec<super::superseded::Measurement>>>,
     ) -> Reading {
         let inputs = self.start(world);
-        judge(self, inputs, observe_columns, stored)
+        let mut source_fields = BTreeMap::new();
+        let mut source_layouts = 0;
+        if self.encoding.has_held_turns() {
+            let (family, seed, rounds, baseline) = world;
+            walk_source(family, seed, rounds, baseline, |turn, case, expected| {
+                if case.input_encoding == super::replaced_inputs::Encoding::Kernel {
+                    let frames = self
+                        .publication(case)
+                        .frames
+                        .as_ref()
+                        .expect("held source layout");
+                    let mut fields = super::agreements::Fields::default();
+                    engine::compare_fields(case, &expected(), frames, 0., &mut fields);
+                    source_fields.insert(turn, fields);
+                    source_layouts += case.layout_starts.get();
+                }
+            });
+        }
+        judge(
+            self,
+            inputs,
+            observe_columns,
+            stored,
+            measurements,
+            source_fields,
+            source_layouts,
+        )
     }
 
     pub fn controls(&mut self, world: (&str, u64, usize, bool)) -> Option<clamp_verdicts::Row> {
         let mut evidence = clamp_verdicts::Turns::default();
         let inputs = self.start(world);
-        walk_world(inputs, |turn, k, case, _| {
-            if !case.recording_clamp {
+        walk_world(inputs, self.encoding, |turn, k, case, _| {
+            if case.input_encoding == super::replaced_inputs::Encoding::Kernel
+                || !case.recording_clamp
+            {
                 return;
             }
             let publication = self.publication(&case);
@@ -105,11 +138,14 @@ impl Replay {
 
     fn start(&mut self, world: (&str, u64, usize, bool)) -> ProofCounts {
         let (family, seed, rounds, baseline) = world;
-        if !self
-            .seed
-            .as_ref()
-            .is_some_and(|(f, n)| f == family && *n == seed)
+        let encoding = super::replaced_inputs::world(family, seed, baseline);
+        if self.encoding != encoding
+            || !self
+                .seed
+                .as_ref()
+                .is_some_and(|(f, n)| f == family && *n == seed)
         {
+            self.encoding = encoding;
             self.publications.clear();
             self.seed = Some((family.into(), seed));
         }
@@ -176,6 +212,7 @@ fn walk_world(
         first,
         rounds,
     }: ProofCounts,
+    encoding: super::replaced_inputs::Source,
     mut visit: impl FnMut(usize, &Kernel, Case, bool),
 ) {
     let mut k = Kernel::with_monospace();
@@ -190,7 +227,7 @@ fn walk_world(
             k.apply(0, applied as u64, batch).unwrap();
             applied += 1;
         }
-        visit(turn, &k, kernel_case(&k), changed);
+        visit(turn, &k, encoding.at(turn).apply(kernel_case(&k)), changed);
     }
 }
 
@@ -205,7 +242,7 @@ pub fn walk_to(
     visit: impl FnOnce(&Case),
 ) {
     let kernel = kernel_at((family, seed, rounds, baseline), turn);
-    visit(&kernel_case(&kernel));
+    visit(&super::replaced_inputs::Encoding::Web.apply(kernel_case(&kernel)));
 }
 
 pub(super) fn kernel_at(world: (&str, u64, usize, bool), turn: usize) -> Kernel {
@@ -238,6 +275,22 @@ pub fn walk(
 ) {
     walk_world(
         inputs(family, seed, rounds, baseline),
+        Default::default(),
+        |turn, k, case, _| visit(turn, &case, &|| kernel_frames(k, &case.nodes)),
+    );
+}
+
+/// Visit the retained source when independently checking its protected fields.
+pub(super) fn walk_source(
+    family: &str,
+    seed: u64,
+    rounds: usize,
+    baseline: bool,
+    mut visit: impl FnMut(usize, &Case, &dyn Fn() -> super::Expected),
+) {
+    walk_world(
+        inputs(family, seed, rounds, baseline),
+        super::replaced_inputs::world(family, seed, baseline),
         |turn, k, case, _| visit(turn, &case, &|| kernel_frames(k, &case.nodes)),
     );
 }
@@ -322,8 +375,8 @@ pub(super) fn document_case() -> Case {
     }
 }
 
-fn kernel_case(k: &Kernel) -> Case {
-    let mut case = document_case();
+pub(super) fn kernel_case(k: &Kernel) -> Case {
+    let mut case = super::replaced_inputs::Encoding::Kernel.apply(document_case());
     let mut stack = vec![1];
     while let Some(id) = stack.pop() {
         let n = k.node(id).unwrap();
@@ -369,9 +422,14 @@ fn judge(
     inputs: ProofCounts,
     observe_columns: bool,
     stored: Option<&clamp_verdicts::Row>,
+    measurements: Option<&BTreeMap<usize, Vec<super::superseded::Measurement>>>,
+    mut source_fields: BTreeMap<usize, super::agreements::Fields>,
+    source_layouts: usize,
 ) -> Reading {
+    let source_turns = source_fields.len();
     let mut fields = super::agreements::Turns::default();
     let mut evidence = clamp_verdicts::Turns::default();
+    let mut first_pending = None;
     let mut first_missing = None;
     let mut first_partial = None;
     let mut first_unit = None;
@@ -392,7 +450,7 @@ fn judge(
     let mut styles = style_census::Uses::default();
     let mut style_reader = style_census::Reader::default();
     let mut reference = None;
-    walk_world(inputs, |turn, k, case, changed| {
+    walk_world(inputs, Default::default(), |turn, k, case, changed| {
         if changed {
             reference = None;
         }
@@ -404,20 +462,46 @@ fn judge(
         if turn == 0 {
             context = engine::context(&case).to_string();
         }
-        let publication = replay.publication(&case);
+        let retained = source_fields.remove(&turn);
         let mut agreeing = super::agreements::Fields::default();
+        let mut expected = || {
+            reference_layouts += 1;
+            reference_boxes += case.nodes.len();
+            kernel_frames(k, &case.nodes)
+        };
+        let publication = replay.publication(&case);
         let result = match &publication.frames {
-            Ok(frames) => {
-                let expected = reference.get_or_insert_with(|| {
-                    reference_layouts += 1;
-                    reference_boxes += case.nodes.len();
-                    kernel_frames(k, &case.nodes)
-                });
-                engine::compare_fields(&case, expected, frames, 0., &mut agreeing)
-            }
+            Ok(frames) => engine::compare_fields(
+                &case,
+                reference.get_or_insert_with(&mut expected),
+                frames,
+                0.,
+                &mut agreeing,
+            ),
             Err(outcome) => outcome.clone(),
         };
-        fields.push(turn, agreeing);
+        if let Some(rows) = measurements.and_then(|m| m.get(&turn)) {
+            assert!(
+                retained.is_none(),
+                "a held source turn cannot be superseded"
+            );
+            super::superseded::enforce(
+                turn,
+                &case,
+                reference
+                    .as_ref()
+                    .expect("protected turn lost its recording"),
+                publication
+                    .frames
+                    .as_ref()
+                    .expect("protected turn lost its layout"),
+                &mut agreeing,
+                rows,
+            )
+            .expect("protected publication must agree with its pinned reading");
+        }
+        let held = retained.is_some();
+        fields.push(turn, retained.unwrap_or(agreeing));
         let recording_only = publication.observe(
             &mut evidence,
             clamp_verdicts::Source::Stored(stored),
@@ -425,6 +509,16 @@ fn judge(
             &case,
             &result,
         );
+        if held && first_difference.is_none() {
+            if let Outcome::Unsupported(reason) = &result {
+                first_pending.get_or_insert_with(|| {
+                    (
+                        engine::context(&case).to_owned(),
+                        Outcome::Unsupported(format!("turn {turn} product input: {reason}")),
+                    )
+                });
+            }
+        }
         layouts += case.layout_starts.get();
         most_layouts_per_turn = most_layouts_per_turn.max(case.layout_starts.get());
         recording_turns += usize::from(recording_only);
@@ -480,6 +574,7 @@ fn judge(
         }
     });
     let (context, outcome) = first_difference
+        .or(first_pending)
         .or(first_missing)
         .or(first_partial)
         .or(first_unit)
@@ -505,6 +600,8 @@ fn judge(
         most_layouts_per_turn,
         reference_layouts,
         reference_boxes,
+        source_turns,
+        source_layouts,
         digest,
         columns,
         styles,
@@ -853,6 +950,23 @@ fn generated_hidden_subtree_keeps_zero_geometry_at_its_parent_origin() {
     assert_eq!(
         evaluate(&case),
         Outcome::Differs("#3 content-width expected 1 got 0".into())
+    );
+}
+
+#[test]
+fn a_later_difference_outranks_a_held_turn_refusal() {
+    // Limit this generated document to the refusal at turn 2, then include turn 3.
+    let replay = |rounds| {
+        Replay::default()
+            .run(("random", 0x2d, rounds, true), false, None, None)
+            .outcome
+    };
+    assert!(
+        matches!(replay(2), Outcome::Unsupported(why) if why.starts_with("turn 2 product input:"))
+    );
+    assert_eq!(
+        replay(3),
+        Outcome::Differs("turn 3 #3 height expected 349.52001953125 got 378.328125".into())
     );
 }
 

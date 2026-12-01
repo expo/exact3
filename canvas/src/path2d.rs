@@ -17,6 +17,7 @@
 use crate::context::{throw, CanvasWindingRule, Context2d, DomException};
 use crate::geom::{self, Matrix, Radius, Seg};
 use crate::list::Op;
+use crate::outline::Outline;
 use std::sync::Mutex;
 
 /// One segment, in the path's coordinates.
@@ -34,12 +35,15 @@ struct PathData {
     segs: Vec<PathSeg>,
     /// The current subpath's start and last point.
     subpath: Option<((f64, f64), (f64, f64))>,
+    /// The path as its author wrote it, for a dashed stroke's one question.
+    outline: Outline,
 }
 
 impl PathData {
     fn move_to(&mut self, x: f64, y: f64) {
         self.segs.push(PathSeg::Move(x, y));
         self.subpath = Some(((x, y), (x, y)));
+        self.outline.move_to(x, y);
     }
 
     fn line_to(&mut self, x: f64, y: f64) {
@@ -47,6 +51,7 @@ impl PathData {
             Some(sp) => {
                 sp.1 = (x, y);
                 self.segs.push(PathSeg::Line(x, y));
+                self.outline.line_to(x, y);
             }
             None => self.move_to(x, y),
         }
@@ -70,6 +75,7 @@ impl PathData {
                 Seg::Line(x, y) => self.line_to(x, y),
                 Seg::Cubic(a, b, c, d, x, y) => {
                     self.segs.push(PathSeg::Cubic(a, b, c, d, x, y));
+                    self.outline.other();
                     self.last((x, y));
                 }
             }
@@ -80,18 +86,21 @@ impl PathData {
         if let Some((start, _)) = self.subpath {
             self.subpath = Some((start, start));
             self.segs.push(PathSeg::Close);
+            self.outline.close();
         }
     }
 
     fn quad(&mut self, cx: f64, cy: f64, x: f64, y: f64) {
         self.ensure(cx, cy);
         self.segs.push(PathSeg::Quad(cx, cy, x, y));
+        self.outline.other();
         self.last((x, y));
     }
 
     fn cubic(&mut self, a: f64, b: f64, c: f64, d: f64, x: f64, y: f64) {
         self.ensure(a, b);
         self.segs.push(PathSeg::Cubic(a, b, c, d, x, y));
+        self.outline.other();
         self.last((x, y));
     }
 
@@ -162,8 +171,15 @@ impl Path2d {
         if !m.operands().iter().all(|v| v.is_finite()) {
             return throw("TypeError", "The matrix has non-finite entries.");
         }
-        let segs = path.segs();
+        let (segs, mut added) = (path.segs(), path.d().outline);
         let mut d = self.d();
+        // An empty path takes the added one's points through the matrix,
+        // in single precision as the browser maps them.
+        added.through(*m);
+        let outline = match d.outline {
+            Outline::Empty => added,
+            _ => Outline::Other,
+        };
         for s in segs {
             let t = transform(s, *m);
             match t {
@@ -179,6 +195,7 @@ impl Path2d {
                 }
             }
         }
+        d.outline = outline;
         Ok(())
     }
 
@@ -221,12 +238,14 @@ impl Path2d {
             return;
         }
         let mut d = self.d();
+        let before = d.outline;
         d.move_to(x, y);
         d.line_to(x + w, y);
         d.line_to(x + w, y + h);
         d.line_to(x, y + h);
         d.close();
         d.move_to(x, y);
+        d.outline = before.rect(x, y, w, h);
     }
 
     /// `roundRect(x, y, w, h, radii)`, with the context's rules.
@@ -377,6 +396,10 @@ impl Context2d {
                 PathSeg::Cubic(a, b, c, d, x, y) => g.op(Op::PathCubicTo, &[a, b, c, d, x, y]),
                 PathSeg::Close => g.op(Op::PathClose, &[]),
             }
+        }
+        if matches!(op, Op::StrokePath) && !g.state.dash.is_empty() && path.d().outline.rectangle()
+        {
+            g.op(Op::AxisRectangle, &[1.0]);
         }
         g.op(op, operands);
     }

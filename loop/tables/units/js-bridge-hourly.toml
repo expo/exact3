@@ -1,8 +1,0 @@
-check = "cargo test -p exact-js-bridge"
-
-gate = false
-
-package = "exact-js-bridge"
-paths = ["js/AUTHORING.md", "js/builtins/platform", "js/compile", "js/syntax", "js/vm-api", "js/vm", "js/builtins/core", "js/value", "plan", "num", "js/bench"]
-
-reason = "The full bridge suite includes a scaled cursor check and a check of direct normal codec dependencies."

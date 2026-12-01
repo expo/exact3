@@ -647,3 +647,61 @@ fn a_font_relative_spacing_follows_a_later_font() {
     let spacing: Vec<f64> = font.operands().skip(7).take(2).collect();
     assert_eq!(spacing, [20.0, 10.0], "1em and 1ex of a 20px font");
 }
+
+/// A dashed stroke carries whether its path is, as its author wrote it, one
+/// closed rectangle along the axes (LLP 1187 D5). The shared case's strokes
+/// in order: `Some(0.0)` marks the current path, `Some(1.0)` a `Path2D`,
+/// `None` is no mark. Each answer is the browser's, read at Chrome for
+/// Testing 156.0.8078.4: its seam corner is drawn where a stroke is marked
+/// and not where it is not. The TypeScript recorder writes the same lists.
+#[test]
+fn a_dashed_stroke_records_the_rectangle_its_author_wrote() {
+    use exact_canvas::list::Op;
+
+    let name = "a dashed stroke says whether its author wrote a rectangle along the axes";
+    let cases = rust_lists(include_str!("cases.txt"));
+    let (_, lists) = cases.iter().find(|(n, _)| n == name).expect("the case");
+    let mut marked = Vec::new();
+    for bytes in lists {
+        let records = list::records(bytes).unwrap();
+        for (i, record) in records.iter().enumerate() {
+            if matches!(record.op, Op::Stroke | Op::StrokePath) {
+                let before = i.checked_sub(1).map(|i| &records[i]);
+                let mark = before.filter(|r| r.op == Op::AxisRectangle);
+                marked.push(mark.and_then(|r| r.operands().next()));
+            }
+        }
+    }
+    let (path, own, no) = (Some(0.0), Some(1.0), None);
+    assert_eq!(
+        marked,
+        [
+            path, // rect
+            path, // rect under a quarter turn
+            path, // four lines under it, closed
+            path, // a fifth line back to the start, closed
+            no,   // the same left open
+            no,   // a side off its axis
+            path, // rect under a skew
+            path, // rect, then a translation
+            path, // then a scale
+            path, // then a reflection
+            path, // then setTransform to a translation
+            path, // then a quarter turn, no point of it on an axis
+            no,   // rect at the origin, then a half turn: (16, 0) leaves the axis
+            path, // rect away from the origin, then a half turn
+            no,   // rect, then a skew
+            path, // rect inside the save and restore of a translation
+            no,   // then the save and restore of a rotation
+            path, // rect, then a scale and its reciprocal
+            no,   // rect, then a rotation and its opposite
+            no,   // rect, then a move
+            path, // rect, then a skew that moves a corner half a unit in the
+            // last place: each product and sum rounds alone, the tie to even
+            no,  // the skew a little more
+            own, // a Path2D of four lines
+            no,  // a Path2D with a side off its axis
+            no,  // rect with no pattern
+        ]
+    );
+}

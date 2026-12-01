@@ -840,17 +840,26 @@ fn attempt(
             let mesh = named[0].is_mesh() || named[1].is_mesh();
             let (inv_a, inv_b) = (a.body.rot.inverse(), b.body.rot.inverse());
             let (pa, pb) = (a.body.p, b.body.p);
+            let full = p.count == 4 && !(swept && mesh);
+            if full {
+                r.anchors = [
+                    solver::anchors(p.points.map(|pt| pt.a), pa, inv_a),
+                    solver::anchors(p.points.map(|pt| pt.b), pb, inv_b),
+                ];
+            }
             for (i, pt) in p.points[..p.count].iter().enumerate() {
-                // A swept sphere's anchor on a mesh face is its core and
-                // radius (D2), free of the rounding of the face's clipped
-                // witness at a coarse coordinate.
-                let arms = if swept && mesh {
-                    [named[0].arm(pt.a, pa, p.n), named[1].arm(pt.b, pb, -p.n)]
-                } else {
-                    [pt.a - pa, pt.b - pb]
-                };
-                r.anchors[0][i] = inv_a.rotate(arms[0]);
-                r.anchors[1][i] = inv_b.rotate(arms[1]);
+                if !full {
+                    // A swept sphere's anchor on a mesh face is its core and
+                    // radius (D2), free of the rounding of the face's clipped
+                    // witness at a coarse coordinate.
+                    let arms = if swept && mesh {
+                        [named[0].arm(pt.a, pa, p.n), named[1].arm(pt.b, pb, -p.n)]
+                    } else {
+                        [pt.a - pa, pt.b - pb]
+                    };
+                    r.anchors[0][i] = inv_a.rotate(arms[0]);
+                    r.anchors[1][i] = inv_b.rotate(arms[1]);
+                }
                 if let Some(((m, _), (v, _))) = seed {
                     let features = &m.features[..usize::from(m.count).min(4)];
                     let found = if !mesh && features.get(i) == Some(&pt.feature) {

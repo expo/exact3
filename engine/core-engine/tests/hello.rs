@@ -463,11 +463,15 @@ fn baselines(rows: &mut serde_json::Value) -> Vec<f32> {
     typography.iter_mut().map(take).collect()
 }
 
-/// The core's baseline is on the 1/64-point grid and within one unit of the interim
-/// engine's.
+#[path = "../../core-cost/src/classes/grid.rs"]
+mod grid;
+
 fn same_baselines(interim: &[f32], core: &[f32]) -> bool {
-    let unit = |(i, c): (&f32, &f32)| (c * 64.).fract() == 0. && (c - i).abs() <= 1. / 64.;
-    interim.len() == core.len() && interim.iter().zip(core).all(unit)
+    interim.len() == core.len()
+        && interim
+            .iter()
+            .zip(core)
+            .all(|(&i, &c)| grid::coordinate(c.into(), i.into()) != grid::Class::Differs)
 }
 
 /// The comparison that first rejects the core's observations against the interim engine's,

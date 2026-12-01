@@ -171,6 +171,12 @@ impl<'a> Record<'a> {
         r
     }
 
+    pub(super) fn was_clamp_partial(&self, id: &str, turn: usize) -> bool {
+        self.members
+            .get(&(id, turn))
+            .is_some_and(|m| m.class == "line-clamp")
+    }
+
     fn member(
         &self,
         id: &'a str,

@@ -16,6 +16,37 @@ use super::{Case, Digest, Outcome};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+/// Project just the limit row with the kernel web host. Display and overflow
+/// decide whether it can be emitted and retain their own declaration positions.
+pub(super) fn web_limit(css: &str, value: &str) -> String {
+    use exact_kernel::{StyleId, StyleProps, StyleValue};
+    let mut context = StyleProps::default();
+    for (name, value) in css.split(';').filter_map(|row| row.split_once(':')) {
+        let ids: &[StyleId] = match name {
+            "display" => &[StyleId::Display],
+            "overflow" => &[StyleId::OverflowX, StyleId::OverflowY],
+            "overflow-x" => &[StyleId::OverflowX],
+            "overflow-y" => &[StyleId::OverflowY],
+            _ => continue,
+        };
+        for &id in ids {
+            context
+                .set_dynamic(id, &StyleValue::Text(value.into()))
+                .unwrap();
+        }
+    }
+    let mut row = StyleProps::default();
+    row.display = context.display;
+    row.overflow_x = context.overflow_x;
+    row.overflow_y = context.overflow_y;
+    row.set_dynamic(
+        StyleId::LineClamp,
+        &StyleValue::Number(value.parse().unwrap()),
+    )
+    .unwrap();
+    exact_web::css::css_text(&row, &[]).0
+}
+
 /// The authored root is the page body's only child. The browser viewport
 /// supplies the offer. Margins place an in-flow root, its insets are
 /// ignored, and a static root contains its absolute descendants.
@@ -112,7 +143,7 @@ pub(super) fn page_with_advance(case: &Case, relative_root: bool, advance: f64) 
             style.push_str("position:relative;top:auto;right:auto;bottom:auto;left:auto;");
             // The root is its own formatting context: no child's margin
             // collapses through it (the web's root element is one too).
-            if matches!(declared_display(&node.css), "block") {
+            if declared_display(&style) == "block" {
                 style.push_str("display:flow-root;");
             }
         }
@@ -156,7 +187,8 @@ pub(super) fn page_with_advance(case: &Case, relative_root: bool, advance: f64) 
 /// A box's declared display, `block` when it declares none.
 fn declared_display(css: &str) -> &str {
     css.split(';')
-        .find_map(|d| d.strip_prefix("display:"))
+        .filter_map(|d| d.strip_prefix("display:"))
+        .next_back()
         .unwrap_or("block")
 }
 
@@ -187,7 +219,7 @@ impl Reading {
         }
     }
 
-    fn parse(name: &str) -> Option<Self> {
+    pub(super) fn parse(name: &str) -> Option<Self> {
         match name {
             "exact" => Some(Self::Exact),
             _ if name.starts_with("border-minimum@") => name

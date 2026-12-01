@@ -26,3 +26,8 @@ pub extern "C" fn physics_game_digest() -> u64 {
 pub extern "C" fn physics_obstacle_digest() -> u64 {
     scene::obstacles::digest::<false>()
 }
+
+#[no_mangle]
+pub extern "C" fn physics_packs_digest() -> u64 {
+    scene::packs::digest()
+}

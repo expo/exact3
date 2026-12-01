@@ -240,7 +240,7 @@ fn run_solve_pass(
                 *solver_visits += rows[i].width();
             }
             if g.lanes {
-                lanes::solve(&mut packs[g.pack as usize], vels, c, h, relax);
+                lanes::solve(&mut packs[g.pack as usize], vels, &c, h, relax);
             } else {
                 let i = g.rows[0];
                 load_ends(rows[i].ids, vels, b);
@@ -838,7 +838,7 @@ impl SolverScratch {
                     if solve {
                         visit!(g, rows);
                         if g.lanes {
-                            lanes::solve(&mut packs[p], vels, c, h, true);
+                            lanes::solve(&mut packs[p], vels, &c, h, true);
                         } else {
                             load_ends(rows[i].ids, vels, b);
                             rows[i].solve_inner(b, c, h, true);

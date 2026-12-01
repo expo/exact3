@@ -12,6 +12,7 @@ publish = false
 [dev-dependencies]
 exact-canvas = { path = "../../canvas" }
 exact-canvas-painter = { path = ".." }
+exact-canvas-painter-dash = { path = "../dash" }
 exact-gpu-painter = { path = "../../gpu/painter" }
 exact-gpu-device = { path = "../../gpu/device" }
 exact-gpu-bake = { path = "../../gpu/bake" }
@@ -34,4 +35,7 @@ debug = 1
 opt-level = 3
 
 [profile.dev.package.exact-canvas-painter]
+opt-level = 0
+
+[profile.dev.package.exact-canvas-painter-dash]
 opt-level = 0

@@ -185,7 +185,10 @@ const PHOTO = { width: 4, height: 4, pixels: [
 ] };
 /** The third, `pair`: 2 x 2 opaque black and white, so its texels share an alpha. */
 const PAIR = { width: 2, height: 2, pixels: [0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255] };
-const cases = programs(process.argv.includes("--thin"));
+const dash = process.argv.indexOf("--dash-page");
+const family = dash < 0 ? null : await import("./dash-family.mjs");
+const page = dash < 0 ? null : Number(process.argv[dash + 1]);
+const cases = family ? family.dashPage(page) : programs(process.argv.includes("--thin"));
 // Each call to `flush()` ends a callback; the lists between are one batch.
 const record = (p3, body, selected = null, mode = "draw") => {
   const ctx = new Recorder();
@@ -248,7 +251,7 @@ try {
       seed: seed === undefined ? null : { lists: record(p3, seed), shapes: isolated(seed), shadows: shadowed(seed) },
     };
   });
-  console.log(JSON.stringify({ size: SIZE, version: VERSION, rows }));
+  console.log(JSON.stringify({ size: SIZE, version: VERSION, dashPages: family?.dashPages, rows }));
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

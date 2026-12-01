@@ -10,6 +10,7 @@ macro_rules! fields {
     ($($field:ident => $name:literal),+ $(,)?) => {
         #[derive(Clone, Copy, PartialEq, Eq)]
         pub enum Field { $($field),+ }
+        const ALL: &[Field] = &[$(Field::$field),+];
         const NAMES: &[&str] = &[$($name),+];
     };
 }
@@ -76,6 +77,10 @@ fn the_ledger_field_order_is_append_only() {
 }
 
 impl Field {
+    pub(super) fn named(name: &str) -> Option<Self> {
+        ALL.iter().copied().find(|f| f.name() == name)
+    }
+
     pub fn name(self) -> &'static str {
         NAMES[self as usize]
     }
@@ -117,6 +122,12 @@ impl Fields {
         *self.0.entry((id, index)).or_default() |= field.mask() << UNIT_SHIFT;
     }
 
+    pub(super) fn protected(&self, id: u32, index: usize, field: Field) -> bool {
+        self.0
+            .get(&(id, index))
+            .is_some_and(|mask| mask & (field.mask() | (field.mask() << UNIT_SHIFT)) != 0)
+    }
+
     pub fn contains(&self, id: u32, index: usize, field: &str) -> bool {
         NAMES
             .iter()
@@ -126,6 +137,20 @@ impl Fields {
                     .get(&(id, index))
                     .is_some_and(|mask| mask & (1 << bit) != 0)
             })
+    }
+
+    pub(super) fn lost_to(&self, current: &Fields) -> Vec<(u32, usize, &'static str)> {
+        let mut lost = Vec::new();
+        for (&(node, record), &mask) in &self.0 {
+            let got = current.0.get(&(node, record)).copied().unwrap_or_default();
+            let missing = mask & !(got | (got << UNIT_SHIFT));
+            for (bit, &name) in NAMES.iter().enumerate() {
+                if missing & ((1u128 << bit) | (1u128 << (bit + UNIT_SHIFT as usize))) != 0 {
+                    lost.push((node, record, name));
+                }
+            }
+        }
+        lost
     }
 
     /// A supplementary rectangle has its own identity when its source or
@@ -152,6 +177,61 @@ impl Fields {
                 }
             }
         }
+    }
+}
+
+/// The ledger repeats a field mask until the next recorded turn. A sparse
+/// measurement check only needs to decode the masks of its measured boxes.
+pub(super) struct RecordedRuns<'a> {
+    last: Option<usize>,
+    runs: Vec<(usize, &'a str)>,
+}
+
+fn recorded_runs(text: &str) -> (Option<usize>, impl Iterator<Item = (usize, &str)>) {
+    let (body, last) = text.rsplit_once('@').map_or((text, None), |(runs, end)| {
+        (runs, Some(end.parse().unwrap()))
+    });
+    let runs = body.split('|').filter(|r| !r.is_empty()).map(|r| {
+        let (turn, fields) = r.split_once(',').unwrap_or((r, ""));
+        (turn.parse().unwrap(), fields)
+    });
+    (last, runs)
+}
+
+impl<'a> RecordedRuns<'a> {
+    pub(super) fn read(text: &'a str) -> Self {
+        let (last, runs) = recorded_runs(text);
+        Self {
+            last,
+            runs: runs.collect(),
+        }
+    }
+
+    pub(super) fn protects(&self, turn: usize, id: u32, record: usize, field: Field) -> bool {
+        let Some(at) = self
+            .runs
+            .partition_point(|(start, _)| *start <= turn)
+            .checked_sub(1)
+        else {
+            return false;
+        };
+        if self.last.is_some_and(|last| turn > last) {
+            return false;
+        }
+        let key = if record == 0 {
+            id.to_string()
+        } else {
+            format!("{id}.{record}")
+        };
+        self.runs[at]
+            .1
+            .split(',')
+            .filter_map(|s| s.split_once('='))
+            .find(|(k, _)| *k == key)
+            .is_some_and(|(_, mask)| {
+                let mask = u128::from_str_radix(mask, 16).unwrap();
+                mask & (field.mask() | (field.mask() << UNIT_SHIFT)) != 0
+            })
     }
 }
 
@@ -190,19 +270,15 @@ impl Turns {
         text
     }
 
-    fn decode(text: &str) -> Self {
-        let (text, last) = text.rsplit_once('@').map_or((text, None), |(runs, end)| {
-            (runs, Some(end.parse().unwrap()))
-        });
+    pub(super) fn decode(text: &str) -> Self {
+        let (last, runs) = recorded_runs(text);
         Self {
             last,
-            changes: text
-                .split('|')
-                .filter(|record| !record.is_empty())
-                .map(|record| {
-                    let mut entries = record.split(',');
-                    let turn = entries.next().unwrap().parse().unwrap();
-                    let fields = entries
+            changes: runs
+                .map(|(turn, nodes)| {
+                    let fields = nodes
+                        .split(',')
+                        .filter(|s| !s.is_empty())
                         .map(|entry| {
                             let (key, mask) = entry.split_once('=').unwrap();
                             let (id, index) = key.split_once('.').unwrap_or((key, "0"));
@@ -218,7 +294,7 @@ impl Turns {
         }
     }
 
-    fn at(&self, turn: usize) -> Option<&Fields> {
+    pub(super) fn at(&self, turn: usize) -> Option<&Fields> {
         if self.last.is_some_and(|last| turn > last) {
             return None;
         }
@@ -299,6 +375,18 @@ impl<'a> Judge<'a> {
             fields,
             difference: None,
             unit: None,
+        }
+    }
+
+    pub fn captured(&mut self, id: u32, index: usize, field: Field, want: f64, got: Option<f64>) {
+        let expected = scroll_size::count(want);
+        if got.map(scroll_size::count) == Some(expected) {
+            self.fields.keep(id, index, field);
+        } else {
+            self.difference.get_or_insert_with(|| {
+                let value = got.map_or_else(|| "absent".into(), |v| v.to_string());
+                format!("#{id} {field} expected {want} got {value}")
+            });
         }
     }
 
@@ -394,7 +482,9 @@ pub fn row_losses(old: &str, new: &str) -> Vec<String> {
         return vec![format!("previous field row lost: {id}")];
     };
     assert_eq!(new.split_once('\t').unwrap().0, id);
-    Turns::losses(id, recorded, current)
+    let mut lost = Turns::losses(id, recorded, current);
+    lost.extend(super::superseded::continuity(old, new, recorded));
+    lost
 }
 
 #[test]
@@ -414,6 +504,20 @@ fn a_field_lost_on_an_intermediate_turn_refuses_refresh() {
 
 #[test]
 fn a_missing_first_or_last_turn_loses_its_fields_by_name() {
+    let encoded = "3,2=4|6,2.1=40000000000000000@8";
+    let sparse = RecordedRuns::read(encoded);
+    let all = Turns::decode(encoded);
+    for turn in 0..10 {
+        for record in [0, 1] {
+            for field in [Field::Width, Field::Height] {
+                assert_eq!(
+                    sparse.protects(turn, 2, record, field),
+                    all.at(turn)
+                        .is_some_and(|fields| fields.protected(2, record, field))
+                );
+            }
+        }
+    }
     assert_eq!(
         Turns::losses("world", "3,2=4@9", "4,2=4@8"),
         ["world turn 3 #2 width", "world turn 9 #2 width"]

@@ -2,30 +2,18 @@
 //! (`engine/core-engine/tests/comparison`), in their three classes. Node identities are
 //! numbered in preorder from a subject's first frame and kept across its frames, so a row
 //! given a fresh identity differs. A coordinate is equal when its bits are; a unit
-//! difference only where the core's coordinate is on the 1/64 grid and within 1/64 of the
-//! reference's; and differing otherwise. On a unit difference the node that each control's
+//! difference only where the reference lies between two 1/64 grid points and the core
+//! reports one of them; and differing otherwise. On a unit difference the node that each control's
 //! points select is checked on both hosts. Side rows, including their text baselines and
 //! clips, are compared exactly, which is stricter than the ledgers.
 use exact_scene::{Side, Snapshot, Tables};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Class {
-    Equal,
-    Unit,
-    Differs,
-}
+mod grid;
+pub use grid::Class;
 
-/// The ledgers' rule for one coordinate, the core's against the reference's.
 pub fn coordinate(core: f32, reference: f32) -> Class {
-    let (core, reference) = (core as f64, reference as f64);
-    if core.is_finite() && core.to_bits() == reference.to_bits() {
-        Class::Equal
-    } else if (core * 64.).fract() == 0. && (core - reference).abs() <= 1. / 64. {
-        Class::Unit
-    } else {
-        Class::Differs
-    }
+    grid::coordinate(core.into(), reference.into())
 }
 
 /// One subject's node identities, raw to preorder ordinal, kept across its frames.

@@ -193,13 +193,15 @@ impl Prescribed {
                         );
                         let jump = matches!(r.kept.motion, SourceMotion::Jump { .. });
                         let (p, gate) = material(other, piece, m)?;
-                        let faces = r.faces::<SOURCE_PLANAR>(
-                            p.bound,
-                            lowest(&p, r.kept.motion, d, c.dt)?,
-                            c.slop,
+                        let faces = r.query_faces::<SOURCE_PLANAR>(
+                            exact_game_physics_sources::FaceQuery {
+                                bounds: p.bound,
+                                lowest: lowest(&p, r.kept.motion, d, c.dt)?,
+                                slop: c.slop,
+                                solid_volumes: volume,
+                            },
                             &mut attempt.budget,
                             scratch,
-                            volume,
                             |_| false,
                             |b, scratch| {
                                 if (jump || volume && matches!(m, SourceMotion::Jump { .. }))

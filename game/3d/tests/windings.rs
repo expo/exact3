@@ -7,7 +7,7 @@ use exact_game_core::math::Vec3;
 use exact_game_core::{Entity, Settings, Transform};
 use exact_gpu_device::Command;
 
-mod model_scene;
+use crate::model_scene;
 
 /// The device draws of a frame of the scene.
 fn draws(frame: &exact_gpu_device::Frame) -> usize {

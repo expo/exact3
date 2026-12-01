@@ -23,6 +23,7 @@ pub mod context;
 pub mod font;
 pub mod geom;
 pub mod list;
+mod outline;
 pub mod path2d;
 pub mod seam;
 

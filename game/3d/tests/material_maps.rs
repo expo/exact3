@@ -1,7 +1,7 @@
 //! A baked pair of triangles, one with mirrored UVs, under an orthographic camera.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
-mod integral;
+use crate::device;
+use crate::integral;
 #[path = "material_maps/scene.rs"]
 mod scene;
 #[path = "material_maps/triangle.rs"]
@@ -20,6 +20,13 @@ enum Surface {
 }
 
 fn frames(surface: Surface) -> (Frame, Frame, [Triangle; 2]) {
+    frames_recording(surface, None)
+}
+
+fn frames_recording(
+    surface: Surface,
+    record: Option<&std::path::Path>,
+) -> (Frame, Frame, [Triangle; 2]) {
     let pictures = [
         "base.png",
         "normal.png",
@@ -82,7 +89,7 @@ fn frames(surface: Surface) -> (Frame, Frame, [Triangle; 2]) {
         hz: 60,
     };
     let baked = bake(&inputs, &Memo::default(), Seeds::default()).unwrap();
-    if let Ok(dir) = std::env::var("MODEL_MAPS_RECORD") {
+    if let Some(dir) = record {
         let mut bundle = (baked.catalogue.len() as u32).to_le_bytes().to_vec();
         bundle.extend(&baked.catalogue);
         for (digest, bytes) in &baked.records {
@@ -90,7 +97,7 @@ fn frames(surface: Surface) -> (Frame, Frame, [Triangle; 2]) {
             bundle.extend((bytes.len() as u32).to_le_bytes());
             bundle.extend(bytes.iter());
         }
-        std::fs::write(std::path::Path::new(&dir).join("material-maps.bin"), bundle).unwrap();
+        std::fs::write(dir.join("material-maps.bin"), bundle).unwrap();
     }
     let (frame, steady) = scene::render(
         matches!(surface, Surface::Overridden),
@@ -218,14 +225,14 @@ fn agrees(float: &[u8], surface: Surface, triangles: &[Triangle; 2]) -> bool {
 
 #[test]
 fn five_pictures_match_the_processor() {
-    let (mut frame, _, triangles) = frames(Surface::Front);
+    let record = std::env::var_os("MODEL_MAPS_RECORD").map(std::path::PathBuf::from);
+    let (mut frame, _, triangles) = frames_recording(Surface::Front, record.as_deref());
     let images = device::draw(&mut device::device().unwrap(), std::slice::from_ref(&frame));
     assert!(
         agrees(&images[1], Surface::Front, &triangles),
         "material cells differ from the CPU reference"
     );
-    if let Ok(dir) = std::env::var("MODEL_MAPS_RECORD") {
-        let dir = std::path::Path::new(&dir);
+    if let Some(dir) = record {
         frame.commands.pop().expect("float readback");
         std::fs::write(
             dir.join("material-maps.frame"),

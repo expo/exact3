@@ -1,5 +1,5 @@
 //! Ignored native CPU readings; elapsed time is never an acceptance bound.
-mod room;
+use crate::room;
 #[test]
 #[ignore]
 fn frame_cpu() {

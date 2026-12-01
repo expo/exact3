@@ -5,7 +5,7 @@ use crate::frame::Stamp;
 use crate::gpu::Gpu;
 use crate::looks::Place;
 use crate::pixel::PixelHook;
-use crate::poses::{encode_into, Poses, Scope, ScopeKey, ViewKey, POSE_BYTES};
+use crate::poses::{Poses, Scope, ScopeKey, ViewKey};
 use crate::producer::{Changes, LookRow, Producer, Records, Registered, Registrar, Rows};
 use crate::records::{PoseUse, Store};
 use crate::shader::Shader;
@@ -718,25 +718,48 @@ impl Renderer {
         let marked = self
             .poses
             .write_entity_run(start, len as u32, breaks, |dst| {
-                for (k, (value, out)) in values
-                    .iter()
-                    .zip(dst.chunks_exact_mut(POSE_BYTES))
-                    .enumerate()
-                {
+                let poses = values.iter().map(|value| {
                     #[cfg(debug_assertions)]
                     let value = if repeat_first { &values[0] } else { value };
-                    let pose = &value.0;
-                    if notify && state.used((at + k) as u32) {
+                    &value.0
+                });
+                let mut notify_slot = |k: usize, pose: &Pose| {
+                    let slot = (at + k) as u32;
+                    if state.used(slot) {
                         let equal = state.logical[0][at + k] == *pose;
                         if breaks || !equal {
-                            state.notify(((at + k) as u32, equal), pose, slots, counters, faults);
+                            state.notify((slot, equal), pose, slots, counters, faults);
                         }
                         state.logical[0][at + k] = *pose;
                         if cfg!(debug_assertions) {
                             counters.logical_pose_writes += 1;
                         }
                     }
-                    encode_into(pose, out);
+                };
+                #[cfg(target_arch = "wasm32")]
+                {
+                    crate::poses::encode_run(values, dst);
+                    #[cfg(debug_assertions)]
+                    if repeat_first {
+                        dst.as_chunks_mut::<{ crate::poses::POSE_BYTES }>()
+                            .0
+                            .fill(crate::poses::encode(&values[0].0));
+                    }
+                    if notify {
+                        for (k, pose) in poses.enumerate() {
+                            notify_slot(k, pose);
+                        }
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                for (k, (pose, out)) in poses
+                    .zip(dst.chunks_exact_mut(crate::poses::POSE_BYTES))
+                    .enumerate()
+                {
+                    if notify {
+                        notify_slot(k, pose);
+                    }
+                    *out.first_chunk_mut().unwrap() = crate::poses::encode(pose);
                 }
             });
         self.counters.bytes_uploaded += marked;

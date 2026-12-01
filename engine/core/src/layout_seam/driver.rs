@@ -114,7 +114,7 @@ pub struct DriverStats {
 
 /// Per-session persistent layout driver. All mutations and flushes between `begin`
 /// and `commit`/`rollback` are transactional (LLP 1190 C5).
-pub trait LayoutDriver {
+pub trait LayoutDriver: core::any::Any {
     fn begin(&mut self);
     fn commit(&mut self);
     /// Undo every mutation and flush since `begin`, in work proportional to what the

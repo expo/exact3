@@ -291,7 +291,7 @@ pub struct Delivered {
     pub refused: Option<(Option<ActionsId>, ActionError)>,
 }
 
-impl<const SELECT: u8> Session<'_, true, SELECT> {
+impl<const SELECT: u16> Session<'_, true, SELECT> {
     #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub fn retained_work(&self) -> Option<String> {

@@ -1,0 +1,38 @@
+# Chrome 158.0.8127.37 ledger. Bounds are absolute differences in premultiplied RGBA8.
+# The ledger retains the first maximum in row order. For dash/06, 49 exceeds the edge allowance of 48 by one and every interior pixel matches, so its maximum is also its first failing pixel.
+# A signed witness gives painter/browser alpha and the nearest dash. Interior peaks and first failures inferred from the recorded bounds are described in the README. Braces give both values consistent with the unsigned delta.
+# Dash numbers start at one in emitted order. The location is the nearest point on the painter centreline to the pixel centre, in device pixels. A wrapped run counts once.
+# Alpha is the reference and Vulkan readback. Ideal cap alpha integrates the authored straight subpaths' transformed dots on a 1024 by 1024 grid inside this pixel.
+# A dot's shape alone determines those strokes. The circle measurement of up to 0.17 user unit of phase error applies to the circle probe, without localising each conic row's failure.
+# The last four columns are a reading against Chrome for Testing 156.0.8078.4, which gives these rows the ledger entries the pinned browser gives: the cause (README), the first pixel past the allowance, painter/browser alpha there, and both drawn at four times under the finer bounds. The four-times column has not been read at the pinned browser.
+case	comparison	worst x,y	nearest painter dash	nearest point x,y	painter alpha	ideal cap alpha	max channel delta	interior max	edge max	recorded evidence	signed witness	4x painter alpha	4x painter with 1x dash measure	authored alpha interval at peak	whole-bitmap authored RGBA error upper bound	explicit cubics / identical list bytes	curve area at peak (1x / 4x / dense measure)	cause	first failing x,y	painter/browser there	both at 4x (of 16)
+dash/00	bitmap	39,25	11 dot	38.24,27.10	183	184.91	40	15	40	coverage, interior sliver at 1x	first 29,16 [9 dot] 15/0	184	184	[184.85,184.98]	2.77	-	-	sampling	29,16	15/0	agree, edge 16
+dash/01	bitmap	33,18	6 start	33.55,19.13	176	-	22	10	22	coverage, interior sliver at 1x	first 21,19 [3 end] 10/0	177	177	[176.79,176.88]	1.37	-	-	sampling	21,19	10/0	agree, edge 12
+dash/03	bitmap	30,17	8 dot	31.20,15.14	37	36.61	27	7	27	zero-length caps, authored geometry agrees across bitmap	-	37	37	[36.48,36.61]	0.57	-	-	square dot	27,7	7/0	differ, edge 8, inside 7
+dash/06	bitmap	31,15	9 dot	32.09,16.65	175	176.11	49	0	49	coverage, edge at 1x	first 31,15 [9 dot] 175/{126,224}	176	176	[176.04,176.17]	2.09	-	-	sampling	31,15	175/126	agree, edge 15
+dash/09	bitmap	41,33	11 dot	40.39,30.77	141	140.89	43	32	43	zero-length caps, authored geometry agrees across bitmap	first 32,12 [8 dot] 32/0	141	141	[140.86,141.11]	0.68	-	-	square dot	32,12	32/0	differ, edge 8, inside 8
+dash/10	bitmap	20,23	3 start	19.31,20.69	72	-	57	0	57	coverage, edge at 1x	-	73	73	[72.92,73.18]	1.52	-	-	sampling	29,16	203/255	agree, edge 9
+dash/12	bitmap	42,33	12 dot	40.90,31.63	129	129.78	72	11	72	zero-length caps, authored geometry agrees across bitmap	interior peak 16,20 [5 dot] 11/0	130	130	[129.71,129.84]	1.13	-	-	round dot	26,12	153/205	differ, edge 19
+dash/13	bitmap	35,24	6 end	36.02,23.33	213	-	42	10	42	coverage, interior sliver at 1x	-	214	214	[214.28,214.43]	2.33	-	-	sampling	16,28	10/0	agree, edge 9
+dash/15	bitmap	30,17	8 dot	31.27,15.25	96	95.87	32	28	32	zero-length caps, authored geometry agrees across bitmap	interior peak 40,32 [11 dot] 227/255	96	96	[95.74,95.88]	0.61	-	-	square dot	27,7	12/0	differ, edge 8, inside 4
+dash-curve/ellipse-offset	bitmap	50,27	12 end	49.47,28.18	48	-	88	0	88	conic provenance missing	-	0	52	-	-	4/368	-	conic	19,16	237/186	differ, edge 28
+dash-curve/circle-wrap	bitmap	50,27	16 span	51.43,27.28	242	-	119	0	119	conic provenance missing	-	255	239	-	-	4/360	-	conic	31,10	0/65	differ, edge 23
+dash-curve/arc-to-across-segments	bitmap	18,7	10 span	18.36,6.10	163	-	45	5	45	conic provenance missing	-	171	157	-	-	2/336	-	conic	47,39	5/0	differ, edge 13, inside 3
+dash-curve/round-rect-odd	bitmap	42,52	11 span	42.49,52.44	130	-	88	0	88	conic provenance missing	-	156	130	-	-	4/512	-	conic	19,8	255/199	differ, edge 24
+dash-curve/quadratic-odd	shape 0	23,21	10 end	23.06,21.16	104	-	38	0	38	fine shape discrepancy, area 0/0	-	72	103	-	-	-	101.64/70.58/69.65	finer	30,18	52/31	agree, edge 10
+dash-curve/cubic-scaled-negative-offset	bitmap	30,39	5 span	30.76,38.52	189	-	66	23	66	curve; cause in the last columns	-	189	189	-	-	-	189.01/189.01/189.01	sampling	18,34	23/0	agree, edge 16
+dash-curve/arc-zero-length-round	bitmap	27,9	17 dot	28.98,10.20	149	-	133	0	133	conic provenance missing	-	188	150	-	-	3/312	-	conic	28,8	114/36	differ, edge 34
+dash-curve/arc-zero-length-square-scaled	bitmap	15,28	10 dot	15.89,26.47	187	-	68	2	68	conic provenance missing	-	238	187	-	-	4/424	-	conic	26,14	152/208	differ, edge 17, area -49/36
+dash-range/00	bitmap	35,10	11 span	35.54,10.29	170	-	77	0	77	conic provenance missing	-	252	170	-	-	4/352	-	conic	32,9	96/169	differ, edge 25, area 3/14
+dash-range/01	bitmap	26,31	7 span	26.29,33.11	128	-	51	1	51	curve; cause in the last columns	-	129	129	-	-	-	128.83/128.83/128.83	sampling	22,30	1/0	agree, edge 11
+dash-range/02	bitmap	16,35	14 dot	19.17,35.21	255	255.00	77	0	77	coverage, edge at 1x	-	255	255	[254.99,255.00]	0.87	-	-	sampling	16,35	255/178	agree, edge 7
+dash-range/04	bitmap	14,48	26 end	16.38,47.13	150	-	42	27	42	coverage, interior sliver at 1x	interior peak 6,48 [27 end] 228/255	150	150	[150.03,150.18]	1.35	-	-	sampling	57,43	4/0	agree, edge 14
+dash-range/05	bitmap	51,30	12 end	47.78,28.70	121	-	75	23	75	conic provenance missing	-	17	126	-	-	4/456	-	conic	25,18	23/0	differ, edge 24
+dash-range/06	shape 0	5,45	2 span	6.50,45.67	136	-	83	0	83	fine shape discrepancy, area -102/39	-	214	138	-	-	-	140.13/215.64/219.44	finer	56,12	27/48	agree, edge 12
+dash-range/07	bitmap	31,32	15 dot	30.35,33.95	135	135.75	64	13	64	zero-length caps, authored geometry agrees across bitmap	-	136	136	[135.69,135.82]	1.26	-	-	sampling	3,15	108/57	agree, edge 13
+dash-range/08	bitmap	8,45	8 span	7.48,48.42	154	-	90	0	90	coverage, edge at 1x	-	154	154	[154.37,154.38]	0.77	-	-	sampling	8,45	154/64	agree, edge 7
+dash-range/09	bitmap	29,12	10 span	30.08,12.13	148	-	29	3	29	coverage, interior sliver at 1x	interior peak 34,52 [23 start] 3/0	148	148	[148.25,148.26]	0.88	-	-	sampling	34,52	3/0	agree, edge 7
+dash-range/10	bitmap	57,43	3 span	57.92,44.85	187	-	57	3	57	conic provenance missing	-	190	187	-	-	4/440	-	conic	27,15	3/0	agree, edge 13
+dash-range/11	bitmap	12,29	5 span	11.93,32.27	205	-	60	14	60	curve; cause in the last columns	interior peak 40,44 [11 start] 241/255	204	206	-	-	-	207.60/204.81/204.41	cap notch	12,29	205/145	differ, edge 21
+dash/zero-on-round	bitmap	23,20	3 dot	21.85,18.53	96	97.07	31	7	31	zero-length caps, authored geometry agrees across bitmap	interior peak 56,35 [7 dot] 7/0	97	97	[97.02,97.13]	1.28	-	-	round dot	56,35	7/0	differ, edge 21
+dash/zero-on-square	bitmap	52,33	7 dot	53.55,35.60	229	229.10	26	26	26	coverage, interior sliver at 1x	-	229	229	[229.10,229.23]	0.55	-	-	sampling	21,16	246/255	agree, edge 8

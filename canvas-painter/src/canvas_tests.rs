@@ -245,7 +245,12 @@ fn seeded_an_operand_count_past_the_end_is_refused_before_it_is_multiplied() {
 /// well-formed one: each is drawn, read as metadata or refused by name.
 #[test]
 fn seeded_every_record_kind_is_drawn_read_or_refused_by_name() {
-    let refused = ["FillText", "StrokeText"];
+    // A pattern is refused here because this context has no dash unit.
+    let refused = [
+        "setLineDash without the dash unit",
+        "FillText",
+        "StrokeText",
+    ];
     let mut kinds = 0;
     let mut names = vec![];
     for code in 0..256 {
@@ -345,17 +350,17 @@ fn seeded_every_unbounded_operator_erases_under_a_dashed_path_whose_dashes_cover
             .iter()
             .position(|c| *c == name)
             .unwrap() as f64;
-        let list = canvas_list(
-            &[&write(&[
+        let list = Context::new([32; 2])
+            .unwrap()
+            .with_dashes(crate::dash_double::COVERS_NOTHING)
+            .translate(&[&write(&[
                 (Op::Composite, &[at]),
                 (Op::LineDash, &[0., 6.]),
                 (Op::MoveTo, &[2., 4.]),
                 (Op::LineTo, &[30., 4.]),
                 (Op::Stroke, &[]),
-            ])],
-            [32; 2],
-        )
-        .unwrap();
+            ])])
+            .unwrap();
         let check = |list: &PaintList| {
             draws(list)
                 .iter()
@@ -546,19 +551,6 @@ fn seeded_a_recording_that_would_exhaust_memory_is_refused_by_name() {
     assert_eq!(
         canvas_list(&[&w.finish()], [8; 2]).unwrap_err(),
         CanvasError::Exhausted("a gradient stop snapshot")
-    );
-    // Round dots of a huge width along a long line.
-    let dots = write(&[
-        (Op::LineCap, &[1.]),
-        (Op::LineWidth, &[1e12]),
-        (Op::LineDash, &[0., 1.]),
-        (Op::MoveTo, &[0., 0.]),
-        (Op::LineTo, &[100_000., 0.]),
-        (Op::Stroke, &[]),
-    ]);
-    assert_eq!(
-        canvas_list(&[&dots], [8; 2]).unwrap_err(),
-        CanvasError::Exhausted("a dashed stroke outline")
     );
     // Curves that never flatten, filled again after each new one.
     let mut w = Writer::new();

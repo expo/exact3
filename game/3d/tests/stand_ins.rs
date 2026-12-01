@@ -11,8 +11,8 @@ use exact_game_core::*;
 use exact_game_post::Post;
 use exact_game_render_core::{LookReport, Renderer};
 
-mod device;
-mod model_scene;
+use crate::device;
+use crate::model_scene;
 use model_scene::{baked, frame, model, Baked};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Data)]

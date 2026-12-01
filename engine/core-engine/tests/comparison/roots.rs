@@ -77,7 +77,8 @@ fn a_root_filling_the_viewport_publishes_the_same_scene_in_both_engines() {
     }
     let (tally, classes) = outcomes(&cases);
     println!("{}", tally.lines);
-    assert!(tally.differ.is_empty(), "{:#?}", tally.differ);
+    let failures = tally.check("roots", 0);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
     // The solvers resolve a percentage against any containing block: a fraction of the
     // viewport and a root inside an arm are laid out, not refused.
     for (name, class) in &classes {
@@ -86,10 +87,6 @@ fn a_root_filling_the_viewport_publishes_the_same_scene_in_both_engines() {
     // A text's height is within the unit and not the same bits, and which roots hold a
     // text differs by catalogue: the table pins that each is held.
     let pinned: Vec<String> = classes.iter().map(|(n, _)| format!("{n}\theld")).collect();
-    let expected = include_str!("roots.tsv");
-    assert_eq!(
-        pinned.join("\n").trim(),
-        expected.trim(),
-        "regenerate roots.tsv only on a cause"
-    );
+    // Regenerate roots.tsv only on a cause.
+    super::super::ledger::check_ledger(&pinned.join("\n"), include_str!("roots.tsv")).unwrap();
 }

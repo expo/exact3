@@ -14,7 +14,7 @@ const OP = {
   GlobalAlpha: 20, Composite: 21, ShadowColor: 22, ShadowBlur: 23, ShadowOffset: 24, ImageSmoothing: 25,
   LinearGradient: 30, RadialGradient: 31, ColorStop: 32, ConicGradient: 33,
   Pattern: 34, PatternTransform: 35, FillPattern: 36, StrokePattern: 37,
-  BeginPath: 40, MoveTo: 41, LineTo: 42, QuadTo: 43, CubicTo: 44, ClosePath: 45,
+  BeginPath: 40, MoveTo: 41, LineTo: 42, QuadTo: 43, CubicTo: 44, ClosePath: 45, AxisRectangle: 46,
   Fill: 50, Stroke: 51, Clip: 52, FillRect: 53, StrokeRect: 54, ClearRect: 55,
   Font: 60, FillText: 61, StrokeText: 62, Image: 70, DrawImage: 71, PutImageData: 72,
   PathMoveTo: 80, PathLineTo: 81, PathQuadTo: 82, PathCubicTo: 83, PathClose: 84, FillPath: 85, StrokePath: 86, ClipPath: 87,
@@ -395,6 +395,53 @@ const M = {
     return [m[3] * k, -m[1] * k, -m[2] * k, m[0] * k, (m[2] * m[5] - m[3] * m[4]) * k, (m[1] * m[4] - m[0] * m[5]) * k];
   },
 };
+
+// --- the one closed rectangle along the axes (canvas/src/outline.rs) ---------
+// A path as far as a dashed stroke's question needs it: `null` while no call
+// has added to it, its points in single precision and whether it is closed
+// while it is one subpath of lines, and OTHER after anything else.
+const OTHER = "other", f32 = Math.fround, F32_MAX = 3.4028234663852886e38;
+const single = (v) => f32(Math.max(-F32_MAX, Math.min(F32_MAX, v)));
+const outline = {
+  moveTo: (o, x, y) => (o === null || (o !== OTHER && o.p.length === 1 && !o.closed) ? { p: [[single(x), single(y)]], closed: false } : OTHER),
+  lineTo(o, x, y) {
+    if (o === null) return outline.moveTo(o, x, y);
+    if (o === OTHER || o.closed || o.p.length === 5) return OTHER;
+    o.p.push([single(x), single(y)]);
+    return o;
+  },
+  close(o) { if (o !== null && o !== OTHER) o.closed = true; return o; },
+  rect(x, y, w, h) {
+    x = single(x); y = single(y);
+    const r = f32(x + single(w)), b = f32(y + single(h));
+    return { p: [[x, y], [r, y], [r, b], [x, b]], closed: true };
+  },
+  copy: (o) => (o === null || o === OTHER ? o : { p: o.p.map((q) => q.slice()), closed: o.closed }),
+  through(o, m) {
+    if (o === null || o === OTHER) return o;
+    const [a, b, c, d, e, f] = m.map(single);
+    for (const p of o.p) {
+      const [x, y] = p;
+      if (b !== 0 || c !== 0) { p[0] = f32(f32(f32(x * a) + f32(y * c)) + e); p[1] = f32(f32(f32(y * d) + f32(x * b)) + f); }
+      else if (a !== 1 || d !== 1) { p[0] = f32(f32(x * a) + e); p[1] = f32(f32(y * d) + f); }
+      else { p[0] = f32(x + e); p[1] = f32(y + f); }
+    }
+    return o;
+  },
+  rectangle(o) {
+    if (o === null || o === OTHER || !o.closed) return false;
+    const p = o.p;
+    if (!(p.length === 4 || (p.length === 5 && p[4][0] === p[0][0] && p[4][1] === p[0][1]))) return false;
+    const along = (a, b, axis) => a[axis] !== b[axis] && a[1 - axis] === b[1 - axis];
+    return [0, 1].some((first) => [0, 1, 2, 3].every((i) => along(p[i], p[(i + 1) % 4], (first + i) % 2)));
+  },
+  inverse(m) {
+    if (!M.invertible(m)) return null;
+    if (m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1) return [1, 0, 0, 1, -m[4], -m[5]];
+    const det = M.det(m);
+    return [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det];
+  },
+};
 function angles(start, end, anticlockwise) {
   let s = start % TAU;
   if (s < 0) s += TAU;
@@ -571,7 +618,7 @@ function dimension(v, which) {
 }
 
 class Inner {
-  constructor() { this.state = defaults(); this.stack = []; this.writer = new Writer(); this.sealed = []; this.subpath = null; this.nextId = 0; this.imageIds = new Map(); this.env = { canvas: 0, currentColor: null, rtl: false, p3: false, host: null }; this.notes = []; }
+  constructor() { this.state = defaults(); this.stack = []; this.writer = new Writer(); this.sealed = []; this.subpath = null; this.outline = null; this.nextId = 0; this.imageIds = new Map(); this.env = { canvas: 0, currentColor: null, rtl: false, p3: false, host: null }; this.notes = []; }
   op(code, operands) {
     if (this.writer.len + 8 + operands.length * 8 > SEAL && this.writer.ops) { this.sealed.push(this.writer.finish()); this.writer = new Writer(); }
     this.writer.op(code, operands);
@@ -590,11 +637,20 @@ class Inner {
   setTransform(m) {
     if (!m.every((v, i) => v === this.state.transform[i])) { this.state.transform = m; this.op(OP.SetTransform, m); }
   }
+  // `setTransform`: the path goes back through the old matrix, then through the new one's inverse.
+  replaceTransform(m) { const was = this.state.transform; this.setTransform(m); this.carry(was, [was, outline.inverse(m.map(single))]); }
+  // The outline follows the path into the user space of the matrix now set, through each of `by`; a matrix on the way that cannot be inverted ends the question.
+  carry(was, by) {
+    if (this.outline === null) return;
+    if (!M.invertible(was) || !M.invertible(this.state.transform) || by.includes(null)) { this.outline = OTHER; return; }
+    for (const m of by) this.outline = outline.through(this.outline, m);
+  }
   toCanvas(x, y) { return M.invertible(this.state.transform) ? M.apply(this.state.transform, x, y) : null; }
-  moveTo(x, y) { const p = this.toCanvas(x, y); if (p) { this.op(OP.MoveTo, p); this.subpath = [p, p]; } }
+  moveTo(x, y) { const p = this.toCanvas(x, y); if (p) { this.op(OP.MoveTo, p); this.subpath = [p, p]; this.outline = outline.moveTo(this.outline, x, y); } }
   lineTo(x, y) {
     const p = this.toCanvas(x, y);
     if (!p) return;
+    this.outline = outline.lineTo(this.outline, x, y);
     if (this.subpath) { this.subpath[1] = p; this.op(OP.LineTo, p); } else { this.op(OP.MoveTo, p); this.subpath = [p, p]; }
   }
   ensure(x, y) { if (!this.subpath) this.moveTo(x, y); }
@@ -605,6 +661,7 @@ class Inner {
       else {
         const a = M.apply(m, s[1], s[2]), b = M.apply(m, s[3], s[4]), p = M.apply(m, s[5], s[6]);
         this.op(OP.CubicTo, [a[0], a[1], b[0], b[1], p[0], p[1]]);
+        this.outline = OTHER;
         if (this.subpath) this.subpath[1] = p;
       }
     }
@@ -663,15 +720,15 @@ class Inner {
 // Path2D (canvas/src/path2d.rs): segments in the path's own coordinates.
 const PATH = Symbol("path");
 class PathData {
-  constructor() { this.segs = []; this.subpath = null; }
-  moveTo(x, y) { this.segs.push(["M", x, y]); this.subpath = [[x, y], [x, y]]; }
-  lineTo(x, y) { if (this.subpath) { this.subpath[1] = [x, y]; this.segs.push(["L", x, y]); } else this.moveTo(x, y); }
+  constructor() { this.segs = []; this.subpath = null; this.outline = null; }
+  moveTo(x, y) { this.segs.push(["M", x, y]); this.subpath = [[x, y], [x, y]]; this.outline = outline.moveTo(this.outline, x, y); }
+  lineTo(x, y) { if (this.subpath) { this.subpath[1] = [x, y]; this.segs.push(["L", x, y]); this.outline = outline.lineTo(this.outline, x, y); } else this.moveTo(x, y); }
   ensure(x, y) { if (!this.subpath) this.moveTo(x, y); }
   last(p) { if (this.subpath) this.subpath[1] = p; }
-  segments(segs) { for (const s of segs) { if (s[0] === "L") this.lineTo(s[1], s[2]); else { this.segs.push(["C",...s.slice(1)]); this.last([s[5], s[6]]); } } }
-  close() { if (this.subpath) { this.subpath = [this.subpath[0], this.subpath[0]]; this.segs.push(["Z"]); } }
-  quad(cx, cy, x, y) { this.ensure(cx, cy); this.segs.push(["Q", cx, cy, x, y]); this.last([x, y]); }
-  cubic(a, b, c, d, x, y) { this.ensure(a, b); this.segs.push(["C", a, b, c, d, x, y]); this.last([x, y]); }
+  segments(segs) { for (const s of segs) { if (s[0] === "L") this.lineTo(s[1], s[2]); else { this.segs.push(["C",...s.slice(1)]); this.outline = OTHER; this.last([s[5], s[6]]); } } }
+  close() { if (this.subpath) { this.subpath = [this.subpath[0], this.subpath[0]]; this.segs.push(["Z"]); this.outline = outline.close(this.outline); } }
+  quad(cx, cy, x, y) { this.ensure(cx, cy); this.segs.push(["Q", cx, cy, x, y]); this.outline = OTHER; this.last([x, y]); }
+  cubic(a, b, c, d, x, y) { this.ensure(a, b); this.segs.push(["C", a, b, c, d, x, y]); this.outline = OTHER; this.last([x, y]); }
   ellipse(x, y, rx, ry, rot, s, e, ac) { const [first, segs] = ellipseSegs(x, y, rx, ry, rot, s, e, ac); this.lineTo(first[0], first[1]); this.segments(segs); }
 }
 const transformSeg = (s, m) => {
@@ -745,7 +802,7 @@ export class Path2D {
   constructor(init) {
     const d = new PathData();
     Object.defineProperty(this, PATH, { value: d });
-    if (init instanceof Path2D) { for (const s of init[PATH].segs) d.segs.push(s.slice()); d.subpath = init[PATH].subpath && init[PATH].subpath.map((p) => p.slice()); }
+    if (init instanceof Path2D) { for (const s of init[PATH].segs) d.segs.push(s.slice()); d.subpath = init[PATH].subpath && init[PATH].subpath.map((p) => p.slice()); d.outline = outline.copy(init[PATH].outline); }
     else if (init !== undefined) svgPath(init, d);
   }
   get [Symbol.toStringTag]() { return "Path2D"; }
@@ -754,16 +811,24 @@ export class Path2D {
     const t = [m.a ?? m.m11 ?? 1, m.b ?? m.m12 ?? 0, m.c ?? m.m21 ?? 0, m.d ?? m.m22 ?? 1, m.e ?? m.m41 ?? 0, m.f ?? m.m42 ?? 0].map(Number);
     if (!finite(...t)) throwDom("TypeError", "The matrix has non-finite entries.");
     const d = this[PATH];
+    // An empty path takes the added one's points through the matrix, in single precision as the browser maps them.
+    const added = d.outline === null ? outline.through(outline.copy(path[PATH].outline), t) : OTHER;
     for (const s of path[PATH].segs.map((x) => transformSeg(x, t))) {
       if (s[0] === "M") d.moveTo(s[1], s[2]); else if (s[0] === "Z") d.close(); else { d.segs.push(s); d.last([s[s.length - 2], s[s.length - 1]]); }
     }
+    d.outline = added;
   }
   moveTo(x, y) { if (finite(x, y)) this[PATH].moveTo(x, y); }
   lineTo(x, y) { if (finite(x, y)) this[PATH].lineTo(x, y); }
   quadraticCurveTo(a, b, x, y) { if (finite(a, b, x, y)) this[PATH].quad(a, b, x, y); }
   bezierCurveTo(a, b, c, d, x, y) { if (finite(a, b, c, d, x, y)) this[PATH].cubic(a, b, c, d, x, y); }
   closePath() { this[PATH].close(); }
-  rect(x, y, w, h) { if (!finite(x, y, w, h)) return; const d = this[PATH]; d.moveTo(x, y); d.lineTo(x + w, y); d.lineTo(x + w, y + h); d.lineTo(x, y + h); d.close(); d.moveTo(x, y); }
+  rect(x, y, w, h) {
+    if (!finite(x, y, w, h)) return;
+    const d = this[PATH], empty = d.outline === null;
+    d.moveTo(x, y); d.lineTo(x + w, y); d.lineTo(x + w, y + h); d.lineTo(x, y + h); d.close(); d.moveTo(x, y);
+    d.outline = empty ? outline.rect(x, y, w, h) : OTHER;
+  }
   roundRect(x, y, w, h, radii = 0) {
     if (!finite(x, y, w, h)) return;
     const norm = radiiList(radii);
@@ -813,24 +878,32 @@ export class Recorder {
   get [Symbol.toStringTag]() { return "CanvasRenderingContext2D"; }
   // State
   save() { const g = this._; g.stack.push(clone(g.state)); g.op(OP.Save, []); }
-  restore() { const g = this._; if (g.stack.length) { g.state = g.stack.pop(); g.op(OP.Restore, []); } }
-  reset() { const g = this._; g.state = defaults(); g.stack.length = 0; g.subpath = null; g.op(OP.Reset, []); }
+  restore() {
+    const g = this._;
+    if (!g.stack.length) return;
+    const was = g.state.transform;
+    g.state = g.stack.pop(); g.op(OP.Restore, []);
+    g.carry(was, [was, outline.inverse(g.state.transform)]);
+  }
+  reset() { const g = this._; g.state = defaults(); g.stack.length = 0; g.subpath = null; g.outline = null; g.op(OP.Reset, []); }
   // Transforms
-  translate(x, y) { if (finite(x, y)) this._.setTransform(M.then(this._.state.transform, [1, 0, 0, 1, x, y])); }
-  rotate(a) { if (finite(a)) { const s = Math.sin(a), c = Math.cos(a); this._.setTransform(M.then(this._.state.transform, [c, s, -s, c, 0, 0])); } }
-  scale(x, y) { if (finite(x, y)) this._.setTransform(M.then(this._.state.transform, [x, 0, 0, y, 0, 0])); }
-  transform(a, b, c, d, e, f) { if (finite(a, b, c, d, e, f)) this._.setTransform(M.then(this._.state.transform, [a, b, c, d, e, f])); }
+  // Each change of the matrix takes the path's outline through its opposite, as the browser takes its path.
+  _change(m, back) { const g = this._, was = g.state.transform; g.setTransform(M.then(was, m)); g.carry(was, [back]); }
+  translate(x, y) { if (finite(x, y)) this._change([1, 0, 0, 1, x, y], [1, 0, 0, 1, -x, -y]); }
+  rotate(a) { if (finite(a)) { const s = Math.sin(a), c = Math.cos(a), t = Math.sin(-a), k = Math.cos(-a); this._change([c, s, -s, c, 0, 0], [k, t, -t, k, 0, 0]); } }
+  scale(x, y) { if (finite(x, y)) this._change([x, 0, 0, y, 0, 0], [1 / single(x), 0, 0, 1 / single(y), 0, 0]); }
+  transform(a, b, c, d, e, f) { if (finite(a, b, c, d, e, f)) this._change([a, b, c, d, e, f], outline.inverse([a, b, c, d, e, f].map(single))); }
   setTransform(a, b, c, d, e, f) {
     if (typeof a === "object" && a !== null) {
       const m = [a.a ?? a.m11 ?? 1, a.b ?? a.m12 ?? 0, a.c ?? a.m21 ?? 0, a.d ?? a.m22 ?? 1, a.e ?? a.m41 ?? 0, a.f ?? a.m42 ?? 0];
       if (!finite(...m)) throwDom("TypeError", "The matrix has non-finite entries.");
-      this._.setTransform(m);
+      this._.replaceTransform(m);
       return;
     }
-    if (a === undefined) { this._.setTransform(M.identity()); return; }
-    if (finite(a, b, c, d, e, f)) this._.setTransform([a, b, c, d, e, f]);
+    if (a === undefined) { this._.replaceTransform(M.identity()); return; }
+    if (finite(a, b, c, d, e, f)) this._.replaceTransform([a, b, c, d, e, f]);
   }
-  resetTransform() { this._.setTransform(M.identity()); }
+  resetTransform() { this._.replaceTransform(M.identity()); }
   getTransform() {
     const [a, b, c, d, e, f] = this._.state.transform;
     return { a, b, c, d, e, f, m11: a, m12: b, m21: c, m22: d, m41: e, m42: f, is2D: true,
@@ -838,7 +911,7 @@ export class Recorder {
       inverse() { const i = M.invert([a, b, c, d, e, f]) ?? [NaN, NaN, NaN, NaN, NaN, NaN]; return { a: i[0], b: i[1], c: i[2], d: i[3], e: i[4], f: i[5], is2D: true }; } };
   }
   // Paths
-  beginPath() { const g = this._; g.subpath = null; g.op(OP.BeginPath, []); }
+  beginPath() { const g = this._; g.subpath = null; g.outline = null; g.op(OP.BeginPath, []); }
   moveTo(x, y) { if (finite(x, y)) this._.moveTo(x, y); }
   lineTo(x, y) { if (finite(x, y)) this._.lineTo(x, y); }
   quadraticCurveTo(cpx, cpy, x, y) {
@@ -847,6 +920,7 @@ export class Recorder {
     g.ensure(cpx, cpy);
     const c = M.apply(g.state.transform, cpx, cpy), p = M.apply(g.state.transform, x, y);
     g.op(OP.QuadTo, [c[0], c[1], p[0], p[1]]);
+    g.outline = OTHER;
     if (g.subpath) g.subpath[1] = p;
   }
   bezierCurveTo(a, b, c, d, x, y) {
@@ -855,12 +929,14 @@ export class Recorder {
     g.ensure(a, b);
     g.segments([["C", a, b, c, d, x, y]]);
   }
-  closePath() { const g = this._; if (g.subpath) { g.subpath = [g.subpath[0], g.subpath[0]]; g.op(OP.ClosePath, []); } }
+  closePath() { const g = this._; if (g.subpath) { g.subpath = [g.subpath[0], g.subpath[0]]; g.outline = outline.close(g.outline); g.op(OP.ClosePath, []); } }
   rect(x, y, w, h) {
     const g = this._;
     if (!finite(x, y, w, h) || !M.invertible(g.state.transform)) return;
+    const empty = g.outline === null;
     g.moveTo(x, y); g.lineTo(x + w, y); g.lineTo(x + w, y + h); g.lineTo(x, y + h);
     this.closePath(); g.moveTo(x, y);
+    g.outline = empty ? outline.rect(x, y, w, h) : OTHER;
   }
   arc(x, y, radius, start, end, anticlockwise = false) {
     if (!finite(x, y, radius, start, end)) return;
@@ -899,6 +975,7 @@ export class Recorder {
     if (!g.paints()) return;
     const m = g.state.transform;
     for (const s of path[PATH].segs) { const t = transformSeg(s, m); g.op(PATH_OPS[t[0]], t.slice(1)); }
+    if (code === OP.StrokePath && g.state.dash.length && outline.rectangle(path[PATH].outline)) g.op(OP.AxisRectangle, [1]);
     g.op(code, rule === undefined ? [] : [rule === "evenodd" ? 1 : 0]);
   }
   fill(a = "nonzero", b = "nonzero") {
@@ -907,7 +984,10 @@ export class Recorder {
   }
   stroke(path) {
     if (path instanceof Path2D) return this._paintPath(path, OP.StrokePath, undefined);
-    const g = this._; if (g.paints()) g.op(OP.Stroke, []);
+    const g = this._;
+    if (!g.paints()) return;
+    if (g.state.dash.length && outline.rectangle(g.outline)) g.op(OP.AxisRectangle, [0]);
+    g.op(OP.Stroke, []);
   }
   clip(a = "nonzero", b = "nonzero") {
     if (a instanceof Path2D) return this._paintPath(a, OP.ClipPath, b);

@@ -1,0 +1,15 @@
+check = "cargo test -p exact-canvas-painter-dash --lib"
+measured_ms = 2740
+budget_ms = 5500
+readings_ms = [2704, 2740, 2669, 2665, 2636]
+
+gate = true
+
+package = "exact-canvas-painter-dash"
+
+paths = ["canvas-painter/src", "canvas/src", "gpu/painter/src"]
+
+builds = "Cargo compiles the dash unit's tests and supplies their executable."
+exclusive = ["build-directory"]
+
+reason = "The dash unit's suite checks the cutter's seams, rectangles, ends and precision with their seeds, the measure against the pinned browser's dash ends, strokes drawn whole from recorded lists, and the bound's family: no loop over a pattern or a path's pieces runs more steps than the draw paid for."

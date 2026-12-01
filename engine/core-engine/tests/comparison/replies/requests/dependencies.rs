@@ -350,6 +350,29 @@ fn orders(prefix: &mut Vec<usize>, n: usize, draw: &mut impl FnMut(&[usize])) {
     }
 }
 
+// A stock typography baseline can fall between grid points. Repeat a unit case
+// with only that metric rounded, so every request frame must then be bit-equal.
+fn member_schedule(f: &plans::Fixture, steps: &[Input]) -> Ran {
+    let stock = run_named(f, "members", steps, true, strict::Seed::None);
+    if !cfg!(exact_typography) || !matches!(stock, Ran::Class("unit", None)) {
+        return stock;
+    }
+    run_schedule(
+        f,
+        "members",
+        steps,
+        || {
+            Carrier::new(
+                reference_measured(&f.plan, VIEWPORT, Box::new(GridBaseline)).unwrap(),
+                |_| Vec::new(),
+            )
+        },
+        grid_baseline_inputs(),
+        true,
+        strict::Seed::None,
+    )
+}
+
 #[test]
 fn drawn_member_dependencies_agree_in_work_frames_and_verdicts() {
     let mut totals = BTreeMap::new();
@@ -371,17 +394,16 @@ fn drawn_member_dependencies_agree_in_work_frames_and_verdicts() {
                                 Input::Open("/b"),
                                 Input::Drain(false, answer),
                             ];
-                            let class =
-                                match run_named(&f, "members", &steps, true, strict::Seed::None) {
-                                    Ran::Class("equal", None) => "equal".into(),
-                                    Ran::Refused(keys) => format!("refused {keys:?}"),
-                                    Ran::Class(_, Some(detail)) => {
-                                        let class = format!("{read:?} key={key}");
-                                        shortest.entry(class.clone()).or_insert((f.name, detail));
-                                        class
-                                    }
-                                    _ => panic!("{}", f.name),
-                                };
+                            let class = match member_schedule(&f, &steps) {
+                                Ran::Class("equal", None) => "equal".into(),
+                                Ran::Refused(keys) => format!("refused {keys:?}"),
+                                Ran::Class(_, Some(detail)) => {
+                                    let class = format!("{read:?} key={key}");
+                                    shortest.entry(class.clone()).or_insert((f.name, detail));
+                                    class
+                                }
+                                _ => panic!("{}", f.name),
+                            };
                             *totals.entry(class).or_insert(0) += 1;
                         }
                     }

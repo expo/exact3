@@ -657,6 +657,50 @@ pub(super) fn authored_schedules(name: &str) -> Option<Vec<(&'static str, Vec<In
                 Press("choose-b"),
             ],
         )]),
+        "web-fixture/reach/app" => {
+            let page = Answer::Bytes(br#"[{"id":"a","title":"first","final":false},{"id":"b","title":"last","final":true}]"#);
+            Some(vec![
+                ("first-page", vec![Reply(0, page)]),
+                ("empty-page", vec![Reply(0, Answer::Bytes(b"[]"))]),
+                ("failed-page", vec![Reply(0, fail)]),
+                ("duplicate-page", vec![Reply(0, page), Reply(0, fail)]),
+            ])
+        }
+        "web-fixture/routed-items/app" => {
+            let header = Answer::Bytes(br#"{"value":"heading"}"#);
+            let a = Answer::Bytes(br#"{"value":"first"}"#);
+            let b = Answer::Bytes(br#"{"value":"second"}"#);
+            Some(vec![
+                (
+                    "answer-members",
+                    vec![Reply(0, header), Reply(1, a), Reply(2, b)],
+                ),
+                (
+                    "remove-pending",
+                    vec![Press("remove"), Reply(1, a), Reply(2, b), Reply(0, header)],
+                ),
+                (
+                    "reload-members",
+                    vec![
+                        Reply(2, b),
+                        Reply(1, a),
+                        Reply(0, header),
+                        Press("reload"),
+                        Drain(true, fail),
+                    ],
+                ),
+                (
+                    "revisit-members",
+                    vec![
+                        Open("/other"),
+                        Reply(2, b),
+                        Open("/"),
+                        Reply(1, a),
+                        Reply(0, header),
+                    ],
+                ),
+            ])
+        }
         "web-fixture/feed/app" => {
             let rows = Answer::Bytes(br#"[{"id":"a","title":"A"},{"id":"b","title":"B"}]"#);
             let moved = Answer::Bytes(br#"[{"id":"b","title":"moved"},{"id":"c","title":"C"}]"#);

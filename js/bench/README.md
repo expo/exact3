@@ -123,8 +123,8 @@ export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=16 CARGO_NET_OFFLINE=true
 export EXACT_HERMES_SOURCE=<the files of Hermes commit 6badada76, outside target/>
 export EXACT_JS_FIRST_ARCHIVE=<the first-baseline archive with the SHA-256 above>   # optional
 export BENCH_CPU=16
-cargo build --locked --offline --release -p exact-js-bench --bins
-cargo build --locked --offline --release -p exact-js-bench --bin exact-js-bench \
+cargo build --manifest-path js/Cargo.toml --target-dir target --locked --offline --release -p exact-js-bench --bins
+cargo build --manifest-path js/Cargo.toml --locked --offline --release -p exact-js-bench --bin exact-js-bench \
     --target-dir target/js-counts --config profile.release.debug-assertions=true
 (cd js/conformance && bun install --frozen-lockfile --ignore-scripts --offline --cache-dir ../../target/js-sdk-cache)
 bash js/bench/reading/run.sh

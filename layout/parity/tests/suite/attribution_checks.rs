@@ -490,6 +490,10 @@ fn flex_paragraph_field_floor(browser: &mut attribution::Browser) {
         let mode = if baseline { "baseline" } else { "geometry" };
         let id = format!("random/000001e6/{mode}");
         let mut d = attribution::draw(&id, ("random", 0x1e6, 40, baseline), 30, Some(difference));
+        // This control replays the original bare declaration and its source floor.
+        let kernel = super::generated::kernel_at(("random", 0x1e6, 40, baseline), 30);
+        d.case = super::generated::kernel_case(&kernel);
+        d.page = departures::page(&d.case);
         let without = d.page.replace("line-clamp:1;", "");
         assert_ne!(without, d.page);
         let pages = browser.measure(&[d.page.clone(), without]).unwrap();
@@ -1097,17 +1101,25 @@ fn every_differing_fixture_has_its_observation() {
                 .then_some((id, detail.split("; browser ").next().unwrap()))
         })
         .collect::<BTreeMap<_, _>>();
-    let inputs = super::corpus::inventory()
-        .into_iter()
-        .filter(|e| disputed.contains_key(e.id.as_str()))
-        .map(|entry| {
+    let files: std::collections::BTreeSet<_> = disputed
+        .keys()
+        .map(|id| id.split_once('/').unwrap().0)
+        .collect();
+    let mut inputs = BTreeMap::new();
+    for entry in super::corpus::fixtures(|file| files.contains(file)) {
+        if disputed.contains_key(entry.id.as_str()) {
             let source = match entry.input {
                 super::corpus::Input::Rust(s) | super::corpus::Input::Fixture(s, _) => s,
                 _ => unreachable!(),
             };
-            (entry.id, departures::digest(&source))
-        })
-        .collect::<BTreeMap<_, _>>();
+            assert!(
+                inputs
+                    .insert(entry.id, departures::digest(&source))
+                    .is_none(),
+                "duplicate fixture"
+            );
+        }
+    }
     let fixtures = include_str!("../../fixture-attribution.tsv");
     let mut observations = BTreeMap::new();
     for line in fixtures.lines().skip(1) {

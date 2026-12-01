@@ -13,4 +13,5 @@ exact-canvas = { path = "../canvas" }
 exact-gpu-painter = { path = "../gpu/painter" }
 
 [dev-dependencies]
+exact-canvas-painter-dash = { path = "dash" }
 exact-gpu-device = { path = "../gpu/device" }

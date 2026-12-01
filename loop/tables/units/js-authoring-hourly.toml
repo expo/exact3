@@ -1,8 +1,0 @@
-check = "cargo test --locked -p exact-js-bridge --test bindings seeded_wrong_fields_fail_both_type_checkers -- --ignored --exact && cargo test --locked -p exact-js-bridge --test authoring guide_blocks_run_on_wasm32 -- --ignored --exact"
-gate = false
-package = "exact-js-bridge"
-paths = ["js/AUTHORING.md", "js/bridge", "js/builtins/platform", "js/vm-api", "js/vm", "js/syntax", "js/compile"]
-requires = ['command -v tsc || test -x "$EXACT_TSC"', "command -v node", 'test -d "$(rustc --print target-libdir --target wasm32-unknown-unknown)"']
-builds = "The binding test compiles host consumers and type-checks the entry. The guide builds its executable for wasm32."
-exclusive = ["build-directory"]
-reason = "A wrong field must fail in both languages and the guide must replay the same delivery and checkpoint on wasm32."

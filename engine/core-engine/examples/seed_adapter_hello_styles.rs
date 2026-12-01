@@ -4,7 +4,7 @@ mod product;
 fn main() {
     const BASE: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
     const LINKS: exact_core_plan::Links = exact_core_plan::Links {
-        property_words: true,
+        property_mask: 128,
         styles: Some(&exact_core_plan::StyleUnit {
             borders: Some(exact_core_plan::read_border),
             bind: Some(exact_core_plan::bind_style),

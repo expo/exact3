@@ -483,11 +483,13 @@ pub(crate) struct Patch {
     pub lower_bound: Option<f32>,
 }
 impl Patch {
+    #[inline]
     pub fn nearest(&self) -> Option<(f32, Witness)> {
         self.points[..self.count]
             .iter()
-            .map(|p| ((p.b - p.a).dot(self.n), *p))
+            .map(|p| ((p.b - p.a).dot(self.n), p))
             .min_by(|a, b| norm_zero(a.0).total_cmp(&norm_zero(b.0)))
+            .map(|(gap, point)| (gap, *point))
     }
 }
 fn closest(p: V, a: V, b: V) -> V {

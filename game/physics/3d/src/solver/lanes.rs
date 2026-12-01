@@ -89,6 +89,46 @@ fn put_w(w: &mut W, k: usize, v: V) {
 const ALL_ON: M = [!0; L];
 const ALL_OFF: M = [0; L];
 
+impl W {
+    #[inline]
+    fn gather(f: impl Fn(usize) -> V) -> W {
+        let v = std::array::from_fn::<_, L, _>(f);
+        W {
+            x: F(v.map(|v| v.x)),
+            y: F(v.map(|v| v.y)),
+            z: F(v.map(|v| v.z)),
+        }
+    }
+
+    #[inline]
+    fn rotate(self, q: W, w: F) -> W {
+        let t = q.cross(self).scale(F::splat(2.));
+        self + t.scale(w) + q.cross(t)
+    }
+
+    #[inline]
+    fn response(self, [xx, yy, zz, xy, xz, yz]: [F; 6]) -> W {
+        let dot = |x, y, z| {
+            let value = W { x, y, z }.dot(self);
+            select(value.eq(ZERO), ZERO, value)
+        };
+        W {
+            x: dot(xx, xy, xz),
+            y: dot(xy, yy, yz),
+            z: dot(xz, yz, zz),
+        }
+    }
+}
+
+/// Four witnesses in the same frame can transform their anchors together.
+pub(crate) fn anchors(points: [V; 4], centre: V, inverse: Quat) -> [V; 4] {
+    let v = W::gather(|k| points[k] - centre).rotate(
+        W::gather(|_| V::new(inverse.x, inverse.y, inverse.z)),
+        F::splat(inverse.w),
+    );
+    std::array::from_fn(|i| v.lane(i))
+}
+
 /// The two bodies of each lane.
 struct Ends {
     v: [W; 2],
@@ -201,14 +241,13 @@ pub(crate) struct Pack {
     t: [[F; 2]; 4],
     gap: [F; 4],
     responded: [M; 4],
+    /// How often this step prepared, warmed and solved the pack whole.
+    #[cfg(test)]
+    pub(crate) whole: [u32; 3],
 }
 
 impl Pack {
-    /// Pack already-prepared contact rows into `self` and `aux`.
-    /// Callers prepare the group's rows into stack-local `rps` right before
-    /// this call so all four stay resident in L1 cache while transposing.
-    #[inline(never)]
-    pub(crate) fn fill(
+    fn headers(
         &mut self,
         aux: &mut PackAux,
         rows: &[Row],
@@ -222,6 +261,10 @@ impl Pack {
         aux.bounced = false;
         aux.has_closing = false;
         aux.may_bounce = false;
+        #[cfg(test)]
+        {
+            self.whole = [0; 3];
+        }
         let on = |c: bool| u32::from(c).wrapping_neg();
 
         for k in 0..L {
@@ -238,17 +281,14 @@ impl Pack {
                 self.inverse[e].0[k] = b[row.ids[e]].mass.inv_mass;
             }
             let last = row.count.max(1) - 1;
-            let mut sl = [0usize; 4];
             for s in 0..4 {
                 let pi = rp.order[s.min(last)] as usize;
-                sl[s] = pi;
                 self.slot[k][s] = pi as u8;
                 self.order[k][s] = rp.order[s];
             }
             for s in 0..2 {
                 self.stage[s][k] = on(count > 2 * s);
                 self.same[s][k] = on(count == 2 * s + 1);
-                self.coupling[s].0[k] = rp.coupling[s];
             }
             for p in 0..4 {
                 self.has[p][k] = on(p < count);
@@ -266,9 +306,155 @@ impl Pack {
             self.impulse_scale.0[k] = soft.impulse_scale;
             self.bias_rate.0[k] = soft.bias_rate;
             self.depth.0[k] = row.depth;
-            aux.support_slop[k] = rp.support_slop;
             aux.restitution[k] = row.restitution;
+        }
+        self.common_order = self.order[0];
+        self.uniform_order = (1..len).all(|k| self.order[k] == self.common_order);
+    }
 
+    /// Prepare a full pack with a shared point permutation directly in solve order.
+    /// Mass terms and rotations follow the scalar row, including its dot-product rounding.
+    pub(super) fn prepare_four(
+        &mut self,
+        aux: &mut PackAux,
+        rows: &[Row],
+        g: &[usize],
+        rps: &[RowPoints],
+        bodies: &[Body],
+        slop: f32,
+    ) -> bool {
+        if g.len() != L
+            || !g
+                .iter()
+                .enumerate()
+                .all(|(k, &i)| rows[i].count == 4 && rps[k].order == rps[0].order)
+        {
+            return false;
+        }
+        self.headers(aux, rows, g, rps, bodies);
+        let row: [&Row; L] = std::array::from_fn(|k| &rows[g[k]]);
+        let ends = [0, 1].map(|e| row.map(|r| &bodies[r.ids[e]]));
+        let pos = ends.map(|b| W::gather(|k| b[k].p));
+        let rot = ends.map(|b| {
+            W::gather(|k| {
+                let q = b[k].rot;
+                V::new(q.x, q.y, q.z)
+            })
+        });
+        let w = ends.map(|b| F(b.map(|b| b.rot.w)));
+        let inertia = ends.map(|b| std::array::from_fn(|j| F(b.map(|b| b.inertia[j]))));
+        let inverse = self.inverse[0] + self.inverse[1];
+        let normal = self.normal;
+        let [t, u] = self.basis;
+        let thin = mask(|k| row[k].thin);
+        let rough = self.mu.gt(ZERO);
+        let rest = F(row.map(|r| r.rest));
+        let mut max_arm = [ZERO; 2];
+        let mut near = ALL_OFF;
+        let mut raw = [ZERO; 4];
+        let mut previous = [W::ZERO; 2];
+        for (s, &pi) in self.common_order.iter().enumerate() {
+            let pi = usize::from(pi);
+            let local = [0, 1].map(|e| W::gather(|k| row[k].anchors[e][pi]));
+            aux.anchors[s] = local;
+            let arms = [0, 1].map(|e| local[e].rotate(rot[e], w[e]));
+            for e in 0..2 {
+                let v = arms[e];
+                let l1 = each(|k| v.x.0[k].abs() + v.y.0[k].abs() + v.z.0[k].abs());
+                max_arm[e] = each(|k| max_arm[e].0[k].max(l1.0[k]));
+            }
+            let cross = |d| arms.map(|a| a.cross(d));
+            let respond = |r: [W; 2]| [0, 1].map(|e| r[e].response(inertia[e]));
+            let mass = |u: W, ru: [W; 2], v: W, rv: [W; 2]| {
+                (inverse * u.dot(v) + ru[0].dot(rv[0])) + ru[1].dot(rv[1])
+            };
+            let rn = cross(normal);
+            let wn = respond(rn);
+            self.slots[s] = Held {
+                arms,
+                wn,
+                kn: mass(normal, rn, normal, wn),
+            };
+            if s % 2 == 0 {
+                previous = rn;
+            } else {
+                self.coupling[s / 2] = (inverse + previous[0].dot(wn[0])) + previous[1].dot(wn[1]);
+            }
+            let mut f = Friction::default();
+            if rough != ALL_OFF {
+                let (rt, ru) = (cross(t), cross(u));
+                let wt = [respond(rt), respond(ru)];
+                let xx = mass(t, rt, t, wt[0]);
+                let xy = mass(t, rt, u, wt[1]);
+                let yy = mass(u, ru, u, wt[1]);
+                f = Friction {
+                    wt,
+                    kt: [xx, xy, yy],
+                };
+                if thin != ALL_OFF {
+                    let k = each(|i| xx.0[i].max(yy.0[i]) + xy.0[i].abs());
+                    f.kt = [
+                        select(thin, k, xx),
+                        select(thin, ZERO, xy),
+                        select(thin, k, yy),
+                    ];
+                }
+                if rough != ALL_ON {
+                    f.wt = f.wt.map(|pair| pair.map(|x| W::select(rough, x, W::ZERO)));
+                    f.kt = f.kt.map(|v| select(rough, v, ZERO));
+                }
+            }
+            self.points[pi] = f;
+            raw[s] = ((pos[1] - pos[0]) + (arms[1] - arms[0])).dot(normal) - rest;
+            near = or(near, raw[s].le(F::splat(slop)));
+            self.j[s] = F(row.map(|r| r.j[pi]));
+        }
+        let support = select(
+            and(self.swept, near),
+            F::splat(slop),
+            select(thin, F::splat(f32::EPSILON), ZERO),
+        );
+        aux.support_slop = support.0;
+        for (s, raw) in raw.into_iter().enumerate() {
+            self.gap[s] = select(and(raw.gt(ZERO), raw.le(support)), ZERO, raw);
+            for k in 0..L {
+                aux.raw_gap[k][s] = raw.0[k];
+            }
+        }
+        aux.max_arm = std::array::from_fn(|k| max_arm.map(|v| v.0[k]));
+        self.responded = [ALL_OFF; 4];
+        aux.closing_gap = [[false; 4]; L];
+        aux.approach = [[0.; 4]; L];
+        #[cfg(test)]
+        {
+            self.whole[0] += 1;
+        }
+        true
+    }
+}
+impl Pack {
+    /// Pack already-prepared contact rows into `self` and `aux`.
+    /// Callers prepare the group's rows into stack-local `rps` right before
+    /// this call so all four stay resident in L1 cache while transposing.
+    #[inline(never)]
+    pub(crate) fn fill(
+        &mut self,
+        aux: &mut PackAux,
+        rows: &[Row],
+        group: &[usize],
+        rps: &[RowPoints],
+        b: &[Body],
+    ) {
+        self.headers(aux, rows, group, rps, b);
+        let on = |c: bool| u32::from(c).wrapping_neg();
+        for k in 0..L {
+            let src = if k < group.len() { k } else { 0 };
+            let (row, rp) = (&rows[group[src]], &rps[src]);
+            let sl = self.slot[k].map(usize::from);
+            for s in 0..2 {
+                self.coupling[s].0[k] = rp.coupling[s];
+            }
+            aux.support_slop[k] = rp.support_slop;
             let mut max_arm = [0.0f32; 2];
             for s in 0..4 {
                 let pi = sl[s];
@@ -299,8 +485,6 @@ impl Pack {
                 }
             }
         }
-        self.common_order = self.order[0];
-        self.uniform_order = (1..len).all(|k| self.order[k] == self.common_order);
     }
 
     /// Cold gather for `warm_slot` when lanes in a pack have differing point orders.
@@ -326,13 +510,18 @@ impl Pack {
         (jt, ju, wt0, wt1)
     }
 
+    #[inline]
+    fn four_point_pack(&self) -> bool {
+        self.has[3] == ALL_ON && self.uniform_order
+    }
+
     #[inline(always)]
-    fn warm_slot(&mut self, s: usize, active: M) -> (W, [W; 2]) {
+    fn warm_slot<const FULL: bool>(&mut self, s: usize, active: M) -> (W, [W; 2]) {
         let open = and(active, self.gap[s].gt(ZERO));
         if open != ALL_OFF && self.swept != ALL_OFF {
             self.j[s] = select(and(open, self.swept), ZERO, self.j[s]);
         }
-        let (jt, ju, wt0, wt1) = if self.uniform_order {
+        let (jt, ju, wt0, wt1) = if FULL || self.uniform_order {
             let pt = self.common_order[s] as usize;
             if open != ALL_OFF {
                 self.t[pt][0] = select(open, ZERO, self.t[pt][0]);
@@ -354,24 +543,37 @@ impl Pack {
     /// Warm-start impulses for this pack's rows in lanes, matching `Row::warm` bit for bit.
     #[inline(never)]
     pub(crate) fn warm(&mut self, vels: &mut [BodyVel]) {
+        if self.four_point_pack() {
+            self.warm_points::<true>(vels);
+        } else {
+            self.warm_points::<false>(vels);
+        }
+    }
+
+    #[inline(never)]
+    fn warm_points<const FULL: bool>(&mut self, vels: &mut [BodyVel]) {
+        #[cfg(test)]
+        {
+            self.whole[1] += u32::from(FULL);
+        }
         let mut ends = Ends::load(&self.ends, vels);
         for stage in 0..2 {
-            let act = self.stage[stage];
+            let act = if FULL { ALL_ON } else { self.stage[stage] };
             if act == ALL_OFF {
                 continue;
             }
-            let same = self.same[stage];
-            let (mut sum, mut m) = self.warm_slot(2 * stage, act);
+            let same = if FULL { ALL_OFF } else { self.same[stage] };
+            let (mut sum, mut m) = self.warm_slot::<FULL>(2 * stage, act);
             let active1 = and(act, not(same));
             if active1 != ALL_OFF {
-                let (dp1, dm1) = self.warm_slot(2 * stage + 1, active1);
+                let (dp1, dm1) = self.warm_slot::<FULL>(2 * stage + 1, active1);
                 sum = W::select(same, sum, sum + dp1);
                 m[0] = W::select(same, m[0], m[0] + dm1[0]);
                 m[1] = W::select(same, m[1], m[1] + dm1[1]);
             }
             ends.push(self.inverse, act, sum, m);
         }
-        ends.store(&self.ends, self.len as usize, vels);
+        ends.store(&self.ends, if FULL { L } else { self.len as usize }, vels);
     }
 
     /// Refresh contact gaps from compact `poses`, matching `Row::relax_refresh` bit for bit:
@@ -680,13 +882,12 @@ fn friction_fallback(
 }
 
 /// Solve one pack's rows through lanes; return the scalar visits `Row::solve`
-/// would count. One kernel serves both passes: the relaxation pass is a flag, not
-/// a second copy of the code.
+/// would count. Both passes select their row equations before entering the point loop.
 #[inline(always)]
 pub(crate) fn solve(
     pack: &mut Pack,
     vels: &mut [BodyVel],
-    c: PhysicsConfig,
+    c: &PhysicsConfig,
     h: f32,
     relax: bool,
 ) -> u64 {
@@ -702,7 +903,7 @@ fn speeds(
     gap: F,
     held: F,
     relax: bool,
-    (c, fh): (PhysicsConfig, F),
+    (c, fh): (&PhysicsConfig, F),
 ) -> (F, F, F, F) {
     let vn = ends.relative(p.arms).dot(pack.normal);
     if relax {
@@ -734,18 +935,44 @@ fn speeds(
 fn kernel<const SEED: bool>(
     pack: &mut Pack,
     vels: &mut [BodyVel],
-    (c, h): (PhysicsConfig, f32),
+    (c, h): (&PhysicsConfig, f32),
     relax: bool,
 ) -> u64 {
+    match (
+        pack.four_point_pack() && pack.swept == ALL_OFF && pack.rough == ALL_ON,
+        relax,
+    ) {
+        (true, true) => solve_points::<SEED, true, true>(pack, vels, (c, h)),
+        (true, false) => solve_points::<SEED, true, false>(pack, vels, (c, h)),
+        (false, true) => solve_points::<SEED, false, true>(pack, vels, (c, h)),
+        (false, false) => solve_points::<SEED, false, false>(pack, vels, (c, h)),
+    }
+}
+
+#[inline(never)]
+fn solve_points<const SEED: bool, const FULL: bool, const RELAX: bool>(
+    pack: &mut Pack,
+    vels: &mut [BodyVel],
+    (c, h): (&PhysicsConfig, f32),
+) -> u64 {
+    let relax = RELAX;
+    #[cfg(test)]
+    {
+        pack.whole[2] += u32::from(FULL);
+    }
     let mut ends = Ends::load(&pack.ends, vels);
-    let len = pack.len as usize;
+    let len = if FULL { L } else { pack.len as usize };
     let mut visits = 0u64;
     let normal = pack.normal;
     let fh = F::splat(h);
 
     for stage in 0..2 {
         let (i, jj) = (2 * stage, 2 * stage + 1);
-        let (act, same) = (pack.stage[stage], pack.same[stage]);
+        let (act, same) = if FULL {
+            (ALL_ON, ALL_OFF)
+        } else {
+            (pack.stage[stage], pack.same[stage])
+        };
         if act == ALL_OFF {
             continue;
         }
@@ -754,7 +981,15 @@ fn kernel<const SEED: bool>(
         let (gi, gj) = (pack.gap[i], pack.gap[jj]);
         let (ji, jj_old) = (pack.j[i], pack.j[jj]);
         let enabled = |p: &Held, gap: F| {
-            let free = if relax { ALL_OFF } else { not(pack.swept) };
+            let free = if relax {
+                ALL_OFF
+            } else {
+                if FULL {
+                    ALL_ON
+                } else {
+                    not(pack.swept)
+                }
+            };
             let closed = gap.le(ZERO);
             let open_ok: M = core::array::from_fn(|k| closed[k] | free[k]);
             and(p.kn.gt(ZERO), open_ok)
@@ -809,7 +1044,7 @@ fn kernel<const SEED: bool>(
     }
 
     let [t, u] = pack.basis;
-    let uniform = pack.uniform_order;
+    let uniform = FULL || pack.uniform_order;
     for p in 0..4 {
         let (gap, support, arms) = if uniform {
             let s = pack.common_order[p] as usize;
@@ -817,7 +1052,12 @@ fn kernel<const SEED: bool>(
         } else {
             gather_point(pack, p)
         };
-        let act = and(and(pack.has[p], pack.rough), not(gap.gt(ZERO)));
+        let rough = if FULL {
+            ALL_ON
+        } else {
+            and(pack.has[p], pack.rough)
+        };
+        let act = and(rough, not(gap.gt(ZERO)));
         if act == ALL_OFF {
             continue;
         }

@@ -21,6 +21,7 @@ exact-num = { path = "../../num" }
 
 [dev-dependencies]
 exact-engine-cost = { path = "../cost" }
+flate2 = "1"
 exact-core-fetch = { path = "../core-fetch" }
 serde_json = "1"
 exact-core-layout = { path = "../core-layout" }

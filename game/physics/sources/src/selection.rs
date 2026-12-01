@@ -263,20 +263,32 @@ pub struct MaterialPiece {
     pub solid: MaterialShape,
     pub gate: Option<PartGeometry>,
 }
+/// The candidate's world bounds, lowest points at the two ends of its motion
+/// and contact band. A solid-volume query visits closed cells as boxes.
+pub struct FaceQuery {
+    pub bounds: Window,
+    pub lowest: [[f64; 3]; 2],
+    pub slop: f32,
+    pub solid_volumes: bool,
+}
+
 impl<R: SourceKind> Revision<R> {
     /// Reads only the candidate's closed range, then adjacent parts where
     /// an exposed height vertex needs the rest of its normal region.
-    pub fn faces<const PLANAR: bool>(
+    pub fn query_faces<const PLANAR: bool>(
         &mut self,
-        world: Window,
-        lowest: [[f64; 3]; 2],
-        slop: f32,
+        query: FaceQuery,
         budget: &mut Budget,
         scratch: &mut Scratch,
-        solid_volumes: bool,
         held: impl Fn(u32) -> bool,
         mut closed: impl FnMut(Window, &mut Scratch) -> Result<(), Refusal>,
     ) -> Result<Vec<Faces>, Refusal> {
+        let FaceQuery {
+            bounds: world,
+            lowest,
+            slop,
+            solid_volumes,
+        } = query;
         let s = &mut self.kept;
         let owner = s.binding.collider;
         let Some(window) = s.window(world, PLANAR)? else {

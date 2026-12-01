@@ -1,8 +1,0 @@
-check = "cargo test -p exact-js-regexp"
-
-gate = false
-
-package = "exact-js-regexp"
-paths = ["js/vm", "js/vm-api", "js/compile", "js/syntax", "js/builtins/core", "js/value", "plan", "num"]
-
-reason = "The regular-expression unit's whole package runs hourly: matcher, protocols, Unicode and property tiers, fuel and heap limits, checkpoint replay and the counted work at two sizes with its excess-work seed."

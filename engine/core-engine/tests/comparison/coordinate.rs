@@ -4,15 +4,9 @@
 //! 1186 (`browser.rs`); this comparison is evidence beside that. The solvers compute in
 //! sixty-fourths of a point and the current engine in binary32, so LLP 1190 C10 gives
 //! each coordinate one of three classes, and no coordinate borrows from another.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Class {
-    /// The same bits.
-    Equal,
-    /// The core's coordinate is on the grid and at most one unit from the current
-    /// engine's.
-    Unit,
-    Differs,
-}
+#[path = "../../../core-cost/src/classes/grid.rs"]
+mod grid;
+pub use grid::{coordinate, Class};
 
 /// The solvers' unit in points.
 pub const UNIT: f64 = 1. / 64.;
@@ -27,17 +21,6 @@ pub fn snapped(v: f64) -> f64 {
 
 fn on_grid(v: f64) -> bool {
     (v / UNIT).fract() == 0.
-}
-
-/// The class of one coordinate.
-pub fn coordinate(core: f64, reference: f64) -> Class {
-    if core.is_finite() && core.to_bits() == reference.to_bits() {
-        Class::Equal
-    } else if on_grid(core) && (core - reference).abs() <= UNIT {
-        Class::Unit
-    } else {
-        Class::Differs
-    }
 }
 
 /// The kinds of difference one checkpoint can show.

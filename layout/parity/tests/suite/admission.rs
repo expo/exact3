@@ -82,6 +82,7 @@ fn browser_admission() {
     let mut record = disputes::Record::read(&source);
     let mut rejected_captures = 0;
     let mut failures = Vec::new();
+    let mut former_clamps = [0; 4];
     let mut refusals = BTreeMap::<String, usize>::new();
     let mut replay = generated::Replay::default();
     let clamps = super::clamp_verdicts::load();
@@ -100,7 +101,12 @@ fn browser_admission() {
         match scope {
             "world" => {
                 worlds += 1;
-                let reading = replay.run((family, seed, rounds, baseline), false, clamps.get(id));
+                let reading = replay.run(
+                    (family, seed, rounds, baseline),
+                    false,
+                    clamps.get(id),
+                    None,
+                );
                 if let Outcome::Differs(detail) = &reading.outcome {
                     turns.insert(attribution::difference_turn(detail).unwrap());
                 } else if reading.outcome == Outcome::Matched {
@@ -118,6 +124,18 @@ fn browser_admission() {
             let measured = seen
                 .entry(case.nodes.clone())
                 .or_insert_with(|| observation(&mut browser, case));
+            let world = id
+                .strip_prefix("layout_equality/size_cache.rs/")
+                .unwrap_or(id);
+            if record.was_clamp_partial(world, turn) {
+                let class = match &*measured {
+                    Err(_) => 3,
+                    Ok(o) if !o.differences.is_empty() => 2,
+                    Ok(o) if !o.unresolved.is_empty() => 1,
+                    Ok(_) => 0,
+                };
+                former_clamps[class] += 1;
+            }
             match measured {
                 Ok(o) => {
                     divided += usize::from(o.divided);
@@ -155,6 +173,12 @@ fn browser_admission() {
     let (partial, defects) = record.finish(refresh, &mut failures);
     eprintln!("{partial} partial, {unmeasured} unmeasured ({unmeasured_worlds} including worlds), {defects} published disagreements, {rejected_captures} refused, {} unexpected, {admitted} of {captures} formerly refused turns agree, {agrees} agree including world observations, refusals {refusals:?}", failures.len());
     eprintln!("{divided} observations have a divided box, {wrong_fragments} disagree on fragment count or geometry");
+    eprintln!(
+        "formerly partial clamp turns, complete/unmeasured/differing/refused: {former_clamps:?}"
+    );
+    for failure in &failures {
+        eprintln!("{failure}");
+    }
     assert_eq!((cases.len(), worlds, captures), (2344, 314, 40518));
     assert!(
         rejected_captures <= 38_447,
@@ -201,12 +225,15 @@ fn paragraph_limit_witness(browser: &mut attribution::Browser) {
             text: "San Jose".into(),
         },
     ];
-    let measured = browser.measure(&[departures::page(&case)]).unwrap();
-    let solved = engine::solved(&case).unwrap();
+    let product = super::replaced_inputs::Encoding::Web.apply(case);
+    let measured = browser.measure(&[departures::page(&product)]).unwrap();
+    let solved = engine::solved(&product).unwrap();
     assert_eq!(solved.nodes[&18].0[3], 19.203125);
-    assert_eq!(measured[0][&18].frame.unwrap()[3], 38.40625);
-    case.disabled_paragraph_limit = Some(18);
-    assert!(observation(browser, &case).unwrap().differences.is_empty());
+    assert_eq!(measured[0][&18].frame.unwrap()[3], 19.203125);
+    assert!(observation(browser, &product)
+        .unwrap()
+        .differences
+        .is_empty());
 }
 
 #[test]

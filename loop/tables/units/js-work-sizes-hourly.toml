@@ -1,8 +1,0 @@
-check = "cargo test --locked -p exact-js-vm --lib work::tests::sized_instructions_pay_for_their_size_at_every_size -- --ignored --exact"
-
-gate = false
-
-package = "exact-js-vm"
-paths = ["js/vm", "js/vm-api", "js/builtins/core"]
-
-reason = "The size law at length: every size from 1 to 64 for each instruction of fuel schedule 10, a function's captures on both sides of every batch and at a stride to 65,533, a spread from a source no shape names, a step past 1,000 and 5,000 rows, and every general path from 1 to 64 and at 1,000 (functions also 20,000)."

@@ -1,0 +1,11 @@
+component App
+  state reached = false
+  state limit = 1
+  action finish
+    reached = 0 < limit
+  view
+    column
+      list virtualized=true estimated-item-height=24 height=96 width=120 reach-margin="0px" reachend=finish testId="list"
+        for i in range(100) key=i
+          view height=24 testId=`item-${i}`
+      text (reached ? "end" : "start") height=24 testId="edge"

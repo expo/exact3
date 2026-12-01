@@ -17,6 +17,7 @@ use crate::color::{self, Parsed, Rgba};
 use crate::font::{Font, TextEngine};
 use crate::geom::{self, Matrix, Radius, Seg};
 use crate::list::{Op, Writer, SEAL_BYTES};
+use crate::outline::{self, Outline};
 use crate::COMPOSITE;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -197,7 +198,7 @@ pub(crate) struct State {
     cap: u8,
     join: u8,
     miter: f64,
-    dash: Vec<f64>,
+    pub(crate) dash: Vec<f64>,
     dash_offset: f64,
     alpha: f64,
     composite: u8,
@@ -254,6 +255,9 @@ pub(crate) struct Inner {
     sealed: Vec<Vec<u8>>,
     /// The current subpath's start and last point, in canvas coordinates.
     subpath: Option<((f64, f64), (f64, f64))>,
+    /// The current path as its author wrote it, for the one question a
+    /// dashed stroke asks of it.
+    outline: Outline,
     /// Gradients, patterns and images share one id space.
     pub(crate) next_id: u32,
     /// Image handles given an id in this generation.
@@ -311,6 +315,14 @@ impl Inner {
         }
     }
 
+    /// `setTransform`: the browser takes its path back through the old
+    /// matrix, then through the new one's inverse.
+    fn replace_transform(&mut self, m: Matrix) {
+        let was = self.state.transform;
+        self.set_transform(m);
+        self.carry(was, &[Some(was), outline::inverse(outline::clamped(m))]);
+    }
+
     /// A point in user space, in canvas coordinates; `None` when the matrix
     /// cannot be inverted (Chrome then ignores path calls).
     fn to_canvas(&self, x: f64, y: f64) -> Option<(f64, f64)> {
@@ -324,6 +336,7 @@ impl Inner {
         if let Some(p) = self.to_canvas(x, y) {
             self.op(Op::MoveTo, &[p.0, p.1]);
             self.subpath = Some((p, p));
+            self.outline.move_to(x, y);
         }
     }
 
@@ -331,6 +344,7 @@ impl Inner {
         let Some(p) = self.to_canvas(x, y) else {
             return;
         };
+        self.outline.line_to(x, y);
         match self.subpath.as_mut() {
             Some(sp) => {
                 sp.1 = p;
@@ -358,11 +372,28 @@ impl Inner {
                 Seg::Cubic(a, b, c, d, x, y) => {
                     let (p1, p2, p) = (m.apply(a, b), m.apply(c, d), m.apply(x, y));
                     self.op(Op::CubicTo, &[p1.0, p1.1, p2.0, p2.1, p.0, p.1]);
+                    self.outline.other();
                     if let Some(sp) = self.subpath.as_mut() {
                         sp.1 = p;
                     }
                 }
             }
+        }
+    }
+
+    /// Take the outline into the user space of the matrix now set, as the
+    /// browser takes its path: through each of `by` in turn. A matrix on
+    /// the way that cannot be inverted ends the question.
+    fn carry(&mut self, was: Matrix, by: &[Option<Matrix>]) {
+        if self.outline == Outline::Empty {
+            return;
+        }
+        if !was.invertible() || !self.state.transform.invertible() || by.contains(&None) {
+            self.outline.other();
+            return;
+        }
+        for m in by.iter().flatten() {
+            self.outline.through(*m);
         }
     }
 
@@ -529,8 +560,11 @@ impl Context2d {
     pub fn restore(&self) {
         let mut g = self.g();
         if let Some(s) = g.stack.pop() {
+            let was = g.state.transform;
             g.state = s;
             g.op(Op::Restore, &[]);
+            let now = outline::inverse(g.state.transform);
+            g.carry(was, &[Some(was), now]);
         }
     }
 
@@ -541,6 +575,7 @@ impl Context2d {
         g.state = State::default();
         g.stack.clear();
         g.subpath = None;
+        g.outline = Outline::Empty;
         g.op(Op::Reset, &[]);
     }
 
@@ -550,11 +585,9 @@ impl Context2d {
     pub fn translate(&self, x: f64, y: f64) -> Result<(), DomException> {
         finite_ok!(x, y);
         let mut g = self.g();
-        let m = g
-            .state
-            .transform
-            .then(Matrix::new(1.0, 0.0, 0.0, 1.0, x, y));
-        g.set_transform(m);
+        let was = g.state.transform;
+        g.set_transform(was.then(Matrix::new(1.0, 0.0, 0.0, 1.0, x, y)));
+        g.carry(was, &[Some(Matrix::new(1.0, 0.0, 0.0, 1.0, -x, -y))]);
         Ok(())
     }
 
@@ -563,8 +596,10 @@ impl Context2d {
         finite_ok!(angle);
         let (s, c) = angle.sin_cos();
         let mut g = self.g();
-        let m = g.state.transform.then(Matrix::new(c, s, -s, c, 0.0, 0.0));
-        g.set_transform(m);
+        let was = g.state.transform;
+        g.set_transform(was.then(Matrix::new(c, s, -s, c, 0.0, 0.0)));
+        let (s, c) = (-angle).sin_cos();
+        g.carry(was, &[Some(Matrix::new(c, s, -s, c, 0.0, 0.0))]);
         Ok(())
     }
 
@@ -572,11 +607,13 @@ impl Context2d {
     pub fn scale(&self, x: f64, y: f64) -> Result<(), DomException> {
         finite_ok!(x, y);
         let mut g = self.g();
-        let m = g
-            .state
-            .transform
-            .then(Matrix::new(x, 0.0, 0.0, y, 0.0, 0.0));
-        g.set_transform(m);
+        let was = g.state.transform;
+        g.set_transform(was.then(Matrix::new(x, 0.0, 0.0, y, 0.0, 0.0)));
+        let Matrix { a, d, .. } = outline::clamped(Matrix::new(x, 0.0, 0.0, y, 0.0, 0.0));
+        g.carry(
+            was,
+            &[Some(Matrix::new(1.0 / a, 0.0, 0.0, 1.0 / d, 0.0, 0.0))],
+        );
         Ok(())
     }
 
@@ -592,8 +629,9 @@ impl Context2d {
     ) -> Result<(), DomException> {
         finite_ok!(a, b, c, d, e, f);
         let mut g = self.g();
-        let m = g.state.transform.then(Matrix::new(a, b, c, d, e, f));
-        g.set_transform(m);
+        let (was, m) = (g.state.transform, Matrix::new(a, b, c, d, e, f));
+        g.set_transform(was.then(m));
+        g.carry(was, &[outline::inverse(outline::clamped(m))]);
         Ok(())
     }
 
@@ -608,7 +646,7 @@ impl Context2d {
         f: f64,
     ) -> Result<(), DomException> {
         finite_ok!(a, b, c, d, e, f);
-        self.g().set_transform(Matrix::new(a, b, c, d, e, f));
+        self.g().replace_transform(Matrix::new(a, b, c, d, e, f));
         Ok(())
     }
 
@@ -619,13 +657,13 @@ impl Context2d {
         if !m.operands().iter().all(|v| v.is_finite()) {
             return throw("TypeError", "The matrix has non-finite entries.");
         }
-        self.g().set_transform(*m);
+        self.g().replace_transform(*m);
         Ok(())
     }
 
     /// `resetTransform()`.
     pub fn reset_transform(&self) -> Result<(), DomException> {
-        self.g().set_transform(Matrix::IDENTITY);
+        self.g().replace_transform(Matrix::IDENTITY);
         Ok(())
     }
 
@@ -640,6 +678,7 @@ impl Context2d {
     pub fn begin_path(&self) {
         let mut g = self.g();
         g.subpath = None;
+        g.outline = Outline::Empty;
         g.op(Op::BeginPath, &[]);
     }
 
@@ -666,6 +705,7 @@ impl Context2d {
         let m = g.state.transform;
         let (c, p) = (m.apply(cpx, cpy), m.apply(x, y));
         g.op(Op::QuadTo, &[c.0, c.1, p.0, p.1]);
+        g.outline.other();
         if let Some(sp) = g.subpath.as_mut() {
             sp.1 = p;
         }
@@ -687,6 +727,7 @@ impl Context2d {
         let mut g = self.g();
         if let Some((start, _)) = g.subpath {
             g.subpath = Some((start, start));
+            g.outline.close();
             g.op(Op::ClosePath, &[]);
         }
     }
@@ -698,13 +739,16 @@ impl Context2d {
         if !g.state.transform.invertible() {
             return;
         }
+        let before = g.outline;
         g.move_to(x, y);
         g.line_to(x + w, y);
         g.line_to(x + w, y + h);
         g.line_to(x, y + h);
         drop(g);
         self.close_path();
-        self.g().move_to(x, y);
+        let mut g = self.g();
+        g.move_to(x, y);
+        g.outline = before.rect(x, y, w, h);
     }
 
     /// `arc(x, y, radius, startAngle, endAngle)`.
@@ -892,6 +936,9 @@ impl Context2d {
     pub fn stroke(&self) {
         let mut g = self.g();
         if g.paints() {
+            if !g.state.dash.is_empty() && g.outline.rectangle() {
+                g.op(Op::AxisRectangle, &[0.0]);
+            }
             g.op(Op::Stroke, &[]);
         }
     }

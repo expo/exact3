@@ -1,8 +1,0 @@
-check = "CARGO_PROFILE_HOST_DEV_DEBUG_ASSERTIONS=true EXACT_JS_GC_STRESS=1 cargo test --locked --profile host-dev --no-fail-fast -p exact-js-vm -p exact-js-test262 -p exact-js-compile -p exact-js-typed-arrays -p exact-js-bridge -p exact-js-regexp -p exact-js-bigint -p exact-js-conformance --lib --test rooting --test hand_written --test sample --test smoke --test stand_in_fixtures --test link_by_use --test s1_core --test ic --test overhead_bound --test containment --test execute --test functions --test generators --test async_functions --test builtins --test class_elements --test syntax_completion --test compiled --test heap --test clamped --test execution --test realm --test bridge --test callbacks --test iterators --test snapshots --test conversions --test generic_arrays --test semantics --test typed_methods --test host_hooks --test iterator_helpers --test uri --test thrown_handles --test restore_every_image --test module_records --test sdk_matrix --test intl --test frame_windows --test compiled_forms"
-
-gate = false
-
-package = "exact-js-vm"
-paths = ["js"]
-
-reason = "Collect at allocation in the hand-written cases, VM and unit fixtures, the pinned conformance sample, and the generated programs for every built-in that calls back into script, every iterator kind and consumer, every value kind in every container, every conversion form and every generic array method, calls through frame windows, and one case in ten of the families of compiled forms. Exercise the same VM collector with the optimized development profile."

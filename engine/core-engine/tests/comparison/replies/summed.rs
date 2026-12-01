@@ -64,6 +64,7 @@ pub(super) struct Sum {
     pub node: u32,
     pub field: String,
     pub units: f64,
+    pub values: [f64; 2],
     pub texts: Vec<(u32, f64, f64)>,
 }
 
@@ -72,7 +73,8 @@ impl Sum {
     pub fn detail(&self) -> String {
         let (node, field, units, n) = (self.node, &self.field, self.units, self.texts.len());
         let summed = coordinate::SUMMED;
-        format!("node {node} {field} {units:+.2} units over {n} measured texts{summed}")
+        let [core, current] = self.values;
+        format!("node {node} {field} {units:+.2} units over {n} measured texts (core {core:?}, current {current:?}){summed}")
     }
 }
 
@@ -126,6 +128,7 @@ pub(super) fn explain(core: &Scene, interim: &Scene) -> Result<Vec<Sum>, String>
             node: *node,
             field: field.clone(),
             units: (a - b) / UNIT,
+            values: [a, b],
             texts,
         });
     }

@@ -16,8 +16,8 @@ fn palette_stages() {
     println!("stage {stage}; frames {frames}; checksum {check}; elapsed {:?}; processor time is read by the caller", started.elapsed());
 }
 
-mod device;
-mod socket_scene;
+use crate::device;
+use crate::socket_scene;
 use socket_scene::animation_scene;
 
 #[test]

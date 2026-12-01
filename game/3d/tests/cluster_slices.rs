@@ -15,19 +15,15 @@
 //! (its near end), one in front (its far end). Each view's cases are one sequence of
 //! frames on one device.
 #![cfg(not(target_arch = "wasm32"))]
-#[path = "grid_scene/buffers.rs"]
-mod buffers;
-mod device;
-mod grid_scene;
-#[path = "grid_scene/record.rs"]
-mod record;
+use crate::device;
+use crate::grid_scene;
+use crate::grid_scene::buffers;
+use crate::grid_scene::record;
 use exact_game_core::math::Vec3;
 use grid_scene::*;
 const SIZE: [u32; 2] = [33, 33];
-#[path = "grid_scene/shader.rs"]
-mod edit;
-#[path = "grid_scene/slices.rs"]
-mod slices;
+use crate::grid_scene::shader as edit;
+use crate::grid_scene::slices;
 use slices::*;
 /// One boundary case: the scene, the slice the wall's fragments read and the slice
 /// across the boundary.

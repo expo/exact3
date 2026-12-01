@@ -12,4 +12,5 @@ fn main() {
         game_play::digest(),
         scene::obstacles::digest::<false>()
     );
+    println!("{:#018x}", scene::packs::digest());
 }

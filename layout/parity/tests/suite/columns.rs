@@ -947,7 +947,19 @@ fn column_cuts_refuse_unrepresentable_continuations() {
     ] {
         let id = format!("layout_equality/size_cache.rs/{family}/{seed:08x}/{mode}");
         let (family, seed, rounds, baseline) = super::attribution::world(&id, &inventory).unwrap();
-        super::generated::walk_to(family, seed, rounds, baseline, turn, |case| {
+        super::generated::walk_to(family, seed, rounds, baseline, turn, |product| {
+            let source;
+            let case = if family == "panes" && seed == 0x178 {
+                assert!(
+                    matches!(super::engine::solved(product), Err(Outcome::Unsupported(reason))
+                    if reason == "flex or grid box after a discarded column margin")
+                );
+                let kernel = super::generated::kernel_at((family, seed, rounds, baseline), turn);
+                source = super::generated::kernel_case(&kernel);
+                &source
+            } else {
+                product
+            };
             match (expected, super::engine::solved(case)) {
                 (Some(reason), Err(Outcome::Unsupported(key))) if reason == key => (),
                 (None, Ok(solved)) if family == "multicol" && seed == 0x47 => {

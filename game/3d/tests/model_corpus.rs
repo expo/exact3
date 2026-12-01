@@ -1,8 +1,7 @@
 //! An external baked corpus, rendered on a device into a numbered contact sheet.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
-#[path = "../../asset-bake/tests/common/encode.rs"]
-mod encode;
+use crate::device;
+use crate::model_scene::encode;
 use exact_game_3d::{Environment, ModelAssets, ModelLook, Solids, Sun};
 use exact_game_asset::{Catalogue, Kind, Model, Shelf};
 use exact_game_core::math::{Pose, Quat, Vec3};

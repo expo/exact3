@@ -8,6 +8,6 @@ linux_budget_ms = 126500
 gate = false
 platform = "linux"
 package = "exact-layout-corpus"
-paths = ["layout/corpus", "layout/parity/tests/suite/effects.rs", "layout/parity/attribution.mjs"]
+paths = ["layout/corpus", "layout/parity/replaced-clamp-contexts.tsv", "layout/parity/tests/suite/effects.rs", "layout/parity/attribution.mjs"]
 
 reason = "The processor budget is twice the largest of five readings, rounded up to 100 ms. Observe the two style writers in Chrome and recapture the hour's rotating sample of the two pinned sets."

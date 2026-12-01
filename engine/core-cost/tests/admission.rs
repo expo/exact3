@@ -1,5 +1,5 @@
 //! What the core admits of the measured plans: the E18 Rows plan, Hello and Notes whole,
-//! and the widened Rows fixture with its app call. The virtualized list is still refused.
+//! the widened Rows fixture with its app call, and its keyed window.
 //! The products' plans are the measured ones. When a key is admitted this fails.
 use exact_core_cost::*;
 
@@ -24,20 +24,19 @@ fn window_plan() -> Vec<u8> {
 
 #[test]
 fn the_measured_plans_are_admitted_as_the_readings_say() {
-    let scroll = product::scroll::BYTES.to_vec();
-    for (name, bytes, expected) in [
-        ("hello", hello_plan(), vec![]),
-        ("rows", exact_engine_cost::rows_plan(), vec![]),
-        ("rows in a scroll container", scroll, vec![]),
-        ("notes", notes_plan(), vec![]),
-        ("the widened rows fixture", drive::rows_fixture(), vec![]),
+    for (name, bytes) in [
+        ("hello", hello_plan()),
+        ("rows", exact_engine_cost::rows_plan()),
         (
-            "the window exchange's virtualized list",
-            window_plan(),
-            vec!["node.List", "prop.virtualized", "regions.container"],
+            "rows in a scroll container",
+            product::scroll::BYTES.to_vec(),
         ),
+        ("notes", notes_plan()),
+        ("the widened rows fixture", drive::rows_fixture()),
+        ("the window exchange's virtualized list", window_plan()),
     ] {
-        assert_eq!(keys(&bytes), expected, "{name}");
+        let missing = keys(&bytes);
+        assert!(missing.is_empty(), "{name}: {missing:?}");
     }
 }
 

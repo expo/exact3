@@ -232,7 +232,10 @@ impl Parts {
                 *merge = None;
             } else {
                 let remain = |part: &Part| overlaps(older, part);
-                let Some(step) = plan.next(remain) else { break };
+                let Some(step) = plan.next(remain) else {
+                    *finishing = true;
+                    break;
+                };
                 match step {
                     Step::Move(input, index) => {
                         #[cfg(any(test, feature = "observe"))]
@@ -276,7 +279,6 @@ impl Parts {
                 return Ok(None);
             }
         }
-        *finishing = true;
         cutter.finish();
         if !self.drain(files, inputs, cutter, writer, out)? {
             return Ok(None);

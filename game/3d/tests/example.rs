@@ -3,8 +3,8 @@
 //! writes its encoded frames and pictures there for the page's comparison; with
 //! `LIT3D_KEEP`, it keeps its first picture as the reference.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
-mod scene;
+use crate::device;
+use crate::scene;
 
 use exact_gpu_device::Frame;
 

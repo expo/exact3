@@ -256,18 +256,25 @@ impl World {
 
     /// A job built at once in this one's final state, laid out for the first time.
     fn fresh(&self) -> Result<World, LayoutRefusal> {
+        Self::fresh_tree(self.job.tree(), &self.names, self.width)
+    }
+
+    fn fresh_tree(
+        tree: &SimpleTree,
+        names: &[Option<NodeKey>],
+        width: i32,
+    ) -> Result<World, LayoutRefusal> {
         let mut fresh = World {
             job: job(),
-            names: vec![None; self.names.len()],
-            width: self.width,
+            names: vec![None; names.len()],
+            width,
             scene: HashMap::new(),
             leaves_first_step: false,
         };
         fresh.job.begin_txn();
-        let tree = self.job.tree();
-        let mut pending: Vec<(NodeKey, Option<NodeKey>)> = (0..self.names.len())
+        let mut pending: Vec<(NodeKey, Option<NodeKey>)> = (0..names.len())
             .rev()
-            .filter_map(|name| self.live(name))
+            .filter_map(|name| names[name].filter(|&key| tree.contains(key)))
             .filter(|&key| tree.parent(key).is_none())
             .map(|key| (key, None))
             .collect();
@@ -283,7 +290,7 @@ impl World {
             if !tree.text(key).is_empty() {
                 fresh.job.txn_set_text(made, tree.text(key).to_owned());
             }
-            let name = self.names.iter().position(|&k| k == Some(key)).unwrap();
+            let name = names.iter().position(|&k| k == Some(key)).unwrap();
             fresh.names[name] = Some(made);
             pending.extend(tree.children(key).iter().rev().map(|&c| (c, Some(made))));
         }

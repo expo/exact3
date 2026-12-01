@@ -1,7 +1,0 @@
-check = "cargo test -p exact-js-builtins-core"
-
-gate = false
-
-package = "exact-js-builtins-core"
-
-reason = "Core builtin numeric and random-stream checks run in the full package suite."

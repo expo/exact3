@@ -31,6 +31,15 @@ fn main() {
     )
     .unwrap();
     fs::write(output.join("colour.plan"), style.encode()).unwrap();
+    let list_source = "tests/list-product.contract";
+    println!("cargo:rerun-if-changed={list_source}");
+    let list = contract::compile(&fs::read_to_string(list_source).unwrap()).unwrap();
+    fs::write(output.join("list.plan"), list.encode()).unwrap();
+    fs::write(
+        output.join("list.links.rs"),
+        exact_core_link::emit(&list).unwrap(),
+    )
+    .unwrap();
     let route_source = "tests/route-product.contract";
     println!("cargo:rerun-if-changed={route_source}");
     let route = contract::compile(&fs::read_to_string(route_source).unwrap()).unwrap();

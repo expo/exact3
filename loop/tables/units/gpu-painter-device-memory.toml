@@ -7,7 +7,7 @@ package = "exact-canvas-painter"
 platform = "macos"
 exclusive = ["build-directory"]
 
-paths = ["canvas-painter/checks", "canvas-painter/src", "canvas-painter/tests/support", "gpu/painter", "gpu/metal", "gpu/wgpu", "gpu/device", "gpu/bake", "gpu/measurements"]
+paths = ["canvas-painter/checks", "canvas-painter/src", "canvas-painter/dash/src", "canvas-painter/tests/support", "gpu/painter", "gpu/metal", "gpu/wgpu", "gpu/device", "gpu/bake", "gpu/measurements"]
 requires = ["xcrun -sdk macosx -f metal"]
 
 reason = "Read what the Metal device holds for a painter, by each resource's allocatedSize and the device's currentAllocatedSize, after every step, at rest and after a trim, for an empty canvas, the gallery, every pipeline, 64 MiB of images, the generated hostile lists and 5 MiB of coverage through the 4 MiB atlas, and with two submissions held in flight on Metal and on the reference, and hold each reading within the charge read at the same step; the seeds are the charge that counted staging only while a submission held it and the charge of two 1 MiB staging chunks."

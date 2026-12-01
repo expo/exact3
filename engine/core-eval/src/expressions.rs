@@ -193,17 +193,29 @@ pub fn list(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
 }
 
 pub fn greater(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    ordered(f, s, Opcode::Gt)
+}
+
+pub fn less(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    ordered(f, s, Opcode::Lt)
+}
+
+fn ordered(f: &mut Frame<'_>, s: &Step, op: Opcode) -> Result<(), Trap> {
     let right = f.pop(s.pc)?;
     let left = f.pop(s.pc)?;
-    let greater = match (&left, &right) {
-        (Value::Number(a), Value::Number(b)) => a > b,
-        _ => strings::order(
-            left.as_str().ok_or(s.mismatch(Opcode::Gt))?,
-            right.as_str().ok_or(s.mismatch(Opcode::Gt))?,
-        )
-        .is_gt(),
+    let order = match (&left, &right) {
+        (Value::Number(a), Value::Number(b)) => a.partial_cmp(b),
+        _ => Some(strings::order(
+            left.as_str().ok_or(s.mismatch(op))?,
+            right.as_str().ok_or(s.mismatch(op))?,
+        )),
     };
-    f.stack.push(Value::Bool(greater));
+    let expected = if op == Opcode::Lt {
+        std::cmp::Ordering::Less
+    } else {
+        std::cmp::Ordering::Greater
+    };
+    f.stack.push(Value::Bool(order == Some(expected)));
     Ok(())
 }
 pub fn not(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {

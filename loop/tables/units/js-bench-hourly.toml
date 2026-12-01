@@ -1,8 +1,0 @@
-check = "cargo test -p exact-js-bench"
-
-gate = false
-
-package = "exact-js-bench"
-paths = ["js/bridge", "js/compile", "js/syntax", "js/vm-api", "js/vm", "js/builtins/core", "js/builtins/typed-arrays", "js/value", "plan", "num"]
-
-reason = "The benchmark package tests its caught-refusal fixture hourly."

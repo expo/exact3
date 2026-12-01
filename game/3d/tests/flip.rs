@@ -3,8 +3,7 @@
 //! and in the cascade, reported, and ordered among panes where its mixed
 //! translation puts it, front out. Drawn on this machine's adapter.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
-mod stage;
+use crate::stage;
 
 use exact_game_3d::SolidsFault;
 use exact_game_core::math::Vec3;

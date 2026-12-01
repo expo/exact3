@@ -158,7 +158,7 @@ fn main() {
 }
 ```
 
-Run the example from the repository root with `cargo run -p exact-js-bridge --example authoring`. For wasm32, build with `RUSTFLAGS='-C link-arg=-zstack-size=67108864' cargo build --release -p exact-js-bridge --example authoring --target wasm32-unknown-unknown`. Run the same assertions with `node -e 'const fs = require("node:fs"); const module = new WebAssembly.Module(fs.readFileSync(process.argv[1])); process.exit(new WebAssembly.Instance(module).exports.main(0, 0))' target/wasm32-unknown-unknown/release/examples/authoring.wasm`. The ordinary executable entry works with unsafe code forbidden.
+Run the example from the repository root with `cargo run --manifest-path js/Cargo.toml -p exact-js-bridge --example authoring`. For wasm32, build with `RUSTFLAGS='-C link-arg=-zstack-size=67108864' cargo build --manifest-path js/Cargo.toml --release -p exact-js-bridge --example authoring --target wasm32-unknown-unknown`. Run the same assertions with `node -e 'const fs = require("node:fs"); const module = new WebAssembly.Module(fs.readFileSync(process.argv[1])); process.exit(new WebAssembly.Instance(module).exports.main(0, 0))' js/target/wasm32-unknown-unknown/release/examples/authoring.wasm`. The ordinary executable entry works with unsafe code forbidden.
 
 ## Grants, providers and failures
 

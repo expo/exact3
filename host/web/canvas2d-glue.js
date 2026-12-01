@@ -16,7 +16,7 @@ const OPS = {
   20: "globalAlpha", 21: "composite", 22: "shadowColor", 23: "shadowBlur", 24: "shadowOffset", 25: "smoothing",
   30: "linearGradient", 31: "radialGradient", 32: "colorStop", 33: "conicGradient",
   34: "pattern", 35: "patternTransform", 36: "fillPattern", 37: "strokePattern",
-  40: "beginPath", 41: "moveTo", 42: "lineTo", 43: "quadTo", 44: "cubicTo", 45: "closePath",
+  40: "beginPath", 41: "moveTo", 42: "lineTo", 43: "quadTo", 44: "cubicTo", 45: "closePath", 46: "axisRectangle",
   50: "fill", 51: "stroke", 52: "clip", 53: "fillRect", 54: "strokeRect", 55: "clearRect",
   60: "font", 61: "fillText", 62: "strokeText", 70: "image", 71: "drawImage", 72: "putImageData",
   80: "pMoveTo", 81: "pLineTo", 82: "pQuadTo", 83: "pCubicTo", 84: "pClose", 85: "fillPath", 86: "strokePath", 87: "clipPath",

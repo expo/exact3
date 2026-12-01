@@ -12,5 +12,11 @@ exact-layout-block = { path = "../../layout/block" }
 exact-layout-flex = { path = "../../layout/flex" }
 exact-layout-grid = { path = "../../layout/grid" }
 
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
+exact-core-link = { path = "../core-link" }
+exact-core-plan = { path = "../core-plan" }
+exact-plan = { path = "../../plan" }
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_typography)'] }

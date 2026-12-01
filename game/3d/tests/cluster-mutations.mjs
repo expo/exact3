@@ -20,7 +20,7 @@ for (const [name, path, from, to, suite, test] of cases) {
   assert.equal(source.split(from).length, 2, `${name}: mutation identifies one behavior`);
   try {
     await writeFile(path, source.replace(from, to));
-    const run = Bun.spawn(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', suite, test, '--', '--exact', '--nocapture'], {
+    const run = Bun.spawn(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', 'suite', `${suite}::${test}`, '--', '--exact', '--nocapture'], {
       stdout: 'pipe', stderr: 'pipe', env: { ...process.env, CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' },
     });
     const [stdout, stderr, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);

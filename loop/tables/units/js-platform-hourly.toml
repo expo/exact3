@@ -1,8 +1,0 @@
-check = "cargo test -p exact-js-platform"
-
-gate = false
-
-package = "exact-js-platform"
-paths = ["js/vm-api"]
-
-reason = "Check the selected platform adapter registry and its declared host operations. The SDK replay exercises those entries through the realm door."

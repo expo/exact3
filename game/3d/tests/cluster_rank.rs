@@ -1,7 +1,6 @@
 //! Overflow keeps reaching lights; an away-facing spot cannot evict one.
-#[path = "grid_scene/buffers.rs"]
-mod buffers;
-mod grid_scene;
+use crate::grid_scene;
+use crate::grid_scene::buffers;
 use exact_game_core::math::{Quat, Vec3};
 #[cfg(debug_assertions)]
 use exact_gpu_device::Command;

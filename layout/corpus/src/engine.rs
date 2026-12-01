@@ -663,7 +663,7 @@ fn insert(
 /// tree that has one.
 #[derive(Default)]
 struct Features {
-    /// The boxes with a legacy line clamp and an automatic block size;
+    /// The boxes with a legacy line clamp; the block frame resolves its height.
     /// `probe_refusal` has refused every other spelling.
     clamps: std::collections::HashMap<NodeKey, std::num::NonZeroU8>,
     /// Each button, and whether its automatic inline size fits its content.
@@ -676,16 +676,11 @@ struct Features {
 
 impl Features {
     fn read(&mut self, node: &Node, tree: &SimpleTree, key: NodeKey, parent: NodeKey) {
-        use crate::property::{Kind, Property, Size};
+        use crate::property::{Kind, Property};
         let style = tree.style(key);
         let parent_style = tree.style(parent);
         if let Some(Property::LegacyClamp(lines)) = node.get(Kind::LegacyClamp) {
-            if matches!(
-                node.get(Kind::Height),
-                None | Some(Property::Height(Size::Auto))
-            ) {
-                self.clamps.insert(key, *lines);
-            }
+            self.clamps.insert(key, *lines);
         }
         if node.element == crate::document::Element::Button {
             let fits = exact_layout_block::button_fits(style, Some(parent_style.display));
@@ -1184,10 +1179,11 @@ fn shape(request: &ShapeRequest<'_>) -> Result<ShapedRun, String> {
     // The hyphen a taken soft hyphen draws is one em in the pinned face,
     // like every glyph the corpus draws (the soft-hyphen controls of the
     // space-before-a-positioned-box family measure it).
-    // The paragraph-edge face also supplies square Han and Hebrew glyphs.
+    // Ahem also supplies a one-em horizontal ellipsis.
+    // The paragraph-edge face supplies square Han and Hebrew glyphs.
     if !target
         .chars()
-        .all(|c| c.is_ascii() || matches!(c, '\u{2010}' | '中' | '文' | 'א' | 'ב'))
+        .all(|c| c.is_ascii() || matches!(c, '…' | '\u{2010}' | '中' | '文' | 'א' | 'ב'))
     {
         return Err(format!("no captured single-em advance for {target:?}"));
     }

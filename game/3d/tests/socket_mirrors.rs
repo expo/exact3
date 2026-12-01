@@ -1,9 +1,9 @@
+use crate::animation_scene;
+use crate::device;
 use exact_game_3d::{AtJoint, ModelLook, Shape};
 use exact_game_asset::{animation, model, Model};
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
-mod animation_scene;
-mod device;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
 struct Scales {

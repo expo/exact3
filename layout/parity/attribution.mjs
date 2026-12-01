@@ -112,7 +112,7 @@ async function loadFont({base64, width, height}) {
     return "ready";
 }
 
-function measurePages({pages, fullAdvance, fragments}) {
+function measurePages({pages, fullAdvance, fragments, textRanges}) {
     return pages.map(html => {
         // Parsed as XML, so a button inside a button stays where the turn
         // puts it (the HTML parser would close the outer one).
@@ -130,6 +130,22 @@ function measurePages({pages, fullAdvance, fragments}) {
                     box.style.letterSpacing = "0px";
                 }
             }
+        }
+        if (textRanges !== undefined) {
+            const text = document.getElementById("n" + textRanges).lastChild;
+            if (text.nodeType !== Node.TEXT_NODE) throw new Error("Missing trailing text node");
+            const range = document.createRange();
+            const rects = () => Array.from(range.getClientRects(), r => [r.x, r.y, r.width, r.height]);
+            range.selectNodeContents(text);
+            const fields = [rects()];
+            let start = 0;
+            for (const character of text.data) {
+                range.setStart(text, start);
+                start += character.length;
+                range.setEnd(text, start);
+                fields.push(rects());
+            }
+            return fields;
         }
         if (fragments) {
             return Array.from(boxes, box => [
@@ -251,12 +267,12 @@ async function measure(chrome, font) {
         process.stdout.write(await evaluate(loadFont, { base64: font.toString("base64"), width, height }) + "\n");
         const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
         for await (const line of lines) {
-            const { pages, intervals, fullAdvance, fragments, sticky } = JSON.parse(line);
+            const { pages, intervals, fullAdvance, fragments, textRanges, sticky } = JSON.parse(line);
             let value;
             try {
                 if (sticky) value = await evaluate(stickyPositions, sticky);
                 else if (intervals) value = await evaluate(scrollIntervals, intervals);
-                else value = await evaluate(measurePages, { pages, fullAdvance, fragments });
+                else value = await evaluate(measurePages, { pages, fullAdvance, fragments, textRanges });
             } catch (error) {
                 value = { error: error.message };
             }

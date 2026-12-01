@@ -221,7 +221,7 @@ pub(super) fn restore(
 /// what sees a navigation that projects them wrong in both.
 pub(super) fn kept(e: &CoreEngine<'_>) -> Option<String> {
     let (url, entries) =
-        crate::routing::projection::<true, true, { u8::MAX }>(e.plan, e.session.as_ref()?)?;
+        crate::routing::projection::<true, true, { u16::MAX }>(e.plan, e.session.as_ref()?)?;
     if url != e.url {
         return Some(format!("url {} kept, {url} projected", e.url));
     }

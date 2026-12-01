@@ -68,4 +68,4 @@ mod windows;
 pub use windows::{at_end, union, windows};
 
 mod selection;
-pub use selection::{Faces, MaterialPiece, MaterialShape, Scratch, Triangle};
+pub use selection::{FaceQuery, Faces, MaterialPiece, MaterialShape, Scratch, Triangle};

@@ -1456,45 +1456,5 @@ fn an_unused_stateful_mount_is_refused() {
     );
 }
 
-/// Count both projections through the engine entry. Adding the style links to Hello
-/// must make the very same checks refuse every added family.
-#[test]
-#[ignore = "links release engine products"]
-fn an_engine_links_only_the_fields_its_plan_selects() {
-    let style_fields: &[&[&str]] = &[
-        &["exact_core_engine", "border", "paint"],
-        &["exact_core", "layout_seam", "read_border"],
-        &["exact_core_plan", "computed", "control_ancestors"],
-        &["exact_core_plan", "baked", "mount_operands"],
-    ];
-    let words = &["exact_core_plan", "translate", "first_word"][..];
-    let mismatches = |map: &Map, styled: bool| {
-        style_fields
-            .iter()
-            .map(|&path| (path, styled))
-            .chain([(words, false)])
-            .filter_map(|(path, needed)| {
-                let bytes = map.family(path);
-                ((bytes != 0) != needed).then_some((path, bytes))
-            })
-            .collect::<Vec<_>>()
-    };
-    for (name, styled, routed) in [
-        ("adapter_hello", false, false),
-        ("adapter_colour", true, false),
-        ("adapter_route", false, true),
-    ] {
-        let map = product_in("exact-core-engine", name, &[]);
-        let failed = mismatches(&map, styled);
-        assert!(failed.is_empty(), "{name}: {failed:?}");
-        assert_eq!(
-            map.family(&["exact_location", "declared"]) != 0,
-            routed,
-            "{name}"
-        );
-        assert_eq!(column_types(&map), 0, "{name}");
-    }
-    let seed = product_in("exact-core-engine", "seed_adapter_hello_styles", &[]);
-    let failed = mismatches(&seed, false);
-    assert_eq!(failed.len(), style_fields.len() + 1, "Hello: {failed:?}");
-}
+#[path = "link_map/engine.rs"]
+mod engine;

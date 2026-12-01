@@ -186,6 +186,20 @@ impl Geometry {
         }
     }
     pub(super) fn incident(&self, n: V) -> usize {
+        if matches!(self.kind, Kind::Box(_)) {
+            let dots = self.axes.map(|axis| axis.dot(n));
+            if dots.iter().all(|d| d.is_finite()) {
+                // Opposite faces have opposite projections. A tie selects the
+                // first face in the same order as the general face walk.
+                let mut axis = 0;
+                for i in 1..3 {
+                    if dots[i].abs() > dots[axis].abs() {
+                        axis = i;
+                    }
+                }
+                return 2 * axis + usize::from(dots[axis] < 0.);
+            }
+        }
         (0..self.face_count())
             .min_by(|&a, &b| {
                 norm_zero(self.normal(a).dot(n)).total_cmp(&norm_zero(self.normal(b).dot(n)))

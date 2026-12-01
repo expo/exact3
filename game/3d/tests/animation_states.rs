@@ -1,11 +1,11 @@
+use crate::animation_scene;
+use crate::device;
 use exact_game_3d::{Animate, AnimationState, ModelLook};
 use exact_game_asset::Model;
 use exact_game_clips::{Clip, ClipId, FrameClips, Library, Mode, Playing};
 use exact_game_core::math::{Pose, Vec3};
 use exact_game_core::*;
 use exact_game_render_core::Renderer;
-mod animation_scene;
-mod device;
 
 #[derive(Clone, Copy, Default, PartialEq, Data)]
 struct Control {

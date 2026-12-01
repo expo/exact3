@@ -11,8 +11,7 @@ use exact_game_render_core::{Place, Renderer};
 use exact_gpu_device::{Capabilities, Handle, PresentTarget};
 use std::f32::consts::FRAC_PI_2;
 
-mod target;
-pub use target::{read_scene, SIDE};
+pub use crate::target::{read_scene, SIDE};
 
 /// Where the camera is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Data)]

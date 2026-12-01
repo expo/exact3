@@ -2,7 +2,7 @@
 use super::*;
 
 #[inline(never)]
-pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
+pub(super) fn stateful<'p, const DATA: bool, const SELECT: u16>(
     mut session: Session<'p, DATA, SELECT>,
     used: &crate::Counts,
     order: &[exact_plan::NodesId],
@@ -174,10 +174,23 @@ pub(super) fn stateful<'p, const DATA: bool, const SELECT: u8>(
     for row in &p.actions {
         state.actions.push(lower(p.code(row.body))?);
     }
+    let mut links = links;
+    if SELECT & crate::LISTS != 0 {
+        if let (Some((parent, _)), Some(link)) = (marker, links.selected_regions::<SELECT>(p)) {
+            links.regions = Some(list::select(p, parent, link));
+        }
+    }
     let publish_row = crate::field::repeated::<SELECT>(links.selected_columns::<SELECT>());
     let mut region = if let Some((parent, cut)) = marker {
         let link = links.regions.ok_or("link the declared region")?;
         let program = (link.lower)(p, lower, links.styles, links.selected_columns::<SELECT>())?;
+        let (link, program) =
+            if SELECT & crate::LISTS != 0 && links.property_mask & crate::LISTS != 0 {
+                crate::lists::cells::select(p, links.style_column.unwrap(), link, program)
+            } else {
+                (link, program)
+            };
+        links.regions = Some(link);
         let mut image = Image::<DATA>::new(&state, &changes);
         image.questions = Some(&questions);
         // The index scan runs only for a region that is kept.

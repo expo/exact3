@@ -14,10 +14,14 @@
 //
 // A second reading needs no rasterising: the browser's own containment test
 // (isPointInStroke, with the same matrix and dash) finds, to a thousandth of
-// a unit, where the centreline leaves the dash.
+// a unit, where the centreline leaves the dash. The same test reads a ring:
+// a circle of radius 100 under [4, 4], as the browser's arc and as the
+// recorder's four cubics, and every place the centreline enters or leaves a
+// dash, so how far the two forms' dash ends lie apart is known apart from
+// any coverage.
 //
 // Run: bun canvas-painter/checks/tests/browser/dash-ends.mjs [--fixture]
-// (--fixture writes canvas-painter/src/dash_ends.tsv, which the adapter's
+// (--fixture writes canvas-painter/dash/src/dash_ends.tsv, which the adapter's
 // measure is held to).
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -151,6 +155,12 @@ const CURVES = {
 };
 const RECORDED = { circle: quarterCubics(60, 60, 45) };
 const start = pieces => pieces[0][0] === "arc" ? "" : `ctx.moveTo(${pieces[0][1][0]});`;
+const RING = { r: 100, dash: 4 };
+const whole = pieces => start(pieces) + pieces.map(q => draw(q, 1)).join("");
+const RINGS = {
+  arc: whole([["arc", { c: "110,110", r: RING.r, start: 0, sweep: 2 * Math.PI }]]),
+  cubics: whole(quarterCubics(110, 110, RING.r)),
+};
 const MATRICES = { "scale 1": [1, 0, 0, 1], "scale 2": [2, 0, 0, 2], "scale 4": [4, 0, 0, 4], shear: [1, 0, 0.9, 1] };
 const FRACTIONS = [0.15, 0.3, 0.45, 0.6, 0.75, 0.9];
 
@@ -191,7 +201,29 @@ for (const [name, pieces] of Object.entries(CURVES)) {
   }
 }
 
-function page(configs, width) {
+function page(configs, width, ring, rings) {
+  // Every distance along the true circle, to a thousandth of a unit, where
+  // its centreline enters or leaves a dash of the ring.
+  const ringEnds = body => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.lineWidth = 2;
+    ctx.lineCap = "butt";
+    ctx.setLineDash([ring.dash, ring.dash]);
+    const path = new Path2D();
+    new Function("ctx", body)(path);
+    const on = d => ctx.isPointInStroke(path, 110 + ring.r * Math.cos(d / ring.r), 110 + ring.r * Math.sin(d / ring.r));
+    const ends = [], step = ring.dash / 8, last = 2 * Math.PI * ring.r - step;
+    for (let d = step / 2; d + step < last; d += step) {
+      if (on(d) === on(d + step)) continue;
+      let [lo, hi] = [d, d + step];
+      while (hi - lo > 1 / 1024) {
+        const mid = (lo + hi) / 2;
+        if (on(mid) === on(lo)) lo = mid; else hi = mid;
+      }
+      ends.push((lo + hi) / 2);
+    }
+    return ends;
+  };
   const area = (m, body, dash) => {
     const size = 520;
     const c = document.createElement("canvas");
@@ -274,7 +306,7 @@ function page(configs, width) {
       corners.push([frame, cap, joinStyle, ...sums]);
     }
   }
-  return { ends, contained, seam, corners };
+  return { ends, contained, seam, corners, ring: Object.entries(rings).map(([form, body]) => [form, ringEnds(body)]) };
 }
 
 const target = new URL("../../target/", import.meta.url).pathname;
@@ -284,7 +316,7 @@ try {
   const file = join(dir, "index.html");
   const input = JSON.stringify(configs.map(({ m, L, whole, sub, probes }) => ({ m, L, whole, sub, probes })));
   writeFileSync(file, `<!doctype html><pre id="out" hidden></pre><script>
-    try { out.textContent = JSON.stringify((${page})(${input}, ${WIDTH})); }
+    try { out.textContent = JSON.stringify((${page})(${input}, ${WIDTH}, ${JSON.stringify(RING)}, ${JSON.stringify(RINGS)})); }
     catch (error) { out.textContent = JSON.stringify({ error: String(error) }); }</script>`);
   const run = spawnSync(chrome, ["--headless", "--force-device-scale-factor=1", "--no-first-run",
     `--user-data-dir=${join(dir, "profile")}`, "--dump-dom", new URL(`file://${file}`).href],
@@ -313,12 +345,19 @@ try {
   for (const [on, off, d, extra] of result.seam) console.log(`# seam\t${on ? `[${on}, ${off}] then` : "whole"}\t${d}\t${extra.toFixed(3)}`);
   console.log("# seam corner, summed alpha difference within 8 pixels: matrix, cap, join, then against joined, apart, joined with a dot, apart with a dot");
   for (const row of result.corners) console.log(`# corner\t${row.join("\t")}`);
+  console.log(`# ring of radius ${RING.r} under [${RING.dash}, ${RING.dash}], by isPointInStroke: form, dash ends found, the farthest from its multiple of ${RING.dash}, and the farthest from the same end of the arc`);
+  const off = d => Math.abs(d - RING.dash * Math.round(d / RING.dash));
+  const arc = result.ring[0][1];
+  for (const [form, ends] of result.ring) {
+    const apart = ends.length === arc.length ? Math.max(...ends.map((d, i) => Math.abs(d - arc[i]))).toFixed(3) : "-";
+    console.log(`# ring\t${form}\t${ends.length}\t${Math.max(...ends.map(off)).toFixed(3)}\t${apart}`);
+  }
   // The fixture the adapter's measure is held to: authored curves only (a
   // circle reaches the adapter as the recorder's cubics).
   if (process.argv.includes("--fixture")) {
     const rows = configs.filter(c => c.name !== "circle" && c.contained !== null)
       .map(c => [c.name, c.frame, c.L, c.contained].join("\t"));
-    const fixture = new URL("../../../src/dash_ends.tsv", import.meta.url).pathname;
+    const fixture = new URL("../../../dash/src/dash_ends.tsv", import.meta.url).pathname;
     writeFileSync(fixture, "# curve\tmatrix\tL\tthe browser's dash end past the true length L, by isPointInStroke, to 0.001\n"
       + rows.join("\n") + "\n");
   }

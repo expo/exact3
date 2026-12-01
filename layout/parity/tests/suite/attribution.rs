@@ -119,6 +119,12 @@ impl Browser {
         rectangles
     }
 
+    pub(super) fn text_ranges(&mut self, pages: &[String], box_id: u32) -> Vec<Vec<Vec<[f64; 4]>>> {
+        let request = serde_json::json!({"pages": pages, "textRanges": box_id});
+        writeln!(self.input.as_mut().unwrap(), "{request}").unwrap();
+        serde_json::from_str(&self.line().unwrap()).unwrap()
+    }
+
     /// Each page's elements by node id.
     pub fn measure(&mut self, pages: &[String]) -> Result<Vec<HashMap<u32, Measured>>, String> {
         self.measure_advances(pages, false)
@@ -772,6 +778,7 @@ pub fn clone_case(case: &Case) -> Case {
         advance: case.advance,
         root_margins: case.root_margins,
         kernel_publication: case.kernel_publication,
+        input_encoding: case.input_encoding,
         inherit_button_font: case.inherit_button_font,
         flex_root_in_viewport: case.flex_root_in_viewport,
         rule: case.rule,
@@ -1231,8 +1238,8 @@ pub fn disagreements(
     let mut seen = 0;
     let mut states = HashMap::new();
     for line in ledger.lines().skip(1) {
-        let fields: Vec<&str> = line.split('\t').collect();
-        let (id, state) = (fields[0], fields[1]);
+        let mut fields = line.split('\t');
+        let (id, state) = (fields.next().unwrap(), fields.next().unwrap());
         if states.insert(id, state).is_some() {
             out.push(format!("{id}: duplicate ledger identifier"));
         }
@@ -1247,7 +1254,7 @@ pub fn disagreements(
             out.push(format!("{id}: {state} without an attribution"));
             continue;
         };
-        let detail = fields[2].split("; browser ").next().unwrap();
+        let detail = fields.next().unwrap().split("; browser ").next().unwrap();
         if row.difference != detail || difference_turn(detail) != Some(row.turn) {
             out.push(format!(
                 "{id}: stored turn or first difference disagrees with ledger"

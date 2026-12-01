@@ -1,11 +1,11 @@
+use crate::device;
+use crate::socket_scene;
 use exact_game_3d::{ModelAssets, Solids};
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset::{Cells, Entry, Kind, Place, Sampling, Shelf, START};
 use exact_game_core::data::Hasher;
 use exact_game_render_core::Renderer;
 use socket_scene::animation_scene;
-mod device;
-mod socket_scene;
 
 #[test]
 #[ignore = "animation device laws run hourly"]

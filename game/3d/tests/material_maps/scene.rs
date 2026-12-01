@@ -54,9 +54,7 @@ impl Game for Plane {
     }
 }
 
-#[path = "../probe/target.rs"]
-mod target;
-use target::{read_scene, SIDE};
+use crate::target::{read_scene, SIDE};
 
 pub fn render(
     overridden: bool,

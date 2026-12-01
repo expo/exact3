@@ -16,6 +16,8 @@ pub enum Element {
     Image([NonZeroU16; 2]),
     #[cfg(test)]
     Svg(Option<[u16; 2]>),
+    #[cfg(test)]
+    EmptyImage,
 }
 
 impl Element {
@@ -40,6 +42,8 @@ impl Element {
             Self::Image(_) => "img",
             #[cfg(test)]
             Self::Svg(_) => "svg",
+            #[cfg(test)]
+            Self::EmptyImage => "img",
         }
     }
 
@@ -49,7 +53,7 @@ impl Element {
             Self::Button => Display::InlineBlock,
             Self::Span | Self::Image(_) => Display::Inline,
             #[cfg(test)]
-            Self::Svg(_) => Display::Inline,
+            Self::Svg(_) | Self::EmptyImage => Display::Inline,
         }
     }
 
@@ -57,7 +61,7 @@ impl Element {
         match self {
             Self::Image(_) => true,
             #[cfg(test)]
-            Self::Svg(_) => true,
+            Self::Svg(_) | Self::EmptyImage => true,
             _ => false,
         }
     }
@@ -70,6 +74,13 @@ impl Element {
             let mut answer = fixed([w, h]);
             answer.ratio = Some(f64::from(w) / f64::from(h));
             return Some(answer);
+        }
+        #[cfg(test)]
+        if self == Self::EmptyImage {
+            return Some(LeafMetrics {
+                has_natural_size: false,
+                ..fixed([0, 0])
+            });
         }
         #[cfg(test)]
         if let Self::Svg(view_box) = self {
@@ -148,7 +159,7 @@ impl Node {
             Element::Div => UnicodeBidi::Isolate,
             Element::Span | Element::Button | Element::Image(_) => UnicodeBidi::Normal,
             #[cfg(test)]
-            Element::Svg(_) => UnicodeBidi::Normal,
+            Element::Svg(_) | Element::EmptyImage => UnicodeBidi::Normal,
         };
         text.vertical_align = VerticalAlign::Baseline;
         if self.element.pixels().is_some() {
@@ -234,6 +245,10 @@ impl Node {
         }
         if let Some([width, height]) = self.element.pixels() {
             write!(output, " data-natural=\"{width}x{height}\" src=\"data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%27{width}%27%20height=%27{height}%27/%3E\"").unwrap();
+        }
+        #[cfg(test)]
+        if self.element == Element::EmptyImage {
+            output.push_str(" alt=\"\"");
         }
         #[cfg(test)]
         if let Element::Svg(Some([w, h])) = self.element {

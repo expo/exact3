@@ -2,6 +2,9 @@
 use super::{attribution, corpus, engine, generated, Case};
 use std::collections::BTreeMap;
 
+#[path = "replaced_paragraph.rs"]
+pub(crate) mod replaced_paragraph;
+
 #[derive(Debug, Default)]
 pub struct Effect {
     /// Paragraph, kept lines, and lines with just this limit removed.
@@ -255,6 +258,85 @@ fn a_partial_can_clear_only_a_recorded_and_repaired_field() {
     ));
 }
 
+pub(super) fn same_page_getter(expected: f64, observed: f64) -> bool {
+    use super::scroll_size::{judge, units, Recorded, Scroll, Site};
+    expected.fract() == 0.
+        && observed.fract() == 0.
+        && units(observed).is_some_and(|extent| {
+            judge(
+                Site::RedrawnGetter,
+                Recorded::Getter(expected as i64),
+                extent,
+                None,
+            )
+            .scroll
+                == Scroll::Agrees
+        })
+}
+
+fn prior_field(
+    field: &str,
+    boxes: &std::collections::HashMap<u32, attribution::Measured>,
+    expected: f64,
+) -> bool {
+    attribution::browser_value(field, boxes).is_ok_and(|(observed, precision)| {
+        if matches!(precision, attribution::Reading::WholePixel(_)) {
+            same_page_getter(expected, observed)
+        } else {
+            observed == expected
+        }
+    })
+}
+
+/// A held product input has an independently drawn refusal. Its historical
+/// verdict still binds the earlier page on which that field was measured.
+fn held_product_refusal(
+    browser: &mut attribution::Browser,
+    id: &str,
+    world: (&str, u64, usize, bool),
+    detail: &str,
+    earlier: &str,
+) -> bool {
+    let Some((turn, reason)) = detail
+        .strip_prefix("turn ")
+        .and_then(|d| d.split_once(" product input: "))
+    else {
+        return false;
+    };
+    let turn = turn.parse().unwrap();
+    if super::replaced_inputs::named(id).at(turn) != super::replaced_inputs::Encoding::Kernel {
+        return false;
+    }
+    let product = attribution::draw(id, world, turn, None);
+    if !matches!(engine::solved(&product.case), Err(super::Outcome::Unsupported(r)) if r == reason)
+    {
+        return false;
+    }
+    let key = format!(
+        "{id}\t{turn}\t{:016x}\t",
+        super::departures::digest(&product.page)
+    );
+    let pending = super::floor::live(&super::ledger_path().with_file_name("replaced-pending.tsv"));
+    if !pending.lines().any(|r| {
+        r.starts_with(&key) && r.split('\t').nth(6) == Some(format!("{reason:?}").as_str())
+    }) {
+        return false;
+    }
+    let prior = attribution::difference_turn(earlier).unwrap();
+    let kernel = generated::kernel_at(world, prior);
+    let case = generated::kernel_case(&kernel);
+    let measured = browser.measure(&[super::departures::page(&case)]).unwrap();
+    if let Some((field, value)) = earlier.split_once("; browser ") {
+        let (value, _) = value.split_once("; control ").unwrap();
+        prior_field(field, &measured[0], value.parse().unwrap())
+    } else {
+        matches!(
+            attribution::at_field(earlier, &measured[0]),
+            attribution::AtField::Read { .. }
+        )
+    }
+}
+
 #[test]
 #[ignore = "replays the recording-only cases against their unclamped controls"]
 fn every_recording_comparison_has_a_line_removed_at_its_difference() {
@@ -282,6 +364,7 @@ fn every_recording_comparison_has_a_line_removed_at_its_difference() {
         let mut fields = line.split('\t');
         let id = fields.next().unwrap();
         let class = fields.next().unwrap();
+        let detail = fields.next().unwrap_or_default();
         let old = by_id[id].split("\tturns=").next().unwrap();
         if matches!(old.split('\t').next(), Some("differs" | "departs"))
             && !matches!(class, "differs" | "departs" | "matched" | "recording")
@@ -303,6 +386,19 @@ fn every_recording_comparison_has_a_line_removed_at_its_difference() {
                         && matches!(engine::solved(&c), Err(super::Outcome::Unsupported(reason))
                             if reason == "anonymous flex paragraph across a column break")
                 }
+                corpus::Input::Generated(f, seed, rounds, baseline)
+                    if class == "unsupported" && detail.contains(" product input: ") =>
+                {
+                    let browser =
+                        browser.get_or_insert_with(|| attribution::Browser::start().unwrap());
+                    held_product_refusal(
+                        browser,
+                        id,
+                        (f, *seed, *rounds, *baseline),
+                        detail,
+                        difference,
+                    )
+                }
                 corpus::Input::Generated(f, seed, rounds, baseline) if class == "unsupported" => {
                     let turn = attribution::difference_turn(difference).unwrap();
                     let drawn = attribution::draw(id, (f, *seed, *rounds, *baseline), turn, None);
@@ -319,8 +415,7 @@ fn every_recording_comparison_has_a_line_removed_at_its_difference() {
                             let page = browser.measure(&[drawn.page]).unwrap();
                             if let Some((field, prior)) = difference.split_once("; browser ") {
                                 let (prior, _) = prior.split_once("; control ").unwrap();
-                                attribution::browser_value(field, &page[0]).map(|v| v.0)
-                                    == Ok(prior.parse::<f64>().unwrap())
+                                prior_field(field, &page[0], prior.parse().unwrap())
                             } else {
                                 matches!(
                                     attribution::at_field(difference, &page[0]),
@@ -346,7 +441,6 @@ fn every_recording_comparison_has_a_line_removed_at_its_difference() {
         if class != "recording" {
             continue;
         }
-        let detail = fields.next().unwrap();
         let (family, seed, rounds, baseline) = attribution::world(id, &entries).unwrap();
         let mut observed = Effect::default();
         if let Some(diff) = detail.strip_prefix("differs turn ") {
@@ -513,6 +607,7 @@ fn replay_lays_out_each_generated_turn_at_most_once() {
                 ("panes", seed, 40, false),
                 false,
                 stored.get(&id),
+                None,
             );
             turns += world.turns;
             layouts += world.layouts;

@@ -9,6 +9,6 @@ package = "exact-canvas-painter"
 
 exclusive = ["build-directory"]
 
-paths = ["canvas-painter/src", "canvas-painter/tests", "canvas/src", "gpu/device/src", "gpu/painter/src"]
+paths = ["canvas-painter/src", "canvas-painter/dash/src", "canvas-painter/tests", "canvas/src", "gpu/device/src", "gpu/painter/src"]
 
 reason = "A failure means a generated hostile record list or image panicked, was refused without its name, changed the context it was refused from or held more bytes than its bound, or a solid colour at some alpha stored other than the browser's 8-bit source-over."

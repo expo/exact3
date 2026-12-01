@@ -80,7 +80,7 @@ pub struct CoreEngine<
     const DATA: bool = true,
     const EDITS: bool = true,
     const ROUTES: bool = true,
-    const SELECT: u8 = { u8::MAX },
+    const SELECT: u16 = { u16::MAX },
 > {
     plan: &'p Plan,
     viewport: Constraints,
@@ -260,7 +260,7 @@ impl<'p> CoreEngine<'p> {
     }
 }
 
-impl<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+impl<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     CoreEngine<'p, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -285,7 +285,7 @@ where
         };
         let links = Links { routes, ..links };
         let admission = links.admit_linked::<DATA, SELECT>(plan)?;
-        admission.require_supported()?;
+        exact_core_plan::require_supported::<SELECT>(&admission)?;
         // The location table refuses a routes table it cannot open, as the current engine's
         // constructor does; a product without a router links neither.
         if links.routes.is_some() && plan.router.is_some() {
@@ -395,7 +395,7 @@ where
 
     /// The diagnostic key for a recorded action or layout refusal.
     pub fn refusal(&self, turn: u64) -> Option<&'static str> {
-        self.reason(turn).map(refusal::Reason::key)
+        self.reason(turn).map(refusal::Reason::key::<SELECT>)
     }
 
     /// The mounted handler and its original refusal, for a host to display.
@@ -435,7 +435,7 @@ fn body_font(v: Viewport) -> Option<BodyFont> {
     BodyFont::from_points(v.font)
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8> Engine
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> Engine
     for CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -740,7 +740,7 @@ where
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8> Deadlines
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> Deadlines
     for CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -767,7 +767,7 @@ where
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -946,7 +946,7 @@ where
 }
 
 #[cfg(test)]
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,

@@ -36,9 +36,12 @@ try {
     await call("Overlay.enable");
     const {root} = await call("DOM.getDocument");
     const items = {};
+    const origins = {};
     for (const owner of owners) {
         const {nodeId} = await call("DOM.querySelector", {nodeId: root.nodeId, selector: "#n" + owner});
         const {highlight} = await call("Overlay.getHighlightObjectForTest", {nodeId});
+        const {model} = await call("DOM.getBoxModel", {nodeId});
+        origins[owner] = model.content.slice(0, 2);
         const lines = highlight.flexInfo?.[0]?.lines;
         if (lines?.length !== 1 || lines[0].length !== 1) throw Error("expected one anonymous flex item");
         const path = lines[0][0].itemBorder;
@@ -53,7 +56,7 @@ try {
     })`;
     const {result} = await call("Runtime.evaluate", {expression, returnByValue: true});
     const ports = Object.fromEntries(scrollers.map((id, i) => [id, result.value[i]]));
-    console.log(JSON.stringify({items, ports}));
+    console.log(JSON.stringify({items, ports, origins}));
 } finally {
     socket.close();
 }

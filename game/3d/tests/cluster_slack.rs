@@ -17,9 +17,8 @@
 //! Not covered: where `ε ≥ R` the statement is empty. With `ε` the slice test's
 //! tolerance, `2^-16 · (|eye|₁ + |light|₁ + R)`, a millimetre-range light with the
 //! camera at `x = 1000` has `ε` over fifteen times its range.
-mod grid_scene;
-#[path = "grid_scene/slices.rs"]
-mod slices;
+use crate::grid_scene;
+use crate::grid_scene::slices;
 use exact_game_core::math::{sqrt, Vec3};
 use exact_gpu_device::Command;
 use grid_scene::*;

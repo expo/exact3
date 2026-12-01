@@ -11,7 +11,12 @@
 //! finds a clamp builds one, so a tree without a clamp links none of this.
 use crate::geometry::separate;
 use exact_layout::*;
-use std::{cell::RefCell, collections::HashMap, num::NonZeroU8, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    num::{NonZeroU32, NonZeroU8},
+    rc::Rc,
+};
 
 type MakeFrame = Rc<dyn Fn(&QuestionKind) -> Box<dyn SolverFrame>>;
 
@@ -25,6 +30,13 @@ enum Pass {
     Natural,
     /// Its natural layout searched for the clamp's end.
     Searching(FragmentId, Box<Search>),
+    /// A leading image and bare text fit if the shaped block ellipsis fits too.
+    Ellipsis {
+        natural: FragmentId,
+        end: LayoutUnit,
+        room: LayoutUnit,
+        search: Box<Search>,
+    },
     /// The container and its path laid out at their clamped sizes.
     Clamped(Vec<NodeKey>),
 }
@@ -34,7 +46,7 @@ enum Pass {
 pub struct ClampFrame {
     inner: Box<dyn SolverFrame>,
     kind: QuestionKind,
-    lines: Option<NonZeroU8>,
+    lines: Option<NonZeroU32>,
     sizes: ClampSizes,
     make: MakeFrame,
     pass: Pass,
@@ -42,10 +54,21 @@ pub struct ClampFrame {
 
 impl ClampFrame {
     /// `make` builds the adapter's block frame for a question; `lines` is the
-    /// box's clamp, if it has one and its block size is automatic.
+    /// box's clamp. Its used block size is resolved in the layout offer.
     pub fn new(
         kind: &QuestionKind,
         lines: Option<NonZeroU8>,
+        sizes: ClampSizes,
+        make: impl Fn(&QuestionKind) -> Box<dyn SolverFrame> + 'static,
+    ) -> Self {
+        Self::with_line_limit(kind, lines.map(Into::into), sizes, make)
+    }
+
+    /// The positive integer from a product style row, with the same layout
+    /// offer and shared descendant sizes as a compact authored clamp.
+    pub fn with_line_limit(
+        kind: &QuestionKind,
+        lines: Option<NonZeroU32>,
         sizes: ClampSizes,
         make: impl Fn(&QuestionKind) -> Box<dyn SolverFrame> + 'static,
     ) -> Self {
@@ -135,9 +158,16 @@ struct Search {
     arena: FragmentArena,
     stack: Vec<Level>,
     remaining: i64,
+    block_bounds: [LayoutUnit; 2],
     sizes: Vec<(NodeKey, LayoutUnit)>,
-    /// Whether the clamp's line holds text and an atomic inline.
-    atomic_at_clamp: bool,
+    mixed_line: MixedLine,
+}
+
+#[derive(Clone, Copy)]
+enum MixedLine {
+    Absent,
+    LeadingImage(LayoutUnit),
+    Unmeasured,
 }
 
 enum Found {
@@ -146,13 +176,19 @@ enum Found {
 }
 
 impl Search {
-    fn new(arena: &FragmentArena, root: Rc<Fragment>, lines: NonZeroU8) -> Self {
+    fn new(
+        arena: &FragmentArena,
+        root: Rc<Fragment>,
+        lines: NonZeroU32,
+        block_bounds: [LayoutUnit; 2],
+    ) -> Self {
         Self {
             arena: arena.clone(),
             stack: vec![Level::new(root)],
             remaining: i64::from(lines.get()),
+            block_bounds,
             sizes: Vec::new(),
-            atomic_at_clamp: false,
+            mixed_line: MixedLine::Absent,
         }
     }
 
@@ -165,7 +201,7 @@ impl Search {
         limit: Option<LayoutUnit>,
     ) -> bool {
         let remaining = &mut self.remaining;
-        let atomic_at_clamp = &mut self.atomic_at_clamp;
+        let mixed_line = &mut self.mixed_line;
         let level = self.stack.last_mut().unwrap();
         let Some(id) = level.fragment.lines else {
             return true;
@@ -189,7 +225,15 @@ impl Search {
                 if *remaining <= 0 && level.end.is_none() {
                     level.end = Some(top + height);
                     level.in_run = true;
-                    *atomic_at_clamp |= atomic;
+                    if atomic {
+                        *mixed_line = match (*mixed_line, *remaining) {
+                            (MixedLine::Absent, 0) => {
+                                leading_image_space(ctx, &level.fragment, line)
+                                    .map_or(MixedLine::Unmeasured, MixedLine::LeadingImage)
+                            }
+                            _ => MixedLine::Unmeasured,
+                        };
+                    }
                 }
             }
         })
@@ -246,8 +290,64 @@ impl Search {
     }
 }
 
+/// The natural line answers every box and text range when the image is its
+/// sole box, it stays at inline start, and the block ellipsis fits after the
+/// last glyph. An explicit inline wrapper has a separate ellipsis rectangle.
+fn leading_image_space(
+    ctx: &StepContext<'_>,
+    block: &Fragment,
+    line: &LineRecord,
+) -> Option<LayoutUnit> {
+    let [image] = line.atomics.as_slice() else {
+        return None;
+    };
+    let style = ctx.tree.style(block.node);
+    let text = ctx.tree.text_style(block.node);
+    if block.node != ctx.node
+        || block.children.len() != 1
+        || ctx.arena.get(block.children.get(0)?.fragment).node != image.node
+        || !ctx.tree.has_measured_leaf(image.node)
+        || style.writing != Writing::default()
+        || !matches!(text.text_align, TextAlign::Start | TextAlign::Left)
+        || text.letter_spacing != LayoutUnit::ZERO
+        || style
+            .overflow
+            .iter()
+            .any(|o| matches!(o, Overflow::Auto | Overflow::Scroll))
+        || image.source.start != line.source.start
+        || image.bounds.x != line.origin.x
+    {
+        return None;
+    }
+    let right = block.size.width - block.padding.right - block.border.right;
+    Some(right - line.inline_extent[1].max(line.origin.x + line.used))
+}
+
 impl SolverFrame for ClampFrame {
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
+        if matches!(self.pass, Pass::Ellipsis { .. }) {
+            let Pass::Ellipsis {
+                natural,
+                end,
+                room,
+                search,
+            } = std::mem::replace(&mut self.pass, Pass::Natural)
+            else {
+                unreachable!()
+            };
+            if let [Ok(run)] = ctx.shaping {
+                if let [glyph] = &*run.glyphs {
+                    if glyph.id != 0
+                        && glyph.advance > 0.
+                        && f64::from(glyph.advance) <= room.to_f64()
+                    {
+                        return self.apply_size(ctx, natural, end, search);
+                    }
+                }
+            }
+            ctx.arena.release(natural);
+            return FrameStep::Refuse(LayoutRefusal::UnlinkedSolver("line-clamp-atomic-line"));
+        }
         if let Pass::Searching(id, search) = &mut self.pass {
             let id = *id;
             let found = search.step(ctx, budget);
@@ -278,9 +378,34 @@ impl SolverFrame for ClampFrame {
                     self.forget();
                     return FrameStep::Finish(FrameAnswer::Layout(id));
                 };
+                // A percentage block size can resolve in one offer and be
+                // automatic in the next. Only an automatic size needs a cut.
+                let (QuestionKind::Layout(space) | QuestionKind::Measure(space)) = &self.kind
+                else {
+                    unreachable!("only a layout offer can clamp a line");
+                };
+                let metrics = match crate::geometry::Metrics::new(
+                    ctx.tree.style(ctx.node),
+                    space,
+                    ctx.tree.calc_table(),
+                ) {
+                    Ok(metrics) if metrics.size[1].is_some() => {
+                        return FrameStep::Finish(FrameAnswer::Layout(id))
+                    }
+                    Ok(metrics) => metrics,
+                    Err(diagnostic) => {
+                        ctx.arena.release(id);
+                        return FrameStep::Refuse(LayoutRefusal::InvalidLength(diagnostic));
+                    }
+                };
                 self.pass = Pass::Searching(
                     id,
-                    Box::new(Search::new(ctx.arena, ctx.arena.get(id), lines)),
+                    Box::new(Search::new(
+                        ctx.arena,
+                        ctx.arena.get(id),
+                        lines,
+                        metrics.block_bounds(),
+                    )),
                 );
                 FrameStep::Continue
             }
@@ -305,29 +430,48 @@ impl ClampFrame {
         let (Some(end), true) = (end, search.remaining < 0) else {
             return FrameStep::Finish(FrameAnswer::Layout(id));
         };
-        // The browser reserves the ellipsis on the clamp's line, which moves
-        // text beside an atomic inline there; that is not modelled.
-        if search.atomic_at_clamp {
-            ctx.arena.release(id);
-            return FrameStep::Refuse(LayoutRefusal::UnlinkedSolver("line-clamp-atomic-line"));
+        match (search.mixed_line, &self.kind) {
+            (MixedLine::Absent, _) => self.apply_size(ctx, id, end, search),
+            (
+                MixedLine::LeadingImage(room),
+                QuestionKind::Layout(space) | QuestionKind::Measure(space),
+            ) if room > LayoutUnit::ZERO
+                && space.exclusions.is_none()
+                && space.fragmentainer.is_none() =>
+            {
+                let revision = space.env.0.rotate_left(29) ^ ctx.tree.epoch(ctx.node).0;
+                let mark =
+                    exact_text::shaping::block_ellipsis(ctx.tree.text_style(ctx.node), revision);
+                self.pass = Pass::Ellipsis {
+                    natural: id,
+                    end,
+                    room,
+                    search,
+                };
+                FrameStep::Shape(vec![(ctx.node, mark)])
+            }
+            _ => {
+                ctx.arena.release(id);
+                FrameStep::Refuse(LayoutRefusal::UnlinkedSolver("line-clamp-atomic-line"))
+            }
         }
+    }
+
+    fn apply_size(
+        &mut self,
+        ctx: &StepContext<'_>,
+        id: FragmentId,
+        end: LayoutUnit,
+        search: Box<Search>,
+    ) -> FrameStep {
         let natural = ctx.arena.get(id);
-        let mut size = end + natural.padding.bottom + natural.border.bottom;
+        let [min, max] = search.block_bounds;
+        let size = (end + natural.padding.bottom + natural.border.bottom)
+            .min(max)
+            .max(min);
         drop(natural);
         let mut kind = self.kind.clone();
         if let QuestionKind::Layout(space) | QuestionKind::Measure(space) = &mut kind {
-            let style = ctx.tree.style(ctx.node);
-            match crate::geometry::Metrics::new(style, space, ctx.tree.calc_table()) {
-                // An authored block size is kept, whatever the clamp.
-                Ok(metrics) if metrics.size[1].is_some() => {
-                    return FrameStep::Finish(FrameAnswer::Layout(id));
-                }
-                Ok(metrics) => size = metrics.limit_block(size),
-                Err(diagnostic) => {
-                    ctx.arena.release(id);
-                    return FrameStep::Refuse(LayoutRefusal::InvalidLength(diagnostic));
-                }
-            }
             space.fixed[1] = Some((size, Definite(false)));
         }
         ctx.arena.release(id);
@@ -350,7 +494,12 @@ impl ClampFrame {
                 }
             }
             // A search cancelled with the job gives back the layout it held.
-            Pass::Searching(id, search) => search.arena.release(id),
+            Pass::Searching(id, search)
+            | Pass::Ellipsis {
+                natural: id,
+                search,
+                ..
+            } => search.arena.release(id),
             Pass::Natural => (),
         }
     }

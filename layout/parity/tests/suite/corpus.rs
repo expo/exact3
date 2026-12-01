@@ -147,11 +147,14 @@ fn anonymous_ports_refuse_omitted_geometry() {
     assert!(!anonymous_assertions_match(&id, &omitted));
 }
 
-pub fn inventory() -> Vec<Entry> {
+pub(super) fn fixtures(wanted: impl Fn(&str) -> bool) -> Vec<Entry> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut entries = Vec::new();
     for path in files(&root.join("cases"), "cases") {
         let file = format!("{}.rs", path.file_stem().unwrap().to_str().unwrap());
+        if !wanted(&file) {
+            continue;
+        }
         for line in fs::read_to_string(path)
             .unwrap()
             .lines()
@@ -167,6 +170,9 @@ pub fn inventory() -> Vec<Entry> {
     }
     for path in files(&root.join("../../kernel/tests/it/fixtures"), "tsv") {
         let file = path.file_name().unwrap().to_str().unwrap().to_owned();
+        if !wanted(&file) {
+            continue;
+        }
         for line in fs::read_to_string(path).unwrap().lines() {
             let mut fields = line.split('\t');
             let name = fields.next().unwrap();
@@ -195,6 +201,11 @@ pub fn inventory() -> Vec<Entry> {
             }
         }
     }
+    entries
+}
+
+pub fn inventory() -> Vec<Entry> {
+    let mut entries = fixtures(|_| true);
     let mut generate = |file: &str, family, seed, rounds, baseline| {
         entries.push(Entry {
             id: format!(

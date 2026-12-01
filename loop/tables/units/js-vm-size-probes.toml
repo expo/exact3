@@ -1,8 +1,0 @@
-prepare = "cargo build --locked --release -p exact-js-bench --bins"
-check = "target/release/core_only && target/release/core_plus_typed && target/release/core_plus_optional && target/release/intl_core_probe && target/release/intl_en_probe && target/release/intl_gb_probe && wc -c target/release/core_only target/release/core_plus_typed target/release/core_plus_optional target/release/intl_core_probe target/release/intl_en_probe target/release/intl_gb_probe"
-
-gate = false
-
-package = "exact-js-bench"
-
-reason = "Run the stripped release probes and record the bytes for core, typed arrays, the combined optional units and both locale selections."

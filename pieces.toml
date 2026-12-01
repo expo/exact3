@@ -1346,8 +1346,8 @@ reason = "Changed in place against its oracle (copied/web.toml)."
 
 [[piece]]
 path = "js"
-exception = "copied"
-reason = "Contains copied pieces whose oracles are recorded in copied/."
+exception = "trial"
+reason = "The custom engine is a research track in a workspace of its own (js/Cargo.toml): the root holds no check, seed or ceiling for it. Each root package under js/ has its own row."
 
 [[piece]]
 path = "js/value"
@@ -2689,6 +2689,8 @@ grow = [
     [5, "Keep optional wire sections in the pooled record and select its layout readers."],
     [3, "Read a pooled button style when projecting its paint order."],
     [9, "Provide the current turn’s read set for a binding whose inputs changed."],
+    [6, "Publish retained row fields without replacing children and remember the host’s last accepted scroll offset."],
+    [3, "Expose the mounted layout driver for comparing a window with a fresh box tree."],
 ]
 
 [[piece]]
@@ -2730,6 +2732,17 @@ grow = [
     [3, "Read typed control and destination property identifiers once when selecting a button frame."],
     [-20, "Bind derive declarations for member ordering and admit lists and keys that read resources."],
     [34, "Retain actual forward alias reads and identify dependent family joins in the root dependency scan."],
+    [1320, "Select list owners, maintain their measured keyed windows, and apply implied cell geometry."],
+    [91, "Classify eager list box geometry and generate complete section names for admission."],
+    [20, "Identify the end action body whose paging comparison the list selection admits."],
+    [1, "Supply the equivalent comparison for an action outside the list edge."],
+    [6, "Share measured geometry directly so list-free products omit the runner."],
+    [7, "Construct qualified admission keys in one place across schema enums."],
+    [2, "Visit borrowed schema names before allocating an active admission key."],
+    [15, "Select the implied window solver and refuse an omitted list entry by its schema key and repair."],
+    [80, "Journal keyed row changes and refuse row and port geometry that changes the measured scroll range."],
+    [-14, "Share the enclosing-site walk when checking static and repeated row content."],
+    [41, "Prove paint order for contained windows, name row image and indefinite flex percentage refusals, and share the fixed cross-size reading."],
 ]
 
 # Shared rigid-body schemas, deterministic arithmetic and saved manifold maps.
@@ -2830,96 +2843,6 @@ grow = [
 ]
 
 [[piece]]
-path = "js/vm-api"
-check = "cargo test -p exact-js-vm-api"
-seeded = "cargo test -p exact-js-vm-api seeded_"
-interface = "js/vm-api/src/lib.rs"
-ceiling = 700
-grow = []
-
-[[piece]]
-path = "js/vm"
-check = "cargo test -p exact-js-vm"
-seeded = "cargo test -p exact-js-vm seeded_"
-interface = "js/vm-api/src/lib.rs"
-ceiling = 9500
-grow = []
-
-[[piece]]
-path = "js/syntax"
-check = "cargo test -p exact-js-syntax"
-seeded = "cargo test -p exact-js-syntax seeded_"
-interface = "js/syntax/src/lib.rs"
-ceiling = 2500
-grow = []
-
-[[piece]]
-path = "js/compile"
-check = "cargo test -p exact-js-compile"
-seeded = "cargo test -p exact-js-compile seeded_"
-interface = "js/syntax/src/lib.rs"
-ceiling = 6000
-grow = []
-
-[[piece]]
-path = "js/conformance"
-check = "cargo test -p exact-js-conformance"
-seeded = "cargo test -p exact-js-conformance seeded_"
-interface = "js/vm-api/src/lib.rs"
-ceiling = 1200
-grow = []
-
-[[piece]]
-path = "js/builtins/core"
-check = "cargo test -p exact-js-builtins-core"
-seeded = "cargo test -p exact-js-builtins-core seeded_"
-interface = "js/vm-api/src/lib.rs"
-ceiling = 5000
-grow = []
-
-[[piece]]
-path = "js/builtins/typed-arrays"
-check = "cargo test -p exact-js-typed-arrays"
-seeded = "cargo test -p exact-js-typed-arrays seeded_"
-interface = "js/vm/src/typed.rs"
-ceiling = 2000
-grow = []
-
-[[piece]]
-path = "js/bridge"
-check = "cargo test -p exact-js-bridge"
-seeded = "cargo test -p exact-js-bridge seeded_"
-interface = "js/vm-api/src/lib.rs"
-ceiling = 1200
-grow = []
-
-[[piece]]
-path = "js/bench"
-check = "cargo test -p exact-js-bench"
-seeded = "cargo test -p exact-js-bench seeded_"
-interface = "js/vm-api/src/lib.rs"
-ceiling = 800
-grow = []
-
-[[piece]]
-path = "js/test262"
-check = "cargo test -p exact-js-test262"
-seeded = "cargo test -p exact-js-test262 seeded_"
-interface = "js/test262/src/lib.rs"
-# The suite's rules, a runner generic over the engine, the Rust VM's adapter,
-# the checkout's verification, totals and the ledger, and the parallel driver.
-ceiling = 1444
-grow = []
-
-[[piece]]
-path = "js/vm-fixtures"
-check = "cargo test -p exact-js-vm --test overhead_bound"
-seeded = "cargo test -p exact-js-conformance --test containment seeded_byte_cap_sparse_pages"
-interface = "js/vm-api/src/bytecode.rs"
-ceiling = 50
-grow = []
-
-[[piece]]
 path = "engine/core-difftest"
 check = "cargo test -p exact-core-difftest"
 seeded = "cargo test -p exact-core-difftest seeded_observation"
@@ -2941,6 +2864,8 @@ grow = [
     [2, "Keep one string of names for admission without linking the steps."],
     [4, "Keep the argument position and send offset of a non-finite source argument."],
     [55, "Carry the plan expression and instruction offset through a reader refusal."],
+    [14, "Carry a selected region’s named input constraint and repair through a reader trap."],
+    [7, "Share numeric and string ordering for a page threshold and store input repairs in one message."],
 ]
 
 [[piece]]
@@ -2977,6 +2902,8 @@ grow = [
     [34, "Emit the style, column and property selections and exercise their product entries."],
     [7, "Emit the solver and physical-edge selections beside the driver and style entries."],
     [8, "A seeded product links one function of the solvers' interface that the state plan does not use."],
+    [3, "Generate the list mask and select the keyed window of a virtualized product."],
+    [3, "Select window membership alongside the carried property mask."],
 ]
 
 [[piece]]
@@ -3032,6 +2959,13 @@ grow = [
     [45, "Select the native alert projection from the role domain, project button paint order and exercise generated entries."],
     [-2, "Use the same closed word domain for a tab or alert role."],
     [30, "Build the paired product entries for theme and implied metric declarations."],
+    [166, "Publish list rows and their mount generations, deliver reachend, and settle host scroll observations."],
+    [2, "Read window constraints only when the product selects a list."],
+    [-2, "Read the selected refusal directly from its message."],
+    [29, "Compare slots written by repeated end actions with their initial values for the settled scroll journal."],
+    [3, "Preserve the admission key and repair in the product refusal."],
+    [1, "Report the window again after an accepted edge action."],
+    [5, "Read a window’s retained position after a refused host scroll and carry list selection through request turns."],
 ]
 
 [[piece]]
@@ -3057,38 +2991,6 @@ ceiling = 120
 grow = []
 
 [[piece]]
-path = "js/builtins/regexp"
-check = "cargo test -p exact-js-regexp"
-seeded = "cargo test -p exact-js-regexp seeded_"
-interface = "js/vm/src/regexp.rs"
-ceiling = 2835
-grow = []
-
-[[piece]]
-path = "js/builtins/bigint"
-check = "cargo test -p exact-js-bigint"
-seeded = "cargo test -p exact-js-bigint seeded_limb_multiplication_law"
-interface = "js/vm/src/bigint_provider.rs"
-ceiling = 858
-grow = []
-
-[[piece]]
-path = "js/builtins/normalize"
-check = "cargo test -p exact-js-normalize"
-seeded = "cargo test -p exact-js-normalize seeded_"
-interface = "js/vm/src/normalize.rs"
-ceiling = 400
-grow = [[234, "Build the two-level trie and derive the quick-check answers, check a string before normalizing it, and price both by fuel schedule (LLP 1189 6.1)."]]
-
-[[piece]]
-path = "js/builtins/platform"
-check = "cargo test -p exact-js-conformance --test sdk_matrix platform_units"
-seeded = "cargo test -p exact-js-conformance --test sdk_matrix an_adapter_that_changes_what_it_forwards_is_refused"
-interface = "js/vm-api/src/platform.rs"
-ceiling = 896
-grow = []
-
-[[piece]]
 path = "gpu/census"
 check = "cargo test --manifest-path gpu/census/Cargo.toml --test census game_shader_ledger -- --ignored --exact"
 seeded = "cargo test --manifest-path gpu/census/Cargo.toml seeded_missing_or_extra_module_changes_the_ledger"
@@ -3104,15 +3006,8 @@ interface = "engine/core/src/layout_seam/driver.rs"
 ceiling = 331
 grow = [
     [1, "Invalidate a measured leaf when its resolved face changes."],
+    [6, "Read the solver input and accepted child answers for a mounted row in the fresh-layout judge."],
 ]
-
-[[piece]]
-path = "js/builtins/intl"
-check = "cargo test -p exact-js-conformance --test intl"
-seeded = "cargo test -p exact-js-conformance --test intl seeded_intl_locale_rejects_invalid_subtags_and_receivers"
-interface = "js/vm/src/intl.rs"
-ceiling = 4492
-grow = []
 
 [[piece]]
 path = "layout/columns"
@@ -3155,6 +3050,7 @@ interface = "engine/api/src/lib.rs"
 ceiling = 950
 grow = [
     [9, "Build the measured product with the entry selected by its plan."],
+    [8, "Compare host coordinates by their exact value or the two neighbouring layout grid points."],
 ]
 
 [[piece]]
@@ -4194,14 +4090,6 @@ grow = [
 ]
 
 [[piece]]
-path = "js/builtins/structured-clone"
-check = "cargo test -p exact-js-conformance --test structured_clone --test clone_kinds --test clone_regexp_room --test clone_determinism"
-seeded = "cargo test -p exact-js-conformance --test structured_clone --test clone_kinds --test clone_regexp_room --test clone_determinism seeded_"
-interface = "js/vm/src/structured_clone.rs"
-ceiling = 300
-grow = []
-
-[[piece]]
 path = "game/fixtures/lantern-isle"
 check = "cargo test --manifest-path game/fixtures/lantern-isle/Cargo.toml"
 seeded = "cargo test --manifest-path game/fixtures/lantern-isle/Cargo.toml seeded_"
@@ -4241,4 +4129,12 @@ seeded = "cargo test -p exact-operation-web seeded_"
 interface = "store/operation/INTERFACE.md"
 # The interpreter's web module (LLP 1203.002 §3).
 ceiling = 400
+grow = []
+
+[[piece]]
+path = "canvas-painter/dash"
+check = "cargo test -p exact-canvas-painter-dash --lib"
+seeded = "cargo test -p exact-canvas-painter-dash --lib seeded_"
+interface = "canvas-painter/src/dashes.rs"
+ceiling = 658
 grow = []

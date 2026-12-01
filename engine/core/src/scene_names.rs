@@ -146,6 +146,18 @@ pub struct NodeNumbers {
     scroll_offsets: BTreeMap<SlotId, f64>,
 }
 impl NodeNumbers {
+    /// The last offset accepted through the host input boundary.
+    pub fn scroll_offset(&self, id: SlotId) -> f64 {
+        self.scroll_offsets.get(&id).copied().unwrap_or(0.)
+    }
+    /// Geometry commits before an edge action and survives its refusal.
+    pub fn remember_offset(&mut self, id: SlotId, offset: f64) {
+        if offset == 0. {
+            self.scroll_offsets.remove(&id);
+        } else {
+            self.scroll_offsets.insert(id, offset);
+        }
+    }
     /// Commit an offset only after motion resolves to a finite position.
     pub fn scroll(
         &mut self,
@@ -154,16 +166,12 @@ impl NodeNumbers {
         move_from: impl FnOnce(f64, f64) -> f64,
     ) -> Option<(f64, f64)> {
         let max = core.scroll_port(id)?.maximum;
-        let next = move_from(self.scroll_offsets.get(&id).copied().unwrap_or(0.), max);
+        let next = move_from(self.scroll_offset(id), max);
         if !next.is_finite() {
             return None;
         }
         let offset = next.clamp(0., max);
-        if offset == 0. {
-            self.scroll_offsets.remove(&id);
-        } else {
-            self.scroll_offsets.insert(id, offset);
-        }
+        self.remember_offset(id, offset);
         Some((offset, max))
     }
     pub fn number(&mut self, id: SlotId) -> Result<u32, crate::CoreFault> {

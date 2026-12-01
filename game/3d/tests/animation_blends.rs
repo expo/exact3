@@ -1,3 +1,6 @@
+use crate::animation_reference as reference;
+use crate::animation_scene;
+use crate::device;
 use exact_game_3d::{Animate, ModelLook, Sun};
 use exact_game_asset::animation::{write, AnimatedModel, Animation, Motion};
 use exact_game_asset::Model;
@@ -6,11 +9,6 @@ use exact_game_clips::{
 };
 use exact_game_core::math::Vec3;
 use exact_game_core::*;
-mod animation_scene;
-mod device;
-#[path = "animation_scene/reference.rs"]
-#[allow(dead_code)]
-mod reference;
 
 fn library() -> Library {
     Library::new(

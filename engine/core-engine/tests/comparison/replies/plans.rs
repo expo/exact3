@@ -267,7 +267,7 @@ fn catalogue_drives_at_twenty_point_body() {
         ..VIEWPORT
     };
     let plans = catalogue();
-    assert_eq!(plans.len(), 30);
+    assert_eq!(plans.len(), 32);
     for fixture in plans {
         let run = |label, steps: &[Input], seed| {
             run_schedule(
@@ -426,7 +426,7 @@ fn drawn_catalogue_requests_at_twenty_point_body() {
 #[ignore = "drives every admitted route or source on the cost host"]
 fn catalogue_drives_on_the_cost_host() {
     let plans = catalogue();
-    assert_eq!(plans.len(), 30);
+    assert_eq!(plans.len(), 32);
     let mut differences = Vec::new();
     let mut total = 0;
     for fixture in plans {
@@ -479,6 +479,6 @@ fn catalogue_drives_on_the_cost_host() {
             }
         }
     }
-    assert_eq!(total, 101);
+    assert_eq!(total, 109);
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }

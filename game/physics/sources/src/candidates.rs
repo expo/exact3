@@ -374,13 +374,15 @@ impl Candidates {
                             geo::held(w, k)
                         })
                 };
-                let faces = r.faces::<SOURCE_PLANAR>(
-                    bound,
-                    lowest,
-                    c.slop,
+                let faces = r.query_faces::<SOURCE_PLANAR>(
+                    exact_game_physics_sources::FaceQuery {
+                        bounds: bound,
+                        lowest,
+                        slop: c.slop,
+                        solid_volumes: false,
+                    },
                     &mut attempt.budget,
                     &mut self.scratch,
-                    false,
                     held,
                     |b, _| {
                         if !other.collider.is_some_and(|c| c.sensor)

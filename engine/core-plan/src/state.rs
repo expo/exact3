@@ -17,6 +17,8 @@ use exact_plan::{ActionsId, DerivesId, EventKind, Opcode, Plan, SlotsId, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use support::Field;
 
+mod list;
+pub use list::WindowFeedback;
 mod mount;
 mod selection;
 pub use selection::{direct, needs_session};
@@ -84,7 +86,7 @@ struct State {
     actions: Vec<Vec<Step>>,
 }
 impl State {
-    fn columns<const SELECT: u8>(&self) -> Option<&'static crate::ColumnLink> {
+    fn columns<const SELECT: u16>(&self) -> Option<&'static crate::ColumnLink> {
         if SELECT & crate::CARRIED != 0 {
             self.columns
         } else {
@@ -96,9 +98,9 @@ impl State {
 /// Only the stateful mount installs a state and its destructor. A static session
 /// carries no concrete state through its own destruction or through a reader.
 #[derive(Default)]
-struct MountedState<const SELECT: u8>(Option<Box<dyn std::any::Any>>);
+struct MountedState<const SELECT: u16>(Option<Box<dyn std::any::Any>>);
 
-impl<const SELECT: u8> MountedState<SELECT> {
+impl<const SELECT: u16> MountedState<SELECT> {
     fn as_ref(&self) -> Option<&State> {
         if SELECT & crate::STATEFUL == 0 {
             return None;
@@ -113,7 +115,7 @@ impl<const SELECT: u8> MountedState<SELECT> {
     }
 }
 
-pub struct Session<'p, const DATA: bool = true, const SELECT: u8 = { u8::MAX }> {
+pub struct Session<'p, const DATA: bool = true, const SELECT: u16 = { u16::MAX }> {
     core: CoreSession,
     styles: Option<Box<dyn crate::baked::Operands>>,
     plan: &'p Plan,
@@ -133,7 +135,7 @@ pub(crate) mod scheduled;
 mod settlement;
 mod turns;
 
-impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
+impl<const DATA: bool, const SELECT: u16> Session<'_, DATA, SELECT> {
     /// What the session retains beyond its slots, as text two sessions of the same state
     /// agree on: each binding's reads and its readers, the mounted region's reads and its
     /// kept occurrences with their items, reads and bytes. Development builds only.
@@ -161,6 +163,7 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
     }
     pub fn style_reader(&self) -> crate::paint::Reader<'_> {
         crate::paint::Reader {
+            list_generations: self.list_generations(),
             core: &self.core,
             paint: self.styles.as_ref().and_then(|s| s.paint()),
         }
@@ -686,10 +689,10 @@ pub fn boot_product<'p, const DATA: bool>(
     now_ms: f64,
     links: crate::Links,
 ) -> Result<Session<'p, DATA>, String> {
-    boot_linked::<DATA, { u8::MAX }>(p, id, space, location, now_ms, links)
+    boot_linked::<DATA, { u16::MAX }>(p, id, space, location, now_ms, links)
 }
 
-pub fn boot_linked<'p, const DATA: bool, const SELECT: u8>(
+pub fn boot_linked<'p, const DATA: bool, const SELECT: u16>(
     p: &'p Plan,
     id: impl Into<exact_core::layout_seam::SessionInputs>,
     space: Constraints,
@@ -724,11 +727,11 @@ pub fn boot_linked<'p, const DATA: bool, const SELECT: u8>(
     core.set_layout_factory(links.layout);
     let admission = crate::inspect_selected::<DATA, SELECT>(
         p,
-        support::lookup,
+        links.lookup::<SELECT>(),
         &mut Default::default(),
         links,
     )?;
-    admission.require_supported()?;
+    crate::require_supported::<SELECT>(&admission)?;
     let (order, marker) = translate::schedule(p, links.regions);
     let stateful = needs_session(p, &admission.used);
     if SELECT & crate::MOUNTED_STYLE != 0 {
@@ -737,7 +740,7 @@ pub fn boot_linked<'p, const DATA: bool, const SELECT: u8>(
     let layout = translate::scene::<SELECT>(
         p,
         space,
-        support::lookup,
+        links.lookup::<SELECT>(),
         &mut Default::default(),
         links,
         stateful,

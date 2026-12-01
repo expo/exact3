@@ -33,6 +33,8 @@ struct Capture {
     size: u32,
     version: String,
     rows: Vec<Case>,
+    #[serde(rename = "dashPages")]
+    dash_pages: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -86,15 +88,13 @@ fn unhex(s: &str) -> Vec<u8> {
         .collect()
 }
 
-fn capture(thin: bool) -> Capture {
+fn capture(args: &[&str]) -> Capture {
     let mut command = Command::new("bun");
     command.arg(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/browser/capture.mjs"
     ));
-    if thin {
-        command.arg("--thin");
-    }
+    command.args(args);
     let result = command
         .output()
         .expect("install Bun to run the pinned browser");
@@ -143,7 +143,9 @@ impl Session {
         let handle = self.next;
         self.next += 1;
         assert!(handle < 100_000, "canvas handles reach the painter's range");
-        let mut context = Context::new([self.size; 2])?;
+        // The gallery's lists carry the line-dash records.
+        let mut context =
+            Context::new([self.size; 2])?.with_dashes(exact_canvas_painter_dash::DASHES);
         for (source, image) in images() {
             context
                 .add_image(source, image)
@@ -482,7 +484,8 @@ fn evaluate(thin: bool) -> (String, Vec<String>) {
         size,
         version,
         rows,
-    } = capture(thin);
+        ..
+    } = capture(if thin { &["--thin"] } else { &[] });
     let mut session = Session::new(size);
     let mut ledger = format!(
         "# Chrome {version} · {size}x{size} · DPR 1 · premultiplied RGBA8\n\
@@ -511,6 +514,15 @@ fn evaluate(thin: bool) -> (String, Vec<String>) {
             &classes,
         );
         if let Ok(v) = &judged {
+            if case.name.contains("dash") && !v.result.matched {
+                eprintln!(
+                    "{} {} first {:?}, area {:?}",
+                    case.name,
+                    v.at.as_deref().unwrap_or("bitmap"),
+                    v.result.first_pixel,
+                    v.result.area
+                );
+            }
             matched_cases.push((case_index, v.failed.clone(), v.result.one_step()));
             if !v.result.matched {
                 let lists: Vec<_> = case.lists.iter().flatten().map(|s| unhex(s)).collect();
@@ -656,6 +668,9 @@ fn browser_canvas_ledger() {
             panic!("{refusal}");
         }
     }
+    if let Some(to) = std::env::var_os("EXACT_PAINTER_DASH_READINGS") {
+        dash_family(std::path::Path::new(&to));
+    }
     let drift = drift(&expected, &actual);
     eprintln!("{drift}");
     let changed = actual != expected;
@@ -675,6 +690,85 @@ fn browser_canvas_ledger() {
         survived.is_empty() && !changed,
         "seeded painters survived: {survived:?}; ledger changed: {changed}\n{drift}"
     );
+}
+
+/// Capture and judge one page at a time so its textures and pixel buffers
+/// can be released before the next page. Keep partial readings on failure.
+fn dash_family(to: &std::path::Path) {
+    use std::io::Write;
+    let mut output = std::io::BufWriter::new(std::fs::File::create_new(to).unwrap());
+    let mut totals = [0; 3];
+    for page in 0.. {
+        let captured = capture(&["--dash-page", &page.to_string()]);
+        let pages = captured.dash_pages.expect("page count");
+        assert!(!captured.rows.is_empty() && page < pages);
+        if page == 0 {
+            writeln!(
+                output,
+                "# Chrome {} · {} pages · DPR 1",
+                captured.version, pages
+            )
+            .unwrap();
+            writeln!(
+                output,
+                "# case\tledger columns\tfirst x,y\tpainter RGBA\tbrowser RGBA\tallowance"
+            )
+            .unwrap();
+        }
+        let mut session = Session::new(captured.size);
+        for case in captured.rows {
+            let rgba = unhex(&case.pixels);
+            let classes = compare::classes(&unhex(&case.edges), captured.size as usize);
+            match session.judge(
+                &case.name,
+                &case.lists,
+                &case.shapes,
+                &case.shadows,
+                &rgba,
+                &classes,
+            ) {
+                Ok(v) => {
+                    totals[usize::from(!v.result.matched)] += 1;
+                    write!(output, "{}\t{}", case.name, row(&v)).unwrap();
+                    if let Some(p) = &v.result.first_pixel {
+                        writeln!(
+                            output,
+                            "\t{},{}\t{:?}\t{:?}\t{}",
+                            p.xy[0], p.xy[1], p.actual, p.expected, p.allowance
+                        )
+                        .unwrap();
+                    } else {
+                        writeln!(output, "\t-\t-\t-\t-").unwrap();
+                    }
+                    if case.name == "dash-control/scaled-subpixel" {
+                        let alpha = (16 * captured.size as usize + 32) * 4 + 3;
+                        writeln!(
+                            output,
+                            "# scaled-subpixel at 32,16: painter {} browser {}",
+                            v.bitmap[alpha], rgba[alpha]
+                        )
+                        .unwrap();
+                    }
+                }
+                Err(CanvasError::Unsupported(call)) => {
+                    totals[2] += 1;
+                    writeln!(output, "{}\tunsupported\t{call}", case.name).unwrap();
+                }
+                Err(e) => panic!("{}: {e}", case.name),
+            }
+        }
+        output.flush().unwrap();
+        if page + 1 == pages {
+            break;
+        }
+    }
+    let [matched, differs, unsupported] = totals;
+    writeln!(
+        output,
+        "# {matched} matched, {differs} differs, {unsupported} unsupported"
+    )
+    .unwrap();
+    output.flush().unwrap();
 }
 
 /// Write `actual` to `to` as a candidate ledger, only when it loses no

@@ -5,6 +5,9 @@ mod bundle;
 #[cfg(target_arch = "wasm32")]
 #[path = "../tests/material_maps/scene.rs"]
 mod maps;
+#[cfg(target_arch = "wasm32")]
+#[path = "../tests/probe/target.rs"]
+mod target;
 
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]

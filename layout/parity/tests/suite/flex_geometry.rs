@@ -58,6 +58,7 @@ pub(super) fn item_owners(case: &RecordedCase) -> Vec<u32> {
 #[derive(Default, serde::Deserialize)]
 struct Inspected {
     items: BTreeMap<u32, [f64; 4]>,
+    origins: BTreeMap<u32, [f64; 2]>,
     ports: BTreeMap<u32, [f64; 4]>,
 }
 
@@ -85,9 +86,23 @@ pub(super) fn binding(case: &RecordedCase) -> u64 {
     digest(&page(case))
 }
 
-/// A scroller's port is its client rectangle. The client getters read
-/// whole pixels, so the capture also requires the border box less its
-/// computed borders to be that rectangle.
+pub(crate) fn client_reads(getter: f64, length: f64) -> bool {
+    use crate::scroll_size::{judge, units, Recorded, Scroll, Site};
+    getter.fract() == 0.
+        && units(length).is_some_and(|count| {
+            judge(
+                Site::ClientPort,
+                Recorded::Getter(getter as i64),
+                count,
+                None,
+            )
+            .scroll
+                == Scroll::Agrees
+        })
+}
+
+/// The client getters verify the port at whole-pixel precision. The border
+/// rectangle and computed borders supply its edges in layout units.
 fn boxes(case: &RecordedCase, reads: &HashMap<u32, Measured>, read: &Inspected) -> Vec<BoxReading> {
     case.nodes
         .iter()
@@ -99,10 +114,27 @@ fn boxes(case: &RecordedCase, reads: &HashMap<u32, Measured>, read: &Inspected) 
                 let port = read.ports[&node.id];
                 let [t, r, bottom, l] = b.border;
                 let inside = [l, t, rect[2] - l - r, rect[3] - t - bottom];
-                assert_eq!(port, inside, "#{} client rectangle", node.id);
-                (port, b.scroll)
+                assert!(
+                    port.into_iter()
+                        .zip(inside)
+                        .all(|(getter, edge)| client_reads(getter, edge)),
+                    "#{} client rectangle {port:?}, inside {inside:?}",
+                    node.id
+                );
+                (inside, b.scroll)
             });
-            BoxReading(node.id, rect, scroll, read.items.get(&node.id).copied())
+            let origin = case
+                .anonymous
+                .get(&node.id)
+                .and_then(|a| a.item)
+                .and_then(|_| read.origins.get(&node.id).copied());
+            BoxReading(
+                node.id,
+                rect,
+                scroll,
+                read.items.get(&node.id).copied(),
+                origin,
+            )
         })
         .collect()
 }
@@ -248,4 +280,44 @@ fn a_captured_flex_box_moved_one_layout_unit_differs() {
         &|b, by| b.2.as_mut().unwrap().0[2] += by,
         "#2 scrollport width expected 100.015625 got 100",
     );
+    let mut large = RecordedCase::default();
+    large.nodes.push(Node::view(
+        1,
+        None,
+        "width:262144px;height:20px;overflow:hidden".into(),
+    ));
+    let frames = crate::engine::frames(&large).unwrap();
+    let frame = frames.fixture_box(1);
+    let mut capture = Capture {
+        binding: 0,
+        boxes: vec![BoxReading(1, frame.rect.unwrap(), frame.scroll, None, None)],
+    };
+    assert_eq!(
+        capture.compare(&frames, &mut Default::default()),
+        crate::Outcome::Matched
+    );
+    capture.boxes[0].2.as_mut().unwrap().0[2] += unit;
+    assert_eq!(
+        capture.compare(&frames, &mut Default::default()),
+        crate::Outcome::Differs("#1 scrollport width expected 262144.015625 got 262144".into())
+    );
+}
+
+#[test]
+#[ignore = "requires the pinned browser and font"]
+fn fractional_client_width_keeps_its_layout_units() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut browser =
+        Browser::in_directory(&["--fixture-viewport"], Some(directory.path())).unwrap();
+    let mut case = RecordedCase::default();
+    case.nodes.push(Node::view(
+        1,
+        None,
+        "display:flex;width:100.25px;height:20px;overflow:hidden".into(),
+    ));
+    let reads = browser.measure(&[page(&case)]).unwrap();
+    let inspected = inspect(directory.path(), &[], &[1]);
+    assert_eq!(inspected.ports[&1][2], 100.);
+    let capture = boxes(&case, &reads[0], &inspected);
+    assert_eq!(capture[0].2.unwrap().0[2], 100.25);
 }

@@ -1,5 +1,5 @@
 //! Cell geometry and overflow checks inspect the actual frame-buffer writes.
-mod room;
+use crate::room;
 use exact_gpu_device::{BindingResource, Command, Frame};
 use room::*;
 fn buffer(f: &Frame, binding: u32) -> Vec<u8> {

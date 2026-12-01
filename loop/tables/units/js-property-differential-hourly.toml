@@ -1,8 +1,0 @@
-check = "EXACT_JS_DIFFERENTIAL=10000 cargo test --locked -p exact-js-conformance --test property_differential many_generated -- --ignored --nocapture"
-
-gate = false
-
-package = "exact-js-conformance"
-paths = ["js/vm", "js/vm-api", "js/compile", "js/syntax", "js/builtins/core", "js/builtins/typed-arrays", "js/value", "plan", "num"]
-
-reason = "Run ten thousand generated programs of the property path's differential from one seed, each statement by statement with every remembered answer taken and refused, and reduce any that differ."

@@ -231,9 +231,11 @@ grow = [
   [1, "The planar and spatial source ground judge builds in the shared game build directory."],
   [1, "The wide terrain draw builds its planar and spatial tests in the shared game build directory."],
   [6, "The starter's tests in both profiles, the scaffold's laws in their two units and its two rows that build copies each build in a shared or temporary build directory."],
+  [1, "The Canvas adapter's dash unit builds its own tests in the shared build directory."],
   [1, "The close's real ten-second wait row, an origin app closed through the built exact, adds one shared writer."],
   [1, "Grey box's tests build in the shared build directory."],
   [1, "The operation module's web row builds the module it checks in the shared build directory."],
+  [1, "The dense tick's instruction bound builds in the shared build directory."],
 ]
 
 [measured_seconds]

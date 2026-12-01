@@ -1,4 +1,4 @@
-check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-3d --test material_maps each_material_fault_is_refused_by_the_processor -- --ignored --exact"
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-3d --test suite material_maps::each_material_fault_is_refused_by_the_processor -- --ignored --exact"
 
 hourly_seconds = 1.66
 

@@ -1,8 +1,8 @@
-field	app equal/unit/differ/refuse/unobserved	literal equal/unit/differ/refuse/unobserved	literal read equal/differ/unobserved	app declaration read equal/differ/unobserved	first refusal	differing apps with a host witness	differing literals and first scene difference
+field	app equal/unit/differ/refuse/unobserved	literal equal/unit/differ/refuse/unobserved	literal read equal/differ/unobserved	app declaration read equal/differ/unobserved	first refusal	differing apps with a host witness	differing literals and scene differences
 accent_color	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	caltrain/app style.accent_color	-	-
 align_items	0/0/0/9/0	0/0/0/0/6	6/0/0	0/0/0	apple-images/app layout.image-intrinsics	-	-
 align_self	0/0/0/2/0	0/0/0/0/1	1/0/0	0/0/0	caltrain/app command.deliveryActivate	-	-
-appearance	0/0/0/40/32	0/0/0/0/4	4/0/0	74/0/26	apple-alerts/app command.preventDefault	-	-
+appearance	0/0/0/39/33	0/0/0/0/4	4/0/0	76/0/26	apple-alerts/app command.preventDefault	-	-
 background_color	0/0/0/5/0	0/12/0/4/0	12/0/4	0/0/0	duo-lab/app value.style.background_color	-	-
 border_color_bottom	0/0/0/2/0	0/0/0/1/1	1/0/1	0/0/0	duo-lab/app value.style.border_color_bottom	-	-
 border_color_left	0/0/0/2/0	0/0/0/1/1	1/0/1	0/0/0	duo-lab/app value.style.border_color_left	-	-
@@ -22,26 +22,26 @@ border_width_right	0/0/0/3/1	0/0/0/1/2	2/0/1	0/0/2	duo-lab/app value.style.borde
 border_width_top	0/0/0/3/1	0/0/0/1/2	2/0/1	0/0/2	duo-lab/app value.style.border_width_top	-	-
 bottom	0/0/0/7/4	0/0/0/0/1	1/0/0	4/0/8	apple-navigation/app layout.image-paint-order	-	-
 box_shadow	0/0/0/0/1	0/0/0/0/0	0/0/0	1/0/0	-	-	-
-box_sizing	0/0/0/39/30	0/0/0/0/2	2/0/0	66/0/21	apple-alerts/app command.preventDefault	-	-
+box_sizing	0/0/0/38/31	0/0/0/0/2	2/0/0	68/0/21	apple-alerts/app command.preventDefault	-	-
 color_scheme	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	caltrain/app style.color_scheme	-	-
 column_gap	0/0/0/15/4	0/0/0/0/12	12/0/0	0/0/8	apple-images/app layout.image-intrinsics	-	-
 corner_shape	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	duo-lab/app style.corner_shape	-	-
 cx	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	apple-vectors/app style.cx	-	-
 cy	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	apple-vectors/app style.cy	-	-
-display	8/17/9/49/1	1/4/0/0/0	5/0/0	112/0/58	apple-alerts/app command.preventDefault	web-fixture/draft/app, web-fixture/feed/app, web-fixture/requests/app, web-fixture/requests/branches.contract, web-fixture/requests/reuse.contract, web-fixture/routes/app, web-fixture/saves/app, web-fixture/src3-items/app, web-fixture/turn-shop/push-retained/app	-
+display	8/18/10/47/1	1/4/0/0/0	5/0/0	117/0/59	apple-alerts/app command.preventDefault	web-fixture/draft/app, web-fixture/feed/app, web-fixture/requests/app, web-fixture/requests/branches.contract, web-fixture/requests/reuse.contract, web-fixture/routed-items/app, web-fixture/routes/app, web-fixture/saves/app, web-fixture/src3-items/app, web-fixture/turn-shop/push-retained/app	-
 fill	0/0/0/2/0	0/0/0/3/0	0/0/3	0/0/0	apple-vectors/app style.fill	-	-
 flex_basis	0/0/0/10/0	0/0/0/0/1	1/0/0	0/0/0	apple-list/app completion.timers.interval_ms	-	-
-flex_direction	1/14/9/48/11	0/0/0/0/3	3/0/0	46/0/38	apple-alerts/app command.preventDefault	web-fixture/draft/app, web-fixture/feed/app, web-fixture/requests/app, web-fixture/requests/branches.contract, web-fixture/requests/reuse.contract, web-fixture/routes/app, web-fixture/saves/app, web-fixture/src3-items/app, web-fixture/turn-shop/push-retained/app	-
+flex_direction	1/15/10/46/11	0/0/0/0/3	3/0/0	49/0/39	apple-alerts/app command.preventDefault	web-fixture/draft/app, web-fixture/feed/app, web-fixture/requests/app, web-fixture/requests/branches.contract, web-fixture/requests/reuse.contract, web-fixture/routed-items/app, web-fixture/routes/app, web-fixture/saves/app, web-fixture/src3-items/app, web-fixture/turn-shop/push-retained/app	-
 flex_grow	0/0/0/10/0	0/0/0/0/2	2/0/0	0/0/0	apple-list/app completion.timers.interval_ms	-	-
 flex_shrink	0/0/0/12/0	0/0/0/0/2	2/0/0	0/0/0	apple-list/app completion.timers.interval_ms	-	-
 flex_wrap	0/0/0/2/0	0/0/0/0/1	1/0/0	0/0/0	apple-images/app layout.image-intrinsics	-	-
 font_family	0/0/0/1/0	0/0/0/0/2	2/0/0	0/0/0	duo-lab/app command.blur	-	-
-font_size	0/3/0/14/5	6/21/3/0/0	30/0/0	3/0/6	apple-navigation/app layout.image-paint-order	-	11 (written true) open node 1 height: core 31.203125, interim 44.400001525878906; core measures one text line and interim two; probe width/height core (33.0, 13.203125), interim (33.0, 26.400002) / 22 (written true) open node 1 height: core 44.40625, interim 70.80000305175781; core measures one text line and interim two; probe width/height core (66.0, 26.40625), interim (66.0, 52.800003) / "0.6875em" (written true) open node 1 height: core 31.203125, interim 44.400001525878906; core measures one text line and interim two; probe width/height core (33.0, 13.203125), interim (33.0, 26.400002)
+font_size	0/3/0/14/5	6/21/3/0/0	30/0/0	3/0/6	apple-navigation/app layout.image-paint-order	-	11 (written true) open node 1 height: core 31.203125, interim 44.400001525878906 | open node 2 height: core 23.203125, interim 36.400001525878906 | open node 4 height: core 13.203125, interim 26.400001525878906 | open node 5 y: core 23.203125, interim 36.400001525878906; core measures one text line and interim two; probe width/height core (33.0, 13.203125), interim (33.0, 26.400002) / 22 (written true) open node 1 height: core 44.40625, interim 70.80000305175781 | open node 2 height: core 36.40625, interim 62.80000305175781 | open node 4 height: core 26.40625, interim 52.80000305175781 | open node 5 y: core 36.40625, interim 62.80000305175781; core measures one text line and interim two; probe width/height core (66.0, 26.40625), interim (66.0, 52.800003) / "0.6875em" (written true) open node 1 height: core 31.203125, interim 44.400001525878906 | open node 2 height: core 23.203125, interim 36.400001525878906 | open node 4 height: core 13.203125, interim 26.400001525878906 | open node 5 y: core 23.203125, interim 36.400001525878906; core measures one text line and interim two; probe width/height core (33.0, 13.203125), interim (33.0, 26.400002)
 font_style	0/0/0/6/1	0/0/0/0/2	2/0/0	1/0/0	apple-navigation/app layout.image-paint-order	-	-
 font_variant_numeric	0/0/0/8/0	0/0/0/0/2	2/0/0	0/0/0	apple-text/app style.letter_spacing	-	-
 font_weight	0/1/0/15/7	0/3/0/0/4	3/0/4	1/0/8	apple-navigation/app layout.image-paint-order	-	-
 grid_template_columns	0/0/0/2/0	0/0/0/1/0	0/0/1	0/0/0	studio/app style.grid_template_columns	-	-
-height	3/3/1/32/1	0/38/0/1/0	38/0/1	8/0/6	duo-lab/app value.style.height	web-fixture/routes/app	-
+height	3/4/1/31/1	0/38/0/1/0	38/0/1	9/0/7	duo-lab/app value.style.height	web-fixture/routes/app	-
 hyphens	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	duo-lab/app style.hyphens	-	-
 justify_content	0/0/0/6/0	0/0/0/0/3	3/0/0	0/0/0	apple-navigation/app layout.image-paint-order	-	-
 left	3/2/0/9/0	0/0/0/1/3	3/0/1	5/0/8	duo-lab/app value.style.left	-	-
@@ -60,7 +60,7 @@ object_fit	0/0/0/7/0	0/0/0/0/2	2/0/0	0/0/0	apple-images/app layout.image-intrins
 opacity	0/0/0/3/0	0/0/0/2/0	0/0/2	0/0/0	apple-appearance/app style.opacity	-	-
 overflow_wrap	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	duo-lab/app style.overflow_wrap	-	-
 overflow_x	0/0/0/9/1	0/0/0/0/4	4/0/0	1/0/0	apple-text/app style.letter_spacing	-	-
-overflow_y	0/0/0/13/1	0/0/0/0/4	4/0/0	1/0/0	apple-text/app style.letter_spacing	-	-
+overflow_y	0/0/0/12/2	0/0/0/0/4	4/0/0	2/0/0	apple-text/app style.letter_spacing	-	-
 padding_bottom	0/0/0/8/1	0/10/0/5/0	10/0/5	0/0/2	caltrain/app value.style.padding_bottom	-	-
 padding_left	0/0/0/8/1	0/11/0/5/0	11/0/5	0/0/2	caltrain/app value.style.padding_left	-	-
 padding_right	0/0/0/8/1	0/11/0/5/0	11/0/5	0/0/2	caltrain/app value.style.padding_right	-	-
@@ -68,7 +68,7 @@ padding_top	0/0/0/8/1	0/11/0/5/0	11/0/5	0/0/2	caltrain/app value.style.padding_t
 placeholder_color	0/0/0/1/0	0/0/0/0/0	0/0/0	0/0/0	apple-fields/app style-binding.computed	-	-
 pointer_events	0/0/0/2/0	0/0/0/2/0	0/0/2	0/0/0	apple-appearance/app style.pointer_events	-	-
 position_area	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	duo-lab/app style.position_area	-	-
-position_type	5/7/2/29/1	0/4/0/0/0	4/0/0	21/0/15	apple-alerts/app command.preventDefault	web-fixture/tabs/app, web-fixture/turn-shop/push-retained/app	-
+position_type	5/8/2/28/1	0/4/0/0/0	4/0/0	22/0/15	apple-alerts/app command.preventDefault	web-fixture/tabs/app, web-fixture/turn-shop/push-retained/app	-
 r	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	apple-vectors/app style.r	-	-
 right	0/0/0/9/4	0/0/0/0/2	2/0/0	4/0/8	apple-navigation/app layout.image-paint-order	-	-
 row_gap	0/0/0/15/4	0/0/0/1/12	12/0/1	0/0/8	duo-lab/app value.style.row_gap	-	-
@@ -87,16 +87,17 @@ top	3/2/0/9/0	0/0/0/1/3	3/0/1	5/0/8	duo-lab/app value.style.top	-	-
 touch_action	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	duo-lab/app style.touch_action	-	-
 transition	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	duo-lab/app style.transition	-	-
 white_space	0/0/0/2/0	0/0/0/4/0	0/0/4	0/0/0	apple-text/app style.white_space	-	-
-width	3/2/0/27/1	3/29/0/3/0	32/0/3	6/0/2	duo-lab/app value.style.width	-	-
+width	3/3/0/26/1	3/29/0/3/0	32/0/3	7/0/2	duo-lab/app value.style.width	-	-
 z_index	0/0/0/1/0	0/0/0/1/0	0/0/1	0/0/0	apple-tabs/app style.z_index	-	-
-# whole plans equal/unit/differ/refuse	8/21/10/51
-# differing plan	web-fixture/draft/app open node 1 height: core 168.421875, interim 168.39999389648438, a unit a measured text
-# differing plan	web-fixture/feed/app open node 1 height: core 221.625, interim 221.5999755859375, a unit a measured text
-# differing plan	web-fixture/requests/app open node 1 height: core 168.421875, interim 168.39999389648438, a unit a measured text
-# differing plan	web-fixture/requests/branches.contract open node 1 height: core 168.421875, interim 168.39999389648438, a unit a measured text
-# differing plan	web-fixture/requests/reuse.contract open node 1 height: core 270.421875, interim 270.3999938964844, a unit a measured text
-# differing plan	web-fixture/routes/app open node 1 height: core 2119.21875, interim 2119.199951171875, a unit a measured text
-# differing plan	web-fixture/saves/app open node 1 height: core 690.0625, interim 690.0000610351563, a unit a measured text
-# differing plan	web-fixture/src3-items/app open node 1 height: core 217.21875, interim 217.1999969482422, a unit a measured text
-# differing plan	web-fixture/tabs/app open node 1 height: core 192.03125, interim 191.99998474121094, a unit a measured text
-# differing plan	web-fixture/turn-shop/push-retained/app open node 1 height: core 459.625, interim 459.60003662109375, a unit a measured text
+# whole plans equal/unit/differ/refuse	8/22/11/49
+# differing plan	web-fixture/draft/app open node 1 height: core 168.421875, interim 168.39999389648438, a unit a measured text | open node 7 y: core 96.015625, interim 96.0, a unit a measured text | open node 8 y: core 115.21875, interim 115.19999694824219, a unit a measured text | open node 9 y: core 134.421875, interim 134.39999389648438, a unit a measured text
+# differing plan	web-fixture/feed/app open node 1 height: core 221.625, interim 221.5999755859375, a unit a measured text | open node 12 y: core 164.015625, interim 163.99998474121094, a unit a measured text | open node 13 y: core 183.21875, interim 183.19998168945313, a unit a measured text | open node 14 y: core 202.421875, interim 202.3999786376953, a unit a measured text
+# differing plan	web-fixture/requests/app open node 1 height: core 168.421875, interim 168.39999389648438, a unit a measured text | open node 7 y: core 96.015625, interim 96.0, a unit a measured text | open node 8 y: core 115.21875, interim 115.19999694824219, a unit a measured text | open node 9 y: core 134.421875, interim 134.39999389648438, a unit a measured text
+# differing plan	web-fixture/requests/branches.contract open node 1 height: core 168.421875, interim 168.39999389648438, a unit a measured text | open node 7 y: core 96.015625, interim 96.0, a unit a measured text | open node 8 y: core 115.21875, interim 115.19999694824219, a unit a measured text | open node 9 y: core 134.421875, interim 134.39999389648438, a unit a measured text
+# differing plan	web-fixture/requests/reuse.contract open node 1 height: core 270.421875, interim 270.3999938964844, a unit a measured text | open node 7 y: core 96.015625, interim 96.0, a unit a measured text | open node 8 y: core 115.21875, interim 115.19999694824219, a unit a measured text | open node 9 y: core 134.421875, interim 134.39999389648438, a unit a measured text | open node 11 y: core 168.421875, interim 168.39999389648438, a unit a measured text | open node 13 y: core 202.421875, interim 202.39999389648438, a unit a measured text | open node 15 y: core 236.421875, interim 236.39999389648438, a unit a measured text
+# differing plan	web-fixture/routed-items/app open node 1 height: core 183.21875, interim 183.20001220703125, a unit a measured text
+# differing plan	web-fixture/routes/app open node 1 height: core 2119.21875, interim 2119.199951171875, a unit a measured text | open node 16 y: core 232.015625, interim 232.0, a unit a measured text | open node 17 y: core 251.21875, interim 251.1999969482422, a unit a measured text | open node 19 y: core 285.21875, interim 285.20001220703125, a unit a measured text | open node 21 y: core 319.21875, interim 319.20001220703125, a unit a measured text
+# differing plan	web-fixture/saves/app open node 1 height: core 690.0625, interim 690.0000610351563, a unit a measured text | open node 6 y: core 96.015625, interim 96.0, a unit a measured text | open node 8 y: core 130.015625, interim 130.0, a unit a measured text | open node 10 y: core 164.015625, interim 164.0, a unit a measured text | open node 12 y: core 198.015625, interim 198.0, a unit a measured text | open node 14 y: core 232.015625, interim 232.0, a unit a measured text | open node 16 y: core 266.015625, interim 266.0, a unit a measured text | open node 18 y: core 300.015625, interim 300.0, a unit a measured text | open node 20 y: core 334.015625, interim 334.0, a unit a measured text | open node 22 y: core 368.015625, interim 368.0, a unit a measured text | open node 24 y: core 402.015625, interim 402.0, a unit a measured text | open node 25 y: core 421.21875, interim 421.20001220703125, a unit a measured text | open node 26 y: core 440.421875, interim 440.4000244140625, a unit a measured text | open node 27 y: core 459.625, interim 459.60003662109375, a unit a measured text | open node 28 y: core 478.828125, interim 478.800048828125, a unit a measured text | open node 29 y: core 498.03125, interim 498.00006103515625, a unit a measured text | open node 30 y: core 517.234375, interim 517.2000732421875, a unit a measured text | open node 34 y: core 574.84375, interim 574.800048828125, a unit a measured text | open node 35 y: core 574.84375, interim 574.800048828125, a unit a measured text | open node 36 y: core 594.046875, interim 594.0000610351563, a unit a measured text | open node 37 y: core 613.25, interim 613.2000732421875, a unit a measured text | open node 41 y: core 670.859375, interim 670.800048828125, a unit a measured text
+# differing plan	web-fixture/src3-items/app open node 1 height: core 217.21875, interim 217.1999969482422, a unit a measured text | open node 7 y: core 96.015625, interim 96.0, a unit a measured text | open node 8 y: core 115.21875, interim 115.19999694824219, a unit a measured text | open node 10 y: core 149.21875, interim 149.1999969482422, a unit a measured text | open node 12 y: core 183.21875, interim 183.1999969482422, a unit a measured text
+# differing plan	web-fixture/tabs/app open node 1 height: core 192.03125, interim 191.99998474121094, a unit a measured text | open node 12 y: core 96.015625, interim 96.0, a unit a measured text | open node 14 y: core 115.21875, interim 115.19999694824219, a unit a measured text | open node 15 y: core 134.421875, interim 134.39999389648438, a unit a measured text | open node 16 y: core 134.421875, interim 134.39999389648438, a unit a measured text | open node 17 y: core 134.421875, interim 134.39999389648438, a unit a measured text | open node 18 y: core 134.421875, interim 134.39999389648438, a unit a measured text | open node 19 y: core 153.625, interim 153.59999084472656, a unit a measured text | open node 20 y: core 172.828125, interim 172.79998779296875, a unit a measured text
+# differing plan	web-fixture/turn-shop/push-retained/app open node 1 height: core 459.625, interim 459.60003662109375, a unit a measured text | open node 2 height: core 459.625, interim 459.60003662109375, a unit a measured text | open node 5 height: core 425.625, interim 425.60003662109375, a unit a measured text | open node 26 y: core 266.015625, interim 266.0, a unit a measured text | open node 30 y: core 319.21875, interim 319.20001220703125, a unit a measured text | open node 34 y: core 372.421875, interim 372.4000244140625, a unit a measured text | open node 38 y: core 459.625, interim 459.60003662109375, a unit a measured text

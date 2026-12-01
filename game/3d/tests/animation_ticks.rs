@@ -1,3 +1,4 @@
+use crate::animation_scene;
 use exact_game_3d::{Animate, AnimationState, ModelLook};
 use exact_game_asset::animation::{write, AnimatedModel, Animation, Motion};
 use exact_game_asset::skeleton::{compose, Matrix};
@@ -8,7 +9,6 @@ use exact_game_core::math::{Pose, Vec3};
 use exact_game_core::*;
 use exact_game_render_core::Renderer;
 use exact_gpu_device::{BindingResource, Buffer, Command, Handle};
-mod animation_scene;
 
 #[derive(Clone, Copy, Default, Data)]
 struct Args {

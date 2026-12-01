@@ -1,20 +1,20 @@
 family	equal	unit	differs	unverified	refused
 arithmetic	2	0	0	0	0
 controls	4	0	0	0	0
-corpus/actions	26	0	0	0	19
+corpus/actions	27	0	0	0	18
 corpus/components	9	0	0	0	39
 corpus/counter.contract	1	0	0	0	0
 corpus/derives	4	0	0	0	1
 corpus/edge	17	0	2	0	36
-corpus/fns	1	0	0	0	4
+corpus/fns	2	0	0	0	3
 corpus/format	7	0	0	0	6
 corpus/lists	9	0	0	1	6
 corpus/localized	0	0	0	0	1
 corpus/localized-formats	0	0	0	0	1
 corpus/localized-formats-at	0	0	0	0	1
-corpus/logic	8	0	0	0	3
+corpus/logic	9	0	0	0	2
 corpus/mutations	7	0	0	0	10
-corpus/numbers	15	0	0	0	14
+corpus/numbers	16	0	0	0	13
 corpus/options	11	0	0	0	0
 corpus/persist	0	0	0	0	4
 corpus/properties	12	0	0	0	9
@@ -48,10 +48,10 @@ case	corpus/actions	"corpus/actions/calls/trap.contract: nothing lands"	equal
 case	corpus/actions	"corpus/actions/commands.contract: commands in order"	refused	command.blur
 case	corpus/actions	"corpus/actions/commands.contract: linked commands are observed in order"	refused	command.blur
 case	corpus/actions	"corpus/actions/commands.contract: refused action issues no command"	refused	command.blur
-case	corpus/actions	"corpus/actions/else-if.contract: chain"	refused	opcode.Lt
-case	corpus/actions	"corpus/actions/if-else.contract: classify"	refused	opcode.Lt
-case	corpus/actions	"corpus/actions/if-else.contract: one-armed if"	refused	opcode.Lt
-case	corpus/actions	"corpus/actions/if-else.contract: statements after an if"	refused	opcode.Lt
+case	corpus/actions	"corpus/actions/else-if.contract: chain"	equal
+case	corpus/actions	"corpus/actions/if-else.contract: classify"	refused	opcode.Sub
+case	corpus/actions	"corpus/actions/if-else.contract: one-armed if"	refused	opcode.Sub
+case	corpus/actions	"corpus/actions/if-else.contract: statements after an if"	refused	opcode.Sub
 case	corpus/actions	"corpus/actions/input-change.contract: typing"	equal
 case	corpus/actions	"corpus/actions/input-change.contract: retype replaces"	equal
 case	corpus/actions	"corpus/actions/input-change.contract: tap an input does nothing"	equal
@@ -192,10 +192,10 @@ case	corpus/edge	"corpus/edge/timer-writes-row-slot.contract: rows across ticks"
 case	corpus/edge	"corpus/edge/tostring-shortest-tie.contract: tie goes to even digit"	equal
 case	corpus/edge	"corpus/edge/typed-controls.contract: checkbox gets text"	refused	layout.control-metrics
 case	corpus/edge	"corpus/edge/typed-controls.contract: textarea"	refused	layout.control-metrics
-case	corpus/fns	"corpus/fns/basic.contract: fns"	refused	opcode.Lt
-case	corpus/fns	"corpus/fns/basic.contract: neg"	refused	opcode.Lt
-case	corpus/fns	"corpus/fns/basic.contract: big and zero"	refused	opcode.Lt
-case	corpus/fns	"corpus/fns/in-actions.contract: fn in action"	refused	opcode.Lt
+case	corpus/fns	"corpus/fns/basic.contract: fns"	refused	opcode.Rem
+case	corpus/fns	"corpus/fns/basic.contract: neg"	refused	opcode.Rem
+case	corpus/fns	"corpus/fns/basic.contract: big and zero"	refused	opcode.Rem
+case	corpus/fns	"corpus/fns/in-actions.contract: fn in action"	equal
 case	corpus/fns	"corpus/fns/records-options.contract: fn records"	equal
 case	corpus/format	"corpus/format/date-iso.contract: offsets"	refused	opcode.Sub
 case	corpus/format	"corpus/format/date-key.contract: picked days keep their calendar date across offsets"	equal
@@ -210,12 +210,12 @@ case	corpus/format	"corpus/format/time-date.contract: offsets"	refused	opcode.Su
 case	corpus/format	"corpus/format/time-date.contract: clock"	refused	opcode.Sub
 case	corpus/format	"corpus/format/to-fixed.contract: values"	equal
 case	corpus/format	"corpus/format/to-fixed.contract: changed"	equal
-case	corpus/lists	"corpus/lists/at-index.contract: indices"	refused	opcode.Lt
+case	corpus/lists	"corpus/lists/at-index.contract: indices"	refused	opcode.Sub
 case	corpus/lists	"corpus/lists/construct.contract: construct"	equal
 case	corpus/lists	"corpus/lists/equality.contract: list equality"	equal
 case	corpus/lists	"corpus/lists/flat.contract: one level, in order"	equal
 case	corpus/lists	"corpus/lists/fn-over-lists.contract: fns over lists"	refused	opcode.Ge
-case	corpus/lists	"corpus/lists/index-callbacks.contract: index callbacks"	refused	opcode.Lt
+case	corpus/lists	"corpus/lists/index-callbacks.contract: index callbacks"	refused	opcode.Rem
 case	corpus/lists	"corpus/lists/join.contract: joins"	equal
 case	corpus/lists	"corpus/lists/literals.contract: literals"	equal
 case	corpus/lists	"corpus/lists/map-filter.contract: list properties"	equal
@@ -229,7 +229,7 @@ case	corpus/lists	"corpus/lists/sort-by.contract: a direction chosen by state, a
 case	corpus/localized	"corpus/localized/texts.contract: texts"	refused	header.locale
 case	corpus/localized-formats	"corpus/localized-formats/formats.contract: formats"	refused	header.format
 case	corpus/localized-formats-at	"corpus/localized-formats-at/formats.contract: Austrian money"	refused	header.format
-case	corpus/logic	"corpus/logic/bool-equality.contract: bool equality"	refused	opcode.Lt
+case	corpus/logic	"corpus/logic/bool-equality.contract: bool equality"	equal
 case	corpus/logic	"corpus/logic/bool-ops.contract: ff"	equal
 case	corpus/logic	"corpus/logic/bool-ops.contract: tf"	equal
 case	corpus/logic	"corpus/logic/bool-ops.contract: ft"	equal
@@ -267,9 +267,9 @@ case	corpus/numbers	"corpus/numbers/floor-max-min.contract: negative and integer
 case	corpus/numbers	"corpus/numbers/floor-max-min.contract: a NaN through max is refused, not clamped"	refused	opcode.Sub
 case	corpus/numbers	"corpus/numbers/fmod-extreme.contract: fmod values"	refused	opcode.Rem
 case	corpus/numbers	"corpus/numbers/magnitudes.contract: magnitudes"	equal
-case	corpus/numbers	"corpus/numbers/modulo.contract: fmod signs"	refused	opcode.Lt
-case	corpus/numbers	"corpus/numbers/modulo.contract: slot dividend"	refused	opcode.Lt
-case	corpus/numbers	"corpus/numbers/negzero.contract: negative zero"	refused	opcode.Lt
+case	corpus/numbers	"corpus/numbers/modulo.contract: fmod signs"	refused	opcode.Rem
+case	corpus/numbers	"corpus/numbers/modulo.contract: slot dividend"	refused	opcode.Rem
+case	corpus/numbers	"corpus/numbers/negzero.contract: negative zero"	refused	opcode.Sub
 case	corpus/numbers	"corpus/numbers/nonfinite.contract: non-finite inside expressions"	refused	opcode.Ge
 case	corpus/numbers	"corpus/numbers/print-stress.contract: printed as JavaScript prints"	equal
 case	corpus/numbers	"corpus/numbers/print.contract: boot prints"	equal
@@ -283,7 +283,7 @@ case	corpus/numbers	"corpus/numbers/refuse-derive.contract: two would make root 
 case	corpus/numbers	"corpus/numbers/refuse-nonfinite.contract: infinity refused"	equal
 case	corpus/numbers	"corpus/numbers/refuse-nonfinite.contract: nan refused, then ok commits"	equal
 case	corpus/numbers	"corpus/numbers/refuse-nonfinite.contract: parameterised divide"	equal
-case	corpus/numbers	"corpus/numbers/sin-branch.contract: sin's last bit picks no other branch"	refused	opcode.Lt
+case	corpus/numbers	"corpus/numbers/sin-branch.contract: sin's last bit picks no other branch"	equal
 case	corpus/numbers	"corpus/numbers/sin-cos-sum.contract: zeros, nonfinite arguments, and ordered sums"	equal
 case	corpus/numbers	"corpus/numbers/sin-cos-sum.contract: argument reduction and updates"	equal
 case	corpus/options	"corpus/options/compare.contract: none none"	equal
@@ -710,7 +710,7 @@ case	generated	"gen-5"	refused	command.stopSounds
 case	generated	"gen-6"	refused	command.stopSounds
 case	generated	"gen-7"	refused	opcode.Ge
 case	generated	"gen-8"	refused	command.setSounds
-case	generated	"gen-9"	refused	opcode.Lt
+case	generated	"gen-9"	refused	slots.persist
 case	generated	"gen-10"	refused	opcode.Le
 case	generated	"gen-11"	refused	command.sendMIDI
 case	generated	"gen-12"	refused	completion.timers.interval_ms

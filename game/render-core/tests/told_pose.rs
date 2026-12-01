@@ -100,6 +100,42 @@ fn seeded_producer_wide_notification_is_refused() {
     refused(law(true), "only the opted owner");
 }
 
+#[test]
+fn repeated_first_pose_reaches_each_subscriber() {
+    for repeated in [false, true] {
+        let mut sim = stage(16);
+        sim.edit(|w| {
+            w.query::<&mut Actor>().for_each_entity(|e, mut actor| {
+                actor.lit = u32::from(e.index < 2);
+                actor.until = 1;
+                actor.step.x = 1.0;
+            });
+        });
+        let seen = SeenPoses::default();
+        let mut renderer = Renderer::new(Default::default(), 1, 1);
+        renderer.add(Probe {
+            all: true,
+            seen: seen.clone(),
+        });
+        advance(&mut renderer, &mut sim, &mut [], 0);
+        seen.borrow_mut().clear();
+        if repeated {
+            renderer.inject(RenderFault::PoseRunRepeatsFirst);
+        }
+        advance(&mut renderer, &mut sim, &mut [], 1);
+        let xs: Vec<_> = seen
+            .borrow()
+            .iter()
+            .map(|(_, p, _)| p.translation.x)
+            .collect();
+        if repeated {
+            assert_eq!(xs, [1.0]);
+        } else {
+            assert_eq!(xs, [1.0, 2.0]);
+        }
+    }
+}
+
 fn teleport_law(seed: bool) -> Check {
     let mut s = stage(2);
     s.edit(|w| w.query::<&mut Actor>().for_each(|mut a| a.lit = 1));

@@ -193,7 +193,8 @@ pub fn place<V: Clone + PartialEq>(
     Ok(slots)
 }
 
-fn publish_fields<V: Clone + PartialEq>(
+/// Publish the fields of a retained row whose children and place stay fixed.
+pub fn publish_fields<V: Clone + PartialEq>(
     turn: &mut Turn<'_>,
     id: SlotId,
     fields: Fields<V>,

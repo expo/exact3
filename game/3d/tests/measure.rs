@@ -1,8 +1,8 @@
 //! What the example costs the CPU a tick and a frame at 1,000 and 8,000 solids,
 //! all moving and all still. A reading, not a bound:
-//! `cargo test --release -p exact-game-3d --test measure -- --ignored --nocapture`.
+//! `cargo test --release -p exact-game-3d --test suite -- --ignored --nocapture --exact measure::the_example_costs measure::the_passes_draw`.
 #![cfg(not(target_arch = "wasm32"))]
-mod scene;
+use crate::scene;
 
 use exact_game_core::Settings;
 use scene::{draw, prepare, Args};

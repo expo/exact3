@@ -44,6 +44,23 @@ impl Platform for Measurer {
     }
 }
 
+/// Keep the stock line height and width. A common representable baseline lets
+/// both hosts publish their typography row exactly, even in the native catalogue.
+#[derive(Clone, Copy)]
+struct GridBaseline;
+impl Platform for GridBaseline {
+    fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
+        let m = Measurer.measure(text, size, width);
+        Metrics::new(m.width, m.height, (m.baseline * 64.).round() / 64.)
+    }
+}
+
+fn grid_baseline_inputs() -> exact_core_engine::HostInputs {
+    let mut host = measured();
+    host.platform = Box::new(SizeOnly(GridBaseline));
+    host
+}
+
 /// The comparison's host inputs: the viewport, the measurer both engines receive and the
 /// column the current engine shows.
 fn measured() -> exact_core_engine::HostInputs {
@@ -213,7 +230,6 @@ struct Run {
     refused: bool,
     /// The core's detail of a boot it refused.
     boot: Option<String>,
-    differences: usize,
     /// Every difference at every checkpoint: its step, its kind and its detail.
     every: Vec<(String, &'static str, String)>,
     /// What each host was given at each checkpoint, core then reference: a digest of
@@ -239,8 +255,12 @@ impl Run {
             .collect()
     }
 
+    fn past_detail(&self) -> Option<String> {
+        let details = self.past_unit();
+        (!details.is_empty()).then(|| details.join(" | "))
+    }
+
     fn difference(&mut self, step: &str, detail: String) {
-        self.differences += 1;
         self.other
             .get_or_insert_with(|| format!("{step}\t{detail}"));
         self.every.push((step.into(), "other", detail));
@@ -543,15 +563,18 @@ fn reference_host(plan: &Plan) -> Result<Host<Interim>, String> {
 fn reference_host_at(plan: &Plan, viewport: Viewport) -> Result<Host<Interim>, String> {
     reference_measured(plan, viewport, Box::new(Measurer))
 }
+fn reference_links() -> exact_engine_interim::Linked {
+    exact_engine_interim::Linked(
+        Links::ALL,
+        exact_apple_session::accessibility::ACCESSIBLE_RECEIPTS,
+    )
+}
 fn reference_measured(
     plan: &Plan,
     viewport: Viewport,
     platform: Box<dyn Platform>,
 ) -> Result<Host<Interim>, String> {
-    let links = exact_engine_interim::Linked(
-        Links::ALL,
-        exact_apple_session::accessibility::ACCESSIBLE_RECEIPTS,
-    );
+    let links = reference_links();
     let interim = Interim::from_plan(&plan.encode(), 7, platform, viewport, links)
         .map_err(|e| format!("interim constructor: {e}"))?;
     Ok(Host::new(field_policy(interim, plan), plan))
@@ -1032,6 +1055,46 @@ mod routes;
 mod selection;
 #[path = "comparison/styles.rs"]
 mod styles;
+#[path = "comparison/tables.rs"]
+mod tables;
 
+#[path = "comparison/lists.rs"]
+mod lists;
 #[path = "comparison/text_fields.rs"]
 mod text_fields;
+
+#[test]
+fn ordinary_less_than_matches_numeric_and_utf16_ordering() {
+    for (left, right, expected) in [
+        ("-2", "1", true),
+        ("1", "1", false),
+        ("2", "1", false),
+        ("\"a\"", "\"ab\"", true),
+        ("\"ab\"", "\"a\"", false),
+        ("\"z\"", "\"z\"", false),
+        ("\"😀\"", "\"\u{e000}\"", true),
+    ] {
+        let source = format!("component App\n  state a = {left}\n  state b = {right}\n  state yes = false\n  action compare\n    yes = a < b\n  view\n    column\n      button height=24 press=compare aria-label=\"Compare\" testId=\"go\"\n      text (yes ? \"yes\" : \"no\") height=24 testId=\"answer\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let a = exact_core_link::admit(&plan).unwrap();
+        assert!(a.missing.is_empty(), "{:?}", a.missing);
+        assert_eq!(a.used.get("opcode.Lt"), Some(&1));
+        let (mut core, mut current) = hosts(&plan, false).unwrap();
+        let mut run = Run::default();
+        open(&mut run, &mut core, &mut current);
+        fn press(host: &mut Host<impl Engine + Deadlines>) {
+            let node = generated::find(host, "go").unwrap();
+            assert_eq!(host.send(Event::Press { node }).1, Verdict::Accepted);
+        }
+        press(&mut core);
+        press(&mut current);
+        run.checkpoint("compare", &mut core, &mut current);
+        assert!(run.class() <= 1, "{:?}", run.every);
+        let node = generated::find(&mut core, "answer").unwrap();
+        let word = if expected { "yes" } else { "no" };
+        assert_eq!(
+            core.engine.sync(Question::Text { node }),
+            Ok(Answered::Texts(vec![word.into()]))
+        );
+    }
+}

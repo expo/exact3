@@ -217,3 +217,33 @@ pub fn refused(plan: &Plan, refusal: &exact_core_engine::ActionRefusal) -> Refus
         (other, _) => Refusal::Other(format!("{other:?}")),
     }
 }
+
+#[test]
+fn appending_and_prepending_charge_the_current_evaluators_list_steps() {
+    let plan = contract::compile(
+        "component App\n  state rows: number[] = []\n  action append\n    rows = rows.concat([-1])\n  action prepend\n    rows = [-1].concat(rows)\n  view\n    text \"rows\"\n",
+    ).unwrap();
+    let mut model = Model::boot(&plan).unwrap();
+    for n in [100, 10_000, 65_535, 65_536, 1_000_000] {
+        model.commit(vec![Value::list(vec![Value::Number(0.); n])]);
+        for (action, index) in [(ActionsId(0), n), (ActionsId(1), 0)] {
+            match model.act(action, "") {
+                Ok(slots) => {
+                    assert!(n < 65_536);
+                    let Value::List(rows) = &slots[0] else {
+                        panic!("list write")
+                    };
+                    assert_eq!(rows.len(), n + 1);
+                    assert_eq!(rows[index], Value::Number(-1.));
+                }
+                Err(Refusal::Trap(trap)) => {
+                    assert!(
+                        n >= 65_536 && trap.contains("IterationLimit") && trap.contains("concat"),
+                        "{n}: {trap}"
+                    );
+                }
+                Err(other) => panic!("{other:?}"),
+            }
+        }
+    }
+}

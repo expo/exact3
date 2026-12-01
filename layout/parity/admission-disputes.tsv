@@ -1,7 +1,7 @@
 # Class rows give the number of disputed turns and smallest witness (world, turn, boxes).
 # Each turn names its control nodes and properties, then every disputed field with both measurements.
 # Coverage counts complete captures, all complete observations, incomplete captures and all incomplete observations.
-coverage	476	480	1237	1254
+coverage	492	496	1245	1262
 
 class	line-clamp	212	multicol/00000148/baseline	8	6
 multicol/00000004/baseline	12	8:line-clamp	#5 content-height browser 68 solver 54; #8 content-height browser 44 solver 30.5
@@ -365,8 +365,8 @@ panes/00000156/geometry	13	22:padding-top,padding-bottom	#4 content-height brows
 class	width,min-width,max-width	4	multicol/00000057/baseline	9	9
 multicol/00000033/baseline	8	18:width,min-width,max-width	#1 height browser 194.28125 solver 170.28125; #1 content-width browser 483 solver 372; #1 content-height browser 194 solver 170.28125; #18 height browser 59 solver 35; #18 content-width browser 57 solver 45; #18 content-height browser 59 solver 35
 multicol/00000033/geometry	8	18:width,min-width,max-width	#1 height browser 194.28125 solver 170.28125; #1 content-width browser 483 solver 372; #1 content-height browser 194 solver 170.28125; #18 height browser 59 solver 35; #18 content-width browser 57 solver 45; #18 content-height browser 59 solver 35
-multicol/00000057/baseline	9	3:width,min-width,max-width	#31 fragment 0 height browser 70.5 solver 61.5; #31 content-height browser 95 solver 85.5; #3 content-height browser 31 solver 22
-multicol/00000057/geometry	9	3:width,min-width,max-width	#31 fragment 0 height browser 70.5 solver 61.5; #31 content-height browser 95 solver 85.5; #3 content-height browser 31 solver 22
+multicol/00000057/baseline	9	3:width,min-width,max-width	#31 fragment 0 height browser 70.5 solver 61.5; #31 content-height browser 95 solver 85.5
+multicol/00000057/geometry	9	3:width,min-width,max-width	#31 fragment 0 height browser 70.5 solver 61.5; #31 content-height browser 95 solver 85.5
 
 class	unreconciled	10	panes/0000009e/geometry	18	19
 panes/00000031/baseline	13	-	#4 content-height browser 378 solver 299.8125; #7 content-height browser 378 solver 299.8125; #13 y browser 566.1875 solver 511; #13 height browser 208.890625 solver 186; #13 content-height browser 209 solver 186; #29 y browser 621.375 solver 566.1875; #27 y browser 679.875 solver 624.6875; #19 y browser 566.1875 solver 511; #34 y browser 566.1875 solver 511; #22 y browser 599.6875 solver 544.5; #24 y browser 620.390625 solver 565.203125; #17 y browser 622.390625 solver 567.203125; #17 content-width browser 560 solver 272; #10 fragments browser 5 solver 2; #10 fragment 0 y browser 622.390625 solver 567.203125; #10 fragment 1 y browser 622.390625 solver 567.203125; #10 fragment 1 height browser 48.5 solver 24; #10 content-height browser 218 solver 72.5; #14 y browser 632.390625 solver 577.203125; #21 y browser 632.390625 solver 577.203125; #12 fragments browser 2 solver 1; #12 content-height browser 44 solver 24; #32 x browser 764 solver 476; #32 y browser 622.390625 solver 567.203125
@@ -393,7 +393,7 @@ refused	automatic cut through overlapping column flex items	10
 refused	automatic static position of an intrinsically balanced column container	12
 refused	balanced parallel row divided after its leading margin	10
 refused	baseline of a padded paragraph starting in a later scrolling column	5
-refused	button label in a nested formatting context	22931
+refused	button label in a nested formatting context	22909
 refused	column break before the first paragraph line	578
 refused	column button in a flex, grid or fragmented flow	4716
 refused	flex or grid box after a discarded column margin	337
@@ -421,7 +421,7 @@ refused	positioned inline overflow in a later scrolling column	4
 refused	positioned subtree in fragmented flow	1110
 refused	relative compound control supplying a flex item baseline	2
 refused	relative positioning across columns	1587
-refused	side-by-side flex or grid items across a column boundary	866
+refused	side-by-side flex or grid items across a column boundary	864
 refused	stale block continuation	6
 refused	static position of a nested box or subtree past the first column	1294
 refused	uncut block containing an indivisible box across the column end	16

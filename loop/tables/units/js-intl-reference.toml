@@ -1,8 +1,0 @@
-check = "cargo test --locked --release -p exact-js-conformance --test intl_reference intl_pinned_reference -- --exact --nocapture"
-
-gate = false
-
-package = "exact-js-intl"
-paths = ["js", "text/tables"]
-
-reason = "Compare every constructor, method and option of the unit with the frozen reference: whether each call throws, with which error, and the answer inside the slice."

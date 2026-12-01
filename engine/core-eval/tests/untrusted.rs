@@ -178,7 +178,7 @@ fn conditions_and_options_preserve_operands_and_trap_at_the_failed_instruction()
         bytes.push(Return as u8);
         run(&lower(&bytes).unwrap(), &p, &mut Snapshot)
     };
-    for op in [Gt, Not, JumpIfNone, Pop, Unwrap] {
+    for op in [Gt, Lt, Not, JumpIfNone, Pop, Unwrap] {
         let tail = if op == JumpIfNone {
             vec![5, 0, 0, 0]
         } else {
@@ -189,7 +189,7 @@ fn conditions_and_options_preserve_operands_and_trap_at_the_failed_instruction()
             Err(Trap::StackUnderflow { pc: 0 })
         );
     }
-    for op in [Gt, Not, JumpIfNone, Unwrap] {
+    for op in [Gt, Lt, Not, JumpIfNone, Unwrap] {
         let tail = if op == JumpIfNone {
             vec![7, 0, 0, 0]
         } else {

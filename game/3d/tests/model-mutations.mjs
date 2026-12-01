@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 
 const model = 'game/3d/src/models.rs', bake = 'game/asset-bake/src/gltf.rs';
-const lifecycle = ['exact-game-3d', 'model_lifecycle', 'replacing_models_and_removing_restoring_overrides_keeps_each_part'];
+const lifecycle = ['exact-game-3d', 'suite', 'model_lifecycle::replacing_models_and_removing_restoring_overrides_keeps_each_part'];
 const normal = ['exact-game-asset-bake', 'gltf', 'mirrored_nodes_reverse_winding_and_use_the_inverse_normal_transform'];
 const cases = [
   ['override payload retained', model, 'own.filter(|p| Some(*p) != payload)', 'own.filter(|_| false)', lifecycle, 'removing an override must free its private payload'],

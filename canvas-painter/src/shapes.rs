@@ -7,7 +7,7 @@ use exact_gpu_painter::{
 /// The cap drawn at `o` by a zero-length subpath or dash, aligned with the
 /// user-space axes as the browser draws it: a circle for round caps, a
 /// square for square caps, nothing for butt caps. In device space.
-pub(crate) fn dot(
+pub fn dot(
     [x, y]: Point,
     style: StrokeStyle,
     t: Transform,

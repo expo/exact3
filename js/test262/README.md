@@ -13,7 +13,7 @@ directory in `EXACT_TEST262_DIR`:
 git clone https://github.com/tc39/test262 "$DIR"
 git -C "$DIR" checkout 4db99ac4dc8924279ae07ed3246385924e878519
 export EXACT_TEST262_DIR="$DIR"
-cargo run --release -p exact-js-test262 --bin test262-rust-vm -- verify
+cargo run --manifest-path js/Cargo.toml --release -p exact-js-test262 --bin test262-rust-vm -- verify
 ```
 
 `verify` checks the tree against `suite.toml` and refuses a mismatch by name:
@@ -76,7 +76,7 @@ fixture it names or a harness file it includes has more than 1,500 lines, or
 a line with a pull-request, issue or bug-tracker link, a code-hosting link to
 an account other than `github.com/tc39/`, another engine named outside a
 copyright line, or an address in a private range (`suite::flagged`). `cargo test
--p exact-js-test262` runs it without the checkout and compares it with
+--manifest-path js/Cargo.toml -p exact-js-test262` runs it without the checkout and compares it with
 `tests/sample/ledger-rust-vm.txt`. `sample OUT` draws it again.
 
 ## Another engine

@@ -4,7 +4,7 @@
 //! a picture between them inside it. Each `seeded_` test is a mutation the check
 //! beside it refuses.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
+use crate::device;
 
 use exact_game_3d::{glow_drawn, glow_words, Glow, Material, Shape, Solid, Solids, Sun};
 use exact_game_core::math::{Pose, Quat, Vec3};

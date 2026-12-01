@@ -1,4 +1,5 @@
 mod lanes;
+pub(crate) use lanes::anchors;
 mod row;
 use super::*;
 pub(crate) use row::*;
@@ -564,11 +565,15 @@ impl SolverScratch {
                         visit!(rows[i]);
                         rows[i].prepare(&mut pts[k]);
                         visit!(rows[i]);
-                        rows[i].refresh(&mut pts[k], b, c.slop);
                         tally!(prepared, rows[i].width());
                     }
                     let p = g.pack as usize;
-                    packs[p].fill(&mut pack_aux[p], rows, g.rows(), &pts[..g.len as usize], b);
+                    if !packs[p].prepare_four(&mut pack_aux[p], rows, g.rows(), &pts, b, c.slop) {
+                        for (k, &i) in g.rows().iter().enumerate() {
+                            rows[i].refresh(&mut pts[k], b, c.slop);
+                        }
+                        packs[p].fill(&mut pack_aux[p], rows, g.rows(), &pts[..g.len as usize], b);
+                    }
                 } else {
                     let i = g.rows[0];
                     let rp = &mut scalar_points[g.pack as usize];
@@ -1056,7 +1061,7 @@ impl Group {
     ) -> u64 {
         let p = self.pack as usize;
         let visits = if self.lanes {
-            lanes::solve(&mut packs[p], vels, c, h, relax)
+            lanes::solve(&mut packs[p], vels, &c, h, relax)
         } else {
             let i = self.rows[0];
             load_ends(rows[i].ids, vels, b);

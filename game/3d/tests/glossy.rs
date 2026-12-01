@@ -12,9 +12,8 @@
 //! down to the floor under a sky lit at its zenith alone reads no negative
 //! light.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
-mod integral;
-mod stage;
+use crate::integral;
+use crate::stage;
 
 use exact_game_3d::SolidsFault;
 use integral::{pair, split, GLOSSY_B, GLOSSY_E};

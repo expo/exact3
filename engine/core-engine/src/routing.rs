@@ -19,7 +19,7 @@ fn spelled(plan: &Plan, router: &exact_route::Router) -> Option<String> {
 /// the location table's spelling of the top visit and never the raw visit: `None` when the
 /// table refuses it, as it can a launch's. A product that links no router (`ROUTES` false)
 /// has none, and links none of this.
-pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u8>(
+pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u16>(
     plan: &Plan,
     session: &Session<'_, DATA, SELECT>,
 ) -> Option<(String, Entries)> {
@@ -61,7 +61,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u8>
 /// Project a committed router into `url` and `entries`. A router write is admitted only
 /// when the table spells its top, so a committed router has a spelling; one without keeps
 /// the URL and entries last projected, so a host is told only a spelling the table gave.
-pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u8>(
+pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u16>(
     plan: &Plan,
     session: &Session<'_, DATA, SELECT>,
     url: &mut String,
@@ -86,7 +86,7 @@ pub fn checked(routes: exact_core_plan::RouteLinks) -> exact_core_plan::RouteLin
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,

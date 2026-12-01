@@ -182,8 +182,8 @@ export function ringSeed(source, seed) {
   const swap = (from, to) => { if (!source.includes(from)) throw Error(`seed source missing: ${seed}`); return source.replace(from, to); };
   if (seed === 'encoder-token') return source.replace('bind({wasm,pointer,draw:', 'bind({wasm,pointer,frame:()=>Object.freeze({}),draw:');
   if (seed === 'queued-borrow') return source.replace('if(encoded){work.bytes=work.bytes.slice();work.owned=true;}', 'if(encoded)work.owned=true;');
-  if (seed === 'picture') return source.replace('const bytes=new Uint8Array(memory.buffer,output(pointer),output_len(pointer));', `const bytes=new Uint8Array(memory.buffer,output(pointer),output_len(pointer));
-        for(let i=0;i<bytes.length-4;i++)if(bytes[i]===60&&bytes[i+1]===90&&bytes[i+2]===200&&bytes[i+3]===255)bytes[i]=255;`);
+  if (seed === 'picture') return swap('this.#enqueue(id,bytes,{arenaLength:output_arena_len(pointer),staging:!!output_staged(pointer)});', `for(let i=0;i<bytes.length-4;i++)if(bytes[i]===60&&bytes[i+1]===90&&bytes[i+2]===200&&bytes[i+3]===255)bytes[i]=255;
+        this.#enqueue(id,bytes,{arenaLength:output_arena_len(pointer),staging:!!output_staged(pointer)});`);
   if (seed === 'encoder-module') return source.replace("if(!(module instanceof WebAssembly.Module))throw Error('encoder module required; fix: pass a compiled WebAssembly.Module');", "if(!(module instanceof WebAssembly.Module))return {};");
   if (seed === 'encoder-pointer') return source.replace("||'pointer' in options", '');
   if (seed === 'arena-borrow') return source.replace('if(work.encoded&&!work.owned)work.frame.bytes=work.frame.bytes.slice();', '');

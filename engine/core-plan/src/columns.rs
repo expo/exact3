@@ -132,7 +132,13 @@ pub fn carried_kind(prop: u16) -> Option<Kind> {
 
 /// Whether a node of the plan carries a property as a column.
 pub fn needs_columns(p: &Plan) -> bool {
-    (p.bindings.iter()).any(|b| rule_of(&b, Some(&COLUMNS)).is_some_and(|r| r.column()))
+    crate::lists::uses_window(p) || authored_columns(p)
+}
+
+fn authored_columns(p: &Plan) -> bool {
+    p.bindings
+        .iter()
+        .any(|b| rule_of(&b, Some(&COLUMNS)).is_some_and(|r| r.column()))
 }
 
 /// The column the link carries a binding's property as.
@@ -165,7 +171,7 @@ fn admit(p: &Plan, a: &mut Admission) {
     }
     // A panel is refused only beside a carried property: a plan that sets none is
     // admitted as it was before the columns, whichever links admission is run with.
-    let panels = if needs_columns(p) {
+    let panels = if authored_columns(p) {
         panels::deferred(p)
     } else {
         0

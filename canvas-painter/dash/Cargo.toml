@@ -1,0 +1,17 @@
+# Dashed strokes for the Canvas adapter (LLP 1187 D5): a pattern's
+# acceptance and the cutter. Its own link unit: only a program whose list
+# schema carries the line-dash records names it, and no other links it.
+[package]
+name = "exact-canvas-painter-dash"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "Dash patterns and the dash cutter for Canvas 2D recordings drawn by the GPU painter (LLP 1187 D5)"
+publish = false
+
+[dependencies]
+exact-canvas-painter = { path = ".." }
+exact-gpu-painter = { path = "../../gpu/painter" }
+
+[dev-dependencies]
+exact-canvas = { path = "../../canvas" }

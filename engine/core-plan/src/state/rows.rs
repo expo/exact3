@@ -956,7 +956,7 @@ fn increasing(values: &[Option<usize>]) -> Vec<bool> {
 }
 
 #[cfg(test)]
-fn subtree_size(nodes: &[Node<Value>]) -> usize {
+pub(super) fn subtree_size(nodes: &[Node<Value>]) -> usize {
     nodes.iter().map(|n| 1 + subtree_size(&n.children)).sum()
 }
 

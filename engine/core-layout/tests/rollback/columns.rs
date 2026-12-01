@@ -2,6 +2,9 @@
 //! live list, so deleting earlier operations also gives a replayable sequence.
 use super::*;
 
+#[path = "columns/lists.rs"]
+mod lists;
+
 #[derive(Clone, Copy)]
 struct Draw(u64);
 impl Draw {

@@ -19,7 +19,7 @@ const SCRIPT: &str = concat!(
     include_str!("../../browser-page.mjs")
 );
 #[path = "flex_geometry.rs"]
-mod flex;
+pub(crate) mod flex;
 
 pub(super) type Port = ([f64; 4], [f64; 2]);
 
@@ -29,6 +29,7 @@ pub struct BoxReading(
     pub(super) [f64; 4],
     pub(super) Option<Port>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub(super) Option<[f64; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub(super) Option<[f64; 2]>,
 );
 
 pub struct Capture {
@@ -126,7 +127,7 @@ impl Capture {
         let boxes: BTreeMap<_, _> = self.boxes.iter().map(|b| (b.0, b)).collect();
         let (mut rectangles, mut extents) = (0, 0);
         for (id, edges) in &case.expected {
-            let BoxReading(_, rect, scroll, _) = boxes[id];
+            let BoxReading(_, rect, scroll, _, _) = boxes[id];
             for (axis, recorded) in edges[..4].iter().enumerate() {
                 let Some(want) = recorded else { continue };
                 let origin = case
@@ -171,12 +172,23 @@ impl Capture {
                 extents += 1;
             }
         }
+        for (&id, source) in &case.anonymous {
+            let Some(want) = source.item else { continue };
+            let BoxReading(_, _, _, Some(mut item), origin) = boxes[&id] else {
+                continue;
+            };
+            let [x, y] = origin.expect("capture the anonymous item owner's content origin");
+            item[0] -= x;
+            item[1] -= y;
+            assert_eq!(item, want, "{fixture} #{id} anonymous item");
+            rectangles += 4;
+        }
         (rectangles, extents)
     }
 
     pub fn compare(&self, frames: &Frames, fields: &mut Fields) -> Outcome {
         let mut judge = Judge::new(fields);
-        for BoxReading(id, rect, scroll, item) in &self.boxes {
+        for BoxReading(id, rect, scroll, item, _) in &self.boxes {
             let frame = frames.fixture_box(*id);
             judge.compare(
                 ComparisonRule::Exact,
@@ -187,8 +199,7 @@ impl Capture {
                 Some(frame.count as f64),
             );
             for (i, &want) in rect.iter().enumerate() {
-                judge.compare(
-                    ComparisonRule::Exact,
+                judge.captured(
                     *id,
                     0,
                     agreements::BROWSER_RECT[i],
@@ -206,8 +217,7 @@ impl Capture {
             );
             if let Some((port, extents)) = scroll {
                 for (i, &want) in port.iter().enumerate() {
-                    judge.compare(
-                        ComparisonRule::Exact,
+                    judge.captured(
                         *id,
                         0,
                         agreements::PORT[i],
@@ -252,14 +262,7 @@ impl Capture {
                 // Source item coordinates use the content origin. The
                 // independent observation uses page coordinates at index 1.
                 for (i, &want) in rect.iter().enumerate() {
-                    judge.compare(
-                        ComparisonRule::Exact,
-                        *id,
-                        1,
-                        agreements::ITEM[i],
-                        want,
-                        got.map(|r| r[i]),
-                    );
+                    judge.captured(*id, 1, agreements::ITEM[i], want, got.map(|r| r[i]));
                 }
             }
         }
@@ -420,6 +423,7 @@ fn the_fixture_judge_compares_getter_integers() {
             frame.rect.unwrap(),
             Some((port, [width, extents[1]])),
             None,
+            None,
         )],
     };
     let mut earlier = Fields::default();
@@ -465,7 +469,13 @@ fn the_source_check_reads_a_recorded_extent_by_the_comparison() {
     for (getter, reads) in [(67., false), (68., true), (69., true), (70., false)] {
         let capture = Capture {
             binding: 0,
-            boxes: vec![BoxReading(1, [0.; 4], Some(([0.; 4], [getter, 0.])), None)],
+            boxes: vec![BoxReading(
+                1,
+                [0.; 4],
+                Some(([0.; 4], [getter, 0.])),
+                None,
+                None,
+            )],
         };
         let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             capture.check_source("source", &case)
@@ -499,4 +509,32 @@ fn the_browser_and_the_source_each_refuse_a_changed_field() {
     assert!(
         matches!(super::engine::evaluate(&case,0.),Outcome::Differs(why) if why.contains("#2 width"))
     );
+}
+
+#[test]
+fn the_source_item_is_measured_from_the_owners_content_origin() {
+    let mut case = RecordedCase::default();
+    case.anonymous.insert(
+        1,
+        crate::Anonymous {
+            item: Some([5., 2., 10., 8.]),
+            line_y: None,
+        },
+    );
+    let capture = Capture {
+        binding: 0,
+        boxes: vec![BoxReading(
+            1,
+            [7., 8., 50., 20.],
+            None,
+            Some([17., 13., 10., 8.]),
+            Some([12., 11.]),
+        )],
+    };
+    assert_eq!(capture.check_source("item", &case), (4, 0));
+    case.anonymous.get_mut(&1).unwrap().item.as_mut().unwrap()[2] = 11.;
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+        || capture.check_source("item", &case)
+    ))
+    .is_err());
 }

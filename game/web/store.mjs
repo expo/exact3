@@ -216,8 +216,8 @@ function transaction(db, store, mode, operation, size = 0) {
   });
 }
 
-/** Opens one store for a page session and asks for persistent origin storage once. */
-export async function open(config, database = 'exact-game-small-store', factory = indexedDB) {
+/** Opens one store for a page session and asks for persistent origin storage until the browser has answered once. A browser may hold its answer for a permission prompt, so the store opens without it: `status` takes the answer when it comes, and so does the marker that ends the asking. */
+export async function open(config, database = 'exact-game-small-store', factory = indexedDB, origin = navigator.storage) {
   validName(config.save); validName(config.settings);
   let db;
   try { db = await opened(database, factory); } catch (error) { throw error?.code ? error : refusal('unavailable'); }
@@ -226,15 +226,15 @@ export async function open(config, database = 'exact-game-small-store', factory 
     const request = object.get(key); request.onsuccess = () => result(request.result);
   });
   try {
-    let persistent = await navigator.storage?.persisted?.().catch(() => false) ?? false;
-    let requested = !!await read('meta', 'persistence-asked');
-    if (config.persist && !requested) {
-      requested = true;
-      persistent = await navigator.storage?.persist?.().catch(() => false) ?? false;
-      await transaction(db, 'meta', 'readwrite', object => object.put(true, 'persistence-asked'));
+    const persistent = await origin?.persisted?.().catch(() => false) ?? false;
+    const status = { available: true, persistent, evictable: !persistent, persistenceRequested: !!await read('meta', 'persistence-asked') };
+    if (config.persist && !status.persistenceRequested) {
+      status.persistenceRequested = true; // The marker is written when the browser answers: a prompt left open is no answer, and the next opening asks again.
+      const answered = kept => { status.persistent = !!kept; status.evictable = !kept; return transaction(db, 'meta', 'readwrite', object => object.put(true, 'persistence-asked')); };
+      Promise.resolve(origin?.persist?.()).catch(() => false).then(answered).catch(() => {});
     }
     return {
-    status: { available: true, persistent, evictable: !persistent, persistenceRequested: requested },
+    status,
     async put(name, bytes) {
       validName(name); const copy = Uint8Array.from(bytes);
       await transaction(db, 'blobs', 'readwrite', object => object.put(copy, name), copy.byteLength);

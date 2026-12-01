@@ -72,7 +72,10 @@ fn the_comparison_refuses_each_seeded_difference() {
     // The second row's button moved up one unit takes the first row's bottom edge.
     let mut into = tables.clone();
     into.items[controls[2]].node.y -= 1. / 64.;
-    let (class, why) = classify(tables, &into);
+    assert_eq!(classify(tables, &into).0, Class::Differs);
+    let mut fractional = tables.clone();
+    fractional.items[controls[2]].node.y -= 1. / 256.;
+    let (class, why) = classify(&fractional, &into);
     assert_eq!(class, Class::Differs, "{why}");
     assert!(why.contains("hit at"), "refused by the hit check: {why}");
 
@@ -82,7 +85,10 @@ fn the_comparison_refuses_each_seeded_difference() {
         .expect("a leaf that takes no input");
     let mut unit = tables.clone();
     unit.items[leaf].node.width += 1. / 64.;
-    assert_eq!(classify(tables, &unit).0, Class::Unit);
+    assert_eq!(classify(tables, &unit).0, Class::Differs);
+    let mut fractional = tables.clone();
+    fractional.items[leaf].node.width += 1. / 128.;
+    assert_eq!(classify(&fractional, &unit).0, Class::Unit);
 
     // A node renumbered in the second frame is equal alone and differs after the first.
     let free = referenced(tables);

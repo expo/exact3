@@ -14,7 +14,9 @@ pub fn image(width: u32, height: u32, fill: [u8; 4]) -> Image {
 /// A context of `size` pixels a side with images "a" and "b" supplied,
 /// "late" and "missing" named but not supplied, and patterns 10 and 11.
 pub fn setup(size: u32) -> Context {
-    let mut cx = Context::new([size; 2]).unwrap();
+    let mut cx = Context::new([size; 2])
+        .unwrap()
+        .with_dashes(exact_canvas_painter_dash::DASHES);
     cx.add_image("a", image(3, 2, [10, 20, 30, 255])).unwrap();
     cx.add_image("b", image(1, 1, [0, 0, 0, 128])).unwrap();
     let mut w = Writer::new();

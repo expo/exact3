@@ -160,9 +160,10 @@ fn automatic_columns_with_gaps_lay_out_alike_in_both_engines() {
     for ((name, _), outcome) in all.iter().zip(run(&all, 3)) {
         tally.note(name, outcome);
     }
+    // Every differing case, its summed columns at every checkpoint among them, is held
+    // line by line in the work list's record.
     let mut failures = tally.check("gap-columns", 0);
-    // Notes' detail and missing-page columns.
-    // and texts a unit under and over their own rounded widths: in a row, alone, in a
+    // Notes' detail and missing-page columns, and texts a unit under and over their own rounded widths: in a row, alone, in a
     // line their unrounded widths overflow, and beside a rigid one.
     let required = [
         ("column\tcolumn gap=8\t1", "equal"),

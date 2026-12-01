@@ -1,0 +1,10 @@
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-compare-browser --test instructions"
+measured_ms = 163
+budget_ms = 400
+readings_ms = [121, 131, 149, 163, 118]
+
+gate = true
+
+paths = ["rust-toolchain.toml", "game/Cargo.toml", "game/data", "game/math", "game/store", "game/core", "game/2d", "game/mesh", "game/render-core", "game/trials/compare/browser"]
+
+reason = "The pinned compiler's development build on arm64 Darwin bounds instructions for a warmed sprite advance. A per-slot path or a lost dense run exceeds the bound. Release and the page have separate measurements."

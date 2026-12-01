@@ -1,10 +1,9 @@
-check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-3d -- --skip the_glossy_pair_is_within_its_bound_of_the_lobe_s_integral --skip seeded_pair_fitted_to_the_old_edge_is_refused --skip seeded_pair_clamped_term_by_term_is_refused --skip seeded_published_pair_is_refused --skip turned_primitives_close_at_every_segment_count --skip the_rust_lobe_is_the_shader_s --skip seeded_grazing_view_floored_in_the_shader_is_refused --skip seeded_lobe_changed_in_the_shader_is_refused"
-measured_ms = 8632
-budget_ms = 17300
-readings_ms = [8632, 8600, 6781, 4834, 6673]
-
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-3d -- --skip turned_primitives_close_at_every_segment_count --skip glossy:: --skip lobe:: --skip cluster_reference:: --skip material_maps:: --skip cover:: --skip cluster_pixels::"
+measured_ms = 7814
+budget_ms = 15700
+readings_ms = [7744, 7694, 7724, 7814, 7774]
 gate = true
 
 paths = ["game/3d", "game/render-core", "game/post", "game/2d"]
 
-reason = "The lit model's stated numbers, the direct term's energy, a mirrored solid's front, the sun's cascades and their comparison filter, cut-outs and panes in order, fog under both lenses, the counted work of a changed light, a changed override and an unchanged frame, and the shapes' refusals block changes to the lit crate and to the render core, the post chain and the 2D crate it draws through. The glossy pair's law over its whole grid with its seeds, the lobe held equal to the shader's on a device, and the turned primitives at every segment count cost half a minute of processor and run hourly in the workspace's check, which is also where a change to the core alone meets these tests: the core's blocking units leave no room for this one at the readings a loaded machine gives."
+reason = "The lit model's stated numbers, the direct term's energy, a mirrored solid's front, the sun's cascades and their comparison filter, cut-outs and panes in order, fog under both lenses, the counted work of a changed light, a changed override and an unchanged frame, and the shapes' refusals block changes to the lit crate and to the render core, the post chain and the 2D crate it draws through. The comparisons against a reference (the glossy pair and the lobe against the shader's, the cluster lists against the whole grid, the material pictures against the processor, a cascade's cover and the cluster pixels) and the turned primitives at every segment count run hourly in the workspace's check, which is also where a change to the core alone meets these tests: with them a change to the render core would select more than thirty seconds of blocking work: the core's blocking units leave no room for this one at the readings a loaded machine gives."

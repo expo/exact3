@@ -140,7 +140,7 @@ pub(super) fn draw(prop: PropId, row: &mut Row) {
                 run.other.as_ref().or(run.summed.as_ref())
             );
             row.counts[run.class()] += 1;
-            if let Some(detail) = run.other.or(run.summed) {
+            if let Some(detail) = run.past_detail() {
                 row.detail.get_or_insert(detail);
             }
             if let Case::Ran(plain) = case(&base, "number", edits, None) {

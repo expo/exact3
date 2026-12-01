@@ -10,8 +10,10 @@
   },
   "lantern-field": {
     "total": 237455,
-    "grow": [],
-    "tierAllowance": {"bytes": 12288, "for": "every capability crate the tier admits, linked with Lantern Field's own rules and content, reads over the tier's budget for those crates, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)"}
+    "grow": [
+      {"bytes": 432, "for": "packed pose runs and exact near-unit quaternion normalization"}
+    ],
+    "tierAllowance": {"bytes": 13312, "for": "every capability crate the tier admits, linked with Lantern Field's own rules and content, reads over the tier's budget for those crates, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization"}
   },
   "lantern-field-stable": {
     "total": 279874,
@@ -20,11 +22,15 @@
   },
   "sounding-nightly": {
     "total": 206499,
-    "grow": []
+    "grow": [
+      {"bytes": 182, "for": "packed pose runs and exact near-unit quaternion normalization"}
+    ]
   },
   "sounding-stable": {
     "total": 242036,
-    "grow": [],
+    "grow": [
+      {"bytes": 206, "for": "packed pose runs and exact near-unit quaternion normalization"}
+    ],
     "tierAllowance": {"bytes": 29696, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)"}
   },
   "belfry-nightly": {
@@ -33,7 +39,9 @@
   },
   "belfry-stable": {
     "total": 330244,
-    "grow": [],
+    "grow": [
+      {"bytes": 219, "for": "packed pose runs and exact near-unit quaternion normalization"}
+    ],
     "tierAllowance": {"bytes": 23552, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)"}
   },
   "easel-nightly": {
@@ -55,7 +63,9 @@
   },
   "sounding-kept-nightly": {
     "total": 209954,
-    "grow": []
+    "grow": [
+      {"bytes": 150, "for": "packed pose runs and exact near-unit quaternion normalization"}
+    ]
   },
   "sounding-kept-stable": {
     "total": 245592,
@@ -76,7 +86,8 @@
     "total": 313213,
     "grow": [
       {"bytes": 696, "for": "a model's material draws five pictures from one text and one bind group layout"},
-      {"bytes": 150, "for": "the glow's hooks in the lit producer, which a game that draws lit solids links"}
+      {"bytes": 150, "for": "the glow's hooks in the lit producer, which a game that draws lit solids links"},
+      {"bytes": 273, "for": "packed pose runs and exact near-unit quaternion normalization"}
     ],
     "tierAllowance": {"bytes": 5120, "for": "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a model's material draws five pictures from one text (LLP 1183.007 L6)"}
   },
@@ -84,7 +95,8 @@
     "total": 367669,
     "grow": [
       {"bytes": 535, "for": "a model's material draws five pictures from one text and one bind group layout"},
-      {"bytes": 176, "for": "the glow's hooks in the lit producer, which a game that draws lit solids links"}
+      {"bytes": 176, "for": "the glow's hooks in the lit producer, which a game that draws lit solids links"},
+      {"bytes": 141, "for": "packed pose runs and exact near-unit quaternion normalization"}
     ],
     "tierAllowance": {"bytes": 59392, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the bloom and the garden's glow this game registers, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links"}
   },
@@ -94,7 +106,9 @@
   },
   "look-rows-plain-nightly": {
     "total": 145561,
-    "grow": []
+    "grow": [
+      {"bytes": 147, "for": "packed pose runs and exact near-unit quaternion normalization"}
+    ]
   },
   "look-rows-plain-stable": {
     "total": 168189,
@@ -108,11 +122,15 @@
   },
   "wharf-nightly": {
     "total": 270313,
-    "grow": []
+    "grow": [
+      {"bytes": 250, "for": "packed pose runs and exact near-unit quaternion normalization"}
+    ]
   },
   "cairn-nightly": {
     "total": 303664,
-    "grow": []
+    "grow": [
+      {"bytes": 1165, "for": "the rigid-body solver's whole-pack contact paths: planar axes, gaps and arm bounds refreshed in four lanes, and a spatial contact's face chosen from three projections and clipped from four signed distances"}
+    ]
   },
   "wharf-stable": {
     "total": 303924,
@@ -120,20 +138,27 @@
   },
   "cairn-stable": {
     "total": 336859,
-    "grow": [],
-    "tierAllowance": {"bytes": 29696, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, the spatial physics' free tumble and its sweep, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4), and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)"}
+    "grow": [
+      {"bytes": 463, "for": "packed pose runs and exact near-unit quaternion normalization"},
+      {"bytes": 1115, "for": "the rigid-body solver's whole-pack contact paths: planar axes, gaps and arm bounds refreshed in four lanes, and a spatial contact's face chosen from three projections and clipped from four signed distances"}
+    ],
+    "tierAllowance": {"bytes": 31744, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, the spatial physics' free tumble and its sweep, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4), and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and the rigid-body solver's whole-pack contact paths"}
   },
   "lantern-isle-nightly": {
     "total": 316742,
     "grow": [
-      {"bytes": 230, "for": "the glow's hooks in the lit producer, which a game that draws lit solids links"}
+      {"bytes": 230, "for": "the glow's hooks in the lit producer, which a game that draws lit solids links"},
+      {"bytes": 337, "for": "packed pose runs and exact near-unit quaternion normalization"},
+      {"bytes": 1320, "for": "the rigid-body solver's whole-pack contact paths: planar axes, gaps and arm bounds refreshed in four lanes, and a spatial contact's face chosen from three projections and clipped from four signed distances"}
     ],
-    "tierAllowance": {"bytes": 10240, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)"}
+    "tierAllowance": {"bytes": 12288, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths"}
   },
   "lantern-isle-stable": {
     "total": 349410,
-    "grow": [],
-    "tierAllowance": {"bytes": 43008, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)"}
+    "grow": [
+      {"bytes": 1147, "for": "the rigid-body solver's whole-pack contact paths: planar axes, gaps and arm bounds refreshed in four lanes, and a spatial contact's face chosen from three projections and clipped from four signed distances"}
+    ],
+    "tierAllowance": {"bytes": 44032, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths"}
   },
   "starter-2d-stable": {
     "total": 172598,
@@ -150,7 +175,9 @@
   },
   "greybox-stable": {
     "total": 338951,
-    "grow": [],
+    "grow": [
+      {"bytes": 213, "for": "packed pose runs and exact near-unit quaternion normalization"}
+    ],
     "tierAllowance": {"bytes": 12288, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)"}
   }
 }

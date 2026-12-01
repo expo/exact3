@@ -126,6 +126,13 @@ ops! {
     CubicTo = 44, Some(6);
     /// `closePath()`.
     ClosePath = 45, Some(0);
+    /// The path the next stroke paints is, as its author wrote it, one
+    /// closed rectangle along the axes of user space (`rect`, or four lines
+    /// whose ends are exactly equal in one coordinate), the fact a dashed
+    /// stroke is cut by: 0 for the current path, 1 for the `Path2D`
+    /// segments since the last path paint. Recorded only before a stroke
+    /// under a dash pattern; a reader that cuts no dashes ignores it.
+    AxisRectangle = 46, Some(1);
     /// `fill(rule)`: 0 nonzero, 1 evenodd.
     Fill = 50, Some(1);
     /// `stroke()`.

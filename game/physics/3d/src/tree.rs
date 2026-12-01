@@ -245,8 +245,7 @@ impl Tree {
             {
                 self.partial_listings += 1;
             }
-            sort(&mut moved);
-            moved.dedup();
+            sort_unique(&mut moved);
             let gone = |k: u32| moved.binary_search(&k).is_ok();
             #[cfg(test)]
             self.visits.set(self.visits.get() + list.len() as u64);
