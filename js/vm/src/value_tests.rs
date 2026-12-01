@@ -1,5 +1,5 @@
 //! Each encoding of the value word against the answers of the word as it
-//! has been (LLP 1189 §12.4): its bits, equality, `typeof`, truthiness and
+//! has been (LLP 1189 §12.3): its bits, equality, `typeof`, truthiness and
 //! number conversion. `present` is those answers, written over the 64 bits
 //! and frozen here; a record's words and an image's bytes are these bits.
 use super::{packed, typed, HandleKind};

@@ -1,5 +1,5 @@
 //! The judge's programs for the value word and the register window (LLP
-//! 1189 E1, §12.4): every form of call at several depths, the deepest
+//! 1189 E1, §12.3): every form of call at several depths, the deepest
 //! nesting a realm allows and the refusal one past it, and every kind of
 //! value through the words that read or write a register.
 use super::{compile, Program};

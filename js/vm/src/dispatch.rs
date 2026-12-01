@@ -571,7 +571,7 @@ impl Word {
     pub(super) fn step<const PAID: bool>(
         self,
         opcode: u8,
-        regs: &mut [V],
+        regs: &mut Registers<'_>,
         upvals: &[V],
         globals: &mut [V],
         heap: &Heap,
@@ -1115,7 +1115,7 @@ mod tests {
 
 #[path = "words.rs"]
 mod words;
-pub(super) use words::Paid;
+pub(super) use words::{Paid, Registers};
 
 #[cfg(test)]
 #[path = "fusion_tests.rs"]

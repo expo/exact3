@@ -28,6 +28,7 @@ macro_rules! run_loop {
         let (func, base, closure, argc, upval_base) =
             (f.func, f.base(), f.closure, f.argc(), f.upval_base());
         let body = &$p.functions[func as usize];
+        let registers = body.registers as usize;
         #[cfg(debug_assertions)]
         let seeded = $self.general_dispatch();
         #[cfg(all(test, debug_assertions))]
@@ -170,7 +171,7 @@ macro_rules! run_loop {
                 let (paid, at) = (left, pc);
                 let step = word.step::<false>(
                     word.opcode(),
-                    regs,
+                    &mut dispatch::Registers::new(&mut *regs, registers),
                     upvals,
                     &mut state.globals,
                     &state.heap,
@@ -221,7 +222,7 @@ macro_rules! run_loop {
                             #[cfg(test)]
                             seed: word_seed,
                         };
-                        (left, pc) = blocks.run(regs);
+                        (left, pc) = blocks.run(dispatch::Registers::new(&mut *regs, registers));
                     }
                     continue;
                 }

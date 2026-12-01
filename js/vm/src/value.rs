@@ -129,7 +129,7 @@ macro_rules! derived {
 }
 use derived;
 
-/// The value word (LLP 1189 §12.4): the encoding the engine runs on. Each
+/// The value word (LLP 1189 §12.3): the encoding the engine runs on. Each
 /// encoding gives the same 64 bits to a record and an image, and the same
 /// answer to every question, which `tests` holds each to.
 #[path = "value_packed.rs"]

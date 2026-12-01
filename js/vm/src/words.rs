@@ -18,6 +18,63 @@
 //! word's through a table. Every other build walks the words in a `match`
 //! loop. Both are `Word::step`'s text.
 use super::*;
+use std::marker::PhantomData;
+use std::ops::{Index, IndexMut};
+
+/// A function's registers: the window of the register file that begins at
+/// its frame's base, as one pointer. `Word::step` reads and writes a
+/// register through it with no bounds check; the bound is checked once,
+/// where the window is made.
+pub(crate) struct Registers<'a> {
+    first: *mut V,
+    #[cfg(debug_assertions)]
+    registers: usize,
+    file: PhantomData<&'a mut [V]>,
+}
+
+impl<'a> Registers<'a> {
+    /// The window of a function of `registers` registers over `regs`, the
+    /// file from its frame's base, which holds at least that many.
+    #[inline(always)]
+    pub(crate) fn new(regs: &'a mut [V], registers: usize) -> Self {
+        assert!(registers <= regs.len());
+        Self {
+            first: regs.as_mut_ptr(),
+            #[cfg(debug_assertions)]
+            registers,
+            file: PhantomData,
+        }
+    }
+}
+
+impl Index<usize> for Registers<'_> {
+    type Output = V;
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    fn index(&self, register: usize) -> &V {
+        #[cfg(debug_assertions)]
+        assert!(register < self.registers);
+        // SAFETY: `register` is below the function's `registers`, and
+        // `new` checked that the window holds that many of a file borrowed
+        // for as long as the window lives. `Word::step` indexes a window
+        // only by a register operand of a word of its function held in the
+        // register or immediate format, or of the word after it where
+        // `Word::fuse` found that one in such a format too; the verifier
+        // admits an operand read as a register only below `registers`.
+        unsafe { &*self.first.add(register) }
+    }
+}
+
+impl IndexMut<usize> for Registers<'_> {
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    fn index_mut(&mut self, register: usize) -> &mut V {
+        #[cfg(debug_assertions)]
+        assert!(register < self.registers);
+        // SAFETY: as `index`; the window is borrowed exclusively.
+        unsafe { &mut *self.first.add(register) }
+    }
+}
 
 /// What a run of paid blocks reads and leaves.
 pub(crate) struct Paid<'a> {
@@ -46,7 +103,7 @@ impl<'a> Paid<'a> {
     /// start of a block the fuel left cannot pay for. It is a function of
     /// its own, so the loop that calls it holds none of its text.
     #[inline(never)]
-    pub(crate) fn run(self, regs: &mut [V]) -> (u64, u32) {
+    pub(crate) fn run(self, mut regs: Registers<'_>) -> (u64, u32) {
         let (mut pc, mut left) = (self.pc, self.left);
         let charge = u64::from(self.code[pc as usize].charge);
         // Seeded: a block the fuel left cannot pay for runs, and takes what
@@ -79,7 +136,7 @@ impl<'a> Paid<'a> {
             pc += 1;
             let step = word.step::<true>(
                 word.opcode(),
-                regs,
+                &mut regs,
                 self.upvals,
                 self.globals,
                 self.heap,
@@ -137,7 +194,7 @@ impl<'a> Paid<'a> {
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
     #[inline(always)]
-    fn thread(self, regs: &mut [V], left: u64, pc: u32) -> (u64, u32) {
+    fn thread(self, regs: Registers<'_>, left: u64, pc: u32) -> (u64, u32) {
         let mut rest = Paid { left, pc, ..self };
         let word = rest.code[pc as usize].word;
         if HANDLERS[word.opcode() as usize](&mut rest, regs, pc + 1, word) {
@@ -229,14 +286,14 @@ const STEPPED: [bool; 256] = {
     table
 };
 
-/// A word's dispatch: the run's state, the registers, the index after the
-/// word, and the word. It answers whether the run ended at a word that did
+/// A word's dispatch: the run's state, the function's window, the index
+/// after the word, and the word. It answers whether the run ended at a word that did
 /// nothing, which `Paid::pc` then names.
 #[cfg(all(
     not(debug_assertions),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-type Handler = for<'a, 'b, 'c> fn(&'a mut Paid<'b>, &'c mut [V], u32, Word) -> bool;
+type Handler = for<'a, 'b, 'c> fn(&'a mut Paid<'b>, Registers<'c>, u32, Word) -> bool;
 
 /// The dispatch of a word whose opcode is `OP`: `Word::step`'s arm for it,
 /// then the next word's dispatch, a call in tail position that the build
@@ -246,11 +303,16 @@ type Handler = for<'a, 'b, 'c> fn(&'a mut Paid<'b>, &'c mut [V], u32, Word) -> b
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 #[allow(unsafe_code)]
-fn handler<const OP: u8>(paid: &mut Paid<'_>, regs: &mut [V], pc: u32, word: Word) -> bool {
+fn handler<const OP: u8>(
+    paid: &mut Paid<'_>,
+    mut regs: Registers<'_>,
+    pc: u32,
+    word: Word,
+) -> bool {
     let mut at = pc;
     let step = word.step::<true>(
         OP,
-        regs,
+        &mut regs,
         paid.upvals,
         paid.globals,
         paid.heap,
@@ -289,7 +351,7 @@ fn handler<const OP: u8>(paid: &mut Paid<'_>, regs: &mut [V], pc: u32, word: Wor
     not(debug_assertions),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-fn leave(paid: &mut Paid<'_>, _: &mut [V], pc: u32, _: Word) -> bool {
+fn leave(paid: &mut Paid<'_>, _: Registers<'_>, pc: u32, _: Word) -> bool {
     paid.pc = pc - 1;
     true
 }

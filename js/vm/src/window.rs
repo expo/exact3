@@ -1,5 +1,5 @@
 //! Calls and returns the run loop completes where it stands (LLP 1189
-//! §12.5).
+//! §12.3).
 //!
 //! A function's registers are a window of the realm's one register file,
 //! and a call's record is 32 bytes of the frame stack. A call of a closure
