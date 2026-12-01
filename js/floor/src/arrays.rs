@@ -531,24 +531,10 @@ pub unsafe fn from(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     if mapper != UNDEF {
         callable(vm, mapper, "Array.from")?;
     }
-    let items = if is_kind(source, K_ARR) {
-        (0..vm.array_len(source))
-            .map(|i| match vm.array_get(source, i) {
-                HOLE => UNDEF,
-                v => v,
-            })
-            .collect::<Vec<_>>()
-    } else if is_str(source) && kind_of(ptr(source)) == K_STR {
-        let text = String::from_utf8_lossy(vm.bytes(source)).into_owned();
-        let mut out = vec![];
-        for c in text.chars() {
-            let mut b = [0u8; 4];
-            out.push(vm.intern(c.encode_utf8(&mut b).as_bytes()));
-        }
-        out
-    } else {
-        return Err(vm.leaves_out("Array.from of a value that is not an array or a string"));
-    };
+    if source == UNDEF || source == NULL {
+        return Err(vm.type_error("Array.from of undefined or null"));
+    }
+    let items = crate::reflect::iterate_all(vm, source)?;
     let at = vm.scratch.len();
     vm.scratch.extend_from_slice(&items);
     if mapper != UNDEF {

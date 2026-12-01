@@ -283,7 +283,9 @@ impl Vm {
     }
     /// The promise of an async function's generator, if it is one.
     pub unsafe fn async_promise(&mut self, g: V) -> Option<V> {
-        if !is_kind(g, K_GEN) {
+        // An async function's generator carries a header flag, so an
+        // ordinary generator's completion pays one test.
+        if !is_kind(g, K_GEN) || *ptr(g) & (F_ASYNC << 40) == 0 {
             return None;
         }
         self.hidden(g, b"\0asyncPromise").map(|s| *s)
@@ -405,6 +407,7 @@ pub unsafe fn async_start(vm: &mut Vm, dst: *mut V, ret: *mut u64) -> Run<*mut u
     let atom = vm.atom(b"\0asyncPromise");
     vm.add(g, atom, A_HIDDEN, p);
     let g = vm.scratch.pop().unwrap();
+    *ptr(g) |= F_ASYNC << 40;
     let mut sent = [UNDEF];
     crate::generator::resume(vm, caller_dst, g, sent.as_mut_ptr(), 1, caller_ret, 0)
 }

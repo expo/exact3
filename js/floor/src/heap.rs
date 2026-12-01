@@ -27,6 +27,8 @@ pub const F_CTOR: u64 = 8;
 pub const F_OWN: u64 = 16;
 pub const F_INTERNED: u64 = 32;
 pub const F_DERIVED: u64 = 64;
+/// A generator that an async function's frame became.
+pub const F_ASYNC: u64 = 128;
 
 pub const A_ACCESSOR: u8 = 1;
 pub const A_READONLY: u8 = 2;

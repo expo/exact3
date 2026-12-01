@@ -74,6 +74,19 @@ impl Vm {
             self.members.insert((group, atom), v);
             return Ok(v);
         }
+        if atom == self.iterator_atom && group & NAMED != 0 {
+            let name: &[u8] = match self.group_name(group).as_slice() {
+                b"map" => b"map.entries",
+                b"set" => b"set.values",
+                _ => b"",
+            };
+            if !name.is_empty() {
+                let a = self.atom(name);
+                let v = Some(self.native_perm(crate::native::carried(name), a));
+                self.members.insert((group, atom), v);
+                return Ok(v);
+            }
+        }
         if atom == self.iterator_atom && group == GENERATOR {
             // A generator is its own iterator.
             let id = crate::native::carried(b"global.\0iteratorIdentity");
@@ -149,6 +162,9 @@ impl Vm {
             let key = self.atom_values[atom as usize];
             if is_str(key) && kind_of(ptr(key)) == K_STR {
                 let name = String::from_utf8_lossy(self.bytes(key)).into_owned();
+                if name == "Reflect" {
+                    return Ok(Some(self.core_global(b"Reflect")));
+                }
                 if vm_global(&name) {
                     return Err(self.leaves_out(&format!("the global {name} is left out")));
                 }

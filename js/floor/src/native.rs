@@ -190,12 +190,15 @@ const NATIVES: &[(Native, &str)] = &[
     // instruction, `\0asyncStart`, is where the floor refuses it.
     (generator_function, "\0asyncFunction"),
     (unsupported, "\0asyncStart"),
+    (unsupported, "\0constructArray"),
 ];
+/// Construction with an array of arguments.
+pub const N_CONSTRUCT_ARRAY: usize = NATIVES.len() - 1;
 /// The helper that makes an async function's frame a driven generator.
-pub const N_ASYNC_START: usize = NATIVES.len() - 1;
+pub const N_ASYNC_START: usize = NATIVES.len() - 2;
 pub const NATIVES_LEN: usize = NATIVES.len();
 /// A `Math` function the core built-ins compute.
-pub const N_MATH: usize = NATIVES.len() - 4;
+pub const N_MATH: usize = NATIVES.len() - 5;
 
 /// The built-in a carried record of this name takes.
 pub fn carried(name: &[u8]) -> usize {
@@ -229,6 +232,7 @@ pub unsafe fn frames(
     match id {
         N_CONSTRUCT => construct(vm, dst, args, argc, ret).map(Some),
         N_ASYNC_START => crate::promises::async_start(vm, dst, ret).map(Some),
+        N_CONSTRUCT_ARRAY => crate::reflect::construct_array(vm, dst, args, argc, ret).map(Some),
         N_GENERATOR_START => start(vm, dst, None, ret).map(Some),
         N_YIELD => suspend(vm, dst, None, args, argc, ret).map(Some),
         N_GENERATOR_NEXT => resume(vm, dst, this, args, argc, ret, 0).map(Some),
