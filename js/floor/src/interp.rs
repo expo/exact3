@@ -34,6 +34,9 @@ macro_rules! op {
 pub const STOP: u8 = 0;
 pub const GO: u8 = 1;
 pub const SLOW: u8 = 2;
+/// The step changed nothing and needs a call that returns to it: the table
+/// form runs the instruction again in a handler kept out of line.
+pub const COLD: u8 = 3;
 
 #[inline(never)]
 unsafe fn truthy_slow(vm: *mut Vm, v: V) -> bool {
@@ -44,8 +47,12 @@ unsafe fn strict_eq_slow(vm: *mut Vm, x: V, y: V) -> bool {
     (*vm).strict_eq(x, y)
 }
 
+/// With `HOT` the step makes no call that returns to it, where the
+/// configuration lets an instruction be run again from its start: it gives
+/// `COLD` before it has changed anything, so a handler made of it saves and
+/// restores no register.
 #[inline(always)]
-pub unsafe fn step<const C: u32>(
+pub unsafe fn step<const C: u32, const HOT: bool>(
     op: u16,
     pc: &mut *mut u64,
     regs: &mut *mut V,
@@ -194,6 +201,8 @@ pub unsafe fn step<const C: u32>(
             let v = $v;
             if v >> 48 == T_BOOL >> 48 {
                 v & 1 != 0
+            } else if HOT && C & (COUNT | STEP) == 0 && C & FUEL != FUEL_EACH {
+                return COLD;
             } else {
                 truthy_slow(vm, v)
             }
@@ -336,6 +345,8 @@ pub unsafe fn step<const C: u32>(
                 TRUE
             } else if both_int(x, y) {
                 FALSE
+            } else if HOT && C & (COUNT | STEP) == 0 && C & FUEL != FUEL_EACH {
+                return COLD;
             } else {
                 boolean(strict_eq_slow(vm, x, y))
             };
@@ -761,7 +772,7 @@ pub unsafe fn run_loop<const C: u32>(vm: *mut Vm, start: *mut u64) {
     let mut fuel = (*vm).fuel;
     loop {
         let op = *pc as u16;
-        match step::<C>(op, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
+        match step::<C, false>(op, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
             GO => {}
             SLOW => {
                 (*vm).regs = regs;
@@ -835,7 +846,50 @@ pub unsafe fn threaded<const C: u32, const O: u16>(
     fuel: i64,
 ) {
     let (mut pc, mut regs, mut fp, mut fuel) = (pc, regs, fp, fuel);
-    match step::<C>(O, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
+    match step::<C, true>(O, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
+        GO => {
+            let next = *Table::<C>::TABLE.as_ptr().add(*pc as u16 as usize);
+            tail!(next(pc, regs, fp, vm, fuel))
+        }
+        SLOW => tail!(leave::<C>(pc, regs, fp, vm, fuel)),
+        COLD => {
+            if Calls::<O>::SOME {
+                tail!(cold::<C, O>(pc, regs, fp, vm, fuel))
+            }
+        }
+        _ => {
+            if C & FUEL != 0 && (*vm).status == Status::Fuel {
+                (*vm).regs = regs;
+                (*vm).fp = fp;
+                (*vm).fuel = fuel;
+            }
+        }
+    }
+}
+
+/// The instructions whose step can need a call that returns to it: the
+/// truth of a value that is no boolean, and the equality of two values
+/// their bits do not settle.
+struct Calls<const O: u16>;
+impl<const O: u16> Calls<O> {
+    const SOME: bool = O == op!(Not)
+        || O == op!(StrictEq)
+        || O == op!(JumpIfFalse)
+        || O == op!(JumpIfTrue);
+}
+
+/// An instruction the hot handler gave up before changing anything, run
+/// from its start with the calls it needs. Only this handler keeps a frame.
+#[inline(never)]
+unsafe fn cold<const C: u32, const O: u16>(
+    pc: *mut u64,
+    regs: *mut V,
+    fp: *mut Frame,
+    vm: *mut Vm,
+    fuel: i64,
+) {
+    let (mut pc, mut regs, mut fp, mut fuel) = (pc, regs, fp, fuel);
+    match step::<C, false>(O, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
         GO => {
             let next = *Table::<C>::TABLE.as_ptr().add(*pc as u16 as usize);
             tail!(next(pc, regs, fp, vm, fuel))
