@@ -120,7 +120,11 @@ const NATIVES: &[(Native, &str)] = &[
     (checked_this, "\0checkedThis"),
     (derived_result, "\0derivedResult"),
     (initialize_instance, "\0initializeInstance"),
+    (unsupported, "\0math"),
 ];
+pub const NATIVES_LEN: usize = NATIVES.len();
+/// A `Math` function the core built-ins compute.
+pub const N_MATH: usize = NATIVES.len() - 1;
 
 /// The built-in a carried record of this name takes.
 pub fn carried(name: &[u8]) -> usize {
@@ -153,8 +157,8 @@ pub unsafe fn frames(
     use crate::generator::{resume, start, suspend};
     match id {
         N_CONSTRUCT => construct(vm, dst, args, argc, ret).map(Some),
-        N_GENERATOR_START => start(vm, dst, ret).map(Some),
-        N_YIELD => suspend(vm, dst, args, argc, ret).map(Some),
+        N_GENERATOR_START => start(vm, dst, None, ret).map(Some),
+        N_YIELD => suspend(vm, dst, None, args, argc, ret).map(Some),
         N_GENERATOR_NEXT => resume(vm, dst, this, args, argc, ret, 0).map(Some),
         N_GENERATOR_RETURN => resume(vm, dst, this, args, argc, ret, 1).map(Some),
         N_GENERATOR_THROW => resume(vm, dst, this, args, argc, ret, 2).map(Some),
@@ -200,7 +204,7 @@ pub unsafe fn frames(
 /// `(target, new target, ...arguments)`: allocates the instance from the
 /// target's cached instance shape and runs the constructor on it; a caller
 /// record below the constructor's frame holds the instance for its return.
-unsafe fn construct(
+pub(crate) unsafe fn construct(
     vm: &mut Vm,
     dst: *mut V,
     args: *mut V,
@@ -467,7 +471,8 @@ pub unsafe fn rare(
             let v = match vm.own(registry, atom) {
                 Some((slot, _, _)) => *slot,
                 None => {
-                    let s = vm.new_symbol(r!(z));
+                    let known = vm.well_known(&vm.bytes(r!(z)).to_vec());
+                    let s = known.unwrap_or_else(|| vm.new_symbol(r!(z)));
                     vm.add(r!(y), atom, 0, s);
                     s
                 }
@@ -504,32 +509,7 @@ pub unsafe fn rare(
                 r!(d) = TRUE;
             }
         }
-        SpreadObject => {
-            // Copies onto `a` the own enumerable properties of `y`.
-            let from = r!(y);
-            if is_obj(from) {
-                let keys = vm.keys(*ptr(from) as u32);
-                for (i, (k, attrs)) in keys.into_iter().enumerate() {
-                    if attrs & (A_HIDDEN | A_ACCESSOR) != 0 {
-                        if attrs & A_HIDDEN != 0 {
-                            continue;
-                        }
-                        return Err(vm.leaves_out("spreading an accessor is left out"));
-                    }
-                    if is_str(vm.atom_values[k as usize])
-                        && kind_of(ptr(vm.atom_values[k as usize])) != K_STR
-                    {
-                        return Err(vm.leaves_out("spreading a symbol key is left out"));
-                    }
-                    vm.make_room(64)?;
-                    let v = *vm.slot(ptr(r!(y)), i as u32);
-                    vm.define(r!(a), k, 0, v);
-                }
-                if kind_of(ptr(r!(y))) == K_ARR {
-                    return Err(vm.leaves_out("spreading an array into an object is left out"));
-                }
-            }
-        }
+        SpreadObject => spread_into(vm, a, y)?,
         _ => {
             let text = format!("the instruction {op:?} is left out");
             return Err(vm.leaves_out(&text));
@@ -614,6 +594,7 @@ impl Vm {
             mem_checked: false,
             refused: false,
             left_out: String::new(),
+            members: HashMap::new(),
             raised: 0,
             budget_words: arena_words / 2 - crate::gc::SLACK,
             gc_mode: 0,
@@ -751,7 +732,7 @@ impl Vm {
     }
     /// A built-in's record in the permanent area, which nothing moves, so
     /// code may hold its value.
-    unsafe fn native_perm(&mut self, id: usize, name: u32) -> V {
+    pub(crate) unsafe fn native_perm(&mut self, id: usize, name: u32) -> V {
         let shape = self.root_shape(self.function_proto, K_NATIVE, 0);
         let p = self.perm_top;
         self.perm_top = p.add(4);
@@ -769,6 +750,41 @@ impl Vm {
         *p.add(2) = int(id as i32);
         *p.add(3) = self.atom_values[name as usize];
         obj(p)
+    }
+    /// A well-known symbol: permanent, keyed by the atom the realm's own
+    /// lookups use (`\0Symbol.iterator` and the rest).
+    pub unsafe fn well_known(&mut self, name: &[u8]) -> Option<V> {
+        const NAMES: &[&[u8]] = &[
+            b"iterator",
+            b"asyncIterator",
+            b"hasInstance",
+            b"toPrimitive",
+            b"toStringTag",
+            b"species",
+            b"isConcatSpreadable",
+            b"unscopables",
+            b"match",
+            b"matchAll",
+            b"replace",
+            b"search",
+            b"split",
+        ];
+        if !NAMES.contains(&name) {
+            return None;
+        }
+        let mut key = b"\0Symbol.".to_vec();
+        key.extend_from_slice(name);
+        let atom = self.atom(&key);
+        if let Some(&Some(v)) = self.members.get(&(u32::MAX, atom)) {
+            return Some(v);
+        }
+        let description = self.intern(&key[1..]);
+        let p = self.perm_top;
+        self.perm_top = p.add(2);
+        *p = header(atom + 1, K_SYM, 0, 0);
+        *p.add(1) = description;
+        self.members.insert((u32::MAX, atom), Some(strv(p)));
+        Some(strv(p))
     }
     pub unsafe fn new_symbol(&mut self, description: V) -> V {
         let atom = self.atom_values.len() as u32;
@@ -883,4 +899,40 @@ impl Vm {
             pc = self.pc;
         }
     }
+}
+
+/// Copies onto register `a`'s record the own enumerable properties of the
+/// value in register `y`.
+pub unsafe fn spread_into(vm: &mut Vm, a: usize, y: usize) -> Run<()> {
+    let regs = vm.regs;
+    macro_rules! r {
+        ($i:expr) => {
+            *regs.add($i)
+        };
+    }
+    // Copies onto `a` the own enumerable properties of `y`.
+    let from = r!(y);
+    if is_obj(from) {
+        let keys = vm.keys(*ptr(from) as u32);
+        for (i, (k, attrs)) in keys.into_iter().enumerate() {
+            if attrs & (A_HIDDEN | A_ACCESSOR) != 0 {
+                if attrs & A_HIDDEN != 0 {
+                    continue;
+                }
+                return Err(vm.leaves_out("spreading an accessor is left out"));
+            }
+            if is_str(vm.atom_values[k as usize])
+                && kind_of(ptr(vm.atom_values[k as usize])) != K_STR
+            {
+                return Err(vm.leaves_out("spreading a symbol key is left out"));
+            }
+            vm.make_room(64)?;
+            let v = *vm.slot(ptr(r!(y)), i as u32);
+            vm.define(r!(a), k, 0, v);
+        }
+        if kind_of(ptr(r!(y))) == K_ARR {
+            return Err(vm.leaves_out("spreading an array into an object is left out"));
+        }
+    }
+    Ok(())
 }

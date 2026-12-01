@@ -1775,6 +1775,7 @@ name = "exact-js-floor"
 version = "0.1.0"
 dependencies = [
  "exact-js-bigint",
+ "exact-js-builtins-core",
  "exact-js-compile",
  "exact-js-intl",
  "exact-js-normalize",

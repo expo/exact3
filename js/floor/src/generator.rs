@@ -49,7 +49,13 @@ unsafe fn drop_dead(vm: &Vm, body: &Body, ret: *mut u64, saved: V) {
 
 /// The helper a generator function calls first: its frame becomes a
 /// generator, which is the call's answer.
-pub unsafe fn start(vm: &mut Vm, dst: *mut V, ret: *mut u64) -> Run<*mut u64> {
+/// Where a resumption delivers: the register taking the sent value, and
+/// the one taking the resumption's kind at a suspension point.
+fn delivery(at: isize, mode: Option<usize>) -> V {
+    int(at as i32 & 0xffff | (mode.map_or(0, |m| m as i32 + 1) << 16))
+}
+
+pub unsafe fn start(vm: &mut Vm, dst: *mut V, mode: Option<usize>, ret: *mut u64) -> Run<*mut u64> {
     let body = &*(*ptr((*vm.fp).closure).add(FUN_BODY) as *const Body);
     let kept = if body.keep_args {
         (*vm.fp).argc as usize
@@ -77,7 +83,7 @@ pub unsafe fn start(vm: &mut Vm, dst: *mut V, ret: *mut u64) -> Run<*mut u64> {
     *p.add(GEN_CLOSURE) = (*vm.fp).closure;
     *p.add(GEN_RESUME) = int(ret.offset_from(vm.code.as_ptr()) as i32);
     *p.add(GEN_SAVED) = saved;
-    *p.add(GEN_DST) = int(at as i32);
+    *p.add(GEN_DST) = delivery(at, mode);
     *p.add(GEN_ARGC) = int(f.argc as i32);
     *f.dst = obj(p);
     vm.regs = f.regs;
@@ -91,6 +97,7 @@ pub unsafe fn start(vm: &mut Vm, dst: *mut V, ret: *mut u64) -> Run<*mut u64> {
 pub unsafe fn suspend(
     vm: &mut Vm,
     dst: *mut V,
+    mode: Option<usize>,
     args: *mut V,
     argc: usize,
     ret: *mut u64,
@@ -110,7 +117,7 @@ pub unsafe fn suspend(
     drop_dead(vm, body, ret, saved);
     *p.add(GEN_STATE) = int(WAITING);
     *p.add(GEN_RESUME) = int(ret.offset_from(vm.code.as_ptr()) as i32);
-    *p.add(GEN_DST) = int(at as i32);
+    *p.add(GEN_DST) = delivery(at, mode);
     // A delegating generator forwards its inner iterator's result whole.
     let out = if argc > 1 && *args.add(1) == TRUE {
         value
@@ -161,7 +168,11 @@ pub unsafe fn resume(
         return Err(vm.type_error("RangeError: the stack is full"));
     }
     std::ptr::copy_nonoverlapping(ptr(saved).add(2), base, n);
-    *base.offset(as_int(*p.add(GEN_DST)) as isize) = sent;
+    let delivery = as_int(*p.add(GEN_DST));
+    *base.offset((delivery & 0xffff) as isize) = sent;
+    if delivery >> 16 != 0 {
+        *base.add((delivery >> 16) as usize - 1) = int(kind);
+    }
     let record = vm.fp.add(1);
     *record = Frame {
         ret_pc: ret,

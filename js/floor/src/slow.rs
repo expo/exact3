@@ -344,6 +344,11 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
             }
             pc.add(3)
         }
+        Construct | Suspend | ArgumentCount | LazyArrayLen | EnsureArray | IsForwardingThunk
+        | StrConcat | DefineField | PrivateField | PrivateGet | PrivateSet | PrivateHas
+        | ObjectFromSpread | MaterializeIterator | TypedGlobal => {
+            return crate::forms::exec(vm, op, pc, a, b, c, y, z, d)
+        }
         _ => return native::rare(vm, op, pc, a, y, z, d),
     })
 }
@@ -530,6 +535,11 @@ impl Vm {
                 // A built-in that answers without a frame continues into
                 // the block after the call, whose charge the call holds.
                 let after = (*ret.sub(1) >> 32) as u32;
+                if id == native::N_MATH {
+                    *dst = crate::members::math(self, *p.add(3), args, argc)?;
+                    self.block_charge(after);
+                    return Ok(ret);
+                }
                 if let Some(next) = native::frames(self, id, dst, this, args, argc, ret)? {
                     if next == ret {
                         self.block_charge(after);
@@ -734,6 +744,9 @@ impl Vm {
                     Ok(v)
                 }
                 None => {
+                    if let Some(v) = self.builtin_member(recv, atom)? {
+                        return Ok(v);
+                    }
                     self.cache_own(pc, was, atom, *ptr(recv) as u32, 0);
                     Ok(UNDEF)
                 }
@@ -826,7 +839,7 @@ impl Vm {
                 }
             }
             Some((_, slot, _, _)) => Ok(*slot),
-            None => Ok(UNDEF),
+            None => Ok(self.builtin_member(recv, atom)?.unwrap_or(UNDEF)),
         }
     }
     /// A named store that fills its site's cache.
@@ -981,7 +994,7 @@ impl Vm {
                 let atom = self.atom(i.to_string().as_bytes());
                 self.find(o, atom).is_some()
             }
-            Err(atom) => self.find(o, atom).is_some(),
+            Err(atom) => self.find(o, atom).is_some() || self.builtin_member(o, atom)?.is_some(),
         })
     }
     pub unsafe fn instance_of(&mut self, v: V, class: V) -> Run<bool> {

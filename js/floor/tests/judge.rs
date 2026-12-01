@@ -1,84 +1,113 @@
-//! Cross-engine readings over the VM differential's program and a small
-//! allocation-free program at every budget surrounding its completion.
+//! The judge's readings: the drawn programs of the VM's own differential,
+//! live, forked and restored, and every kernel the floor runs, each at
+//! every fuel budget and around each side's least heap limit. Each test
+//! prints its tally; the floor's answers must agree wherever both run.
 #[allow(dead_code)]
 #[path = "../../vm/src/loop_cases.rs"]
 mod cases;
+#[allow(dead_code)]
 mod support;
-use exact_js_vm_api::{JsRealm, Limits};
 use support::*;
 
-#[test]
-fn the_same_artifact_at_each_fuel_cut() {
-    let p = Program::new("export function main(){return 6*7}");
-    let limits = Limits::default();
-    let vm_whole = oracle(&mut p.oracle(), "main", &[], limits);
-    let floor_whole = floor(&mut p.floor(), "main", &[], limits);
-    eprintln!("whole oracle {vm_whole:?} floor {floor_whole:?}");
-    assert_eq!(floor_whole.answer, vm_whole.answer);
-    let mut matched = [0; 3];
-    for budget in 0..=1 + vm_whole.spent.max(floor_whole.spent) {
-        let limits = Limits { call_fuel: budget, ..limits };
-        let x = oracle(&mut p.oracle(), "main", &[], limits);
-        let y = floor(&mut p.floor(), "main", &[], limits);
-        for (sum, equal) in matched.iter_mut().zip([x.answer == y.answer, x.spent == y.spent, x == y]) {
-            *sum += usize::from(equal);
-        }
-    }
-    eprintln!("fuel cuts equal answer / spent / full {matched:?}");
-    assert!(matched[0] > 0);
+fn print(what: &str, t: &Tally) {
+    eprintln!(
+        "{what}: calls {} answers {} fuel {} left-out {} | cuts {}/{} | thresholds {} | heap {}/{} | first {:?}",
+        t.calls,
+        t.answers,
+        t.fuel,
+        t.left_out,
+        t.cuts_agree,
+        t.cuts,
+        t.thresholds,
+        t.heap_agree,
+        t.heap_points,
+        t.first
+    );
 }
 
-/// With the caller's root charge included the engines can stop differently
-/// even for the first number returned to the host. Read every byte in the
-/// selected window, starting from the same artifact loaded without a limit.
-#[test]
-fn both_sides_of_the_first_heap_refusal() {
-    let p = Program::new("export function main(){return 42}");
-    let mut differences = 0;
-    for bytes in 0..=512 {
-        let limits = Limits { heap_bytes: bytes, ..Default::default() };
-        let x = oracle(&mut p.oracle(), "main", &[], limits);
-        let y = floor(&mut p.floor(), "main", &[], limits);
-        differences += usize::from(x != y);
-    }
-    eprintln!("first 513 heap limits differ at {differences}");
+/// Every answer the floor gives is `js/vm`'s: a difference other than a
+/// fuel refusal or a heap refusal is a fault.
+fn agrees(t: &Tally) -> bool {
+    t.answers == t.calls && t.heap_agree == t.heap_points
 }
 
 #[test]
-fn generated_statements_and_fork_continuations() {
-    // The host record is supplied as a JavaScript literal on both sides.
-    // The generated call still chooses which row to read.
-    let p = Program::new(&format!("{}\nexport function probe(i,n,r){{return main(i,n,{{x:5}},r)}}", cases::SOURCE));
+fn drawn_programs_live_forked_and_restored() {
+    let p = Program::new(&format!(
+        "{}\nexport function probe(i,n,r){{return main(i,n,{{x:5}},r)}}",
+        cases::SOURCE
+    ));
     let mut rng = cases::Rng(1);
-    let limits = Limits::default();
-    let mut matched = [0; 3];
-    let mut compared = 0;
-    for _ in 0..32 {
+    let mut total = Tally::default();
+    let mut drawn = 0;
+    while drawn < 24 {
         let case = cases::generate(&mut rng);
-        if case.assembled { continue }
-        let mut vm = p.oracle();
-        let mut floor_vm = p.floor();
-        for (i,(s,n)) in case.calls.into_iter().enumerate() {
-            if i == case.boundary.1 && matches!(case.boundary.0, cases::Boundary::Fork | cases::Boundary::Restore) {
-                let snapshot = vm.snapshot().unwrap();
-                vm = if matches!(case.boundary.0, cases::Boundary::Restore) {
-                    let bytes = exact_js_vm::Realm::encode_snapshot(&snapshot);
-                    vm.restore_in_session(&bytes, limits, None).unwrap()
-                } else { exact_js_vm::Realm::fork(&snapshot).unwrap() };
-                // The floor exposes a live fork only.
-                floor_vm = unsafe { floor_vm.fork(&p.artifact, config().options()) };
-                config().install(&mut floor_vm);
-            }
-            let args = [s as i32,n as i32,i32::from(case.record)];
-            let x = oracle(&mut vm, "probe", &args, limits);
-            let y = floor(&mut floor_vm, "probe", &args, limits);
-            for (sum,equal) in matched.iter_mut().zip([x.answer == y.answer, x.spent == y.spent, x == y]) {
-                *sum += usize::from(equal);
-            }
-            compared += 1;
-            if matches!(y.answer, Answer::Other(_) | Answer::Fuel | Answer::Heap) || vm.is_retired() { break }
+        if case.assembled {
+            continue;
         }
+        drawn += 1;
+        let boundary = match case.boundary.0 {
+            cases::Boundary::Fork => Boundary::Fork,
+            cases::Boundary::Restore => Boundary::Restore,
+            _ => Boundary::None,
+        };
+        let calls = case
+            .calls
+            .iter()
+            .map(|&(s, n)| ("probe", vec![s as i32, n as i32, i32::from(case.record)]))
+            .collect();
+        let t = judge(
+            &p,
+            &Case {
+                calls,
+                boundary: (boundary, case.boundary.1),
+            },
+            None,
+            64,
+        );
+        if t.answers != t.calls || t.heap_agree != t.heap_points {
+            print(&format!("{:?}", case.calls), &t);
+        }
+        total.add(&t);
     }
-    eprintln!("drawn {compared} calls equal answer / spent / full {matched:?}");
-    assert!(compared > 20);
+    print("drawn", &total);
+    assert!(total.calls > 0);
+}
+
+#[test]
+fn every_kernel_the_floor_runs() {
+    let mut total = Tally::default();
+    for k in kernels::KERNELS {
+        let p = Program::new(&kernels::source(k, 6));
+        let case = Case {
+            calls: vec![("main", vec![]), ("main", vec![])],
+            boundary: (Boundary::Fork, 0),
+        };
+        let t = judge(&p, &case, None, 400);
+        print(k.0, &t);
+        total.add(&t);
+    }
+    print("kernels", &total);
+}
+
+#[test]
+fn a_restored_realm_continues_alike() {
+    let p = Program::new(
+        "let n=0;const kept=[];export function main(k){n+=k;kept.push({v:n});return n+kept.length}",
+    );
+    let calls = vec![("main", vec![2]), ("main", vec![3]), ("main", vec![4])];
+    for boundary in [Boundary::None, Boundary::Fork, Boundary::Restore] {
+        let t = judge(
+            &p,
+            &Case {
+                calls: calls.clone(),
+                boundary: (boundary, 0),
+            },
+            None,
+            200,
+        );
+        print(&format!("{boundary:?}"), &t);
+        assert!(agrees(&t), "{t:?}");
+        assert_eq!(t.calls, 3);
+    }
 }

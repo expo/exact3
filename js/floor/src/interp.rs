@@ -116,13 +116,17 @@ pub unsafe fn step<const C: u32>(
             if C & MEM != 0 && e > (*vm).limit {
                 slow!()
             }
-            if C & COUNT != 0 { (*vm).allocations += 1; }
+            if C & COUNT != 0 {
+                (*vm).allocations += 1;
+            }
             (*vm).top = e;
             p
         }};
     }
     if C & COUNT != 0 {
-        if !matches!(op, X_HALT | X_CTOR_FIX | X_GEN_FIX | X_FUEL) { (*vm).count += 1; }
+        if !matches!(op, X_HALT | X_CTOR_FIX | X_GEN_FIX | X_FUEL) {
+            (*vm).count += 1;
+        }
         *(*vm).ops.as_mut_ptr().add(op as usize) += 1;
     }
     if C & STEP != 0 {
@@ -522,8 +526,10 @@ pub unsafe fn step<const C: u32>(
                     } else {
                         *ptr(*p.add(1)).add(2 + !off as usize)
                     };
-                    if C & COUNT != 0 { (*vm).read_hits += 1; }
-                next!(4)
+                    if C & COUNT != 0 {
+                        (*vm).read_hits += 1;
+                    }
+                    next!(4)
                 }
             }
             slow!()
@@ -550,7 +556,9 @@ pub unsafe fn step<const C: u32>(
                 } else {
                     slow!()
                 };
-                if C & COUNT != 0 { (*vm).read_hits += 1; }
+                if C & COUNT != 0 {
+                    (*vm).read_hits += 1;
+                }
                 next!(4)
             }
             slow!()
@@ -573,8 +581,10 @@ pub unsafe fn step<const C: u32>(
                     } else {
                         slow!()
                     };
-                    if C & COUNT != 0 { (*vm).read_hits += 1; }
-                next!(4)
+                    if C & COUNT != 0 {
+                        (*vm).read_hits += 1;
+                    }
+                    next!(4)
                 }
             }
             slow!()
@@ -605,7 +615,9 @@ pub unsafe fn step<const C: u32>(
                 && (*(*pc).add(2) >> 32) as u32 == (*vm).epoch
             {
                 r!(a!()) = *(*(*pc).add(3) as *const V);
-                if C & COUNT != 0 { (*vm).read_hits += 1; }
+                if C & COUNT != 0 {
+                    (*vm).read_hits += 1;
+                }
                 next!(4)
             }
             slow!()
@@ -614,7 +626,9 @@ pub unsafe fn step<const C: u32>(
             let o = r!(b!());
             if is_obj(o) && kind_of(ptr(o)) == K_ARR {
                 r!(a!()) = int(*ptr(o).add(3) as i32);
-                if C & COUNT != 0 { (*vm).read_hits += 1; }
+                if C & COUNT != 0 {
+                    (*vm).read_hits += 1;
+                }
                 next!(4)
             }
             slow!()
@@ -775,7 +789,9 @@ pub unsafe fn run_loop<const C: u32>(vm: *mut Vm, start: *mut u64) {
 #[inline(always)]
 unsafe fn again<const C: u32>(vm: *mut Vm, was: *mut u64, now: *mut u64) -> *mut u64 {
     if now == was {
-        if C & COUNT != 0 { (*vm).count -= 1; }
+        if C & COUNT != 0 {
+            (*vm).count -= 1;
+        }
         if C & STEP != 0 {
             let at = was.offset_from((*vm).code.as_ptr()) as usize;
             (*vm).fuel += *(*vm).cost.as_ptr().add(at) as i64;

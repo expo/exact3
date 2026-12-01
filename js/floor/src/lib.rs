@@ -3,11 +3,13 @@
 pub mod builtins;
 pub mod carry;
 pub mod decode;
+pub mod forms;
 pub mod gc;
 pub mod generator;
 pub mod heap;
 pub mod interp;
 pub mod load;
+pub mod members;
 pub mod native;
 pub mod slow;
 pub mod value;

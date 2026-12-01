@@ -72,22 +72,34 @@ fn oracle(a: &exact_js_vm_api::bytecode::BytecodeArtifact, warmups: usize) {
         CallOutcome::Settled(Ok(Value::Number(n))) => n,
         e => panic!("{e:?}"),
     };
-    for _ in 0..warmups { call(&mut r); }
+    for _ in 0..warmups {
+        call(&mut r);
+    }
     #[cfg(debug_assertions)]
     r.reset_counts();
     let start_fuel = r.fuel_spent();
     let before = r.ic_stats();
     let start = Instant::now();
     let n = call(&mut r);
-    let ms = start.elapsed().as_secs_f64()*1000.;
+    let ms = start.elapsed().as_secs_f64() * 1000.;
     let after = r.ic_stats();
-    let hits = |s: &exact_js_vm::IcStats| s.monomorphic_hits+s.polymorphic_hits+s.megamorphic_hits;
-    println!("warm,{ms:.9},{n},0,{},{},0,0",r.fuel_spent()-start_fuel,r.charged_bytes());
+    let hits =
+        |s: &exact_js_vm::IcStats| s.monomorphic_hits + s.polymorphic_hits + s.megamorphic_hits;
+    println!(
+        "warm,{ms:.9},{n},0,{},{},0,0",
+        r.fuel_spent() - start_fuel,
+        r.charged_bytes()
+    );
     #[cfg(debug_assertions)]
     {
         let c = r.counts();
-        println!("work,{},{},{},{}",c.ops.iter().map(|n|n.get()).sum::<u64>(),
-            c.allocations.iter().map(|n|n.get()).sum::<u64>(),hits(&after)-hits(&before),c.collections.get());
+        println!(
+            "work,{},{},{},{}",
+            c.ops.iter().map(|n| n.get()).sum::<u64>(),
+            c.allocations.iter().map(|n| n.get()).sum::<u64>(),
+            hits(&after) - hits(&before),
+            c.collections.get()
+        );
     }
     let _ = (hits, before, after);
 }
@@ -137,7 +149,9 @@ fn main() {
     let src = std::fs::read_to_string(format!("input/{job}.mjs")).unwrap();
     let m = exact_js_syntax::parse(&src, Mode::Module, &Default::default()).unwrap();
     let a = exact_js_compile::compile_artifact(&m).unwrap();
-    if oracle_only { return oracle(&a,warmups); }
+    if oracle_only {
+        return oracle(&a, warmups);
+    }
     // SAFETY: the realm is used on this thread alone.
     unsafe {
         let mut vm = Vm::new(heap_mib << 17);
@@ -194,7 +208,13 @@ fn main() {
             println!("raised,{}", vm.raised - raised);
         }
         if config.count {
-            println!("work,{},{},{},{}",vm.count,vm.allocations,vm.read_hits,vm.collections-collections);
+            println!(
+                "work,{},{},{},{}",
+                vm.count,
+                vm.allocations,
+                vm.read_hits,
+                vm.collections - collections
+            );
             // The timed call's instructions by name; a quickened form
             // counts under its own name.
             let quick = [

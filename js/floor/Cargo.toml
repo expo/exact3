@@ -15,6 +15,7 @@ exact-js-intl = { path = "../builtins/intl" }
 exact-js-bigint = { path = "../builtins/bigint" }
 exact-js-normalize = { path = "../builtins/normalize" }
 exact-js-regexp = { path = "../builtins/regexp" }
+exact-js-builtins-core = { path = "../builtins/core" }
 
 [dev-dependencies]
 exact-js-value = { path = "../value" }

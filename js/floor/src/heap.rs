@@ -226,6 +226,8 @@ pub struct Vm {
     pub export_fns: Vec<V>,
     /// Values a built-in holds across an allocation.
     pub scratch: Vec<V>,
+    /// Built-in members found by name, or found absent.
+    pub members: HashMap<(u32, u32), Option<V>>,
     pub symbol_registry: Vec<(Vec<u8>, V)>,
     pub block_fuel: bool,
     pub block_fuel_configured: bool,
@@ -419,7 +421,9 @@ impl Vm {
 
     #[inline(always)]
     pub unsafe fn alloc(&mut self, words: usize) -> *mut u64 {
-        if self.counting { self.allocations += 1; }
+        if self.counting {
+            self.allocations += 1;
+        }
         let p = self.top;
         let end = p.add(words);
         if self.mem_checked && end > self.arena.add(self.space + self.budget_words) {

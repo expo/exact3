@@ -64,6 +64,11 @@ fn defines(op: Op) -> bool {
             | CheckImportOptions
             | DefineFields
             | SpreadObject
+            | Suspend
+            | EnsureArray
+            | DefineField
+            | PrivateField
+            | PrivateSet
     )
 }
 fn elided(op: Op) -> bool {
@@ -72,7 +77,12 @@ fn elided(op: Op) -> bool {
 fn pushes_frame(op: Op) -> bool {
     matches!(
         op,
-        Op::Call | Op::CallMethod | Op::CallExport | Op::CallConstructor
+        Op::Call
+            | Op::CallMethod
+            | Op::CallExport
+            | Op::CallConstructor
+            | Op::Construct
+            | Op::Suspend
     )
 }
 fn ends_block(op: Op) -> bool {
@@ -89,10 +99,12 @@ fn words(op: Op) -> usize {
         | TypeOf | Jump | Return | Throw | NewCell | LoadCell | StoreCell | LoadUpvalue
         | LoadGlobal | StoreGlobal | GetElem | SetElem | NewArray | ArrayPush | ArrayLen
         | CheckFuel | PushTry | PopTry | LoadClosure | Increment | Decrement | IsObject
-        | ToNumeric | ToNumber | BitNot => 1,
+        | ToNumeric | ToNumber | BitNot | ArgumentCount | LazyArrayLen | EnsureArray
+        | IsForwardingThunk | StrConcat | DefineField | PrivateField | PrivateGet | PrivateSet
+        | PrivateHas => 1,
         GetProp | SetProp | CallConstructor => 4,
         LoadConst | JumpIfFalse | JumpIfTrue | CheckBinding | NewObject | Call | CallMethod
-        | CallExport | NewClosure | CoreGlobal => 2,
+        | CallExport | NewClosure | CoreGlobal | Construct | Suspend | TypedGlobal => 2,
         _ => 3,
     }
 }
@@ -352,6 +364,27 @@ impl Vm {
                             cost,
                             suffix,
                         )
+                    }
+                    Construct => self.emit(
+                        &[
+                            o | reg(x) << 16 | reg(y) << 32 | reg(z) << 48,
+                            reg(d) | (e as u64 & 0x7fff) << 16 | cont,
+                        ],
+                        cost,
+                        suffix,
+                    ),
+                    Suspend => self.emit(
+                        &[
+                            o | reg(x) << 16 | reg(y) << 32 | reg(z) << 48,
+                            e as u64 | cont,
+                        ],
+                        cost,
+                        suffix,
+                    ),
+                    TypedGlobal => {
+                        let name = self.bytes(constants[y as usize]).to_vec();
+                        let v = self.core_global(&name);
+                        self.emit(&[o | reg(x) << 16, v], cost, suffix)
                     }
                     CoreGlobal => {
                         let name = self.bytes(constants[y as usize]).to_vec();
