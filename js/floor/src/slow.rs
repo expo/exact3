@@ -167,7 +167,11 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
             *p.add(1) = total as u64;
             let to = p.add(2) as *mut u8;
             std::ptr::copy_nonoverlapping(ptr(x).add(2) as *const u8, to, lx as usize);
-            std::ptr::copy_nonoverlapping(ptr(y).add(2) as *const u8, to.add(lx as usize), ly as usize);
+            std::ptr::copy_nonoverlapping(
+                ptr(y).add(2) as *const u8,
+                to.add(lx as usize),
+                ly as usize,
+            );
             *vm.regs.add(a) = strv(p);
             pc.add(1)
         }
@@ -1262,36 +1266,6 @@ impl Vm {
         let text = self.to_text(k)?;
         Ok(Err(self.atom(&text)))
     }
-    /// Notes, for a plain record and a key that names its atom, the data
-    /// slot the key reads: the record's own, or a prototype's within the
-    /// walk an instruction's unit covers, that one with the epoch, as a
-    /// site's read through a prototype is noted.
-    unsafe fn note_keyed(&mut self, o: V, k: V, atom: u32) {
-        if !(is_kind(o, K_OBJ) && !self.is_proxy(o) && is_str(k) && *ptr(k) as u32 != 0) {
-            return;
-        }
-        let shape = *ptr(o) as u32;
-        if let Some((_, attrs, index)) = self.own(o, atom) {
-            if attrs & A_ACCESSOR == 0 {
-                let code = self.slot_code(ptr(o), index) as u32;
-                self.probes[probe(shape, atom | KEYED)] = [shape, atom | KEYED, code, 0];
-            }
-            return;
-        }
-        let mut q = self.shapes[shape as usize].proto;
-        let mut walked = 1;
-        while is_obj(q) && walked < WALK_FREE {
-            walked += 1;
-            if let Some((slot, attrs, _)) = self.own(q, atom) {
-                if attrs & A_ACCESSOR == 0 {
-                    let key = shape as u64 | ((atom | KEYED) as u64) << 32;
-                    self.far[far(shape, atom | KEYED)] = [key, slot as u64, self.epoch as u64];
-                }
-                return;
-            }
-            q = self.shapes[*ptr(q) as u32 as usize].proto;
-        }
-    }
     pub unsafe fn get_elem(&mut self, o: V, k: V) -> Run<V> {
         match self.key(k)? {
             Ok(i) => {
@@ -1379,37 +1353,11 @@ impl Vm {
                 self.set_site(std::ptr::null_mut(), o, atom, v)
             }
             Err(atom) => {
-                // A plain record stored to by a key that names its atom: an
-                // own writable slot, or a property added in an inline slot,
-                // is noted for the step.
-                let named = is_kind(o, K_OBJ) && !self.is_proxy(o) && is_str(k) && *ptr(k) as u32 != 0;
-                let (before, collections) = (if named { *ptr(o) } else { 0 }, self.collections);
-                if named {
-                    if let Some((_, 0, index)) = self.own(o, atom) {
-                        let shape = before as u32;
-                        let key = atom | KEYED | STORES;
-                        let code = self.slot_code(ptr(o), index) as u32;
-                        self.probes[probe(shape, key)] = [shape, key, code, 0];
-                    }
-                }
+                // A store by a key that names its atom is noted for the step.
+                let (before, collections) = (self.note_store(o, k, atom), self.collections);
                 self.set_site(std::ptr::null_mut(), o, atom, v)?;
-                if named && self.collections == collections && (before >> 32) as u16 == K_OBJ as u16 {
-                    let (was, now) = (before as u32, *ptr(o) as u32);
-                    let s = &self.shapes[now as usize];
-                    let added = now != was && s.parent == was && s.key == atom && s.attrs == 0;
-                    let code = self.slot_code(ptr(o), self.shapes[was as usize].count);
-                    if added && code >= 0 {
-                        // The prototypes the store walked, each charged.
-                        let (mut depth, mut q) = (0, self.shapes[was as usize].proto);
-                        while is_obj(q) {
-                            depth += 1;
-                            if self.own(q, atom).is_some() {
-                                break;
-                            }
-                            q = self.shapes[*ptr(q) as u32 as usize].proto;
-                        }
-                        self.adds[far(was, atom)] = [was, atom, now, self.epoch, code as u32, depth];
-                    }
+                if let Some(before) = before.filter(|_| self.collections == collections) {
+                    self.note_added(o, atom, before);
                 }
                 Ok(())
             }

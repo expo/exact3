@@ -21,6 +21,7 @@ pub mod image;
 pub mod interp;
 pub mod iterhelp;
 pub mod json;
+pub mod keyed;
 pub mod load;
 pub mod members;
 pub mod native;

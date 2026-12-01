@@ -686,7 +686,9 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
                         next!(3)
                     }
                     let vh = *ptr(v);
-                    if (vh >> 32) as u16 & (0xff | (F_CLASS as u16) << 8) != (K_OBJ as u16 | (F_CLASS as u16) << 8) {
+                    if (vh >> 32) as u16 & (0xff | (F_CLASS as u16) << 8)
+                        != (K_OBJ as u16 | (F_CLASS as u16) << 8)
+                    {
                         let code = m[2] as i32;
                         let proto = if code >= 0 {
                             *cp.add(code as usize)
@@ -1379,10 +1381,8 @@ pub unsafe fn threaded<const C: u32, const O: u16>(
 /// their bits do not settle.
 struct Calls<const O: u16>;
 impl<const O: u16> Calls<O> {
-    const SOME: bool = O == op!(Not)
-        || O == op!(StrictEq)
-        || O == op!(JumpIfFalse)
-        || O == op!(JumpIfTrue);
+    const SOME: bool =
+        O == op!(Not) || O == op!(StrictEq) || O == op!(JumpIfFalse) || O == op!(JumpIfTrue);
 }
 
 /// An instruction the hot handler gave up before changing anything, run
