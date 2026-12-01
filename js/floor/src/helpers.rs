@@ -228,8 +228,14 @@ pub unsafe fn member_name(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V
         text.extend(vm.to_text(key)?);
     }
     let name = vm.intern(&text);
-    *ptr(arg(args, argc, 0)).add(FUN_NAME) = name;
-    Ok(arg(args, argc, 0))
+    let f = arg(args, argc, 0);
+    *ptr(f).add(FUN_NAME) = name;
+    // A `name` made already (a generator's `prototype` makes it) is the
+    // function's own, and takes the name too.
+    if let Some((slot, _, _)) = vm.own(f, vm.name_atom) {
+        *slot = name;
+    }
+    Ok(f)
 }
 
 /// `\0classInitializer(class, fields)`: the function each construction

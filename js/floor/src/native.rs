@@ -152,10 +152,33 @@ unsafe fn define_global(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> 
     Ok(UNDEF)
 }
 
-/// `(function)`: a generator function is its closure; its generators
-/// take the realm's generator prototype unless it has one of its own.
-unsafe fn generator_function(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    Ok(arg(args, argc, 0))
+/// `(function, asynchronous)`: a generator function gets its own
+/// `prototype`, under %GeneratorPrototype% or %AsyncGeneratorPrototype%,
+/// which its generators take; `(function)` alone, an async function, is
+/// its closure.
+unsafe fn generator_function(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let f = arg(args, argc, 0);
+    if argc < 2 || !is_kind(f, K_FUN) {
+        return Ok(f);
+    }
+    let asynchronous = arg(args, argc, 1) == TRUE;
+    vm.scratch.push(f);
+    let room = vm.make_room(32);
+    if let Err(e) = room {
+        vm.scratch.pop();
+        return Err(e);
+    }
+    let parent = if asynchronous {
+        vm.collection_proto(b"AsyncGenerator")
+    } else {
+        vm.generator_proto
+    };
+    let shape = vm.root_shape(parent, K_OBJ, 4);
+    let o = vm.new_object(shape);
+    let f = vm.scratch.pop().unwrap();
+    // Writable, not enumerable, not configurable.
+    vm.define(f, vm.prototype_atom, A_HIDDEN | A_FIXED, o);
+    Ok(f)
 }
 
 /// `(closure, name, length, source, constructable)`: the closure takes its
