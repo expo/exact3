@@ -207,6 +207,23 @@ pub unsafe fn finish(vm: &mut Vm) -> Run<*mut u64> {
     let r = *vm.fp;
     *ptr(r.closure).add(GEN_STATE) = int(DONE);
     *ptr(r.closure).add(GEN_SAVED) = UNDEF;
+    if vm.is_async_gen(r.closure) {
+        // An async generator's end answers its oldest request done, and
+        // every later one.
+        let g = r.closure;
+        vm.scratch.push(g);
+        let settled = vm
+            .settle_request(g, r.argc, true, false)
+            .and_then(|_| vm.finish_requests(*vm.scratch.last().unwrap()));
+        vm.scratch.pop();
+        settled?;
+        let r = *vm.fp;
+        *r.dst = UNDEF;
+        vm.regs = r.regs;
+        vm.fp = vm.fp.sub(1);
+        after(vm, r.ret_pc);
+        return Ok(r.ret_pc);
+    }
     if let Some(p) = vm.async_promise(r.closure) {
         // An async function's return resolves its promise, which whoever
         // resumed it is answered.

@@ -227,6 +227,15 @@ impl Vm {
                         crate::native::N_GENERATOR_THROW
                     };
                     let f = self.native_values[id];
+                    if self.is_async_gen(resume) {
+                        let atom = self.atom(b"\0awaiting");
+                        *self.own(resume, atom).unwrap().0 = FALSE;
+                        self.scratch.push(resume);
+                        let out = self.call(f, resume, &[value]);
+                        let g = self.scratch.pop().unwrap();
+                        out?;
+                        return self.run_requests(g);
+                    }
                     return self.call(f, resume, &[value]).map(|_| ());
                 }
                 let handler = r(self, if state == FULFILLED { 0 } else { 1 });

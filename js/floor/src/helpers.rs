@@ -518,6 +518,7 @@ impl Vm {
                     b"Promise" => b"promise",
                     b"RegExp" => b"regexp",
                     b"Date" => b"date",
+                    b"AsyncGenerator" => b"asyncGenerator",
                     b"ArrayBuffer" => b"arrayBuffer",
                     b"TypedArray" => b"typed-array",
                     n if crate::typed::type_of(n).is_some() => b"typed-array",

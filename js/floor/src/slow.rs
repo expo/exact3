@@ -689,6 +689,24 @@ impl Vm {
                 let outer = *self.fp;
                 if f.ret_pc == self.gen_fix {
                     *ptr(outer.closure).add(crate::generator::GEN_STATE) = int(2);
+                    if self.is_async_gen(outer.closure) {
+                        // An async generator's throw rejects its oldest
+                        // request; later ones are answered done.
+                        let g = outer.closure;
+                        self.scratch.push(g);
+                        let settled = self
+                            .settle_request(g, v, true, true)
+                            .and_then(|_| self.finish_requests(*self.scratch.last().unwrap()));
+                        self.scratch.pop();
+                        self.regs = outer.regs;
+                        self.fp = self.fp.sub(1);
+                        if settled.is_err() {
+                            return std::ptr::null_mut();
+                        }
+                        *outer.dst = UNDEF;
+                        self.block_charge((*outer.ret_pc.sub(1) >> 32) as u32);
+                        return outer.ret_pc;
+                    }
                     if let Some(p) = self.async_promise(outer.closure) {
                         // An async function's throw rejects its promise;
                         // whoever resumed it is answered the promise.

@@ -197,7 +197,7 @@ impl Vm {
                 return Ok(Some(v));
             }
         }
-        let group = if is_obj(recv) && matches!(kind_of(ptr(recv)), K_OBJ | K_MAP) {
+        let group = if is_obj(recv) && matches!(kind_of(ptr(recv)), K_OBJ | K_MAP | K_GEN) {
             self.collection_group(recv)
         } else {
             None
@@ -233,7 +233,13 @@ impl Vm {
                 }
                 K_FUN | K_BOUND => [(FUNCTION, self.function_proto), object, (u32::MAX, UNDEF)],
                 K_ARR => [(ARRAY, self.array_proto), object, (u32::MAX, UNDEF)],
-                K_GEN => [(GENERATOR, self.generator_proto), object, (u32::MAX, UNDEF)],
+                K_GEN => match group {
+                    Some(group) => {
+                        let named = self.atom(group) | NAMED;
+                        [(named, UNDEF), object, (u32::MAX, UNDEF)]
+                    }
+                    None => [(GENERATOR, self.generator_proto), object, (u32::MAX, UNDEF)],
+                },
                 K_MAP => match group {
                     Some(group) => {
                         let named = self.atom(group) | NAMED;

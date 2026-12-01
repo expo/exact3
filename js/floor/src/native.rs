@@ -96,7 +96,7 @@ unsafe fn class_definition(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<
 }
 /// `(owner, key, function, kind, placement)`.
 unsafe fn class_method(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    let (owner, key, f) = (arg(args, argc, 0), arg(args, argc, 1), arg(args, argc, 2));
+    let owner = arg(args, argc, 0);
     let owner = if arg(args, argc, 4) == int(2) {
         // An instance's private method lives on the class's prototype.
         vm.get(owner, vm.prototype_atom)?
@@ -191,14 +191,19 @@ const NATIVES: &[(Native, &str)] = &[
     (generator_function, "\0asyncFunction"),
     (unsupported, "\0asyncStart"),
     (unsupported, "\0constructArray"),
+    (unsupported, "\0asyncGeneratorStart"),
+    (unsupported, "\0await"),
 ];
+/// An async generator's start and its awaits.
+pub const N_ASYNC_GEN_START: usize = NATIVES.len() - 2;
+pub const N_AWAIT: usize = NATIVES.len() - 1;
 /// Construction with an array of arguments.
-pub const N_CONSTRUCT_ARRAY: usize = NATIVES.len() - 1;
+pub const N_CONSTRUCT_ARRAY: usize = NATIVES.len() - 3;
 /// The helper that makes an async function's frame a driven generator.
-pub const N_ASYNC_START: usize = NATIVES.len() - 2;
+pub const N_ASYNC_START: usize = NATIVES.len() - 4;
 pub const NATIVES_LEN: usize = NATIVES.len();
 /// A `Math` function the core built-ins compute.
-pub const N_MATH: usize = NATIVES.len() - 5;
+pub const N_MATH: usize = NATIVES.len() - 7;
 
 /// The built-in a carried record of this name takes.
 pub fn carried(name: &[u8]) -> usize {
@@ -234,7 +239,14 @@ pub unsafe fn frames(
         N_ASYNC_START => crate::promises::async_start(vm, dst, ret).map(Some),
         N_CONSTRUCT_ARRAY => crate::reflect::construct_array(vm, dst, args, argc, ret).map(Some),
         N_GENERATOR_START => start(vm, dst, None, ret).map(Some),
-        N_YIELD => suspend(vm, dst, None, args, argc, ret).map(Some),
+        N_YIELD => {
+            if (*vm.fp).ret_pc == vm.gen_fix && vm.is_async_gen((*vm.fp.sub(1)).closure) {
+                crate::asyncgen::before_yield(vm, args, argc)?;
+            }
+            suspend(vm, dst, None, args, argc, ret).map(Some)
+        }
+        N_ASYNC_GEN_START => crate::asyncgen::start(vm, dst, ret).map(Some),
+        N_AWAIT => crate::asyncgen::await_helper(vm, dst, args, argc, ret).map(Some),
         N_GENERATOR_NEXT => resume(vm, dst, this, args, argc, ret, 0).map(Some),
         N_GENERATOR_RETURN => resume(vm, dst, this, args, argc, ret, 1).map(Some),
         N_GENERATOR_THROW => resume(vm, dst, this, args, argc, ret, 2).map(Some),
