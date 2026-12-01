@@ -1223,14 +1223,17 @@ fn retirement<D: StoreDirectory>(directory: impl Fn() -> D, path: &Path, held: O
         }
         assert_eq!(
             answered(door.step(), capability),
-            CollectionReply::Read(Err(why))
+            CollectionReply::Read(Err(why.clone()))
         );
         assert_eq!(
             answered(door.step(), capability + 1),
-            CollectionReply::Opened(Err(why))
+            CollectionReply::Opened(Err(why.clone()))
         );
         installed(door.step(), Installed::Unavailable(door.availability()));
-        assert_eq!(answered(door.step(), capability + 2), refused(next, why));
+        assert_eq!(
+            answered(door.step(), capability + 2),
+            refused(next, why.clone())
+        );
         assert!(door.step().is_none());
         assert!(door.recover().is_none());
     }

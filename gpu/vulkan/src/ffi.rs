@@ -232,7 +232,7 @@ pub(super) struct Context {
     pub max_buffer_size: u64,
     #[cfg(all(test, feature = "corpus"))]
     pub driver: vk::PhysicalDeviceDriverProperties<'static>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "surface-tests"))]
     pub trace: Rc<RefCell<crate::trace::Trace>>,
 }
 
@@ -263,20 +263,62 @@ impl Drop for Context {
     }
 }
 
-impl Context {
-    pub fn open(
+/// A selected physical device and the instance that owns it. Logical device
+/// creation can wait until the host has checked this adapter's properties.
+pub struct VulkanAdapter {
+    instance: Rc<Instance>,
+    adapter: Adapter,
+    requested: Capabilities,
+    validation: bool,
+    timeline: bool,
+}
+
+impl VulkanAdapter {
+    pub fn select(
+        requested: Capabilities,
+        platform: Option<SurfacePlatform>,
+    ) -> std::result::Result<Self, String> {
+        Self::configured(false, true, requested, platform)
+    }
+
+    pub(super) fn configured(
         validation: bool,
         timeline: bool,
         requested: Capabilities,
         platform: Option<SurfacePlatform>,
-    ) -> std::result::Result<Rc<Self>, String> {
-        Self::on_instance(
-            Rc::new(Instance::open(validation, platform)?),
-            timeline,
+    ) -> std::result::Result<Self, String> {
+        let instance = Rc::new(Instance::open(validation, platform)?);
+        let adapter = Adapter::select(&instance, timeline, requested)?;
+        Ok(Self {
+            instance,
+            adapter,
             requested,
-        )
+            validation,
+            timeline,
+        })
     }
 
+    pub fn properties(&self) -> &vk::PhysicalDeviceProperties {
+        &self.adapter.properties
+    }
+
+    /// Absent on Vulkan 1.1 adapters without driver properties.
+    pub fn driver_id(&self) -> Option<vk::DriverId> {
+        self.adapter.driver_id
+    }
+
+    pub fn open(self) -> std::result::Result<crate::VulkanDevice, String> {
+        let cx = Context::on_adapter(self.instance, self.adapter, self.requested)?;
+        Ok(crate::VulkanDevice::from_context(
+            cx,
+            self.requested,
+            self.validation,
+            self.timeline,
+        ))
+    }
+}
+
+impl Context {
     #[cfg(all(test, feature = "surface-tests"))]
     pub fn walk_context(
         fenced: bool,
@@ -305,8 +347,16 @@ impl Context {
         timeline: bool,
         requested: Capabilities,
     ) -> std::result::Result<Rc<Self>, String> {
-        let platform = instance.platform;
         let a = Adapter::select(&instance, timeline, requested)?;
+        Self::on_adapter(instance, a, requested)
+    }
+
+    fn on_adapter(
+        instance: Rc<Instance>,
+        a: Adapter,
+        requested: Capabilities,
+    ) -> std::result::Result<Rc<Self>, String> {
+        let platform = instance.platform;
         let (raw, queue) = a.create(&instance, requested)?;
         let extensions = Extensions::load(a.profile, &instance.raw, &raw);
         let wsi = platform.map(|_| swapchain::Wsi::new(&instance, &raw, &a));
@@ -324,7 +374,7 @@ impl Context {
             max_buffer_size: a.max_buffer_size,
             #[cfg(all(test, feature = "corpus"))]
             driver: a.driver,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "surface-tests"))]
             trace: Default::default(),
             pool: vk::CommandPool::null(),
             cache: vk::PipelineCache::null(),
@@ -529,7 +579,7 @@ impl Context {
 
     pub fn completed(&self, serial: u64) -> Result<bool> {
         self.inject(Point::Completed)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "surface-tests"))]
         if self.trace.borrow_mut().pending(serial, None) {
             return Ok(false);
         }
@@ -842,20 +892,21 @@ impl Context {
     }
 
     fn inject(&self, _point: Point) -> Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "surface-tests"))]
         {
             let scripted = self.trace.borrow_mut().fire(_point);
             if let Some(e) = scripted {
+                #[cfg(test)]
                 if e == vk::Result::ERROR_DEVICE_LOST {
                     // The physical driver under the boundary remains live.
-                    #[cfg(feature = "surface-tests")]
+                    #[cfg(all(test, feature = "surface-tests"))]
                     self.settle_simulated_loss()
                         .expect("physical queue and fences must settle before dealing device loss");
                     #[cfg(not(feature = "surface-tests"))]
                     self.queue_idle()
                         .expect("physical queue must settle before dealing device loss");
                 }
-                #[cfg(feature = "surface-tests")]
+                #[cfg(all(test, feature = "surface-tests"))]
                 if !matches!(_point, Point::Acquire | Point::Present | Point::CreateChain) {
                     self.boundary(|b| b.returned(_point, e));
                 }

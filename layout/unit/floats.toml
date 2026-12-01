@@ -174,9 +174,15 @@ reason = "A column gap is kept as its pixel, binary-fraction and authored-percen
 
 ["layout/flex/src/distribution.rs"]
 class = "distribution"
-reason = "The flex factor conversion of layout/unit/src/distribution.rs, written again for the flex solver's weights."
-"factor" = "named 3, local 1, arithmetic 2, comparison 1, cast 2, call 2, constant 4"
-"step" = "call 1, field 2"
+reason = "Each operand of a share is formed as the pinned browser forms it (LLP 1186 §1.2). A flex factor is its single-precision value widened exactly, zero when it is not positive and the largest finite value when it is infinite. A shrink weight is the binary64 product of the factor and the base. The factors and the weights of the unfrozen items are each added in CSS order in binary64, and a target holds the sum of the weights through its item. A share is the space left times the binary64 ratio of the weight to that sum, rounded half away from zero. Factors that sum below one share out the binary64 product of the initial free space and their sum, toward zero."
+"Resolution" = "stored 2"
+"Target" = "stored 2"
+"factor" = "named 4, local 1, comparison 1, call 2, constant 3"
+"fmt" = "field 2"
+"new" = "constant 4"
+"next" = "named 3, local 3, arithmetic 2, comparison 1, cast 2, call 1, constant 1"
+"round" = "constant 2, field 2"
+"step" = "named 2, local 1, arithmetic 4, comparison 2, cast 2, call 3, constant 2, field 12"
 
 ["layout/grid/src/tracks.rs"]
 class = "distribution"
@@ -253,10 +259,15 @@ reason = "Two authored pixel block sizes are compared to find a child taller tha
 
 ["layout/flex/src/fast_path.rs"]
 class = "distribution"
-reason = "The flex factors are read from computed style, tested against zero and converted once each by factor (layout/flex/src/distribution.rs)."
-"add" = "comparison 1, call 1, constant 1, field 2"
-"item" = "comparison 1, call 1, constant 1, field 2"
-"step" = "call 1, field 1"
+reason = "The flex factors are read from computed style, tested against zero, widened once each by factor (layout/flex/src/distribution.rs) and added in CSS order in binary64. The sum is compared with zero and one to admit a line, and the stack path passes the sum through each item to its share."
+"Admission" = "stored 1"
+"Bases" = "stored 1"
+"add" = "arithmetic 1, comparison 1, call 1, constant 1, field 3"
+"default" = "call 1"
+"finish" = "comparison 2, constant 2, field 3"
+"item" = "arithmetic 1, comparison 1, call 1, constant 1, field 3"
+"new" = "constant 1"
+"step" = "call 2, field 2"
 
 ["layout/flex/src/resume.rs"]
 class = "distribution"
@@ -275,7 +286,8 @@ reason = "The flex factors are copied from computed style into the item that dis
 
 ["layout/flex/src/layout.rs"]
 class = "distribution"
-reason = "An item shrink factor is tested against zero before its minimum is asked for."
+reason = "An item shrink factor is tested against zero before its minimum is asked for, and the sum of the grow factors through an item is copied to its target."
+"add_to_line" = "field 2"
 "step" = "comparison 1, constant 1, field 1"
 
 ["layout/api/src/lines.rs"]

@@ -1,6 +1,5 @@
-mod device;
-#[path = "sampling/mod.rs"]
-mod sampling;
+use crate::device;
+use crate::sampling_scene as sampling;
 
 #[test]
 fn repeating_and_clamped_mip_edges_draw_together() {

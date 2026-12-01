@@ -56,6 +56,24 @@ const DIMENSION: usize = 3;
 #[path = "../../../core/tests/shared/loads.rs"]
 mod loads;
 
+#[path = "../../../core/tests/shared/resting_stacks.rs"]
+mod resting_stacks;
+
+fn column_load(w: &mut World, e: Entity, mass: f32, acceleration: f32) {
+    w.insert_resource(Gravity3D {
+        acceleration: [0., -acceleration, 0.],
+    });
+    set(
+        w,
+        e,
+        Mass {
+            inv_mass: 1. / mass,
+            inv_inertia: [6. / mass, 6. / mass, 6. / mass, 0., 0., 0.],
+            ..Default::default()
+        },
+    );
+}
+
 #[path = "../../../core/tests/shared/load_probe.rs"]
 mod load_probe;
 pub(crate) use load_probe::Condition;

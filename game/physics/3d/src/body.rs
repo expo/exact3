@@ -98,7 +98,7 @@ impl Body {
                 let axis = V::new(q.x, q.y, q.z);
                 axis.normalize_or_zero() * (2. * atan2(axis.length(), q.w) / dt)
             };
-            b.v = b.prescribed_linear + b.spin.cross(b.rot.rotate(vec3(b.mass.local_centre)));
+            b.v = b.prescribed_linear + b.spin.cross(b.centre_offset());
         }
         Ok(b)
     }
@@ -106,7 +106,7 @@ impl Body {
         self.endpoint_moves = false;
         self.momentum = None;
         self.rot = orthonormal(self.pose.rotation);
-        self.p = self.pose.translation + self.rot.rotate(vec3(self.mass.local_centre));
+        self.p = self.pose.translation + self.centre_offset();
         self.v = vec3(self.saved.linear) * f32::from(self.dynamic());
         self.inertia = world_inv_inertia(self.rot, self.mass.inv_inertia);
         self.spin = vec3(self.saved.angular);
@@ -143,7 +143,16 @@ impl Body {
         }
     }
     pub fn centre_offset(&self) -> V {
-        self.rot.rotate(vec3(self.mass.local_centre))
+        let q = self.rot;
+        // Rotating positive zero adds two signed-zero terms to each positive-zero
+        // component. With a finite quaternion both additions return positive zero.
+        if self.mass.local_centre.map(f32::to_bits) == [0; 3]
+            && [q.x, q.y, q.z, q.w].into_iter().all(f32::is_finite)
+        {
+            V::ZERO
+        } else {
+            q.rotate(vec3(self.mass.local_centre))
+        }
     }
     pub(crate) fn angular_component(&self) -> f32 {
         self.spin
@@ -162,7 +171,7 @@ impl Body {
         let authored = self.rigid.ccd_mode & !NO_SLEEP == CcdMode::SWEPT;
         let start = self.pose;
         let centre = vec3(self.mass.local_centre);
-        let previous = self.p - self.rot.rotate(centre);
+        let previous = self.p - self.centre_offset();
         if self.target.is_some() {
             let speed = self.spin.length();
             if speed > 0. {
@@ -170,7 +179,7 @@ impl Body {
                 self.rot = canonical_quat((turn * self.rot).normalize())?;
                 self.pose.rotation = self.rot;
             }
-            let offset = self.rot.rotate(vec3(self.mass.local_centre));
+            let offset = self.centre_offset();
             self.pose.translation = start.translation + self.prescribed_linear * h;
             self.v = self.prescribed_linear + self.spin.cross(offset);
         } else {
@@ -185,7 +194,7 @@ impl Body {
                     wide::advance_origin(start, self.pose.rotation, centre, self.v, h);
             }
         }
-        let offset = self.rot.rotate(centre);
+        let offset = self.centre_offset();
         if authored {
             self.p = self.pose.translation + offset;
         } else {

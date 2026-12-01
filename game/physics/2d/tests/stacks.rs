@@ -1,9 +1,8 @@
 mod common;
 use common::*;
 fn mass_ratio(ratio: f32, g: f32, depth: f32, inverted: bool) {
-    let cap = if ratio == 100. && !inverted { 6. } else { 3. };
     for swept in [false, true] {
-        let outcome = settle(ratio, g, inverted, cap, swept);
+        let outcome = settle(ratio, g, inverted, swept);
         assert!(
             outcome.deepest <= depth && outcome.lifted < 0.001,
             "mass {ratio} inverted {inverted} {outcome:?}"
@@ -25,10 +24,9 @@ struct Outcome {
     asleep: bool,
     held: bool,
 }
-fn settle(ratio: f32, g: f32, inverted: bool, cap: f32, swept: bool) -> Outcome {
+fn settle(ratio: f32, g: f32, inverted: bool, swept: bool) -> Outcome {
     let mut sim = scene();
     let bodies = sim.edit(|w| {
-        w.resource_mut::<PhysicsConfig>().max_push_out_speed = cap;
         w.insert_resource(Gravity2D {
             acceleration: [0., -g],
         });
@@ -86,24 +84,6 @@ fn ordinary_mass_ratios_keep_support() {
 #[test]
 fn heavy_mass_ratio_keeps_support() {
     mass_ratio(100., 9., 0.08, false);
-}
-/// Awaited (`game/physics/awaited.toml`, `planar_heavy_top_default_cap`): this
-/// test asserts the recorded miss and fails once the default cap meets the bar.
-#[test]
-fn heavy_top_at_the_default_cap_misses_as_recorded() {
-    let outcome = settle(
-        100.,
-        9.,
-        false,
-        PhysicsConfig::default().max_push_out_speed,
-        false,
-    );
-    println!("planar 100:1 top-heavy at the default cap: {outcome:?}");
-    let met = outcome.deepest <= 0.08 && outcome.lifted < 0.001 && outcome.asleep && outcome.held;
-    assert!(
-        !met,
-        "the default cap now meets the 100:1 bar; close its awaited entry"
-    );
 }
 #[test]
 fn heavy_base_keeps_support() {

@@ -21,12 +21,18 @@ pub(super) struct Origin {
     outcomes: HashMap<Span, Outcome>,
     statuses: Option<(SlotsId, SlotsId, SlotsId)>,
     types: Option<(TypesId, FieldsId, Option<TypesId>)>,
+    /// Per field of the row shape, the entity an `Id` field names, else empty.
+    entities: Vec<String>,
     region: Option<RegionsId>,
     pitch: Option<f64>,
+    // A set's draft type by the field numbers it carries, the key's first.
+    drafts: HashMap<Vec<u32>, TypesId>,
     sites: Vec<WriteSite>,
     action: ActionsId,
     #[cfg(test)]
     work: work::Work,
+    #[cfg(test)]
+    rescan_seed: bool,
 }
 
 impl Origin {
@@ -53,12 +59,16 @@ impl Origin {
             outcomes: HashMap::new(),
             statuses: None,
             types: None,
+            entities: Vec::new(),
             region: None,
             pitch: None,
+            drafts: HashMap::new(),
             sites: Vec::new(),
             action: ActionsId(0),
             #[cfg(test)]
             work: work::Work::default(),
+            #[cfg(test)]
+            rescan_seed: false,
         }))
     }
 
@@ -84,6 +94,7 @@ impl Origin {
             current,
             failure,
             sites: std::mem::take(&mut self.sites),
+            entities: std::mem::take(&mut self.entities),
         };
         #[cfg(test)]
         {
@@ -147,6 +158,13 @@ impl Lowerer<'_> {
             origin.work.declaration += 1;
         }
         let shape = self.ty_id(&Ty::Record(origin.decl.shape.clone()))?;
+        let declared = self.types.shapes.map.get(&origin.decl.shape);
+        origin.entities = (declared.into_iter().flatten())
+            .map(|(_, ty)| match ty {
+                Ty::Id(entity, _) => entity.clone(),
+                _ => String::new(),
+            })
+            .collect();
         let mut names = Vec::new();
         let mut seen = HashSet::new();
         let mut add = false;
@@ -298,6 +316,7 @@ impl Lowerer<'_> {
             CollectionOp::Add => Operation::Add,
             CollectionOp::Put => Operation::Put,
             CollectionOp::Remove => Operation::Remove,
+            CollectionOp::Set => Operation::Set,
         };
         let argument = match operation {
             Operation::Add | Operation::Put => {
@@ -312,6 +331,7 @@ impl Lowerer<'_> {
                 };
                 self.origin_record(&args[0], &declaration, ty, without_key, scope, locals)?
             }
+            Operation::Set => self.origin_set(args, scope, locals)?,
             Operation::Remove => self.expr_code(&args[0], scope, locals)?,
         };
         let statement_offset = asm.position();
@@ -383,6 +403,125 @@ impl Lowerer<'_> {
             let have = expr::compile(self, &mut asm, arg, scope, &mut locals)?;
             crate::tagged_enums::coerce_id(&mut asm, &have, field_ty);
         }
+        asm.record(ty);
+        Ok(self.b.code(asm))
+    }
+}
+
+impl Lowerer<'_> {
+    // A record of the key, then the named fields in the row's order. The
+    // values are evaluated in the row's order, as a record literal's are, and
+    // packed key first. Naming every other field of a row whose key comes
+    // first builds the row itself.
+    fn origin_set(
+        &mut self,
+        args: &[Expr],
+        scope: &Scope,
+        mut locals: u16,
+    ) -> Result<Code, LowerError> {
+        let origin = self
+            .origin
+            .as_mut()
+            .expect("the write selected its collection");
+        let (shape, key, _) = origin.types.expect("the collection shape is lowered first");
+        let start = self.b.plan().type_(shape).fields.start;
+        let key = (key.0 - start) as usize;
+        let fields = &self.types.shapes.map[&origin.decl.shape];
+        // One visit of each named argument, then of each row field.
+        let mut named = HashMap::new();
+        #[cfg(test)]
+        let rescan = origin.rescan_seed;
+        #[cfg(not(test))]
+        let rescan = false;
+        for arg in args[1..].iter().filter(|_| !rescan) {
+            #[cfg(test)]
+            {
+                origin.work.argument_fields += 1;
+            }
+            if let Expr::NamedArg(name, value, _) = arg {
+                named.insert(name.as_str(), value.as_ref());
+            }
+        }
+        let mut values = Vec::new();
+        for (number, (name, ty)) in fields.iter().enumerate() {
+            #[cfg(test)]
+            {
+                origin.work.argument_fields += 1;
+            }
+            #[cfg(test)]
+            if rescan {
+                // The seed scans every argument again for each row field.
+                for arg in &args[1..] {
+                    origin.work.argument_fields += 1;
+                    if let Expr::NamedArg(field, value, _) = arg {
+                        if field == name {
+                            named.insert(name.as_str(), value.as_ref());
+                            break;
+                        }
+                    }
+                }
+            }
+            let value = if number == key {
+                Some(&args[0])
+            } else {
+                named.get(name.as_str()).copied()
+            };
+            if let Some(value) = value {
+                values.push((number as u32, value, ty.clone()));
+            }
+        }
+        // Values run in field order. Those before the key are held in locals
+        // and loaded after it, so only they take locals.
+        let ahead = values
+            .iter()
+            .position(|(n, ..)| *n as usize == key)
+            .unwrap();
+        let base = locals;
+        let mut asm = Asm::new();
+        for (at, (_, value, ty)) in values.iter().enumerate() {
+            let have = expr::compile(self, &mut asm, value, scope, &mut locals)?;
+            crate::tagged_enums::coerce_id(&mut asm, &have, ty);
+            if at < ahead {
+                asm.bind_local();
+                crate::next_local(&mut locals, value.span())?;
+            } else if at == ahead {
+                for held in base..locals {
+                    asm.load_local(held);
+                }
+            }
+        }
+        for _ in 0..ahead {
+            asm.drop_local();
+        }
+        let mut numbers = vec![key as u32];
+        numbers.extend(
+            values
+                .iter()
+                .map(|(n, ..)| *n)
+                .filter(|&n| n as usize != key),
+        );
+        let origin = self.origin.as_mut().unwrap();
+        let ty = if numbers.iter().copied().eq(0..fields.len() as u32) {
+            shape
+        } else if let Some(ty) = origin.drafts.get(&numbers) {
+            *ty
+        } else {
+            let plan = self.b.plan();
+            let draft: Vec<_> = numbers
+                .iter()
+                .map(|n| {
+                    let field = plan.field(exact_plan::FieldsId(start + n));
+                    (plan.str(field.name).to_owned(), field.ty)
+                })
+                .collect();
+            let borrowed: Vec<_> = draft
+                .iter()
+                .map(|(name, ty)| (name.as_str(), *ty))
+                .collect();
+            let ty = self.b.record("#collection-set", &borrowed);
+            origin.drafts.insert(numbers, ty);
+            ty
+        };
         asm.record(ty);
         Ok(self.b.code(asm))
     }

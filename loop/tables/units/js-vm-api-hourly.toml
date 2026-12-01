@@ -1,8 +1,0 @@
-check = "cargo test -p exact-js-vm-api"
-
-gate = false
-
-package = "exact-js-vm-api"
-paths = ["js/value", "plan", "num"]
-
-reason = "The interface's bytecode operand regression runs hourly."

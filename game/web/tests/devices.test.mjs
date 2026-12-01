@@ -5,14 +5,15 @@ import { describe, test } from 'bun:test';
 import { inspectWasm } from '../../../gpu/ring/tests/wasm-bytes.mjs';
 import { NIGHTLY, games } from '../build.mjs';
 import { cargoArtifact, compilerCache } from '../../scripts/artifact.mjs';
-import { assertNoDeviceRules } from './devices.mjs';
+import { assertDeviceExports, assertNoDeviceRules, DEVICE_EXPORTS } from './devices.mjs';
 
 const wasmNames = wasm => demangle(inspectWasm(wasm).functions.map(f => f.name));
 
 // Each game's page under the pinned nightly and under stable, by name, where its
 // delivery build leaves its named wasm.
-const required = nightly => [[nightly, `game/target/web-${nightly}`], ['stable', 'game/web/target']].flatMap(([toolchain, target]) =>
-  Object.values(games).map(game => [`${game.name} (${toolchain})`, `${compilerCache(target, game.entry ? 'example' : 'cdylib')}/${game.entry ?? game.package.replaceAll('-', '_')}.wasm`]));
+// A page that plays by its game's own bindings (`devices`) is apart: it links them.
+const required = (nightly, devices = false) => [[nightly, `game/target/web-${nightly}`], ['stable', 'game/web/target']].flatMap(([toolchain, target]) =>
+  Object.values(games).filter(game => !!game.devices === devices).map(game => [`${game.name} (${toolchain})`, `${compilerCache(target, game.entry ? 'example' : 'cdylib')}/${game.entry ?? game.package.replaceAll('-', '_')}.wasm`]));
 
 // Each page's wasm; refuses when any required page has none.
 async function built(pages) {
@@ -37,8 +38,27 @@ describe('a page links none of the device rules', () => {
 
   test('each game\'s page under the pinned nightly and under stable links none of them', async () => {
     const pages = await built(required(NIGHTLY));
-    assert.equal(pages.length, 2 * Object.keys(games).length);
+    assert.equal(pages.length, 2 * Object.values(games).filter(game => !game.devices).length);
     for (const [page, wasm] of pages) assertNoDeviceRules(page, wasmNames(wasm));
+  });
+
+  test('a page that plays by its bindings links them and exports each of the rules\' calls; the others export none', async () => {
+    const pages = await built(required(NIGHTLY, true));
+    assert(pages.length >= 2, 'a page plays by its bindings');
+    for (const [page, wasm] of pages) {
+      const exports = WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map(e => e.name);
+      assert.throws(() => assertNoDeviceRules(page, wasmNames(wasm)), /links the device rules/);
+      assertDeviceExports({ name: page, devices: true }, exports);
+      // The seeds: the exports without the declaration, and the declaration with each export missing in turn.
+      assert.throws(() => assertDeviceExports({ name: page }, exports), /does not say it plays by its bindings/);
+      for (const missing of DEVICE_EXPORTS) assert.throws(() => assertDeviceExports({ name: page, devices: true }, exports.filter(name => name !== missing)), /plays by its bindings and its wasm exports .* of devices_install, .*; fix: add exact_game_web::export_devices!/, missing);
+    }
+    for (const [page, wasm] of await built(required(NIGHTLY))) {
+      const exports = WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map(e => e.name);
+      assertDeviceExports({ name: page }, exports);
+      // The seed: a page that says it plays by its bindings and exports none of the rules.
+      assert.throws(() => assertDeviceExports({ name: page, devices: true }, exports), /plays by its bindings and its wasm exports none of/);
+    }
   });
 
   // The seed: the pinned nightly's drift page missing, as when only another

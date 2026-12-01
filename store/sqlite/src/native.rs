@@ -514,20 +514,18 @@ fn store_version(path: &Path) -> Result<Option<u32>, Refusal> {
 }
 
 fn validate_staging(dir: &Path) -> Result<(), Refusal> {
-    let mut has_base = false;
     for name in STAGED {
         let Some(bytes) = header(&dir.join(name))? else {
             continue;
         };
-        // A killed initial transaction can leave a rollback journal beside its database.
+        // The staged journal can reach disk independently of the staged database.
         let tag = bytes.starts_with(&[0; 8]) || bytes.starts_with(&JOURNAL_MAGIC);
         let sector = bytes.get(20..24).and_then(|size| size.try_into().ok());
         let sector_ok = sector.is_some_and(|size| u32::from_be_bytes(size).is_power_of_two());
-        let journal = name == STAGED_JOURNAL && has_base && tag && sector_ok;
+        let journal = name == STAGED_JOURNAL && tag && sector_ok;
         if !bytes.is_empty() && !identified(&bytes) && !journal {
             return Err(Refusal::NotAByteStore);
         }
-        has_base |= name == STAGED[0];
     }
     Ok(())
 }

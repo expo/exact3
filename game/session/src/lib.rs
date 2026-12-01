@@ -22,7 +22,7 @@ pub use clock::Clock;
 pub use deliver::Seed as DeliverySeed;
 pub use deliver::{Entry, Reader, Unread, KEPT};
 pub use devices::PointerButton;
-pub use devices::{At, Bindings, DeviceEvent, GamepadAxis, GamepadButton, Held, Pad};
+pub use devices::{At, AxisConfig, Bindings, DeviceEvent, GamepadAxis, GamepadButton, Held, Pad};
 pub use exact_game_core as core;
 pub use exact_game_render_core::Renderer;
 pub use refusal::Refusal;

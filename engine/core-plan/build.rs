@@ -8,7 +8,7 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 mod paint_field;
 
 macro_rules! admission {
-    (lowered { $($prop:ident => $rule:expr,)* } refused { $($no:ident,)* } native_tables { $($shown:ident,)* } constructs { $(($key:literal, $lower:expr),)* } mutation_work { $($mutation:literal,)* } native { $($native:literal,)* } field_events { $($field:literal,)* }) => {
+    (lowered { $($prop:ident => $rule:expr,)* } refused { $($no:ident,)* } native_tables { $($shown:ident,)* } constructs { $(($key:literal, $lower:expr),)* } lists { $(($list:literal, $list_rule:expr),)* } mutation_work { $($mutation:literal,)* } native { $($native:literal,)* } field_events { $($field:literal,)* }) => {
         fn admission(image_nodes: bool, native: bool, field_events: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             // A property with no row of its own is carried as a column of the schema's
@@ -50,7 +50,11 @@ macro_rules! admission {
             })*
             if native { $(writeln!(out,"({:?}, Metadata),",$native).unwrap();)* }
             if field_events { $(writeln!(out,"({:?}, Metadata),",$field).unwrap();)* }
-            out.push_str("];\npub(crate) const MUTATION_WORK: &[&str] = &[\n");
+            out.push_str("];\n");
+            out.push_str("pub(crate) const LIST_SUPPORT: &[(&str, Lower)] = &[\n");
+            $(writeln!(out, "({:?}, {}),", $list, stringify!($list_rule)).unwrap();)*
+            out.push_str("];\n");
+            out.push_str("pub(crate) const MUTATION_WORK: &[&str] = &[\n");
             $(writeln!(out, "{:?},", $mutation).unwrap();)*
             out.push_str("];\n");
             out.push_str("pub(crate) const CARRIED: &[(u16, u8)] = &[\n");
@@ -163,10 +167,19 @@ fn main() {
         "STYLES",
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
-    out.push_str("pub fn tables(p: &Plan) -> Vec<(&'static str, usize)> { vec![\n");
-    for row in rows(&format["tables"]) {
+    let tables = rows(&format["tables"]);
+    writeln!(
+        out,
+        "pub fn section_counts(p: &Plan) -> [(&'static str, usize); {}] {{ [",
+        tables.len() + 3
+    )
+    .unwrap();
+    for row in tables {
         let key = row["name"].as_str().unwrap();
-        writeln!(out, "({key:?}, p.{key}.len()),").unwrap();
+        writeln!(out, "(\"table.{key}\", p.{key}.len()),").unwrap();
+    }
+    for key in ["strings", "code", "data"] {
+        writeln!(out, "(\"pool.{key}\", p.{key}.len()),").unwrap();
     }
     out.push_str("] }\n");
     out.push_str("pub fn header(p: &Plan, visit: &mut dyn FnMut(&str)) {\n");
@@ -177,10 +190,10 @@ fn main() {
             opt if opt.starts_with("opt:") => format!("p.{key}.is_some()"),
             unknown => panic!("declare header presence for {unknown}"),
         };
-        writeln!(out, "if {active} {{visit({key:?});}}").unwrap();
+        writeln!(out, "if {active} {{visit(\"header.{key}\");}}").unwrap();
     }
     out.push_str("}\n");
-    out.push_str("pub fn features(p: &Plan, visit: &mut dyn FnMut(String)) {\n");
+    out.push_str("pub fn features(p: &Plan, visit: &mut dyn FnMut(&str, &str)) {\n");
     for row in rows(&format["tables"]) {
         let table = row["name"].as_str().unwrap();
         let mut body = String::new();
@@ -189,9 +202,9 @@ fn main() {
             let codec = field["codec"].as_str().unwrap();
             let label = format!("{table}.{key}");
             if codec.starts_with("enum:") && !matches!(table, "bindings" | "stack_members") {
-                writeln!(body, "visit(format!(\"{label}.{{}}\", r.{key}.name()));").unwrap();
+                writeln!(body, "visit(\"{label}.\", r.{key}.name());").unwrap();
             } else if let Some(condition) = semantic_presence(table, key) {
-                writeln!(body, "if {condition} {{visit({label:?}.into());}}").unwrap();
+                writeln!(body, "if {condition} {{visit({label:?}, \"\");}}").unwrap();
             } else if matches!(
                 table,
                 "resources" | "routes" | "timers" | "modules" | "mutations" | "sequences" | "slots"
@@ -208,14 +221,14 @@ fn main() {
                     "u8" if key == "wait" => {
                         writeln!(
                             body,
-                            "if r.wait != 0 {{visit(format!(\"{label}.{{}}\", r.wait));}}"
+                            "if r.wait != 0 {{visit(\"{label}.\", &r.wait.to_string());}}"
                         )
                         .unwrap();
                         continue;
                     }
                     _ => continue,
                 };
-                writeln!(body, "if {condition} {{visit({label:?}.into());}}").unwrap();
+                writeln!(body, "if {condition} {{visit({label:?}, \"\");}}").unwrap();
             }
         }
         if !body.is_empty() {

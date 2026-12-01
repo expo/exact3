@@ -4,7 +4,7 @@
 //! (a re-inference at every node made deep expressions quadratic).
 
 use crate::{err, LowerError, Lowerer};
-use contract_syntax::{BinOp, Expr, TemplatePart, UnOp};
+use contract_syntax::{BinOp, Expr, Span, TemplatePart, UnOp};
 use contract_types::{Ref, Scope, Ty};
 use exact_plan::asm::Asm;
 use exact_plan::{Opcode, Stdlib};
@@ -175,13 +175,13 @@ fn emit(
             Ty::Option(Box::new(Ty::Unknown))
         }
         // `[a, b]` (LLP 1088 §9.1): the items, then `List n`.
-        Expr::List(items, _) => {
+        Expr::List(items, span) => {
             let mut item = Ty::Unknown;
             for x in items {
                 let t = compile(l, asm, x, scope, locals)?;
                 item = item.unify(&t).unwrap_or(Ty::Unknown);
             }
-            asm.list(items.len() as u32);
+            asm.list(members(items.len(), *span)?);
             Ty::List(Box::new(item))
         }
         Expr::Some(inner, _) => {
@@ -208,7 +208,9 @@ fn emit(
                 t.clone()
             }
             Some((Ref::Param(i), t)) => {
-                asm.load_param(i as u16);
+                asm.load_param(crate::operand(i as usize, *span, |most| {
+                    format!("`{name}` is parameter {i}, past the {most} an instruction reads: give the action fewer parameters, or pass a record")
+                })?);
                 t.clone()
             }
             Some((Ref::Item(d), t)) => {
@@ -262,7 +264,7 @@ fn emit(
                 );
             };
             let ty = ty.clone();
-            asm.field(index as u16);
+            asm.field(field_operand(index, field, *span)?);
             ty
         }
         Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, scope, locals),
@@ -507,7 +509,7 @@ fn compile_call(
             let have = compile(l, asm, a, scope, locals)?;
             crate::tagged_enums::coerce_id(asm, &have, want);
             asm.bind_local();
-            *locals += 1;
+            crate::next_local(locals, a.span())?;
         }
         let mut inner = Scope::default();
         inner.push(
@@ -517,7 +519,7 @@ fn compile_call(
                 .map(|(i, p)| {
                     (
                         p.name.clone(),
-                        Ref::Local((base + i as u16) as u32),
+                        Ref::Local(u32::from(base) + i as u32),
                         param_tys[i].clone(),
                     )
                 })
@@ -561,7 +563,7 @@ fn compile_call(
                 );
             };
             let ty = ty.clone();
-            asm.field(index as u16);
+            asm.field(field_operand(index, "length", span)?);
             return Ok(ty);
         }
         asm.call(f);
@@ -737,10 +739,13 @@ fn compile_opt_match(
     asm.jump_if_none(is_none);
     asm.simple(Opcode::Unwrap);
     asm.bind_local();
-    let index = *locals;
-    *locals += 1;
+    let index = crate::next_local(locals, subject.span())?;
     let mut inner = scope.clone();
-    inner.push(vec![(var.to_owned(), Ref::Local(index as u32), bound_ty)]);
+    inner.push(vec![(
+        var.to_owned(),
+        Ref::Local(u32::from(index)),
+        bound_ty,
+    )]);
     let ta = compile(l, asm, some, &inner, locals)?;
     *locals -= 1;
     asm.drop_local();
@@ -766,10 +771,9 @@ fn compile_let(
     // `match` binds its value.
     let ty = compile(l, asm, value, scope, locals)?;
     asm.bind_local();
-    let index = *locals;
-    *locals += 1;
+    let index = crate::next_local(locals, value.span())?;
     let mut inner = scope.clone();
-    inner.push_let(name, index as u32, ty);
+    inner.push_let(name, u32::from(index), ty);
     let ty = compile(l, asm, body, &inner, locals)?;
     *locals -= 1;
     asm.drop_local();
@@ -793,8 +797,7 @@ fn record(
         Some(b) => {
             compile(l, asm, b, scope, locals)?;
             asm.bind_local();
-            *locals += 1;
-            Some(*locals - 1)
+            Some(crate::next_local(locals, b.span())?)
         }
         None => None,
     };
@@ -810,7 +813,8 @@ fn record(
             }
             (None, Some(local)) => {
                 asm.load_local(local);
-                asm.field(i as u16);
+                let at = args.first().map(Expr::span).unwrap_or_default();
+                asm.field(field_operand(i, field, at)?);
             }
             (None, None) => {
                 return err(
@@ -865,8 +869,7 @@ fn sort_by(
     };
     let listed = compile(l, asm, list, scope, locals)?;
     asm.bind_local();
-    let at = *locals;
-    *locals += 1;
+    let at = crate::next_local(locals, list.span())?;
     asm.load_local(at);
     asm.load_local(at);
     let keys = callback_body(l, asm, Opcode::Map, listed.clone(), callback, scope, locals);
@@ -935,15 +938,15 @@ fn callback_body(
     }
     let end = asm.label();
     asm.each_item(op, end);
-    let base = *locals;
-    *locals += 2;
+    let base = crate::next_local(locals, *span)?;
+    crate::next_local(locals, *span)?;
     let mut inner = scope.clone();
     inner.push(
         params
             .iter()
             .zip([item, Ty::Number])
             .enumerate()
-            .map(|(i, (p, t))| (p.clone(), Ref::Local((base + i as u16) as u32), t))
+            .map(|(i, (p, t))| (p.clone(), Ref::Local(u32::from(base) + i as u32), t))
             .collect(),
     );
     let result = compile(l, asm, body, &inner, locals);
@@ -969,4 +972,19 @@ fn concat_keeps_legacy_list_tracking_without_declared_maxima() {
         assert_eq!(concat_type(left, right, false), list);
         assert_eq!(concat_type(left, right, true), Ty::Unknown);
     }
+}
+
+/// A record field's index as the `Field` operand, refused at `span` past the
+/// last index one instruction addresses.
+pub(crate) fn field_operand(index: usize, field: &str, span: Span) -> Result<u16, LowerError> {
+    crate::operand(index, span, |most| {
+        format!("field `{field}` is at index {index} of its record, past {most}, the last a field read addresses: move it and the fields after it into a nested shape")
+    })
+}
+
+/// A list's or a site's member count as its operand, refused at `span`.
+pub(crate) fn members(count: usize, span: Span) -> Result<u32, LowerError> {
+    crate::operand(count, span, |most| {
+        format!("this lists {count} members, past the {most} one instruction carries: build the list from data instead")
+    })
 }

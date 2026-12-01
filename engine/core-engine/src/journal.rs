@@ -1,7 +1,7 @@
 use super::*;
 use exact_plan::{SlotsId, Value};
 
-pub(super) fn initial_writes<const DATA: bool, const SELECT: u8>(
+pub(super) fn initial_writes<const DATA: bool, const SELECT: u16>(
     plan: &Plan,
     session: &Session<'_, DATA, SELECT>,
 ) -> Vec<Write> {

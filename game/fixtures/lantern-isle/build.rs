@@ -1,4 +1,5 @@
 //! Bake the authored level and model once, for both native and page builds.
+#![forbid(unsafe_code)]
 use exact_game_core::{Game, Input, Registration, World};
 #[path = "src/level.rs"]
 mod level;

@@ -1,6 +1,6 @@
 //! Counted cluster laws and their excess-work seeds (LLP 1183.007 laws 2, 3, 6).
 #![cfg(debug_assertions)]
-mod room;
+use crate::room;
 use exact_game_3d::{ClusterFault, ClusterWork, Solids};
 use exact_game_core::Settings;
 use exact_game_render_core::*;

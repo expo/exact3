@@ -274,9 +274,12 @@ fn game_shader_keys() {
     );
     let _ = std::fs::remove_dir_all(&dir);
     assert!(counts.failures.is_empty(), "{}", counts.failures.join("\n"));
-    // The census's floor: what the engine registered when this check was written.
+    // The creation floor includes one model catalogue for each cascade and lamp setting. It
+    // was 1,800 while each of a catalogue's 64 sets of picture pools made a text of its own:
+    // 63 sets times eight settings, 504 creations, no longer exist (the model text is one
+    // text whatever pools a catalogue has, which `selections/solids.rs` holds).
     assert!(
-        counts.creations >= 1_800 && counts.selections >= 700,
+        counts.creations >= 1_296 && counts.selections >= 700,
         "{counts:?}"
     );
     // The seed: a table whose key for one drift selection is another text's.

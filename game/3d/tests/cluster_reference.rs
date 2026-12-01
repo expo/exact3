@@ -1,9 +1,7 @@
 //! Incremental uploads must leave exactly the whole-grid result after every event.
-#[path = "grid_scene/buffers.rs"]
-mod buffers;
-mod grid_scene;
-#[path = "grid_scene/reference.rs"]
-mod reference;
+use crate::grid_scene;
+use crate::grid_scene::buffers;
+use crate::grid_scene::reference;
 use exact_game_core::math::{Lerp, Quat, Vec3};
 use exact_gpu_device::Command;
 use grid_scene::*;

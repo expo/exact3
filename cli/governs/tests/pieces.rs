@@ -27,7 +27,22 @@ mod pieces {
     #[test]
     fn excluded_workspace_subsystems_are_explicitly_capped() {
         fn check_excludes(manifest: &str) -> Vec<String> {
-            const ALLOWED: &[&str] = &["vendor", "gpu", "game", "canvas-painter/checks"];
+            const ALLOWED: &[&str] = &[
+                "vendor",
+                "gpu",
+                "game",
+                "canvas-painter/checks",
+                "js/vm",
+                "js/vm-api",
+                "js/vm-fixtures",
+                "js/builtins",
+                "js/syntax",
+                "js/compile",
+                "js/bridge",
+                "js/conformance",
+                "js/bench",
+                "js/test262",
+            ];
             let table: toml::Table = toml::from_str(manifest).expect("parse Cargo.toml");
             let excludes = table
                 .get("workspace")

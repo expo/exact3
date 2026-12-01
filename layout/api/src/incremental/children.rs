@@ -13,6 +13,81 @@ pub(crate) struct Bookmark {
     pub overlays: BTreeSet<usize>,
 }
 
+/// A job's bookmarks by box: none until a solver keeps a finished layout.
+/// The table is behind a trait object made only where one is kept, so a job
+/// whose solvers keep none links none of the table's code.
+#[derive(Default)]
+pub(crate) struct Bookmarks(Option<Box<dyn Marks>>);
+
+trait Marks {
+    fn get(&self, node: &NodeKey) -> Option<&Bookmark>;
+    fn get_mut(&mut self, node: &NodeKey) -> Option<&mut Bookmark>;
+    fn insert(&mut self, node: NodeKey, mark: Bookmark);
+    fn overlay(&mut self, node: &NodeKey, child: usize);
+    fn remove(&mut self, node: &NodeKey);
+    fn clear(&mut self);
+    fn is_empty(&self) -> bool;
+}
+impl Marks for HashMap<NodeKey, Bookmark> {
+    fn get(&self, node: &NodeKey) -> Option<&Bookmark> {
+        HashMap::get(self, node)
+    }
+    fn get_mut(&mut self, node: &NodeKey) -> Option<&mut Bookmark> {
+        HashMap::get_mut(self, node)
+    }
+    fn insert(&mut self, node: NodeKey, mark: Bookmark) {
+        HashMap::insert(self, node, mark);
+    }
+    fn overlay(&mut self, node: &NodeKey, child: usize) {
+        if let Some(mark) = HashMap::get_mut(self, node) {
+            mark.overlays.insert(child);
+        }
+    }
+    fn remove(&mut self, node: &NodeKey) {
+        HashMap::remove(self, node);
+    }
+    fn clear(&mut self) {
+        HashMap::clear(self)
+    }
+    fn is_empty(&self) -> bool {
+        HashMap::is_empty(self)
+    }
+}
+
+impl Bookmarks {
+    pub fn get(&self, node: &NodeKey) -> Option<&Bookmark> {
+        self.0.as_ref()?.get(node)
+    }
+    pub fn get_mut(&mut self, node: &NodeKey) -> Option<&mut Bookmark> {
+        self.0.as_mut()?.get_mut(node)
+    }
+    /// Only a solver that keeps a layout reaches this: it makes the table.
+    fn insert(&mut self, node: NodeKey, mark: Bookmark) {
+        self.0
+            .get_or_insert_with(|| Box::<HashMap<NodeKey, Bookmark>>::default())
+            .insert(node, mark)
+    }
+    /// The child at `child` of `node` holds a patched layout.
+    pub fn overlay(&mut self, node: &NodeKey, child: usize) {
+        if let Some(table) = &mut self.0 {
+            table.overlay(node, child)
+        }
+    }
+    pub fn remove(&mut self, node: &NodeKey) {
+        if let Some(table) = &mut self.0 {
+            table.remove(node)
+        }
+    }
+    pub fn clear(&mut self) {
+        if let Some(table) = &mut self.0 {
+            table.clear()
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.as_ref().is_none_or(|table| table.is_empty())
+    }
+}
+
 impl Bookmark {
     pub fn new(fragment: FragmentId, serial: u64) -> Self {
         Self {
@@ -41,7 +116,7 @@ pub struct ChildResume<'a> {
 
 /// A completed child layout can be kept when its solver proved independence.
 pub struct CompletedChildren<'a> {
-    bookmarks: &'a mut HashMap<NodeKey, Bookmark>,
+    bookmarks: &'a mut Bookmarks,
     node: NodeKey,
     fragment: FragmentId,
     serial: u64,
@@ -54,11 +129,7 @@ impl CompletedChildren<'_> {
 }
 
 impl crate::job::ActiveFrame {
-    pub(crate) fn finished_children(
-        &self,
-        bookmarks: &mut HashMap<NodeKey, Bookmark>,
-        fragment: FragmentId,
-    ) {
+    pub(crate) fn finished_children(&self, bookmarks: &mut Bookmarks, fragment: FragmentId) {
         if self.run_serial != 0 {
             self.solver.finished_children(CompletedChildren {
                 bookmarks,

@@ -2,8 +2,7 @@
 //! and the slice is read inside the cascade's margin, after the snap and its
 //! move along its normal, at every size. Drawn on this machine's adapter.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
-mod stage;
+use crate::stage;
 
 use exact_game_3d::SolidsFault;
 use stage::*;

@@ -29,3 +29,11 @@ exact-gpu-metal = { path = "../../../gpu/metal" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_development)'] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["time"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+exact-gpu-bake = { path = "../../../gpu/bake", features = ["vulkan"] }
+exact-gpu-vulkan = { path = "../../../gpu/vulkan" }
+exact-gpu-manifest.workspace = true

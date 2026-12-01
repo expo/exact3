@@ -269,6 +269,13 @@ pub enum Answer {
     /// Each host a close ended, by name, with its answer to the close as
     /// `exact-session-host` writes it.
     Closed(Vec<(String, serde_json::Value)>),
+    /// A close that ended the session with edits the app took and its origin collection
+    /// did not save: the hosts it ended, as [`Answer::Closed`] names them, and what the
+    /// end left. A session sends it only when `ended.unsaved` is over 0.
+    Unsaved {
+        hosts: Vec<(String, serde_json::Value)>,
+        ended: Ended,
+    },
     Record(Vec<Recorded>),
     /// The answer, or why the record cannot give one, naming what `why` answers.
     Why(Result<Box<Why>, String>),
@@ -279,6 +286,23 @@ pub enum Answer {
 /// An app call the session's carrier was asked: its ticket, the resource or mutation it
 /// answers, its source and arguments (as JSON), and how it settled: `outstanding`,
 /// `answered`, `failed: <message>`, `refused: <cause>` or `cancelled`.
+/// What a session's end left of the edits the app took: those it had taken when the end
+/// began and its origin collection had not saved when it finished. An edit is taken when
+/// the app admits it, whether or not it changed what the screen shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ended {
+    /// Every such edit: `refused` and `unconfirmed` are parts of it, and the rest had no
+    /// answer from the writer.
+    pub unsaved: usize,
+    /// Refused by the writer, or given back by it: during the end, or before it with a
+    /// rollback no turn that stood had published when it began.
+    pub refused: usize,
+    /// Answered by a writer that could not confirm the outcome: they may be saved.
+    pub unconfirmed: usize,
+    /// How long the end waited for the writer, in milliseconds: 0 when it did not wait.
+    pub within_ms: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Called {
     pub ticket: Ticket,

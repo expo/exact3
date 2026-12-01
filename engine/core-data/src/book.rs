@@ -3,7 +3,7 @@ use exact_plan::SlotsId;
 use std::any::Any;
 
 pub struct MutationEffects {
-    pub flags: Vec<(usize, bool, bool)>,
+    pub flags: Vec<(usize, bool, Option<Failure>)>,
     pub value: Option<(SlotsId, Value)>,
     pub refresh: Vec<usize>,
     prepared: Box<dyn Any>,
@@ -14,7 +14,11 @@ pub struct MutationEffects {
 pub trait Book {
     #[cfg(debug_assertions)]
     fn retained_work(&self) -> String;
+    #[cfg(debug_assertions)]
+    fn member_work(&self, family: usize) -> Option<(usize, usize)>;
     fn resources(&self) -> usize;
+    fn sampled_rows(&self) -> &[usize];
+    fn replace_viewport(&mut self, points: [f32; 2]) -> Option<[f32; 2]>;
     fn due(&self) -> Option<(f64, Due)>;
     fn set_follow(&mut self, index: usize, armed: bool, now: f64);
     fn defer(&mut self, index: usize, deferred: bool) -> bool;
@@ -23,6 +27,9 @@ pub trait Book {
     fn binding(&self, index: usize) -> usize;
     fn bind(&mut self, index: usize, binding: usize);
     fn cell(&self, index: usize, part: ResourcePart) -> usize;
+    fn failure_readers(&self) -> &[usize];
+    fn failure_cell(&self, index: usize) -> Option<usize>;
+    fn cause<'a>(&'a self, resource: usize, question: &'a Question) -> Option<&'a Failure>;
     fn ask(
         &self,
         index: usize,
@@ -30,6 +37,7 @@ pub trait Book {
         run: Run,
         scope: &mut dyn Scope,
         force: bool,
+        prior: Option<&Question>,
     ) -> Result<Option<Question>, Trap>;
     fn state(&self, cap: Capability) -> TicketState;
     /// The target of a live capability, from its issuing record.
@@ -45,33 +53,57 @@ pub trait Book {
         body: &[u8],
         held: Option<&Value>,
     ) -> Option<Value>;
+    fn member_answer(
+        &self,
+        family: usize,
+        id: usize,
+        answer: Answer,
+        prior: Option<Question>,
+    ) -> Question;
+    fn indexed_changes(
+        &self,
+        plan: &Plan,
+        region: u32,
+        questions: &BTreeMap<usize, Question>,
+    ) -> Option<BTreeMap<usize, Value>>;
+    fn aggregate<'a>(&'a self, family: usize, question: Option<&'a Question>) -> Option<&'a Value>;
+    fn failed_family(&self, index: usize) -> bool;
+    fn member_value(&self, family: usize, id: usize) -> Option<&Value>;
+    fn body_failure(&self, plan: &Plan, target: Target, body: &[u8]) -> Failure;
     fn take_calls(&mut self) -> Vec<Issued>;
     fn take_http(&mut self) -> Vec<IssuedHttp>;
     fn take_cancelled(&mut self) -> Vec<u64>;
     fn take_events(&mut self) -> Events;
     fn reserve_failure(&mut self) -> Result<(), CoreFault>;
-    fn pending_failures(&self) -> &[(Target, u64)];
+    fn pending_failures(&self) -> &[(Target, u64, Failure)];
     fn settled_failures(&mut self);
-    fn spent(&mut self, cap: Capability, refused: bool);
+    fn spent(&mut self, cap: Capability, refused: Option<Failure>);
     fn mutations(
         &self,
         plan: &Plan,
         sends: Vec<Send>,
         writes: &[(SlotsId, Value)],
         head: Option<usize>,
-        landed: Option<(Capability, Option<Value>)>,
+        landed: Option<(Capability, Answer)>,
     ) -> Result<Option<MutationEffects>, CoreFault>;
-    fn prepare(
+    fn prepare<'a>(
         &mut self,
         plan: &Plan,
         turn: &mut Turn<'_>,
         questions: BTreeMap<usize, Question>,
         mutations: Option<MutationEffects>,
+        reads: &dyn Fn(usize) -> Option<RootReads<'a>>,
     ) -> Result<Box<dyn Any>, CoreFault>;
     fn install(&mut self, prepared: Box<dyn Any>, now: f64);
 }
 
-impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
+impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
+    for Data<SENDS, CALLS, MEMBERS>
+{
+    #[cfg(debug_assertions)]
+    fn member_work(&self, index: usize) -> Option<(usize, usize)> {
+        Some(self.resources.get(index)?.family()?.live.work())
+    }
     #[cfg(debug_assertions)]
     fn retained_work(&self) -> String {
         let live: BTreeMap<_, _> = self.live.iter().collect();
@@ -105,6 +137,14 @@ impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
         self.resources.len()
     }
 
+    fn sampled_rows(&self) -> &[usize] {
+        self.viewport.as_ref().map_or(&[], |view| &view.rows)
+    }
+    fn replace_viewport(&mut self, points: [f32; 2]) -> Option<[f32; 2]> {
+        let view = self.viewport.as_mut()?;
+        (view.points != points).then(|| std::mem::replace(&mut view.points, points))
+    }
+
     fn stand_in(&self, index: usize) -> &Value {
         &self.resources[index].placeholder
     }
@@ -115,6 +155,25 @@ impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
 
     fn bind(&mut self, index: usize, binding: usize) {
         self.resources[index].binding = binding;
+    }
+
+    fn failure_readers(&self) -> &[usize] {
+        &self.failure_readers
+    }
+
+    fn failure_cell(&self, index: usize) -> Option<usize> {
+        let offset = self.failure_readers.binary_search(&index).ok()?;
+        Some(self.local_slots + self.resources.len() * 3 + offset)
+    }
+
+    fn cause<'a>(&'a self, resource: usize, question: &'a Question) -> Option<&'a Failure> {
+        match question {
+            Question::Rejected { cause, .. } => Some(cause),
+            Question::Family(update) if MEMBERS => {
+                update.cause(&self.resources[resource].family()?.live)
+            }
+            _ => None,
+        }
     }
 
     fn cell(&self, index: usize, part: ResourcePart) -> usize {
@@ -128,8 +187,14 @@ impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
         run: Run,
         scope: &mut dyn Scope,
         force: bool,
+        prior: Option<&Question>,
     ) -> Result<Option<Question>, Trap> {
-        self.resources[index].ask(plan, run, scope, force)
+        let sample = self
+            .viewport
+            .as_ref()
+            .filter(|v| v.rows.binary_search(&index).is_ok())
+            .and_then(|v| (v.project)(plan, self.resources[index].ty, v.points));
+        self.resources[index].ask::<MEMBERS>(plan, run, scope, force, prior, sample)
     }
 
     fn state(&self, cap: Capability) -> TicketState {
@@ -138,7 +203,9 @@ impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
 
     fn is_http(&self, target: Target) -> bool {
         match target {
-            Target::Resource(index) => self.resources[index].is_http(),
+            Target::Resource(index) | Target::Member { family: index, .. } => {
+                self.resources[index].is_http()
+            }
             Target::Mutation { fetch, .. } => fetch.is_some(),
         }
     }
@@ -149,7 +216,9 @@ impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
 
     fn reply_type(&self, plan: &Plan, target: Target) -> TypesId {
         match target {
-            Target::Resource(index) => self.resources[index].ty,
+            Target::Resource(index) | Target::Member { family: index, .. } => {
+                self.resources[index].ty
+            }
             Target::Mutation { index, .. } => plan.mutations[index].ty,
         }
     }
@@ -162,9 +231,89 @@ impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
         held: Option<&Value>,
     ) -> Option<Value> {
         match target {
-            Target::Resource(index) => self.resources[index].decode(plan, body, held),
-            Target::Mutation { index, fetch } => self.decode_mutation(plan, index, fetch?, body),
+            Target::Resource(index) | Target::Member { family: index, .. } => {
+                self.resources[index].decode(plan, body, held)
+            }
+            Target::Mutation { index, fetch, .. } => {
+                self.decode_mutation(plan, index, fetch?, body)
+            }
         }
+    }
+
+    fn member_answer(
+        &self,
+        family: usize,
+        id: usize,
+        answer: Answer,
+        prior: Option<Question>,
+    ) -> Question {
+        assert!(MEMBERS, "selected member delivery");
+        let f = self.resources[family].family().expect("live member");
+        let mut land = match prior {
+            Some(Question::Family(change)) => change
+                .payload
+                .downcast::<members::Land>()
+                .expect("member reply"),
+            None => Box::new(members::Land::new(&f.live)),
+            _ => unreachable!("member answers precede reasks"),
+        };
+        land.add(&f.live, id, answer);
+        members::Change::reply(land)
+    }
+    fn indexed_changes(
+        &self,
+        plan: &Plan,
+        region: u32,
+        questions: &BTreeMap<usize, Question>,
+    ) -> Option<BTreeMap<usize, Value>> {
+        if !MEMBERS {
+            return None;
+        }
+        let family = members::indexed_family(plan, region)?;
+        let Question::Family(change) = questions.get(&family)? else {
+            return None;
+        };
+        let live = &self.resources[family].family()?.live;
+        Some(change.get::<members::Land>()?.positions(live))
+    }
+    fn aggregate<'a>(&'a self, family: usize, question: Option<&'a Question>) -> Option<&'a Value> {
+        if !MEMBERS {
+            return None;
+        }
+        let live = &self.resources[family].family()?.live;
+        Some(match question {
+            Some(Question::Family(change)) => change.aggregate(live),
+            _ => live.aggregate(),
+        })
+    }
+    fn failed_family(&self, index: usize) -> bool {
+        MEMBERS
+            && self.resources[index]
+                .family()
+                .is_some_and(|f| f.live.failed())
+    }
+    fn member_value(&self, family: usize, id: usize) -> Option<&Value> {
+        if !MEMBERS {
+            return None;
+        }
+        let f = self.resources.get(family)?.family()?;
+        Some(f.live.value(id))
+    }
+
+    fn body_failure(&self, plan: &Plan, target: Target, body: &[u8]) -> Failure {
+        let diagnostic = self.fetch_link.and_then(|link| link.failure);
+        let Some(diagnostic) = diagnostic else {
+            return Failure::unspecified();
+        };
+        let row = match target {
+            Target::Resource(index) | Target::Member { family: index, .. } => {
+                self.resources[index].fetch.as_ref().map(|(row, _)| row)
+            }
+            Target::Mutation { fetch, .. } => fetch.and_then(|i| plan.fetches.get(i)),
+        };
+        row.map_or_else(Failure::unspecified, |row| {
+            diagnostic(plan, row, self.reply_type(plan, target), body)
+        })
     }
 
     fn take_calls(&mut self) -> Vec<Issued> {
@@ -187,7 +336,7 @@ impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
         Data::reserve_failure(self)
     }
 
-    fn pending_failures(&self) -> &[(Target, u64)] {
+    fn pending_failures(&self) -> &[(Target, u64, Failure)] {
         Data::pending_failures(self)
     }
 
@@ -195,7 +344,7 @@ impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
         Data::settled_failures(self);
     }
 
-    fn spent(&mut self, cap: Capability, refused: bool) {
+    fn spent(&mut self, cap: Capability, refused: Option<Failure>) {
         Data::spent(self, cap, refused);
     }
 
@@ -205,7 +354,7 @@ impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
         sends: Vec<Send>,
         writes: &[(SlotsId, Value)],
         head: Option<usize>,
-        landed: Option<(Capability, Option<Value>)>,
+        landed: Option<(Capability, Answer)>,
     ) -> Result<Option<MutationEffects>, CoreFault> {
         if !SENDS {
             return Ok(None);
@@ -221,7 +370,7 @@ impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
             && !self
                 .pending_failures()
                 .iter()
-                .any(|(t, _)| matches!(t, Target::Mutation { .. }))
+                .any(|(t, _, _)| matches!(t, Target::Mutation { .. }))
         {
             return Ok(None);
         }
@@ -237,12 +386,13 @@ impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
         }))
     }
 
-    fn prepare(
+    fn prepare<'a>(
         &mut self,
         plan: &Plan,
         turn: &mut Turn<'_>,
         questions: BTreeMap<usize, Question>,
         mutations: Option<MutationEffects>,
+        reads: &dyn Fn(usize) -> Option<RootReads<'a>>,
     ) -> Result<Box<dyn Any>, CoreFault> {
         let bits = if let Some(mutations) = mutations {
             *mutations
@@ -252,7 +402,9 @@ impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
         } else {
             MutationChanges::default()
         };
-        Ok(Box::new(Data::prepare(self, plan, turn, questions, bits)?))
+        Ok(Box::new(Data::prepare(
+            self, plan, turn, questions, bits, reads,
+        )?))
     }
 
     fn install(&mut self, prepared: Box<dyn Any>, now: f64) {

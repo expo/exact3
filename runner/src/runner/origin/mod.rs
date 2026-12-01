@@ -104,13 +104,31 @@ pub enum Field {
     Bool(bool),
 }
 
+impl Field {
+    /// The field as a row holds it.
+    #[inline]
+    pub(crate) fn value(&self) -> Value {
+        match self {
+            Field::Text(s) => Value::str(s),
+            Field::Number(n) => Value::Number(*n),
+            Field::Bool(b) => Value::Bool(*b),
+        }
+    }
+}
+
 /// One captured point, in execution order, checked against the row's declared fields.
-/// An `Add` row already holds its made key.
+/// An `Add` row already holds its made key. A `Set` names its fields as `(place, value)`:
+/// places in the row, ascending, never the key's (LLP 1203.001 §3). Only the port turns a
+/// place into a field's number.
 #[derive(Clone, PartialEq)]
 #[allow(missing_docs)]
 pub enum Point {
     Add(Vec<Field>),
     Put(Vec<Field>),
+    Set {
+        key: String,
+        fields: Vec<(u32, Field)>,
+    },
     Remove(String),
 }
 
@@ -336,6 +354,8 @@ pub struct OriginState {
     declaration: Declaration,
     window: SlotsId,
     markers: BTreeMap<u32, (Vec<u32>, Vec<usize>)>,
+    /// Each `Set` site's field places by its index, read from the plan once at open.
+    sets: BTreeMap<usize, Vec<u32>>,
     key_index: usize,
     limit: usize,
     phase: Phase,
@@ -367,6 +387,9 @@ pub struct OriginState {
     /// A publication of what is owed was refused, and no turn since owed anything new or
     /// wrote a slot: the same refusal is certain, so none is attempted.
     refused_publication: bool,
+    /// Edits the port refused whose rollback is still owed: no accepted turn has left
+    /// nothing owed since, so the screen may still show each as made.
+    rollbacks_owed: usize,
 }
 
 /// The most rows one window holds (LLP 1172.026.006 §5).
@@ -376,12 +399,15 @@ pub const WINDOW_LEAD: usize = 128;
 
 impl OriginState {
     /// State for `declaration`, whose rows the plan's `window` slot presents. `key_index`
-    /// is the key's position among the row's fields; `viewport` bounds the list's height.
+    /// is the key's position among the row's fields; `sets` holds each `Set` site's field
+    /// places by the site's index (`CollectionPlan::set_fields`, read once at open, and
+    /// empty for a plan with no set); `viewport` bounds the list's height.
     #[inline]
     pub fn new(
         declaration: Declaration,
         window: SlotsId,
         key_index: usize,
+        sets: BTreeMap<usize, Vec<u32>>,
         viewport: f64,
         epoch: u64,
         draws: Draws,
@@ -396,6 +422,7 @@ impl OriginState {
             declaration,
             window,
             markers,
+            sets,
             key_index,
             limit: 0,
             phase: Phase::Opening,
@@ -422,6 +449,7 @@ impl OriginState {
             reading: None,
             reads: 0,
             refused_publication: false,
+            rollbacks_owed: 0,
         };
         state.set_viewport(viewport);
         state
@@ -555,8 +583,22 @@ impl OriginState {
 
     /// How many admitted edits have no outcome.
     #[inline]
-    fn waiting(&self) -> usize {
+    pub fn waiting(&self) -> usize {
         self.admitted.iter().filter(|e| !e.committed).count()
+    }
+
+    /// How many admitted edits were posted and answered without an outcome: the posted
+    /// edit, once the port could not say whether it applied.
+    #[inline]
+    pub fn unconfirmed(&self) -> usize {
+        usize::from(self.phase == Phase::Reconciling && self.posted_edit().is_some())
+    }
+
+    /// How many edits the port refused have a rollback still owed, which no turn that stood
+    /// has published.
+    #[inline]
+    pub fn rollbacks_owed(&self) -> usize {
+        self.rollbacks_owed
     }
 
     /// How many committed edits are still in the fold, waiting for a window to hold them.
@@ -686,6 +728,53 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// The code units `action` runs, in the order it runs them: its `body`, then the
+    /// argument of each write marker in it, which no table of the plan names. Whatever an
+    /// action prepares before it runs reads these. An action with no marker, every action
+    /// of an ordinary source, runs its body alone.
+    #[inline(always)]
+    pub(super) fn action_units<'a>(
+        plan: &'a Plan,
+        data: &'a D,
+        action: ActionsId,
+        body: exact_plan::Code,
+    ) -> impl Iterator<Item = &'a [u8]> + 'a {
+        let marked = D::origin_hooks()
+            .and_then(|hooks| (hooks.state)(data))
+            .and_then(|state| Some((state, &state.markers.get(&action.0)?.1)));
+        let arguments = marked.into_iter().flat_map(move |(state, sites)| {
+            (sites.iter()).map(move |&at| plan.code(state.declaration.sites[at].argument))
+        });
+        std::iter::once(plan.code(body)).chain(arguments)
+    }
+
+    /// Every `measure` in the code units `action` runs ([`Self::action_units`]), answered
+    /// before it runs. An ordinary source's action runs its body alone, so it is answered
+    /// from the body as one unit: the source's type selects this, as it selects
+    /// [`Self::eval_action`]'s capture.
+    #[inline(always)]
+    pub(super) fn measure_ahead(
+        &mut self,
+        links: &crate::geometry::GeometryLinks,
+        action: ActionsId,
+        body: exact_plan::Code,
+    ) -> crate::geometry::Measured {
+        match D::origin_hooks() {
+            Some(_) => links.ahead_units(
+                &self.plan,
+                Self::action_units(&self.plan, &self.data, action, body),
+                &mut self.kernel,
+                &self.scrolled,
+            ),
+            None => links.ahead(
+                &self.plan,
+                self.plan.code(body),
+                &mut self.kernel,
+                &self.scrolled,
+            ),
+        }
+    }
+
     fn origin(&self) -> Option<&OriginState> {
         D::origin_hooks().and_then(|hooks| (hooks.state)(&self.data))
     }
@@ -778,6 +867,11 @@ impl<D: DataSource> Runner<D> {
             debug_assert!(state.fold_holds(), "an admission keeps fold(base, edits)");
         } else {
             line = kept.journal;
+        }
+        if state.owed.is_empty() {
+            // Nothing is owed after a turn that stood: it published each refused edit's
+            // rollback, as a publication of what was owed, or wrote over it.
+            state.rollbacks_owed = 0;
         }
         let due = !state.owed.is_empty() && !state.refused_publication;
         if let Some(line) = line {

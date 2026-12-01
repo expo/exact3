@@ -34,6 +34,7 @@ fn compare(
 include!(concat!(env!("OUT_DIR"), "/generators.rs"));
 
 pub struct Reading {
+    pub fields: super::agreements::Turns,
     pub context: String,
     pub outcome: Outcome,
     /// The digest of the first differing turn's browser page.
@@ -369,6 +370,7 @@ fn judge(
     observe_columns: bool,
     stored: Option<&clamp_verdicts::Row>,
 ) -> Reading {
+    let mut fields = super::agreements::Turns::default();
     let mut evidence = clamp_verdicts::Turns::default();
     let mut first_missing = None;
     let mut first_partial = None;
@@ -403,6 +405,7 @@ fn judge(
             context = engine::context(&case).to_string();
         }
         let publication = replay.publication(&case);
+        let mut agreeing = super::agreements::Fields::default();
         let result = match &publication.frames {
             Ok(frames) => {
                 let expected = reference.get_or_insert_with(|| {
@@ -410,10 +413,11 @@ fn judge(
                     reference_boxes += case.nodes.len();
                     kernel_frames(k, &case.nodes)
                 });
-                engine::compare(&case, expected, frames, 0.)
+                engine::compare_fields(&case, expected, frames, 0., &mut agreeing)
             }
             Err(outcome) => outcome.clone(),
         };
+        fields.push(turn, agreeing);
         let recording_only = publication.observe(
             &mut evidence,
             clamp_verdicts::Source::Stored(stored),
@@ -486,6 +490,7 @@ fn judge(
         _ => false,
     };
     Reading {
+        fields,
         clamp_verdict: evidence.finish(),
         recording_comparison: recorded,
         recording_turns,
@@ -614,6 +619,36 @@ fn generated_scroll_extent_uses_the_padding_edge_origin() {
     assert_eq!(
         evaluate(&case),
         Outcome::Differs("#1 content-width expected 49 got 50".into())
+    );
+}
+
+/// A recorded scroll size agrees with every extent the browser's getter
+/// reports as the same whole pixel, a half going up. Seeds: the extents one
+/// unit outside each end of that pixel differ, and so does a frame edge one
+/// unit away.
+#[test]
+fn a_scroll_size_compares_as_the_browser_reports_it() {
+    let k = sized_kernel(20., Dimension::Points(20.), Some((50., 30.)));
+    let mut case = kernel_case(&k);
+    case.expected = kernel_frames(&k, &case.nodes);
+    for (recorded, agrees) in [
+        (49.484375, false),
+        (49.5, true),
+        (50.484375, true),
+        (50.5, false),
+    ] {
+        case.expected[0].1[4] = Some(recorded);
+        assert_eq!(evaluate(&case) == Outcome::Matched, agrees, "{recorded}");
+    }
+    assert_eq!(
+        evaluate(&case),
+        Outcome::Differs("#1 content-width expected 50.5 got 50".into())
+    );
+    case.expected[0].1[4] = Some(50.484375);
+    case.expected[0].1[2] = Some(23.015625);
+    assert_eq!(
+        evaluate(&case),
+        Outcome::Differs("#1 width expected 23.015625 got 23".into())
     );
 }
 
@@ -893,6 +928,55 @@ fn print_world_turn() {
     println!("page {:016x} {page}", super::departures::digest(&page));
 }
 
+/// The shortest paragraph that shows the integer line limit: two words in a
+/// box that holds one a line. The recording and the solver keep the first
+/// line. The pinned browser draws both, 38.40625 px, with the limit and
+/// without it; which of the two a paragraph follows is the paragraph
+/// contract's to say (`AWAITED.md`, `random/000001e6`).
+#[test]
+fn an_integer_line_limit_keeps_one_line_of_two_words() {
+    let mut style = StyleProps::default();
+    style.display = Display::Block;
+    style.width = Dimension::Points(20.);
+    style.line_clamp = 1;
+    for id in [StyleId::Display, StyleId::Width, StyleId::LineClamp] {
+        style.mask.set(id);
+    }
+    let mut k = Kernel::with_monospace();
+    k.apply(
+        0,
+        0,
+        &[
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::Text,
+            },
+            Op::SetStyle {
+                id: 1,
+                patch: Box::new(style),
+            },
+            Op::SetProp {
+                id: 1,
+                prop: PropId::Text,
+                value: "a b".into(),
+            },
+            Op::AttachRoot { id: 1 },
+        ],
+    )
+    .unwrap();
+    let mut case = kernel_case(&k);
+    case.expected = kernel_frames(&k, &case.nodes);
+    assert_eq!(
+        evaluate(&case),
+        Outcome::Unit("#1 height expected 19.200000762939453 got 19.203125".into())
+    );
+    case.nodes[0].css = case.nodes[0].css.replace(";line-clamp:1", "");
+    assert_eq!(
+        evaluate(&case),
+        Outcome::Differs("#1 height expected 19.200000762939453 got 38.40625".into())
+    );
+}
+
 #[test]
 fn standard_paragraph_clamp_matches_the_recorded_text_measurement() {
     for width in [24., 36.] {
@@ -949,4 +1033,20 @@ fn standard_paragraph_clamp_matches_the_recorded_text_measurement() {
             }
         }
     }
+}
+
+#[test]
+fn hidden_frame_keeps_its_parents_unbroken_column_origin() {
+    let draw = super::attribution::draw(
+        "hidden column origin",
+        ("multicol", 0xe4, 30, true),
+        4,
+        None,
+    );
+    let solved = engine::solved(&draw.case).unwrap();
+    let hidden = 27;
+    let recorded = draw.expected.iter().find(|row| row.0 == hidden).unwrap().1;
+    assert_eq!(&recorded[..4], &[Some(0.), Some(73.5), Some(0.), Some(0.)]);
+    assert_eq!(&solved.nodes[&hidden].0[..4], &[0., 73.5, 0., 0.]);
+    assert_eq!(&solved.nodes[&18].0[..2], &[164., 42.5]);
 }

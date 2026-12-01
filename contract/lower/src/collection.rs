@@ -537,6 +537,9 @@ impl Lowerer<'_> {
                 // @ref LLP 1083 D5 — each row is laid out in a wrapper of its own.
                 return err("lower-collection-flow", "a windowed row's root would stick only inside its own row: make a section one row, and its header `position: sticky` inside it", a.span);
             }
+            if !allowed && matches!(a.name.as_str(), "margin" | "margin-top" | "margin-bottom") {
+                return err("lower-collection-flow", format!("Give `{}` on the virtual collection flow root a fixed nonnegative number of points", a.name), a.span);
+            }
             if !allowed {
                 return err("lower-collection-flow", format!("`{}` is not supported on this virtual collection flow root; absolute/overlapping rows and alternate container layouts are not windowed", a.name), a.span);
             }

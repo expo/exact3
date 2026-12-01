@@ -1,30 +1,16 @@
 //! A navigation tab's panel. The current engine makes a panel's contents when its tab is
 //! first selected; the core mounts every node at boot, so admission refuses a plan with
 //! such a panel by `navigation.tab-panel`.
-use crate::{catalog, sites::literal_prop};
+use crate::{
+    catalog,
+    sites::{enclosing, literal_prop},
+};
 use exact_plan::{BindingKind, NodesId, Plan};
 
 fn binds(p: &Plan, n: NodesId, name: &str) -> bool {
     (p.node(n).bindings.iter())
         .map(|id| p.binding(id))
         .any(|b| b.kind == BindingKind::Prop && catalog::name(catalog::PROPS, b.id) == Some(name))
-}
-
-/// A site's enclosing node: its parent, else the parent of its arm's region.
-fn enclosing(p: &Plan, n: NodesId) -> Option<NodesId> {
-    let node = p.node(n);
-    if node.parent.is_some() {
-        return node.parent;
-    }
-    let mut arm = node.arm;
-    while let Some(a) = arm {
-        let region = p.region(p.arm(a).region);
-        if region.parent.is_some() {
-            return region.parent;
-        }
-        arm = region.arm;
-    }
-    None
 }
 
 /// The plan's tab panels: each node whose role is the literal `tabpanel` and whose

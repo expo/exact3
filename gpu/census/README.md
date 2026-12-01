@@ -69,7 +69,8 @@ A reference is the first four bytes of a SHA-256, unique within the census.
 - `parity.tsv`: a module per line: each drawn entry pair's descriptor and its readback's
   digest, marked `clear:` where both executors left the clear colour.
 - `bundles.tsv`: per game, distinct modules, module and layout pairs and the encoded Vulkan
-  manifest's bytes.
+  manifest's bytes. The same bake writes each distinct validated shader record's seal to
+  `../vulkan/baked-shaders.txt` for the executor’s safe byte-loading entry.
 - `metal-bundles.tsv`, from the Metal compiler named on its first line: per game, module
   and layout pairs, libraries (one an entry each pair holds), library bytes, the encoded
   Metal manifest's bytes, translated Metal source bytes and reflected interface bytes.
@@ -234,7 +235,7 @@ command replaces its ledgers with what it observed; review the diff:
 | Ledger | Command (`EXACT_REFRESH_SHADER_CENSUS=1 cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-census --test census <row> -- --ignored --exact`) | Where |
 |---|---|---|
 | `shaders.tsv`, `pipelines.tsv`, `layouts.tsv`, `sets.tsv` | `game_shader_bakes` (`game_shader_ledger` leaves `shaders.tsv`'s two result columns as recorded) | Linux |
-| `bundles.tsv` | `game_shader_bundles` | Linux |
+| `bundles.tsv`, `../vulkan/baked-shaders.txt` | `game_shader_bundles` | Linux |
 | `preflight.tsv`, `parity.tsv` | `game_shader_parity` | Linux, Vulkan with the validation layer |
 | `metal-bundles.tsv` | `game_shader_metal` | a Mac with Xcode |
 | `metal-preflight.tsv`, `metal-parity.tsv` | `game_shader_metal_parity` | a Mac with Xcode |

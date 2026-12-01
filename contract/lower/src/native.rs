@@ -344,7 +344,8 @@ impl Lowerer<'_> {
                 );
             }
         }
-        asm.native_props(keyed.len() as u32);
+        let at = keyed.values().last().map_or_else(Span::default, |a| a.span);
+        asm.native_props(crate::expr::members(keyed.len(), at)?);
         let written = leftovers.iter().any(|a| a.written);
         bindings.push(crate::prop_row(
             PropId::NativeViewProps,

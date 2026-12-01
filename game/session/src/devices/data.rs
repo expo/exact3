@@ -21,6 +21,10 @@ pub enum DeviceEvent {
     Pad(u32, Pad),
     /// Focus gained or lost: a loss releases everything held.
     Focus(bool),
+    /// An action a control of the host's own holds (a page's button), by name, and
+    /// whether it went down: player zero holds the action while such a control or
+    /// a control bound to it does.
+    Action(String, bool),
 }
 
 /// The pointer over view `view`: at `at` in the host's pixels, the view's top left
@@ -46,9 +50,10 @@ pub enum Pad {
 
 /// What the device rules hold, one entry each, as they last read it: what a save's
 /// resume data keeps so that a load knows it. The bindings it was made under come
-/// first, then the controls held, each pad in the order it joined before its own.
-/// Resume data written before pads were held lists none, and resumes none; data
-/// that names no bindings is read as made under the bindings it is resumed under.
+/// first, then the controls held and the actions the host's controls hold, each
+/// pad in the order it joined before its own. Resume data written before pads (or
+/// the host's controls) were held lists none, and resumes none; data that names no
+/// bindings is read as made under the bindings it is resumed under.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Held {
     /// The digest of the bindings the data was made under.
@@ -64,6 +69,9 @@ pub enum Held {
     PadButton(u32, GamepadButton),
     /// An axis of gamepad `index` away from zero, at its last raw value.
     PadAxis(u32, GamepadAxis, f32),
+    /// Player zero's action a control of the host's own holds
+    /// ([`DeviceEvent::Action`]), by name.
+    Action(String),
 }
 
 impl Held {
@@ -91,6 +99,14 @@ impl Held {
         }
     }
 
+    /// The action a control of the host's own holds, if this is one.
+    pub(super) fn action(&self) -> Option<&String> {
+        match self {
+            Held::Action(name) => Some(name),
+            _ => None,
+        }
+    }
+
     /// The pad this is of, joined or held.
     pub(super) fn pad(&self) -> Option<u32> {
         match self {
@@ -101,7 +117,7 @@ impl Held {
 
     /// The event that tells a hub this is held: a contact as begun where it was
     /// last read, since a hub opens a contact only on its down. None for a pad's
-    /// joining, which is no event.
+    /// joining and a host's control, which are no events of the hub's.
     pub(super) fn told(&self, as_read: bool) -> Option<(ConnectionId, RawEvent)> {
         Some(match self.clone() {
             Held::Key(code) => (KEYS, RawEvent::Key { code, down: true }),
@@ -113,7 +129,7 @@ impl Held {
             }
             Held::PadButton(i, button) => (pad(i), RawEvent::GamepadButton { button, down: true }),
             Held::PadAxis(i, axis, value) => (pad(i), RawEvent::GamepadAxis { axis, value }),
-            Held::Pad(..) | Held::Bindings(_) => return None,
+            Held::Pad(..) | Held::Bindings(_) | Held::Action(_) => return None,
         })
     }
 

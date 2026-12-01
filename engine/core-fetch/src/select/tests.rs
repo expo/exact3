@@ -36,6 +36,7 @@ fn a_reply_is_read_converted_and_projected_once() {
             built: 2 * k as u64 + 1,
             // Each record into the list, and each name's bytes into its string.
             copied: (k + (0..k).map(|i| format!("row {i}").len()).sum::<usize>()) as u64,
+            converted: numbers as u64,
         };
         for repeat in [false, true] {
             let selection = Selection {
@@ -46,7 +47,7 @@ fn a_reply_is_read_converted_and_projected_once() {
                 repeat,
             };
             let start = std::time::Instant::now();
-            let (value, counts) = select(&bytes, &selection);
+            let (value, counts) = select::<Converted>(&bytes, &selection);
             let elapsed = start.elapsed();
             let Some(Value::List(items)) = value else {
                 panic!("a projected list")
@@ -88,7 +89,7 @@ fn a_reply_decoded_against_the_held_list_builds_only_what_changed() {
             held,
             repeat: false,
         };
-        select(bytes, &selection)
+        select::<Converted>(bytes, &selection)
     };
     for k in [16, 128] {
         let (bytes, _) = body(k);
@@ -145,7 +146,7 @@ fn an_equal_reply_copies_nothing() {
                 held,
                 repeat: false,
             };
-            select(&bytes, &selection)
+            select::<Converted>(&bytes, &selection)
         };
         let held = decode(None).0.unwrap();
         let (equal, counts) = decode(Some(&held));
@@ -168,7 +169,7 @@ fn an_empty_record_or_list_is_built_against_a_held_value_of_another_shape() {
             held,
             repeat: false,
         };
-        select(bytes, &selection).0
+        select::<Converted>(bytes, &selection).0
     };
     let empty = Shape::Record(vec![]);
     let records = Shape::List(Box::new(empty.clone()));

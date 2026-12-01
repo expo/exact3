@@ -7,6 +7,7 @@
 use exact_plan::{Plan, TypeKind, TypesId, Value};
 use std::rc::Rc;
 
+pub mod declared;
 mod decode;
 pub mod json;
 mod parse;

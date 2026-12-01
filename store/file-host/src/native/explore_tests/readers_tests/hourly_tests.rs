@@ -8,7 +8,7 @@ const CELLS: &str = include_str!("cells.txt");
 
 /// A second cut judges at most this many images of each cell.
 const QUOTA: usize = 16;
-/// Of each first cut's cell, this many legs that hold a job run through their first job.
+/// The initial allowance of through-legs for each first-cut cell.
 const THROUGH: usize = 4;
 
 fn history(name: &str) -> History {

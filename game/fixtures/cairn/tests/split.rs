@@ -114,10 +114,10 @@ pub fn run(args: Args, end: u64) -> Vec<([u64; 4], u64)> {
 }
 
 /// The physics digest covers the compound, wedge and ball motion through
-/// the save and the end, including their angular response to contact.
+/// the save and the end, including the angular response to resting support.
 pub const PHYSICS: [(u64, u64); 2] = [
-    (SAVED_AT, 0xd9a5_4bc9_f40c_de5f),
-    (END, 0xeb45_444c_9f14_b862),
+    (SAVED_AT, 0x33c1_e490_c740_f989), // The saved poses and manifolds carry the changed contact response.
+    (END, 0x2603_9e3a_4a06_fb61), // The final digest includes motion after the changed impacts.
 ];
 
 /// The physics digest is a function of the motion alone and is pinned; the

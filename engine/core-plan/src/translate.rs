@@ -47,7 +47,7 @@ pub(super) fn first_word(rule: Lower, word: &str) -> bool {
     }
 }
 
-pub(super) fn binding<const SELECT: u8>(
+pub(super) fn binding<const SELECT: u16>(
     plan: &Plan,
     binding: &exact_plan::BindingsRow,
     rule: Lower,
@@ -72,6 +72,7 @@ pub(super) fn binding<const SELECT: u8>(
             (!plan.str(s).eq_ignore_ascii_case("password")).then_some(Binding::NoLayout)
         }
         (Lower::Property(Field::Role | Field::String(_)), Value::Str(_)) => Some(Binding::NoLayout),
+        (Lower::Metadata, _) if SELECT & crate::LISTS != 0 => Some(Binding::NoLayout),
         (Lower::Property(Field::Text), Value::Str(s)) => Some(Binding::Text(s)),
         // A literal of the column's kind, as the current engine's rule for a property
         // value takes it: a number is also a string, and an integer has no fraction.
@@ -163,7 +164,7 @@ pub(super) fn with_support(
     links: crate::Links,
 ) -> Result<Vec<u8>, String> {
     let report = inspect(p, &lookup, scan, links)?;
-    report.require_supported()?;
+    crate::require_supported::<{ u16::MAX }>(&report)?;
     if links
         .styles
         .and_then(|s| (s.paint?.prepare)(p, s.parse))
@@ -174,7 +175,7 @@ pub(super) fn with_support(
     if crate::needs_session(p, &report.used) {
         return Err("stateful format-6 plan requires a Contract session; use boot".into());
     }
-    scene::<{ u8::MAX }>(
+    scene::<{ u16::MAX }>(
         p,
         space,
         lookup,
@@ -185,7 +186,7 @@ pub(super) fn with_support(
     )
 }
 
-pub(super) fn scene<const SELECT: u8>(
+pub(super) fn scene<const SELECT: u16>(
     p: &Plan,
     space: Constraints,
     lookup: impl Fn(&str) -> Option<Lower>,
@@ -235,6 +236,14 @@ pub(super) fn scene<const SELECT: u8>(
                     })
                 }
             }
+        }
+        if SELECT & crate::LISTS != 0 && links.property_mask & crate::LISTS != 0 {
+            crate::lists::cells::rules(
+                p,
+                id,
+                links.style_column.unwrap_or(crate::StyleColumn::Web),
+                &mut rules,
+            );
         }
         let kind = match kind {
             LayoutKind::Text if text.is_none() => LayoutKind::AbsentText,

@@ -277,3 +277,26 @@ fn subnormal_squared_rotations_have_no_length() {
 fn seeded_normalizing_a_subnormal_square_is_refused() {
     assert_eq!(tiny_endpoints(Quat::normalize), Err(0x200));
 }
+
+#[test]
+fn normalization_at_the_unit_rounding_boundaries() {
+    let one = 1.0f32.to_bits();
+    let vectors = [
+        (one - 1, 1.0 / 4096.0, f32::from_bits(one - 1)),
+        (one, 0.0, 1.0),
+        (one + 1, 0.00035, 1.0),
+        (one + 2, 1.0 / 2048.0, 1.0),
+    ];
+    for (square, z, w) in vectors {
+        let q = Quat {
+            x: -0.0,
+            y: 0.0,
+            z,
+            w,
+        };
+        assert_eq!(q.dot(q).to_bits(), square);
+        let expected = quat_bits(old_quat(q));
+        assert_eq!(quat_bits(q.normalize()), expected);
+        assert_eq!(quat_bits(q) == expected, square == one || square == one + 1);
+    }
+}

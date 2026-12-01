@@ -85,6 +85,13 @@ fn write_codec(out: &mut String, row: &str, fields: &[Field], declaration: bool)
             "u8" | "u32" | "f64" => format!("r.{codec}()?"),
             "bytes8" => "{ let n = r.u8()?; r.bytes(n as usize)?.to_vec() }".into(),
             "sites32" => "read_sites(r)?".into(),
+            // A push loop, not `collect`: a new `Vec<String>` instance in this crate moves
+            // the bytes of products that read no collection.
+            "strings32" => {
+                // Each entry is at least its four-byte length: a count the bytes left
+                // cannot hold is refused before an entry is read.
+                "{ let n = r.count()?; if n > r.remaining() / 4 { return Err(PlanError::BadCount(n as u32)); } let mut v = Vec::new(); for _ in 0..n { v.push(r.string()?); } v }".into()
+            }
             "operation" => "Operation::read(r)?".into(),
             "code" => "Code { offset: r.u32()?, len: r.u32()? }".into(),
             c if c.starts_with("idx:") => format!("{}Id(r.u32()?)", pascal(&c[4..])),
@@ -112,6 +119,7 @@ fn write_codec(out: &mut String, row: &str, fields: &[Field], declaration: bool)
             "sites32" => {
                 format!("w.u32({f}.len() as u32); for site in &{f} {{ site.write_fields(w); }}")
             }
+            "strings32" => format!("w.u32({f}.len() as u32); for s in &{f} {{ w.string(s); }}"),
             "operation" => format!("w.u8({f} as u8);"),
             "code" => format!("w.u32({f}.offset); w.u32({f}.len);"),
             c if c.starts_with("idx:") => format!("w.u32({f}.0);"),

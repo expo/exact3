@@ -1,40 +1,40 @@
 obs generated-228 0 save=4c5ece90d1960b2e events=fc5601263225d31f StepReport { active_bodies: 5, manifolds: 13, points: 46, support_manifolds: 1, support_points: 4, scalar_visits: 632, changed_manifold_rows: 8, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 140, written_rows: 6, published_events: 2 }, indices: Rebuilt }
 obs generated-228 0 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
-obs generated-228 1 save=79c8a03fc2f4e93d events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 39, support_manifolds: 1, support_points: 4, scalar_visits: 610, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 119, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 1 save=076ac92edffeed16 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 39, support_manifolds: 1, support_points: 4, scalar_visits: 610, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 119, written_rows: 6, published_events: 0 }, indices: Kept }
 obs generated-228 1 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
-obs generated-228 2 save=58373c5f783fa1f4 events=612487f37e2b2feb StepReport { active_bodies: 5, manifolds: 12, points: 48, support_manifolds: 1, support_points: 4, scalar_visits: 648, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 146, written_rows: 6, published_events: 1 }, indices: Kept }
+obs generated-228 2 save=9407acee4e344cb4 events=612487f37e2b2feb StepReport { active_bodies: 5, manifolds: 12, points: 48, support_manifolds: 1, support_points: 4, scalar_visits: 648, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 146, written_rows: 6, published_events: 1 }, indices: Kept }
 obs generated-228 2 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
-obs generated-228 3 save=8d6810040890d065 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 45, support_manifolds: 1, support_points: 4, scalar_visits: 576, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 137, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 3 save=709b47477890c46a events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 45, support_manifolds: 1, support_points: 4, scalar_visits: 576, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 137, written_rows: 6, published_events: 0 }, indices: Kept }
 obs generated-228 3 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
-obs generated-228 4 save=ddf94fbd322d849e events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 42, support_manifolds: 1, support_points: 4, scalar_visits: 562, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 128, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 4 save=40feb4994617218b events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 42, support_manifolds: 1, support_points: 4, scalar_visits: 562, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 128, written_rows: 6, published_events: 0 }, indices: Kept }
 obs generated-228 4 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
-obs generated-228 5 save=fd996aeec7d360ad events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 42, support_manifolds: 1, support_points: 4, scalar_visits: 560, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 128, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 5 save=374732a09efabb2a events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 42, support_manifolds: 1, support_points: 4, scalar_visits: 560, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 128, written_rows: 6, published_events: 0 }, indices: Kept }
 obs generated-228 5 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
-obs generated-228 6 save=002c2d785b2eec87 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 36, support_manifolds: 1, support_points: 4, scalar_visits: 536, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 110, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 6 save=c5b490c264625d46 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 36, support_manifolds: 1, support_points: 4, scalar_visits: 536, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 110, written_rows: 6, published_events: 0 }, indices: Kept }
 obs generated-228 6 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
-obs generated-228 7 save=afaf2f246880996a events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 39, support_manifolds: 1, support_points: 4, scalar_visits: 549, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 119, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 7 save=70ab42eb435fa015 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 36, support_manifolds: 1, support_points: 4, scalar_visits: 536, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 110, written_rows: 6, published_events: 0 }, indices: Kept }
 obs generated-228 7 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
-obs generated-228 8 save=04462a476eb5990d events=2d0b021fa41178ec refused Invalid("quaternion")
-obs generated-228 8 writes 
-obs generated-228 9 save=28b243f92d523888 events=2d0b021fa41178ec refused Invalid("quaternion")
-obs generated-228 9 writes 
-obs generated-228 10 save=5a93e9774ba7cb7b events=2d0b021fa41178ec refused Invalid("quaternion")
-obs generated-228 10 writes 
-obs generated-228 11 save=93ec0a969bd6122e events=2d0b021fa41178ec refused Invalid("quaternion")
-obs generated-228 11 writes 
-obs generated-228 12 save=6dcf5a509e44aa81 events=2d0b021fa41178ec refused Invalid("quaternion")
-obs generated-228 12 writes 
-obs generated-228 13 save=638e75593b4ad30c events=2d0b021fa41178ec refused Invalid("quaternion")
-obs generated-228 13 writes 
-obs generated-228 14 save=2e56d5be2372bfdf events=2d0b021fa41178ec refused Invalid("quaternion")
-obs generated-228 14 writes 
-obs generated-228 15 save=e61690ab14621202 events=2d0b021fa41178ec refused Invalid("quaternion")
-obs generated-228 15 writes 
-obs generated-228 16 save=c01495b10b739345 events=2d0b021fa41178ec refused Invalid("quaternion")
-obs generated-228 16 writes 
-obs generated-228 17 save=63a5a0603352f4a0 events=2d0b021fa41178ec refused Invalid("quaternion")
-obs generated-228 17 writes 
-obs generated-228 18 save=716f987a8302f273 events=2d0b021fa41178ec refused Invalid("quaternion")
-obs generated-228 18 writes 
-obs generated-228 19 save=5bf21185ccdefc66 events=2d0b021fa41178ec refused Invalid("quaternion")
-obs generated-228 19 writes 
+obs generated-228 8 save=5e193ecf98e01a37 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 42, support_manifolds: 1, support_points: 4, scalar_visits: 560, changed_manifold_rows: 7, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 128, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 8 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
+obs generated-228 9 save=f00bfc1abd429a4b events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 45, support_manifolds: 1, support_points: 4, scalar_visits: 566, changed_manifold_rows: 6, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 137, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 9 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
+obs generated-228 10 save=4388c3beed071875 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 42, support_manifolds: 0, support_points: 0, scalar_visits: 552, changed_manifold_rows: 6, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 128, written_rows: 5, published_events: 0 }, indices: Kept }
+obs generated-228 10 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=joint 6:0
+obs generated-228 11 save=95815eb778cba024 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 42, support_manifolds: 1, support_points: 4, scalar_visits: 551, changed_manifold_rows: 6, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 128, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 11 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
+obs generated-228 12 save=53296d1b485135ac events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 39, support_manifolds: 0, support_points: 0, scalar_visits: 520, changed_manifold_rows: 6, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 119, written_rows: 5, published_events: 0 }, indices: Kept }
+obs generated-228 12 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=joint 6:0
+obs generated-228 13 save=999c0cbcc7f9d008 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 43, support_manifolds: 0, support_points: 0, scalar_visits: 576, changed_manifold_rows: 5, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 131, written_rows: 5, published_events: 0 }, indices: Kept }
+obs generated-228 13 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=joint 6:0
+obs generated-228 14 save=6e4cf878bf7b7438 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 38, support_manifolds: 1, support_points: 4, scalar_visits: 528, changed_manifold_rows: 5, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 116, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 14 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
+obs generated-228 15 save=f7a11a09fdb142f0 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 44, support_manifolds: 1, support_points: 4, scalar_visits: 552, changed_manifold_rows: 5, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 134, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 15 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
+obs generated-228 16 save=ae138d4e1c9aed3d events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 46, support_manifolds: 1, support_points: 4, scalar_visits: 600, changed_manifold_rows: 5, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 140, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 16 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
+obs generated-228 17 save=a2c44c79704f7111 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 41, support_manifolds: 0, support_points: 0, scalar_visits: 528, changed_manifold_rows: 5, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 125, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 17 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
+obs generated-228 18 save=21a901007283d941 events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 44, support_manifolds: 1, support_points: 1, scalar_visits: 552, changed_manifold_rows: 5, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 134, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 18 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0
+obs generated-228 19 save=2d6e307c30d6a67d events=2d0b021fa41178ec StepReport { active_bodies: 5, manifolds: 12, points: 44, support_manifolds: 1, support_points: 1, scalar_visits: 552, changed_manifold_rows: 5, uncertified_prescribed: 0, work: Work { active_gathers: 6, stamped_slots: 0, joint_visits: 2, constraint_rows: 134, written_rows: 6, published_events: 0 }, indices: Kept }
+obs generated-228 19 writes 1=pose 3:0 2=velocity 3:0 3=pose 4:0 4=velocity 4:0 5=pose 5:0 6=velocity 5:0 7=joint 6:0

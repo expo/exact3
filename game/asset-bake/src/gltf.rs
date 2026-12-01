@@ -10,7 +10,6 @@ use exact_game_core::data::fnv1a;
 pub struct BakedModel {
     pub record: Vec<u8>,
     pub pictures: Vec<PictureSource>,
-    pub ignored_slots: bool,
     pub clips: Vec<exact_game_clips::Clip>,
 }
 
@@ -96,7 +95,7 @@ pub(crate) fn geometry(
     path: &str,
     animated: bool,
 ) -> Result<(BakedModel, Vec<u32>)> {
-    let (materials, pictures, ignored_slots) = materials(json, path)?;
+    let (materials, pictures) = materials(json, path)?;
     let mut meshes = Vec::new();
     for mesh in json.get("meshes").list()? {
         let mut primitives = Vec::new();
@@ -291,7 +290,6 @@ pub(crate) fn geometry(
         BakedModel {
             record,
             pictures,
-            ignored_slots,
             clips: Vec::new(),
         },
         binding_nodes,
@@ -307,8 +305,8 @@ struct Primitive<'a> {
     material: usize,
 }
 
-fn materials(json: &Json, path: &str) -> Result<(Vec<Material>, Vec<PictureSource>, bool)> {
-    let (mut out, mut pictures, mut ignored) = (Vec::new(), Vec::new(), false);
+fn materials(json: &Json, path: &str) -> Result<(Vec<Material>, Vec<PictureSource>)> {
+    let (mut out, mut pictures) = (Vec::new(), Vec::new());
     let rows = json.get("materials").optional_list()?;
     if rows.len() >= 65535 {
         return Err("too many materials");
@@ -337,6 +335,8 @@ fn materials(json: &Json, path: &str) -> Result<(Vec<Material>, Vec<PictureSourc
             roughness: pbr.get("roughnessFactor").float_or(1.0)?,
             cutoff: m.get("alphaCutoff").float_or(0.5)?,
             flags,
+            normal_scale: m.get("normalTexture").get("scale").float_or(1.0)?,
+            occlusion_strength: m.get("occlusionTexture").get("strength").float_or(1.0)?,
             pictures: [[NONE, 0]; 5],
         };
         for (slot, info) in [
@@ -387,14 +387,13 @@ fn materials(json: &Json, path: &str) -> Result<(Vec<Material>, Vec<PictureSourc
                 return Err("export sampler magFilter LINEAR (9729) and minFilter LINEAR_MIPMAP_LINEAR (9987)");
             }
             material.pictures[slot] = [index as u32, wrap("wrapS")? | (wrap("wrapT")? << 2)];
-            ignored |= slot != 0;
         }
         out.push(material);
     }
     if out.is_empty() {
         return Err("model has no material or primitive");
     }
-    Ok((out, pictures, ignored))
+    Ok((out, pictures))
 }
 
 fn picture_path(path: &str, uri: &str) -> Result<String> {

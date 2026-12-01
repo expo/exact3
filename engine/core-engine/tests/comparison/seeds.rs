@@ -45,13 +45,12 @@ component App
     assert!(control.finds.contains_key("a") && control.finds.contains_key("b"));
     assert_eq!(control.controls.len(), 2, "both fields take input");
     // Start with the same observed frame in both hosts and alter only its x coordinate:
-    // a quarter unit and a whole unit off (each within the unit), two units off (which
-    // the scene's two measured texts sum to, and which differs), a pixel off, and off
-    // the grid.
+    // both neighbours of an off-grid coordinate, distinct grid points, and an off-grid core.
     assert!(control.scene.measured() >= 2);
     for (a, b, changed_text, want) in [
         (1., 1. + 0.25 / 64., false, 1),
-        (1., 1. + 1. / 64., false, 1),
+        (1. + 1. / 64., 1. + 0.25 / 64., false, 1),
+        (1., 1. + 1. / 64., false, 2),
         (1., 1. + 2. / 64., false, 2),
         (10., 11., false, 2),
         (1. + 0.5 / 64., 1. + 1.5 / 64., false, 2),
@@ -99,7 +98,7 @@ component App
     assert_eq!(left, right);
     left.last_mut().unwrap().verdict = Verdict::CommitRefused;
     let mut found = classify::Difference::default();
-    found.coordinate(|| "width".into(), 1., 1. + 1. / 64.);
+    found.coordinate(|| "width".into(), 1., 1. + 0.25 / 64.);
     let mut run = Run {
         geometry: found.geometry.clone(),
         ..Default::default()

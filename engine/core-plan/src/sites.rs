@@ -2,7 +2,24 @@
 use crate::catalog;
 use exact_core::layout_seam::LayoutKind;
 use exact_kernel::{NodeType, PropId};
-use exact_plan::{BindingKind, EventKind, Opcode, Plan, StrId};
+use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, StrId};
+
+/// A site's enclosing node: its parent, else the parent of its arm's region.
+pub(super) fn enclosing(p: &Plan, n: NodesId) -> Option<NodesId> {
+    let node = p.node(n);
+    if node.parent.is_some() {
+        return node.parent;
+    }
+    let mut arm = node.arm;
+    while let Some(a) = arm {
+        let region = p.region(p.arm(a).region);
+        if region.parent.is_some() {
+            return region.parent;
+        }
+        arm = region.arm;
+    }
+    None
+}
 
 #[derive(Copy, Clone, Default)]
 pub struct Site<'p> {
@@ -134,14 +151,25 @@ pub(super) fn clip_axes(p: &Plan, n: &exact_plan::NodesRow) -> [bool; 2] {
 
 /// The kind a node mounts as, before a text binding is read: a native button, a
 /// button box, or the kind its node type lowers to.
-pub(crate) fn layout_kind(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutKind> {
+pub(super) fn selected_layout_kind<const LISTS: bool>(
+    p: &Plan,
+    n: &exact_plan::NodesRow,
+) -> Option<LayoutKind> {
     if crate::sites::button(p, n) {
         return Some(LayoutKind::Button);
     }
     if crate::sites::button_box(p, n) {
         return Some(LayoutKind::ButtonBox);
     }
-    match crate::support::lookup(&super::ordinal("node", catalog::NODES, n.node_type.into())) {
+    let key = super::ordinal("node", catalog::NODES, n.node_type.into());
+    let rule = crate::support::lookup(&key).or_else(|| {
+        if LISTS {
+            crate::lists::lookup(&key)
+        } else {
+            None
+        }
+    });
+    match rule {
         Some(crate::support::Lower::Node(kind)) => Some(kind),
         _ => None,
     }

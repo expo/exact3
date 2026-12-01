@@ -127,6 +127,78 @@ describe('the page store interface', () => {
     }
   });
 
+  test('a persistence answer the browser holds does not hold the store, and reaches its status and its marker when it comes', async () => {
+    // The two object stores as maps. A transaction's writes reach the maps when it completes, a task after its
+    // requests; each transaction is kept with its mode and options. `closed` makes the next transaction throw.
+    const database = () => {
+      const stores = { blobs: new Map(), meta: new Map() }, transactions = [];
+      const db = { closed: false, close() {}, transaction: (store, mode, options) => {
+        if (db.closed) throw Error('the connection is closing');
+        const writes = [], tx = { store, mode, options, objectStore: () => ({
+          get(key) { const request = {}; queueMicrotask(() => { request.result = stores[store].get(key); request.onsuccess?.(); }); return request; },
+          put(value, key) { assert.equal(mode, 'readwrite', 'a write needs a read-write transaction'); writes.push([key, value]); },
+        }) };
+        transactions.push(tx);
+        setTimeout(() => { for (const [key, value] of writes) stores[store].set(key, value); tx.oncomplete(); });
+        return tx;
+      } };
+      return { db, stores, transactions, factory: { open() { const request = { result: db }; queueMicrotask(() => request.onsuccess()); return request; } } };
+    };
+    const config = { save: 'save', settings: 'settings', persist: true };
+    const within = promise => Promise.race([promise, new Promise(resolve => setTimeout(() => resolve('held'), 500))]);
+    const never = () => new Promise(() => {}), settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setTimeout(resolve)); };
+    const unhandled = []; const note = reason => unhandled.push(reason); process.on('unhandledRejection', note);
+    try {
+      {
+        // Firefox answers `persist()` only after the player answers its prompt; this answer never comes.
+        const { stores, transactions, factory } = database();
+        let asked = 0;
+        const origin = { persisted: async () => false, persist: () => { asked++; return never(); } };
+        const storage = await within(open(config, 'store', factory, origin));
+        assert.notEqual(storage, 'held', 'the store opens while the browser holds its answer');
+        assert.deepEqual(storage.status, { available: true, persistent: false, evictable: true, persistenceRequested: true });
+        await settle();
+        assert.equal(stores.meta.has('persistence-asked'), false, 'a prompt left open is not an answer');
+        assert(transactions.every(tx => tx.mode === 'readonly'));
+        await within(open(config, 'store', factory, origin));
+        assert.equal(asked, 2, 'the next opening asks again');
+      }
+      for (const [answer, persistent] of [[() => Promise.resolve(true), true], [() => Promise.resolve(false), false], [() => Promise.reject(Error('no')), false], [undefined, false]]) {
+        // Every answer, a failure and a browser with no such call included, reaches the status and writes the marker durably.
+        const { stores, transactions, factory } = database();
+        let asked = 0;
+        const origin = { persisted: async () => false, ...(answer ? { persist: () => { asked++; return answer(); } } : {}) };
+        const storage = await within(open(config, 'store', factory, origin));
+        await settle();
+        assert.deepEqual(storage.status, { available: true, persistent, evictable: !persistent, persistenceRequested: true });
+        assert.equal(stores.meta.get('persistence-asked'), true);
+        const write = transactions.filter(tx => tx.mode === 'readwrite');
+        assert.deepEqual(write.map(tx => [tx.store, tx.options]), [['meta', { durability: 'strict' }]]);
+        const later = await within(open(config, 'store', factory, origin));
+        assert.equal(asked, answer ? 1 : 0, 'an answered page does not ask again');
+        assert.equal(later.status.persistenceRequested, true);
+      }
+      {
+        // An answer that comes after the page closed its database is dropped without a rejection nobody handles.
+        let answer;
+        const { db, stores, factory } = database();
+        const storage = await within(open(config, 'store', factory, { persisted: async () => false, persist: () => new Promise(resolve => { answer = resolve; }) }));
+        db.closed = true; answer(true); await settle();
+        assert.deepEqual(storage.status, { available: true, persistent: true, evictable: false, persistenceRequested: true });
+        assert.equal(stores.meta.has('persistence-asked'), false);
+      }
+      {
+        // A page that asks for none makes no request and no write.
+        const { transactions, factory } = database();
+        const storage = await within(open({ ...config, persist: false }, 'store', factory, { persisted: async () => true, persist() { throw Error('asked'); } }));
+        await settle();
+        assert.deepEqual(storage.status, { available: true, persistent: true, evictable: false, persistenceRequested: false });
+        assert(transactions.every(tx => tx.mode === 'readonly'));
+      }
+      assert.deepEqual(unhandled, []);
+    } finally { process.off('unhandledRejection', note); }
+  });
+
   test('bad settings and saves are set aside once and leave reset reachable', async () => {
     for (const [badName, bytes] of [['settings', Uint8Array.of(0xff)], ['save', Uint8Array.of(1, 2)]]) {
       const dropped = [];

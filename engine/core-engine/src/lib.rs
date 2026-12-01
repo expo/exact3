@@ -80,10 +80,11 @@ pub struct CoreEngine<
     const DATA: bool = true,
     const EDITS: bool = true,
     const ROUTES: bool = true,
-    const SELECT: u8 = { u8::MAX },
+    const SELECT: u16 = { u16::MAX },
 > {
     plan: &'p Plan,
     viewport: Constraints,
+    viewport_points: Option<[f32; 2]>,
     /// The host's body font, which the session's roots are styled at.
     body: BodyFont,
     links: Links,
@@ -259,7 +260,7 @@ impl<'p> CoreEngine<'p> {
     }
 }
 
-impl<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+impl<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     CoreEngine<'p, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -284,7 +285,7 @@ where
         };
         let links = Links { routes, ..links };
         let admission = links.admit_linked::<DATA, SELECT>(plan)?;
-        admission.require_supported()?;
+        exact_core_plan::require_supported::<SELECT>(&admission)?;
         // The location table refuses a routes table it cannot open, as the current engine's
         // constructor does; a product without a router links neither.
         if links.routes.is_some() && plan.router.is_some() {
@@ -300,6 +301,8 @@ where
             receiver: submit::Receiver::new(epoch.clone()),
             reply_epoch: (DATA && exact_core_plan::uses_data(plan, &admission.used))
                 .then_some(epoch),
+            viewport_points: (DATA && admission.used.contains_key("resource.exactViewport"))
+                .then_some([host.viewport.width, host.viewport.height]),
             viewport: constraints(host.viewport)
                 .ok_or("use a representable viewport and body font")?,
             body: body_font(host.viewport).ok_or("use a body font on the 1/64-point grid")?,
@@ -392,7 +395,7 @@ where
 
     /// The diagnostic key for a recorded action or layout refusal.
     pub fn refusal(&self, turn: u64) -> Option<&'static str> {
-        self.reason(turn).map(refusal::Reason::key)
+        self.reason(turn).map(refusal::Reason::key::<SELECT>)
     }
 
     /// The mounted handler and its original refusal, for a host to display.
@@ -432,7 +435,7 @@ fn body_font(v: Viewport) -> Option<BodyFont> {
     BodyFont::from_points(v.font)
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8> Engine
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> Engine
     for CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -555,20 +558,34 @@ where
             return Verdict::AppRefused;
         };
         let body = body_font(viewport).expect("an admitted body font");
-        if next == self.viewport && body == self.body {
+        let points = [viewport.width, viewport.height];
+
+        if next == self.viewport
+            && body == self.body
+            && self.viewport_points.is_none_or(|old| points == old)
+        {
             return Verdict::Accepted;
         }
         if let Some(session) = &mut self.session {
-            let resized = session.resize_session(&self.sites.roots, next, body);
-            if let Err(e) = resized {
+            let resized = session.resize_sample(&self.sites.roots, next, body, points);
+            if let Err(error) = resized {
+                let exact_core_plan::ActionError::Core(e) = error else {
+                    return Verdict::AppRefused;
+                };
                 if let CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) = e
                 {
                     self.resize_refused = Some(key);
                 }
                 return Verdict::CommitRefused;
             }
+            // The host sample issues work outside an input turn. Its carrier queues are
+            // drained normally; the next action records only its own effects.
+            if DATA && self.viewport_points.is_some() {
+                self.work_events();
+            }
             self.publication.changed(false);
         }
+        self.viewport_points = self.viewport_points.map(|_| points);
         self.viewport = next;
         self.body = body;
         Verdict::Accepted
@@ -646,6 +663,7 @@ where
             .expect("kernel font column");
         inputs.measure = Some(self.measure.clone());
         inputs.body = self.body;
+        inputs.viewport_points = self.viewport_points;
         let opened = boot_linked::<DATA, SELECT>(
             self.plan,
             inputs,
@@ -722,7 +740,7 @@ where
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8> Deadlines
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> Deadlines
     for CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -749,7 +767,7 @@ where
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -928,7 +946,7 @@ where
 }
 
 #[cfg(test)]
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,

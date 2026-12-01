@@ -33,6 +33,13 @@ pub struct Edit {
 pub enum Write {
     Add(Row),
     Put(Row),
+    /// The named fields of the row with this key change and the others stay (LLP 1203.001
+    /// §3): (field number in the shape, value), ascending, distinct, never the key's field
+    /// and never empty. An absent key is refused, `KeyMissing`.
+    Set {
+        key: Key,
+        fields: Vec<(u32, Value)>,
+    },
     Remove(Key),
 }
 
@@ -50,17 +57,21 @@ pub enum EditDelivery {
     Reconcile { op: OperationId },
 }
 
-/// A reason and remedy for a refused origin operation (§3–6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A reason and remedy for a refused origin operation (§3–6). `OtherApp` is the app id and
+/// collection name the store's catalog holds where the app id is not the opener's: the rows
+/// are that app's.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OriginRefusal {
     SourceAssigned,
     IdCollision,
     Descriptor,
+    OtherApp { app: Box<str>, name: Box<str> },
     NotOpen,
     Damaged,
     RecoveryRequired,
     EditSize(usize),
     KeyPresent { index: usize },
+    KeyMissing { index: usize },
     InvalidWrite { index: usize, reason: Invalid },
     InvalidWindow(Invalid),
     Store(StoreWhy),
@@ -72,11 +83,20 @@ impl fmt::Display for OriginRefusal {
             Self::SourceAssigned => f.write_str("remove the source binding from the origin"),
             Self::IdCollision => f.write_str("choose a collection name with a distinct ID"),
             Self::Descriptor => f.write_str("open with the installed origin declaration"),
+            Self::OtherApp { app, name } => {
+                write!(
+                    f,
+                    "open as the app `{app}`, whose collection `{name}` these rows are"
+                )
+            }
             Self::NotOpen => f.write_str("open the origin before editing or reading"),
             Self::Damaged => f.write_str("preserve the rows and reopen from an intact head"),
             Self::RecoveryRequired => f.write_str("reopen and reconcile the pending operation"),
             Self::EditSize(n) => write!(f, "edit has {n} writes. Submit one to eight writes"),
             Self::KeyPresent { index } => write!(f, "key exists at write {index}. Use put"),
+            Self::KeyMissing { index } => {
+                write!(f, "no row has this key at write {index}. Use add or put")
+            }
             Self::InvalidWrite { index, reason } => write!(f, "correct write {index} ({reason:?})"),
             Self::InvalidWindow(reason) => write!(f, "correct the window cut ({reason:?})"),
             Self::Store(why) => fmt::Display::fmt(why, f),
@@ -220,7 +240,7 @@ impl<'a> OriginInterim<'a> {
     fn point(&self, write: Write) -> Result<(Vec<u8>, Option<Presented>), Invalid> {
         let row = match write {
             Write::Add(row) | Write::Put(row) => row,
-            Write::Remove(key) => {
+            Write::Set { key, .. } | Write::Remove(key) => {
                 let order = key.clone();
                 let key = self.collection.position_key(&Position { order, key })?;
                 return Ok((key, None));
@@ -264,9 +284,20 @@ impl<'a> OriginInterim<'a> {
         let mut staged = BTreeMap::new();
         for (index, write) in edit.writes.into_iter().enumerate() {
             visit(4); // validation, staged and retained lookups, staging
+            let invalid = |reason| InvalidWrite { index, reason };
             let add = matches!(&write, Write::Add(_));
-            let point = self.point(write);
-            let (key, row) = point.map_err(|reason| InvalidWrite { index, reason })?;
+            let (key, row) = match write {
+                Write::Set { key, fields } => {
+                    self.collection.check_set(&fields).map_err(invalid)?;
+                    let (key, _) = self.point(Write::Remove(key)).map_err(invalid)?;
+                    let prior = staged.get(&key);
+                    let prior = prior.map_or_else(|| self.rows.get(&key), Option::as_ref);
+                    let mut row = prior.ok_or(KeyMissing { index })?.row.clone();
+                    self.collection.merge(&mut row, fields).map_err(invalid)?;
+                    self.point(Write::Put(row)).map_err(invalid)?
+                }
+                write => self.point(write).map_err(invalid)?,
+            };
             if add {
                 let prior = staged.get(&key).map(Option::is_some);
                 if prior.unwrap_or_else(|| self.rows.contains_key(&key)) {
@@ -334,7 +365,7 @@ impl OriginPort for OriginInterim<'_> {
     }
 
     fn head(&self) -> Result<OriginHead, OriginRefusal> {
-        self.blocked.map_or_else(|| self.recovered(), Err)
+        self.blocked.clone().map_or_else(|| self.recovered(), Err)
     }
 
     fn edit(&mut self, edit: Edit) -> EditDelivery {

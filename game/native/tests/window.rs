@@ -6,6 +6,12 @@
 //! `cargo test -p exact-game-native --test window -- --ignored`.
 mod bundle;
 mod common;
+#[cfg(target_os = "linux")]
+#[path = "window/vulkan.rs"]
+mod vulkan;
+#[cfg(target_os = "linux")]
+#[path = "bundle/wharf.rs"]
+mod wharf;
 
 use common::*;
 

@@ -1387,23 +1387,27 @@ summary = "End the session, or close one of its hosts."
 description = """
 With no host, closes every host, each releasing what it holds, and ends the
 session, removing its socket and directory. With a host, closes it alone; the
-next verb aimed at it launches it fresh."""
+next verb aimed at it launches it fresh. An app with an origin collection waits
+up to 10 s for its writer to answer the edits it took. Each edit not saved as
+the session ends is a finding: refused by the writer, not confirmed by it, or
+unanswered, which the writer may still have saved as it stopped."""
 handler = "exact_session::cli::close"
 hosts = ["web", "ios"]
 engine = true
 side_effects = ["writes-files", "device"]
 progress = "none"
 cancellation = "instant"
-refusals = ["session.no-app", "session.not-running"]
-refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stood at, and the hosts that closed when another did not.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" }, "closed": { "type": "array", "items": { "type": "string" } }, "session": { "enum": ["closed", "running"] } } }'
+refusals = ["session.no-app", "session.not-running", "session.refused"]
+refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stood at, the hosts that closed when another did not, and the edits it did not save.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" }, "closed": { "type": "array", "items": { "type": "string" } }, "session": { "enum": ["closed", "running"] }, "unsaved": { "type": "integer", "minimum": 0 } } }'
 output = '''
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["closed", "session"],
+  "required": ["closed", "session", "unsaved"],
   "properties": {
     "closed": { "type": "array", "items": { "type": "string" }, "description": "The hosts it closed, each having released what it held; `engine` when the session ended." },
-    "session": { "enum": ["closed", "running"], "description": "`closed`: its socket and directory are gone, and a session verb is refused until `exact open`." }
+    "session": { "enum": ["closed", "running"], "description": "`closed`: its socket and directory are gone, and a session verb is refused until `exact open`." },
+    "unsaved": { "type": "integer", "minimum": 0, "description": "Edits the app took that its origin collection did not save as the session ended: refused, unconfirmed or unanswered; 0 for an app without one and for a host's close. Over 0 is a finding." }
   }
 }
 '''

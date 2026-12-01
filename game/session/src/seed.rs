@@ -51,8 +51,17 @@ pub enum Seed {
     StampLate,
     /// A loss of focus releases nothing.
     FocusKeepsHeld,
+    /// An action held by a host's control is pressed and released by its bound
+    /// keys as if the control held nothing.
+    ActionOwnedTwice,
+    /// What is held leaves out the actions a host's controls hold.
+    ActionsUnheld,
+    /// A resume keeps the actions the host's controls held before it.
+    ResumeKeepsActions,
     /// A pointer's half sixty-fourth rounds away from zero.
     PointerRoundsAway,
+    /// A pointer's ray is cast through the view's rows counted from the bottom.
+    RayUpsideDown,
     /// A contact is kept where it was pressed, not where it was last read.
     ContactKeepsPress,
     /// A gamepad's buttons and axes go to the keyboard's connection.

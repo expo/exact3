@@ -203,6 +203,78 @@ fn server_rows(server: &mut Server) -> Vec<Presented> {
         .collect()
 }
 
+/// The Notes shape compiled from Contract, by place: the key, then the title.
+fn compiled_notes() -> exact_plan::collection::CollectionPlan {
+    use exact_plan::collection::{Admission, CollectionPlan};
+    let source = include_str!("../../../../contract/corpus/origin-collection-set.contract");
+    let file = contract_syntax::parse(source).unwrap();
+    let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    let lowered = contract_lower::lower_with_collection_port(&checked, &analysis, None).unwrap();
+    let contract_lower::LoweredPlan::Collection(_, bytes) = lowered else {
+        panic!("the Notes screen selects a collection");
+    };
+    CollectionPlan::decode(&bytes, Admission::Open).unwrap()
+}
+
+/// The engine's own write for a save of the title on the compiled Notes shape, made by
+/// `port_write` from the point capture makes, reaches the server as a replace of the title.
+/// The door is bound with the catalog the compiled shape gives: its fields numbered by
+/// `field_number`, which are the sync catalog's numbers.
+fn the_engines_set_of_a_compiled_title_replaces_it_on_the_server<D: StoreDirectory>(
+    directory: impl Fn() -> D,
+) {
+    use exact_engine_origin::{field_number, port_write};
+    use exact_runner::runner::{Field as Captured, Point};
+    let compiled = compiled_notes();
+    let (plan, declaration) = (compiled.plan(), compiled.declaration());
+    let fields = plan.type_(declaration.shape).fields;
+    let place = |name: &str| {
+        let mut ids = fields.iter();
+        ids.position(|id| plan.str(plan.field(id).name) == name)
+            .unwrap() as u32
+    };
+    let root = root();
+    let catalog = Catalog::notes();
+    let sources = catalog.source();
+    let descriptor = catalog.descriptor(&sources);
+    let config = partition(&descriptor, 1);
+    let mut host = Host::launch(directory(), &root.path().join("a"), config);
+    let mut server = server();
+    let zero = OriginHead::default();
+    host.turn(open(), CollectionReply::Opened(Ok(zero)));
+    let added = host.edit(Write::Add(row("k", "before")), 1);
+    host.read(added, &[presented("k", "before")]);
+    host.exchange(&mut server, false, exact_sync_api::Installed::Installed);
+    assert_eq!(server_rows(&mut server), [presented("k", "before")]);
+
+    let point = Point::Set {
+        key: "k".into(),
+        fields: vec![(place("title"), Captured::Text("after".into()))],
+    };
+    let set = host.edit(port_write(APP_COLLECTION.shape, &point), 2);
+    host.read(set, &[presented("k", "after")]);
+    let replace = Intent::Replace {
+        key: b"k".to_vec(),
+        title: b"after".to_vec(),
+    };
+    assert_eq!(host.door.writes(), Some(vec![saved(1, 2, replace, None)]));
+    host.exchange(&mut server, false, exact_sync_api::Installed::Installed);
+    assert_eq!(server_rows(&mut server), [presented("k", "after")]);
+    // The compiled shape's numbers are the bound catalog's: no translation between them.
+    let numbers: Vec<u32> = (0..fields.len).map(field_number).collect();
+    let bound: Vec<u32> = descriptor.collections[0]
+        .fields
+        .iter()
+        .map(|f| f.number)
+        .collect();
+    assert_eq!(numbers, bound[..numbers.len()]);
+    assert_eq!(
+        descriptor.collections[0].primary,
+        [field_number(place("id"))]
+    );
+}
+
 fn two_doors_share_one_server<D: StoreDirectory>(directory: impl Fn() -> D) {
     use exact_sync_api::Installed::{Installed, NothingNew};
 
@@ -367,5 +439,8 @@ fn two_doors_share_one_server<D: StoreDirectory>(directory: impl Fn() -> D) {
 mod cases {
     use super::*;
 
-    directory_cases![two_doors_share_one_server];
+    directory_cases![
+        two_doors_share_one_server,
+        the_engines_set_of_a_compiled_title_replaces_it_on_the_server
+    ];
 }

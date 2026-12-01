@@ -40,3 +40,20 @@ pub(super) fn list_fixtures(app_dir: &Path) -> Result<String> {
     rows.push(row("https://list.example/search/", "search.json")?);
     Ok(serde_json::Value::Array(rows).to_string())
 }
+
+#[doc(hidden)]
+pub fn build_scroll_only_automation_seed(app: &str, source: &Path) -> Result<Product> {
+    app_product_at(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        (app, source),
+        true,
+        false,
+        None,
+        BuildAction::LinkScrollOnlyAutomationSeed,
+        None,
+    )
+}

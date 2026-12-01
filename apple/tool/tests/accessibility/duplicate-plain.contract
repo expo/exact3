@@ -1,0 +1,40 @@
+component App
+  state presses = 0
+  action press
+    presses = presses + 1
+  action reorderFilters
+    presses = 1
+  action selectTab(name: string)
+    presses = presses + 1
+  view
+    column width="100%" height="100%"
+      scroll overflow-y="scroll" width="100%" height="100%" testId="catalogue-scroll"
+        column width="100%"
+          text "Catalogue" height=44 testId="catalogue-heading"
+          scroll overflow-x="scroll" width="100%" height=48 testId="filter-scroll"
+            row width=608 height=48
+              text "Filters" width=68 height=44 testId="filter-heading"
+              for i in (presses == 0 ? [0, 1, 2, 3, 4, 5] : [5, 3, 1, 0]) key=i
+                if i == 0
+                  button press=reorderFilters width=90 height=44 testId="filter-0"
+                    text "Filter 0" testId="filter-title"
+                else
+                  button press=press width=90 height=44 testId=`filter-${i}`
+                    text `Filter ${i}`
+          for strip in range(stripCount()) key=strip
+            scroll overflow-x="scroll" width="100%" height=270 testId=`strip-${strip}`
+              row width=640 height=270
+                for slot in range(4) key=slot
+                  button press=press width=160 height=270 testId=`card-${strip}-${slot}`
+                    column width="100%"
+                      text `Card ${strip}-${slot}` height=44
+                      text `Detail ${strip}-${slot}` height=32
+                      if slot % 2 == 0
+                        text `Price ${strip}-${slot}` height=32
+      row width="100%" height=44
+        button press=selectTab("shop") width=116 height=44 testId="tab-shop"
+          text "Shop"
+        button press=selectTab("saved") width=116 height=44 testId="tab-saved"
+          text "Saved"
+        button press=selectTab("account") width=116 height=44 testId="tab-account"
+          text "Account"

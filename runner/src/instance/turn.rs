@@ -35,6 +35,8 @@ pub struct Turn {
     tabs: Option<Box<tabs::Tabs>>,
     /// It saved a list, whose index records until the commit ends.
     lists: bool,
+    /// How many runtime font lists the session had interned when the turn opened.
+    fonts: usize,
 }
 
 impl Default for Turn {
@@ -50,7 +52,21 @@ impl Default for Turn {
             next: None,
             tabs: None,
             lists: false,
+            fonts: 0,
         }
+    }
+}
+
+impl Turn {
+    /// The turn opened with `fonts` runtime font lists interned.
+    pub(crate) fn opened(mut self, fonts: usize) -> Self {
+        self.fonts = fonts;
+        self
+    }
+
+    /// How many runtime font lists were interned when the turn opened.
+    pub(crate) fn fonts(&self) -> usize {
+        self.fonts
     }
 }
 

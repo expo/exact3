@@ -51,6 +51,29 @@ of the current kernel. Removed, rebound, covered, plain and disabled targets are
 `post` returns `Queued` or `QueueFull`; `run` processes the oldest input or returns `Idle`.
 Every synchronous question drains earlier input. A refused completion commits nothing.
 
+On a native host each layout covers whole the header a route's bar shows and gives each
+modal target the viewport's block. A route is a keyed node its outlet holds, so the bar's
+title is the owning outlet's. What it covers and blocks is a function of the current tree:
+the pass finds what the tree asks for in one walk of the page (none where the page has no
+route, popover or `dialog`), sets it, and takes back what it gave before and the tree no
+longer asks for, each row of its own record one probe of an index of that ask. A route that
+says it has no bar (`navigationBar="none"`) asks for no cover: its header is the page's, as
+written, and the scroll it names starts under it. A tree the
+pass would refuse (a root made a `dialog`, whose block is its offer) is refused before the
+kernel keeps it: a one-phase commit asks of the tree the batch proposes, before it writes, and
+a staged one of its tree before it finishes, so nothing is answered again. The runner is built
+with the check, so the boot's first commit is asked too: a session whose first tree the pass
+would refuse is refused as an open, naming why. The check is asked of each modal target under
+a root the batch can change (one whose tag, role, popover or position it writes, and each node
+it places or makes a root, where it was none, with all that node holds), as the pass asks of
+every one it visits; the pass itself asks every block before it writes one, so a refusal
+leaves each block's measured size and the record as they were. A refused resize lays out
+again only where a commit stood before the refusal, and journals a failure of that. Input
+reaches no control its computed `visibility` hides, and the covered-header input cache reads
+the same facts as the bar. A session that reached a state by edits lays out, covers, blocks,
+titles and takes input as one opened in it, and a refused step is no step
+(`src/cover_tests.rs`, `src/oracle_tests.rs`).
+
 `Reply::Failed` carries `kind: FailureKind` beside its message. The closed kinds are
 `Network`, `Timeout`, `Refused`, `Status` and `Decode`. The first three map to the copied
 runner's corresponding transport failures. Status and decode faults map to its general

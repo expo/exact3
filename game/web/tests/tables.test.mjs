@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, test } from 'bun:test';
 import { assertNoDeliveryQueue, protocolOf, withoutSound } from '../build.mjs';
 import { sentences } from '../sound.mjs';
-import { assertMessagesCovered, assertMessagesRun, messageDrivers } from './messages.mjs';
+import { assertMessagesCovered, assertMessagesRun, messageDrivers, RUN_BY_A_GAME } from './messages.mjs';
 import { assertSeedsExpected, expectations, refusedAsExpected } from './seeds.mjs';
 import { seeds } from './browser.mjs';
 
@@ -47,14 +47,32 @@ describe('the protocol and its owners', () => {
     const all = JSON.parse(await readFile('game/web/messages.json', 'utf8'));
     assertMessagesCovered(all);
     const base = Object.keys(all).filter(name => !all[name]['@capability']);
-    assertMessagesRun(all, { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], development: ['development'] });
+    assertMessagesRun(all, { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], development: ['development'], devices: ['device', 'rebind'] });
     // Seeds: a second message sound owns that no page ran; the sound message run on the silent page alone.
     const chime = { ...all, chime: { id: 'integer', '@capability': 'sound' } };
-    assert.throws(() => assertMessagesRun(chime, { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], development: ['development'] }), /messages no page ran: chime/);
-    assert.throws(() => assertMessagesRun(all, { '': [...base, 'sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], development: ['development'] }), /messages no page ran: sound/);
-    assert.throws(() => assertMessagesRun(all, { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'] }), /messages no page ran: development/);
+    assert.throws(() => assertMessagesRun(chime, { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], development: ['development'], devices: ['device', 'rebind'] }), /messages no page ran: chime/);
+    assert.throws(() => assertMessagesRun(all, { '': [...base, 'sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], development: ['development'], devices: ['device', 'rebind'] }), /messages no page ran: sound/);
+    assert.throws(() => assertMessagesRun(all, { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], devices: ['device', 'rebind'] }), /messages no page ran: development/);
     // And one with no driver at all.
     assert.throws(() => assertMessagesCovered(chime, messageDrivers), /every message in messages.json must have a round-trip check/);
+  });
+  test('a capability run by the check of a game is named with that check, which runs it and holds the law', async () => {
+    const all = JSON.parse(await readFile('game/web/messages.json', 'utf8'));
+    const base = Object.keys(all).filter(name => !all[name]['@capability']);
+    const fixtures = { '': base, sound: ['sound'], bridge: ['published', 'publishedAck', 'inputTaken'], looks: ['looks'], development: ['development'] };
+    assertMessagesRun(all, fixtures, Object.keys(RUN_BY_A_GAME));
+    // Seed: the fixture check without the names of what a game's check runs.
+    assert.throws(() => assertMessagesRun(all, fixtures), /messages no page ran: device, rebind/);
+    const owners = new Set(Object.values(all).map(m => m['@capability']).filter(Boolean));
+    for (const [capability, check] of Object.entries(RUN_BY_A_GAME)) {
+      assert(owners.has(capability), `${capability} owns no message of messages.json; fix: remove it from RUN_BY_A_GAME`);
+      const source = await readFile(check, 'utf8'), names = source.match(new RegExp(`const (\\w+) = await ownedCases\\([^)]*, '${capability}'\\);`));
+      assert(names, `${check} does not run the messages ${capability} owns; fix: call ownedCases on its page`);
+      assert(source.includes(`{ ${capability}: Object.keys(${names[1]}) }`) && source.includes('assertMessagesRun('), `${check} does not hold the law for what it ran; fix: assertMessagesRun on the names it ran`);
+    }
+    // Seed: a capability named for a game's check that does not run it.
+    const unread = await readFile(RUN_BY_A_GAME.devices, 'utf8');
+    assert.equal(unread.replace("await ownedCases({ page }, messages, 'devices')", 'undefined').match(/await ownedCases\([^)]*, 'devices'\)/), null);
   });
 });
 

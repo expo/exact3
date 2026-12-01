@@ -111,6 +111,15 @@ impl OriginState {
                         old.insert(key, row.clone());
                     }
                 }
+                Step::Set(key, fields, made) => {
+                    if let Some(row) = old.get_mut(key) {
+                        copied.set(copied.get() + 1);
+                        // The fold applied this step to this same row object and kept
+                        // the row it made: the one shown, or the one a later pending
+                        // step was folded over, so that step keeps the row it made too.
+                        *row = made.merged(row, fields);
+                    }
+                }
                 Step::Remove(key) => {
                     old.remove(key);
                 }
@@ -225,6 +234,7 @@ impl<D: DataSource> Runner<D> {
                 // survives, so an earlier queued value shows again.
                 let at = state.posted_at().expect("fits");
                 let named = state.admitted.remove(at).named;
+                state.rollbacks_owed += 1;
                 writes.push(state.refold());
                 state.post_next();
                 if named.is_empty() {

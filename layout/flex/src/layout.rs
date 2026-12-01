@@ -188,7 +188,7 @@ impl Layout {
         let s = ctx.tree.style(item.node);
         let c = &self.c;
         let a = c.main;
-        let target = Target::new(item.target(s));
+        let mut target = Target::new(item.target(s));
         let extras = item.margin_sum(c, a) + i64::from(item.metrics.edges[item.axis].raw());
         let outer = extras + i64::from(target.hypothetical().raw());
         let parent = ctx.tree.style(ctx.node);
@@ -213,6 +213,7 @@ impl Layout {
         l.extras += extras + gap;
         l.hypothetical = LayoutSum::from_raw(l.hypothetical.raw() + gap + outer);
         l.bases.add(item.node, target.css.base, s);
+        target.through = l.bases.grows;
         l.auto_margins += c.sides(a).iter().filter(|&&i| item.auto[i]).count();
         self.targets.push(target);
     }

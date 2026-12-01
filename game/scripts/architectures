@@ -43,40 +43,80 @@ if [ "${1:-}" = --status-test ]; then
   exit 0
 fi
 
+usage='usage: game/scripts/architectures [--require x86_64] [--game <directory>] [--histories] <package> <drive-example>'
 require=
-if [ "${1:-}" = --require ]; then
-  [ "${2:-}" = x86_64 ] || {
-    echo 'usage: game/scripts/architectures [--require x86_64] <package> <drive-example>' >&2
-    exit 2
-  }
-  require=x86_64
-  shift 2
-fi
+game=
+histories=
+while [ "$#" -gt 2 ]; do
+  case "$1" in
+    --require)
+      [ "$2" = x86_64 ] || { echo "$usage" >&2; exit 2; }
+      require=x86_64
+      shift 2 ;;
+    # A game that is a workspace of its own: its manifest, its lock and its target directory.
+    --game)
+      game=$(CDPATH= cd -- "$2" && pwd) || { echo "$usage" >&2; exit 2; }
+      shift 2 ;;
+    # Each leg also runs the drive saved and loaded back at its start and at every pin, and started
+    # again in a process that already ran it (LLP 1183.001 A3): each must give the uninterrupted pins.
+    --histories)
+      histories='loaded restarted'
+      shift ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+# Refuses a history whose pins on a leg are not the uninterrupted ones this machine gave.
+same_history() {
+  if [ "$3" != "$native" ]; then
+    printf 'the %s history differs from the uninterrupted one on %s\nuninterrupted:\n%s\n%s:\n%s\n' "$2" "$1" "$native" "$2" "$3" >&2
+    exit 1
+  fi
+}
 if [ "$#" -ne 2 ]; then
-  echo "usage: game/scripts/architectures [--require x86_64] <package> <drive-example>" >&2
+  echo "$usage" >&2
   exit 2
 fi
 package=$1
 drive=$2
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+manifest=$root/Cargo.toml
+locked=
+proof_flags="RUSTFLAGS=${RUSTFLAGS:+$RUSTFLAGS }--cfg exact_architecture"
+if [ -n "$game" ]; then
+  manifest=$game/Cargo.toml
+  locked=--locked
+  # Its own target directory, and the flags stated here and no others: Cargo reads the encoded
+  # form before RUSTFLAGS and before any rustflags a configuration file states.
+  unset RUSTFLAGS
+  export CARGO_TARGET_DIR="$game/target" CARGO_ENCODED_RUSTFLAGS=
+  proof_flags="CARGO_ENCODED_RUSTFLAGS=--cfg$(printf '\037')exact_architecture"
+fi
 crate=$(printf '%s' "$package" | tr - _)
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/exact-architectures.XXXXXX")
 trap 'rm -rf "$temporary"' EXIT HUP INT TERM
 encoded="$temporary/drive.bin"
-CARGO_BUILD_JOBS=4 cargo run --quiet --release --manifest-path "$root/Cargo.toml" -p "$package" --example "$drive" -- write "$encoded"
-native=$(CARGO_BUILD_JOBS=4 cargo run --quiet --release --manifest-path "$root/Cargo.toml" -p "$package" --example "$drive" -- run "$encoded")
-wasm_path=$(RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg exact_architecture" CARGO_BUILD_JOBS=4 bun "$root/scripts/artifact.mjs" --name "$crate" --kind cdylib --extension wasm -- build --quiet --release --manifest-path "$root/Cargo.toml" -p "$package" --target wasm32-unknown-unknown)
+CARGO_BUILD_JOBS=4 cargo run --quiet --release $locked --manifest-path "$manifest" -p "$package" --example "$drive" -- write "$encoded"
+native=$(CARGO_BUILD_JOBS=4 cargo run --quiet --release $locked --manifest-path "$manifest" -p "$package" --example "$drive" -- run "$encoded")
+native_arch=$(uname -m)
+for history in $histories; do
+  other=$(CARGO_BUILD_JOBS=4 cargo run --quiet --release $locked --manifest-path "$manifest" -p "$package" --example "$drive" -- "$history" "$encoded")
+  same_history "$native_arch" "$history" "$other"
+done
+wasm_path=$(env "$proof_flags" CARGO_BUILD_JOBS=4 bun "$root/scripts/artifact.mjs" --name "$crate" --kind cdylib --extension wasm -- build --quiet --release $locked --manifest-path "$manifest" -p "$package" --lib --target wasm32-unknown-unknown)
 cp "$wasm_path" "$temporary/compiler.wasm"
 bun "$root/scripts/optimizer.mjs" "$temporary/compiler.wasm" "$temporary/optimized.wasm"
 
-native_arch=$(uname -m)
 ran_x86=no
 if arch -x86_64 /usr/bin/true 2>/dev/null; then
-  x86=$(CARGO_BUILD_JOBS=4 cargo run --quiet --release --manifest-path "$root/Cargo.toml" -p "$package" --example "$drive" --target x86_64-apple-darwin -- run "$encoded")
+  x86=$(CARGO_BUILD_JOBS=4 cargo run --quiet --release $locked --manifest-path "$manifest" -p "$package" --example "$drive" --target x86_64-apple-darwin -- run "$encoded")
   if ! x86_agrees "$native" "$x86"; then
     printf 'x86-64 architecture hashes differ or did not run\nnative:\n%s\nx86-64:\n%s\n' "$native" "$x86" >&2
     exit 1
   fi
+  for history in $histories; do
+    other=$(CARGO_BUILD_JOBS=4 cargo run --quiet --release $locked --manifest-path "$manifest" -p "$package" --example "$drive" --target x86_64-apple-darwin -- "$history" "$encoded")
+    same_history x86_64-apple-darwin "$history" "$other"
+  done
   ran_x86=yes
 else
   echo "x86_64-apple-darwin: unavailable on this machine; not a pass" >&2
@@ -95,10 +135,18 @@ for leg in compiler optimized; do
     echo "wasm32:\n$wasm" >&2
     exit 1
   fi
+  for history in $histories; do
+    other=$(bun "$root/scripts/architectures.mjs" "$path" "$encoded" "$history")
+    if [ "$leg" = compiler ]; then same_history wasm32 "$history" "$other"; else same_history wasm32-optimized "$history" "$other"; fi
+  done
 done
 printf '%s\n' "$native"
 summary=$(status_line "$native_arch" "$ran_x86")
 printf '%s\n' "$summary"
+if [ -n "$histories" ]; then
+  legs=${summary#architecture-status ran-and-agreed=}
+  printf 'history-status ran-and-agreed=uninterrupted,loaded,restarted on-each-of=%s\n' "${legs% did-not-run=*}"
+fi
 if [ "$require" = x86_64 ] && ! x86_ran "$summary"; then
   exit 1
 fi

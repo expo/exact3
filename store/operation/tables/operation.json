@@ -1,0 +1,52 @@
+{
+  "magic": "EXOP",
+  "header": [
+    ["magic", "magic"],
+    ["digest", "u64"],
+    ["params", "types8"],
+    ["codes", "u8"],
+    ["instructions", "u16"]
+  ],
+  "limits": {
+    "params": 8,
+    "slots": 8,
+    "instructions": 96,
+    "stack": 12,
+    "reads": 8,
+    "sets": 8,
+    "fields": 8,
+    "literal_bytes": 256,
+    "key_arity": 4
+  },
+  "scalars": {
+    "u8": "byte",
+    "u16": "little-endian",
+    "u32": "little-endian",
+    "u64": "little-endian",
+    "i64": "little-endian",
+    "bool": "0-or-1",
+    "text16": "u16-byte-length-and-utf8",
+    "types8": "u8-count-and-Type-tags",
+    "fields8": "u8-count-and-little-endian-u32-words"
+  },
+  "enums": {
+    "Type": { "Text": 1, "Int": 2, "Bool": 3 },
+    "Compare": { "Eq": 0, "Ne": 1, "Lt": 2, "Le": 3, "Gt": 4, "Ge": 5 }
+  },
+  "instructions": [
+    { "tag": 0,  "name": "Param",   "tuple": ["u8"] },
+    { "tag": 1,  "name": "Field",   "fields": [["slot", "u8"], ["field", "u32"], ["ty", "Type"]] },
+    { "tag": 2,  "name": "Text",    "tuple": ["text16"] },
+    { "tag": 3,  "name": "Int",     "tuple": ["i64"] },
+    { "tag": 4,  "name": "Bool",    "tuple": ["bool"] },
+    { "tag": 5,  "name": "Bytes" },
+    { "tag": 6,  "name": "Compare", "tuple": ["Compare"] },
+    { "tag": 7,  "name": "And" },
+    { "tag": 8,  "name": "Or" },
+    { "tag": 9,  "name": "Not" },
+    { "tag": 10, "name": "Key",     "fields": [["collection", "u16"], ["arity", "u8"], ["slot", "u8"], ["absent", "u8"]] },
+    { "tag": 11, "name": "Require", "fields": [["code", "u8"]] },
+    { "tag": 12, "name": "Set",     "fields": [["collection", "u16"], ["slot", "u8"], ["fields", "fields8"]] }
+  ],
+  "retired_instruction_tags": []
+}

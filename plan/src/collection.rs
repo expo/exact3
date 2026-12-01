@@ -21,7 +21,9 @@
 //! action's parameters and a copy of the locals at the marker. Slot, derive
 //! and status loads see the pre-turn snapshot. Arguments return a keyless
 //! record for add, the full row for put, or a string key for remove. Fields
-//! follow the declaration's order. For add, the runner takes a recorded
+//! follow the declaration's order. A set's argument is a record of the key
+//! and the fields it changes, in that order; [`CollectionPlan::set_fields`]
+//! gives their numbers in the row. For add, the runner takes a recorded
 //! 16-byte draw in execution order and inserts its lowercase hexadecimal key
 //! before folding the edit. Check and stage the points in execution order.
 //! Admit them as one edit at the accepted turn's commit point.
@@ -50,9 +52,14 @@ use crate::{
     ActionsId, BindingKind, Code, FieldsId, Opcode, Operand, Plan, PlanError, RegionKind,
     RegionsId, SlotsId, TypeKind, TypesId, EXTENDED_FORMAT_DIGEST, FORMAT_DIGEST, FORMAT_VERSION,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 include!(concat!(env!("OUT_DIR"), "/collection.rs"));
+
+/// The most fields a collection's row holds: every field a `Field`
+/// instruction addresses, whose index is a u16. The store's catalog holds
+/// more (699,040), so this limit binds.
+pub const ROW_FIELDS: usize = 1 << 16;
 
 /// A collection write and the expression that supplies its argument.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +103,9 @@ pub struct Declaration {
     pub failure: SlotsId,
     /// Write placements in compiler order.
     pub sites: Vec<WriteSite>,
+    /// For each field of the row shape, in order, the entity an `Id` field names, else
+    /// empty: the plan's types carry an id by its carrier alone.
+    pub entities: Vec<String>,
 }
 
 /// The purpose for which the caller reads an envelope.
@@ -130,6 +140,7 @@ pub enum Refusal {
     TooLarge,
     NoPort,
     ReplaceWhole,
+    SetFields,
     Declaration(PlanError),
 }
 
@@ -179,6 +190,9 @@ impl std::fmt::Display for Error {
             Refusal::TooLarge => "reduce the declaration or inner plan to fit the envelope",
             Refusal::NoPort => "select a target with a collection port",
             Refusal::ReplaceWhole => "replace the whole collection plan",
+            Refusal::SetFields => {
+                "build a set's argument as a record of the key, then one or more other fields of the row in ascending order"
+            }
             Refusal::Declaration(error) => {
                 return write!(
                     f,
@@ -208,13 +222,23 @@ pub struct CollectionPlan {
 
 impl CollectionPlan {
     /// Validate and encode a plan, retaining the normalized plan and declaration.
+    #[inline]
     pub fn from_plan(plan: Plan, declaration: Declaration) -> Result<(Self, Vec<u8>), Error> {
         let bytes = Self::encode(&plan, std::slice::from_ref(&declaration))?;
         Ok((Self { plan, declaration }, bytes))
     }
 
     /// Encode one collection around a running GUI plan.
+    #[inline]
     pub fn encode(plan: &Plan, declarations: &[Declaration]) -> Result<Vec<u8>, Error> {
+        Self::encode_with(plan, declarations, set_check())
+    }
+
+    fn encode_with(
+        plan: &Plan,
+        declarations: &[Declaration],
+        sets: SetCheck,
+    ) -> Result<Vec<u8>, Error> {
         let first = declarations.first().ok_or(PlanError::BadCount(0))?;
         if declarations.len() != 1 {
             return Err(named(&first.name, Refusal::Count));
@@ -233,7 +257,7 @@ impl CollectionPlan {
         let mut body = plan.encode();
         let at = Body::read(&body)?.check(first, RegionKind::Each as u8)?;
         plan.validate()?;
-        first.check_decoded(plan)?;
+        first.check_decoded(plan, sets)?;
         body[at] = COLLECTION_EACH;
 
         let mut block = Writer::default();
@@ -252,7 +276,12 @@ impl CollectionPlan {
     }
 
     /// Read the declaration before admitting or decoding the body.
+    #[inline]
     pub fn decode(bytes: &[u8], admission: Admission) -> Result<Self, Error> {
+        Self::decode_with(bytes, admission, set_check())
+    }
+
+    fn decode_with(bytes: &[u8], admission: Admission, sets: SetCheck) -> Result<Self, Error> {
         let mut reader = Reader::new(bytes);
         if reader.bytes(4)? != MAGIC {
             return Err(PlanError::BadMagic.into());
@@ -281,7 +310,7 @@ impl CollectionPlan {
         let mut ordinary = body.to_vec();
         ordinary[at] = RegionKind::Each as u8;
         let plan = Plan::decode(&ordinary)?;
-        declaration.check_decoded(&plan)?;
+        declaration.check_decoded(&plan, sets)?;
         Ok(Self { plan, declaration })
     }
 
@@ -294,6 +323,52 @@ impl CollectionPlan {
     /// Borrow the validated declaration.
     pub fn declaration(&self) -> &Declaration {
         &self.declaration
+    }
+
+    /// The numbers in the row, ascending, of the fields a `Set` site changes,
+    /// or `None` for another operation. Its argument builds a record of the
+    /// key, then these fields.
+    /// Admission proves the numbers and the draft's declared field types, not
+    /// the kinds of the values the argument packs, so the caller checks each
+    /// value as it checks a put's row.
+    #[inline]
+    pub fn set_fields(&self, site: &WriteSite) -> Option<Vec<u32>> {
+        (site.operation == Operation::Set)
+            .then(|| self.declaration.set_fields(&self.plan, site, &mut 0).ok())
+            .flatten()
+    }
+
+    /// The write sites admission's pass over the arguments visits. For a
+    /// counted check only.
+    #[doc(hidden)]
+    #[inline]
+    pub fn argument_site_visits(&self) -> u32 {
+        self.argument_visits().0
+    }
+
+    /// The code-pool instructions admission's pass over the arguments reads,
+    /// the set checks' among them. For a counted check only.
+    #[doc(hidden)]
+    #[inline]
+    pub fn argument_instruction_visits(&self) -> u32 {
+        self.argument_visits().1
+    }
+
+    /// The instructions one set check of `site`'s argument reads. For a
+    /// counted check only.
+    #[doc(hidden)]
+    #[inline]
+    pub fn set_check_instruction_visits(&self, site: &WriteSite) -> u32 {
+        let mut visits = 0;
+        let _ = self.declaration.set_fields(&self.plan, site, &mut visits);
+        visits
+    }
+
+    #[inline]
+    fn argument_visits(&self) -> (u32, u32) {
+        self.declaration
+            .check_arguments(&self.plan, set_check())
+            .expect("an admitted plan admits its arguments again")
     }
 }
 
@@ -334,13 +409,17 @@ impl Declaration {
         if !self.pitch.is_finite() || self.pitch <= 0.0 {
             return Err(bad(Refusal::Pitch));
         }
-        if self.sites.len() > MAX_COUNT {
+        let entity = |name: &String| name.len() > MAX_COUNT;
+        if self.sites.len() > MAX_COUNT
+            || self.entities.len() > ROW_FIELDS
+            || self.entities.iter().any(entity)
+        {
             return Err(bad(Refusal::TooLarge));
         }
         Ok(())
     }
 
-    fn check_decoded(&self, plan: &Plan) -> Result<(), Error> {
+    fn check_decoded(&self, plan: &Plan, sets: SetCheck) -> Result<(), Error> {
         let region = || named(&self.name, Refusal::Region);
         let repeat = plan.region(self.region);
         let list = plan.node(repeat.parent.ok_or_else(region)?);
@@ -395,7 +474,7 @@ impl Declaration {
             for site in action_sites {
                 let offset = site.statement_offset as usize;
                 while code.position() < offset {
-                    let (op, target) = instruction(&mut code).ok_or_else(statement)?;
+                    let (op, target) = instruction(&mut code, &mut 0).ok_or_else(statement)?;
                     if matches!(op, Opcode::Map | Opcode::Filter) {
                         callback_end = callback_end.max(target.unwrap_or(0) as usize);
                     }
@@ -403,12 +482,12 @@ impl Declaration {
                 if code.position() != offset || offset < callback_end {
                     return Err(statement());
                 }
-                let has_result = match instruction(&mut code).map(|(op, _)| op) {
+                let has_result = match instruction(&mut code, &mut 0).map(|(op, _)| op) {
                     Some(Opcode::Unit) => false,
                     Some(Opcode::None) => true,
                     _ => return Err(statement()),
                 };
-                if instruction(&mut code).map(|(op, _)| op) != Some(Opcode::Pop) {
+                if instruction(&mut code, &mut 0).map(|(op, _)| op) != Some(Opcode::Pop) {
                     return Err(statement());
                 }
                 if has_result != site.result.is_some() {
@@ -417,39 +496,7 @@ impl Declaration {
             }
         }
 
-        let argument = || named(&self.name, Refusal::Argument);
-        let mut args = HashMap::new();
-        let mut last = 0;
-        for site in &self.sites {
-            let code = site.argument;
-            if args
-                .insert(code.offset, code)
-                .is_some_and(|old| old != code)
-            {
-                return Err(argument());
-            }
-            last = last.max(code.offset);
-        }
-        let mut pool = Reader::new(&plan.code);
-        while !args.is_empty() && pool.position() <= last as usize {
-            let expected = args.remove(&(pool.position() as u32));
-            let (len, scalar) = read_unit(&mut pool).ok_or_else(argument)?;
-            if let Some(code) = expected {
-                // An empty action can be just Return. An argument leaves a value.
-                if code.len == 1 || len != code.len as usize {
-                    return Err(argument());
-                }
-                plan.check_code(code).map_err(|_| argument())?;
-                // A row argument whose value is decided as a scalar can never be a row.
-                let row = |s: &WriteSite| s.argument == code && s.operation != Operation::Remove;
-                if scalar && self.sites.iter().any(row) {
-                    return Err(argument());
-                }
-            }
-        }
-        if !args.is_empty() {
-            return Err(argument());
-        }
+        self.check_arguments(plan, sets)?;
 
         if !is_bool_slot(plan, self.pending, true)
             || !is_bool_slot(plan, self.current, false)
@@ -464,12 +511,169 @@ impl Declaration {
                 }
             }
         }
+        if self.entities.len() != plan.type_(self.shape).fields.len as usize {
+            return Err(named(&self.name, Refusal::Shape));
+        }
         Ok(())
     }
 }
 
+impl Declaration {
+    // The pass over the write sites' arguments. It returns the sites it
+    // visited and the instructions it read (the pool walk, the framing check
+    // of each argument and each distinct set argument's check: three walks),
+    // which the counted checks read; a caller that admits drops the counts.
+    fn check_arguments(&self, plan: &Plan, sets: SetCheck) -> Result<(u32, u32), Error> {
+        let (mut visits, mut instructions) = (0, 0);
+        let argument = || named(&self.name, Refusal::Argument);
+        let mut args = HashMap::new();
+        let mut last = 0;
+        for site in &self.sites {
+            visits += 1;
+            let code = site.argument;
+            if args
+                .insert(code.offset, code)
+                .is_some_and(|old| old != code)
+            {
+                return Err(argument());
+            }
+            last = last.max(code.offset);
+        }
+        // The arguments whose value is decided as a scalar.
+        let mut scalars = HashMap::new();
+        let mut pool = Reader::new(&plan.code);
+        while !args.is_empty() && pool.position() <= last as usize {
+            let expected = args.remove(&(pool.position() as u32));
+            let before = instructions;
+            let (len, scalar) = read_unit(&mut pool, &mut instructions).ok_or_else(argument)?;
+            if let Some(code) = expected {
+                // An empty action can be just Return. An argument leaves a value.
+                if code.len == 1 || len != code.len as usize {
+                    return Err(argument());
+                }
+                plan.check_code(code).map_err(|_| argument())?;
+                // The framing check walks the unit's instructions a second time.
+                instructions += instructions - before;
+                if scalar {
+                    scalars.insert(code.offset, code);
+                }
+            }
+        }
+        if !args.is_empty() {
+            return Err(argument());
+        }
+        // A set's argument is read as its draft before any other shape, once
+        // however many set sites share it: the check reads only the argument.
+        let mut drafts = HashMap::new();
+        for site in &self.sites {
+            visits += 1;
+            let code = site.argument;
+            if site.operation == Operation::Set && drafts.insert(code.offset, code).is_none() {
+                sets(self, plan, site, &mut instructions)?;
+            }
+        }
+        // A row argument whose value is decided as a scalar can never be a row.
+        for site in &self.sites {
+            visits += 1;
+            if site.operation != Operation::Remove && scalars.contains_key(&site.argument.offset) {
+                return Err(argument());
+            }
+        }
+        Ok((visits, instructions))
+    }
+}
+
+/// The check of one `Set` site's argument, handed to the shared decode and encode
+/// bodies by the public entry points. Those are inlined into their callers, so the
+/// check and what it uses are compiled only into a crate that admits a collection.
+type SetCheck = fn(&Declaration, &Plan, &WriteSite, &mut u32) -> Result<(), Error>;
+
+#[inline]
+fn set_check() -> SetCheck {
+    |declaration, plan, site, visits| declaration.set_fields(plan, site, visits).map(drop)
+}
+
+impl Declaration {
+    // A draft of the row itself holds the row's places: it changes every field
+    // after the key, which leads. Another draft names the key, then fields of
+    // the row by name and type, each after the one before it in the row; a
+    // name then identifies one field only in a row whose names are distinct.
+    #[inline]
+    fn set_fields(
+        &self,
+        plan: &Plan,
+        site: &WriteSite,
+        visits: &mut u32,
+    ) -> Result<Vec<u32>, Error> {
+        let bad = || named(&self.name, Refusal::SetFields);
+        // A site from another plan can name code outside this one.
+        let Code { offset, len } = site.argument;
+        let end = (offset as usize)
+            .checked_add(len as usize)
+            .ok_or_else(bad)?;
+        let code = plan.code.get(offset as usize..end).ok_or_else(bad)?;
+        let ty = built_record(code, visits).ok_or_else(bad)?;
+        let draft = plan
+            .types
+            .get(ty.0 as usize)
+            .filter(|ty| ty.kind == TypeKind::Record)
+            .ok_or_else(bad)?;
+        let shape = plan.type_(self.shape).fields;
+        if ty == self.shape {
+            return (self.key.0 == shape.start && shape.len > 1)
+                .then(|| (1..shape.len).collect())
+                .ok_or_else(bad);
+        }
+        let name = |id: FieldsId| plan.str(plan.field(id).name);
+        let mut names = HashSet::new();
+        if !shape.iter().all(|id| names.insert(name(id))) {
+            return Err(bad());
+        }
+        let same =
+            |a: FieldsId, b: FieldsId| plan.field(a).ty == plan.field(b).ty && name(a) == name(b);
+        let mut fields = draft.fields.iter();
+        if !fields.next().is_some_and(|first| same(first, self.key)) {
+            return Err(bad());
+        }
+        let mut rest = shape.iter();
+        let mut numbers = Vec::new();
+        for field in fields {
+            let id = rest.find(|&id| same(id, field)).ok_or_else(bad)?;
+            if id == self.key {
+                return Err(bad());
+            }
+            numbers.push(id.0 - shape.start);
+        }
+        if numbers.is_empty() {
+            return Err(bad());
+        }
+        Ok(numbers)
+    }
+}
+
+/// The record type a unit builds last: `Record` comes just before its final
+/// `Return`, and no branch or earlier `Return` passes it.
+#[inline]
+fn built_record(code: &[u8], visits: &mut u32) -> Option<TypesId> {
+    let mut reader = Reader::new(code);
+    let (mut furthest, mut returned, mut last) = (0, false, None);
+    loop {
+        let pc = reader.position();
+        let (op, target) = instruction(&mut reader, visits)?;
+        furthest = furthest.max(target.unwrap_or(0) as usize);
+        if op == Opcode::Return && pc >= furthest {
+            let (at, ty) = last?;
+            return (!returned && furthest <= at).then_some(ty);
+        }
+        returned |= op == Opcode::Return;
+        last = (op == Opcode::Record).then(|| (pc, TypesId(word(code, pc + 1))));
+    }
+}
+
 // Use the ordinary validator's generated opcode layouts to find boundaries.
-fn instruction(reader: &mut Reader<'_>) -> Option<(Opcode, Option<u32>)> {
+// `visits` counts the instructions read, for the counted checks.
+fn instruction(reader: &mut Reader<'_>, visits: &mut u32) -> Option<(Opcode, Option<u32>)> {
+    *visits += 1;
     let op = Opcode::from_wire(reader.u8().ok()?)?;
     let mut target = None;
     for operand in op.operands() {
@@ -500,13 +704,13 @@ fn instruction(reader: &mut Reader<'_>) -> Option<(Opcode, Option<u32>)> {
 /// A unit's length, and whether its value is a scalar constant decided from its last
 /// instructions: the one before its final `Return` pushes a constant, no `Return` comes
 /// earlier, and no branch lands on the final one.
-fn read_unit(reader: &mut Reader<'_>) -> Option<(usize, bool)> {
+fn read_unit(reader: &mut Reader<'_>, visits: &mut u32) -> Option<(usize, bool)> {
     let start = reader.position();
     let mut furthest_target = 0;
     let (mut last, mut returned) = (None, false);
     loop {
         let pc = reader.position() - start;
-        let (op, target) = instruction(reader)?;
+        let (op, target) = instruction(reader, visits)?;
         if let Some(target) = target {
             furthest_target = furthest_target.max(target as usize);
         }

@@ -129,7 +129,7 @@ pub(super) fn compare(
         counts.host[if class == 3 || visible { class } else { 4 }] += 1;
         counts.typed[typed] += 1;
         if let generated::Outcome::Ran(run) = outcome {
-            if let Some(detail) = run.other.or(run.summed) {
+            if let Some(detail) = run.past_detail() {
                 let detail = detail.replace('\t', " ");
                 let value = match form {
                     Literal::Text(s) => format!("{s:?}"),

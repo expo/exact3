@@ -7,6 +7,7 @@ show its reason.
 | --- | --- |
 | Insert with a generated key | `write collectionName.add(Shape(…))` with the key omitted. |
 | Store a complete row | `write collectionName.put(Shape(…))` with every field supplied. |
+| Change fields of a row | `write collectionName.set(key, field=value)` with the row's string key and each field that changes. An absent row is refused. |
 | Remove a row | `write collectionName.remove(key)` with the row's string key. |
 | Observe a write | Bind a distinct result name with `write result = …`. Read `pending(result)`, `failed(result)` or `failure(result)` in the component. |
 

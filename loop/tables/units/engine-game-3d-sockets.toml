@@ -1,4 +1,4 @@
-check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-3d --test sockets --test socket_changes --test socket_fallbacks --test socket_blended --test socket_work --test socket_bounds --test socket_mirrors -- --ignored --nocapture"
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-3d --test suite -- --ignored --nocapture sockets:: socket_changes:: socket_fallbacks:: socket_blended:: socket_work:: socket_bounds:: socket_mirrors::"
 
 gate = false
 

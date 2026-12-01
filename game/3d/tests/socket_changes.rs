@@ -1,8 +1,8 @@
+use crate::device;
+use crate::socket_scene;
 use exact_game_clips::{ClipId, Mode, Playing};
 use exact_game_core::math::Vec3;
 use exact_game_core::*;
-mod device;
-mod socket_scene;
 use socket_scene::{animation_scene, entity, Args};
 
 fn red_centre(image: &[u8]) -> [f32; 2] {

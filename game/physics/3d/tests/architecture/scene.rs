@@ -4,6 +4,8 @@ pub mod added_shapes;
 mod common;
 #[path = "../common/field.rs"]
 mod field;
+#[path = "packs.rs"]
+pub mod packs;
 #[path = "swept.rs"]
 pub mod swept;
 #[path = "../../../core/tests/shared/trace_query.rs"]
@@ -136,3 +138,6 @@ fn write_hertz(w: &mut World, hertz: f32) {
 }
 
 pub use field::earlier_save;
+
+#[path = "../../../sources/tests/terrain/continuation.rs"]
+pub mod obstacles;

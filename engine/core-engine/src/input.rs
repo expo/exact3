@@ -44,7 +44,7 @@ pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -68,8 +68,7 @@ where
                 ) =>
             {
                 let mounted = self.session.as_ref().and_then(|s| {
-                    self.numbers
-                        .target(&s.reader(), record.node, record.node_generation)
+                    s.shown_target(&self.numbers, record.node, record.node_generation)
                 });
                 if mounted.is_none() {
                     return true;
@@ -129,10 +128,7 @@ where
         accepts: impl Fn(&exact_scene::Snapshot, &Target) -> bool,
     ) -> Option<exact_core::SlotId> {
         let s = self.session.as_ref()?;
-        let reader = s.reader();
-        let id = self
-            .numbers
-            .target(&reader, target.node, target.generation)?;
+        let id = s.shown_target(&self.numbers, target.node, target.generation)?;
         if self.publication.recovering() || !accepts(&self.scene.snapshot(), &target) {
             return None;
         }
@@ -212,7 +208,7 @@ where
                 motion,
                 position,
             } => {
-                let result = self.scroll(*node, *motion);
+                let result = self.scroll(*node, *motion, writes);
                 *position = result.ok();
                 result.map_or_else(|v| v, |_| Verdict::Accepted)
             }
@@ -249,9 +245,7 @@ where
                 kind: kind @ (exact_scene::NativeEvent::Focus | exact_scene::NativeEvent::Blur),
                 ..
             } => {
-                let Some(id) =
-                    self.numbers
-                        .target(&session.reader(), target.node, target.generation)
+                let Some(id) = session.shown_target(&self.numbers, target.node, target.generation)
                 else {
                     return Verdict::Dropped;
                 };
@@ -320,7 +314,25 @@ where
         Verdict::Accepted
     }
 
-    fn scroll(&mut self, node: u32, motion: ScrollMotion) -> Result<ScrollPosition, Verdict> {
+    /// Read the retained host offset after a refused scroll without sending another input.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn probe_window_position(&self, node: u32) -> Option<ScrollPosition> {
+        let session = self.session.as_ref()?;
+        let id = self.numbers.resolve(&session.reader(), node)?;
+        let (_, maximum) = session.window_position(id)?;
+        Some(ScrollPosition {
+            offset: self.numbers.scroll_offset(id),
+            maximum,
+        })
+    }
+
+    fn scroll(
+        &mut self,
+        node: u32,
+        motion: ScrollMotion,
+        writes: &mut Vec<Write>,
+    ) -> Result<ScrollPosition, Verdict> {
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
         let reader = session.reader();
         let id = self
@@ -343,11 +355,113 @@ where
             ScrollMotion::By(by) => old + by,
             ScrollMotion::Offset(at) => at,
         };
+        if SELECT & exact_core_plan::LISTS != 0 {
+            if let Some((_, maximum)) = session.window_position(id) {
+                let at: f64 = apply(self.numbers.scroll_offset(id), maximum);
+                if !at.is_finite() {
+                    return Err(Verdict::AppRefused);
+                }
+                return self.scroll_window(id, motion, at.clamp(0., maximum), writes);
+            }
+        }
         let (offset, maximum) = self
             .numbers
             .scroll(session.core(), id, apply)
             .ok_or(Verdict::AppRefused)?;
         Ok(ScrollPosition { offset, maximum })
+    }
+
+    #[inline(never)]
+    fn scroll_window(
+        &mut self,
+        id: exact_core::SlotId,
+        motion: ScrollMotion,
+        mut offset: f64,
+        writes: &mut Vec<Write>,
+    ) -> Result<ScrollPosition, Verdict> {
+        let first_write = writes.len();
+        let mut initial = None;
+        for _ in 0..10_000 {
+            let frame = self
+                .session
+                .as_mut()
+                .unwrap()
+                .report_window(id, offset)
+                .map_err(|fault| {
+                    let diagnostic = match fault {
+                        exact_core::CoreFault::IntegerOverflow => "list.extent-range",
+                        exact_core::CoreFault::LayoutRefused(k) => k.key(),
+                        _ => "list.window-layout",
+                    };
+                    self.refused
+                        .push((self.recorded(), refusal::Reason::Named(diagnostic)));
+                    Verdict::CommitRefused
+                })?;
+            self.publication.changed(false);
+            self.numbers.remember_offset(id, frame.offset);
+            if frame.reached {
+                let kind = exact_plan::EventKind::Reachend;
+                let repeated = initial.is_some();
+                let before = initial.get_or_insert_with(|| {
+                    let session = self.session.as_ref().unwrap();
+                    let action = session.handler(id, kind).expect("edge receiver");
+                    self.plan
+                        .action(action)
+                        .writes
+                        .iter()
+                        .filter_map(|row| {
+                            let slot = self.plan.write(row).slot;
+                            Some((slot, session.slot(slot)?.clone()))
+                        })
+                        .collect::<std::collections::BTreeMap<_, _>>()
+                });
+                let verdict = self.deliver_action(id, kind, None, writes);
+                if repeated {
+                    // Several geometry reports are one host turn. Its journal
+                    // compares the pre-scroll slots with their settled values.
+                    writes.truncate(first_write);
+                    let session = self.session.as_ref().unwrap();
+                    for (&slot, old) in before.iter() {
+                        let current = session.slot(slot).expect("live root slot");
+                        if old != current {
+                            let after = journal::write(self.plan, slot, current);
+                            if after.value != journal::write(self.plan, slot, old).value {
+                                writes.push(after);
+                            }
+                        }
+                    }
+                }
+                if verdict != Verdict::Accepted {
+                    self.session.as_mut().unwrap().rearm_window_end(id);
+                    return Err(verdict);
+                }
+            }
+            let (corrected, maximum) = self
+                .session
+                .as_ref()
+                .unwrap()
+                .window_position(id)
+                .ok_or(Verdict::AppRefused)?;
+            let next = if matches!(motion, ScrollMotion::End) {
+                maximum
+            } else {
+                corrected.clamp(0., maximum)
+            };
+            // An accepted handler can invalidate measurements without moving the anchor.
+            if !frame.reached && frame.measured && next == frame.offset && maximum == frame.maximum
+            {
+                return Ok(ScrollPosition {
+                    offset: next,
+                    maximum,
+                });
+            }
+            offset = next;
+        }
+        self.refused.push((
+            self.recorded(),
+            refusal::Reason::Named("list.window-settlement"),
+        ));
+        Err(Verdict::AppRefused)
     }
 
     fn observed(&mut self, record: Observation, value: &[u8], writes: &mut Vec<Write>) -> Verdict {
@@ -383,9 +497,14 @@ where
             (Some(Observed::Navigation), Some(_)) => Verdict::Accepted,
             (Some(Observed::Scroll), Some(_)) => {
                 let offset = text.parse::<f64>().ok().filter(|n| n.is_finite());
-                offset
-                    .and_then(|n| self.scroll(record.node, ScrollMotion::Offset(n)).ok())
-                    .map_or(Verdict::Dropped, |_| Verdict::Accepted)
+                let Some(offset) = offset else {
+                    return Verdict::Dropped;
+                };
+                match self.scroll(record.node, ScrollMotion::Offset(offset), writes) {
+                    Ok(_) => Verdict::Accepted,
+                    Err(Verdict::CommitRefused) => Verdict::CommitRefused,
+                    Err(_) => Verdict::Dropped,
+                }
             }
             _ => Verdict::Dropped,
         }

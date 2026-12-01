@@ -11,24 +11,25 @@ use hashes::*;
 /// the end; then the straight run at the save, the load, and both at the end.
 ///
 /// Support impulses turn the compound and the wedge about multiple axes from
-/// the first tick. The straight run, rollback and load carry that same motion.
+/// the first tick. The straight run, rollback and load carry the bias balanced
+/// by the resting normal impulses across each saved boundary.
 pub const PINNED: [u64; 16] = [
-    0xdbf7633cc894ebc2,
-    0xdbf7633cc894ebc2,
-    0x55a57727945b71bf,
-    0x0ec6f6199f0e6d81,
-    0x0ec6f6199f0e6d81,
-    0x55a57727945b71bf,
-    0x110b3044a69b8a48,
-    0x110b3044a69b8a48,
-    0x55a57727945b71bf,
-    0xcbf7f81c63a1eac0,
-    0xcbf7f81c63a1eac0,
-    0x55a57727945b71bf,
-    0x8cb62ded6785f61e,
-    0x8cb62ded6785f61e,
-    0x55a57727945b71bf,
-    0x55a57727945b71bf,
+    0xaef59fc8aa03dabc, // Straight arrival at 201 carries the rotated compound.
+    0xaef59fc8aa03dabc, // Depth 1 corrects to the same contact state at 201.
+    0xa4ab8dd1b6b3cbe6, // Depth 1 carries the changed collisions to tick 900.
+    0x0b29908403589166, // Straight arrival at 204 carries the rotated compound.
+    0x0b29908403589166, // Depth 4 corrects to the same contact state at 204.
+    0xa4ab8dd1b6b3cbe6, // Depth 4 carries the changed collisions to tick 900.
+    0x20b3273428564ed0, // Straight arrival at 208 carries the rotated compound.
+    0x20b3273428564ed0, // Depth 8 corrects to the same contact state at 208.
+    0xa4ab8dd1b6b3cbe6, // Depth 8 carries the changed collisions to tick 900.
+    0xd093329d1b6adbb3, // Straight arrival at 215 carries the rotated compound.
+    0xd093329d1b6adbb3, // Depth 15 corrects to the same contact state at 215.
+    0xa4ab8dd1b6b3cbe6, // Depth 15 carries the changed collisions to tick 900.
+    0x83b3b297c6d81eba, // The tick-250 save includes the changed support impulses.
+    0x83b3b297c6d81eba, // The loaded boundary restores those impulses.
+    0xa4ab8dd1b6b3cbe6, // The straight run reaches the changed final state.
+    0xa4ab8dd1b6b3cbe6, // The load reproduces that final state.
 ];
 
 /// One straight run, a rollback at each depth and a save loaded mid-run: each

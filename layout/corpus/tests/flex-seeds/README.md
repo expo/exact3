@@ -4,6 +4,8 @@ Run `python3 layout/corpus/tests/flex-seeds/check.py` from the workspace. A rule
 
 The source test copies the corpus and its path dependencies into a temporary workspace and builds from the pinned lockfile offline. Each entry in `rules.toml` replaces an expression in this copy of the solver. The documents and captures are identical in both runs. Its TSV lists every selected control that matches before removal and differs afterwards, with the first differing node, edge, browser value and seeded value. Positions and sizes are in 1/64 CSS px. Scroll extents are in CSS px. A build failure, refusal, unpublished box or unchanged control supplies no witness. A control that differs before any rule is removed ends the check. The check compares the full list by name.
 
+A rule of the family `drawn` is replayed against the stored flex draws instead (`layout/corpus/README.md`): the drawn containers, the probes, the containers at the edges of the browser's arithmetic and the growing edge containers the stack path admits. Its TSV has one row for each capture, with the containers the seeded solver loses and the digest of which. `check.py drawn` runs those rules, and `check.py` without a name the others.
+
 An entry removes the rule it is named for and nothing wider. No entry maps a keyword to another keyword, drops a property, or removes every clamp: such an edit turns the controls that use the keyword or property whichever rule the solver applies to them.
 
 | Family | Where the rule can affect the reading |

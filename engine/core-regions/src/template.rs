@@ -51,7 +51,7 @@ pub struct Keyed {
 pub struct Enclosing {
     pub region: u32,
     pub value: Option<Value>,
-    pub index: usize,
+    pub index: Option<usize>,
     pub context: Context<Value>,
 }
 /// The enclosing frames as a render descends, innermost first.
@@ -174,7 +174,7 @@ impl Template {
         if p.regions.iter().any(|r| {
             !matches!(
                 (r.kind, r.arms.len),
-                (RegionKind::When, 1 | 2) | (RegionKind::Each, 1)
+                (RegionKind::When, 1 | 2) | (RegionKind::Match, 2) | (RegionKind::Each, 1)
             )
         }) {
             return Err("regions.arm-shape");
@@ -400,7 +400,7 @@ impl Forest {
         let mut frame = super::Item {
             region: Some(region),
             value: Some(&keyed.item),
-            index,
+            index: Some(index),
             outer: scope,
             context: Default::default(),
             initializing: Default::default(),
@@ -518,24 +518,18 @@ impl Forest {
                     rows.push(node);
                 }
                 Site::Branch(i) => self.regions[*i as usize]
-                    .visit(
-                        p,
-                        scope,
-                        Some(*i as u32),
-                        budget,
-                        |branch, key, frame, budget| {
-                            let at = Arm {
-                                region: *i,
-                                branch,
-                                path: &path,
-                                key: &key,
-                            };
-                            self.arm(
-                                at, p, frame, context, previous, writes, live, rows, budget, hook,
-                                chain,
-                            )
-                        },
-                    )
+                    .visit(p, scope, *i, budget, |branch, key, frame, budget| {
+                        let at = Arm {
+                            region: *i,
+                            branch,
+                            path: &path,
+                            key: &key,
+                        };
+                        self.arm(
+                            at, p, frame, context, previous, writes, live, rows, budget, hook,
+                            chain,
+                        )
+                    })
                     .map_err(|e| e.at(ReadSite::Region(*i)))?,
             }
         }

@@ -11,8 +11,8 @@ use exact_game_core::*;
 use exact_game_post::Post;
 use exact_game_render_core::Renderer;
 
-mod device;
-mod model_scene;
+use crate::device;
+use crate::model_scene;
 use model_scene::{encode, files};
 
 const GOLD: [f32; 4] = [1.0, 0.7, 0.16, 1.0];

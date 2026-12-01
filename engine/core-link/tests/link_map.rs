@@ -113,8 +113,12 @@ const PRODUCTS: [Product; 17] = [
 /// products whose plan uses it; every other product must hold none of it.
 struct Family {
     path: &'static [&'static str],
+    /// Where not empty, only the symbols that name an item called one of these: what a
+    /// path cannot name, such as the methods of one instance of a generic type.
+    named: &'static [&'static str],
     users: &'static [&'static str],
-    /// The most bytes any user may hold, where the family is bounded.
+    /// The most bytes any user may hold, where the family is bounded. A product's own
+    /// bound (`OWN`) replaces it for that product.
     bound: Option<u64>,
 }
 
@@ -132,27 +136,38 @@ const SESSIONS: &[&str] = &[
 
 const FAMILIES: &[Family] = &[
     Family {
+        path: &["exact_operation"],
+        named: &[],
+        users: &[],
+        bound: None,
+    },
+    Family {
         path: &["exact_core_plan", "translate", "first_word"],
+        named: &[],
         users: &["link"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "state", "mount"],
+        named: &[],
         users: SESSIONS,
         bound: None,
     },
     Family {
         path: &["exact_core", "layout_seam", "read_border"],
+        named: &[],
         users: &["colour"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "computed", "control_ancestors"],
+        named: &[],
         users: &["colour"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "baked", "mount_operands"],
+        named: &[],
         users: &["style", "colour"],
         bound: None,
     },
@@ -160,81 +175,97 @@ const FAMILIES: &[Family] = &[
     // column names: held only by a product whose plan sets a carried property.
     Family {
         path: &["exact_core", "scene_delta", "columns"],
+        named: &[],
         users: &["carried"],
         bound: Some(6_144),
     },
     Family {
         path: &["exact_core_plan", "paint", "tint_pair"],
+        named: &[],
         users: &["style"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "computed", "bind_border"],
+        named: &[],
         users: &["colour"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "paint", "corner_em"],
+        named: &[],
         users: &["style"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "paint", "colour_role"],
+        named: &[],
         users: &["style"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "paint", "shadows", "shadow_layers"],
+        named: &[],
         users: &["style"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "paint", "object_fit"],
+        named: &[],
         users: &["style"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "paint", "background"],
+        named: &[],
         users: &["style"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "paint", "corner_percent"],
+        named: &[],
         users: &["style"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "paint", "border"],
+        named: &[],
         users: &["colour"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "paint", "corner_points"],
+        named: &[],
         users: &["colour"],
         bound: None,
     },
     Family {
         path: &["exact_core_data"],
+        named: &[],
         users: &["source", "fetch", "send", "queued"],
         bound: Some(112_000),
     },
     Family {
         path: &["exact_core_data", "lower"],
+        named: &[],
         users: &["source", "fetch", "send", "queued"],
         bound: Some(32_768),
     },
     Family {
         path: &["exact_core_plan", "state", "data"],
+        named: &[],
         users: &["source", "fetch", "send", "queued"],
         bound: Some(24_576),
     },
     Family {
         path: &["exact_core_data", "mutations", "host_call"],
+        named: &[],
         users: &["send"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "state", "scheduled"],
+        named: &[],
         users: &["queued"],
         bound: None,
     },
@@ -243,18 +274,34 @@ const FAMILIES: &[Family] = &[
     // first differing element.
     Family {
         path: &["exact_core_fetch"],
+        named: &[],
         users: &["fetch", "queued"],
         bound: Some(61_304 + 1_384),
     },
+    // The bound entry and what only it instantiates: the reader that hands each selected
+    // number over as its lexeme, the reader of a GraphQL reply's errors pass after it,
+    // which converts no number, and the conformance of a value so read. No product's plan
+    // binds a source to a collection yet, so every product, `fetch` and `queued` among
+    // them, holds none of it; a product binding a source to a collection becomes its
+    // first user.
+    Family {
+        path: &["exact_core_fetch"],
+        named: &["decode_bound", "Spelled", "Checked", "conforms_spelled"],
+        users: &[],
+        bound: None,
+    },
     Family {
         path: &["exact_core_http"],
+        named: &[],
         users: &["fetch", "queued"],
         bound: Some(16_000),
     },
     // One layout path (LLP 1190 C4): every product whose plan has a node holds the driver,
-    // the solvers' job and block flow without its inline phase. The bounds are the
-    // measured maxima on Linux, the grid product's (82,279 and 199,121 B in a product
-    // without a second solver). The driver makes a native button's captions boxes when
+    // the solvers' job and block flow without its inline phase. The driver's and block
+    // flow's bounds are the measured maxima on Linux, the grid product's (82,279 B of
+    // driver in a product without a second solver); the job is bounded product by
+    // product (`OWN`), and a product with no bound of its own is held to the largest,
+    // the flex product's. The driver makes a native button's captions boxes when
     // it goes, keeps their order, and restores a rolled-back turn's shared styles and
     // captions; the job gives back a revalidation's answers when it is refused part-way.
     // Of the job, 2,035 B in a product without a second solver are right-to-left block
@@ -265,39 +312,50 @@ const FAMILIES: &[Family] = &[
     // as they mount, restyle and unmount.
     Family {
         path: &["exact_core_layout"],
+        named: &[],
         users: ALL,
         bound: Some(88_866),
     },
     Family {
         path: &["exact_layout"],
+        named: &[],
         users: ALL,
-        bound: Some(202_512),
+        bound: Some(222_188),
     },
     Family {
         path: &["exact_layout_block"],
+        named: &[],
         users: ALL,
         bound: Some(48_796),
     },
+    // Of the flex solver, 9,683 B over 57,500 are its resumed column (LLP 1186): the
+    // proof that each row's offer is independent of the others, the saved run it starts
+    // again from at the first changed row, and the rows after it shifted until their
+    // offsets agree.
     Family {
         path: &["exact_layout_flex"],
+        named: &[],
         users: &["flex"],
-        bound: Some(66_445),
+        bound: Some(67_183),
     },
     // No product links the solvers' inline phase or the text engine: every core text
     // reaches the solvers as a measured leaf, which asks the host. Of the unit crate a
     // grid holds the one function its tracks divide by.
     Family {
         path: &["exact_layout_unit"],
+        named: &[],
         users: &["grid"],
         bound: Some(580),
     },
     Family {
         path: &["exact_text"],
+        named: &[],
         users: &[],
         bound: None,
     },
     Family {
         path: &["exact_text_tables"],
+        named: &[],
         users: &[],
         bound: None,
     },
@@ -305,91 +363,180 @@ const FAMILIES: &[Family] = &[
     // frame: each is linked where a display form or a button box names it.
     Family {
         path: &["exact_layout_grid"],
+        named: &[],
         users: &["grid"],
         bound: Some(136_485),
     },
     Family {
         path: &["exact_layout_block", "button"],
+        named: &[],
         users: BUTTONS,
         bound: None,
     },
     Family {
         path: &["exact_runner"],
+        named: &[],
         users: &[],
         bound: None,
     },
     Family {
         path: &["exact_kernel", "style"],
+        named: &[],
         users: &[],
         bound: None,
     },
     Family {
         path: &["exact_kernel", "generated"],
+        named: &[],
         users: &["scroll"],
         bound: None,
     },
     Family {
         path: &["exact_color"],
+        named: &[],
         users: &[],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "sites", "clip_axes"],
+        named: &[],
         users: &["scroll"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "computed", "parse"],
+        named: &[],
         users: &[],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "computed", "bind_style"],
+        named: &[],
         users: &["colour"],
         bound: None,
     },
     // Kept rows serve a keyed region; a plan whose only region is conditional links none.
     Family {
         path: &["exact_core_plan", "state", "rows"],
+        named: &[],
         users: &["keyed"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "regions"],
+        named: &[],
         users: &["branch", "keyed"],
         bound: None,
     },
     Family {
         path: &["exact_core_regions", "template", "interval"],
+        named: &[],
         users: &["branch", "keyed"],
         bound: None,
     },
     Family {
         path: &["exact_core_route"],
+        named: &[],
         users: &[],
         bound: None,
     },
     Family {
         path: &["exact_core_eval", "run"],
+        named: &[],
         users: SESSIONS,
         bound: None,
     },
     Family {
         path: &["exact_core_eval"],
+        named: &[],
         users: ALL,
         bound: None,
     },
     Family {
         path: &["exact_core"],
+        named: &[],
         users: ALL,
         bound: None,
     },
     Family {
         path: &["exact_core_plan"],
+        named: &[],
         users: ALL,
         bound: None,
     },
 ];
+
+/// A product's own bound on a family: its reading on Linux, with no margin, so that
+/// one more function of the family in that product is refused. Fifteen products hold
+/// the same solvers' interface; the flex product holds beside it what its resumed
+/// column saves and rebuilds, and the grid product its solver's instances. Of the
+/// 204,118 B, 9,502 are what two rules cost a product since it read 194,616 B:
+///
+/// - 719 B, the interner keyed by the hash a value is offered under (LLP 1186). A
+///   block's lines are hashed as they are written and interned under that hash, so
+///   publishing them hashes nothing again; the one table also interns the constraint
+///   spaces every product asks its questions in, which a product without a paragraph
+///   holds. The line record, its glyphless intervals, its soft hyphen and its hash
+///   are named only by the inline phase, and no product holds a byte of them.
+/// - 8,783 B, the job's part of a column that resumes at its first changed child
+///   (LLP 1186): the chain of accepted runs a boundary is checked against up to a
+///   live root, the answers a turn's isolated revalidations gave, and children that
+///   know their place in their parent. A product whose plan edits a box reaches
+///   them. The bookmarks a resuming solver keeps are a table made where one is kept:
+///   with the saved placements and the lists rebuilt from them they are 16,286 B of
+///   the flex product's 18,070 B over the others, and no other product holds them.
+const OWN: &[(&[&str], &str, u64)] = &[
+    (&["exact_layout"], "state", 204_118),
+    (&["exact_layout"], "calls", 204_118),
+    (&["exact_layout"], "style", 204_118),
+    (&["exact_layout"], "colour", 204_118),
+    (&["exact_layout"], "scroll", 204_118),
+    (&["exact_layout"], "link", 204_118),
+    (&["exact_layout"], "flex", 222_188),
+    (&["exact_layout"], "field", 204_118),
+    (&["exact_layout"], "source", 204_118),
+    (&["exact_layout"], "fetch", 204_118),
+    (&["exact_layout"], "branch", 204_118),
+    (&["exact_layout"], "keyed", 204_118),
+    (&["exact_layout"], "grid", 207_555),
+    (&["exact_layout"], "send", 204_118),
+    (&["exact_layout"], "queued", 204_118),
+    (&["exact_layout"], "textgrid", 204_118),
+    (&["exact_layout"], "carried", 204_118),
+];
+
+impl Family {
+    /// Whether a kept section is the family's.
+    fn holds(&self, s: &Section) -> bool {
+        s.of(self.path) && (self.named.is_empty() || self.named.iter().any(|n| s.names_item(n)))
+    }
+
+    /// The family as a refusal names it.
+    fn label(&self) -> String {
+        let path = self.path.join("::");
+        if self.named.is_empty() {
+            path
+        } else {
+            format!("{path} naming {}", self.named.join(", "))
+        }
+    }
+
+    fn bytes(&self, map: &Map) -> u64 {
+        map.sections
+            .iter()
+            .filter(|s| self.holds(s))
+            .map(|s| s.size)
+            .sum()
+    }
+}
+
+/// The bound a product is held to on a family: its own, or else the family's.
+fn bound(name: &str, family: &Family) -> Option<u64> {
+    let own = OWN
+        .iter()
+        .find(|(path, product, _)| *path == family.path && *product == name);
+    own.map(|&(_, _, bytes)| bytes).or(family.bound)
+}
 
 /// Bytes of one product, by crate (first path segment) and by kept section.
 #[derive(Default)]
@@ -424,6 +571,18 @@ impl Section {
         let id = format!("{}{krate}", krate.len());
         let name = self.name.split(".llvm.").next().unwrap_or(&self.name);
         name.strip_suffix(&id).unwrap_or(name).contains(&id)
+    }
+}
+
+impl Section {
+    /// Whether the symbol names an item called `id`: a v0 name spells an identifier as
+    /// its length and its bytes, after a tag letter or an underscore, never a digit.
+    fn names_item(&self, id: &str) -> bool {
+        let spelled = format!("{}{id}", id.len());
+        let after_digit = |at: usize| at > 0 && self.name.as_bytes()[at - 1].is_ascii_digit();
+        self.name
+            .match_indices(&spelled)
+            .any(|(at, _)| !after_digit(at))
     }
 }
 
@@ -715,10 +874,10 @@ fn refusals(name: &str, map: &Map) -> Vec<String> {
         ));
     }
     for f in FAMILIES {
-        let bytes = map.family(f.path);
+        let bytes = f.bytes(map);
         let used = f.users.contains(&name);
         if bytes > 0 && !used {
-            let mut held: Vec<_> = map.held(f.path).collect();
+            let mut held: Vec<_> = map.sections.iter().filter(|s| f.holds(s)).collect();
             held.sort_by_key(|s| std::cmp::Reverse(s.size));
             let largest: Vec<_> = held
                 .iter()
@@ -727,16 +886,14 @@ fn refusals(name: &str, map: &Map) -> Vec<String> {
                 .collect();
             out.push(format!(
                 "{name} holds {} ({bytes} B): {largest:#?}",
-                f.path.join("::")
+                f.label()
             ));
         } else if bytes == 0 && used {
-            out.push(format!("{name} lacks {}", f.path.join("::")));
-        } else if f.bound.is_some_and(|b| bytes > b) {
+            out.push(format!("{name} lacks {}", f.label()));
+        } else if let Some(bound) = bound(name, f).filter(|&b| bytes > b) {
             out.push(format!(
-                "{name} holds {} B of {}, over its bound {} B",
-                bytes,
-                f.path.join("::"),
-                f.bound.unwrap()
+                "{name} holds {bytes} B of {}, over its bound {bound} B",
+                f.label()
             ));
         }
     }
@@ -751,7 +908,7 @@ fn report(name: &str, map: &Map) {
     }
     println!("{line}");
     for f in FAMILIES {
-        println!("  {} {}", f.path.join("::"), map.family(f.path));
+        println!("  {} {}", f.label(), f.bytes(map));
     }
 }
 
@@ -922,6 +1079,27 @@ fn the_conditional_product_with_kept_rows_is_refused() {
     );
 }
 
+/// The state product with one function of the solvers' interface its plan does not
+/// use, the hash of a block's lines. No family names it: the product's own bound on
+/// the interface refuses it, and nothing else does. The seed's bytes lie under the
+/// interface's shared bound, so that bound alone would pass it.
+#[test]
+#[ignore = "builds a release product; the hourly row runs it"]
+fn the_state_product_with_an_unused_layout_function_is_refused() {
+    let map = product("seed_state_lines", &plan(PRODUCTS[0].contract).encode());
+    report("seeded state", &map);
+    let refused = refusals("state", &map);
+    assert_eq!(refused.len(), 1, "{refused:#?}");
+    let bytes = map.family(&["exact_layout"]);
+    assert_eq!(
+        refused[0],
+        format!("state holds {bytes} B of exact_layout, over its bound 204118 B")
+    );
+    let interface = FAMILIES.iter().find(|f| f.path == ["exact_layout"]);
+    let shared = interface.and_then(|f| f.bound).unwrap();
+    assert!(bytes <= shared, "{bytes} B over the shared {shared} B");
+}
+
 /// The state product with the scroll view's clip lowering linked in: the same
 /// check must refuse it by the family's name.
 #[test]
@@ -1036,7 +1214,10 @@ fn a_family_over_its_bound_is_refused() {
     };
     for (product, path, bytes) in [
         ("style", "exact_core_layout", 88_866),
-        ("style", "exact_layout", 202_512),
+        ("style", "exact_layout", 204_118),
+        ("flex", "exact_layout", 222_188),
+        ("grid", "exact_layout", 207_555),
+        ("flex", "exact_layout_flex", 67_183),
         ("style", "exact_layout_block", 48_796),
         ("source", "exact_core_data", 112_000),
         ("source", "exact_core_data::lower", 32_768),
@@ -1055,6 +1236,47 @@ fn a_family_over_its_bound_is_refused() {
                 .any(|r| r.contains(&format!("B of {path}, over its bound"))),
             "{refused:#?}"
         );
+    }
+}
+
+/// Seed: the bound path's family over symbols the fetch crate emits. A list holding one
+/// method of the reader that hands numbers over as lexemes, one of its errors pass's
+/// reader and the bound entry is refused in every product by all three; a list holding
+/// only the converting reader's methods, which `decode` links, is refused by it in none.
+#[test]
+fn the_bound_path_is_found_by_name_and_not_in_the_converting_reader() {
+    let family = FAMILIES.iter().find(|f| !f.named.is_empty()).unwrap();
+    let reader = "NvMNtCs7gHiJIBzqyS_16exact_core_fetch6selectINtB2_6ReaderNtNtB2_5bound";
+    let section = |name: String| Section {
+        path: symbol_path(&name).unwrap(),
+        object: "exact_core_fetch".into(),
+        name: format!(".text._R{name}"),
+        size: 1,
+    };
+    let spelled = [
+        format!("{reader}7SpelledE4skipB4_"),
+        format!("{reader}7CheckedE11errors_onlyB4_"),
+        "NvCs7gHiJIBzqyS_16exact_core_fetch12decode_bound".to_owned(),
+    ];
+    let converted = ["4skip", "4push", "6number"].map(|m| format!("{reader}9ConvertedE{m}B4_"));
+    let by_family = |name: &str, symbols: &[String]| {
+        let map = Map {
+            total: symbols.len() as u64,
+            sections: symbols.iter().cloned().map(section).collect(),
+        };
+        let held = format!("{name} holds {} ", family.label());
+        let refused = refusals(name, &map);
+        refused
+            .into_iter()
+            .filter(|r| r.starts_with(&held))
+            .collect::<Vec<_>>()
+    };
+    for name in ALL {
+        let refused = by_family(name, &spelled);
+        assert_eq!(refused.len(), 1, "{name}: {refused:#?}");
+        assert!(refused[0].contains("(3 B)"), "{name}: {refused:#?}");
+        let refused = by_family(name, &converted);
+        assert!(refused.is_empty(), "{name}: {refused:#?}");
     }
 }
 
@@ -1095,9 +1317,87 @@ fn the_source_and_router_free_engine_product_links_neither_family() {
         "static Hello holds evaluator state destruction"
     );
     assert!(held(&hello).is_empty(), "{:#?}", held(&hello));
+    for step in [
+        "resource",
+        "load_resource",
+        "pending_resource",
+        "failed_resource",
+        "failure_resource",
+        "refresh",
+        "mutation",
+        "send",
+        "pending_mutation",
+        "failed_mutation",
+        "failure_mutation",
+    ] {
+        assert_eq!(
+            hello.family(&["exact_core_eval", "op", step]),
+            0,
+            "hello holds {step}"
+        );
+    }
     let source = std::fs::read_to_string(workspace().join("apps/hello/app.contract")).unwrap();
     let steps = call_steps::refusals("engine hello", &plan(&source), |s| step_held(&hello, s));
     assert!(steps.is_empty(), "{steps:#?}");
+    let fetch = PRODUCTS.iter().find(|p| p.name == "fetch").unwrap();
+    let requesting = product("product_fetch", &plan(fetch.contract).encode());
+    assert!(requesting.family(&["exact_core_eval", "op", "load_resource"]) > 0);
+    let member_bytes = |map: &Map| -> u64 {
+        map.sections
+            .iter()
+            .filter(|section| {
+                section.of(&["exact_core_data", "members"])
+                    || section.name.contains("15exact_core_data7members")
+            })
+            .map(|section| section.size)
+            .sum()
+    };
+    let generation_bytes = |map: &Map| -> u64 {
+        map.sections
+            .iter()
+            .filter(|s| s.name.contains("12order_mounts"))
+            .map(|s| s.size)
+            .sum()
+    };
+    assert_eq!(generation_bytes(&hello), 0);
+    let members = member_bytes(&requesting);
+    println!("requesting product member code and destruction {members} B");
+    assert_eq!(
+        members, 0,
+        "a scalar product links member reconciliation or its destruction"
+    );
+    for family in [
+        &["exact_core_fetch", "failure"][..],
+        &["exact_core_data", "viewport"][..],
+    ] {
+        assert_eq!(
+            requesting.family(family),
+            0,
+            "scalar fetch selected {family:?}"
+        );
+    }
+    for family in &families[..4] {
+        let bytes = requesting.family(family);
+        println!("requesting product {} {bytes} B", family.join("::"));
+        assert!(bytes > 0, "fetch lacks {}", family.join("::"));
+    }
+    let source = PRODUCTS.iter().find(|p| p.name == "source").unwrap();
+    let forced = product("seed_source_fetch", &plan(source.contract).encode());
+    for (name, bytes) in [
+        ("member requests", member_bytes(&forced)),
+        ("subtree generations", generation_bytes(&forced)),
+        (
+            "viewport projection",
+            forced.family(&["exact_core_data", "viewport"]),
+        ),
+        (
+            "failure diagnostics",
+            forced.family(&["exact_core_fetch", "failure"]),
+        ),
+    ] {
+        println!("seeded {name} {bytes} B");
+        assert!(bytes > 0, "the seed lacks {name}");
+    }
     let seeded = product_in("exact-core-engine", "seed_adapter_hello_data", &[]);
     report("seeded engine hello", &seeded);
     let refused = held(&seeded);
@@ -1156,45 +1456,5 @@ fn an_unused_stateful_mount_is_refused() {
     );
 }
 
-/// Count both projections through the engine entry. Adding the style links to Hello
-/// must make the very same checks refuse every added family.
-#[test]
-#[ignore = "links release engine products"]
-fn an_engine_links_only_the_fields_its_plan_selects() {
-    let style_fields: &[&[&str]] = &[
-        &["exact_core_engine", "border", "paint"],
-        &["exact_core", "layout_seam", "read_border"],
-        &["exact_core_plan", "computed", "control_ancestors"],
-        &["exact_core_plan", "baked", "mount_operands"],
-    ];
-    let words = &["exact_core_plan", "translate", "first_word"][..];
-    let mismatches = |map: &Map, styled: bool| {
-        style_fields
-            .iter()
-            .map(|&path| (path, styled))
-            .chain([(words, false)])
-            .filter_map(|(path, needed)| {
-                let bytes = map.family(path);
-                ((bytes != 0) != needed).then_some((path, bytes))
-            })
-            .collect::<Vec<_>>()
-    };
-    for (name, styled, routed) in [
-        ("adapter_hello", false, false),
-        ("adapter_colour", true, false),
-        ("adapter_route", false, true),
-    ] {
-        let map = product_in("exact-core-engine", name, &[]);
-        let failed = mismatches(&map, styled);
-        assert!(failed.is_empty(), "{name}: {failed:?}");
-        assert_eq!(
-            map.family(&["exact_location", "declared"]) != 0,
-            routed,
-            "{name}"
-        );
-        assert_eq!(column_types(&map), 0, "{name}");
-    }
-    let seed = product_in("exact-core-engine", "seed_adapter_hello_styles", &[]);
-    let failed = mismatches(&seed, false);
-    assert_eq!(failed.len(), style_fields.len() + 1, "Hello: {failed:?}");
-}
+#[path = "link_map/engine.rs"]
+mod engine;

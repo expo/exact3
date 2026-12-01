@@ -265,3 +265,18 @@ mod capture;
 /// A sealed mesh index selected by an optional terrain registration.
 #[doc(hidden)]
 pub mod mesh_windows;
+
+#[path = "../../sources/src/tier.rs"]
+pub mod sources;
+impl sources::Kind for sources::rigid::HeightReceipt {}
+impl sources::Kind for sources::Receipt {}
+const SOURCE_PLANAR: bool = false;
+#[path = "../../sources/src/contact_world.rs"]
+mod contact_world;
+#[path = "../../sources/src/hooks.rs"]
+mod ground;
+mod source_geometry;
+
+#[cfg(test)]
+#[path = "../tests/common/ground.rs"]
+mod ground_fixture;

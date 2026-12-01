@@ -5,8 +5,8 @@ Build the package graph and compare both ledgers from the repository root.
 ```sh
 (cd js/conformance && bun install --frozen-lockfile --ignore-scripts --cache-dir ../../target/js-sdk-cache && bun bundle.mjs ../../target/js-sdk-bundles)
 export S2_BUNDLES="$PWD/target/js-sdk-bundles"
-cargo test -p exact-js-syntax --test bundles pinned_sdk_admission -- --ignored --exact
-cargo test -p exact-js-conformance --test sdk_matrix pinned_sdk_operations -- --ignored --exact --nocapture
+cargo test --manifest-path js/Cargo.toml -p exact-js-syntax --test bundles pinned_sdk_admission -- --ignored --exact
+cargo test --manifest-path js/Cargo.toml -p exact-js-conformance --test sdk_matrix pinned_sdk_operations -- --ignored --exact --nocapture
 ```
 
 The matrix pins the namespace bundle digests, executable operations, expected
@@ -39,7 +39,7 @@ in the unit mask even when the source contains no named reference to it.
 ```sh
 node --test js/conformance/intl-census.test.mjs
 node --experimental-vm-modules js/conformance/trace.mjs "$S2_BUNDLES" --intl-census
-cargo test -p exact-js-syntax --test bundles pinned_sdk_intl_references -- --ignored --exact --nocapture
+cargo test --manifest-path js/Cargo.toml -p exact-js-syntax --test bundles pinned_sdk_intl_references -- --ignored --exact --nocapture
 ```
 
 The VM's host compares each request with the trace's next line, field by
@@ -63,7 +63,7 @@ Use the same command on an arm64 Mac with the pinned Rust toolchain and the
 bundles prepared there.
 
 ```sh
-cargo run --release -p exact-js-conformance --example sdk_replay
+cargo run --manifest-path js/Cargo.toml --release -p exact-js-conformance --example sdk_replay
 ```
 
 The example checks the runnable fixtures, the older checkpoint fixtures and
@@ -73,6 +73,6 @@ lengths and indexes sit on both sides of 2^31, 2^32 and 2^53 against
 image digest.
 
 ```sh
-RUSTFLAGS='-C link-arg=-zstack-size=67108864' cargo build --release -p exact-js-conformance --example sdk_replay --target wasm32-unknown-unknown
-node js/conformance/examples/sdk-replay.mjs target/wasm32-unknown-unknown/release/examples/sdk_replay.wasm
+RUSTFLAGS='-C link-arg=-zstack-size=67108864' cargo build --manifest-path js/Cargo.toml --release -p exact-js-conformance --example sdk_replay --target wasm32-unknown-unknown
+node js/conformance/examples/sdk-replay.mjs js/target/wasm32-unknown-unknown/release/examples/sdk_replay.wasm
 ```

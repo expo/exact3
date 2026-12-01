@@ -6,6 +6,7 @@ use crate::{
     cells, check, round, tally, Accepted, Binding, Budget, Cells, Change, Charge, Fault, Faults,
     Part, PartGeometry, RigidSource, SourceError, SourceMotion, Window,
 };
+use exact_game_core::data::Shared;
 use exact_game_core::math::Vec3;
 use exact_game_core::{Data, Entity};
 use exact_game_tiles::{Cell, Layer, CHUNK, HALF_DEPTH, ONE_WAY, SOLID};
@@ -367,7 +368,7 @@ pub struct TileReceipt {
     revision: u64,
     through: u64,
     span: [[i32; 2]; 2],
-    layer: Layer,
+    layer: Shared<Layer>,
 }
 
 /// What a saved receipt is in bytes, apart from its layer's chunks; what a
@@ -514,7 +515,7 @@ impl RigidTiles<'_> {
             revision: edits.revision(),
             through: edits.through,
             span: NO_SPAN,
-            layer: layer.clone(),
+            layer: Shared::new(layer.clone()),
         };
         let (chunks, pending) = (layer.chunks() as u128, edits.cells.len() as u128);
         let retained = match faults.has(Fault::RetainedRows) {

@@ -12,7 +12,7 @@ states the layout). Hangul uses the arithmetic specified in UAX #15.
 
 `NormalizationTest-part0.txt` is the first part of the conformance file, which
 the default tests read. With `EXACT_UCD_DIR` naming the directory of the
-Unicode 18.0.0 files, `cargo test -p exact-js-normalize unicode_full --
+Unicode 18.0.0 files, `cargo test --manifest-path js/Cargo.toml -p exact-js-normalize unicode_full --
 --ignored` checks every line of `NormalizationTest.txt` in all four forms and
 the derived quick-check answers against `DerivedNormalizationProps.txt`; the
 conformance file's digest is in `pin.rs`.

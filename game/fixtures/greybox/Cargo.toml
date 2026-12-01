@@ -1,0 +1,36 @@
+[package]
+name = "exact-game-greybox"
+description = "Grey box: a capsule walks a grey field with landmarks and lights a beacon."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+exact-game-3d = { workspace = true }
+exact-game-audio = { workspace = true }
+exact-game-camera = { workspace = true }
+exact-game-collide = { workspace = true }
+exact-game-core = { workspace = true }
+exact-game-input = { workspace = true }
+exact-game-physics-kinematic = { workspace = true }
+exact-game-post = { workspace = true }
+exact-game-render-core = { workspace = true }
+exact-game-scenario = { workspace = true }
+exact-game-spatial = { workspace = true }
+exact-game-web = { workspace = true }
+exact-game-web-sound = { path = "../../web/sound" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+exact-game-native = { workspace = true }
+exact-game-native-sound = { path = "../../native/sound" }
+
+[dev-dependencies]
+exact-game-replay = { workspace = true }
+exact-gpu-device = { workspace = true }
+exact-game-session = { workspace = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(greybox_seed_glow_dropped)'] }

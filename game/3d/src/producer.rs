@@ -202,6 +202,10 @@ pub enum SolidsFault {
     /// A model's parts are given a batch of each class and winding, whoever
     /// draws in them.
     EmptyBatches,
+    /// A glow is drawn at the start of its displayed tick whatever the phase.
+    GlowPhaseIgnored,
+    /// A glow's displayed tick is read as its low word alone: a 32-bit tick.
+    GlowTickLow,
 }
 
 /// A shape as it is drawn: where its indices, as given and reversed, and its
@@ -243,6 +247,8 @@ struct Fit {
 /// and [`Environment`].
 pub struct Solids<M: models::Mode = ()> {
     pub(crate) lamps: Option<(crate::lamps::Lamps, &'static crate::lamps::Hooks)>,
+    /// The glows, once told it draws them.
+    glows: Option<Box<dyn crate::glow::Glowing>>,
     models: Option<(models::Attached<M>, &'static models::Hooks<M>)>,
     shapes: Vec<(Shape, Held)>,
     materials: Vec<(Material, Option<PayloadId>)>,
@@ -274,6 +280,7 @@ impl Solids {
     pub fn new() -> Solids {
         Solids {
             lamps: None,
+            glows: None,
             models: None,
             shapes: Vec::new(),
             materials: Vec::new(),
@@ -328,6 +335,17 @@ impl $($generic)* Solids<$mode> {
     pub fn panes(&mut self) {
         self.unregistered("panes", 0);
         self.panes = Some(&$panes);
+    }
+
+    /// Lets the producer draw [`crate::Glow`]s, before it is added to a renderer:
+    /// a solid's emission that follows a track, which its shader evaluates at
+    /// each frame. A producer not told draws none and links none of it.
+    ///
+    /// # Panics
+    /// When the producer is in a renderer already.
+    pub fn glows(&mut self) {
+        self.unregistered("glows", 0);
+        self.glows = Some(crate::glow::glows());
     }
 
     /// The cascades, and what draws them, when given.
@@ -532,12 +550,21 @@ impl $($generic)* Solids<$mode> {
         if let Some((lamps, hooks)) = &self.lamps {
             (hooks.text)(lamps, &mut text);
         }
+        if let Some(glows) = &self.glows {
+            glows.text(&mut text);
+        }
         #[cfg(all(exact_3d_seed_host, target_arch = "wasm32"))]
         {
             text = text.replace("3.14159265;", "3.1415926;");
         }
         #[cfg(debug_assertions)]
         for (fault, from, to) in [
+            (
+                SolidsFault::GlowPhaseIgnored,
+                "let p = f32(k.z) / 256.0;",
+                "let p = 0.0;",
+            ),
+            (SolidsFault::GlowTickLow, "k.x, k.y, p", "k.x, 0u, p"),
             (
                 SolidsFault::ColourAfterEncoding,
                 "c += lit_direct(n, v, l[0].xyz, l[1].rgb * l[0].w, base, metallic, alpha) * sun;",
@@ -765,7 +792,7 @@ impl $($generic)* Solids<$mode> {
             self.materials.len()
         );
         self.visits += 1;
-        let payload = self.payload(out, solid, own);
+        let payload = self.payload(out, (owner, solid), own);
         let (material, shared) = &self.materials[solid.material.0 as usize];
         let class = class(material);
         let index = match owner {
@@ -877,12 +904,13 @@ impl $($generic)* Solids<$mode> {
     fn payload(
         &mut self,
         out: &mut Records<'_>,
-        solid: &Solid,
+        (owner, solid): (&Owner, &Solid),
         own: Option<PayloadId>,
     ) -> PayloadId {
         let index = solid.material.0 as usize;
         let into_shared = self.fault(SolidsFault::OverrideShared);
-        let plain = solid.over == Override::default();
+        let glows = self.glows.as_ref().filter(|glows| glows.has(owner));
+        let plain = solid.over == Override::default() && glows.is_none();
         // Allocated at the material's first use, with an override or not, so a
         // solid that drops its override writes its record alone.
         let late = self.fault(SolidsFault::SharedAtPlainUse) && !plain;
@@ -905,7 +933,10 @@ impl $($generic)* Solids<$mode> {
             _ => 0.0,
         };
         check(&drawn, cutoff);
-        let bytes = encode(&drawn);
+        let mut bytes = encode(&drawn);
+        if let Some(glows) = glows {
+            glows.write(owner, &mut bytes);
+        }
         if into_shared {
             let payload = *shared.get_or_insert_with(|| out.payload(&bytes));
             out.update_payload(payload, &bytes);
@@ -1169,7 +1200,7 @@ impl $($generic)* Producer for Solids<$mode> {
         r.look::<Environment>();
         r.shader(self.text());
         // The shader's selection: its cascades, panes and lamps, and a development
-        // build's seeds; a catalogue's model pools add theirs as they register.
+        // build's seeds; model registration records an attached catalogue.
         let cascades = self.shadows.map_or(0, |(s, _)| s.cascades);
         let chosen = [
             cascades,
@@ -1189,7 +1220,11 @@ impl $($generic)* Producer for Solids<$mode> {
         if let Some((_, hooks)) = &self.lamps {
             (hooks.register)(r);
         }
+        if let Some(glows) = &self.glows {
+            glows.register(r);
+        }
         if let Some((mut models, hooks)) = self.models.take() {
+            r.shader_part(2, &[]);
             (hooks.register)(&mut models, self, r);
             self.models = Some((models, hooks));
         }
@@ -1365,8 +1400,15 @@ impl $($generic)* Producer for Solids<$mode> {
             }
         }
         motion_stand_changes!($kind, self, changes, out, part);
-        for (owner, solid) in changes.of::<Solid>() {
+        // A solid whose glow changed is put again as it was last put, before
+        // the solids that changed, which a changed one's put then replaces.
+        let again = self.glows.as_mut().map(|glows| glows.sync(changes));
+        let again = again.iter().flatten().map(|(owner, solid)| (owner, Some(solid)));
+        for (owner, solid) in again.chain(changes.of::<Solid>()) {
             self.put(changes, out, (owner, SOLID_PART), solid, 0);
+            if let Some(glows) = &mut self.glows {
+                glows.solid(owner, solid);
+            }
         }
     }
 

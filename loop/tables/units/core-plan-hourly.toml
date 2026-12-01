@@ -4,6 +4,6 @@ gate = false
 
 package = "exact-core-plan"
 
-paths = ["layout/api", "layout/block", "layout/flex", "layout/unit", "engine/core-layout", "apps", "engine/core", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/core-eval", "plan", "contract", "kernel", "color/src/named.rs", "text/engine", "text/tables"]
+paths = ["runner/src/instance/collection/index/geometry.rs", "runner/src/instance/collection/index/work.rs", "runner/src/instance/collection/margin.rs", "layout/api", "layout/block", "layout/flex", "layout/unit", "engine/core-layout", "apps", "engine/core", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/core-eval", "plan", "contract", "kernel", "color/src/named.rs", "text/engine", "text/tables"]
 
 reason = "Run the plan admission and boot fixtures and the census of every app and declared entry against the wire, runner and ranked admission ledger."

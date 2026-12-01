@@ -40,6 +40,8 @@ mod cyclic_minimum;
 mod cyclic_preferred;
 #[cfg(test)]
 mod drawn;
+#[cfg(test)]
+mod drawn_flex;
 mod effect_controls;
 #[path = "../../../parity/tests/suite/effects.rs"]
 mod effects;
@@ -134,7 +136,7 @@ mod wrapping;
 mod writing_mode;
 
 use crate::property::Property;
-use exact_layout::{BoxStyle, FloatSide, LayoutUnit, TextStyle, UnicodeBidi};
+use exact_layout::{BoxStyle, FloatSide, LayoutUnit, LengthValue, TextStyle, UnicodeBidi};
 use std::fmt::Write;
 
 /// A declaration the shared table has no row for, written to both sides.
@@ -147,6 +149,11 @@ pub enum Extra {
     Effect(effects::Effect),
     AutoRatio(u16, u16),
     FlexIntrinsic(flex_keywords::Dimension, exact_layout::IntrinsicSizeKeyword),
+    /// A grow (`true`) or shrink factor the table's quarters cannot write.
+    FlexFactor(bool, f32),
+    /// A size in sixty-fourths of a pixel that single-precision pixels hold
+    /// exactly and the table's sixteen bits cannot write.
+    Wide(&'static str, i32),
 }
 
 impl Extra {
@@ -175,6 +182,9 @@ impl Extra {
             },
             Self::FlexIntrinsic(dimension, keyword) => dimension.css(keyword),
             Self::AutoRatio(w, h) => ("aspect-ratio", format!("auto {w} / {h}")),
+            Self::FlexFactor(true, v) => ("flex-grow", v.to_string()),
+            Self::FlexFactor(false, v) => ("flex-shrink", v.to_string()),
+            Self::Wide(name, units) => (name, format!("{}px", f64::from(units) / 64.)),
         }
     }
 
@@ -199,6 +209,20 @@ impl Extra {
             Self::AutoRatio(w, h) => {
                 style.aspect_ratio = Some(exact_layout::AspectRatio::new(w.into(), h.into()));
                 style.aspect_ratio_content_box = true;
+            }
+            Self::FlexFactor(true, v) => style.flex_grow = v,
+            Self::FlexFactor(false, v) => style.flex_shrink = v,
+            Self::Wide(name, units) => {
+                let px = units as f32;
+                assert_eq!(px as i32, units, "{name} is wider than single precision");
+                let value = LengthValue::Px(px / 64.);
+                let axis = usize::from(name.ends_with("height"));
+                match name.split('-').next().unwrap() {
+                    "flex" => style.flex_basis = value,
+                    "min" => style.min_size[axis] = value,
+                    "max" => style.max_size[axis] = value,
+                    _ => style.size[axis] = value,
+                }
             }
         }
     }

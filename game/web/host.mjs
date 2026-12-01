@@ -73,6 +73,7 @@ export async function open(canvas, options = {}) {
     if (options.signal?.aborted) { cancelled(); throw Error('mount cancelled'); }
   }
   PAGE_KEYS_SETUP
+  /* PAGE_KEYS */
   const postInput = kind => request('input', { kind }).catch(failure);
   const cancel = id => { const pointer = contacts.get(id); if (!pointer) return; contacts.delete(id); postInput({ name: 'Pointer', 0: { ...pointer, phase: { name: 'Cancel' } } }); };
   const release = () => { for (const id of contacts.keys()) cancel(id); for (const action of new Set(BRIDGE ? [...held].map(code => keys[code]).concat([...buttons]) : [...held].map(code => keys[code]))) postInput({ name: 'Released', 0: action }); held.clear(); BRIDGE && buttons.clear(); };
@@ -97,6 +98,7 @@ export async function open(canvas, options = {}) {
     if (['Up', 'Cancel'].includes(phase)) contacts.delete(e.pointerId);
     postInput({ name: 'Pointer', 0: pointer });
   });
+  /* PAGE_KEYS_END */
   const size = () => { const box = canvas.getBoundingClientRect(); return { width: box.width, height: box.height, ratio: devicePixelRatio }; };
   const { onError: _, ...workerOptions } = options;
   if (BRIDGE) { delete workerOptions.onPublish; delete workerOptions.onMessage; delete workerOptions.keyTarget; workerOptions.bridge = [!!(options.onPublish || (EMBED && options.onPacket)), !!options.onMessage, !!(EMBED && options.onPacket)]; }
@@ -156,6 +158,7 @@ export async function open(canvas, options = {}) {
     suspend: value => { suspended = !!value; if (value) release(); SOUND && sound?.then(s => s?.suspend(value)); return request('suspend', { value: resting() }); },
     state: () => request('state'), save: () => request('save')/* PAGE_SAVE */, load: bytes => request('load', { bytes }),
     /* PAGE_STORE_API */
+    /* PAGE_DEVICES_API */
     barrier: () => request('barrier'),
     // Test control seam.
     close: () => {

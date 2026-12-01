@@ -1,7 +1,7 @@
 //! Physical light: stated numbers for a stated shading model, read from the
 //! float scene before any effect.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
+use crate::device;
 mod probe;
 
 use exact_game_3d::{Material, SolidsFault};

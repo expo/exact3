@@ -1,0 +1,8 @@
+check = "bun layout/corpus/src/draw-flex.mjs --seed 1186 --replay layout/corpus/data/drawn-flex.jsonl.gz --floor layout/corpus/data/drawn-flex.floor --live-every 32 && bun layout/corpus/src/draw-flex.mjs --cases layout/corpus/data/drawn-flex-probes.jsonl.gz --replay layout/corpus/data/drawn-flex-probes.jsonl.gz --floor layout/corpus/data/drawn-flex-probes.floor --live-every 32 && bun layout/corpus/src/draw-flex.mjs --edges --seed 1186 --replay layout/corpus/data/drawn-flex-edges.jsonl.gz --floor layout/corpus/data/drawn-flex-edges.floor --live-every 32 && bun layout/corpus/src/draw-flex.mjs --stack --seed 1186 --replay layout/corpus/data/drawn-flex-stack.jsonl.gz --floor layout/corpus/data/drawn-flex-stack.floor --live-every 32"
+requires = ["bun layout/parity/browser-page.mjs --probe"]
+gate = false
+platform = "linux"
+paths = ["layout/corpus", "layout/api", "layout/flex"]
+exclusive = ["browser", "build-directory"]
+builds = "The draw builds the corpus reader once in release before rendering the sample, and once with debug assertions for the stack set, whose path counter only that build has."
+reason = "The drawn flex containers, the probes of the share arithmetic, the containers at the edges of the browser's arithmetic and the growing edge containers the stack path admits retain every recorded match, and each of the last takes the stack path. The browser reproduces every thirty-second capture in each set."

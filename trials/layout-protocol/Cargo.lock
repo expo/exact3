@@ -740,10 +740,21 @@ dependencies = [
  "exact-plan",
  "exact-runner",
  "exact-static-web",
+ "layout-protocol-grid-engine",
  "libc",
  "num-rational",
  "serde_json",
- "taffy",
+]
+
+[[package]]
+name = "layout-protocol-grid-engine"
+version = "0.14.0"
+dependencies = [
+ "arrayvec",
+ "cssparser",
+ "serde",
+ "slotmap",
+ "smallvec",
 ]
 
 [[package]]
@@ -1002,6 +1013,7 @@ version = "0.14.0"
 dependencies = [
  "arrayvec",
  "cssparser",
+ "layout-protocol-grid-engine",
  "serde",
  "slotmap",
  "smallvec",

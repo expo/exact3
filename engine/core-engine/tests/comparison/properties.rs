@@ -70,6 +70,8 @@ enum Form {
     /// A literal number, for a string property: the current engine's rule shows it as
     /// its text.
     Count,
+    /// A valid whole count for the virtual window at boot.
+    InitialCount,
 }
 
 /// The plan with one more binding on `node`: `prop` in the given form.
@@ -96,6 +98,7 @@ fn drawn(base: &Plan, node: usize, prop: PropId, form: &Form) -> Plan {
             b.code(asm)
         }
         Form::Count => b.constant(&Value::Number(1.5e21)),
+        Form::InitialCount => b.constant(&Value::Number(3.)),
         _ => b.constant(&literal),
     };
     bound(b, node, prop, expr)
@@ -107,10 +110,15 @@ pub(super) fn bound(b: PlanBuilder, node: usize, prop: PropId, expr: exact_plan:
     replace_binding(b.finish().unwrap(), node, prop, Some(expr))
 }
 
-fn replace_binding(
+fn replace_binding(plan: Plan, node: usize, prop: PropId, expr: Option<exact_plan::Code>) -> Plan {
+    with_binding(plan, node, BindingKind::Prop, prop as u16, expr)
+}
+
+pub(super) fn with_binding(
     mut plan: Plan,
     node: usize,
-    prop: PropId,
+    kind: BindingKind,
+    id: u16,
     expr: Option<exact_plan::Code>,
 ) -> Plan {
     let mut bindings = Vec::new();
@@ -118,12 +126,12 @@ fn replace_binding(
         let start = bindings.len() as u32;
         let held = (n.bindings.iter()).map(|id| plan.bindings.get(id.0 as usize).unwrap());
         // The drawn binding takes the place of one the node has for the property.
-        let own = |b: &BindingsRow| i == node && b.kind == BindingKind::Prop && b.id == prop as u16;
+        let own = |b: &BindingsRow| i == node && b.kind == kind && b.id == id;
         bindings.extend(held.filter(|b| !own(b)));
         if let Some(expr) = expr.filter(|_| i == node) {
             bindings.push(BindingsRow {
-                kind: BindingKind::Prop,
-                id: prop as u16,
+                kind,
+                id,
                 expr,
                 written: true,
             });
@@ -182,7 +190,7 @@ fn placed_input<E: Engine + Deadlines>(
 mod numbers;
 #[path = "properties/words.rs"]
 mod words;
-use words::authored;
+pub(super) use words::authored;
 
 /// Dedicated string fields that a host may leave out of its scene.
 const RETAINED: [(PropId, exact_core::scene_delta::StringProperty); 7] = {
@@ -337,6 +345,7 @@ struct Row {
     counts: [usize; 5],
     keys: std::collections::BTreeSet<String>,
     detail: Option<String>,
+    stacks: Vec<String>,
     /// The cases in which the core's host, and the reference's, was given the property.
     given: [usize; 2],
     /// The cases the core's admission refuses in which the reference's host is given the
@@ -429,7 +438,7 @@ fn drawn_rows(
                 "image",
                 "image \"/asset.png\" width=20 height=20 alt=\"Image\" testId=\"image\"",
             ),
-            ("list", "list testId=\"list\""),
+            ("list", "list appearance=\"none\" virtualized=true height=96 width=160 testId=\"list\"\n        for i in range(24) key=i\n          view height=24"),
             (
                 "menu",
                 "column id=\"options\" role=\"menu\" testId=\"menu\"\n        text \"Choice\"",
@@ -469,6 +478,9 @@ fn drawn_rows(
             let next = |i: usize| words[i % words.len()].clone();
             forms.push((Form::Bound, Some(first.clone()), [next(1), next(2)], true));
         }
+        if prop == PropId::InitialItemCount {
+            forms.push((Form::InitialCount, None, plain(), false));
+        }
         if prop.kind() == PropKind::Bool {
             forms.push((Form::Off, None, plain(), false));
         }
@@ -479,7 +491,11 @@ fn drawn_rows(
             let (name, node) = (*name, *node);
             if name == "menu" && prop != PropId::Popover
                 || name == "image" && prop != PropId::ImageSource
-                || name == "list" && !matches!(prop, PropId::Virtualized | PropId::ReachMargin)
+                || name == "list"
+                    && !matches!(
+                        prop,
+                        PropId::Virtualized | PropId::ReachMargin | PropId::InitialItemCount
+                    )
             {
                 continue;
             }
@@ -542,16 +558,23 @@ fn drawn_rows(
                     Form::Literal(Some(word)) => format!("literal {word:?}"),
                     Form::Off => "off".into(),
                     Form::Count => "literal number".into(),
+                    Form::InitialCount => "initial row count".into(),
                     Form::Bound if *real => "bound to authored words".into(),
                     Form::Bound => "bound".into(),
                 };
                 let mut differs = |detail: String| {
                     row.counts[2] += 1;
+                    // Every differing case is held whole in the sums' record, keyed by
+                    // the digest of its form.
+                    let form = contract::plan_digest(shape.as_bytes());
+                    row.stacks
+                        .push(format!("{name}\t{}\t{form}\t{detail}", prop.name()));
                     if differing_forms.insert(shape.clone()) {
                         println!("difference {} {name} {shape}: {detail}", prop.name());
                     }
-                    row.detail
-                        .get_or_insert(format!("{name} {shape}: {detail}"));
+                    if row.detail.as_deref().is_none_or(|d| d == words::INTRINSIC) {
+                        row.detail = Some(format!("{name} {shape}: {detail}"));
+                    }
                 };
                 match ran {
                     Ok(Case::Refused(_)) if at.is_none() => row.subject_refused += 1,
@@ -559,9 +582,24 @@ fn drawn_rows(
                         row.counts[4] += 1;
                         row.keys.extend(keys);
                     }
-                    Ok(Case::Ran(run)) if run.class() == 2 => {
-                        differs(run.other.or(run.summed).unwrap_or_default())
+                    Ok(Case::Ran(run))
+                        if matches!(
+                            (name, prop, form),
+                            ("text", PropId::Text, Form::Literal(_))
+                                | ("field", PropId::SemanticTag, Form::Literal(_))
+                        ) && run.summed.is_some()
+                            && run.other.is_none() =>
+                    {
+                        let Form::Literal(word) = form else {
+                            unreachable!()
+                        };
+                        row.stacks
+                            .push(words::stack_line("fixed", prop, word.as_deref(), &run));
+                        words::checked_stack(&plan);
+                        row.counts[2] += 1;
+                        row.detail.get_or_insert_with(|| words::INTRINSIC.into());
                     }
+                    Ok(Case::Ran(run)) if run.class() == 2 => differs(run.past_detail().unwrap()),
                     Ok(Case::Ran(run)) => row.counts[run.class()] += 1,
                     Err(_) => differs("an engine panicked".into()),
                 }
@@ -590,7 +628,7 @@ fn table() -> (String, Vec<(PropId, Row)>) {
             numbers::draw(*prop, row);
         }
     }
-    words::intrinsic(&words[&(PropId::Text as u16)], |prop, class, given| {
+    let mut stacks = words::intrinsic(&words[&(PropId::Text as u16)], |prop, class, given| {
         let (_, row) = rows.iter_mut().find(|(p, _)| *p == prop).unwrap();
         row.counts[class] += 1;
         if class == 2 {
@@ -600,6 +638,21 @@ fn table() -> (String, Vec<(PropId, Row)>) {
             *total += usize::from(observed);
         }
     });
+    for (_, row) in &mut rows {
+        stacks.append(&mut row.stacks);
+    }
+    stacks.sort_unstable();
+    for pair in stacks.windows(2) {
+        assert!(
+            pair[0].split('\t').take(3).ne(pair[1].split('\t').take(3)),
+            "two property draws have the same layout, property and literal: {}",
+            pair[0]
+        );
+    }
+    let sums = format!("# Layout, property, SHA-256 of the literal (or default; of the form for a case outside a summed stack), and each step and coordinate past the unit.\n{}\n", stacks.join("\n"));
+    if let Some(dir) = std::env::var_os("EXACT_CORE_GENERATED_OUTPUT") {
+        std::fs::write(Path::new(&dir).join("property-column-sums.tsv"), &sums).unwrap();
+    }
     let mut out = String::from(
         "property\tkind\tused\tequal\tunit\tdiffers\tjoint_refusal\tkey_refusal\t\
          subject_refusal\thost\treference_host\trefused_host\tdetail\twords\n",
@@ -625,7 +678,29 @@ fn table() -> (String, Vec<(PropId, Row)>) {
         )
         .unwrap();
     }
+    if let Some(path) = std::env::var_os("EXACT_CORE_PROPERTIES_OUTPUT") {
+        std::fs::write(path, &out).unwrap();
+    }
+    ledger::check_ledger(&sums, include_str!("../property-column-sums.tsv")).unwrap();
     (out, rows)
+}
+
+#[test]
+fn the_window_properties_run_on_their_list_owner() {
+    let owned = [
+        PropId::Virtualized,
+        PropId::InitialItemCount,
+        PropId::ReachMargin,
+    ];
+    for (prop, row) in drawn_rows(&owned, &authored(), None) {
+        assert!(
+            row.counts[0] + row.counts[1] > 0,
+            "{}: {:?}",
+            prop.name(),
+            row.keys
+        );
+        assert_eq!(row.counts[2], 0, "{}: {:?}", prop.name(), row.detail);
+    }
 }
 
 #[test]
@@ -636,9 +711,6 @@ fn every_schema_property_agrees_on_each_node_kind() {
         .unwrap()
         .join()
         .unwrap();
-    if let Some(path) = std::env::var_os("EXACT_CORE_PROPERTIES_OUTPUT") {
-        std::fs::write(path, &actual).unwrap();
-    }
     let used: Vec<&str> = (actual.lines().skip(1))
         .filter(|l| l.split('\t').nth(2) == Some("1"))
         .filter_map(|l| l.split('\t').next())

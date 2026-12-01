@@ -1,0 +1,35 @@
+//! Synchronous viewport resources observe the destination record at the host's sample.
+use super::{Plan, TypeKind, TypesId, Value};
+
+pub type Project = fn(&Plan, TypesId, [f32; 2]) -> Option<Value>;
+
+pub(super) struct Samples {
+    pub rows: Vec<usize>,
+    pub points: [f32; 2],
+    pub project: Project,
+}
+
+pub fn project(plan: &Plan, ty: TypesId, [width, height]: [f32; 2]) -> Option<Value> {
+    let record = plan.type_(ty);
+    if record.kind != TypeKind::Record {
+        return None;
+    }
+    let fields = record
+        .fields
+        .iter()
+        .map(|index| {
+            let field = plan.field(index);
+            let value = match plan.str(field.name) {
+                "width" => Value::Number(width.into()),
+                "height" => Value::Number(height.into()),
+                "devicePosture" => Value::str("continuous"),
+                "horizontalViewportSegments" | "verticalViewportSegments" => Value::Number(1.),
+                "pointer" => Value::str("fine"),
+                "hover" => Value::str("hover"),
+                _ => return None,
+            };
+            value.conforms(plan, field.ty).then_some(value)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Value::record(fields))
+}

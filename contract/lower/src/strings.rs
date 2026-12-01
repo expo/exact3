@@ -41,7 +41,7 @@ impl Lowerer<'_> {
                 asm.call(Stdlib::ToString);
             }
         }
-        asm.list(2 * (args.len() as u32 - 1));
+        asm.list(crate::expr::members(2 * (args.len() - 1), span)?);
         asm.call(Stdlib::T);
         Ok(Ty::String)
     }

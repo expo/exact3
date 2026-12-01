@@ -169,7 +169,7 @@ pub(crate) fn run_bound(data: u64, key: usize) -> u64 {
     data + blocks * 4 + crate::run::index_bound(blocks, key as u64) + crate::run::EMPTY - 4
 }
 
-impl<F: FileLayer + FileInventory> WebStore<F> {
+impl<F: FileLayer + FileInventory, L> WebStore<F, L> {
     /// Whether the allowance, as last read, holds `more` bytes beside the store as it is
     /// and its standing reservation. It asks the host nothing.
     pub(crate) fn holds(&self, more: u64) -> bool {

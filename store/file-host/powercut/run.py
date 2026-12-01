@@ -34,9 +34,6 @@ FINDINGS = {
     "mount", "damage", "reopen", "reader-disagreement", "lost-strict",
     "epoch-regressed", "lost-destroy", "not-a-prefix", "continuation", "host-epoch",
 }
-# fsync_mode=nobarrier sends no flush, so a block replay, which keeps only
-# flushed writes, can lose any acknowledged write. Those losses are the mount's,
-# and only a disagreement inside the store still counts there.
 UNFLUSHED = {"f2fs"}
 STORE_ONLY = {"reader-disagreement", "continuation", "host-epoch"}
 
@@ -114,7 +111,7 @@ class Lima:
     def guest(self, *args):
         return self.ssh("python3", f"{ROOT}/guest_run.py", *args)
 
-    def build(self, native):
+    def build(self, store):
         sysroot = self.run(["rustc", "--print", "sysroot"], stdout=subprocess.PIPE, text=True).strip()
         linker = Path(sysroot) / "lib/rustlib/aarch64-apple-darwin/bin/rust-lld"
         settings = os.environ.copy()
@@ -125,9 +122,19 @@ class Lima:
             CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=str(linker),
             CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C linker-flavor=ld.lld",
         )
+        if store == "sqlite":
+            # The C build helper's default target spelling is a Rust triple.
+            settings.update(
+                CC_aarch64_unknown_linux_musl="/opt/homebrew/bin/zig cc -target aarch64-linux-musl",
+                AR_aarch64_unknown_linux_musl="/opt/homebrew/bin/zig ar",
+                CFLAGS_aarch64_unknown_linux_musl="-O3 -ffunction-sections -fdata-sections -fPIC",
+                CRATE_CC_NO_DEFAULTS="1",
+            )
         self.run([
             "cargo", "build", "--locked", "--release", "--target", TARGET, "-p",
-            "exact-store-file-host", "--features", "powercut-native" if native else "powercut", "--bin", BIN,
+            "exact-store-file-host", "--features", {
+                "file": "powercut", "native": "powercut-native", "sqlite": "powercut-sqlite",
+            }[store], "--bin", BIN,
         ], cwd=REPO, env=settings)
 
     def deploy(self):
@@ -235,11 +242,13 @@ class Lima:
         return log
 
 
-def a(lima, fs, name, seed, commits, skip_sync=None, file_seeds=False):
-    ledger = lima.record("record-a", fs, name, seed, commits, lima.results / f"{name}.ledger",
+def a(lima, fs, name, seed, commits, skip_sync=None, file_seeds=False, store="file",
+      relaxed_control=False):
+    mode = "record-a-relaxed" if relaxed_control else "record-a"
+    ledger = lima.record(mode, fs, name, seed, commits, lima.results / f"{name}.ledger",
                          skip_sync=skip_sync)
     lima.upload(ledger, f"{name}/ledger")
-    counts = json.loads(lima.request("read-a", fs, name, seed ^ 0xA572C0, skip_sync or 0))
+    counts = json.loads(lima.request("read-a", fs, name, seed ^ 0xA572C0, skip_sync or 0, store))
     seeds = json.loads(lima.request("seed-files", fs, name, seed ^ 0xA572C0)) if file_seeds else None
     lima.collect(name, lima.results / f"{name}.tar")
     lima.run(lima.ssh("rm", "-r", f"{ROOT}/{name}"))
@@ -357,16 +366,23 @@ def main():
     parser.add_argument("--seed", type=int, default=1172026004)
     parser.add_argument("--method", choices=("both", "a", "b", "probe", "seeds"), default="both")
     parser.add_argument("--fs", choices=("both", "ext4", "f2fs", "f2fs-barrier"), default="both")
-    parser.add_argument("--native", action="store_true", help="exercise the format 2 partition host")
+    stores = parser.add_mutually_exclusive_group()
+    stores.add_argument("--store", choices=("file", "native", "sqlite"), default="file")
+    stores.add_argument("--native", dest="store", action="store_const", const="native",
+                        help="exercise the format 2 partition host")
     parser.add_argument("--daily", action="store_true")
     parser.add_argument("--seed-sync", type=int, help="skip the specified writer fsync with strace")
+    parser.add_argument("--relaxed-control", action="store_true",
+                        help="write every batch relaxed and judge its receipt as strict")
     args = parser.parse_args()
     if args.commits < 6 or args.cuts < 1 or not 0 < args.seed < 2**64:
         parser.error("use at least six commits, one cut, and a nonzero unsigned 64-bit seed")
-    if args.native and (args.seed_sync or args.method == "seeds"):
-        parser.error("the injected syscall and file-loss controls require the numbered format 1 host")
+    if args.store != "file" and (args.seed_sync or args.method == "seeds"):
+            parser.error("the injected syscall and file-loss controls require the numbered format 1 host")
     if args.seed_sync and (args.method != "a" or args.fs == "both"):
         parser.error("select method A and one filesystem for the sync seed")
+    if args.relaxed_control and (args.store, args.method, args.fs) != ("sqlite", "a", "ext4"):
+        parser.error("select --store sqlite --method a --fs ext4 for the relaxed control")
     state = Path(os.environ.get("LIMA_HOME", Path.home() / ".lima")) / VM
     if platform.system() != "Darwin" or platform.machine() != "arm64" or not shutil.which("limactl"):
         raise Unavailable("the power-cut rig requires Lima VZ on Apple Silicon")
@@ -387,7 +403,7 @@ def main():
         print(f"Recordings: {results.relative_to(REPO)}", flush=True)
         table = []
         try:
-            lima.build(args.native)
+            lima.build(args.store)
             lima.start()
             lima.deploy()
             if args.method in ("both", "b", "probe"):
@@ -397,7 +413,8 @@ def main():
             selections = ("ext4", "f2fs") if args.fs == "both" else (args.fs,)
             for fs in selections:
                 if args.method in ("both", "a"):
-                    counts, _ = a(lima, fs, f"{run}-{fs}-a", args.seed, args.commits, args.seed_sync)
+                    counts, _ = a(lima, fs, f"{run}-{fs}-a", args.seed, args.commits, args.seed_sync,
+                                  store=args.store, relaxed_control=args.relaxed_control)
                     table.append((fs, "A", counts))
                     print(f"{fs} A {dict(counts)}", flush=True)
                 if args.method in ("both", "b"):
@@ -405,16 +422,19 @@ def main():
                                             args.commits, args.cuts)))
         finally:
             lima.stop()
-        print("| FS | Method | Cuts | Flush/FUA | Recovery cuts | Advanced | Findings | Unflushed |")
-        print("|---|---|---:|---:|---:|---:|---|---|")
+        print("| FS | Method | Cuts | Flush/FUA | Recovery cuts | Advanced | Raw flags | Findings | Unflushed |")
+        print("|---|---|---:|---:|---:|---:|---|---|---|")
         findings = 0
         for fs, method, counts in table:
             found, unflushed = classify(fs, method, counts)
+            raw = dict(sorted((found | unflushed).items()))
             findings += sum(found.values())
             print(f"| {fs} | {method} | {counts['cuts']} | {counts['boundary']} | "
-                  f"{counts['recovery_cuts']} | {counts['advanced']} | {found} | {unflushed} |")
-        reading = {"seed": args.seed, "commits": args.commits,
+                  f"{counts['recovery_cuts']} | {counts['advanced']} | {raw} | {found} | {unflushed} |")
+        reading = {"store": args.store, "seed": args.seed, "commits": args.commits,
                    "wall_seconds": round(time.monotonic() - start, 2), "table": table}
+        if args.relaxed_control:
+            reading["relaxed_control"] = True
         (results / "reading.json").write_text(json.dumps(reading, indent=2) + "\n")
         size = lima.run(["du", "-sk", results], stdout=subprocess.PIPE, text=True).split()[0]
         print(f"Wall {reading['wall_seconds']} s, recordings {size} KiB")

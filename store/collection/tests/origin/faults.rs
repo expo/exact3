@@ -277,10 +277,10 @@ fn reopen_after_lost_edit(phase: Stop) {
     let op = next.op;
     let delivery = engine.edit(next);
     let calls = engine.store().calls.borrow().len();
-    let why = OriginRefusal::RecoveryRequired;
+    let why = || OriginRefusal::RecoveryRequired;
     assert_eq!(
         (retry, head, delivery, read, calls),
-        (Err(why), Err(why), refused(op, why), Err(why), 0)
+        (Err(why()), Err(why()), refused(op, why()), Err(why()), 0)
     );
     drop(engine);
 
@@ -372,14 +372,14 @@ fn origin_reopen_after_damage_can_clear_the_block_when_metadata_is_restored() {
         Durability::Strict,
     )
     .unwrap();
-    let why = OriginRefusal::Damaged;
-    assert_eq!(OriginPort::open(&mut engine, APP, NAME), Err(why));
+    let why = || OriginRefusal::Damaged;
+    assert_eq!(OriginPort::open(&mut engine, APP, NAME), Err(why()));
     engine.store().calls.borrow_mut().clear();
     let edit = input(1, zero, vec![Write::Add(row("b", "first"))]);
     let op = edit.op;
-    assert_eq!(engine.head(), Err(why));
-    assert_eq!(engine.edit(edit), refused(op, why));
-    assert_eq!(engine.read(&Cut::Low, false, 2), Err(why));
+    assert_eq!(engine.head(), Err(why()));
+    assert_eq!(engine.edit(edit), refused(op, why()));
+    assert_eq!(engine.read(&Cut::Low, false, 2), Err(why()));
     assert!(engine.store().calls.borrow().is_empty());
 
     raw.commit(

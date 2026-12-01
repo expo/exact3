@@ -147,12 +147,13 @@ for (const [name, [target, test, ignored], ...edits] of cases.filter(c => !selec
       assert.equal(text.split(from).length, 2, `${name}: mutation must match exactly once`);
       await writeFile(path, text.replace(from, to));
     }
-    const child = Bun.spawn(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', ...(target === 'lib' ? ['--lib'] : ['--test', target]), test, '--', ...(ignored ? ['--ignored'] : []), '--nocapture'], {
+    const filter = target === 'lib' ? test : `${target}::${test}`;
+    const child = Bun.spawn(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', ...(target === 'lib' ? ['--lib'] : ['--test', 'suite']), filter, '--', '--exact', ...(ignored ? ['--ignored'] : []), '--nocapture'], {
       env: { ...process.env, CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' }, stdout: 'pipe', stderr: 'pipe',
     });
     const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     assert.notEqual(code, 0, `${name}: seed escaped`);
-    assert(stdout.includes(`test ${test} ... FAILED`), `${name}: no acceptance failure\n${stdout}\n${stderr}`);
+    assert(stdout.includes(`test ${filter} ... FAILED`), `${name}: no acceptance failure\n${stdout}\n${stderr}`);
     const refusal = /panicked at [^\n]+\n([^\n]+)/.exec(stderr)?.[1] ?? 'acceptance assertion';
     console.log(`${name}: refused by ${test}: ${refusal}`);
   } finally {

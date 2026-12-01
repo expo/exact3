@@ -1,14 +1,14 @@
-//! The default entry's screen on a Mac whose binary holds both (LLP 1187 D1):
-//! the Metal executor's for a game that gave its shader bundle, where the
-//! screen's own device is made and admitted and takes its first use (its
-//! screen, on the window's layer where there is a window); else wgpu's. The
-//! choice is that device's making and first use, on the thread that owns it:
-//! the device that is admitted is the one the screen draws on, and no other is
-//! made to find out. The first line the host logs says which screen will draw,
-//! with the cause of a stay on wgpu, and it is logged after that first use and
-//! before the game starts. Nothing falls to wgpu after that line: what refuses
-//! once the session exists is the run's error (`spawn_by`, `held::run_on_by`).
-use crate::metal::{self, Here, Mac};
+//! The default entry selects its device once, on the thread that owns it (LLP 1187 D1).
+//! The first line follows construction, admission and the target's attachment.
+//! A later refusal belongs to the running session.
+#[cfg(target_os = "macos")]
+use crate::metal::{self as platform, Here, Mac, MetalScreen as NativeScreen};
+#[cfg(target_os = "linux")]
+use crate::vulkan::{self as platform, Here, System as Mac, VulkanScreen as NativeScreen};
+#[cfg(target_os = "macos")]
+const NAME: &str = "Metal";
+#[cfg(target_os = "linux")]
+const NAME: &str = "Vulkan";
 use crate::{held, window, Command, Display, Options, Wgpu};
 use exact_game_core::Game;
 use std::sync::mpsc::{self, Sender};
@@ -18,11 +18,9 @@ use std::time::Instant;
 /// An offscreen display of a size in pixels, made on the thread that calls.
 type Made = Result<Box<dyn Display>, String>;
 
-/// A Mac whose binary holds both screens: the Metal screen's steps (`Mac`),
-/// wgpu's screen, and where the host's first line goes. This one, or a
-/// check's double.
+/// The two screens a default entry can make and where its first line goes.
 pub(crate) trait Both: Mac {
-    /// The display of a Metal screen made with no window.
+    /// The display of a native screen made with no window.
     fn shows(&self, screen: Self::Screen) -> Box<dyn Display>;
     /// wgpu's offscreen display, made on the thread that calls.
     fn wgpu(&self, pixels: [u32; 2]) -> Made;
@@ -30,7 +28,7 @@ pub(crate) trait Both: Mac {
 }
 
 impl Both for Here {
-    fn shows(&self, screen: metal::MetalScreen) -> Box<dyn Display> {
+    fn shows(&self, screen: NativeScreen) -> Box<dyn Display> {
         Box::new(crate::Gpu::on(screen, None))
     }
     fn wgpu(&self, pixels: [u32; 2]) -> Made {
@@ -42,11 +40,33 @@ impl Both for Here {
     }
 }
 
-/// The offscreen display of a run, made on the thread that calls and owns
-/// it, after the line that says which screen it is.
+/// Check the build-time facts on the thread that would own the device.
+fn check_bundle(_bytes: &[u8]) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let (_, manifest) = exact_game_render_core::ShaderKeys::decode(_bytes)?;
+        exact_gpu_vulkan::VulkanDevice::check_manifest(manifest)?;
+    }
+    Ok(())
+}
+
+fn offscreen_for<M: Both>(system: &M, bundle: Option<&[u8]>, pixels: [u32; 2]) -> Made {
+    if let Err(cause) = bundle.map(check_bundle).transpose() {
+        system.log(&stay(cause));
+        return system.wgpu(pixels);
+    }
+    offscreen(system, bundle.is_some(), pixels)
+}
+
+fn stay(cause: String) -> String {
+    format!("{cause}: the host stays on wgpu")
+}
+
+/// Makes the offscreen display on its owning thread. Logs a native choice
+/// after attachment, or the cause of a fallback before creating wgpu.
 pub(crate) fn offscreen<M: Both>(mac: &M, bundle: bool, pixels: [u32; 2]) -> Made {
     let (made, line) = choose(bundle, || {
-        let (device, name) = metal::admitted(mac)?;
+        let (device, name) = platform::admitted(mac)?;
         let screen = mac.screen(device, None, pixels);
         Ok((name, mac.shows(screen.map_err(|(cause, _)| cause)?)))
     });
@@ -58,22 +78,25 @@ pub(crate) fn offscreen<M: Both>(mac: &M, bundle: bool, pixels: [u32; 2]) -> Mad
 }
 
 /// The screen of a window that is open, chosen on the main thread, which
-/// calls: the world's thread, started here, makes the Metal screen's device
+/// calls: the world's thread, started here, makes the native device
 /// and admits it; this thread makes the window's `layer`; the world's thread
 /// attaches it. A refusal of any of them ends that thread, with what it made
 /// dropped there and the layer back on this one, and is the cause of the stay
 /// on wgpu, of which nothing has been made. The line is logged after the last
 /// of them, so it names the screen that will draw. Returns the world's thread
-/// with its Metal screen, or none for wgpu.
+/// with its native screen, or none for wgpu.
 pub(crate) fn window<M: Both>(
     mac: &M,
-    bundle: bool,
+    bundle: Option<std::sync::Arc<[u8]>>,
     pixels: [u32; 2],
     layer: impl FnOnce() -> Result<M::Layer, String>,
 ) -> Option<Early<M::Screen>> {
-    let (early, line) = choose(bundle, || {
+    let (early, line) = choose(bundle.is_some(), || {
         let admit = mac.clone();
-        let (name, early) = Early::start(move || metal::admitted(&admit))?;
+        let (name, early) = Early::start(move || {
+            check_bundle(bundle.as_deref().expect("chosen with a bundle"))?;
+            platform::admitted(&admit)
+        })?;
         let layer = match layer() {
             Ok(layer) => layer,
             Err(cause) => {
@@ -90,28 +113,25 @@ pub(crate) fn window<M: Both>(
     early
 }
 
-/// Chooses the screen. The Metal screen draws from a game's baked bundle (D3)
-/// on a GPU the executor is admitted on (§3): for a game that gave its
-/// `bundle`, `metal` makes that screen's own device, and what it made is what
-/// the run draws on. A game with no bundle, and one whose Metal screen was not
-/// made, stays on wgpu, and `metal` is not called for the first. Returns what
-/// `metal` made, or none for wgpu, and the line that says which, with what
-/// `metal` said of its screen or the cause of the stay.
+/// Makes the native screen for a game with a bundle and supplies the host's first
+/// line. On refusal the caller still owns everything it needs to start on wgpu.
 pub(crate) fn choose<T>(
     bundle: bool,
-    metal: impl FnOnce() -> Result<(String, T), String>,
+    native: impl FnOnce() -> Result<(String, T), String>,
 ) -> (Option<T>, String) {
     if !bundle {
-        let line = "the game gave no shader bundle, which the Metal screen draws from: the \
-                    host stays on wgpu; fix: give the game's bundle to Start::shaders";
-        return (None, line.into());
+        let line = format!(
+            "the game gave no shader bundle, which the {NAME} screen draws from: the \
+                    host stays on wgpu; fix: give the game's bundle to Start::shaders"
+        );
+        return (None, line);
     }
-    match metal() {
+    match native() {
         Ok((screen, made)) => (
             Some(made),
-            format!("the host runs on the Metal screen ({screen})"),
+            format!("the host runs on the {NAME} screen ({screen})"),
         ),
-        Err(cause) => (None, format!("{cause}: the host stays on wgpu")),
+        Err(cause) => (None, stay(cause)),
     }
 }
 
@@ -202,20 +222,22 @@ impl<T: 'static> Early<T> {
     }
 }
 
-/// Runs `command` on the screen chosen for the Mac it starts on.
+/// Runs `command` on the screen chosen on this system.
 pub(crate) fn run<G: Game<Args: Send>>(
     options: Options<G>,
     command: Command,
     started: Instant,
 ) -> Result<(), String> {
     match command {
-        Command { held: true, .. } if !command.window => held_on(&Here, &options, &command),
+        Command { held: true, .. } if !command.window => {
+            held_on(&Here::default(), &options, &command)
+        }
         Command {
             offscreen: true, ..
         } => {
             // On the world's thread, before its session.
-            let bundle = options.start.bundle().is_some();
-            let make = move |pixels| offscreen(&Here, bundle, pixels);
+            let bundle = options.start.shared_bundle();
+            let make = move |pixels| offscreen_for(&Here::default(), bundle.as_deref(), pixels);
             crate::offscreen_by(options, command, started, make)
         }
         // The window first; then its screen, chosen once it is open.
@@ -237,7 +259,7 @@ pub(crate) fn held_on<M: Both, G: Game>(
     // A run that makes no device has no screen to choose, and logs
     // nothing. One that does makes it before the game starts.
     let mut made = match command.displays() {
-        true => Some(offscreen(mac, options.start.bundle().is_some(), pixels)?),
+        true => Some(offscreen_for(mac, options.start.bundle(), pixels)?),
         false => None,
     };
     let mut given = |asked: [u32; 2]| match made.take() {

@@ -4,8 +4,7 @@
 //! along its normal both step; whether that shows is read by moving the seams
 //! and comparing the pictures. Drawn on this machine's adapter.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
-mod stage;
+use crate::stage;
 
 use exact_game_3d::SolidsFault;
 use stage::*;

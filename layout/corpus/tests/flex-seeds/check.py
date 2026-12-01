@@ -24,6 +24,14 @@ TESTS = {
     "basis": "flex_nested_zero_basis_matches",
     "ratio": "flex_item_ratio_transfer_matches",
 }
+# The stored draws a rule of the `drawn` family is replayed against.
+DRAWN = {
+    "family": ["--seed", "1186", "--replay", "layout/corpus/data/drawn-flex.jsonl.gz"],
+    "probes": ["--cases", "layout/corpus/data/drawn-flex-probes.jsonl.gz",
+               "--replay", "layout/corpus/data/drawn-flex-probes.jsonl.gz"],
+    "edges": ["--edges", "--seed", "1186", "--replay", "layout/corpus/data/drawn-flex-edges.jsonl.gz"],
+    "stack": ["--stack", "--seed", "1186", "--replay", "layout/corpus/data/drawn-flex-stack.jsonl.gz"],
+}
 
 
 def replay(filters, workspace, environment):
@@ -51,6 +59,24 @@ def replay(filters, workspace, environment):
     if len(edges) != len(set(edges)):
         sys.exit("Duplicate control in the seeded reading")
     return sorted(edges)
+
+
+def draw(workspace, environment):
+    """Replay each stored draw: its name, the containers lost and the digest of which."""
+    build = subprocess.run(["cargo", "test", "--locked", "--offline", "-p", "exact-layout-corpus",
+                            "--bin", "exact-layout-corpus", "--no-run", "--message-format=json"],
+                           cwd=workspace, env=environment, stdout=subprocess.PIPE, text=True)
+    if build.returncode:
+        sys.exit("The reader did not build")
+    engine = [row["executable"] for row in map(json.loads, build.stdout.splitlines())
+              if row.get("executable")][-1]
+    rows = []
+    for name, arguments in DRAWN.items():
+        run = subprocess.run(["bun", "layout/corpus/src/draw-flex.mjs", "--engine", engine, *arguments],
+                             cwd=workspace, env=environment, stdout=subprocess.PIPE, text=True, check=True)
+        summary = json.loads(run.stdout)
+        rows.append(f"{name}\t{summary['count'] - summary['matched']}\t{summary['digest']}")
+    return rows
 
 
 def copy_package(source, workspace):
@@ -86,7 +112,10 @@ def main():
     for directory in [HERE, HERE.with_name("grid-seeds")]:
         for name, rule in tomllib.loads((directory / "rules.toml").read_text()).items():
             rules[name] = {**rule, "edges": directory / f"{name}.tsv"}
-    chosen = sys.argv[1:] or rules
+    drawn = [name for name in rules if rules[name]["families"] == ["drawn"]]
+    chosen = sys.argv[1:] or [name for name in rules if name not in drawn]
+    if chosen == ["drawn"]:
+        chosen = drawn
     for name in chosen:
         if name not in rules:
             sys.exit(f"Unknown solver rule {name}")
@@ -94,8 +123,11 @@ def main():
         workspace = Path(directory)
         environment = dict(os.environ, CARGO_TARGET_DIR=str(workspace / "target"))
         prepare(workspace, environment)
-        filters = sorted({TESTS[f] for name in chosen for f in rules[name]["families"]})
-        unmatched = replay(filters, workspace, environment)
+        filters = sorted({TESTS[f] for name in chosen for f in rules[name]["families"]
+                          if f != "drawn"})
+        unmatched = replay(filters, workspace, environment) if filters else []
+        if any(name in drawn for name in chosen):
+            unmatched += [row for row in draw(workspace, environment) if row.split("\t")[1] != "0"]
         if unmatched:
             sys.exit("A control differs before any rule is removed\n" + "\n".join(unmatched))
         for name in chosen:
@@ -110,19 +142,26 @@ def main():
                 if code.count(old) != 1:
                     sys.exit(f"{name}: expected exactly one rule in {file}: {old}")
                 source.write_text(code.replace(old, new))
-            edges = replay([TESTS[f] for f in rule["families"]], workspace, environment)
+            if name in drawn:
+                edges = draw(workspace, environment)
+            else:
+                edges = replay([TESTS[f] for f in rule["families"]], workspace, environment)
             for path in changed:
                 shutil.copyfile(ROOT / path, workspace / path)
             edges = [row for row in edges
                      if re.match(rule.get("controls", ".*"), row.split("\t")[1])]
-            if not edges:
+            if not edges or name in drawn and all(row.split("\t")[1] == "0" for row in edges):
                 sys.exit(f"{name}: removing the rule must break a matching control")
             path = rule["edges"]
             expected = path.read_text().splitlines()
             if expected != edges:
                 sys.exit("\n".join(difflib.unified_diff(expected, edges, fromfile=str(path),
                                                        tofile="solver without rule", lineterm="")))
-            print(f"{name}: {len(edges)} named edges", flush=True)
+            if name in drawn:
+                print(f"{name}: " + ", ".join("{1} of the {0}".format(*row.split("\t")) for row in edges),
+                      flush=True)
+            else:
+                print(f"{name}: {len(edges)} named edges", flush=True)
 
 
 if __name__ == "__main__":

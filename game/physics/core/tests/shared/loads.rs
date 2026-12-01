@@ -28,6 +28,8 @@ struct Reading {
     clamps: u64,
     depth: f32,
     crossed: bool,
+    first_crossing: Option<(usize, usize)>,
+    press_crossing: Option<usize>,
     unsupported_sleep: bool,
     suspended_ticks: usize,
     first_hold: Option<(usize, usize, f32, Option<f32>)>,
@@ -185,10 +187,18 @@ fn sample(
                 ));
             }
             if let Some(surface) = support {
-                read.crossed |= pose.y <= surface - 0.5;
+                if pose.y <= surface - 0.5 {
+                    read.crossed = true;
+                    if i > 0 {
+                        read.first_crossing.get_or_insert((tick, i - 1));
+                    }
+                }
                 read.unsupported_sleep |= pose.y - 0.5 - surface > slop + 1e-5
                     && sim.world().require::<Velocity>(e).flags == FLAG_ASLEEP;
             }
+        }
+        if press.is_some_and(|e| p(e).y <= p(top).y) {
+            read.press_crossing.get_or_insert(tick);
         }
         if ticks {
             println!(
@@ -335,7 +345,7 @@ fn overlapping_pairs_under_load() {
     println!("{DIMENSION}D {compared} compared, {held_cells} cells with holds, {equal_soft} soft beyond threshold, {missed_slide} slide misses, worst {worst_slide:?}, unswept depth {unswept_depth}");
     assert_eq!(compared, 504);
     assert_eq!(press_cells, if DIMENSION == 2 { 2 } else { 0 });
-    let expected = if DIMENSION == 2 { 0.618129 } else { 0.061633 };
+    let expected = if DIMENSION == 2 { 0.137726 } else { 0.055755 };
     assert!((unswept_depth - expected).abs() < 1e-6);
     assert!(
         failures.is_empty(),
@@ -466,6 +476,29 @@ fn changed_normals_diverge_from_the_control() {
         let soft = run([1., 100.], Condition::Soft);
         assert!(
             unequal.normal.contains('h') && !soft.normal.contains('h') && !agrees(&soft, &unequal)
+        );
+    }
+}
+
+#[test]
+fn accelerating_press_preserves_the_dynamic_order() {
+    for slide in [0., 0.02] {
+        let read = sample(
+            4,
+            [10., 1.],
+            Load::Press,
+            100.,
+            slide,
+            true,
+            Condition::Actual,
+        );
+        println!(
+            "{DIMENSION}D press slide={slide} dynamic={:?} press={:?} bottom_depth={}",
+            read.first_crossing, read.press_crossing, read.depth
+        );
+        assert!(
+            read.first_crossing.is_none() && read.press_crossing.is_none(),
+            "{read:?}"
         );
     }
 }

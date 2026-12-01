@@ -184,3 +184,56 @@ remove = [["intrinsic.rs", "let mut border = item.metrics.clamp(0, value);", "le
 package = "api"
 families = ["static", "root"]
 remove = [["types.rs", "self.static_space(axis, origin, size).1", "self.static_rect.map_or(size, |r| [r.size.width, r.size.height][axis])"]]
+
+# Rules of the share and of alignment that the stored draws refuse. Each
+# is replayed against the drawn containers, the probes and the containers
+# at the edges of the browser's arithmetic (`layout/corpus/README.md`).
+
+[share-css-order]
+families = ["drawn"]
+remove = [["distribution.rs", "let index = if matches!(self.pass, Pass::Shares) {", "let index = if matches!(self.pass, Pass::Weights) {"]]
+
+[share-toward-zero]
+families = ["drawn"]
+remove = [["distribution.rs", "(self.remaining as f64 * ratio).round()", "(self.remaining as f64 * ratio).trunc()"]]
+
+[share-product-first]
+families = ["drawn"]
+remove = [["distribution.rs", "let ratio = weight / through;", "let ratio = weight;"],
+          ["distribution.rs", "(self.remaining as f64 * ratio).round()", "(self.remaining as f64 * ratio / through).round()"]]
+
+[share-single-precision]
+families = ["drawn"]
+remove = [["distribution.rs", "(self.remaining as f64 * ratio).round()", "f64::from((self.remaining as f64 * ratio) as f32).round()"]]
+
+[shrink-weight-single-precision]
+families = ["drawn"]
+remove = [["distribution.rs", "weight * f64::from(t.css.base.raw().max(0))", "f64::from(weight as f32 * t.css.base.raw().max(0) as f32)"]]
+
+[factor-sum-single-precision]
+families = ["drawn"]
+remove = [["distribution.rs", "self.factors += weight;", "self.factors = f64::from((self.factors + weight) as f32);"]]
+
+[factor-bound]
+families = ["drawn"]
+remove = [["distribution.rs", "f64::from(v.min(f32::MAX))", "f64::from(v.clamp(1. / 1048576., 1048576.))"]]
+
+[weights-left-subtracted]
+families = ["drawn"]
+remove = [["distribution.rs", "self.shares.next(t.weight, t.through)", "self.shares.next(t.weight, { let left = self.weights; self.weights -= t.weight; left })"]]
+
+[distributed-toward-zero]
+families = ["drawn"]
+remove = [["alignment.rs", "((2 * i128::from(free) * i as i128 + count) / (2 * count)) as i64", "((2 * i128::from(free) * i as i128) / (2 * count)) as i64"]]
+
+[center-larger-half]
+families = ["drawn"]
+remove = [["alignment.rs", "Self::Center(false) => free / 2,", "Self::Center(false) => free - free / 2,"]]
+
+[reversed-from-start]
+families = ["drawn"]
+remove = [["alignment.rs", "let logical_index = if reverse { count - 1 - index } else { index };", "let reverse = false; let logical_index = index;"]]
+
+[stack-share-from-first]
+families = ["drawn"]
+remove = [["fast_path.rs", "        self.index -= 1;\n        let t = &mut items[self.index];", "        let t = &mut items[items.len() - self.index];\n        self.index -= 1;"]]

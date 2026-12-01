@@ -1,0 +1,10 @@
+check = "bun test game/dev/tests/new.test.mjs game/dev/tests/place.test.mjs"
+measured_ms = 4848
+budget_ms = 9700
+readings_ms = [4783, 4794, 4818, 4848, 4838]
+
+gate = true
+
+paths = ["game/dev", "game/starter", "game/Cargo.toml", "game/Cargo.lock", "game/web/pages.mjs", "rust-toolchain.toml"]
+
+reason = "Two games made by `game new` under two names differ from the starter and from each other only in the list the design gives, with a seeded lock; every command of a game refuses each way its engine line breaks and names the fix; and the seeds of both laws are refused (LLP 1183.009 §5, laws 1 and 2). Everything is made under the system's temporary directory."

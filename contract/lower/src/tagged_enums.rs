@@ -173,8 +173,7 @@ pub(crate) fn compile_match(
         );
     };
     asm.bind_local();
-    let subj_local = *locals;
-    *locals += 1;
+    let subj_local = crate::next_local(locals, subject.span())?;
     let end = asm.label();
     let mut out_ty = Ty::Unknown;
     for (idx, arm) in arms.iter().enumerate() {
@@ -206,12 +205,11 @@ pub(crate) fn compile_match(
                 continue;
             }
             asm.load_local(subj_local);
-            asm.field((offset + k) as u16);
+            asm.field(crate::expr::field_operand(offset + k, bname, span)?);
             asm.bind_local();
-            let slot_idx = *locals;
-            *locals += 1;
+            let slot_idx = crate::next_local(locals, span)?;
             bound_count += 1;
-            bound_entries.push((bname.clone(), Ref::Local(slot_idx as u32), fty.clone()));
+            bound_entries.push((bname.clone(), Ref::Local(u32::from(slot_idx)), fty.clone()));
         }
         if !bound_entries.is_empty() {
             inner.push(bound_entries);

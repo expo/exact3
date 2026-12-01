@@ -42,6 +42,8 @@ impl LayoutLinks {
 
 /// Inputs consumed when booting a fresh layout session.
 pub struct SessionInputs {
+    /// Host dimensions before rounding the layout constraints.
+    pub viewport_points: Option<[f32; 2]>,
     pub id: u64,
     pub measure: Option<MeasurePoints>,
     pub column: named::FontColumn,
@@ -52,6 +54,7 @@ impl From<u64> for SessionInputs {
     fn from(id: u64) -> Self {
         Self {
             id,
+            viewport_points: None,
             measure: None,
             column: Default::default(),
             body: Default::default(),
@@ -63,6 +66,7 @@ impl SessionInputs {
     pub fn with_column(id: u64, index: usize) -> Option<Self> {
         Some(Self {
             id,
+            viewport_points: None,
             measure: None,
             column: named::FontColumn::from_index(index)?,
             body: Default::default(),
@@ -84,6 +88,10 @@ impl SessionInputs {
     }
 }
 impl CoreSession {
+    /// The installed solver, for comparing a retained layout with a fresh job.
+    pub fn layout_driver(&self) -> Option<&dyn LayoutDriver> {
+        self.layout_links.driver.as_deref()
+    }
     pub fn set_layout_driver(&mut self, driver: Option<Box<dyn LayoutDriver>>) {
         self.layout_links.driver = driver;
     }

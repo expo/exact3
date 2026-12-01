@@ -1,7 +1,6 @@
-mod animation_scene;
-mod device;
-#[path = "animation_scene/reference.rs"]
-mod reference;
+use crate::animation_reference as reference;
+use crate::animation_scene;
+use crate::device;
 
 fn picture(bytes: Vec<u8>, phase: f32, animate: bool) -> Vec<u8> {
     let (sim, view, mut r, _) = animation_scene::setup(

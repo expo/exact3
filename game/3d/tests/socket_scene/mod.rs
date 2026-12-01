@@ -269,6 +269,8 @@ pub fn sword_alpha(blended: bool) -> Vec<u8> {
             roughness: 0.5,
             cutoff: 0.0,
             flags: if blended { 6 } else { 4 },
+            normal_scale: 1.0,
+            occlusion_strength: 1.0,
             pictures: [[model::NONE, 0]; 5],
         }],
         &[],

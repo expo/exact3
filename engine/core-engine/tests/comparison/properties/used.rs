@@ -24,7 +24,7 @@ fn used_fields_agree_or_have_a_named_refusal() {
             .keys
             .iter()
             .any(|k| k == &key || k == &format!("value.{key}"));
-        if differs > 0
+        if (differs > 0 && row.detail.as_deref() != Some(words::INTRINSIC))
             || row.given[0] != row.given[1]
             || (equal + unit == 0 && (refused == 0 || !named))
         {

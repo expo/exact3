@@ -25,7 +25,7 @@ impl Receiver {
     }
     /// Prepare the displayed strings and identify retired mounts. Retire them only
     /// after the publisher accepts these tables.
-    pub fn hold_text<const DATA: bool, const SELECT: u8>(
+    pub fn hold_text<const DATA: bool, const SELECT: u16>(
         &mut self,
         tables: &mut exact_scene::Tables,
         numbers: &exact_core::scene_names::NodeNumbers,
@@ -35,13 +35,12 @@ impl Receiver {
         if self.composing.is_empty() {
             return retired;
         }
-        let reader = session.reader();
         for (&node, (generation, _, text)) in &self.composing {
             #[cfg(all(test, debug_assertions))]
             {
                 self.held_visits += 1;
             }
-            if numbers.target(&reader, node, *generation).is_none() {
+            if session.shown_target(numbers, node, *generation).is_none() {
                 retired.push(node);
             } else if let Some((_, value)) = tables.sides.texts.get_mut(&u64::from(node)) {
                 value.clone_from(text);
@@ -84,7 +83,7 @@ pub(super) fn field_flags(plan: &Plan, site: exact_core_plan::Site<'_>) -> u32 {
     flags
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8> ShownInputs
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> ShownInputs
     for CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
@@ -133,7 +132,7 @@ where
         self.enqueue(event, secure, true)
     }
 }
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,

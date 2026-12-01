@@ -6,8 +6,9 @@
 //! Vertices are 36 bytes: position, normal, RGBA8 linear colour, then UV.
 //! Indices are u32. Parts are 48 bytes: vertex start/count, index start/count,
 //! material, a zero word, minimum and maximum position. Materials are 96 bytes:
-//! base RGBA, emissive RGB, metallic, roughness, cutoff, flags, a zero word,
-//! five (picture index, addressing) pairs, and eight zero bytes. Flags are
+//! base RGBA, emissive RGB, metallic, roughness, cutoff, flags, a picture-factor presence word,
+//! five (picture index, addressing) pairs, normal scale and occlusion strength.
+//! A zero presence word and eight zero bytes encode the default factors of one. Flags are
 //! alpha mode in bits 0–1 and double-sided in bit 2. Addressing stores glTF's
 //! wrap choices as two two-bit fields: clamp 0, repeat 1, mirrored repeat 2.
 //! Nodes are 80 bytes: name hash, parent index, source mesh index, local matrix.
@@ -48,6 +49,8 @@ pub struct Material {
     pub roughness: f32,
     pub cutoff: f32,
     pub flags: u32,
+    pub normal_scale: f32,
+    pub occlusion_strength: f32,
     pub pictures: [[u32; 2]; 5],
 }
 
@@ -164,8 +167,10 @@ impl<'a> ModelRecord<'a> {
                 || !m.emissive.iter().all(|f| f.is_finite() && *f >= 0.0)
                 || m.flags > 7
                 || m.flags & 3 == 3
-                || reserved[44..48] != [0; 4]
-                || reserved[88..96] != [0; 8]
+                || u32_at(reserved, 44) > 1
+                || (u32_at(reserved, 44) == 0 && reserved[88..96] != [0; 8])
+                || !m.normal_scale.is_finite()
+                || !(0.0..=1.0).contains(&m.occlusion_strength)
             {
                 return Err(Refused::Field);
             }
@@ -225,6 +230,8 @@ impl<'a> ModelRecord<'a> {
             roughness: float(b, 32),
             cutoff: float(b, 36),
             flags: u32_at(b, 40),
+            normal_scale: if b[44] == 0 { 1.0 } else { float(b, 88) },
+            occlusion_strength: if b[44] == 0 { 1.0 } else { float(b, 92) },
             pictures: std::array::from_fn(|j| [u32_at(b, 48 + j * 8), u32_at(b, 52 + j * 8)]),
         })
     }
@@ -316,12 +323,18 @@ pub fn write(
             out.extend(f.to_le_bytes());
         }
         out.extend(m.flags.to_le_bytes());
-        out.extend([0; 4]);
+        let factors = m.normal_scale != 1.0 || m.occlusion_strength != 1.0;
+        out.extend(u32::from(factors).to_le_bytes());
         m.pictures
             .iter()
             .flatten()
             .for_each(|n| out.extend(n.to_le_bytes()));
-        out.extend([0; 8]);
+        if factors {
+            out.extend(m.normal_scale.to_le_bytes());
+            out.extend(m.occlusion_strength.to_le_bytes());
+        } else {
+            out.extend([0; 8]);
+        }
     }
     for n in nodes {
         out.extend(n.name.to_le_bytes());

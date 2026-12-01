@@ -123,38 +123,7 @@ pub fn argument(names: &[&str], args: &[Value], name: &str) -> Option<String> {
     text(args.get(i)?)
 }
 
-/// The value at RFC 6901 JSON Pointer `pointer` in `json`.
-pub fn pointer<'a>(json: &'a Json, pointer: &str) -> Option<&'a Json> {
-    if pointer.is_empty() {
-        return Some(json);
-    }
-    let mut at = json;
-    for token in pointer.strip_prefix('/')?.split('/') {
-        let token = token.replace("~1", "/").replace("~0", "~");
-        at = match at {
-            Json::Object(map) => map.get(&token)?,
-            // An array index is digits without a leading zero (RFC 6901 §4).
-            Json::Array(items) if token == "0" || !token.starts_with('0') => {
-                items.get(token.parse::<usize>().ok()?)?
-            }
-            _ => return None,
-        };
-    }
-    Some(at)
-}
-
-/// A GraphQL reply's first error (GraphQL §7.1.2), as `(message, code)`:
-/// its `message`, and its `extensions.code` when that is a string.
-pub fn graphql_error(json: &Json) -> Option<(String, String)> {
-    let first = json.get("errors")?.as_array()?.first()?;
-    let message = (first.get("message").and_then(Json::as_str))
-        .unwrap_or("the GraphQL operation failed")
-        .to_string();
-    let code = (first.pointer("/extensions/code").and_then(Json::as_str))
-        .unwrap_or("")
-        .to_string();
-    Some((message, code))
-}
+pub use exact_js_value::declared::{graphql_error, pointer};
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,11 @@
+check = "env GAME_COPIES=test CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 bun test game/dev/tests/new.test.mjs"
+
+builds = "Each of two copies builds the engine's crates and its own tests in its own target directory, under the system's temporary directory."
+
+gate = false
+
+requires = ["command -v bun"]
+
+paths = ["game"]
+
+reason = "A copy of the starter under each of two names passes `game test` with no file edited (LLP 1183.009 O5): each compiles the engine once in a directory of its own, which takes minutes, so the row runs hourly."

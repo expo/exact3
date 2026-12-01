@@ -91,10 +91,8 @@ impl Game for Scene {
     }
 }
 
-pub struct Baked {
-    pub catalogue: Vec<u8>,
-    pub records: Vec<(u64, Vec<u8>)>,
-}
+mod bundle;
+pub use bundle::Baked;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn baked(models: u32) -> Baked {
@@ -265,16 +263,5 @@ pub fn frames() -> Vec<Frame> {
 #[cfg(target_arch = "wasm32")]
 pub fn baked(models: u32) -> Baked {
     assert_eq!(models, 3);
-    let data = include_bytes!(env!("MODEL_ASSETS"));
-    let n = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
-    let catalogue = data[4..4 + n].to_vec();
-    let mut at = 4 + n;
-    let mut records = Vec::new();
-    while at < data.len() {
-        let digest = u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
-        let n = u32::from_le_bytes(data[at + 8..at + 12].try_into().unwrap()) as usize;
-        records.push((digest, data[at + 12..at + 12 + n].to_vec()));
-        at += 12 + n;
-    }
-    Baked { catalogue, records }
+    bundle::read(include_bytes!(env!("MODEL_ASSETS")))
 }

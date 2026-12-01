@@ -75,6 +75,13 @@ fn oriented_area(vertices: [[f32; 3]; 3], j: usize, k: usize) -> f64 {
     expansion[..used].iter().sum()
 }
 
+pub(super) fn unit_normal(points: [[f32; 3]; 3]) -> Result<V, StepError> {
+    let area = [(1, 2), (2, 0), (0, 1)].map(|(i, j)| oriented_area(points, i, j));
+    let length = area.iter().map(|x| x * x).sum::<f64>().sqrt();
+    valid(length > 0. && length.is_finite(), "triangle area")?;
+    Ok(vec3(area.map(|v| (v / length) as f32)))
+}
+
 impl TriMesh3D {
     /// Front faces use counterclockwise winding. Each edge has at most two incident faces.
     pub fn seal(vertices: Vec<V>, triangles: Vec<[u32; 3]>) -> Result<Self, StepError> {
@@ -92,11 +99,7 @@ impl TriMesh3D {
             )?;
             let [a, b, c] = t.map(|j| vertices[j as usize]);
             let vv = [a, b, c].map(|q| [q.x, q.y, q.z]);
-            let area = [(1, 2), (2, 0), (0, 1)].map(|(j, k)| oriented_area(vv, j, k));
-            let length = area.iter().map(|x| x * x).sum::<f64>().sqrt();
-            valid(length > 0. && length.is_finite(), "triangle area")?;
-            let [x, y, z] = area.map(|s| (s / length) as f32);
-            let n = V::new(x, y, z);
+            let n = unit_normal(vv)?;
             normals.push(n);
             for j in 0..3 {
                 incident[t[j] as usize].push(i as u32);
@@ -577,12 +580,12 @@ fn shadow_axes(other: &Geometry, tri: [V; 3], n: V, mut visit: impl FnMut(V)) {
         visit(-side);
     }
 }
-pub(super) fn contact(
+pub(super) fn contact<const SOURCE: bool>(
     g: &Geometry,
     m: &TriMesh3D,
     cluster: usize,
     other: &Geometry,
-    (last, _slop): (V, f32),
+    (last, slop): (V, f32),
     s: &mut GeoScratch,
 ) -> Patch {
     let mut at = m.clusters[cluster] as usize;
@@ -655,9 +658,25 @@ pub(super) fn contact(
                 } else {
                     delta.normalize_or_zero()
                 };
-                if dir.dot(normal) < 0. || !admits(m, i, feature, q, dir) {
+                if dir.dot(normal) < 0. {
                     return;
                 }
+                let dir = if SOURCE && feature < 6 {
+                    let Some(n) = m.source_normal(i, feature, dir) else {
+                        return;
+                    };
+                    // A clamped direction is a response normal at this finite
+                    // feature. It cannot certify approach from outside it.
+                    if n != dir && delta.length() - r > slop {
+                        return;
+                    }
+                    n
+                } else {
+                    if !admits(m, i, feature, q, dir) {
+                        return;
+                    }
+                    dir
+                };
                 let gap = delta.dot(dir) - r;
                 if gap < nearest {
                     nearest = gap;
@@ -748,12 +767,42 @@ pub(super) fn contact(
                         feature = 3 + j
                     }
                 }
-                let own = clip::feature(other, inc, q);
+                // An original clipped corner keeps its vertex ordinal at coarse world
+                // translations, where subtracting the centre loses local precision.
+                let own = if SOURCE {
+                    other
+                        .face(inc)
+                        .iter()
+                        .copied()
+                        .find(|&v| other.point(v) == q)
+                } else {
+                    None
+                }
+                .unwrap_or_else(|| clip::feature(other, inc, q));
                 // Clipping at an edge or vertex shared only within the cluster
                 // makes a point that is no corner of the face clipped by the
                 // cluster's triangles together: the patch is the one surface's.
                 if feature < 6 && m.interior[i] & (1 << feature) != 0 && own >= 0x40000000 {
                     continue;
+                }
+                if SOURCE {
+                    let dir = if feature < 6 && m.interior[i] & (1 << feature) == 0 {
+                        let Some(dir) = m.source_normal(i, feature, normal) else {
+                            continue;
+                        };
+                        g.vector(dir)
+                    } else {
+                        n
+                    };
+                    let depth = dir.dot(q - p);
+                    if selected != dir {
+                        if depth >= nearest {
+                            continue;
+                        }
+                        selected = dir;
+                        s.cluster.clear();
+                    }
+                    nearest = nearest.min(depth);
                 }
                 let witness = Witness {
                     a: p,
@@ -838,3 +887,6 @@ impl TriMesh3D {
         result
     }
 }
+
+#[path = "source_mesh.rs"]
+mod source_mesh;

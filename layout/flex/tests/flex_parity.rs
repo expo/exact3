@@ -918,6 +918,51 @@ fn flex_rounds_each_share_of_the_remaining_space() {
     }
 }
 
+/// Captured half-unit shares. The exact quotient of each is a tie; the
+/// pinned browser's binary64 ratio puts ten of the 361 drawn two-item ties
+/// below it. A solver that rounds the exact quotient away from zero gives
+/// 410, 2,048, 22 and 488 for the last items of rows one, two, four and six.
+#[test]
+fn a_half_unit_share_follows_the_binary64_ratio() {
+    let cases: &[(i32, &[(i32, f32, f32)], &[i32])] = &[
+        (3003, &[(0, 19., 1.), (0, 3., 1.)], &[2594, 409]),
+        (3003, &[(0, 7., 1.), (0, 15., 1.)], &[956, 2047]),
+        (3003, &[(0, 5., 1.), (0, 1., 1.)], &[2502, 501]),
+        (
+            21543,
+            &[(0, 1., 1.), (0, 1000., 1.), (0, 1., 1.)],
+            &[22, 21500, 21],
+        ),
+        (1079, &[(640, 0., 1.), (640, 0., 1.)], &[540, 539]),
+        (1078, &[(640, 0., 1.), (640, 0., 3.)], &[590, 488]),
+    ];
+    for factory in [flex_factory, exact_layout_flex::general_flex_factory] {
+        for &(capacity, items, expected) in cases {
+            let parent = BoxStyle {
+                size: [LengthValue::Px(capacity as f32 / 64.), LengthValue::Px(8.)],
+                ..container()
+            };
+            let items = items
+                .iter()
+                .map(|&(basis, grow, shrink)| BoxStyle {
+                    flex_grow: grow,
+                    flex_shrink: shrink,
+                    flex_basis: LengthValue::Px(basis as f32 / 64.),
+                    min_size: [LengthValue::Px(0.); 2],
+                    ..item(0.)
+                })
+                .collect::<Vec<_>>();
+            let (tree, root) = flat(parent, &items);
+            let result = run(tree, root, ConstraintSpace::default(), factory, 1).0;
+            let widths = children(&result)
+                .iter()
+                .map(|(_, size)| size.width.raw())
+                .collect::<Vec<_>>();
+            assert_eq!(widths, expected, "{capacity}");
+        }
+    }
+}
+
 #[test]
 fn flex_distributes_alignment_remainders_in_logical_order() {
     let cases = [

@@ -1,9 +1,9 @@
+use crate::animation_scene;
+use crate::device;
 use exact_game_3d::{AtJoint, ModelLook, Shape};
 use exact_game_asset::{animation, model, Model};
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
-mod animation_scene;
-mod device;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
 struct Scales {
@@ -96,6 +96,8 @@ fn models() -> Vec<(u64, Vec<u8>)> {
                 roughness: 0.5,
                 cutoff: 0.5,
                 flags: 5,
+                normal_scale: 1.0,
+                occlusion_strength: 1.0,
                 pictures: [[model::NONE, 0]; 5],
             }],
             nodes,

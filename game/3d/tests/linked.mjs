@@ -13,7 +13,8 @@ import { compilerCache } from '../../scripts/artifact.mjs';
 import { NIGHTLY } from '../../web/build.mjs';
 
 export function assertNo3d(names, bytes, path) {
-  const linked = names.filter(name => name.includes('exact_game_3d::'));
+  // Folded array iterator helpers can carry any of their callers' type names.
+  const linked = names.filter(name => name.includes('exact_game_3d::') || name.startsWith('<exact_game_asset::model::ModelRecord>::') || name === 'exact_game_asset::arrival::model_pictures');
   if (bytes.includes(Buffer.from('fn lit_shade'))) linked.push('the lit shader');
   linked.push(...names.filter(name => /::buffers::step|::refusal::frame_(buffer|write)/.test(name)));
   for (const text of ['E0610', 'E0611', 'invalid frame buffer']) if (bytes.includes(Buffer.from(text))) linked.push(text);
@@ -28,6 +29,7 @@ function check(path) {
 }
 
 if (import.meta.main) {
+  assert.throws(() => assertNo3d(['<exact_game_asset::model::ModelRecord>::material'], Buffer.alloc(0), 'seed'), /links lit 3D/);
   const args = process.argv.slice(2), at = args.indexOf('--seed');
   if (at >= 0) {
     const seeded = args.splice(at, 2)[1];

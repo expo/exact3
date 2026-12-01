@@ -1,7 +1,7 @@
 #![cfg(debug_assertions)]
+use crate::socket_scene;
 use exact_game_core::math::Pose;
 use exact_game_core::*;
-mod socket_scene;
 use socket_scene::{animation_scene, entity, Args};
 
 fn unrelated(sockets: u32, population: u32, solids: bool) -> [u64; 3] {

@@ -1,8 +1,0 @@
-check = "cargo test -p exact-js-conformance"
-
-gate = false
-
-package = "exact-js-conformance"
-paths = ["js/vm-fixtures", "js/bridge", "js/compile", "js/syntax", "js/vm-api", "js/vm", "js/builtins/core", "js/builtins/typed-arrays", "js/value", "plan", "num"]
-
-reason = "The whole conformance package runs hourly: the in-tree cases, containment, dependency, stand-in and smoke checks. Known behavioral gaps compile with the suite and have ignored reproductions."

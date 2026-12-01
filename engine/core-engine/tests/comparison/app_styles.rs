@@ -77,8 +77,8 @@ fn every_app_style_field_has_a_count_of_whole_plans() {
         };
         let scene = (c != 3).then(|| style_literals::scene(&plan)).flatten();
         let reason = match &outcome {
-            generated::Outcome::Refused(keys) => keys.split_whitespace().next(),
-            generated::Outcome::Ran(run) => run.other.as_deref().or(run.summed.as_deref()),
+            generated::Outcome::Refused(keys) => keys.split_whitespace().next().map(str::to_owned),
+            generated::Outcome::Ran(run) => run.past_detail(),
             _ => None,
         }
         .map(|r| format!("{name} {}", r.replace('\t', " ")));
@@ -123,7 +123,7 @@ fn every_app_style_field_has_a_count_of_whole_plans() {
         }
     }
     let probes = style_literals::compare(literals, &alternatives);
-    let mut table=String::from("field\tapp equal/unit/differ/refuse/unobserved\tliteral equal/unit/differ/refuse/unobserved\tliteral read equal/differ/unobserved\tapp declaration read equal/differ/unobserved\tfirst refusal\tdiffering apps with a host witness\tdiffering literals and first scene difference\n");
+    let mut table=String::from("field\tapp equal/unit/differ/refuse/unobserved\tliteral equal/unit/differ/refuse/unobserved\tliteral read equal/differ/unobserved\tapp declaration read equal/differ/unobserved\tfirst refusal\tdiffering apps with a host witness\tdiffering literals and scene differences\n");
     for (field, counts) in &fields {
         let empty = style_literals::Probe::default();
         let probe = probes.get(field).unwrap_or(&empty);
@@ -159,7 +159,7 @@ fn every_app_style_field_has_a_count_of_whole_plans() {
         std::fs::write(out, &table).unwrap();
     }
     if exact_core_plan::CATALOGUE.is_empty() && !cfg!(exact_typography) {
-        assert_eq!(table, include_str!("../app-styles.tsv"));
+        super::ledger::check_ledger(&table, include_str!("../app-styles.tsv")).unwrap();
     }
     assert_eq!(fields.len(), 90);
     assert_eq!(totals.iter().sum::<usize>(), 90);

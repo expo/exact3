@@ -38,7 +38,7 @@ const search = new Set();
 const fixtures = { belfry: 'belfry', bridge: 'bridge', easel: 'easel', garden: 'plant-life',
   lantern: 'lantern-field', web_fixture: 'web-fixture', cubes: 'compare-browser',
   sounding: 'web-sounding', guide: 'guide', look_rows: 'look-rows-fixture',
-  look_literal: 'look-rows-literal', options: 'compare' };
+  look_literal: 'look-rows-literal', options: 'compare', greybox: 'greybox' };
 if (!keyed) build();
 
 function build() {

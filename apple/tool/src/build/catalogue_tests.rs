@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "catalogue_recipe_runner_tests.rs"]
+mod recipe_runner_tests;
+
 #[cfg(target_os = "macos")]
 const CATALOGUE_UNAVAILABLE: i32 = 77;
 
@@ -812,7 +815,7 @@ fn catalogue_miss_rebuilds_a_changed_source_with_an_old_timestamp() {
     };
     let build = |name| {
         let mut args = args(name);
-        compile_archive(&mut args, &inputs::compiler_loader()).unwrap();
+        compile_archive(&mut args, &inputs::compiler_loader(), None).unwrap();
         fs::read(archive_path(&args).unwrap()).unwrap()
     };
     write(55);
@@ -1145,7 +1148,7 @@ fn catalogue_miss_refuses_an_unkeyed_include_and_build_script_file() {
         "--target-dir",
         build.to_str().unwrap(),
     ]);
-    let output = compile_archive(&mut args, &inputs::compiler_loader()).unwrap();
+    let output = compile_archive(&mut args, &inputs::compiler_loader(), None).unwrap();
     let audit = |omitted: Option<&Path>| {
         check_compiler_inputs(&output, &directory, &build, |path| {
             [manifest.as_path(), &source, &script, &included, &watched].contains(&path)
@@ -1275,7 +1278,7 @@ fn catalogue_local_compile_keeps_cargo_intermediates_inside_its_build() {
         &override_config,
     ]);
     let mut seed = args.clone();
-    compile_archive(&mut seed, &inputs::compiler_loader()).unwrap();
+    compile_archive(&mut seed, &inputs::compiler_loader(), None).unwrap();
     assert!(
         outside.is_dir(),
         "Cargo ignored the external build directory seed"
@@ -1283,7 +1286,7 @@ fn catalogue_local_compile_keeps_cargo_intermediates_inside_its_build() {
     store::remove_if_present(&outside).unwrap();
     store::remove_if_present(&own).unwrap();
     force_build_directory(&mut args, own.to_str().unwrap());
-    compile_archive(&mut args, &inputs::compiler_loader()).unwrap();
+    compile_archive(&mut args, &inputs::compiler_loader(), None).unwrap();
     assert!(archive_path(&args).unwrap().is_file());
     assert!(
         !outside.exists(),

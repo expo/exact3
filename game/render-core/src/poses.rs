@@ -43,9 +43,9 @@ pub(crate) const INSTANCE: u32 = 0x8000_0000;
 pub(crate) const POSE_BYTES: usize = 40;
 
 #[inline(always)]
-pub(crate) fn encode_into(pose: &Pose, out: &mut [u8]) {
+fn encode_words(pose: &Pose) -> [[u8; 4]; POSE_BYTES / 4] {
     let (t, r, s) = (pose.translation, pose.rotation, pose.scale);
-    let fields = [
+    [
         t.x.to_le_bytes(),
         t.y.to_le_bytes(),
         t.z.to_le_bytes(),
@@ -56,14 +56,23 @@ pub(crate) fn encode_into(pose: &Pose, out: &mut [u8]) {
         s.x.to_le_bytes(),
         s.y.to_le_bytes(),
         s.z.to_le_bytes(),
-    ];
-    out.copy_from_slice(fields.as_flattened());
+    ]
 }
 
+/// Writes packed little-endian poses into a run of mirror slots.
+#[cfg(target_arch = "wasm32")]
+#[inline(never)]
+pub(crate) fn encode_run(values: &[exact_game_core::WorldPose], dst: &mut [u8]) {
+    let (words, _) = dst.as_chunks_mut::<4>();
+    let (poses, _) = words.as_chunks_mut::<{ POSE_BYTES / 4 }>();
+    for (out, value) in poses.iter_mut().zip(values) {
+        *out = encode_words(&value.0);
+    }
+}
+
+#[inline(always)]
 pub(crate) fn encode(pose: &Pose) -> [u8; POSE_BYTES] {
-    let mut out = [0; POSE_BYTES];
-    encode_into(pose, &mut out);
-    out
+    *encode_words(pose).as_flattened().first_chunk().unwrap()
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Pose {

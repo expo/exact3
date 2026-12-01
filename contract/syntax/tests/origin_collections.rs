@@ -20,9 +20,9 @@ fn origin_collection_declaration_parses() {
 }
 
 #[test]
-fn origin_write_parses_three_point_operations() {
+fn origin_write_parses_four_point_operations() {
     let file = contract_syntax::parse(
-        "shape Note\n  id: string\ncollection notes: Note key id origin\n  order (id)\ncomponent App\n  state order = \"\"\n  action write(v: string)\n    order = v\n  action edit\n    write notes.add(Note())\n    write saved = notes.put(Note(id=order))\n    write notes.remove(order)\n    write(order)\n  view\n    text order\n",
+        "shape Note\n  id: string\ncollection notes: Note key id origin\n  order (id)\ncomponent App\n  state order = \"\"\n  action write(v: string)\n    order = v\n  action edit\n    write notes.add(Note())\n    write saved = notes.put(Note(id=order))\n    write notes.set(order, id=order)\n    write notes.remove(order)\n    write(order)\n  view\n    text order\n",
     )
     .unwrap();
     let body = &file.components[0].actions[1].body;
@@ -33,8 +33,25 @@ fn origin_write_parses_three_point_operations() {
             _ => panic!("expected an operation or action call"),
         })
         .collect();
-    assert_eq!(calls, ["notes.add", "notes.put", "notes.remove", "write"]);
-    use contract_syntax::CollectionOp::{Add, Put, Remove};
+    assert_eq!(
+        calls,
+        [
+            "notes.add",
+            "notes.put",
+            "notes.set",
+            "notes.remove",
+            "write"
+        ]
+    );
+    // `set` takes the key, then `name=expression` fields.
+    assert!(
+        matches!(&body[2], contract_syntax::Stmt::Command { args, .. } if matches!(
+            args.as_slice(),
+            [contract_syntax::Expr::Ident(key, _), contract_syntax::Expr::NamedArg(field, _, _)]
+                if key == "order" && field == "id"
+        ))
+    );
+    use contract_syntax::CollectionOp::{Add, Put, Remove, Set};
     let writes: Vec<_> = file
         .names
         .collection_writes()
@@ -45,7 +62,8 @@ fn origin_write_parses_three_point_operations() {
         [
             (body[0].span(), Add),
             (body[1].span(), Put),
-            (body[2].span(), Remove)
+            (body[2].span(), Set),
+            (body[3].span(), Remove)
         ]
     );
 }

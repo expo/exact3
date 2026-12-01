@@ -5,12 +5,19 @@ reading on both file systems and both methods. The command exits 1 for a
 recovery finding and 77 when its dedicated guest is unavailable. It leaves the
 guest stopped and writes the table, PIDs and recordings under `target/powercut/`.
 
+Add `--store sqlite` to run the same schedules through `SqliteDirectory`.
+The SQLite arm has no second reader. It compares the reopened store's rows and
+epoch through the store port with the external ledger. The rows must equal a
+whole submitted prefix that includes all acknowledged strict commits in the
+current lifetime. The table prints raw flags by kind for every store.
+
 | Reading | Additional arguments |
 | --- | --- |
 | Long block replay, 2,000 commits per file system | `--method a --commits 2000` |
 | 200 VZ cuts per file system, each from the start of a seeded schedule | `--method b --commits 400 --cuts 200` |
 | VZ cache probe | `--method probe` |
 | F2FS with barriers enabled | `--method a --fs f2fs-barrier` |
+| Relaxed writes judged as strict | `--store sqlite --method a --fs ext4 --relaxed-control` |
 | The four negative controls, with ext4 as the block-replay control | `--method seeds --commits 80` |
 
 ## Guest
@@ -19,6 +26,11 @@ Use Lima 2.2 on Apple Silicon and the repository's pinned Rust toolchain with
 `rustup target add aarch64-unknown-linux-musl`. The rig cross-builds a static
 ARM64 guest binary with the toolchain's linker. Only the binary and the guest
 scripts are sent over SSH.
+
+For SQLite, the rig compiles the bundled C with
+`/opt/homebrew/bin/zig cc -target aarch64-linux-musl` and archives it with
+`/opt/homebrew/bin/zig ar`. It sets these tools for the ARM64 Linux Cargo target
+and disables the C build helper's default target flags.
 
 ```sh
 limactl disk create exact3-data-powercut-data --size 256MiB --format raw
@@ -49,10 +61,11 @@ Both option strings match the cited files; they are not checked against a
 running phone. Android-specific encryption, quota and boot services are outside
 these Linux mounts. Each recording keeps the kernel's mounted options, which add
 its defaults; F2FS lowers `reserve_root` to 6528 on the 256 MiB volume. The F2FS barrier control changes `fsync_mode` to `posix`. With `nobarrier` an
-fsync sends no flush, and a block replay keeps only flushed writes, so Method A
-on `f2fs` prints lost writes in the Unflushed column and counts only a
-disagreement inside the store as a finding. Method B keeps every write the
-guest completed, which is the cache that `nobarrier` assumes. The writer uses
+fsync sends no flush, so a block replay can lose acknowledged writes.
+Method A on `f2fs` puts raw flags in Unflushed except for reader disagreement,
+continuation and host epoch, which stay in Findings. All other arms put every
+flag in Findings. Method B keeps every write the guest completed, which is the
+cache that `nobarrier` assumes. The writer uses
 a 64 KiB store freeze threshold and 16 KiB maintenance slices to exercise
 publication and retirement frequently, on the normal file host.
 
@@ -86,8 +99,14 @@ image for each finding kind. Both include up to ten nearby file operations.
 Writer timestamps for a block-log cut are bracketed by the surrounding ledger
 marks.
 
+SQLite recordings include the time to obtain the first recovery handle or
+refusal, with any retry at the recorded epoch included, and the file names
+present before opening. Method A saves those observations in `cuts.jsonl` in
+each archive. Method B saves them in its trial summaries.
+
 To repeat a saved recovery, start the dedicated VM after the reading and
 unpack the selected archive into `/var/tmp/exact3-data-powercut` in the guest.
+Use the binary and scripts from that reading's `guest.tar`.
 Run the following through `limactl shell --workdir /tmp exact3-data-powercut`.
 Pass the case argument for a Method A finding or file-loss seed and omit it
 for a Method B archive.

@@ -678,3 +678,73 @@ fn relabelling_every_visit_recomputes_entries_in_proportion() {
     // Linear: the work at 32 visits is at most eight times the work at 4, and a little.
     assert!(per[1] <= 8 * per[0] + 8, "{per:?}");
 }
+
+#[test]
+fn a_member_reply_counts_the_aggregate_at_the_engine_boundary() {
+    let count = 10_000;
+    for http in [false, true] {
+        let declaration = if http {
+            "source read(id: number) as shape number\n  url \"https://requests.example/{id}\"\n"
+        } else {
+            ""
+        };
+        let source = format!("{declaration}component App\n  state keys = range({count})\n  resource answers = read(id) for id in keys as shape number\n  view\n    text pending(answers).toString() height=24\n");
+        let plan = contract::compile(&source).unwrap();
+        let host = test_host(Viewport {
+            width: 320.,
+            height: 640.,
+            font: 16.,
+        });
+        let mut engine = CoreEngine::new(&plan, 7, host).unwrap();
+        engine.open("/").unwrap();
+        let (cap, reply) = if http {
+            let work = engine.take_work();
+            assert_eq!(work.len(), count);
+            (
+                work.into_iter().nth(count / 2).unwrap().capability,
+                Reply::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: b"7".to_vec(),
+                },
+            )
+        } else {
+            let calls = engine.take_calls();
+            assert_eq!(calls.len(), count);
+            (
+                calls.into_iter().nth(count / 2).unwrap().capability,
+                Reply::Called(Ok(exact_plan::Value::Number(7.).to_bytes())),
+            )
+        };
+        let start = engine.next_turn_index();
+        let before = engine.session.as_ref().unwrap().member_work(0).unwrap();
+        assert_eq!(engine.deliver(&cap, reply), Verdict::Accepted);
+        let after = engine.session.as_ref().unwrap().member_work(0).unwrap();
+        let turns = engine.turns(start);
+        let [turn] = turns.as_slice() else {
+            panic!("one delivery turn")
+        };
+        let encoded = if http {
+            assert!(turn.writes.is_empty());
+            0
+        } else {
+            let [write] = turn.writes.as_slice() else {
+                panic!("one aggregate write")
+            };
+            assert_eq!(write.slot, "answers");
+            let values: Vec<u8> = serde_json::from_str(&write.value).unwrap();
+            assert_eq!(values[count / 2], 7);
+            values.len()
+        };
+        let (reads, writes) = (after.0 - before.0, after.1 - before.1);
+        println!("{count} members, HTTP {http}: {reads} record reads, {writes} reply writes, {encoded} encoded elements");
+        assert_eq!(
+            (reads, writes, encoded),
+            if http {
+                (2, 1, 0)
+            } else {
+                (count + 1, 1, count)
+            }
+        );
+    }
+}

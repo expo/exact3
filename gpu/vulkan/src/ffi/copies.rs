@@ -88,6 +88,42 @@ impl Encoder {
 }
 
 impl Encoder {
+    /// Converts the host's RGBA8 target into the window's BGRA8 image at the same extent.
+    pub fn blit_window(
+        &self,
+        src: vk::Image,
+        dst: vk::Image,
+        layers: vk::ImageSubresourceLayers,
+        size: exact_gpu_device::Size,
+    ) {
+        let offsets = [
+            vk::Offset3D::default(),
+            vk::Offset3D {
+                x: size.width as i32,
+                y: size.height as i32,
+                z: 1,
+            },
+        ];
+        let region = vk::ImageBlit::default()
+            .src_subresource(layers)
+            .src_offsets(offsets)
+            .dst_subresource(layers)
+            .dst_offsets(offsets);
+        // SAFETY: Attachment checked the blit format features. Preflight matched the source
+        // extent, and the tracker transitioned the source and acquired image for transfer.
+        unsafe {
+            self.cx.raw.cmd_blit_image(
+                self.cmd,
+                src,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                dst,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[region],
+                vk::Filter::NEAREST,
+            );
+        }
+    }
+
     pub fn copy_image(&self, src: vk::Image, dst: vk::Image, region: vk::ImageCopy) {
         let (from, to) = (
             vk::ImageLayout::TRANSFER_SRC_OPTIMAL,

@@ -134,6 +134,19 @@ impl<W, B> Side<W, B> {
         self.forward(Event::Redraw);
     }
 
+    fn surface_note(
+        &mut self,
+        note: Note,
+        make: impl FnOnce(&W) -> Result<B, String>,
+    ) -> Option<Note> {
+        match note {
+            Note::Renew if !self.state.1 => self.renewed(make(self.window())),
+            Note::Renew | Note::Retired => {}
+            ended => return Some(ended),
+        }
+        None
+    }
+
     /// Takes the world's note, first dropping the surfaces its display retired:
     /// the title to show, if any, and whether to exit.
     pub fn note(&mut self, note: &Note) -> (Option<String>, bool) {
@@ -150,6 +163,10 @@ impl<W, B> Side<W, B> {
             Note::Renew | Note::Retired => (None, self.seeded(Seed::ClosesEarly) && self.state.1),
         }
     }
+}
+
+fn window_close<W, B>(event: &On, side: Option<&mut Side<W, B>>) -> Option<bool> {
+    matches!(event, On::CloseRequested | On::Destroyed).then(|| side.is_none_or(Side::close))
 }
 
 impl<W, B> Drop for Side<W, B> {
@@ -251,6 +268,14 @@ fn create<G: Game>(
     let attributes = Window::default_attributes()
         .with_title(options.title)
         .with_inner_size(inner);
+    #[cfg(target_os = "linux")]
+    let attributes = if command.held {
+        let scale = command.scale.unwrap_or(1.0);
+        let [w, h] = crate::start::sized(command.seed).pixels([width, height], scale)?;
+        attributes.with_inner_size(winit::dpi::PhysicalSize::new(w, h))
+    } else {
+        attributes
+    };
     let fix = "fix: run where a display is reachable, or use --held";
     let window = el.create_window(attributes);
     Ok(Arc::new(
@@ -343,17 +368,25 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
         };
         let (seed, early) = (command.seed, self.early.take());
         type Shows<S> = Box<dyn FnOnce([u32; 2], Option<S>) -> Made + Send>;
+        #[cfg(target_os = "linux")]
+        let held_window = command.held.then(|| window.clone());
         let display: Shows<E::Screen> = match early.is_some() {
             true => Box::new(move |_, made: Option<E::Screen>| {
                 let screen = made.ok_or("the world's thread made no screen before its world")?;
-                Ok(Box::new(Gpu::on(screen, Some(renewal))) as Box<dyn Display>)
+                let gpu = Gpu::on(screen, Some(renewal));
+                #[cfg(target_os = "linux")]
+                let gpu = gpu.held_window(held_window);
+                Ok(Box::new(gpu) as Box<dyn Display>)
             }),
             false => {
                 let handed = renewal.hold(E::surface(&self.windows, window.clone())?);
                 Box::new(move |pixels, _| {
                     let (surface, renewal) = handed.take();
                     let made = E::for_window(surface, pixels, seed)?;
-                    Ok(Box::new(Gpu::window(made, renewal)?) as Box<dyn Display>)
+                    let gpu = Gpu::window(made, renewal)?;
+                    #[cfg(target_os = "linux")]
+                    let gpu = gpu.held_window(held_window);
+                    Ok(Box::new(gpu) as Box<dyn Display>)
                 })
             }
         };
@@ -386,7 +419,7 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
     /// Tells the world a newly learned display period. An ordinary wake compares
     /// only monitor identity; events that can alter display facts request a read.
     fn follow_monitor(&mut self, refresh: bool) {
-        let Some(side) = &mut self.side else {
+        let Some(side) = self.side.as_mut().filter(|s| !s.state.1) else {
             return;
         };
         let identity = side.window().current_monitor();
@@ -398,10 +431,14 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
         }
     }
 
-    fn close(&mut self, el: &ActiveEventLoop) {
-        if self.side.as_mut().is_none_or(|side| side.close()) {
+    fn close(&mut self, el: &ActiveEventLoop, event: &On) -> bool {
+        let Some(exit) = window_close(event, self.side.as_mut()) else {
+            return false;
+        };
+        if exit {
             el.exit();
         }
+        true
     }
 }
 
@@ -428,15 +465,15 @@ impl<E: Executor, G: Game<Args: Send>> ApplicationHandler<Note> for App<E, G> {
     fn new_events(&mut self, el: &ActiveEventLoop, cause: StartCause) {
         if let StartCause::ResumeTimeReached { .. } = cause {
             el.set_control_flow(ControlFlow::Wait);
-            self.close(el);
+            self.close(el, &On::CloseRequested);
         }
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: On) {
-        if let On::CloseRequested = event {
-            return self.close(el);
+        if self.close(el, &event) {
+            return;
         }
-        let Some(side) = &mut self.side else {
+        let Some(side) = self.side.as_mut().filter(|s| !s.state.1) else {
             return;
         };
         let (cursor, scale) = (&mut self.at.0, &mut self.at.1);
@@ -485,13 +522,12 @@ impl<E: Executor, G: Game<Args: Send>> ApplicationHandler<Note> for App<E, G> {
         let refused = self.refused.load(Ordering::SeqCst);
         let stopped = matches!(note, Note::Stopped(_));
         let exit = exit || (stopped && stop_ends(self.command.held, refused));
-        match note {
-            // A surface is made from the window on this thread, as the platform requires.
-            Note::Renew => side.renewed(E::surface(&self.windows, side.window().clone())),
-            Note::Retired => {}
-            note => self.ended = Some(Ok(note)),
+        if let Some(ended) =
+            side.surface_note(note, |window| E::surface(&self.windows, window.clone()))
+        {
+            self.ended = Some(Ok(ended));
         }
-        if let Some(title) = title {
+        if let Some(title) = title.filter(|_| !side.state.1) {
             side.window().set_title(&title);
         }
         if exit {
@@ -538,7 +574,7 @@ pub(crate) fn main<E: Executor, G: Game<Args: Send>>(
     finished(run, app.finish(), started)
 }
 
-#[cfg(all(target_os = "macos", feature = "wgpu"))]
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu"))]
 pub(crate) mod both;
 
 #[cfg(test)]
@@ -546,6 +582,26 @@ mod tests {
     use super::{period_from_millihertz, MonitorState};
     use std::cell::{Cell, RefCell};
     use std::time::Duration;
+
+    #[test]
+    fn destruction_closes_the_world_and_a_late_renewal_makes_no_surface() {
+        use super::{shared, window_close, Event, Note, On, Side};
+        let surfaces = shared();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut side = Side::new(tx, None, surfaces.clone(), ());
+        assert_eq!(window_close(&On::RedrawRequested, Some(&mut side)), None);
+        assert!(side.surface_note(Note::Renew, |_| Ok(1)).is_none());
+        assert_eq!(surfaces.lock().unwrap().made.take(), Some(Ok(1)));
+        assert_eq!(rx.try_recv(), Ok(Event::Redraw));
+
+        assert_eq!(window_close(&On::Destroyed, Some(&mut side)), Some(false));
+        assert_eq!(rx.try_recv(), Ok(Event::Close));
+        assert!(side
+            .surface_note(Note::Renew, |_| panic!("made a surface after close"))
+            .is_none());
+        assert!(surfaces.lock().unwrap().made.is_none());
+        assert!(rx.try_recv().is_err());
+    }
 
     fn accepts_refresh(convert: impl Fn(Option<u32>) -> Option<Duration>) {
         assert_eq!(convert(None), None);

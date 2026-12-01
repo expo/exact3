@@ -76,8 +76,7 @@ pub(crate) fn with_session<T>(
     if closed.is_ok() {
         handle.join();
     }
-    let (reached, _) = reached?;
-    closed.map(|()| reached)
+    exact_session::after_close(reached.map(|(reached, _)| reached), closed)
 }
 
 /// A directory no other replay holds: claimed by creating it, which fails if it exists, so

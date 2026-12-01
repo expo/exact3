@@ -85,6 +85,32 @@ fn a_whole_save_rebinding_volume_and_resume_data_survive_a_new_host() {
         .any(|held| matches!(held, exact_game_native::Held::Key(code) if code == "KeyD")));
 }
 
+/// An action a control of the host's own holds may have any name, a space in it
+/// included: the save written while it is held opens again, with it held.
+#[test]
+fn a_hosted_action_named_in_two_words_survives_a_new_host() {
+    let directory = Directory::new("hosted");
+    let name = "open inventory";
+    let hash = {
+        let (mut world, _) = held::run(&options(&directory.0), &Command::default()).unwrap();
+        let action = exact_game_session::DeviceEvent::Action(name.into(), true);
+        world.session.device(action).unwrap();
+        world.persist().unwrap();
+        world.session.hash().unwrap()
+    };
+    let command = Command {
+        held: true,
+        ..Command::default()
+    };
+    let (mut world, _) = held::run(&options(&directory.0), &command).unwrap();
+    assert_eq!(world.session.hash().unwrap(), hash);
+    assert_eq!(store(&directory.0).names().unwrap(), ["whole-save"]);
+    assert!(world
+        .held()
+        .iter()
+        .any(|held| matches!(held, exact_game_native::Held::Action(held) if held == name)));
+}
+
 #[test]
 fn a_setting_changed_after_a_keep_survives_with_the_kept_world() {
     settings_after_keep(false);

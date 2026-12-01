@@ -1,8 +1,9 @@
 //! What is held survives a load and a rewind whole: a dragged contact, a pad's
-//! buttons and axes, pads that left and pads of two players. Each case runs the
-//! same device events once without stopping and once through a save, a load and
-//! a resume (or a rewind), and the inputs admitted from the resume on must be the
-//! same, event for event, with the same hash and the same controls held. Each
+//! buttons and axes, pads that left and pads of two players, and an action a
+//! page's own control holds, alone or with a key. Each case runs the same device
+//! events once without stopping and once through a save, a load and a resume (or
+//! a rewind), and the inputs admitted from the resume on must be the same, event
+//! for event, with the same hash at every tick and the same controls held. Each
 //! `seeded_` test is a mutation the check beside it must refuse.
 mod script;
 
@@ -33,9 +34,10 @@ fn session(seed: Option<Seed>, bindings: &Bindings) -> Result<Session, String> {
     Ok(session)
 }
 
-/// Gives `session` each step at its tick, running each tick through `end`.
-fn drive(session: &mut Session, steps: &Steps, end: u64) -> Check {
-    let mut steps = steps.iter().peekable();
+/// Gives `session` each step at its tick, running each tick through `end`, and
+/// the hash after each tick it ran.
+fn drive(session: &mut Session, steps: &Steps, end: u64) -> Result<Vec<u64>, String> {
+    let (mut steps, mut hashes) = (steps.iter().peekable(), vec![]);
     let now = |s: &Session| s.next_tick().map_or(0, |t| t.0);
     while now(session) < end {
         let tick = now(session);
@@ -46,21 +48,23 @@ fn drive(session: &mut Session, steps: &Steps, end: u64) -> Check {
             }
         }
         session.advance(1)?;
+        hashes.push(session.hash()?);
     }
-    Ok(())
+    Ok(hashes)
 }
 
-/// What `session` admits through `after`, ended at tick `end`, and its hash.
+/// What `session` admits through `after`, ended at tick `end`, and its hash
+/// after each tick.
 fn finish(
     session: &mut Session,
     after: &Steps,
     end: u64,
-) -> Result<(Vec<InputEvent>, u64), String> {
+) -> Result<(Vec<InputEvent>, Vec<u64>), String> {
     let _recording = session.read(|sim| sim.record_inputs())?;
-    drive(session, after, end)?;
+    let hashes = drive(session, after, end)?;
     let queued = session.read(|sim| sim.inputs_queued(0))?;
     let admitted = queued?.into_iter().map(|(_, event)| event).collect();
-    Ok((admitted, session.hash()?))
+    Ok((admitted, hashes))
 }
 
 /// `before` runs to tick `at`; then `after` runs to `end`, once without stopping
@@ -82,7 +86,7 @@ fn rebound_survives(
     let mut unbroken = session(None, bindings)?;
     drive(&mut unbroken, before, at)?;
     let held = unbroken.held().to_vec();
-    let (want, unbroken_hash) = finish(&mut unbroken, after, end)?;
+    let (want, unbroken_hashes) = finish(&mut unbroken, after, end)?;
     let mut stopped = session(seed, bindings)?;
     match stop {
         Stop::Load => {
@@ -104,18 +108,22 @@ fn rebound_survives(
         let resumed = stopped.held();
         return Err(format!("after a {stop:?}, held {resumed:?}, not {held:?}"));
     }
-    let (got, hash) = finish(&mut stopped, after, end)?;
+    let (got, hashes) = finish(&mut stopped, after, end)?;
+    let ticks =
+        format!("hashes {hashes:016x?}; one that never stopped hashes {unbroken_hashes:016x?}");
     for (n, want) in want.iter().enumerate() {
         if got.get(n) != Some(want) {
             let got = got.get(n);
             return Err(format!(
-                "after a {stop:?}, input {n} was {got:?}, not {want:?}"
+                "after a {stop:?}, input {n} was {got:?}, not {want:?}; {ticks}"
             ));
         }
     }
-    match (got.len() == want.len(), hash == unbroken_hash) {
+    match (got.len() == want.len(), hashes == unbroken_hashes) {
         (true, true) => Ok(()),
-        _ => Err(format!("after a {stop:?}, admitted {got:?} and hashes {hash:016x}; one that never stopped admitted {want:?} and hashes {unbroken_hash:016x}")),
+        _ => Err(format!(
+            "after a {stop:?}, admitted {got:?}; one that never stopped admitted {want:?}; {ticks}"
+        )),
     }
 }
 
@@ -307,6 +315,120 @@ fn two_pads_go_on_after_a_load_and_a_rewind() {
 #[test]
 fn seeded_pads_resumed_to_one_player_are_refused() {
     refused(two, Seed::PadsResumedOnePlayer, "input 0 was");
+}
+
+fn action(tick: u64, name: &str, down: bool) -> (u64, Step) {
+    (tick, Step::Device(D::Action(name.into(), down)))
+}
+
+fn key(tick: u64, code: &str, down: bool) -> (u64, Step) {
+    (tick, Step::Device(D::Key(code.into(), down)))
+}
+
+/// `right` held by a page's control alone across the stop, then let go.
+fn page(seed: Option<Seed>, stop: Stop) -> Check {
+    let after = [action(4, "right", false), action(5, "right", true)];
+    survives(
+        seed,
+        stop,
+        &script::bindings(),
+        [&[action(1, "right", true)], &after],
+    )
+}
+
+/// `right` held by `KeyD` and a page's control across the stop; `KeyD` lets go
+/// first, then the control.
+fn key_first(seed: Option<Seed>, stop: Stop) -> Check {
+    let before = [key(0, "KeyD", true), action(1, "right", true)];
+    let after = [key(3, "KeyD", false), action(5, "right", false)];
+    survives(seed, stop, &script::bindings(), [&before, &after])
+}
+
+/// The same, the control letting go first, then `KeyD`.
+fn page_first(seed: Option<Seed>, stop: Stop) -> Check {
+    let before = [key(0, "KeyD", true), action(1, "right", true)];
+    let after = [action(3, "right", false), key(5, "KeyD", false)];
+    survives(seed, stop, &script::bindings(), [&before, &after])
+}
+
+/// `wave`, which the bindings do not name, held by a page's control.
+fn unbound(seed: Option<Seed>, stop: Stop) -> Check {
+    let after = [action(4, "wave", false)];
+    survives(
+        seed,
+        stop,
+        &script::bindings(),
+        [&[action(1, "wave", true)], &after],
+    )
+}
+
+#[test]
+fn an_action_a_pages_control_holds_goes_on_after_a_load_and_a_rewind() {
+    both(page);
+    both(unbound);
+}
+
+#[test]
+fn an_action_a_page_and_a_key_hold_goes_on_after_a_load_and_a_rewind() {
+    both(key_first);
+    both(page_first);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_the_actions_a_page_holds_left_out_of_what_is_held_are_refused() {
+    for check in [page, key_first, page_first, unbound] {
+        refused(check, Seed::ActionsUnheld, "held [");
+    }
+}
+
+/// A page's control holds `right` across a save; the session that loads it and
+/// resumes its data admits nothing. A resume of data that holds nothing then
+/// replaces the control's hold: `right` is released at the next tick, and the
+/// control's release a tick later admits nothing more.
+fn replaced(seed: Option<Seed>) -> Check {
+    let bindings = script::bindings();
+    let mut first = session(None, &bindings)?;
+    let nothing = first.held().to_vec();
+    drive(&mut first, &[action(0, "right", true)], 2)?;
+    let (save, held) = (first.save()?, first.held().to_vec());
+    let mut second = session(seed, &bindings)?;
+    second.load(&save)?;
+    let _recording = second.read(|sim| sim.record_inputs())?;
+    second.resume(held.clone())?;
+    let resumed = second.held().to_vec();
+    second.advance(1)?;
+    second.resume(nothing.clone())?;
+    let replaced = second.held().to_vec();
+    second.advance(1)?;
+    second.device(D::Action("right".into(), false))?;
+    second.advance(1)?;
+    let queued = second.read(|sim| sim.inputs_queued(0))?;
+    let got: Vec<_> = queued?.into_iter().map(|(_, event)| event).collect();
+    let right = exact_game_core::InputKind::Released("right".into());
+    let want = [InputEvent {
+        at: exact_game_core::Tick(3),
+        player: Player(0),
+        kind: right,
+    }];
+    match (resumed == held, replaced == nothing, got == want) {
+        (true, true, true) => Ok(()),
+        _ => Err(format!(
+            "resumed {resumed:?}, then {replaced:?}, admitting {got:?}"
+        )),
+    }
+}
+
+#[test]
+fn a_resume_replaces_what_a_pages_control_held() {
+    replaced(None).unwrap();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_a_resume_that_keeps_what_a_page_held_is_refused() {
+    let error = replaced(Some(Seed::ResumeKeepsActions)).expect_err("not refused");
+    assert!(error.contains("Action(\"right\")], admitting"), "{error}");
 }
 
 /// Resume data from before pads were held, which lists none, resumes no pad.

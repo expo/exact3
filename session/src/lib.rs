@@ -95,12 +95,24 @@ pub fn id(app: &Path) -> io::Result<String> {
 
 /// `<app>/.exact/<id>`, created, where `.exact` holds a `.gitignore` that ignores itself.
 pub fn default_dir(app: &Path) -> io::Result<PathBuf> {
+    Ok(exact_root(app)?.join(id(app)?))
+}
+
+/// `<app>/.exact/data`, under `.exact` created: where the development session keeps an
+/// origin app's rows, beside its own state, across sessions and rebuilds, one per checkout.
+/// Nothing removes it; only the start of an app with an origin collection asks for it.
+pub(crate) fn data_dir(app: &Path) -> io::Result<PathBuf> {
+    Ok(exact_root(app)?.join("data"))
+}
+
+/// `<app>/.exact`, created, holding a `.gitignore` that ignores it.
+fn exact_root(app: &Path) -> io::Result<PathBuf> {
     let root = app.join(".exact");
     std::fs::create_dir_all(&root)?;
     if !root.join(".gitignore").exists() {
         std::fs::write(root.join(".gitignore"), "*\n")?;
     }
-    Ok(root.join(id(app)?))
+    Ok(root)
 }
 
 /// A copy of the app directory `from` at `to`, without any session's state under `.exact`,
@@ -166,6 +178,12 @@ pub trait Carries: Engine {
     /// cannot: every such operation is answered with it before anything moves.
     fn fixed(&self) -> Option<&'static str> {
         None
+    }
+    /// End the engine's outside work before the session answers its close: what it left
+    /// of the edits the app took; nothing, at once, for an engine with no origin
+    /// collection.
+    fn end(&mut self) -> api::Ended {
+        api::Ended::default()
     }
 }
 
@@ -533,8 +551,9 @@ pub fn start_app(
 }
 
 /// [`start_app`] with a data directory, absolute, for an app whose plan has an origin
-/// collection: the partition's writer keeps its rows there while the session runs. An app
-/// with an origin collection started with none is refused; any other app does not read it.
+/// collection: the partition's writer keeps its rows there while the session runs. With
+/// none, they are kept in `<app>/.exact/data`, as [`start_app`] keeps them; an app with no
+/// origin collection reads neither and creates nothing there.
 pub fn start_app_with_data(
     dir: &Path,
     app: &Path,
@@ -905,7 +924,10 @@ fn close_connection(seq: u64, mut out: UnixStream, stream: UnixStream, calls: &m
     };
     let reply = reply.unwrap_or_else(|| refused(seq, Code::Closed, CLOSED));
     #[cfg(test)]
-    if matches!(reply.result, Ok(api::Answer::Closed(_))) {
+    if matches!(
+        reply.result,
+        Ok(api::Answer::Closed(_) | api::Answer::Unsaved { .. })
+    ) {
         close_tests::before_write(&mut out);
     }
     if send(&mut out, &reply).is_ok() {
@@ -1041,7 +1063,7 @@ fn serve<E: Carries + Resolved + Provenance>(
             }
             Ok(Msg::Detach(id)) => drop(streams.remove(&id)),
             Ok(Msg::Close(close)) => {
-                closing = Some((close, state.checkpoint()));
+                closing = Some(close);
                 break;
             }
             Ok(Msg::Call(
@@ -1088,14 +1110,15 @@ fn serve<E: Carries + Resolved + Provenance>(
                 }
             }
             Ok(Msg::Edit(seq, host, record, tell, permit)) => {
-                let result = match handles.blocked_host(&host) {
+                let blocked = origin::edit_admitted(&state.engine).err();
+                let result = match blocked.or_else(|| handles.blocked_host(&host)) {
                     Some(why) => Err(why),
                     None => hosts.checked_edit(&host, record, &permit),
                 };
                 let _ = tell.send(reply(hosts.checkpoint(&host), seq, result));
             }
             Ok(Msg::Call(seq, op, tell)) => {
-                let (result, host) = match op {
+                let (result, host) = match op.and_then(|op| origin::admitted(&state.engine, op)) {
                     Ok(Op::Why(subject)) if subject.ends_with("/publication") => (
                         Ok(api::Answer::Why(hosts.why_build(&subject).map(Box::new))),
                         None,
@@ -1134,7 +1157,7 @@ fn serve<E: Carries + Resolved + Provenance>(
                     Ok(Op::ReopenHost { host, checkpoint }) => {
                         (hosts.reopen(&host, &checkpoint), Some(host))
                     }
-                    op => (op.and_then(|op| origin::handled(&mut state, op)), None),
+                    op => (op.and_then(|op| state.handle(op)), None),
                 };
                 ask(
                     &mut state,
@@ -1245,9 +1268,21 @@ fn serve<E: Carries + Resolved + Provenance>(
     for stream in streams.values() {
         let _ = stream.shutdown(std::net::Shutdown::Read);
     }
-    let result = Ok(api::Answer::Closed(ended));
-    closing.map(|(close, checkpoint)| {
-        let reply = reply(checkpoint, close.seq, result);
+    // A request arriving from here on is refused at once, and a client waiting on a
+    // handle is answered `Closed`, neither left to wait out the end.
+    drop(inbox);
+    drop(handles);
+    let result = match state.engine.end() {
+        left if left.unsaved > 0 => api::Answer::Unsaved {
+            hosts: ended,
+            ended: left,
+        },
+        _ => api::Answer::Closed(ended),
+    };
+    // The checkpoint after the end: the record's last turn, which the end's deliveries to
+    // the engine do not extend.
+    closing.map(|close| {
+        let reply = reply(state.checkpoint(), close.seq, Ok(result));
         (close, reply)
     })
 }
@@ -1324,11 +1359,39 @@ fn ask<E: Carries + Resolved + Provenance>(
     }
 }
 
-/// Ask a session to close, by its directory.
-pub fn close(dir: &Path) -> Result<(), Refused> {
+/// Ask a session to close, by its directory: what its end left unsaved of the edits the app
+/// took for its origin collection, nothing for a clean close.
+pub fn close(dir: &Path) -> Result<api::Ended, Refused> {
     let client =
         client::Client::connect(dir).map_err(|e| Refused::new(Code::Closed, e.to_string()));
-    client?.call(Op::Close).map(drop)
+    client?.call(Op::Close).map(|answer| match answer {
+        api::Answer::Unsaved { ended, .. } => ended,
+        _ => api::Ended::default(),
+    })
+}
+
+/// What a run on a session gives once [`close`] ended it: the run's own failure first, then
+/// the close's refusal, then one failure if the end left an edit unsaved, which gives the
+/// count and says each way as `exact close` says it.
+pub fn after_close<T>(
+    run: Result<T, String>,
+    closed: Result<api::Ended, String>,
+) -> Result<T, String> {
+    let value = run?;
+    let left = closed?;
+    if left.unsaved == 0 {
+        return Ok(value);
+    }
+    let ways: Vec<_> = cli::not_saved(&left)
+        .into_iter()
+        .map(|d| d.message)
+        .collect();
+    let edits = if left.unsaved == 1 { "edit" } else { "edits" };
+    let count = format!("{} {edits}", left.unsaved);
+    Err(format!(
+        "the session closed with {count} unsaved: {}",
+        ways.join("; ")
+    ))
 }
 
 /// The engine for an app directory, as the session kept under `dir` builds it, once and at

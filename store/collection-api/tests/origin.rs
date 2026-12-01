@@ -77,11 +77,14 @@ fn committed(op: OperationId, head: OriginHead) -> EditDelivery {
     EditDelivery::Answer(EditReply::Committed { op, head })
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Model {
     rows: BTreeMap<String, Row>,
     head: OriginHead,
     fenced: bool,
+    /// Sets in committed edits, and sets refused as missing.
+    sets: usize,
+    missing: usize,
 }
 
 impl Model {
@@ -108,6 +111,7 @@ impl Model {
             return refused(op, OriginRefusal::EditSize(writes.len()));
         }
         let mut candidate = self.rows.clone();
+        let mut sets = 0;
         for (index, write) in writes.into_iter().enumerate() {
             let insert = matches!(write, Write::Add(_));
             let invalid = |reason| refused(op, OriginRefusal::InvalidWrite { index, reason });
@@ -129,6 +133,20 @@ impl Model {
                     }
                     candidate.insert(id.to_owned(), value);
                 }
+                // A set names the title (number 9) alone, as text, of a row that exists.
+                Write::Set { key, fields } => {
+                    let ([Value::Text(id)], [(9, title @ Value::Text(_))]) =
+                        (key.as_slice(), fields.as_slice())
+                    else {
+                        return invalid(Invalid::Projection);
+                    };
+                    let Some(row) = candidate.get_mut(id) else {
+                        self.missing += 1;
+                        return refused(op, OriginRefusal::KeyMissing { index });
+                    };
+                    row.fields[1] = title.clone();
+                    sets += 1;
+                }
                 Write::Remove(key) => {
                     let [Value::Text(id)] = key.as_slice() else {
                         return invalid(Invalid::Projection);
@@ -137,6 +155,7 @@ impl Model {
                 }
             }
         }
+        self.sets += sets;
         self.head = OriginHead {
             seq: self.head.seq + 1,
             last_op: Some(op),
@@ -191,7 +210,7 @@ fn generate(
             version,
             fields,
         } = &mut value;
-        let point = (bits >> 12) % 32;
+        let point = (bits >> 12) % 40;
         match point {
             0 => *shape += 1,
             1 => *version += 1,
@@ -200,7 +219,21 @@ fn generate(
             }
             _ => {}
         }
+        let title = |number, value| Write::Set {
+            key: key(id),
+            fields: vec![(number, value)],
+        };
         match point {
+            32 => match bits >> 20 & 3 {
+                0 => Write::Set {
+                    key: key(id),
+                    fields: vec![],
+                },
+                1 => title(3, Value::Text("key".into())),
+                2 => title(9, Value::Number(1.0)),
+                _ => title(5, Value::Text("unknown".into())),
+            },
+            33..=39 => title(9, Value::Text(format!("set {}", bits % 3))),
             3 => Write::Remove(vec![]),
             4..=10 => Write::Remove(key(id)),
             11..=19 => Write::Add(value),
@@ -229,7 +262,7 @@ fn generate(
     }
 }
 
-fn compare(mut port: impl OriginPort) -> Result<usize, String> {
+fn compare(mut port: impl OriginPort) -> Result<(usize, Model), String> {
     let mut model = Model::default();
     let mut commits = 0;
     if port.open(APP, NAME) != Ok(model.head) {
@@ -245,7 +278,7 @@ fn compare(mut port: impl OriginPort) -> Result<usize, String> {
             .map_err(|why| format!("case {case}: {why}"))?;
         commits += usize::from(committed);
     }
-    Ok(commits)
+    Ok((commits, model))
 }
 
 fn compare_step(port: &mut impl OriginPort, model: &mut Model, edit: Edit) -> Result<bool, String> {
@@ -326,9 +359,14 @@ fn origin_interim_admits_source_free_edits() {
         sources: &[],
         collections: &[collection(ID)],
     };
-    let commits = compare(OriginInterim::admit(&catalog, APP, NAME).unwrap()).unwrap();
+    let (commits, model) = compare(OriginInterim::admit(&catalog, APP, NAME).unwrap()).unwrap();
     assert!(commits >= 220, "only {commits} generated edits committed");
-    println!("compared 1440 generated edits, including {commits} commits");
+    let (sets, missing) = (model.sets, model.missing);
+    assert!(
+        sets >= 60 && missing >= 20,
+        "{sets} sets committed, {missing} missing"
+    );
+    println!("compared 1440 generated edits, including {commits} commits, {sets} sets committed and {missing} refused as missing");
 }
 
 #[path = "origin/edges.rs"]

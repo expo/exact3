@@ -10,12 +10,15 @@ autoexamples = false
 [features]
 observe = ["exact-store-web/observe"]
 powercut-native = ["powercut", "dep:exact-store-faults"]
+powercut-sqlite = ["powercut", "dep:exact-store-sqlite"]
 powercut = ["dep:exact-store-reader"]
 profile-reads = ["observe", "rustix/mm", "rustix/param"]
 size-probe = []
 file-size = ["size-probe"]
 sqlite-size = ["size-probe", "dep:exact-store-sqlite"]
-system-size = ["size-probe", "dep:rusqlite"]
+# Use LIBSQLITE3_SYS_USE_PKG_CONFIG=1 and SQLITE3_NO_PKG_CONFIG=1
+# to link the target's system SQLite through the ordinary store crate.
+system-size = ["sqlite-size", "dep:rusqlite"]
 
 [target.'cfg(unix)'.dependencies]
 exact-store-api = { path = "../api" }

@@ -1082,6 +1082,7 @@ version = "0.1.0"
 dependencies = [
  "exact-core",
  "exact-core-eval",
+ "exact-num",
  "exact-plan",
 ]
 
@@ -1117,6 +1118,7 @@ dependencies = [
  "exact-core-regions",
  "exact-engine-api",
  "exact-engine-calls",
+ "exact-engine-cost",
  "exact-engine-host",
  "exact-engine-interim",
  "exact-kernel",
@@ -1127,6 +1129,7 @@ dependencies = [
  "exact-runner",
  "exact-scene",
  "exact-textflow",
+ "flate2",
  "serde",
  "serde_json",
  "tempfile",
@@ -1172,11 +1175,15 @@ dependencies = [
 name = "exact-core-layout"
 version = "0.1.0"
 dependencies = [
+ "contract",
  "exact-core",
+ "exact-core-link",
+ "exact-core-plan",
  "exact-layout",
  "exact-layout-block",
  "exact-layout-flex",
  "exact-layout-grid",
+ "exact-plan",
 ]
 
 [[package]]
@@ -1190,6 +1197,7 @@ dependencies = [
  "exact-core-layout",
  "exact-core-plan",
  "exact-kernel",
+ "exact-layout",
  "exact-plan",
  "exact-runner",
 ]
@@ -1664,135 +1672,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-js-authoring"
-version = "0.1.0"
-dependencies = [
- "exact-js-bridge",
- "exact-js-compile",
- "exact-js-platform",
- "exact-js-syntax",
- "exact-js-vm",
- "exact-js-vm-api",
-]
-
-[[package]]
-name = "exact-js-bench"
-version = "0.1.0"
-dependencies = [
- "exact-js-bigint",
- "exact-js-bridge",
- "exact-js-builtins-core",
- "exact-js-compile",
- "exact-js-intl",
- "exact-js-normalize",
- "exact-js-regexp",
- "exact-js-structured-clone",
- "exact-js-syntax",
- "exact-js-typed-arrays",
- "exact-js-value",
- "exact-js-vm",
- "exact-js-vm-api",
- "exact-plan",
- "serde_json",
-]
-
-[[package]]
-name = "exact-js-bigint"
-version = "0.1.0"
-dependencies = [
- "exact-js-compile",
- "exact-js-syntax",
- "exact-js-typed-arrays",
- "exact-js-vm",
- "exact-js-vm-api",
-]
-
-[[package]]
-name = "exact-js-bridge"
-version = "0.1.0"
-dependencies = [
- "exact-js-authoring",
- "exact-js-compile",
- "exact-js-intl",
- "exact-js-platform",
- "exact-js-regexp",
- "exact-js-structured-clone",
- "exact-js-syntax",
- "exact-js-typed-arrays",
- "exact-js-value",
- "exact-js-vm",
- "exact-js-vm-api",
- "exact-plan",
-]
-
-[[package]]
-name = "exact-js-builtins-core"
-version = "0.1.0"
-dependencies = [
- "exact-num",
- "libm",
-]
-
-[[package]]
-name = "exact-js-compile"
-version = "0.1.0"
-dependencies = [
- "exact-js-syntax",
- "exact-js-value",
- "exact-js-vm",
- "exact-js-vm-api",
- "exact-plan",
-]
-
-[[package]]
-name = "exact-js-conformance"
-version = "0.1.0"
-dependencies = [
- "exact-js-bigint",
- "exact-js-bridge",
- "exact-js-builtins-core",
- "exact-js-compile",
- "exact-js-intl",
- "exact-js-normalize",
- "exact-js-platform",
- "exact-js-regexp",
- "exact-js-structured-clone",
- "exact-js-syntax",
- "exact-js-typed-arrays",
- "exact-js-value",
- "exact-js-vm",
- "exact-js-vm-api",
- "exact-js-vm-fixtures",
- "exact-plan",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "toml 1.2.1+spec-1.1.0",
-]
-
-[[package]]
-name = "exact-js-floor"
-version = "0.1.0"
-dependencies = [
- "exact-js-bigint",
- "exact-js-builtins-core",
- "exact-js-compile",
- "exact-js-floor",
- "exact-js-intl",
- "exact-js-normalize",
- "exact-js-platform",
- "exact-js-regexp",
- "exact-js-syntax",
- "exact-js-test262",
- "exact-js-typed-arrays",
- "exact-js-value",
- "exact-js-vm",
- "exact-js-vm-api",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "exact-js-hermes"
 version = "0.1.0"
 dependencies = [
@@ -1804,17 +1683,6 @@ dependencies = [
  "exact-js-value",
  "exact-plan",
  "url",
-]
-
-[[package]]
-name = "exact-js-intl"
-version = "0.1.0"
-dependencies = [
- "exact-js-builtins-core",
- "exact-js-vm",
- "exact-js-vm-api",
- "exact-text",
- "sha2 0.10.9",
 ]
 
 [[package]]
@@ -1889,37 +1757,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-js-normalize"
-version = "0.1.0"
-dependencies = [
- "exact-js-vm",
- "exact-js-vm-api",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "exact-js-platform"
-version = "0.1.0"
-dependencies = [
- "exact-js-vm-api",
-]
-
-[[package]]
 name = "exact-js-prelude"
 version = "0.1.0"
 dependencies = [
  "exact-js-api",
-]
-
-[[package]]
-name = "exact-js-regexp"
-version = "0.1.0"
-dependencies = [
- "exact-js-compile",
- "exact-js-syntax",
- "exact-js-vm",
- "exact-js-vm-api",
- "sha2 0.10.9",
 ]
 
 [[package]]
@@ -1937,100 +1778,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-js-structured-clone"
-version = "0.1.0"
-dependencies = [
- "exact-js-vm",
- "exact-js-vm-api",
-]
-
-[[package]]
-name = "exact-js-syntax"
-version = "0.1.0"
-dependencies = [
- "exact-js-vm-api",
- "oxc_allocator",
- "oxc_ast",
- "oxc_diagnostics",
- "oxc_parser",
- "oxc_semantic",
- "oxc_span",
- "serde",
- "sha2 0.10.9",
- "toml 1.2.1+spec-1.1.0",
-]
-
-[[package]]
-name = "exact-js-test262"
-version = "0.1.0"
-dependencies = [
- "exact-js-bigint",
- "exact-js-compile",
- "exact-js-floor",
- "exact-js-intl",
- "exact-js-normalize",
- "exact-js-regexp",
- "exact-js-structured-clone",
- "exact-js-syntax",
- "exact-js-typed-arrays",
- "exact-js-value",
- "exact-js-vm",
- "exact-js-vm-api",
- "exact-plan",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "exact-js-typed-arrays"
-version = "0.1.0"
-dependencies = [
- "exact-js-builtins-core",
- "exact-js-compile",
- "exact-js-syntax",
- "exact-js-value",
- "exact-js-vm",
- "exact-js-vm-api",
- "exact-js-vm-fixtures",
- "exact-plan",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "exact-js-value"
 version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
  "serde_json",
-]
-
-[[package]]
-name = "exact-js-vm"
-version = "0.1.0"
-dependencies = [
- "exact-js-builtins-core",
- "exact-js-compile",
- "exact-js-syntax",
- "exact-js-value",
- "exact-js-vm-api",
- "exact-js-vm-fixtures",
- "exact-plan",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "exact-js-vm-api"
-version = "0.1.0"
-dependencies = [
- "exact-js-value",
- "exact-plan",
-]
-
-[[package]]
-name = "exact-js-vm-fixtures"
-version = "0.1.0"
-dependencies = [
- "exact-js-vm-api",
 ]
 
 [[package]]
@@ -2128,6 +1881,7 @@ dependencies = [
  "serde",
  "serde_json",
  "syn 2.0.119",
+ "tempfile",
 ]
 
 [[package]]
@@ -2376,6 +2130,21 @@ dependencies = [
  "exact-diag",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "exact-operation"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-operation-web"
+version = "0.1.0"
+dependencies = [
+ "exact-operation",
 ]
 
 [[package]]
@@ -3226,7 +2995,7 @@ dependencies = [
  "exact-session-host",
  "exact-session-host-interim",
  "exact-session-web",
- "exact-store-file-host",
+ "exact-store-sqlite",
  "exact-studio",
  "exact-style",
  "exact-style-api",
@@ -3647,9 +3416,16 @@ dependencies = [
 name = "exact-sync-door"
 version = "0.1.0"
 dependencies = [
+ "contract-analyze",
+ "contract-lower",
+ "contract-syntax",
+ "contract-types",
  "exact-collection-api",
  "exact-collection-door",
+ "exact-engine-origin",
  "exact-partition-writer",
+ "exact-plan",
+ "exact-runner",
  "exact-store-api",
  "exact-store-file-host",
  "exact-store-sqlite",
@@ -4562,15 +4338,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "itertools"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
-dependencies = [
- "either",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4629,6 +4396,17 @@ checksum = "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264"
 dependencies = [
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "layout-protocol-grid-engine"
+version = "0.14.0"
+dependencies = [
+ "arrayvec",
+ "cssparser 0.37.0",
+ "serde",
+ "slotmap",
+ "smallvec",
 ]
 
 [[package]]
@@ -4861,18 +4639,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oxc_ast_visit"
-version = "0.154.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbabedf039acdd87320086a8892916c573da5262cc75d5e69b5ab4158d9fc3c4"
-dependencies = [
- "oxc_allocator",
- "oxc_ast",
- "oxc_span",
- "oxc_syntax",
-]
-
-[[package]]
 name = "oxc_data_structures"
 version = "0.154.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4967,29 +4733,6 @@ dependencies = [
  "phf 0.14.0",
  "rustc-hash",
  "unicode-id-start",
-]
-
-[[package]]
-name = "oxc_semantic"
-version = "0.154.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e6621f8913ed2cbac9767ac29af45e474b41783fbf1558aa708847bc607eb4f"
-dependencies = [
- "itertools",
- "memchr",
- "oxc_allocator",
- "oxc_ast",
- "oxc_ast_visit",
- "oxc_data_structures",
- "oxc_diagnostics",
- "oxc_ecmascript",
- "oxc_index",
- "oxc_span",
- "oxc_str",
- "oxc_syntax",
- "rustc-hash",
- "self_cell",
- "smallvec",
 ]
 
 [[package]]
@@ -5609,12 +5352,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "self_cell"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813"
-
-[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5939,6 +5676,7 @@ version = "0.14.0"
 dependencies = [
  "arrayvec",
  "cssparser 0.37.0",
+ "layout-protocol-grid-engine",
  "serde",
  "slotmap",
  "smallvec",

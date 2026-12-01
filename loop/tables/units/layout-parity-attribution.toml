@@ -1,10 +1,10 @@
-check = "cargo test --release -p exact-layout-parity --test parity stored_pages_are_the_current_pages -- --ignored && cargo test --release -p exact-layout-parity --test parity recorded_clamp_controls -- --ignored && cargo test --release -p exact-layout-parity --test parity every_recording_comparison -- --ignored --nocapture && cargo test --release -p exact-layout-parity --test parity sticky:: -- --include-ignored && cargo test --release -p exact-layout-parity --test parity the_page_is_the_recorded_document -- --ignored && cargo test --release -p exact-layout-parity --test parity root_scroll_heights_in_the_recorded_document -- --ignored && EXACT_ATTRIBUTION=fairness cargo test --release -p exact-layout-parity --test parity attribution_by_the_pinned_browser -- --ignored --nocapture && EXACT_ATTRIBUTION=differs cargo test --release -p exact-layout-parity --test parity attribution_by_the_pinned_browser -- --ignored --nocapture && cargo test --release -p exact-layout-parity --test parity -- --ignored --exact admission::browser_admission buttons::browser_reset_button_contents buttons::browser_nested_button_labels buttons::browser_positioned_button_contents buttons::browser_button_columns buttons::browser_recorded_button_measurements columns::browser_column_scroll_extents columns::browser_sequential_scroll_row host::browser_top_layer host::browser_host_containing_blocks paint::browser_paint_order attribution_checks::minimum_text_segments attribution_checks::mixed_font_flex_baselines attribution_checks::flex_paragraph_alignment_with_a_nonbinding_line_limit attribution_checks::reachable_overflow_origins attribution_checks::scroll_extents_at_fractional_offsets attribution_checks::overflow_column_under_a_definite_height attribution_checks::flex_item_preferred_size_in_the_recorded_document"
-measured_ms = 186862
-budget_ms = 413500
-readings_ms = [186862, 180397, 171289, 174775, 169787]
+check = "cargo test --release -p exact-layout-parity --test parity stored_pages_are_the_current_pages -- --ignored && cargo test --release -p exact-layout-parity --test parity recorded_clamp_controls -- --ignored && cargo test --release -p exact-layout-parity --test parity every_recording_comparison -- --ignored --nocapture && cargo test --release -p exact-layout-parity --test parity sticky:: -- --include-ignored && cargo test --release -p exact-layout-parity --test parity the_page_is_the_recorded_document -- --ignored && cargo test --release -p exact-layout-parity --test parity root_scroll_heights_in_the_recorded_document -- --ignored && EXACT_ATTRIBUTION=fairness cargo test --release -p exact-layout-parity --test parity attribution_by_the_pinned_browser -- --ignored --nocapture && EXACT_ATTRIBUTION=differs cargo test --release -p exact-layout-parity --test parity attribution_by_the_pinned_browser -- --ignored --nocapture && cargo test --release -p exact-layout-parity --test parity -- --ignored --exact fixture_geometry::browser_completes_the_source_geometry admission::browser_admission buttons::browser_reset_button_contents buttons::browser_nested_button_labels buttons::browser_positioned_button_contents buttons::browser_button_columns buttons::browser_recorded_button_measurements columns::browser_column_scroll_extents columns::browser_sequential_scroll_row host::browser_top_layer host::browser_host_containing_blocks paint::browser_paint_order attribution_checks::minimum_text_segments attribution_checks::mixed_font_flex_baselines attribution_checks::flex_paragraph_alignment_with_a_nonbinding_line_limit attribution_checks::reachable_overflow_origins attribution_checks::scroll_extents_at_fractional_offsets attribution_checks::overflow_column_under_a_definite_height attribution_checks::flex_item_preferred_size_in_the_recorded_document"
+measured_ms = 207508
+budget_ms = 415100
+readings_ms = [193338, 185910, 184648, 202621, 207508]
 
 requires = ["bun layout/parity/attribution.mjs --probe"]
-linux_budget_ms = 413500
+linux_budget_ms = 415100
 gate = false
 platform = "linux"
 package = "exact-layout-parity"
@@ -20,8 +20,19 @@ paths = [
     "text/tables",
     "kernel/src",
     "kernel/tables",
+    "kernel/tests/it/browser_cases.rs",
+    "kernel/tests/it/browser_columns.rs",
+    "kernel/tests/it/browser_flex.rs",
+    "kernel/tests/it/browser_position.rs",
+    "kernel/tests/it/browser_ratio.rs",
+    "kernel/tests/it/browser_replaced.rs",
+    "kernel/tests/it/browser_replaced_constraints.rs",
+    "kernel/tests/it/browser_replaced_minimum.rs",
+    "kernel/tests/it/browser_scroll_padding.rs",
+    "kernel/tests/it/browser_zoom.rs",
+    "kernel/tests/it/fixtures",
     "kernel/tests/it/layout_equality.rs",
     "kernel/tests/it/layout_equality",
 ]
 
-reason = "The processor budget covers the complete browser and clamp replay. Admission runs last so its disagreement report follows the stored distributions, fairness and departure checks. Redraw every stored page and verify both published distributions. Recheck disputed admissions against complete browser geometry. The unclamped paragraph controls check every stored causal verdict. The pinned browser measures 300 matched generated turns, which must read browser = solver = recording and refuse a page builder that drops padding, then every differing and departing generated case's first differing turn, and refuses any stored attribution or departure the browser no longer gives."
+reason = "The processor budget covers the complete browser and clamp replay. Admission runs last so its disagreement report follows the stored distributions, fairness and departure checks. Redraw every stored page and verify both published distributions. Recapture all original rectangles and scrollports of the completed block and replaced fixtures. Recheck disputed admissions against complete browser geometry. The unclamped paragraph controls check every stored causal verdict. The pinned browser measures 300 matched generated turns, which must read browser = solver = recording and refuse a page builder that drops padding, then every differing and departing generated case's first differing turn, and refuses any stored attribution or departure the browser no longer gives."

@@ -3,6 +3,8 @@
 //! The world, its renderer, its views and its clock are the session's.
 #![deny(unsafe_code)]
 mod bridge;
+#[doc(hidden)]
+pub mod devices;
 mod exports;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod schema;
@@ -476,3 +478,8 @@ impl Session {
         self.staged as u32
     }
 }
+
+/// The scenario crate, for the proof's hooks alone (`proof_exports!`).
+#[cfg(exact_architecture)]
+#[doc(hidden)]
+pub use exact_game_scenario as scenario;

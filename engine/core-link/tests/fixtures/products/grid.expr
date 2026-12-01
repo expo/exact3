@@ -3,7 +3,7 @@ exact_core_plan::Links {
         _ => Err("unlinked Contract body; regenerate the evaluator links".into()),
     },
     product: Some(&exact_core_plan::Product { flex: false, grid: true, buttons: false, bound_edges: &[] }),
-    property_words: false,
+    property_mask: 0,
     style_column: None,
     run: None,
     layout: Some(exact_core_layout::driver_grid_without_inline),

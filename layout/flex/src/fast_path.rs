@@ -1,5 +1,5 @@
 //! Admission for the single-pass stack (LLP 1186 §6a).
-use crate::distribution::{factor, PhaseShares, Target, ONE};
+use crate::distribution::{factor, PhaseShares, Target};
 use crate::geometry::*;
 use crate::item::Item;
 use exact_layout::*;
@@ -60,7 +60,7 @@ fn percentages(
 #[derive(Clone, Copy)]
 pub(crate) struct Admission {
     pub exit: Option<FastPathExitReason>,
-    pub grows: i128,
+    pub grows: f64,
     parent: NodeKey,
     grow_node: Option<NodeKey>,
 }
@@ -85,7 +85,7 @@ impl Admission {
         };
         Self {
             exit: property.map(|property| FastPathExitReason { node, property }),
-            grows: 0,
+            grows: 0.,
             parent: node,
             grow_node: None,
         }
@@ -153,7 +153,7 @@ impl Admission {
     }
     pub fn finish(self, node: NodeKey) -> Option<FastPathExitReason> {
         self.exit.or_else(|| {
-            (0 < self.grows && self.grows < ONE).then_some(FastPathExitReason {
+            (0. < self.grows && self.grows < 1.).then_some(FastPathExitReason {
                 node: self.grow_node.unwrap_or(node),
                 property: "flex-grow",
             })
@@ -164,15 +164,16 @@ impl Admission {
 /// Post-base admission uses the same totals as the line's distribution.
 #[derive(Default)]
 pub(crate) struct Bases {
-    pub growing_total: i128,
-    pub grows: i128,
+    pub growing_total: i64,
+    /// The grow factors so far, added in CSS order in binary64.
+    pub grows: f64,
     pub shrink: Option<NodeKey>,
 }
 impl Bases {
     /// An inner base is never negative: the content box is floored at zero.
     pub fn add(&mut self, node: NodeKey, base: U, s: &BoxStyle) {
         debug_assert!(base >= ZERO, "a flex base below the content floor");
-        self.growing_total += i128::from(base.raw());
+        self.growing_total += i64::from(base.raw());
         self.grows += factor(s.flex_grow);
         if s.flex_shrink > 0. {
             self.shrink.get_or_insert(node);
@@ -197,17 +198,17 @@ pub(crate) struct Stack {
 }
 impl Stack {
     pub fn new(capacity: i64, bases: &Bases, items: &[Target]) -> Self {
-        let free = (i128::from(capacity) - bases.growing_total).max(0);
+        let free = (capacity - bases.growing_total).max(0);
         Self {
             index: items.len(),
-            shares: PhaseShares::new(free, bases.grows),
+            shares: PhaseShares::new(free),
         }
     }
     pub fn step(&mut self, items: &mut [Target]) -> bool {
         self.index -= 1;
         let t = &mut items[self.index];
-        let share = self.shares.next(factor(t.css.grow));
-        let raw = i128::from(t.css.base.raw()) + share;
+        let share = self.shares.next(factor(t.css.grow), t.through);
+        let raw = i64::from(t.css.base.raw()) + share;
         t.size = U::from_raw(raw.clamp(0, i32::MAX.into()) as i32);
         self.index == 0
     }

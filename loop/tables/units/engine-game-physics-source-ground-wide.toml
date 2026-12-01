@@ -1,0 +1,7 @@
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test source_ground -- --ignored --exact judge::rest::wide --nocapture"
+
+gate = false
+
+paths = ["game/physics/sources", "game/physics/2d", "game/physics/3d", "game/physics/core", "game/collide/rigid", "game/tiles"]
+
+reason = "Draw resting revisions across the contact band, stacks, long trips with small map limits, fast lateral impacts and speed on successive seams in both tiers."

@@ -6,15 +6,18 @@ use std::{
     rc::Rc,
 };
 
-use exact_collection_api::{Collection, Descriptor, Projection, Refusal as CollectionRefusal};
+use exact_collection_api::{
+    Collection, Descriptor, Field, Projection, Refusal as CollectionRefusal,
+};
 use exact_store_api::{Durability, Epoch, Refusal as StoreRefusal, StoreDirectory};
 use exact_store_file_host::NativeDirectory;
 use exact_store_sqlite::SqliteDirectory;
 use exact_sync_api::{
-    Availability, CallError, Dismissed, Edited, Failure, Handle, Installed, Poll, Written,
+    Availability, CallError, Dismissed, Edited, Failure, Handle, Installed, Poll, Start, Written,
 };
 use exact_sync_client::notes;
 use exact_sync_device::Error;
+use exact_sync_reference::{Limits as ServerLimits, Server};
 use exact_sync_writer::{Held, Partition, Posted, Refused, Reply, Work, Writer};
 
 use super::{native, partition, root, step, Call, LostCommit, Observed};
@@ -615,6 +618,78 @@ fn native_notes_binding_launches_with_the_ascending_key() {
 }
 
 #[test]
+fn native_notes_binding_requires_numbers_by_place() {
+    let root = root();
+    let existing = root.path().join("existing");
+    let absent = root.path().join("absent");
+    let mut writer = Writer::launch(native(), &existing, partition(1)).unwrap();
+    certify(&mut writer);
+    let mut server = Server::start(super::INCARNATION, ServerLimits::V1, 0);
+    server.register([1; 16]);
+    assert!(matches!(
+        step(&mut writer, 1, write(b"kept")),
+        Reply::Written(Written::Saved { .. })
+    ));
+    let reply = server.request(&writer.request().unwrap());
+    assert!(matches!(
+        step(&mut writer, 2, Work::Install(reply)),
+        Reply::Installed(Installed::Installed)
+    ));
+    assert_eq!(writer.waiting(), Some(0));
+    let rows = writer.window().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].key, b"kept");
+    let epoch = writer.epoch();
+    drop(writer);
+
+    let before = image(root.path());
+    let observed = Rc::new(Observed::default());
+    for numbers in [[1, 7, 8], [0, 1, 2], [2, 1, 3]] {
+        let notes = &super::CATALOG.collections[0];
+        let fields: [_; 3] = std::array::from_fn(|place| Field {
+            number: numbers[place],
+            ..notes.fields[place]
+        });
+        let catalog = Descriptor {
+            collections: &[
+                Collection {
+                    fields: &fields,
+                    primary: &[numbers[0]],
+                    order: &[Projection {
+                        field: numbers[0],
+                        ..ASCENDING_KEY
+                    }],
+                    ..*notes
+                },
+                Collection {
+                    ..super::CATALOG.collections[1]
+                },
+            ],
+            ..super::CATALOG
+        };
+        catalog.validate_with_local_collections().unwrap();
+        let settings = Partition {
+            catalog: &catalog,
+            ..partition(2)
+        };
+        for path in [&absent, &existing] {
+            let launch =
+                Writer::<_, ()>::launch(observed.directory(native()), path, settings).map(|_| ());
+            assert!(
+                matches!(launch, Err(Refused::Binding)),
+                "{numbers:?}: {launch:?}"
+            );
+            assert!(observed.take_calls().is_empty());
+            assert_eq!(image(root.path()), before);
+        }
+    }
+
+    let reopened = Writer::<_, ()>::launch(native(), &existing, partition(2)).unwrap();
+    assert_eq!(reopened.epoch(), epoch + 1);
+    assert_eq!(reopened.read(Start::Low, 1), Some(rows));
+}
+
+#[test]
 fn native_wrong_peer_stops_requests_but_keeps_local_calls_available() {
     use exact_sync_api::{Stopped, Write};
     use exact_sync_reference::{Limits, Server};
@@ -671,6 +746,7 @@ fn nonsuperseded_open_refusals_leave_a_held_call_recoverable() {
             StoreRefusal::UnsupportedFormat { version: 99 },
             CollectionRefusal::IncompatibleStore,
         ),
+        #[cfg(not(target_arch = "wasm32"))]
         (
             StoreRefusal::DifferentStoreKind {
                 found: StoreKind::NumberedFiles,

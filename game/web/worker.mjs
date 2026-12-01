@@ -227,6 +227,7 @@ async function dispatch(data) {
       const bytes = new Uint8Array(args.length + 8); bytes.set(args); new DataView(bytes.buffer).setBigUint64(args.length, seed, true);
       const assets = ASSETS && await wait(import('./assets.mjs'));
       if (ASSETS) await assets.make({ wasm, pointer, put, invoke, output, device, decodeReplies, current, retry, signal: lifetime.signal, wait }, bytes); else { put(bytes); invoke('make'); }
+      /* PAGE_DEVICES_INSTALL */
       current();
       if (LOOKS) {
         if (!pendingLooks) {
@@ -290,6 +291,7 @@ async function dispatch(data) {
     case 'load':
       if (away && (!data.bytes || !Number.isSafeInteger(data.bytes.wall) || data.bytes.wall < 0 || !Array.isArray(data.bytes.bytes) || data.bytes.bytes.some(n => !Number.isInteger(n) || n < 0 || n > 255))) throw Error('a world needs its wall mark; fix: load the { bytes, wall } pair returned by save()');
       put(Uint8Array.from(away ? data.bytes.bytes : data.bytes)); invoke('load'); if (away) { wall = data.bytes.wall; waking = true; } SOUND && heard?.take(); if (BRIDGE) await draw(1, false); wake(); return state();
+    /* PAGE_DEVICES_CASES */
     case 'barrier': return;
     // Test message seam.
     default: if (BRIDGE && data.type === 'publishedAck') { if (data.history !== bridgeHistory) return; bridgeBusy = false; publish(); return; } if (SOUND && data.type === 'sound') return heard.message(data.value); throw Error('unknown message; fix: use the host control surface');

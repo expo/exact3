@@ -66,6 +66,24 @@ function checkSweepCosts(design, observed) {
     assert.equal(bytes(measured), observed.get(name), name + ' actual delta over core');
   }
 }
+function checkSourceCosts(design, observed) {
+  const header = '| Source registration | Planar Brotli B over core | Spatial Brotli B over core |';
+  assert(design.includes(header), 'missing D5 source registration table');
+  const table = design.split(header)[1].split('\n\n')[0];
+  const rows = [...table.matchAll(/^\| (None|Tiles|Heights|Both) \| ([^|]+) \| ([^|]+) \|$/gm)];
+  assert.deepEqual(rows.map(row => row[1]), ['None', 'Tiles', 'Heights', 'Both']);
+  for (const [, kind, planar, spatial] of rows) {
+    for (const [i, text] of [planar, spatial].entries()) {
+      const module = dims[i] + (kind === 'None' ? '' : '+' + kind.toLowerCase());
+      if (text === 'No planar section') {
+        assert.equal(i, 0);
+        assert(!observed.has(module));
+      } else {
+        assert.equal(Number(text.replaceAll(',', '')), observed.get(module), module + ' source registration bytes');
+      }
+    }
+  }
+}
 const design = new URL('../../../../llp/1188-cow-paged-deterministic-rigid-body-physics.rfc.md', import.meta.url);
 async function example(pkg, name, ...rustc) {
   const path = await cargoArtifact(['rustc', ...args, '-p', pkg, '--example', name, '--', '-Copt-level=z', ...rustc],
@@ -80,6 +98,15 @@ const libraries = paths.flatMap((path, i) => ['--extern', libs[i].name + '=' + p
 artifacts.push(['unused', await example('exact-game-core', 'physics_baseline', ...libraries)]);
 const examples = ['physics_planar', 'physics_spatial'];
 for (const [i, name] of examples.entries()) artifacts.push([dims[i], await example(dims[i], name)]);
+const sourceLibs = ['exact-game-rigid-source', 'exact-game-physics-sources']
+  .map(pkg => ({ pkg, name: pkg.replaceAll('-', '_'), kind: 'lib', extension: 'rlib' }));
+const sourcePaths = await cargoArtifact(['build', ...args, ...sourceLibs.flatMap(({ pkg }) => ['-p', pkg]), '--lib'],
+  sourceLibs, { env });
+const unusedSources = sourcePaths.flatMap((p, i) => ['--extern', sourceLibs[i].name + '=' + p]);
+for (const [i, name] of examples.entries()) {
+  const ordinary = artifacts.find(([pkg]) => pkg === dims[i])[1];
+  assert.deepEqual(stripNames(await example(dims[i], name, ...unusedSources)), stripNames(ordinary));
+}
 // Keep the ordinary spatial game and its inputs fixed. Without these externs
 // Cargo builds it from the spatial tier alone, without either recipe crate.
 const recipes = ['exact-game-physics-heightfields', 'exact-game-physics-hulls']
@@ -95,6 +122,12 @@ artifacts.push([dims[1] + '+heightfield',
   await example(dims[1], 'physics_spatial', '--cfg', 'physics_heightfield_fixture', ...recipeLibraries)]);
 artifacts.push(['collision', await example('exact-game-physics-core', 'physics_collision_baseline')]);
 for (const [i, name] of examples.entries()) {
+  const source = ['--cfg', 'physics_sources_fixture'];
+  artifacts.push([dims[i] + '+tiles', await example(dims[i], name, ...source, '--cfg', 'physics_tiles_only')]);
+  if (i === 1) {
+    artifacts.push([dims[i] + '+heights', await example(dims[i], name, ...source, '--cfg', 'physics_heights_only')]);
+    artifacts.push([dims[i] + '+both', await example(dims[i], name, ...source)]);
+  }
   artifacts.push([dims[i] + '+collision', await example(dims[i], name, '--cfg', 'physics_collision_fixture')]);
 }
 for (const [i, name] of examples.entries()) {
@@ -143,6 +176,30 @@ const trap = Uint8Array.from([
 ]);
 await assert.rejects(() => run(trap), WebAssembly.RuntimeError);
 
+function checkSourceSelection(name, functions) {
+  const sourceSymbols = functions.filter(f => /exact_game_(?:rigid_source|physics_sources)::|exact_game_physics_(?:2d|3d)::(?:source_geometry|contact_world)::|::geometry::(?:obstacle|source_contact|.*::source_(?:mesh|patch|material|segment))\b/.test(f.name)).length;
+  const kind = name.split('+')[1];
+  const tiles = kind === 'tiles' || kind === 'both', heights = kind === 'heights' || kind === 'both';
+  assert.equal(sourceSymbols > 0, tiles || heights, name + ' rigid source selection');
+  const tileProducer = functions.filter(f => /exact_game_rigid_source::tiles::|exact_game_tiles::(?:layer|watch)::/.test(f.name));
+  const heightProducer = functions.filter(f => /exact_game_rigid_source::heights::/.test(f.name));
+  assert.equal(tileProducer.length > 0, tiles, name + ' tile producer selection');
+  assert.equal(heightProducer.length > 0, heights, name + ' height producer selection');
+  if (tiles && !heights) {
+    assert(!functions.some(f => /HeightReceipt|fixture::height::Ground|physics_sources::selection::(?:facet|fan)\b/.test(f.name)), name + ' contains height code');
+  }
+  if (heights && !tiles) {
+    assert(!functions.some(f => /TileReceipt|exact_game_tiles::|exact_game_rigid_source::part::Tile>|physics_sources::selection::tile\b/.test(f.name)), name + ' contains tile code');
+  }
+  if (name === dims[0] + '+tiles') {
+    assert(!functions.some(f => /physics_sources::selection::(?:facet|fan|tile)\b/.test(f.name)), 'planar spatial faces');
+  }
+  return sourceSymbols;
+}
+
+// Compare raw function bodies by symbol across two builds. Sum duplicate
+// names before subtraction so a second instantiation contributes its bytes.
+const symbols = new Map();
 const checked = await Promise.allSettled(artifacts.map(async ([name, named]) => {
   const accounting = inspectWasm(named);
   // The page's own demangling: a GNU demangler asked plainly adds a hash to each crate's name.
@@ -164,6 +221,17 @@ const checked = await Promise.allSettled(artifacts.map(async ([name, named]) => 
   const terrainPath = /exact_game_physics_heightfields::|exact_game_physics_3d::(?:mesh_windows|geometry::mesh_window)::/;
   const terrainSymbols = functions.filter(f => terrainPath.test(f.name)).length;
   assert.equal(terrainSymbols > 0, name.endsWith('+heightfield'), name + ' terrain code selection');
+  const sourceSymbols = checkSourceSelection(name, functions);
+  if (name === dims[1] + '+both') {
+    for (const kind of ['tiles', 'heights']) {
+      assert.throws(() => checkSourceSelection(dims[1] + '+' + kind, functions), /producer selection/);
+    }
+  }
+  if (explain) {
+    const totals = new Map();
+    for (const f of functions) totals.set(f.name, (totals.get(f.name) ?? 0) + f.bytes);
+    symbols.set(name, totals);
+  }
   const hullRecipes = functions.filter(f => /::added_hulls::|exact_game_physics_hulls::/.test(f.name)).length;
   if (/\+(prism|point-hull)$/.test(name)) {
     // A small recipe may inline completely into the fixture.
@@ -185,7 +253,7 @@ const checked = await Promise.allSettled(artifacts.map(async ([name, named]) => 
       sections: { code, data, other: stripped.length - code - data },
       definitionBytes, largest,
     } : {}),
-    orderedMapSymbols: 0, querySymbols, terrainSymbols, hullRecipes, hash, collisionHash, surfaceHash };
+    orderedMapSymbols: 0, querySymbols, terrainSymbols, sourceSymbols, hullRecipes, hash, collisionHash, surfaceHash };
 }));
 const failures = checked.flatMap((result, i) => result.status === 'rejected'
   ? [new Error(artifacts[i][0], { cause: result.reason })] : []);
@@ -209,9 +277,26 @@ for (const { value } of checked) {
 for (const { value } of checked) {
   enforceByteBar(value.name, value.brotli, baseline);
 }
+if (explain) {
+  for (const tier of dims) {
+    for (const kind of ['', '+tiles', '+heights', '+both']) {
+      const current = tier + kind;
+      if (!symbols.has(current)) continue;
+      const before = symbols.get(kind ? tier : 'core');
+      const increment = [...symbols.get(current)].map(([name, bytes]) => ({ name, bytes: bytes - (before.get(name) ?? 0) }))
+        .filter(f => f.bytes > 0).sort((a,b) => b.bytes - a.bytes || a.name.localeCompare(b.name)).slice(0,10);
+      console.log(JSON.stringify({ module: current, largestIncrement: increment }));
+    }
+  }
+}
 const observed = new Map(checked.map(({ value }) => [value.name, value.brotli - baseline]));
 const text = readFileSync(design, 'utf8');
 checkSweepCosts(text, observed);
 const offByOne = new Map(observed);
 offByOne.set(dims[0], observed.get(dims[0]) + 1);
 assert.throws(() => checkSweepCosts(text, offByOne), /actual delta over core/);
+
+checkSourceCosts(text, observed);
+const extraTileByte = new Map(observed);
+extraTileByte.set(dims[0] + '+tiles', observed.get(dims[0] + '+tiles') + 1);
+assert.throws(() => checkSourceCosts(text, extraTileByte), /source registration bytes/);

@@ -243,6 +243,21 @@ struct Dependency {
     id: Option<String>,
     #[cfg(exact_native)]
     header: Option<HeaderInputs>,
+    /// Whether the page shows it: a covered header is read through every ancestor's
+    /// `visibility`, which its descendants inherit unless they set their own.
+    #[cfg(exact_native)]
+    shown: bool,
+}
+
+/// Whether the page shows `n`: its computed `visibility` is `visible`, as layout's bar reads it.
+#[cfg(exact_native)]
+fn shown(n: &NodeRef<'_>, _facts: Option<&Facts>) -> bool {
+    #[cfg(debug_assertions)]
+    if _facts.is_some_and(|f| f.input_seed == Facts::HEADER_FACTS) {
+        return true;
+    }
+    n.computed_row(exact_kernel::StyleId::Visibility, |s| s.visibility)
+        == exact_kernel::Visibility::Visible
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -275,6 +290,8 @@ impl Dependency {
             id: n.props.str(PropId::Id).map(str::to_owned),
             #[cfg(exact_native)]
             header: None,
+            #[cfg(exact_native)]
+            shown: shown(n, None),
         }
     }
 
@@ -283,6 +300,12 @@ impl Dependency {
         let mut changed = placement != self.placement;
         self.placement = placement;
         changed |= layout && self.children.changed();
+        #[cfg(exact_native)]
+        {
+            let shown = shown(n, Some(_facts));
+            changed |= shown != self.shown;
+            self.shown = shown;
+        }
         #[cfg(exact_native)]
         if let Some(header) = self.header.as_mut() {
             changed |= header.update(_kernel, n, _facts);
@@ -308,13 +331,16 @@ impl HeaderInputs {
         PropId::Popovertarget,
     ];
 
+    /// The facts layout's bar reads of `n` ([`NodeRef::bar_facts`]), its computed
+    /// `visibility` among them.
     fn flags(kernel: &Kernel, n: &NodeRef<'_>, facts: &Facts) -> u32 {
-        exact_kernel::bars::fact::of(
-            &n.facts(),
-            facts.pressed.is_some_and(|pressed| pressed(n.id)),
-            exact_kernel::Invocation::of(kernel, n).is_some_and(|i| i.opens()),
-            None,
-        )
+        let press = facts.pressed.is_some_and(|pressed| pressed(n.id));
+        let opens = exact_kernel::Invocation::of(kernel, n).is_some_and(|i| i.opens());
+        #[cfg(debug_assertions)]
+        if facts.input_seed == Facts::HEADER_FACTS {
+            return exact_kernel::bars::fact::of(&n.facts(), press, opens, None);
+        }
+        n.bar_facts(press, opens, None)
     }
 
     fn new(kernel: &Kernel, n: &NodeRef<'_>, facts: &Facts) -> Self {
@@ -811,12 +837,7 @@ fn covered_header(
             let Some(node) = self.kernel.node(id) else { return 0 };
             (self.visit.borrow_mut())(&node);
             let opens = Invocation::of(self.kernel, &node).is_some_and(|i| i.opens());
-            bars::fact::of(
-                &node.facts(),
-                self.facts.pressed.is_some_and(|pressed| pressed(id)),
-                opens,
-                self.back,
-            )
+            node.bar_facts(self.facts.pressed.is_some_and(|pressed| pressed(id)), opens, self.back)
         }
 
         fn children(&self, id: u32) -> Vec<u32> {
@@ -837,16 +858,13 @@ fn covered_header(
         }
     }
     let mode = route.props.str(PropId::NavigationBar).unwrap_or("auto");
-    if !matches!(mode, "auto" | "transparent") || !lists_children(route) {
+    if !kernel.is_route(route.id)
+        || !matches!(mode, "auto" | "transparent")
+        || !lists_children(route)
+    {
         return None;
     }
-    let tree = Header {
-        kernel,
-        route: route.id,
-        back: route.props.str(PropId::NavigationBack),
-        facts,
-        visit: RefCell::new(visit),
-    };
+    let tree = Header { kernel, route: route.id, back: None, facts, visit: RefCell::new(visit) };
     bars::header_bar(&tree, route.id, true).map(|shape| shape.header)
 }
 

@@ -3,12 +3,16 @@
 mod ledger;
 
 use exact_store_api::{Bound, Durability, Range, Refusal, Store, StoreDirectory};
-#[cfg(not(feature = "powercut-native"))]
+#[cfg(not(any(feature = "powercut-native", feature = "powercut-sqlite")))]
 use exact_store_file_host::Directory;
+#[cfg(not(feature = "powercut-sqlite"))]
 use exact_store_file_host::Handle;
-#[cfg(feature = "powercut-native")]
+#[cfg(all(feature = "powercut-native", not(feature = "powercut-sqlite")))]
 use exact_store_file_host::NativeDirectory as Directory;
+#[cfg(not(feature = "powercut-sqlite"))]
 use exact_store_reader::Outcome;
+#[cfg(feature = "powercut-sqlite")]
+use exact_store_sqlite::{Sqlite as Handle, SqliteDirectory as Directory};
 use ledger::{batch, Edit, Ledger, Rows};
 use std::{
     error::Error,
@@ -19,6 +23,12 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+#[cfg(feature = "powercut-sqlite")]
+fn directory() -> Directory {
+    Directory
+}
+
+#[cfg(not(feature = "powercut-sqlite"))]
 fn directory() -> Directory {
     let options = exact_store_web::Options {
         freeze_bytes: 64 * 1024,
@@ -88,19 +98,19 @@ fn open(directory: &Directory, path: &Path, epoch: u64) -> Result<Handle> {
     Ok(store)
 }
 
-fn write(path: &Path, mut state: u64, commits: u32) -> Result<()> {
+fn write(path: &Path, mut state: u64, commits: u32, relaxed_control: bool) -> Result<()> {
     if state == 0 || commits < 6 {
         return Err("write requires a nonzero seed and at least six commits".into());
     }
     let directory = directory();
-    #[cfg(feature = "powercut-native")]
+    #[cfg(all(feature = "powercut-native", not(feature = "powercut-sqlite")))]
     let mut store = {
         receipt("O 1")?;
         let h = directory.create(path, 1, 1)?;
         receipt("o 1")?;
         h
     };
-    #[cfg(not(feature = "powercut-native"))]
+    #[cfg(any(not(feature = "powercut-native"), feature = "powercut-sqlite"))]
     let mut store = open(&directory, path, 1)?;
     for seq in 1..=commits {
         if seq == commits / 3 || seq == 2 * (commits / 3) {
@@ -121,12 +131,13 @@ fn write(path: &Path, mut state: u64, commits: u32) -> Result<()> {
             .map(Edit::to_string)
             .collect::<Vec<_>>()
             .join(",");
-        let (class, durability) =
-            if seq % 4 == 1 || [commits / 3 - 1, 2 * (commits / 3) - 1, commits].contains(&seq) {
-                ('S', Durability::Strict)
-            } else {
-                ('R', Durability::Relaxed)
-            };
+        let (class, durability) = if relaxed_control {
+            ('S', Durability::Relaxed)
+        } else if seq % 4 == 1 || [commits / 3 - 1, 2 * (commits / 3) - 1, commits].contains(&seq) {
+            ('S', Durability::Strict)
+        } else {
+            ('R', Durability::Relaxed)
+        };
         receipt(&format!("S {seq} {class} {content}"))?;
         let result = store.commit(&batch(&edits), durability);
         match result {
@@ -143,7 +154,7 @@ fn write(path: &Path, mut state: u64, commits: u32) -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "powercut-native")]
+#[cfg(all(feature = "powercut-native", not(feature = "powercut-sqlite")))]
 fn independent(path: &Path) -> Result<Outcome> {
     let selector = match fs::read(path.join("selector")) {
         Ok(b) => b,
@@ -168,7 +179,7 @@ fn independent(path: &Path) -> Result<Outcome> {
     Ok(exact_store_reader::read_native(1, &selector, &files))
 }
 
-#[cfg(not(feature = "powercut-native"))]
+#[cfg(not(any(feature = "powercut-native", feature = "powercut-sqlite")))]
 fn independent(path: &Path) -> Result<Outcome> {
     use std::io::Read;
 
@@ -255,6 +266,7 @@ fn damage(error: &Refusal) -> bool {
     )
 }
 
+#[cfg(not(feature = "powercut-sqlite"))]
 fn check_epoch(path: &Path, epoch: u64) {
     if epoch > 0 {
         match directory().open(path, epoch - 1) {
@@ -265,6 +277,7 @@ fn check_epoch(path: &Path, epoch: u64) {
     }
 }
 
+#[cfg(not(feature = "powercut-sqlite"))]
 fn inspect(path: &Path, ledger: &Ledger) -> Result<()> {
     #[cfg(feature = "powercut-native")]
     if !path.join("selector").try_exists()? && ledger.before_first_creation() {
@@ -330,6 +343,81 @@ fn inspect(path: &Path, ledger: &Ledger) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "powercut-sqlite")]
+fn inspect(path: &Path, ledger: &Ledger) -> Result<()> {
+    let mut files = Vec::new();
+    match fs::read_dir(path) {
+        Ok(entries) => {
+            for entry in entries {
+                files.push(entry?.file_name().to_string_lossy().into_owned());
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    files.sort_unstable();
+    let directory = directory();
+    let start = std::time::Instant::now();
+    // A stale open reports the recorded epoch without claiming a new one.
+    let mut epoch = 0;
+    let opened = match directory.open(path, epoch) {
+        Err(Refusal::Superseded { recorded, .. }) => {
+            epoch = recorded;
+            directory.open(path, epoch)
+        }
+        result => result,
+    };
+    println!("OPEN {} {}", start.elapsed().as_micros(), files.join(","));
+    match opened.and_then(|store| rows(&store)) {
+        Ok(actual) => {
+            let seq = actual
+                .get(&0u32.to_be_bytes()[..])
+                .and_then(|value| value.get(..8)?.try_into().ok())
+                .map(u64::from_le_bytes)
+                .unwrap_or(0);
+            for kind in ledger.verify_rows(&actual, epoch) {
+                println!(
+                    "FINDING {kind} epoch={epoch} recovered_seq={seq} rows={}",
+                    actual.len()
+                );
+            }
+            println!("STATE {epoch} {seq} {}", actual.len());
+        }
+        Err(error) if damage(&error) => println!("FINDING damage host={error:?}"),
+        Err(error) => println!("FINDING reopen host={error:?}"),
+    }
+    Ok(())
+}
+
+#[cfg(feature = "powercut-sqlite")]
+fn advance(path: &Path) -> Result<()> {
+    let directory = directory();
+    let (mut store, epoch) = directory.open_next(path)?;
+    let batch = continuation_batch();
+    store.commit(&batch, Durability::Strict)?;
+    rest(&mut store)?;
+    let actual = rows(&store)?;
+    directory.close(store)?;
+    let reopened = directory.open(path, epoch)?;
+    if rows(&reopened)? != actual
+        || actual.get(&u32::MAX.to_be_bytes()[..]).map(Vec::as_slice)
+            != batch.entries().next().expect("one edit").1
+    {
+        return Err("new value or settled state differs after continuation".into());
+    }
+    directory.close(reopened)?;
+    println!("ADVANCED");
+    Ok(())
+}
+
+fn continuation_batch() -> exact_store_api::Batch {
+    batch(&[Edit {
+        key: u32::MAX,
+        value: Some((4097, 0x51d)),
+    }])
+}
+
+#[cfg(not(feature = "powercut-sqlite"))]
 fn advance(path: &Path) -> Result<()> {
     let directory = directory();
     let epoch = match independent(path)? {
@@ -338,11 +426,7 @@ fn advance(path: &Path) -> Result<()> {
         refused => return Err(format!("independent reader after recovery: {refused:?}").into()),
     };
     let mut store = directory.open(path, epoch.checked_add(1).ok_or("epoch exhausted")?)?;
-    let edits = [Edit {
-        key: u32::MAX,
-        value: Some((4097, 0x51d)),
-    }];
-    let batch = batch(&edits);
+    let batch = continuation_batch();
     store.commit(&batch, Durability::Strict)?;
     rest(&mut store)?;
     let actual = rows(&store)?;
@@ -366,7 +450,9 @@ fn advance(path: &Path) -> Result<()> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
-        [op, path, seed, count] if op == "write" => write(Path::new(path), seed.parse()?, count.parse()?),
+        [op, path, seed, count] if op == "write" || op == "write-relaxed" => {
+            write(Path::new(path), seed.parse()?, count.parse()?, op == "write-relaxed")
+        }
         [op, path, ledger, records] if op == "inspect" => {
             let records: usize = records.parse()?;
             let book = fs::read_to_string(ledger)?;
@@ -378,6 +464,7 @@ fn main() -> Result<()> {
             inspect(Path::new(path), &ledger)
         }
         [op, path] if op == "advance" => advance(Path::new(path)),
+        #[cfg(not(feature = "powercut-sqlite"))]
         [op, path] if op == "live-logs" => {
             if let Outcome::Store(read) = independent(Path::new(path))? {
                 for number in read.logs {
@@ -386,6 +473,6 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        _ => Err("use write DIRECTORY SEED COMMITS, inspect DIRECTORY LEDGER RECORDS, advance DIRECTORY, or live-logs DIRECTORY".into()),
+        _ => Err("use write or write-relaxed DIRECTORY SEED COMMITS, inspect DIRECTORY LEDGER RECORDS, advance DIRECTORY, or live-logs DIRECTORY".into()),
     }
 }

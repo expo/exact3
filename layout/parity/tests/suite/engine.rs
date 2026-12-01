@@ -189,6 +189,7 @@ struct Geometry {
 /// computed border widths (top, right, bottom, left) that place its port.
 #[derive(Clone, Copy)]
 struct Scroll {
+    extent: [f64; 2],
     port: [f64; 4],
     origin: [f64; 2],
     border: [f64; 4],
@@ -208,7 +209,31 @@ pub(super) struct Frames {
     sticky: HashMap<u32, (Option<u32>, StickyConstraint)>,
 }
 
+pub(super) struct FixtureBox {
+    pub count: usize,
+    pub rect: Option<[f64; 4]>,
+    pub scroll: Option<([f64; 4], [f64; 2])>,
+}
+
 impl Frames {
+    pub(super) fn fixture_item(&self, id: u32) -> Option<[f64; 4]> {
+        self.anonymous
+            .get(&id)
+            .map(|item| item.edges[..4].try_into().unwrap())
+    }
+
+    pub(super) fn fixture_box(&self, id: u32) -> FixtureBox {
+        let node = self.nodes.get(&id);
+        FixtureBox {
+            count: self
+                .pieces
+                .get(&id)
+                .map_or(usize::from(node.is_some()), Vec::len),
+            rect: node.map(|n| n.edges[..4].try_into().unwrap()),
+            scroll: node.and_then(|n| n.scroll.map(|s| (s.port, s.extent))),
+        }
+    }
+
     /// Hash in document order, independent of map iteration and pointer width.
     pub(super) fn clamp_input(&self, case: &Case) -> Option<u64> {
         if !case.recording_clamp || !self.nodes.values().any(|g| g.lines.is_some()) {
@@ -259,11 +284,47 @@ impl Frames {
     }
 }
 
+/// The copied node publication retains an unfragmented origin for hidden
+/// descendants. The root's finished column record owns that block layout.
+fn root_column_origins(
+    arena: &FragmentArena,
+    root: FragmentId,
+    x: f64,
+    y: f64,
+) -> HashMap<NodeKey, [f64; 2]> {
+    let mut origins = HashMap::new();
+    let placed = arena.get(root);
+    let Some(record) = arena.column_record(placed.node) else {
+        return origins;
+    };
+    let x = x + placed.border.left.to_f64() + placed.padding.left.to_f64();
+    let y = y + placed.border.top.to_f64() + placed.padding.top.to_f64();
+    let flow = arena.get(record.content);
+    let mut stack: Vec<_> = flow
+        .children
+        .iter()
+        .map(|c| (c.fragment, x + c.offset.x.to_f64(), y + c.offset.y.to_f64()))
+        .collect();
+    while let Some((id, x, y)) = stack.pop() {
+        let f = arena.get(id);
+        if f.index == 0 {
+            origins.insert(f.node, [x, y]);
+        }
+        stack.extend(
+            f.children
+                .iter()
+                .map(|c| (c.fragment, x + c.offset.x.to_f64(), y + c.offset.y.to_f64())),
+        );
+    }
+    origins
+}
+
 fn publish_hidden_rows(
     case: &Case,
     computed: &HashMap<u32, Computed>,
     keys: &HashMap<u32, NodeKey>,
     placed: &mut HashMap<NodeKey, Geometry>,
+    origins: &HashMap<NodeKey, [f64; 2]>,
 ) {
     let mut hidden = HashSet::new();
     for node in &case.nodes {
@@ -277,10 +338,14 @@ fn publish_hidden_rows(
         // node records retain its parent origin with zero size and extent.
         let origin = match node.parent {
             Some(parent) => {
-                let Some(parent) = placed.get(&keys[&parent]) else {
+                let key = keys[&parent];
+                let Some(parent) = placed.get(&key) else {
                     continue;
                 };
-                [parent.edges[0], parent.edges[1]]
+                origins
+                    .get(&key)
+                    .copied()
+                    .unwrap_or([parent.edges[0], parent.edges[1]])
             }
             None => [0.; 2],
         };
@@ -295,23 +360,10 @@ fn publish_hidden_rows(
     }
 }
 
-const GEOMETRY_FIELDS: [&str; 6] = [
-    "x",
-    "y",
-    "width",
-    "height",
-    "content-width",
-    "content-height",
-];
-const SCROLL_FIELDS: [&str; 6] = [
-    "scrollport x",
-    "scrollport y",
-    "scrollport width",
-    "scrollport height",
-    "overflow x",
-    "overflow y",
-];
-const ITEM_EDGES: [&str; 4] = ["item x", "item y", "item width", "item height"];
+use super::agreements::{
+    Field, Fields, Judge, EDGES as GEOMETRY_FIELDS, ITEM as ITEM_EDGES, PORT as SCROLL_FIELDS,
+};
+use super::scroll_size::{self, Recorded, Site};
 
 fn geometry(arena: &FragmentArena, f: &Fragment, x: f64, y: f64, read_line: bool) -> Geometry {
     let first_line_y = f.lines.filter(|_| read_line).and_then(|id| {
@@ -380,37 +432,97 @@ pub fn evaluate_fixture(
     shift: f64,
     browser: Option<&super::Expected>,
 ) -> Outcome {
+    fixture_fields(case, shift, browser, &mut Fields::default())
+}
+
+pub fn fixture_fields(
+    case: &super::corpus::RecordedCase,
+    shift: f64,
+    browser: Option<&super::Expected>,
+    fields: &mut Fields,
+) -> Outcome {
     judge(
         case,
         &case.native,
         || case.expected.clone(),
         |r| r,
         |expected, frames| match &case.columns {
-            Some(capture) => capture.compare(&frames.columns, case.rule),
-            None if case.paint.is_some() => case.paint.as_ref().unwrap().compare(&frames.paint),
-            None if case.sticky.is_some() => case.sticky.as_ref().unwrap().compare(&frames.sticky),
+            Some(capture) => capture.compare_fields(&frames.columns, case.rule, fields),
+            None if case.paint.is_some() => {
+                case.paint.as_ref().unwrap().compare(&frames.paint, fields)
+            }
+            None if case.sticky.is_some() => case
+                .sticky
+                .as_ref()
+                .unwrap()
+                .compare(&frames.sticky, fields),
             None => {
+                let mut host_difference = None;
                 for (id, size) in &case.hosts.used {
                     let actual = frames.host_sizes.get(id);
+                    for (axis, name) in [Field::HostWidth, Field::HostHeight]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if actual.is_some_and(|got| got[axis] == size[axis]) {
+                            fields.keep(*id, 0, name);
+                        }
+                    }
                     if !actual
                         .is_some_and(|actual| (0..2).all(|a| (actual[a] - size[a]).abs() < 0.01))
                     {
-                        return Outcome::Differs(format!(
-                            "host block #{id} used {actual:?}, expected {size:?}"
-                        ));
+                        host_difference.get_or_insert_with(|| {
+                            Outcome::Differs(format!(
+                                "host block #{id} used {actual:?}, expected {size:?}"
+                            ))
+                        });
                     }
                 }
-                let recorded = compare(case, expected, &frames, shift);
-                if let (Outcome::Differs(why), Some(rectangles)) = (&recorded, browser) {
+                let recorded = compare_fields(case, expected, &frames, shift, fields);
+                let complete = case
+                    .geometry
+                    .as_ref()
+                    .map(|capture| capture.compare(&frames, fields));
+                if let Some(outcome) = host_difference {
+                    return outcome;
+                }
+                if let Some(complete) = complete {
+                    match &recorded {
+                        Outcome::Matched => return complete,
+                        Outcome::Partial(detail) => {
+                            if complete != Outcome::Matched {
+                                return complete;
+                            }
+                            return detail
+                                .split_once("; recording unit ")
+                                .map_or(Outcome::Matched, |(_, unit)| {
+                                    Outcome::Unit(unit.to_owned())
+                                });
+                        }
+                        _ => (),
+                    }
+                }
+                if let Some(rectangles) = browser {
+                    let mut observed = Fields::default();
+                    let measurement =
+                        compare_fields(case, rectangles, &frames, shift, &mut observed);
+                    fields.keep_rectangles(
+                        observed,
+                        None,
+                        Field::BrowserFrameCount,
+                        super::agreements::BROWSER_RECT,
+                    );
                     // Rectangle evidence can decide only a rectangle assertion.
                     let covered = expected.iter().all(|(id, edges)| {
                         edges[4..].iter().all(Option::is_none)
                             && rectangles.iter().any(|(measured, _)| measured == id)
                     });
-                    if covered && compare(case, rectangles, &frames, shift) == Outcome::Matched {
-                        return Outcome::Departs(format!(
-                            "{why}; browser rectangles in fixture-attribution.tsv"
-                        ));
+                    if let Outcome::Differs(why) = &recorded {
+                        if covered && measurement == Outcome::Matched {
+                            return Outcome::Departs(format!(
+                                "{why}; browser rectangles in fixture-attribution.tsv"
+                            ));
+                        }
                     }
                 }
                 recorded
@@ -463,10 +575,10 @@ impl Solved {
         if field == "fragments" {
             return Some(self.pieces.get(&id).map_or(1, Vec::len) as f64);
         }
-        if let Some(i) = GEOMETRY_FIELDS.iter().position(|&name| name == field) {
+        if let Some(i) = GEOMETRY_FIELDS.iter().position(|f| f.name() == field) {
             return Some(edges[i]);
         }
-        match SCROLL_FIELDS.iter().position(|&name| name == field)? {
+        match SCROLL_FIELDS.iter().position(|f| f.name() == field)? {
             i @ 0..=3 => Some(port.as_ref()?[i]),
             i => Some(self.scroll_origins.get(&id)?[i - 4]),
         }
@@ -542,12 +654,14 @@ fn layout(
         } else {
             super::host::viewport_lengths(&node.css, case.offer)
         };
+        let zoom = super::corpus::native::embedded_zoom(node).map_err(Outcome::unsupported)?;
         let mut computed_style = match compute_for_node_with_columns(
             &css,
             node.parent.map(|p| &computed[&p]),
             &mut tree.calc,
             super::style::default_overflow(&node.kind),
             true,
+            zoom,
         ) {
             Ok(s) => s,
             Err(reason) => return Err(Outcome::unsupported(reason)),
@@ -580,6 +694,7 @@ fn layout(
                 inputs.get(&node.id).unwrap_or(&default),
                 &mut computed_style.style,
                 t.font.size,
+                zoom.unwrap_or(1.),
             ) {
                 Ok(leaf) => leaf,
                 Err(reason) => return Err(Outcome::unsupported(reason)),
@@ -918,6 +1033,7 @@ fn layout(
             if let (Some(scroll), Some(&(_, border))) = (f.scroll, scroller) {
                 let (port, overflow) = (scroll.port, scroll.overflow);
                 frame.scroll = Some(Scroll {
+                    extent: [overflow.width.to_f64(), overflow.height.to_f64()],
                     port: [port.x, port.y, port.width, port.height].map(LayoutUnit::to_f64),
                     origin: [overflow.x, overflow.y].map(LayoutUnit::to_f64),
                     border,
@@ -982,8 +1098,10 @@ fn layout(
                 };
                 parts.sort_by_key(|g| g.index);
                 let g = placed.get_mut(key).unwrap();
-                g.edges[4] = parts.iter().map(|p| p.edges[4]).fold(0., f64::max);
-                g.edges[5] = parts.iter().map(|p| p.edges[5]).sum();
+                let extents =
+                    scroll_size::fragments(parts.iter().map(|p| [p.edges[4], p.edges[5]]));
+                let unit = scroll_size::UNIT as f64;
+                g.edges[4..].copy_from_slice(&extents.map(|count| count as f64 / unit));
                 pieces.insert(
                     id,
                     parts
@@ -994,7 +1112,12 @@ fn layout(
             }
         }
         if case.kernel_publication {
-            publish_hidden_rows(case, &computed, &keys, &mut placed);
+            let origins = if hidden.is_empty() || !job.tree().style(root).establishes_columns() {
+                HashMap::new()
+            } else {
+                root_column_origins(job.arena(), fragment, x, y)
+            };
+            publish_hidden_rows(case, &computed, &keys, &mut placed, &origins);
         }
         for (&id, owner) in &anonymous {
             if let Some(lines) = placed.get(owner).and_then(|f| f.lines) {
@@ -1107,54 +1230,36 @@ impl ComparisonRule {
     }
 }
 
-/// Classifies one compared field: `None` when it agrees, `Some(Ok)` with the
-/// diagnostic when it is a recording unit, `Some(Err)` when it differs.
-pub(super) fn field(
-    rule: ComparisonRule,
-    id: u32,
-    edge: &str,
-    want: f64,
-    got: Option<f64>,
-) -> Option<Result<String, String>> {
-    // The ledger compares by equality, then the recording unit. A value
-    // the source assertion's tolerance accepts still differs here; the
-    // detail says so.
-    match got {
-        // The browser's values are f32.
-        Some(got) if got as f32 == want as f32 => None,
-        Some(got) if ComparisonRule::recording_unit(got, want) => {
-            Some(Ok(format!("#{id} {edge} expected {want} got {got}")))
-        }
-        Some(got) if rule.accepts(got, want) => Some(Err(format!(
-            "#{id} {edge} expected {want} got {got}, within the source's tolerance"
-        ))),
-        Some(got) => Some(Err(format!("#{id} {edge} expected {want} got {got}"))),
-        None => Some(Err(format!("#{id} {edge} expected {want} got absent"))),
-    }
-}
-
 pub(super) fn compare(
     case: &Case,
     expected: &super::Expected,
     frames: &Frames,
     shift: f64,
 ) -> Outcome {
-    let mut unit = None;
-    let mut assertion = |id, edge, want, got| match field(case.rule, id, edge, want, got)? {
-        Ok(detail) => {
-            unit.get_or_insert(detail);
-            None
-        }
-        Err(detail) => Some(Outcome::Differs(detail)),
-    };
+    compare_fields(case, expected, frames, shift, &mut Fields::default())
+}
+
+pub(super) fn compare_fields(
+    case: &Case,
+    expected: &super::Expected,
+    frames: &Frames,
+    shift: f64,
+    fields: &mut Fields,
+) -> Outcome {
+    let mut judge = Judge::new(fields);
+    let mut unread = Vec::new();
     if let Some(id) = frames.absent_scroll {
-        return Outcome::Differs(format!(
+        judge.difference = Some(format!(
             "#{id} scroll container published no scroll geometry"
         ));
     }
     for (id, expected) in expected {
         if let Some(parts) = frames.pieces.get(id) {
-            return Outcome::Differs(format!("#{id} fragments expected 1 got {}", parts.len()));
+            judge
+                .difference
+                .get_or_insert_with(|| format!("#{id} fragments expected 1 got {}", parts.len()));
+        } else if frames.nodes.contains_key(id) {
+            judge.fields.keep(*id, 0, Field::Frame);
         }
         // The kernel's scrollport is its padding box (it reserves no gutter)
         // and its scrollable overflow begins at the padding origin.
@@ -1163,6 +1268,7 @@ pub(super) fn compare(
             port,
             origin,
             border: [top, right, bottom, left],
+            ..
         }) = scroll.filter(|_| case.kernel_publication)
         {
             let want = expected.map(|edge| edge.unwrap_or(f64::NAN));
@@ -1173,11 +1279,13 @@ pub(super) fn compare(
                     .chain(origin)
                     .zip(port_want.into_iter().chain([0.; 2])),
             ) {
-                if let Some(difference) = assertion(*id, edge, want, Some(got)) {
-                    return difference;
-                }
+                judge.compare(case.rule, *id, 0, edge, want, Some(got));
             }
         }
+        // A recorded scroll size is one the browser's getter reports; a raw
+        // content assertion is not.
+        let scroll_size =
+            (case.scroll_sizes || case.kernel_publication) && !case.raw_content.contains(id);
         for (i, edge) in GEOMETRY_FIELDS.into_iter().enumerate() {
             let Some(want) = expected[i] else { continue };
             let mut origin = 0.;
@@ -1186,9 +1294,10 @@ pub(super) fn compare(
                 .filter(|&(child, _)| child == *id && i < 2)
             {
                 let Some(rect) = frames.nodes.get(&parent) else {
-                    return Outcome::Differs(format!(
-                        "#{id} {edge} expected {want} got absent origin #{parent}"
-                    ));
+                    judge.difference.get_or_insert_with(|| {
+                        format!("#{id} {edge} expected {want} got absent origin #{parent}")
+                    });
+                    continue;
                 };
                 origin = rect.edges[i];
             }
@@ -1196,9 +1305,33 @@ pub(super) fn compare(
                 .nodes
                 .get(id)
                 .map(|r| r.edges[i] - origin + if i == 0 { shift } else { 0. });
-            if let Some(difference) = assertion(*id, edge, want, got) {
-                return difference;
+            if let Some(extent) = got.filter(|_| i >= 4 && scroll_size) {
+                // One comparison gives both verdicts (`scroll_size`). A
+                // fixture that records nothing finer than its scroll sizes
+                // is drawn in whole pixels: its recorded integer is its
+                // extent, in layout units exactly.
+                // A sum of fragments can lie beyond a layout unit's range.
+                let count = scroll_size::count(extent);
+                if let Some(beyond) = scroll_size::beyond_range(count) {
+                    judge.difference.get_or_insert_with(|| {
+                        format!("#{id} {edge} expected {want} got {beyond}")
+                    });
+                    continue;
+                }
+                let recorded = if case.scroll_sizes {
+                    assert_eq!(want.fract(), 0., "#{id} {edge}: a whole-pixel extent");
+                    Recorded::Whole(want as i64)
+                } else {
+                    Recorded::Extent(want)
+                };
+                let verdicts = scroll_size::judge(Site::EngineExtent, recorded, count, None);
+                let difference = || format!("#{id} {edge} expected {want} got {extent}");
+                if !judge.scroll((*id, 0, edge), verdicts, difference) {
+                    unread.push((*id, format!("#{id} {edge} (browser getter unread)")));
+                }
+                continue;
             }
+            judge.compare(case.rule, *id, 0, edge, want, got);
         }
     }
     for (id, expected) in &case.anonymous {
@@ -1208,22 +1341,29 @@ pub(super) fn compare(
                 let got = item.map(|(item, owner)| {
                     item.edges[i] - owner.content_origin.get(i).copied().unwrap_or_default()
                 });
-                if let Some(difference) = assertion(*id, edge, rect[i], got) {
-                    return difference;
-                }
+                judge.compare(case.rule, *id, 0, edge, rect[i], got);
             }
         }
         if let Some(want) = expected.line_y {
             let got = item
                 .and_then(|(item, owner)| item.first_line_y.map(|y| y - owner.content_origin[1]));
-            if let Some(difference) = assertion(*id, "line y", want, got) {
-                return difference;
-            }
+            judge.compare(case.rule, *id, 0, Field::FirstLineY, want, got);
         }
     }
+    if let Some(why) = judge.difference {
+        return Outcome::Differs(why);
+    }
+    let unit = judge.unit;
     let recorded: HashMap<_, _> = expected.iter().map(|(id, edges)| (*id, edges)).collect();
-    let mut missing = Vec::new();
-    let mut missing_count = 0;
+    // A scroll size whose recording does not fix its getter is unrecorded
+    // until the browser's reading of it is stored.
+    // A scroll container's extents are already among the fields possible.
+    let unread_beside = unread
+        .iter()
+        .filter(|(id, _)| !frames.nodes.get(id).is_some_and(|g| g.scroll.is_some()))
+        .count();
+    let mut missing_count = unread.len();
+    let mut missing: Vec<_> = unread.into_iter().map(|(_, field)| field).collect();
     let mut scroll_possible = 0;
     let mut raw_fields = 0;
     for node in &case.nodes {
@@ -1252,7 +1392,7 @@ pub(super) fn compare(
                 missing_count += 4;
             }
             let fields = if raw {
-                &["scroll width", "scroll height"][..]
+                &[Field::ScrollWidth, Field::ScrollHeight][..]
             } else {
                 &GEOMETRY_FIELDS[4..]
             };
@@ -1280,8 +1420,10 @@ pub(super) fn compare(
     } else if missing.is_empty() {
         Outcome::Matched
     } else {
-        let possible =
-            4 * (case.nodes.len() + frames.anonymous.len()) + scroll_possible + raw_fields;
+        let possible = 4 * (case.nodes.len() + frames.anonymous.len())
+            + scroll_possible
+            + raw_fields
+            + unread_beside;
         // A recording unit beside unrecorded edges stays partial.
         let unit = unit.map_or(String::new(), |detail| format!("; recording unit {detail}"));
         Outcome::Partial(format!(

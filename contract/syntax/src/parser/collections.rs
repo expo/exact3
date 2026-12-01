@@ -108,10 +108,10 @@ impl Parser<'_> {
         }) else {
             return self.err(
                 "syntax-collection-operation",
-                "use `add`, `put` or `remove`",
+                "use `add`, `put`, `set` or `remove`",
             );
         };
-        let (operation, _) = self.ident()?;
+        let (operation, op_span) = self.ident()?;
         self.expect_punct("(")?;
         let args = self.call_args()?;
         if self.at_ident("then") || self.at_ident("else") {
@@ -137,6 +137,7 @@ impl Parser<'_> {
                     target,
                     target_span,
                     op,
+                    op_span,
                     result,
                 },
             );
@@ -214,6 +215,7 @@ fn point_operation(name: &str) -> Option<CollectionOp> {
     Some(match name {
         "add" => CollectionOp::Add,
         "put" => CollectionOp::Put,
+        "set" => CollectionOp::Set,
         "remove" => CollectionOp::Remove,
         _ => return None,
     })

@@ -1460,3 +1460,26 @@ impl<D: crate::DataSource> crate::Runner<D> {
         })
     }
 }
+
+impl GeometryLinks {
+    /// Every `measure` in the code units an action runs, answered before it
+    /// runs, by its literal id: the first unit's answers, then each later
+    /// unit's whose id none before it named.
+    pub fn ahead_units<'c>(
+        &self,
+        plan: &Plan,
+        units: impl IntoIterator<Item = &'c [u8]>,
+        kernel: &mut Kernel,
+        scrolled: &Scrolled,
+    ) -> Measured {
+        let mut answers = Measured::new();
+        for code in units {
+            for (at, answer) in (self.ahead)(plan, code, kernel, scrolled, self) {
+                if !answers.iter().any(|(named, _)| *named == at) {
+                    answers.push((at, answer));
+                }
+            }
+        }
+        answers
+    }
+}

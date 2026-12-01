@@ -4,6 +4,7 @@ pub(crate) fn finalize(
     d: &mut Derived,
     s: &mut SolverScratch,
     next: Option<ManifoldKey>,
+    ground: &mut impl ground::Ground,
 ) -> Result<ToolReport, StepError> {
     profile_start!(verify);
     let l = *w.resource::<Limits>();
@@ -30,9 +31,16 @@ pub(crate) fn finalize(
         let impulses = w.resource::<ManifoldImpulses2D>();
         let mut meta_at = metas.0.sorted_reader();
         let mut impulse_at = impulses.0.sorted_reader();
-        s.ccd.retained_faces(d, &s.bodies, |k, n| {
+        s.ccd.retained_faces(d, ground, &s.bodies, |k, n| {
             if let Err(i) = s.maps.binary_search_by_key(&k, |r| r.0) {
-                let old = meta_at(&k);
+                // Disjoint runs are swept separately and can return to an
+                // earlier patch slot after the sorted readers have passed it.
+                let source = ground.select(boundary::pair(k)).is_some();
+                let old = if source {
+                    metas.0.get(&k).map(|&m| (m, u32::MAX))
+                } else {
+                    meta_at(&k)
+                };
                 let meta = ManifoldMeta2D {
                     normal: array(n),
                     ..Default::default()
@@ -44,7 +52,11 @@ pub(crate) fn finalize(
                         k,
                         changed,
                         Default::default(),
-                        impulse_at(&k),
+                        if source {
+                            impulses.0.get(&k).map(|&v| (v, u32::MAX))
+                        } else {
+                            impulse_at(&k)
+                        },
                         old.map_or(u32::MAX, |p| p.1),
                     ),
                 );
@@ -64,11 +76,23 @@ pub(crate) fn finalize(
         .and_then(|size| size.checked_add(s.inserted))
         .ok_or(StepError::Overflow("manifolds"))?;
     capacity("max_manifolds", size, l.max_manifolds)?;
-    capacity("max_map_row_slots", size, l.max_map_row_slots)?;
+    capacity(
+        "max_map_row_slots",
+        ground.map_rows(w, remove, &s.maps, size)?,
+        l.max_map_row_slots,
+    )?;
     let touching_set = w.resource::<TouchingSet>();
     let mut observed = touching_set.0.sorted_reader();
-    s.observations
-        .retain(|(p, present)| observed(p).is_some() != *present);
+    let mut renewed = Vec::new();
+    s.observations.retain(|(p, present)| {
+        let was = observed(p).is_some();
+        if was && *present && ground.discontinuous(*p) {
+            for phase in [Phase::Ended, Phase::Began] {
+                renewed.push(Contact::new(p.low.to_entity(), p.high.to_entity(), phase));
+            }
+        }
+        was != *present
+    });
     let added = s
         .observations
         .iter()
@@ -126,8 +150,8 @@ pub(crate) fn finalize(
     d.movers.clear();
     for mut b in s.bodies.drain(..) {
         let e = b.id.to_entity();
-        let p = d.get_mut(e.index).unwrap();
         if b.dynamic() || b.target.is_some() {
+            let p = d.get_mut(e.index).unwrap();
             let moved = b.pose != p.body.pose;
             if moved {
                 w.insert(e, Transform(b.pose));
@@ -218,7 +242,12 @@ pub(crate) fn finalize(
     }
     profile_end!(maps_commit, s.profile, "manifold writes", s.maps.len());
     profile_start!(publication);
-    let mut changes = Vec::with_capacity(s.observations.len());
+    let mut changes = if renewed.is_empty() {
+        Vec::with_capacity(s.observations.len())
+    } else {
+        renewed.reserve(s.observations.len());
+        renewed
+    };
     for (p, present) in s.observations.drain(..) {
         let phase = if present { Phase::Began } else { Phase::Ended };
         changes.push(Contact::new(p.low.to_entity(), p.high.to_entity(), phase));

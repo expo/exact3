@@ -17,7 +17,8 @@ test('the host and shipped script source stay within their ceilings', async () =
     if (/(^|\/)(dist(?:-kept)?|target|tests)\/|(^|\/)page\.mjs$/.test(file) || ['build.mjs', 'build-ledger.mjs', 'development-scan.mjs', 'pages.mjs', 'head.mjs', 'check.mjs', 'bun-pin.mjs', 'bundler-pin.mjs'].includes(file)) continue;
     shipped += await count(file);
   }
-  const ceiling = { host: 488 + 2, shipped: 1314 + 6 + 2 }; // the lifecycle restorations' lines and a failed start's two, as build.mjs states
+  // The lifecycle restorations' lines and a failed start's two, and a page played by its game's own bindings (5 host and worker lines, 49 shipped, 24 for its controls, pointer, keys and key target, and 2 for the seams' lines given up where a page has no device rules), as build.mjs states.
+  const ceiling = { host: 488 + 2 + 5, shipped: 1314 + 6 + 2 + 49 + 24 + 2 };
   const accept = (host, shipped) => assert(host <= ceiling.host && shipped <= ceiling.shipped, `host ${host}/${ceiling.host}; shipped ${shipped}/${ceiling.shipped}`);
   accept(host, shipped);
   assert.throws(() => accept(ceiling.host + 1, shipped), /host/);

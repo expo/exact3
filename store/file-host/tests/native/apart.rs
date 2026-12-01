@@ -281,15 +281,15 @@ fn opened(rows: u32, seed: Seed) -> (u64, u64, usize) {
     (run_reads, writes, values)
 }
 
-/// The opens at both sizes take file kinds from the root, and write the recovered log, its
-/// slot root and its first head.
+/// Both opens take file kinds from the root. Each writes one recovered log, one slot root,
+/// one flagged first head and one unflagged witness after the slots barrier.
 fn opens(seed: Seed) -> Result<String, String> {
     let [small, large] = SIZES.map(|rows| opened(rows, seed));
     assert!(
         small.2 > 0 && large.2 > small.2,
         "value files: {small:?} {large:?}"
     );
-    if large.0 > small.0 || small.1 != 3 || large.1 != 3 {
+    if large.0 > small.0 || [small.1, large.1] != [4, 4] {
         return Err(format!(
             "the opens read run files {} and {} times and wrote {} and {} for {} and {} value files",
             small.0, large.0, small.1, large.1, small.2, large.2

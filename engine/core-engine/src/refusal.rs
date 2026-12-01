@@ -80,7 +80,18 @@ impl Reason {
         )
     }
 
-    pub(super) fn key(&self) -> &'static str {
+    pub(super) fn key<const SELECT: u16>(&self) -> &'static str {
+        if SELECT & exact_core_plan::LISTS != 0 {
+            if let Self::Action(ActionRefusal {
+                error: ActionError::Trap(trap),
+                ..
+            }) = self
+            {
+                if let Some(constraint) = trap.constraint() {
+                    return constraint;
+                }
+            }
+        }
         match self {
             Self::Named(key) => key,
             Self::Action(action) if action.retry => "action.retry",

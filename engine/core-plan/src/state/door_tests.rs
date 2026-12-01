@@ -240,7 +240,7 @@ fn a_failure_injected_after_staging_settles_as_a_failed_reply() {
         s.work_events();
         s.take_cancelled();
     }
-    let refused = subject.settle_reply(send, Some(value), |_, _| Err(CoreFault::InvalidPlan));
+    let refused = subject.settle_reply(send, Ok(value), |_, _| Err(CoreFault::InvalidPlan));
     assert!(
         matches!(
             &refused,

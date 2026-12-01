@@ -1,4 +1,5 @@
 mod lanes;
+pub(crate) use lanes::anchors;
 mod row;
 use super::*;
 pub(crate) use row::*;
@@ -454,6 +455,7 @@ impl SolverScratch {
         &mut self,
         w: &World,
         d: &Derived,
+        ground: &mut impl ground::Ground,
         room: u64,
         mut paths: impl FnMut(&[(u32, exact_game_spatial::Aabb)]),
     ) -> Result<(), StepError> {
@@ -563,11 +565,15 @@ impl SolverScratch {
                         visit!(rows[i]);
                         rows[i].prepare(&mut pts[k]);
                         visit!(rows[i]);
-                        rows[i].refresh(&mut pts[k], b, c.slop);
                         tally!(prepared, rows[i].width());
                     }
                     let p = g.pack as usize;
-                    packs[p].fill(&mut pack_aux[p], rows, g.rows(), &pts[..g.len as usize], b);
+                    if !packs[p].prepare_four(&mut pack_aux[p], rows, g.rows(), &pts, b, c.slop) {
+                        for (k, &i) in g.rows().iter().enumerate() {
+                            rows[i].refresh(&mut pts[k], b, c.slop);
+                        }
+                        packs[p].fill(&mut pack_aux[p], rows, g.rows(), &pts[..g.len as usize], b);
+                    }
                 } else {
                     let i = g.rows[0];
                     let rp = &mut scalar_points[g.pack as usize];
@@ -756,7 +762,8 @@ impl SolverScratch {
             profile_start!(drift);
             #[cfg(test)]
             self.probe.before_drift(b, h);
-            self.ccd.drift(b, (w, d), sub, c, l)?;
+            self.ccd.drift(b, (w, d, &*ground), sub, c, l)?;
+            ground.paths(d, &self.ccd.changed_paths);
             paths(&self.ccd.changed_paths);
             #[cfg(physics_profile)]
             if self.ccd.sweeps.is_empty() {
@@ -949,7 +956,7 @@ impl SolverScratch {
             #[cfg(physics_lanes_check)]
             shadow.finish(rows);
         }
-        if d.swept_colliders != 0 {
+        if d.swept_colliders != 0 || ground.swept() {
             for body in b.iter() {
                 body.check_sweep_domain(h, f32::INFINITY)?;
             }
@@ -1054,7 +1061,7 @@ impl Group {
     ) -> u64 {
         let p = self.pack as usize;
         let visits = if self.lanes {
-            lanes::solve(&mut packs[p], vels, c, h, relax)
+            lanes::solve(&mut packs[p], vels, &c, h, relax)
         } else {
             let i = self.rows[0];
             load_ends(rows[i].ids, vels, b);

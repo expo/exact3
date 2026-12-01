@@ -229,6 +229,10 @@ pub(crate) fn refused_error(error: Refused) -> Refusal { match error {
     Refused::Arguments(e) => refused_arguments(decode_error(e)),
 } }
 
+/// A page's rows of bindings refused: a row of neither shape, or bindings the
+/// input crate refuses, with its own refusal.
+pub use crate::devices::{binding_row, bindings_refusal};
+
 #[cfg(test)]
 #[path = "../tests/unit/refusal.rs"]
 mod tests;

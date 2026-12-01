@@ -143,6 +143,7 @@ impl ChainModel {
 pub(crate) struct Boundary {
     pub profile: Profile,
     pub current_extent: Option<vk::Extent2D>,
+    pub bgra_only: bool,
     /// The present modes the window system reports, when a test narrows them.
     pub modes: Option<Vec<vk::PresentModeKHR>>,
     pub invalidated: Option<vk::SwapchainKHR>,

@@ -13,23 +13,24 @@ pub fn layout_key(collection: CollectionId) -> Vec<u8> {
     family_key(collection, 7, false)
 }
 
-pub(crate) fn open<S: Store>(
+pub(crate) fn open<S: Store, const ALLOW_LOCAL: bool>(
     schema: &Descriptor<'_>,
     store: &mut S,
-    allow_local: bool,
 ) -> Result<(), DescriptorError> {
     let opened = |id, error| DescriptorError::OpenStore(id, store_refusal(error));
     let mut writes = Vec::new();
     let first = if let Some(mark) = schema.collections.iter().find_map(marker) {
-        (mark.open)(schema, layout_key, store, allow_local, &mut writes)?
+        (mark.open)(schema, layout_key, store, ALLOW_LOCAL, &mut writes)?
     } else {
         let mut first = None;
         for collection in schema.collections {
             let id = collection.id;
             let key = layout_key(id);
             let stored = store.get(&key).map_err(|e| opened(id, e))?;
-            let layout = Layout::read(schema, collection, stored.as_deref(), allow_local)?;
-            if let Some(operation) = layout.edit(id, key, None, store)? {
+            let layout = Layout::read(schema, collection, stored.as_deref(), ALLOW_LOCAL)?;
+            if !ALLOW_LOCAL {
+                layout.require_unmarked(id)?;
+            } else if let Some(operation) = layout.edit(id, key, None, store)? {
                 first.get_or_insert(id);
                 writes.push(operation);
             }

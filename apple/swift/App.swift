@@ -309,7 +309,7 @@ final class ScreenController: UIViewController {
               return []
             }
           #endif
-          return host?.accessibleContent(UInt32(tag), forAutomation: true)
+          return host.map { automationList($0.accessibleContent(UInt32(tag), forAutomation: true)) }
         }
         set { super.automationElements = newValue }
       }

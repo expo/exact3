@@ -1,6 +1,7 @@
 import { Owner } from '../../scripts/check-owner.mjs';
 import { connectedBrowser } from '../../scripts/check-resources.mjs';
 export { signingCopyOf } from '../../scripts/check-resources.mjs';
+import { chromiumSandboxArgs } from '../../../tools/browser/launch.mjs';
 
 export const limits = { launch: 15000, page: 15000, group: 60000, close: 15000, build: 120000, cleanup: 15000 };
 export const deadlineSeeds = ['never-settles', 'page-never-settles', 'close-never-settles', 'launch-never-settles'];
@@ -32,7 +33,8 @@ export class Steps {
   async launch(executable, name) {
     this.raw = await connectedBrowser(this.owner, executable, {
       name,
-      args: ['--enable-unsafe-webgpu', '--enable-automation', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'],
+      // The sandbox's setting is the launcher's (`CHROME_NO_SANDBOX`), on a host where Chromium runs without one.
+      args: ['--enable-unsafe-webgpu', '--enable-automation', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', ...chromiumSandboxArgs()],
       ...(this.seed === 'launch-never-settles' ? { name: this.seed, connect: never, connectLimit: 1000 } : {}),
     });
     this.browser = this.raw.browser;

@@ -61,6 +61,9 @@ enum Order {
     RawGapEnables,
     RawGapCoefficients,
     DistributeBias,
+    CapEntireBias,
+    LiftDuringImpact,
+    OmitCoupledLoad,
     DecayFirst,
     GroupDeductions,
     SingleAddFirst,
@@ -301,7 +304,7 @@ impl Face {
             (gap[i] <= 0. || !self.swept && !relax)
                 && (!SPATIAL || diagonal[i] > 0. || order == IgnoreDiagonalSign)
         });
-        let terms = |i: usize| {
+        let terms = |i: usize, held_speed: f32| {
             let vn = self.speed(i, order);
             let gap = if order == RawGapCoefficients {
                 raw[i]
@@ -314,11 +317,24 @@ impl Face {
                 (1., 0., gap / H)
             } else {
                 let separation = if SPATIAL { raw[i] } else { support[i] };
-                (
-                    SOFT.mass_scale,
-                    SOFT.impulse_scale,
-                    (SOFT.bias_rate * (separation + DEPTH).min(0.)).max(-3.),
-                )
+                let raw_bias = SOFT.bias_rate * (separation + DEPTH).min(0.);
+                let mut bias = raw_bias;
+                if raw_bias < -3. {
+                    let held = match order {
+                        CapEntireBias => 0.,
+                        _ if vn.abs() > 1. && order != LiftDuringImpact => 0.,
+                        OmitCoupledLoad => diagonal[i] * old[i],
+                        _ => held_speed,
+                    };
+                    let balanced = (SOFT.impulse_scale * held) / SOFT.mass_scale;
+                    let bound = -(3. + balanced);
+                    bias = if self.swept && raw_bias < bound {
+                        -3.
+                    } else {
+                        raw_bias.max(bound)
+                    };
+                }
+                (SOFT.mass_scale, SOFT.impulse_scale, bias)
             };
             let push = if order == DistributeBias {
                 m * vn + m * b
@@ -332,7 +348,7 @@ impl Face {
         }
         if enabled[0] != enabled[1] {
             let i = usize::from(enabled[1]);
-            let (push, decay) = terms(i);
+            let (push, decay) = terms(i, diagonal[i] * old[i]);
             let mut answer = old;
             let delta = -push / diagonal[i];
             answer[i] = if order == SingleAddFirst {
@@ -353,7 +369,7 @@ impl Face {
         }
         let [x, y] = [0, 1].map(|i| {
             let seed = diagonal[i] * old[i] + cross * old[1 - i];
-            let (push, decay) = terms(i);
+            let (push, decay) = terms(i, seed);
             match order {
                 DecayFirst => (seed - decay * seed) - push,
                 GroupDeductions => seed - (push + decay * seed),
@@ -432,6 +448,9 @@ fn two_point_block_order_matches_the_stored_impulses() {
         RawGapEnables,
         RawGapCoefficients,
         DistributeBias,
+        CapEntireBias,
+        LiftDuringImpact,
+        OmitCoupledLoad,
         DecayFirst,
         GroupDeductions,
         SingleAddFirst,

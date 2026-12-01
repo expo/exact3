@@ -112,7 +112,7 @@ fn approach_side(
 fn search(
     (b, flight): (&[Body], &[Flight]),
     &(key, ids, restitution, approach, support): &Sweep,
-    d: &Derived,
+    (d, ground): (&Derived, &impl ground::Ground),
     (clock, remain, config, last): (f32, f32, PhysicsConfig, bool),
     budget: u32,
     scratch: &mut GeoScratch,
@@ -127,8 +127,7 @@ fn search(
         .into_iter()
         .all(|i| !b[i].dynamic() || flight[i].clamped);
     let slop = config.slop;
-    let low = d.body(key.low).unwrap();
-    let high = d.body(key.high).unwrap();
+    let ([low, high], local) = ground.shapes(d, key);
     for (i, part) in ids.into_iter().zip([low, high]) {
         b[i].check_sweep_domain(
             config.dt / config.substeps as f32,
@@ -139,7 +138,7 @@ fn search(
     {
         *work += 1;
     }
-    let [a, z] = [(low, key.low_subshape), (high, key.high_subshape)].map(|(p, part)| {
+    let [a, z] = [(low, local.low_subshape), (high, local.high_subshape)].map(|(p, part)| {
         if prescribed && p.parts.part(part as usize).is_mesh() {
             0.
         } else {
@@ -193,9 +192,9 @@ fn search(
         let (a, va, ra) = at_time(d, b, flight, (ids[0], turns[0]), clock + time)?;
         let (z, vz, rz) = at_time(d, b, flight, (ids[1], turns[1]), clock + time)?;
         let (placed_a, placed_z) = (low.parts.placed(&a), high.parts.placed(&z));
-        let pa = placed_a.part(key.low_subshape as usize);
-        let pz = placed_z.part(key.high_subshape as usize);
-        scratch.side = approach_side([&pa, &pz], [low, high], key);
+        let pa = placed_a.part(local.low_subshape as usize);
+        let pz = placed_z.part(local.high_subshape as usize);
+        scratch.side = approach_side([&pa, &pz], [low, high], local);
         // Against a mesh the length tolerance is the scale of the coordinates
         // a gap is taken from: the other body's reach and its distance from
         // the mesh's origin, not the whole mesh's extent.
@@ -206,7 +205,7 @@ fn search(
             _ => eps,
         }
         .min(slop * 0.001);
-        let mut distance = || geometry::sweep_patch(&pa, &pz, (approach, slop), scratch);
+        let mut distance = || ground.narrow(key, &pa, &pz, (approach, slop), scratch);
         #[cfg(test)]
         {
             *work += 1;
@@ -220,8 +219,8 @@ fn search(
         let mut p = distance();
         let plane = |n: V| {
             wide::lower(
-                low.support_plane(key.low_subshape as usize, &a, a.pose.translation, -n)
-                    + high.support_plane(key.high_subshape as usize, &z, a.pose.translation, n),
+                low.support_plane(local.low_subshape as usize, &a, a.pose.translation, -n)
+                    + high.support_plane(local.high_subshape as usize, &z, a.pose.translation, n),
             )
         };
         #[cfg(test)]
@@ -355,8 +354,8 @@ fn search(
             && (va - vz).dot(p.n) > 2. * turning
             && paths::prescribed_end(
                 [
-                    (low, key.low_subshape as usize),
-                    (high, key.high_subshape as usize),
+                    (low, local.low_subshape as usize),
+                    (high, local.high_subshape as usize),
                 ],
                 p.n,
                 (allowance, error(p.n)),
@@ -536,9 +535,9 @@ fn search(
         // ranks below every other.
         let rank = |n: V, tri: [V; 3], eps: f32, share: f32| {
             let (mesh, root, other, body, part, dir) = if pa.is_mesh() {
-                (low, &a, high, &z, key.high_subshape, n)
+                (low, &a, high, &z, local.high_subshape, n)
             } else {
-                (high, &z, low, &a, key.low_subshape, -n)
+                (high, &z, low, &a, local.low_subshape, -n)
             };
             let axis = mesh.local_plane(root, a.pose.translation, dir);
             let high = tri
@@ -619,8 +618,8 @@ fn search(
             {
                 paths::turning_cells(
                     [
-                        (low, key.low_subshape as usize),
-                        (high, key.high_subshape as usize),
+                        (low, local.low_subshape as usize),
+                        (high, local.high_subshape as usize),
                     ],
                     [a, z],
                     p.n,
@@ -754,8 +753,8 @@ fn search(
                 (alternate.unwrap_or(p.n), rates),
                 (0. ..=left, eps, floor.min(slop - error(p.n))),
                 [
-                    (low, key.low_subshape as usize),
-                    (high, key.high_subshape as usize),
+                    (low, local.low_subshape as usize),
+                    (high, local.high_subshape as usize),
                 ],
                 end_at,
                 #[cfg(test)]
@@ -856,7 +855,7 @@ impl Drift {
     pub fn drift(
         &mut self,
         b: &mut [Body],
-        (w, d): (&World, &Derived),
+        (w, d, ground): (&World, &Derived, &impl ground::Ground),
         sub: u32,
         c: PhysicsConfig,
         l: Limits,
@@ -876,7 +875,7 @@ impl Drift {
             }
         }
         self.changed_paths.clear();
-        if d.swept_colliders != 0 {
+        if d.swept_colliders != 0 || ground.swept() {
             for body in b.iter().filter(|b| b.dynamic()) {
                 Self::stage_path(&mut self.changed_paths, d, body, h)?;
             }
@@ -908,7 +907,7 @@ impl Drift {
                 body.drift(h)?;
             }
         } else {
-            self.sweep(b, d, (sub, h), c, l)?;
+            self.sweep(b, (d, ground), (sub, h), c, l)?;
         }
         self.gather_paths(w, d);
         Ok(())
@@ -919,7 +918,7 @@ impl Drift {
     fn sweep(
         &mut self,
         b: &mut [Body],
-        d: &Derived,
+        (d, ground): (&Derived, &impl ground::Ground),
         (sub, h): (u32, f32),
         c: PhysicsConfig,
         l: Limits,
@@ -984,7 +983,7 @@ impl Drift {
                 let found = search(
                     (b, flight),
                     sweep,
-                    d,
+                    (d, ground),
                     (clock, remaining, c, sub + 1 == c.substeps),
                     cap,
                     &mut self.geometry,
@@ -1012,7 +1011,7 @@ impl Drift {
                         let least = (clock + (clock - start) * 0.125).next_up().min(h);
                         let certified = trajectory::next_plane(
                             (b, flight),
-                            d,
+                            (d, ground),
                             sweep,
                             (clock, least, h),
                             c,
@@ -1059,6 +1058,7 @@ impl Drift {
                 break;
             };
             let (key, ids, restitution, ..) = *sweep;
+            let (proxies, local) = ground.shapes(d, key);
             if remaining == 0. && matches!(hit, Event::Clamp(_)) {
                 break;
             }
@@ -1137,15 +1137,14 @@ impl Drift {
             }
             match hit {
                 Event::Clamp(n) => {
-                    let proxies = [d.body(key.low).unwrap(), d.body(key.high).unwrap()];
                     let n = if ids
                         .iter()
                         .all(|&i| !b[i].moving_prescription() && flight[i].carrier.is_none())
                     {
                         let placed = [0, 1].map(|e| proxies[e].parts.placed(&b[ids[e]]));
                         placed[0]
-                            .part(key.low_subshape as usize)
-                            .clamp_normal(&placed[1].part(key.high_subshape as usize), n)
+                            .part(local.low_subshape as usize)
+                            .clamp_normal(&placed[1].part(local.high_subshape as usize), n)
                     } else {
                         n
                     };
@@ -1200,16 +1199,12 @@ impl Drift {
                             let [lo, hi] =
                                 [0, 1].map(|end| proxies[end].parts.placed(&b[ids[end]]));
                             let (a, z) = (
-                                lo.part(key.low_subshape as usize),
-                                hi.part(key.high_subshape as usize),
+                                lo.part(local.low_subshape as usize),
+                                hi.part(local.high_subshape as usize),
                             );
-                            self.geometry.side = approach_side([&a, &z], proxies, key);
-                            let patch = geometry::sweep_patch(
-                                &a,
-                                &z,
-                                (sweep.3, c.slop),
-                                &mut self.geometry,
-                            );
+                            self.geometry.side = approach_side([&a, &z], proxies, local);
+                            let patch =
+                                ground.narrow(key, &a, &z, (sweep.3, c.slop), &mut self.geometry);
                             self.geometry.side = None;
                             patch.n.dot(n) >= 0.99
                                 && patch.nearest().is_some_and(|(gap, _)| gap <= c.slop)
@@ -1266,11 +1261,7 @@ impl Drift {
                     }
                     for (end, (x, y)) in [(i, j), (j, i)].into_iter().enumerate() {
                         if b[x].dynamic() && !flight[x].clamped {
-                            if d.body(if x == i { key.low } else { key.high })
-                                .unwrap()
-                                .core_reach
-                                != 0.
-                            {
+                            if proxies[end].core_reach != 0. {
                                 b[x].spin = tumble::normal_spin(&b[x], n);
                             }
                             flight[x] = Flight {
@@ -1307,10 +1298,12 @@ impl Drift {
                                     .filter_map(|id| d.get(id))
                                     .filter(|p| p.collider.is_some())
                                     .all(|p| p.core_reach == 0.);
-                                let keys =
-                                    [(key.low, key.low_subshape), (key.high, key.high_subshape)];
-                                let parts = [end, 1 - end]
-                                    .map(|e| (d.body(keys[e].0).unwrap(), keys[e].1 as usize));
+                                let parts = [end, 1 - end].map(|e| {
+                                    (
+                                        proxies[e],
+                                        [local.low_subshape, local.high_subshape][e] as usize,
+                                    )
+                                });
                                 let other = at_time(d, b, flight, (ids[1 - end], 0.), clock)?.0;
                                 let anchor = paths::attach(
                                     &blocker,
@@ -1386,9 +1379,8 @@ impl Drift {
                     y.spin += mul_vec(y.inertia, f[1].cross(normal));
                     let mut push = normal;
                     if slow {
-                        let friction = |key| d.body(key).unwrap().material.friction;
-                        let bound =
-                            combine_friction(friction(key.low), friction(key.high)) * impulse;
+                        let friction = proxies.map(|p| p.material.friction);
+                        let bound = combine_friction(friction[0], friction[1]) * impulse;
                         if bound > 0. {
                             let (t, u) = tangent_basis_3d(n);
                             let rel = relative(&x, &y, f);
@@ -1486,7 +1478,7 @@ pub(crate) fn certify(
     let found = search(
         (&bodies, &flight),
         &sweep,
-        d,
+        (d, &()),
         (0., remain, PhysicsConfig::default(), false),
         Limits::default().max_ccd_advances,
         &mut scratch,

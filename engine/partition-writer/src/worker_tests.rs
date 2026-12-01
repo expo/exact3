@@ -10,6 +10,8 @@ use exact_collection_door::{
     collection_id, CollectionOp, CollectionReply, CollectionWork, Edit, EditDelivery, EditReply,
     OperationId, OriginHead, OriginRefusal, Write,
 };
+use exact_engine_origin::{field_number, port_write};
+use exact_runner::runner::{Field::Text, Point};
 use exact_store_api::Refusal;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -114,6 +116,17 @@ impl Owner {
         seed: Seed,
         each: bool,
     ) -> Result<Self, Refused> {
+        Self::over(dir, path, seed, each, &envelope(NOTES))
+    }
+
+    /// As [`Owner::with`], over the lowered plan `bytes`.
+    pub fn over<B: Backing>(
+        dir: &Dir<B>,
+        path: &Path,
+        seed: Seed,
+        each: bool,
+        bytes: &[u8],
+    ) -> Result<Self, Refused> {
         let (send, reports) = mpsc::channel();
         let (sent, twice) = (Arc::new(AtomicU64::new(0)), Arc::default());
         let signal = Arc::new(Signal::default());
@@ -121,7 +134,7 @@ impl Owner {
         let reply = reply(send, sent.clone(), Arc::clone(&twice), every);
         let waker = signal.clone();
         let wake = move || waker.wake();
-        let launch = start(dir, path, &envelope(NOTES));
+        let launch = start(dir, path, bytes);
         let worker = Worker::start(launch, reply, wake)?;
         worker.seed(seed);
         assert!(signal.after(0, BOUND) >= 1, "the launch wakes the owner");
@@ -1223,6 +1236,137 @@ fn host() -> String {
     let text = String::from_utf8_lossy(&output.stdout);
     let host = text.lines().find_map(|l| l.strip_prefix("host: "));
     host.expect("rustc names its host").to_owned()
+}
+
+/// A set through the worker after a relaunch reads the merged row (LLP 1203.001 §3).
+fn set_after_relaunch<B: Backing>(dir: Dir<B>) -> Check {
+    let (_root, path) = directory();
+    let mut owner = Owner::new(&dir, &path, Seed::None).map_err(|e| e.to_string())?;
+    let zero = owner.opened()?;
+    let writes = vec![put(shape(), "a", "title")];
+    let put = owner.run(1, edit(zero, owner.epoch, 1, writes))?;
+    let one = committed(&put).ok_or("the put was refused")?;
+    drop(owner);
+    let mut owner = Owner::new(&dir, &path, Seed::None).map_err(|e| e.to_string())?;
+    ensure(owner.opened()? == one, "relaunched at another head")?;
+    let set = Write::Set {
+        key: vec![Field::Text("a".into())],
+        fields: vec![(field_number(1), Field::Text("set".into()))],
+    };
+    let reply = owner.run(2, edit(one, owner.epoch, 1, vec![set]))?;
+    ensure(committed(&reply).is_some(), "the set was refused")?;
+    let CollectionReply::Read(Ok(window)) = owner.run(3, read(8))? else {
+        return Err("the read was refused".into());
+    };
+    let rows: Vec<_> = window.rows.into_iter().map(|p| p.row.fields).collect();
+    let merged = [Field::Text("a".into()), Field::Text("set".into())];
+    ensure(rows == [merged], "the read does not hold the merged row")
+}
+
+#[test]
+fn a_set_after_a_relaunch_reads_the_merged_row() {
+    set_after_relaunch(<Dir>::default()).unwrap();
+    set_after_relaunch(Dir::<Native>::default()).unwrap();
+}
+
+/// Notes of three fields: the runner names a set's field by its place in the row, the
+/// store by its number in the descriptor.
+const BODIES: &str = r#"shape Note
+  id: string
+  title: string
+  body: string
+collection notes: Note key id origin
+  order (id)
+component Notes
+  view
+    list virtualized=true height=384 estimated-item-height=48
+      for n in notes
+        row height=48
+          text n.title
+"#;
+
+/// Points posted as the origin engine posts them (`port`) to a worker over the descriptor
+/// its plan builds: a put, a set of the title alone, then a set of the body alone. After
+/// each the store holds the row the runner's fold shows (`fold_tests`,
+/// `a_set_of_one_place_folds_as_the_store_holds_it`): a set changes the field at its
+/// place and no other (LLP 1203.001 §3).
+fn sets_change_the_field_at_their_place(port: fn(u32, &Point) -> Write) -> Check {
+    let (_root, path) = directory();
+    let bytes = envelope(BODIES);
+    let shape = descriptor(&bytes).collections[0].shape;
+    let dir = <Dir>::default();
+    let mut owner =
+        Owner::over(&dir, &path, Seed::None, false, &bytes).map_err(|e| e.to_string())?;
+    let mut head = owner.opened()?;
+    let text = |s: &str| Text(s.into());
+    let points = [
+        Point::Put(vec![text("a"), text("title"), text("body")]),
+        Point::Set {
+            key: "a".into(),
+            fields: vec![(1, text("renamed"))],
+        },
+        Point::Set {
+            key: "a".into(),
+            fields: vec![(2, text("rewritten"))],
+        },
+    ];
+    let held = [
+        ["a", "title", "body"],
+        ["a", "renamed", "body"],
+        ["a", "renamed", "rewritten"],
+    ];
+    for (counter, (point, held)) in (1..).zip(points.iter().zip(held)) {
+        let reply = owner.run(
+            1,
+            edit(head, owner.epoch, counter, vec![port(shape, point)]),
+        )?;
+        head = committed(&reply).ok_or_else(|| format!("point {counter} refused: {reply:?}"))?;
+        let CollectionReply::Read(Ok(window)) = owner.run(2, read(8))? else {
+            return Err("the read was refused".into());
+        };
+        let rows: Vec<_> = window.rows.into_iter().map(|p| p.row.fields).collect();
+        let held = held.map(|s| Field::Text(s.into()));
+        ensure(
+            rows == [held],
+            &format!("after point {counter} the store holds {rows:?}"),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_set_changes_the_field_at_its_place_and_no_other() {
+    sets_change_the_field_at_their_place(port_write).unwrap();
+}
+
+/// Seed: a port that numbers a field one past its number sets the body for the title.
+#[test]
+fn seeded_numbers_one_past_the_place_set_another_field() {
+    let error = sets_change_the_field_at_their_place(|shape, point| {
+        let mut write = port_write(shape, point);
+        if let Write::Set { fields, .. } = &mut write {
+            fields.iter_mut().for_each(|(number, _)| *number += 1);
+        }
+        write
+    })
+    .unwrap_err();
+    assert!(error.contains("after point 2 the store holds"), "{error}");
+    assert!(error.contains("\"title\""), "{error}");
+    println!("{error}");
+}
+
+#[test]
+fn the_descriptor_numbers_each_field_by_its_place() {
+    let descriptor = descriptor(&envelope(BODIES));
+    let collection = &descriptor.collections[0];
+    for (place, field) in (0..).zip(collection.fields) {
+        assert_eq!(
+            field.number,
+            field_number(place),
+            "the field at place {place}"
+        );
+    }
+    assert_eq!(collection.primary, [field_number(0)]);
 }
 
 #[test]

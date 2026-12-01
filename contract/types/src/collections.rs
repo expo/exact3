@@ -71,6 +71,38 @@ pub fn collection_count_error<'a>(
     ))
 }
 
+/// Each field of an origin collection's row shape that the origin cannot
+/// hold, refused at its declaration. A row holds strings, numbers and bools
+/// in this slice; a string enum and an `Id` are carried as one of them.
+pub(super) fn unheld_fields(file: &File, shapes: &Shapes) -> Vec<TypeError> {
+    let mut refused = Vec::new();
+    for decl in file.collections() {
+        let Some(shape) = file.shapes.iter().find(|s| s.name == decl.shape) else {
+            continue;
+        };
+        for field in &shape.fields {
+            let Some((_, ty)) = shapes.field(&shape.name, &field.name) else {
+                continue;
+            };
+            if matches!(
+                ty,
+                Ty::String | Ty::Number | Ty::Bool | Ty::Enum(_) | Ty::Id(..)
+            ) {
+                continue;
+            }
+            refused.push(TypeError {
+                id: "type-collection-field",
+                message: format!(
+                    "field `{}` of shape `{}` is `{ty}`, which collection `{}` (at {}) cannot hold: an origin's row holds a string, number or bool in each field, so make `{}` one of these",
+                    field.name, shape.name, decl.name, decl.span, field.name
+                ),
+                span: field.span,
+            });
+        }
+    }
+    refused
+}
+
 pub(super) fn declare(file: &File, shapes: &Shapes) -> Result<Option<Box<Collections>>, TypeError> {
     let mut writes = file.names.collection_writes().peekable();
     if file.collections().is_empty() && writes.peek().is_none() {
@@ -92,6 +124,17 @@ pub(super) fn declare(file: &File, shapes: &Shapes) -> Result<Option<Box<Collect
                 format!(
                     "`{}` needs a declared row shape; declare `shape {}`",
                     decl.name, decl.shape
+                ),
+                decl.shape_span,
+            );
+        }
+        let width = shapes.map.get(&decl.shape).map_or(0, Vec::len);
+        if width > exact_plan::collection::ROW_FIELDS {
+            return err(
+                "type-collection-width",
+                format!(
+                    "shape `{}` has {width} fields; a row of `{}` holds at most {}, the fields one instruction addresses: move the rest into another shape",
+                    decl.shape, decl.name, exact_plan::collection::ROW_FIELDS
                 ),
                 decl.shape_span,
             );
@@ -391,6 +434,9 @@ pub(super) fn check_write(
             return result_name_error(name, *at);
         }
     }
+    if write.op == CollectionOp::Set {
+        return check_set(decl, args, scope, shapes, write.op_span);
+    }
     let [arg] = args else {
         return err(
             "type-write-argument",
@@ -441,4 +487,81 @@ pub(super) fn check_write(
         _ => records::Fields::Put,
     };
     records::infer_fields(shape, fields, *at, scope, shapes, fields_mode).map(|_| ())
+}
+
+// `set(key, field=value, …)` changes the named fields of the row at `key`
+// (LLP 1203.001 §3). A refusal of the call as a whole points at `set`.
+fn check_set(
+    decl: &CollectionDecl,
+    args: &[Expr],
+    scope: &Scope,
+    shapes: &Shapes,
+    call: Span,
+) -> Result<(), TypeError> {
+    let Some((field, _)) = shapes.map[&decl.shape]
+        .iter()
+        .find(|(name, _)| name != &decl.key)
+    else {
+        return err(
+            "type-write-set-field",
+            format!(
+                "shape `{}` has no field but its key `{}` for `set` to change",
+                decl.shape, decl.key
+            ),
+            call,
+        );
+    };
+    let form = format!("`{}.set(row.{}, {field}=value)`", decl.name, decl.key);
+    let key_error = |at| {
+        err(
+            "type-write-set-key",
+            format!("give `set` the row's string key first: {form}"),
+            at,
+        )
+    };
+    match args.first() {
+        Some(Expr::NamedArg(_, _, at)) => return key_error(*at),
+        None => return key_error(call),
+        Some(key) if !infer(key, scope, shapes)?.is_string() => return key_error(key.span()),
+        Some(_) => {}
+    }
+    let fields = &args[1..];
+    if let Some(stray) = fields.iter().find(|a| !matches!(a, Expr::NamedArg(..))) {
+        return err(
+            "type-write-set-field",
+            format!("after the key, name each field `set` changes: {form}"),
+            stray.span(),
+        );
+    }
+    if fields.is_empty() {
+        return err(
+            "type-write-set-field",
+            format!("name at least one field for `set` to change: {form}"),
+            call,
+        );
+    }
+    let mode = records::Fields::Set(&decl.key);
+    records::infer_fields(&decl.shape, fields, call, scope, shapes, mode).map(|_| ())
+}
+
+/// The width check at its boundary, on a small source whose shape the test
+/// widens to `ROW_FIELDS` and one more (the full-width source is
+/// `contract/lower/tests/operand_limits.rs`, ignored by default).
+#[cfg(test)]
+#[test]
+fn a_row_past_what_a_field_read_addresses_is_refused_at_its_declaration() {
+    use exact_plan::collection::ROW_FIELDS;
+    let source = "shape Wide\n  id: string\ncollection wides: Wide key id origin\n  order (id)\ncomponent Wides\n  view\n    column\n      list virtualized=true height=384 estimated-item-height=48\n        for w in wides\n          row height=48\n            text w.id\n";
+    let file = contract_syntax::parse(source).unwrap();
+    let mut shapes = crate::check(&file, |_| false).unwrap().types.shapes;
+    let widen = |shapes: &mut Shapes, count: usize| {
+        let row = shapes.map.get_mut("Wide").unwrap();
+        row.extend((row.len()..count).map(|at| (format!("f{at}"), Ty::String)));
+    };
+    widen(&mut shapes, ROW_FIELDS);
+    assert!(declare(&file, &shapes).is_ok());
+    widen(&mut shapes, ROW_FIELDS + 1);
+    let refused = declare(&file, &shapes).unwrap_err();
+    assert_eq!(refused.id, "type-collection-width");
+    assert_eq!(refused.span, file.collections()[0].shape_span);
 }

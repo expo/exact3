@@ -217,14 +217,23 @@ impl Capture {
     pub fn compare(
         &self,
         records: &std::collections::HashMap<u32, (Option<u32>, exact_layout::StickyConstraint)>,
+        fields: &mut super::agreements::Fields,
     ) -> Outcome {
-        for (at, boxes) in &self.samples {
+        let mut difference = None;
+        for (index, (at, boxes)) in self.samples.iter().enumerate() {
             for (id, expected) in boxes {
                 let Some((scroller, constraint)) = records.get(id) else {
-                    return Outcome::Differs(format!("missing sticky constraint #{id}"));
+                    difference.get_or_insert_with(|| {
+                        Outcome::Differs(format!("missing sticky constraint #{id}"))
+                    });
+                    continue;
                 };
                 if *scroller != (self.scroller != 0).then_some(self.scroller) {
-                    return Outcome::Differs(format!("sticky #{id} scroller {scroller:?}"));
+                    difference.get_or_insert_with(|| {
+                        Outcome::Differs(format!("sticky #{id} scroller {scroller:?}"))
+                    });
+                } else {
+                    fields.keep(*id, index, super::agreements::Field::StickyScroller);
                 }
                 let [x, y] = at.map(|v| {
                     exact_layout::LayoutUnit::from_f64(v, exact_layout::Rounding::Trunc).unwrap()
@@ -232,14 +241,21 @@ impl Capture {
                 let delta = constraint.offset(exact_layout::LayoutPoint { x, y });
                 let [l, t, r, b] = constraint.natural;
                 let got = [l + delta.x, t + delta.y, r - l, b - t].map(|v| v.to_f64());
+                for (i, name) in super::agreements::EDGES.into_iter().take(4).enumerate() {
+                    if got[i] == expected[i] {
+                        fields.keep(*id, index, name);
+                    }
+                }
                 if got != *expected {
-                    return Outcome::Differs(format!(
-                        "sticky #{id} at {at:?}: expected {expected:?} got {got:?}"
-                    ));
+                    difference.get_or_insert_with(|| {
+                        Outcome::Differs(format!(
+                            "sticky #{id} at {at:?}: expected {expected:?} got {got:?}"
+                        ))
+                    });
                 }
             }
         }
-        Outcome::Matched
+        difference.unwrap_or(Outcome::Matched)
     }
 }
 

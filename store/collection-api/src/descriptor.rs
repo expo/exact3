@@ -5,7 +5,7 @@ use exact_store_api::MAX_KEY_BYTES;
 /// Collection prefix, family, order ID and generation or coverage version.
 #[doc(hidden)]
 pub const ORDER_KEY_OVERHEAD: usize = 6 + 1 + 4 + 8;
-const ORDER_BODY_BYTES: usize = MAX_KEY_BYTES - ORDER_KEY_OVERHEAD;
+pub(super) const ORDER_BODY_BYTES: usize = MAX_KEY_BYTES - ORDER_KEY_OVERHEAD;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Holding {
@@ -80,7 +80,7 @@ impl Descriptor<'_> {
 }
 
 impl Collection<'_> {
-    fn slot(&self, number: u32) -> Result<usize, Invalid> {
+    pub(super) fn slot(&self, number: u32) -> Result<usize, Invalid> {
         self.fields
             .iter()
             .position(|field| field.number == number)
@@ -122,6 +122,31 @@ impl Collection<'_> {
             order: order.collect::<Result<_, _>>()?,
             key: key.collect::<Result<_, _>>()?,
         })
+    }
+
+    /// Check a `set`'s named fields (LLP 1203.001 §3) as a put's fields are checked: each
+    /// names a field of the shape by its number, ascending and once, never the key's field,
+    /// and at least one is named.
+    pub fn check_set(&self, fields: &[(u32, Value)]) -> Result<(), Invalid> {
+        let ascending = fields.windows(2).all(|pair| pair[0].0 < pair[1].0);
+        require(!fields.is_empty() && ascending, Invalid::Projection)?;
+        for (number, value) in fields {
+            require(!self.primary.contains(number), Invalid::Projection)?;
+            let field = &self.fields[self.slot(*number)?];
+            if value != &Value::Null || !field.nullable {
+                field.check(value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Put a checked `set`'s named fields into `row`; the others stay.
+    pub fn merge(&self, row: &mut Row, fields: Vec<(u32, Value)>) -> Result<(), Invalid> {
+        for (number, value) in fields {
+            let slot = self.slot(number)?;
+            *row.fields.get_mut(slot).ok_or(Invalid::Projection)? = value;
+        }
+        Ok(())
     }
 
     pub fn key(&self, key: &[Value]) -> Result<Vec<u8>, Invalid> {
@@ -322,7 +347,8 @@ fn escape_tight(bytes: &[u8], limit: usize) -> Result<Vec<u8>, Invalid> {
     Ok(scratch[..written].to_vec())
 }
 
-fn escape(bytes: &[u8], mut push: impl FnMut(u8) -> Option<()>) -> Option<()> {
+#[inline]
+pub(super) fn escape(bytes: &[u8], mut push: impl FnMut(u8) -> Option<()>) -> Option<()> {
     for &byte in bytes {
         push(byte)?;
         if byte == 0 {

@@ -359,7 +359,7 @@ impl Host {
             .scene
             .snapshot()
             .admission(kernel, facts, state.authored_inert);
-        if !reader.held_target(&target, None) {
+        if !reader.held_target(&target, None) || !visible(kernel, node, facts) {
             return Err(Verdict::Dropped);
         }
         let stale = self.stale(&state, kernel, facts);
@@ -781,6 +781,22 @@ fn scroll_event(node: Node, text: &str) -> Result<Option<Event>, Verdict> {
 }
 
 pub use web_entry::web_entry_url;
+
+/// Whether the page shows the control `node`: a native page takes no input on a control its
+/// computed `visibility` hides, as a browser does not.
+fn visible(_kernel: &Kernel, _node: Node, _facts: &Facts) -> bool {
+    #[cfg(debug_assertions)]
+    if _facts.input_seed == Facts::ACCEPT_HIDDEN {
+        return true;
+    }
+    #[cfg(exact_native)]
+    return _kernel.node(_node).is_none_or(|n| {
+        n.computed_row(exact_kernel::StyleId::Visibility, |s| s.visibility)
+            == exact_kernel::Visibility::Visible
+    });
+    #[cfg(not(exact_native))]
+    true
+}
 
 /// Selected with the router link so a core host links no URL codec.
 pub type Url = fn(&exact_plan::Plan, Option<&str>) -> Result<String, Refusal>;

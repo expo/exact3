@@ -415,6 +415,7 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
             let mut h = Hasher::new();
             h.bytes(shape.as_bytes());
             if kind == Kind::Model {
+                h.bytes(b"material-picture-factors");
                 h.bytes(p.as_bytes());
                 if inputs.hz != 60 {
                     h.u64(u64::from(inputs.hz));
@@ -451,7 +452,6 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
                 let made = if kind == Kind::Model {
                     crate::gltf::bake_at(bytes, p, inputs.hz).map(|m| {
                         model_clips = m.clips;
-                        if m.ignored_slots { notes.push(format!("{}: only base colour pictures are drawn; the other material slots are retained", at(p))); }
                         (m.record, [0, 0])
                     })
                 } else {

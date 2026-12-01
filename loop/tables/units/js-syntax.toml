@@ -1,8 +1,0 @@
-check = "cargo test -p exact-js-syntax"
-
-gate = false
-
-package = "exact-js-syntax"
-paths = ["js/conformance/matrix.toml"]
-
-reason = "The full syntax suite includes the profile tests and compiles the ignored SDK harness, which reads the admission matrix."

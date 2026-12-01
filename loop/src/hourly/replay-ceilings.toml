@@ -220,11 +220,21 @@ grow = [
   [1, "The portable presentation sample builds its integration test in the shared directory."],
   [1, "The link-map check of the platform's line breaker builds its four products in the shared build directory."],
   [1, "the gpu scripts gain the pinned Vulkan environment installer and its check"],
+  [1, "The browser bar table builds the web host's library tests in the shared build directory for its rows."],
   [2, "The drawn generator's blocking sample and its hourly wide run each build their test in the shared build directory."],
   [1, "The two-taker runs of open_next build the store's conformance and native file host tests in the shared build directory."],
   [2, "The island's native tests and browser page each use the shared build directory."],
   [2, "The arena shooter tests and its wasm32 pin example each build in the shared game directory."],
+  [1, "The flex share table's test builds its example for wasm32 in the shared build directory."],
   [1, "The rigid source boundary's tests build in the shared build directory."],
+  [1, "The material pictures' fault sweep builds in the shared game directory."],
+  [1, "The planar and spatial source ground judge builds in the shared game build directory."],
+  [1, "The wide terrain draw builds its planar and spatial tests in the shared game build directory."],
+  [6, "The starter's tests in both profiles, the scaffold's laws in their two units and its two rows that build copies each build in a shared or temporary build directory."],
+  [1, "The close's real ten-second wait row, an origin app closed through the built exact, adds one shared writer."],
+  [1, "Grey box's tests build in the shared build directory."],
+  [1, "The operation module's web row builds the module it checks in the shared build directory."],
+  [1, "The dense tick's instruction bound builds in the shared build directory."],
 ]
 
 [measured_seconds]
@@ -297,4 +307,8 @@ grow = [
   [6, "The physics lanes, piles, swept traces and earlier publication rows, the store's generator of query shapes, the hierarchy's wide runs and the core's turn law readings together bring the measured cold replay to 10891.899 seconds."],
   [217, "The drawn generator's hourly wide run, 200,000 swept scenes a tier, brings the measured cold replay to 11108.558 seconds."],
   [1, "The measured two-window presentation sample extends the cold replay."],
+  [110, "The row that ships a copy of the starter builds the engine for its tests, its proof and both deliveries."],
+  [1, "The flex share's two hourly rows, its table on wasm32 and the draw's rule removals, beside the starter rows bring the measured cold replay to 11220.585 seconds."],
+  [28, "The close's real ten-second wait row and the build it prepares extend the measured cold replay to 11247.534 seconds."],
+  [2, "The operation package's generated checks and its web module's row extend the measured cold replay."],
 ]

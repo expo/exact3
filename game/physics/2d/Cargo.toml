@@ -12,6 +12,7 @@ exact-game-math.workspace = true
 exact-game-collide.workspace = true
 exact-game-spatial.workspace = true
 exact-game-physics-core.workspace = true
+exact-game-physics-sources.workspace = true
 
 [dev-dependencies]
 exact-game-replay.workspace = true
@@ -30,4 +31,4 @@ path = "tests/architecture/wasm.rs"
 crate-type = ["cdylib"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(physics_sweep_progress)', 'cfg(physics_profile)', 'cfg(physics_lanes_check)', 'cfg(physics_collision_fixture)', 'cfg(physics_added_symbol)', 'cfg(physics_surface_fixture)', 'cfg(physics_query_fixture)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(physics_sweep_progress)', 'cfg(physics_profile)', 'cfg(physics_lanes_check)', 'cfg(physics_sources_fixture)', 'cfg(physics_collision_fixture)', 'cfg(physics_added_symbol)', 'cfg(physics_surface_fixture)', 'cfg(physics_query_fixture)'] }

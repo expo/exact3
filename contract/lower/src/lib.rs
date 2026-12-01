@@ -115,8 +115,8 @@ pub use shorthands::style_values;
 pub mod vocab;
 mod warnings;
 pub use dataset::{data_words, hatch_words};
-pub use error::LowerError;
-pub(crate) use error::{err, err_one};
+pub(crate) use error::{err, err_one, next_local, operand};
+pub use error::{LowerError, OPERAND_LIMIT};
 pub use fields::Profile;
 pub use identity::compiler_identity;
 pub use lint::{lint, lint_unused};
@@ -707,19 +707,15 @@ fn lower_body(
     }
     for (i, a) in root.actions.iter().enumerate() {
         let mut inner = scope.clone();
-        inner.push(
-            a.params
-                .iter()
-                .enumerate()
-                .map(|(pi, p)| {
-                    (
-                        p.name.clone(),
-                        Ref::Param(pi as u32),
-                        root_types.actions[i][pi].clone(),
-                    )
-                })
-                .collect(),
-        );
+        let mut params = Vec::with_capacity(a.params.len());
+        for (pi, p) in a.params.iter().enumerate() {
+            let at: u16 = operand(pi, p.span, |most| {
+                format!("parameter `{}` is number {pi} of action `{}`, past {most}, the last an instruction reads: pass a record instead", p.name, a.name)
+            })?;
+            let ty = root_types.actions[i][pi].clone();
+            params.push((p.name.clone(), Ref::Param(u32::from(at)), ty));
+        }
+        inner.push(params);
         let mut asm = Asm::new();
         let mut locals = 0u16;
         let first = l.sites.as_ref().map_or(0, |s| s.writes.len());

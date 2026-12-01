@@ -43,8 +43,8 @@ impl Lowerer<'_> {
             if let Stmt::Let { name, expr, .. } = stmt {
                 let ty = expr::compile(self, asm, expr, &scope, locals)?;
                 asm.bind_local();
-                scope.push(vec![(name.clone(), Ref::Local(*locals as u32), ty)]);
-                *locals += 1;
+                let at = crate::next_local(locals, expr.span())?;
+                scope.push(vec![(name.clone(), Ref::Local(u32::from(at)), ty)]);
                 bound += 1;
                 continue;
             }
@@ -83,6 +83,7 @@ impl Lowerer<'_> {
                 target,
                 source,
                 args,
+                span,
                 ..
             } => {
                 let activity = matches!(
@@ -107,7 +108,8 @@ impl Lowerer<'_> {
                 }
                 let m = self.mutations[self.mutation_names[target.as_str()]];
                 let source = self.b.str(source);
-                asm.send(m, source, args.len() as u16 + u16::from(activity));
+                let count = args.len() + usize::from(activity);
+                asm.send(m, source, arguments(count, *span)?);
             }
             Stmt::Refresh { target, .. } => {
                 let r = self.resources[root
@@ -156,7 +158,8 @@ impl Lowerer<'_> {
                     expr::compile_or_none(self, asm, Some(arg), scope, locals)?;
                 }
                 let name = self.b.str(name);
-                asm.command(name, flat.len() as u16);
+                let at = args.first().map(Expr::span).unwrap_or_default();
+                asm.command(name, arguments(flat.len(), at)?);
             }
             Stmt::Command { name, args, span } => {
                 // Said beside the rest, not in their place: a design's own
@@ -187,7 +190,7 @@ impl Lowerer<'_> {
                     )?;
                 }
                 let name = self.b.str(name);
-                asm.command(name, args.len() as u16 + u16::from(iframe));
+                asm.command(name, arguments(args.len() + usize::from(iframe), *span)?);
             }
             Stmt::If {
                 cond,
@@ -220,10 +223,13 @@ impl Lowerer<'_> {
                 asm.jump_if_none(is_none);
                 asm.simple(Opcode::Unwrap);
                 asm.bind_local();
-                let index = *locals;
-                *locals += 1;
+                let index = crate::next_local(locals, subject.span())?;
                 let mut inner = scope.clone();
-                inner.push(vec![(some.0.clone(), Ref::Local(index as u32), bound_ty)]);
+                inner.push(vec![(
+                    some.0.clone(),
+                    Ref::Local(u32::from(index)),
+                    bound_ty,
+                )]);
                 self.block(asm, &some.1, &inner, locals)?;
                 *locals -= 1;
                 asm.drop_local();
@@ -322,4 +328,11 @@ pub(crate) fn canvas_targets(nodes: &[Node]) -> BTreeSet<String> {
         }
     }
     out
+}
+
+/// A send's or command's argument count as its operand, refused at `span`.
+fn arguments(count: usize, span: Span) -> Result<u16, LowerError> {
+    crate::operand(count, span, |most| {
+        format!("this passes {count} arguments, past the {most} one instruction carries: pass a record or a list instead")
+    })
 }

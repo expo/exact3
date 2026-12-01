@@ -1,7 +1,7 @@
 //! Presented local light, phase and linear-light checks on the native adapter.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
-mod room;
+use crate::device;
+use crate::room;
 #[cfg(debug_assertions)]
 use exact_game_3d::ClusterFault;
 use exact_gpu_device::{Command, Format};
@@ -192,8 +192,7 @@ fn spot_cone_changes_pixels() {
 
 #[test]
 fn enabled_clusters_without_lamps_preserve_the_picture() {
-    #[path = "scene/mod.rs"]
-    mod scene;
+    use crate::scene;
     let Some(mut gpu) = device::device() else {
         return;
     };

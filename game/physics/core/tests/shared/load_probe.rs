@@ -11,6 +11,7 @@ pub(crate) enum Condition {
 #[derive(Default)]
 pub(crate) struct LoadProbe {
     pub(crate) condition: Condition,
+    pub(super) residual_bias: Option<f32>,
     pub(crate) pair: Option<[u32; 2]>,
     pub(crate) hard: Option<bool>,
     pub(super) free_depth: f32,
@@ -24,7 +25,12 @@ impl LoadProbe {
         self.drifts.clear();
     }
 
-    pub(crate) fn before_drift(&mut self, bodies: &[crate::Body], h: f32) {
+    pub(crate) fn before_drift(&mut self, bodies: &mut [crate::Body], h: f32) {
+        if let Some(bias) = self.residual_bias {
+            for body in bodies.iter_mut().filter(|body| body.dynamic()) {
+                body.v.y = body.v.y.max(bias);
+            }
+        }
         let Some(keys) = self.pair else { return };
         let [Some(a), Some(b)] = keys.map(|k| bodies.iter().find(|b| b.id.index == k)) else {
             return;

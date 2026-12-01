@@ -23,6 +23,14 @@ impl SurfacePlatform {
     }
 }
 
+/// A first attachment must have a usable chain before the host announces the screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Attachment {
+    ExactFormat,
+    Window,
+    Renewal,
+}
+
 /// The rule a swapchain is destroyed under (LLP 1187 §9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Release {
@@ -107,8 +115,8 @@ struct Swapchain {
     /// An acquisition survives an aborted recording; the next recording can consume it.
     pending: Option<(usize, u32)>,
     last: u64,
-    #[cfg(all(test, feature = "surface-tests"))]
     readable: bool,
+    format: Format,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,7 +132,9 @@ pub(super) struct Surface {
     pub native: Rc<ffi::NativeSurface>,
     pub size: Size,
     pub format: Format,
+    pub(crate) convert: bool,
     status: SurfaceStatus,
+    read: Option<ReadbackId>,
 }
 
 #[derive(Clone, Copy)]
@@ -134,8 +144,8 @@ pub(super) struct Picture {
     pub wait: vk::Semaphore,
     pub signal: vk::Semaphore,
     pub command: u32,
-    #[cfg(all(test, feature = "surface-tests"))]
-    pub readback: Option<(Size, Format)>,
+    pub format: Format,
+    pub readback: Option<(ReadbackId, Size, Format)>,
 }
 
 #[derive(Default)]
@@ -205,8 +215,8 @@ impl Swapchain {
                 images,
                 pending: None,
                 last: 0,
-                #[cfg(all(test, feature = "surface-tests"))]
                 readable: config.readable(),
+                format: config.format(),
             }),
             Err(e) => {
                 chain.destroy(Release::Evidence);
@@ -272,21 +282,26 @@ impl Surface {
     fn unbuilt(native: Rc<ffi::NativeSurface>, size: Size, format: Format) -> Self {
         Self {
             native,
+            convert: false,
             size,
             format,
             chain: None,
             retired: None,
             status: SurfaceStatus::Rebuild,
+            read: None,
         }
     }
 
     fn build(&mut self, cx: &Rc<ffi::Context>) -> Result<(), ffi::Error> {
-        let config = self.native.configuration(cx, self.size, self.format)?;
+        let config = self
+            .native
+            .configuration(cx, self.size, self.format, self.convert)?;
         self.replace(cx, self.size, &config)
     }
 
     pub(super) fn recovered(&self, cx: &Rc<ffi::Context>) -> Result<Self, ffi::Error> {
         let mut next = Self::unbuilt(self.native.clone(), self.size, self.format);
+        next.convert = self.convert;
         if self.status == SurfaceStatus::Lost {
             next.status = SurfaceStatus::Lost;
         } else {
@@ -379,7 +394,7 @@ impl VulkanDevice {
         if self.cx.platform().is_none() {
             return Err("Vulkan presentation disabled; fix: open with_surfaces".into());
         }
-        if self.surfaces.contains_key(&id.0) {
+        if self.surfaces.contains_key(&id.0) || self.offscreen.contains_key(&id.0) {
             return Err("surface already attached; fix: detach it first".into());
         }
         Self::check_extent(size)?;
@@ -412,18 +427,42 @@ impl VulkanDevice {
         format: Format,
         native: Rc<ffi::NativeSurface>,
     ) -> Result<(), String> {
-        let mut surface = Surface::unbuilt(native, size, format);
-        match surface.build(&self.cx) {
-            Ok(()) => (),
-            Err(ffi::Error::Extent(size)) => {
-                return Err(format!(
-                    "unsupported surface extent {size:?}; fix: attach at the window's pixel extent"
-                ));
+        self.attach_created(id, size, format, Ok(native), Attachment::ExactFormat)
+            .map(drop)
+    }
+
+    /// A renewal returns false if the new native surface was itself lost. The host still
+    /// owns its window and can request another surface. An extent race retains the new
+    /// surface in Rebuild, the same state as a raced resize.
+    pub(super) fn attach_created(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        format: Format,
+        native: Result<Rc<ffi::NativeSurface>, ffi::Error>,
+        attachment: Attachment,
+    ) -> Result<bool, String> {
+        let renewal = attachment == Attachment::Renewal;
+        let built = native.and_then(|native| {
+            let mut surface = Surface::unbuilt(native, size, format);
+            surface.convert = attachment != Attachment::ExactFormat;
+            match surface.build(&self.cx) {
+                Ok(()) => Ok(surface),
+                Err(ffi::Error::Extent(_)) if renewal => Ok(surface),
+                Err(e) => Err(e),
             }
-            Err(e) => return Err(self.surface_error(Call::Attach, e)),
+        });
+        match built {
+            Ok(surface) => {
+                self.own_surface(id, surface);
+                Ok(true)
+            }
+            Err(ffi::Error::Vulkan(R::ERROR_SURFACE_LOST_KHR)) if renewal => Ok(false),
+            Err(ffi::Error::Extent(size)) => Err(format!(
+                "unsupported surface extent {size:?}; fix: attach at the window's pixel extent"
+            )),
+            Err(e) => Err(self.surface_error(Call::Attach, e)),
         }
-        self.own_surface(id, surface);
-        Ok(())
     }
 
     pub(super) fn own_surface(&mut self, id: SurfaceId, surface: Surface) {
@@ -455,7 +494,9 @@ impl VulkanDevice {
         if s.status == SurfaceStatus::Lost {
             return Err(R::ERROR_SURFACE_LOST_KHR.into());
         }
-        let config = s.native.configuration(&self.cx, size, s.format)?;
+        let config = s
+            .native
+            .configuration(&self.cx, size, s.format, s.convert)?;
         if let Some(retired) = &mut s.retired {
             let until = Instant::now() + BOUND;
             self.cx.idle_until(until)?;
@@ -467,9 +508,33 @@ impl VulkanDevice {
     }
 
     pub fn resize_surface(&mut self, id: SurfaceId, size: Size) -> Result<(), String> {
+        self.resize(id, size, false)
+    }
+
+    /// The host has already changed its view. An extent that raced a native resize
+    /// skips presentation until the next size event or a matching chain.
+    pub fn resize_window(&mut self, id: SurfaceId, size: Size) -> Result<(), String> {
+        self.resize(id, size, true)
+    }
+
+    fn resize(&mut self, id: SurfaceId, size: Size, follow_window: bool) -> Result<(), String> {
         self.surface_live()?;
         Self::check_extent(size)?;
+        if follow_window
+            && self
+                .surfaces
+                .get(&id.0)
+                .is_some_and(|s| s.size == size && s.status == SurfaceStatus::Ready)
+        {
+            return Ok(());
+        }
         let result = self.rebuild_surface(id, size);
+        if follow_window && matches!(result, Err(ffi::Error::Extent(_))) {
+            let surface = self.surfaces.get_mut(&id.0).expect("queried surface");
+            surface.size = size;
+            surface.status = SurfaceStatus::Rebuild;
+            return Ok(());
+        }
         let status = match result {
             Err(ffi::Error::Vulkan(R::ERROR_SURFACE_LOST_KHR)) => Some(SurfaceStatus::Lost),
             _ => None,
@@ -483,10 +548,33 @@ impl VulkanDevice {
         result.map_err(|e| self.surface_error(Call::Resize, e))
     }
 
+    /// Requests a copy of the next acquired image, after the game's present copy.
+    pub fn read_surface(&mut self, id: SurfaceId, into: ReadbackId) -> Result<(), String> {
+        let s = self
+            .surfaces
+            .get_mut(&id.0)
+            .ok_or("no window to read; fix: read the target")?;
+        if s.chain.as_ref().is_some_and(|c| !c.readable) {
+            return Err("the window does not support transfer-source images; fix: read the offscreen target".into());
+        }
+        s.read = Some(into);
+        Ok(())
+    }
+
+    pub fn surface_lost(&self, id: SurfaceId) -> bool {
+        self.surfaces
+            .get(&id.0)
+            .is_some_and(|s| s.status == SurfaceStatus::Lost)
+    }
+
     /// Closes the surface under the closure rule and frees its id and its window at once.
     /// A closure that fails refuses the detach and destroys nothing.
     pub fn detach_surface(&mut self, id: SurfaceId) -> Result<(), String> {
         self.surface_live()?;
+        if self.offscreen.remove(&id.0).is_some() {
+            self.table.detach(id);
+            return Ok(());
+        }
         let s = self
             .surfaces
             .get_mut(&id.0)
@@ -521,6 +609,9 @@ impl VulkanDevice {
         }
         let s = self.surfaces.get_mut(&id).unwrap();
         let chain = s.chain.as_mut().expect("rebuilt swapchain");
+        if s.read.is_some() && !chain.readable {
+            return Err(("read", "the rebuilt window does not support transfer-source images; fix: read the offscreen target".to_string().into()));
+        }
         let (slot, index, suboptimal) = chain
             .acquire(&self.cx, self.completed)
             .map_err(|e| ("acquire", e.into()))?;
@@ -539,15 +630,25 @@ impl VulkanDevice {
                 .map_err(|e| ("present fence", e.into()))?;
         }
         image.fence_pending = false;
+        let read = s.read.take();
+        #[cfg(all(test, feature = "surface-tests"))]
+        let read = read.or_else(|| {
+            self.cx
+                .trace
+                .borrow()
+                .read_surface
+                .then_some(u64::MAX - u64::from(id))
+        });
         Ok(Picture {
             image: image.raw,
             index,
             wait: chain.slots[slot].semaphore.raw,
             signal: image.finished.raw,
             command,
-            #[cfg(all(test, feature = "surface-tests"))]
-            readback: (chain.readable && self.cx.trace.borrow().read_surface)
-                .then_some((s.size, s.format)),
+            format: chain.format,
+            readback: read
+                .filter(|_| chain.readable)
+                .map(|id| (id, s.size, chain.format)),
         })
     }
 
@@ -586,10 +687,15 @@ impl VulkanDevice {
             else {
                 continue;
             };
-            if !tried.insert(id.0) {
+            if self.offscreen.contains_key(&id.0) || !tried.insert(id.0) {
                 continue;
             }
-            match self.acquire_surface(id.0, i as u32) {
+            let acquired = self.acquire_surface(id.0, i as u32);
+            self.surfaces
+                .get_mut(&id.0)
+                .expect("validated surface")
+                .read = None;
+            match acquired {
                 Ok(Some(picture)) => {
                     batch.order.push(id.0);
                     batch.pictures.insert(id.0, picture);

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 /// Literal words in the app plans, the alternatives of closed bindings, and the
 /// vocabularies used by the kernel's layout and scene readers.
-pub(super) fn authored() -> BTreeMap<u16, Vec<String>> {
+pub(crate) fn authored() -> BTreeMap<u16, Vec<String>> {
     let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
     let mut found = BTreeMap::<u16, BTreeSet<String>>::new();
     for row in ledger::plan_census().lines() {
@@ -243,17 +243,88 @@ fn the_intrinsic_column_accounts_for_each_multiline_subject() {
 
 pub(super) const INTRINSIC: &str = "layout.difference.intrinsic-column-sum";
 
-pub(super) fn intrinsic(texts: &[String], mut record: impl FnMut(PropId, usize, [bool; 2])) {
+/// The literal identifies the draw independently of its place in the corpus.
+pub(super) fn stack_line(layout: &str, prop: PropId, word: Option<&str>, run: &Run) -> String {
+    let case = word.map_or_else(|| "default".into(), |w| contract::plan_digest(w.as_bytes()));
+    format!(
+        "{layout}\t{}\t{case}\t{}",
+        prop.name(),
+        run.past_detail().unwrap()
+    )
+}
+
+#[test]
+fn swapping_two_literals_height_pairs_changes_the_record() {
+    let rows = |heights: [f64; 2]| {
+        let mut lines = Vec::new();
+        for (literal, height) in ["first", "second"].into_iter().zip(heights) {
+            let mut difference = coordinate::Difference {
+                measured: 2,
+                ..Default::default()
+            };
+            difference.coordinate(|| "node 1 height".into(), height + coordinate::UNIT, height);
+            let mut run = Run::default();
+            run.found("open", difference);
+            lines.push(stack_line("fixed", PropId::Text, Some(literal), &run));
+        }
+        lines.sort();
+        lines.join("\n")
+    };
+    assert!(ledger::check_ledger(&rows([194., 290.]), &rows([290., 194.])).is_err());
+}
+
+/// Read the height and each child's origin from both applied scenes and reconstruct
+/// them from their measured children in document order.
+pub(super) fn checked_stack(plan: &Plan) -> (f32, f32, f32, f32) {
+    let (mut core, mut interim) = hosts(plan, false).unwrap();
+    open(&mut Run::default(), &mut core, &mut interim);
+    let stack = |s: &Snapshot| {
+        let root = s.item(s.tables().roots[0]).unwrap();
+        let children: Vec<_> = root
+            .children
+            .iter()
+            .map(|id| {
+                let child = s.item(*id).unwrap().node;
+                (child.y, child.height)
+            })
+            .collect();
+        (root.node.height, children)
+    };
+    let (a, ac) = stack(&core.scene);
+    let (b, bc) = stack(&interim.scene);
+    let frames = (a, b, ac.last().unwrap().0, bc.last().unwrap().0);
+    assert_eq!(ac.len(), bc.len());
+    let (mut core_sum, mut reference_sum) = (0f32, 0f32);
+    for ((y, h), (ry, rh)) in ac.into_iter().zip(bc) {
+        assert_ne!(
+            coordinate::coordinate(h.into(), rh.into()),
+            coordinate::Class::Differs,
+            "a measured child differs"
+        );
+        assert_eq!(y, core_sum);
+        assert!((ry - reference_sum).abs() <= f32::EPSILON * b * 2.);
+        core_sum += h;
+        reference_sum += rh;
+    }
+    assert_eq!(a, core_sum);
+    assert!((b - reference_sum).abs() <= f32::EPSILON * b * 2.);
+    frames
+}
+
+pub(super) fn intrinsic(
+    texts: &[String],
+    mut record: impl FnMut(PropId, usize, [bool; 2]),
+) -> Vec<String> {
     let source = SOURCE.replace("input=edit height=24", "input=edit");
     let base = contract::compile(&source).unwrap();
-    let scroll_y = format!("node {} y:", place(&base, "scroll"));
     let Case::Ran(plain) = case(&base, "text", ["b", "c"], None) else {
         panic!("intrinsic text refused")
     };
     let Case::Ran(field) = case(&base, "field", ["b", "c"], None) else {
         panic!("intrinsic field refused")
     };
-    let mut pins = [0; 4];
+    let mut lines = Vec::new();
+    let mut pins = [0; 6];
     let cases = texts
         .iter()
         .map(|text| ("text", PropId::Text, text.as_str()))
@@ -283,33 +354,12 @@ pub(super) fn intrinsic(texts: &[String], mut record: impl FnMut(PropId, usize, 
             continue;
         }
         assert!(run.other.is_none(), "{word:?}: {:?}", run.other);
-        for (_, kind, detail) in &run.every {
-            if *kind == "summed" {
-                assert!(
-                    detail.starts_with("node 1 height:") || detail.starts_with(&scroll_y),
-                    "{word:?}: {detail}"
-                );
-            }
-        }
-        let (mut core, mut interim) = hosts(&plan, false).unwrap();
-        open(&mut Run::default(), &mut core, &mut interim);
-        let stack = |s: &Snapshot| {
-            let root = s.item(s.tables().roots[0]).unwrap();
-            let children: Vec<_> = root
-                .children
-                .iter()
-                .map(|id| {
-                    let child = s.item(*id).unwrap().node;
-                    (child.y, child.height)
-                })
-                .collect();
-            (root.node.height, children)
-        };
-        let (a, ac) = stack(&core.scene);
-        let (b, bc) = stack(&interim.scene);
-        let frames = (a, b, ac.last().unwrap().0, bc.last().unwrap().0);
+        lines.push(stack_line("intrinsic", prop, Some(word), &run));
+        let frames = checked_stack(&plan);
         // Column height and scroll origin in each engine at open.
         let expected = [
+            (PropId::Text, (170.015625, 170., 130.015625, 130.)),
+            (PropId::Text, (266.015625, 266., 226.015625, 226.)),
             (PropId::Text, (189.21875, 189.2, 149.21875, 149.2)),
             (PropId::Text, (285.21875, 285.2, 245.21875, 245.20001)),
             (PropId::Text, (477.21875, 477.20004, 437.21875, 437.20004)),
@@ -323,28 +373,14 @@ pub(super) fn intrinsic(texts: &[String], mut record: impl FnMut(PropId, usize, 
             .position(|pin| pin == &(prop, frames))
             .unwrap_or_else(|| panic!("{INTRINSIC} {word:?}: {frames:?}"));
         pins[group] += 1;
-        assert_eq!(ac.len(), bc.len());
-        let (mut core_sum, mut reference_sum) = (0f32, 0f32);
-        for ((y, h), (ry, rh)) in ac.into_iter().zip(bc) {
-            assert_ne!(
-                coordinate::coordinate(h.into(), rh.into()),
-                coordinate::Class::Differs,
-                "{word:?}"
-            );
-            assert_eq!(y, core_sum);
-            assert!((ry - reference_sum).abs() <= f32::EPSILON * b * 2.);
-            core_sum += h;
-            reference_sum += rh;
-        }
-        assert_eq!(a, core_sum);
-        assert!((b - reference_sum).abs() <= f32::EPSILON * b * 2.);
     }
-    assert_eq!(pins, [9, 1, 17, 1], "{INTRINSIC}");
+    assert_eq!(pins, [492, 2, 9, 1, 17, 1], "{INTRINSIC}");
     let awaited = include_str!("../../../../core-plan/tests/awaited.tsv");
     assert!(awaited
         .lines()
         .any(|line| line.split('\t').next() == Some(INTRINSIC)));
-    println!("{INTRINSIC}: 27 text literals and one textarea; widest column heights {:.14} and {:.14} points", 189.21875f32, 189.2f32);
+    println!("{INTRINSIC}: 521 text literals and one textarea; measured column heights {:.14} and {:.14} points", 189.21875f32, 189.2f32);
+    lines
 }
 
 #[test]

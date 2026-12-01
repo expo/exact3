@@ -28,6 +28,10 @@ pub use sockets::{list as socket_list, AtJoint};
 mod cascade;
 pub use animate::{animation_list, Animate, AnimationState};
 mod clusters;
+mod glow;
+#[doc(hidden)]
+pub use glow::{drawn as glow_drawn, encode as glow_words};
+pub use glow::{list as glow_list, Glow};
 mod lamps;
 pub use lamps::{list as lamp_list, Lamp, Spot};
 #[cfg(debug_assertions)]

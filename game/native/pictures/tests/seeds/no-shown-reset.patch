@@ -1,0 +1,13 @@
+# test: only_a_shown_frame_resets_the_renewal_count
+# expect: the first renewal after a shown frame was refused
+--- a/game/native/src/vulkan/screen.rs
++++ b/game/native/src/vulkan/screen.rs
+@@ -150,7 +150,7 @@
+             true
+         });
+         if committed && *outcome == Presented::Shown {
+-            self.loss = None;
++            // Keep the previous loss.
+         }
+         replies
+     }

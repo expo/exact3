@@ -86,9 +86,18 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     for f in Stdlib::ALL {
         assert!(keys.contains(&format!("stdlib.{}", f.name())));
     }
+    let sections = catalog::section_counts(&p);
+    let known: BTreeSet<_> = keys
+        .iter()
+        .map(String::as_str)
+        .filter(|key| key.starts_with("table.") || key.starts_with("pool."))
+        .collect();
     assert_eq!(
-        catalog::tables(&p).len(),
-        format["tables"].as_array().unwrap().len()
+        sections
+            .iter()
+            .map(|(key, _)| *key)
+            .collect::<BTreeSet<_>>(),
+        known
     );
     // The corpus independently inventories active field values and derived constructs.
     keys.extend(

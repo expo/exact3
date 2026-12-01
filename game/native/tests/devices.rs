@@ -62,6 +62,8 @@ fn window_event(step: Step) -> Event {
         Step::Device(D::Button(button, down)) => Event::Button(button, down),
         Step::Device(D::Focus(focused)) => Event::Focus(focused),
         Step::Device(D::Pad(index, pad)) => Event::Pad(index, pad),
+        // A window has no control of its own, so the script holds none of their events.
+        Step::Device(D::Action(..)) => unreachable!("a window has no control of its own"),
         Step::Device(D::Pointer(at)) => {
             let pixels = |i: usize| (at.at[i] - at.origin[i]) / at.ratio * f64::from(SCALE);
             Event::Pointer([pixels(0), pixels(1)], at.phase)

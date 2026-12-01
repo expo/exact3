@@ -11,7 +11,7 @@
 
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
-    on_metal::main()
+    baked::main()
 }
 
 /// The Metal screen is Apple's: elsewhere this refuses, naming the one to run.
@@ -29,29 +29,7 @@ mod bundle;
 mod keys;
 
 #[cfg(target_os = "macos")]
-mod on_metal {
-    use super::{bundle, keys};
-    use exact_game_native::{metal, Options, Start};
-    use exact_game_wharf::{producers, Args, WharfGame, IDENTITY};
-
-    pub fn main() -> std::process::ExitCode {
-        // The seed its page and its pinned runs start from.
-        let start = Start::new(IDENTITY, Args::default())
-            .seed(1)
-            .producers(producers);
-        let start = match bundle::beside("wharf.shaders") {
-            Ok(Some(bundle)) => start.shaders(bundle),
-            Ok(None) => start,
-            Err(unread) => {
-                eprintln!("{unread}");
-                return std::process::ExitCode::FAILURE;
-            }
-        };
-        metal::run::<WharfGame>(Options {
-            title: "Wharf",
-            start,
-            bindings: Some(keys::bindings()),
-            size: keys::SIZE,
-        })
-    }
-}
+#[path = "support/wharf_baked.rs"]
+mod baked;
+#[cfg(target_os = "macos")]
+use exact_game_native::metal as screen;

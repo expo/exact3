@@ -6,7 +6,7 @@ import { lifecycle } from './tests/lifecycle.mjs';
 import { fix2Checks } from './tests/fix2.mjs';
 import { roundChecks } from './tests/round.mjs';
 import { acceptance, builtAborts, durableStore, seeds, tableFaults } from './tests/browser.mjs';
-import { assertDeliveryReportComplete, assertMessagesRun, ownedCases } from './tests/messages.mjs';
+import { assertDeliveryReportComplete, assertMessagesRun, ownedCases, RUN_BY_A_GAME } from './tests/messages.mjs';
 import { Steps, limits, deadlineSeeds } from './tests/steps.mjs';
 import { serve, servedFile } from './build.mjs';
 import { heardChecks } from './tests/heard.mjs';
@@ -130,7 +130,7 @@ const outcome = await owner.run(async () => {
     const looks = await steps.group(`${label}.looks`, () => ownedCases({ page: looksPage, origin: `${origin}/looks` }, messages, 'looks'));
     const commands = await steps.group(`${label}.development`, () => ownedCases({ browser: looksBrowser, origin: `${origin}/looks` }, messages, 'development'));
     await looksPage.close(); await steps.close(`${label}.looks`);
-    assertMessagesRun(messages, { '': Object.keys(result.messages), sound: Object.keys(sound.record.messages ?? {}), bridge: Object.keys(bridge), looks: Object.keys(looks), development: Object.keys(commands) });
+    assertMessagesRun(messages, { '': Object.keys(result.messages), sound: Object.keys(sound.record.messages ?? {}), bridge: Object.keys(bridge), looks: Object.keys(looks), development: Object.keys(commands) }, Object.keys(RUN_BY_A_GAME));
     const heard = JSON.parse(await readFile(join(directory, 'sounding', 'bytes.json'), 'utf8'));
     const soundBytes = { files: heard.files, total: heard.total, adds: { raw: heard.total.raw - bytes.total.raw, gzip: heard.total.gzip - bytes.total.gzip, brotli: heard.total.brotli - bytes.total.brotli }, mixer: heard.mixer };
     return { result, start, fixes, round, visibility, bytes, version, sound: { ...sound.record, bytes: soundBytes }, elapsedMs: Math.round(performance.now() - begin) };

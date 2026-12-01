@@ -1,0 +1,14 @@
+prepare = "cargo build -p exact-cli --bins && cargo test -p exact-session --no-run"
+check = "EXACT_SESSION_TEST_PREBUILT=1 cargo test -p exact-session --lib -- --ignored --exact origin_tests::closed::exact_close_after_sequence_a_fails_with_the_finding"
+
+builds = "Preparation compiles shared artifacts or selects generated inputs consumed by this check."
+
+exclusive = ["build-directory"]
+
+gate = false
+
+package = "exact-session"
+
+paths = ["session/src/origin.rs", "session/src/origin_tests", "session/src/cli.rs", "session/src/lib.rs", "session/api", "cli/tables/operations.toml"]
+
+reason = "An origin app's close through the built exact, its end waiting the real ten seconds for a post the test holds: the verdict fails and the finding says one edit had no answer within 10 s. The blocking closed checks run the same walk with a 200 ms wait."

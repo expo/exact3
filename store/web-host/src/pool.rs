@@ -3,7 +3,7 @@ use exact_store_api::{Epoch, Refusal};
 use exact_store_files::{
     FileInventory, FileLayer, FileNumber, FileRequests, Refusal as FileRefusal,
 };
-use exact_store_web::{Host, OpenFailure, Requests, WebDirectory, WebStore};
+use exact_store_web::{Host, LeasePolicy, OpenFailure, Requests, WebDirectory, WebStore};
 use std::{cell::RefCell, path::Path, rc::Rc, vec::Vec};
 
 pub(crate) const UNIT: usize = 4096;
@@ -347,13 +347,13 @@ impl<F: FileLayer> Pool<F> {
 
     /// An open: the inventory, the reserved first log, the store's open, then `steps` steps
     /// of its requests. The last answer is whether it found no store and began one.
-    pub(crate) fn open<H: Host<Files = Self> + 'static>(
+    pub(crate) fn open<H: Host<Files = Self> + 'static, L: LeasePolicy>(
         &self,
-        dir: &WebDirectory<H>,
+        dir: &WebDirectory<H, L>,
         files: usize,
         epoch: Epoch,
         steps: usize,
-    ) -> Result<Opened<Self>, OpenFailure> {
+    ) -> Result<Opened<Self, L::Guard>, OpenFailure> {
         self.scan(files)?;
         // The manifests are read once: the worker holds both slots through the open.
         let read = dir.read_manifests(Path::new(""))?;
@@ -404,9 +404,9 @@ impl<F: FileLayer> Pool<F> {
     }
 
     /// A destroy takes back every numbered file once the empty manifest is flushed.
-    pub(crate) fn destroy<H: Host<Files = Self>>(
+    pub(crate) fn destroy<H: Host<Files = Self>, L: LeasePolicy>(
         &self,
-        dir: &WebDirectory<H>,
+        dir: &WebDirectory<H, L>,
         files: usize,
     ) -> Result<Result<bool, Refusal>, Refusal> {
         self.scan(files)?;
@@ -416,7 +416,7 @@ impl<F: FileLayer> Pool<F> {
     }
 }
 
-type Opened<F> = (WebStore<F>, Result<bool, Refusal>, bool);
+type Opened<F, L> = (WebStore<F, L>, Result<bool, Refusal>, bool);
 
 /// Finished files to take back and needed files to hand out.
 pub(crate) struct Asked<'a>(pub &'a [FileNumber], pub &'a [FileNumber]);

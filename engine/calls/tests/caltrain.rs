@@ -375,7 +375,8 @@ fn without_calls_caltrain_is_refused_at_open() {
     let links = Interim::required_links(&plan).unwrap();
     let mut e = Interim::from_plan(&plan, 1, Box::new(Fixed), DEFAULT_VIEWPORT, links).unwrap();
     let refused = e.open("/").unwrap_err();
-    assert_eq!(refused.detail, "CommitRefused");
+    let why = r#"Data { resource: "location", error: UnknownSource("defaultLocation") }"#;
+    assert_eq!(refused.detail, format!("CommitRefused: {why}"));
 }
 
 #[test]

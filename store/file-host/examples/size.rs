@@ -1,18 +1,6 @@
 #![forbid(unsafe_code)]
-#![cfg_attr(feature = "system-size", allow(dead_code))]
 
-#[cfg(all(unix, feature = "system-size"))]
-#[path = "../../sqlite/src/native.rs"]
-mod system;
-
-#[cfg(all(
-    unix,
-    any(
-        feature = "file-size",
-        feature = "sqlite-size",
-        feature = "system-size"
-    )
-))]
+#[cfg(all(unix, any(feature = "file-size", feature = "sqlite-size")))]
 fn exercise(directory: impl exact_store_api::StoreDirectory, path: &std::path::Path) {
     use exact_store_api::{Batch, Durability, Operation, Store};
 
@@ -49,19 +37,11 @@ fn main() {
         std::path::Path::new(&path.unwrap()),
     );
     #[cfg(all(unix, feature = "sqlite-size", not(feature = "file-size")))]
-    exercise(
-        exact_store_sqlite::SqliteDirectory,
-        std::path::Path::new(&path.unwrap()),
-    );
-    #[cfg(all(
-        unix,
-        feature = "system-size",
-        not(any(feature = "file-size", feature = "sqlite-size"))
-    ))]
     {
+        #[cfg(feature = "system-size")]
         println!("SQLite {}", rusqlite::version());
         exercise(
-            system::SqliteDirectory,
+            exact_store_sqlite::SqliteDirectory,
             std::path::Path::new(&path.unwrap()),
         );
     }

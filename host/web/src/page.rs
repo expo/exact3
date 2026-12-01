@@ -128,19 +128,27 @@ impl Document {
     }
 }
 
-/// The first navigation root's selected route heading, as `navigation.js`'s `routeTitle` reads it.
+/// The first navigation root's selected route heading, as `navigation.js`'s `routeTitle` reads it:
+/// the heading the page shows in the route's first `header`, none where that header is a
+/// `popover` (the top layer's) or is not shown.
 pub fn route_title(src: &impl Source, roots: &[ViewId]) -> Option<String> {
-    let descendants = |roots: &[ViewId], predicate: &dyn Fn(ViewId) -> bool| {
-        let mut pending: Vec<_> = roots.iter().rev().copied().collect();
-        while let Some(id) = pending.pop() {
-            if predicate(id) {
-                return Some(id);
+    use exact_kernel::Visibility;
+    let seen = |id, inherited| super::bars::visibility(src, id, inherited);
+    // The first node in preorder under `roots` that `keep` keeps, and its effective
+    // `visibility`, from `inherited`.
+    let descendants = |roots: &[ViewId], inherited, keep: &dyn Fn(ViewId, Visibility) -> bool| {
+        let mut pending: Vec<_> = (roots.iter().rev())
+            .map(|&id| (id, seen(id, inherited)))
+            .collect();
+        while let Some((id, shown)) = pending.pop() {
+            if keep(id, shown) {
+                return Some((id, shown));
             }
-            pending.extend(src.children(id).iter().rev());
+            pending.extend(src.children(id).iter().rev().map(|&c| (c, seen(c, shown))));
         }
         None
     };
-    let nav = descendants(roots, &|id| {
+    let (nav, shown) = descendants(roots, Visibility::Visible, &|id, _| {
         src.facts(id)
             .is_some_and(|n| n.props.str(PropId::NavigationBack).is_some())
     })?;
@@ -158,18 +166,24 @@ pub fn route_title(src: &impl Source, roots: &[ViewId]) -> Option<String> {
         src.facts(id)
             .is_some_and(|n| n.props.str(PropId::NavigationKey) == Some(key))
     })?;
+    let shown = seen(route, shown);
     let header = src.children(route).iter().copied().find(|&id| {
         src.facts(id)
             .is_some_and(|n| super::tag_of(&n, false) == "header")
     })?;
-    let heading = descendants(&src.children(header), &|id| {
-        src.facts(id).is_some_and(|n| {
-            n.props.str(PropId::AccessibilityRole) == Some("heading")
-                || matches!(
-                    super::tag_of(&n, false),
-                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
-                )
-        })
+    let shown = seen(header, shown);
+    if shown != Visibility::Visible || src.facts(header)?.props.get(PropId::Popover).is_some() {
+        return None;
+    }
+    let (heading, _) = descendants(&src.children(header), shown, &|id, shown| {
+        shown == Visibility::Visible
+            && src.facts(id).is_some_and(|n| {
+                n.props.str(PropId::AccessibilityRole) == Some("heading")
+                    || matches!(
+                        super::tag_of(&n, false),
+                        "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                    )
+            })
     })?;
     let mut text = String::new();
     let mut pending = vec![heading];

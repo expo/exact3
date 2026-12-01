@@ -42,9 +42,15 @@ pub fn check(c: &Census) {
     let target = GameTarget::Vulkan(super::validator());
     let ledger = requests(c);
     let mut table = String::new();
+    let mut seals = BTreeSet::new();
     for (&game, requests) in &ledger {
         let bundle = bake_game(&ledger, game, &target).unwrap();
         let entries = decode_vulkan_manifest(&bundle).unwrap();
+        seals.extend(
+            entries
+                .iter()
+                .map(|e| crate::corpus::hex(&e.manifest_sha256)),
+        );
         let expected = pairs(requests);
         let actual = entries
             .iter()
@@ -86,6 +92,8 @@ pub fn check(c: &Census) {
     }
 
     crate::checked_file("bundles.tsv", &table).unwrap();
+    let seals = seals.into_iter().collect::<Vec<_>>().join("\n") + "\n";
+    crate::checked_file("../vulkan/baked-shaders.txt", &seals).unwrap();
 }
 
 /// Compiles and verifies every game's Metal libraries, which needs Xcode's compiler, and

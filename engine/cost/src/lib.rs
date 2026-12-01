@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 #[cfg(test)]
 use std::time::Instant;
 
-struct Font;
+/// The cost fixtures' host font, shared by both engine drives.
+pub struct Font;
 impl Platform for Font {
     fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
         let natural = text.chars().count() as f32 * size * 0.5;
@@ -22,6 +23,18 @@ impl Platform for Font {
         }
     }
 }
+impl exact_scene::text::StyledPlatform for Font {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let width = match r.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        Platform::measure(self, &text, r.runs[0].style.font_size, width)
+    }
+}
+
 mod counter;
 pub use counter::{measured, Cost};
 #[derive(Clone, Default)]

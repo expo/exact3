@@ -1,8 +1,0 @@
-check = "cargo test --locked --release -p exact-js-conformance --test fuel_sweep --test sdk_matrix every_operation -- --include-ignored --nocapture"
-
-gate = false
-
-package = "exact-js-conformance"
-paths = ["js"]
-
-reason = "Run every named built-in identity, in two argument forms, and every operator with a long string, a long array, a large dictionary and a Map and a Set with long string keys at 8 KiB and 64 KiB, each in a fork of one realm per size; refuse a row whose time grows fourfold while its fuel grows less than twofold."

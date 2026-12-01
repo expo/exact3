@@ -99,7 +99,7 @@ impl<V, B, D> Default for Bindings<V, B, D> {
 /// costs one path however many other bindings read it.
 pub struct Candidate<V> {
     pub changes: BTreeMap<usize, V>,
-    dependencies: Vec<(usize, BTreeSet<usize>)>,
+    dependencies: BTreeMap<usize, BTreeSet<usize>>,
     /// For each source whose readers change, the set to install.
     readers: BTreeMap<usize, Readers>,
     /// Reader entries this candidate has staged, counted in development builds.
@@ -112,7 +112,7 @@ impl<V> Default for Candidate<V> {
     fn default() -> Self {
         Self {
             changes: BTreeMap::new(),
-            dependencies: Vec::new(),
+            dependencies: BTreeMap::new(),
             readers: BTreeMap::new(),
             #[cfg(debug_assertions)]
             staged: 0,
@@ -181,7 +181,16 @@ impl<V> Candidate<V> {
                 self.staged += 1;
             }
         }
-        self.dependencies.push((index, reads));
+        self.dependencies.insert(index, reads);
+    }
+    pub fn reads<'a, B, D>(
+        &'a self,
+        graph: &'a Bindings<V, B, D>,
+        binding: usize,
+    ) -> &'a BTreeSet<usize> {
+        self.dependencies
+            .get(&binding)
+            .unwrap_or(&graph.bindings[binding].reads)
     }
     /// Reader entries staged so far; zero in release builds.
     pub fn staged(&self) -> usize {

@@ -22,14 +22,24 @@ pub(super) fn rate_bound(world: &str) -> Option<u32> {
 pub(super) fn pinned(world: &str) -> Option<Difference> {
     let (tick, reason, fields): (_, _, &[_]) = match world {
         "generated-9" => (
-            3,
-            "the capsule end adds a point on the face",
-            &[
-                ("save", "f0d43ee99178de05", "89dc2ee962acf204"),
-                ("points", "41", "42"),
-                ("scalar_visits", "436", "440"),
-                ("constraint_rows", "124", "127"),
-            ],
+            0,
+            "the loaded normal balances its held impulse on the first step",
+            &[("save", "3ebcb5a4afa22c21", "c14efb505ff330a9")],
+        ),
+        "generated-121" => (
+            0,
+            "the resting contact carries its held normal impulse into the first step",
+            &[("save", "705555dd563b0fae", "03f5efbe87f4193e")],
+        ),
+        "generated-184" => (
+            0,
+            "the resting normal admits the bias balanced by the saved support",
+            &[("save", "3349c542235aeadf", "2272328c98f299da")],
+        ),
+        "generated-228" => (
+            1,
+            "the second step reaches a loaded contact inside the resting speed threshold",
+            &[("save", "79c8a03fc2f4e93d", "076ac92edffeed16")],
         ),
         "generated-151" | "generated-190" | "generated-211"
         | "generated-559" => (

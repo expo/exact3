@@ -1,8 +1,0 @@
-check = "cargo test --locked -p exact-js-vm --lib work::tests -- --nocapture"
-
-gate = false
-
-package = "exact-js-vm"
-paths = ["js/vm", "js/vm-api", "js/builtins/core"]
-
-reason = "Count work, fuel and unpaid work at two sizes through registered bytecode and built-in fixtures. Exercise the exhausted budget and late debit seeds."

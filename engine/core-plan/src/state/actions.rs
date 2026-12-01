@@ -1,7 +1,7 @@
 //! Evaluate an action against the committed snapshot and stage its intents together.
 use super::*;
 
-impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
+impl<const DATA: bool, const SELECT: u16> Session<'_, DATA, SELECT> {
     pub fn action(&mut self, id: ActionsId, params: &[Value]) -> Result<(), ActionError> {
         self.invoke(id, params, Context::default(), |_, _| Ok(()))
             .map(drop)

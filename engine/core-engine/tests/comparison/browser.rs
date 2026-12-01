@@ -164,42 +164,49 @@ fn core_holds(found: f64, want: f64) -> bool {
     (found - want).abs() < UNIT / 2.
 }
 
-/// Whether the current engine holds a recorded field: it computes in binary32 and is
-/// given the unit.
+/// Compare the recording's layout grid point with the current engine's measurement.
 fn current_holds(found: f64, want: f64) -> bool {
-    (found - want).abs() <= UNIT
+    let point = (want / UNIT).round() * UNIT;
+    found == want
+        || (core_holds(point, want)
+            && coordinate::coordinate(point, found) != coordinate::Class::Differs)
 }
 
-/// The first stated field a host's frames do not hold, or nothing.
+/// Each stated field the host does not hold at open.
 fn parts(recorded: &Recorded, found: &Frames, holds: fn(f64, f64) -> bool) -> Option<String> {
+    let mut details = Vec::new();
     for (id, edges) in recorded {
         let Some(frame) = found.get(id) else {
-            return Some(format!("#{id} is absent"));
+            details.push(format!("#{id} is absent"));
+            continue;
         };
         for (i, field) in FIELDS.iter().enumerate() {
             if let Some(want) = edges[i].filter(|&want| !holds(frame[i], want)) {
-                return Some(format!("#{id} {field} {} for {want}", frame[i]));
+                details.push(format!("#{id} {field} {} for {want}", frame[i]));
             }
         }
     }
-    None
+    (!details.is_empty()).then(|| details.join(" | "))
 }
 
-/// The first field of a recorded node the two engines are apart on by C10's rule,
+/// Every field of a recorded node the two engines are apart on by C10's rule,
 /// stated or not.
 fn apart(recorded: &Recorded, core: &Frames, current: &Frames) -> Option<String> {
+    let mut details = Vec::new();
     for (id, _) in recorded {
         let (Some(a), Some(b)) = (core.get(id), current.get(id)) else {
-            return (core.contains_key(id) != current.contains_key(id))
-                .then(|| format!("#{id} is in one scene"));
+            if core.contains_key(id) != current.contains_key(id) {
+                details.push(format!("#{id} is in one scene"));
+            }
+            continue;
         };
         for (i, field) in FIELDS.iter().enumerate() {
             if coordinate::coordinate(a[i], b[i]) == coordinate::Class::Differs {
-                return Some(format!("#{id} {field} core {} current {}", a[i], b[i]));
+                details.push(format!("#{id} {field} core {} current {}", a[i], b[i]));
             }
         }
     }
-    None
+    (!details.is_empty()).then(|| details.join(" | "))
 }
 
 /// The class of one run case, its stated fields of all its fields, and what parts it
@@ -207,15 +214,13 @@ fn apart(recorded: &Recorded, core: &Frames, current: &Frames) -> Option<String>
 fn class(recorded: &Recorded, core: &Frames, current: &Frames) -> (&'static str, String, String) {
     let stated = recorded.iter().flat_map(|r| r.1).flatten().count();
     let fields = format!("{stated}/{}", recorded.len() * 4);
-    if stated == 0 {
-        return ("unstated", fields, "the recording states no field".into());
-    }
     let (a, b) = (
         parts(recorded, core, core_holds),
         parts(recorded, current, current_holds),
     );
     let engines = apart(recorded, core, current);
     let class = match (&a, &b) {
+        _ if stated == 0 => "unstated",
         (None, None) if stated == recorded.len() * 4 => "equal",
         (None, None) => "partial",
         (None, Some(_)) => "core",
@@ -224,12 +229,11 @@ fn class(recorded: &Recorded, core: &Frames, current: &Frames) -> (&'static str,
         (Some(_), Some(_)) => "both",
     };
     let detail = [
-        a.map(|d| format!("core {d}")),
-        b.map(|d| format!("current {d}")),
+        (stated == 0).then(|| "the recording states no field".into()),
+        a.map(|d| format!("open core {d}")),
+        b.map(|d| format!("open current {d}")),
         // What the engines hold where the recording says nothing is stated, not judged.
-        engines
-            .filter(|_| class == "partial")
-            .map(|d| format!("the engines part: {d}")),
+        engines.map(|d| format!("open the engines part: {d}")),
     ];
     let detail = detail.into_iter().flatten().collect::<Vec<_>>();
     (class, fields, detail.join("; "))
@@ -303,18 +307,6 @@ fn table() -> String {
     out
 }
 
-/// The first line at which the table and its ledger part, or nothing.
-fn parted(table: &str, ledger: &str) -> Option<String> {
-    let mut lines = table.lines().zip(ledger.lines());
-    let first = lines.find(|(a, b)| a != b);
-    first
-        .map(|(a, b)| format!("now {a:?}, ledger {b:?}"))
-        .or_else(|| {
-            let (now, was) = (table.lines().count(), ledger.lines().count());
-            (now != was).then(|| format!("{now} cases, ledger {was}"))
-        })
-}
-
 #[test]
 fn recorded_browser_cases_class_as_their_ledger_says() {
     // Admission, and so the classes, differ by catalogue; the ledger is the default one's.
@@ -340,8 +332,7 @@ fn recorded_browser_cases_class_as_their_ledger_says() {
         table.lines().count()
     );
     assert_eq!(table.lines().count(), cases().count());
-    let ledger = include_str!("../browser.tsv");
-    assert_eq!(parted(&table, ledger), None);
+    super::ledger::check_ledger(&table, include_str!("../browser.tsv")).unwrap();
 }
 
 /// The recording a work-list row rests on, as `file/case#node.field`: it must run, state
@@ -400,8 +391,8 @@ pub fn classes(list: &str) -> Vec<String> {
     let mut failures = vec![];
     for line in list.lines().skip(1) {
         let row: Vec<&str> = line.split('\t').collect();
-        let &[table, case, family, _, class, evidence, _] = &row[..] else {
-            failures.push(format!("{line}: seven columns"));
+        let &[table, case, family, _, class, evidence, _, _] = &row[..] else {
+            failures.push(format!("{line}: eight columns"));
             continue;
         };
         let summed = family.ends_with(coordinate::SUMMED);
@@ -448,7 +439,8 @@ fn a_frame_off_its_recording_an_unstated_field_and_a_moved_class_are_refused() {
     let frame = |x: f64| Frames::from([(2, [x, 0., 7., 20.])]);
     let of = |r: &Recorded, a: f64, b: f64| class(r, &frame(a), &frame(b)).0;
     assert_eq!(of(&whole, 10., 10.), "equal");
-    assert_eq!(of(&whole, 10., 10. + UNIT), "equal");
+    assert_eq!(of(&whole, 10., 10. + UNIT / 2.), "equal");
+    assert_eq!(of(&whole, 10., 10. + UNIT), "core");
     assert_eq!(of(&whole, 10. + UNIT, 10.), "current");
     assert_eq!(of(&whole, 10., 10. + 2. * UNIT), "core");
     assert_eq!(of(&whole, 11., 11.), "both");
@@ -465,9 +457,10 @@ fn a_frame_off_its_recording_an_unstated_field_and_a_moved_class_are_refused() {
     assert_eq!(of(&part, 11., 10.), "current");
     let none: Recorded = vec![(2, [None; 4])];
     assert_eq!(of(&none, 10., 10.), "unstated");
-    assert_eq!(parted("a\tequal\t\n", "a\tequal\t\n"), None);
-    assert!(parted("a\tcurrent\t\n", "a\tequal\t\n").is_some());
-    assert!(parted("a\tequal\t\n", "a\tequal\t\nb\tequal\t\n").is_some());
+    let check = super::ledger::check_ledger;
+    assert_eq!(check("a\tequal\t\n", "a\tequal\t\n"), Ok(()));
+    assert!(check("a\tcurrent\t\n", "a\tequal\t\n").is_err());
+    assert!(check("a\tequal\t\n", "a\tequal\t\nb\tequal\t\n").is_err());
 }
 
 /// Seeds: a work-list row classed `core` fails where it names no recording, a recording
@@ -476,7 +469,7 @@ fn a_frame_off_its_recording_an_unstated_field_and_a_moved_class_are_refused() {
 #[test]
 fn a_work_list_class_that_rests_on_nothing_is_refused() {
     let row = |table: &str, case: &str, family: &str, class: &str, evidence: &str| {
-        let list = format!("header\n{table}\t{case}\t{family}\t1\t{class}\t{evidence}\tnote\n");
+        let list = format!("header\n{table}\t{case}\t{family}\t1\t{class}\t{evidence}\tnote\t-\n");
         classes(&list)
     };
     let width = "node N width: core N, interim N";

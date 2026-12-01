@@ -158,3 +158,45 @@ component App
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
 }, 300_000);
+
+test('the arrival document waits for the response that supplies its checkpoint', async () => {
+  const { pageServer } = await import('./render.mjs');
+  const root = resolve(import.meta.dir, '../..');
+  const app = mkdtempSync(resolve(root, 'target/arrival-page-'));
+  const dist = resolve(app, 'dist');
+  let waiting;
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/inventory') return Response.json({ rows: [] });
+    if (path !== '/arrival/7' || !waiting) return new Response(null, { status: 404 });
+    waiting.started.resolve();
+    return waiting.answer.promise;
+  } });
+  try {
+    const source = resolve(root, 'apps/web-fixture/delivery-turn/startup');
+    writeFileSync(resolve(app, 'app.json'), readFileSync(resolve(source, 'app.json')));
+    writeFileSync(resolve(app, 'app.contract'), readFileSync(resolve(source, 'app.contract'), 'utf8')
+      .replaceAll('https://delivery.example', server.url.origin));
+    const build = Bun.spawn([process.execPath, '--no-install', 'host/web-js/build.mjs', app, '--out', dist, '--render', 'js'],
+      { cwd: root, stdout: 'ignore', stderr: 'inherit' });
+    expect(await build.exited).toBe(0);
+    const page = pageServer(dist);
+    for (const status of [200, 503]) {
+      waiting = { started: Promise.withResolvers(), answer: Promise.withResolvers() };
+      let published = false;
+      const response = page('/arrivals/7', () => undefined).then(value => { published = true; return value; });
+      await waiting.started.promise;
+      await Bun.sleep(0);
+      expect(published).toBe(false);
+      waiting.answer.resolve(Response.json({ rows: [{ id: 7, label: 'Arrival answer' }] }, { status }));
+      const result = await response;
+      expect(result.status).toBe(200);
+      const html = Buffer.from(result.body).toString();
+      expect(html.includes('Arrival answer')).toBe(status === 200);
+      expect(html.includes('data-testid="row-7"')).toBe(status === 200);
+    }
+  } finally {
+    server.stop(true);
+    rmSync(app, { recursive: true, force: true });
+  }
+}, 60000);

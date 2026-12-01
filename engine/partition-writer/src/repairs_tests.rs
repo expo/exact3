@@ -85,8 +85,10 @@ fn opened<B: Backing>(writer: &mut Raw<B>) -> OriginHead {
 
 fn refused(reply: &CollectionReply) -> Option<OriginRefusal> {
     match reply {
-        CollectionReply::Opened(Err(why)) | CollectionReply::Read(Err(why)) => Some(*why),
-        CollectionReply::Edited(EditDelivery::Answer(EditReply::Refused { why, .. })) => Some(*why),
+        CollectionReply::Opened(Err(why)) | CollectionReply::Read(Err(why)) => Some(why.clone()),
+        CollectionReply::Edited(EditDelivery::Answer(EditReply::Refused { why, .. })) => {
+            Some(why.clone())
+        }
         _ => None,
     }
 }

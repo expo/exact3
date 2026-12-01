@@ -9,7 +9,7 @@ use exact_scene::{ClipRect, Font, Item, Kind, Node, Tables, Text, TextColour, Te
 #[cfg(not(exact_native))]
 mod structure;
 
-pub(super) struct Sites<'p, const SELECT: u8> {
+pub(super) struct Sites<'p, const SELECT: u16> {
     authored: Vec<(Kind, Site<'p>)>,
     clips: Option<exact_core_plan::ClipUnit>,
     columns: Option<&'static exact_core_plan::ColumnLink>,
@@ -77,7 +77,7 @@ pub(super) fn properties(
     Ok(props)
 }
 
-impl<'p, const SELECT: u8> Sites<'p, SELECT> {
+impl<'p, const SELECT: u16> Sites<'p, SELECT> {
     pub fn new(
         plan: &'p Plan,
         _uses: &exact_core_plan::Counts,
@@ -156,6 +156,16 @@ impl<'p, const SELECT: u8> Sites<'p, SELECT> {
     ) -> Option<(Kind, Site<'p>)> {
         self.authored.get(id.slot as usize).copied().or_else(|| {
             let declared = exact_plan::NodesId(core.declaration(id)?);
+            if SELECT & exact_core_plan::LISTS != 0 && declared.0 == exact_core_plan::lists::VIEW {
+                return Some((
+                    Kind::Box,
+                    Site {
+                        declaration: declared.0,
+                        node_type: NodeType::View as u8,
+                        ..Site::default()
+                    },
+                ));
+            }
             Self::kind(
                 Site::with_styles(self.plan, declared, None, self.clips),
                 None,
@@ -485,7 +495,11 @@ impl<'p, const SELECT: u8> Sites<'p, SELECT> {
         }
         let item = Node::new(
             node,
-            host.generation,
+            if SELECT & exact_core_plan::LISTS != 0 {
+                core.list_generation(row.id).unwrap_or(host.generation)
+            } else {
+                host.generation
+            },
             kind as u32,
             flags,
             x,
@@ -793,7 +807,7 @@ fn remove_rows(sides: &mut exact_scene::Sides, node: u32) {
     exact_scene::each_side(&mut Remove(sides, u64::from(node)));
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,

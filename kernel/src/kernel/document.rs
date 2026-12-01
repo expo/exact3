@@ -51,6 +51,9 @@ impl RollbackSlot {
 pub(crate) struct StagedCommit {
     pub(crate) commit: txn::DocumentCommit,
     rollback: RollbackSlot,
+    /// The heights the host presented before the commit, which an abort gives back to the
+    /// layout it rebuilds, as a one-phase refusal leaves them.
+    presented: Vec<crate::PresentedHeight>,
 }
 
 impl StagedCommit {
@@ -58,6 +61,7 @@ impl StagedCommit {
         Self {
             commit: txn::DocumentCommit::new(batch, root_id, epoch),
             rollback: RollbackSlot::default(),
+            presented: Vec::new(),
         }
     }
 }
@@ -69,6 +73,9 @@ impl StagedCommit {
 pub(crate) trait Stage: std::fmt::Debug {
     fn staged(&mut self) -> &mut StagedCommit;
     fn into_staged(self: Box<Self>) -> StagedCommit;
+    /// The tree as it stood before the commit's first phase that wrote, where one has.
+    #[cfg(exact_native)]
+    fn before(&self) -> Option<&NodeArena>;
 }
 
 impl Stage for StagedCommit {
@@ -78,6 +85,11 @@ impl Stage for StagedCommit {
 
     fn into_staged(self: Box<Self>) -> StagedCommit {
         *self
+    }
+
+    #[cfg(exact_native)]
+    fn before(&self) -> Option<&NodeArena> {
+        self.rollback.captured.as_deref().map(|c| &c.arena)
     }
 }
 
@@ -182,16 +194,20 @@ impl Kernel {
         if !self.detached {
             staged.rollback.begin(&self.awaiting);
         }
+        staged.presented = (self.layout.as_deref())
+            .and_then(LayoutMirror::tree_ref)
+            .map_or_else(Vec::new, |tree| tree.height_samples(self.epoch));
         if let Err(err) = self.apply_document_phase(ops, language, &mut staged) {
-            self.restore_document(&mut staged.rollback);
+            self.restore_document(&mut staged.rollback, &staged.presented);
             return Err(err);
         }
         self.document_commit = Some(staged);
         Ok(())
     }
 
-    /// Put back what `rollback` holds: the awaiting set, and the tree if a phase wrote.
-    fn restore_document(&mut self, rollback: &mut RollbackSlot) {
+    /// Put back what `rollback` holds: the awaiting set, and the tree if a phase wrote, its
+    /// layout rebuilt with the heights the host had `presented`.
+    fn restore_document(&mut self, rollback: &mut RollbackSlot, presented: &[PresentedHeight]) {
         let (awaiting, rollback) = rollback.take_all();
         if let Some(awaiting) = awaiting {
             self.awaiting = awaiting;
@@ -201,6 +217,9 @@ impl Kernel {
             self.selectors = rollback.selectors;
             if self.layout.is_some() {
                 self.layout = Some(Box::new(LayoutTree::rebuild(&mut self.arena)));
+                if !presented.is_empty() {
+                    engine(&mut self.layout).present_heights(&self.arena, presented);
+                }
             }
             self.wide_changed();
         }
@@ -214,7 +233,7 @@ impl Kernel {
             return false;
         };
         let mut staged = staged.into_staged();
-        self.restore_document(&mut staged.rollback);
+        self.restore_document(&mut staged.rollback, &staged.presented);
         true
     }
 

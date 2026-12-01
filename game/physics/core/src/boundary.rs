@@ -406,8 +406,7 @@ impl ColdNeighbors {
             listed = self.ids.len();
             self.ids
                 .retain(|&i| i > pair.low.index && i <= end && keep(i));
-            sort(&mut self.ids);
-            self.ids.dedup();
+            sort_unique(&mut self.ids);
             self.source = Some(pair.low);
         }
         let at = self.ids.partition_point(|&i| i < pair.high.index);

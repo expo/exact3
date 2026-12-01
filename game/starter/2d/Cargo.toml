@@ -1,0 +1,20 @@
+[package]
+name = "exact-game-starter-2d"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+exact-game-2d.workspace = true
+exact-game-core.workspace = true
+exact-game-render-core.workspace = true
+exact-game-web.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+exact-game-native.workspace = true
+
+[dev-dependencies]
+exact-game-scenario.workspace = true

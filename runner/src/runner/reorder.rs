@@ -360,7 +360,7 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<T, RunnerError> {
         let local_turn = self.turn.is_none();
         if local_turn {
-            self.turn = Some(self.spare_turn.take().unwrap_or_default());
+            self.turn = Some(self.open_turn());
         }
         let prior_batch = self.batch;
         let saved_owner = self.reorder_owner;

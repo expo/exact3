@@ -1,5 +1,7 @@
 //! The product screen's roles and states, read through UIKit's accessibility on a simulator,
 //! equal a hand-built UIKit screen of the same content before and after each state change.
+#[path = "accessibility/duplicate.rs"]
+mod duplicate;
 #[path = "hourly/mod.rs"]
 mod hourly;
 #[path = "accessibility/status.rs"]

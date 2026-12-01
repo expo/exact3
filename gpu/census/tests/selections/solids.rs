@@ -1,5 +1,5 @@
-//! The lit producer's family: its cascades, lamps, panes, every set of model
-//! picture pools a catalogue gives, animated models with and without sockets, its
+//! The lit producer's family: its cascades, lamps, panes, an attached
+//! model catalogue, animated models with and without sockets, its
 //! shadows' side, and every fault and lamp seed a development build plants.
 use super::drive::{Groups, case, generate};
 #[cfg(debug_assertions)]
@@ -8,7 +8,7 @@ use exact_game_3d::{ModelAssets, Shadows, Shape, Solids, SolidsFault};
 use exact_game_asset::model_picture::CLASSES;
 use exact_game_asset::{Cells, Entry, Kind, Place, Sampling, Shelf, catalogue};
 
-pub const FAULTS: [SolidsFault; 45] = {
+pub const FAULTS: [SolidsFault; 47] = {
     use SolidsFault::*;
     [
         RewriteEachSync,
@@ -56,6 +56,8 @@ pub const FAULTS: [SolidsFault; 45] = {
         MetalUnread,
         StandInOnSpot,
         EmptyBatches,
+        GlowPhaseIgnored,
+        GlowTickLow,
     ]
 };
 
@@ -109,7 +111,9 @@ fn every_fault(f: SolidsFault) -> bool {
             | SolidsFault::StoodWithoutStandIn
             | SolidsFault::MetalUnread
             | SolidsFault::StandInOnSpot
-            | SolidsFault::EmptyBatches => false,
+            | SolidsFault::EmptyBatches
+            | SolidsFault::GlowPhaseIgnored
+            | SolidsFault::GlowTickLow => false,
         }
 }
 
@@ -137,14 +141,6 @@ fn every_lamp_seed(f: ClusterFault) {
         EveryFrame | Instances | TickPose | NoFalloff | NoCone | IntensitySquared
         | AdmitEveryFrame => (),
     }
-}
-
-/// The model picture pools, each class bordered and then unbordered.
-fn pools() -> Vec<(u32, u32)> {
-    [1, 0]
-        .into_iter()
-        .flat_map(|border| CLASSES.map(|side| (side, border)))
-        .collect()
 }
 
 /// The arm model the engine's animation checks draw, as its catalogue row.
@@ -181,10 +177,19 @@ fn arm() -> Entry {
     }
 }
 
-/// A catalogue with one model and the pools `mask` chooses.
-fn assets(mask: usize) -> Option<ModelAssets> {
+/// A catalogue with the arm model.
+fn assets() -> ModelAssets {
+    assets_with(0)
+}
+
+/// A catalogue with the arm model and the picture pools `mask` chooses: each size
+/// class bordered (the colour pools) and then unbordered (the data pools).
+fn assets_with(mask: usize) -> ModelAssets {
     let mut entries = vec![arm()];
-    for (i, (side, border)) in pools().into_iter().enumerate() {
+    let pools = [1, 0]
+        .into_iter()
+        .flat_map(|border| CLASSES.map(|side| (side, border)));
+    for (i, (side, border)) in pools.enumerate() {
         if mask & (1 << i) == 0 {
             continue;
         }
@@ -205,23 +210,36 @@ fn assets(mask: usize) -> Option<ModelAssets> {
         });
     }
     let bytes = catalogue::write(256, [0; 2], &entries, &[]);
-    ModelAssets::new(Shelf::default(), &bytes).ok()
+    ModelAssets::new(Shelf::default(), &bytes).expect("a catalogue")
 }
 
-/// The axes: cascades, lamps, panes, models (none, or a catalogue's pool set),
+/// The count of the solids producer's selections rests on this: what a catalogue's
+/// models record and write does not depend on which picture pools it has. A text
+/// that named its pools again would make each of the 64 sets a selection.
+#[test]
+fn a_catalogue_of_any_pools_records_one_selection_and_text() {
+    let observed = |mask: usize| {
+        let mut r = exact_game_render_core::Renderer::new(Default::default(), 1, 1);
+        r.record_selections().unwrap();
+        let mut s = Solids::new();
+        s.shape(Shape::plane(1., 1.));
+        s.models(assets_with(mask));
+        r.add(s);
+        let texts: Vec<String> = r.shaders().into_iter().map(|s| s.text).collect();
+        (r.selections(), texts)
+    };
+    let none = observed(0);
+    assert!(none.0.iter().all(Option::is_some) && !none.1.is_empty());
+    for mask in [0b1, 0b111, 0b111_000, 0b111_111] {
+        assert!(observed(mask) == none, "pools {mask:#08b}");
+    }
+}
+
+/// The axes: cascades, lamps, panes, models (with or without a catalogue),
 /// animation (none, palettes, or palettes with sockets), the shadows' side, the
-/// fault and the lamp seed.
-fn axes() -> [usize; 8] {
-    [
-        5,
-        2,
-        2,
-        1 + (1 << pools().len()),
-        3,
-        2,
-        1 + 45,
-        1 + LAMP_SEED_COUNT,
-    ]
+/// fault, the lamp seed, and glows.
+fn axes() -> [usize; 9] {
+    [5, 2, 2, 2, 3, 2, 1 + FAULTS.len(), 1 + LAMP_SEED_COUNT, 2]
 }
 
 pub fn family(groups: &mut Groups) {
@@ -243,6 +261,9 @@ pub fn family(groups: &mut Groups) {
             if p[2] == 1 {
                 s.panes();
             }
+            if p[8] == 1 {
+                s.glows();
+            }
             #[cfg(debug_assertions)]
             if p[6] > 0 {
                 s.inject(FAULTS[p[6] - 1]);
@@ -251,7 +272,7 @@ pub fn family(groups: &mut Groups) {
             if p[7] > 0 && !socketed {
                 s.cluster_seed(LAMP_SEEDS[p[7] - 1]);
             }
-            let models = (p[3] > 0).then(|| assets(p[3] - 1).expect("a catalogue"));
+            let models = (p[3] > 0).then(assets);
             match (models, p[4]) {
                 (Some(m), 1) => {
                     let (animated, _state) = s.animated_models(m, 1, 4).unwrap();

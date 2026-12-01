@@ -1,3 +1,5 @@
+#[path = "linking/origin_set.rs"]
+mod origin_set;
 #[path = "linking/reply.rs"]
 mod reply;
 #[path = "linking/request_settlement.rs"]
@@ -244,6 +246,17 @@ fn cargo_at(root: &Path, target: &Path, canvas: bool) -> Command {
         .env("CARGO_TARGET_DIR", target)
         .env_remove("RUSTFLAGS")
         .env("CARGO_ENCODED_RUSTFLAGS", flags);
+    cargo
+}
+
+/// [`cargo_at`] for a native product, as every shipped Apple product is built.
+fn cargo_native(root: &Path, target: &Path) -> Command {
+    let flags = format!("--remap-path-prefix={}=/build", target.display());
+    let mut cargo = cargo_at(root, target, false);
+    cargo.env(
+        "CARGO_ENCODED_RUSTFLAGS",
+        flags + "\x1f--cfg\x1fexact_native",
+    );
     cargo
 }
 
@@ -554,6 +567,29 @@ fn core_links_ship_no_optional_capability_or_development_symbols_and_all_seed_is
                     "the selected draw seed must fail the same check for {draw}: {linked:?}"
                 );
             }
+        }
+    }
+    // Built native, a product's host checks each commit's tree, and with no list it still
+    // links no staged commit; the seed is refused native too.
+    let native = tools::artifacts(
+        cargo_native(&root, &target.join("native"))
+            .args(build.get_args())
+            .args(
+                ["core-host", "notes-host", "navigation-host", "kept-host"]
+                    .map(example)
+                    .concat(),
+            ),
+    );
+    for product in rollback::PRODUCTS {
+        let Some(binary) = native.get(product.name) else {
+            continue;
+        };
+        let lists = rollback::has_a_list(&root, product.plans);
+        let verdict = rollback::check(product.name, lists, &demangled_symbols(binary));
+        println!("{} native: the staged commit {verdict:?}", product.name);
+        match product.seed {
+            true => assert!(verdict.is_err(), "the native seed must be refused"),
+            false => refused.extend(verdict.err().map(|e| format!("native {e}"))),
         }
     }
     assert!(refused.is_empty(), "{}", refused.join("\n"));

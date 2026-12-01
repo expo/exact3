@@ -4,7 +4,7 @@
 //! turned sun rewrites the lights' payload and refits the cascades, and no
 //! solid's record. Counts at 1,000 and 8,000 solids; no device.
 #![cfg(not(target_arch = "wasm32"))]
-mod scene;
+use crate::scene;
 
 use exact_game_3d::{Solids, SolidsFault};
 use exact_game_core::Settings;

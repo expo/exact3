@@ -4,13 +4,13 @@ use crate::{
     packet::{invalid, Packet},
     pool::{Pool, FILES, PIECE},
 };
-use exact_store_api::{Durability, Refusal, Store, StoreDirectory, Value};
-use exact_store_web::{Options, WebDirectory, WebStore};
+use exact_store_api::{Durability, Refusal, Store, Value};
+use exact_store_web::{Options, WebDirectory, WebStore, WorkerGrant};
 use std::num::NonZeroU64;
 
 type Files = Pool<WorkerFiles>;
-type Directory = WebDirectory<Files>;
-type Handle = WebStore<Files>;
+type Directory = WebDirectory<Files, WorkerGrant>;
+type Handle = WebStore<Files, ()>;
 const MAX_INPUT: usize = 64 * 1024 * 1024;
 
 pub struct Session {
@@ -55,14 +55,6 @@ impl Session {
             Refusal::NotAByteStore => 8,
             Refusal::UnsupportedFormat { version } => {
                 self.fields[0] = version.into();
-                9
-            }
-            Refusal::DifferentStoreKind { found } => {
-                self.fields[0] = match found {
-                    exact_store_api::StoreKind::NumberedFiles => 1,
-                    exact_store_api::StoreKind::NativeFileDirectory => 2,
-                    exact_store_api::StoreKind::Sqlite => 2,
-                };
                 9
             }
             Refusal::CannotRecover(reason) => self.explain(reason, 10),
@@ -119,7 +111,7 @@ session_exports! {
 local pub extern "C" fn session_new() -> Box<Session> {
     let pool = Pool::new(WorkerFiles, PIECE);
     Box::new(Session {
-        dir: Directory::new(pool.clone()),
+        dir: Directory::with_file_grant(pool.clone()),
         pool,
         store: None,
         served: Ok(false),
@@ -167,7 +159,7 @@ shared pub extern "C" fn options(
             backpressure_bytes,
             ..Options::default()
         };
-        session.dir = Directory::with_options(session.pool.clone(), options)?;
+        session.dir = Directory::with_granted_options(session.pool.clone(), options)?;
         session.options = options;
         Ok(())
     })();
@@ -347,7 +339,7 @@ shared pub extern "C" fn close(session: &mut Session) -> u32 {
         .store
         .take()
         .ok_or_else(closed)
-        .and_then(|store| session.dir.close(store));
+        .map(drop);
     session.status(result)
 }
 

@@ -1,18 +1,18 @@
 use super::*;
 use exact_core_engine::{edits, routes};
 use exact_core_plan::{
-    Links, BORDERS, BOUND_STYLE, CARRIED, MOUNTED_STYLE, PROPERTY_WORDS, SCHEDULED, STATEFUL,
-    STYLED,
+    Links, BORDERS, BOUND_STYLE, CARRIED, LISTS, MOUNTED_STYLE, PROPERTY_WORDS, SCHEDULED,
+    STATEFUL, STYLED,
 };
 
 #[test]
 fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     let mut failures = vec![];
-    let mut bits = 0u8;
+    let mut bits = 0u16;
     macro_rules! pair {
         ($name:literal, $bit:expr, $key:literal) => {{
             #[inline(never)]
-            fn compare(bits: &mut u8, failures: &mut Vec<String>) {
+            fn compare(bits: &mut u16, failures: &mut Vec<String>) {
                 const WITH: Links = include!(concat!(env!("OUT_DIR"), "/", $name, ".with.rs"));
                 const WITHOUT: Links =
                     include!(concat!(env!("OUT_DIR"), "/", $name, ".without.rs"));
@@ -40,6 +40,12 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
                     { WITHOUT.selection() },
                 >::product(&p, 7, measured(), WITHOUT)
                 .err();
+                if bit == LISTS {
+                    assert!(refusal
+                        .as_deref()
+                        .unwrap()
+                        .contains("Regenerate the product links with the list entry"));
+                }
                 let core = CoreEngine::<
                     { WITH.data.is_some() },
                     { edits(&WITH) },
@@ -75,7 +81,8 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("paint", MOUNTED_STYLE, "paint.unlinked");
     pair!("borders", BORDERS, "style.border-unlinked");
     pair!("words", PROPERTY_WORDS, "property-words.unlinked");
-    assert_eq!(bits, u8::MAX);
+    pair!("lists", LISTS, "node.List");
+    assert_eq!(bits, u16::from(u8::MAX) | LISTS);
     pair!("button-frame", 0, "layout.button-frame-unlinked");
     pair!("flex", 0, "layout.solver.flex");
     pair!("grid", 0, "layout.solver.grid");

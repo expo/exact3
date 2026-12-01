@@ -101,13 +101,47 @@ pub fn script(text: &str) -> Result<Vec<(u64, Line)>, String> {
 /// `button <Name>`, `contact <x> <y> <width> <height>` (in sixty-fourths of a
 /// point), and for each pad in the order it joined `pad <index> joined <player>`,
 /// then `pad <index> button <Name>` and `pad <index> axis <Name> <value>` (its last
-/// raw value), so that a run that loads the save releases them as the run that
-/// wrote it would have. Resume data with no `pad` line holds no pad; `action` and
-/// `axis` lines, which older data has, are read and ignored.
+/// raw value), and `hosted <action>` for an action a control of the host's own
+/// holds, so that a run that loads the save releases them as the run that
+/// wrote it would have. An action's name is one word there: whitespace, control
+/// characters and `%` are written `%XX` for each byte of their UTF-8, and the
+/// empty name as no word. Resume data with no `pad` line holds no pad; `action`
+/// and `axis` lines, which older data has, are read and ignored.
 pub fn devices(save: &Path) -> PathBuf {
     let mut path = save.as_os_str().to_owned();
     path.push(".devices");
     path.into()
+}
+
+fn hosted_word(name: &str) -> String {
+    let mut word = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_whitespace() || c.is_control() || c == '%' {
+            for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+                word += &format!("%{byte:02X}");
+            }
+        } else {
+            word.push(c);
+        }
+    }
+    word
+}
+
+/// The name [`hosted_word`] wrote, or none where the word is not one it writes.
+fn hosted_name(word: &str) -> Option<String> {
+    let (mut name, mut rest) = (Vec::with_capacity(word.len()), word.as_bytes());
+    while let [byte, after @ ..] = rest {
+        if *byte == b'%' {
+            let (digits, after) = after.split_at_checked(2)?;
+            let value = |d: u8| char::from(d).to_digit(16);
+            name.push((value(digits[0])? * 16 + value(digits[1])?) as u8);
+            rest = after;
+        } else {
+            name.push(*byte);
+            rest = after;
+        }
+    }
+    String::from_utf8(name).ok()
 }
 
 fn resume_text(save: &[u8], tick: u64, held: &[Held], pads: bool) -> String {
@@ -126,6 +160,7 @@ fn resume_text(save: &[u8], tick: u64, held: &[Held], pads: bool) -> String {
             Held::PadButton(i, b) => format!("pad {i} button {}\n", b.as_str()),
             Held::PadAxis(i, a, v) => format!("pad {i} axis {} {v}\n", a.as_str()),
             Held::Bindings(digest) => format!("bindings {digest:016x}\n"),
+            Held::Action(name) => format!("hosted {}\n", hosted_word(name)),
         };
     }
     text
@@ -229,6 +264,8 @@ fn parse_resume(
         ["pad", i, "button", b] => Some(Held::PadButton(i.parse().ok()?, PadButton::parse(b)?)),
         ["pad", i, "axis", a, v] => Some(Held::PadAxis(i.parse().ok()?, Axis::parse(a)?, axis(v)?)),
         ["bindings", digest] => Some(Held::Bindings(u64::from_str_radix(digest, 16).ok()?)),
+        ["hosted"] => Some(Held::Action(String::new())),
+        ["hosted", word] => hosted_name(word).map(Held::Action),
         _ => None,
     };
     let lines: Vec<&str> = lines.collect();
@@ -321,10 +358,10 @@ pub fn run_with<E: crate::Executor, G: Game>(
     run_on_with::<E, G>(options, command, None, &mut Instant::now())
 }
 
-/// Runs as `run` does, presenting to a window's display when one is given, with
-/// its events, which the script's run ignores. A frame the window does not show
-/// is drawn again, once a surface being made again has come, for up to ten
-/// seconds by `time`; the held ticks wait. Its picture is of a frame shown.
+/// Runs as `run` does, presenting to a window's display when one is given.
+/// The script supplies input. A close ends a pending draw. Otherwise the held
+/// ticks wait up to ten seconds by `time` for the window to show the frame,
+/// retrying when a replacement surface arrives. Its picture is of a frame shown.
 #[cfg(feature = "wgpu")]
 pub fn run_on<G: Game>(
     options: &Options<G>,
@@ -459,8 +496,10 @@ pub(crate) fn run_on_by<G: Game>(
             }
             let Some(events) = events else { break };
             // A surface made again wakes the wait; at most 5 ms between tries.
-            if let Err(RecvTimeoutError::Disconnected) = time.wait(events, Duration::from_millis(5))
-            {
+            if matches!(
+                time.wait(events, Duration::from_millis(5)),
+                Ok(Event::Close) | Err(RecvTimeoutError::Disconnected)
+            ) {
                 return Err("the window closed during a held run".into());
             }
         }
@@ -647,7 +686,49 @@ pub fn write_seeded(
 
 #[cfg(test)]
 mod kept_tests {
-    use super::{kept_parts, KEPT};
+    use super::{kept_parts, resume_kept, resume_text, Held, KEPT};
+
+    #[test]
+    fn a_hosted_actions_name_reads_back_whatever_it_holds() {
+        let names = [
+            "right",
+            "open inventory",
+            "",
+            "two\nlines",
+            "tab\there",
+            "50%",
+            "%20",
+            "caf\u{e9}\u{a0}au lait",
+            "line\u{2028}separator",
+            " led and trailed ",
+        ];
+        let held: Vec<Held> = names.iter().map(|n| Held::Action((*n).into())).collect();
+        let text = resume_text(b"save", 7, &held, true);
+        assert_eq!(text.lines().count(), 1 + names.len());
+        assert_eq!(resume_kept(&text, b"save", 7).unwrap(), held);
+        assert_eq!(text.lines().nth(1), Some("hosted right"));
+        assert_eq!(text.lines().nth(2), Some("hosted open%20inventory"));
+    }
+
+    #[test]
+    fn a_hosted_word_this_host_does_not_write_is_refused() {
+        let head = resume_text(b"save", 7, &[Held::Action("x".into())], true);
+        let head = head.lines().next().unwrap();
+        for line in [
+            "hosted open inventory",
+            "hosted %",
+            "hosted %4",
+            "hosted %zz",
+            "hosted %+1",
+            "hosted %FF",
+        ] {
+            let refusal = resume_kept(&format!("{head}\n{line}\n"), b"save", 7).unwrap_err();
+            assert!(
+                refusal.contains("which is not a control held"),
+                "{line}: {refusal}"
+            );
+        }
+    }
 
     #[test]
     fn an_envelope_length_that_overflows_is_malformed() {

@@ -50,6 +50,19 @@ fn soft_coefficients_match_the_binary32_vector_and_loaded_equilibrium() {
         let (k, load, slop) = (2., 1080., 0.005);
         let j = h * load;
         let bias_at_rest = -k * j * c.impulse_scale / c.mass_scale;
+        // A cap below the equilibrium bias still admits the held load.
+        assert_eq!(
+            contact_bias(
+                bias_at_rest,
+                0.125,
+                k * j,
+                c.mass_scale,
+                c.impulse_scale,
+                0.,
+                (1., true)
+            ),
+            bias_at_rest
+        );
         let separation = bias_at_rest / c.bias_rate - slop;
         let omega = (2. * core::f32::consts::PI) * f;
         let compression = k * load / (omega * omega);
@@ -58,6 +71,36 @@ fn soft_coefficients_match_the_binary32_vector_and_loaded_equilibrium() {
     assert_eq!(SoftCoeffs::compute(h, 0., 1.), SoftCoeffs::HARD);
     assert_eq!(SoftCoeffs::HARD.mass_scale, 1.);
     assert_eq!(SoftCoeffs::HARD.impulse_scale, 0.);
+}
+
+#[test]
+fn the_push_out_cap_forms_lift_only_for_deep_soft_rows() {
+    // A signed block product must not change a row that is inside the cap.
+    for raw in [-3., -2., -0.] {
+        assert_eq!(
+            contact_bias(raw, 3., -8., 0.5, 0.5, 2., (1., false)).to_bits(),
+            raw.to_bits()
+        );
+    }
+    for (mass, decay) in [(0., 1.), (1., 0.)] {
+        assert_eq!(
+            contact_bias(-10., 3., 8., mass, decay, 0., (1., false)),
+            -3.
+        );
+    }
+    assert_eq!(contact_bias(-10., 3., 0., 0.5, 0.5, 0., (1., false)), -3.);
+    assert_eq!(contact_bias(-7., 3., 4., 0.5, 0.5, 0., (1., true)), -7.);
+    assert_eq!(
+        contact_bias(-7f32.next_up(), 3., 4., 0.5, 0.5, 0., (1., true)),
+        -3.
+    );
+    for sign in [-1., 1.] {
+        assert_eq!(contact_bias(-10., 3., 4., 0.5, 0.5, sign, (1., false)), -7.);
+        assert_eq!(
+            contact_bias(-10., 3., 4., 0.5, 0.5, sign * 1f32.next_up(), (1., false)),
+            -3.
+        );
+    }
 }
 
 #[test]

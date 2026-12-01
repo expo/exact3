@@ -202,11 +202,7 @@ fn encoded_and_suspended_modules_require_their_host_declarations() {
 #[ignore = "requires the wasm32-unknown-unknown target and a WebAssembly host"]
 fn guide_blocks_run_on_wasm32() {
     use std::{path::Path, process::Command};
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let built = Command::new(env!("CARGO"))
         .current_dir(root)
         .args([

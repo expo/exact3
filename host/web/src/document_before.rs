@@ -140,7 +140,7 @@ impl Before {
             }
         }
         let children = src.children(id);
-        self.route_children(src, handlers, &node, &children);
+        self.route_children(src, handlers, &node, &children, visibility);
         path.push(id);
         for child in children.iter().copied() {
             self.scan(
@@ -158,6 +158,7 @@ impl Before {
         handlers: &SortedMap<ViewId, Vec<EventKind>>,
         node: &NodeFacts<'_>,
         children: &[ViewId],
+        visibility: exact_kernel::Visibility,
     ) {
         if node.props.str(PropId::NavigationBack).is_none() {
             return;
@@ -166,7 +167,7 @@ impl Before {
         if let Some(tabs) = crate::link::linked().tabs {
             for (id, hidden, inert) in tabs(src, children, key) {
                 self.routes.insert(id, Route { hidden, inert });
-                if let Some(header) = bar_header(src, handlers, id) {
+                if let Some(header) = bar_header(src, handlers, id, visibility) {
                     self.bars.insert(header);
                 }
             }
@@ -186,7 +187,7 @@ impl Before {
         };
         let modal = routes[selected].props.str(PropId::NavigationPresentation) == Some("modal");
         for (index, route) in routes.iter().enumerate() {
-            if let Some(header) = bar_header(src, handlers, route.id) {
+            if let Some(header) = bar_header(src, handlers, route.id, visibility) {
                 self.bars.insert(header);
             }
             let active = index == selected;

@@ -609,6 +609,143 @@ fn a_nested_positioned_child_contributes_to_its_flex_containing_block() {
     );
 }
 
+/// The getter decides a scroll size in both directions. A recorded
+/// 262,144.5 px and a solver extent of 262,144.484375 px are one binary32
+/// value and two getter readings, 262,145 and 262,144: they differ. An extent
+/// the getter reads as the recorded pixel agrees.
+#[test]
+fn two_getter_readings_differ_whatever_single_precision_makes_of_them() {
+    let case = super::super::Case {
+        nodes: vec![super::super::Node::view(
+            1,
+            None,
+            "width:220px;height:110px".into(),
+        )],
+        expected: vec![(1, [0., 0., 220., 110., 220., 110.].map(Some))],
+        kernel_publication: true,
+        ..Default::default()
+    };
+    let mut frames = frames(&case).unwrap();
+    let (recorded, solved) = (262_144.5, 262_144.484_375);
+    assert_eq!(recorded as f32, solved as f32);
+    let getter =
+        |px| super::super::scroll_size::getter(super::super::scroll_size::units(px).unwrap());
+    assert_ne!(getter(recorded), getter(solved));
+    let mut expected = case.expected.clone();
+    expected[0].1[4] = Some(recorded);
+    frames.nodes.get_mut(&1).unwrap().edges[4] = solved;
+    assert_eq!(
+        compare(&case, &expected, &frames, 0.),
+        Outcome::Differs(format!("#1 content-width expected {recorded} got {solved}"))
+    );
+    frames.nodes.get_mut(&1).unwrap().edges[4] = 262_144.531_25;
+    assert_eq!(compare(&case, &expected, &frames, 0.), Outcome::Matched);
+}
+
+/// A fixture drawn in whole pixels records its extent: the engine's count of
+/// layout units must be the recorded integer times 64. A recorded 262,144 px
+/// against 262,144.015625 px reads one getter and one binary32 value a
+/// layout unit apart: it differs, and the field verdict still keeps the
+/// field for the ledger.
+#[test]
+fn a_whole_pixel_fixture_compares_layout_units_exactly() {
+    let case = super::super::Case {
+        nodes: vec![super::super::Node::view(
+            1,
+            None,
+            "width:220px;height:110px".into(),
+        )],
+        expected: vec![(1, [0., 0., 220., 110., 220., 110.].map(Some))],
+        scroll_sizes: true,
+        ..Default::default()
+    };
+    let mut frames = frames(&case).unwrap();
+    let (recorded, solved) = (262_144., 262_144.015_625);
+    assert_eq!(recorded as f32, solved as f32);
+    let mut expected = case.expected.clone();
+    expected[0].1[4] = Some(recorded);
+    frames.nodes.get_mut(&1).unwrap().edges[4] = solved;
+    let mut fields = Fields::default();
+    assert_eq!(
+        compare_fields(&case, &expected, &frames, 0., &mut fields),
+        Outcome::Differs(format!("#1 content-width expected {recorded} got {solved}"))
+    );
+    assert!(fields.contains(1, 0, "content-width"));
+    frames.nodes.get_mut(&1).unwrap().edges[4] = recorded;
+    assert_eq!(compare(&case, &expected, &frames, 0.), Outcome::Matched);
+}
+
+/// Seeds the engine judge used to accept. The earlier rule let a
+/// recording-unit bit stand in for the getter, so a recorded 250.4921875 px
+/// agreed with both 250.484375 and 250.5 px, read 250 and 251. Both now
+/// leave the field unrecorded until the browser's getter is stored, and the
+/// field verdict alone keeps the recording unit. A recorded 16,777,216 px
+/// against 16,777,217 px is one binary32 value and two getters: it differs,
+/// and only the field verdict keeps the exact bit.
+#[test]
+fn the_engine_judge_refuses_a_midpoint_and_a_single_precision_pair() {
+    let earlier = |got: f64, want: f64| {
+        let pixel = |v: f64| (v + 0.5).floor();
+        pixel(got) == pixel(want) || ComparisonRule::recording_unit(got, want)
+    };
+    let case = super::super::Case {
+        nodes: vec![super::super::Node::view(
+            1,
+            None,
+            "width:220px;height:110px".into(),
+        )],
+        expected: vec![(1, [0., 0., 220., 110., 220., 110.].map(Some))],
+        kernel_publication: true,
+        ..Default::default()
+    };
+    let mut frames = frames(&case).unwrap();
+    let mut expected = case.expected.clone();
+    expected[0].1[4] = Some(250.492_187_5);
+    for solved in [250.484_375, 250.5] {
+        assert!(earlier(solved, 250.492_187_5));
+        frames.nodes.get_mut(&1).unwrap().edges[4] = solved;
+        let mut fields = Fields::default();
+        assert_eq!(
+            compare_fields(&case, &expected, &frames, 0., &mut fields),
+            Outcome::Partial(
+                "4/5 frame edges compared; unrecorded #1 content-width (browser getter unread)"
+                    .into()
+            )
+        );
+        let mut unit = Fields::default();
+        Judge::new(&mut unit).compare(
+            ComparisonRule::Exact,
+            1,
+            0,
+            Field::ContentWidth,
+            250.492_187_5,
+            Some(solved),
+        );
+        // The field verdict keeps the recording unit by itself: main's loss
+        // check finds it kept, and lost from an empty turn.
+        let encode = |fields: Fields| {
+            let mut turns = super::super::agreements::Turns::default();
+            turns.push(0, fields);
+            turns.encode()
+        };
+        let (kept, unit) = (encode(fields), encode(unit));
+        let losses = super::super::agreements::Turns::losses;
+        assert_eq!(losses("w", &unit, &kept), Vec::<String>::new());
+        assert_eq!(
+            losses("w", &unit, &encode(Fields::default())),
+            ["w turn 0 #1 content-width (recording unit)"]
+        );
+    }
+    expected[0].1[4] = Some(16_777_216.);
+    frames.nodes.get_mut(&1).unwrap().edges[4] = 16_777_217.;
+    let mut fields = Fields::default();
+    assert_eq!(
+        compare_fields(&case, &expected, &frames, 0., &mut fields),
+        Outcome::Differs("#1 content-width expected 16777216 got 16777217".into())
+    );
+    assert!(fields.contains(1, 0, "content-width"));
+}
+
 /// The unit class, through the real comparison: a recorded value off the
 /// 1/64 px grid whose nearer grid neighbour is the solver's value. Seeds:
 /// two units off; both on the grid one unit apart (inside the source's
@@ -769,5 +906,117 @@ fn raw_grid_text_content_can_end_inside_the_port() {
     assert_eq!(
         evaluate(&case, 0.),
         Outcome::Differs("#1 content-width expected 100 got 95".into())
+    );
+    // A raw content field is no getter's reading: an end in the same whole
+    // pixel still differs.
+    case.nodes[1].css.push_str(";width:99.75px");
+    assert_eq!(
+        evaluate(&case, 0.),
+        Outcome::Differs("#1 content-width expected 100 got 99.75".into())
+    );
+}
+
+#[test]
+fn an_embedded_view_scales_its_own_lengths_and_default_object() {
+    let source = include_str!("../../cases/browser_zoom.cases");
+    for line in source.lines().filter(|l| l.contains("\"WebView\"")) {
+        let mut c = super::super::corpus::rust_case(line);
+        assert!(
+            matches!(super::evaluate(&c, 0.), Outcome::Partial(_)),
+            "{line}"
+        );
+        let fixed_width = c.nodes[1].css.contains("width:400px");
+        c.nodes[1].css = c.nodes[1]
+            .css
+            .split(';')
+            .filter(|d| !d.starts_with("zoom:"))
+            .collect::<Vec<_>>()
+            .join(";");
+        if fixed_width {
+            assert!(
+                matches!(super::evaluate(&c,0.),Outcome::Differs(detail) if detail.contains("width expected 600 got 400"))
+            );
+        }
+    }
+}
+
+#[test]
+fn embedded_view_zoom_resolves_pixels_before_the_percentage_offer() {
+    let controls = [
+        ("position:absolute;left:calc(10% + 3px);top:4px;width:calc(50% + 10px);max-width:145px;margin-left:2px;padding-left:4px;zoom:150%",[31.5,6.,141.,225.]),
+        ("position:absolute;right:5px;width:min(60%, 70px);height:12px;zoom:2",[90.,0.,140.,24.]),
+        ("width:20px;min-width:40%;max-width:60px;zoom:2",[0.,0.,96.,300.]),
+        ("width:120px;height:4px;border-width:1px;border-style:solid;zoom:1.5",[0.,0.,182.,8.]),
+        ("width:120px;zoom:2;zoom:normal",[0.,0.,120.,150.]),
+        ("zoom:0",[0.,0.,300.,150.]),
+    ];
+    for (css, rect) in controls {
+        let port = serde_json::json!([
+            "embedded viewport",
+            [
+                [
+                    1,
+                    null,
+                    "View",
+                    "width:240px;height:120px;position:relative",
+                    ""
+                ],
+                [2, 1, "WebView", css, ""]
+            ],
+            [[1, [0, 0, 240, 120]], [2, rect]],
+            ""
+        ]);
+        let case = super::super::corpus::rust_case(&port.to_string());
+        assert_eq!(super::evaluate(&case, 0.), Outcome::Matched, "{css}");
+    }
+}
+
+/// A box split over two columns, whose own fragments sum within a layout
+/// unit's range.
+fn two_fragments() -> super::super::Case {
+    use super::super::Node;
+    super::super::Case {
+        nodes: vec![
+            Node::view(
+                1,
+                None,
+                "columns:2;column-fill:auto;column-gap:0;width:20px;height:16777216px".into(),
+            ),
+            Node::view(2, Some(1), "height:33554431px".into()),
+        ],
+        expected: vec![(2, [0., 0., 10., 16_777_216., 10., 33_554_432.].map(Some))],
+        kernel_publication: true,
+        ..Default::default()
+    }
+}
+
+/// Two fragments of 16,777,216 px reach 2^31 layout units together, one past
+/// a layout unit's range. The generated replay states that difference, as
+/// the column fixture's judge does, where it used to panic converting a sum
+/// it held in binary64.
+#[test]
+fn a_generated_fragment_sum_past_the_layout_unit_range_is_a_verdict() {
+    use super::super::scroll_size::fragments;
+    let case = two_fragments();
+    let mut frames = frames(&case).unwrap();
+    assert_eq!(frames.pieces[&2].len(), 2);
+    assert_eq!(frames.nodes[&2].edges[4..], [10., 33_554_431.984_375]);
+    let [_, height] = fragments([[10., 16_777_216.]; 2]);
+    assert_eq!(height, 1 << 31);
+    frames.nodes.get_mut(&2).unwrap().edges[5] = height as f64 / 64.;
+    let outcome = |frames: &Frames| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut fields = Fields::default();
+            let outcome = compare_fields(&case, &case.expected, frames, 0., &mut fields);
+            (outcome, fields.contains(2, 0, "content-height"))
+        }))
+        .ok()
+    };
+    let differs = |why: &str| Some((Outcome::Differs(why.into()), false));
+    assert_eq!(outcome(&frames), differs("#2 fragments expected 1 got 2"));
+    frames.pieces.remove(&2);
+    assert_eq!(
+        outcome(&frames),
+        differs("#2 content-height expected 33554432 got 2147483648 layout units, beyond a layout unit's range")
     );
 }

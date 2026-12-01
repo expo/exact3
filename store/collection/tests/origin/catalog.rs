@@ -27,7 +27,7 @@ fn refused_open(
 ) -> Result<(), String> {
     let mut engine = Engine::new_origin(schema, store, APP, NAME).unwrap();
     let actual = OriginPort::open(&mut engine, APP, NAME);
-    if actual != Err(expected) {
+    if actual != Err(expected.clone()) {
         return Err(format!("unexpected open result: {actual:?}"));
     }
     let expected_calls = [Call::Gather(vec![
@@ -139,6 +139,45 @@ fn origin_open_compares_full_names_even_when_ids_collide() {
     drop(other);
     let mut restored = Engine::new_origin(&schema, store(&dirs), app, "87").unwrap();
     assert_eq!(OriginPort::open(&mut restored, app, "87"), Ok(zero));
+}
+
+#[test]
+fn origin_open_under_another_app_id_names_the_app_whose_rows_they_are() {
+    let dirs = Directories::default();
+    let head = install_empty(&dirs);
+    let before = snapshot(&store(&dirs));
+    let other = "origin.other";
+    let id = collection_id(other, NAME).unwrap();
+    let schema = Descriptor {
+        collections: &[Collection { id, ..COLLECTION }],
+        sources: &[],
+    };
+    let mut engine = Engine::new_origin(&schema, store(&dirs), other, NAME).unwrap();
+    let whose = OriginRefusal::OtherApp {
+        app: APP.into(),
+        name: NAME.into(),
+    };
+    assert_eq!(
+        OriginPort::open(&mut engine, other, NAME),
+        Err(whose.clone())
+    );
+    assert_eq!(
+        engine.head(),
+        Err(whose.clone()),
+        "and the handle stays refused"
+    );
+    assert_eq!(
+        whose.to_string(),
+        "open as the app `origin.例`, whose collection `notes` these rows are"
+    );
+    drop(engine);
+    assert_eq!(
+        snapshot(&store(&dirs)),
+        before,
+        "rows and catalog untouched"
+    );
+    let mut restored = Engine::new_origin(&SCHEMA, store(&dirs), APP, NAME).unwrap();
+    assert_eq!(OriginPort::open(&mut restored, APP, NAME), Ok(head));
 }
 
 #[test]
@@ -498,5 +537,89 @@ fn origin_creation_keeps_source_records_outside_the_collection_family() {
     assert_eq!(
         engine.store().get(&source_key).unwrap().as_deref(),
         Some(source_head.as_slice())
+    );
+}
+
+/// The open's answer under `app`, after the installed catalog is replaced by `catalog`.
+fn opened_over(catalog: Vec<u8>, app: &str) -> Result<OriginHead, OriginRefusal> {
+    let dirs = Directories::default();
+    install_empty(&dirs);
+    let put = Operation::Put(CATALOG.into(), catalog);
+    store(&dirs)
+        .commit(&Batch::new([put]).unwrap(), Durability::Strict)
+        .unwrap();
+    let id = collection_id(app, NAME).unwrap();
+    let schema = Descriptor {
+        collections: &[Collection { id, ..COLLECTION }],
+        sources: &[],
+    };
+    let mut engine = Engine::new_origin(&schema, store(&dirs), app, NAME).unwrap();
+    OriginPort::open(&mut engine, app, NAME)
+}
+
+#[test]
+fn a_catalog_whose_shape_record_does_not_read_whole_is_damaged_to_every_app() {
+    let dirs = Directories::default();
+    install_empty(&dirs);
+    let stored = snapshot(&store(&dirs));
+    let catalog = &stored.iter().find(|(key, _)| key == CATALOG).unwrap().1;
+    let mut names = vec![1];
+    APP.to_owned().write(&mut names).unwrap();
+    NAME.to_owned().write(&mut names).unwrap();
+    ID.write(&mut names).unwrap();
+    assert!(catalog.starts_with(&names), "names, then the id");
+    let shape = &catalog[names.len()..];
+    // shape, version, holding, primary, then a u32 count of six-byte fields.
+    let count_at = names.len() + 13;
+    assert_eq!(shape.len(), 13 + 4 + 6 * COLLECTION.fields.len());
+    let mut more = catalog.clone();
+    more[count_at..count_at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+    let mut scalar = catalog.clone();
+    scalar[count_at + 8] = 9;
+    let mut holding = catalog.clone();
+    holding[names.len() + 8] = 3;
+    let damaged = [
+        ("cut after the id", names.clone()),
+        ("cut in a field", catalog[..catalog.len() - 1].to_vec()),
+        (
+            "a byte after the last field",
+            [catalog.as_slice(), &[0]].concat(),
+        ),
+        ("a count the bytes left cannot hold", more),
+        ("an unknown scalar", scalar),
+        ("an unknown holding", holding),
+    ];
+    for (what, bytes) in damaged {
+        for app in [APP, "origin.other"] {
+            let opened = opened_over(bytes.clone(), app);
+            assert_eq!(
+                opened,
+                Err(OriginRefusal::Damaged),
+                "{what}, opened as {app}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_collection_id_two_apps_share_is_answered_with_the_app_whose_rows_they_are() {
+    let (first, second) = ("dev.example.a34574", "dev.example.a61058");
+    let id = collection_id(first, NAME).unwrap();
+    assert_eq!((id, collection_id(second, NAME)), (0x6be28016, Ok(id)));
+    let schema = Descriptor {
+        collections: &[Collection { id, ..COLLECTION }],
+        sources: &[],
+    };
+    let dirs = Directories::default();
+    let mut installed = Engine::new_origin(&schema, store(&dirs), first, NAME).unwrap();
+    OriginPort::open(&mut installed, first, NAME).unwrap();
+    drop(installed);
+    let mut other = Engine::new_origin(&schema, store(&dirs), second, NAME).unwrap();
+    assert_eq!(
+        OriginPort::open(&mut other, second, NAME),
+        Err(OriginRefusal::OtherApp {
+            app: first.into(),
+            name: NAME.into()
+        })
     );
 }

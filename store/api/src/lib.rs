@@ -32,16 +32,26 @@ pub struct Space {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Refusal {
-    KeyOutOfBounds { bytes: usize },
+    KeyOutOfBounds {
+        bytes: usize,
+    },
     ReservedKey,
     BatchOutOfBounds,
-    Superseded { requested: Epoch, recorded: Epoch },
+    Superseded {
+        requested: Epoch,
+        recorded: Epoch,
+    },
     Busy,
     Full,
     HostFailure(String),
     NotAByteStore,
-    UnsupportedFormat { version: u32 },
-    DifferentStoreKind { found: StoreKind },
+    UnsupportedFormat {
+        version: u32,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    DifferentStoreKind {
+        found: StoreKind,
+    },
     CannotRecover(String),
 }
 
@@ -91,6 +101,7 @@ impl fmt::Display for Refusal {
                     "store format {version} is unsupported; use a compatible build"
                 )
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Self::DifferentStoreKind { found } => {
                 write!(
                     f,

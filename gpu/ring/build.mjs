@@ -6,10 +6,18 @@ import { resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
+import manifest from '../../package.json' with { type: 'json' };
 import { testSource } from './tests/access.mjs';
 import { fix2Seeds } from './tests/fix2-build.mjs';
 const development=process.argv.includes('--development');
 const dist=resolve('gpu/ring/dist',development?'development':'.');
+export function compactScript(source) {
+  assert.equal(`bun@${Bun.version}`, manifest.packageManager, `build ring.mjs with ${manifest.packageManager}`);
+  return new Bun.Transpiler({ loader: 'js', target: 'browser', minifyWhitespace: true }).transformSync(source);
+}
+export function releaseScript(source, compact = compactScript(source)) {
+  return gzipSync(compact).length < gzipSync(source).length ? compact : source;
+}
 async function build() {
 await mkdir(`${dist}/tests`,{recursive:true});await mkdir(`${dist}/check`,{recursive:true});await copyFile('gpu/ring/tests/frame-codec.mjs',`${dist}/tests/frame-codec.mjs`);await mkdir(`${dist}/shared`,{recursive:true});
 const steps=[];
@@ -28,8 +36,11 @@ await copyFile(`gpu/target/${development?'ring-development':'ring-release'}/wasm
 const wasm=await WebAssembly.compile(await readFile(`${dist}/fixture.wasm`));
 assert.deepEqual(WebAssembly.Module.imports(wasm),[],'fixture has no binding imports');
 if(process.argv.includes('--seed-bindings'))await run(['wasm-bindgen']);
-for(const name of ['ring.mjs','frame-schema.mjs','command-reader.mjs','page.mjs','worker.mjs'])await copyFile(`gpu/ring/${name}`,`${dist}/${name}`);
-await writeFile(`${dist}/tests/ring-test.mjs`,testSource(await readFile('gpu/ring/ring.mjs','utf8')).replaceAll("from './","from '../").replace("new URL('./fixture.wasm'", "new URL('../fixture.wasm'"));
+const runtime = await readFile('gpu/ring/ring.mjs', 'utf8');
+const shipped = development ? runtime : releaseScript(runtime);
+await writeFile(`${dist}/ring.mjs`, shipped);
+for(const name of ['frame-schema.mjs','command-reader.mjs','page.mjs','worker.mjs'])await copyFile(`gpu/ring/${name}`,`${dist}/${name}`);
+await writeFile(`${dist}/tests/ring-test.mjs`,testSource(runtime).replaceAll("from './","from '../").replace("new URL('./fixture.wasm'", "new URL('../fixture.wasm'"));
 assert(!/testAccess|mutate_encoded/.test(await readFile(`${dist}/ring.mjs`,'utf8')),'release has no test-only export');
   // Test seam.`));
 for(const name of ['worker.mjs','replies.mjs'])await copyFile(`gpu/web/shared/${name}`,`${dist}/shared/${name}`);

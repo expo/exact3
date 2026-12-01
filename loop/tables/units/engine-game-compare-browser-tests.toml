@@ -1,7 +1,7 @@
 check = "bun test game/trials/compare/browser"
-measured_ms = 232
-budget_ms = 500
-readings_ms = [232, 221, 220, 222, 224]
+measured_ms = 303
+budget_ms = 700
+readings_ms = [303, 275, 259, 269, 268]
 
 gate = true
 

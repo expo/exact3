@@ -10,8 +10,8 @@ struct Frame<V> {
     region: Option<u32>,
     outer: Context<V>,
     address: String,
-    item: Option<V>,
-    index: usize,
+    value: Option<V>,
+    index: Option<usize>,
     locals: BTreeMap<u32, V>,
 }
 impl<V> Default for Context<V> {
@@ -59,12 +59,20 @@ impl<V> Context<V> {
         }
         Ok(())
     }
-    pub fn item(&self, depth: u16) -> Option<(&V, usize)> {
+    fn frame(&self, depth: u16) -> Option<&Frame<V>> {
         let mut frame = self.0.as_deref()?;
         for _ in 0..depth {
             frame = frame.outer.0.as_deref()?;
         }
-        Some((frame.item.as_ref()?, frame.index))
+        Some(frame)
+    }
+    pub fn item(&self, depth: u16) -> Option<(&V, usize)> {
+        let frame = self.frame(depth)?;
+        Some((frame.value.as_ref()?, frame.index?))
+    }
+    pub fn bound(&self, depth: u16) -> Option<&V> {
+        let frame = self.frame(depth)?;
+        frame.value.as_ref().filter(|_| frame.index.is_none())
     }
 }
 /// Only frames with locals and sites that take input need an index.
@@ -102,8 +110,8 @@ impl<V: Clone> Instances<V> {
         writes: &LocalWrites<V>,
         outer: &Context<V>,
         address: String,
-        item: Option<V>,
-        index: usize,
+        value: Option<V>,
+        index: impl Into<Option<usize>>,
         region: Option<u32>,
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
     ) -> Result<Context<V>, E> {
@@ -119,8 +127,8 @@ impl<V: Clone> Instances<V> {
             region,
             outer: outer.clone(),
             address,
-            item,
-            index,
+            value,
+            index: index.into(),
             locals,
         });
         if has_locals {

@@ -6,6 +6,8 @@ use super::{departures, document, ledger_path, Case, Outcome};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+#[path = "scroll_getters.rs"]
+mod getters;
 #[path = "attribution_summary.rs"]
 mod summary;
 
@@ -296,6 +298,7 @@ fn scroll_extents_at_fractional_offsets() {
         assert_eq!(snapped_size(f, size), snapped, "{size}");
     }
     flex_overflow_endpoints(&mut browser);
+    getters::sweep(&mut browser);
 }
 
 /// These boxes overflow on the positive side, beyond their own ports.
@@ -443,7 +446,8 @@ fn overflow_column_under_a_definite_height() {
             assert_eq!(control[0][&1].scroll[0], width);
         }
         let solved = super::engine::solved(&d.case).unwrap();
-        assert_eq!(solved.nodes[&1].0[4].round(), width, "{family}/{seed:08x}");
+        let extent = solved.nodes[&1].0[4];
+        assert!(solver_reads(width, extent), "{family}/{seed:08x}: {extent}");
     }
     let d = attribution::draw("columns", ("multicol", 0xae, 30, false), 14, None);
     let measured = browser.measure(&[d.page]).unwrap();
@@ -456,6 +460,12 @@ fn overflow_column_under_a_definite_height() {
     assert_eq!(port, height);
 }
 
+/// Whether the browser's scroll getter `read` reads the solver's `extent`,
+/// by the solver getter comparison the departures use.
+fn solver_reads(read: f64, extent: f64) -> bool {
+    attribution::reads(read, extent, Reading::WholePixel(None), Side::Solver)
+}
+
 #[test]
 #[ignore = "requires the pinned browser and font"]
 fn flex_item_preferred_size_in_the_recorded_document() {
@@ -464,7 +474,113 @@ fn flex_item_preferred_size_in_the_recorded_document() {
     let measured = browser.measure(&[d.page]).unwrap();
     let solved = super::engine::solved(&d.case).unwrap();
     assert_eq!(measured[0][&1].scroll[0], 364.);
-    assert_eq!(solved.nodes[&1].0[4].round(), measured[0][&1].scroll[0]);
+    assert!(solver_reads(364., solved.nodes[&1].0[4]));
+    flex_paragraph_field_floor(&mut browser);
+}
+
+/// The width dispute survives restoring the second line. The line's
+/// browser geometry conflicts with three source fields on this turn.
+fn flex_paragraph_field_floor(browser: &mut attribution::Browser) {
+    use super::{
+        agreements::{Fields, Turns},
+        engine,
+    };
+    let difference = "turn 30 #1 content-width expected 78.79999542236328 got 80.8125";
+    for baseline in [false, true] {
+        let mode = if baseline { "baseline" } else { "geometry" };
+        let id = format!("random/000001e6/{mode}");
+        let mut d = attribution::draw(&id, ("random", 0x1e6, 40, baseline), 30, Some(difference));
+        let without = d.page.replace("line-clamp:1;", "");
+        assert_ne!(without, d.page);
+        let pages = browser.measure(&[d.page.clone(), without]).unwrap();
+        assert_eq!(
+            pages[0], pages[1],
+            "{id}: unprefixed declaration affected the page"
+        );
+        assert_eq!(pages[0][&1].scroll, [81., 158.]);
+        assert_eq!(pages[0][&35].frame, Some([4., 199.796875, 42.5, 38.40625]));
+        let fields = |case: &Case| {
+            let frames = engine::frames(case).unwrap();
+            let mut fields = Fields::default();
+            let result = engine::compare_fields(case, &d.expected, &frames, 0., &mut fields);
+            assert_eq!(
+                result,
+                Outcome::Differs(difference.strip_prefix("turn 30 ").unwrap().into())
+            );
+            let mut turns = Turns::default();
+            turns.push(30, fields);
+            turns.encode()
+        };
+        let kept = fields(&d.case);
+        assert_eq!(attribution::attribute_one(&d, &pages[0]).class, "neither");
+        d.case.disabled_paragraph_limit = Some(35);
+        let restored = fields(&d.case);
+        assert_eq!(attribution::attribute_one(&d, &pages[0]).class, "departs");
+        assert_eq!(
+            Turns::losses(&id, &kept, &restored),
+            ["y", "height", "content-height"]
+                .map(|field| format!("{id} turn 30 #35 {field} (recording unit)"))
+        );
+    }
+}
+
+/// An instrument. For each differing generated case, the solver's
+/// disagreements with the pinned browser's reading of the first differing
+/// turn, as the document stands and with every integer line limit removed
+/// from it; then the count of each outcome. A case the removal reconciles
+/// differs because the solver keeps the recording's limit and the browser
+/// draws every line (`AWAITED.md`, the text engine's row).
+#[test]
+#[ignore = "an instrument: requires the pinned browser and font"]
+fn limit_removal_against_the_browser() {
+    let drawn = attribution::differing_turns(&["differs"]);
+    let mut browser = attribution::Browser::start().unwrap();
+    let mut outcomes: BTreeMap<&str, usize> = BTreeMap::new();
+    for chunk in drawn.chunks(64) {
+        let pages: Vec<String> = chunk.iter().map(|d| d.page.clone()).collect();
+        for (d, page) in chunk.iter().zip(browser.measure(&pages).unwrap()) {
+            let order: Vec<u32> = d.case.nodes.iter().map(|n| n.id).collect();
+            let read = |case: &Case| {
+                let solved = super::engine::solved(case).ok()?;
+                let values = attribution::solver_values(&solved);
+                let scrollers = &solved.scrollers;
+                Some(
+                    attribution::compare(&order, &page, &values, scrollers, Side::Solver, "solver")
+                        .disagreements,
+                )
+            };
+            let with = read(&d.case);
+            let mut free = attribution::clone_case(&d.case);
+            let mut limits = 0;
+            for n in &mut free.nodes {
+                let kept: Vec<&str> = n
+                    .css
+                    .split(';')
+                    .filter(|d| !d.starts_with("line-clamp:") || *d == "line-clamp:0")
+                    .collect();
+                limits += n.css.split(';').count() - kept.len();
+                n.css = kept.join(";");
+            }
+            let without = read(&free);
+            let count = |read: &Option<Vec<String>>| read.as_ref().map(Vec::len);
+            let outcome = match (count(&with), count(&without)) {
+                (Some(0), _) => "the browser agrees with the solver as the document stands",
+                _ if limits == 0 => "no limit in the document",
+                (_, Some(0)) => "reconciled by removing the limits",
+                (_, None) => "refused without the limits",
+                (Some(a), Some(b)) if b < a => "fewer disagreements without the limits",
+                _ => "as many disagreements without the limits",
+            };
+            *outcomes.entry(outcome).or_default() += 1;
+            let first = without.as_ref().and_then(|list| list.first());
+            println!(
+                "{}\t{limits} limits\t{outcome}\t{}",
+                d.id,
+                first.map_or("-".into(), |f| attribution::cluster(&free, f))
+            );
+        }
+    }
+    println!("limit removal over {} cases: {outcomes:?}", drawn.len());
 }
 
 /// The stored attribution, departures and ledger agree both ways and the
@@ -665,6 +781,51 @@ fn check_stored_pages(full: bool) {
     );
 }
 
+#[test]
+fn an_exact_scroll_end_keeps_an_unrelated_browser_disagreement() {
+    let difference = "turn 12 #3 content-width expected 103.99999237060547 got 104.015625";
+    let drawn = attribution::draw(
+        "word end",
+        ("multicol", 0x115, 30, true),
+        12,
+        Some(difference),
+    );
+    let disputed_height = "#4 content-height browser 42 solver 29.75".to_string();
+    let mut result = attribution::classify(
+        Some(difference),
+        attribution::AtField::Read {
+            solver: true,
+            recording: true,
+            reading: Reading::WholePixel(Some(0.)),
+        },
+        Compared {
+            disagreements: vec![disputed_height.clone()],
+            ..Default::default()
+        },
+        Compared {
+            disagreements: vec!["#4 content-height browser 42 recording 29.75".into()],
+            ..Default::default()
+        },
+        &[],
+    );
+    attribution::distinguish_extent(
+        &drawn,
+        &mut result,
+        3,
+        0,
+        104.015625,
+        Reading::BorderMinimum(104),
+        "word end".into(),
+    );
+    assert_eq!(
+        result.field,
+        Some((104.015625, Reading::BorderMinimum(104)))
+    );
+    assert_eq!(result.browser_solver, [disputed_height]);
+    assert_eq!(result.class, "neither");
+    assert!(result.departure.is_none());
+}
+
 /// The comparison and the classes, with the one rounding rule the ledger's
 /// departures share: equal in binary32, a recording's off-grid value beside
 /// its nearest grid value, a whole-pixel scroll size against the half-open
@@ -721,7 +882,9 @@ fn attribution_compares_each_side_as_the_browser_reads_it() {
         .disagreements
     };
     let empty: Vec<String> = Vec::new();
-    assert_eq!(check(7.953125, 8.49, 0., Side::Solver), empty);
+    // A solver extent is a count of layout units; the getter reads 8 below
+    // 8.5 px.
+    assert_eq!(check(7.953125, 8.484375, 0., Side::Solver), empty);
     assert_eq!(check(7.953125, 7.5, 0., Side::Solver), empty);
     assert_eq!(check(7.96, 8., 0., Side::Recording), empty);
     assert_eq!(
@@ -1041,14 +1204,15 @@ fn flex_paragraph_alignment_with_a_nonbinding_line_limit() {
                 let want = readings[0][&2].scroll;
                 let read = |c: &Case| {
                     let actual = engine::solved(c).unwrap().nodes[&2].0;
-                    [actual[4].round(), actual[5].round()]
+                    let got = [actual[4], actual[5]];
+                    (got, (0..2).all(|i| solver_reads(want[i], got[i])))
                 };
-                let got = read(&case);
-                if got != want {
+                let (got, reads) = read(&case);
+                if !reads {
                     failures.push((size, align, width, want, got));
                 }
                 case.nodes[1].css = case.nodes[1].css.replace("display:flex", "display:block");
-                seed += usize::from(read(&case) != want);
+                seed += usize::from(!read(&case).1);
             }
         }
     }

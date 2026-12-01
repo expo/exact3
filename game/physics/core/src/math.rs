@@ -120,6 +120,35 @@ pub fn tangent_2d(n: Vec2) -> Vec2 {
     Vec2::new(norm_zero(-n.y), norm_zero(n.x))
 }
 
+/// Cap the extra speed beyond the part of the bias balanced by the held
+/// impulse while the normal speed is within the resting threshold (D2).
+#[inline]
+pub fn contact_bias(
+    raw: f32,
+    cap: f32,
+    held_speed: f32,
+    mass_scale: f32,
+    impulse_scale: f32,
+    normal_speed: f32,
+    (resting_speed, swept): (f32, bool),
+) -> f32 {
+    if raw < -cap {
+        let lift = if normal_speed.abs() <= resting_speed && mass_scale > 0. && impulse_scale > 0. {
+            (impulse_scale * held_speed) / mass_scale
+        } else {
+            0.
+        };
+        let bound = -(cap + lift);
+        if swept && raw < bound {
+            -cap
+        } else {
+            raw.max(bound)
+        }
+    } else {
+        raw
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SoftCoeffs {
     pub mass_scale: f32,

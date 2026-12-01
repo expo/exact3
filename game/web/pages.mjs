@@ -3,9 +3,11 @@ import { readFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { parseAst } from 'rolldown/parseAst';
 import { validName } from './store.mjs';
+import { DEVICE_PAGE, deviceSeams } from './device-seams.mjs';
 
 export const CEILING = 160 * 1024;
 export const STORE = 2 * 1024, EMBED = 3 * 1024; // what a page that keeps a save, and one an app mounts (the mount reads 2,804 bytes), may add to its tier
+export const DEVICES = 20 * 1024; // what a whole-game page played by its game's own bindings adds: the session's device rules (LLP 1183 D12)
 /** The brotli ceilings by what a page links (LLP 1183 D12): core and 2D; sound and its page parts;
  * the capability crates; or a whole game with sound, clips and tiles. `LINKED` states what each admits. */
 export const TIERS = {
@@ -26,7 +28,13 @@ const members = await Promise.all(Bun.TOML.parse(await readFile('game/Cargo.toml
   const dir = `game/${member}`, page = await Bun.file(`${dir}/page.mjs`).exists() && (await import(resolve(dir, 'page.mjs'))).default;
   return { dir, pkg: Bun.TOML.parse(await readFile(`${dir}/Cargo.toml`, 'utf8')).package?.name, page };
 }));
-export const games = Object.fromEntries(members.filter(m => m.page).map(m => [m.page.name, { ...m.page, dir: m.dir }]));
+/** The games by their pages' names. Two pages of one name are refused: `--game NAME` would build one and say nothing of the other. */
+export function gamesOf(members) {
+  const paged = members.filter(m => m.page), [second, first] = paged.flatMap((m, i) => paged.slice(0, i).filter(o => o.page.name === m.page.name).map(o => [m, o]))[0] ?? [];
+  assert(!second, `${first?.dir}/page.mjs and ${second?.dir}/page.mjs both name their page ${second?.page.name}, and --game ${second?.page.name} would build one and say nothing of the other; fix: give one of them another name`);
+  return Object.fromEntries(paged.map(m => [m.page.name, { ...m.page, dir: m.dir }]));
+}
+export const games = gamesOf(members);
 /** `--game` names a game in the tree or the directory of a description. */
 export async function selectGame(argv) {
   const at = argv.indexOf('--game'), named = at >= 0 ? argv[at + 1] ?? '' : '', dir = games[named]?.dir ?? named.replace(/\/(?:page\.mjs)?$/, '');
@@ -63,12 +71,13 @@ function notAlone(object, text) {
 /** A page's description, refused field by field before anything compiles. */
 export async function readPage(dir) {
   const file = `${dir}/page.mjs`, text = await readFile(file, 'utf8'), page = (await import(resolve(file))).default ?? {};
-  for (const [field, form] of Object.entries(FIELDS)) assert(page[field] !== undefined, `${file} has no ${field}; fix: add ${field}: ${form}`);
+  for (const [field, form] of Object.entries(FIELDS)) assert(page[field] !== undefined || (field === 'keys' && page.devices), `${file} has no ${field}; fix: add ${field}: ${form}`);
+  if (page.devices !== undefined) assert(page.devices === true && page.tier === 'whole' && page.keys === undefined && page.store === undefined && page.embed === undefined, `${file} plays by its game's own bindings (devices), which the whole-game tier alone has and which replace the table of keys; fix: write devices: true with tier: 'whole' and no keys (a store or an embedding beside them is not built yet)`);
   assert(typeof page.tier === 'string' && Object.hasOwn(TIERS, page.tier), `${file} names the tier ${JSON.stringify(page.tier)}; fix: name one of ${Object.keys(TIERS).join(', ')}`);
-  const manifest = `${dir}/Cargo.toml`, beside = await Bun.file(manifest).exists() && Bun.TOML.parse(await readFile(manifest, 'utf8')).package?.name;
+  const manifest = `${dir}/Cargo.toml`, toml = await Bun.file(manifest).exists() && Bun.TOML.parse(await readFile(manifest, 'utf8')), beside = toml && toml.package?.name;
   assert(page.package === beside, `${file} names the package ${page.package}, and the crate beside it (${manifest}) is ${beside || 'absent'}; fix: put page.mjs beside its game's Cargo.toml and name that crate's [package].name`);
-  assert(members.some(m => m.pkg === page.package), `${file} names the package ${page.package}, which no member of game/Cargo.toml is; fix: name the game's package, and list its directory in the workspace's members`);
-  assert(Object.entries(page.keys).every(([code, action]) => /^\w+$/.test(code) && /^[\w-]+$/.test(action)), `${file}'s keys are not key codes to action names; fix: write keys: ${FIELDS.keys}`);
+  assert(toml.workspace || members.some(m => m.pkg === page.package), `${file} names the package ${page.package}, which no member of game/Cargo.toml is; fix: name the game's package, and list its directory in the workspace's members`);
+  assert(Object.entries(page.keys ?? {}).every(([code, action]) => /^\w+$/.test(code) && /^[\w-]+$/.test(action)), `${file}'s keys are not key codes to action names; fix: write keys: ${FIELDS.keys}`);
   const { module, exports } = page.check ?? {};
   assert(!module || (Array.isArray(exports) && exports.length && exports.every(name => /^[A-Za-z_$][\w$]*$/.test(name))), `${file} has check.module and no check.exports; fix: add check.exports: ['the names the page imports from ${module}']`);
   if (page.store !== undefined) {
@@ -83,7 +92,7 @@ export async function readPage(dir) {
   assert(start?.type === 'ArrowFunctionExpression' && !start.async && start.params.map(p => p.name).join() === 'options' && start.body.type === 'ObjectExpression', `${file}'s start is not written options => ({ ... }); fix: write it so, an object of the game's arguments over the page's options`);
   const loose = notAlone(start.body, text);
   assert.deepEqual(loose, [], `${file}'s start does not stand alone: ${loose.join(', ')}; fix: write the value inline, or take it from options (the worker evaluates the object by itself, where only ${ALONE.join(' and ')} are in scope)`);
-  return { ...page, dir, wasm: page.package.replaceAll('-', '_'), dist: join(dir, page.dist ?? 'web/dist'), ceiling: TIERS[page.tier].ceiling + (page.store ? STORE : 0) + (page.embed ? EMBED : 0), startText: text.slice(start.body.start, start.body.end) };
+  return { ...page, dir, own: !!toml.workspace, wasm: page.package.replaceAll('-', '_'), dist: join(dir, page.dist ?? 'web/dist'), ceiling: TIERS[page.tier].ceiling + (page.store ? STORE : 0) + (page.embed ? EMBED : 0) + (page.devices ? DEVICES : 0), startText: text.slice(start.body.start, start.body.end) };
 }
 /** A page claims no lower tier than its compiler module's links, before optimization merges or inlines their names. */
 export function assertTierLinks(page, rows) {
@@ -94,8 +103,8 @@ export function assertTierLinks(page, rows) {
 }
 /** A page's seams, each written once: its keys, optional store, and encoded start arguments. */
 export function pageSeams(sources, game) {
-  const keys = `{ ${Object.entries(game.keys).map(([code, action]) => `${code}: '${action}'`).join(', ')} }`;
-  const setup = game.store ? `const keeper = await import('./store.mjs').then(m => m.default('page', ${keys}, ${JSON.stringify(game.store)})).catch(error => { ${game.away ? 'abort.abort(); ' : ''}worker.terminate(); throw error; }), keys = keeper.keys; ${game.embed ? `mountClose.storeClose = () => keeper.close(); if (options.signal?.aborted) { keeper.close(); throw Error('mount cancelled'); }` : ''} if (keeper.error) report(String(keeper.error));` : `const keys = ${keys};`;
+  const keys = `{ ${Object.entries(game.keys ?? {}).map(([code, action]) => `${code}: '${action}'`).join(', ')} }`;
+  const setup = game.store ? `const keeper = await import('./store.mjs').then(m => m.default('page', ${keys}, ${JSON.stringify(game.store)})).catch(error => { ${game.away ? 'abort.abort(); ' : ''}worker.terminate(); throw error; }), keys = keeper.keys; ${game.embed ? `mountClose.storeClose = () => keeper.close(); if (options.signal?.aborted) { keeper.close(); throw Error('mount cancelled'); }` : ''} if (keeper.error) report(String(keeper.error));` : game.devices ? DEVICE_PAGE : `const keys = ${keys};`;
   const seams = [['./host.mjs', 'PAGE_KEYS_SETUP', setup], ['./host.mjs', '/* PAGE_STORE_OPTIONS */', (game.store ? 'workerOptions.stored = keeper.stored; ' : '') + (game.away ? 'workerOptions.hidden = document.hidden;' : '')], ['./host.mjs', '/* PAGE_STORE_STARTED */', game.store ? 'if (started.storeError) { report(started.storeError); await keeper.reject(report); }' : ''], ['./host.mjs', '/* PAGE_STORE_API */', game.store ? '...keeper.controls({ request, release, held, contacts, stop: () => worker.terminate() }), record: keeper.stored?.resume?.page,' : ''], ['./host.mjs', '/* PAGE_STORE_CLOSE */', game.store ? 'keeper.close();' : ''], ['./worker.mjs', '/* PAGE_STORE_RESTORE */', game.store ? "startRefusal = await wait(import('./store.mjs').then(m => m.default('restore', options.stored, { put, invoke }))); current();" : ''], ['./worker.mjs', 'PAGE_START', game.startText]];
   if (sources['./store.mjs']) seams.push(['./store.mjs', '/* PAGE_AWAY_ENABLED */ true', String(!!game.away)]);
   seams.push(['./worker.mjs', '/* PAGE_AWAY */ null', JSON.stringify(game.away ?? null)], ['./host.mjs', '/* PAGE_SAVE */', '']);
@@ -105,8 +114,10 @@ export function pageSeams(sources, game) {
   listen(document, 'freeze', () => { frozen = true; visibility(); });
   listen(document, 'resume', () => { frozen = false; visibility(); });\n  ` + setup;
   if (game.away) seams.push(['./host.mjs', 'const resting = () => suspended || document.hidden;', 'const resting = () => suspended || document.hidden || frozen;'], ['./host.mjs', "listen(document, 'visibilitychange', () => { if (document.hidden) release(); request('suspend', { value: resting() }).catch(failure); });\n  if (document.hidden || workerOptions.hidden) await request('suspend', { value: document.hidden });", "ready = true; await request('suspend', { value: resting() });"]);
+  seams.push(...deviceSeams(sources, game));
   for (const [id, seam, text] of [...['./host.mjs', './worker.mjs'].map(id => [id, /\bLOOKS\b/g, String(!!game.looks)]), ...seams]) {
     if (typeof seam === 'string') assert.equal(sources[id].split(seam).length, 2, `${id} holds no single ${seam}; fix: write the seam once`);
     sources[id] = sources[id].replace(seam, () => text);
   }
 }
+

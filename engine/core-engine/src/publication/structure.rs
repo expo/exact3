@@ -352,7 +352,7 @@ impl Built {
     }
 }
 
-impl<'p, const SELECT: u8> Sites<'p, SELECT> {
+impl<'p, const SELECT: u16> Sites<'p, SELECT> {
     /// The revision `change` makes against `last`, or `None` for a change only a walk can
     /// publish, which the take then builds from the whole projection and counts: a node
     /// moved to another parent; a changed parent inside another parent's run (moved or
@@ -734,10 +734,9 @@ impl<'p, const SELECT: u8> Sites<'p, SELECT> {
                 .collect::<Result<Vec<u32>, _>>()
                 .map_err(fault)?;
             pending.extend(ids.into_iter().zip(children.iter().copied()).rev());
-            let generation = (id.generation.checked_add(1)).ok_or("generation overflow")?;
             let host = HostRow {
                 node,
-                generation,
+                generation: row.mount_generation,
                 children,
                 row: row.clone(),
                 outlet: None,

@@ -1,5 +1,11 @@
 //! A directly declared scene for whole-grid and device checks.
 #![allow(dead_code)]
+pub mod buffers;
+pub mod record;
+pub mod reference;
+pub mod shader;
+pub mod slices;
+
 use exact_game_3d::{Lamp, Material, Shape, Solid, Solids, Spot, Vertex};
 use exact_game_core::math::{Pose, Vec3};
 use exact_game_core::*;

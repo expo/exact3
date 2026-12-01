@@ -25,21 +25,21 @@ fn number(v: &str) -> f32 {
     v.trim_end_matches("px").parse().unwrap()
 }
 
-fn length(v: &str, table: &mut CalcTable) -> Result<LengthValue, Missing> {
+fn length(v: &str, table: &mut CalcTable, zoom: f32) -> Result<LengthValue, Missing> {
     if ["calc(", "min(", "max(", "clamp("]
         .iter()
         .any(|prefix| v.starts_with(prefix))
     {
         return Ok(LengthValue::Calc(
-            table.insert_value(length_math::calculation(v)?),
+            table.insert_value(length_math::calculation(v, zoom)?),
         ));
     }
     Ok(if v == "auto" {
         LengthValue::Auto
     } else if let Some(p) = v.strip_suffix('%') {
         LengthValue::AuthoredPercent(p.parse()?)
-    } else if let Ok(n) = v.trim_end_matches("px").parse() {
-        LengthValue::Px(n)
+    } else if let Ok(n) = v.trim_end_matches("px").parse::<f32>() {
+        LengthValue::Px(n * zoom)
     } else if v.contains('(') {
         return Err("calc");
     } else {
@@ -50,15 +50,15 @@ fn length(v: &str, table: &mut CalcTable) -> Result<LengthValue, Missing> {
 /// A padding length: a calculated one that can be negative is held at zero
 /// (CSS Values 4 §10.12), as `max(0px, value)`; margins and insets keep
 /// their sign.
-fn padding_length(v: &str, table: &mut CalcTable) -> Result<LengthValue, Missing> {
+fn padding_length(v: &str, table: &mut CalcTable, zoom: f32) -> Result<LengthValue, Missing> {
     use exact_layout::{CalcExpression, CalcFunction, CalcValue};
     if !["calc(", "min(", "max(", "clamp("]
         .iter()
         .any(|prefix| v.starts_with(prefix))
     {
-        return length(v, table);
+        return length(v, table, zoom);
     }
-    let value = length_math::calculation(v)?;
+    let value = length_math::calculation(v, zoom)?;
     let signed = match &value {
         CalcValue::Linear(e) => e.px < 0. || e.fraction < 0. || e.percent.fraction() < 0.,
         CalcValue::Compare(_) | CalcValue::Number(_) => true,
@@ -146,7 +146,7 @@ fn track(w: &str, table: &mut CalcTable) -> Result<GridTrackSize, Missing> {
             )))
         }
         _ if w.ends_with("fr") => GridTrackSize::Fr(number(w.trim_end_matches("fr"))),
-        _ => GridTrackSize::Length(length(w, table)?),
+        _ => GridTrackSize::Length(length(w, table, 1.)?),
     })
 }
 
@@ -254,7 +254,7 @@ pub fn compute_for_node(
     table: &mut CalcTable,
     default_overflow: [Overflow; 2],
 ) -> Result<Computed, Missing> {
-    compute_for_node_with_columns(css, parent, table, default_overflow, false)
+    compute_for_node_with_columns(css, parent, table, default_overflow, false, None)
 }
 
 pub fn compute_for_node_with_columns(
@@ -263,7 +263,9 @@ pub fn compute_for_node_with_columns(
     table: &mut CalcTable,
     default_overflow: [Overflow; 2],
     allow_columns: bool,
+    embedded_zoom: Option<f32>,
 ) -> Result<Computed, Missing> {
+    let zoom = embedded_zoom.unwrap_or(1.);
     let mut s = BoxStyle {
         display: Display::Block,
         ..Default::default()
@@ -307,15 +309,15 @@ pub fn compute_for_node_with_columns(
                     _ => panic!("unrecognized display {v}"),
                 }
             }
-            "width" | "height" => s.size[usize::from(name == "height")] = length(v, table)?,
+            "width" | "height" => s.size[usize::from(name == "height")] = length(v, table, zoom)?,
             "min-width" | "min-height" => {
-                s.min_size[usize::from(name == "min-height")] = length(v, table)?
+                s.min_size[usize::from(name == "min-height")] = length(v, table, zoom)?
             }
             "max-width" | "max-height" => {
                 s.max_size[usize::from(name == "max-height")] = if v == "none" {
                     LengthValue::Auto
                 } else {
-                    length(v, table)?
+                    length(v, table, zoom)?
                 }
             }
             "position" => {
@@ -362,7 +364,7 @@ pub fn compute_for_node_with_columns(
             }
             "flex-grow" => s.flex_grow = number(v),
             "flex-shrink" => s.flex_shrink = number(v),
-            "flex-basis" => s.flex_basis = length(v, table)?,
+            "flex-basis" => s.flex_basis = length(v, table, zoom)?,
             "order" => s.order = v.parse().unwrap(),
             "justify-content" => {
                 s.justify_content = keyword!(v,JustifyContent,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"center"=>Center,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"space-around"=>SpaceAround,"space-evenly"=>SpaceEvenly,"space-between"=>SpaceBetween)
@@ -419,13 +421,13 @@ pub fn compute_for_node_with_columns(
                     [usize::from(name.ends_with("-end"))] = v;
             }
             "gap" | "column-gap" => {
-                s.gap[0] = length(v, table)?;
+                s.gap[0] = length(v, table, zoom)?;
                 s.column_style_mut().gap = s.gap[0];
                 if name == "gap" {
                     s.gap[1] = s.gap[0];
                 }
             }
-            "row-gap" => s.gap[1] = length(v, table)?,
+            "row-gap" => s.gap[1] = length(v, table, zoom)?,
             "overflow" | "overflow-x" | "overflow-y" => {
                 let o = keyword!(v,Overflow,"visible"=>Visible,"hidden"=>Hidden,"scroll"=>Scroll,"auto"=>Auto,"clip"=>Clip);
                 if name != "overflow-y" {
@@ -437,8 +439,8 @@ pub fn compute_for_node_with_columns(
             }
             "border-width" => widths = [number(v); 4],
             "border-style" => painted = [!matches!(v, "none" | "hidden"); 4],
-            "padding" => s.padding = [length(v, table)?; 4],
-            "margin" => s.margin = [length(v, table)?; 4],
+            "padding" => s.padding = [length(v, table, zoom)?; 4],
+            "margin" => s.margin = [length(v, table, zoom)?; 4],
             "font-size" => {
                 t.font.size = if allow_columns {
                     v.strip_suffix("em")
@@ -492,10 +494,10 @@ pub fn compute_for_node_with_columns(
             }
             _ if name.starts_with("border-radius-") => (),
             _ if name.starts_with("padding-") => {
-                s.padding[side(&name[8..]).unwrap()] = padding_length(v, table)?
+                s.padding[side(&name[8..]).unwrap()] = padding_length(v, table, zoom)?
             }
             _ if name.starts_with("margin-") => {
-                s.margin[side(&name[7..]).unwrap()] = length(v, table)?
+                s.margin[side(&name[7..]).unwrap()] = length(v, table, zoom)?
             }
             _ if name.starts_with("border-width-") => {
                 widths[side(&name[13..]).unwrap()] = number(v)
@@ -503,7 +505,7 @@ pub fn compute_for_node_with_columns(
             _ if name.starts_with("border-style-") => {
                 painted[side(&name[13..]).unwrap()] = !matches!(v, "none" | "hidden")
             }
-            _ if side(name).is_some() => s.inset[side(name).unwrap()] = length(v, table)?,
+            _ if side(name).is_some() => s.inset[side(name).unwrap()] = length(v, table, zoom)?,
             // These constrain fragmentation only. A column count or width already
             // refuses that context, wherever it occurs in the case tree.
             "break-before" | "break-after" if allow_columns => {
@@ -535,6 +537,7 @@ pub fn compute_for_node_with_columns(
                 };
             }
             "appearance" if matches!(v, "auto" | "none") => (),
+            "zoom" if embedded_zoom.is_some() => (),
             "zoom" => return Err("zoom"),
             // Areas are not lowered by this parser.
             "grid-template-areas" | "grid-area" => return Err("grid-template-areas"),
@@ -663,8 +666,16 @@ pub fn compute_for_node_with_columns(
     ]);
     let inline = usize::from(s.writing.mode != WritingMode::HorizontalTb);
     s.overflow = [physical[inline], physical[1 - inline]];
-    let [top, right, bottom, left] =
-        std::array::from_fn(|i| unit(if painted[i] { widths[i] } else { 0. }));
+    let [top, right, bottom, left] = std::array::from_fn(|i| {
+        let width = if painted[i] { widths[i] * zoom } else { 0. };
+        // At scale one a positive embedded-frame border snaps to at least
+        // one device pixel, down to an integer above it (CSS Values 4 §5).
+        unit(if embedded_zoom.is_some() && width > 0. {
+            width.floor().max(1.)
+        } else {
+            width
+        })
+    });
     s.border = LayoutSides {
         top,
         right,
@@ -689,7 +700,7 @@ fn set_column_dimension(
 ) -> Result<(), Missing> {
     if width {
         style.width =
-            resolve_length(length(value, table)?, None, table).map_err(|_| "column-width")?;
+            resolve_length(length(value, table, 1.)?, None, table).map_err(|_| "column-width")?;
     } else {
         style.count = match value {
             "auto" | "0" => None,

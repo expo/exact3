@@ -21,6 +21,8 @@ pub(super) struct SwiftHooks {
     pub visual_effects: bool,
     pub document_head: bool,
     pub test_identifiers: bool,
+    pub scene_content: bool,
+    pub scroll_only_automation_seed: bool,
     pub accessibility: bool,
     pub scroll: bool,
     pub viewport: bool,
@@ -343,6 +345,31 @@ impl SwiftHooks {
     }
 
     fn emit_host_hooks(&self, out: &mut String) {
+        if self.test_identifiers {
+            if self.scroll_only_automation_seed {
+                out.push_str(
+                    "@available(iOS 17.0, *) extension SessionView {\n  func rootAutomationList(_ elements: [Any]) -> [Any] { automationList(elements) }\n}\n",
+                );
+            } else {
+                let publisher = if self.scene_content {
+                    "view is SceneContent"
+                } else {
+                    "false"
+                };
+                let _ = writeln!(
+                    out,
+                    "@inline(__always) func isSceneContentPublisher(_ view: UIView) -> Bool {{ {publisher} }}"
+                );
+                out.push_str(include_str!("../../../swift/AutomationList.swift"));
+            }
+            if self.scroll {
+                out.push_str(include_str!("../../../swift/AutomationScroll.swift"));
+            } else {
+                out.push_str("@available(iOS 17.0, *) extension UIView {\n");
+                out.push_str("  @inline(__always) func automationList(_ elements: [Any]) -> [Any] { elements }\n");
+                out.push_str("}\n");
+            }
+        }
         if self.appearance {
             let surface = if self.scroll || self.notes_acceptance {
                 "view is SceneScroll"

@@ -1,0 +1,10 @@
+check = "bun test game/dev/tests/line.test.mjs"
+measured_ms = 5504
+budget_ms = 11100
+readings_ms = [5233, 5259, 5275, 5504, 5317]
+
+gate = true
+
+paths = ["game/dev", "game/starter", "game/Cargo.toml", "game/Cargo.lock", "game/web/pages.mjs", "rust-toolchain.toml"]
+
+reason = "The engine line a game's commands hold before they run (the checkout at its recorded commit with no build input changed, the lock, the toolchain file, each package field, Cargo's environment and configuration, and each resolved engine package inside the checkout), a move of the line that keeps every other byte of a manifest, and a move of the link that removes nothing it did not make, each with its seeds, block changes to the tool and to what it reads. It is a unit of its own so that neither half of the scaffold's laws runs ten seconds of wall time in one unit."

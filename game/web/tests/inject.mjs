@@ -182,8 +182,8 @@ export function ringSeed(source, seed) {
   const swap = (from, to) => { if (!source.includes(from)) throw Error(`seed source missing: ${seed}`); return source.replace(from, to); };
   if (seed === 'encoder-token') return source.replace('bind({wasm,pointer,draw:', 'bind({wasm,pointer,frame:()=>Object.freeze({}),draw:');
   if (seed === 'queued-borrow') return source.replace('if(encoded){work.bytes=work.bytes.slice();work.owned=true;}', 'if(encoded)work.owned=true;');
-  if (seed === 'picture') return source.replace('const bytes=new Uint8Array(memory.buffer,output(pointer),output_len(pointer));', `const bytes=new Uint8Array(memory.buffer,output(pointer),output_len(pointer));
-        for(let i=0;i<bytes.length-4;i++)if(bytes[i]===60&&bytes[i+1]===90&&bytes[i+2]===200&&bytes[i+3]===255)bytes[i]=255;`);
+  if (seed === 'picture') return swap('this.#enqueue(id,bytes,{arenaLength:output_arena_len(pointer),staging:!!output_staged(pointer)});', `for(let i=0;i<bytes.length-4;i++)if(bytes[i]===60&&bytes[i+1]===90&&bytes[i+2]===200&&bytes[i+3]===255)bytes[i]=255;
+        this.#enqueue(id,bytes,{arenaLength:output_arena_len(pointer),staging:!!output_staged(pointer)});`);
   if (seed === 'encoder-module') return source.replace("if(!(module instanceof WebAssembly.Module))throw Error('encoder module required; fix: pass a compiled WebAssembly.Module');", "if(!(module instanceof WebAssembly.Module))return {};");
   if (seed === 'encoder-pointer') return source.replace("||'pointer' in options", '');
   if (seed === 'arena-borrow') return source.replace('if(work.encoded&&!work.owned)work.frame.bytes=work.frame.bytes.slice();', '');
@@ -200,9 +200,10 @@ export function probing(host, worker, html, module) {
 }
 
 /** Seeds any game's browser check must refuse: the first key of its description's table does nothing, its start drops its last argument, or no frame reaches the canvas (`ringSeed`). */
-export const pageSeeds = ['away-untold', 'away-show-untold', 'away-clock-back', 'away-first-wall', 'away-write-time', 'away-hidden-start', 'away-start-show', 'page-record-unbounded', 'page-narrower', 'key-does-nothing', 'start-dropped', 'unpresented', 'resume-always', 'publish-every-frame', 'publish-change-only', 'publish-unchecked-send', 'publish-canvas-keys', 'embed-stale-values', 'embed-call-publication', 'embed-ack-early', 'embed-post-await', 'embed-ready-early', 'embed-close-await'];
+export const pageSeeds = ['away-untold', 'away-show-untold', 'away-clock-back', 'away-first-wall', 'away-write-time', 'away-hidden-start', 'away-start-show', 'page-record-unbounded', 'page-narrower', 'key-does-nothing', 'start-dropped', 'unpresented', 'resume-always', 'publish-every-frame', 'publish-change-only', 'publish-unchecked-send', 'publish-canvas-keys', 'embed-stale-values', 'embed-call-publication', 'embed-ack-early', 'embed-post-await', 'embed-ready-early', 'embed-close-await', 'device-key-dropped'];
 export function pageSeed(game, seed) {
   if (seed === 'resume-always') return { ...game, package: 'exact-game-web-fixture', entry: 'kept' };
+  if (seed === 'device-key-dropped') return { ...game, deviceSeed: seed };
   if (seed === 'key-does-nothing') { const [[code]] = Object.entries(game.keys); return { ...game, keys: { ...game.keys, [code]: 'seeded-nothing' } }; }
   if (seed !== 'start-dropped') return game;
   const properties = parseAst(`(${game.startText})`).body[0].expression.properties;

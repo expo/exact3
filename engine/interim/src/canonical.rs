@@ -77,6 +77,8 @@ impl<S: Answering> Interim<S> {
             input_slots,
             #[cfg(all(exact_native, debug_assertions))]
             dialog_publisher_seed,
+            #[cfg(exact_native)]
+            native_given,
         } = self;
         #[cfg(all(exact_native, debug_assertions))]
         let _ = dialog_publisher_seed;
@@ -215,7 +217,7 @@ impl<S: Answering> Interim<S> {
 
         #[cfg(exact_native)]
         {
-            let _ = (native_decision, initial_insets, input_slots);
+            let _ = (native_decision, initial_insets, input_slots, native_given);
             opaque.push("Interim.native");
         }
         #[cfg(exact_canvas_draw)]

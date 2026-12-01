@@ -123,15 +123,19 @@ fn ledger() -> (String, [usize; 4]) {
     let mut details = String::new();
     let mut note = |family: &str, case: &str, run: Run| {
         let class = ["equal", "unit", "differs", "refused"][run.class()];
-        let detail = match (run.other.or(run.summed), run.geometry) {
-            (Some(other), _) if run.differences > 1 => {
-                format!("{other} (and {} more)", run.differences - 1)
+        let past = run.past_unit();
+        if past.is_empty() {
+            let detail = run.geometry.as_deref().unwrap_or(if run.refused {
+                "both hosts refused the document at boot"
+            } else {
+                "applied scenes agree"
+            });
+            writeln!(details, "{family}\t{case}\t{class}\t{detail}").unwrap();
+        } else {
+            for detail in past {
+                writeln!(details, "{family}\t{case}\t{class}\t{detail}").unwrap();
             }
-            (Some(detail), _) | (None, Some(detail)) => detail,
-            (None, None) if run.refused => "both hosts refused the document at boot".into(),
-            (None, None) => "applied scenes agree".into(),
-        };
-        writeln!(details, "{family}\t{case}\t{class}\t{detail}").unwrap();
+        }
     };
     let h = hello();
     let hello_class = h.class();

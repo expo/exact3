@@ -1,0 +1,13 @@
+# test: only_a_shown_frame_resets_the_renewal_count
+# expect: a skipped commit cleared the window loss
+--- a/game/native/src/vulkan/screen.rs
++++ b/game/native/src/vulkan/screen.rs
+@@ -149,7 +149,7 @@
+             }
+             true
+         });
+-        if committed && *outcome == Presented::Shown {
++        if committed {
+             self.loss = None;
+         }
+         replies

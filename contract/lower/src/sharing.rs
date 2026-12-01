@@ -101,16 +101,14 @@ impl Lowerer<'_> {
                 }
                 _ => outer.1,
             };
-            if let Err(e) = self.node(
-                n,
-                parent,
-                arm,
-                order as u32,
-                scope,
-                locals,
-                parent_tag,
-                svg_limit,
-            ) {
+            let order = match crate::expr::members(order, n.span()) {
+                Ok(order) => order,
+                Err(e) => {
+                    self.errors.push(e);
+                    break;
+                }
+            };
+            if let Err(e) = self.node(n, parent, arm, order, scope, locals, parent_tag, svg_limit) {
                 self.errors.push(e);
             }
         }

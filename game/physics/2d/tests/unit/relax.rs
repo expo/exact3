@@ -51,18 +51,28 @@ fn block_normals_satisfy_all_four_active_sets() {
     assert_eq!(singular.product(impulse), V::ONE);
 }
 
-#[test]
-fn capped_soft_contact_still_decays_a_warm_seed() {
+fn capped_normal(
+    count: usize,
+    other: f32,
+    separation: f32,
+    speed: f32,
+    held: f32,
+) -> (f32, f32, f32) {
     let config = PhysicsConfig::default();
     let h = config.dt / config.substeps as f32;
     let mut bodies = [Body::default(); 2];
+    for body in &mut bodies {
+        body.rot = V::X;
+    }
     bodies[1].mass.inv_mass = 1.;
-    bodies[1].p = V::X * -10.;
+    bodies[1].p = V::X * separation;
+    bodies[1].v = V::X * speed;
     let mut row = Row {
         ids: [0, 1],
         n: V::X,
-        count: 1,
-        j: V::new(4., 0.),
+        count,
+        swept: true,
+        j: V::new(held, other),
         coeff: Some(SoftCoeffs {
             bias_rate: 2.,
             mass_scale: 0.5,
@@ -70,10 +80,15 @@ fn capped_soft_contact_still_decays_a_warm_seed() {
         }),
         ..Default::default()
     };
+    // The second point, where present, is open and retains its seed.
+    row.anchors[1][1] = V::X * 11.;
     row.refresh(&bodies, PhysicsConfig::default().slop, true);
     row.solve_inner(&mut bodies, config, h, false);
-    assert_eq!(row.j.x, 3.5, "bias cap still subtracts seed decay");
+    (row.j.x, row.j.y, bodies[1].v.x)
 }
+
+#[path = "../../../core/tests/shared/capped_normal.rs"]
+mod capped;
 
 #[test]
 fn scalar_contact_update_cancels_velocity_and_bias_before_the_seed() {

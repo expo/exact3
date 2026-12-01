@@ -1,7 +1,7 @@
 //! A steady frame does no 3D work (LLP 1183.007 law 2), and an override changes
 //! one solid and no other. Counts at 1,000 and 8,000 solids; no device.
 #![cfg(not(target_arch = "wasm32"))]
-mod scene;
+use crate::scene;
 
 use exact_game_3d::SolidsFault;
 use exact_game_core::{Entity, Owner, Settings, Sim, Transform, View};

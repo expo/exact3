@@ -9,7 +9,8 @@ use std::ops::{Add, AddAssign, Div, Mul, MulAssign, Neg, Sub, SubAssign};
 // Mask the result after dividing so invalid lengths need no control-flow edge.
 #[inline]
 fn direction_mask(length: f32) -> u32 {
-    0u32.wrapping_sub(((length > 0.0) & length.is_finite()) as u32)
+    // Positive finite values occupy the unsigned bit range 1..+infinity.
+    0u32.wrapping_sub((length.to_bits().wrapping_sub(1) < f32::INFINITY.to_bits() - 1) as u32)
 }
 
 /// Declares a record of same-typed fields with its canonical encoding, in field order.
@@ -198,6 +199,41 @@ record! {
     Quat { x, y, z, w }: f32
 }
 
+// Bit offsets from 1.0 of 1 / sqrt(square), rounded after each operation.
+#[inline(always)]
+fn near_unit_scale(square: f32) -> Option<f32> {
+    const ONE: u32 = 1.0f32.to_bits();
+    const OFFSETS: [i8; 16] = [2, 2, 2, 2, 1, 1, 1, 1, 0, 0, -2, -2, -4, -4, -6, -6];
+    let index = square.to_bits().wrapping_sub(ONE - 8) as usize;
+    OFFSETS
+        .get(index)
+        .map(|&offset| f32::from_bits(ONE.wrapping_add_signed(i32::from(offset))))
+}
+
+#[cfg(test)]
+#[test]
+fn every_near_unit_scale_matches_the_two_rounded_operations() {
+    let one = 1.0f32.to_bits();
+    let law = |lookup: fn(f32) -> Option<f32>| {
+        for bits in one - 9..=one + 8 {
+            let square = f32::from_bits(bits);
+            let expected = (one - 8..one + 8)
+                .contains(&bits)
+                .then(|| (1.0 / libm::sqrtf(square)).to_bits());
+            if lookup(square).map(f32::to_bits) != expected {
+                return Err(bits);
+            }
+        }
+        Ok(())
+    };
+    assert_eq!(law(near_unit_scale), Ok(()));
+    #[cfg(debug_assertions)]
+    assert_eq!(
+        law(|square| near_unit_scale(square).map(|_| 1.0)),
+        Err(one - 8)
+    );
+}
+
 impl Quat {
     pub const IDENTITY: Self = Self {
         x: 0.0,
@@ -245,9 +281,20 @@ impl Quat {
     }
 
     /// The rotation at length one. The identity when it has no length.
-    #[inline]
+    #[inline(always)]
     pub fn normalize(self) -> Self {
-        let length = self.length();
+        let squared = self.dot(self);
+        if cfg!(target_arch = "wasm32") {
+            if let Some(k) = near_unit_scale(squared) {
+                return Self {
+                    x: self.x * k,
+                    y: self.y * k,
+                    z: self.z * k,
+                    w: self.w * k,
+                };
+            }
+        }
+        let length = sqrt(squared);
         let k = 1.0 / length;
         let mask = direction_mask(length);
         Self {
@@ -279,7 +326,7 @@ impl Quat {
 
     /// The cosine of half the turn between two unit rotations, signed by which of
     /// the two quaternions of `o` is nearer.
-    #[inline]
+    #[inline(always)]
     pub fn dot(self, o: Self) -> f32 {
         self.x * o.x + self.y * o.y + self.z * o.z + self.w * o.w
     }
@@ -309,7 +356,7 @@ impl Quat {
 impl Mul for Quat {
     type Output = Self;
     /// The rotation that applies `o`, then `self`.
-    #[inline]
+    #[inline(always)]
     fn mul(self, o: Self) -> Self {
         Self {
             x: self.w * o.x + self.x * o.w + self.y * o.z - self.z * o.y,

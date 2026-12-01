@@ -76,3 +76,13 @@ class Replay(unittest.TestCase):
         for fs, method in (("f2fs-barrier", "A"), ("ext4", "A"), ("f2fs", "B")):
             self.assertEqual(classify(fs, method, counts),
                              ({"lost-strict": 3, "reader-disagreement": 1}, {}))
+
+    def test_every_store_uses_the_same_classes(self):
+        flags = {"lost-strict": 3, "damage": 1, "not-a-prefix": 2}
+        for store, cuts in (("file", 69), ("native", 106), ("sqlite", 220)):
+            counts = Counter(flags, cuts=cuts)
+            for fs, method in (("f2fs", "A"), ("f2fs-barrier", "A"),
+                               ("ext4", "A"), ("ext4", "B"), ("f2fs", "B")):
+                with self.subTest(store=store, fs=fs, method=method):
+                    expected = ({}, flags) if (fs, method) == ("f2fs", "A") else (flags, {})
+                    self.assertEqual(classify(fs, method, counts), expected)

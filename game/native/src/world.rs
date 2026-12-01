@@ -753,6 +753,10 @@ impl World {
         let resting = self.session.clock().resting();
         if resting && !self.session.nudged() && !owed && !wants {
             self.summary.idle += 1;
+            // A deferred replacement has no main-thread request to wake a resting view.
+            if acquired == Presented::Again && !ready && !self.on.covered && !self.on.minimised {
+                return Ok(Next::Sleep(self.on.period));
+            }
             return Ok(Next::Wait);
         }
         let start = self.on.start.take().unwrap_or(now);
@@ -878,7 +882,8 @@ impl World {
                 let draws = next != Next::Wait || self.session.nudged() || self.on.owed;
                 // A size that came during the wait discards the texture held: it is
                 // followed, and the texture acquired again, before input is read.
-                let mut acquires = draws && !(hidden(&self.on) || late || by_ticks);
+                let mut acquires =
+                    draws && !(self.on.closed || hidden(&self.on) || late || by_ticks);
                 while std::mem::take(&mut acquires) {
                     self.follow()?;
                     let acquired = Some((self.display.acquire()?, self.display.configured()));
@@ -887,7 +892,8 @@ impl World {
                         return Ok(false);
                     }
                     let stale = self.is(Seed::StaleAcquire);
-                    acquires = self.on.size.is_some() && !hidden(&self.on) && !stale;
+                    acquires =
+                        self.on.size.is_some() && !(self.on.closed || hidden(&self.on) || stale);
                 }
                 let frames = self.summary.times.len();
                 next = self.turn(time.now())?;

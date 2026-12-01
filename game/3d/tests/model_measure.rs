@@ -1,5 +1,5 @@
 //! Rigid-model sync and frame readings for interleaved tree comparisons.
-mod model_scene;
+use crate::model_scene;
 use exact_game_core::{Entity, Settings};
 use std::time::{Duration, Instant};
 

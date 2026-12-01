@@ -349,6 +349,7 @@ fn origin_store_refusals_give_the_next_action() {
             StoreWhy::UseCompatibleBuild,
             "open with a compatible build",
         ),
+        #[cfg(not(target_arch = "wasm32"))]
         (
             StoreError::DifferentStoreKind {
                 found: exact_store_api::StoreKind::NumberedFiles,
@@ -368,7 +369,7 @@ fn origin_store_refusals_give_the_next_action() {
             panic!("{error:?} must refuse definitively: {delivery:?}");
         };
         assert_eq!(
-            (op, why),
+            (op, why.clone()),
             (edit.op, OriginRefusal::Store(action)),
             "{error:?}"
         );

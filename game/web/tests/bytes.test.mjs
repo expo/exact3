@@ -463,23 +463,27 @@ const ADMITTED = "the simulation's readers computing from the admitted world pos
 const CROP = "the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links";
 const SWEEP = "the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4)";
 const POSE = "the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)";
+const PICTURES = "a model's material draws five pictures from one text (LLP 1183.007 L6)";
+const DENSE_TURNS = "packed pose runs and exact near-unit quaternion normalization";
 const ALLOWANCES = {
   'lantern-isle-stable': [43008, `${"Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code."}, and ${POSE}`],
   'lantern-isle-nightly': [10240, `${"Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier."}, and ${POSE}`],
   'stable': [21504, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
-  'lantern-field': [12288, `${LF}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
+  'lantern-field': [13312, `${LF}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${ADMITTED}, and ${CROP}, and ${POSE}, and ${DENSE_TURNS}`],
   'lantern-field-stable': [55296, `${STABLE}, over Lantern Field's own excess on nightly, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
   'sounding-stable': [29696, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
   'belfry-stable': [23552, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
   'drift-kept-stable': [22528, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
   'sounding-kept-stable': [30720, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
   'host-count-stable': [24576, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
-  'plant-life-nightly': [4096, `${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}`],
+  'plant-life-nightly': [5120, `${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${PICTURES}`],
   'plant-life-stable': [59392, `${STABLE}, and the bloom and the garden's glow this game registers, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
   'look-rows-stable': [5120, `${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
   'look-rows-plain-stable': [5120, `${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
-  'cairn-stable': [31744, `${STABLE}, the spatial physics' free tumble and its sweep, and ${JOINED}, and ${ARRIVAL}, and ${SWEEP}, and ${POSE}`],
+  'cairn-stable': [30720, `${STABLE}, the spatial physics' free tumble and its sweep, and ${JOINED}, and ${ARRIVAL}, and ${SWEEP}, and ${POSE}, and ${DENSE_TURNS}`],
   'host-count-nightly': [1024, `${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
+  'starter-2d-stable': [9216, STABLE],
+  'greybox-stable': [12288, `${STABLE}, and ${POSE}`],
 };
 const recordOf = row => row.total + row.grow.reduce((n, g) => n + g.bytes, 0);
 async function recordedPages() {
@@ -840,7 +844,8 @@ describe('delivery JavaScript bundling and minification', () => {
       'package.json',
       'game/web/build.mjs', 'game/web/bun-pin.mjs', 'game/web/bundler-pin.mjs', 'game/web/store.mjs', 'game/web/plain.mjs',
       'game/web/build-ledger.mjs', 'game/web/development-scan.mjs',
-      'game/web/pages.mjs',
+      'game/web/pages.mjs', 'game/web/device-seams.mjs',
+      'game/dev/place.mjs',
       'game/web/head.mjs',
       'game/post/tests/linked.mjs',
       'game/web/host.mjs',
@@ -1021,6 +1026,17 @@ test('a delivery holds no check-only export or message: a test\'s rollback is a 
   assert.throws(() => assertNoCheckOnly(['make'], `e.sound_confirm(t)`), /sound_confirm/);
   assert.throws(() => assertNoCheckOnly(['make', 'exact_scenario_drive'], ''), /exact_scenario_drive/);
   assert.throws(() => assertNoCheckOnly(['make', 'drift_hash'], ''), /drift_hash/);
+});
+
+test('a delivery holds no export of the proof, by whatever name the proof gives one', async () => {
+  // The hooks `export!` expands in the proof's build, read from the macro that writes them.
+  const hooks = [...(await readFile('game/scenario/src/wasm.rs', 'utf8')).matchAll(/pub extern "C" fn (\w+)\(/g)].map(match => match[1]);
+  assert(hooks.length >= 7 && hooks.includes('exact_scenario_drive_buffer') && hooks.every(name => name.startsWith('exact_scenario_')), hooks.join(', '));
+  for (const name of [...hooks, 'exact_scenario_drive_alloc', 'exact_scenario_a_hook_not_yet_written']) {
+    assert.throws(() => assertNoCheckOnly(['make', name], ''), new RegExp(`: a delivery holds what a check build alone may: ${name}; fix: export test and architecture hooks only in their check builds\n`), name);
+    assert.throws(() => assertNoCheckOnly(['make'], `e.${name}(b)`), /holds what a check build alone may: the proof's exact_scenario_ exports/, name);
+  }
+  assertNoCheckOnly(['make', 'scenario_new', 'exact_game_start'], 'e.scenario()');
 });
 
 test('a delivery holds none of the start\'s timing marks, which its check and development pages keep', async () => {

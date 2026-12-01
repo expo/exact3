@@ -9,6 +9,11 @@ pub(super) enum Seed {
     LateRelease,
     DropCancellation,
     ExchangeReplies,
+    ChangeFailure,
+    OldGeneration,
+    WiderViewport,
+    WrongUrl,
+    MoveFrame,
     /// The core's first measured text with a height stands two units taller.
     TallerText,
 }
@@ -50,13 +55,38 @@ impl Seeding {
     }
 
     pub(super) fn answer_for(&self, index: usize, answer: Answer) -> Answer {
+        if self.seed == Seed::ChangeFailure && matches!(answer, Answer::Failure(_)) {
+            return Answer::Failure(FailureKind::Network);
+        }
         self.swapped.get(&index).copied().unwrap_or(answer)
     }
 
     pub(super) fn receipt(&mut self, mut receipt: Receipt) -> Receipt {
         self.receipts += 1;
         match self.seed {
-            Seed::None | Seed::ExchangeReplies => {}
+            Seed::None | Seed::ExchangeReplies | Seed::ChangeFailure | Seed::WiderViewport => {}
+            Seed::WrongUrl => receipt.url.push_str("/changed"),
+            Seed::MoveFrame => {
+                if receipt.scene.published && !self.done {
+                    let scene = &mut receipt.scene.scene;
+                    if let Some((_, x)) = scene
+                        .geometry
+                        .iter_mut()
+                        .find(|((_, field), _)| field == "x")
+                    {
+                        *x = (x.as_f64().unwrap() + 1.).into();
+                        self.done = true;
+                    }
+                }
+            }
+            Seed::OldGeneration => {
+                let properties = &mut receipt.scene.scene.properties;
+                if let Some((_, generation)) = properties.iter_mut().find(|((_, field), value)| {
+                    field == "generation" && value.as_u64().is_some_and(|n| n > 1)
+                }) {
+                    *generation = (generation.as_u64().unwrap() - 1).into();
+                }
+            }
             Seed::SecondBody => {
                 for release in &mut receipt.releases {
                     if let Release::Http(work) = release {
@@ -271,8 +301,19 @@ pub(super) fn check_reply_ledger(actual: &str) {
         );
         std::fs::write(path, actual).unwrap();
     }
-    let recorded = include_str!("../../replies-ledger.tsv");
-    let problems = ledger_problems(actual, recorded);
+    let catalogue = ["portable", "native", "fields", "typography", "images"]
+        [super::super::generated::catalogue_column()];
+    let mut recorded = String::new();
+    for line in include_str!("../../replies-ledger.tsv").lines() {
+        let row = match line.strip_prefix('[').and_then(|l| l.split_once("]\t")) {
+            Some((cats, row)) if cats.split(',').any(|c| c == catalogue) => row,
+            Some(_) => continue,
+            None => line,
+        };
+        recorded.push_str(row);
+        recorded.push('\n');
+    }
+    let problems = ledger_problems(actual, &recorded);
     assert!(
         problems.is_empty(),
         "reply ledger: {} lines differ\n{}",
@@ -281,8 +322,11 @@ pub(super) fn check_reply_ledger(actual: &str) {
     );
 }
 
-fn ledger_problems(actual: &str, recorded: &str) -> Vec<String> {
-    let key = |line: &str| line.rsplit_once('\t').map(|(k, _)| k.to_owned());
+pub(crate) fn ledger_problems(actual: &str, recorded: &str) -> Vec<String> {
+    let key = |line: &str| {
+        let (plan, rest) = line.split_once('\t')?;
+        Some((plan.to_owned(), rest.split_once('\t')?.0.to_owned()))
+    };
     let observed: BTreeMap<_, _> = actual.lines().filter_map(|l| Some((key(l)?, l))).collect();
     let stored: BTreeMap<_, _> = recorded
         .lines()

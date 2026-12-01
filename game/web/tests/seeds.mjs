@@ -13,6 +13,7 @@ const { pageSeeds } = await import('./inject.mjs');
 const LANTERN = 'game/fixtures/lantern-field/web/check.mjs', BELFRY = 'game/fixtures/belfry/web/check.mjs';
 const HOST = 'game/fixtures/bridge/web/check.mjs';
 const PLANT = 'game/fixtures/plant-life/web/check.mjs';
+const GREYBOX = 'game/fixtures/greybox/web/check.mjs';
 export const expectations = {
   'away-untold': { check: PLANT, reason: /a paused garden saved three times is told the time since its last save/ },
   'away-show-untold': { check: PLANT, reason: /a paused garden saved three times is told the time since its last save/ },
@@ -92,6 +93,8 @@ export const expectations = {
   'sound-unhooked': { build: /registers sound \(exact_game_audio::list\(\)\) and its wasm exports no sound hook/ },
   'sound-rollback': { build: /a delivery holds what a check build alone may: sound_hold/ },
   'delivery-linked': { build: /drift makes no reader and its wasm links the delivery queue/ },
+  // The proof's own build of a page's module, which `export!` gives the proof's hooks, taken for a delivery.
+  'proof-exported': { build: /a delivery holds what a check build alone may: exact_scenario_drive_buffer/ },
   'cap-unwritten': { check: LANTERN, reason: /nightly steer\.hz_zero/ },
   'hook-drops-payload': { check: LANTERN, reason: /stable lantern\.moths_range/ },
   'drop-barrier-case': /unknown message/,
@@ -107,6 +110,7 @@ export const expectations = {
   'key-does-nothing': { check: BELFRY, reason: /Belfry after ten seconds of its script differs from its pins/ },
   'start-dropped': { check: BELFRY, reason: /invalid U16; fix: supply a finite value within the declared range/ },
   'unpresented': { check: BELFRY, reason: /Belfry's first room: \d+ of \d+ pixels of the canvas .* the frame drawn is not what the canvas shows/ },
+  'device-key-dropped': { check: GREYBOX, reason: /the page's walk at tick 133 differs from the native drive/ },
   'resume-always': { check: BELFRY, build: /resume_live export linked by a page with no store/ },
 };
 /** Refuses a declared seed with no expectation, and an expectation that names no declared seed. */

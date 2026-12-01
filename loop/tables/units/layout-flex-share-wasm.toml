@@ -1,0 +1,11 @@
+check = "cargo test --locked -p exact-layout-flex --test share_edges -- --include-ignored --nocapture"
+
+builds = "The test builds the flex crate's share_edges example for wasm32 in the release profile."
+exclusive = ["build-directory"]
+
+gate = false
+requires = ["command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown"]
+
+package = "exact-layout-flex"
+
+reason = "The 577 edge containers of the flex share table read the sizes the pinned browser measured on this target and as wasm32 under Bun, through the product's factory and the general path, and a size moved one unit is refused on both."

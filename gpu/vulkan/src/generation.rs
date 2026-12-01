@@ -30,6 +30,10 @@ impl VulkanDevice {
             })?;
             next.own_surface(SurfaceId(id), surface);
         }
+        for &id in self.offscreen.keys() {
+            next.table.attach(SurfaceId(id));
+        }
+        next.offscreen = std::mem::take(&mut self.offscreen);
         next.replies = std::mem::take(&mut self.replies);
         *self = next;
         Ok(())

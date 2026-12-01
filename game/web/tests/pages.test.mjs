@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { describe, test } from 'bun:test';
 import { assertTierLinks, CEILING, EMBED, games, pageSeams, readPage } from '../pages.mjs';
 import { NIGHTLY, refusalSources, selectGame, selectToolchain } from '../build.mjs';
+import { appended } from '../../dev/place.mjs';
+import { deviceSeams } from '../device-seams.mjs';
 import { BUILDS as IDENTITY_BUILDS, differences, main as identityMain } from './identity.mjs';
 import { pageBuild } from './page.mjs';
 
@@ -134,13 +136,26 @@ describe('a description is refused before anything compiles', () => {
 
   test('a page\'s seams are written once, as its description writes them; a missing or doubled seam is refused', async () => {
     const drift = await selectGame(['--game', 'drift', '--check', '--store']);
-    const sources = { './host.mjs': 'PAGE_KEYS_SETUP /* PAGE_STORE_OPTIONS */ /* PAGE_STORE_STARTED */ /* PAGE_STORE_API */ /* PAGE_STORE_CLOSE */ /* PAGE_SAVE */', './worker.mjs': '/* PAGE_STORE_RESTORE */ /* PAGE_AWAY */ null PAGE_START' };
+    const sources = { './host.mjs': 'PAGE_KEYS_SETUP\n  /* PAGE_KEYS */\n  /* PAGE_KEYS_END */\n /* PAGE_STORE_OPTIONS */ /* PAGE_STORE_STARTED */ /* PAGE_STORE_API */ /* PAGE_DEVICES_API */ /* PAGE_STORE_CLOSE */ /* PAGE_SAVE */', './worker.mjs': '/* PAGE_STORE_RESTORE */ /* PAGE_DEVICES_INSTALL */ /* PAGE_DEVICES_CASES */ /* PAGE_AWAY */ null PAGE_START' };
     pageSeams(sources, drift);
-    assert.match(sources['./host.mjs'], /import\('\.\/store\.mjs'\).*worker\.terminate.*reject.*keeper\.controls.*keeper\.close/);
+    assert.match(sources['./host.mjs'], /import\('\.\/store\.mjs'\).*worker\.terminate.*reject.*keeper\.controls.*keeper\.close/s);
     assert.match(sources['./worker.mjs'], /import\('\.\/store\.mjs'\).*options\.stored.*bodies: options\.bodies/);
-    assert.throws(() => pageSeams({ './host.mjs': 'const keys = {};', './worker.mjs': 'PAGE_START' }, drift), /host\.mjs holds no single PAGE_KEYS_SETUP/);
-    assert.throws(() => pageSeams({ './host.mjs': 'PAGE_KEYS_SETUP /* PAGE_STORE_OPTIONS */ /* PAGE_STORE_STARTED */ /* PAGE_STORE_API */ /* PAGE_STORE_CLOSE */ /* PAGE_SAVE */', './worker.mjs': '/* PAGE_STORE_RESTORE */ PAGE_START PAGE_START' }, drift), /worker\.mjs holds no single PAGE_START/);
+    assert.throws(() => pageSeams({ './host.mjs': 'const keys = {};\n  /* PAGE_KEYS */\n  /* PAGE_KEYS_END */\n /* PAGE_DEVICES_API */', './worker.mjs': '/* PAGE_DEVICES_INSTALL */ /* PAGE_DEVICES_CASES */ PAGE_START' }, drift), /host\.mjs holds no single PAGE_KEYS_SETUP/);
+    assert.throws(() => pageSeams({ './host.mjs': 'PAGE_KEYS_SETUP\n  /* PAGE_KEYS */\n  /* PAGE_KEYS_END */\n /* PAGE_STORE_OPTIONS */ /* PAGE_STORE_STARTED */ /* PAGE_STORE_API */ /* PAGE_DEVICES_API */ /* PAGE_STORE_CLOSE */ /* PAGE_SAVE */', './worker.mjs': '/* PAGE_STORE_RESTORE */ /* PAGE_DEVICES_INSTALL */ /* PAGE_DEVICES_CASES */ PAGE_START PAGE_START' }, drift), /worker\.mjs holds no single PAGE_START/);
     for (const file of ['host.mjs', 'worker.mjs']) assert.doesNotMatch(await readFile(`game/web/${file}`, 'utf8'), /'(?:right|gust|ring)'|bodies:/, `${file} holds a game's keys or arguments`);
+  });
+
+  test('a page with no device rules keeps no line of the device seams; a seam that leaves its line behind is refused', async () => {
+    const read = async () => Object.fromEntries(await Promise.all(['host.mjs', 'worker.mjs'].map(async file => [`./${file}`, await readFile(`game/web/${file}`, 'utf8')])));
+    const fill = (into, seams) => { for (const [id, seam, text] of seams) into[id] = into[id].replace(seam, () => text); };
+    const sources = await read(), seeded = await read(), seams = deviceSeams(sources, { devices: false });
+    const without = Object.fromEntries(Object.entries(await read()).map(([id, text]) => [id, text.replace(/^ *\/\* PAGE_(?:KEYS|KEYS_END|DEVICES_\w+) \*\/\n/gm, '')]));
+    assert.equal(seams.length, 5);
+    fill(sources, seams);
+    assert.deepEqual(sources, without);
+    // The seed: seams that are their marks alone, which leave each line's indentation where it stood.
+    fill(seeded, seams.map(([id, seam, text]) => [id, seam.trim(), text]));
+    for (const id of Object.keys(without)) assert.notEqual(seeded[id], without[id], id);
   });
 });
 
@@ -210,6 +225,9 @@ test('a page\'s refusal table is the engine\'s rows and its own game\'s, and no 
   const stated = { ...games.belfry, refusals: { file: 'src/refusal.rs', count: 1 } }, own = join(games.belfry.dir, 'src/refusal.rs');
   assert.deepEqual(files(stated), [...files(games.drift).slice(0, -1), own, 'game/audio/src/refusal.rs']);
   for (const name of ['drift', 'sounding', 'lantern-field']) assert(!files(games[name]).includes(own), name);
+  // A page played by its game's own bindings names the device rules' refusals (a rebinding's among them), and no other page does.
+  for (const [name, game] of Object.entries(games)) assert.equal(files(game).includes('game/session/src/devices.rs'), !!game.devices, name);
+  assert(Object.values(games).some(game => game.devices), 'a page plays by its game\'s own bindings');
 });
 
 test('a check page is its description\'s page, with a store only where the description declares one; only --check --store selects a store page', async () => {
@@ -308,4 +326,13 @@ test('a browser check builds each profile with its seed, the development profile
     assert.deepEqual(args.slice(-3), ['--check', '--seed', 'key-does-nothing'], profile);
     assert(!pageBuild('belfry', profile, '').includes('--seed'), profile);
   }
+});
+
+test('a first record adds its row to the records file and moves no other line', async () => {
+  const text = await readFile('game/web/bytes-recorded.json', 'utf8'), row = { total: 1, grow: [], tierAllowance: { bytes: 1024, for: 'a reason' } };
+  const added = appended(text, 'new-nightly', row);
+  const kept = text.slice(0, text.lastIndexOf('\n  }') + '\n  }'.length);
+  assert.equal(added, `${kept},\n  "new-nightly": {\n    "total": 1,\n    "grow": [],\n    "tierAllowance": {"bytes": 1024, "for": "a reason"}\n  }\n}\n`);
+  // The seed: a writer that lays every row out again.
+  assert.notEqual(JSON.stringify({ ...JSON.parse(text), 'new-nightly': row }, null, 2) + '\n', added);
 });

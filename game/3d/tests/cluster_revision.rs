@@ -1,14 +1,12 @@
 //! Device regressions for zero range, view reuse and the spot's near field.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
-mod grid_scene;
-#[path = "grid_scene/record.rs"]
-mod record;
+use crate::device;
+use crate::grid_scene;
+use crate::grid_scene::record;
 use exact_game_core::math::Vec3;
 use grid_scene::*;
 
-#[path = "grid_scene/shader.rs"]
-mod edit;
+use crate::grid_scene::shader as edit;
 
 const SIZE: [u32; 2] = [33, 33];
 fn centre(p: &[u8]) -> u8 {

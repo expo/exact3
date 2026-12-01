@@ -454,14 +454,17 @@ fn retiring_slice_refuses_the_edit_before_draining_the_queue<D: StoreDirectory>(
             door.post(work).unwrap();
             assert_eq!(
                 answered(door.step(), capability),
-                CollectionReply::Opened(Err(why))
+                CollectionReply::Opened(Err(why.clone()))
             );
             assert_eq!(
                 answered(door.step(), capability + 1),
-                CollectionReply::Read(Err(why))
+                CollectionReply::Read(Err(why.clone()))
             );
             installed(door.step(), Installed::Unavailable(door.availability()));
-            assert_eq!(answered(door.step(), capability + 2), refused(next, why));
+            assert_eq!(
+                answered(door.step(), capability + 2),
+                refused(next, why.clone())
+            );
             assert!(door.step().is_none());
             assert!(door.recover().is_none());
         }

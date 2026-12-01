@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 pub(crate) struct Item<'a> {
     region: Option<u32>,
     value: Option<&'a Value>,
-    index: usize,
+    index: Option<usize>,
     outer: &'a mut dyn Scope,
     context: exact_core::keyed::instances::Context<Value>,
     initializing: BTreeMap<u32, Value>,
@@ -52,6 +52,12 @@ impl Scope for Item<'_> {
     fn mutation(&mut self, index: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
         self.outer.mutation(index, failed, pc)
     }
+    fn resource_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
+        self.outer.resource_failure(index, pc)
+    }
+    fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
+        self.outer.mutation_failure(index, pc)
+    }
     fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
         self.outer.executable(id)
     }
@@ -71,9 +77,22 @@ impl Scope for Item<'_> {
     fn refuse(&mut self, intent: &str, message: &str) {
         self.outer.refuse(intent, message)
     }
+    fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        if depth == 0 {
+            self.value
+                .filter(|_| self.index.is_none())
+                .cloned()
+                .ok_or(Trap::BadScope { pc, depth })
+        } else {
+            self.outer.bound(depth - 1, pc)
+        }
+    }
     fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         if depth == 0 {
-            self.value.cloned().ok_or(Trap::BadScope { pc, depth })
+            self.value
+                .filter(|_| self.index.is_some())
+                .cloned()
+                .ok_or(Trap::BadScope { pc, depth })
         } else {
             self.outer.item(depth - 1, pc)
         }
@@ -83,8 +102,8 @@ impl Scope for Item<'_> {
     }
     fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         if depth == 0 {
-            self.value
-                .map(|_| Value::Number(self.index as f64))
+            self.index
+                .map(|i| Value::Number(i as f64))
                 .ok_or(Trap::BadScope { pc, depth })
         } else {
             self.outer.index(depth - 1, pc)
@@ -129,7 +148,7 @@ impl Region {
         &self,
         p: &Plan,
         scope: &mut dyn Scope,
-        region: Option<u32>,
+        region: u32,
         budget: &mut Budget,
         mut emit: impl FnMut(usize, String, &mut Item<'_>, &mut Budget) -> Result<(), Trap>,
     ) -> Result<(), Trap> {
@@ -139,14 +158,20 @@ impl Region {
             op: Opcode::Return,
         };
         let Some(key) = &self.key else {
-            let branch = usize::from(!subject.as_bool().ok_or(mismatch)?);
+            let (branch, value) = match p.regions[region as usize].kind {
+                exact_plan::RegionKind::Match => match &subject {
+                    Value::Option(some) => (usize::from(some.is_none()), some.as_deref()),
+                    _ => return Err(mismatch),
+                },
+                _ => (usize::from(!subject.as_bool().ok_or(mismatch)?), None),
+            };
             return emit(
                 branch,
                 branch.to_string(),
                 &mut Item {
-                    region,
-                    value: None,
-                    index: 0,
+                    region: Some(region),
+                    value,
+                    index: None,
                     outer: scope,
                     context: Default::default(),
                     initializing: BTreeMap::new(),
@@ -160,9 +185,9 @@ impl Region {
         let mut repeats = BTreeMap::new();
         for (index, value) in items.iter().enumerate() {
             let mut frame = Item {
-                region,
+                region: Some(region),
                 value: Some(value),
-                index,
+                index: Some(index),
                 outer: scope,
                 context: Default::default(),
                 initializing: BTreeMap::new(),
@@ -226,7 +251,7 @@ impl Region {
             let mut frame = Item {
                 region,
                 value: Some(value),
-                index,
+                index: Some(index),
                 outer: scope,
                 context: Default::default(),
                 initializing: BTreeMap::new(),

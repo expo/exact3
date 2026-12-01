@@ -343,7 +343,7 @@ impl Row {
 
             let cross = if i == j { 0. } else { rp.coupling[start / 2] };
             // Speed, mass scale, impulse scale and bias of one point (D2 row evaluation).
-            let soft = |i: usize| {
+            let soft = |i: usize, held: f32| {
                 let p = &rp.points[i];
                 let vn = relative(a, z, p.arms).dot(self.n);
                 if relax {
@@ -367,14 +367,36 @@ impl Row {
                         clamp_ordered(p.gap * rate, -cap, cap),
                     );
                 }
-                let bias = (s.bias_rate * (p.gap + self.depth).min(0.)).max(-cap);
+                let raw = s.bias_rate * (p.gap + self.depth).min(0.);
+                let bias = math::contact_bias(
+                    raw,
+                    cap,
+                    held,
+                    s.mass_scale,
+                    s.impulse_scale,
+                    vn,
+                    (c.restitution_threshold, self.swept),
+                );
                 (vn, s.mass_scale, s.impulse_scale, bias)
             };
             // Each point's speed is read once, for its block right side or its single row.
-            let si = soft(i);
-            let sj = if i == j { si } else { soft(j) };
-            let rhs = |i: usize, j: usize, (vn, mass, decay, bias): (f32, f32, f32, f32)| {
-                let seed = rp.points[i].kn * self.j[i] + cross * self.j[j];
+            let enabled = |i: usize| {
+                rp.points[i].kn > 0.
+                    && (joint || Self::support_gap(rp, i) <= 0. || !relax && !self.swept)
+            };
+            let on = [enabled(i), i != j && enabled(j)];
+            let seed = |i: usize, j: usize| {
+                let single = rp.points[i].kn * self.j[i];
+                if on == [true, true] {
+                    single + cross * self.j[j]
+                } else {
+                    single
+                }
+            };
+            let (seed_i, seed_j) = (seed(i, j), seed(j, i));
+            let si = soft(i, seed_i);
+            let sj = if i == j { si } else { soft(j, seed_j) };
+            let rhs = |seed: f32, (vn, mass, decay, bias): (f32, f32, f32, f32)| {
                 seed - mass * (vn + bias) - decay * seed
             };
             let lower = if joint { f32::NEG_INFINITY } else { 0. };
@@ -383,14 +405,9 @@ impl Row {
                 let (k, old) = (rp.points[i].kn, self.j[i]);
                 (old + (((-mass * (vn + bias)) / k) - (decay * old))).max(lower)
             };
-            let enabled = |i: usize| {
-                rp.points[i].kn > 0.
-                    && (joint || Self::support_gap(rp, i) <= 0. || !relax && !self.swept)
-            };
-            let (x, y) = (rhs(i, j, si), rhs(j, i, sj));
+            let (x, y) = (rhs(seed_i, si), rhs(seed_j, sj));
             let (aa, bb) = (rp.points[i].kn, rp.points[j].kn);
             let det = aa * bb - cross * cross;
-            let on = [enabled(i), i != j && enabled(j)];
             visits += u64::from(on[0]) + u64::from(on[1]);
             let [u, v] = if on == [true, true] && det > 1e-6 * aa * bb {
                 let (u, v) = ((bb * x - cross * y) / det, (aa * y - cross * x) / det);

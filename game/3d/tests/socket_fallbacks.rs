@@ -1,10 +1,10 @@
+use crate::device;
+use crate::socket_scene;
 use exact_game_3d::{Material, ModelAssets, Shape, Solids};
 use exact_game_asset::{catalogue, Shelf};
 use exact_game_core::math::{Pose, Vec3};
 use exact_game_core::*;
 use exact_game_render_core::Renderer;
-mod device;
-mod socket_scene;
 use socket_scene::{animation_scene, entity, Args};
 
 fn setup(

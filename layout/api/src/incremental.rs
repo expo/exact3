@@ -4,7 +4,7 @@ use crate::*;
 use std::collections::{BinaryHeap, HashSet};
 
 mod children;
-pub(crate) use children::Bookmark;
+pub(crate) use children::Bookmarks;
 pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
 mod rollback;
 mod state;
@@ -1081,12 +1081,9 @@ impl LayoutJob {
     /// Mark every box above a boundary that held. The walk does not stop at a marked
     /// box: a box asked since its mark is unmarked while boxes above it still are.
     fn mark_patched_ancestors(&mut self, child: NodeKey, mut node: Option<NodeKey>) {
-        if let Some(parent) = node {
-            if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
-                if let Some(i) = self.tree.child_index(child) {
-                    mark.overlays.insert(i);
-                }
-            }
+        // The overlay looks the parent's bookmark up, once.
+        if let (Some(parent), Some(i)) = (node, self.tree.child_index(child)) {
+            self.state.bookmarks.overlay(&parent, i);
         }
         while let Some(id) = node {
             self.child_changed(id);

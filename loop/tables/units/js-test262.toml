@@ -1,7 +1,0 @@
-check = "cargo test -p exact-js-test262"
-
-gate = false
-
-package = "exact-js-test262"
-
-reason = "The suite's rules over constructed runs, and the checked-in Test262 sample over the Rust VM against its ledger, with the seeded runner that accepts a negative test's wrong error type."

@@ -78,6 +78,23 @@ export async function splitBundleCase(browser, origin, directory, served) {
 
 /** Table-derived message coverage: every message and every field in messages.json must be named here. */
 export const messageDrivers = {
+  // Run on a page that plays by its game's own bindings (`devices`), as Grey box's check does.
+  device: {
+    fields: ['id', 'event'],
+    async run(ctx) {
+      await ctx.page.focus('canvas');
+      await ctx.page.keyboard.down('KeyW');
+      await ctx.page.keyboard.up('KeyW');
+      assert.equal(await call(ctx.page, 'barrier'), undefined, 'key events settle without error');
+    },
+  },
+  rebind: {
+    fields: ['id', 'rows'],
+    async run(ctx) {
+      assert.equal(await call(ctx.page, 'rebind', 'act KeyF'), undefined, 'a row it reads is taken');
+      await assert.rejects(call(ctx.page, 'rebind', 'act KeySpace'), /unknown physical control `KeySpace`/, 'a control it does not know is refused, and named');
+    },
+  },
   development: {
     fields: ['id', 'topic', 'bytes'],
     async run(ctx) {
@@ -360,9 +377,13 @@ export async function ownedCases(ctx, table, capability, order = []) {
   return replies;
 }
 
-/** Refuses a message of messages.json that no page ran: each runs on the page of the capability that owns it. */
-export function assertMessagesRun(table, ran) {
-  const missed = Object.keys(table).filter(name => !(ran[table[name]['@capability'] ?? ''] ?? []).includes(name));
+/** The capabilities whose page is a game's, and the check that runs their messages there: `game/web/check.mjs` runs the rest. */
+export const RUN_BY_A_GAME = { devices: 'game/fixtures/greybox/web/check.mjs' };
+
+/** Refuses a message of messages.json that no page ran: each runs on the page of the capability that owns it. `elsewhere` is the capabilities another check runs. */
+export function assertMessagesRun(table, ran, elsewhere = []) {
+  const owner = name => table[name]['@capability'] ?? '';
+  const missed = Object.keys(table).filter(name => !elsewhere.includes(owner(name)) && !(ran[owner(name)] ?? []).includes(name));
   assert.deepEqual(missed, [], `messages no page ran: ${missed.join(', ')}; fix: run each on the page of its @capability (game/web/tests/messages.mjs, heard.mjs)`);
 }
 

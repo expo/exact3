@@ -83,6 +83,8 @@ remain pending; there are no pilot or study results.
 
 ## Track B reference solver
 
+The trial imports `layout-protocol-grid-engine` as `taffy`. In this workspace the kernel's solver dependency re-exports that package so the kernel's styles and the instrumented grid have one Rust type.
+
 LLP 1177.021 fixes the trial's interface. The standalone workspace exposes it
 in `src/model/interface.rs`. The solver takes the kernel's `TextMeasurer` by
 mutable reference. Its source ceiling is 3,000 lines, excluding the fixture

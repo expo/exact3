@@ -61,12 +61,10 @@ fn prepare_reserves_the_entire_release_and_cancellation_batch() {
             placeholder: Value::NONE,
             args: vec![],
             gate: None,
-            asked: None,
-            active: None,
-            closed: false,
+            held: Default::default(),
+            family: None,
             binding: 0,
             fetch: None,
-            in_flight_http: None,
         }],
         mutations: vec![Mutation::default()],
         next: 1,
@@ -81,8 +79,9 @@ fn prepare_reserves_the_entire_release_and_cancellation_batch() {
         changes.opens.push((
             0,
             Pending {
+                source: exact_plan::StrId(0),
                 fetch: None,
-                work: Some(call()),
+                work: Ok(call()),
                 seq,
             },
         ));
@@ -97,7 +96,7 @@ fn prepare_reserves_the_entire_release_and_cancellation_batch() {
     )]
     .into();
     let prepared = core
-        .turn(|t| data.prepare(plan, t, questions, changes))
+        .turn(|t| data.prepare(plan, t, questions, changes, &|_| unreachable!()))
         .unwrap();
     assert!(
         data.issued.capacity() >= 10,

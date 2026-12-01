@@ -45,6 +45,141 @@ and inline ownership, plus 194 minimal witnesses outside those variations and th
 99,225 compressed bytes and retains 9,598 matches. Pass the capture to
 `--cases` and `--replay` to read its recorded inputs and observations.
 
+The flex draw uses 4,096 containers per seed. A container declares its
+direction, wrapping, writing direction, main and cross sizes, both gaps,
+`justify-content` and `align-content`; an empty item declares its basis,
+grow and shrink factors, a minimum, a maximum and a cross size. Lengths are
+sixty-fourths of a pixel. Factors come from one of four sets a container:
+primes, large against small (0.001 to 4,096), decimals from 0.05 to 2.3,
+and zero beside a quarter, whole numbers and a thousand. A bound falls within 40 px of its
+item's basis, so items freeze in different rounds. The first 613 containers
+are not drawn. In 513 a share is exactly half a unit: the last of two
+growing items for every even weight sum from 2 to 46, the middle of three,
+the last of two shrinking items and the last of six to twenty equal items.
+The other 100 give weights of 1, 1,000 and 1 each width from 21,500 to
+21,599 units, one of which halves. The 613 take each direction in turn.
+Over the whole draw 982 containers hold a share of exactly half a unit:
+514 of the 613 and 468 of the 3,483 drawn.
+
+`bun layout/corpus/src/draw-flex.mjs --seed 1186` renders the draw and
+compares every box's border rectangle exactly. The reader lays each
+container out through the product's flex factory and through the general
+path alone, and a container whose two readings differ is a difference. Its summary counts the
+containers whose authored first round leaves a fraction of a unit (a share
+of a line's free space, or the space `justify-content` or `align-content`
+puts between or around items or lines, each divided as its own property
+divides it): 3,270 of the 4,096. It also counts the containers that hold a
+share of exactly half a unit, a share being the space left times its
+weight over the weights left, last item first: 982. Both counts first
+limit a line whose factors sum below one to that part of its free space,
+toward zero, as the share does: a line of two items growing 0.3 in 2,991
+units shares 1,794, 897 each, and holds no half. A difference is
+named by direction, wrapping, box and field, sizes before positions.
+`--shrink` deletes items and resets declarations while a difference of the
+same name remains, and prints the shortest container of each name with both
+readings. `--save` writes the compressed inputs and readings, and
+`--replay layout/corpus/data/drawn-flex.jsonl.gz` uses them offline.
+`--floor layout/corpus/data/drawn-flex.floor` requires each recorded match,
+one bit per container in draw order, low bit first; `--record` rewrites the
+floor after that check. `--live-every 32` also checks every thirty-second
+reading in the pinned browser. `--cases` reads containers from a file in
+place of the draw. A replay reads no container its capture does not hold:
+it requires one saved reading for every container it is given, no
+container saved twice, and in each reading one rectangle of four numbers
+for the container and for each item. A capture that lacks any of these
+stops the replay, with `--live-every` or without.
+
+A second capture, `layout/corpus/data/drawn-flex-probes.jsonl.gz`, holds
+9,854 single-line containers that decide the share's arithmetic one clause
+at a time; pass it to both `--cases` and `--replay`. It has 4,830
+containers that step the width one unit at a time under weights of 1,
+1,000 and 1, growing and shrinking, and under decimal factors at and below
+a sum of one; 1,670 shares of exactly half a unit; 54 shrinking sets whose
+scaled weights single precision would round; 3,000 mixes of factors from a
+millionth to a million; and 300 decimal sets where a single-precision
+factor sum would change the limit below one or a share.
+
+A third capture, `layout/corpus/data/drawn-flex-edges.jsonl.gz`, holds the
+draw `--edges --seed 1186`: 4,608 single-line containers of two to eight
+items at the limits of the pinned browser's arithmetic. The browser holds a
+declared length in single precision, so 24 significant bits, and the
+largest it accepts is 33,554,428 px, which is 2^31 - 256 units; a larger
+declaration computes to that, and an edge past 2^31 - 1 units stays there.
+A flex factor is single precision too: a value above the largest finite
+one, or infinite, computes to 3.4028235e38 and one that is not a number to
+zero. An edge container is `[direction, main, items]` and an item `[basis,
+padding, grow, shrink, minimum, maximum]`, border-box lengths in units with
+`box-sizing: border-box`, so a base wider than 24 bits is a basis less a
+main-start padding and a capacity is a main size less a rigid item. The
+browser returns a rectangle in single precision, exact to 262,144 px, so
+the draw reads each corner of a box through an empty positioned child moved
+back by a multiple of 16 px: offsets add in layout units, the child's own
+rectangle is small, and the corner is that reading plus the move.
+
+The family opens with two containers. Bases of 65,535, 1, 1, 1, 1 and
+65,536 units with shrink factors 65,537, x, x, x, 0.25 and 65,536, where x
+is 0.25 + 9 × 2^-25, lose one unit; their weights sum to 2^33 + 27 × 2^-25.
+Bases of 2^28 + 11 and 2^30 - 3 units with shrink factors 602931.1875 and
+524288.0625 lose 78,289,914 units; the second weight needs 54 bits. Then
+five draws in sixteen are a share of exactly half a unit over a sum
+binary64 cannot hold: one item weighs 2^a, counters weigh m - 1 times that
+for m of 2, 4 or 8, terms near the sum's last place lie among them, and in
+a third of them a heavy last item takes all but the tied units first. A
+third of these keep every factor between 2^-20 and 2^20. Three in sixteen
+reach such a tie in a second round, after a far heavier item freezes at a
+bound a unit or two from its base. Two have factors that sum to one place
+below one, with terms that reach one only when added to each other first.
+Two put one shrink factor on bases of 28 to 31 bits, the tied base a
+quarter or an eighth of their sum. Four draw bases to 31 bits, factors
+spread to 60 binary places, bounds that freeze, and free space from one
+unit to all that fits; one of the four spreads factors to 2^126 and 2^-126.
+Every container agrees with the browser through both paths, and
+`layout/corpus/data/drawn-flex-edges.floor` holds them.
+
+`--table layout/flex/tests/share-edges.tsv` writes the family's first two
+containers and every eighth, 577, each item with its factors as
+single-precision bits and its measured main size. The flex crate's
+`share_edges` example lays the table out through both paths and ends
+abnormally on a difference or when a size moved one unit is not refused;
+`cargo test -p exact-layout-flex --test share_edges` runs it on the
+building target and, with `--include-ignored`, as wasm32 under Bun.
+
+None of these reaches the stack path: an omitted minimum is automatic and
+a positive one is a bound, and either sends a line to the general path. A
+fourth capture, `layout/corpus/data/drawn-flex-stack.jsonl.gz`, holds the
+draw `--stack --seed 1186`: the 850 edge containers that grow, declare no
+bound and whose factors do not sum below one in CSS order, each item
+declaring a zero main-axis minimum, which the container writes as a
+minimum of -1. The reader reports how many lines of the container took
+each path, by a counter that only a build with debug assertions has, so
+the draw reads this set through such a build and refuses a container whose
+line did not take the stack path. All 850 agree with the browser through
+both paths, and `layout/corpus/data/drawn-flex-stack.floor` holds them.
+
+Twelve rules seeded into the flex solver are kept with the other rule
+removals, in `layout/corpus/tests/flex-seeds/rules.toml` under the family
+`drawn`: each is a substitution in the solver's source.
+`python3 layout/corpus/tests/flex-seeds/check.py drawn` builds each in a
+private workspace with debug assertions and replays the four captures
+against it, and the
+rule's table holds, for each capture, the containers it loses and the
+digest of which. Every rule loses containers:
+
+| Seeded rule | Of the 4,096 drawn | Of the 9,854 probes | Of the 4,608 at the edges | Of the 850 on the stack path |
+|---|---|---|---|---|
+| `share-css-order`: shares walked in CSS order | 1,093 | 2,635 | 1,375 | 394 |
+| `share-toward-zero`: a share rounded toward zero | 2,314 | 7,905 | 2,571 | 682 |
+| `share-product-first`: the product formed before the division | 11 | 24 | 18 | 0 |
+| `share-single-precision`: a share passed through single precision | 36 | 200 | 872 | 349 |
+| `shrink-weight-single-precision`: shrink weights formed in single precision | 0 | 54 | 175 | 0 |
+| `factor-sum-single-precision`: the factor sum added in single precision | 7 | 150 | 270 | 0 |
+| `factor-bound`: a factor held between 2^-20 and 2^20 | 0 | 0 | 908 | 224 |
+| `weights-left-subtracted`: the weights left formed by subtracting those served | 0 | 3 | 75 | 54 |
+| `distributed-toward-zero`: distributed alignment rounded toward zero | 433 | 0 | 0 | 0 |
+| `center-larger-half`: a centre on an unreversed axis taking the larger half of an odd space | 136 | 0 | 0 | 0 |
+| `reversed-from-start`: reversed alignment counted from the start | 197 | 0 | 0 | 0 |
+| `stack-share-from-first`: the stack path's shares walked from the first item | 0 | 0 | 0 | 771 |
+
 The generator emits 500 documents per family in each set. The seed-range
 table in `src/ranges.rs` selects the sets. The original six families use
 0–2999 for development and 3000–5999 for held-out. Each added family

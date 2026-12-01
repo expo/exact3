@@ -70,6 +70,7 @@ macro_rules! export {
             // The host owns this live Box exclusively; a poisoned world must never drop.
             if !unsafe { &*s }.panicked() { drop(unsafe { Box::from_raw(s) }); }
         }
+        $crate::proof_exports!($game);
     };
 }
 
@@ -80,4 +81,26 @@ macro_rules! export_looks {
         #[cfg(all(target_arch = "wasm32", debug_assertions))]
         $crate::calls! { looks(s) -> u32 = s.looks::<$authored>(<$authored as $crate::core::authoring::Authored>::bake().expect("build the look rows before serving").description()); }
     };
+}
+
+/// The proof's exports (LLP 1183.009 O1): the game's hostless drive, which
+/// `game/scripts/architectures` runs as wasm32. [`export!`] expands them last, in
+/// the proof's build of a page's module (`--cfg exact_architecture`) and in no
+/// other, so a game writes no hook and a delivery holds none. They stand after
+/// everything a delivery links, so no line a delivery names moves.
+#[cfg(exact_architecture)]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! proof_exports {
+    ($game:ty) => {
+        $crate::scenario::drive_exports!($game);
+    };
+}
+
+/// Outside the proof's build a game exports no proof hook.
+#[cfg(not(exact_architecture))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! proof_exports {
+    ($game:ty) => {};
 }

@@ -138,6 +138,24 @@ fn quarantine_requires_the_removal_ack_and_elided_pairs_recycle() {
 }
 
 #[test]
+fn mount_generations_follow_commits_while_storage_waits_for_the_host() {
+    let mut session = CoreSession::new(4);
+    let first = create(&mut session, "first");
+    ack(&mut session);
+    let held = session.reader();
+    session.turn(|turn| turn.remove(first)).unwrap();
+    let failure = session.turn(|turn| {
+        turn.create_text("abandoned")?;
+        Err::<(), _>(CoreFault::InvalidPlan)
+    });
+    assert_eq!(failure, Err(refused(CoreFault::InvalidPlan)));
+    let second = create(&mut session, "second");
+    assert_ne!(first.slot, second.slot);
+    assert_eq!(held.get(first).unwrap().mount_generation, 1);
+    assert_eq!(session.reader().get(second).unwrap().mount_generation, 2);
+}
+
+#[test]
 fn held_reader_survives_edit_removal_and_prepared_refusal() {
     let mut s = CoreSession::new(4);
     let a = create(&mut s, "old a");

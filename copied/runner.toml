@@ -112,6 +112,7 @@ gate = false
 reason = "The complete integration suite moves hourly: 16.5 to 18.4 s in edit samples, 28.269 s including the current rebuild under shared load. Request classification and surface-record behavior block alongside the recorded differential subset. Full library, app and locale suites run hourly; rebuilding the library test harness alone costs 8.884 to 11.475 s in edit samples."
 package = "exact-runner"
 paths = [
+    "contract/corpus/origin-collection-set.contract",
     "grants/tests/fixtures/grants.json",
     "host/web-js/conformance/heads-tabs.contract",
     "semantics/corpus/edge/body-reads-clock-derive.contract",

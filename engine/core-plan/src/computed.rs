@@ -216,6 +216,11 @@ pub fn display_forms(p: &Plan) -> Option<std::collections::BTreeSet<String>> {
 
 /// Flex and grid roots used by a generated layout driver and required at admission.
 pub fn solvers(p: &Plan) -> (bool, bool) {
+    let (flex, grid) = declared_solvers(p);
+    (flex || crate::lists::uses_window(p), grid)
+}
+
+pub(super) fn declared_solvers(p: &Plan) -> (bool, bool) {
     let (mut flex, mut grid) = (false, false);
     let known = each_display(p, |word| match word {
         "grid" => grid = true,
@@ -236,7 +241,7 @@ fn each_display(p: &Plan, mut word: impl FnMut(&str)) -> Option<()> {
             if b.kind != exact_plan::BindingKind::Style || b.id != display {
                 continue;
             }
-            if crate::sites::layout_kind(p, &node).is_some_and(|kind| {
+            if crate::sites::selected_layout_kind::<false>(p, &node).is_some_and(|kind| {
                 kind.is_text() || kind == exact_core::layout_seam::LayoutKind::Button
             }) {
                 continue;

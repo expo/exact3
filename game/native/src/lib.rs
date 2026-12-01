@@ -13,10 +13,13 @@
 //! agent or a check gets the same frames from every run of one script.
 #![forbid(unsafe_code)]
 
-#[cfg(all(not(feature = "wgpu"), not(target_os = "macos")))]
-compile_error!("the native host needs a screen: enable its wgpu feature, or build for macOS, where the Metal screen serves");
+#[cfg(all(
+    not(feature = "wgpu"),
+    not(any(target_os = "macos", target_os = "linux"))
+))]
+compile_error!("the native host needs a screen: enable its wgpu feature, or build for macOS or Linux, where a native screen serves");
 
-#[cfg(all(target_os = "macos", feature = "wgpu"))]
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu"))]
 mod chosen;
 mod display;
 mod durable;
@@ -26,6 +29,8 @@ pub mod metal;
 mod screens;
 mod shelf;
 mod start;
+#[cfg(target_os = "linux")]
+pub mod vulkan;
 mod window;
 mod world;
 
@@ -191,23 +196,22 @@ impl Command {
 
     /// Whether the run makes a device: a held run that asks for no picture and
     /// has no window makes none.
-    #[cfg(all(target_os = "macos", feature = "wgpu"))]
+    #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu"))]
     fn displays(&self) -> bool {
         !self.held || self.window || self.screenshot.is_some() || self.report.is_some()
     }
 }
 
-/// Runs a game from the command line on the host's wgpu screen: in a window,
-/// offscreen, or held. On a Mac the binary holds the Metal screen too, and this
-/// entry chooses at start (LLP 1187 D1): a game that gave its shader bundle runs
-/// on the Metal executor where the GPU is Apple's, and any other start stays on
-/// wgpu. The first line it logs says which screen, with the cause of a stay.
-/// `run_with` names one executor instead.
+/// Runs a game in a window, offscreen, or held. On macOS and Linux a game
+/// that gives its shader bundle draws on the native device if it admits the
+/// game and accepts its target (LLP 1187 D1). Otherwise the game runs on wgpu.
+/// The first line names the chosen screen and gives the cause of a fallback.
+/// `run_with` selects a single executor.
 #[cfg(feature = "wgpu")]
 pub fn run<G: Game<Args: Send>>(options: Options<G>) -> ExitCode {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     return run_with::<Wgpu, G>(options);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let started = Instant::now();
         let command = Command::parse(std::env::args().skip(1));
@@ -355,11 +359,11 @@ pub fn spawn_with<E: Executor, G: Game<Args: Send>>(
     spawn_by::<G, ()>(options, command, display, events, wake, tell, None)
 }
 
-/// A world's thread started before its world, which made an `S` first: none
-/// but on a Mac whose binary holds both screens.
-#[cfg(all(target_os = "macos", feature = "wgpu"))]
+/// A world thread that made its screen before its world. The default entry
+/// uses it on platforms where the binary holds both screens.
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu"))]
 pub(crate) type Early<S> = chosen::Early<S>;
-#[cfg(not(all(target_os = "macos", feature = "wgpu")))]
+#[cfg(not(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu")))]
 pub(crate) type Early<S> = (std::convert::Infallible, std::marker::PhantomData<S>);
 
 /// What a world's thread tells when it ends: its note, or the refusal of a
@@ -434,9 +438,9 @@ pub(crate) fn spawn_by<G: Game<Args: Send>, S: 'static>(
         });
     };
     let thread = match early {
-        #[cfg(all(target_os = "macos", feature = "wgpu"))]
+        #[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu"))]
         Some(early) => Ok(early.run(Box::new(move |first| body(Some(first))))),
-        #[cfg(not(all(target_os = "macos", feature = "wgpu")))]
+        #[cfg(not(all(any(target_os = "macos", target_os = "linux"), feature = "wgpu")))]
         Some((never, _)) => match never {},
         None => std::thread::Builder::new()
             .name("world".into())

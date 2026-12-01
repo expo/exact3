@@ -68,7 +68,8 @@ fn fixed_theme_colours_publish_the_same_scene_in_both_engines() {
                 }
             }
             println!("{}", tally.lines);
-            assert!(tally.differ.is_empty(), "{:#?}", tally.differ);
+            let failures = tally.check("theme", 0);
+            assert!(failures.is_empty(), "{}", failures.join("\n"));
             let held = tally.equal + tally.unit;
             assert!(held >= 31, "{held} theme cases equal or within the unit");
             let contextual: usize = tally
@@ -93,12 +94,9 @@ fn fixed_theme_colours_publish_the_same_scene_in_both_engines() {
                         .to_string()
                 })
                 .collect();
-            let expected = include_str!("themes.tsv");
-            assert_eq!(
-                pinned.join("\n").trim(),
-                expected.trim(),
-                "regenerate themes.tsv only on a cause"
-            );
+            // Regenerate themes.tsv only on a cause.
+            super::super::ledger::check_ledger(&pinned.join("\n"), include_str!("themes.tsv"))
+                .unwrap();
         })
         .unwrap()
         .join()

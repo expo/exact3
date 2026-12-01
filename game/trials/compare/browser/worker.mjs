@@ -3,7 +3,7 @@ import { decodeReplies } from './ring/shared/replies.mjs';
 import { ordinary } from './ordinary.mjs';
 import { uploadLaw } from './upload-law.mjs';
 
-onmessage = async ({ data: { canvas, args, warm, frames, seed, idle, stationary, floor, uploads: countUploads } }) => {
+onmessage = async ({ data: { canvas, args, warm, frames, seed, idle, stationary, floor, drawFloor, cameraOnly, uploads: countUploads } }) => {
   let device, wasm, pointer;
   try {
     const adapter = await navigator.gpu.requestAdapter();
@@ -61,6 +61,8 @@ onmessage = async ({ data: { canvas, args, warm, frames, seed, idle, stationary,
       postMessage({ rows: [[us, 0, 0, us]], turnsPerBlock: frames, submitted: submitted - before, scheduled, cameraBefore, cameraAfter: camera(), adapter: adapter.info.description });
       return;
     }
+    const bare = drawFloor && await import('./draw-floor.mjs');
+    let captured;
     const rows = [], uploads = [], first = wasm.next_tick(pointer);
     for (let i = 0; i < warm + frames; i++) {
       await new Promise(resolve => requestAnimationFrame(resolve));
@@ -71,11 +73,13 @@ onmessage = async ({ data: { canvas, args, warm, frames, seed, idle, stationary,
         if (idle && i >= warm) invoke('live', 0); else invoke('advance', 1n);
       }
       const t1 = performance.now();
-      bound.draw(BigInt(i + 2), 0, 1);
+      if (bare && i === warm + frames - 1) captured = bare.captureDraw(() => bound.draw(BigInt(i + 2), 0, 1));
+      else bound.draw(BigInt(i + 2), 0, 1);
       const t2 = performance.now(), frame = globalThis.frameMicros;
       if (law && i >= warm) {
         globalThis.ringAllocation = null; law.end(); allocationFrames.push(ringAllocations);
-        if (ringAllocations > 11) throw Error(`ring-owned submission allocations: ${ringAllocations}, bound 11`);
+        const limit = cameraOnly ? 10 : 11;
+        if (ringAllocations > limit) throw Error(`ring-owned submission allocations: ${ringAllocations}, bound ${limit}`);
       }
       if (i >= warm) rows.push([(t1 - t0) * 1000, frame, (t2 - t1) * 1000 - frame, (t2 - t0) * 1000]);
       if (floor) {
@@ -101,7 +105,8 @@ onmessage = async ({ data: { canvas, args, warm, frames, seed, idle, stationary,
       readback.unmap(); readback.destroy();
     }
     const counted = law && await law.check(new Uint8Array(wasm.memory.buffer, wasm.output(pointer), wasm.output_len(pointer)), wasm.output_arena_len(pointer));
-    postMessage({ rows, ...(counted ? { counted: { ...counted, ringAllocations: allocationFrames } } : {}), ...(floor ? { uploads } : {}), adapter: adapter.info.description });
+    const bareRows = bare && await bare.measureDraw(captured, warm, frames, seed === 'skip-draws');
+    postMessage({ rows, ...(bareRows ? { drawFloor: bareRows } : {}), ...(counted ? { counted: { ...counted, ringAllocations: allocationFrames } } : {}), ...(floor ? { uploads } : {}), adapter: adapter.info.description });
   } catch (error) { postMessage({ error: String(error) }); }
   finally { device?.free(); if (wasm && pointer) wasm.session_free(pointer); }
 };

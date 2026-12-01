@@ -56,7 +56,7 @@ fn interrupted_catalogue_rebuilds_only_missing_archives() {
         let mut builds = 0;
         publish_fixture(&directory, COUNT, |args| {
             builds += 1;
-            compile_archive(args, &inputs::compiler_loader())
+            compile_archive(args, &inputs::compiler_loader(), None)
         })
         .unwrap();
         eprintln!(
@@ -86,7 +86,7 @@ fn interrupt_publication(directory: &Path) -> ! {
             }
         }
         builds += 1;
-        compile_archive(args, &inputs::compiler_loader())
+        compile_archive(args, &inputs::compiler_loader(), None)
     })
     .unwrap();
     panic!("publisher never reached interrupt point");
@@ -99,7 +99,7 @@ fn changed_input_refuses_only_the_unverified_archive_and_catalogue() {
     let source = fixture_source(&directory);
     let mut builds = 0;
     let refusal = publish_fixture(&directory, 3, |args| {
-        let output = compile_archive(args, &inputs::compiler_loader())?;
+        let output = compile_archive(args, &inputs::compiler_loader(), None)?;
         builds += 1;
         if builds == 2 {
             fs::write(&source, "pub extern \"C\" fn fixture_value() -> u32 { 17 }").unwrap();
@@ -136,7 +136,7 @@ fn fixture_source(directory: &Path) -> PathBuf {
 fn publish_fixture(
     directory: &Path,
     count: usize,
-    compile: impl FnMut(&mut Vec<String>) -> Result<String>,
+    compile: impl FnMut(&mut Vec<String>) -> Result<String> + Send,
 ) -> Result<PathBuf> {
     let manifest = directory.join("Cargo.toml");
     let source = directory.join("src/lib.rs");
@@ -178,12 +178,14 @@ fn publish_fixture(
         scratch: directory.join("build"),
         inputs: inputs::Inputs::fixture("archive-publication", host, &[&manifest, &source]),
     };
+    let compile = std::sync::Mutex::new(compile);
     publish_with_compiler(
         false,
         catalogue,
         None,
         || Ok(store::Store::new(directory.join("store"), store::MAX_BYTES)),
-        compile,
+        Some(1),
+        |args, _| compile.lock().unwrap()(args),
     )
 }
 
@@ -264,7 +266,7 @@ fn catalogue_keeps_an_unkeyed_compiler_environment_read_private() {
         let mut compiled = 0;
         let publication = publish_fixture(&directory, 1, |args| {
             compiled += 1;
-            let output = compile_archive(args, &inputs::compiler_loader())?;
+            let output = compile_archive(args, &inputs::compiler_loader(), None)?;
             let archive = archive_path(args)?;
             let records = archive.parent().unwrap().join("deps").read_dir().unwrap();
             assert!(

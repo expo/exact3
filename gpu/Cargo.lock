@@ -467,6 +467,7 @@ dependencies = [
  "exact-gpu-wgpu",
  "gpu-allocator",
  "pollster",
+ "raw-window-handle",
 ]
 
 [[package]]

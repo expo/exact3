@@ -1,4 +1,4 @@
-//! Model replacement, shared overrides and warnings through the arrival and sync APIs.
+//! Model replacement, shared overrides and bounded picture writes through the arrival and sync APIs.
 #![cfg(not(target_arch = "wasm32"))]
 
 #[path = "../../asset/tests/models/mod.rs"]
@@ -44,8 +44,8 @@ fn digest(bytes: &[u8]) -> u64 {
     h.finish()
 }
 
-fn records(warn: bool) -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
-    records_with(warn, 256)
+fn records(textured: bool) -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
+    records_with(textured, 256)
 }
 
 /// Texel bytes of a picture of `side` on a side with its mips.
@@ -53,13 +53,13 @@ fn texels(side: u32) -> u32 {
     (side * side * 4 - 1) / 3 * 4
 }
 
-/// Two models of one and three triangles, and with `warn` a picture of `side`
-/// on a side, with its mips, which they name in a slot not drawn.
-fn records_with(warn: bool, side: u32) -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
+/// Two models of one and three triangles, and with `textured` a picture of `side`
+/// on a side, with its mips, which they name in the normal slot.
+fn records_with(textured: bool, side: u32) -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
     let triangle = files::triangle();
     let source = model::ModelRecord::read(&triangle).unwrap();
     let mut material = source.material(0).unwrap();
-    if warn {
+    if textured {
         material.pictures[1] = [0, 0];
     }
     let mut entries = Vec::new();
@@ -78,7 +78,7 @@ fn records_with(warn: bool, side: u32) -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
             &parts,
             &[material],
             &[],
-            if warn { &[3] } else { &[] },
+            if textured { &[3] } else { &[] },
         )
         .unwrap();
         entries.push(Entry {
@@ -98,7 +98,7 @@ fn records_with(warn: bool, side: u32) -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
         });
         records.push((digest(&bytes), bytes));
     }
-    if warn {
+    if textured {
         let pixels = vec![255; texels(side) as usize];
         let bytes = exact_game_asset::model_picture::write(side, false, &pixels).unwrap();
         entries.push(Entry {
@@ -116,6 +116,39 @@ fn records_with(warn: bool, side: u32) -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
     let catalogue = exact_game_asset::catalogue::write(256, [0; 2], &entries, &[]);
     Catalogue::read(&catalogue).unwrap();
     (catalogue, records)
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn a_normal_in_a_colour_pool_is_refused_before_upload() {
+    let (bytes, records) = records(true);
+    let old = Catalogue::read(&bytes).unwrap();
+    let mut entries: Vec<_> = (0..old.len()).map(|i| old.entry(i).unwrap()).collect();
+    let model = *entries.iter().find(|e| e.kind == Kind::Model).unwrap();
+    entries
+        .iter_mut()
+        .find(|e| e.kind == Kind::ModelPicture)
+        .unwrap()
+        .border = 1;
+    let catalogue = exact_game_asset::catalogue::write(256, [0; 2], &entries, &[]);
+    let mut group = exact_game_asset::Arrival::models(
+        &Shelf::default(),
+        catalogue,
+        exact_game_asset::START,
+        1024,
+    )
+    .unwrap();
+    let data = records
+        .iter()
+        .find(|r| r.0 == model.digest)
+        .unwrap()
+        .1
+        .clone();
+    assert_eq!(
+        group.record(model.digest, data),
+        Err((exact_game_asset::Refused::Unlike, model.handle))
+    );
+    assert!(group.take_record().is_none());
 }
 
 fn arrive(assets: &ModelAssets, r: &mut Renderer, records: &[(u64, Vec<u8>)]) {
@@ -146,6 +179,9 @@ struct Observed {
 impl Producer for Observed {
     fn register(&mut self, r: &mut Registrar<'_>) {
         self.solids.register(r);
+    }
+    fn layer(&mut self, binding: u32, layer: u32) -> &mut [u8] {
+        self.solids.layer(binding, layer)
     }
     fn sync(&mut self, c: &Changes<'_>, out: &mut Records<'_>) {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -252,43 +288,6 @@ fn replacing_models_and_removing_restoring_overrides_keeps_each_part() {
     lifecycle().unwrap();
 }
 
-#[test]
-#[cfg(debug_assertions)]
-fn unsupported_slots_warn_once_per_model_across_repeated_arrivals() {
-    if std::env::var_os("MODEL_WARNING_CHILD").is_some() {
-        let (catalogue, records) = records(true);
-        let assets = ModelAssets::new(Shelf::default(), &catalogue).unwrap();
-        let mut solids = Solids::new();
-        solids.models(assets.clone());
-        let mut renderer = Renderer::new(Default::default(), 1, 1);
-        renderer.add(solids);
-        for _ in 0..3 {
-            arrive(&assets, &mut renderer, &records);
-        }
-        return;
-    }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "unsupported_slots_warn_once_per_model_across_repeated_arrivals",
-            "--nocapture",
-        ])
-        .env("MODEL_WARNING_CHILD", "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr)
-            .matches("M-slots:")
-            .count(),
-        2
-    );
-}
-
 /// Steps a group of two models and a picture of `side` on a side, with its
 /// mips, under `bound` until it has arrived: the steps it took and the bytes it
 /// wrote, or the first step that wrote more than the bound, the last included.
@@ -378,7 +377,7 @@ fn shared(pictures: u32) -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
     let materials: Vec<_> = (0..pictures)
         .map(|j| {
             let mut material = source.material(0).unwrap();
-            material.pictures[0] = [j, 0];
+            material.pictures[j as usize % 5] = [j, 0];
             material
         })
         .collect();
@@ -407,12 +406,20 @@ fn shared(pictures: u32) -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
             ..Catalogue::read(&catalogue).unwrap().find(1).unwrap()
         });
     }
+    let mut next_layer = [0; 2];
     for (layer, &handle) in handles.iter().enumerate() {
+        let colour = matches!(layer % 5, 0 | 3);
+        let pixels = vec![layer as u8; texels(256) as usize];
+        let bytes = exact_game_asset::model_picture::write(256, colour, &pixels).unwrap();
         entries.push(Entry {
             handle,
-            layer: layer as u32,
+            layer: next_layer[usize::from(colour)],
+            digest: digest(&bytes),
+            border: u32::from(colour),
             ..picture
         });
+        next_layer[usize::from(colour)] += 1;
+        records.push((digest(&bytes), bytes));
     }
     records.push((digest(&bytes), bytes));
     let catalogue = exact_game_asset::catalogue::write(256, [0; 2], &entries, &[]);
@@ -477,7 +484,9 @@ fn twice(pictures: u32, bound: u32, fault: Option<ArrivalFault>) -> [[u64; 3]; 3
 /// and a rebuilt device is written each once again.
 fn once(fault: Option<ArrivalFault>) -> Result<(), String> {
     for pictures in [1, 8] {
-        let all = u64::from(texels(256) * pictures);
+        // The one-picture case occupies one pool, and eight pictures occupy both colour spaces.
+        let placeholders = if pictures == 1 { 5 } else { 4 };
+        let all = u64::from(texels(256) * pictures) + 4 * placeholders;
         let [a, b, rebuilt] = twice(pictures, 1 << 20, fault);
         let law = a[1] == b[1] + all && a[2] == all && b[2] == 0 && b[0] == 1;
         if !law || rebuilt[2] != all {

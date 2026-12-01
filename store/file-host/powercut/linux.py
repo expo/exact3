@@ -107,14 +107,16 @@ def data_disk():
     return choices[0]
 
 
-def write(path, seed, count, trace, marker=None, skip_sync=None, forward=False):
+def write(path, seed, count, trace, marker=None, skip_sync=None, forward=False, *,
+          relaxed_control=False):
     args = [
         "strace", "-ttt", "-y", "-s", "16", "-o", "/dev/stderr" if forward else trace,
         "-e", "trace=openat,pwrite64,fsync,fdatasync,unlink,unlinkat,ftruncate,rename,renameat",
     ]
     if skip_sync is not None:
         args += ["-e", f"inject=fsync:retval=0:when={skip_sync}"]
-    args += [GUEST, "write", path, str(seed), str(count)]
+    mode = "write-relaxed" if relaxed_control else "write"
+    args += [GUEST, mode, path, str(seed), str(count)]
     with trace.with_suffix(".marks").open("w", buffering=1) as times:
         with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
             for index, line in enumerate(child.stdout, 1):

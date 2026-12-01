@@ -316,9 +316,15 @@ impl Row {
         }
         let [a, z] = self.ids.map(|i| &b[i]);
         let vn = self.normal.speed(a, z, self.n);
-        let seed = self.normal.product(self.j);
+        let on = |gap| joint || gap <= 0. || !relax && !self.swept;
+        let enabled = [on(self.gap.x), self.count == 2 && on(self.gap.y)];
+        let seed = if enabled == [true, true] {
+            self.normal.product(self.j)
+        } else {
+            self.normal.diag * self.j
+        };
         // Mass scale, impulse scale and bias of one normal coordinate (D2 row evaluation).
-        let soft = |gap: f32| {
+        let soft = |gap: f32, held: f32, vn: f32| {
             if relax {
                 return (1., 0., 0.);
             }
@@ -338,15 +344,25 @@ impl Row {
                     clamp_ordered(gap * rate, -cap, cap),
                 );
             }
-            let bias = (s.bias_rate * (gap + self.depth).min(0.)).max(-cap);
+            let raw = s.bias_rate * (gap + self.depth).min(0.);
+            let bias = math::contact_bias(
+                raw,
+                cap,
+                held,
+                s.mass_scale,
+                s.impulse_scale,
+                vn,
+                (c.restitution_threshold, self.swept),
+            );
             (s.mass_scale, s.impulse_scale, bias)
         };
-        let scales = [soft(self.gap.x), soft(self.gap.y)];
+        let scales = [
+            soft(self.gap.x, seed.x, vn.x),
+            soft(self.gap.y, seed.y, vn.y),
+        ];
         let rhs = |(mass, decay, bias): (f32, f32, f32), seed: f32, v: f32| {
             seed - mass * (v + bias) - decay * seed
         };
-        let on = |gap| joint || gap <= 0. || !relax && !self.swept;
-        let enabled = [on(self.gap.x), self.count == 2 && on(self.gap.y)];
         let j = if enabled[0] != enabled[1] {
             // A single row takes the specified binary32 operation order.
             let i = usize::from(enabled[1]);

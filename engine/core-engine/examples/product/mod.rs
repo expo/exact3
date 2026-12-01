@@ -3,7 +3,7 @@ use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::{Acknowledgement, Engine, Metrics, StyledPlatform, Verdict, Viewport};
 use exact_plan::Plan;
 
-pub(super) fn open<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>(
+pub(super) fn open<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>(
     bytes: &[u8],
     links: exact_core_plan::Links,
 ) where
@@ -37,4 +37,32 @@ pub(super) fn open<const DATA: bool, const EDITS: bool, const ROUTES: bool, cons
         engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
         Verdict::Accepted
     );
+    if SELECT & exact_core_plan::LISTS != 0 {
+        use exact_engine_api::{Answered, Event, Question, ScrollMotion};
+        if let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+            test_id: "list".into(),
+        }) {
+            assert_eq!(
+                engine.post(Event::Scroll {
+                    node,
+                    motion: ScrollMotion::End,
+                    position: None
+                }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+            assert!(matches!(
+                engine.sync(Question::Find {
+                    test_id: "item-99".into()
+                }),
+                Ok(Answered::Node(Some(_)))
+            ));
+            assert!(matches!(
+                engine.sync(Question::Find {
+                    test_id: "item-0".into()
+                }),
+                Ok(Answered::Node(None))
+            ));
+        }
+    }
 }

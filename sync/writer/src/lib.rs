@@ -511,6 +511,11 @@ impl Partition<'_> {
             .collection(drafts.collection)
             .map_err(|_| Refused::Binding)?;
         if !fits_table(note_table, notes, &[Scalar::Text; 3])
+            || note_table
+                .fields
+                .iter()
+                .map(|field| field.number)
+                .ne([1, 2, 3])
             || !fits_table(draft_table, drafts, &[Scalar::Bytes; 2])
             || note_table.prefix_len != 0
             || !matches!(note_table.order, [order] if !order.descending && note_table.primary == [order.field])

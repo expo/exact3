@@ -58,7 +58,7 @@ pub(crate) fn record<S: Sink>(
         }
     };
     let pressed = |id| facts.pressed.is_some_and(|f| f(id));
-    let shape = kernel.header_shape(n.id, n.props.str(PropId::NavigationBack), true, &pressed);
+    let shape = kernel.route_bar(n.id, &pressed);
     let pushed = n
         .props
         .str(PropId::NavigationKey)

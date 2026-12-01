@@ -11,6 +11,7 @@ pub mod ordered;
 pub mod origin;
 mod records;
 mod schema;
+pub mod source;
 mod validate;
 
 pub use apart::{

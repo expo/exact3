@@ -161,6 +161,7 @@ use paths::{list_fixtures, source_paths};
 pub mod prebuilt;
 mod publication;
 mod swift_hooks;
+pub use paths::build_scroll_only_automation_seed;
 use publication::{launch_link, plist};
 pub mod resident;
 mod vectors;
@@ -240,6 +241,7 @@ enum BuildAction<'a> {
     Compile,
     Link,
     LinkImageFieldProbe,
+    LinkScrollOnlyAutomationSeed,
     RecordSwift(&'a mut String),
     PrepareAndLink(fn(bool) -> Result<PathBuf>),
 }
@@ -849,6 +851,11 @@ fn build_at(
             visual_effects,
             document_head,
             test_identifiers,
+            scene_content: navigation || alerts,
+            scroll_only_automation_seed: matches!(
+                action,
+                BuildAction::LinkScrollOnlyAutomationSeed
+            ),
             accessibility,
             scroll,
             viewport,

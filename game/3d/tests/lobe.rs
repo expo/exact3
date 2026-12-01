@@ -6,9 +6,8 @@
 //! white dielectric and a white metal, within a stated bound at every
 //! roughness and view angle, with the integral seen to converge.
 #![cfg(not(target_arch = "wasm32"))]
-mod device;
-mod integral;
-mod stage;
+use crate::integral;
+use crate::stage;
 
 use exact_game_3d::SolidsFault;
 use integral::{albedo, dielectric, direct, dot, terms, view};

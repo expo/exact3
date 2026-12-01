@@ -2,9 +2,16 @@
 #[path = "../tests/common/mod.rs"]
 mod common;
 use common::*;
+#[cfg(physics_sources_fixture)]
+#[allow(dead_code)]
+#[path = "../../sources/tests/terrain/continuation.rs"]
+mod obstacle_fixture;
 
 #[no_mangle]
 pub extern "C" fn run(ticks: u32) -> u64 {
+    #[cfg(physics_sources_fixture)]
+    let mut sim = obstacle_fixture::scene_with_sources::<true, false>();
+    #[cfg(not(physics_sources_fixture))]
     let mut sim = scene();
     sim.edit(|w| {
         let p = exact_game_math::Vec2::new;

@@ -6,12 +6,19 @@
 #![forbid(unsafe_code)]
 
 mod drive;
+#[cfg(not(target_arch = "wasm32"))]
+mod program;
 mod report;
 mod run;
 mod start;
 mod wasm;
 
-pub use drive::{drive, drive_from_save, Drive, DriveHash, DriveInput, DrivePin};
+pub use drive::{
+    drive, drive_from_save, drive_history, drive_history_with, Drive, DriveHash, DriveInput,
+    DrivePin, History,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use program::{drive_command, drive_program};
 pub use report::{
     JournalEntry, LineReport, PinEvidence, PinReport, Report, RunOutcome, Status, Summary,
 };

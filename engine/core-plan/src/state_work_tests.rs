@@ -428,29 +428,34 @@ fn one_computed_colour_edit_is_bounded_across_publication_attempts() {
 
 struct Counting;
 thread_local! {
-    static ALLOCATIONS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static ALLOCATIONS: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
 }
-fn counted(layout: std::alloc::Layout) -> std::alloc::Layout {
-    let _ = ALLOCATIONS.try_with(|c| c.set(c.get().map(|n| n + 1)));
-    layout
+fn counted(bytes: usize) {
+    let _ = ALLOCATIONS.try_with(|c| c.set(c.get().map(|(n, sum)| (n + 1, sum + bytes))));
 }
 // SAFETY: every call forwards to the system allocator unchanged.
 unsafe impl std::alloc::GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-        std::alloc::System.alloc(counted(layout))
+        counted(layout.size());
+        std::alloc::System.alloc(layout)
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
         std::alloc::System.dealloc(ptr, layout)
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
-        std::alloc::System.realloc(ptr, counted(layout), size)
+        counted(size);
+        std::alloc::System.realloc(ptr, layout, size)
     }
 }
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
 pub(super) fn allocations(f: impl FnOnce()) -> usize {
-    ALLOCATIONS.with(|c| c.set(Some(0)));
+    allocation_work(f).0
+}
+
+pub(super) fn allocation_work(f: impl FnOnce()) -> (usize, usize) {
+    ALLOCATIONS.with(|c| c.set(Some((0, 0))));
     f();
     ALLOCATIONS.with(|c| c.replace(None)).unwrap()
 }

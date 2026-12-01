@@ -54,9 +54,10 @@ pub fn model_frame(seed: u8) -> Frame {
     let mut shader = registered_shader();
     if seed == 1 {
         // The former model path: address once at the base level and then repeat.
-        let at = shader.find("fn model_picture(").unwrap();
-        shader.truncate(at);
-        shader.push_str("fn model_picture(in: LitOut) -> vec4f { let m = lit_payloads[in.material].v[3]; let uv = model_uv(in.uv, u32(m.z), 256.0); return textureSampleGrad(model_pic_0, model_repeat, uv, 0, dpdx(in.uv), dpdy(in.uv)); }\n");
+        let from =
+            "return model_texel(in.uv, p.x * 4096.0 + p.y * 16.0 + p.z, dpdx(in.uv), dpdy(in.uv));";
+        assert!(shader.contains(from));
+        shader = shader.replace(from, "let address = u32(p.z); let uv = model_uv(in.uv, address, 256.0); return textureSampleGrad(model_pic_0, model_repeat, uv, 0, dpdx(in.uv), dpdy(in.uv));");
     }
     if seed == 3 {
         let from = "if (wrap == 1u) { return fract(v); }";
@@ -141,11 +142,6 @@ pub fn model_frame(seed: u8) -> Frame {
                         kind: BindingKind::StorageRead,
                     },
                     BindingLayout {
-                        binding: 2,
-                        visibility: Stages::Fragment,
-                        kind: BindingKind::TextureArray,
-                    },
-                    BindingLayout {
                         binding: 8,
                         visibility: Stages::Fragment,
                         kind: BindingKind::Sampler,
@@ -155,17 +151,18 @@ pub fn model_frame(seed: u8) -> Frame {
                         visibility: Stages::Fragment,
                         kind: BindingKind::Sampler,
                     },
-                ]
+                ];
+                entries.extend((2..8).map(|binding| BindingLayout {
+                    binding,
+                    visibility: Stages::Fragment,
+                    kind: BindingKind::TextureArray,
+                }));
             }
             Command::CreateBindGroup(_, _, entries) => {
                 *entries = vec![
                     Binding {
                         binding: 0,
                         resource: BindingResource::Buffer(h(0), 0, payload.len() as u64),
-                    },
-                    Binding {
-                        binding: 2,
-                        resource: BindingResource::Texture(h(0)),
                     },
                     Binding {
                         binding: 8,
@@ -175,7 +172,11 @@ pub fn model_frame(seed: u8) -> Frame {
                         binding: 9,
                         resource: BindingResource::Sampler(h(1)),
                     },
-                ]
+                ];
+                entries.extend((2..8).map(|binding| Binding {
+                    binding,
+                    resource: BindingResource::Texture(h(0)),
+                }));
             }
             Command::CreatePipelineLayout(_, groups) => *groups = vec![h(1), h(0)],
             Command::SetBindGroup(slot, _) => *slot = 1,

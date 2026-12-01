@@ -4,7 +4,7 @@ use super::Session;
 use exact_core::layout_seam::Constraints;
 use exact_core::{CoreSession, SlotId};
 
-impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
+impl<const DATA: bool, const SELECT: u16> Session<'_, DATA, SELECT> {
     /// The reservation bounds for this session's turns.
     pub fn limits(&mut self) -> &mut exact_core::journal::Limits {
         self.core.limits()
@@ -27,7 +27,72 @@ impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
         space: Constraints,
         body: exact_core::style_ir::BodyFont,
     ) -> Result<(), exact_core::CoreVerdict> {
-        self.core.resize_session(roots, space, body)
+        self.resize_sample(
+            roots,
+            space,
+            body,
+            [space.width as f32 / 64., space.height as f32 / 64.],
+        )
+        .map_err(|error| match error {
+            super::ActionError::Core(verdict) => verdict,
+            _ => exact_core::CoreVerdict::Refused(exact_core::RefusalCause::Fault(
+                exact_core::CoreFault::InvalidPlan,
+            )),
+        })
+    }
+    pub fn resize_sample(
+        &mut self,
+        roots: &[SlotId],
+        space: Constraints,
+        body: exact_core::style_ir::BodyFont,
+        points: [f32; 2],
+    ) -> Result<(), super::ActionError> {
+        let previous = if DATA {
+            self.state
+                .as_mut()
+                .and_then(|s| s.data.as_mut())
+                .and_then(|d| d.replace_viewport(points))
+        } else {
+            None
+        };
+        let Some(previous) = previous else {
+            return self
+                .core
+                .resize_session(roots, space, body)
+                .map_err(super::ActionError::Core);
+        };
+        let result = self.settle(
+            &Default::default(),
+            |_, state| {
+                Ok(super::ActionIntents {
+                    refresh: state
+                        .data
+                        .as_ref()
+                        .expect("viewport source")
+                        .sampled_rows()
+                        .iter()
+                        .copied()
+                        .collect(),
+                    ..Default::default()
+                })
+            },
+            |turn, _| {
+                turn.set_body_font(roots, body)?;
+                roots
+                    .iter()
+                    .try_for_each(|&id| turn.constrain_root(id, space))
+            },
+        );
+        if result.is_err() {
+            self.state
+                .as_mut()
+                .expect("sampled viewport")
+                .data
+                .as_mut()
+                .expect("viewport source")
+                .replace_viewport(previous);
+        }
+        result.map(drop)
     }
     /// Freeze the reader for a host revision just taken.
     pub fn taken(

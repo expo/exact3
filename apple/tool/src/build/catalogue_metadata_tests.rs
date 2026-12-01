@@ -387,7 +387,7 @@ fn catalogue_audit_refuses_a_compiler_read_of_the_root_manifest() {
     let compile_and_audit = |inputs: &Inputs| {
         let mut args = recipe.clone();
         force_build_directory(&mut args, build.to_str().unwrap());
-        let output = compile_archive(&mut args, &inputs.loader).unwrap();
+        let output = compile_archive(&mut args, &inputs.loader, None).unwrap();
         check_compiler_inputs(&output, &fixture.workspace, &build, |path| {
             inputs.covers("reached", path)
         })

@@ -57,6 +57,31 @@ impl Neg for F {
 }
 impl F {
     #[inline(always)]
+    pub fn contact_bias(
+        self,
+        cap: F,
+        held_speed: F,
+        mass: F,
+        decay: F,
+        normal_speed: F,
+        (resting_speed, swept): (F, M),
+    ) -> F {
+        if self.lt(-cap) == [0; L] {
+            return self;
+        }
+        each(|i| {
+            crate::math::contact_bias(
+                self.0[i],
+                cap.0[i],
+                held_speed.0[i],
+                mass.0[i],
+                decay.0[i],
+                normal_speed.0[i],
+                (resting_speed.0[i], swept[i] != 0),
+            )
+        })
+    }
+    #[inline(always)]
     pub fn splat(x: f32) -> F {
         F([x; L])
     }

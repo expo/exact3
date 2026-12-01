@@ -25,11 +25,28 @@ pub fn read_with(control: &Control, flex: SolverFactory) -> Result<Frames, Strin
     layout(control, flex).map(|(frames, _)| frames)
 }
 
+/// The product factory's frames and, in a build with debug assertions, how
+/// many lines of the control's root took the stack path and the general
+/// path (`Budget::flex_paths`). The product build has no counter.
+pub fn read_paths(control: &Control) -> (Result<Frames, String>, Option<[u32; 2]>) {
+    let mut paths = cfg!(debug_assertions).then_some([0; 2]);
+    let frames = counted(control, exact_layout_flex::flex_factory, &mut paths);
+    (frames.map(|(frames, _)| frames), paths)
+}
+
 type Intervals = Vec<Option<[i32; 4]>>;
 
 pub(super) fn layout(
     control: &Control,
     flex: SolverFactory,
+) -> Result<(Frames, Intervals), String> {
+    counted(control, flex, &mut None)
+}
+
+fn counted(
+    control: &Control,
+    flex: SolverFactory,
+    paths: &mut Option<[u32; 2]>,
 ) -> Result<(Frames, Intervals), String> {
     let mut tree = SimpleTree::default();
     let (style, text) =
@@ -64,7 +81,7 @@ pub(super) fn layout(
         })
     });
     let mut job = LayoutJob::new(1, 1, tree, registry);
-    let accepted = solve(&mut job, root, solver)?;
+    let accepted = solve(&mut job, root, solver, paths)?;
     project(&job, accepted, &measured, count)
 }
 
@@ -123,10 +140,18 @@ fn insert(
     }
 }
 
-fn solve(job: &mut LayoutJob, root: NodeKey, solver: Solver) -> Result<FragmentId, String> {
+fn solve(
+    job: &mut LayoutJob,
+    root: NodeKey,
+    solver: Solver,
+    paths: &mut Option<[u32; 2]>,
+) -> Result<FragmentId, String> {
     let available =
         VIEWPORT.map(|px| Available::Definite(LayoutUnit::from_raw(i32::from(px) * 64)));
     let space = ConstraintSpace::root(available, EnvRevision(1));
+    // The product build has no counter.
+    #[cfg(not(debug_assertions))]
+    let _ = paths;
     let trap = |reason: Box<dyn std::any::Any + Send>| {
         let text = reason
             .downcast_ref::<String>()
@@ -141,8 +166,24 @@ fn solve(job: &mut LayoutJob, root: NodeKey, solver: Solver) -> Result<FragmentI
         Ok(Ok(_)) => (),
     }
     for _ in 0..SLICES {
-        let poll =
-            catch_unwind(AssertUnwindSafe(|| job.step(&mut Budget::new(4096)))).map_err(trap)?;
+        let mut budget = Budget::new(4096);
+        // The control's root is the first box under the viewport shell.
+        #[cfg(debug_assertions)]
+        if let Some([stack, general]) = *paths {
+            budget.flex_paths = Some(FlexPathCounts {
+                node: NodeKey {
+                    index: 1,
+                    generation: 0,
+                },
+                stack,
+                general,
+            });
+        }
+        let poll = catch_unwind(AssertUnwindSafe(|| job.step(&mut budget))).map_err(trap)?;
+        #[cfg(debug_assertions)]
+        if let Some(counts) = budget.flex_paths {
+            *paths = Some([counts.stack, counts.general]);
+        }
         match poll {
             Poll::Done(accepted) => return Ok(accepted.root),
             Poll::Refused(reason) => return Err(format!("refused: {reason:?}")),

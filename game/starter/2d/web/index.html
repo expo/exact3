@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Starter 2D</title>
+<style>
+body{margin:24px;background:#101820;color:#e7eef3;font:16px/24px system-ui}h1{font-size:32px;line-height:40px;margin:0 0 16px}canvas{display:block;width:640px;height:360px;max-width:90vw;outline:2px solid #4a6070}p{max-width:40em;margin:16px 0 0}
+</style>
+<h1>Starter 2D</h1>
+<canvas tabindex="0" aria-label="Starter 2D"></canvas><p id="status">Starting…</p>
+<script type="module">
+import { open } from './host.mjs';
+const status = document.querySelector('#status');
+window.game = open(document.querySelector('canvas'), { onError: message => { status.textContent = message; } })
+  .then(game => { status.textContent = 'Focus the canvas. Arrow keys or A and D move the marker.'; return game; })
+  .catch(error => { status.textContent = String(error); throw error; });
+</script></html>

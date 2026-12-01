@@ -200,3 +200,84 @@ fn seeded_scan_and_copy_at_the_parentless_exit_are_refused() {
     let copy = law(Seed::Copy).unwrap_err();
     assert!(copy.contains("derived bytes"), "{copy}");
 }
+
+fn camera_tick(n: u32, sprites: bool, scan: bool) -> Result<(), String> {
+    use exact_game_core::{Size, View, ViewId};
+    let args = Args {
+        n,
+        turning: Turning::Still,
+        sprites,
+    };
+    let mut sim = Sim::new::<Drawn>(args, 7, Drawn::identity()).unwrap();
+    let mut renderer = Renderer::new(Default::default(), 1, 1);
+    Drawn::producers(&mut renderer);
+    let mut view = View::new(
+        ViewId(0),
+        Size {
+            width: 1280.0,
+            height: 720.0,
+        },
+        1.0,
+    );
+    let settings = Settings::default();
+    renderer.advance(&mut sim, &mut [&mut view], 3, &settings);
+    if scan {
+        renderer.inject(RenderFault::UploadWhole);
+    }
+    sim.reset_counters();
+    let before = renderer.counters();
+    renderer.advance(&mut sim, &mut [&mut view], 1, &settings);
+    let after = renderer.counters();
+    let work = sim.counters();
+    let rows = after.pose_rows_visited - before.pose_rows_visited;
+    let body_work = work.rows_propagated()
+        + work.scopes_rerun()
+        + work.look_rows_written()
+        + work.bytes_hashed()
+        + work.rows_encoded()
+        + after.order_keys_evaluated
+        - before.order_keys_evaluated
+        + after.records_written
+        - before.records_written;
+    eprintln!(
+        "n={n} camera rows={rows} query rows={} words={} mark pages={} body work={body_work}",
+        work.rows_inspected(),
+        work.words_inspected(),
+        work.mark_pages_probed()
+    );
+    camera_work(rows, work.rows_inspected(), work.rows_written(), body_work)
+}
+
+fn camera_work(rows: u64, inspected: u64, written: u64, body_work: u64) -> Result<(), String> {
+    if rows > 1 {
+        return Err(format!(
+            "pose row bound exceeded: visited {rows}, maximum 1"
+        ));
+    }
+    if inspected > 2 {
+        return Err(format!(
+            "query row bound exceeded: inspected {inspected}, maximum 2"
+        ));
+    }
+    if written != 1 || body_work != 0 {
+        return Err(format!(
+            "camera tick wrote {written} rows, body work {body_work}"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn camera_ticks_visit_only_the_moving_pose() {
+    camera_work(1, 1, 1, 0).unwrap();
+    assert!(camera_work(1, 3, 1, 0)
+        .unwrap_err()
+        .starts_with("query row bound exceeded:"));
+    for n in [128, 1024] {
+        for sprites in [false, true] {
+            camera_tick(n, sprites, false).unwrap();
+            let refused = camera_tick(n, sprites, true).unwrap_err();
+            assert!(refused.starts_with("pose row bound exceeded:"), "{refused}");
+        }
+    }
+}

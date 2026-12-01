@@ -1,0 +1,10 @@
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-greybox"
+measured_ms = 493
+budget_ms = 1000
+readings_ms = [493, 318, 302, 297, 310]
+
+gate = true
+
+paths = ["game/fixtures/greybox"]
+
+reason = "Grey box's walk against the predecessor's law and position, the press that lights the beacon, its sounds and count, a save, rollback and replay of the walk, the glow's counted rise, the page's device calls and the pick ray, and their seeds block changes to the first game ported from the predecessor."

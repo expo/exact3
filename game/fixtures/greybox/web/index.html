@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grey box</title>
+<style>
+body { margin: 0; color: #fff; background: #202731; font: 18px system-ui; }
+main { position: relative; max-width: 800px; margin: 3vh auto; }
+#title { height: 600px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; }
+h1 { margin: 0; font-size: 48px; font-weight: 600; }
+#world { position: relative; }
+canvas { width: 800px; height: 600px; display: block; background: #10171d; }
+button { padding: 12px 18px; font: 600 18px system-ui; border-radius: 8px; border: 0; cursor: pointer; }
+#play, #again { background: #e8ad61; color: #202731; font-size: 20px; padding: 16px 24px; }
+#beacons, #pause { position: absolute; top: 24px; padding: 12px; border-radius: 8px; background: #202731; color: #fff; }
+#beacons { left: 24px; font-weight: 600; }
+#pause { right: 24px; }
+/* The victory lies over the field and takes no pointer but its own button's: Pause and the canvas stay within reach. */
+#won { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; pointer-events: none; }
+#won button { pointer-events: auto; }
+#won p { margin: 0; font-size: 32px; }
+[hidden] { display: none !important; }
+#error { color: #ffc3b5; }
+</style>
+</head>
+<body>
+<main>
+<section id="title"><h1>Grey box</h1><button id="play" autofocus>Play</button></section>
+<div id="world" hidden>
+<canvas tabindex="0" aria-label="The field: W, A, S and D or the arrows walk, Space hops, E or Enter beside the beacon lights it"></canvas>
+<output id="beacons" aria-live="polite">Beacons 0 / 1</output>
+<button id="pause">Pause</button>
+<section id="won" hidden><p>All beacons lit</p><button id="again">Play again</button></section>
+</div>
+<p id="error" role="alert"></p>
+</main>
+<script type="module">
+import { open } from './host.mjs';
+const query = new URLSearchParams(location.search), $ = selector => document.querySelector(selector);
+const canvas = $('canvas');
+let game, first, paused = false;
+// The count the world publishes is the HUD's whole state: the line, and the end once every beacon is lit.
+const counted = value => {
+  $('#beacons').textContent = `Beacons ${value.beacons} / 1`;
+  $('#won').hidden = value.beacons < 1;
+  if (value.beacons >= 1) $('#again').focus();
+};
+async function play() {
+  $('#title').hidden = true;
+  $('#world').hidden = false;
+  window.game = open(canvas, {
+    held: query.has('held'), allowFallback: query.has('fallback'), keyTarget: $('#world'),
+    onPublish(name, value) { if (name === 'beacons' && value) counted(value); },
+    onError(error) { $('#error').textContent = error; },
+  });
+  game = await window.game;
+  first = await game.save();
+  canvas.focus();
+  window.played = true;
+}
+$('#play').onclick = play;
+const pause = async value => {
+  paused = value;
+  $('#pause').textContent = paused ? 'Resume' : 'Pause';
+  await game.suspend(paused);
+};
+$('#pause').onclick = async () => {
+  await pause(!paused);
+  if (!paused) canvas.focus();
+};
+// Play again starts the field over, playing: a paused field is resumed first, as the predecessor's restart does.
+$('#again').onclick = async () => {
+  if (paused) await pause(false);
+  await game.load(first);
+  $('#won').hidden = true;
+  canvas.focus();
+};
+if (query.has('play')) play();
+</script>
+</body>
+</html>

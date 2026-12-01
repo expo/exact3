@@ -13,8 +13,12 @@ async function run(args, more = {}) {
   assert.equal(code, 0, `${args.join(' ')}\n${out}\n${error}`);
   return out;
 }
-const native = await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml',
-  '-p', 'exact-game-asset', '--test', 'model', '-p', 'exact-game-asset-bake', '--test', 'gltf', '-p', 'exact-game-3d', '--test', 'model_setup', '--', '--nocapture']);
+const cargoTest = ['cargo', 'test', '--manifest-path', 'game/Cargo.toml'];
+const assetVerdicts = await run([...cargoTest, '-p', 'exact-game-asset', '--test', 'model',
+  '-p', 'exact-game-asset-bake', '--test', 'gltf', '--', '--nocapture']);
+const setupVerdicts = await run([...cargoTest, '-p', 'exact-game-3d', '--test', 'suite',
+  'model_setup::', '--', '--nocapture']);
+const native = assetVerdicts + setupVerdicts;
 for (const [packageName, example, entry, prefix] of [
   ['exact-game-asset', 'asset_refusals_wasm', 'model_verdicts', 'model-reader-verdicts'],
   ['exact-game-asset-bake', 'asset_bake_wasm', 'model_outputs', 'model-verdicts'],

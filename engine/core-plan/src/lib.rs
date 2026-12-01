@@ -19,8 +19,8 @@ pub use computed::{
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
-    Capability as WorkCapability, Due, Events as WorkEvents, Issued as IssuedCall, IssuedHttp,
-    Target as WorkTarget, TicketState,
+    Capability as WorkCapability, Due, Events as WorkEvents, Failure as WorkFailure,
+    Issued as IssuedCall, IssuedHttp, Target as WorkTarget, TicketState,
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 mod field;
@@ -33,10 +33,13 @@ pub use exact_kernel::style::metrics::Column as StyleColumn;
 pub use sites::{button_box, needs_clips, Site};
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, needs_session, ActionError, Session,
-    MAX_CLOCK,
+    WindowFeedback, MAX_CLOCK,
 };
 /// The source book and optional current-time scheduler named by a generated product.
+#[derive(Clone, Copy)]
 pub struct SourceLinks {
+    viewport: Option<exact_core_data::viewport::Project>,
+    members: bool,
     lower: exact_core_data::DataLink,
     sends: bool,
     calls: bool,
@@ -44,24 +47,50 @@ pub struct SourceLinks {
 }
 
 impl SourceLinks {
+    /// Select synchronous projection in the destination's field order.
+    pub const fn with_viewport(&self) -> Self {
+        Self {
+            viewport: Some(exact_core_data::viewport::project),
+            ..*self
+        }
+    }
+
+    /// Select member reconciliation only for a product that declares a family.
+    pub const fn with_members(&self) -> Self {
+        Self {
+            members: true,
+            lower: match (self.sends, self.calls) {
+                (false, _) => exact_core_data::MEMBER_READS,
+                (true, true) => exact_core_data::MEMBER_SOURCES,
+                (true, false) => exact_core_data::MEMBER_HTTP_SENDS,
+            },
+            ..*self
+        }
+    }
     pub const fn has_schedule(&self) -> bool {
         self.schedule
     }
 }
 
 pub const READS: &SourceLinks = &SourceLinks {
+    viewport: None,
+    members: false,
     lower: exact_core_data::READS,
     sends: false,
     calls: false,
     schedule: false,
 };
 pub const CALL_SENDS: &SourceLinks = &SourceLinks {
+    viewport: None,
+    members: false,
     lower: exact_core_data::SOURCES,
     sends: true,
     calls: true,
     schedule: false,
 };
 pub const HTTP_SENDS: &SourceLinks = &SourceLinks {
+    viewport: None,
+    members: false,
     lower: exact_core_data::HTTP_SENDS,
     sends: true,
     calls: false,
@@ -91,7 +120,7 @@ pub struct Links {
     /// The host may name a metric column distinct from its typography column.
     pub style_column: Option<StyleColumn>,
     /// The plan sets a property whose words select layout, publication or secure input.
-    pub property_words: bool,
+    pub property_mask: u16,
     pub body: BodyLink,
     /// The session's layout driver over the solvers of LLP 1186: present exactly when the
     /// plan has a node or a region, and built from the solvers the plan's boxes use.
@@ -202,6 +231,16 @@ pub struct RegionLinks {
         Option<&'static StyleUnit>,
         Option<&'static ColumnLink>,
     ) -> Result<Box<dyn std::any::Any>, String>,
+    pub attach:
+        fn(&mut exact_core::Turn<'_>, exact_core::SlotId) -> Result<(), exact_core::CoreFault>,
+    pub reconcile: fn(
+        &mut exact_core::Turn<'_>,
+        exact_core::SlotId,
+        Vec<exact_core::keyed::tree::Node<exact_plan::Value>>,
+        &exact_core::keyed::instances::Instances<exact_plan::Value>,
+        &mut exact_core::keyed::instances::Instances<exact_plan::Value>,
+        &Repeated<'_>,
+    ) -> Result<(), exact_core::CoreFault>,
     pub render: RegionRender,
     /// Kept rows, selected for a plan with a keyed region only: a product whose regions
     /// are all conditional links and runs none of their code.
@@ -260,13 +299,21 @@ pub type RegionRender = fn(
     exact_core_eval::Trap,
 >;
 pub const REGIONS: RegionLinks = RegionLinks {
-    shape: |p, styles, columns| regions::shape(p, styles, columns).map(drop),
-    interval: exact_core_regions::template::interval,
-    lower: |p, body, styles, columns| {
-        Ok(Box::new(
-            regions::shape(p, styles, columns)?.lower_forest(p, body)?,
-        ))
+    attach: exact_core::keyed::tree::attach,
+    reconcile: |turn, parent, rows, old, live, publish| {
+        exact_core::keyed::tree::reconcile(
+            turn,
+            parent,
+            rows,
+            old,
+            live,
+            exact_plan::Value::text,
+            publish,
+        )
     },
+    shape: regions::check::<false>,
+    interval: exact_core_regions::template::interval,
+    lower: regions::lower::<false>,
     render: |program, p, scope, live, locals| {
         let forest: &exact_core_regions::template::Forest = program
             .downcast_ref()
@@ -304,15 +351,16 @@ pub const KEYED_REGIONS: RegionLinks = RegionLinks {
 };
 
 /// Bits of the generated product's entry, shared by admission, mount and settlement.
-pub const CARRIED: u8 = 1;
-pub const SCHEDULED: u8 = 2;
-pub const STATEFUL: u8 = 4;
+pub const CARRIED: u16 = 1;
+pub const SCHEDULED: u16 = 2;
+pub const STATEFUL: u16 = 4;
 
-pub const STYLED: u8 = 8;
-pub const BOUND_STYLE: u8 = 16;
-pub const MOUNTED_STYLE: u8 = 32;
-pub const BORDERS: u8 = 64;
-pub const PROPERTY_WORDS: u8 = 128;
+pub const STYLED: u16 = 8;
+pub const BOUND_STYLE: u16 = 16;
+pub const MOUNTED_STYLE: u16 = 32;
+pub const BORDERS: u16 = 64;
+pub const PROPERTY_WORDS: u16 = 128;
+pub const LISTS: u16 = 256;
 
 fn word_property(b: &exact_plan::BindingsRow) -> bool {
     use exact_kernel::PropId;
@@ -327,7 +375,7 @@ pub fn needs_property_words(p: &Plan) -> bool {
 }
 
 impl Links {
-    pub const fn selection(&self) -> u8 {
+    pub const fn selection(&self) -> u16 {
         (match self.styles {
             None => 0,
             Some(s) => {
@@ -346,11 +394,7 @@ impl Links {
             }
         }) | (if self.run.is_some() { STATEFUL } else { 0 })
             | (if self.columns.is_some() { CARRIED } else { 0 })
-            | (if self.property_words {
-                PROPERTY_WORDS
-            } else {
-                0
-            })
+            | (self.property_mask & (PROPERTY_WORDS | LISTS))
             | (if matches!(self.data, Some(d) if d.schedule) {
                 SCHEDULED
             } else {
@@ -359,7 +403,7 @@ impl Links {
     }
 
     #[inline]
-    fn selected_columns<const SELECT: u8>(&self) -> Option<&'static ColumnLink> {
+    fn selected_columns<const SELECT: u16>(&self) -> Option<&'static ColumnLink> {
         if SELECT & CARRIED != 0 {
             self.columns
         } else {
@@ -373,22 +417,45 @@ impl Links {
         }
     }
 
+    fn lookup<const SELECT: u16>(self) -> impl Fn(&str) -> Option<Lower> {
+        move |key| {
+            support::lookup(key).or_else(|| {
+                if SELECT & LISTS != 0 && self.property_mask & LISTS != 0 {
+                    lists::lookup(key)
+                } else {
+                    None
+                }
+            })
+        }
+    }
+
     pub fn admit(self, p: &Plan) -> Result<Admission, String> {
-        inspect(p, support::lookup, &mut code::Scan::default(), self)
+        inspect(
+            p,
+            self.lookup::<{ u16::MAX }>(),
+            &mut code::Scan::default(),
+            self,
+        )
     }
 
     /// Admission as a product with this source selection inspects it.
     pub fn admit_selected<const DATA: bool>(self, p: &Plan) -> Result<Admission, String> {
-        self.admit_linked::<DATA, { u8::MAX }>(p)
+        self.admit_linked::<DATA, { u16::MAX }>(p)
     }
 
-    pub fn admit_linked<const DATA: bool, const SELECT: u8>(
+    pub fn admit_linked<const DATA: bool, const SELECT: u16>(
         self,
         p: &Plan,
     ) -> Result<Admission, String> {
-        inspect_selected::<DATA, SELECT>(p, support::lookup, &mut code::Scan::default(), self)
+        inspect_selected::<DATA, SELECT>(
+            p,
+            self.lookup::<SELECT>(),
+            &mut code::Scan::default(),
+            self,
+        )
     }
 }
+pub mod lists;
 mod support;
 mod tags;
 mod translate;
@@ -400,6 +467,20 @@ use std::collections::BTreeMap;
 use support::Lower;
 
 pub use exact_core::vm::{Admission, Counts};
+
+/// The unsupported keys, with the repair for a product's list selection.
+pub fn require_supported<const SELECT: u16>(admission: &Admission) -> Result<(), String> {
+    admission.require_supported().map_err(|mut reason| {
+        let gaps = &admission.missing;
+        if SELECT & LISTS == 0 && gaps.contains_key("node.List") {
+            reason.push_str(". Regenerate the product links with the list entry");
+        }
+        if SELECT & LISTS != 0 {
+            lists::repair(&admission.missing, &mut reason);
+        }
+        reason
+    })
+}
 
 /// The core operand for a schema style row, from the same table admission and mount read.
 pub use translate::linked_literal;
@@ -429,16 +510,20 @@ fn inspect(
     scan: &mut code::Scan,
     links: Links,
 ) -> Result<Admission, String> {
-    inspect_selected::<true, { u8::MAX }>(p, lookup, scan, links)
+    inspect_selected::<true, { u16::MAX }>(p, lookup, scan, links)
 }
 
-fn inspect_selected<const DATA: bool, const SELECT: u8>(
+fn inspect_selected<const DATA: bool, const SELECT: u16>(
     p: &Plan,
     lookup: impl Fn(&str) -> Option<Lower>,
     scan: &mut code::Scan,
     links: Links,
 ) -> Result<Admission, String> {
-    let (shape, styles, clips) = (links.regions.map(|r| r.shape), links.styles, links.clips);
+    let (shape, styles, clips) = (
+        links.selected_regions::<SELECT>(p).map(|r| r.shape),
+        links.styles,
+        links.clips,
+    );
     p.validate()
         .map_err(|e| format!("invalid format-6 plan: {e}"))?;
     if p.kernel_schema_digest != catalog::KERNEL_DIGEST {
@@ -446,9 +531,16 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
     }
     let mut a = Admission::default();
     let sources = DATA.then(|| Sources::new(p));
+    let viewport = links.data.and_then(|data| data.viewport);
     let mut mapped = |key: String, n| {
-        let supported =
-            lookup(&key).is_some() || (DATA && support::MUTATION_WORK.contains(&key.as_str()));
+        let supported = lookup(&key).is_some()
+            || (DATA && support::MUTATION_WORK.contains(&key.as_str()))
+            || (DATA
+                && viewport.is_some()
+                && matches!(
+                    key.as_str(),
+                    "resource.exactViewport" | "completion.exactViewport"
+                ));
         a.count(key, n, supported);
     };
     if (!DATA || links.data.is_none()) && needs_data(p) {
@@ -473,9 +565,28 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
         // source, or a type too deep or too large for its stand-in, is refused here.
         for r in &p.resources {
             let signature = p.sources.iter().find(|s| s.name == r.source);
-            // A per-row resource's arity is the row's; its own key refuses it.
-            let arity = |s: &exact_plan::SourcesRow| r.each.len != 0 || s.params.len == r.args.len;
-            if signature.is_some_and(|s| s.ty != r.ty || !arity(s)) {
+            if r.each.len != 0 && !links.data.is_some_and(|link| link.members) {
+                mapped("resources.members-unlinked".into(), 1);
+            }
+            // A member settles the element type. The aggregate itself asks nothing.
+            let answer = if r.each.len == 0 {
+                Some(r.ty)
+            } else {
+                p.type_(r.ty).elem
+            };
+            let sampled = viewport.is_some() && p.str(r.source) == "exactViewport";
+            if sampled
+                && (r.args.len != 0
+                    || r.each.len != 0
+                    || viewport
+                        .and_then(|project| project(p, r.ty, [0.; 2]))
+                        .is_none())
+            {
+                mapped("resources.viewport-fields".into(), 1);
+            }
+            if signature
+                .is_some_and(|s| (!sampled && Some(s.ty) != answer) || s.params.len != r.args.len)
+            {
                 mapped("resources.signature".into(), 1);
             }
             if !exact_core_data::stand_in_fits(p, r.ty) {
@@ -488,8 +599,10 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
             }
         }
     }
-    for (key, n) in catalog::tables(p) {
-        mapped(format!("table.{key}"), n);
+    for (key, n) in catalog::section_counts(p) {
+        if n != 0 {
+            mapped(key.into(), n);
+        }
     }
     // An entry that varies by app tuple, overrides a role or names a value the core
     // reads as no literal changes what every node shows; only fixed literals translate.
@@ -505,15 +618,10 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
     } else if !p.theme.is_empty() {
         mapped("theme.unlinked".into(), 1);
     }
-    for (key, n) in [
-        ("strings", p.strings.len()),
-        ("code", p.code.len()),
-        ("data", p.data.len()),
-    ] {
-        mapped(format!("pool.{key}"), n);
-    }
-    catalog::header(p, &mut |key| mapped(format!("header.{key}"), 1));
-    catalog::features(p, &mut |key| mapped(key, 1));
+    catalog::header(p, &mut |key| mapped(key.into(), 1));
+    catalog::features(p, &mut |prefix, value| {
+        mapped(catalog::qualified(prefix, value), 1)
+    });
     let mutation_slots: std::collections::BTreeSet<_> = if DATA {
         p.mutations.iter().map(|m| m.slot).collect()
     } else {
@@ -651,7 +759,10 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
         let alias = state::direct(p.code(row.body), Opcode::LoadSlot).map(SlotsId);
         if row.unsettled && row.owner.is_none() {
             scan.walk(p.code(row.body), |i| {
-                if matches!(i.op, Opcode::LoadItem | Opcode::LoadIndex) {
+                if matches!(
+                    i.op,
+                    Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound
+                ) {
                     mapped("derives.computed-or-scoped".into(), 1);
                 }
             });
@@ -661,7 +772,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
             }
         }
     }
-    if code::derive_order::<DATA>(p).is_err() {
+    if code::derive_order::<DATA>(p, false).is_err() {
         mapped("derives.cycle".into(), 1);
     }
     if !p.regions.is_empty() {
@@ -837,7 +948,11 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
 
     if SELECT & STYLED != 0 {
         if let Some(product) = links.product.filter(|g| !g.flex || !g.grid) {
-            let (flex, grid) = computed::solvers(p);
+            let (flex, grid) = if SELECT & links.property_mask & LISTS != 0 {
+                computed::solvers(p)
+            } else {
+                computed::declared_solvers(p)
+            };
             use exact_core::layout_seam::LayoutRefusalKey::*;
             if flex && !product.flex {
                 mapped(UnlinkedFlex.key().into(), 1);
@@ -849,7 +964,10 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
     }
     let mut boxes = Vec::with_capacity(p.nodes.len());
     let mut children = vec![0usize; p.nodes.len()];
-    for n in p.nodes.iter() {
+    for (index, n) in p.nodes.iter().enumerate() {
+        if SELECT & LISTS != 0 && links.property_mask & LISTS != 0 {
+            lists::inspect(p, exact_plan::NodesId(index as u32), links, &mut mapped);
+        }
         if let Some(parent) = n.parent {
             children[parent.0 as usize] += 1;
         }
@@ -939,7 +1057,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
             mapped("layout.clips-unlinked".into(), 1);
         }
         // The scene clips a node on both axes or neither.
-        if name == Some("ScrollView") {
+        if name == Some("ScrollView") || SELECT & LISTS != 0 && name == Some("List") {
             let [x, y] = sites::axes(clips, p, &n);
             if x != y {
                 mapped("layout.overflow-axis".into(), 1);
@@ -1037,7 +1155,14 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
     paint_gaps(&boxes, layout_parent, |node| {
         // Along a chain of only children a positioned box has no box outside its
         // parent to lie under.
-        if p.regions.is_empty() {
+        let declaration = exact_plan::NodesId(node as u32);
+        let window_children = SELECT & links.property_mask & LISTS != 0
+            && lists::enabled(p, declaration)
+            && p.regions
+                .iter()
+                .all(|region| region.parent == Some(declaration));
+        // A region inside the window cannot create a sibling of its ancestors.
+        if p.regions.is_empty() || window_children {
             let mut at = p.node(exact_plan::NodesId(node as u32)).parent;
             let mut depth = 0;
             while let Some(parent) = at {
@@ -1075,6 +1200,14 @@ fn inspect_selected<const DATA: bool, const SELECT: u8>(
     );
     if let Some(columns) = links.selected_columns::<SELECT>() {
         (columns.admit)(p, &mut a);
+    }
+    if DATA
+        && !p.fetches.is_empty()
+        && (a.used.contains_key("opcode.FailureMutation")
+            || a.used.contains_key("opcode.FailureResource"))
+        && links.fetches.is_some_and(|fetch| fetch.failure.is_none())
+    {
+        a.count("fetches.failure-unlinked".into(), 1, false);
     }
     if (SELECT & STATEFUL == 0 || links.product.is_some()) && needs_session(p, &a.used) {
         if SELECT & STATEFUL == 0 {
@@ -1142,7 +1275,7 @@ pub fn translate(plan: &Plan, space: Constraints, links: Links) -> Result<Vec<u8
     translate::with_support(
         plan,
         space,
-        support::lookup,
+        links.lookup::<{ u16::MAX }>(),
         &mut code::Scan::default(),
         links,
     )
@@ -1155,7 +1288,7 @@ mod dynamic_style;
 #[cfg(test)]
 const DYNAMIC: Links = Links {
     product: None,
-    property_words: true,
+    property_mask: PROPERTY_WORDS | LISTS,
     style_column: Some(StyleColumn::Web),
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
@@ -1171,7 +1304,7 @@ const DYNAMIC: Links = Links {
     routes: Some(ROUTES),
     regions: Some(KEYED_REGIONS),
     clips: Some(CLIPS),
-    data: Some(SOURCES),
+    data: Some(&SOURCES.with_members().with_viewport()),
     fetches: None,
     theme: Some(THEME),
     columns: Some(&COLUMNS),

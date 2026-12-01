@@ -1,8 +1,0 @@
-check = "cargo test -p exact-js-typed-arrays"
-
-gate = false
-
-package = "exact-js-typed-arrays"
-paths = ["js/vm-fixtures", "js/compile", "js/syntax", "js/vm-api", "js/vm", "js/builtins/core", "js/value", "plan", "num"]
-
-reason = "The full suite includes heap replay and a 16 MiB checksum."

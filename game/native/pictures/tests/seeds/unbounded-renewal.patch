@@ -1,0 +1,14 @@
+# test: every_surface_loss_schedule_shows_or_stops
+# expect: unbounded loss
+--- a/game/native/src/vulkan/screen.rs
++++ b/game/native/src/vulkan/screen.rs
+@@ -217,9 +217,6 @@
+     fn renewal_due(&mut self) -> Result<bool, String> {
+         let now = window_time(self.window.as_ref().expect("window under renewal"));
+         let loss = self.loss.get_or_insert_with(|| SurfaceLoss::new(now));
+-        if loss.replacements >= 3 && now.duration_since(loss.since) >= RESTART_GRACE {
+-            return Err(SURFACE_LOSS.into());
+-        }
+         Ok(loss.replacements == 0 || now.duration_since(loss.last_try) >= RETRY_SPACING)
+     }
+     fn renew(&mut self, surface: Layer) -> Result<Option<Layer>, (String, Layer)> {

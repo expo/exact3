@@ -21,8 +21,11 @@ assert([runs, frames, warm].every(n => Number.isInteger(n) && n > 0));
 const idle = process.argv.includes('--idle');
 const floor = process.argv.includes('--floor');
 const uploads = process.argv.includes('--uploads');
-const seed = option('--seed', ''); assert(['', 'skip-advance', 'force-draw', 'skip-floor', 'ring-allocation'].includes(seed));
+const drawFloor = process.argv.includes('--draw-floor');
+assert(!drawFloor || [2, 5, 8, 11].includes(Number(option('--cell', -1))), 'draw floor needs a camera-only cell');
+const seed = option('--seed', ''); assert(['', 'skip-advance', 'force-draw', 'skip-floor', 'skip-draws', 'ring-allocation'].includes(seed));
 assert(seed !== 'skip-floor' || floor, 'skip-floor needs --floor');
+assert(seed !== 'skip-draws' || drawFloor, 'skipping draws needs --draw-floor');
 const env = { ...process.env, CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' };
 const run = async (args, environment = env) => {
   const child = Bun.spawn(args, { env: environment, stdout: 'pipe', stderr: 'inherit' });
@@ -52,6 +55,7 @@ for (const name of ['command-reader.mjs', 'reply-schema.mjs']) await copyFile(`g
 await copyFile('gpu/web/shared/replies.mjs', `${dist}/ring/shared/replies.mjs`);
 await copyFile(`${root}/worker.mjs`, `${dist}/worker.mjs`);
 await copyFile(`${root}/upload-law.mjs`, `${dist}/upload-law.mjs`);
+await copyFile(`${root}/draw-floor.mjs`, `${dist}/draw-floor.mjs`);
 await mkdir(`${dist}/ring/tests`, { recursive: true });
 await copyFile('gpu/ring/tests/frame-codec.mjs', `${dist}/ring/tests/frame-codec.mjs`);
 await copyFile('gpu/ring/frame-schema.mjs', `${dist}/ring/frame-schema.mjs`);
@@ -75,14 +79,15 @@ try {
       if (cell >= available.get(variant)) continue;
       const page = await steps.browser.newPage(); await page.goto(`http://127.0.0.1:${server.port}/${variant}/index.html`);
       const load = loadavg()[0];
-      const result = await page.evaluate(({ args, frames, warm, seed, idle, stationary, floor, uploads }) => new Promise((resolve, reject) => {
+      const result = await page.evaluate(({ args, frames, warm, seed, idle, stationary, floor, uploads, drawFloor, cameraOnly }) => new Promise((resolve, reject) => {
         const worker = new Worker('./worker.mjs', { type: 'module' });
         const timer = setTimeout(() => { worker.terminate(); reject(Error('frame watchdog')); }, 60000);
         worker.onmessage = ({ data }) => { clearTimeout(timer); worker.terminate(); data.error ? reject(Error(data.error)) : resolve(data); };
         worker.onerror = event => { clearTimeout(timer); worker.terminate(); reject(Error(event.message)); };
         const canvas = document.querySelector('canvas').transferControlToOffscreen();
-        worker.postMessage({ canvas, args, frames, warm, seed, idle, stationary, floor, uploads }, [canvas]);
-      }), { args: argumentsRows[cell], frames, warm, seed, idle, stationary: cell >= 12, floor, uploads });
+        worker.postMessage({ canvas, args, frames, warm, seed, idle, stationary, floor, uploads, drawFloor, cameraOnly }, [canvas]);
+      }), { args: argumentsRows[cell], frames, warm, seed, idle, stationary: cell >= 12, floor, uploads, drawFloor, cameraOnly: cell < 12 && cell % 3 === 2 });
+      if (drawFloor) assert.equal(result.drawFloor?.length, frames, 'bare readings present');
       if (cell >= 12) stationaryAcceptance({ frames, ...result });
       readings.push({ variant, run, cell, load, ...result });
       console.error(JSON.stringify({ variant, run, cell, load, medians: [0, 1, 2, 3].map(i => median(result.rows.map(row => row[i]))) }));

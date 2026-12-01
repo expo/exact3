@@ -1,8 +1,0 @@
-check = "cargo test --locked -p exact-js-conformance --test capture_differential generated_captures_by_value_match_cells_at_length -- --ignored --exact"
-
-gate = false
-
-package = "exact-js-conformance"
-paths = ["js/vm-api", "js/vm", "js/syntax", "js/compile", "js/builtins/core"]
-
-reason = "The capture differential at length: 200,000 generated functions, each compared with captures by value and with every capture in a cell, and reduced where the two differ."

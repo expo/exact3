@@ -1,14 +1,16 @@
 //! A game's shader bundle as its build makes it (gpu/census README, "A game's
 //! shader bundle"): its table from selection to key, from a renderer of the
-//! game's producers, then the Metal manifest `bake_game` writes for every module
+//! game's producers, then the native manifest `bake_game` writes for every module
 //! and vertex layout a held run of the game requests.
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 #![allow(dead_code)]
 use exact_game_core::Game;
 use exact_game_native::{held, Command, Options, Renderer};
 use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, ShaderRequest};
 use exact_gpu_device::{Capabilities, Command as Do, VertexLayout};
-use exact_gpu_manifest::{sha256, MetalMathMode, MetalTarget};
+use exact_gpu_manifest::sha256;
+#[cfg(target_os = "macos")]
+use exact_gpu_manifest::{MetalMathMode, MetalTarget};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -106,8 +108,16 @@ pub fn bundle_in<G: Game>(
         }
     }
     let ledger: GameShaderLedger<'_> = [(name, ledger)].into();
+    #[cfg(target_os = "linux")]
+    let target = GameTarget::Vulkan(
+        exact_gpu_bake::SpirvValidator::open(
+            std::env::var_os("EXACT_SPIRV_VAL").unwrap_or_else(|| "spirv-val".into()),
+        )
+        .expect("the pinned validator"),
+    );
+    #[cfg(target_os = "macos")]
     let target = GameTarget::Metal(MetalTarget::MacOs, MetalMathMode::DefaultFast);
-    let manifest = bake_game(&ledger, name, &target).expect("the game's Metal libraries");
+    let manifest = bake_game(&ledger, name, &target).expect("the game's baked shaders");
     [table.encode(), manifest].concat()
 }
 

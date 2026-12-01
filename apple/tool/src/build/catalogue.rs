@@ -9,6 +9,9 @@ use audit::check_compiler_inputs;
 #[path = "catalogue_inputs.rs"]
 mod inputs;
 
+#[path = "catalogue_recipe_runner.rs"]
+mod recipe_runner;
+
 pub(super) fn declared_build_environment(name: &str) -> bool {
     inputs::declared_build_environment(name)
 }
@@ -92,6 +95,16 @@ struct Entry {
     args: Vec<String>,
     archive: PathBuf,
     key: String,
+}
+
+impl Entry {
+    fn recipe_directory(&self) -> Result<&std::ffi::OsStr> {
+        let directory =
+            flag(&self.args, "--target-dir").ok_or("archive recipe lacks its directory")?;
+        Path::new(directory)
+            .file_name()
+            .ok_or_else(|| "archive recipe lacks its name".into())
+    }
 }
 
 struct Catalogue {
@@ -240,9 +253,14 @@ fn publish(
     open_store: impl FnOnce() -> Result<store::Store>,
 ) -> Result<PathBuf> {
     let loader = catalogue.inputs.loader.clone();
-    publish_with_compiler(simulator, catalogue, handed_to, open_store, |args| {
-        compile_archive(args, &loader)
-    })
+    publish_with_compiler(
+        simulator,
+        catalogue,
+        handed_to,
+        open_store,
+        None,
+        |args, jobs| compile_archive(args, &loader, Some(jobs)),
+    )
 }
 
 fn publish_with_compiler(
@@ -250,7 +268,8 @@ fn publish_with_compiler(
     catalogue: Catalogue,
     handed_to: Option<&Path>,
     open_store: impl FnOnce() -> Result<store::Store>,
-    mut compile: impl FnMut(&mut Vec<String>) -> Result<String>,
+    jobs: Option<usize>,
+    compile: impl Fn(&mut Vec<String>, usize) -> Result<String> + Sync,
 ) -> Result<PathBuf> {
     let (platform, _, _) = names(simulator);
     let parent = catalogue.directory.parent().unwrap();
@@ -263,6 +282,7 @@ fn publish_with_compiler(
     if catalogue.inputs.bypass.is_none() && catalogue.directory.exists() {
         return catalogue.read(simulator);
     }
+    let jobs = jobs.map_or_else(recipe_runner::job_limit, Ok)?;
     let mut private = catalogue.inputs.bypass.is_some();
     let store = if let Some(reason) = catalogue.inputs.bypass {
         eprintln!("Apple catalogue store bypassed: {reason}; using local builds");
@@ -290,8 +310,7 @@ fn publish_with_compiler(
     let store_publication = store
         .as_ref()
         .map(|store| store.publication(&catalogue.key));
-    let mut hits = 0;
-    for entry in &catalogue.entries {
+    let outcomes = recipe_runner::run(&catalogue.entries, jobs, |entry, jobs| {
         let relative = entry
             .archive
             .strip_prefix(root().join(SKELIOS))
@@ -307,15 +326,15 @@ fn publish_with_compiler(
                 .position(|pair| pair[0] == "--target-dir")
                 .ok_or("archive recipe lacks its directory")?
                 + 1;
-            let recipe = Path::new(&args[directory])
-                .file_name()
-                .ok_or("archive recipe lacks its name")?;
-            args[directory] = generation.join(recipe).display().to_string();
+            args[directory] = generation
+                .join(entry.recipe_directory()?)
+                .display()
+                .to_string();
             if catalogue.inputs.bypass.is_some() {
                 let private = args[directory].clone();
                 force_build_directory(&mut args, &private);
             }
-            let output = compile(&mut args)?;
+            let output = compile(&mut args, jobs)?;
             if catalogue.inputs.bypass.is_none() {
                 let package = package(&args)?;
                 let dir = workspace.join(&args[directory]);
@@ -342,10 +361,9 @@ fn publish_with_compiler(
             }
             archive_path(&args)
         };
-        if let Some(store) = &store_publication {
-            if store.restore(&entry.key, &copy, build)? {
-                hits += 1;
-            } else if !unkeyable {
+        let hit = if let Some(store) = &store_publication {
+            let hit = store.restore(&entry.key, &copy, build)?;
+            if !hit && !unkeyable {
                 #[cfg(debug_assertions)]
                 let started = std::time::Instant::now();
                 catalogue
@@ -357,11 +375,15 @@ fn publish_with_compiler(
                 }
                 store.commit(&entry.key, &copy)?;
             }
+            hit
         } else {
             store::build_into(&copy, build)?;
-        }
-        private |= unkeyable;
-    }
+            false
+        };
+        Ok((hit, unkeyable))
+    })?;
+    let hits = outcomes.iter().filter(|(hit, _)| *hit).count();
+    private |= outcomes.iter().any(|(_, unkeyable)| *unkeyable);
     // The catalogue stamp covers the whole input set, including restored archives.
     #[cfg(debug_assertions)]
     let started = std::time::Instant::now();
@@ -424,11 +446,17 @@ fn force_build_directory(args: &mut Vec<String>, directory: &str) {
     args.splice(position..position, strings(&["--config", &config]));
 }
 
-fn compile_archive(args: &mut Vec<String>, loader: &[PathBuf]) -> Result<String> {
+fn compile_archive(
+    args: &mut Vec<String>,
+    loader: &[PathBuf],
+    jobs: Option<usize>,
+) -> Result<String> {
     let archive = archive_path(args)?;
     let position = cargo_options_end(args);
     args.insert(position, "--message-format=json".into());
-    let output = run_catalogue_tool("cargo", args, loader)?;
+    let run =
+        |args: &[String]| run_catalogue_command(recipe_runner::cargo(jobs), "cargo", args, loader);
+    let output = run(args)?;
     match archive_fresh(&archive, &output) {
         Some(false) => return Ok(output),
         None => return Err("Cargo did not report the selected Apple archive".into()),
@@ -440,7 +468,7 @@ fn compile_archive(args: &mut Vec<String>, loader: &[PathBuf]) -> Result<String>
         root().join(flag(args, "--target-dir").ok_or("archive recipe lacks its directory")?);
     store::remove_if_present(&target)
         .map_err(|error| format!("reset fresh Apple archive after a key miss: {error}"))?;
-    let output = run_catalogue_tool("cargo", args, loader)?;
+    let output = run(args)?;
     if archive_fresh(&archive, &output) != Some(false) {
         return Err("Cargo did not compile the selected Apple archive in a clean directory".into());
     }
@@ -448,7 +476,15 @@ fn compile_archive(args: &mut Vec<String>, loader: &[PathBuf]) -> Result<String>
 }
 
 fn run_catalogue_tool(program: &str, args: &[String], paths: &[PathBuf]) -> Result<String> {
-    let mut command = tool_command(program);
+    run_catalogue_command(tool_command(program), program, args, paths)
+}
+
+fn run_catalogue_command(
+    mut command: std::process::Command,
+    program: &str,
+    args: &[String],
+    paths: &[PathBuf],
+) -> Result<String> {
     command.current_dir(root()).args(args);
     if paths.is_empty() {
         command.env_remove(inputs::LOADER);

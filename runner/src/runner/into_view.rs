@@ -195,7 +195,7 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<CommitReceipt, RunnerError> {
         let local_turn = self.turn.is_none();
         if local_turn {
-            self.turn = Some(self.spare_turn.take().unwrap_or_default());
+            self.turn = Some(self.open_turn());
         }
         let prior_batch = self.batch;
         let saved_reorder = self.reorder_ops.clone();
@@ -318,6 +318,7 @@ impl<D: DataSource> Runner<D> {
         if settled && !self.held_edges.is_empty() {
             self.release_held_edges()?;
         }
+        self.check_tree(self.tree_check_for(&ops), &[], &ops)?;
         let mut receipt = self.kernel.finish_document_commit()?;
         self.batch = batch;
         let arena = self.kernel.arena();

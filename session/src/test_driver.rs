@@ -76,8 +76,7 @@ pub fn run<T>(
     if closing.is_ok() {
         handle.join();
     }
-    let value = result?;
-    closing.map(|()| value)
+    crate::after_close(result, closing)
 }
 
 fn drive(client: &mut Client, test: &TestDecl, faults: Faults) -> TestResult {

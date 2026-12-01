@@ -72,32 +72,3 @@ impl SizeIndex {
         Ok((self.tree.min_epoch(left..end) >= self.epoch).then_some(right))
     }
 }
-impl SumTree {
-    pub(super) fn set_epoch(&mut self, index: usize, epoch: u64) {
-        let mut node = self.base + index;
-        self.measured[node] = epoch;
-        while node > 1 {
-            node /= 2;
-            self.measured[node] = self.measured[node * 2].min(self.measured[node * 2 + 1]);
-        }
-    }
-    pub(super) fn min_epoch(&self, range: Range<usize>) -> u64 {
-        let (mut left, mut right) = (range.start + self.base, range.end + self.base);
-        let mut epoch = u64::MAX;
-        while left < right {
-            #[cfg(test)]
-            self.visits.set(self.visits.get() + 1);
-            if left & 1 != 0 {
-                epoch = epoch.min(self.measured[left]);
-                left += 1;
-            }
-            if right & 1 != 0 {
-                right -= 1;
-                epoch = epoch.min(self.measured[right]);
-            }
-            left /= 2;
-            right /= 2;
-        }
-        epoch
-    }
-}

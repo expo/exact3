@@ -137,6 +137,7 @@ impl<T> PagedColumn<T> {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Heads {
     next: u32,
+    released_mounts: u32,
     free: Option<u32>,
     first: Option<u32>,
     last: Option<u32>,
@@ -155,6 +156,9 @@ pub(crate) enum Membership {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Meta {
     generation: u32,
+    mount: u32,
+    // The released generation stack uses one cell per slot, addressed by stack depth.
+    released_mount: u32,
     membership: Membership,
 }
 
@@ -165,6 +169,22 @@ pub struct SlotAllocator {
     acknowledged: u64,
 }
 impl SlotAllocator {
+    pub(crate) fn mount(&self, id: SlotId) -> u32 {
+        self.rows.get(id.slot).expect("live mount").mount
+    }
+    pub(crate) fn set_mount(
+        &mut self,
+        id: SlotId,
+        mount: u32,
+        journal: &mut TxnJournal,
+    ) -> Result<(), CoreFault> {
+        let mut meta = *self.rows.get(id.slot).ok_or(CoreFault::StaleSlot)?;
+        if meta.mount != mount {
+            meta.mount = mount;
+            self.write(id.slot, meta, journal)?;
+        }
+        Ok(())
+    }
     pub fn contains(&self, id: SlotId) -> bool {
         self.rows.get(id.slot).is_some_and(|m| {
             m.generation == id.generation && matches!(m.membership, Membership::Live)
@@ -210,16 +230,22 @@ impl SlotAllocator {
             self.heads.next += 1;
             slot
         };
-        let generation = self.rows.get(slot).map_or(0, |m| m.generation);
-        self.write(
+        let mut meta = self.rows.get(slot).copied().unwrap_or_default();
+        meta.mount = if let Some(top) = self.heads.released_mounts.checked_sub(1) {
+            self.heads.released_mounts = top;
+            self.rows
+                .get(top)
+                .ok_or(CoreFault::StaleSlot)?
+                .released_mount
+        } else {
+            1
+        };
+        meta.membership = Membership::Live;
+        self.write(slot, meta, journal)?;
+        Ok(SlotId {
             slot,
-            Meta {
-                generation,
-                membership: Membership::Live,
-            },
-            journal,
-        )?;
-        Ok(SlotId { slot, generation })
+            generation: meta.generation,
+        })
     }
     // Equal-epoch entries form one contiguous segment; only its head is examined.
     fn eligible(&self) -> Option<(u32, Option<u32>)> {
@@ -254,10 +280,15 @@ impl SlotAllocator {
             return Err(CoreFault::StaleSlot);
         }
         journal.before_heads(self.heads)?;
-        let mut meta = Meta {
-            generation: id.generation,
-            membership: Membership::Retired,
-        };
+        if let Some(next) = self.mount(id).checked_add(1) {
+            let top = self.heads.released_mounts;
+            let mut cell = *self.rows.get(top).ok_or(CoreFault::StaleSlot)?;
+            cell.released_mount = next;
+            self.write(top, cell, journal)?;
+            self.heads.released_mounts += 1;
+        }
+        let mut meta = *self.rows.get(id.slot).ok_or(CoreFault::StaleSlot)?;
+        meta.membership = Membership::Retired;
         if let Some(generation) = id.generation.checked_add(1) {
             meta.generation = generation;
             if let Some(epoch) = epoch {

@@ -14,35 +14,7 @@ use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
 use exact_plan::Plan;
 
-/// `engine/cost`'s measurer, read from the styled request as the current engine's own
-/// adapter reads it: the runs' text, the first run's size and the offered width.
-pub struct Font;
-impl Platform for Font {
-    fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
-        let natural = text.chars().count() as f32 * size * 0.5;
-        let lines = if width > 0. {
-            (natural / width).ceil().max(1.)
-        } else {
-            text.len().max(1) as f32
-        };
-        Metrics {
-            width: natural.min(width),
-            height: size * lines,
-            baseline: size * 0.8,
-        }
-    }
-}
-impl exact_scene::text::StyledPlatform for Font {
-    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
-        let width = match r.width {
-            exact_scene::text::AxisOffer::Definite(w) => w,
-            exact_scene::text::AxisOffer::MinContent => 0.,
-            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
-        };
-        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
-        Platform::measure(self, &text, r.runs[0].style.font_size, width)
-    }
-}
+pub use exact_engine_cost::Font;
 
 pub fn decode(bytes: &[u8]) -> Plan {
     Plan::decode(bytes).expect("a compiled plan decodes")
@@ -137,7 +109,7 @@ fn compiled(path: &str) -> Vec<u8> {
 
 /// Every named work counter of a core engine, from its development counters' fields, as
 /// `scene.`, `layout.` and `demand.` names.
-pub fn counts<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>(
+pub fn counts<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>(
     e: &CoreEngine<'p, DATA, EDITS, ROUTES, SELECT>,
 ) -> Vec<(String, u64)>
 where

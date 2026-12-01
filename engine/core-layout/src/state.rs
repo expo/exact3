@@ -4,6 +4,14 @@ use super::CoreLayoutDriver;
 use std::fmt::Write;
 
 impl CoreLayoutDriver {
+    /// The solver box for a mounted slot, for comparing its accepted layout with a fresh job.
+    pub fn solver_box(
+        &self,
+        slot: exact_core::SlotId,
+    ) -> Option<(&exact_layout::LayoutJob, exact_layout::NodeKey)> {
+        Some((&self.job, self.key_of(slot)?))
+    }
+
     /// Every member of the driver, each named here so that a member added later is
     /// written or stated before this compiles: every box's record, the roots in order,
     /// the boxes placed outside their parent, the button rules, the slots by key, the

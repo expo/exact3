@@ -9,6 +9,7 @@
 use super::*;
 use crate::instance::RefusalFault;
 use crate::{Answer, Outcome, Store};
+use exact_plan::collection::{CollectionPlan, WriteSite};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -301,7 +302,7 @@ fn an_error_after_a_routes_commit_keeps_the_route_and_says_committed() {
 /// The source of a runner whose plan has an origin collection. Every commit's conclusion
 /// reaches the collection through it, as the selected engine's source does.
 #[derive(Default)]
-struct Collected(Option<Box<OriginState>>);
+pub(super) struct Collected(Option<Box<OriginState>>);
 impl DataSource for Collected {
     fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
         Err(DataError::UnknownSource(source.into()))
@@ -347,19 +348,35 @@ component Notes
             text n.title
 "#;
 
-/// A runner over the collection's plan, lowered for the port, with the collection's
-/// state installed: the window in a root slot of its own, initialised as the declared
-/// repeat's subject is.
 fn collecting() -> Runner<Collected> {
+    collecting_from(COLLECTION, |_, _| None, live())
+}
+
+fn live() -> Draws {
+    Draws::Live(Box::new(|| [7; 16]))
+}
+
+/// A runner over `source`'s collection plan, lowered for the port, with the collection's
+/// state installed: the window in a root slot of its own, initialised as the declared
+/// repeat's subject is. `read` gives each site's set field places, once a site, at open;
+/// a test may hand-make the site as it reads it.
+pub(super) fn collecting_from(
+    source: &str,
+    mut read: impl FnMut(&CollectionPlan, &mut WriteSite) -> Option<Vec<u32>>,
+    draws: Draws,
+) -> Runner<Collected> {
     use exact_plan::{SlotsId, SlotsRow, TypeKind, TypesId, TypesRow};
-    let file = contract_syntax::parse(COLLECTION).unwrap();
+    let file = contract_syntax::parse(source).unwrap();
     let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
     let lowered = contract_lower::lower_with_collection_port(&checked, &analysis, None).unwrap();
     let contract_lower::LoweredPlan::Collection(opened, _) = lowered else {
         panic!("a collection selects an envelope");
     };
-    let declaration = opened.declaration().clone();
+    let mut declaration = opened.declaration().clone();
+    let sets = (declaration.sites.iter_mut().enumerate())
+        .filter_map(|(at, site)| read(&opened, site).map(|places| (at, places)))
+        .collect();
     let mut plan = Plan::decode(&opened.plan().encode()).unwrap();
     let shape = declaration.shape;
     let key_index = (declaration.key.0 - plan.type_(shape).fields.start) as usize;
@@ -384,14 +401,135 @@ fn collecting() -> Runner<Collected> {
     });
     let kernel = exact_kernel::Kernel::with_monospace();
     let mut r = Runner::boot(plan, Collected::default(), kernel, Default::default(), "/").unwrap();
-    let draws = Draws::Live(Box::new(|| [7; 16]));
-    let state = OriginState::new(declaration, window, key_index, 384., 1, draws);
+    let state = OriginState::new(declaration, window, key_index, sets, 384., 1, draws);
     r.data.0 = Some(Box::new(state));
     r
 }
 
-fn collection(r: &mut Runner<Collected>) -> &mut OriginState {
+pub(super) fn collection(r: &mut Runner<Collected>) -> &mut OriginState {
     r.data.0.as_deref_mut().unwrap()
+}
+
+/// How many code units each action runs, by name.
+fn units<D: DataSource>(r: &Runner<D>) -> Vec<(String, usize)> {
+    (r.plan.actions.iter().enumerate())
+        .map(|(at, row)| {
+            let walked = Runner::action_units(&r.plan, &r.data, ActionsId(at as u32), row.body);
+            (r.plan.str(row.name).to_owned(), walked.count())
+        })
+        .collect()
+}
+
+#[test]
+fn an_action_runs_its_body_then_its_write_arguments_and_an_unmarked_one_its_body_alone() {
+    let named = |pairs: &[(&str, usize)]| -> Vec<(String, usize)> {
+        pairs.iter().map(|(n, c)| (n.to_string(), *c)).collect()
+    };
+    // `add` holds one marker; `nudge` none, so it walks the one unit every action walked
+    // before write arguments were units.
+    assert_eq!(units(&collecting()), named(&[("add", 2), ("nudge", 1)]));
+    // A set's marker is walked as the others: its argument is one more unit, and a
+    // `measure` there is prepared.
+    let anchor = "    write notes.add(Note(title=\"a\"))\n";
+    assert_eq!(
+        COLLECTION.matches(anchor).count(),
+        1,
+        "the anchor matches once"
+    );
+    let set = "    write notes.set(\"k\", title=measure(\"set\").width.toString())\n";
+    let source = COLLECTION.replace(anchor, &format!("{anchor}{set}{set}"));
+    let mut r = collecting_from(&source, |opened, site| opened.set_fields(site), live());
+    assert_eq!(units(&r), named(&[("add", 4), ("nudge", 1)]));
+    assert_eq!(prepared(&mut r, every_unit), ["set"]);
+    assert_eq!(prepared(&mut r, body_only), Vec::<String>::new());
+    let ordinary = booted(
+        "component A\n  state n = 0\n  action go\n    n = 1\n  view\n    text \"x\"\n",
+        Later,
+    );
+    assert!(!ordinary.plan.actions.is_empty());
+    assert!(units(&ordinary).iter().all(|(_, n)| *n == 1));
+}
+
+/// Every `measure` an action runs, by literal id, as the geometry link prepares them from
+/// `walk`'s units.
+fn prepared(r: &mut Runner<Collected>, walk: Walk) -> Vec<String> {
+    let at = (r.plan.actions.iter()).position(|a| r.plan.str(a.name) == "add");
+    let action = ActionsId(at.unwrap() as u32);
+    let body = r.plan.action(action).body;
+    let units: Vec<&[u8]> = walk(&r.plan, &r.data, action, body).collect();
+    let measured = crate::geometry::KERNEL.ahead_units(&r.plan, units, &mut r.kernel, &r.scrolled);
+    measured
+        .iter()
+        .map(|(at, _)| r.plan.str(*at).to_owned())
+        .collect()
+}
+
+type Walk = for<'a> fn(
+    &'a Plan,
+    &'a Collected,
+    ActionsId,
+    exact_plan::Code,
+) -> Box<dyn Iterator<Item = &'a [u8]> + 'a>;
+
+fn every_unit<'a>(
+    plan: &'a Plan,
+    data: &'a Collected,
+    action: ActionsId,
+    body: exact_plan::Code,
+) -> Box<dyn Iterator<Item = &'a [u8]> + 'a> {
+    Box::new(Runner::action_units(plan, data, action, body))
+}
+
+/// The defect, kept as the seed: the body alone, which holds only the write marker.
+fn body_only<'a>(
+    plan: &'a Plan,
+    _: &'a Collected,
+    _: ActionsId,
+    body: exact_plan::Code,
+) -> Box<dyn Iterator<Item = &'a [u8]> + 'a> {
+    Box::new(std::iter::once(plan.code(body)))
+}
+
+/// The law: an action's preparation walks one unit, then one per write marker in it, and
+/// answers each distinct `measure` once; counted at one and at eight writes.
+#[test]
+fn an_actions_preparation_grows_with_its_write_arguments_alone() {
+    let anchor = "    write notes.add(Note(title=\"a\"))\n";
+    assert_eq!(
+        COLLECTION.matches(anchor).count(),
+        1,
+        "the anchor matches once"
+    );
+    for n in [1, 8] {
+        let writes: String = (0..n)
+            .map(|i| {
+                format!("    write notes.put(Note(id=\"k{i}\", title=measure(\"v{i}\").width.toString()))\n")
+            })
+            .collect();
+        let mut r = collecting_from(&COLLECTION.replace(anchor, &writes), |_, _| None, live());
+        let walked = units(&r);
+        assert_eq!(
+            walked,
+            [("add".to_string(), 1 + n), ("nudge".to_string(), 1)]
+        );
+        assert_eq!(prepared(&mut r, every_unit).len(), n);
+        assert_eq!(prepared(&mut r, body_only).len(), 0);
+    }
+}
+
+#[test]
+fn a_measure_named_only_in_a_write_argument_is_prepared_and_the_body_alone_misses_it() {
+    let anchor = "write notes.add(Note(title=\"a\"))";
+    assert_eq!(
+        COLLECTION.matches(anchor).count(),
+        1,
+        "the anchor matches once"
+    );
+    let measured = "write notes.add(Note(title=measure(\"label\").width.toString()))";
+    let source = COLLECTION.replace(anchor, measured);
+    let mut r = collecting_from(&source, |_, _| None, live());
+    assert_eq!(prepared(&mut r, every_unit), ["label"]);
+    assert_eq!(prepared(&mut r, body_only), Vec::<String>::new());
 }
 
 #[test]

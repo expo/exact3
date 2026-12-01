@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Draft, 2026-11-26
 **Systems:** Game store, simulation, collision, spatial queries, replay, save migration, web byte ledger
-**Governs:** `game/physics/core/`, `game/physics/2d/`, `game/physics/3d/`, `game/physics/heightfields/`, `game/physics/hulls/`
+**Governs:** `game/physics/core/`, `game/physics/2d/`, `game/physics/3d/`, `game/physics/heightfields/`, `game/physics/hulls/`, `game/physics/sources/`
 **Related:** LLP 1172, LLP 1177.010, LLP 1183, LLP 1183.000, LLP 1183.001, LLP 1183.003, LLP 1183.005, LLP 1183.008.006, LLP 1183.008.010, LLP 1183.008.012, LLP 1183.008.020, LLP 1185.004
 
 ## Properties
@@ -44,6 +44,7 @@
 | `1188/cost-law` | At 8 and 64 units, piles, one waker and churn satisfy the phase ceilings in both tiers. The ordinary release ticks retain zero net heap bytes after warm-up (D6). | `cargo test --release --manifest-path game/physics/3d/Cargo.toml --lib work_laws -- --ignored` | holds |
 | `1188/runtime` | The release benchmark bounds spatial support density and scalar visits on every measured pile tick and requires a twice-stepped p50 at least 1.5 times the ordinary p50 (D8). | `cargo test --release --manifest-path game/physics/3d/Cargo.toml --test benchmark benchmark -- --include-ignored --nocapture --test-threads=1` | holds |
 | `1188/runtime-planar` | The release benchmark bounds planar contact density and constraint rows on every measured pile tick and requires a twice-stepped p50 at least 1.5 times the ordinary p50 (D8). | `cargo test --release --manifest-path game/physics/2d/Cargo.toml --test benchmark benchmark -- --include-ignored --nocapture --test-threads=1` | holds |
+| `1188/source-ground` | Fixed and carried sources meet finite depth, side, seam, local wake and whole-step refusal laws. With edits pending the live, forked and loaded fixtures agree. A quiescent receipt costs zero visits (D9). | `cargo test --manifest-path game/physics/2d/Cargo.toml --test source_ground && cargo test --manifest-path game/physics/3d/Cargo.toml --test source_ground` | holds |
 
 ## Decision and scope
 
@@ -51,7 +52,7 @@ Store the continuation of a rigid-body simulation in the game store. Gather awak
 
 Adoption as the rigid tier (LLP 1183.000 C6, LLP 1183.003) waits for the web-byte and runtime targets. The crates are available for explicit registration in test fixtures.
 
-The first constraint is a bilateral distance joint. Both dimensions include primitive and sealed convex shapes, sensors, sleeping, speculative contacts and bilateral swept CCD. Both dimensions compose child colliders on a rigid root. Planar terrain includes one-sided chains. Spatial terrain includes static triangle meshes and sampled height fields. The field registration selects a step that walks clusters in each mover's window. Dynamic concave meshes, deformables, articulations, cross-dimensional collisions and a parallel executor are outside the implementation scope.
+The first constraint is a bilateral distance joint. Both dimensions include primitive and sealed convex shapes, sensors, sleeping, speculative contacts and bilateral swept CCD. Both dimensions compose child colliders on a rigid root. Both tiers accept tile layers through the optional source step. The spatial tier also accepts height fields (D9). Planar terrain includes one-sided chains. Spatial terrain includes static triangle meshes and sampled height fields. The field registration selects a step that walks clusters in each mover's window. Dynamic concave meshes, deformables, articulations, cross-dimensional collisions and a parallel executor are outside the implementation scope.
 
 The core crate defines the shared saved schemas, limits and registration.
 Its acceptance command is `cargo test --manifest-path game/physics/core/Cargo.toml`.
@@ -293,11 +294,20 @@ b             = (h * w) * a
 mass_scale    = b / (1.0 + b)
 impulse_scale = 1.0 / (1.0 + b)
 bias_rate     = w / a
-bias          = max(-max_push_out_speed, bias_rate * min(0.0, s + slop))
+raw           = bias_rate * min(0.0, s + slop)
+bias          = raw
+if raw < -max_push_out_speed:
+    lift      = (impulse_scale * held_speed) / mass_scale  for positive scales and abs(v_n) <= restitution_threshold, else zero
+    bound     = -(max_push_out_speed + lift)
+    bias      = -max_push_out_speed if swept and raw < bound, else max(raw, bound)
 delta         = ((-mass_scale * ((v_n + bias) - target)) / k_n) - (impulse_scale * j)
 j_new         = max(0.0, j + delta)
 delta_j       = j_new - j
 ```
+
+The cap bounds the speed a closed normal adds beyond the bias its held impulse balances. At zero normal speed, cancelling the decay of a held impulse requires a bias of `-lift`. A single enabled point has `held_speed = k_n * j`. With two enabled points it is the corresponding component of the block product `S_i` below, in the same binary32 order. An open or disabled neighbour supplies no held speed to a single-point update. A held impulse qualifies as resting when the magnitude of the current normal speed is at most the restitution threshold. At higher approach or separation speed the row uses the bare cap. A swept row also requires the held impulse and one cap to cover the raw bias. A sweep can hold the placement against opposed patches while their impulses grow. A partial impulse there does not establish a resting load. A hard normal or a zero mass scale has zero lift. A row inside the cap keeps its raw bias and forms no lift. The cap therefore limits the extra correction while the spring still carries its equilibrium load.
+
+Raising `restitution_threshold` to ten also raises the speed at which a held normal qualifies. In a three-box column initially at rest with gravity and restitution zero, a crown of mass ten strikes the two unit masses at speed eight on tick 128. With one substep and a 12 Hz contact, a planar point closing at 1.65745 takes bias −3.46812 and a spatial point closing at 2.64773 takes −3.11125. Both exceed the bare cap of three in magnitude. From ticks 128 through 300 the greatest separating speed between adjacent centres along the column axis (including the floor) is 1.610250 under the whole-bias cap and 1.941228 under the balanced cap in the plane, and 3.261280 and 3.277355 in space. Holding only the lift threshold at one with the bounce threshold still ten gives 1.710852 and 3.269295. The energy bound for this undriven cell is the crown's incoming kinetic energy of 320. Total kinetic energy peaks at 274.314102 in the plane and 272.149678 in space under both caps.
 
 Use `target = 0` in the biased and relaxation passes. Apply only `delta_j` and set `j = j_new`. A positive-gap speculative point instead uses `mass_scale = 1`, `impulse_scale = 0`, `bias = s / h`. Reclassify it from refreshed `s` each substep. A pair containing any swept participant has **no speculative inequality row**.
 
@@ -361,7 +371,7 @@ Perform the divisions only if `a11 > 0`, `a22 > 0` and `det > (1e-6 * prod)`. Ot
 -(s + slop) = (k_n * F) / (2πf)²
 ```
 
-For a centred translational row with `k_n = 2`, `F = 1080` and `f = 30`, this gives `0.0608` beyond slop, or about `0.0658` total penetration. Per-point angular mass and load sharing affect the measured patch. Increasing iteration count cannot remove the specified compliance. D8 sets its loads, contact ordering and per-contact bounds accordingly.
+For a centred translational row with `k_n = 2`, `F = 1080` and `f = 30`, this gives `0.0608` beyond slop, or about `0.0658` total penetration. The push-out cap allows this equilibrium because the held impulse balances its bias. Per-point angular mass and load sharing affect the measured patch. Increasing iteration count cannot remove the specified compliance. D8 sets its loads, contact ordering and per-contact bounds accordingly.
 
 ## D3. Arithmetic, order and wake
 
@@ -386,6 +396,24 @@ A step owns its solver state. The batched walk copies each gathered body's veloc
 A pack decides nothing its scalar rows would decide otherwise. Each threshold and cutoff is evaluated in each lane by the scalar row's own expression, in its order: the block solve's and the friction candidate's degeneracy test is `det` against `(1e-6 * xx) * yy` in both. A bound over a pack skips only work whose result is provably the scalar result. Capture is skipped where no point of the pack has bounced or holds a closing gap and `bound * (1 + 2^-16) + f32::MIN_POSITIVE` is below the restitution threshold, `bound` being each lane's speed and spin magnitudes times its longest arms, and no component of a lane's normal exceeds one; a normal normalised from a subnormal squared length can be longer, and a pack holding one is captured. A closing speed sums signed products of the same magnitudes, so the two differ by at most 17 roundings of `2^-24` and `2^-150` for each that underflows, which that growth covers: every speed of a skipped pack is below the threshold, and its capture would change only an approach not past the threshold, which no pass reads. The lanes check compares the approach as those reads see it.
 
 No product in a solver kernel overflows binary32 inside the magnitude envelope: a dynamic body's inverse mass between `2^-20` and `2^20`, each term of an inverse inertia at most `2^20`, a body's reach from its centre of mass, which bounds every lever arm, at most `2^16`, each component of a linear or angular velocity at most `2^14`, and a contact's combined friction coefficient at most `2^28`. There a diagonal is below `2^56`, a product of two diagonals below `2^112`, an impulse, which changes a speed of at most `2^15` at an inverse mass of at least `2^-20`, below `2^35`, and the friction limit `mu * j` below `2^63`, so its square is below `2^126`. The body magnitudes do not bound that limit: materials of friction `2^62` on a closed contact with a normal impulse of 4 square a limit of `2^64` to infinity. The tiers admit any finite magnitude and any finite nonnegative friction, as saved worlds carry: two boxes of the largest finite inverse mass, spins of `7e4` rad/s, inverse inertias past `2^20` and static meshes reaching past `2^16`, whose continuations are pinned. Beyond the envelope a product may round to infinity, and each lane evaluates it as the scalar row does, so the pack and the row overflow alike. The constants are `MAX_INVERSE_MASS`, `MIN_INVERSE_MASS`, `MAX_INVERSE_INERTIA`, `MAX_LEVER_ARM` and `MAX_SPEED`.
+
+Both tiers select the nearest witness by its signed gap. The reduction carries a reference until its total-order comparison has selected the point, so a caller that only needs the gap copies no witness.
+
+When all four spatial contact anchors come from the clipped witnesses, each body transforms its four points in lanes with the same subtraction and inverse quaternion rotation. The swept mesh path still uses the named core and radius for each arm.
+
+The velocity and relaxation loops use the same row equations with the pass fixed before they read the pack.
+
+Moved proxy and query identifiers use the existing distinct-key sort, whose order check skips heapsort for ordered inputs. Ordinary sorts avoid that scan.
+
+All packs in a pass read the same fixed configuration. The pack borrows those values while its timestep and impulses stay local.
+
+A finite rotation of a positive-zero offset adds two signed zeros to each positive-zero component. Both additions produce positive zero. Every other offset follows the quaternion rotation.
+
+A full spatial pack with friction on every row and no swept row has constant friction and speculative masks. Other rows retain the masked path.
+
+A full spatial pack whose four contacts share the same four-point order prepares the arms, mass responses, coupling and gaps directly in that order. Each lane uses the scalar rotation, dot-product order, signed-zero normalization and friction test. All other packs gather the held terms from individually prepared rows. The warm start and solver share a full-pack path when all four lanes contain four points in one permutation. Both stages and their second points are active by construction. Gap, friction and effective-mass tests still run per point.
+
+A planar pack keeps each local anchor coordinate in four lanes. At each pose refresh it rotates the anchors and evaluates the normal and tangent arms, diagonals and coupling in that layout, with the scalar row's binary32 operation order. The raw gaps, contact band masks and longest normal arms also stay in lanes between refresh and restitution capture.
 
 Under `--cfg physics_lanes_check` a step keeps a scalar reference: its gathered rows, their points and its bodies, moved by the scalar row operations alone in the batches' order and by the step's drift, with nothing read from a pack. Each pack's lanes, the longest arms its capture bound reads, and its bodies are compared with it after prepare, capture, warm start, each velocity solve, the refresh after drift, the first and every later relaxation solve, and bounce, and a skipped bounce pass is compared as one. The boundary family solves packs of one to four rows, whose unused lanes hold the first row's values or other rows', wide and scalar through the same comparison: rows an ulp either side of the restitution threshold and of the speeds a pack's bound may skip, of the block and friction degeneracy cutoffs, with the block's two diagonals installed apart so its cases fall either side, of the friction limit, bodies shared between packs, and magnitudes up to the envelope and beyond it, at `2^64`. The family stops at writeback; the sleep decision, which reads the written velocities, is met by box pairs whose packed rows change no speed, separating at the linear sleep speed and spinning at the angular one, an ulp under, at and an ulp over each, which save the same quiet ticks and flags through packs and through the row walk.
 
@@ -477,7 +505,7 @@ Seal finite, consistently wound geometry, stable feature ordinals and all adjace
 
 **2D.** Use analytical closest features for circle and capsule pairs. For rectangles and convex polygons, test face normals in sealed order, including closest vertex or segment axes for rounded partners. Select the largest separating gap or least-penetrating axis, ties by feature ordinal. Clip the incident edge against the reference side planes and retain at most two distinct points. A capsule tilted at most 30 degrees from the reference side keeps a point at each end of its core. Static one-sided chains store directed segments and predecessor and successor ghost vertices in `Content`. Apply their front-face and shared-vertex normal regions before choosing a contact. Collinear shared vertices yield the common face normal.
 
-**3D polytopes.** Sphere and capsule primitive pairs use analytical paths. Box against box tests the six face axes and nine crossed edge axes. Skip a cross of unit edge directions when its squared length is `<= 1e-12`. Hull against hull and hull against box use deterministic SAT over face normals of both shapes and edge pairs whose adjacent-normal arcs on the Gauss map admit a common separating direction. Include arc-boundary ties. Use the same squared-length guard and normalized candidate axes. Select by signed separation, then face before edge, owning collider and stable feature IDs. Orient the winner low to high. For a face winner, choose the most anti-parallel incident face and clip its polygon successively against each reference side plane in sealed edge order, retaining points on the plane. An edge winner uses the closest points on its two witness segments. This path generates a face patch directly.
+**3D polytopes.** Sphere and capsule primitive pairs use analytical paths. Box against box tests the six face axes and nine crossed edge axes. The incident face of a box uses its three signed axis projections, retaining the earliest face on a tie. Clipped witnesses on a box face share its two tangent coordinate axes, half extents and fixed vertex bit. Skip a cross of unit edge directions when its squared length is `<= 1e-12`. Hull against hull and hull against box use deterministic SAT over face normals of both shapes and edge pairs whose adjacent-normal arcs on the Gauss map admit a common separating direction. Include arc-boundary ties. Use the same squared-length guard and normalized candidate axes. Select by signed separation, then face before edge, owning collider and stable feature IDs. Orient the winner low to high. For a face winner, choose the most anti-parallel incident face and clip its polygon successively against each reference side plane in sealed edge order, retaining points on the plane. An edge winner uses the closest points on its two witness segments. This path generates a face patch directly. Four signed distances use the same point order, edge crossings and interpolation. A polygon wholly inside a plane already is that plane’s output.
 
 **Rounded against hull.** Use bounded GJK on the point or segment core against the convex hull and subtract the rounded radius. Equal support projections use the smallest vertex ordinal. Equal simplex reductions use the ordered feature tuple. Let `L = max(1, r_max_low + r_max_high)`, `eps_len = 1e-6 * L`, and `eps_area = eps_len * L`. Terminate with the certified support-plane lower bound and witness upper bound when their gap is at most `eps_len`. A repeated support terminates only with the bounds obtained so far. Cap at **32** iterations.
 
@@ -570,7 +598,7 @@ Join `game/physics/core/`, `game/physics/2d/` and `game/physics/3d/` to `game/Ca
 
 `components!` registration is strictly constructor-driven through `Registration::new()`. There are no inventory or static constructors. A tier enters the link graph when an application constructs it. The 2D fixture uses its own bilateral swept path without linking 3D. Construct the 3D hull, mesh and swept paths explicitly in the full 3D fixture.
 
-The P9 shipment-size exception sets the exercised Brotli deltas over core at **≤130,224 B in 2D** and **≤155,992 B in 3D**. Each fixed bar is a measured module plus five percent. The 2D bar is restated at the 124,023 B this tree measures plus five percent: the sweep's repairs since the 122,219 B bar was set from 116,399 B cost the 7,624 B between them, by the rows of the table below, and trims did not buy them back. The 3D bar is restated at the 148,564 B this tree measures plus five percent: held kinematic roots and the two-point block order (1,732 B), joined to the sweep's repairs, took the module 638 B past the 147,926 B bar. Every game that admits a swept body needs the material bound after a solve, a carry or a reload. Another moving body can create a coupled contact during a step, so a game cannot select its response at registration. Omitting physics registration costs **0 B**. Registering a tier links its swept solver even when all current bodies select discrete motion. That registration shares this exception. For comparable compressed bytes the build remaps the source, dependency and compiler roots to fixed paths. The hourly byte check strips and runs the modules built with identical settings, checks their symbols and refuses each exercised module with an added 8 KiB symbol.
+The P9 shipment-size exception caps the exercised Brotli deltas over core at **≤130,224 B in 2D** and **≤155,992 B in 3D**. The qualification that set these fixed bars measured 124,023 B and 148,564 B. Each bar includes five percent headroom. Every game that admits a swept body needs the material bound after a solve, a carry or a reload. Another moving body can create a coupled contact during a step, so a game cannot select its response at registration. Omitting physics registration costs **0 B**. Registering a tier links its swept solver even when all current bodies select discrete motion. That registration shares this exception. For comparable compressed bytes the build remaps the source, dependency and compiler roots to fixed paths. The hourly byte check strips and runs the modules built with identical settings, checks their symbols and refuses each exercised module with an added 8 KiB symbol.
 
 Each signed row subtracts one removal build from the full compressed module, with the example crate identity and remapped source roots fixed. Selection bypasses earliest-event ordering while keeping candidate discovery and responses reachable. Impact removes only the impact handler. The support comparison uses the rounded world bounds in place of the authored part. The changed-bounds comparison supplies each earlier bound to the same candidate listing. The shared-contact comparison uses the fastest closing point. Shared code and compression make the individual removals nonadditive. The combined-removal build retains the common sweep code. Its delta over the reference gives the common-code row. The interaction row subtracts the sum of the individual savings from the combined saving, including shared compilation and compression effects. In the original full-turn fixture, removing the core-diameter bound alone reduced the spatial module from 196,785 B to 196,554 B, a 231 B increment. The planar module was identical in those two builds.
 
@@ -606,12 +634,51 @@ Each signed row subtracts one removal build from the full compressed module, wit
 | Far chain witnesses | 2 | 0 |
 | Held kinematic roots and two-point block order | 81 | 1732 |
 | Uncertified pairs once and inscribed sweep depth | -155 | 2 |
+| Remeasurement at the revision that recorded the bars | 32 | 274 |
+| Shared solver with the source entry point unregistered | 485 | -54 |
+| Remeasurement with the current game core and page records | -857 | -232 |
+| Reproduction of the ordinary terrain modules | 619 | 140 |
+| Resting normal impulse beyond the push-out cap | 34 | 39 |
+| Planar contact gaps and arm bounds in lanes | 40 | 0 |
+| Incident box face projections | 0 | 266 |
+| Box face witness classification | 0 | 88 |
+| Preparing a full spatial pack in solve order | 0 | 150 |
+| Selecting a witness before copying it | -251 | -210 |
+| Transforming four spatial anchors together | 0 | 555 |
+| Skipping heapsort for ordered keys | 908 | 370 |
+| Four-corner plane clipping | 0 | 62 |
+| Sorting moved proxy and query IDs once | -886 | -261 |
+| Centred spatial pivots | 0 | -79 |
 | Common sweep code after combined removal | 2845 | 5351 |
 | Interactions among the named removals | 3048 | -2904 |
-| Total growth | 22950 | 23955 |
-| Measured delta over core | 124023 | 148564 |
+| Total growth | 23074 | 25063 |
+| Measured delta over core | 124147 | 149672 |
 
-The step arrays and lane packs row is the difference the arrays and packs (D3) made to each module where they were introduced, built on x86-64 Linux: the spatial module read 141,946 B and 148,437 B before them, and the planar arrays and packs added 1,157 B. The three rows after them are each repair's removal from the module as it stands. The named removals were not rebuilt since, and the interactions row takes the rest of the measured change. The held kinematic roots row and the row after it are each the difference made where it was introduced: the roots and the two-point block order joined to this sweep, then this tree's repairs (a pair counted once a step, and a time cell and a straight flight held to the pair's inscribed depth). The planar module reads 124,023 B over core, within its restated bar. The spatial module reads 148,564 B, 638 B past its bar of 147,926 B, which does not move, so `1188/web-bytes` fails until the spatial module is cut or a recorded exception moves that bar. Each module with the added symbol is refused, at 132,201 B and 156,795 B.
+With the ordinary terrain registrations and the whole-bias cap, the compressed modules measure 173,906 and 198,296 bytes in the same source directory. Above the 49,604-byte core, the measured deltas are 124,302 and 148,692. These exceed the earlier recorded deltas of 123,683 and 148,552 by 619 and 140. The balanced cap adds 34 and 39 bytes, for full modules of 173,940 and 198,335. Both revisions stay below the planar and spatial increment limits of 130,224 and 155,992. Unused physics adds zero.
+
+The step arrays and lane packs row is the difference the arrays and packs (D3) made to each module where they were introduced, built on x86-64 Linux: the spatial module read 141,946 B and 148,437 B before them, and the planar arrays and packs added 1,157 B. The three rows after them are each repair's removal from the module as it stands. The named removals were not rebuilt since, and the interactions row takes the rest of the measured change. The held kinematic roots row and the row after it are each the difference made where it was introduced: the roots and the two-point block order joined to this sweep, then this tree's repairs (a pair counted once a step, and a time cell and a straight flight held to the pair's inscribed depth). Rebuilding the revision that recorded the bars and the revision before source integration gives 124,055 B and 148,838 B over core on the same host. Those two readings attribute 32 B and 274 B to reproduction of the earlier build. With sources unregistered the shared solver adds 485 B in the plane and saves 54 B in space against those local baselines. The current modules and core are measured together with the lowered game page records. Rebuilding the ordinary terrain modules with the whole-bias cap gives 124,302 B and 148,692 B. The resting normal row is measured against those builds with the same core, compiler and registration. The added-symbol controls exceed their bars at 132,527 B and 157,006 B.
+
+A registration selects a receipt codec and its specialized step. The planar default and `register_tiles` select `TileReceipt`. Spatial registration admits `TileReceipt`, `HeightReceipt`, or both through `Receipt`. Only the corresponding fixture inputs are registered. Heights have no planar section. Supplying the source libraries unused gives identical stripped ordinary modules and zero source symbols.
+
+| Source registration | Planar Brotli B over core | Spatial Brotli B over core |
+|---|---:|---:|
+| None | 124,147 | 149,672 |
+| Tiles | 186,783 | 233,693 |
+| Heights | No planar section | 245,031 |
+| Both | No planar section | 245,458 |
+
+Core is 49,604 B. Tiles add 62,636 B to the planar tier and 84,021 B to the spatial tier. Heights add 95,359 B and both add 95,786 B in space. The ten largest positive changes in raw function-body bytes follow. The ordinary row subtracts core and each registration subtracts its ordinary tier. Each name denotes the specialization for the tier and receipt in that row. Equal demangled names are summed before subtraction. Compression applies to the whole module.
+
+| Tier and registration | Ten largest function increments in descending bytes |
+|---|---|
+| Planar ordinary | `step::attempt` 27,949 · `ccd::search` 22,759 · `Derived::refresh` 22,094 · `commit::finalize` 18,943 · `Drift::sweep` 15,632 · `Derived::edited` 9,383 · `InBox::touched` 3,961 · `geometry::patch` 3,621 · `Index::place` 3,305 · `World::propagate` 3,291 |
+| Planar tiles | `step::attempt` 43,483 · `commit::finalize` 21,580 · `ccd::search` 21,367 · `Candidates::list` 16,007 · `Drift::sweep` 15,745 · `sources::step_kind` 10,861 · `RigidTiles::revise` 5,218 · `Kept::decode_list::closure#0` 3,435 · `Calls::of<Course>::closure#1` 3,230 · `quicksort<u32>` 3,110 |
+| Spatial ordinary | `ccd::search` 31,853 · `Derived::refresh` 25,356 · `Drift::sweep` 23,905 · `step::attempt` 20,000 · `commit::finalize` 19,394 · `SolverScratch::solve` 10,726 · `Derived::edited` 8,609 · `mesh::contact<false>` 5,465 · `TriMesh3D::seal` 5,422 · `geometry::contact` 5,294 |
+| Spatial tiles | `step::attempt` 34,476 · `ccd::search` 31,397 · `Drift::sweep` 17,554 · `Candidates::list` 15,479 · `commit::finalize` 11,331 · `sources::step_kind` 11,256 · `mesh::contact<true>` 5,943 · `RigidTiles::revise` 5,218 · `solver::relax_held` 5,143 · `InBox::touched` 3,961 |
+| Spatial heights | `step::attempt` 50,491 · `ccd::search` 31,712 · `Drift::sweep` 18,125 · `sources::step_kind` 13,080 · `commit::finalize` 12,170 · `RigidHeights::revise` 5,974 · `mesh::contact<true>` 5,943 · `solver::relax_held` 5,143 · `Kept::decode_list::closure#0` 4,384 · `prescribed::material` 4,047 |
+| Spatial both | `step::attempt` 34,422 · `ccd::search` 31,397 · `Drift::sweep` 17,554 · `Candidates::list` 16,861 · `sources::step_kind` 11,998 · `commit::finalize` 11,331 · `mesh::contact<true>` 5,943 · `solver::relax_held` 5,143 · `RigidHeights::revise` 5,078 · `Kept::decode_list::closure#0` 4,652 |
+
+A size pass first takes the second specialization of `step::attempt` and its calls into `ccd::search` and `commit::finalize`. Factor their ordinary solver work once while keeping the source geometry and receipt codecs behind registration.
 
 Record each optional 3D increment as well as the combined result. If a scope cut is needed, amend `1188/web-bytes` and its fixture first. The 3D cut order is swept hook, then static triangle mesh, then hulls. A smaller fixture cannot qualify the original property.
 
@@ -690,7 +757,16 @@ Route a pair with a rigid-tier participant to that tier exactly once. Pairs whol
 An impact is a strike, not a contact. A swept response publishes one when its pair was open when the step gathered it and closes faster than `linear_sleep_speed`, or when its pair rested on its manifold, or was already struck in the tick, and closes faster than `restitution_threshold`, the speed a contact answers with a bounce. The responses of a pair resting, rolling or sliding on its surface hold it there and publish nothing; the touching set reports the contact. A swept ball resting or rolling on a floor publishes no impact, and a landing ball publishes its landing alone. An impact list is a report: a step whose impacts exceed `max_impacts` is accepted, publishes the first `max_impacts` in canonical order, and tells tools how many it dropped. Refusing a physically valid step because a report is long would stop the world for a buffer; the list stays bounded for the rollback charge (D1).
 
 **Release saves.** A release may change transient implementation and derived
-indices freely. Earlier spatial saves load byte for byte, including the manifolds and their warm impulses. The continuations of worlds 9, 119, 122, 147 and 408 first differ at ticks 3, 0, 0, 2 and 3 respectively (tick 4 for world 408 in release); each first difference names every changed field and both values, and subsequent observations are pinned through tick 19.
+indices freely. A loaded contact applies the D2 cap beyond the bias balanced by its saved normal impulse, using the refreshed effective mass, current normal speed and swept enablement. A loaded swept point takes the bare cap if its raw bias still exceeds the held bias plus that cap. The saved impulse qualifies at the same resting-speed threshold as a live row. A load, fork and uninterrupted step have the same correction bound and require no additional saved field. Earlier spatial saves load byte for byte, including the manifolds and their warm impulses. The first differing steps below distinguish the balanced normal from earlier changes to the saved-state continuations. Both profiles replay the original bytes and pin all forty observations through tick 19.
+
+| World | First step | Observed change from the previous continuation |
+|---|---:|---|
+| 9 | 0 | The loaded normal balances its held impulse on the first step. At tick 3 the capsule end adds a point on the face, taking points from 41 to 42, scalar visits from 436 to 440 and constraint rows from 124 to 127 in the earlier continuation. |
+| 119 | 0 | One swept strike is published. Projected velocities leave two supporting manifolds with three points, previously three manifolds with five points. Scalar visits rise from 84 to 92 and published events fall from five to one. |
+| 122 | 0 | The closing manifold supplies one supporting point. After relaxation the held velocity satisfies the loaded normal. Scalar visits rise from 59 to 80 and changed manifold rows from two to three. Written rows fall from four to two and published events from five to one. Development gathers and joint visits each fall from six to three. |
+| 121 | 0 | The resting contact changes the saved response with the same support point count. |
+| 184 | 0 | The resting normal changes the saved response with the same report. |
+| 228 | 1 | The first step agrees. The resting normal changes the saved response on the second step. |
 
 Every change to an existing saved layout, field default,
 saved code or meaning requires a new layout version and a migration that
@@ -733,7 +809,7 @@ Use binary32 `dt = 1/60`, four equal substeps, one biased velocity iteration and
 | Fixture | Passing observation |
 |---|---|
 | X9 stack and rest | Use 500 unit squares on one plane, in 25 separated stacks of 20, and repeat in 50 stacks of 10. Density is one, gravity magnitude 10, friction 0.5 and restitution zero. Settle within 1,200 ticks. For the next 600 ticks all bodies hold exact pose bits and zero velocities, with no transitions or CoW copies. Run a separate timing replay of settling ticks 1–600 with sleep disabled. |
-| Mass ratio and support | In both dimensions use ten centred unit boxes, ordinary mass 1, then a top mass of 1, 10 or 100 and the inverted order. Use gravity magnitude 3.5 for 1:1 and 10:1, and 9 for the 100:1 stress case. Use default 30 Hz and 0.005 slop. The top-heavy planar 100:1 case sets `max_push_out_speed = 6` to admit its equilibrium load through the D2 bias cap. Maximum **per-contact** penetration at rest is ≤1% of width for 1:1–10:1 and ≤8% at 100:1. For example, a symmetric planar two-point bottom support between unit boxes has `k_n = 5` per corner. At 100:1 each corner carries about `108 × 9 / 2`, giving total predicted penetration `0.005 + 2430 / (2π × 30)² ≈ 0.0734`. At 10:1 the corresponding prediction is about `0.0094`. Measure the actual deepest contact, zero loss of support and the full 600-tick sleep witness after at most 1,200 settling ticks. |
+| Mass ratio and support | In both dimensions use ten centred unit boxes, ordinary mass 1, then a top mass of 1, 10 or 100 and the inverted order. Use gravity magnitude 3.5 for 1:1 and 10:1, and 9 for the 100:1 stress case. Use default 30 Hz and 0.005 slop. Use the default push-out cap of 3 throughout. It bounds additional correction beyond the held bias in D2. Maximum **per-contact** penetration at rest is ≤1% of width for 1:1–10:1 and ≤8% at 100:1. For the symmetric planar two-point support between two unit boxes, each diagonal is 5 and the off-diagonal is −1. Equal loads give an effective coefficient of 4 per corner. At 100:1 each corner carries about `108 × 9 / 2` and the predicted total penetration is `0.005 + 4 × 486 / (2π × 30)² ≈ 0.0597`. At 10:1 the prediction is 0.00855. At 1000:1 under gravity 9 this same spring requires about 0.516. Tightening a speed cap cannot hold that load within 0.08. Measure the actual deepest contact, zero loss of support and the full 600-tick sleep witness after at most 1,200 settling ticks. |
 | Relaxation, restitution and spring | With gravity off, centred approach at 4 units/s and `e = 0.5` separates at `2 ± 0.1` units/s, both from initial contact and from a positive gap closing within the substep. A positive gap that stays open retains its permitted closing speed. An initially overlapping resting pair with `e = 0` gains ≤0.01 units/s separating speed after relaxation. A positive-frequency distance joint under constant load settles within 5% of its analytical spring displacement and exhibits damped motion before settling. A zero-frequency joint passes the hard length fixture. Reload preserves both seeds. |
 | Friction, offset CoM and spin | Every tangent vector lies within `mu*j` plus two binary32 units in the last place. Rotating a 3D sliding input 45 degrees changes travel by ≤2% in the rotation-locked cube, the unlocked cube turned with its velocity, and the unlocked sphere measured to rolling contact. An offset-CoM body with zero force and pure spin keeps its CoM fixed. A unit-diameter sphere on a level plane, initially rolling and spinning about its contact normal, with linear and angular damping `2.0 s⁻¹`, sleeps within 600 ticks and holds its pose for 600 more. |
 | Wake and hierarchy | Change gravity, material, inertia, filter, joint and contact hertz in separate settled-stack runs. Move a prescribed support on its first target, remove a static support, despawn a collider child with a surviving root joint, and fire an awake projectile at a sleeping stack. Check the complete impact-tick awake set, quiet-counter reset, restored support constraints, both endpoint orientations and absence of sleep on a moving support. |
@@ -745,18 +821,84 @@ Use binary32 `dt = 1/60`, four equal substeps, one biased velocity iteration and
 | Rollback and active copies | Run D6 packed, scattered and structural churn controls with 32 inputs and 33 checkpoints. In the packed 2,000-box workloads below, physics copies ≤1 MiB/tick in 2D and ≤2 MiB/tick in 3D. Total distinct reachable physics allocations across all 33 checkpoints peak at ≤64 MiB and ≤96 MiB respectively. Include cold pages, paths, old events and shared root accounting. Report the separately proven D1 installation reservation. |
 | Architecture and shipment | Compare arithmetic vectors and per-tick canonical saved hashes and event bytes on wasm32, aarch64 and x86_64. Identify the first divergent tick and typed record. Meet every D5 byte limit and run the ordered-map negative control on the shipped builds. |
 
+### Contact depth and sleep under load
+
+Each entry gives the deepest pair penetration and the first tick with every body asleep. An awake column is read at tick 1,200. Sleeping bodies hold their poses for 600 more ticks. The floor is static. The first three loads have ten boxes and the last has twenty equal boxes.
+
+| Tier | Boxes | Top mass | Whole-bias cap, discrete | Balanced cap, discrete | Swept, both caps |
+|---|---:|---:|---|---|---|
+| 2D | 10 | 10:1 | 0.008598 / 79 | 0.008598 / 79 | 0.004997 / 38 |
+| 2D | 10 | 100:1 | 0.670379 / 394 | 0.060527 / 659 | 0.004996 / 37 |
+| 2D | 10 | 1000:1 | 0.956153 / awake | 0.005262 / 386 | 0.004996 / 38 |
+| 2D | 20 | 1:1 | 0.015823 / 133 | 0.015823 / 133 | 0.004996 / 58 |
+| 3D | 10 | 10:1 | 0.006759 / 59 | 0.006759 / 59 | 0.004996 / 39 |
+| 3D | 10 | 100:1 | 0.031960 / 360 | 0.032358 / 383 | 0.004996 / 34 |
+| 3D | 10 | 1000:1 | 0.005165 / 332 | 0.005224 / 348 | 0.004996 / awake |
+| 3D | 20 | 1:1 | 0.010277 / 82 | 0.010277 / 82 | 0.004996 / 50 |
+
+A column drawn in a single file is held if every centre stays within half a unit of the original column line in the floor's frame and every adjacent centre retains strictly positive rise along that line. Read the largest radial offset and the smallest rise at the final tick and over every tick, including the sleep hold. In the discrete planar 1000:1 column the whole-bias cap loses the line and order before tick 1200. Its final/worst offsets through tick 1800 are 5.65257/5.65405 and its least adjacent rises at the end and worst tick are −0.99416/−4.29335. The balanced column sleeps after falling, with offsets 50.48219/50.48237 and rises −0.00000334/−1.27536. In the longer sleep witness, the old column first crosses a neighbouring centre at tick 83 and the floor at 91. Its final and worst offset reaches 26.96075 by tick 14,400. Neither cap meets the standing-column bar. The planar discrete 100:1 column retains its line and order under both caps. Its depth alone changes its verdict. In the default-load matrix the new law rejects the discrete 1000:1 column in both tiers and the swept spatial 1000:1 column under both caps. Every other cell holds. At full gravity an unrestricted lift permits two dynamic centres to cross a neighbouring solid in the planar column. Requiring a resting normal removes those crossings. A bound based only on the spring demand also removes the crossings but leaves both columns awake. The spatial column under the whole-bias cap sleeps after losing the column. The pair penetration in the table measures the actual solids in those placements.
+
+The `drawn_resting_stacks` judge draws 33 scenes per tier. `PHYSICS_STACK_SEED` selects a scene numbered 0 through 32. The draw spans two to thirty boxes, balls and capsules, four mass ratios from 1 to 1000 in both orders, and drawn friction and restitution. The support is level, translates for the first twenty ticks, or slopes toward a stop. A centre crossing another solid, the floor or the finite stop fails transit. A path around a support's edge stays clear. Each tick of the first observation compares scalar and lane saves by hash and follows the live, forked and loaded states from tick 12. Depth covers every pair at the end of that observation, including toppled piles. Its bar is 0.01 through 10:1 and 0.08 at 100:1 and 1000:1. After the support stops, a pile that has held fixed poses and zero speed for the configured quiet interval also fails if it gains kinetic energy while awake.
+
+A rest-capable pile must sleep within 2,400 ticks of its last topple or prescribed support movement and by tick 14,400 in all cases. A topple records a half-unit drop of any centre from its running high point. On the incline, half a unit of downhill travel toward the fixed stop also renews the clock. Small vibrations cannot renew it. Every body must then stay asleep at the same pose with zero linear and angular speed for 600 ticks. A test-only residual normal speed of 0.1 before every drift keeps the two-body control awake beyond tick 2,400 in both tiers. The unperturbed control sleeps at tick 30 and holds through tick 630.
+
+Four further draws per tier have a continuously translating, frictionless level support. It performs no work along the contact normal and keeps the touching pile awake by construction. For 600 ticks total kinetic energy plus the change in gravitational potential must stay within one millionth of the total mass above its initial value. All eight draws meet the bound under either cap. Giving the bottom body an upward speed of ten violates it.
+
+| Tier and cap | Depth outside bar | Sleep deadline or hold | Through a solid | Energy gain at rest | Lane mismatch | Fork or load mismatch |
+|---|---:|---:|---:|---:|---:|---:|
+| Planar, whole bias | 2 | 7 | 1 | 0 | 0 | 0 |
+| Planar, resting impulse | 0 | 6 | 0 | 0 | 0 | 0 |
+| Spatial, whole bias | 0 | 6 | 1 | 0 | 0 | 0 |
+| Spatial, resting impulse | 0 | 6 | 0 | 0 | 0 | 0 |
+
+The hold law applies to all thirteen single-file draws per tier, including mixed shapes. The seeds below account for all 33 draws in each tier. Each tier gives the same classification.
+
+| Seeds | Held under both caps | Effect on whole-bias verdict | Effect on balanced verdict |
+|---|---|---|---|
+| 0, 3, 24, 26 | Yes | Same | Same |
+| 6, 21, 27 | No | Already fail sleep | Already fail sleep |
+| 9, 12, 15, 18, 30 | No | Pass becomes fail | Pass becomes fail |
+| 25 | No | Already fails transit | Pass becomes fail |
+| 1, 2, 4, 5, 7, 8, 10, 11, 13, 14, 16, 17, 19, 20, 22, 23, 28, 29, 31, 32 | Multiple files | Same | Same |
+
+The fixed 1,200-tick deadline missed twelve planar and fourteen spatial piles under the balanced cap. Raising the cap from 3 to 30 changed none of those sleep readings.
+
+| Tier | Late piles, seed (first sleeping tick) | Still awake at tick 14,400 |
+|---|---|---|
+| Planar | 10 (1511), 15 (3957), 17 (2979), 19 (5891), 23 (1568), 31 (2167) | 1, 6, 11, 16, 21, 27 |
+| Spatial | 10 (3252), 15 (5687), 17 (4397), 18 (3144), 19 (5891), 23 (3836), 31 (5749), 32 (5052) | 1, 6, 11, 16, 21, 27 |
+
+The six still-awake piles in each tier are swept solver misses on supports that have stopped. For each seed the hourly witness reports peak total kinetic energy, maximum centre travel from tick 13,800 and additional sweep clamps through tick 14,400. It distinguishes a pile that ran off the finite floor and a pile that slept after the witness deadline. Changing only the swept mode to speculative lets every one of these draws meet the same deadline and hold. In the listed seed order first sleep is at planar ticks 1012, 384, 867, 494, 684 and 577, and spatial ticks 2287, 373, 1271, 1506, 5670 and 818. The hourly judge runs at most four independent scenes together. Each simulation retains its single-thread order. The awaited seed lists are checked in both directions. A newly sleeping pile and a newly awake one each change the verdict. None of the 26 failures had a continuously driven support. The floors in the original moving draws stop after tick 20. The whole-bias planar 1000:1 column in scene 25 crosses a solid and continues falling, which reaches the absolute deadline. Spatial scenes 20 and 22 under the whole-bias cap first sleep at ticks 5,557 and 3,701. Under the balanced cap they sleep at 1,179 and 784. Both caps meet their post-topple deadlines in both scenes.
+
+Deleting a 100:1 load at the ordinary quiet boundary leaves the last solve's normal impulses live. Over the next ten ticks the light box on the floor stays within slop and below the linear sleep speed under either cap. Its planar speeds are 0, 0, 7.45e−9 and seven readings of 3.73e−9. Its spatial speeds are zero except for 9.31e−10 at tick five. Removing all nine upper boxes from the ten-box column gives the same peak planar speed and zero spatial speed. An imposed launch at speed six fails the witness.
+
+Removing just the crown from the ten-box column releases compression in the eight supports below the light box. Peak planar speed changes from 7.50388 to 5.11871 and spatial speed from 3.44057 to 3.48727. Clearing the previous solve's normal impulses before removal still gives 4.97353 and 3.33490 under the balanced cap. The largest gaps with the retained normals are 0.051025 and 0.046492, and with cleared normals 0.045304 and 0.042131. The hourly witness pins these gaps and speeds until the unloaded column meets both bounds.
+
+The impact judge uses the adjacent representable approach speeds on either side of one. In either tier a fresh sphere with zero restitution adds 2.410888 below and 2.214517 above, relative to a zero-gap impact at the same speed. The inelastic bounce removes the zero-gap control's residual closing speed above the threshold. In an isolated normal solve with unit inverse effective mass and mass and impulse scales of one half, the corresponding bias increments are 1.5 and 1.5 for a fresh normal under either cap. At held impulse four they are 1.5 and 1.5 under the whole-bias cap, and 3.5 and 1.5 under the balanced cap. Only the resting row receives the two units that balance its held impulse.
+
+The accelerating press loads four dynamic bodies, with bottom mass ten, at one hundred unit weights for sixty ticks. At slide speeds zero and 0.02 the planar bottom pair reaches 0.004976. The spatial pair reaches 0.004982 at 0.02. Both cap rules preserve the order of every dynamic centre and the press in these three cells. A spatial bridge spans two solid tiles whose opposed horizontal patch normals report 0.75 of overlap at its held placement. Their raw bias is −50.416 against a cap of 3. Granting partial lift there holds the pose but leaves angular speed above 0.4 at tick 1,800. The swept balance check keeps the ordinary cap on these normals and the bridge sleeps within 130 ticks. Extending that check to discrete rows leaves the planar 1000:1 column awake at tick 1,200 with a penetration of 0.990243. A discrete row can change its placement while the spring acquires the load.
+
 ### Active throughput
 
 Use 2,000 unit boxes, gravity magnitude 10, mass one, friction 0.5, restitution zero, sleeping disabled and collision response enabled. Start adjacent layers in face contact above a level prescribed floor. Within-layer horizontal centre pitch is 1.04. Move the floor horizontally between `−1/1024` and `+1/1024` with a 60-tick triangular period. Warm up for 120 ticks and time the next 600. Dimensions, offsets and minimum counts belong to the fixture. Record true active non-sensor manifold, point, row-visit and changed-row counts on every measured tick.
 
 - **2D.** Stack 20 layers of 100 boxes. Offset alternate layers by half the pitch. Require 2,000 active bodies, at least 3,500 active manifolds and 6,500 active points, and at most 15,524 constraint rows per measured tick.
-- **3D.** Stack ten layers with a 20-by-10 footprint. In horizontal X/Z coordinates alternate offsets `(0,0)` and `(0.52,0.52)` at every layer interface. This diagonal pile and the four-layer offset control each require 2,000 active bodies, at least 4,500 supporting manifolds and 16,000 supporting points. A point supports when its final normal impulse is positive. The scalar-visit ceilings per measured tick are 656,984 for diagonal offsets and 488,080 for four-layer offsets. Record changed body and manifold rows alongside visits.
+- **3D.** Stack ten layers with a 20-by-10 footprint. In horizontal X/Z coordinates alternate offsets `(0,0)` and `(0.52,0.52)` at every layer interface. This diagonal pile and the four-layer offset control each require 2,000 active bodies, at least 4,500 supporting manifolds and 16,000 supporting points. A point supports when its final normal impulse is positive. The scalar-visit ceilings per measured tick are 656,944 for diagonal offsets and 488,080 for four-layer offsets. With the resting-speed bound the diagonal peak falls by 40 visits and the four-layer peak stays at 488,080. Record changed body and manifold rows alongside visits.
 
 A scalar visit counts a normal or tangent coordinate during a point sweep. A coupled tangent block counts as two coordinates. Four substeps with one biased and one relaxation sweep give eight sweeps. Record allocator growth, distinct copied bytes and changed hash pages alongside timings. Qualify each dimension independently on continuation, cost, geometry, active work and shipped bytes.
 
 The timing rows run on shared hosts, so they record checkpoint, idle and active p50 and p95 without an absolute wall-clock limit. Interleave the measured pile with an independent copy stepped twice per input in the same process. Its p50 must be at least 1.5 times the ordinary p50, and counting both steps must exceed the ordinary work ceiling.
 
 The bars for elapsed time are the diagonal pile's p95 at 12 ms or less and the planar 100-by-20 tick's p95 with margin under 4.0 ms. They are read on the x86-64 Linux host they were set on (`engine-game-physics-linux-piles`, interleaved on a quiet processor); a reading on another host neither meets nor misses them. On an arm64 macOS development host at load 9 to 11 on 36 processors, eleven interleaved pairs against the build before the step owned its arrays (D3) read the diagonal pile at 8.12 ms p95 and 7.86 ms p50 against 12.65 and 11.81, and the planar tick at 2.16 ms p95 and 2.10 ms p50 against 2.66 and 2.53. The profiled build reads the diagonal tick at 9.16 ms against 13.91, the difference chiefly in relaxation, the velocity solve, pair sorting, island order and restitution capture, and the planar tick at 2.24 ms against 3.02, chiefly in the velocity solve and island order. On the x86-64 Linux host, at load 17 to 41 on 96 processors, eleven interleaved pairs pinned to one processor read the diagonal pile at 20.35 ms p95 (16.73 to 24.07) and 17.24 ms p50 against 25.24 and 22.07, and the planar tick at 4.47 ms p95 (3.72 to 6.15) and 3.75 ms p50 against 5.22 and 4.80. Neither bar is met there: no pair read the diagonal pile under 16 ms, and one pair of eleven read the planar tick under 4.0 ms. Paired, the p95 is 0.78 of the earlier build's in the diagonal pile (0.61 to 1.00) and 0.84 in the planar tick (0.72 to 0.94). The profiled build reads the diagonal tick at 19.72 ms against 26.76 and the planar tick at 4.91 ms against 6.34. The narrow phase, manifold matching and row preparation, which the step's arrays leave as they were, take 8.28 ms of that diagonal tick (`game/physics/awaited.toml`, `diagonal_pile_bar` and `planar_tick_bar`).
+
+The contact and pack arithmetic was then specialised with every recorded result unchanged (D3, D4). On another, quiet x86-64 host of 12 processors, eleven alternating runs pinned to one processor read the planar tick's median p95 at 3.995 ms before that change and 3.560 ms after (3.534 to 3.611), with p50 at 3.870 and 3.441 ms, and the diagonal pile's at 17.299 and 14.290 ms (14.214 to 14.310), with p50 at 16.857 and 13.827 ms. Those readings give the direction and size of the change and neither meet nor miss a bar. On the x86-64 Linux host at load 78 to 251 on 96 processors, eleven alternating runs of the command of `engine-game-physics-linux-piles` pinned to one processor read the planar tick's median p95 at 6.91 ms before (6.78 to 7.10) and 6.42 ms after (6.10 to 6.69), and the diagonal pile's at 32.19 ms (28.22 to 42.87) and 27.51 ms (26.54 to 30.92). Paired, the p95 after is 0.94 of the p95 before in the planar tick (0.87 to 0.97) and 0.85 in the diagonal pile (0.64 to 0.98). With more runnable work than processors that reading is not clean: it neither closes nor fails a bar, and both stay not met.
+
+Eleven interleaved release pairs measured the whole-bias and balanced caps on the same processor, with other qualification runs idle and one-minute load from 1.13 to 5.03. Each run warmed 120 ticks and sampled 600. The median of each run's p50 and p95 is reported in milliseconds.
+
+| Active pile | Whole-bias p50 | Whole-bias p95 | Balanced p50 | Balanced p95 | p95 bar |
+|---|---:|---:|---:|---:|---:|
+| Planar 100 by 20 | 3.903 | 4.040 | 3.892 | 4.023 | 4 |
+| Spatial diagonal | 16.093 | 16.707 | 16.648 | 17.183 | 12 |
 
 ### The vendored solver on these scenes
 
@@ -779,13 +921,13 @@ The wrapper cannot hold an unsupported body asleep, so its 8,000 sleepers take g
 
 **Repeats and rest.** Every run of a scene gave one hash of all poses at tick 600, in each engine and configuration. exact2 builds the vendored solver with its cross-platform determinism option. With the option off the pile ticks read 0.98 to 1.00 of those with it on; the spatial pile's hash changes and the planar scenes' do not. With sleep on, the 25 stacks of 20 rest 0.0158 deep at their deepest contact here and 0.0067 in the vendored solver held to the plane, the 50 stacks of 10 rest 0.0101 and 0.0032 deep, and a spatial column of ten rests 0.0075 deep here and 0.0053 through the wrapper. Every body sleeps, by ticks 133, 50 and 43 here and 82, 37 and 46 there when matched, and holds its pose bits for the next 600 ticks.
 
-**Bytes.** The exercised modules read 124,023 B planar and 148,564 B spatial over the core (D5). exact2's smallest module over its wrapper that steps one scene (a static triangle, a hull and a swept ball, as the spatial fixture has) reads 457,810 B, which is 340,646 B over an exact2 module that holds its world and no physics. Both are built by exact2's web profile, for size with fat LTO, then stripped and compressed as D5's modules are.
+**Bytes.** The D8 qualification recorded 124,023 B planar and 148,564 B spatial over core. D5 records the current modules and their fixed bars. exact2's smallest module over its wrapper that steps one scene (a static triangle, a hull and a swept ball, as the spatial fixture has) reads 457,810 B, which is 340,646 B over an exact2 module that holds its world and no physics. Both are built by exact2's web profile, for size with fat LTO, then stripped and compressed as D5's modules are.
 
 X9's tests on these readings:
 
 - **A tick within twice the vendored 2D solver's.** There is no vendored planar solver to read. Against the vendored spatial solver held to a plane, the three planar scenes read 0.85 to 0.96 of its matched tick and 1.24 to 1.35 of its default tick at p50.
-- **Under 40 KiB compressed.** Not met: the planar module reads 124,023 B over the core, against 340,646 B for the vendored solver behind its wrapper.
-- **Equal hashes on three architectures.** Met: the arm64 and wasm32 legs of `1188/bit-parity` match their pins on this host, and the x86-64 and wasm32 legs on an x86-64 Linux host.
+- **Under 40 KiB compressed.** Not met: the planar module reads 124,336 B over the core, against 340,646 B for the vendored solver behind its wrapper.
+- **Equal hashes on three architectures.** Met. The x86-64, arm64 and wasm32 legs of `1188/bit-parity` match the current pins.
 - **A checkpoint in O(pages).** Met on these scenes: a capture copies no page with 2,000 bodies active or 8,000 asleep, and the pile tick after it copies 25 to 37 pages.
 
 ### Qualification readings
@@ -794,19 +936,51 @@ The hourly schedule records each command’s duration in `loop/src/hourly/record
 
 The shipment fixtures execute three ticks with size optimization, fat LTO, stripped custom sections and identical Brotli settings. Core alone and core with unused physics must be byte-identical after stripping, and all four modules must have zero ordered-map symbols.
 
-The 300-tick x86-64, arm64 and wasm32 traces match the digests pinned in `game/physics/scripts/digests.txt`. Each trace samples the saved state at ticks 10 through 300, including boxes, spheres, capsules, convex geometry, a joint and a sleeping body woken by impact. The replay timing is apportioned from the two measured architecture legs.
+The 300-tick x86-64, arm64 and wasm32 traces are checked against the digests pinned in `game/physics/scripts/digests.txt`. Each trace samples the saved state at ticks 10 through 300, including boxes, spheres, capsules, convex geometry, a joint and a sleeping body woken by impact. The replay timing is apportioned from the two measured architecture legs.
 
-The ten digests cover these first changes from the earlier traces. Fixed-state hashes sample every tenth tick. A query digest samples the fixed trace first and then the swept trace.
+Two further pins, `2d-packs` and `3d-packs`, are 60-tick traces of four columns of two solids, each column on a slab of its own, hashed after every tick. Rows that share a body never share a batch, so every batch of these traces is a pack of four rows. The spatial tier prepares, warms and solves each pack whole (D3). The planar tier refreshes each in lanes, one pack carrying a thin lane, a rounded lane and resting swept lanes. Each tier's unit tests count those passes in its trace, refuse a trace of three columns, and require the row walk to give the pinned digest.
+
+The compound slab and the convex stone above it receive a different resting impulse on tick 1 of Cairn. Published impacts first change at tick 231 and game-rule state at tick 340.
+
+| Fixture reading | Changed entries | Reason |
+|---|---:|---|
+| Cairn straight and rolled-back arrivals at ticks 201, 204, 208 and 215 | 8 | Each corrected arrival reproduces the straight run with the changed rotations. |
+| Cairn end of the four rollbacks at tick 900 | 4 | All depths reach the same final state after the changed collisions. |
+| Cairn straight run and load at tick 250, and both at tick 900 | 4 | The save carries the changed contact impulses and both runs continue from them. |
+| Cairn pictures at ticks 40, 240 and 900 | 3 | The settled and moving poses change the projected rectangles. |
+| Cairn physics at ticks 250 and 900 | 2 | The digest reads the changed poses, velocities and manifolds directly. |
+| Wharf, Lantern Isle and the arena shooter | 0 | All sampled states reproduce their fixture pins. |
+| Planar tile and spatial tile and height-field receipt sequences | 0 | Pending source edits reproduce the same continued state after a fork or a load. |
+
+All 600 terrain cases have the same verdict under the whole-bias and balanced caps. The recorded states also agree at 48,288 sampled boundaries across the draws, support revisions, traversals and lateral strikes.
+
+The traces cover these first changes from earlier readings. The free spatial rotation trace has no contact. Fixed-state hashes sample every tenth tick. A query digest samples the fixed trace first and then the swept trace.
 
 | Trace | First differing tick and cause |
 |---|---|
-| Planar fixed | 122 (first sample 130), face friction on the stack struck by the projectile. |
+| Planar fixed | 128 (first sample 130), a slowing contact in the struck column carries the bias its held impulse balances. |
 | Planar swept | 1, the closing projectile stops at its wall and publishes the impact. |
-| Planar queries | Fixed sample 130 and swept tick 1, the queries see those changed placements. |
+| Planar queries | The sampled answers see the changed fixed trace from the resting normal at tick 128. The swept trace agrees. |
 | Planar game | 54, dry friction changes the rider’s placement on the translating platform. |
-| Spatial fixed | 251 (first sample 260), the tilted capsule gains its other end as a support point. |
+| Spatial fixed | 128 (first sample 130), a slowing contact in the struck column carries the bias its held impulse balances. |
 | Spatial swept | 1, rotating and translating contacts use the geometric impact floor and the resting manifold. |
-| Spatial queries | Swept tick 1, the changed swept placements give different answers. The fixed query samples agree. |
+| Spatial queries | The sampled answers see the changed fixed trace from the resting normal at tick 128. The swept trace agrees. |
 | Spatial game | 71, the input-driven capsule changes its saved contact state as its lower end approaches support. |
 | Spatial prism | 34, the projectile transfers a tangential impulse to the upright prism. |
 | Spatial point hull | 33, the swept projectile changes the saved response of the hull on its face. |
+
+## D9. Rigid obstacle sources
+
+A tile receipt shares its immutable layer, whose encoding and schema are those of the layer. The face query carries the world window, both lowest points, contact slop and solid-volume choice together.
+
+A source supplies geometry in the world's frame or in the frame of a kinematic root. The collider is at the origin of that frame. Its generation owns the accepted receipt, binding, motion and checked patch slots. The receipt carries the closed local extent. The game saves the layer and its observed write record, or the height store, and the next motion alongside its other inputs.
+
+Before the solve, validate every binding against its root and revise receipt clones in collider order against one visit and retained-byte budget. A first tile receipt costs 64 visits per chunk and a first height receipt one per sample. A tile write costs 9 visits and reports at most 9 parts. A sample write costs 15 visits and reports at most 14 parts. Charge the retained receipt in bytes plus eight bytes per pending write. An accepted receipt is immutable for the tick. Its coordinates stay within 2²⁰ and both root endpoints within 2²¹. Keep receipts, slots and budget and settle writes only on acceptance. A source refusal refuses the whole step.
+
+Wake over the old and new bounds of changed shapes. A tile's changed side lies on the tile written. Adjacency alone wakes nothing. Retire changed contact seeds. For an adjacency or face change, retain each patch common to both geometries. A material or mask change refreshes the binding and rechecks the affected pairs without replacing the receipt. A replacement receipt invalidates the owner's contacts and slots and wakes over both extents. A fixed source lists the cells in a mover's closed leaf. An advance queries the swept extent for sleepers and enters D4 on the same substep clock as every body it meets. Two prescribed terrains select finite material within their intersecting swept extents. Closed tiles meet as boxes and a sheet tests its front against the other terrain’s material. A squeezed body and incompatible prescribed roots use the D4 refusals. A jump retires the old contact seed and tests the body at the destination placement before gravity advances it. The intervening space is unswept. A jump into a closed tile deeper than the contact slop refuses the tick with Embedded. Expelling a body would choose an unprescribed displacement and could push it through another solid. A front face or one-way platform has no interior.
+
+A pair keeps one manifold per exact patch. A covered face supplies no contact. Interior features use the patch's face normal and exposed features admit the normal region left by adjacent faces. A convex corner retained by clipping keeps its vertex ordinal even where rounding its world position loses local precision. A platform reads held support from the last accepted manifold of the pair while the same patch owns its slot, including on a jump and after seed retirement. A released slot, cold boundary that clears manifolds, or replaced receipt ends that support. The lowest point must still meet the platform in the source frame. Its normal row targets the surface with a hard normal. This reserves the held slop for rotation and rounding as a stack settles on the remaining part of a seam. Tiles have a planar section. A planar step refuses a height field with PlanarSection. Feature names use the absolute grid corner and the producer's ordinal. The signed central block covers −4,096 through 4,095 on either axis. Other blocks use distinct names while in contact. The source registration installs the receipt store and its matching step together. The source entry point owns these reads and saved rows. A game sharing a write record settles it after every consumer has accepted.
+
+The rigid limits count source colliders and their roots. The map limit counts manifolds, one reference row per accepted source manifold, one slot per referenced patch and one name per referenced far feature. Candidate parts borrow numbers for the pass. A listed part with no accepted contact keeps no row. The last manifold releases its patch and feature numbers for reuse. Travel costs no saved rows or bytes beyond those in current contact. Loading verifies owner order, reference counts and number uniqueness. Against the scratch limit, count 256 bytes per source, changed bound record and selected region, 1,024 per old-and-new part during revision, 512 per temporarily listed part, 128 per selected planar segment and 2,048 per spatial triangle. For an encounter between terrains charge 1,024 per finite material part and per scheduled pair of parts. Keep the selected geometry charged with the solve. Each discovery pass lists each eligible mover’s closed window against each intersecting source. Each list charges one visit per cell in the producer’s ranges, including empty cells, and each neighbouring part read for a height vertex fan charges one visit. A prescribed terrain pair also lists the material window and the windows of the material parts tested against the other surface. Sum these charges across every pass, including the repeated windows of a redirected sweep, and add revision once per tick. The single-tile redirected impact costs 64 revision visits and 26 listing visits in either tier. A budget of 90 accepts and 89 refuses without debit.
+
+The far-corner draw lands on nine separate tile corners from cell −8,300 to −8,281. At each landing the saved manifold names the exposed edge of the absolute cell. At the final pose a fresh world given the same load has identical patch numbers, far names, manifold features and impulse seeds.

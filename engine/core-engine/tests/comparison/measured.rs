@@ -74,9 +74,14 @@ fn styled_pair(plan: &Plan, seed: bool) -> Result<(Host<CoreEngine<'_>>, Host<In
         column: exact_kernel::style::metrics::column(),
     };
     let core = CoreEngine::new(plan, 7, host).map_err(|e| format!("core constructor: {e}"))?;
-    let interim =
-        Interim::from_styled_plan(&plan.encode(), 7, Box::new(Styled), VIEWPORT, Links::ALL)
-            .map_err(|e| format!("interim constructor: {e}"))?;
+    let interim = Interim::from_styled_plan(
+        &plan.encode(),
+        7,
+        Box::new(Styled),
+        VIEWPORT,
+        reference_links(),
+    )
+    .map_err(|e| format!("interim constructor: {e}"))?;
     Ok((
         Host::new(core, plan),
         Host::new(field_policy(interim, plan), plan),
@@ -184,7 +189,7 @@ fn a_computed_edit_remeasures_the_resolved_run_and_paragraph() {
                 7,
                 Box::new(ParagraphMeasure),
                 VIEWPORT,
-                Links::ALL,
+                reference_links(),
             )
             .unwrap(),
             &p,

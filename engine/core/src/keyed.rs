@@ -533,10 +533,16 @@ impl Turn<'_> {
                     {
                         c.visits += 1;
                     }
+                    // Retire the public mounts in subtree order. Detach children before their parent.
+                    self.session.scratch.writes.try_reserve(1)?;
+                    self.session
+                        .scratch
+                        .writes
+                        .push(crate::journal::Write::Remove(id));
                     if self.collection(id).is_some() {
                         self.replace_keyed(id, Vec::new())?;
                     }
-                    self.stage(|s| s.stage(crate::journal::Write::Remove(id)))?;
+                    self.session.unmount_node(id)?;
                     positions = at..n - 1;
                 }
                 KeyedEdit::Move { id, .. } | KeyedEdit::MoveBefore { id, .. } => {

@@ -99,6 +99,7 @@ fn other_definite_commit_refusals_leave_maintenance_as_it_was() {
             StoreRefusal::UnsupportedFormat { version: 20 },
             Refusal::IncompatibleStore,
         ),
+        #[cfg(not(target_arch = "wasm32"))]
         (
             StoreRefusal::DifferentStoreKind {
                 found: StoreKind::NumberedFiles,

@@ -10,9 +10,9 @@ use crate::panicked;
 use crate::refusal::make_data;
 use crate::{Refusal, Seed, Session};
 pub use data::{At, DeviceEvent, Held, Pad};
-use exact_game_core::{InputEvent, InputKind as K, Lifetime, Player, Pointer};
+use exact_game_core::{InputEvent, InputKind as K, Lens, Lifetime, Player, Pointer, Ray, ViewId};
 use exact_game_core::{PointerPhase as Phase, Sim, Tick};
-pub use exact_game_input::{Bindings, GamepadAxis, GamepadButton, PointerButton};
+pub use exact_game_input::{AxisConfig, Bindings, GamepadAxis, GamepadButton, PointerButton};
 use exact_game_input::{ConnectionId, Device, Hub, HubError, HubFault, RawEvent};
 use std::any::Any;
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,7 +29,8 @@ fn pad(index: u32) -> ConnectionId {
 }
 
 /// What a session that takes device events keeps: the hub, its bindings' digest,
-/// what is held (the pads joined among it), the world's lifetime, and the seed.
+/// what is held (the pads joined and the host's controls' actions among it), the
+/// world's lifetime, and the seed.
 struct Devices {
     hub: Hub,
     digest: u64,
@@ -52,7 +53,8 @@ impl Devices {
     }
 
     /// Starts the hub over at `at`, the keyboard and the pointer joined, and tells
-    /// it the controls `held`, admitting nothing unless `admit` (a seed).
+    /// it the controls `held`, admitting nothing unless `admit` (a seed). The
+    /// actions the host's controls hold among `held` are kept, and press nothing.
     fn restart(&mut self, at: Tick, held: Vec<Held>, admit: bool) {
         self.hub = Hub::new(self.hub.bindings().clone());
         self.held = vec![Held::Bindings(self.digest)];
@@ -80,12 +82,15 @@ impl Devices {
     }
 
     /// Admits at `at`, once, what takes the world (`Sim::holding`) to what the hub
-    /// holds: a release, an axis's value, a contact's cancel where the pointer was
-    /// last read in its view. Nothing is pressed: what only the hub holds, it lets go of.
+    /// and the host's controls hold: a release, an axis's value, a contact's cancel
+    /// where the pointer was last read in its view. Nothing is pressed: what only
+    /// they hold, they let go of.
     fn reconcile(&mut self, world: Vec<InputEvent>, at: Tick) {
         let world = world.into_iter().filter(|e| e.at <= at);
         let mut all: Vec<_> = world.map(|e| (false, e)).collect();
         all.extend(self.hub.holding(at).into_iter().map(|e| (true, e)));
+        let actions = self.held.iter().filter_map(Held::action);
+        all.extend(actions.map(|n| (true, pressed(at, n))));
         exact_game_core::data::shared_sort_by(&mut all, |a, b| stream(&a.1).0.cmp(&stream(&b.1).0));
         use Seed::{ReconcilePresses as Presses, ReconcileSkipsAxes as Axes};
         let [presses, axes] = [Presses, Axes].map(|seed| self.seeded(seed));
@@ -100,6 +105,8 @@ impl Devices {
                 K::Pressed(n) | K::Released(n) if presses => K::Pressed(n.clone()),
                 K::Pressed(n) | K::Released(n) => {
                     self.hub.let_go(player, n);
+                    let ours = |held: &Held| player == Player(0) && held.action() == Some(n);
+                    self.held.retain(|held| !ours(held));
                     continue;
                 }
                 K::Axis(n, _) if !axes => K::Axis(n.clone(), to),
@@ -148,10 +155,55 @@ impl Devices {
         self.keep(id, &raw);
         let on_keys = id.0 > MOUSE.0 && self.seeded(Seed::PadOnKeys);
         let id = [id, KEYS][usize::from(on_keys)];
+        let from = self.out.len();
         match self.seeded(Seed::RawAllocates) {
             true => self.out.extend(self.hub.raw(id, raw, at)),
             false => self.hub.raw_into(id, raw, at, &mut self.out),
         }
+        self.arbitrate(from);
+    }
+
+    /// Drops from what was made since `from` each press and release of an action a
+    /// control of the host's own holds: the world holds it until that control lets go.
+    fn arbitrate(&mut self, from: usize) {
+        let held = &self.held;
+        if !held.iter().any(|h| h.action().is_some()) || self.seeded(Seed::ActionOwnedTwice) {
+            return;
+        }
+        let mut at = 0;
+        self.out.retain(|event| {
+            at += 1;
+            let name = match &event.kind {
+                K::Pressed(n) | K::Released(n) if event.player == Player(0) => n,
+                _ => return true,
+            };
+            at <= from || !held.iter().any(|h| h.action() == Some(name))
+        });
+    }
+
+    /// A control of the host's own holds `name` or lets go of it: the world is
+    /// pressed or released when no control bound to it holds it.
+    fn action(&mut self, name: String, down: bool, at: Tick) {
+        let ours = |held: &Held| held.action() == Some(&name);
+        match (self.held.iter().any(ours), down) {
+            (false, true) => self.held.push(Held::Action(name.clone())),
+            (true, false) => self.held.retain(|held| !ours(held)),
+            _ => return,
+        }
+        let holding = self.hub.holding(at);
+        let bound = |e: &InputEvent| matches!(&e.kind, K::Pressed(n) if *n == name);
+        if holding.iter().any(|e| e.player == Player(0) && bound(e)) {
+            return;
+        }
+        let kind = match down {
+            true => K::Pressed(name),
+            false => K::Released(name),
+        };
+        self.out.push(InputEvent {
+            at,
+            player: Player(0),
+            kind,
+        });
     }
 
     /// Keeps what a raw event leaves held, as the hub keeps it: a contact from its
@@ -213,7 +265,9 @@ impl Devices {
                 self.held.retain(|h| kept || h.pad() != Some(index));
                 let released = self.hub.leave(pad(index), at).map_err(hub_refused)?;
                 let forgets = self.seeded(Seed::LeaveForgets);
+                let from = self.out.len();
                 self.out.extend(released.into_iter().filter(|_| !forgets));
+                self.arbitrate(from);
                 return Ok(());
             }
             Pad::Button(button, down) => RawEvent::GamepadButton { button, down },
@@ -223,15 +277,30 @@ impl Devices {
         Ok(())
     }
 
-    /// A loss of focus releases everything held; the pads stay joined.
+    /// A loss of focus releases everything held, the host's controls' actions
+    /// among it, each once; the pads stay joined.
     fn focus(&mut self, focused: bool, at: Tick) {
         if focused || self.seeded(Seed::FocusKeepsHeld) {
             return;
         }
-        let pads = self.pads();
+        let (pads, from) = (self.pads(), self.out.len());
+        let pressed: Vec<_> = self.held.iter().filter_map(Held::action).cloned().collect();
         let ids = pads.iter().filter_map(Held::pad).map(pad);
         for id in [KEYS, MOUSE].into_iter().chain(ids) {
             self.out.extend(self.hub.lost(id, at));
+        }
+        for name in pressed {
+            let released = K::Released(name.clone());
+            if !self.out[from..]
+                .iter()
+                .any(|e| e.player == Player(0) && e.kind == released)
+            {
+                self.out.push(InputEvent {
+                    at,
+                    player: Player(0),
+                    kind: released,
+                });
+            }
         }
         self.restart(at, pads, false);
     }
@@ -286,6 +355,16 @@ pub(crate) fn restored(s: &mut Session, rewound: bool) -> Result<(), Refusal> {
     s.admit()
 }
 
+/// Player zero pressing `name` at `at`.
+fn pressed(at: Tick, name: &str) -> InputEvent {
+    let kind = K::Pressed(name.into());
+    InputEvent {
+        at,
+        player: Player(0),
+        kind,
+    }
+}
+
 /// The stream an input is of (a player's action, axis, or contact in a view) and
 /// what it leaves there: an action or a contact 1 while held, an axis its value.
 fn stream(event: &InputEvent) -> ((Player, u8, &str, u32), [f32; 2]) {
@@ -318,7 +397,18 @@ crate::refusal::refusals! { pub(crate),
     named_late() = "E0188": "resume data names its bindings after what they held, or twice; fix: name them once, first";
 }
 
+// What a page's rows of bindings are refused for (`exact_game_web::devices::rows`).
+crate::refusal::refusals! { pub,
+    binding_row(row: u32) = "E0193": "binding row {row} is neither a target and one control nor a target and four keys; fix: write an action and its control (`act KeyF`), or an axis and its keys up, down, left and right (`move KeyW KeyS KeyA KeyD`)";
+}
+
 fn hub_refused(error: HubError) -> Refusal {
+    bindings_refused(error.into_fragment())
+}
+
+/// Bindings refused, carrying the input crate's refusal: its code, what it names
+/// and its fix.
+pub fn bindings_refusal(error: exact_game_input::BindingError) -> Refusal {
     bindings_refused(error.into_fragment())
 }
 
@@ -417,6 +507,10 @@ impl Session {
                     s.rules()?.pad(index, event, at)?;
                     return s.admit();
                 }
+                DeviceEvent::Action(name, down) => {
+                    s.rules()?.action(name, down, at);
+                    return s.admit();
+                }
             };
             s.rules()?.raw(id, raw, at);
             s.admit()
@@ -429,12 +523,47 @@ impl Session {
         let away = self.seeded(Seed::PointerRoundsAway);
         let points = |i: usize| (at.at[i] - at.origin[i]) / at.ratio;
         let size = [seat.size.width, seat.size.height];
+        let ray = self.ray(at.view, [points(0), points(1)], size);
         Ok(Pointer {
             position: [0, 1].map(|i| units(points(i), away)),
             view_size: size.map(|v| units(f64::from(v), away) as u32),
             view: at.view.0,
             phase: at.phase,
-            ray: None,
+            ray,
+        })
+    }
+
+    /// The world ray through a point of a view, in points, from the camera the
+    /// view last stepped to: from the eye (or, through an orthographic lens, the
+    /// point on the camera's plane) along its unit direction, each component in
+    /// 65,536ths. None before the view has a camera.
+    fn ray(&self, view: ViewId, at: [f64; 2], size: [f32; 2]) -> Option<Ray> {
+        use exact_game_core::math::{round, tan, Vec3};
+        let (camera, _) = self.view(view).ok()?.camera()?;
+        let x = (2.0 * at[0] / f64::from(size[0]) - 1.0) as f32;
+        let rows = [1.0, -1.0][usize::from(self.seeded(Seed::RayUpsideDown))];
+        let y = (rows * (1.0 - 2.0 * at[1] / f64::from(size[1]))) as f32;
+        let aspect = size[0] / size[1];
+        let (from, toward) = match camera.lens {
+            Lens::Perspective { fov_y, shift, .. } => {
+                let t = tan(fov_y * 0.5);
+                let toward = Vec3::new((x - shift.x) * t * aspect, (y - shift.y) * t, -1.0);
+                (Vec3::ZERO, toward)
+            }
+            Lens::Orthographic { height, shift, .. } => {
+                let half = height * 0.5;
+                let from = Vec3::new((x - shift.x) * half * aspect, (y - shift.y) * half, 0.0);
+                (from, Vec3::new(0.0, 0.0, -1.0))
+            }
+            _ => return None,
+        };
+        let pose = camera.pose;
+        let from = pose.translation + pose.rotation.rotate(from);
+        let toward = pose.rotation.rotate(toward).normalize_or_zero();
+        let q = |v: Vec3| [v.x, v.y, v.z].map(|c| round(c * 65_536.0) as i32);
+        Some(Ray {
+            origin: q(from),
+            direction: q(toward),
         })
     }
 
@@ -468,8 +597,9 @@ impl Session {
             })?;
             rules.digest = data::digest(rules.hub.bindings());
             rules.held[0] = Held::Bindings(rules.digest);
-            let dropped = rules.seeded(Seed::RebindDropsReleases);
+            let (dropped, from) = (rules.seeded(Seed::RebindDropsReleases), rules.out.len());
             rules.out.extend(released.into_iter().filter(|_| !dropped));
+            rules.arbitrate(from);
             let (hub, axes) = (&rules.hub, rules.seeded(Seed::RebindKeepsAxes));
             let axis = |held: &Held| axes && matches!(held, Held::PadAxis(..));
             rules.held.retain(|held| held.kept(hub) || axis(held));
@@ -480,7 +610,10 @@ impl Session {
     /// What the rules hold, each as they last read it; none when no rules are
     /// installed.
     pub fn held(&self) -> &[Held] {
-        self.rules_ref().map_or(&[], |rules| &rules.held)
+        let held = self.rules_ref().map_or(&[][..], |rules| &rules.held);
+        // The seed ends the list at the first action a host's control holds.
+        let unheld = |h: &Held| self.seeded(Seed::ActionsUnheld) && h.action().is_some();
+        &held[..held.iter().position(unheld).unwrap_or(held.len())]
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -488,8 +621,9 @@ impl Session {
         self.rules_ref().map(|rules| rules.hub.bindings().clone())
     }
 
-    /// Starts the rules over, tells them the controls a save's resume data holds and
-    /// reconciles the world with them: under the same bindings nothing is admitted.
+    /// Starts the rules over, tells them the controls a save's resume data holds (the
+    /// actions the host's controls hold among them, which replace those held before)
+    /// and reconciles the world with them: under the same bindings nothing is admitted.
     /// Data made under other bindings tells them nothing, so at the next tick what
     /// the world holds is released, its contact cancelled where the data has it
     /// and its axes zeroed. Refuses contradictory data before changing anything.
@@ -514,7 +648,10 @@ impl Session {
                 rules.restart(at, rules.pads(), false);
             } else {
                 let admits = rules.seeded(Seed::ResumeAdmits);
-                rules.restart(at, held, admits);
+                let kept = rules.seeded(Seed::ResumeKeepsActions);
+                let stale = rules.held.iter().filter(|h| kept && h.action().is_some());
+                let held = held.into_iter().chain(stale.cloned().collect::<Vec<_>>());
+                rules.restart(at, held.collect(), admits);
             }
             rules.due = true;
             s.admit()

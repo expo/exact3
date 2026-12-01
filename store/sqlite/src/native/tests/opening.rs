@@ -27,6 +27,109 @@ fn during<T>(observer: Observer, call: impl FnOnce() -> T) -> T {
     result
 }
 
+fn leave_staged_journal(dir: &Path) {
+    let source = tempfile::tempdir().unwrap();
+    let store = open_selected(source.path(), None, OpenMode::Exclusive, |stage| {
+        if stage == "uncommitted" {
+            for name in [LOCK, STAGED_JOURNAL] {
+                fs::copy(source.path().join(name), dir.join(name)).unwrap();
+            }
+        }
+    })
+    .unwrap();
+    SqliteDirectory.close(store).unwrap();
+    assert_eq!(fs::read(dir.join(LOCK)).unwrap(), b"");
+    assert!(!dir.join(STAGED[0]).exists());
+}
+
+fn assert_empty(store: &Sqlite) {
+    let mut rows = 0;
+    store
+        .range(
+            Range {
+                lo: Bound::Unbounded,
+                hi: Bound::Unbounded,
+                reverse: false,
+                limit: usize::MAX,
+            },
+            &mut |_, _| {
+                rows += 1;
+                true
+            },
+        )
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[test]
+fn next_writer_recovers_an_orphaned_staged_journal() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    leave_staged_journal(dir);
+    assert!(!dir.join(FILE).exists());
+    let (mut store, epoch) = SqliteDirectory.open_next(dir).unwrap();
+    assert_eq!(epoch, 1);
+    assert_empty(&store);
+    assert!(!dir.join(STAGED_JOURNAL).exists());
+    store
+        .commit(&Batch::new([put(1, vec![11])]).unwrap(), Durability::Strict)
+        .unwrap();
+    SqliteDirectory.close(store).unwrap();
+    let reopened = SqliteDirectory.open(dir, epoch).unwrap();
+    assert_eq!(reopened.get(&[1]), Ok(Some(vec![11])));
+}
+
+#[test]
+fn requested_epochs_create_after_an_orphaned_staged_journal() {
+    for open in [
+        SqliteDirectory::open_shared,
+        SqliteDirectory::open_exclusive,
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        leave_staged_journal(dir);
+        let store = open(dir, 9).unwrap();
+        assert_empty(&store);
+        assert_eq!(store.epoch, 9);
+        assert!(!dir.join(STAGED_JOURNAL).exists());
+        SqliteDirectory.close(store).unwrap();
+        let (_, next) = SqliteDirectory.open_next(dir).unwrap();
+        assert_eq!(next, 10);
+    }
+}
+
+#[test]
+fn a_published_store_keeps_its_rows_beside_a_staged_journal() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let mut store = SqliteDirectory.open(dir, 1).unwrap();
+    store
+        .commit(&Batch::new([put(1, vec![11])]).unwrap(), Durability::Strict)
+        .unwrap();
+    SqliteDirectory.close(store).unwrap();
+    leave_staged_journal(dir);
+    let reopened = SqliteDirectory.open(dir, 1).unwrap();
+    assert_eq!(reopened.get(&[1]), Ok(Some(vec![11])));
+    assert!(!dir.join(STAGED_JOURNAL).exists());
+}
+
+#[test]
+fn unrecognized_staged_files_are_refused() {
+    for name in STAGED {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let path = dir.join(name);
+        let foreign = b"unrecognized staged file";
+        fs::write(&path, foreign).unwrap();
+        assert_eq!(
+            SqliteDirectory.open_next(dir).err(),
+            Some(Refusal::NotAByteStore)
+        );
+        assert_eq!(fs::read(path).unwrap(), foreign);
+        assert!(!dir.join(FILE).exists());
+    }
+}
+
 #[test]
 fn next_writer_holds_the_lease_through_sqlite_open() {
     let temp = tempfile::tempdir().unwrap();

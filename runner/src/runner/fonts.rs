@@ -13,6 +13,14 @@ impl<D: DataSource> Runner<D> {
         self.fonts.borrow().names().to_vec()
     }
 
+    /// The interner's map from a runtime list to its stack id, by list: with the lists,
+    /// what a refused turn leaves as it found it.
+    #[cfg(any(test, debug_assertions, feature = "dev-authority"))]
+    #[doc(hidden)]
+    pub fn runtime_font_ids(&self) -> Vec<(String, u16)> {
+        self.fonts.borrow().interned()
+    }
+
     /// Number of runtime stacks in this session.
     pub fn runtime_font_count(&self) -> usize {
         self.fonts.borrow().names().len()

@@ -275,8 +275,7 @@ struct Bounds {
     /// those of one operation; an image whose leg holds a cell judged fewer times is cut
     /// again; none at 0.
     quota: usize,
-    /// Of each first cut's cell, this many images whose leg holds a job have that leg run
-    /// through its first job, and their second cuts cut inside it.
+    /// The initial allowance of through-legs for each first-cut cell.
     through: usize,
     seed: Seed,
     /// The seed of the cell floors: no image of this cell is judged.
@@ -334,6 +333,8 @@ impl At {
     }
 }
 
+const SLICED_MERGE_RETIREMENT: &str = "second | merge root | write root | first job | unlink run";
+
 /// One run's state: the history's prefixes, the readings cached by image, the violations.
 struct Run<'a> {
     history: &'a History,
@@ -343,6 +344,8 @@ struct Run<'a> {
     found: Vec<Violation>,
     counts: Counts,
     scratch: judge_tests::Scratch,
+    /// The last sliced-merges root-write boundary given a through-leg.
+    last_merge_root_through: Option<(usize, usize)>,
     /// The names unlinked and not yet carried where the image under judgement was cut.
     uncarried: Vec<String>,
 }
@@ -393,13 +396,29 @@ impl Run<'_> {
         c.judged += 1;
         c.places.insert((at.s, at.k, 0));
         let ran = self.counts.through.get(&cell).copied().unwrap_or(0);
-        let through = self.bounds.quota > 0 && ran < self.bounds.through;
+        // A single boundary can spend the allowance on variants whose first merge
+        // keeps every run file. Try one fresh leg at each later boundary until a
+        // first job retires a run and its second cuts meet the floor.
+        let merge_root_place = (self.history.name == "sliced merges"
+            && at.call == "merge root"
+            && at.class == "write root")
+            .then_some((at.s, at.k));
+        let extra = self.bounds.through > 0
+            && ran >= self.bounds.through
+            && merge_root_place.is_some()
+            && merge_root_place != self.last_merge_root_through
+            && self.counts.cells.judged(SLICED_MERGE_RETIREMENT)
+                < self.bounds.quota.min(cells_tests::FLOOR);
+        let through = self.bounds.quota > 0 && (ran < self.bounds.through || extra);
         let (reading, leg) = self.read(image, d, &cell, through);
         let fresh = leg.is_some();
         for (law, detail) in laws(&reading, p, &self.prefix) {
             self.violation(law, group.into(), &reproduction, detail);
         }
         let Some(leg) = leg else { return };
+        if through && merge_root_place.is_some() {
+            self.last_merge_root_through = merge_root_place;
+        }
         for (law, detail) in &leg.broken {
             // A leftover whose unlink this cut left uncarried is a retired file a cut
             // returned, which the sweep must remove (LLP 1172.026.004.002.003 §10).
@@ -658,6 +677,7 @@ fn explore(history: &History, bounds: Bounds) -> (Vec<Violation>, Counts) {
         found: Vec::new(),
         counts: Counts::default(),
         scratch: judge_tests::Scratch::new(),
+        last_merge_root_through: None,
         uncarried: Vec::new(),
     };
     let (mut track, mut offered, mut promised, mut returned) = (Track::default(), 0, 0, None);

@@ -1,0 +1,12 @@
+# test: chosen::tests::
+# expect: native device made before falling back in eight start cells
+--- a/game/native/src/vulkan.rs
++++ b/game/native/src/vulkan.rs
+@@ -140,6 +140,7 @@
+     let measured = driver.is_some_and(|id| system.population().contains(&(row, id)));
+     let driver = driver.map_or_else(|| "unreported".into(), |id| format!("{id:?}"));
+     if !measured {
++        drop(system.device(adapter).map_err(refusal)?);
+         let (vendor, id, kind) = row;
+         return Err(format!(
+             "the Vulkan adapter ({name}, vendor {vendor:#06x}, device {id:#06x}, {kind:?}, driver {driver}) is outside the measured Linux population"

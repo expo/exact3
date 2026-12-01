@@ -23,6 +23,14 @@ winit = "0.30.13"
 exact-gpu-manifest.workspace = true
 exact-gpu-metal = { path = "../../gpu/metal" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+exact-gpu-vulkan = { path = "../../gpu/vulkan" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = "0.13"
+exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
+exact-gpu-manifest.workspace = true
+
 [dev-dependencies]
 exact-game-audio.workspace = true
 exact-game-drift.workspace = true
@@ -38,9 +46,8 @@ exact-game-replay.workspace = true
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake" }
 
-# The wgpu screen, the default (`run`). On a Mac a binary that has it holds both
-# screens, and `run` chooses between them at start. A binary on the Metal screen
-# alone (`metal::run`) builds without it, and then links no wgpu.
+# The default entry holds both screens on macOS and Linux. A game built
+# without wgpu starts with metal::run or vulkan::run.
 [features]
 default = ["wgpu"]
 wgpu = ["dep:exact-gpu-wgpu"]

@@ -63,7 +63,8 @@ fn benchmark() {
     timing::check_ratio(p50);
 }
 
-const DIAGONAL_VISITS: u64 = 656_984;
+// The balanced bias changes which contacts support the diagonal pile.
+const DIAGONAL_VISITS: u64 = 656_944;
 
 #[test]
 #[ignore = "native timing comparison"]

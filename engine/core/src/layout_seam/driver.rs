@@ -47,6 +47,7 @@ impl LayoutRefusalKey {
     /// What the author does about the refusal.
     pub fn fix(self) -> &'static str {
         match self {
+            Self::GridTrackLimit => "limit the grid to 4,096 tracks per axis",
             Self::NamedFontBody => {
                 "give the text an explicit font size, or lay it out at the supported 16-point body"
             }
@@ -113,7 +114,7 @@ pub struct DriverStats {
 
 /// Per-session persistent layout driver. All mutations and flushes between `begin`
 /// and `commit`/`rollback` are transactional (LLP 1190 C5).
-pub trait LayoutDriver {
+pub trait LayoutDriver: core::any::Any {
     fn begin(&mut self);
     fn commit(&mut self);
     /// Undo every mutation and flush since `begin`, in work proportional to what the

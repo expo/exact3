@@ -1,15 +1,16 @@
-use super::sites::layout_kind;
+use super::sites::selected_layout_kind;
 use super::support::{Field, Lower};
 use exact_core_regions::template::Template;
 use exact_plan::Plan;
-pub fn shape(
+
+fn shape<const LISTS: bool>(
     p: &Plan,
     unit: Option<&'static crate::StyleUnit>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<Template, &'static str> {
     Template::declared(
         p,
-        |n| layout_kind(p, n),
+        |n| selected_layout_kind::<LISTS>(p, n),
         |b| match crate::rule_of(b, columns) {
             Some(Lower::ControlType | Lower::PlaceholderColour) => Ok(None),
             Some(Lower::Paint(_)) => {
@@ -32,7 +33,45 @@ pub fn shape(
                 }
                 Ok(Some(f))
             }
+            None if LISTS && crate::lists::owned_option(b) => Ok(None),
             None => Err("regions.arm-bindings"),
         },
     )
+}
+
+pub(super) fn check<const LISTS: bool>(
+    p: &Plan,
+    styles: Option<&'static crate::StyleUnit>,
+    columns: Option<&'static crate::ColumnLink>,
+) -> Result<(), &'static str> {
+    shape::<LISTS>(p, styles, columns).map(drop)
+}
+
+pub(super) fn lower<const LISTS: bool>(
+    p: &Plan,
+    body: crate::BodyLink,
+    styles: Option<&'static crate::StyleUnit>,
+    columns: Option<&'static crate::ColumnLink>,
+) -> Result<Box<dyn std::any::Any>, String> {
+    Ok(Box::new(
+        shape::<LISTS>(p, styles, columns)?.lower_forest(p, body)?,
+    ))
+}
+
+impl crate::Links {
+    pub(super) fn selected_regions<const SELECT: u16>(
+        self,
+        p: &Plan,
+    ) -> Option<crate::RegionLinks> {
+        let mut region = self.regions?;
+        if SELECT & self.property_mask & crate::LISTS != 0
+            && p.nodes
+                .iter()
+                .any(|n| n.node_type == exact_kernel::NodeType::List as u8)
+        {
+            region.shape = check::<true>;
+            region.lower = lower::<true>;
+        }
+        Some(region)
+    }
 }

@@ -1,0 +1,9 @@
+# test: destruction_closes_the_world_and_a_late_renewal_makes_no_surface
+# expect: a destroyed window did not send Close
+--- a/game/native/src/window.rs
++++ b/game/native/src/window.rs
+@@ -168,3 +168,3 @@
+ fn window_close<W, B>(event: &On, side: Option<&mut Side<W, B>>) -> Option<bool> {
+-    matches!(event, On::CloseRequested | On::Destroyed).then(|| side.is_none_or(Side::close))
++    matches!(event, On::CloseRequested).then(|| side.is_none_or(Side::close))
+ }

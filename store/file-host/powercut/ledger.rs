@@ -60,7 +60,7 @@ pub(crate) struct Ledger {
 }
 
 impl Ledger {
-    #[cfg(feature = "powercut-native")]
+    #[cfg(all(feature = "powercut-native", not(feature = "powercut-sqlite")))]
     pub(crate) fn before_first_creation(&self) -> bool {
         self.promised == 0 && self.actions.iter().all(|a| matches!(a, Action::Open(_)))
     }
@@ -135,15 +135,21 @@ impl Ledger {
         })
     }
 
+    #[cfg(any(not(feature = "powercut-sqlite"), test))]
     pub(crate) fn verify(&self, rows: &Rows, epoch: u64, last: u64) -> Vec<&'static str> {
-        self.verify_matching(rows, epoch, last, PartialEq::eq)
+        self.verify_matching(rows, epoch, Some(last), PartialEq::eq)
+    }
+
+    #[cfg(feature = "powercut-sqlite")]
+    pub(crate) fn verify_rows(&self, rows: &Rows, epoch: u64) -> Vec<&'static str> {
+        self.verify_matching(rows, epoch, None, PartialEq::eq)
     }
 
     fn verify_matching(
         &self,
         rows: &Rows,
         epoch: u64,
-        last: u64,
+        last: Option<u64>,
         equal: impl Fn(&Rows, &Rows) -> bool,
     ) -> Vec<&'static str> {
         let mut expected = Rows::new();
@@ -151,7 +157,10 @@ impl Ledger {
         let mut commit = 0;
         let mut matched = None;
         for (prefix, next) in self.actions.iter().map(Some).chain([None]).enumerate() {
-            if (current_epoch, commit) == (epoch, last) && equal(&expected, rows) {
+            if current_epoch == epoch
+                && last.is_none_or(|last| commit == last)
+                && equal(&expected, rows)
+            {
                 if prefix >= self.promised {
                     return Vec::new();
                 }
@@ -289,7 +298,7 @@ mod tests {
                 .all(|(key, value)| expected.get(key) == Some(value))
         };
         assert!(
-            ledger.verify_matching(&half, 1, 1, seed).is_empty(),
+            ledger.verify_matching(&half, 1, Some(1), seed).is_empty(),
             "the negative control must reproduce a checker that accepts half"
         );
     }
@@ -304,7 +313,7 @@ mod tests {
                 .all(|(key, value)| expected.get(key) == Some(value))
         };
         assert_eq!(
-            ledger.verify_matching(&rows(&[3]), 1, 1, accepts_half),
+            ledger.verify_matching(&rows(&[3]), 1, Some(1), accepts_half),
             ["not-a-prefix"],
             "half-batch seed escaped the prefix checker"
         );

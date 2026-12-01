@@ -51,6 +51,28 @@ mod development;
 mod development_tests;
 #[cfg(test)]
 mod measure_tests;
+#[cfg(test)]
+mod set_places_tests;
+
+/// Each set site's field places, by site: `read` once for each distinct argument however
+/// many set sites share it, as admission reads it. A plan with no set allocates none.
+fn set_places(
+    sites: &[exact_plan::collection::WriteSite],
+    mut read: impl FnMut(&exact_plan::collection::WriteSite) -> Option<Vec<u32>>,
+) -> BTreeMap<usize, Vec<u32>> {
+    let set = exact_plan::collection::Operation::Set;
+    let mut read_at = BTreeMap::new();
+    let mut places = BTreeMap::new();
+    for (at, site) in sites.iter().enumerate().filter(|(_, s)| s.operation == set) {
+        let read = read_at
+            .entry(site.argument.offset)
+            .or_insert_with(|| read(site));
+        if let Some(read) = read {
+            places.insert(at, read.clone());
+        }
+    }
+    places
+}
 
 /// The data source of a runner whose plan has an origin collection. It answers no source
 /// call; it holds the collection's state once the session opens.
@@ -170,6 +192,7 @@ struct Pending {
     declaration: Declaration,
     window: SlotsId,
     key_index: usize,
+    sets: BTreeMap<usize, Vec<u32>>,
     epoch: u64,
     draws: Draws,
 }
@@ -200,18 +223,23 @@ impl Collecting {
         links: impl Into<Linked>,
         origin: Origin,
     ) -> Result<Self, String> {
-        let links = links.into();
-        let inner = |plan: Plan| Calling::new(&plan.encode(), session, host, viewport, links);
+        let links: Linked = links.into();
+        let inner = |plan: Plan, opened: &CollectionPlan| {
+            // The inner plan's check reads no write argument: the collection plan's reads each.
+            links.0.check(opened)?;
+            Calling::new(&plan.encode(), session, host, viewport, links)
+        };
         Self::opened(envelope, session, viewport, origin, inner)
     }
 
-    /// [`Collecting::new`], the inner engine built by `inner` from the plan it runs.
+    /// [`Collecting::new`], the inner engine built by `inner` from the plan it runs and the
+    /// collection plan that holds it.
     fn opened(
         envelope: &[u8],
         session: u64,
         viewport: Viewport,
         origin: Origin,
-        inner: impl FnOnce(Plan) -> Result<Calling<OriginSource>, String>,
+        inner: impl FnOnce(Plan, &CollectionPlan) -> Result<Calling<OriginSource>, String>,
     ) -> Result<Self, String> {
         let opened =
             CollectionPlan::decode(envelope, Admission::Open).map_err(|e| e.to_string())?;
@@ -220,10 +248,11 @@ impl Collecting {
         let fields = row_fields(&plan, &declaration)?;
         let shape = shape_id(&opened)?;
         let key_index = (declaration.key.0 - plan.type_(declaration.shape).fields.start) as usize;
+        let sets = set_places(&declaration.sites, |site| opened.set_fields(site));
         let window = feed_window(&mut plan, &declaration)?;
         let collection = collection_id(&origin.app_id, &declaration.name)
             .map_err(|e| format!("collection {:?}: {e:?}", declaration.name))?;
-        let engine = inner(plan)?;
+        let engine = inner(plan, &opened)?;
         Ok(Self {
             engine,
             session,
@@ -240,6 +269,7 @@ impl Collecting {
                 declaration,
                 window,
                 key_index,
+                sets,
                 epoch: origin.epoch,
                 draws: origin.draws,
             }),
@@ -278,6 +308,24 @@ impl Collecting {
     /// Development counts of the collection's work.
     pub fn counts(&self) -> OriginCounts {
         self.state().map(OriginState::counts).unwrap_or_default()
+    }
+
+    /// The admitted edits that have no outcome: posted and unanswered, or waiting to be
+    /// posted behind one that is.
+    pub fn unsaved(&self) -> usize {
+        self.state().map_or(0, OriginState::waiting)
+    }
+
+    /// The admitted edits that were posted and answered without an outcome, which the
+    /// port may have applied: part of [`Collecting::unsaved`].
+    pub fn unconfirmed(&self) -> usize {
+        self.state().map_or(0, OriginState::unconfirmed)
+    }
+
+    /// The edits the port refused whose rollback no turn that stood has published: the
+    /// screen may still show them as made. Not part of [`Collecting::unsaved`].
+    pub fn rollbacks_owed(&self) -> usize {
+        self.state().map_or(0, OriginState::rollbacks_owed)
     }
 
     /// The first window's row limit.
@@ -322,23 +370,6 @@ impl Collecting {
     /// The shape and version this engine's rows carry.
     pub fn shape(&self) -> (u32, u32) {
         (self.shape, SHAPE_VERSION)
-    }
-
-    /// A captured row as the port takes it; the runner checked its fields at capture.
-    fn row(&self, fields: &[Field]) -> Row {
-        let fields = fields
-            .iter()
-            .map(|field| match field {
-                Field::Text(s) => records::Value::Text(s.clone()),
-                Field::Number(n) => records::Value::Number(*n),
-                Field::Bool(b) => records::Value::Boolean(*b),
-            })
-            .collect();
-        Row {
-            shape: self.shape,
-            version: SHAPE_VERSION,
-            fields,
-        }
     }
 
     fn value(&self, row: &Row) -> Result<Value, &'static str> {
@@ -430,15 +461,8 @@ impl Collecting {
                 collection: self.collection,
                 op: port_op_id(op),
                 expected_head: port_head(expected),
-                writes: points
-                    .iter()
-                    .map(|point| match point {
-                        Point::Add(row) => Write::Add(self.row(row)),
-                        Point::Put(row) => Write::Put(self.row(row)),
-                        Point::Remove(key) => {
-                            Write::Remove(vec![records::Value::Text(key.clone())])
-                        }
-                    })
+                writes: (points.iter())
+                    .map(|point| port_write(self.shape, point))
                     .collect(),
             }),
         }
@@ -498,6 +522,45 @@ fn port_refusal(code: &'static str, why: OriginRefusal) -> PortRefusal {
     let reason = format!("{why:?}");
     let reason = reason.split(['(', ' ', '{']).next().unwrap_or_default();
     refusal(code, &why.to_string(), reason)
+}
+
+/// The number of the field at `place` in a row of a shape compiled from Contract: its
+/// place plus one, counting every declared field, so the key of a key-first shape is 1 and
+/// its title 2, as the sync catalogs number them. The descriptor a shape's collection is
+/// built with numbers its fields through this function, and [`port_write`] turns a set's
+/// places into numbers through it; nothing else turns one into the other.
+pub const fn field_number(place: u32) -> u32 {
+    place + 1
+}
+
+/// A captured point of shape `shape` as the port takes it: the runner names a set's fields
+/// by place and checked them at capture; the port names them by number.
+pub fn port_write(shape: u32, point: &Point) -> Write {
+    let key = |key: &String| vec![records::Value::Text(key.clone())];
+    let row = |fields: &[Field]| Row {
+        shape,
+        version: SHAPE_VERSION,
+        fields: fields.iter().map(port_value).collect(),
+    };
+    match point {
+        Point::Add(fields) => Write::Add(row(fields)),
+        Point::Put(fields) => Write::Put(row(fields)),
+        Point::Set { key: k, fields } => Write::Set {
+            key: key(k),
+            fields: (fields.iter())
+                .map(|(place, value)| (field_number(*place), port_value(value)))
+                .collect(),
+        },
+        Point::Remove(k) => Write::Remove(key(k)),
+    }
+}
+
+fn port_value(field: &Field) -> records::Value {
+    match field {
+        Field::Text(s) => records::Value::Text(s.clone()),
+        Field::Number(n) => records::Value::Number(*n),
+        Field::Bool(b) => records::Value::Boolean(*b),
+    }
 }
 
 fn runner_op(op: OperationId) -> Op {
@@ -657,6 +720,7 @@ impl Engine for Collecting {
                 pending.declaration,
                 pending.window,
                 pending.key_index,
+                pending.sets,
                 height,
                 pending.epoch,
                 pending.draws,

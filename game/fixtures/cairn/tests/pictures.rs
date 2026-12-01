@@ -9,11 +9,11 @@ use exact_game_core::{Settings, View, ViewId};
 use exact_game_render_core::Renderer;
 use hashes::*;
 
-/// The three ticks and the digest of what is drawn at each.
+/// The three pictures include the poses reached under the resting support impulses.
 const PINS: [(u64, u64); 3] = [
-    (40, 0xd12c_9a5e_d9b2_2c82),
-    (240, 0x1106_9267_621d_4898),
-    (900, 0x4891_cafd_601a_f0a3),
+    (40, 0xac06_54a9_cd54_7f1a), // The resting orientation changes the projected rectangles.
+    (240, 0xb26e_4dac_6bfc_f5f6), // The projected poses include the changed impacts.
+    (900, 0x7e25_ef4f_2a35_67b3), // The final arrangement changes the picture.
 ];
 
 fn fnv(text: &str) -> u64 {

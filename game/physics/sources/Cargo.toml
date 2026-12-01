@@ -1,0 +1,14 @@
+[package]
+name = "exact-game-physics-sources"
+description = "Transactional rigid obstacle receipts and contact patches."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-data.workspace = true
+exact-game-collide.workspace = true
+exact-game-physics-core.workspace = true
+exact-game-rigid-source.workspace = true
+exact-game-tiles.workspace = true

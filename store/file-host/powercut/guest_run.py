@@ -20,14 +20,17 @@ LOG_SIZE = 1024 * 1024 * 1024
 RECOVERY_SIZE = 64 * 1024 * 1024
 
 
-def record_a(fs, work, seed, count, skip_sync=None):
+def record_a(fs, work, seed, count, skip_sync=None, *, relaxed_control=False):
     base = work / "base.img"
     log = work / "writer.log"
     mount = work / "mount"
     mount.mkdir()
-    (work / "schedule.json").write_text(json.dumps({
+    schedule = {
         "writer_seed": seed, "commits": count, "fs": fs, "sync_seed_ordinal": skip_sync,
-    }) + "\n")
+    }
+    if relaxed_control:
+        schedule["relaxed_control"] = True
+    (work / "schedule.json").write_text(json.dumps(schedule) + "\n")
     sparse(log, LOG_SIZE)
     sparse(base, SIZE)
     with loop(base) as disk:
@@ -39,7 +42,8 @@ def record_a(fs, work, seed, count, skip_sync=None):
         mark(mapped, "r0")
         with mounted(fs, mapped, mount) as store:
             (work / "mounted-options").write_text(output("findmnt", "-n", "-o", "OPTIONS", store.parent) + "\n")
-            write(store, seed, count, work / "writer.trace", mapped, skip_sync)
+            write(store, seed, count, work / "writer.trace", mapped, skip_sync,
+                  relaxed_control=relaxed_control)
             mark(mapped, "end-writer")
     scratch.unlink()
 
@@ -155,23 +159,33 @@ def save_a(work, entry, records, result, recovery=None):
         (destination / "operations").write_text(trace_window(work / "writer.trace", records, records + 1))
 
 
-def read_a(fs, work, seed, skip_sync=0):
+def observe_a(work, entry, records, result, recovery=None):
+    with (work / "cuts.jsonl").open("a") as observations:
+        observations.write(json.dumps({
+            "entry": entry.index, "records": records, "result": result,
+            "recovery": recovery.index if recovery else None,
+        }) + "\n")
+
+
+def read_a(fs, work, seed, skip_sync="0", store="file"):
     mount = work / "mount"
     ledger = work / "ledger"
     log = work / "writer.log"
     lines = ledger.read_text().splitlines()
     (work / "sampling-seed").write_text(f"{seed}\n")
     totals = Counter()
+    skip_sync = int(skip_sync)
     if skip_sync:
         index, injected = first_strict_sync(work / "writer.trace", lines)
         if index != skip_sync or "INJECTED" not in injected:
             raise RuntimeError(f"skip-sync seed did not hit the first strict sync: {injected}")
         (work / "seed-sync").write_text(injected + "\n")
-    flushes, merges, _ = maintenance_trace(work / "writer.trace", lines)
-    totals["store_flushes"] = flushes
-    totals["store_merges"] = merges
-    if len(lines) >= 4000 and min(flushes, merges) < 3:
-        raise RuntimeError(f"long schedule must exercise at least three store flushes and merges: {flushes}, {merges}")
+    if store != "sqlite":
+        flushes, merges, _ = maintenance_trace(work / "writer.trace", lines)
+        totals["store_flushes"] = flushes
+        totals["store_merges"] = merges
+        if len(lines) >= 4000 and min(flushes, merges) < 3:
+            raise RuntimeError(f"long schedule must exercise at least three store flushes and merges: {flushes}, {merges}")
     with tempfile.TemporaryDirectory(prefix="exact-powercut-", dir="/dev/shm") as temporary:
         temporary = Path(temporary)
         cursor, cowfile, recovery_file = (temporary / name for name in ("cursor", "cow", "recover"))
@@ -190,8 +204,13 @@ def read_a(fs, work, seed, skip_sync=0):
                     if kind == "clean":
                         with snapshot(disk, cow) as image:
                             result = check_view(fs, image, mount, ledger, records)
-                        if any(line.startswith("FINDING ") for line in result) or "ADVANCED" not in result:
+                        findings = [finding_key(line) for line in result if line.startswith("FINDING ")]
+                        if (findings and store != "sqlite") or (not findings and "ADVANCED" not in result):
                             raise RuntimeError(f"clean device replay failed: {result}")
+                        if store == "sqlite":
+                            observe_a(work, entry, records, result)
+                            totals.update(findings)
+                            save_a(work, entry, records, result)
                         totals["clean"] += 1
                         break
                     totals["cuts"] += 1
@@ -201,6 +220,8 @@ def read_a(fs, work, seed, skip_sync=0):
                     with snapshot(disk, cow) as image, recorder(image, recovery_file) as recorded:
                         mark(recorded, "start")
                         result = check_view(fs, recorded, mount, ledger, records, recorded)
+                    if store == "sqlite":
+                        observe_a(work, entry, records, result)
                     save_a(work, entry, records, result)
                     totals.update(finding_key(line) for line in result if line.startswith("FINDING "))
                     totals["advanced"] += ("ADVANCED" in result)
@@ -211,6 +232,8 @@ def read_a(fs, work, seed, skip_sync=0):
                     with snapshot(disk, cow) as image:
                         apply_until(recovery_file, image, recovery)
                         result = check_view(fs, image, mount, ledger, records)
+                    if store == "sqlite":
+                        observe_a(work, entry, records, result, recovery)
                     save_a(work, entry, records, result, recovery)
                     totals.update(finding_key(line) for line in result if line.startswith("FINDING "))
                     totals["advanced"] += ("ADVANCED" in result)
@@ -369,10 +392,11 @@ def main():
             raise ValueError("expected filesystem and local run name")
         work = ROOT / name
         work.mkdir(exist_ok=True)
-        if action == "record-a":
-            record_a(fs, work, *map(int, parameters))
+        if action in ("record-a", "record-a-relaxed"):
+            record_a(fs, work, *map(int, parameters), relaxed_control=action == "record-a-relaxed")
         elif action == "read-a":
-            read_a(fs, work, *map(int, parameters))
+            seed, *options = parameters
+            read_a(fs, work, int(seed), *options)
         elif action == "seed-files":
             file_seeds(fs, work, *map(int, parameters))
         elif action == "reproduce":

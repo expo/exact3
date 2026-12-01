@@ -1,0 +1,10 @@
+check = "cargo test -j 4 --release --manifest-path game/Cargo.toml -p exact-game-starter-2d"
+
+gate = false
+
+paths = ["game", "gpu"]
+
+reason = "The starter's hostless test in the release profile, for every change under `game/` and `gpu/` (LLP 1183.009 O5): its first tick, its scenario from arguments, its drive's pins, a save loaded back to an equal hash and the seeds they refuse. The blocking unit runs it in the development profile for changes to the starter and to the crates it names; a path's blocking units leave no room for it elsewhere, and the whole workspace's hourly check reaches its tests only where every crate formats and lints clean."
+
+builds = "The manifest-path test compiles the starter and the crates it is built from in the release profile; an opaque Cargo command keeps shared build-directory ownership."
+exclusive = ["build-directory"]

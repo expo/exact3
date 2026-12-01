@@ -1,0 +1,170 @@
+//! A cells list supplies the padding its row's author left unsaid. Compile that
+//! decision against the host's metric column once for each row declaration.
+use super::*;
+use crate::{RegionLinks, StyleColumn};
+use exact_core::keyed::tree::Node;
+use exact_core::scene_delta::Field;
+use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleRule, StyleValue};
+use exact_core_eval::Trap;
+use std::{any::Any, collections::BTreeMap};
+
+fn defaults(p: &Plan, id: NodesId, column: StyleColumn) -> Vec<(P, Value)> {
+    if column == StyleColumn::Terminal {
+        return Vec::new();
+    }
+    let n = p.node(id);
+    let Some(parent) = exact_core_regions::template::layout_parent(p, &n) else {
+        return Vec::new();
+    };
+    if p.node(parent).node_type != NodeType::List as u8
+        || !bindings(p, parent).any(|b| {
+            option(&b, PropId::ListRows) && crate::literal_value(p, &b) == Some(Value::Bool(true))
+        })
+        || n.node_type == NodeType::TextInput as u8
+        || n.node_type == NodeType::Control as u8 && !crate::sites::button(p, &n)
+    {
+        return Vec::new();
+    }
+    let Some(inset) = exact_kernel::style::metrics::length_in(
+        exact_kernel::metric::LIST_ROW_INSET,
+        column,
+        0.,
+        0.,
+    ) else {
+        return Vec::new();
+    };
+    let written = |style| {
+        bindings(p, id).any(|b| b.written && b.kind == BindingKind::Style && b.id == style as u16)
+    };
+    [
+        (
+            StyleId::PaddingLeft,
+            P::PAD_LEFT,
+            Value::Number(f64::from(inset)),
+        ),
+        (
+            StyleId::PaddingRight,
+            P::PAD_RIGHT,
+            Value::Number(f64::from(inset)),
+        ),
+        (StyleId::BoxSizing, P::BOX_SIZING, Value::str("border-box")),
+    ]
+    .into_iter()
+    .filter(|(style, _, _)| !written(*style))
+    .map(|(_, prop, v)| (prop, v))
+    .collect()
+}
+
+pub(crate) fn rules(p: &Plan, id: NodesId, column: StyleColumn, out: &mut Vec<StyleRule>) {
+    for (property, value) in defaults(p, id, column) {
+        let v = match value {
+            Value::Number(n) => StyleValue::Length((n * 64.) as i32),
+            _ => StyleValue::Keyword(1),
+        };
+        out.push(StyleRule {
+            selector: Default::default(),
+            specificity: 0,
+            order: out.len() as u32,
+            property,
+            operand: StyleOperand::Implied(v),
+        });
+    }
+}
+type Program = Box<dyn Any>;
+struct Cells {
+    program: Program,
+    links: RegionLinks,
+    fields: BTreeMap<u32, Vec<(P, Value)>>,
+}
+impl Cells {
+    fn get(program: &dyn Any) -> Result<&Self, Trap> {
+        program.downcast_ref().ok_or(Trap::Malformed { pc: 0 })
+    }
+    fn apply(&self, nodes: &mut [Node<Value>]) {
+        for node in nodes {
+            if let Some(fields) = self.fields.get(&node.declaration) {
+                node.fields.extend(
+                    fields
+                        .iter()
+                        .map(|(prop, v)| (Field::Style(*prop, false), Some(v.clone()))),
+                );
+            }
+            self.apply(&mut node.children);
+        }
+    }
+}
+
+/// A region's original entries continue to render the authored bindings. Only
+/// a region with a cell row links this final application of its implied fields.
+pub(crate) fn select(
+    p: &Plan,
+    column: StyleColumn,
+    mut links: RegionLinks,
+    program: Program,
+) -> (RegionLinks, Program) {
+    let fields = p
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.arm.is_some())
+        .filter_map(|(i, _)| {
+            let values = defaults(p, NodesId(i as u32), column);
+            (!values.is_empty()).then_some((i as u32, values))
+        })
+        .collect::<BTreeMap<_, _>>();
+    if fields.is_empty() {
+        return (links, program);
+    }
+    let cells = Box::new(Cells {
+        program,
+        links,
+        fields,
+    });
+    links.render = |erased, p, scope, previous, writes| {
+        let cells = Cells::get(erased)?;
+        let (mut nodes, live) = (cells.links.render)(&*cells.program, p, scope, previous, writes)?;
+        cells.apply(&mut nodes);
+        Ok((nodes, live))
+    };
+    if let Some(k) = links.kept.as_mut() {
+        k.rows = |erased| {
+            let c = Cells::get(erased).ok()?;
+            (c.links.kept?.rows)(&*c.program)
+        };
+        k.occurrences = |erased, p, region, scope, kept| {
+            let c = Cells::get(erased)?;
+            (c.links.kept.expect("keyed cell").occurrences)(&*c.program, p, region, scope, kept)
+        };
+        k.occurrence = |erased,
+                        p,
+                        region,
+                        path,
+                        context,
+                        scope,
+                        previous,
+                        writes,
+                        live,
+                        keyed,
+                        index,
+                        hook| {
+            let c = Cells::get(erased)?;
+            let mut row = (c.links.kept.expect("keyed cell").occurrence)(
+                &*c.program,
+                p,
+                region,
+                path,
+                context,
+                scope,
+                previous,
+                writes,
+                live,
+                keyed,
+                index,
+                hook,
+            )?;
+            c.apply(&mut row.nodes);
+            Ok(row)
+        };
+    }
+    (links, cells)
+}

@@ -241,16 +241,42 @@ pub(super) fn count(work: &std::cell::Cell<[usize; 5]>, column: usize) {
 }
 
 impl<S: Answering> Interim<S> {
+    /// A refused resize leaves the session as it was. The native check refuses a tree inside
+    /// the runner's commit, so nothing it refused was kept; only where a commit stood before a
+    /// later step refused (the root font, layout) is the runner's tree answered again at the
+    /// previous viewport and laid out there, and a failure of that is journaled.
     pub(super) fn apply_resize(&mut self, viewport: Viewport) -> Verdict {
         let previous = self.viewport;
+        let epoch = self.runner.as_ref().map(|r| r.kernel().epoch());
         self.viewport = viewport;
-        match self.layout() {
-            Ok(()) => Verdict::Accepted,
-            Err(_) => {
-                self.viewport = previous;
-                Verdict::AppRefused
+        let Err(refused) = self.layout() else {
+            return Verdict::Accepted;
+        };
+        self.viewport = previous;
+        if self.runner.as_ref().map(|r| r.kernel().epoch()) == epoch {
+            return Verdict::AppRefused;
+        }
+        #[cfg(test)]
+        if self.resize_seed_keeps_tree() {
+            return Verdict::AppRefused;
+        }
+        if let Err(failed) = self.layout() {
+            if let Some(runner) = self.runner.as_mut() {
+                runner.log(format!(
+                    "a resize refused ({refused}) left the tree it committed: answering the previous viewport again failed: {failed}"
+                ));
             }
         }
+        Verdict::AppRefused
+    }
+
+    /// The seed that keeps a refused resize's tree, restoring the viewport alone.
+    #[cfg(test)]
+    fn resize_seed_keeps_tree(&self) -> bool {
+        #[cfg(exact_native)]
+        return self.native_given.seed == native::CoverSeed::KeepTree;
+        #[cfg(not(exact_native))]
+        false
     }
 
     pub(super) fn resize_at_recorded_key(

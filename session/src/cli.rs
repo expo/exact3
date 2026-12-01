@@ -4,7 +4,7 @@
 // A refusal is the one record a command returns, built once per process.
 #![allow(clippy::result_large_err)]
 
-use crate::api::{Answer, Code, Op, Range, Refused, Until};
+use crate::api::{self, Answer, Code, Op, Range, Refused, Until};
 use crate::client::Client;
 use exact_diag::{ids, Applicability, Diagnostic, Fix, Id};
 use exact_engine_api::{
@@ -1070,7 +1070,11 @@ pub fn close(request: &Request) -> Outcome {
             },
             None => Op::Close,
         };
-        let ended = asked(client, r.host, op, pick!(Answer::Closed, c => c))?;
+        let (ended, left) = asked(client, r.host, op, |a| match a {
+            Answer::Closed(hosts) => Ok((hosts, api::Ended::default())),
+            Answer::Unsaved { hosts, ended } => Ok((hosts, ended)),
+            other => Err(other),
+        })?;
         let (mut closed, mut refused) = (vec![], vec![]);
         for (host, answer) in ended {
             let answer = serde_json::from_value::<exact_session_host::Answer>(answer);
@@ -1085,7 +1089,8 @@ pub fn close(request: &Request) -> Outcome {
         let engine = r.host.is_none().then(|| exact_session_host::ENGINE.into());
         closed.extend(engine);
         let text = format!("closed {:?}; the session is {session}\n", closed);
-        let mut result = json!({ "closed": closed, "session": session });
+        let mut result = json!({ "closed": closed, "session": session, "unsaved": left.unsaved });
+        refused.extend(not_saved(&left));
         if refused.is_empty() {
             return Ok(Outcome::new(result, text));
         }
@@ -1093,6 +1098,58 @@ pub fn close(request: &Request) -> Outcome {
         let refused = Outcome::refused(refused);
         Ok(Outcome { result, ..refused })
     })
+}
+
+/// The edits the app took that its origin collection did not save as the session ended,
+/// one finding for each way: refused by the writer (during the end, or before it and still
+/// shown), answered by a writer that could not confirm them, and not answered within the
+/// end's wait.
+pub(crate) fn not_saved(left: &api::Ended) -> Vec<Diagnostic> {
+    let unanswered = left.unsaved - left.refused - left.unconfirmed;
+    let within = match left.within_ms % 1000 {
+        0 => format!("{} s", left.within_ms / 1000),
+        _ => format!("{} ms", left.within_ms),
+    };
+    let ways = [
+        (
+            left.refused,
+            ("was", "were"),
+            "refused by the collection's writer".to_string(),
+            "The app's data holds none of them.",
+        ),
+        (
+            left.unconfirmed,
+            ("", ""),
+            "may or may not be saved: the writer could not confirm".into(),
+            "Open the app again to see which its data holds.",
+        ),
+        (
+            unanswered,
+            ("", ""),
+            format!("had no answer from the collection's writer within {within}"),
+            "The app's data holds none of them, unless the writer finished one as it stopped.",
+        ),
+    ];
+    let finding = |(count, verb, what, lost): (usize, (&str, &str), String, &str)| {
+        let (edits, verb) = if count == 1 {
+            ("edit", verb.0)
+        } else {
+            ("edits", verb.1)
+        };
+        let verb = if verb.is_empty() {
+            String::new()
+        } else {
+            format!("{verb} ")
+        };
+        let message = format!("{count} {edits} the app took {verb}{what}");
+        let title = format!("Read the rule for {}", ids::SESSION_REFUSED.name);
+        let explain = ["exact", "explain", ids::SESSION_REFUSED.name];
+        let fix = Fix::command(title, Applicability::None, explain);
+        Diagnostic::new(ids::SESSION_REFUSED, message)
+            .lost(lost)
+            .fix(fix)
+    };
+    ways.into_iter().filter(|w| w.0 > 0).map(finding).collect()
 }
 
 /// The session's name: its directory's, which qualifies its tickets for `why`.

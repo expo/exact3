@@ -766,37 +766,56 @@ test('namesOf refuses negative, fractional, and non-finite foreign filenames', a
   }
 });
 
-test('store.wasm refuses overflowing 32-bit log entry length headers without trapping', async () => {
+const crc32c = bytes => {
+  let crc = -1;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0x82f63b78 & -(crc & 1));
+  }
+  return ~crc >>> 0;
+};
+const makeHandles = () => {
+  const data = new Map(Array.from({length: 14}, (_, i) => [i, new Uint8Array(0)]));
+  const handles = new Map(Array.from({length: 14}, (_, i) => [i, {
+    getSize: () => data.get(i).byteLength,
+    read(out, {at}) { const b = data.get(i); const n = Math.min(out.byteLength, Math.max(0, b.byteLength - at)); out.set(b.subarray(at, at + n)); return n; },
+    write(bytes, {at}) { const prev = data.get(i); const next = new Uint8Array(Math.max(prev.byteLength, at + bytes.byteLength)); next.set(prev); next.set(bytes, at); data.set(i, next); return bytes.byteLength; },
+    truncate(len) { data.set(i, data.get(i).slice(0, len)); },
+    flush() {}, close() {},
+  }]));
+  return {data, files: {handles, first: [], info: {allowance: null}}};
+};
+const loadWasm = async (profile, getFiles) => {
   const {fileImports} = await import('../file-layer.mjs');
-  const crc32c = bytes => {
-    let crc = -1;
-    for (const byte of bytes) {
-      crc ^= byte;
-      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0x82f63b78 & -(crc & 1));
-    }
-    return ~crc >>> 0;
-  };
-  const makeHandles = () => {
-    const data = new Map(Array.from({length: 14}, (_, i) => [i, new Uint8Array(0)]));
-    const handles = new Map(Array.from({length: 14}, (_, i) => [i, {
-      getSize: () => data.get(i).byteLength,
-      read(out, {at}) { const b = data.get(i); const n = Math.min(out.byteLength, Math.max(0, b.byteLength - at)); out.set(b.subarray(at, at + n)); return n; },
-      write(bytes, {at}) { const prev = data.get(i); const next = new Uint8Array(Math.max(prev.byteLength, at + bytes.byteLength)); next.set(prev); next.set(bytes, at); data.set(i, next); return bytes.byteLength; },
-      truncate(len) { data.set(i, data.get(i).slice(0, len)); },
-      flush() {}, close() {},
-    }]));
-    return {data, files: {handles, first: [], info: {allowance: null}}};
-  };
-  const loadWasm = async (profile, getFiles) => {
-    const bytes = await Bun.file(product(profile)).arrayBuffer();
-    let wasm;
-    const view = (ptr, len) => new Uint8Array(wasm.memory.buffer, ptr >>> 0, len >>> 0);
-    const {instance} = await WebAssembly.instantiate(bytes, {
-      host: {...fileImports(getFiles, view), visit: () => 1},
-    });
-    wasm = instance.exports;
-    return wasm;
-  };
+  const bytes = await Bun.file(product(profile)).arrayBuffer();
+  let wasm;
+  const view = (ptr, len) => new Uint8Array(wasm.memory.buffer, ptr >>> 0, len >>> 0);
+  const {instance} = await WebAssembly.instantiate(bytes, {
+    host: {...fileImports(getFiles, view), visit: () => 1},
+  });
+  wasm = instance.exports;
+  return wasm;
+};
+
+test('store.wasm keeps one store in a session: a second open is busy until a close', async () => {
+  for (const profile of ['web', 'debug']) {
+    if (!await Bun.file(product(profile)).exists()) continue;
+    const {files} = makeHandles();
+    const wasm = await loadWasm(profile, () => files);
+    const session = wasm.session_new();
+    expect(wasm.open(session, 1n)).toBe(0);
+    // Busy is 5. The session refuses before it reads a file, at any epoch.
+    expect(wasm.open(session, 1n)).toBe(5);
+    expect(wasm.open(session, 2n)).toBe(5);
+    expect(wasm.close(session)).toBe(0);
+    expect(wasm.close(session)).not.toBe(0);
+    expect(wasm.open(session, 1n)).toBe(0);
+    expect(wasm.close(session)).toBe(0);
+    wasm.session_drop(session);
+  }
+});
+
+test('store.wasm refuses overflowing 32-bit log entry length headers without trapping', async () => {
   for (const profile of ['web', 'debug']) {
     if (!await Bun.file(product(profile)).exists()) continue;
     const {data, files} = makeHandles();

@@ -26,6 +26,15 @@ pub fn page(case: &Case) -> String {
 /// The page, with or without the static root made relative (a seed of the
 /// document checks draws it without).
 pub fn page_with(case: &Case, relative_root: bool) -> String {
+    let advance = if case.inherit_button_font {
+        f64::from(case.advance)
+    } else {
+        0.6
+    };
+    page_with_advance(case, relative_root, advance)
+}
+
+pub(super) fn page_with_advance(case: &Case, relative_root: bool, advance: f64) -> String {
     let mut children: BTreeMap<Option<u32>, Vec<usize>> = BTreeMap::new();
     for (at, node) in case.nodes.iter().enumerate() {
         children.entry(node.parent).or_default().push(at);
@@ -88,12 +97,7 @@ pub fn page_with(case: &Case, relative_root: bool) -> String {
         };
         let font = format!(
             "font-size:{size}px;letter-spacing:{:.4}px;line-height:{:.4}px;",
-            (if case.inherit_button_font {
-                f64::from(case.advance)
-            } else {
-                0.6
-            } - 1.)
-                * size,
+            (advance - 1.) * size,
             1.2 * size
         );
         let mut style = format!("{base}scrollbar-width:none;{font}{style}");
@@ -168,6 +172,7 @@ pub fn digest(page: &str) -> u64 {
 pub enum Reading {
     Exact,
     WholePixel(Option<f64>),
+    BorderMinimum(u32),
     MinimumOffset,
 }
 
@@ -175,6 +180,7 @@ impl Reading {
     pub fn name(self) -> String {
         match self {
             Self::Exact => "exact".into(),
+            Self::BorderMinimum(getter) => format!("border-minimum@{getter}"),
             Self::MinimumOffset => "minimum-scroll-offset".into(),
             Self::WholePixel(None) => "whole-pixel@unknown".into(),
             Self::WholePixel(Some(f)) => format!("whole-pixel@{f}"),
@@ -184,6 +190,11 @@ impl Reading {
     fn parse(name: &str) -> Option<Self> {
         match name {
             "exact" => Some(Self::Exact),
+            _ if name.starts_with("border-minimum@") => name
+                .strip_prefix("border-minimum@")?
+                .parse()
+                .ok()
+                .map(Self::BorderMinimum),
             "minimum-scroll-offset" => Some(Self::MinimumOffset),
             "whole-pixel@unknown" => Some(Self::WholePixel(None)),
             _ => {
@@ -206,7 +217,7 @@ pub enum Side {
 /// departures alike. An exact reading agrees in binary32 or, for a
 /// recording off the 1/64 px grid, at its nearest grid value (the
 /// recording's own arithmetic, `Recording units` in the awaited record). A
-/// DOM scroll-size getter rounds the extent itself.
+/// DOM scroll-size getter rounds the extent itself, a half going up.
 pub fn reads(browser: f64, value: f64, reading: Reading, side: Side) -> bool {
     match reading {
         Reading::Exact => {
@@ -214,9 +225,55 @@ pub fn reads(browser: f64, value: f64, reading: Reading, side: Side) -> bool {
                 || (side == Side::Recording
                     && super::ComparisonRule::recording_unit(browser, value))
         }
+        Reading::BorderMinimum(getter) => {
+            getter_reads(i64::from(getter), value, side)
+                && (value >= browser
+                    || (side == Side::Recording
+                        && super::ComparisonRule::recording_unit(browser, value)))
+        }
         Reading::MinimumOffset => value.trunc() == browser,
-        Reading::WholePixel(_) => value >= 0. && value.round() == browser,
+        Reading::WholePixel(_) => {
+            value >= 0. && browser.fract() == 0. && getter_reads(browser as i64, value, side)
+        }
     }
+}
+
+/// `reads` for a scroll size. An exact reading of one is the browser's
+/// extent at a scroll end, which is a scroll size: a value reads it when
+/// the one comparison gives both the field verdict and the scroll verdict.
+/// A recorded value is read with the end's own getter, the browser's reading
+/// of the recording's document.
+pub fn reads_extent(browser: f64, value: f64, reading: Reading, side: Side) -> bool {
+    use super::scroll_size::{getter, judge, units, Field, Recorded, Scroll, Site};
+    if reading != Reading::Exact {
+        return reads(browser, value, reading, side);
+    }
+    let Some(end) = units(browser) else {
+        return false;
+    };
+    let (recorded, extent, read) = match side {
+        Side::Solver => (Recorded::Extent(browser), units(value), None),
+        Side::Recording => (Recorded::Extent(value), Some(end), Some(getter(end))),
+    };
+    extent.is_some_and(|extent| {
+        let verdicts = judge(Site::ExactEnd, recorded, extent, read);
+        verdicts.scroll == Scroll::Agrees && verdicts.field != Field::None
+    })
+}
+
+/// Whether a browser's getter reading `read` reads `value`, through the one
+/// scroll-size comparison. A solver value is an engine extent. A recording
+/// stands for the layout units around it: the reading excludes it only when
+/// none of them reads as `read`.
+fn getter_reads(read: i64, value: f64, side: Side) -> bool {
+    use super::scroll_size::{judge, units, Recorded, Scroll, Site, UNIT};
+    let (recorded, extent, browser) = match side {
+        Side::Solver => (Recorded::Getter(read), units(value), None),
+        Side::Recording => (Recorded::Extent(value), Some(read * UNIT), Some(read)),
+    };
+    extent.is_some_and(|extent| {
+        judge(Site::DepartureGetter, recorded, extent, browser).scroll == Scroll::Agrees
+    })
 }
 
 struct Row {
@@ -313,6 +370,10 @@ impl Departures {
             let expected = head.rsplit_once(" expected ")?.1.parse::<f64>().ok()?;
             Some((expected, got.parse::<f64>().ok()?))
         });
+        let reads = match super::attribution::extent_field(difference) {
+            Some(_) => reads_extent,
+            None => reads,
+        };
         let departs = values.is_some_and(|(recorded, solver)| {
             reads(row.browser, solver, row.reading, Side::Solver)
                 && !reads(row.browser, recorded, row.reading, Side::Recording)
@@ -320,10 +381,93 @@ impl Departures {
         if row.difference != *difference || page != Some(row.page) || !departs {
             return outcome;
         }
+        let observation = match row.reading {
+            Reading::BorderMinimum(getter) => format!("at least {}, getter {getter}", row.browser),
+            _ => row.browser.to_string(),
+        };
         Outcome::Departs(format!(
-            "{difference}; browser {}; control departures.tsv/{id}",
-            row.browser
+            "{difference}; browser {observation}; control departures.tsv/{id}"
         ))
+    }
+}
+
+/// The departure rule reads a getter through the one comparison. A browser
+/// reading of 251 used to exclude a recorded 250.4921875 px, which rounds to
+/// 250 by itself, so a solver extent of 250.5 px departed from it; the
+/// recording lies between 250.484375 and 250.5 px, which read 250 and 251,
+/// so the reading cannot exclude it. A reading of 16,777,216 never reads a
+/// solver extent of 16,777,217 px.
+#[test]
+fn a_getter_reading_excludes_only_what_none_of_its_units_reads() {
+    let reading = Reading::WholePixel(None);
+    let (recorded, solver) = (250.492_187_5, 250.5);
+    assert_ne!((recorded + 0.5_f64).floor(), 251.);
+    assert!(reads(251., solver, reading, Side::Solver));
+    assert!(reads(251., recorded, reading, Side::Recording));
+    assert!(reads(250., recorded, reading, Side::Recording));
+    assert!(!reads(252., recorded, reading, Side::Recording));
+    assert!(!reads(16_777_216., 16_777_217., reading, Side::Solver));
+    assert!(reads(16_777_217., 16_777_217., reading, Side::Solver));
+}
+
+/// An exact scroll end is a scroll size: a value reads it when the field
+/// rule holds and the one comparison's getters agree. Seeds the field rule
+/// accepted alone: solver extents of 262,144.484375 and 16,777,217 px
+/// against ends of 262,144.5 and 16,777,216 px (one binary32 value each,
+/// two getters), and a recorded 262,144.484375 px against an end of
+/// 262,144.5 px. A recording between two layout units that read apart
+/// reads either: the browser's getter of the recording's own document,
+/// which is the end's, tells which it holds. A rectangle keeps the field
+/// rule.
+#[test]
+fn an_exact_scroll_end_reads_by_both_verdicts() {
+    let departs = |difference: &str, browser: f64| {
+        let row = format!("w\tturn 0 {difference}\t{browser}\texact\t1");
+        let outcome = Outcome::Differs(format!("turn 0 {difference}"));
+        let rows = Departures::parse(&row).unwrap();
+        matches!(rows.classify("w", outcome, Some(1)), Outcome::Departs(_))
+    };
+    let width = "#1 content-width expected";
+    assert!(!departs(
+        &format!("{width} 262145.5 got 262144.484375"),
+        262_144.5
+    ));
+    assert!(!departs(
+        "#1 content-height expected 16777220 got 16777217",
+        16_777_216.
+    ));
+    assert!(departs(
+        &format!("{width} 262144.484375 got 262144.5"),
+        262_144.5
+    ));
+    for end in [250.484_375, 250.5] {
+        assert!(!departs(&format!("{width} 250.4921875 got {end}"), end));
+    }
+    assert!(departs(
+        "#1 width expected 262145.5 got 262144.484375",
+        262_144.5
+    ));
+}
+
+#[test]
+fn a_positive_child_border_can_exclude_one_of_two_rounded_scroll_sizes() {
+    let capture = "world\tturn 0 #1 content-width expected 96 got 96.015625\t96.015625\tborder-minimum@96\t0000000000000001";
+    let rows = Departures::parse(capture).expect("a constrained getter");
+    let disputed = Outcome::Differs("turn 0 #1 content-width expected 96 got 96.015625".into());
+    assert!(matches!(
+        rows.classify("world", disputed.clone(), Some(1)),
+        Outcome::Departs(_)
+    ));
+    for changed in [
+        capture.replace("96.015625\tborder", "95.875\tborder"),
+        capture.replace("minimum@96", "minimum@97"),
+    ] {
+        assert_eq!(
+            Departures::parse(&changed)
+                .unwrap()
+                .classify("world", disputed.clone(), Some(1)),
+            disputed
+        );
     }
 }
 
