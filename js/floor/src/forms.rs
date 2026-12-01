@@ -255,6 +255,11 @@ pub unsafe fn exec(
             *vm.regs.add(a) = out;
             pc.add(3)
         }
+        BigIntLiteral => {
+            let v = crate::bigints::literal(vm, vm.atom_values[y])?;
+            *vm.regs.add(a) = v;
+            pc.add(3)
+        }
         ArrayHole => {
             crate::helpers::array_hole(vm, a)?;
             pc.add(1)

@@ -849,7 +849,7 @@ unsafe fn string_call(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     if is_str(v) && kind_of(ptr(v)) == K_STR {
         return Ok(v);
     }
-    if is_str(v) {
+    if is_str(v) && kind_of(ptr(v)) == K_SYM {
         let description = *ptr(v).add(1);
         let mut text = b"Symbol(".to_vec();
         if is_str(description) && kind_of(ptr(description)) == K_STR {
@@ -868,7 +868,11 @@ unsafe fn number_call(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     if argc == 0 {
         return Ok(int(0));
     }
-    Ok(num(vm.to_number(arg(args, argc, 0))?))
+    let v = vm.primitive(arg(args, argc, 0), false)?;
+    if crate::bigints::is_big(v) {
+        return Ok(num(vm.big_number(v)?));
+    }
+    Ok(num(vm.to_number(v)?))
 }
 /// `Boolean(v)`.
 unsafe fn boolean_call(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
@@ -941,6 +945,10 @@ pub const TABLE: &[(Native, &str)] = &[
     (is_safe_integer, "Number.isSafeInteger"),
     (keys, "Object.keys"),
     (crate::helpers::bind, "function.bind"),
+    (crate::bigints::bigint_call, "BigInt"),
+    (crate::bigints::power, "\0power"),
+    (crate::bigints::to_string, "bigint.toString"),
+    (crate::bigints::value_of, "bigint.valueOf"),
     (crate::dates::set_full_year, "date.setFullYear"),
     (crate::dates::set_full_year, "date.setUTCFullYear"),
     (crate::dates::set_month, "date.setMonth"),

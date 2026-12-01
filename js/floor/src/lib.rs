@@ -2,6 +2,7 @@
 #![allow(clippy::missing_safety_doc)]
 pub mod arrays;
 pub mod asyncgen;
+pub mod bigints;
 pub mod builtins;
 pub mod carry;
 pub mod dates;

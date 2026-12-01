@@ -403,6 +403,7 @@ impl Vm {
                         let (y, z) = match op {
                             DeleteProp => (y, self.atom_of(constants[z as usize])),
                             ErrorConstructor => (self.atom_of(constants[y as usize]), z),
+                            BigIntLiteral => (self.atom_of(constants[y as usize]), z),
                             RegExpLiteral => (
                                 self.atom_of(constants[y as usize]),
                                 self.atom_of(constants[z as usize]),

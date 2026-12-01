@@ -131,13 +131,22 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
             // A record adds as its primitive; text is copied out before
             // the other operand's own conversion can move it.
             let x = vm.primitive(r!(b), false)?;
-            let left = if is_str(x) {
+            let left = if is_str(x) && !crate::bigints::is_big(x) {
                 Some(vm.to_text(x)?)
             } else {
                 None
             };
             let y = vm.primitive(r!(c), false)?;
-            r!(a) = if left.is_some() || is_str(y) {
+            let text = |v: V| is_str(v) && kind_of(ptr(v)) == K_STR;
+            if left.is_none()
+                && !text(y)
+                && (crate::bigints::is_big(x) || crate::bigints::is_big(y))
+            {
+                let v = vm.big_binary(Add, x, y)?;
+                *vm.regs.add(a) = v;
+                return Ok(pc.add(1));
+            }
+            r!(a) = if left.is_some() || text(y) {
                 let mut s = match left {
                     Some(s) => s,
                     None => vm.to_text(x)?,
@@ -148,6 +157,17 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
             } else {
                 dbl(vm.to_number(x)? + vm.to_number(y)?)
             };
+            pc.add(1)
+        }
+        Sub | Mul | Div | Mod | Increment | Decrement
+            if crate::bigints::is_big(r!(b)) || crate::bigints::is_big(r!(c)) =>
+        {
+            let (x, mut y) = (r!(b), r!(c));
+            if matches!(op, Increment | Decrement) && !crate::bigints::is_big(y) {
+                y = vm.big_from_number(to_f64(y))?;
+            }
+            let v = vm.big_binary(op, x, y)?;
+            *vm.regs.add(a) = v;
             pc.add(1)
         }
         Sub | Mul | Div | Mod | Increment | Decrement => {
@@ -161,12 +181,34 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
             });
             pc.add(1)
         }
+        Neg | BitNot if crate::bigints::is_big(r!(b)) => {
+            let zero = vm.big_from_number(0.0)?;
+            let x = *vm.regs.add(b);
+            let mut v = vm.big_binary(Sub, zero, x)?;
+            if op == BitNot {
+                let one = vm.big_from_number(1.0)?;
+                v = vm.big_binary(Sub, v, one)?;
+            }
+            *vm.regs.add(a) = v;
+            pc.add(1)
+        }
+        ToNumeric if crate::bigints::is_big(r!(b)) => {
+            r!(a) = r!(b);
+            pc.add(1)
+        }
         Neg => {
             r!(a) = dbl(-vm.to_number(r!(b))?);
             pc.add(1)
         }
         ToNumeric | ToNumber => {
             r!(a) = num(vm.to_number(r!(b))?);
+            pc.add(1)
+        }
+        BitAnd | BitOr | BitXor | Shl | Shr
+            if crate::bigints::is_big(r!(b)) || crate::bigints::is_big(r!(c)) =>
+        {
+            let v = vm.big_binary(op, r!(b), r!(c))?;
+            *vm.regs.add(a) = v;
             pc.add(1)
         }
         BitAnd | BitOr | BitXor | Shl | Shr | UShr => {
@@ -187,7 +229,9 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
         }
         Lt | Le | Gt | Ge => {
             let (x, y) = (r!(b), r!(c));
-            let ord = if is_str(x) && is_str(y) {
+            let ord = if crate::bigints::is_big(x) || crate::bigints::is_big(y) {
+                vm.big_order(x, y)?
+            } else if is_str(x) && is_str(y) {
                 vm.bytes(x).partial_cmp(vm.bytes(y))
             } else {
                 vm.to_number(x)?.partial_cmp(&vm.to_number(y)?)
@@ -347,9 +391,8 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
         Construct | Suspend | ArgumentCount | LazyArrayLen | EnsureArray | IsForwardingThunk
         | StrConcat | DefineField | PrivateField | PrivateGet | PrivateSet | PrivateHas
         | ObjectFromSpread | MaterializeIterator | TypedGlobal | RegExpGlobal
-        | NewModuleNamespace | ArrayHole | RegExpLiteral | DeleteProp | DeleteElem => {
-            return crate::forms::exec(vm, op, pc, a, b, c, y, z, d)
-        }
+        | NewModuleNamespace | ArrayHole | RegExpLiteral | DeleteProp | DeleteElem
+        | BigIntLiteral => return crate::forms::exec(vm, op, pc, a, b, c, y, z, d),
         _ => return native::rare(vm, op, pc, a, y, z, d),
     })
 }
@@ -369,6 +412,8 @@ impl Vm {
         } else if is_obj(v) {
             let p = self.primitive(v, false)?;
             return self.to_number(p);
+        } else if crate::bigints::is_big(v) {
+            return Err(self.type_error("a BigInt cannot become a number"));
         } else {
             return Err(self.type_error("a symbol has no number"));
         })
@@ -440,11 +485,23 @@ impl Vm {
             b"true".to_vec()
         } else if v == FALSE {
             b"false".to_vec()
+        } else if crate::bigints::is_big(v) {
+            self.big_text(v, 10)?
         } else {
             return Err(self.type_error("a symbol has no text"));
         })
     }
     pub unsafe fn loose_eq(&mut self, x: V, y: V) -> Run<bool> {
+        if crate::bigints::is_big(x) || crate::bigints::is_big(y) {
+            if crate::bigints::is_big(x) && crate::bigints::is_big(y) {
+                return Ok(self.strict_eq(x, y));
+            }
+            let other = if crate::bigints::is_big(x) { y } else { x };
+            if other == NULL || other == UNDEF || is_obj(other) {
+                return Ok(false);
+            }
+            return Ok(self.big_order(x, y)? == Some(std::cmp::Ordering::Equal));
+        }
         let nullish = |v: V| v == NULL || v == UNDEF;
         if nullish(x) || nullish(y) {
             return Ok(nullish(x) && nullish(y));
@@ -992,7 +1049,7 @@ impl Vm {
                 return Ok(Ok(f as usize));
             }
         }
-        if is_str(k) {
+        if is_str(k) && kind_of(ptr(k)) != K_BIG {
             if kind_of(ptr(k)) == K_STR {
                 let b = self.bytes(k);
                 if !b.is_empty()

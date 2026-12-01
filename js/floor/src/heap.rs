@@ -16,6 +16,8 @@ pub const K_SLOTS: u8 = 8;
 pub const K_STR: u8 = 9;
 pub const K_SYM: u8 = 10;
 pub const K_CELL: u8 = 11;
+/// A BigInt: its value tagged as text, its bytes the provider's encoding.
+pub const K_BIG: u8 = 12;
 pub const K_FWD: u8 = 15;
 
 /// Words between the two header words and the inline slots, by kind.
@@ -684,7 +686,11 @@ impl Vm {
             let f = f64::from_bits(v);
             f != 0. && !f.is_nan()
         } else if is_str(v) {
-            kind_of(ptr(v)) != K_STR || *ptr(v).add(1) != 0
+            match kind_of(ptr(v)) {
+                K_STR => *ptr(v).add(1) != 0,
+                K_BIG => !self.big_zero(v),
+                _ => true,
+            }
         } else {
             is_obj(v)
         }
@@ -698,6 +704,9 @@ impl Vm {
         }
         if is_str(a) && is_str(b) {
             let (p, q) = (ptr(a), ptr(b));
+            if kind_of(p) == K_BIG && kind_of(q) == K_BIG {
+                return self.bytes(a) == self.bytes(b);
+            }
             if kind_of(p) != K_STR || kind_of(q) != K_STR {
                 return false;
             }

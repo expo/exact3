@@ -348,7 +348,8 @@ pub unsafe fn step<const C: u32>(
             } else if is_obj(v) {
                 6 + (kind_of(ptr(v)).wrapping_sub(K_FUN) > 2) as usize
             } else if is_str(v) {
-                3 + (kind_of(ptr(v)) != K_STR) as usize
+                let k = kind_of(ptr(v));
+                3 + (k != K_STR) as usize + (k == K_BIG) as usize
             } else if v == UNDEF {
                 0
             } else if v == NULL {

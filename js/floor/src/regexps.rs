@@ -42,7 +42,7 @@ impl Budget for Units<'_> {
 }
 
 impl Vm {
-    unsafe fn failure(&mut self, f: Failure) -> V {
+    pub(crate) unsafe fn failure(&mut self, f: Failure) -> V {
         match f {
             Failure::Thrown(t) => self.type_error(&t.text),
             Failure::Limit(LimitKind::Fuel) => {

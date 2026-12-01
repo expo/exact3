@@ -164,7 +164,7 @@ impl Vm {
             let key = self.atom_values[atom as usize];
             if is_str(key) && kind_of(ptr(key)) == K_STR {
                 let name = String::from_utf8_lossy(self.bytes(key)).into_owned();
-                if name == "Reflect" || name == "Date" || name == "Proxy" || name == "BigInt" {
+                if matches!(name.as_str(), "Reflect" | "Date" | "Proxy" | "BigInt") {
                     return Ok(Some(self.core_global(name.as_bytes())));
                 }
                 if vm_global(&name) {
@@ -255,6 +255,9 @@ impl Vm {
                     None => [object, (u32::MAX, UNDEF), (u32::MAX, UNDEF)],
                 },
             };
+        } else if crate::bigints::is_big(recv) {
+            let named = self.atom(b"bigint") | NAMED;
+            groups = [(named, UNDEF), object, (u32::MAX, UNDEF)];
         } else if is_str(recv) && kind_of(ptr(recv)) == K_STR {
             groups = [(STRING, self.string_proto), object, (u32::MAX, UNDEF)];
         } else if is_num(recv) {

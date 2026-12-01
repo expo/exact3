@@ -18,7 +18,7 @@ unsafe fn size_of(p: *mut u64) -> usize {
     match kind_of(p) {
         K_FUN => FUN_UPVALUES + (*p >> 48) as usize,
         K_SLOTS => 2 + *p.add(1) as usize,
-        K_STR => 2 + (*p.add(1) as usize).div_ceil(8),
+        K_STR | K_BIG => 2 + (*p.add(1) as usize).div_ceil(8),
         K_SYM | K_CELL => 2,
         k => 2 + FIXED[k as usize] + (*p >> 48) as usize,
     }
@@ -26,7 +26,7 @@ unsafe fn size_of(p: *mut u64) -> usize {
 /// The words of a record that may hold values.
 unsafe fn values(p: *mut u64) -> std::ops::Range<usize> {
     match kind_of(p) {
-        K_STR => 0..0,
+        K_STR | K_BIG => 0..0,
         K_SLOTS => 2..2 + *p.add(1) as usize,
         _ => 1..size_of(p),
     }
