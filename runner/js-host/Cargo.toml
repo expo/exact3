@@ -17,6 +17,7 @@ exact-request-rule = { path = "../request-rule" }
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
 exact-js-authoring = { path = "../../js/bridge/build" }
+exact-kernel = { path = "../../kernel" }
 exact-js-bigint = { path = "../../js/builtins/bigint" }
 exact-js-bridge = { path = "../../js/bridge" }
 exact-js-platform = { path = "../../js/builtins/platform" }

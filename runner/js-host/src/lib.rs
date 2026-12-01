@@ -16,7 +16,7 @@ pub use turns::ModuleTurns;
 use exact_js_vm_api::platform::Operation;
 use exact_js_vm_api::{Completion, Host, HostArg, HostValue, RequestId};
 use exact_runner::request::{MODULE_BODY_BYTES, MODULE_FRAME_BYTES, MODULE_LINE_BYTES};
-use exact_runner::{Outcome, Request, SocketOp, JOURNAL_RING};
+use exact_runner::{ModuleIdentity, Outcome, Request, SocketOp, JOURNAL_RING};
 use std::collections::{BTreeMap, VecDeque};
 
 /// What the host hands the runner, in the order it made it.
@@ -24,13 +24,19 @@ use std::collections::{BTreeMap, VecDeque};
 pub enum Work {
     /// Run `request`; what comes back arrives under `token`
     /// ([`ModuleHost::arrived`]). The request carries `token` as its
-    /// [`Request::fetch`], so the runner cancels it by that ticket.
+    /// [`Request::fetch`] and a generation of its own as its
+    /// [`Request::module`], which the host retires to cancel it.
     Run { token: u64, request: Request },
     /// Stage `op` on the socket stream `token` opened.
     Send { token: u64, op: SocketOp },
-    /// Cancel `token`'s request as an app's abort cancels one
-    /// (`DataSource::take_aborted`): a cleared timer, a stream whose frame
-    /// was refused, a retired realm's work.
+    /// Cancel `token`'s request: a cleared timer, a stopped stream, a
+    /// retired realm's work. The host retired the request's own generation
+    /// as it made this, so at the runner's next `Runner::collect_aborts` the
+    /// runner answers the request refused, drops a continuation it keeps
+    /// back and has the host abort a stream's transport
+    /// (`Runner::take_explicit_aborts`), as it does for any request of a
+    /// retired module generation. An app's abort (`DataSource::take_aborted`)
+    /// names neither a continuation nor a stream.
     Cancel { token: u64 },
 }
 
@@ -130,6 +136,17 @@ struct Socket {
     frames: VecDeque<Frame>,
 }
 
+/// A request's own generation with the runner ([`Request::module`]): one a
+/// token, retired to cancel that request alone.
+#[derive(Clone, Default)]
+struct Run(ModuleIdentity);
+
+impl std::fmt::Debug for Run {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Run")
+    }
+}
+
 /// The host of one data module's realm.
 #[derive(Clone, Debug)]
 pub struct ModuleHost {
@@ -140,6 +157,8 @@ pub struct ModuleHost {
     taken: u64,
     tokens: u64,
     held: BTreeMap<u64, Held>,
+    /// Each token's generation with the runner, until its request ends.
+    runs: BTreeMap<u64, Run>,
     /// Each timer held with the runner, by its identity: its token.
     timers: BTreeMap<u64, u64>,
     sockets: BTreeMap<u64, Socket>,
@@ -163,6 +182,7 @@ impl ModuleHost {
             taken: 0,
             tokens: 0,
             held: BTreeMap::new(),
+            runs: BTreeMap::new(),
             timers: BTreeMap::new(),
             sockets: BTreeMap::new(),
             ready: BTreeMap::new(),
@@ -199,7 +219,7 @@ impl ModuleHost {
         match self.held.get(&token).cloned() {
             None => Err(format!("no request {token} is held")),
             Some(Held::Fetch(request)) => {
-                self.held.remove(&token);
+                self.settled(token);
                 let completion = self.reply(outcome);
                 self.complete(now, request, completion);
                 Ok(())
@@ -210,7 +230,7 @@ impl ModuleHost {
                 due,
                 order,
             }) => {
-                self.held.remove(&token);
+                self.settled(token);
                 self.timers.remove(&id);
                 let completion = match outcome {
                     Outcome::Failed { kind, message } => failed(kind, message),
@@ -263,8 +283,12 @@ impl ModuleHost {
         for token in std::mem::take(&mut self.held).into_keys() {
             if !unsent.contains(&token) {
                 self.work.push(Work::Cancel { token });
+                if let Some(run) = self.runs.get(&token) {
+                    run.0.retire("the module's realm retired".into());
+                }
             }
         }
+        self.runs.clear();
         self.timers.clear();
         self.sockets.clear();
         self.ready.clear();
@@ -287,6 +311,35 @@ impl ModuleHost {
         self.tokens += 1;
         self.held.insert(self.tokens, held);
         self.tokens
+    }
+
+    /// Hand the runner `request` under `token`, with the token's own
+    /// generation.
+    fn run(&mut self, token: u64, mut request: Request) {
+        let run = Run::default();
+        request.fetch = Some(token);
+        request.module = Some(run.0.instance());
+        self.runs.insert(token, run);
+        self.work.push(Work::Run { token, request });
+    }
+
+    /// `token`'s request ended with the runner: answered, due, or its
+    /// stream closed.
+    fn settled(&mut self, token: u64) {
+        self.held.remove(&token);
+        self.runs.remove(&token);
+    }
+
+    /// Cancel `token`'s request, for `why`: its generation is retired and
+    /// the runner told ([`Work::Cancel`]). One not yet handed out is
+    /// refused by the runner when it comes, as any request of a retired
+    /// generation is.
+    fn stop(&mut self, token: u64, why: String) {
+        self.held.remove(&token);
+        self.work.push(Work::Cancel { token });
+        if let Some(run) = self.runs.remove(&token) {
+            run.0.retire(why);
+        }
     }
 }
 

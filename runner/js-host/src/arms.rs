@@ -126,11 +126,7 @@ impl ModuleHost {
         out.body = body;
         out.grants = Some(line);
         let token = self.hold(Held::Fetch(request));
-        out.fetch = Some(token);
-        self.work.push(Work::Run {
-            token,
-            request: out,
-        });
+        self.run(token, out);
         Ok(())
     }
 
@@ -190,12 +186,8 @@ impl ModuleHost {
             order,
         });
         self.timers.insert(id, token);
-        let mut out = Request::continuation(token).due(due.max(0) as u64);
-        out.fetch = Some(token);
-        self.work.push(Work::Run {
-            token,
-            request: out,
-        });
+        let out = Request::continuation(token).due(due.max(0) as u64);
+        self.run(token, out);
         Ok(())
     }
 
@@ -204,8 +196,8 @@ impl ModuleHost {
     pub(super) fn cancel(&mut self, args: &[HostArg]) -> Result<HostValue, String> {
         let id = identity(args, "a timer")?;
         if let Some(token) = self.timers.remove(&id) {
-            if let Some(Held::Timer { request, .. }) = self.held.remove(&token) {
-                self.work.push(Work::Cancel { token });
+            if let Some(Held::Timer { request, .. }) = self.held.get(&token).cloned() {
+                self.stop(token, format!("timer {id} was cleared"));
                 self.complete(self.now, request, Completion::Ok(HostValue::Bool(false)));
             }
             return Ok(HostValue::Undefined);
@@ -235,7 +227,6 @@ impl ModuleHost {
         let mut out = Request::socket(&url);
         out.grants = Some(line);
         let token = self.hold(Held::Socket(id));
-        out.fetch = Some(token);
         let socket = Socket {
             token,
             open: Some(request),
@@ -244,10 +235,7 @@ impl ModuleHost {
             frames: VecDeque::new(),
         };
         self.sockets.insert(id, socket);
-        self.work.push(Work::Run {
-            token,
-            request: out,
-        });
+        self.run(token, out);
         Ok(())
     }
 
@@ -276,12 +264,20 @@ impl ModuleHost {
         let code = number(args, 1, "a close code")?;
         let reason = text(args, 2, "a close reason")?;
         let code = if code == NO_STATUS { 1000 } else { code as u16 };
-        let token = self.socket(args)?.1.token;
+        let (id, socket) = self.socket(args)?;
+        let (token, opening) = (socket.token, socket.open.is_some());
         if !self.held.contains_key(&token) {
             self.complete(self.now, request, Completion::Ok(HostValue::Undefined));
             return Ok(());
         }
         self.socket(args)?.1.close = Some(request);
+        if opening {
+            // No close frame can be sent on a stream that has not opened:
+            // it is stopped, and the open fails.
+            self.stop(token, format!("socket {id} was closed before it opened"));
+            self.ended(self.now, id, None);
+            return Ok(());
+        }
         let op = SocketOp::Close { code, reason };
         self.work.push(Work::Send { token, op });
         Ok(())
@@ -333,8 +329,8 @@ impl ModuleHost {
             };
             // Nothing more is taken from a stream whose frame was refused.
             let token = socket.token;
-            socket.frames.push_back(Frame::Refused(refusal));
-            self.work.push(Work::Cancel { token });
+            socket.frames.push_back(Frame::Refused(refusal.clone()));
+            self.stop(token, refusal);
             self.ended(now, id, None);
             return;
         }
@@ -364,7 +360,7 @@ impl ModuleHost {
         }
         socket.frames.push_back(Frame::End);
         done.extend(close.map(|close| (close, Completion::Ok(HostValue::Undefined))));
-        self.held.remove(&token);
+        self.settled(token);
         for (request, completion) in done {
             self.complete(now, request, completion);
         }

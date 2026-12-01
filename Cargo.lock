@@ -3145,6 +3145,7 @@ dependencies = [
  "exact-js-typed-arrays",
  "exact-js-vm",
  "exact-js-vm-api",
+ "exact-kernel",
  "exact-request-rule",
  "exact-runner",
  "serde",
