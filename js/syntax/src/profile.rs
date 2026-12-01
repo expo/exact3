@@ -70,11 +70,19 @@ fn property(n: &str, o: &Options) -> u32 {
         }
         // A member named `Intl` can read the global through a proxy or another receiver.
         "Intl" => Intl as u32,
-        // A body read as a stream or as bytes, or split in two, is read
-        // through the streams unit, whatever the receiver's type.
-        "body" | "bytes" | "arrayBuffer" | "clone" => Streams as u32 & o.platform_units,
+        // A body read as a stream or as bytes, or split in two, whatever
+        // the receiver's type: `bodies` settles what it links.
+        "body" | "bytes" | "arrayBuffer" | "clone" => (Bodies as u32 & o.platform_units) | READS,
+        // A listener is added to an event target, whatever the receiver's type.
+        "addEventListener" | "removeEventListener" | "dispatchEvent" => {
+            Events as u32 & o.platform_units
+        }
+        // A signal that aborts after a time is armed by the session's timers.
+        "timeout" if o.platform_units & Abort as u32 != 0 => Timers as u32 & o.platform_units,
         // A socket that takes binary frames receives each as an ArrayBuffer.
-        "binaryType" if o.platform_units & WebSocket as u32 != 0 => TypedArrays as u32,
+        "binaryType" if o.platform_units & WebSocket as u32 != 0 => {
+            TypedArrays as u32 | (SocketEvents as u32 & o.platform_units)
+        }
         "toLocaleString" | "toLocaleDateString" | "toLocaleTimeString" | "toLocaleLowerCase"
         | "toLocaleUpperCase" | "localeCompare"
             if o.declared_locales =>
@@ -82,6 +90,50 @@ fn property(n: &str, o: &Options) -> u32 {
             Intl as u32
         }
         _ => 0,
+    }
+}
+/// A mark, beside the units, that a body is read in a form of its own.
+const READS: u32 = 1 << 31;
+
+/// What a name for a body links. Only a program that names `fetch`,
+/// `Response`, `Headers` or `Request` holds a body, so in any other the
+/// name links nothing. In one that does, a member named `body`, `bytes`,
+/// `arrayBuffer` or `clone` links the unit that reads a body in every form
+/// and the streams it reads one through, and an option named `body` whose
+/// value is not text as written links that unit alone. A method called by a
+/// key the build cannot read counts as each of these members
+/// (`response[kind]()`), under the same bound.
+fn bodies(mut units: u32, o: &Options) -> u32 {
+    let reads = units & READS != 0;
+    units &= !READS;
+    // A socket that takes binary frames is one only where a socket is named.
+    if units & WebSocket as u32 == 0 {
+        units &= !(SocketEvents as u32);
+    }
+    if units & (Fetch as u32 | Request as u32) == 0 {
+        units & !(Bodies as u32)
+    } else if reads {
+        units | (Streams as u32 & o.platform_units)
+    } else {
+        units
+    }
+}
+
+/// A value that is text as it is written.
+fn textual(value: &Expression) -> bool {
+    match value.get_inner_expression() {
+        Expression::StringLiteral(_)
+        | Expression::TemplateLiteral(_)
+        | Expression::NullLiteral(_) => true,
+        Expression::CallExpression(call) => match call.callee.get_inner_expression() {
+            Expression::Identifier(name) => name.name == "String",
+            Expression::StaticMemberExpression(member) => {
+                member.property.name == "stringify"
+                    && matches!(&member.object, Expression::Identifier(name) if name.name == "JSON")
+            }
+            _ => false,
+        },
+        _ => false,
     }
 }
 fn property_escape(source: &str) -> bool {
@@ -379,6 +431,14 @@ pub(super) fn check(
                     None => {}
                 }
             }
+            // An option named `body` that can be bytes or a stream.
+            AstKind::ObjectProperty(p)
+                if !p.computed
+                    && p.key.static_name().as_deref() == Some("body")
+                    && !textual(&p.value) =>
+            {
+                units |= Bodies as u32 & o.platform_units;
+            }
             AstKind::RegExpLiteral(r) => {
                 units |= RegExp as u32;
                 if r.regex.flags.to_string().contains('u')
@@ -410,11 +470,6 @@ pub(super) fn check(
                 }
                 if n == "RegExp" {
                     units |= constructor_properties(span, s.nodes().ancestor_kinds(id));
-                }
-                // A program that makes a Response or a Request can read its
-                // body in a form other than the one it gave.
-                if matches!(n, "Response" | "Request") {
-                    units |= Streams as u32 & o.platform_units;
                 }
                 if n == "Atomics" {
                     refuse("e6.shared-memory", "Use realm-local storage", span);
@@ -488,7 +543,7 @@ pub(super) fn check(
         }
     }
     Analysis {
-        required_units: units,
+        required_units: bodies(units, o),
         eval_sites,
     }
 }

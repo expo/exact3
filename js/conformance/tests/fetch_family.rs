@@ -669,39 +669,62 @@ fn the_family_sends_every_operation_of_a_fetch_and_a_socket() {
 fn a_program_links_only_the_adapters_it_uses() {
     use BuiltinUnit::*;
     let manifest = manifest();
-    let family = Abort as u32 | Streams as u32 | Request as u32 | Fetch as u32 | WebSocket as u32;
+    let text = Fetch as u32 | FetchText as u32;
+    let bodies = Fetch as u32 | Bodies as u32;
+    let signals = Abort as u32 | Events as u32;
+    let listened = WebSocket as u32 | SocketEvents as u32 | Events as u32;
+    let family = text | bodies | signals | listened | Streams as u32 | Request as u32;
     for (body, links) in [
         ("return 1;", 0),
         ("return String(new URL('https://fixture.invalid/a').href.length);", 0),
+        // A member named for a body, in a program that holds none.
+        ("const held: any = {}; return String(held.body) + String(held.clone);", 0),
         (
             "fetch('https://fixture.invalid/a').then(reply => reply.text()); return 1;",
-            Fetch as u32,
+            text,
         ),
         (
             "fetch('https://fixture.invalid/a', {method: 'POST', body: 'x'}).then(reply => reply.json()); return 1;",
-            Fetch as u32,
+            text,
+        ),
+        (
+            "fetch('https://fixture.invalid/a', {method: 'POST', body: JSON.stringify([1])}); return 1;",
+            text,
+        ),
+        (
+            "const bytes = new Uint8Array(2); fetch('https://fixture.invalid/a', {method: 'POST', body: bytes}); return 1;",
+            bodies,
         ),
         (
             "fetch('https://fixture.invalid/a').then(reply => reply.body); return 1;",
-            Fetch as u32 | Streams as u32,
+            bodies | Streams as u32,
         ),
         (
             "fetch('https://fixture.invalid/a').then(reply => reply.arrayBuffer()); return 1;",
-            Fetch as u32 | Streams as u32,
+            bodies | Streams as u32,
         ),
         (
             "fetch('https://fixture.invalid/a', {signal: AbortSignal.timeout(5)}); return 1;",
-            Fetch as u32 | Abort as u32,
+            bodies | signals,
         ),
-        ("return String(new EventTarget() instanceof EventTarget);", Abort as u32),
+        ("return String(new EventTarget() instanceof EventTarget);", Events as u32),
+        ("return String(new AbortController().signal.aborted);", signals),
         ("return String(new ReadableStream().locked);", Streams as u32),
         (
             "return new Request('https://fixture.invalid/a').method;",
-            Request as u32 | Fetch as u32 | Abort as u32 | Streams as u32,
+            Request as u32 | bodies | signals,
         ),
         (
-            "return String(new WebSocket('wss://fixture.invalid/s').readyState);",
-            WebSocket as u32 | Abort as u32,
+            "const socket = new WebSocket('wss://fixture.invalid/s'); socket.onmessage = () => {}; return String(socket.readyState);",
+            WebSocket as u32,
+        ),
+        (
+            "const socket = new WebSocket('wss://fixture.invalid/s'); socket.addEventListener('open', () => {}); return '';",
+            listened,
+        ),
+        (
+            "const socket = new WebSocket('wss://fixture.invalid/s'); socket.binaryType = 'arraybuffer'; return '';",
+            listened,
         ),
     ] {
         let source = Source {

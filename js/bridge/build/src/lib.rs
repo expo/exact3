@@ -125,7 +125,9 @@ fn compile(
     let mut graph = modules::link(&entry.name, &entry.text, &options, &mut get)?;
     let mut installed = 0;
     loop {
-        let required = graph.program.analysis.required_units & platform::AUTHOR_UNITS;
+        // The units the program names, and the ones the build chooses for them.
+        let named = graph.program.analysis.required_units & platform::AUTHOR_UNITS;
+        let required = named | (platform::with_dependencies(named) & platform::CHOSEN);
         if required & !installed == 0 {
             break;
         }
@@ -149,6 +151,9 @@ fn compile(
         }
         graph = modules::link_with_prelude(&entry.name, &entry.text, &imports, &options, &mut get)?;
     }
+    // The artifact names the units the build chose for it beside the ones
+    // the program names.
+    graph.program.analysis.required_units |= installed & platform::CHOSEN;
     let embedded = |name: &str| graph.parts.iter().any(|p| p.name == name);
     let entries: Vec<_> = manifest
         .entries

@@ -30,15 +30,19 @@ pub const UNITS: &[Unit] = &[
     Unit::new(BuiltinUnit::Performance, include_str!("performance.mjs")),
     Unit::new(BuiltinUnit::Base64, include_str!("base64.mjs")),
     Unit::new(BuiltinUnit::Intervals, include_str!("intervals.mjs")),
+    Unit::new(BuiltinUnit::Events, include_str!("events.mjs")),
     Unit::new(BuiltinUnit::Abort, include_str!("abort.mjs")),
     Unit::new(BuiltinUnit::Streams, include_str!("streams.mjs")),
+    Unit::new(BuiltinUnit::Bodies, include_str!("bodies.mjs")),
     Unit::new(BuiltinUnit::Request, include_str!("request.mjs")),
     Unit::new(BuiltinUnit::Fetch, include_str!("fetch.mjs")),
+    Unit::new(BuiltinUnit::FetchText, include_str!("fetch-text.mjs")),
     Unit::new(BuiltinUnit::Url, include_str!("url.mjs")),
     Unit::new(BuiltinUnit::Console, include_str!("console.mjs")),
     Unit::new(BuiltinUnit::TextEncoding, include_str!("text-encoding.mjs")),
     Unit::new(BuiltinUnit::Timers, include_str!("timers.mjs")),
     Unit::new(BuiltinUnit::WebSocket, include_str!("socket.mjs")),
+    Unit::new(BuiltinUnit::SocketEvents, include_str!("socket-events.mjs")),
 ];
 
 /// The units `mask` names and the units they import.
@@ -63,7 +67,9 @@ mod tests {
             mask |= bit;
             assert!(modules.insert(unit.module));
             let selected: Vec<_> = selected(bit).map(|unit| unit.bit as u32).collect();
-            assert_eq!(selected.iter().fold(0, |a, b| a | b), bit | unit.requires);
+            let selected = selected.iter().fold(0, |a, b| a | b);
+            assert_eq!(selected, platform::with_dependencies(bit));
+            assert_eq!(selected & (bit | unit.requires), bit | unit.requires);
             for entry in unit.entries {
                 assert_eq!(entry.module, unit.module);
                 assert!(operations.insert(entry.operation));

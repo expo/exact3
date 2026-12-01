@@ -1,4 +1,4 @@
-import { requests, describe, used, stream, consume, clone } from "exact:fetch";
+import { requests, describe, used, stream, consume, clone } from "exact:bodies";
 import "exact:abort";
 
 const signals = globalThis[Symbol.for("exact:abort")];

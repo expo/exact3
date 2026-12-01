@@ -16,7 +16,11 @@ pub const AUTHOR_UNITS: u32 = UNITS
     | BuiltinUnit::Streams as u32
     | BuiltinUnit::Base64 as u32
     | BuiltinUnit::Performance as u32
-    | BuiltinUnit::Crypto as u32;
+    | BuiltinUnit::Crypto as u32
+    | BuiltinUnit::Events as u32
+    | BuiltinUnit::Bodies as u32
+    | BuiltinUnit::SocketEvents as u32
+    | BuiltinUnit::FetchText as u32;
 
 /// The module whose evaluation installs a platform unit's globals. An
 /// artifact that requires a unit embeds its module, or compilation refuses.
@@ -35,16 +39,19 @@ pub const fn module(unit: BuiltinUnit) -> &'static str {
         BuiltinUnit::Base64 => "exact:base64",
         BuiltinUnit::Crypto => "exact:crypto",
         BuiltinUnit::Performance => "exact:performance",
+        BuiltinUnit::Events => "exact:events",
+        BuiltinUnit::Bodies => "exact:bodies",
+        BuiltinUnit::SocketEvents => "exact:socket-events",
+        BuiltinUnit::FetchText => "exact:fetch-text",
         _ => "",
     }
 }
 
-/// Each platform unit with its module.
-pub const MODULES: [(BuiltinUnit, &str); 13] = [
+/// Each platform unit with its module, in the order a program's units are
+/// evaluated: a unit follows the units whose globals it reads as it starts.
+pub const MODULES: [(BuiltinUnit, &str); 17] = [
     (BuiltinUnit::Intervals, module(BuiltinUnit::Intervals)),
-    (BuiltinUnit::Abort, module(BuiltinUnit::Abort)),
     (BuiltinUnit::Streams, module(BuiltinUnit::Streams)),
-    (BuiltinUnit::Request, module(BuiltinUnit::Request)),
     (BuiltinUnit::Base64, module(BuiltinUnit::Base64)),
     (BuiltinUnit::Crypto, module(BuiltinUnit::Crypto)),
     (BuiltinUnit::Performance, module(BuiltinUnit::Performance)),
@@ -53,7 +60,13 @@ pub const MODULES: [(BuiltinUnit, &str); 13] = [
     (BuiltinUnit::Url, module(BuiltinUnit::Url)),
     (BuiltinUnit::TextEncoding, module(BuiltinUnit::TextEncoding)),
     (BuiltinUnit::Timers, module(BuiltinUnit::Timers)),
+    (BuiltinUnit::Events, module(BuiltinUnit::Events)),
+    (BuiltinUnit::Abort, module(BuiltinUnit::Abort)),
+    (BuiltinUnit::FetchText, module(BuiltinUnit::FetchText)),
+    (BuiltinUnit::Bodies, module(BuiltinUnit::Bodies)),
+    (BuiltinUnit::Request, module(BuiltinUnit::Request)),
     (BuiltinUnit::WebSocket, module(BuiltinUnit::WebSocket)),
+    (BuiltinUnit::SocketEvents, module(BuiltinUnit::SocketEvents)),
 ];
 
 pub fn unit_for_global(name: &str) -> u32 {
@@ -65,9 +78,8 @@ pub fn unit_for_global(name: &str) -> u32 {
         "setTimeout" | "clearTimeout" => BuiltinUnit::Timers,
         "WebSocket" => BuiltinUnit::WebSocket,
         "setInterval" | "clearInterval" => BuiltinUnit::Intervals,
-        "AbortController" | "AbortSignal" | "EventTarget" | "Event" | "DOMException" => {
-            BuiltinUnit::Abort
-        }
+        "AbortController" | "AbortSignal" => BuiltinUnit::Abort,
+        "EventTarget" | "Event" | "DOMException" => BuiltinUnit::Events,
         "Request" => BuiltinUnit::Request,
         "ReadableStream" => BuiltinUnit::Streams,
         "atob" | "btoa" => BuiltinUnit::Base64,
@@ -348,25 +360,71 @@ pub const fn entries(unit: BuiltinUnit) -> &'static [HostEntry<'static>] {
 /// Platform modules an adapter imports, with the modules those import.
 pub const fn requires(unit: BuiltinUnit) -> u32 {
     match unit {
-        BuiltinUnit::Intervals | BuiltinUnit::Abort => BuiltinUnit::Timers as u32,
-        BuiltinUnit::Fetch => BuiltinUnit::Url as u32,
+        BuiltinUnit::Intervals => BuiltinUnit::Timers as u32,
+        BuiltinUnit::Abort => BuiltinUnit::Events as u32,
+        BuiltinUnit::WebSocket => BuiltinUnit::Url as u32,
         BuiltinUnit::Streams => BuiltinUnit::TextEncoding as u32,
-        BuiltinUnit::WebSocket => {
-            BuiltinUnit::Url as u32 | BuiltinUnit::Abort as u32 | BuiltinUnit::Timers as u32
+        BuiltinUnit::FetchText | BuiltinUnit::Bodies => {
+            BuiltinUnit::Fetch as u32 | BuiltinUnit::Url as u32
+        }
+        BuiltinUnit::SocketEvents => {
+            BuiltinUnit::WebSocket as u32 | BuiltinUnit::Url as u32 | BuiltinUnit::Events as u32
         }
         BuiltinUnit::Request => {
-            BuiltinUnit::Fetch as u32
+            BuiltinUnit::Bodies as u32
+                | BuiltinUnit::Fetch as u32
                 | BuiltinUnit::Url as u32
                 | BuiltinUnit::Abort as u32
-                | BuiltinUnit::Timers as u32
+                | BuiltinUnit::Events as u32
         }
         _ => 0,
     }
 }
 
-pub fn with_dependencies(mask: u32) -> u32 {
-    MODULES
-        .iter()
-        .filter(|(unit, _)| mask & *unit as u32 != 0)
-        .fold(mask, |mask, (unit, _)| mask | requires(*unit))
+/// The units no program names, which the build chooses for it.
+pub const CHOSEN: u32 =
+    BuiltinUnit::FetchText as u32 | BuiltinUnit::Bodies as u32 | BuiltinUnit::SocketEvents as u32;
+
+/// The units a program links beside the ones it names. `exact:fetch` is the
+/// operations of a fetch and its headers; what fetches is one of two units
+/// over it. A program that links abort signals or streams can hand `fetch`
+/// a signal or a stream, and links `exact:bodies`, which sends and reads a
+/// body in every form. Any other links `exact:fetch-text`, a fetch that
+/// sends text and is read whole as text. `exact:socket` is a socket of text
+/// frames with handler attributes alone. A program that also links events
+/// can add a listener to one, and links `exact:socket-events`, whose
+/// `WebSocket` takes its place.
+const fn joined(mask: u32) -> u32 {
+    let more = BuiltinUnit::Abort as u32 | BuiltinUnit::Streams as u32;
+    let fetch = mask & BuiltinUnit::Fetch as u32 != 0;
+    let bodies = mask & BuiltinUnit::Bodies as u32 != 0 || fetch && mask & more != 0;
+    let sockets =
+        mask & BuiltinUnit::WebSocket as u32 != 0 && mask & BuiltinUnit::Events as u32 != 0;
+    mask | if bodies {
+        BuiltinUnit::Bodies as u32
+    } else if fetch {
+        BuiltinUnit::FetchText as u32
+    } else {
+        0
+    } | if sockets {
+        BuiltinUnit::SocketEvents as u32
+    } else {
+        0
+    }
+}
+
+/// `mask` with the units its units import and the units the build chooses.
+pub fn with_dependencies(mut mask: u32) -> u32 {
+    loop {
+        let next = joined(
+            MODULES
+                .iter()
+                .filter(|(unit, _)| mask & *unit as u32 != 0)
+                .fold(mask, |mask, (unit, _)| mask | requires(*unit)),
+        );
+        if next == mask {
+            return mask;
+        }
+        mask = next;
+    }
 }

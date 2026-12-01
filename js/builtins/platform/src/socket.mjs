@@ -1,218 +1,159 @@
 import { URL } from "exact:url";
-import { DOMException, Event, EventTarget, attribute } from "exact:abort";
 
 function open(id, url) {}
 function send(id, message) {}
 function close(id, code, reason) {}
 function receive(id) {}
 
-// apply(f, receiver, list) as Reflect.apply, bound before application code runs.
-const apply = Function.prototype.call.bind(Function.prototype.apply);
-const then = Promise.prototype.then;
-const tag = Function.prototype.call.bind(Object.prototype.toString);
+// This module is a socket of text frames with its four handler attributes.
+// A socket that is an event target, with listeners and events of their own
+// classes, and that takes and sends binary frames, is exact:socket-events,
+// whose WebSocket stands in this one's place where a program links it.
+const STATES = { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 };
 let next = 0;
 
-class MessageEvent extends Event {
-    #data;
-    constructor(type, init = undefined) {
-        super(type, init);
-        this.#data = init?.data ?? null;
-    }
-    get data() { return this.#data; }
-    get origin() { return ""; }
-    get lastEventId() { return ""; }
-    get source() { return null; }
-    get ports() { return []; }
+// A refusal under the name its DOMException has.
+function fault(name, message) {
+    const error = new Error(message);
+    error.name = name;
+    return error;
 }
 
-class CloseEvent extends Event {
-    #code;
-    #reason;
-    #clean;
-    constructor(type, init = undefined) {
-        super(type, init);
-        this.#code = Number(init?.code ?? 0);
-        this.#reason = String(init?.reason ?? "");
-        this.#clean = Boolean(init?.wasClean);
-    }
-    get code() { return this.#code; }
-    get reason() { return this.#reason; }
-    get wasClean() { return this.#clean; }
+// Surfaces from a later job of the same turn, as the turn's own failure.
+function report(error) {
+    queueMicrotask(() => { throw error; });
 }
 
-class ErrorEvent extends Event {
-    #error;
-    #message;
-    constructor(type, init = undefined) {
-        super(type, init);
-        this.#error = init?.error;
-        this.#message = String(init?.message ?? "");
+// A record of an event's fields, to the handler of its type. A handler's
+// exception does not stop the socket.
+function emit(socket, type, event) {
+    const handler = socket["on" + type];
+    if (typeof handler !== "function") return;
+    event.type = type;
+    event.target = socket;
+    try {
+        handler.call(socket, event);
+    } catch (error) {
+        report(error);
     }
-    get error() { return this.#error; }
-    get message() { return this.#message; }
-    get filename() { return ""; }
-    get lineno() { return 0; }
-    get colno() { return 0; }
 }
 
-// The length of a reason as UTF-8: a close frame holds at most 123 bytes of it.
-function length(text) {
-    let bytes = 0;
-    for (const point of text) {
-        const code = point.codePointAt(0);
-        bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-    }
-    return bytes;
+// A connection that was not made, or was lost: an error, then an unclean close.
+function fail(socket, error) {
+    emit(socket, "error", { error, message: String(error) });
+    emit(socket, "close", { code: 1006, reason: "", wasClean: false });
 }
 
-class WebSocket extends EventTarget {
-    static CONNECTING = 0;
-    static OPEN = 1;
-    static CLOSING = 2;
-    static CLOSED = 3;
+class WebSocket {
     #id;
-    #url;
     #state = 0;
-    #binary = "blob";
 
-    constructor(url, protocols = []) {
-        super();
+    constructor(url, protocols) {
         let parsed;
         try {
             parsed = new URL(String(url));
-        } catch {
-            throw new DOMException("expected a ws: or wss: url", "SyntaxError");
+            parsed.protocol = parsed.protocol.replace("http", "ws");
+        } catch {}
+        if (parsed?.protocol !== "ws:" && parsed?.protocol !== "wss:") throw fault("SyntaxError", "expected a ws: or wss: url");
+        if (parsed.hash) throw fault("SyntaxError", "hash");
+        if (protocols !== undefined && String(protocols) !== "") {
+            throw new TypeError("WebSocket subprotocols are not offered");
         }
-        if (parsed.protocol === "http:") parsed.protocol = "ws:";
-        if (parsed.protocol === "https:") parsed.protocol = "wss:";
-        if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
-            throw new DOMException("expected a ws: or wss: url", "SyntaxError");
-        }
-        if (parsed.hash) throw new DOMException("hash", "SyntaxError");
-        if (typeof protocols === "string" || Array.from(protocols).length) {
-            throw new TypeError("WebSocket subprotocols are not offered: name the protocol in the URL");
-        }
-        this.#url = parsed.href;
+        this.url = parsed.href;
         if (next === Number.MAX_SAFE_INTEGER) throw new RangeError("Socket identities exhausted");
         this.#id = next + 1;
-        const pending = open(this.#id, this.#url);
+        const pending = open(this.#id, this.url);
         next = this.#id;
-        apply(then, pending, [answer => {
-            // An attempt the program abandoned is answered with null, and
-            // is closed by then. Null for any other is no connection.
-            if (this.#state !== 0) return;
-            if (answer === null) return this.#fail(new TypeError("The host opened no connection"));
-            this.#state = 1;
-            this.#listen();
-            this.dispatchEvent(new Event("open"));
-        }, error => {
-            if (this.#state !== 0) return;
-            this.#fail(error);
-        }]);
+        this.#run(pending, null);
     }
 
-    // A connection that was not made: an error, then an unclean close.
-    #fail(error) {
-        this.#state = 3;
-        this.dispatchEvent(new ErrorEvent("error", { error, message: String(error) }));
-        this.dispatchEvent(new CloseEvent("close", { code: 1006, reason: "", wasClean: false }));
-    }
-
+    // The life of a connection, from its open; and the end of one, from
+    // the program's own close, which has finished when the host says so.
     // One receive is outstanding while the socket is open or closing: the
     // host completes it with the next frame the server sent, with the
     // server's close, or with null once the program's own close has finished.
-    #listen() {
-        apply(then, receive(this.#id), [frame => {
-            if (this.#state === 3) return;
-            if (typeof frame !== "string" && tag(frame) !== "[object ArrayBuffer]") {
+    async #run(pending, closed) {
+        try {
+            // An attempt the program abandoned is answered with null, and
+            // is closed by then. Null for any other is no connection.
+            const answer = await pending;
+            if (closed !== null) {
+                if (this.#state === 3) return;
+                this.#state = 3;
+                return emit(this, "close", closed);
+            }
+            if (this.#state !== 0) return;
+            if (answer === null) throw new TypeError("The host opened no connection");
+            this.#state = 1;
+            emit(this, "open", {});
+            for (;;) {
+                const data = await receive(this.#id);
+                if (this.#state === 3) return;
+                if (typeof data === "string") {
+                    // A frame that arrives after the program began to close is dropped.
+                    if (this.#state === 1) emit(this, "message", { data });
+                    continue;
+                }
                 // Null once the program's own close has finished: its
                 // completion says so. The server's close is a record of
-                // code and reason. Anything else is a connection lost.
-                if (frame === null && this.#state === 2) return;
-                if (frame !== null && typeof frame === "object" && typeof frame.code === "number") {
+                // code and reason.
+                if (data === null && this.#state === 2) return;
+                if (typeof data?.code === "number") {
                     this.#state = 3;
-                    this.dispatchEvent(new CloseEvent("close", { code: frame.code, reason: frame.reason, wasClean: true }));
-                    return;
+                    return emit(this, "close", { code: data.code, reason: data.reason, wasClean: true });
                 }
-                if (frame !== null) close(this.#id, 1002, "");
-                return this.#fail(new TypeError("The host answered a receive with no frame"));
-            }
-            // A frame that arrives after the program began to close is dropped.
-            if (this.#state === 1) {
-                if (typeof frame !== "string" && this.#binary !== "arraybuffer") {
-                    // Refused by name as the turn's own failure, in a
-                    // later job: the socket goes on listening.
-                    queueMicrotask(() => {
-                        throw new TypeError('A binary frame is delivered as an ArrayBuffer: set binaryType = "arraybuffer" before it arrives');
-                    });
-                } else {
-                    this.dispatchEvent(new MessageEvent("message", { data: frame }));
+                // A binary frame is refused by name, and the socket goes
+                // on listening. Anything else is a connection lost.
+                if (data?.byteLength === undefined) {
+                    if (data !== null) close(this.#id, 1002, "");
+                    throw new TypeError("The host sent no frame");
                 }
+                if (this.#state === 1) report(new TypeError('A binary frame: set binaryType = "arraybuffer" to take one'));
             }
-            this.#listen();
-        }, error => {
+        } catch (error) {
             if (this.#state === 3) return;
-            this.#fail(error);
-        }]);
+            this.#state = 3;
+            fail(this, error);
+        }
     }
 
-    get url() { return this.#url; }
     get readyState() { return this.#state; }
-    get bufferedAmount() { return 0; }
-    get protocol() { return ""; }
-    get extensions() { return ""; }
-    get binaryType() { return this.#binary; }
-    set binaryType(value) { if (value === "blob" || value === "arraybuffer") this.#binary = value; }
-    get onopen() { return attribute(this, "open"); }
-    set onopen(value) { attribute(this, "open", value ?? null); }
-    get onmessage() { return attribute(this, "message"); }
-    set onmessage(value) { attribute(this, "message", value ?? null); }
-    get onerror() { return attribute(this, "error"); }
-    set onerror(value) { attribute(this, "error", value ?? null); }
-    get onclose() { return attribute(this, "close"); }
-    set onclose(value) { attribute(this, "close", value ?? null); }
 
     send(message) {
-        if (arguments.length === 0) throw new TypeError("WebSocket.send takes a message");
-        if (this.#state === 0) throw new DOMException("Sent before connected.", "InvalidStateError");
+        if (this.#state === 0) throw fault("InvalidStateError", "Sent before connected.");
         if (this.#state !== 1) return;
-        const name = typeof message === "object" && message !== null ? tag(message) : "";
-        // Bytes are lent to the host: a whole buffer as it is, a view's part as a copy.
-        if (name === "[object ArrayBuffer]") send(this.#id, message);
-        else if (name === "[object DataView]" || name.endsWith("Array]")) {
-            const whole = message.byteOffset === 0 && message.byteLength === message.buffer.byteLength;
-            send(this.#id, whole ? message.buffer : message.buffer.slice(message.byteOffset, message.byteOffset + message.byteLength));
-        } else send(this.#id, String(message));
+        if (typeof message === "object" && message !== null) throw new TypeError("A frame that is not text needs exact:socket-events: name binaryType or a listener to link it");
+        send(this.#id, String(message));
     }
 
     close(code = undefined, reason = undefined) {
         if (code !== undefined) {
             code = Number(code);
-            if (code !== 1000 && !(code >= 3000 && code <= 4999)) throw new DOMException("invalid code", "InvalidAccessError");
+            if (code !== 1000 && !(code >= 3000 && code <= 4999)) throw fault("InvalidAccessError", "invalid code");
         }
         const text = reason === undefined ? "" : String(reason);
-        const bytes = length(text);
-        if (bytes > 123) throw new DOMException(`Reason must be less than 123 bytes; received ${bytes}`, "SyntaxError");
+        // The reason as UTF-8: a close frame holds at most 123 bytes of it.
+        const bytes = encodeURIComponent(text).replace(/%../g, "x").length;
+        if (bytes > 123) throw fault("SyntaxError", `Reason must be less than 123 bytes; received ${bytes}`);
         if (this.#state >= 2) return;
         const status = code === undefined ? 1005 : code;
-        const connecting = this.#state === 0;
         const pending = close(this.#id, status, text);
-        if (connecting) {
-            // The attempt is abandoned: the host answers nobody for it.
-            this.#fail(new DOMException("WebSocket was closed before the connection was established", "AbortError"));
-            return;
+        // An attempt is abandoned: the host answers nobody for it.
+        if (this.#state === 0) {
+            this.#state = 3;
+            return fail(this, fault("AbortError", "WebSocket was closed before the connection was established"));
         }
         this.#state = 2;
-        apply(then, pending, [() => {
-            if (this.#state === 3) return;
-            this.#state = 3;
-            this.dispatchEvent(new CloseEvent("close", { code: status, reason: text, wasClean: true }));
-        }, error => {
-            if (this.#state === 3) return;
-            this.#fail(error);
-        }]);
+        this.#run(pending, { code: status, reason: text, wasClean: true });
     }
-    get [Symbol.toStringTag]() { return "WebSocket"; }
 }
 
+// The states by name, and each attribute as it is before a program sets it.
+Object.assign(WebSocket, STATES);
+Object.assign(WebSocket.prototype, {
+    onopen: null, onmessage: null, onclose: null, onerror: null, bufferedAmount: 0, protocol: "", extensions: "",
+});
+
 globalThis.WebSocket = WebSocket;
+
+export { open, send, close, receive };

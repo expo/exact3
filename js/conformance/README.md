@@ -66,7 +66,11 @@ script, its log and what it sent the host to `traces/family.jsonl`.
 `tests/fetch_family.rs` builds each program through the bridge, runs it
 against the same script, and holds it to the log and the host record, live
 and from a fork and a restore at every turn boundary. The differences that
-are intended are named there. Record again with `node js/conformance/family.mjs`.
+are intended are named there. Each program links the adapters its own text
+names, so the family runs both fetches (the text path, and the one that
+holds a body in every form) and both sockets (the one of handler
+attributes, and the one that is an event target). Record again with
+`node js/conformance/family.mjs`.
 
 `tests/family/hostile.rs` draws 704 more programs that no reference
 records: their host completes each operation with any value, fails a write,

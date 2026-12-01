@@ -208,6 +208,10 @@ pub enum BuiltinUnit {
     Performance = 1 << 20,
     Crypto = 1 << 21,
     Streams = 1 << 22,
+    Events = 1 << 23,
+    Bodies = 1 << 24,
+    SocketEvents = 1 << 25,
+    FetchText = 1 << 26,
 }
 pub trait JsRealm: Sized {
     type VerifiedBytecode;

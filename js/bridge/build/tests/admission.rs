@@ -103,10 +103,12 @@ fn seeded_request_and_abort_build_and_what_is_not_offered_is_refused_by_name() {
     }
 }
 
-/// The names that link the streams unit, and the seeds beside them that
-/// must not: a body named as an option, and any of them without the grant.
+/// The names that link the unit that holds a body in every form, and the
+/// streams it is read through; and the seeds beside them that must not: a
+/// body named as text, any of them in a program that fetches nothing, and
+/// any of them without the grant.
 #[test]
-fn seeded_only_a_body_read_as_a_stream_or_as_bytes_links_the_streams_unit() {
+fn seeded_only_a_body_read_or_sent_in_a_form_of_its_own_links_the_units_that_hold_one() {
     use exact_js_syntax::{analyze, Mode, Options};
     let granted = Options {
         platform_units: platform::AUTHOR_UNITS,
@@ -118,51 +120,87 @@ fn seeded_only_a_body_read_as_a_stream_or_as_bytes_links_the_streams_unit() {
             .required_units
     };
     let streams = BuiltinUnit::Streams as u32;
+    let bodies = BuiltinUnit::Bodies as u32;
     for (source, links) in [
         (
             "export async function f(u) { return (await fetch(u)).text(); }",
-            false,
+            0,
         ),
         (
             "export async function f(u) { return (await fetch(u)).json(); }",
-            false,
+            0,
         ),
         (
             "export function f(u) { return fetch(u, {method: 'POST', body: 'x'}); }",
-            false,
+            0,
+        ),
+        (
+            "export function f(u, x) { return fetch(u, {method: 'POST', body: JSON.stringify(x)}); }",
+            0,
         ),
         (
             "export function f(u) { return new Headers({a: 'b'}).get('a'); }",
-            false,
+            0,
+        ),
+        ("export function f() { return new Response('x'); }", 0),
+        ("export function f(u) { return new Request(u); }", 0),
+        // A body named in a program that fetches nothing.
+        ("export function f(held) { return held.body; }", 0),
+        ("export function f(held, how) { return held[how](); }", 0),
+        ("export function f(bytes) { return {body: bytes}; }", 0),
+        (
+            "export function f(u, bytes) { return fetch(u, {method: 'POST', body: bytes}); }",
+            bodies,
         ),
         (
             "export async function f(u) { return (await fetch(u)).body; }",
-            true,
+            bodies | streams,
         ),
         (
             "export async function f(u) { return (await fetch(u)).bytes(); }",
-            true,
+            bodies | streams,
         ),
         (
             "export async function f(u) { return (await fetch(u)).arrayBuffer(); }",
-            true,
+            bodies | streams,
         ),
         (
             "export async function f(u) { return (await fetch(u)).clone(); }",
-            true,
+            bodies | streams,
         ),
         (
             "export async function f(u) { const {body} = await fetch(u); return body; }",
-            true,
+            bodies | streams,
         ),
-        ("export function f(r, how) { return r[how](); }", true),
-        ("export function f() { return new Response('x'); }", true),
-        ("export function f(u) { return new Request(u); }", true),
-        ("export function f() { return new ReadableStream(); }", true),
+        (
+            "export async function f(u, how) { return (await fetch(u))[how](); }",
+            bodies | streams,
+        ),
+        ("export function f() { return new ReadableStream(); }", streams),
     ] {
-        assert_eq!(units(source, &granted) & streams != 0, links, "{source}");
-        assert_eq!(units(source, &Options::default()) & streams, 0, "{source}");
+        let both = bodies | streams;
+        assert_eq!(units(source, &granted) & both, links, "{source}");
+        assert_eq!(units(source, &Options::default()) & both, 0, "{source}");
+        assert_eq!(units(source, &granted) >> 31, 0, "{source}");
     }
+    // A listener links events, and a timed signal the timers that arm it.
+    let events = BuiltinUnit::Events as u32;
+    let timers = BuiltinUnit::Timers as u32;
+    let source = "export function f(target) { target.addEventListener('x', () => {}); }";
+    assert_ne!(units(source, &granted) & events, 0);
+    assert_eq!(units(source, &Options::default()) & events, 0);
+    let source = "export function f() { return AbortSignal.timeout(5); }";
+    assert_ne!(units(source, &granted) & timers, 0);
+    let source = "export function f() { return AbortSignal.abort(); }";
+    assert_eq!(units(source, &granted) & (timers | events), 0);
+    // A socket told to take binary frames is the one that takes them.
+    let sockets = BuiltinUnit::SocketEvents as u32;
+    let source = "export function f(u) { new WebSocket(u).binaryType = 'arraybuffer'; }";
+    assert_ne!(units(source, &granted) & sockets, 0);
+    let source = "export function f(u) { new WebSocket(u).onmessage = null; }";
+    assert_eq!(units(source, &granted) & sockets, 0);
+    let source = "export function f(held) { held.binaryType = 'arraybuffer'; }";
+    assert_eq!(units(source, &granted) & sockets, 0);
     // A socket told to take binary frames links the buffers they arrive in.
     let typed = BuiltinUnit::TypedArrays as u32;
     let source = "export function f(socket) { socket.binaryType = 'arraybuffer'; }";
