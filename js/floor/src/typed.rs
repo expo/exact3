@@ -1,0 +1,476 @@
+//! Typed arrays, the floor's own: an `ArrayBuffer` holds its bytes in a
+//! record the collector copies without reading (a string's kind), and a
+//! view is a flagged record holding its buffer, offset, length and element
+//! type. Elements are read and written where an indexed access has missed
+//! the array fast path, so arrays and ordinary records never test for them.
+use crate::heap::*;
+use crate::value::*;
+
+type Run<T> = Result<T, V>;
+
+/// The flag of a buffer or a view: never a proxy's.
+pub const F_TYPED: u64 = F_CTOR;
+
+const NAMES: [&[u8]; 9] = [
+    b"Int8Array",
+    b"Uint8Array",
+    b"Uint8ClampedArray",
+    b"Int16Array",
+    b"Uint16Array",
+    b"Int32Array",
+    b"Uint32Array",
+    b"Float32Array",
+    b"Float64Array",
+];
+const WIDTH: [usize; 9] = [1, 1, 1, 2, 2, 4, 4, 4, 8];
+
+unsafe fn arg(args: *mut V, argc: usize, i: usize) -> V {
+    if i < argc {
+        *args.add(i)
+    } else {
+        UNDEF
+    }
+}
+pub fn type_of(name: &[u8]) -> Option<usize> {
+    NAMES.iter().position(|n| *n == name)
+}
+
+/// A view's parts: buffer, byte offset, length in elements, type.
+#[derive(Clone, Copy)]
+pub struct View {
+    pub buffer: V,
+    pub offset: usize,
+    pub length: usize,
+    pub kind: usize,
+}
+
+impl Vm {
+    unsafe fn hidden_of(&mut self, o: V, name: &[u8]) -> Option<V> {
+        let atom = self.atom(name);
+        self.own(o, atom).map(|(s, _, _)| *s)
+    }
+    pub unsafe fn buffer_bytes(&mut self, buffer: V) -> Option<(*mut u8, usize)> {
+        let bytes = self.hidden_of(buffer, b"\0bufferBytes")?;
+        Some((ptr(bytes).add(2) as *mut u8, *ptr(bytes).add(1) as usize))
+    }
+    pub unsafe fn is_buffer(&mut self, v: V) -> bool {
+        is_kind(v, K_OBJ) && *ptr(v) & (F_TYPED << 40) != 0 && self.buffer_bytes(v).is_some()
+    }
+    /// The view's parts, when `v` is a typed array.
+    pub unsafe fn view(&mut self, v: V) -> Option<View> {
+        if !is_kind(v, K_OBJ) || *ptr(v) & (F_TYPED << 40) == 0 {
+            return None;
+        }
+        let buffer = self.hidden_of(v, b"\0viewBuffer")?;
+        let offset = as_int(self.hidden_of(v, b"\0viewOffset")?) as usize;
+        let length = as_int(self.hidden_of(v, b"\0viewLength")?) as usize;
+        let kind = as_int(self.hidden_of(v, b"\0viewType")?) as usize;
+        Some(View {
+            buffer,
+            offset,
+            length,
+            kind,
+        })
+    }
+    /// A new buffer of `n` zero bytes.
+    pub unsafe fn new_buffer(&mut self, n: usize) -> Run<V> {
+        if n > 1 << 30 {
+            return Err(self.leaves_out("a buffer of more than 2^30 bytes is left out"));
+        }
+        self.make_room(48 + n / 8)?;
+        let proto = self.collection_proto(b"ArrayBuffer");
+        let shape = self.root_shape(proto, K_OBJ, 2);
+        let o = self.new_object(shape);
+        self.scratch.push(o);
+        let bytes = self.new_string(&vec![0u8; n]);
+        let o = self.scratch.pop().unwrap();
+        let atom = self.atom(b"\0bufferBytes");
+        self.add(o, atom, A_HIDDEN, bytes);
+        *ptr(o) |= F_TYPED << 40;
+        Ok(o)
+    }
+    /// A view of type `kind` on `buffer`.
+    pub unsafe fn new_view(
+        &mut self,
+        kind: usize,
+        buffer: V,
+        offset: usize,
+        length: usize,
+    ) -> Run<V> {
+        self.scratch.push(buffer);
+        let made = self.make_room(48);
+        let buffer = self.scratch.pop().unwrap();
+        made?;
+        self.scratch.push(buffer);
+        let proto = self.collection_proto(NAMES[kind]);
+        let shape = self.root_shape(proto, K_OBJ, 4);
+        let o = self.new_object(shape);
+        let buffer = self.scratch.pop().unwrap();
+        for (name, v) in [
+            (&b"\0viewBuffer"[..], buffer),
+            (b"\0viewOffset", int(offset as i32)),
+            (b"\0viewLength", int(length as i32)),
+            (b"\0viewType", int(kind as i32)),
+        ] {
+            let atom = self.atom(name);
+            self.add(o, atom, A_HIDDEN, v);
+        }
+        *ptr(o) |= F_TYPED << 40;
+        Ok(o)
+    }
+    pub unsafe fn view_get(&mut self, v: View, i: usize) -> V {
+        if i >= v.length {
+            return UNDEF;
+        }
+        let (base, _) = self.buffer_bytes(v.buffer).unwrap();
+        let at = base.add(v.offset + i * WIDTH[v.kind]);
+        let mut b = [0u8; 8];
+        std::ptr::copy_nonoverlapping(at, b.as_mut_ptr(), WIDTH[v.kind]);
+        match v.kind {
+            0 => int(b[0] as i8 as i32),
+            1 | 2 => int(b[0] as i32),
+            3 => int(i16::from_le_bytes([b[0], b[1]]) as i32),
+            4 => int(u16::from_le_bytes([b[0], b[1]]) as i32),
+            5 => int(i32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+            6 => num(u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64),
+            7 => num(f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64),
+            _ => num(f64::from_le_bytes(b)),
+        }
+    }
+    pub unsafe fn view_set(&mut self, v: View, i: usize, x: V) -> Run<()> {
+        let n = self.to_number(x)?;
+        if i >= v.length {
+            return Ok(());
+        }
+        let int_of = |n: f64| -> i64 {
+            if n.is_finite() {
+                (n.trunc() % 4294967296.0) as i64
+            } else {
+                0
+            }
+        };
+        let bytes: Vec<u8> = match v.kind {
+            0 | 1 => vec![int_of(n) as u8],
+            2 => {
+                let c = if n.is_nan() { 0.0 } else { n.clamp(0.0, 255.0) };
+                let r = c.round();
+                let r = if (c - c.floor() - 0.5).abs() < f64::EPSILON && r % 2.0 != 0.0 {
+                    r - 1.0
+                } else {
+                    r
+                };
+                vec![r as u8]
+            }
+            3 | 4 => (int_of(n) as u16).to_le_bytes().to_vec(),
+            5 | 6 => (int_of(n) as u32).to_le_bytes().to_vec(),
+            7 => (n as f32).to_le_bytes().to_vec(),
+            _ => n.to_le_bytes().to_vec(),
+        };
+        let (base, _) = self.buffer_bytes(v.buffer).unwrap();
+        let at = base.add(v.offset + i * WIDTH[v.kind]);
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), at, bytes.len());
+        Ok(())
+    }
+}
+
+/// `new ArrayBuffer(length)`.
+pub unsafe fn construct_buffer(vm: &mut Vm, args: *mut V, argc: usize) -> Run<V> {
+    let n = vm.to_number(arg(args, argc, 0))?;
+    let n = if n.is_nan() { 0.0 } else { n.trunc() };
+    if n < 0.0 {
+        return Err(vm.type_error("RangeError: an invalid array buffer length"));
+    }
+    vm.new_buffer(n as usize)
+}
+/// `new <Type>Array(length | array | typed array | iterable | buffer, ...)`.
+pub unsafe fn construct_view(vm: &mut Vm, kind: usize, args: *mut V, argc: usize) -> Run<V> {
+    let first = arg(args, argc, 0);
+    let width = WIDTH[kind];
+    if vm.is_buffer(first) {
+        let (_, size) = vm.buffer_bytes(first).unwrap();
+        let offset = match arg(args, argc, 1) {
+            UNDEF => 0.0,
+            o => vm.to_number(o)?.trunc(),
+        };
+        if offset < 0.0 || offset as usize % width != 0 || offset as usize > size {
+            return Err(vm.type_error("RangeError: an invalid typed array offset"));
+        }
+        let offset = offset as usize;
+        let length = match arg(args, argc, 2) {
+            UNDEF => {
+                if (size - offset) % width != 0 {
+                    return Err(vm.type_error("RangeError: an invalid typed array length"));
+                }
+                (size - offset) / width
+            }
+            l => {
+                let l = vm.to_number(l)?.trunc();
+                if l < 0.0 || offset + l as usize * width > size {
+                    return Err(vm.type_error("RangeError: an invalid typed array length"));
+                }
+                l as usize
+            }
+        };
+        return vm.new_view(kind, *args, offset, length);
+    }
+    if !is_obj(first) {
+        let n = match first {
+            UNDEF => 0.0,
+            v => vm.to_number(v)?,
+        };
+        let n = if n.is_nan() { 0.0 } else { n.trunc() };
+        if n < 0.0 {
+            return Err(vm.type_error("RangeError: an invalid typed array length"));
+        }
+        let buffer = vm.new_buffer(n as usize * width)?;
+        return vm.new_view(kind, buffer, 0, n as usize);
+    }
+    // From an array-like or iterable: its items converted.
+    let items = if let Some(v) = vm.view(first) {
+        (0..v.length).map(|i| vm.view_get(v, i)).collect::<Vec<_>>()
+    } else {
+        crate::reflect::iterate_all(vm, first)?
+    };
+    let at = vm.scratch.len();
+    vm.scratch.extend_from_slice(&items);
+    let made = vm.new_buffer(items.len() * width);
+    let out = made.and_then(|buffer| vm.new_view(kind, buffer, 0, items.len()));
+    let out = out.and_then(|view| {
+        let v = vm.view(view).unwrap();
+        for i in 0..items.len() {
+            vm.view_set(v, i, vm.scratch[at + i])?;
+        }
+        Ok(view)
+    });
+    vm.scratch.truncate(at);
+    out
+}
+/// The accessors of a view or a buffer, read off the record.
+pub unsafe fn typed_member(vm: &mut Vm, o: V, atom: u32) -> Run<Option<V>> {
+    let name = vm.atom_values[atom as usize];
+    if !(is_str(name) && kind_of(ptr(name)) == K_STR) {
+        return Ok(None);
+    }
+    let name = vm.bytes(name).to_vec();
+    if let Some(v) = vm.view(o) {
+        return Ok(match name.as_slice() {
+            b"length" => Some(int(v.length as i32)),
+            b"byteLength" => Some(int((v.length * WIDTH[v.kind]) as i32)),
+            b"byteOffset" => Some(int(v.offset as i32)),
+            b"buffer" => Some(v.buffer),
+            b"BYTES_PER_ELEMENT" => Some(int(WIDTH[v.kind] as i32)),
+            _ => None,
+        });
+    }
+    if vm.is_buffer(o) {
+        let (_, size) = vm.buffer_bytes(o).unwrap();
+        return Ok(match name.as_slice() {
+            b"byteLength" => Some(int(size as i32)),
+            b"detached" | b"resizable" => Some(FALSE),
+            b"maxByteLength" => Some(int(size as i32)),
+            _ => None,
+        });
+    }
+    Ok(None)
+}
+unsafe fn this_view(vm: &mut Vm, this: V, what: &str) -> Run<View> {
+    match vm.view(this) {
+        Some(v) => Ok(v),
+        None => Err(vm.type_error(&format!("{what} of a value that is not a typed array"))),
+    }
+}
+fn bound(n: f64, len: usize) -> usize {
+    let n = if n.is_nan() { 0.0 } else { n.trunc() };
+    if n < 0.0 {
+        (len as f64 + n).max(0.0) as usize
+    } else {
+        n.min(len as f64) as usize
+    }
+}
+/// `ta.set(source, offset)`.
+pub unsafe fn set(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let v = this_view(vm, this, "set")?;
+    let offset = match arg(args, argc, 1) {
+        UNDEF => 0.0,
+        o => vm.to_number(o)?.trunc(),
+    };
+    let source = arg(args, argc, 0);
+    let items = if let Some(s) = vm.view(source) {
+        (0..s.length).map(|i| vm.view_get(s, i)).collect::<Vec<_>>()
+    } else if is_kind(source, K_ARR) {
+        (0..vm.array_len(source))
+            .map(|i| vm.array_get(source, i))
+            .map(|x| if x == HOLE { UNDEF } else { x })
+            .collect()
+    } else {
+        return Err(vm.leaves_out("set from a value that is not an array is left out"));
+    };
+    if offset < 0.0 || offset as usize + items.len() > v.length {
+        return Err(vm.type_error("RangeError: a typed array set out of range"));
+    }
+    for (i, x) in items.into_iter().enumerate() {
+        let v = vm.view(this).unwrap();
+        vm.view_set(v, offset as usize + i, x)?;
+    }
+    Ok(UNDEF)
+}
+/// `ta.subarray(begin, end)`: a view on the same buffer.
+pub unsafe fn subarray(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let v = this_view(vm, this, "subarray")?;
+    let b = bound(
+        match arg(args, argc, 0) {
+            UNDEF => 0.0,
+            x => vm.to_number(x)?,
+        },
+        v.length,
+    );
+    let e = bound(
+        match arg(args, argc, 1) {
+            UNDEF => v.length as f64,
+            x => vm.to_number(x)?,
+        },
+        v.length,
+    );
+    let v = vm.view(this).unwrap();
+    vm.new_view(
+        v.kind,
+        v.buffer,
+        v.offset + b * WIDTH[v.kind],
+        e.saturating_sub(b),
+    )
+}
+/// `ta.slice(begin, end)`: a copy.
+pub unsafe fn slice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let v = this_view(vm, this, "slice")?;
+    let b = bound(
+        match arg(args, argc, 0) {
+            UNDEF => 0.0,
+            x => vm.to_number(x)?,
+        },
+        v.length,
+    );
+    let e = bound(
+        match arg(args, argc, 1) {
+            UNDEF => v.length as f64,
+            x => vm.to_number(x)?,
+        },
+        v.length,
+    );
+    let n = e.saturating_sub(b);
+    let at = vm.scratch.len();
+    vm.scratch.push(this);
+    let buffer = vm.new_buffer(n * WIDTH[v.kind]);
+    let out = buffer.and_then(|buffer| vm.new_view(v.kind, buffer, 0, n));
+    let out = out.map(|copy| {
+        let src = vm.view(vm.scratch[at]).unwrap();
+        let dst = vm.view(copy).unwrap();
+        let (s, _) = vm.buffer_bytes(src.buffer).unwrap();
+        let (d, _) = vm.buffer_bytes(dst.buffer).unwrap();
+        std::ptr::copy(s.add(src.offset + b * WIDTH[v.kind]), d, n * WIDTH[v.kind]);
+        copy
+    });
+    vm.scratch.truncate(at);
+    out
+}
+/// `ta.fill(value, begin, end)`.
+pub unsafe fn fill(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let v = this_view(vm, this, "fill")?;
+    let x = num(vm.to_number(arg(args, argc, 0))?);
+    let b = bound(
+        match arg(args, argc, 1) {
+            UNDEF => 0.0,
+            x => vm.to_number(x)?,
+        },
+        v.length,
+    );
+    let e = bound(
+        match arg(args, argc, 2) {
+            UNDEF => v.length as f64,
+            x => vm.to_number(x)?,
+        },
+        v.length,
+    );
+    let v = vm.view(this).unwrap();
+    for i in b..e {
+        vm.view_set(v, i, x)?;
+    }
+    Ok(this)
+}
+/// `ta.at(i)`, `indexOf`, `includes` and `join`, over the elements.
+pub unsafe fn at(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let v = this_view(vm, this, "at")?;
+    let n = vm.to_number(arg(args, argc, 0))?;
+    let n = if n.is_nan() { 0.0 } else { n.trunc() };
+    let i = if n < 0.0 { v.length as f64 + n } else { n };
+    if i < 0.0 || i >= v.length as f64 {
+        return Ok(UNDEF);
+    }
+    Ok(vm.view_get(v, i as usize))
+}
+pub unsafe fn index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let v = this_view(vm, this, "indexOf")?;
+    let x = arg(args, argc, 0);
+    for i in 0..v.length {
+        let e = vm.view_get(v, i);
+        if vm.strict_eq(e, x) || (is_num(x) && is_num(e) && to_f64(x) == to_f64(e)) {
+            return Ok(int(i as i32));
+        }
+    }
+    Ok(int(-1))
+}
+pub unsafe fn includes(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let i = index_of(vm, this, args, argc)?;
+    Ok(boolean(i != int(-1)))
+}
+pub unsafe fn join(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let v = this_view(vm, this, "join")?;
+    let sep = match arg(args, argc, 0) {
+        UNDEF => b",".to_vec(),
+        s => vm.to_text(s)?,
+    };
+    let mut out = vec![];
+    for i in 0..v.length {
+        if i > 0 {
+            out.extend_from_slice(&sep);
+        }
+        let x = vm.view_get(v, i);
+        out.extend(vm.to_text(x)?);
+    }
+    vm.make_room(4 + out.len() / 8)?;
+    Ok(vm.new_string(&out))
+}
+/// `ArrayBuffer.isView(v)`.
+pub unsafe fn is_view(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    Ok(boolean(vm.view(arg(args, argc, 0)).is_some()))
+}
+/// `buffer.slice(begin, end)`.
+pub unsafe fn buffer_slice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let Some((_, size)) = vm.is_buffer(this).then(|| vm.buffer_bytes(this).unwrap()) else {
+        return Err(vm.type_error("slice of a value that is not an array buffer"));
+    };
+    let b = bound(
+        match arg(args, argc, 0) {
+            UNDEF => 0.0,
+            x => vm.to_number(x)?,
+        },
+        size,
+    );
+    let e = bound(
+        match arg(args, argc, 1) {
+            UNDEF => size as f64,
+            x => vm.to_number(x)?,
+        },
+        size,
+    );
+    let n = e.saturating_sub(b);
+    let at = vm.scratch.len();
+    vm.scratch.push(this);
+    let out = vm.new_buffer(n).map(|copy| {
+        let (s, _) = vm.buffer_bytes(vm.scratch[at]).unwrap();
+        let (d, _) = vm.buffer_bytes(copy).unwrap();
+        std::ptr::copy(s.add(b), d, n);
+        copy
+    });
+    vm.scratch.truncate(at);
+    out
+}

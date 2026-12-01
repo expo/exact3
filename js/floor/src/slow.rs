@@ -969,12 +969,28 @@ impl Vm {
                 }
                 if is_str(o) && kind_of(ptr(o)) == K_STR {
                     let b = self.bytes(o);
-                    return Ok(if i < b.len() {
-                        let one = [b[i]];
-                        self.new_string(&one)
-                    } else {
-                        UNDEF
-                    });
+                    if b.is_ascii() {
+                        return Ok(if i < b.len() {
+                            let one = [b[i]];
+                            self.new_string(&one)
+                        } else {
+                            UNDEF
+                        });
+                    }
+                    // Indices count UTF-16 code units.
+                    let units = self.units(o);
+                    return match units.get(i) {
+                        Some(&u) => match String::from_utf16(&[u]) {
+                            Ok(s) => Ok(self.new_string(s.as_bytes())),
+                            Err(_) => {
+                                Err(self.leaves_out("a lone surrogate in a string is left out"))
+                            }
+                        },
+                        None => Ok(UNDEF),
+                    };
+                }
+                if let Some(v) = self.view(o) {
+                    return Ok(self.view_get(v, i));
                 }
                 let atom = self.atom(i.to_string().as_bytes());
                 self.get(o, atom)
@@ -1001,6 +1017,9 @@ impl Vm {
                 Ok(())
             }
             Ok(i) => {
+                if let Some(view) = self.view(o) {
+                    return self.view_set(view, i, v);
+                }
                 let atom = self.atom(i.to_string().as_bytes());
                 self.set_site(std::ptr::null_mut(), o, atom, v)
             }

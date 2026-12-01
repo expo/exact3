@@ -504,6 +504,16 @@ impl Vm {
             b"Promise",
             b"RegExp",
             b"Date",
+            b"ArrayBuffer",
+            b"Int8Array",
+            b"Uint8Array",
+            b"Uint8ClampedArray",
+            b"Int16Array",
+            b"Uint16Array",
+            b"Int32Array",
+            b"Uint32Array",
+            b"Float32Array",
+            b"Float64Array",
         ] {
             let mut key = b"%".to_vec();
             key.extend_from_slice(name);
@@ -521,6 +531,8 @@ impl Vm {
                         b"Promise" => b"promise",
                         b"RegExp" => b"regexp",
                         b"Date" => b"date",
+                        b"ArrayBuffer" => b"arrayBuffer",
+                        n if crate::typed::type_of(n).is_some() => b"typed-array",
                         _ => b"weakSet",
                     });
                 }
@@ -529,4 +541,18 @@ impl Vm {
         }
         None
     }
+}
+
+/// `Object(v)` called: a record is itself; `undefined` and `null` make an
+/// empty record; a primitive's wrapper is left out.
+pub unsafe fn object_call(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let v = arg(args, argc, 0);
+    if is_obj(v) {
+        return Ok(v);
+    }
+    if v == UNDEF || v == NULL {
+        vm.make_room(16)?;
+        return Ok(vm.plain());
+    }
+    Err(vm.leaves_out("a primitive's wrapper record is left out"))
 }

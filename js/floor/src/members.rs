@@ -47,6 +47,9 @@ impl Vm {
                 b"String" => self.string_proto,
                 n @ (b"Map" | b"Set" | b"WeakMap" | b"WeakSet" | b"Promise" | b"RegExp"
                 | b"Date") => self.collection_proto(n),
+                n if n == b"ArrayBuffer" || crate::typed::type_of(n).is_some() => {
+                    self.collection_proto(n)
+                }
                 n if crate::objects::ERRORS.contains(&String::from_utf8_lossy(n).as_ref()) => {
                     self.error_proto(n)
                 }
@@ -189,6 +192,11 @@ impl Vm {
         let mut groups: [(u32, V); 3] = [(u32::MAX, UNDEF); 3];
         let mut lacking = false;
         let object = (OBJECT, self.object_proto);
+        if is_kind(recv, K_OBJ) && *ptr(recv) & (crate::typed::F_TYPED << 40) != 0 {
+            if let Some(v) = crate::typed::typed_member(self, recv, atom)? {
+                return Ok(Some(v));
+            }
+        }
         if self.is_regexp(recv) {
             if let Some(v) = crate::regexps::regexp_member(self, recv, atom)? {
                 return Ok(Some(v));

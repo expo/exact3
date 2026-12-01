@@ -21,6 +21,7 @@ pub mod reflect;
 pub mod regexps;
 pub mod slow;
 pub mod strings;
+pub mod typed;
 pub mod value;
 
 use heap::{Status, Vm};

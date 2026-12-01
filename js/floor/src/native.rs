@@ -357,6 +357,16 @@ pub(crate) unsafe fn construct(
                 *dst = m;
                 return Ok(ret);
             }
+            if name == "ArrayBuffer" {
+                let n = argc.saturating_sub(2);
+                *dst = crate::typed::construct_buffer(vm, args.add(2), n)?;
+                return Ok(ret);
+            }
+            if let Some(kind) = crate::typed::type_of(name.as_bytes()) {
+                let n = argc.saturating_sub(2);
+                *dst = crate::typed::construct_view(vm, kind, args.add(2), n)?;
+                return Ok(ret);
+            }
             if name == "Proxy" {
                 let n = argc.saturating_sub(2);
                 *dst = crate::proxies::construct_proxy(vm, args.add(2), n)?;
@@ -1038,11 +1048,6 @@ pub unsafe fn spread_into(vm: &mut Vm, a: usize, y: usize) -> Run<()> {
                     continue;
                 }
                 return Err(vm.leaves_out("spreading an accessor is left out"));
-            }
-            if is_str(vm.atom_values[k as usize])
-                && kind_of(ptr(vm.atom_values[k as usize])) != K_STR
-            {
-                return Err(vm.leaves_out("spreading a symbol key is left out"));
             }
             vm.make_room(64)?;
             let v = *vm.slot(ptr(r!(y)), i as u32);
