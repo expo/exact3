@@ -191,22 +191,45 @@ impl Vm {
         obj(b)
     }
     /// Runs the queued jobs in order until none is left.
+    /// Runs the queued jobs in order. A job that throws where no promise
+    /// takes the throw ends the drain with it, as `js/vm`'s does; a
+    /// microtask's throw is reported once the queue is empty, the first.
     pub unsafe fn drain(&mut self) -> Run<()> {
         let mut i = 0;
+        let first = self.scratch.len();
+        let mut failed = false;
         while i < self.jobs.len() {
             let job = self.jobs[i];
             i += 1;
             let at = self.scratch.len();
             self.scratch.push(job);
+            let task = as_int(*ptr(job).add(2)) > 1;
             let out = self.run_job(at);
             self.scratch.truncate(at);
-            out?;
+            match out {
+                Err(e) if task && self.status == Status::Running => {
+                    if !failed {
+                        failed = true;
+                        self.scratch.push(e);
+                    }
+                }
+                Err(e) => {
+                    self.scratch.truncate(first);
+                    return Err(e);
+                }
+                Ok(()) => {}
+            }
             if i > 4096 && i * 2 > self.jobs.len() {
                 self.jobs.drain(..i);
                 i = 0;
             }
         }
         self.jobs.clear();
+        if failed {
+            let e = self.scratch[first];
+            self.scratch.truncate(first);
+            return Err(e);
+        }
         Ok(())
     }
     unsafe fn run_job(&mut self, at: usize) -> Run<()> {
@@ -258,7 +281,6 @@ impl Vm {
                     Err(e) if self.status == Status::Running && derived != UNDEF => {
                         self.settle(derived, REJECTED, e)
                     }
-                    Err(_) if self.status == Status::Running => Ok(()),
                     Err(e) => Err(e),
                 }
             }
@@ -283,10 +305,7 @@ impl Vm {
             }
             _ => {
                 let f = field(self, 1);
-                match self.call(f, UNDEF, &[]) {
-                    Err(e) if self.status != Status::Running => Err(e),
-                    _ => Ok(()),
-                }
+                self.call(f, UNDEF, &[]).map(|_| ())
             }
         }
     }

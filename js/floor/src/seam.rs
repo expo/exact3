@@ -240,6 +240,11 @@ impl Vm {
         match (out, self.status) {
             (_, Status::LeftOut) => Err((Status::LeftOut, self.left_out.clone())),
             (Ok(()), _) => Ok(()),
+            (Err(e), Status::Running | Status::Thrown) => {
+                self.status = Status::Thrown;
+                self.thrown = e;
+                Err((Status::Thrown, self.describe_thrown(e)))
+            }
             (Err(_), s) => Err((s, String::new())),
         }
     }

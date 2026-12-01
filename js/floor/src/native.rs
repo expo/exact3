@@ -1199,9 +1199,17 @@ impl Vm {
             self.status = Status::Running;
             let drained = self.drain();
             let answer = self.scratch.pop().unwrap();
-            if drained.is_ok() || self.status == Status::Running {
-                *self.result = answer;
-                self.status = Status::Done;
+            match drained {
+                Ok(()) => {
+                    *self.result = answer;
+                    self.status = Status::Done;
+                }
+                // A job's throw is the call's failure.
+                Err(e) if self.status == Status::Running => {
+                    self.status = Status::Thrown;
+                    self.thrown = e;
+                }
+                Err(_) => {}
             }
         }
         match self.status {

@@ -160,6 +160,29 @@ pub unsafe fn await_helper(
     argc: usize,
     ret: *mut u64,
 ) -> Run<*mut u64> {
+    if (*vm.fp).ret_pc == vm.gen_fix {
+        let g = (*vm.fp.sub(1)).closure;
+        if let Some(p) = vm.async_promise(g) {
+            // An async function on the helper protocol (a module's body
+            // with top-level await): it suspends answering its promise, and
+            // resumes when the awaited value settles.
+            let at = vm.scratch.len();
+            vm.scratch.extend_from_slice(&[g, p]);
+            let out = (|| -> Run<()> {
+                let q = vm.promise_of(arg(args, argc, 0))?;
+                vm.react(q, UNDEF, UNDEF, UNDEF, vm.scratch[at])
+            })();
+            let p = vm.scratch[at + 1];
+            vm.scratch.truncate(at);
+            out?;
+            let at = vm.scratch.len();
+            vm.scratch.extend_from_slice(&[p, TRUE]);
+            let from = vm.scratch.as_mut_ptr().add(at);
+            let next = crate::generator::suspend(vm, dst, None, from, 2, ret);
+            vm.scratch.truncate(at);
+            return next;
+        }
+    }
     if (*vm.fp).ret_pc != vm.gen_fix || !vm.is_async_gen((*vm.fp.sub(1)).closure) {
         return Err(vm.leaves_out("an await outside an async generator's frame is left out"));
     }
