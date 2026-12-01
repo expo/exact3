@@ -173,7 +173,7 @@ impl Vm {
             }
             return Ok(None);
         }
-        if is_kind(recv, K_OBJ) {
+        if is_kind(recv, K_OBJ) && *ptr(recv) & (F_NAMESPACE << 40) != 0 {
             let ns = self.atom(b"\0namespace");
             if let Some((slot, _, _)) = self.own(recv, ns) {
                 // A module namespace: the export's live global.
@@ -197,7 +197,12 @@ impl Vm {
                 return Ok(Some(v));
             }
         }
-        if self.is_regexp(recv) {
+        let group = if is_obj(recv) && matches!(kind_of(ptr(recv)), K_OBJ | K_MAP) {
+            self.collection_group(recv)
+        } else {
+            None
+        };
+        if group == Some(b"regexp") && self.is_regexp(recv) {
             if let Some(v) = crate::regexps::regexp_member(self, recv, atom)? {
                 return Ok(Some(v));
             }
@@ -229,14 +234,14 @@ impl Vm {
                 K_FUN | K_BOUND => [(FUNCTION, self.function_proto), object, (u32::MAX, UNDEF)],
                 K_ARR => [(ARRAY, self.array_proto), object, (u32::MAX, UNDEF)],
                 K_GEN => [(GENERATOR, self.generator_proto), object, (u32::MAX, UNDEF)],
-                K_MAP => match self.collection_group(recv) {
+                K_MAP => match group {
                     Some(group) => {
                         let named = self.atom(group) | NAMED;
                         [(named, UNDEF), object, (u32::MAX, UNDEF)]
                     }
                     None => [object, (u32::MAX, UNDEF), (u32::MAX, UNDEF)],
                 },
-                _ => match self.collection_group(recv) {
+                _ => match group {
                     Some(group) => {
                         let named = self.atom(group) | NAMED;
                         [(named, UNDEF), object, (u32::MAX, UNDEF)]

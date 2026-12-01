@@ -263,6 +263,7 @@ pub unsafe fn exec(
             let pairs = vm.scratch.pop().unwrap();
             let atom = vm.atom(b"\0namespace");
             vm.add(o, atom, A_HIDDEN, pairs);
+            *ptr(o) |= F_NAMESPACE << 40;
             *vm.regs.add(a) = o;
             pc.add(3)
         }

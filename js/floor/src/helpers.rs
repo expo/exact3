@@ -496,56 +496,35 @@ impl Vm {
         };
         let shape = self.root_shape(parent, K_OBJ, 4);
         let o = self.new_object(shape);
+        *ptr(o) |= F_REALM << 40;
         self.error_protos.push((atom, o));
         o
     }
     /// The group a collection's methods are found in: the name of the
     /// class whose prototype is on its chain.
     pub unsafe fn collection_group(&mut self, recv: V) -> Option<&'static [u8]> {
-        for name in [
-            &b"Map"[..],
-            b"Set",
-            b"WeakMap",
-            b"WeakSet",
-            b"Promise",
-            b"RegExp",
-            b"Date",
-            b"ArrayBuffer",
-            b"TypedArray",
-            b"Int8Array",
-            b"Uint8Array",
-            b"Uint8ClampedArray",
-            b"Int16Array",
-            b"Uint16Array",
-            b"Int32Array",
-            b"Uint32Array",
-            b"Float32Array",
-            b"Float64Array",
-        ] {
-            let mut key = b"%".to_vec();
-            key.extend_from_slice(name);
-            let atom = self.atom(&key);
-            let Some(&(_, proto)) = self.error_protos.iter().find(|e| e.0 == atom) else {
-                continue;
-            };
-            let mut o = self.proto_of(recv);
-            while is_obj(o) {
-                if o == proto {
-                    return Some(match name {
-                        b"Map" => b"map",
-                        b"Set" => b"set",
-                        b"WeakMap" => b"weakMap",
-                        b"Promise" => b"promise",
-                        b"RegExp" => b"regexp",
-                        b"Date" => b"date",
-                        b"ArrayBuffer" => b"arrayBuffer",
-                        b"TypedArray" => b"typed-array",
-                        n if crate::typed::type_of(n).is_some() => b"typed-array",
-                        _ => b"weakSet",
-                    });
-                }
-                o = self.proto_of(o);
+        // Only the realm's class prototypes carry the flag, so a plain
+        // record's chain costs a test a step.
+        let mut o = self.proto_of(recv);
+        while is_obj(o) {
+            if *ptr(o) & (F_REALM << 40) != 0 {
+                let atom = self.error_protos.iter().find(|e| e.1 == o)?.0;
+                let name = self.bytes(self.atom_values[atom as usize]).to_vec();
+                return Some(match &name[1..] {
+                    b"Map" => b"map",
+                    b"Set" => b"set",
+                    b"WeakMap" => b"weakMap",
+                    b"WeakSet" => b"weakSet",
+                    b"Promise" => b"promise",
+                    b"RegExp" => b"regexp",
+                    b"Date" => b"date",
+                    b"ArrayBuffer" => b"arrayBuffer",
+                    b"TypedArray" => b"typed-array",
+                    n if crate::typed::type_of(n).is_some() => b"typed-array",
+                    _ => return None,
+                });
             }
+            o = self.proto_of(o);
         }
         None
     }

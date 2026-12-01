@@ -29,6 +29,10 @@ pub const F_INTERNED: u64 = 32;
 pub const F_DERIVED: u64 = 64;
 /// A generator that an async function's frame became.
 pub const F_ASYNC: u64 = 128;
+/// A plain record that is one of the realm's class prototypes.
+pub const F_REALM: u64 = F_INTERNED;
+/// A plain record that is a module namespace.
+pub const F_NAMESPACE: u64 = F_DERIVED;
 
 pub const A_ACCESSOR: u8 = 1;
 pub const A_READONLY: u8 = 2;
