@@ -324,6 +324,28 @@ pub(crate) unsafe fn construct(
         }
         target = vm.proto_of(target);
     }
+    if is_kind(target, K_BOUND) {
+        // A bound function constructs its target with the bound arguments
+        // first; a new target that was the bound function is its target.
+        let p = ptr(target);
+        let (inner, extra) = (*p.add(2), *p.add(4));
+        if !crate::reflect::is_constructor(vm, inner) {
+            return Err(vm.type_error("the value is not a constructor"));
+        }
+        let new_target = match arg(args, argc, 1) {
+            t if t == target => inner,
+            t => t,
+        };
+        let mut all = vec![inner, new_target];
+        if extra != UNDEF {
+            for i in 0..vm.array_len(extra) {
+                all.push(vm.array_get(extra, i));
+            }
+        }
+        all.extend_from_slice(std::slice::from_raw_parts(args.add(2), argc.saturating_sub(2)));
+        *dst = vm.construct_nested(&all)?;
+        return Ok(ret);
+    }
     if !is_kind(target, K_FUN) || *ptr(target) & (F_CTOR << 40) == 0 {
         if is_kind(target, K_NATIVE) && as_int(*ptr(target).add(2)) as usize == N_ERROR {
             // An error class: an object under the new target's prototype

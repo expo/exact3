@@ -370,6 +370,18 @@ pub unsafe fn define_property(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> R
         return Err(vm.type_error("defineProperty of a value that is not an object"));
     }
     let atom = key_atom(vm, arg(args, argc, 1))?;
+    {
+        let o = arg(args, argc, 0);
+        let key = vm.atom_values[atom as usize];
+        let index = is_str(key) && kind_of(ptr(key)) == K_STR && {
+            let text = vm.bytes(key);
+            !text.is_empty() && text.iter().all(u8::is_ascii_digit)
+        };
+        if index && (o == vm.array_proto || o == vm.object_proto) {
+            // An array's hole reads no element of its prototypes.
+            return Err(vm.leaves_out("an element on Array.prototype or Object.prototype is left out"));
+        }
+    }
     vm.shaped_for(arg(args, argc, 0), Some(atom), "defineProperty")?;
     if is_kind(arg(args, argc, 0), K_ARR) {
         return define_on_array(vm, args, argc, atom);

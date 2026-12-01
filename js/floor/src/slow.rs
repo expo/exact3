@@ -817,6 +817,10 @@ impl Vm {
     /// runs the construction to its end.
     pub unsafe fn construct_nested(&mut self, args: &[V]) -> Run<V> {
         let at = self.scratch.len();
+        // The construction reads its arguments through a pointer into the
+        // scratch roots: room is reserved so the pushes a construction
+        // makes do not move them.
+        self.scratch.reserve(args.len() + 1024);
         self.scratch.extend_from_slice(args);
         let from = self.scratch.as_mut_ptr().add(at);
         let saved = (self.pc, *self.result);
@@ -1308,6 +1312,10 @@ impl Vm {
             Ok(i) => {
                 if let Some(view) = self.view(o) {
                     return self.view_set(view, i, v);
+                }
+                if o == self.array_proto || o == self.object_proto {
+                    // An array's hole reads no element of its prototypes.
+                    return Err(self.leaves_out("an element on Array.prototype or Object.prototype is left out"));
                 }
                 let atom = self.atom(i.to_string().as_bytes());
                 self.set_site(std::ptr::null_mut(), o, atom, v)
