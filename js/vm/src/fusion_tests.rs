@@ -69,7 +69,7 @@ function cells(n) {
     const twice = () => c + c;
     const bump = () => { c = c + 1; return c; };
     let s = 0;
-    for (let i = 0; i < n; i++) s += bump() + twice();
+    for (let i = 0;; i++) { if (i >= n) break; s += bump() + twice(); }
     return s;
 }
 function captured(p) {
@@ -202,7 +202,7 @@ fn a_fused_word_is_its_instructions_at_every_fuel_cut() {
         .collect();
     assert!(
         missing.is_empty(),
-        "no fused words {missing:?} in the program"
+        "missing fused words {missing:?}: schedule 12 rotates conditional back edges; cells exercises CheckFuel/Jump on its unconditional back edge"
     );
     // Numbers; a string, null, undefined, an object and a boolean beside
     // numbers; cells; a captured parameter; a read before initialisation.
