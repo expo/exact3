@@ -280,7 +280,10 @@ impl Vm {
             *ptr(v) |= F_PROTO << 40;
             match which {
                 0 => self.object_proto = v,
-                1 => self.function_proto = v,
+                1 => {
+                    self.function_proto = v;
+                    self.function_shape = u32::MAX;
+                }
                 2 => {
                     self.array_proto = v;
                     self.array_shape = self.root_shape(v, K_ARR, 0);

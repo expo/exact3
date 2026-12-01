@@ -855,6 +855,7 @@ impl Vm {
             string_proto: NULL,
             generator_proto: NULL,
             array_shape: 0,
+            function_shape: u32::MAX,
             typeof_names: [UNDEF; 8],
             length_atom: 0,
             prototype_atom: 0,

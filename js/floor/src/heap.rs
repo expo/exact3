@@ -249,6 +249,9 @@ pub struct Vm {
     pub string_proto: V,
     pub generator_proto: V,
     pub array_shape: u32,
+    /// The shape a closure is made with, once one has been made; `u32::MAX`
+    /// before.
+    pub function_shape: u32,
     pub typeof_names: [V; 8],
     pub length_atom: u32,
     pub prototype_atom: u32,

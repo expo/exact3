@@ -268,6 +268,8 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
     const O_ARRAY_LEN: u16 = op!(ArrayLen);
     const O_CALL_METHOD: u16 = op!(CallMethod);
     const O_CONSTRUCT: u16 = op!(Construct);
+    const O_NEW_CLOSURE: u16 = op!(NewClosure);
+    const O_NEW_FUNCTION: u16 = op!(NewFunction);
     const O_CHECK_FUEL: u16 = op!(CheckFuel);
     const O_PUSH_TRY: u16 = op!(PushTry);
     const O_POP_TRY: u16 = op!(PopTry);
@@ -948,6 +950,54 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
                         return GO;
                     }
                 }
+            }
+            slow!()
+        }
+        O_NEW_CLOSURE | O_NEW_FUNCTION => {
+            // A closure over the window's values (and, for a function made
+            // with its name and source, those two after them), once the
+            // slow path has made the first: its room is charged and
+            // checked as the slow path charges and checks it.
+            let named = op == O_NEW_FUNCTION;
+            let n = c!();
+            let captured = if named { n - 2 } else { n };
+            let shape = (*vm).function_shape;
+            let total = (*vm).work_carry + (8 + n) as u64;
+            let units = (total / PER_UNIT) as i64;
+            if shape != u32::MAX
+                && *fuel >= units
+                && (C & MEM == 0 || (*vm).top.add(8 + n) <= (*vm).limit)
+            {
+                (*vm).work_carry = total % PER_UNIT;
+                *fuel -= units;
+                let body = *(*pc).add(1) as *mut Body;
+                let info = if named { *(*pc).add(2) } else { 0 };
+                let p = (*vm).top;
+                (*vm).top = p.add(FUN_UPVALUES + captured);
+                if C & COUNT != 0 {
+                    (*vm).allocations += 1;
+                }
+                let flags = if info & 1 != 0 { F_CTOR } else { 0 };
+                *p = header(shape, K_FUN, flags, captured);
+                *p.add(1) = UNDEF;
+                *p.add(FUN_BODY) = body as u64;
+                *p.add(FUN_NAME) = UNDEF;
+                *p.add(FUN_INFO) = int(info as i32);
+                *p.add(FUN_INSTANCES) = UNDEF;
+                let from = (*regs).add(b!());
+                let mut i = 0;
+                while i < captured {
+                    *p.add(FUN_UPVALUES + i) = *from.add(i);
+                    i += 1;
+                }
+                if named {
+                    *p.add(FUN_NAME) = *from.add(captured);
+                    // SAFETY: the body is the realm's own and nothing else
+                    // holds a reference into it while the instruction runs.
+                    (*body).source = *from.add(captured + 1);
+                }
+                r!(a!()) = obj(p);
+                next!(if named { 3 } else { 2 })
             }
             slow!()
         }

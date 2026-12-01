@@ -552,6 +552,7 @@ impl Vm {
     pub unsafe fn new_function(&mut self, body: *const Body, upvalues: usize, info: u64) -> V {
         let p = self.alloc(FUN_UPVALUES + upvalues);
         let shape = self.root_shape(self.function_proto, K_FUN, 0);
+        self.function_shape = shape;
         let flags = if info & 1 != 0 { F_CTOR } else { 0 };
         *p = header(shape, K_FUN, flags, upvalues);
         *p.add(1) = UNDEF;
