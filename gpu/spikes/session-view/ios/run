@@ -1,0 +1,62 @@
+#!/bin/sh
+# The Simulator half of the spike: loads the spike into the hello app the
+# repository's Apple tool built, so that its world's view sits inside that
+# app's real session view, on a Simulator this script creates and deletes.
+#
+#   cargo run -p exact-apple-tool -- prebuild simulator
+#   cargo run -p exact-apple-tool -- build simulator development
+#   gpu/spikes/session-view/ios/run <hello.app> <bundle identifier> [frames]
+#
+# Nothing here is a product's path: the library is loaded with the dynamic
+# loader's insertion variable, which a Simulator's launch passes to the app.
+set -eu
+app=$1
+identifier=$2
+frames=${3:-600}
+here=$(cd "$(dirname "$0")" && pwd)
+crate=$(dirname "$here")
+out=${TMPDIR:-/tmp}/exact-spike/ios
+mkdir -p "$out"
+target=aarch64-apple-ios-sim
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+
+(cd "$crate" && cargo build --offline --release -j 4 --target "$target" --lib)
+xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -c "$here/entry.c" -o "$out/entry.o"
+xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios17.0-simulator -sdk "$sdk" -O \
+    -emit-library -o "$out/libexact_spike.dylib" -module-name ExactSpike \
+    -import-objc-header "$here/Spike.h" "$here/WorldView.swift" "$here/Spike.swift" "$out/entry.o" \
+    "$crate/target/$target/release/libexact_spike_session_view.a" \
+    -framework UIKit -framework QuartzCore -framework Metal -framework MetalPerformanceShaders \
+    -framework CoreGraphics -framework CoreFoundation -framework Foundation -lobjc
+
+runtime=$(sed -n 's/.*"runtime": "\(.*\)".*/\1/p' "$crate/../../../apple/tool/simulator-pin.json")
+device_type=$(sed -n 's/.*"device_type": "\(.*\)".*/\1/p' "$crate/../../../apple/tool/simulator-pin.json")
+device=$(xcrun simctl create "exact-spike-session-view-$$" "$device_type" "$runtime")
+trap 'xcrun simctl shutdown "$device" >/dev/null 2>&1 || true; xcrun simctl delete "$device" >/dev/null 2>&1 || true' EXIT
+xcrun simctl boot "$device"
+xcrun simctl bootstatus "$device" -b >/dev/null
+xcrun simctl install "$device" "$app"
+report=$out/report.txt
+rm -f "$report"
+SIMCTL_CHILD_DYLD_INSERT_LIBRARIES="$out/libexact_spike.dylib" \
+SIMCTL_CHILD_EXACT_SPIKE_OUT="$report" \
+SIMCTL_CHILD_EXACT_SPIKE_FRAMES="$frames" \
+    xcrun simctl launch "$device" "$identifier" >/dev/null
+waited=0
+while [ ! -s "$report" ] && [ "$waited" -lt 90 ]; do
+    sleep 1
+    waited=$((waited + 1))
+    # The screen while the world runs. Taking it costs the run time, so a
+    # run that takes one is not a run to read numbers from.
+    if [ "$waited" -eq 16 ] && [ -n "${EXACT_SPIKE_SCREENSHOT:-}" ]; then
+        xcrun simctl io "$device" screenshot "$EXACT_SPIKE_SCREENSHOT" >/dev/null 2>&1 || true
+    fi
+done
+if [ -s "$report" ]; then
+    echo "runtime $runtime, device type $device_type"
+    cat "$report"
+else
+    echo "FAIL the app wrote no report in ${waited} s" >&2
+    xcrun simctl spawn "$device" log show --last 2m --predicate 'eventMessage CONTAINS "exact spike" OR eventMessage CONTAINS "spike refused"' 2>/dev/null | tail -20 >&2 || true
+    exit 1
+fi

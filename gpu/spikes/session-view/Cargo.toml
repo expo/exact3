@@ -1,0 +1,37 @@
+# A spike for LLP 1187.000: not a product, not a member of any workspace, not for landing.
+[package]
+name = "exact-spike-session-view"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[[bin]]
+name = "session-view-mac"
+path = "src/main.rs"
+
+[dependencies]
+exact-gpu-device = { path = "../../device" }
+exact-gpu-metal = { path = "../../metal" }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2 = "0.6.5"
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CABase", "CALayer", "CAMetalLayer", "objc2-metal"] }
+dispatch2 = "0.3.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSDate", "NSRunLoop", "NSProcessInfo", "NSGeometry"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFCGTypes"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "NSApplication", "NSResponder", "NSRunningApplication", "NSWindow", "NSView", "NSGraphics",
+    "NSGraphicsContext", "NSScreen", "NSEvent", "NSControl", "NSTextField", "NSColor", "NSFont", "NSText",
+    "objc2-core-foundation", "objc2-quartz-core",
+] }
+
+[profile.release]
+debug = 1
