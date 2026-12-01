@@ -53,6 +53,10 @@ pub unsafe fn slow(vm: *mut Vm, pc: *mut u64) -> *mut u64 {
         }
     }
     vm.reserved = 0;
+    if out.is_ok() && vm.status == Status::Fuel {
+        // A charge settled where no error could be raised stopped the run.
+        out = Err(HOLE);
+    }
     if vm.step_owed && out.is_ok() {
         vm.step_owed = false;
         vm.step_from = true;
@@ -733,6 +737,14 @@ impl Vm {
     /// A block's charge taken outside the step; one the fuel left does not
     /// cover leaves the run to continue by steps.
     pub unsafe fn block_charge(&mut self, k: u32) {
+        // Words allocated past their reservation are the call's own work:
+        // charged before the block after it.
+        if self.unpaid != 0 {
+            let words = std::mem::take(&mut self.unpaid) as u64;
+            if self.visit(words).is_err() {
+                return;
+            }
+        }
         if k != 0 && self.block_fuel {
             if self.fuel >= k as i64 {
                 self.fuel -= k as i64;
@@ -925,7 +937,7 @@ impl Vm {
                     if holder == recv {
                         let code = self.slot_code(ptr(recv), index);
                         self.cache_own(pc, was, atom, *ptr(recv) as u32, code);
-                    } else {
+                    } else if self.walked <= WALK_FREE {
                         *pc = (*pc & !0xffff) | X_GET_PROTO as u64;
                         *pc.add(1) = atom as u64 | shape;
                         *pc.add(2) = (self.epoch as u64) << 32;

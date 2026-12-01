@@ -735,6 +735,15 @@ unsafe fn iterator_record(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V
     *ptr(r).add(4) = FALSE;
     Ok(r)
 }
+/// A sync iterator record of `v`, for a caller that is not a call.
+pub unsafe fn sync_record(vm: &mut Vm, v: V) -> Run<V> {
+    let at = vm.scratch.len();
+    vm.scratch.push(v);
+    let args = vm.scratch.as_mut_ptr().add(at);
+    let out = iterator_record(vm, UNDEF, args, 1);
+    vm.scratch.truncate(at);
+    out
+}
 /// `(record, mode, received)`: the inner iterator's `next`, `return` or
 /// `throw`, answering its result object.
 unsafe fn delegate_next(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
@@ -964,6 +973,12 @@ pub const TABLE: &[(Native, &str)] = &[
     (private_set, "\0privateSet"),
     (copy_data, "\0copyDataProperties"),
     (iterator_record, "\0iteratorRecord"),
+    (crate::asynciter::record, "\0asyncIteratorRecord"),
+    (crate::asynciter::protocol, "\0asyncIteratorProtocol"),
+    (crate::asynciter::next, "\0asyncIteratorNext"),
+    (crate::asynciter::close, "\0asyncIteratorClose"),
+    (crate::asynciter::from_sync_ok, "\0asyncFromSyncOk"),
+    (crate::asynciter::from_sync_err, "\0asyncFromSyncErr"),
     (delegate_next, "\0delegateNext"),
     (iterator_next_value, "\0iteratorNextValue"),
     (iterator_close, "\0iteratorClose"),
@@ -996,6 +1011,24 @@ pub const TABLE: &[(Native, &str)] = &[
     (map_set, "map.set"),
     (map_delete, "map.delete"),
     (map_size, "map.size"),
+    (crate::typed::get_length, "typed-array.get length"),
+    (crate::typed::get_byte_length, "typed-array.get byteLength"),
+    (crate::typed::get_byte_offset, "typed-array.get byteOffset"),
+    (crate::typed::get_buffer, "typed-array.get buffer"),
+    (crate::typed::get_buffer_byte_length, "arrayBuffer.get byteLength"),
+    (crate::typed::get_detached, "arrayBuffer.get detached"),
+    (crate::typed::get_resizable, "arrayBuffer.get resizable"),
+    (crate::typed::get_max_byte_length, "arrayBuffer.get maxByteLength"),
+    (crate::regexps::get_source, "regexp.get source"),
+    (crate::regexps::get_flags, "regexp.get flags"),
+    (crate::regexps::get_global, "regexp.get global"),
+    (crate::regexps::get_ignore_case, "regexp.get ignoreCase"),
+    (crate::regexps::get_multiline, "regexp.get multiline"),
+    (crate::regexps::get_sticky, "regexp.get sticky"),
+    (crate::regexps::get_unicode, "regexp.get unicode"),
+    (crate::regexps::get_dot_all, "regexp.get dotAll"),
+    (crate::regexps::get_has_indices, "regexp.get hasIndices"),
+    (crate::regexps::get_unicode_sets, "regexp.get unicodeSets"),
     (map_for_each, "map.forEach"),
     (map_has, "set.has"),
     (set_add, "set.add"),

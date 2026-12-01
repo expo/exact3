@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Counts the work done where it is done, for the check that fuel bounds it.
+work = []
+
 [dependencies]
 exact-js-vm-api = { path = "../vm-api" }
 exact-js-compile = { path = "../compile" }
@@ -18,6 +22,7 @@ exact-js-regexp = { path = "../builtins/regexp" }
 exact-js-builtins-core = { path = "../builtins/core" }
 
 [dev-dependencies]
+exact-js-floor = { path = ".", features = ["work"] }
 exact-js-value = { path = "../value" }
 exact-js-test262 = { path = "../test262" }
 exact-js-platform = { path = "../builtins/platform" }

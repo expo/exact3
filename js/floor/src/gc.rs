@@ -206,8 +206,7 @@ pub unsafe fn collect(vm: &mut Vm) {
     vm.live_words = c.top.offset_from(to) as usize;
     vm.copied += c.copied;
     vm.collections += 1;
-    vm.work
-        .set(vm.work.get() + vm.live_words as u64 + tables(vm) as u64);
+    vm.counted(vm.live_words as u64 + tables(vm) as u64);
     vm.epoch += 1;
     vm.rebuild_roots();
     set_limit(vm);

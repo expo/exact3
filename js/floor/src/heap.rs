@@ -288,10 +288,17 @@ pub struct Vm {
     /// check that fuel bounds it; and the most words in use.
     pub work: std::cell::Cell<u64>,
     pub peak_words: usize,
+    pub walked: usize,
+    /// `js/vm`'s built-in members by `group.name`, read when the floor
+    /// first lacks one.
+    pub vm_names: Option<std::collections::HashSet<Vec<u8>>>,
 }
 
 /// Work items a unit of fuel pays for, beyond its instruction.
 pub const PER_UNIT: u64 = 16;
+/// The records of a prototype chain a read walks within its instruction's
+/// unit.
+pub const WALK_FREE: usize = 8;
 
 impl Drop for Vm {
     fn drop(&mut self) {
@@ -484,10 +491,13 @@ impl Vm {
             self.refused = true;
         }
         self.top = end;
-        self.work.set(self.work.get() + words as u64);
-        let used = end.offset_from(self.arena.add(self.space)) as usize;
-        if used > self.peak_words {
-            self.peak_words = used;
+        self.counted(words as u64);
+        #[cfg(feature = "work")]
+        {
+            let used = end.offset_from(self.arena.add(self.space)) as usize;
+            if used > self.peak_words {
+                self.peak_words = used;
+            }
         }
         if words > self.reserved {
             self.unpaid += words - self.reserved;
@@ -554,10 +564,12 @@ impl Vm {
     /// Counts `n` items of work done, for the check that fuel bounds it.
     #[inline(always)]
     pub fn counted(&self, n: u64) {
+        #[cfg(feature = "work")]
         self.work.set(self.work.get() + n);
+        let _ = n;
     }
     pub unsafe fn array_get(&self, a: V, i: usize) -> V {
-        self.work.set(self.work.get() + 1);
+        self.counted(1);
         *ptr(*ptr(a).add(2)).add(2 + i)
     }
     pub unsafe fn array_push(&mut self, a: V, v: V) {
@@ -621,20 +633,51 @@ impl Vm {
     /// An own property's slot and attributes.
     pub unsafe fn own(&mut self, o: V, atom: u32) -> Option<(*mut V, u8, u32)> {
         let p = ptr(o);
-        if kind_of(p) == K_FUN && *p & (F_OWN << 40) == 0 {
-            self.function_own(o);
+        if matches!(kind_of(p), K_FUN | K_NATIVE) && *p & (F_OWN << 40) == 0 {
+            if kind_of(p) == K_FUN {
+                self.function_own(o);
+            } else {
+                self.native_own(o);
+            }
         }
         let (index, attrs) = self.lookup(*p as u32, atom)?;
         Some((self.slot(ptr(o), index), attrs, index))
     }
-    /// Gives a function the `prototype` object a constructor has.
+    /// Gives a function its own `length` and `name`, and the `prototype`
+    /// object a constructor has, when it is first looked into.
     unsafe fn function_own(&mut self, f: V) {
         *ptr(f) |= F_OWN << 40;
+        self.function_name_length(f);
         if *ptr(f) & (F_CTOR << 40) != 0 {
             let proto = self.plain();
             self.add(proto, self.constructor_atom, A_HIDDEN, f);
             self.add(f, self.prototype_atom, A_HIDDEN, proto);
         }
+    }
+    /// A built-in function's `name`, and its `length` where the core's
+    /// tables give it, as own properties.
+    unsafe fn native_own(&mut self, f: V) {
+        *ptr(f) |= F_OWN << 40;
+        if let Some(n) = crate::objects::native_length(self, f) {
+            self.add(f, self.length_atom, A_HIDDEN | A_READONLY, int(n));
+        }
+        let full = self.bytes(*ptr(f).add(3)).to_vec();
+        let last = match full.split(|&c| c == b'.').nth(1) {
+            Some(_) => full.splitn(2, |&c| c == b'.').nth(1).unwrap().to_vec(),
+            None => full,
+        };
+        let name = self.intern(&last);
+        self.add(f, self.name_atom, A_HIDDEN | A_READONLY, name);
+    }
+    /// A function's `length` and `name` as own properties, read-only and
+    /// configurable.
+    pub unsafe fn function_name_length(&mut self, f: V) {
+        let p = ptr(f);
+        let length = int(as_int(*p.add(FUN_INFO)) >> 1);
+        let n = *p.add(FUN_NAME);
+        let name = if is_str(n) { n } else { self.intern(b"") };
+        self.add(f, self.length_atom, A_HIDDEN | A_READONLY, length);
+        self.add(f, self.name_atom, A_HIDDEN | A_READONLY, name);
     }
     /// Adds a property the record does not have.
     pub unsafe fn add(&mut self, o: V, atom: u32, attrs: u8, v: V) {
@@ -715,7 +758,10 @@ impl Vm {
         }
         None
     }
-    /// `find`, each record of the chain read charged.
+    /// `find`, each record of the chain past the first `WALK_FREE` read
+    /// charged; `walked` says how deep the find went. A read site caches
+    /// no deeper read, so the charge is the same whether a site is cold or
+    /// warm.
     pub unsafe fn find_charged(
         &mut self,
         recv: V,
@@ -726,9 +772,13 @@ impl Vm {
         } else {
             self.proto_of(recv)
         };
+        self.walked = 0;
         while is_obj(o) {
-            self.visit(1)?;
+            self.walked += 1;
             self.counted(1);
+            if self.walked > WALK_FREE {
+                self.visit(1)?;
+            }
             if let Some((slot, attrs, index)) = self.own(o, atom) {
                 return Ok(Some((o, slot, attrs, index)));
             }

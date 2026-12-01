@@ -477,3 +477,32 @@ pub unsafe fn buffer_slice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> R
     vm.scratch.truncate(at);
     out
 }
+
+macro_rules! getters {
+    ($($f:ident, $name:literal, $what:literal, $test:ident;)*) => {$(
+        /// A built-in accessor's getter, its receiver checked.
+        pub unsafe fn $f(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+            if !$test(vm, this) {
+                return Err(vm.type_error(concat!("get ", $name, " of a value that is not ", $what)));
+            }
+            let a = vm.atom($name.as_bytes());
+            Ok(typed_member(vm, this, a)?.unwrap_or(UNDEF))
+        }
+    )*};
+}
+unsafe fn a_view(vm: &mut Vm, v: V) -> bool {
+    vm.view(v).is_some()
+}
+unsafe fn a_buffer(vm: &mut Vm, v: V) -> bool {
+    vm.is_buffer(v)
+}
+getters! {
+    get_length, "length", "a typed array", a_view;
+    get_byte_length, "byteLength", "a typed array", a_view;
+    get_byte_offset, "byteOffset", "a typed array", a_view;
+    get_buffer, "buffer", "a typed array", a_view;
+    get_buffer_byte_length, "byteLength", "an ArrayBuffer", a_buffer;
+    get_detached, "detached", "an ArrayBuffer", a_buffer;
+    get_resizable, "resizable", "an ArrayBuffer", a_buffer;
+    get_max_byte_length, "maxByteLength", "an ArrayBuffer", a_buffer;
+}

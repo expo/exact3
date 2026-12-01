@@ -369,21 +369,101 @@ pub unsafe fn define_properties(vm: &mut Vm, _: V, args: *mut V, argc: usize) ->
     out.map(|_| o)
 }
 
+/// A descriptor record: `get`/`set` or `value`/`writable`, then
+/// `enumerable` and `configurable`.
+unsafe fn descriptor_record(
+    vm: &mut Vm,
+    accessor: bool,
+    a: V,
+    b: V,
+    enumerable: bool,
+    configurable: bool,
+) -> Run<V> {
+    let at = vm.scratch.len();
+    vm.scratch.extend_from_slice(&[a, b]);
+    if let Err(e) = vm.make_room(32) {
+        vm.scratch.truncate(at);
+        return Err(e);
+    }
+    let d = vm.plain();
+    vm.scratch.push(d);
+    let names: [&[u8]; 4] = if accessor {
+        [b"get", b"set", b"enumerable", b"configurable"]
+    } else {
+        [b"value", b"writable", b"enumerable", b"configurable"]
+    };
+    let values = [
+        vm.scratch[at],
+        vm.scratch[at + 1],
+        boolean(enumerable),
+        boolean(configurable),
+    ];
+    for (n, v) in names.iter().zip(values) {
+        let k = vm.atom(n);
+        vm.add(vm.scratch[at + 2], k, 0, v);
+    }
+    let d = vm.scratch[at + 2];
+    vm.scratch.truncate(at);
+    Ok(d)
+}
+
+/// The getter of a built-in accessor on one of the realm's prototypes.
+unsafe fn builtin_accessor(vm: &mut Vm, o: V, atom: u32) -> Option<V> {
+    let realm = vm.error_protos.iter().find(|e| e.1 == o)?.0;
+    let realm = vm.bytes(vm.atom_values[realm as usize]).to_vec();
+    let key = vm.atom_values[atom as usize];
+    if !(is_str(key) && kind_of(ptr(key)) == K_STR) {
+        return None;
+    }
+    let name = vm.bytes(key).to_vec();
+    let group: &[u8] = match &realm[1..] {
+        b"TypedArray" => b"typed-array",
+        b"ArrayBuffer" => b"arrayBuffer",
+        b"Map" => b"map",
+        b"Set" => b"set",
+        b"RegExp" => b"regexp",
+        _ => return None,
+    };
+    let mut full = group.to_vec();
+    if matches!(group, b"map" | b"set") && name == b"size" {
+        full.extend_from_slice(b".size");
+    } else {
+        full.extend_from_slice(b".get ");
+        full.extend_from_slice(&name);
+    }
+    let id = crate::native::carried(&full);
+    if id == crate::native::N_UNSUPPORTED {
+        return None;
+    }
+    let a = vm.atom(&full);
+    // One getter a name, as each read of the descriptor gives the same one.
+    if let Some(&Some(g)) = vm.members.get(&(u32::MAX - 1, a)) {
+        return Some(g);
+    }
+    let g = vm.native_perm(id, a);
+    vm.members.insert((u32::MAX - 1, a), Some(g));
+    Some(g)
+}
+
+/// A built-in function's `length`: the core's table of members, or of
+/// constructors.
+pub unsafe fn native_length(vm: &mut Vm, f: V) -> Option<i32> {
+    let full = String::from_utf8_lossy(vm.bytes(*ptr(f).add(3))).into_owned();
+    match full.split_once('.') {
+        Some((_, name)) if name.starts_with("get ") => Some(0),
+        Some((group, name)) => {
+            exact_js_builtins_core::members(group).find(|m| m.1 == name).map(|m| m.2)
+        }
+        None => exact_js_builtins_core::FAMILIES
+            .iter()
+            .find(|f| f.constructor == full)
+            .map(|f| f.length),
+    }
+}
+
 /// `Object.getOwnPropertyDescriptor(o, key)`.
 pub unsafe fn own_descriptor(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let o = arg(args, argc, 0);
-    if is_obj(o) && matches!(kind_of(ptr(o)), K_NATIVE | K_BOUND | K_MAP) {
-        // Their own properties, if any, are in their shapes; a built-in's
-        // members are refused below.
-        let atom = key_atom(vm, arg(args, argc, 1))?;
-        if vm.own(arg(args, argc, 0), atom).is_none() {
-            if vm.builtin_member(arg(args, argc, 0), atom)?.is_some() {
-                return Err(vm.leaves_out("a built-in's property descriptor is left out"));
-            }
-            return Ok(UNDEF);
-        }
-        return Err(vm.leaves_out("a built-in record's own property descriptor is left out"));
-    }
     if is_kind(o, K_ARR) {
         // An element or the length: data, the length not enumerable.
         let k = arg(args, argc, 1);
@@ -397,69 +477,102 @@ pub unsafe fn own_descriptor(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Ru
                 return Err(vm.leaves_out("a named property of an array's descriptor is left out"))
             }
         };
-        vm.scratch.push(v);
-        vm.make_room(32)?;
-        let d = vm.plain();
-        let v = vm.scratch.pop().unwrap();
-        for (n, x) in [
-            (&b"value"[..], v),
-            (b"writable", TRUE),
-            (b"enumerable", boolean(enumerable)),
-            (b"configurable", boolean(enumerable)),
-        ] {
-            let a = vm.atom(n);
-            vm.add(d, a, 0, x);
-        }
-        return Ok(d);
+        return descriptor_record(vm, false, v, TRUE, enumerable, enumerable);
     }
-    vm.shaped(o, "getOwnPropertyDescriptor")?;
+    if o == UNDEF || o == NULL {
+        return Err(vm.type_error("getOwnPropertyDescriptor of undefined or null"));
+    }
+    if is_str(o) && kind_of(ptr(o)) == K_STR {
+        // A string's indices and length, as its wrapper has them.
+        let units = vm.code_units(o)?;
+        let v = match vm.key(arg(args, argc, 1))? {
+            Ok(i) if i < units.len() => {
+                let Ok(s) = String::from_utf16(&units[i..i + 1]) else {
+                    return Err(vm.leaves_out("a lone surrogate in a string is left out"));
+                };
+                vm.make_room(8)?;
+                vm.new_string(s.as_bytes())
+            }
+            Err(a) if a == vm.length_atom => int(units.len() as i32),
+            _ => return Ok(UNDEF),
+        };
+        let enumerable = v != int(units.len() as i32) || !is_int(v);
+        return descriptor_record(vm, false, v, FALSE, enumerable, false);
+    }
+    if !is_obj(o) {
+        return Ok(UNDEF);
+    }
+    if !matches!(kind_of(ptr(o)), K_OBJ | K_FUN | K_GEN | K_NATIVE | K_BOUND | K_MAP) {
+        return Err(vm.leaves_out(
+            "getOwnPropertyDescriptor of a record that is not plain is left out",
+        ));
+    }
     let atom = key_atom(vm, arg(args, argc, 1))?;
-    if is_kind(o, K_FUN) && (atom == vm.name_atom || atom == vm.length_atom) {
-        return Err(vm.leaves_out("a function's name and length as properties are left out"));
-    }
     vm.make_room(64)?;
     let o = arg(args, argc, 0);
-    let Some((slot, attrs, _)) = vm.own(o, atom) else {
-        // A member the floor answers by name has no descriptor here.
-        let realm_proto = vm.error_protos.iter().any(|e| e.1 == o);
-        if realm_proto || vm.builtin_member(o, atom)?.is_some() || vm.collection_group(o).is_some()
-        {
-            return Err(vm.leaves_out("a built-in's property descriptor is left out"));
-        }
-        return Ok(UNDEF);
-    };
-    let v = *slot;
-    let at = vm.scratch.len();
-    vm.scratch.push(v);
-    let d = vm.plain();
-    vm.scratch.push(d);
-    let names: [&[u8]; 4] = if attrs & A_ACCESSOR != 0 {
-        [b"get", b"set", b"enumerable", b"configurable"]
-    } else {
-        [b"value", b"writable", b"enumerable", b"configurable"]
-    };
-    let values = if attrs & A_ACCESSOR != 0 {
-        [
-            *ptr(v).add(2),
-            *ptr(v).add(3),
-            boolean(attrs & A_HIDDEN == 0),
-            boolean(attrs & A_FIXED == 0),
-        ]
-    } else {
-        [
-            v,
-            boolean(attrs & A_READONLY == 0),
-            boolean(attrs & A_HIDDEN == 0),
-            boolean(attrs & A_FIXED == 0),
-        ]
-    };
-    for (n, v) in names.iter().zip(values) {
-        let k = vm.atom(n);
-        vm.add(vm.scratch[at + 1], k, 0, v);
+    if let Some((slot, attrs, _)) = vm.own(o, atom) {
+        let v = *slot;
+        return if attrs & A_ACCESSOR != 0 {
+            let (g, s) = (*ptr(v).add(2), *ptr(v).add(3));
+            descriptor_record(vm, true, g, s, attrs & A_HIDDEN == 0, attrs & A_FIXED == 0)
+        } else {
+            descriptor_record(
+                vm,
+                false,
+                v,
+                boolean(attrs & A_READONLY == 0),
+                attrs & A_HIDDEN == 0,
+                attrs & A_FIXED == 0,
+            )
+        };
     }
-    let d = vm.scratch[at + 1];
-    vm.scratch.truncate(at);
-    Ok(d)
+    // A function's own name and length, which the floor answers by name.
+    if atom == vm.name_atom || atom == vm.length_atom {
+        let p = ptr(o);
+        let v = match kind_of(p) {
+            K_FUN if atom == vm.name_atom => {
+                let n = *p.add(FUN_NAME);
+                Some(if is_str(n) { n } else { vm.intern(b"") })
+            }
+            K_FUN => Some(int(as_int(*p.add(FUN_INFO)) >> 1)),
+            K_NATIVE if atom == vm.name_atom => {
+                let full = vm.bytes(*p.add(3)).to_vec();
+                let last = full.rsplit(|&c| c == b'.').next().unwrap_or(&[]).to_vec();
+                Some(vm.intern(&last))
+            }
+            K_NATIVE => match native_length(vm, o) {
+                Some(n) => Some(int(n)),
+                None => return Err(vm.leaves_out("the length of a built-in is left out")),
+            },
+            K_BOUND => {
+                return Err(vm.leaves_out("a bound function's name and length are left out"))
+            }
+            _ => None,
+        };
+        if let Some(v) = v {
+            return descriptor_record(vm, false, v, FALSE, false, true);
+        }
+    }
+    if let Some(g) = builtin_accessor(vm, o, atom) {
+        return descriptor_record(vm, true, g, UNDEF, false, true);
+    }
+    // A built-in member: kept on its holder where the read found one.
+    let realm_proto = vm.error_protos.iter().any(|e| e.1 == o);
+    let found = vm.builtin_member(o, atom)?;
+    let o = arg(args, argc, 0);
+    if let Some(v) = found {
+        if vm.own(o, atom).is_some() {
+            return own_descriptor(vm, UNDEF, args, argc);
+        }
+        // A constant of a namespace or constructor is fixed; a method is
+        // writable and configurable.
+        let constant = is_num(v);
+        return descriptor_record(vm, false, v, boolean(!constant), false, !constant);
+    }
+    if realm_proto && vm.collection_group(o).is_some() {
+        return Err(vm.leaves_out("a built-in's property descriptor is left out"));
+    }
+    Ok(UNDEF)
 }
 
 /// `Object.freeze`, `seal` and `preventExtensions`, by `level` 2, 1, 0.

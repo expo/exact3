@@ -85,6 +85,7 @@ unsafe fn class_definition(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<
     let class = vm.scratch.pop().unwrap();
     *ptr(class) |= (F_CLASS | F_CTOR | F_OWN) << 40;
     *ptr(class).add(FUN_NAME) = name;
+    vm.function_name_length(class);
     vm.add(prototype, vm.constructor_atom, A_HIDDEN, class);
     vm.define(
         class,
@@ -765,6 +766,8 @@ impl Vm {
             gc_at: std::ptr::null_mut(),
             work: std::cell::Cell::new(0),
             peak_words: 0,
+            vm_names: None,
+            walked: 0,
             perm_base: perm,
         });
         // Each stub follows a zero word, the charge a return into it reads.
@@ -883,7 +886,7 @@ impl Vm {
         let shape = self.root_shape(self.function_proto, K_NATIVE, 0);
         let p = self.perm_top;
         self.perm_top = p.add(4);
-        *p = header(shape, K_NATIVE, F_OWN, 0);
+        *p = header(shape, K_NATIVE, 0, 0);
         *p.add(1) = UNDEF;
         *p.add(2) = int(id as i32);
         *p.add(3) = self.atom_values[name as usize];
@@ -892,7 +895,7 @@ impl Vm {
     pub unsafe fn native_object(&mut self, id: usize, name: u32) -> V {
         let shape = self.root_shape(self.function_proto, K_NATIVE, 0);
         let p = self.alloc(4);
-        *p = header(shape, K_NATIVE, F_OWN, 0);
+        *p = header(shape, K_NATIVE, 0, 0);
         *p.add(1) = UNDEF;
         *p.add(2) = int(id as i32);
         *p.add(3) = self.atom_values[name as usize];

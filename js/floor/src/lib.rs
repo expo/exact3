@@ -2,9 +2,11 @@
 #![allow(clippy::missing_safety_doc)]
 pub mod arrays;
 pub mod asyncgen;
+pub mod asynciter;
 pub mod bigints;
 pub mod builtins;
 pub mod carry;
+pub mod census;
 pub mod dates;
 pub mod decode;
 pub mod forms;

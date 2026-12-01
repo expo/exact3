@@ -519,8 +519,22 @@ impl Vm {
         let mut o = self.proto_of(recv);
         while is_obj(o) {
             if *ptr(o) & (F_REALM << 40) != 0 {
+                return self.realm_group(o, true);
+            }
+            o = self.proto_of(o);
+        }
+        None
+    }
+    /// The group of methods a realm class prototype holds: with `kinds`,
+    /// each typed array's prototype answers the typed array methods.
+    pub unsafe fn realm_group(&mut self, o: V, kinds: bool) -> Option<&'static [u8]> {
+        {
+            {
                 let atom = self.error_protos.iter().find(|e| e.1 == o)?.0;
                 let name = self.bytes(self.atom_values[atom as usize]).to_vec();
+                if !kinds && crate::typed::type_of(&name[1..]).is_some() {
+                    return None;
+                }
                 return Some(match &name[1..] {
                     b"Map" => b"map",
                     b"Set" => b"set",
@@ -536,9 +550,7 @@ impl Vm {
                     _ => return None,
                 });
             }
-            o = self.proto_of(o);
         }
-        None
     }
 }
 

@@ -89,6 +89,17 @@ impl Vm {
                 return Ok(v);
             }
         }
+        if group & NAMED != 0 && self.group_name(group) == b"asyncGenerator" {
+            // An async generator is its own async iterator.
+            let symbol = self.well_known(b"asyncIterator").unwrap();
+            if self.atom_of(symbol) == atom {
+                let id = crate::native::carried(b"global.\0iteratorIdentity");
+                let a = self.atom(b"global.\0iteratorIdentity");
+                let v = Some(self.native_perm(id, a));
+                self.members.insert((group, atom), v);
+                return Ok(v);
+            }
+        }
         if atom == self.iterator_atom && group == GENERATOR {
             // A generator is its own iterator.
             let id = crate::native::carried(b"global.\0iteratorIdentity");
@@ -128,6 +139,12 @@ impl Vm {
                 String::from_utf8_lossy(&full)
             );
             return Err(self.leaves_out(&text));
+        } else if self.vm_has(&group_text, &name) {
+            let text = format!(
+                "the built-in {} is left out",
+                String::from_utf8_lossy(&full)
+            );
+            return Err(self.leaves_out(&text));
         } else if lacking {
             // A member of a global the floor has none of.
             let text = format!(
@@ -140,6 +157,20 @@ impl Vm {
         };
         self.members.insert((group, atom), found);
         Ok(found)
+    }
+    /// Whether `js/vm` has this member of the group, or, for a generator,
+    /// of the iterator prototype above it.
+    fn vm_has(&mut self, group: &str, name: &[u8]) -> bool {
+        let names = self
+            .vm_names
+            .get_or_insert_with(crate::census::vm_member_names);
+        let has = |g: &str| {
+            let mut k = g.as_bytes().to_vec();
+            k.push(b'.');
+            k.extend_from_slice(name);
+            names.contains(&k)
+        };
+        has(group) || (group == "generator" && has("iterator"))
     }
     /// Whether `holder` is on the chain a read of `recv` walks.
     unsafe fn on_chain(&self, recv: V, holder: V) -> bool {
@@ -216,8 +247,20 @@ impl Vm {
         ]
         .into_iter()
         .find(|&(p, _)| p == recv);
+        let realm_own = if own_group.is_none()
+            && is_kind(recv, K_OBJ)
+            && *ptr(recv) & (F_REALM << 40) != 0
+        {
+            self.realm_group(recv, false)
+        } else {
+            None
+        };
         if let Some((holder, group)) = own_group {
             groups = [(group, holder), object, (u32::MAX, UNDEF)];
+        } else if let Some(g) = realm_own {
+            // A class prototype read as itself holds its class's methods.
+            let named = self.atom(g) | NAMED;
+            groups = [(named, recv), object, (u32::MAX, UNDEF)];
         } else if is_obj(recv) {
             let p = ptr(recv);
             groups = match kind_of(p) {

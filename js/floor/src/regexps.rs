@@ -698,3 +698,36 @@ pub unsafe fn regexp_member(vm: &mut Vm, re: V, atom: u32) -> Run<Option<V>> {
     };
     Ok(Some(boolean(flags & bit != 0)))
 }
+
+macro_rules! flag_getters {
+    ($($f:ident, $name:literal;)*) => {$(
+        /// A RegExp prototype accessor: the record's flag, `undefined` on
+        /// the prototype itself.
+        pub unsafe fn $f(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+            let a = vm.atom($name.as_bytes());
+            if vm.is_regexp(this) {
+                return Ok(regexp_member(vm, this, a)?.unwrap_or(UNDEF));
+            }
+            if is_obj(this) && this == vm.collection_proto(b"RegExp") {
+                return Ok(match $name {
+                    "source" => vm.intern(b"(?:)"),
+                    "flags" => vm.intern(b""),
+                    _ => UNDEF,
+                });
+            }
+            Err(vm.type_error(concat!("get ", $name, " of a value that is not a RegExp")))
+        }
+    )*};
+}
+flag_getters! {
+    get_source, "source";
+    get_flags, "flags";
+    get_global, "global";
+    get_ignore_case, "ignoreCase";
+    get_multiline, "multiline";
+    get_sticky, "sticky";
+    get_unicode, "unicode";
+    get_dot_all, "dotAll";
+    get_has_indices, "hasIndices";
+    get_unicode_sets, "unicodeSets";
+}
