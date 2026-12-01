@@ -92,6 +92,7 @@ impl Vm {
             let name: &[u8] = match self.group_name(group).as_slice() {
                 b"map" => b"map.entries",
                 b"set" => b"set.values",
+                b"typed-array" => b"typed-array.values",
                 _ => b"",
             };
             if !name.is_empty() {
@@ -299,6 +300,95 @@ impl Vm {
             o = self.shapes[*ptr(o) as u32 as usize].proto;
         }
         false
+    }
+    /// The realm's prototypes below `Object.prototype` that hold their
+    /// group's members, each with its group.
+    unsafe fn realm_prototypes(&mut self) -> Vec<(V, u32)> {
+        let mut list = vec![
+            (self.array_proto, ARRAY),
+            (self.string_proto, STRING),
+            (self.function_proto, FUNCTION),
+            (self.generator_proto, GENERATOR),
+        ];
+        for i in 0..self.error_protos.len() {
+            let o = self.error_protos[i].1;
+            if is_obj(o) && *ptr(o) & (F_REALM << 40) != 0 {
+                if let Some(g) = self.realm_group(o, false) {
+                    list.push((o, self.atom(g) | NAMED));
+                }
+            }
+        }
+        list
+    }
+    /// Makes `atom` on `o` where `group` has it and `o` has not: a member
+    /// the floor would refuse is not made, and its refusal is dropped.
+    unsafe fn keep_member(&mut self, o: V, group: u32, atom: u32) -> Run<()> {
+        if !is_obj(o) || self.own(o, atom).is_some() || self.deleted(o, atom) {
+            return Ok(());
+        }
+        let at = self.scratch.len();
+        self.scratch.push(o);
+        let (status, left_out) = (self.status, std::mem::take(&mut self.left_out));
+        let found = self.member(group, atom, false);
+        if found.is_err() && self.status == Status::LeftOut {
+            self.status = status;
+        }
+        self.left_out = left_out;
+        let v = match found {
+            Ok(Some(v)) => v,
+            Ok(None) => {
+                self.scratch.truncate(at);
+                return Ok(());
+            }
+            Err(e) if self.status != Status::Running => {
+                self.scratch.truncate(at);
+                return Err(e);
+            }
+            Err(_) => {
+                self.scratch.truncate(at);
+                return Ok(());
+            }
+        };
+        self.scratch.push(v);
+        let room = self.make_room(64);
+        let (o, v) = (self.scratch[at], self.scratch[at + 1]);
+        self.scratch.truncate(at);
+        room?;
+        if self.own(o, atom).is_none() {
+            self.add(o, atom, A_HIDDEN, v);
+        }
+        Ok(())
+    }
+    /// Before `Object.prototype` keeps its member `atom`, each realm
+    /// prototype whose group has a member of that name keeps its own.
+    unsafe fn make_shadowing(&mut self, atom: u32) -> Run<()> {
+        let n = self.realm_prototypes().len();
+        for i in 0..n {
+            // Each step may collect: the list is read again by place.
+            let (o, group) = self.realm_prototypes()[i];
+            self.keep_member(o, group, atom)?;
+        }
+        Ok(())
+    }
+    /// A realm prototype made after `Object.prototype` kept some members
+    /// keeps its own of those names.
+    pub unsafe fn complete_prototype(&mut self, o: V) -> Run<()> {
+        let Some(g) = self.realm_group(o, false) else {
+            return Ok(());
+        };
+        let group = self.atom(g) | NAMED;
+        let shape = *ptr(self.object_proto) as u32;
+        let kept: Vec<u32> = self.keys(shape).into_iter().map(|(k, _)| k).collect();
+        let at = self.scratch.len();
+        self.scratch.push(o);
+        for atom in kept {
+            if let Err(e) = self.keep_member(self.scratch[at], group, atom) {
+                self.scratch.truncate(at);
+                return Err(e);
+            }
+        }
+        self.scratch.truncate(at);
+        Ok(())
     }
     /// The hidden key that marks `atom` deleted from a built-in record.
     fn gone(&mut self, atom: u32) -> u32 {
@@ -539,6 +629,15 @@ impl Vm {
                     // Room first: a collection moves the holder and the value.
                     let at = self.scratch.len();
                     self.scratch.extend_from_slice(&[holder, v]);
+                    if group == OBJECT {
+                        // `Object.prototype`'s member, once made, would
+                        // hide the members of that name below it.
+                        let shadowed = self.make_shadowing(atom);
+                        if let Err(e) = shadowed {
+                            self.scratch.truncate(at);
+                            return Err(e);
+                        }
+                    }
                     let room = self.make_room(64);
                     let (holder, v) = (self.scratch[at], self.scratch[at + 1]);
                     self.scratch.truncate(at);

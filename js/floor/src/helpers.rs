@@ -424,6 +424,24 @@ impl Vm {
         Ok(o)
     }
 }
+/// `%TypedArray%.prototype.values`, `keys` and `entries`: the array
+/// iterator over a typed array, which reads its length at each step.
+pub unsafe fn typed_values(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    typed_iterate(vm, this, 0)
+}
+pub unsafe fn typed_keys(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    typed_iterate(vm, this, 1)
+}
+pub unsafe fn typed_entries(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    typed_iterate(vm, this, 2)
+}
+unsafe fn typed_iterate(vm: &mut Vm, this: V, kind: i32) -> Run<V> {
+    match vm.view(this) {
+        Some(v) if !v.out => vm.array_iterator(this, 0, kind),
+        Some(_) => Err(vm.type_error("iterating a typed array that is out of bounds")),
+        None => Err(vm.type_error("a typed-array method on a value that is not a typed array")),
+    }
+}
 unsafe fn iterate(vm: &mut Vm, this: V, kind: i32) -> Run<V> {
     if !is_kind(this, K_ARR) {
         return Err(vm.leaves_out("iterating an array-like that is not an array is left out"));
@@ -461,6 +479,39 @@ pub unsafe fn array_iterator_next(vm: &mut Vm, this: V, _: *mut V, _: usize) -> 
     };
     let array = *array_slot;
     let index = as_int(*index_slot);
+    if is_kind(array, K_OBJ) {
+        // A typed array: its length now, and its element read as a read is.
+        let Some(view) = vm.view(array) else {
+            return Err(vm.leaves_out("iterating an array-like that is not an array is left out"));
+        };
+        if view.out {
+            return Err(vm.type_error("iterating a typed array that is out of bounds"));
+        }
+        if index as usize >= view.length {
+            *array_slot = UNDEF;
+            return Ok(crate::generator::result(vm, UNDEF, true));
+        }
+        *index_slot = int(index + 1);
+        let value = if as_int(kind) == 1 {
+            int(index)
+        } else {
+            vm.get_elem(array, int(index))?
+        };
+        let value = if as_int(kind) == 2 {
+            vm.scratch.push(value);
+            let made = vm.make_room(16);
+            let value = vm.scratch.pop().unwrap();
+            made?;
+            vm.array_from(&[int(index), value])
+        } else {
+            value
+        };
+        vm.scratch.push(value);
+        let made = vm.make_room(8);
+        let value = vm.scratch.pop().unwrap();
+        made?;
+        return Ok(crate::generator::result(vm, value, false));
+    }
     if !is_kind(array, K_ARR) || index as usize >= vm.array_len(array) {
         *array_slot = UNDEF;
         return Ok(crate::generator::result(vm, UNDEF, true));
@@ -527,6 +578,10 @@ impl Vm {
             let c = self.constructor_atom;
             self.add(self.error_protos[at].1, c, A_HIDDEN, ctor);
         }
+        // Members `Object.prototype` already keeps are made here too, or
+        // they would hide this prototype's own of the same names.
+        let o = self.error_protos[at].1;
+        let _ = self.complete_prototype(o);
         self.error_protos[at].1
     }
     /// The group a collection's methods are found in: the name of the

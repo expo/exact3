@@ -1345,6 +1345,9 @@ pub const TABLE: &[(Native, &str)] = &[
     (crate::arrays::construct_array, "Array"),
     (crate::helpers::string_iterator, "string.@@iterator"),
     (crate::helpers::array_values, "array.values"),
+    (crate::helpers::typed_values, "typed-array.values"),
+    (crate::helpers::typed_keys, "typed-array.keys"),
+    (crate::helpers::typed_entries, "typed-array.entries"),
     (crate::helpers::array_keys, "array.keys"),
     (crate::helpers::array_entries, "array.entries"),
     (crate::helpers::array_iterator_next, "arrayIterator.next"),
@@ -1362,6 +1365,7 @@ pub const TABLE: &[(Native, &str)] = &[
     (crate::helpers::from_code_point, "String.fromCodePoint"),
     (crate::helpers::from_char_code, "String.fromCharCode"),
     (crate::objects::define_property, "Object.defineProperty"),
+    (crate::objects::error_to_string, "error.toString"),
     (crate::objects::define_properties, "Object.defineProperties"),
     (
         crate::objects::own_descriptor,

@@ -322,6 +322,12 @@ impl Vm {
         self.add(o, name_atom, A_HIDDEN, text);
         self.add(o, message, A_HIDDEN, empty);
         self.add(o, constructor, A_HIDDEN, ctor);
+        if name == b"Error" {
+            let full = self.atom(b"error.toString");
+            let f = self.native_perm(crate::native::carried(b"error.toString"), full);
+            let to_string = self.atom(b"toString");
+            self.add(self.error_protos[at].1, to_string, A_HIDDEN, f);
+        }
         self.error_protos[at].1
     }
     /// The permanent constructor of an error class.
@@ -782,4 +788,39 @@ unsafe fn define_on_array(vm: &mut Vm, args: *mut V, argc: usize, atom: u32) -> 
     let o = vm.scratch[at];
     vm.scratch.truncate(at);
     out.map(|_| o)
+}
+
+/// `Error.prototype.toString`: the name and the message, either alone
+/// where the other is empty.
+pub unsafe fn error_to_string(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    if !is_obj(this) {
+        return Err(vm.type_error("Error.prototype.toString of a value that is not an object"));
+    }
+    let at = vm.scratch.len();
+    vm.scratch.push(this);
+    let out = (|| -> Run<V> {
+        let name = vm.get(vm.scratch[at], vm.name_atom)?;
+        let name = if name == UNDEF {
+            b"Error".to_vec()
+        } else {
+            vm.to_text(name)?
+        };
+        let message = vm.atom(b"message");
+        let message = vm.get(vm.scratch[at], message)?;
+        let message = if message == UNDEF {
+            vec![]
+        } else {
+            vm.to_text(message)?
+        };
+        let text = match (name.is_empty(), message.is_empty()) {
+            (true, _) => message,
+            (_, true) => name,
+            _ => [&name[..], b": ", &message[..]].concat(),
+        };
+        vm.visit(text.len() as u64 / 16)?;
+        vm.make_room(4 + text.len() / 8)?;
+        Ok(vm.new_string(&text))
+    })();
+    vm.scratch.truncate(at);
+    out
 }

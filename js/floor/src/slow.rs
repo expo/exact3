@@ -148,13 +148,13 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
         Add => {
             // A record adds as its primitive; text is copied out before
             // the other operand's own conversion can move it.
-            let x = vm.primitive(r!(b), false)?;
+            let x = vm.to_primitive(r!(b), HINT_DEFAULT)?;
             let left = if is_str(x) && !crate::bigints::is_big(x) {
                 Some(vm.to_text(x)?)
             } else {
                 None
             };
-            let y = vm.primitive(r!(c), false)?;
+            let y = vm.to_primitive(r!(c), HINT_DEFAULT)?;
             let text = |v: V| is_str(v) && kind_of(ptr(v)) == K_STR;
             if left.is_none()
                 && !text(y)
@@ -430,6 +430,11 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
     })
 }
 
+/// ToPrimitive's hints.
+pub const HINT_DEFAULT: u8 = 0;
+pub const HINT_NUMBER: u8 = 1;
+pub const HINT_STRING: u8 = 2;
+
 impl Vm {
     pub unsafe fn to_number(&mut self, v: V) -> Run<f64> {
         Ok(if is_num(v) {
@@ -465,9 +470,46 @@ impl Vm {
     /// A record's primitive: what its `toString` or its `valueOf` answers,
     /// asked in that order when text is wanted.
     pub unsafe fn primitive(&mut self, v: V, text: bool) -> Run<V> {
+        self.to_primitive(v, if text { HINT_STRING } else { HINT_NUMBER })
+    }
+    /// ToPrimitive with its hint: a `Symbol.toPrimitive` the program gave
+    /// the value first; then `valueOf` and `toString`, in the hint's
+    /// order, a date's default hint being text.
+    pub unsafe fn to_primitive(&mut self, v: V, hint: u8) -> Run<V> {
         if !is_obj(v) {
             return Ok(v);
         }
+        let tp = self.atom(b"\0Symbol.toPrimitive");
+        if let Some((_, slot, attrs, _)) = self.find(v, tp) {
+            if attrs & A_ACCESSOR != 0 {
+                return Err(self.leaves_out("a Symbol.toPrimitive getter is left out"));
+            }
+            let method = *slot;
+            if method != UNDEF && method != NULL {
+                if !(is_obj(method) && matches!(kind_of(ptr(method)), K_FUN | K_NATIVE | K_BOUND)) {
+                    return Err(self.type_error("a Symbol.toPrimitive that is not a function"));
+                }
+                let name: &[u8] = match hint {
+                    HINT_STRING => b"string",
+                    HINT_NUMBER => b"number",
+                    _ => b"default",
+                };
+                let at = self.scratch.len();
+                self.scratch.extend_from_slice(&[v, method]);
+                let room = self.make_room(8);
+                let out = room.and_then(|_| {
+                    let h = self.intern(name);
+                    self.call(self.scratch[at + 1], self.scratch[at], &[h])
+                });
+                self.scratch.truncate(at);
+                let r = out?;
+                if is_obj(r) {
+                    return Err(self.type_error("a Symbol.toPrimitive that answered a record"));
+                }
+                return Ok(r);
+            }
+        }
+        let text = hint == HINT_STRING || (hint == HINT_DEFAULT && self.is_date(v));
         let at = self.scratch.len();
         self.scratch.push(v);
         let names: [&[u8]; 2] = if text {
@@ -527,6 +569,21 @@ impl Vm {
         })
     }
     pub unsafe fn loose_eq(&mut self, x: V, y: V) -> Run<bool> {
+        let nullish = |v: V| v == NULL || v == UNDEF;
+        if !nullish(x) && !nullish(y) && is_obj(x) != is_obj(y) {
+            // A record against a primitive: the record's primitive, by the
+            // default hint; the primitive is held while it runs.
+            let (o, p) = if is_obj(x) { (x, y) } else { (y, x) };
+            self.scratch.push(p);
+            let q = self.to_primitive(o, HINT_DEFAULT);
+            let p = self.scratch.pop().unwrap();
+            let q = q?;
+            return if is_obj(x) {
+                self.loose_eq(q, p)
+            } else {
+                self.loose_eq(p, q)
+            };
+        }
         if crate::bigints::is_big(x) || crate::bigints::is_big(y) {
             if crate::bigints::is_big(x) && crate::bigints::is_big(y) {
                 return Ok(self.strict_eq(x, y));
