@@ -190,6 +190,10 @@ pub struct Vm {
     /// prototype or extensibility: the floor's proxies have traps only for
     /// reads, stores and `in`, so such a built-in refuses a proxy.
     pub reflective: Vec<bool>,
+    /// For each built-in, what its first argument or receiver must be:
+    /// 1, an object (`Reflect`'s targets); 2, a receiver not undefined or
+    /// null (string methods); 0, anything.
+    pub requires: Vec<u8>,
     pub native_values: Vec<V>,
     pub object_proto: V,
     pub function_proto: V,

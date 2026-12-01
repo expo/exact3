@@ -968,6 +968,22 @@ impl Vm {
                 .chain(crate::builtins::TABLE)
                 .map(|n| REFLECTIVE.contains(&n.1))
                 .collect(),
+            requires: NATIVES
+                .iter()
+                .chain(crate::builtins::TABLE)
+                .map(|n| {
+                    if n.1.starts_with("Reflect.")
+                        && n.1 != "Reflect.apply"
+                        && n.1 != "Reflect.construct"
+                    {
+                        1
+                    } else if n.1.starts_with("string.") {
+                        2
+                    } else {
+                        0
+                    }
+                })
+                .collect(),
             native_values: vec![],
             object_proto: NULL,
             function_proto: NULL,

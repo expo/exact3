@@ -359,11 +359,24 @@ pub unsafe fn reject_fn(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<
     vm.settle(this, REJECTED, arg(args, argc, 0)).map(|_| UNDEF)
 }
 /// `Promise.resolve(v)`.
-pub unsafe fn promise_resolve(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+/// The receiver of `Promise.resolve` and `reject`: an object, and the
+/// realm's `Promise` (another constructor's capability is left out).
+unsafe fn promise_receiver(vm: &mut Vm, this: V) -> Run<()> {
+    if !is_obj(this) {
+        return Err(vm.type_error("Promise.resolve or reject of a receiver that is not an object"));
+    }
+    if this != vm.core_global(b"Promise") {
+        return Err(vm.leaves_out("Promise.resolve or reject of another constructor is left out"));
+    }
+    Ok(())
+}
+pub unsafe fn promise_resolve(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    promise_receiver(vm, this)?;
     vm.promise_of(arg(args, argc, 0))
 }
 /// `Promise.reject(r)`.
-pub unsafe fn promise_reject(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+pub unsafe fn promise_reject(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    promise_receiver(vm, this)?;
     vm.make_room(32)?;
     let p = vm.new_promise();
     vm.scratch.push(p);

@@ -843,6 +843,19 @@ impl Vm {
                     let name = String::from_utf8_lossy(self.bytes(*p.add(3))).into_owned();
                     return Err(self.leaves_out(&format!("the built-in {name} is left out")));
                 }
+                match self.requires[id] {
+                    1 if argc == 0 || !is_obj(*args) => {
+                        let name = String::from_utf8_lossy(self.bytes(*p.add(3))).into_owned();
+                        return Err(
+                            self.type_error(&format!("{name} of a value that is not an object"))
+                        );
+                    }
+                    2 if this == UNDEF || this == NULL => {
+                        let name = String::from_utf8_lossy(self.bytes(*p.add(3))).into_owned();
+                        return Err(self.type_error(&format!("{name} of undefined or null")));
+                    }
+                    _ => {}
+                }
                 if self.reflective[id]
                     && (self.is_proxy(this) || (0..argc).any(|i| self.is_proxy(*args.add(i))))
                 {

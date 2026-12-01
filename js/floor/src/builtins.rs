@@ -176,8 +176,19 @@ unsafe fn min(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
 unsafe fn max(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     fold(vm, args, argc, f64::NEG_INFINITY, false)
 }
-unsafe fn value_of(_: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+/// `%IteratorPrototype%[Symbol.iterator]`: the receiver, as it is.
+unsafe fn identity(_: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
     Ok(this)
+}
+/// `Object.prototype.valueOf`: ToObject of the receiver.
+unsafe fn value_of(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    if this == UNDEF || this == NULL {
+        return Err(vm.type_error("Object.prototype.valueOf of undefined or null"));
+    }
+    if is_obj(this) {
+        return Ok(this);
+    }
+    vm.wrapper(this)
 }
 unsafe fn has_own(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     if !is_obj(this) {
@@ -1197,7 +1208,7 @@ pub const TABLE: &[(Native, &str)] = &[
     (stringify, "JSON.stringify"),
     (crate::json::parse, "JSON.parse"),
     (value_of, "object.valueOf"),
-    (value_of, "global.\0iteratorIdentity"),
+    (identity, "global.\0iteratorIdentity"),
     (has_own, "object.hasOwnProperty"),
     (floor, "Math.floor"),
     (ceil, "Math.ceil"),
