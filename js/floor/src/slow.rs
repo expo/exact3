@@ -1374,7 +1374,41 @@ impl Vm {
                 let atom = self.atom(i.to_string().as_bytes());
                 self.set_site(std::ptr::null_mut(), o, atom, v)
             }
-            Err(atom) => self.set_site(std::ptr::null_mut(), o, atom, v),
+            Err(atom) => {
+                // A plain record stored to by a key that names its atom: an
+                // own writable slot, or a property added in an inline slot,
+                // is noted for the step.
+                let named = is_kind(o, K_OBJ) && !self.is_proxy(o) && is_str(k) && *ptr(k) as u32 != 0;
+                let (before, collections) = (if named { *ptr(o) } else { 0 }, self.collections);
+                if named {
+                    if let Some((_, 0, index)) = self.own(o, atom) {
+                        let shape = before as u32;
+                        let key = atom | KEYED | STORES;
+                        let code = self.slot_code(ptr(o), index) as u32;
+                        self.probes[probe(shape, key)] = [shape, key, code, 0];
+                    }
+                }
+                self.set_site(std::ptr::null_mut(), o, atom, v)?;
+                if named && self.collections == collections && (before >> 32) as u16 == K_OBJ as u16 {
+                    let (was, now) = (before as u32, *ptr(o) as u32);
+                    let s = &self.shapes[now as usize];
+                    let added = now != was && s.parent == was && s.key == atom && s.attrs == 0;
+                    let code = self.slot_code(ptr(o), self.shapes[was as usize].count);
+                    if added && code >= 0 {
+                        // The prototypes the store walked, each charged.
+                        let (mut depth, mut q) = (0, self.shapes[was as usize].proto);
+                        while is_obj(q) {
+                            depth += 1;
+                            if self.own(q, atom).is_some() {
+                                break;
+                            }
+                            q = self.shapes[*ptr(q) as u32 as usize].proto;
+                        }
+                        self.adds[far(was, atom)] = [was, atom, now, self.epoch, code as u32, depth];
+                    }
+                }
+                Ok(())
+            }
         }
     }
     pub unsafe fn has(&mut self, o: V, k: V) -> Run<bool> {

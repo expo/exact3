@@ -374,6 +374,10 @@ pub struct Vm {
     /// Reads by a computed key that a prototype's data slot answered: the
     /// shape and the marked key in one word, the slot, and the epoch.
     pub far: Box<[[u64; 3]; FAR]>,
+    /// Stores by a computed key that added a property in an inline slot of
+    /// a plain record: the shape, the key's atom, the shape it became, the
+    /// epoch, the slot, and the prototypes the slow path walks and charges.
+    pub adds: Box<[[u32; 6]; FAR]>,
     /// Instructions run, by their first word's number, when counting.
     pub ops: Box<[u64; 256]>,
     pub exports: Vec<(String, u32)>,

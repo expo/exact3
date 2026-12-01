@@ -719,6 +719,43 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
                     next!(1)
                 }
             }
+            if is_obj(o) && is_str(k) {
+                // A plain record stored to by a key that names its atom: the
+                // own writable slot the slow path found for this shape and
+                // key, or the inline slot and next shape of the property it
+                // added, charged the prototypes it walked.
+                let (p, named) = (ptr(o), *ptr(k) as u32);
+                let h = *p;
+                if named != 0 && (h >> 32) as u16 & (0xff | (F_CLASS as u16) << 8) == K_OBJ as u16 {
+                    let (shape, atom) = (h as u32, named - 1);
+                    let key = atom | KEYED | STORES;
+                    let e = *(*vm).probes.as_ptr().add(probe(shape, key));
+                    if e[0] == shape && e[1] == key {
+                        let off = e[2] as i32;
+                        if off >= 0 {
+                            *p.add(off as usize) = r!(c!());
+                        } else {
+                            *ptr(*p.add(1)).add(2 + !off as usize) = r!(c!());
+                        }
+                        next!(1)
+                    }
+                    let n = *(*vm).adds.as_ptr().add(far(shape, atom));
+                    let total = (*vm).work_carry + n[5] as u64;
+                    let units = (total / PER_UNIT) as i64;
+                    if n[0] == shape
+                        && n[1] == atom
+                        && n[3] == (*vm).epoch
+                        && (h >> 32) as u16 == K_OBJ as u16
+                        && *fuel >= units
+                    {
+                        (*vm).work_carry = total % PER_UNIT;
+                        *fuel -= units;
+                        *p.add(n[4] as usize) = r!(c!());
+                        *p = (h & !0xffff_ffff) | n[2] as u64;
+                        next!(1)
+                    }
+                }
+            }
             slow!()
         }
         X_GET_OWN => {
