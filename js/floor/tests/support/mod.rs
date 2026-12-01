@@ -86,12 +86,20 @@ impl Program {
         }
     }
 }
-/// The configuration the readings are timed in.
+/// The configuration the readings are timed in, on the dispatch core the
+/// variable `FLOOR_CORE` names: the loop form when it is unset.
 pub fn config() -> Config {
+    core_config(&std::env::var("FLOOR_CORE").unwrap_or_default())
+}
+/// The dispatch cores this build has, the loop form first.
+pub const CORES: &[&str] = &["loop", "table"];
+pub fn core_config(core: &str) -> Config {
+    assert!(core.is_empty() || CORES.contains(&core), "no core {core}");
     Config {
         fuel: 2,
         mem: true,
         roots: 2,
+        threaded: core.starts_with("table"),
         ..Default::default()
     }
 }

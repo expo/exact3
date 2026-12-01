@@ -78,6 +78,7 @@ fn configs() -> Vec<Config> {
                     roots,
                     count: false,
                     threaded,
+                    ..Default::default()
                 });
             }
         }
@@ -100,6 +101,7 @@ fn every_form_agrees_on_a_brief_run() {
                     roots,
                     count: false,
                     threaded,
+                    ..Default::default()
                 };
                 // SAFETY: each realm is used on this thread alone.
                 let got = unsafe { twice(&mut realm(&a, config)) };
@@ -137,6 +139,7 @@ fn a_collection_at_any_start_changes_no_answer() {
                     roots,
                     count: false,
                     threaded,
+                    ..Default::default()
                 };
                 // SAFETY: each realm is used on this thread alone.
                 unsafe {
@@ -209,6 +212,7 @@ fn a_fork_is_the_realm_it_was_copied_from() {
             roots: 2,
             count: false,
             threaded: true,
+            ..Default::default()
         };
         // SAFETY: each realm is used on this thread alone.
         unsafe {
@@ -310,6 +314,7 @@ fn a_carried_heap_answers_as_the_vm_does() {
                     roots,
                     count: false,
                     threaded,
+                    ..Default::default()
                 };
                 // SAFETY: each realm is used on this thread alone.
                 unsafe {
@@ -346,6 +351,7 @@ fn a_heap_limit_stops_at_one_allocation_under_every_form() {
                     roots,
                     count: false,
                     threaded,
+                    ..Default::default()
                 };
                 // SAFETY: each realm is used on this thread alone.
                 unsafe {
