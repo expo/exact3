@@ -427,7 +427,12 @@ fn seeded_a_wider_bound_copies_what_the_stated_one_refuses() {
             body,
             ..Bounds::default()
         };
-        let mut turns = start(&compile(&fetching), &app_grants(), bounds, Limits::default());
+        let mut turns = start(
+            &compile(&fetching),
+            &app_grants(),
+            bounds,
+            Limits::default(),
+        );
         let (_, work) = drive(&mut turns);
         let [Work::Run { token, .. }] = work[..] else {
             panic!("{work:?}")
