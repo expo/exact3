@@ -1789,6 +1789,7 @@ dependencies = [
  "exact-js-vm",
  "exact-js-vm-api",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -1965,6 +1966,7 @@ version = "0.1.0"
 dependencies = [
  "exact-js-bigint",
  "exact-js-compile",
+ "exact-js-floor",
  "exact-js-intl",
  "exact-js-normalize",
  "exact-js-regexp",

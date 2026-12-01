@@ -20,6 +20,7 @@ exact-js-bigint = { path = "../builtins/bigint" }
 exact-js-normalize = { path = "../builtins/normalize" }
 exact-js-regexp = { path = "../builtins/regexp" }
 exact-js-builtins-core = { path = "../builtins/core" }
+sha2 = "0.10"
 
 [dev-dependencies]
 exact-js-floor = { path = ".", features = ["work"] }

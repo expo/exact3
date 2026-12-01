@@ -15,11 +15,16 @@ test = false
 name = "test262-rust-vm"
 test = false
 
+[[bin]]
+name = "test262-floor"
+test = false
+
 [dependencies]
 exact-plan = { path = "../../plan" }
 exact-js-value = { path = "../value" }
 exact-js-vm-api = { path = "../vm-api" }
 exact-js-vm = { path = "../vm" }
+exact-js-floor = { path = "../floor" }
 exact-js-compile = { path = "../compile" }
 exact-js-syntax = { path = "../syntax" }
 exact-js-typed-arrays = { path = "../builtins/typed-arrays" }

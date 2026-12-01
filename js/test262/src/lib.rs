@@ -6,6 +6,7 @@
 //! test includes, the strict and sloppy runs, the asynchronous protocol and
 //! the phase and type of a negative test. An engine supplies only [`Engine`].
 pub mod cli;
+pub mod floor;
 pub mod meta;
 pub mod run;
 pub mod rust_vm;

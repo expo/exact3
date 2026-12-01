@@ -1,15 +1,17 @@
 //! The SDK matrix's programs on the floor: each pinned bundle linked and
 //! compiled as the matrix links it, evaluated (`ready`) and then asked its
-//! operation (`runFixture`), printing how far each got and the first thing
-//! it lacked. `js/vm`'s record is the matrix's pinned ledger.
+//! operation (`runFixture`) through the engine interface, printing how far
+//! each got and the first thing it lacked. `js/vm`'s record is the matrix's
+//! pinned ledger.
 //!
 //!     sdk BUNDLE-DIRECTORY MATRIX-TOML
 #[allow(dead_code)]
 #[path = "../../conformance/tests/sdk/trace.rs"]
 mod trace;
-use exact_js_floor::{heap::Vm, Config};
+use exact_js_floor::realm::{FloorProgram, FloorRealm};
 use exact_js_syntax::{analyze, modules, Mode};
 use exact_js_vm_api::platform::{HostEntry, UNITS};
+use exact_js_vm_api::{CallOutcome, Failure, JsRealm, Limits, Shape, Value};
 
 const BELL: &str = "export function silence(request) {}";
 
@@ -38,49 +40,26 @@ fn operations(matrix: &str) -> Vec<(String, String, String)> {
     out
 }
 
-/// An operation's answer: a settled promise's value, compared with the
-/// matrix's pinned answer.
-unsafe fn answered(vm: &mut Vm, v: exact_js_floor::value::V, expected: &str) -> String {
-    use exact_js_floor::value::*;
-    let mut v = v;
-    if vm.is_promise(v) {
-        let state = vm.atom(b"\0promiseState");
-        let value = vm.atom(b"\0promiseValue");
-        let s = *vm.own(v, state).unwrap().0;
-        v = *vm.own(v, value).unwrap().0;
-        if as_int(s) != 1 {
-            let m = vm.atom(b"message");
-            let text = if is_obj(v) {
-                vm.get(v, m).map(|m| vm.describe(m)).unwrap_or_default()
+/// An operation's answer, compared with the matrix's pinned answer.
+fn answered(r: Result<Value, Failure>, expected: &str) -> String {
+    match r {
+        Ok(v) => {
+            let text = v.as_str().unwrap_or_default().to_string();
+            let same = if text == expected {
+                "equal"
             } else {
-                vm.describe(v)
+                "different"
             };
-            return format!("operation\tpromise state {}: {}", as_int(s), text);
+            format!("answered\t{same}\t{text}")
         }
+        Err(e) => format!("operation\t{}", failure(&e)),
     }
-    let text = if is_str(v) {
-        String::from_utf8_lossy(vm.bytes(v)).into_owned()
-    } else {
-        vm.describe(v)
-    };
-    let same = if text == expected {
-        "equal"
-    } else {
-        "different"
-    };
-    format!("answered\t{same}\t{text}")
 }
-
-/// A thrown record's message, if it has one.
-unsafe fn message(vm: &mut Vm) -> String {
-    let thrown = vm.thrown;
-    if !exact_js_floor::value::is_obj(thrown) {
-        return String::new();
-    }
-    let atom = vm.atom(b"message");
-    match vm.get(thrown, atom) {
-        Ok(m) => vm.describe(m),
-        Err(_) => String::new(),
+fn failure(e: &Failure) -> String {
+    match e {
+        Failure::Thrown(t) => format!("thrown: {}", t.text),
+        Failure::Limit(k) => format!("limit: {k:?}"),
+        Failure::Refused(r) => format!("{}: {}", r.code, r.message),
     }
 }
 
@@ -159,68 +138,51 @@ fn main() {
             println!("{name}\tcompile\t-");
             continue;
         };
-        // SAFETY: the realm is used on this thread alone.
-        let line = unsafe {
-            let config = Config {
-                fuel: 2,
-                mem: true,
-                roots: 2,
-                ..Default::default()
-            };
-            let mut vm = Vm::new(2 * (64 << 17));
-            config.install(&mut vm);
-            vm.load(&artifact, config.options());
-            vm.fuel = std::env::var("SDK_FUEL")
-                .ok()
-                .and_then(|f| f.parse().ok())
-                .unwrap_or(32_000_000);
-            match vm.run_export("ready", &[]) {
-                Err(e) => {
-                    if std::env::var_os("SDK_SITE").is_some() {
-                        let (f, i, _) = vm.stop_site();
-                        let code = exact_js_floor::decode::decode(&artifact.functions[f as usize]);
-                        for inst in code.iter().skip((i as usize).saturating_sub(12)).take(16) {
-                            eprintln!("{name} fn {f} {:?} {:?}", inst.op, inst.args);
-                        }
-                        for inst in code.iter().skip((i as usize).saturating_sub(12)).take(16) {
-                            for &x in &inst.args[..inst.op.operands().len()] {
-                                if let Some(k) = artifact.constants.get(x as usize) {
-                                    eprintln!("  arg {x}: {k:?}");
+        // Through the engine interface: `ready` evaluates the bundle, then
+        // `runFixture` is asked and the recorded replies are delivered one
+        // a turn, in the realm's generation, as the matrix delivers them.
+        let limits = Limits {
+            heap_bytes: 64 << 20,
+            call_fuel: 32_000_000,
+            task_fuel: 32_000_000,
+            ..Default::default()
+        };
+        let line = match FloorProgram::new(artifact) {
+            Err(e) => format!("verify\t{}: {}", e.code, e.message),
+            Ok(program) => {
+                let mut realm = FloorRealm::new(limits, Default::default());
+                let mut host = trace::Trace::new(trace::recorded(&name));
+                match realm
+                    .load(program)
+                    .map(|_| realm.start_call("ready", &[], &[], &Shape::Unit, &mut host))
+                {
+                    Err(e) => format!("load\t{e:?}"),
+                    Ok(CallOutcome::Settled(Err(e))) => format!("ready\t{}", failure(&e)),
+                    Ok(CallOutcome::Pending(_)) => "ready\tleft pending".into(),
+                    Ok(CallOutcome::Settled(Ok(_))) => {
+                        match realm.start_call("runFixture", &[], &[], &Shape::String, &mut host) {
+                            CallOutcome::Settled(r) => answered(r, &expected),
+                            CallOutcome::Pending(id) => {
+                                let mut out = None;
+                                while out.is_none() {
+                                    let Some((request, completion)) = host.reply() else {
+                                        break;
+                                    };
+                                    let generation = realm.generation();
+                                    let turn =
+                                        realm.deliver(generation, request, completion, &mut host);
+                                    if let Some(e) = turn.failed {
+                                        out = Some(format!("deliver\t{}", failure(&e)));
+                                    } else if let Some(r) = host.refusal() {
+                                        out = Some(format!("host\t{r}"));
+                                    } else if let Some((_, r)) =
+                                        turn.settled.into_iter().find(|(c, _)| *c == id)
+                                    {
+                                        out = Some(answered(r, &expected));
+                                    }
                                 }
+                                out.unwrap_or_else(|| "operation\tleft pending".into())
                             }
-                        }
-                        for k in &artifact.constants[..artifact.constants.len().min(0)] {
-                            eprintln!("{k:?}");
-                        }
-                    }
-                    if std::env::var_os("SDK_FUEL").is_some() {
-                        eprintln!("stop {:?}", vm.stop_site());
-                    }
-                    format!("ready\t{:?}: {} {}", e.0, e.1, message(&mut vm))
-                }
-                Ok(_) => {
-                    vm.fuel = 32_000_000;
-                    // The recorded replies, delivered one a turn as the
-                    // matrix delivers them to js/vm.
-                    let mut host = trace::Trace::new(trace::recorded(&name));
-                    match vm.run_export_with("runFixture", &[], &mut host) {
-                        Err(e) => format!("operation\t{:?}: {} {}", e.0, e.1, message(&mut vm)),
-                        Ok(v) => {
-                            vm.scratch.push(v);
-                            let mut failed = None;
-                            while let Some((request, completion)) = host.reply() {
-                                vm.fuel = 32_000_000;
-                                if let Err(e) = vm.deliver_with(request, completion, &mut host) {
-                                    failed = Some(format!("deliver\t{:?}: {}", e.0, e.1));
-                                    break;
-                                }
-                                if let Some(r) = host.refusal() {
-                                    failed = Some(format!("host\t{r}"));
-                                    break;
-                                }
-                            }
-                            let v = vm.scratch.pop().unwrap();
-                            failed.unwrap_or_else(|| answered(&mut vm, v, &expected))
                         }
                     }
                 }

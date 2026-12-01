@@ -11,6 +11,17 @@ use exact_js_vm_api::{Completion, HostArg, HostValue, RequestId, Shape, Value};
 
 type Run<T> = Result<T, V>;
 
+/// The floor's pending records hold a host's requests by their ids; the
+/// engine interface keeps its own records there under these tags, so the
+/// collector, a fork and an image carry them with the requests.
+pub const TAGS: u64 = 0xf << 60;
+/// A pending call's promise, by its call id.
+pub const CALL: u64 = 1 << 60;
+/// A thrown value kept for its handle until the next turn.
+pub const THROWN: u64 = 2 << 60;
+/// A buffer the host shared, by its handle.
+pub const BUFFER: u64 = 3 << 60;
+
 impl Vm {
     /// A value as a host argument.
     pub unsafe fn host_arg(&mut self, v: V) -> Run<HostArg> {
@@ -125,8 +136,11 @@ impl Vm {
                 std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
                 buffer
             }
-            HostValue::Buffer(_) => {
-                return Err(self.leaves_out("a host buffer handle is left out"));
+            HostValue::Buffer(h) => {
+                match self.pending.iter().find(|p| p.0 == BUFFER | h.0 as u64) {
+                    Some(&(_, b)) => b,
+                    None => return Err(self.type_error("an unknown host buffer")),
+                }
             }
             HostValue::Plan(v, s) => self.import(&v, &s)?,
         })
@@ -198,7 +212,11 @@ impl Vm {
         id: RequestId,
         completion: Completion,
     ) -> Result<(), (Status, String)> {
-        let Some(at) = self.pending.iter().position(|p| p.0 == id.0) else {
+        let Some(at) = self
+            .pending
+            .iter()
+            .position(|p| p.0 == id.0 && id.0 & TAGS == 0)
+        else {
             return Err((Status::Thrown, "an unknown request".into()));
         };
         let (_, promise) = self.pending.remove(at);

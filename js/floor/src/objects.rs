@@ -379,7 +379,9 @@ pub unsafe fn define_property(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> R
         };
         if index && (o == vm.array_proto || o == vm.object_proto) {
             // An array's hole reads no element of its prototypes.
-            return Err(vm.leaves_out("an element on Array.prototype or Object.prototype is left out"));
+            return Err(
+                vm.leaves_out("an element on Array.prototype or Object.prototype is left out")
+            );
         }
     }
     vm.shaped_for(arg(args, argc, 0), Some(atom), "defineProperty")?;

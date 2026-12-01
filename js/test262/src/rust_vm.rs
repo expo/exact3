@@ -144,7 +144,9 @@ pub struct Unit {
 }
 
 /// The harness and test compiled and verified once, for either interpreter.
-pub fn verified_program(program: &Program<'_>) -> Result<(BytecodeArtifact, VerifiedBytecode), Refused> {
+pub fn verified_program(
+    program: &Program<'_>,
+) -> Result<(BytecodeArtifact, VerifiedBytecode), Refused> {
     verified_program_with_host(program, TEST_HOST)
 }
 
@@ -153,73 +155,73 @@ pub fn verified_program_with_host(
     program: &Program<'_>,
     host: &str,
 ) -> Result<(BytecodeArtifact, VerifiedBytecode), Refused> {
-        let text = match program.kind {
-            Kind::Script { strict: false } => {
-                return Err(Refused::Unsupported {
-                    code: "e6.sloppy-mode".into(),
-                    detail: "the VM runs strict code only".into(),
-                    at: None,
-                });
-            }
-            Kind::Script { strict: true } => format!("{PRINT}{RUN}"),
-            Kind::Module => format!("{PRINT}export function run() {{}}\n"),
-        };
-        let own = match program.kind {
-            Kind::Module => Mode::Module,
-            Kind::Script { .. } => Mode::Script,
-        };
-        // A syntax error is attributed to the program's own text, before the
-        // harness and the host object are joined to it.
-        if let Err(errors) = analyze_named_global(program.text, own, &Default::default(), "$262") {
-            if let Some(d) = errors.iter().find(|d| d.code == "e6.syntax") {
-                return Err(Refused::Error {
-                    phase: Phase::Parse,
-                    name: "SyntaxError".into(),
-                    detail: d.message.clone(),
-                    at: Some(d.start_offset as usize),
-                });
-            }
-        }
-        // The host object is in every test realm, however a test spells its
-        // access.
-        let host = host;
-        let prefix = text.len() + host.len();
-        let close = if program.kind == Kind::Module {
-            "\n"
-        } else {
-            "\n}\n"
-        };
-        let text = format!("{host}{text}{}{close}", program.text);
-        let artifact = match parse(&text, Mode::Module, &test_options(program)) {
-            Ok(module) => {
-                compile_artifact(&module).map_err(|errors| unsupported(&text, prefix, &errors))?
-            }
-            Err(errors) if errors.iter().any(|error| error.code == "s2.unsupported") => {
-                bundle(program, &text, prefix)?
-            }
-            Err(errors) => {
-                return Err({
-                    match errors.iter().find(|d| d.code == "e6.syntax") {
-                        Some(d) => Refused::Unsupported {
-                            code: "wrapper.syntax".into(),
-                            detail: format!("only the wrapped text is refused: {}", d.message),
-                            at: (d.start_offset as usize).checked_sub(prefix),
-                        },
-                        None => unsupported(&text, prefix, &errors),
-                    }
-                })
-            }
-        };
-        // Verified against the units the program names; `instantiate` links
-        // each of them.
-        let code = verify_with_units(&artifact.encode(), artifact.required_units).map_err(|e| {
-            Refused::Unsupported {
-                code: "s2.verification".into(),
-                detail: format!("{}: {}", e.code, e.message),
+    let text = match program.kind {
+        Kind::Script { strict: false } => {
+            return Err(Refused::Unsupported {
+                code: "e6.sloppy-mode".into(),
+                detail: "the VM runs strict code only".into(),
                 at: None,
-            }
-        })?;
-        Ok((artifact, code))
+            });
+        }
+        Kind::Script { strict: true } => format!("{PRINT}{RUN}"),
+        Kind::Module => format!("{PRINT}export function run() {{}}\n"),
+    };
+    let own = match program.kind {
+        Kind::Module => Mode::Module,
+        Kind::Script { .. } => Mode::Script,
+    };
+    // A syntax error is attributed to the program's own text, before the
+    // harness and the host object are joined to it.
+    if let Err(errors) = analyze_named_global(program.text, own, &Default::default(), "$262") {
+        if let Some(d) = errors.iter().find(|d| d.code == "e6.syntax") {
+            return Err(Refused::Error {
+                phase: Phase::Parse,
+                name: "SyntaxError".into(),
+                detail: d.message.clone(),
+                at: Some(d.start_offset as usize),
+            });
+        }
+    }
+    // The host object is in every test realm, however a test spells its
+    // access.
+    let host = host;
+    let prefix = text.len() + host.len();
+    let close = if program.kind == Kind::Module {
+        "\n"
+    } else {
+        "\n}\n"
+    };
+    let text = format!("{host}{text}{}{close}", program.text);
+    let artifact = match parse(&text, Mode::Module, &test_options(program)) {
+        Ok(module) => {
+            compile_artifact(&module).map_err(|errors| unsupported(&text, prefix, &errors))?
+        }
+        Err(errors) if errors.iter().any(|error| error.code == "s2.unsupported") => {
+            bundle(program, &text, prefix)?
+        }
+        Err(errors) => {
+            return Err({
+                match errors.iter().find(|d| d.code == "e6.syntax") {
+                    Some(d) => Refused::Unsupported {
+                        code: "wrapper.syntax".into(),
+                        detail: format!("only the wrapped text is refused: {}", d.message),
+                        at: (d.start_offset as usize).checked_sub(prefix),
+                    },
+                    None => unsupported(&text, prefix, &errors),
+                }
+            })
+        }
+    };
+    // Verified against the units the program names; `instantiate` links
+    // each of them.
+    let code = verify_with_units(&artifact.encode(), artifact.required_units).map_err(|e| {
+        Refused::Unsupported {
+            code: "s2.verification".into(),
+            detail: format!("{}: {}", e.code, e.message),
+            at: None,
+        }
+    })?;
+    Ok((artifact, code))
 }
 
 impl Engine for RustVm {
@@ -277,27 +279,36 @@ impl Engine for RustVm {
         Ok(realm)
     }
     fn thrown(&self, thrown: &Thrown, realm: Option<&mut Realm>) -> (Option<String>, String) {
-        if let Some((name, message)) = thrown
-            .text
-            .strip_prefix(MARK)
-            .and_then(|text| text.split_once(MARK))
-        {
-            return (Some(name.into()), message.into());
-        }
-        if let (Some(realm), Some(handle)) = (realm, &thrown.handle) {
-            // The class is the intrinsic constructor the value's prototype
-            // chain reaches, never a writable name another object can copy.
-            if let Ok(Some(name)) = realm.thrown_error_class(handle) {
-                let mut field = |name| {
-                    realm
-                        .read_thrown(handle, Some(name), &Shape::String)
-                        .ok()
-                        .flatten()
-                        .and_then(|v| v.as_str().map(str::to_owned))
-                };
-                return (Some(name), field("message").unwrap_or_default());
-            }
-        }
-        (None, thrown.text.clone())
+        thrown_parts(thrown, realm)
     }
+}
+
+/// A thrown value's class and message, for any engine behind the realm
+/// interface: the wrapper's marked text first, else the handle's reads.
+pub fn thrown_parts<R: JsRealm>(
+    thrown: &Thrown,
+    realm: Option<&mut R>,
+) -> (Option<String>, String) {
+    if let Some((name, message)) = thrown
+        .text
+        .strip_prefix(MARK)
+        .and_then(|text| text.split_once(MARK))
+    {
+        return (Some(name.into()), message.into());
+    }
+    if let (Some(realm), Some(handle)) = (realm, &thrown.handle) {
+        // The class is the intrinsic constructor the value's prototype
+        // chain reaches, never a writable name another object can copy.
+        if let Ok(Some(name)) = realm.thrown_error_class(handle) {
+            let mut field = |name| {
+                realm
+                    .read_thrown(handle, Some(name), &Shape::String)
+                    .ok()
+                    .flatten()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+            };
+            return (Some(name), field("message").unwrap_or_default());
+        }
+    }
+    (None, thrown.text.clone())
 }
