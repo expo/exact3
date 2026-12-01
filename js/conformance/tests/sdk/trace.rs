@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 pub const SILENCE: u32 = 1;
 const FETCH: u32 = Operation::Fetch as u32;
+const READ: u32 = Operation::FetchRead as u32;
 const CONSOLE: u32 = Operation::ConsoleWrite as u32;
 const SCHEDULE: u32 = Operation::TimerSchedule as u32;
 const CANCEL: u32 = Operation::TimerCancel as u32;
@@ -91,8 +92,9 @@ fn request(op: u32, args: &[HostArg]) -> Result<Json, String> {
                 .collect();
             json!({"op": "console", "level": field(0), "text": text.join(" ")})
         }
-        FETCH => json!({"op": "fetch", "method": field(0), "url": field(1),
-            "headers": field(2), "body": field(3)}),
+        // The trace states a fetch without the identity the program chose.
+        FETCH => json!({"op": "fetch", "method": field(1), "url": field(2),
+            "headers": field(3), "body": field(4)}),
         SCHEDULE => json!({"op": "timer.schedule", "id": field(0), "delay": field(1)}),
         CANCEL => json!({"op": "timer.cancel", "id": field(0)}),
         OPEN => json!({"op": "socket.open", "socket": field(0), "url": field(1)}),
@@ -130,6 +132,8 @@ pub struct Trace {
     held: BTreeMap<u64, RequestId>,
     receivers: BTreeMap<u64, RequestId>,
     mailbox: BTreeMap<u64, VecDeque<Option<String>>>,
+    /// The recorded body of each fetch, held until the program reads it.
+    bodies: BTreeMap<u64, Option<String>>,
 }
 
 impl Trace {
@@ -151,6 +155,7 @@ impl Trace {
             held: BTreeMap::new(),
             receivers: BTreeMap::new(),
             mailbox: BTreeMap::new(),
+            bodies: BTreeMap::new(),
         }
     }
 
@@ -190,6 +195,7 @@ impl Trace {
             && self.held == other.held
             && self.receivers == other.receivers
             && self.mailbox == other.mailbox
+            && self.bodies == other.bodies
             && self.expected == other.expected
             && self.replies == other.replies
     }
@@ -296,6 +302,30 @@ impl Host for Trace {
             self.pump(socket);
             return;
         }
+        if op == READ {
+            let fetch = socket_of(&args);
+            let mode = match args.get(1) {
+                Some(HostValue::Number(mode)) => *mode as u32,
+                _ => u32::MAX,
+            };
+            let entry = json!({"op": "fetch.read", "fetch": fetch, "mode": mode});
+            self.observed.push(Observation(Some(request), op, entry));
+            let value = match (self.bodies.get_mut(&fetch).map(Option::take), mode) {
+                (None, _) => {
+                    self.refuse(format!("read of fetch {fetch} the host does not hold"));
+                    HostValue::Null
+                }
+                (Some(Some(body)), 1) => HostValue::String(body),
+                (Some(Some(body)), 0 | 2) => HostValue::Bytes(body.into_bytes().into()),
+                (Some(None), 0) => HostValue::Null,
+                (Some(_), mode) => {
+                    self.refuse(format!("second read of fetch {fetch}, mode {mode}"));
+                    HostValue::Null
+                }
+            };
+            self.replies.push_back((request, Completion::Ok(value)));
+            return;
+        }
         let completion = match self.answer(Some(request), op, &args) {
             Err(message) => Completion::Err {
                 code: "FixtureHost".into(),
@@ -308,30 +338,34 @@ impl Host for Trace {
                     return;
                 }
                 SCHEDULE => Completion::Ok(HostValue::Bool(true)),
-                FETCH => Completion::Ok(HostValue::Plan(
-                    Value::record(vec![
-                        Value::Number(reply["status"].as_f64().unwrap_or(0.0)),
-                        Value::list(
-                            reply["headers"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .map(|pair| {
-                                    Value::list(vec![
-                                        Value::str(pair[0].as_str().unwrap_or_default()),
-                                        Value::str(pair[1].as_str().unwrap_or_default()),
-                                    ])
-                                })
-                                .collect(),
-                        ),
-                        Value::str(reply["body"].as_str().unwrap_or_default()),
-                    ]),
-                    Shape::Record(vec![
-                        ("status".into(), Shape::Number),
-                        ("headers".into(), pairs()),
-                        ("body".into(), Shape::String),
-                    ]),
-                )),
+                FETCH => {
+                    let body = reply["body"].as_str().unwrap_or_default().to_owned();
+                    self.bodies.insert(socket_of(&args), Some(body));
+                    Completion::Ok(HostValue::Plan(
+                        Value::record(vec![
+                            Value::Number(reply["status"].as_f64().unwrap_or(0.0)),
+                            Value::str(reply["statusText"].as_str().unwrap_or_default()),
+                            Value::list(
+                                reply["headers"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|pair| {
+                                        Value::list(vec![
+                                            Value::str(pair[0].as_str().unwrap_or_default()),
+                                            Value::str(pair[1].as_str().unwrap_or_default()),
+                                        ])
+                                    })
+                                    .collect(),
+                            ),
+                        ]),
+                        Shape::Record(vec![
+                            ("status".into(), Shape::Number),
+                            ("statusText".into(), Shape::String),
+                            ("headers".into(), pairs()),
+                        ]),
+                    ))
+                }
                 OPEN => {
                     self.replies
                         .push_back((request, Completion::Ok(HostValue::Undefined)));

@@ -50,6 +50,18 @@ unknown completion as stale, and must reach the original's answer, fuel,
 charged bytes, host records and final image. An operation that never suspends
 is checked after it settles.
 
+`family.mjs` draws 416 programs over the fetch family of globals from fixed
+seeds (`family-programs.mjs`): event targets, abort signals, requests,
+responses and their bodies, fetches and sockets, each a different order of
+acts with its host replies at different turns of a virtual clock. It runs
+each on node's own classes with only the transport and the clock scripted,
+and writes the program, its script, its log and what it sent the host to
+`traces/family.jsonl`. `tests/fetch_family.rs` builds each program through
+the bridge, runs it against the same script, and holds it to the log and
+the host record, live and from a fork and a restore at every turn boundary.
+The differences that are intended are named there. Record again with
+`node js/conformance/family.mjs`.
+
 `platform.toml` holds one recorded case per platform unit. `reference.mjs`
 records node's own answers to generated URL, UTF-8, header, response and
 timer cases; the VM answers each equally or refuses it by name. The fuel

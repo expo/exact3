@@ -207,6 +207,7 @@ pub enum BuiltinUnit {
     Base64 = 1 << 19,
     Performance = 1 << 20,
     Crypto = 1 << 21,
+    Streams = 1 << 22,
 }
 pub trait JsRealm: Sized {
     type VerifiedBytecode;

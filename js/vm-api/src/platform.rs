@@ -13,6 +13,7 @@ pub const AUTHOR_UNITS: u32 = UNITS
     | BuiltinUnit::Intervals as u32
     | BuiltinUnit::Abort as u32
     | BuiltinUnit::Request as u32
+    | BuiltinUnit::Streams as u32
     | BuiltinUnit::Base64 as u32
     | BuiltinUnit::Performance as u32
     | BuiltinUnit::Crypto as u32;
@@ -30,6 +31,7 @@ pub const fn module(unit: BuiltinUnit) -> &'static str {
         BuiltinUnit::Intervals => "exact:intervals",
         BuiltinUnit::Abort => "exact:abort",
         BuiltinUnit::Request => "exact:request",
+        BuiltinUnit::Streams => "exact:streams",
         BuiltinUnit::Base64 => "exact:base64",
         BuiltinUnit::Crypto => "exact:crypto",
         BuiltinUnit::Performance => "exact:performance",
@@ -38,9 +40,10 @@ pub const fn module(unit: BuiltinUnit) -> &'static str {
 }
 
 /// Each platform unit with its module.
-pub const MODULES: [(BuiltinUnit, &str); 12] = [
+pub const MODULES: [(BuiltinUnit, &str); 13] = [
     (BuiltinUnit::Intervals, module(BuiltinUnit::Intervals)),
     (BuiltinUnit::Abort, module(BuiltinUnit::Abort)),
+    (BuiltinUnit::Streams, module(BuiltinUnit::Streams)),
     (BuiltinUnit::Request, module(BuiltinUnit::Request)),
     (BuiltinUnit::Base64, module(BuiltinUnit::Base64)),
     (BuiltinUnit::Crypto, module(BuiltinUnit::Crypto)),
@@ -62,13 +65,31 @@ pub fn unit_for_global(name: &str) -> u32 {
         "setTimeout" | "clearTimeout" => BuiltinUnit::Timers,
         "WebSocket" => BuiltinUnit::WebSocket,
         "setInterval" | "clearInterval" => BuiltinUnit::Intervals,
-        "AbortController" | "AbortSignal" => BuiltinUnit::Abort,
+        "AbortController" | "AbortSignal" | "EventTarget" | "Event" | "DOMException" => {
+            BuiltinUnit::Abort
+        }
         "Request" => BuiltinUnit::Request,
+        "ReadableStream" => BuiltinUnit::Streams,
         "atob" | "btoa" => BuiltinUnit::Base64,
         "crypto" => BuiltinUnit::Crypto,
         "performance" => BuiltinUnit::Performance,
         _ => return 0,
     }) as u32
+}
+
+/// A web global beside this family that no unit offers, with what a
+/// program uses in its place. The build refuses the name with the fix.
+pub fn refused_global(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "FormData" => "Send the fields as a URLSearchParams or as JSON text",
+        "Blob" | "File" => "Hold the bytes as a Uint8Array or an ArrayBuffer",
+        "WritableStream" | "TransformStream" => {
+            "Read a ReadableStream with getReader() or for await and pass each chunk on"
+        }
+        "XMLHttpRequest" => "Call fetch",
+        "EventSource" => "Read the body of a fetch as a stream",
+        _ => return None,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -85,22 +106,33 @@ pub struct HostEntry<'a> {
 pub enum Operation {
     /// Arguments are the level and a list of formatted strings. Reply undefined.
     ConsoleWrite = 256,
-    /// Method, URL, list of header pairs and optional text body. The answer
-    /// has status, headers (a list of pairs) and body (text).
+    /// A fetch identity the program chose, the method, the URL, a list of
+    /// header pairs, and the request body: null, text, bytes, or true for
+    /// a body that follows by `FetchWrite`. The completion is the head of
+    /// the response as a record of status, statusText and headers (a list
+    /// of pairs), delivered when the head arrives and before the body. A
+    /// failure completion is a transfer that failed before its head.
     Fetch = 257,
     /// Arguments are a timer identity and a delay in milliseconds. The
     /// host answers true when due or false after a recorded cancellation.
     TimerSchedule = 258,
     /// An identity of a scheduled timer. The host acknowledges with undefined.
     TimerCancel = 259,
-    /// A socket identity and URL. The completion signals that it opened.
+    /// A socket identity and URL. The completion signals that it opened;
+    /// a failure completion is a connection that was not made.
     SocketOpen = 260,
-    /// A socket identity and text frame, sent synchronously. Reply undefined.
+    /// A socket identity and a frame, text or bytes, sent synchronously.
+    /// Reply undefined.
     SocketSend = 261,
-    /// A socket identity, close code and reason. The completion signals closure.
+    /// A socket identity, close code (1005 for none) and reason. On an
+    /// open socket the host starts the closing handshake and the
+    /// completion signals closure. On a socket still connecting the host
+    /// abandons the attempt and completes this and the open with null.
     SocketClose = 262,
-    /// A socket identity. The completion is the next text frame the server
-    /// sent on that socket, or null once the socket has closed.
+    /// A socket identity. The completion is the next frame the server
+    /// sent on that socket: text, or bytes for a binary frame; a record of
+    /// code and reason when the server closed it; or null once a close
+    /// the program began has finished. One receive is outstanding at a time.
     SocketReceive = 263,
     /// A fetch identity and a mode. Mode 0: the completion is every byte of
     /// the response body that has arrived and not been read, or null at its
@@ -116,7 +148,9 @@ pub enum Operation {
     /// A fetch identity, sent synchronously when the program abandons the
     /// fetch. The host stops the transfer, drops what it holds of the body,
     /// and completes each request of that fetch still outstanding (the
-    /// head, a read, a write) once, with null. Reply undefined.
+    /// head, a read, a write) once, with null. The reply is undefined, or
+    /// the failure as text when the transfer had already failed and no
+    /// read had been answered with it.
     FetchCancel = 266,
 }
 
@@ -198,13 +232,36 @@ const CONSOLE_ENTRIES: &[HostEntry<'static>] = &[HostEntry {
     asynchronous: false,
 }];
 
-const FETCH_ENTRIES: &[HostEntry<'static>] = &[HostEntry {
-    module: module(BuiltinUnit::Fetch),
-    name: "request",
-    operation: Operation::Fetch as u32,
-    arguments: 4,
-    asynchronous: true,
-}];
+const FETCH_ENTRIES: &[HostEntry<'static>] = &[
+    HostEntry {
+        module: module(BuiltinUnit::Fetch),
+        name: "request",
+        operation: Operation::Fetch as u32,
+        arguments: 5,
+        asynchronous: true,
+    },
+    HostEntry {
+        module: module(BuiltinUnit::Fetch),
+        name: "read",
+        operation: Operation::FetchRead as u32,
+        arguments: 2,
+        asynchronous: true,
+    },
+    HostEntry {
+        module: module(BuiltinUnit::Fetch),
+        name: "write",
+        operation: Operation::FetchWrite as u32,
+        arguments: 2,
+        asynchronous: true,
+    },
+    HostEntry {
+        module: module(BuiltinUnit::Fetch),
+        name: "cancel",
+        operation: Operation::FetchCancel as u32,
+        arguments: 1,
+        asynchronous: false,
+    },
+];
 
 /// Host operations available to a verified program selecting this unit.
 pub const fn entries(unit: BuiltinUnit) -> &'static [HostEntry<'static>] {
@@ -217,11 +274,21 @@ pub const fn entries(unit: BuiltinUnit) -> &'static [HostEntry<'static>] {
     }
 }
 
-/// Platform modules imported by an adapter.
+/// Platform modules an adapter imports, with the modules those import.
 pub const fn requires(unit: BuiltinUnit) -> u32 {
     match unit {
-        BuiltinUnit::Intervals => BuiltinUnit::Timers as u32,
-        BuiltinUnit::Fetch | BuiltinUnit::WebSocket => BuiltinUnit::Url as u32,
+        BuiltinUnit::Intervals | BuiltinUnit::Abort => BuiltinUnit::Timers as u32,
+        BuiltinUnit::Fetch => BuiltinUnit::Url as u32,
+        BuiltinUnit::Streams => BuiltinUnit::TextEncoding as u32,
+        BuiltinUnit::WebSocket => {
+            BuiltinUnit::Url as u32 | BuiltinUnit::Abort as u32 | BuiltinUnit::Timers as u32
+        }
+        BuiltinUnit::Request => {
+            BuiltinUnit::Fetch as u32
+                | BuiltinUnit::Url as u32
+                | BuiltinUnit::Abort as u32
+                | BuiltinUnit::Timers as u32
+        }
         _ => 0,
     }
 }

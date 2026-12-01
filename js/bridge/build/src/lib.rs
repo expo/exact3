@@ -137,16 +137,9 @@ fn compile(
                 continue;
             }
             if get("", name).is_none() {
-                let binding = if matches!(unit, BuiltinUnit::Abort) {
-                    "AbortController"
-                } else {
-                    "Request"
-                };
                 missing.push(diagnostic(
                     "s2.platform-unit",
-                    format!(
-                        "{binding} requires {name}. Register its source in the module resolver"
-                    ),
+                    format!("{name} has no source. Register it in the platform units"),
                 ));
             }
             imports.push_str(&format!("import {name:?};\n"));

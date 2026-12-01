@@ -28,10 +28,6 @@ struct Transfer {
     read: Option<(RequestId, u32)>,
     write: Option<RequestId>,
     sent: bool,
-    /// The head held for a module that posts the older four-argument fetch
-    /// and takes the whole body in its one reply.
-    whole: Option<Json>,
-    older: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -116,7 +112,10 @@ impl Script {
                 return Some(ready);
             }
             let timer = self.timers.keys().next().copied();
-            let at = self.events.front().map(|event| event["at"].as_u64().unwrap());
+            let at = self
+                .events
+                .front()
+                .map(|event| event["at"].as_u64().unwrap());
             let event_first = match (at, timer) {
                 (None, None) => return None,
                 (Some(at), Some((due, _))) => at <= due,
@@ -148,36 +147,6 @@ impl Script {
             return;
         };
         if transfer.cancelled || transfer.over {
-            return;
-        }
-        if transfer.older {
-            if let Some(head) = event.get("head") {
-                transfer.started = true;
-                transfer.whole = Some(head.clone());
-            } else if let Some(chunk) = event["chunk"].as_str().filter(|_| transfer.started) {
-                transfer.arrived.extend(unhex(chunk));
-            } else if let Some(request) = transfer.head.take() {
-                transfer.over = true;
-                let completion = match (event["fail"].as_str(), &transfer.whole) {
-                    (None, Some(head)) => Completion::Ok(HostValue::Plan(
-                        Value::record(vec![
-                            Value::Number(head["status"].as_f64().unwrap()),
-                            Value::list(vec![]),
-                            Value::str(&String::from_utf8_lossy(&transfer.arrived)),
-                        ]),
-                        Shape::Record(vec![
-                            ("status".into(), Shape::Number),
-                            ("headers".into(), pairs()),
-                            ("body".into(), Shape::String),
-                        ]),
-                    )),
-                    (message, _) => Completion::Err {
-                        code: "Network".into(),
-                        message: message.unwrap_or("no head").into(),
-                    },
-                };
-                self.ready.push_back((request, completion));
-            }
             return;
         }
         if let Some(head) = event.get("head") {
@@ -348,11 +317,7 @@ impl Script {
 }
 
 impl Host for Script {
-    fn post(&mut self, request: RequestId, op: u32, mut args: Vec<HostArg>) {
-        let older = op == FETCH && args.len() == 4;
-        if older {
-            args.insert(0, HostValue::Number(self.fetches.len() as f64 + 1.0));
-        }
+    fn post(&mut self, request: RequestId, op: u32, args: Vec<HostArg>) {
         let id = identity(&args);
         match op {
             SCHEDULE => {
@@ -371,11 +336,11 @@ impl Host for Script {
                     _ => Json::Null,
                 };
                 let body = self.body(args.get(4));
-                self.records.push(json!({"op": "fetch", "fetch": id, "method": text(&args, 1),
+                self.records
+                    .push(json!({"op": "fetch", "fetch": id, "method": text(&args, 1),
                     "url": text(&args, 2), "headers": headers, "body": body}));
                 let transfer = Transfer {
                     head: Some(request),
-                    older,
                     ..Default::default()
                 };
                 if self.fetches.insert(id, transfer).is_some() {
@@ -427,7 +392,8 @@ impl Host for Script {
                 if !socket.opened && !socket.over {
                     // A close while connecting abandons the attempt.
                     socket.over = true;
-                    self.records.push(json!({"op": "socket.abandon", "socket": id}));
+                    self.records
+                        .push(json!({"op": "socket.abandon", "socket": id}));
                     for request in socket.open.take().into_iter().chain([request]) {
                         self.ready
                             .push_back((request, Completion::Ok(HostValue::Null)));
@@ -465,8 +431,12 @@ impl Host for Script {
             }
             SEND => {
                 let frame = match args.get(1) {
-                    Some(HostValue::String(text)) => json!({"op": "socket.send", "socket": id, "text": text}),
-                    Some(HostValue::Bytes(bytes)) => json!({"op": "socket.send", "socket": id, "hex": hex(bytes)}),
+                    Some(HostValue::String(text)) => {
+                        json!({"op": "socket.send", "socket": id, "text": text})
+                    }
+                    Some(HostValue::Bytes(bytes)) => {
+                        json!({"op": "socket.send", "socket": id, "hex": hex(bytes)})
+                    }
                     other => return Err(format!("unrecorded frame {other:?}")),
                 };
                 self.records.push(frame);
@@ -478,7 +448,8 @@ impl Host for Script {
                 let twice = std::mem::replace(&mut transfer.cancelled, true);
                 // A transfer that ended here has only its body to drop.
                 if !transfer.over {
-                    self.records.push(json!({"op": "fetch.cancel", "fetch": id}));
+                    self.records
+                        .push(json!({"op": "fetch.cancel", "fetch": id}));
                 }
                 transfer.arrived.clear();
                 let owed = [
@@ -490,8 +461,12 @@ impl Host for Script {
                     self.ready
                         .push_back((request, Completion::Ok(HostValue::Null)));
                 }
+                let failed = transfer.failed.take();
                 if twice {
                     self.refuse(format!("fetch {id} cancelled twice"));
+                }
+                if let Some(failure) = failed {
+                    return Ok(HostValue::String(failure));
                 }
             }
             other => return Err(format!("unrecorded synchronous operation {other}")),

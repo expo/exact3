@@ -76,8 +76,9 @@ pub fn recorded_cases() {
             SOURCE,
         );
         assert_eq!(row.stage, "equal", "{name}: {}", row.stop);
-        let selected =
-            exact_js_platform::selected(bit).fold(0, |mask, unit| mask | unit.bit as u32);
+        let selected = exact_js_platform::selected(bit)
+            .fold(0, |mask, unit| mask | unit.bit as u32)
+            & platform::UNITS;
         assert_eq!(
             row.units & platform::UNITS,
             selected,
@@ -85,8 +86,20 @@ pub fn recorded_cases() {
         );
         executed.entry(bit).or_default().extend(row.operations);
     }
+    // A streamed request body and a cancelled fetch need the stream and
+    // abort units, which these cases do not grant: the drawn family runs
+    // those two entries (`fetch_family.rs`).
+    let elsewhere = [
+        platform::Operation::FetchWrite as u32,
+        platform::Operation::FetchCancel as u32,
+    ];
     for unit in exact_js_platform::UNITS {
-        let wanted: BTreeSet<_> = unit.entries.iter().map(|entry| entry.operation).collect();
+        let wanted: BTreeSet<_> = unit
+            .entries
+            .iter()
+            .map(|entry| entry.operation)
+            .filter(|operation| !elsewhere.contains(operation))
+            .collect();
         let seen = executed
             .get(&(unit.bit as u32))
             .cloned()
@@ -117,7 +130,7 @@ pub fn named_refusals() {
         (
             "signal",
             r#"await fetch("https://fixture.invalid/", {signal: {aborted: true}});"#,
-            "fetch takes no signal",
+            "Expected signal to be an instance of AbortSignal",
         ),
         (
             "redirect",
@@ -140,14 +153,29 @@ pub fn named_refusals() {
             "a relative reference needs a base",
         ),
         (
-            "bytes",
-            r#"await fetch("https://fixture.invalid/", {method: "POST", body: new Uint8Array(1)});"#,
-            "a byte body is not offered",
+            "cache",
+            r#"await fetch("https://fixture.invalid/", {cache: "no-store"});"#,
+            "fetch does not offer cache: no-store",
+        ),
+        (
+            "duplex",
+            r#"await fetch("https://fixture.invalid/", {method: "POST", body: "x", duplex: "full"});"#,
+            "fetch does not offer duplex: full",
+        ),
+        (
+            "blob",
+            r#"await new Response("x").blob();"#,
+            "Response.blob is not offered: read arrayBuffer() or bytes()",
+        ),
+        (
+            "form",
+            r#"await new Response("a=1").formData();"#,
+            "Response.formData is not offered: read text() and parse it",
         ),
         (
             "stream",
             r#"(await fetch("https://fixture.invalid/")).body;"#,
-            "Response.body streams are not offered",
+            "A body stream needs exact:streams: grant BuiltinUnit::Streams",
         ),
         (
             "console",
@@ -392,20 +420,20 @@ pub fn adapter_seeds() {
         (
             "fetch",
             "exact:fetch",
-            "request(method, url, [...headers], body)",
-            "request(method, url, [], body)",
+            "request(transfer.id, method, url, [...headers],",
+            "request(transfer.id, method, url, [],",
         ),
         (
             "fetch",
             "exact:fetch",
-            "request(method, url, [...headers], body)",
-            "request(method, url, [...headers], null)",
+            "body === null ? null : hooks !== undefined ? true : body.kind === 1 ? body.text : body.buffer);",
+            "null);",
         ),
         (
             "fetch",
             "exact:fetch",
-            "const url = new URL(String(input)).href;",
-            "const url = String(input);",
+            "new URL(String(input)).href : base.url;",
+            "String(input) : base.url;",
         ),
         (
             "console",
@@ -422,20 +450,20 @@ pub fn adapter_seeds() {
         (
             "socket",
             "exact:socket",
-            "send(this.#id, message);",
-            "send(this.#id, message.slice(1));",
+            "else send(this.#id, String(message));",
+            "else send(this.#id, String(message).slice(1));",
         ),
         (
             "socket",
             "exact:socket",
-            "close(this.#id, status, message)",
+            "close(this.#id, status, text)",
             "close(this.#id, status, \"\")",
         ),
         (
             "socket-idle",
             "exact:socket",
-            "            this.#listen();\n            this.onopen",
-            "            this.onopen",
+            "            this.#listen();\n            this.dispatchEvent(new Event(\"open\"));",
+            "            this.dispatchEvent(new Event(\"open\"));",
         ),
     ] {
         let found = cases.case.iter().find(|c| c.name == case).unwrap();
@@ -491,8 +519,9 @@ pub fn compare_with_reference(unit: &str, text: &str, bit: BuiltinUnit) -> Compa
     fixture.measure_only = true;
     let row = run(&fixture, SOURCE);
     assert!(row.answer.starts_with('['), "{unit}: {}", row.stop);
-    let selected =
-        exact_js_platform::selected(bit as u32).fold(0, |mask, unit| mask | unit.bit as u32);
+    let selected = exact_js_platform::selected(bit as u32)
+        .fold(0, |mask, unit| mask | unit.bit as u32)
+        & platform::UNITS;
     assert_eq!(
         row.units & platform::UNITS,
         selected,

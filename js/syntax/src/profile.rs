@@ -70,6 +70,11 @@ fn property(n: &str, o: &Options) -> u32 {
         }
         // A member named `Intl` can read the global through a proxy or another receiver.
         "Intl" => Intl as u32,
+        // A body read as a stream or as bytes, or split in two, is read
+        // through the streams unit, whatever the receiver's type.
+        "body" | "bytes" | "arrayBuffer" | "clone" => Streams as u32 & o.platform_units,
+        // A socket that takes binary frames receives each as an ArrayBuffer.
+        "binaryType" if o.platform_units & WebSocket as u32 != 0 => TypedArrays as u32,
         "toLocaleString" | "toLocaleDateString" | "toLocaleTimeString" | "toLocaleLowerCase"
         | "toLocaleUpperCase" | "localeCompare"
             if o.declared_locales =>
@@ -406,6 +411,11 @@ pub(super) fn check(
                 if n == "RegExp" {
                     units |= constructor_properties(span, s.nodes().ancestor_kinds(id));
                 }
+                // A program that makes a Response or a Request can read its
+                // body in a form other than the one it gave.
+                if matches!(n, "Response" | "Request") {
+                    units |= Streams as u32 & o.platform_units;
+                }
                 if n == "Atomics" {
                     refuse("e6.shared-memory", "Use realm-local storage", span);
                 }
@@ -466,7 +476,10 @@ pub(super) fn check(
                     _ if known_index_or_symbol(&m.expression, s, 0) => {}
                     _ if is_global => units |= dynamic_global_units(o),
                     _ if matches!(s.nodes().ancestor_kinds(id).find(|p|!matches!(p,AstKind::ParenthesizedExpression(_)|AstKind::TSAsExpression(_)|AstKind::TSNonNullExpression(_))),Some(AstKind::CallExpression(c)) if c.callee.get_inner_expression().span()==span) => {
-                        units |= RegExp as u32 | Normalize as u32 | property("localeCompare", o)
+                        units |= RegExp as u32
+                            | Normalize as u32
+                            | property("localeCompare", o)
+                            | property("body", o)
                     }
                     _ => {}
                 }

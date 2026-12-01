@@ -42,7 +42,11 @@ function program(kind, index, lines, script = []) {
 const REASONS = ["", `"why"`, `new Error("boom")`, "0", "undefined", "null"];
 
 function events(r, index) {
-  const lines = [`const t = new EventTarget();`, `const late = e => log("late", e.type);`];
+  // The reference runs a listener added during a dispatch in that dispatch
+  // when the walk has not reached the end of its list; the line that says
+  // so is marked, and compared as an intended difference.
+  const lines = [`const t = new EventTarget();`, `let adding = null; const added = {};`,
+    `const late = e => log(e === adding ? "late in the adding dispatch" : "late", e.type);`];
   const n = 2 + int(r, 3);
   for (let i = 0; i < n; ++i) {
     const kind = pick(r, ["plain", "plain", "object", "throws", "removes", "adds", "stops", "prevents", "self"]);
@@ -51,7 +55,7 @@ function events(r, index) {
       plain: "", object: "",
       throws: ` throw new Error("L${i} failed");`,
       removes: ` t.removeEventListener(e.type, L${other});`,
-      adds: ` t.addEventListener(e.type, late);`,
+      adds: ` if (!added[e.type]) { added[e.type] = true; adding = e; } t.addEventListener(e.type, late);`,
       stops: ` e.stopImmediatePropagation();`,
       prevents: ` e.preventDefault(); log("L${i} prevented", e.defaultPrevented);`,
       self: ` t.removeEventListener(e.type, L${i});`,
@@ -67,7 +71,7 @@ function events(r, index) {
     if (op === "add") lines.push(`t.addEventListener("${type}", L${i});`);
     else if (op === "once") lines.push(`t.addEventListener("${type}", L${i}, {once: true});`);
     else if (op === "capture") lines.push(`t.addEventListener("${type}", L${i}, ${pick(r, ["true", "{capture: true}"])});`);
-    else if (op === "remove") lines.push(`t.removeEventListener("${type}", L${i}${pick(r, ["", "", ", true"])});`);
+    else if (op === "remove") lines.push(`t.removeEventListener("${type}", L${i}${pick(r, ["", "", ", {capture: true}"])});`);
     else if (op === "signal") {
       controllers.push(k);
       lines.push(`const c${k} = new AbortController();`, `t.addEventListener("${type}", L${i}, {signal: c${k}.signal});`);

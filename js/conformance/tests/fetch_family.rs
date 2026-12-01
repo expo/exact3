@@ -23,18 +23,34 @@ const LIMITS: Limits = Limits {
 };
 
 /// Where the reference and this platform differ by intent. A log line that
-/// holds the marker is left out of the comparison and held to `ours`.
-const INTENDED: &[(&str, &str, &str)] = &[(
-    " phase ",
-    " phase true 2",
-    "the reference clears currentTarget and eventPhase when the first \
-     listener of a dispatch returns; here every listener of a dispatch \
-     reads the target and the at-target phase",
-)];
+/// holds the marker is left out of the comparison; here such a line ends
+/// with the held text, or with none held there is no such line.
+const INTENDED: &[(&str, Option<&str>, &str)] = &[
+    (
+        " phase ",
+        Some(" phase true 2"),
+        "the reference clears currentTarget and eventPhase when the first \
+         listener of a dispatch returns; here every listener of a dispatch \
+         reads the target and the at-target phase",
+    ),
+    (
+        "late in the adding dispatch",
+        None,
+        "the reference runs a listener added during a dispatch in that \
+         dispatch; here a dispatch runs the listeners present when it began",
+    ),
+];
+
+/// The third difference: a listener that throws. The reference reports
+/// the exception to its uncaught handler and the program runs on. Here the
+/// dispatch finishes, and the exception then fails the turn with it.
+const REPORT: &str = "report";
 
 fn manifest() -> Manifest<'static> {
     let mut manifest = Manifest {
-        units: platform::AUTHOR_UNITS | BuiltinUnit::RegExp as u32 | BuiltinUnit::TypedArrays as u32,
+        units: platform::AUTHOR_UNITS
+            | BuiltinUnit::RegExp as u32
+            | BuiltinUnit::TypedArrays as u32,
         ..Default::default()
     };
     manifest.providers.regexp = Some(&exact_js_regexp::RegExp);
@@ -42,11 +58,15 @@ fn manifest() -> Manifest<'static> {
     manifest
 }
 
+/// The recorder reads a program's log after the jobs its last statement
+/// left have run; here the program waits the same jobs out.
+const FLUSH: &str = "for (let job = 0; job < 64; ++job) await undefined;";
+
 fn source(program: &Json) -> Source {
     Source {
         name: "family.ts".into(),
         text: format!(
-            "export async function run() {{\n{}\n{}\nreturn JSON.stringify(out);\n}}\n",
+            "export async function run() {{\n{}\n{}\n{FLUSH}\nreturn JSON.stringify(out);\n}}\n",
             program["prelude"].as_str().unwrap(),
             program["body"].as_str().unwrap()
         ),
@@ -132,17 +152,19 @@ fn compare(program: &Json, outcome: &Outcome) -> Result<(), String> {
         .map(|line| line.as_str().unwrap())
         .collect();
     for (marker, held, _) in INTENDED {
-        if let Some(line) = ours
-            .iter()
-            .find(|line| line.contains(marker) && !line.ends_with(held))
-        {
+        let strays = |line: &&String| match held {
+            Some(held) => line.contains(marker) && !line.ends_with(held),
+            None => line.contains(marker),
+        };
+        if let Some(line) = ours.iter().find(strays) {
             return Err(format!("log: {line:?} is not held to {held:?}"));
         }
     }
     let kept = |line: &&str| !INTENDED.iter().any(|(marker, _, _)| line.contains(marker));
     let ours: Vec<&str> = ours.iter().map(String::as_str).filter(kept).collect();
     let reference: Vec<&str> = reference.into_iter().filter(kept).collect();
-    if let Some(at) = (0..ours.len().max(reference.len())).find(|&i| ours.get(i) != reference.get(i))
+    if let Some(at) =
+        (0..ours.len().max(reference.len())).find(|&i| ours.get(i) != reference.get(i))
     {
         return Err(format!(
             "log line {at}: reference {:?}, here {:?}",
@@ -163,7 +185,37 @@ fn compare(program: &Json, outcome: &Outcome) -> Result<(), String> {
     Ok(())
 }
 
-fn run(program: &Json) -> Result<usize, String> {
+/// A program's run: the turn boundaries it was forked and restored at, or
+/// none for a program that ends at a listener's exception.
+fn run(program: &Json) -> Result<Option<usize>, String> {
+    let reported = program["host"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|record| record["op"] == REPORT);
+    let outcome = replayed(program, None);
+    match (reported, outcome) {
+        (None, outcome) => outcome.map(Some),
+        (Some(report), Err(failure)) => {
+            let text = report["text"].as_str().unwrap();
+            let message = text.split_once(": ").map_or(text, |parts| parts.1);
+            if failure
+                .split_once(": ")
+                .is_some_and(|parts| parts.1.ends_with(message))
+            {
+                Ok(None)
+            } else {
+                Err(format!("a listener threw {text:?}; here {failure}"))
+            }
+        }
+        (Some(_), Ok(_)) => Err("a listener threw and the run did not fail".into()),
+    }
+}
+
+/// Runs a program live, compares it, and replays it from every boundary.
+/// `tampered` is a boundary whose replay is handed a host that has
+/// recorded something the live run's host did not: a seed for the check.
+fn replayed(program: &Json, tampered: Option<usize>) -> Result<usize, String> {
     let manifest = manifest();
     let mut host = Script::new(&program["script"]);
     let started = exact_js_authoring::start(
@@ -203,6 +255,9 @@ fn run(program: &Json) -> Result<usize, String> {
             let at = format!("{kind} at boundary {index}");
             let mut replay = replay.map_err(|e| format!("{at}: {}: {}", e.code, e.message))?;
             let mut host = point.host.clone();
+            if tampered == Some(index) {
+                host.records.push(Json::Null);
+            }
             let outcome = drive(&mut replay, &mut host, call, point.log.clone(), None)
                 .map_err(|e| format!("{at}: {e}"))?;
             if outcome != live {
@@ -235,7 +290,7 @@ fn class(failure: &str) -> String {
 #[test]
 fn every_program_of_the_family_logs_and_sends_what_the_reference_did() {
     let programs = family();
-    let results: Vec<(String, Result<usize, String>)> = std::thread::scope(|scope| {
+    let results: Vec<(String, Result<Option<usize>, String>)> = std::thread::scope(|scope| {
         let workers: Vec<_> = programs
             .chunks(programs.len().div_ceil(8))
             .map(|part| {
@@ -252,10 +307,14 @@ fn every_program_of_the_family_logs_and_sends_what_the_reference_did() {
             .collect()
     });
     let mut differing: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
-    let mut boundaries = 0;
+    let (mut equal, mut ended, mut boundaries) = (0, 0, 0);
     for (name, result) in &results {
         match result {
-            Ok(n) => boundaries += n,
+            Ok(Some(n)) => {
+                equal += 1;
+                boundaries += n;
+            }
+            Ok(None) => ended += 1,
             Err(failure) => {
                 let kind = name.split('-').next().unwrap().to_owned();
                 differing
@@ -265,11 +324,10 @@ fn every_program_of_the_family_logs_and_sends_what_the_reference_did() {
             }
         }
     }
-    let equal = results.iter().filter(|(_, result)| result.is_ok()).count();
     println!(
-        "{} programs\t{equal} equal\t{} differing\t{boundaries} turn boundaries forked and restored",
+        "{} programs\t{equal} equal\t{ended} ended at a listener's exception\t{} differing\t{boundaries} turn boundaries forked and restored",
         results.len(),
-        results.len() - equal
+        results.len() - equal - ended
     );
     let mut report = String::new();
     for ((kind, class), list) in &differing {
@@ -277,4 +335,201 @@ fn every_program_of_the_family_logs_and_sends_what_the_reference_did() {
     }
     assert!(differing.is_empty(), "\n{report}");
     assert_eq!(results.len(), 416);
+}
+
+/// The first program of a kind that `wanted` picks.
+fn first(programs: &[Json], kind: &str, wanted: impl Fn(&Json) -> bool) -> Json {
+    programs
+        .iter()
+        .find(|program| program["kind"] == kind && wanted(program))
+        .unwrap_or_else(|| panic!("no {kind} program to seed"))
+        .clone()
+}
+
+fn sends(program: &Json, op: &str) -> bool {
+    let records = program["host"].as_array().unwrap();
+    records.iter().any(|record| record["op"] == op)
+}
+
+fn refused(program: &Json, with: &str) {
+    let failure = run(program)
+        .err()
+        .unwrap_or_else(|| panic!("{}: the seeded record was accepted", program["name"]));
+    assert!(failure.contains(with), "{}: {failure}", program["name"]);
+}
+
+/// Each seed changes a record out of band, so that it says something the
+/// modules do not do; the check must refuse it, and say where.
+#[test]
+fn seeded_changes_to_a_record_are_refused() {
+    let programs = family();
+    let plain = |program: &Json| !sends(program, REPORT);
+    // A log line the program does not write, in each kind.
+    for kind in ["events", "abort", "request", "response", "fetch", "socket"] {
+        let mut program = first(&programs, kind, plain);
+        let log = program["log"].as_array_mut().unwrap();
+        let last = log.len() - 1;
+        log[last] = Json::String("seeded".into());
+        refused(&program, "reference Some(\"seeded\")");
+    }
+    // An abort that reaches the host: without its cancel, with its cancel
+    // a record late, and where no cancel was sent.
+    let mut program = first(&programs, "fetch", |p| sends(p, "fetch.cancel"));
+    let records = program["host"].as_array_mut().unwrap();
+    let at = records
+        .iter()
+        .position(|r| r["op"] == "fetch.cancel")
+        .unwrap();
+    let cancel = records.remove(at);
+    refused(&program, "host record");
+    let mut program = first(&programs, "fetch", |p| {
+        !sends(p, "fetch.cancel") && p["body"].as_str().unwrap().contains("abort(")
+    });
+    program["host"].as_array_mut().unwrap().push(cancel);
+    refused(&program, "host record");
+    // A request body: its bytes, and a chunk of a streamed one.
+    let mut program = first(&programs, "fetch", |p| {
+        p["host"][0]["body"]
+            .as_str()
+            .is_some_and(|body| body != "stream" && !body.is_empty())
+    });
+    program["host"][0]["body"] = Json::String("00".into());
+    refused(&program, "host record 0");
+    let mut program = first(&programs, "fetch", |p| sends(p, "fetch.write"));
+    let records = program["host"].as_array_mut().unwrap();
+    let at = records
+        .iter()
+        .position(|r| r["op"] == "fetch.write")
+        .unwrap();
+    records[at]["hex"] = Json::String("00".into());
+    refused(&program, &format!("host record {at}"));
+    // A reply that arrives a step later than the reference had it.
+    let mut program = first(&programs, "fetch", |p| {
+        let log = p["log"].as_array().unwrap();
+        !p["body"].as_str().unwrap().contains("AbortController")
+            && log
+                .iter()
+                .any(|line| line.as_str().unwrap().starts_with("resolved"))
+    });
+    for event in program["script"].as_array_mut().unwrap() {
+        event["at"] = Json::from(event["at"].as_u64().unwrap() + 10);
+    }
+    refused(&program, "log line");
+    // A socket frame: the bytes received and the bytes sent.
+    let binary = |p: &Json| {
+        p["script"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["binary"].as_str().is_some_and(|hex| !hex.is_empty()))
+    };
+    let mut program = first(&programs, "socket", binary);
+    for event in program["script"].as_array_mut().unwrap() {
+        if event.get("binary").is_some() {
+            event["binary"] = Json::String("aa".into());
+        }
+    }
+    refused(&program, "log line");
+    let mut program = first(&programs, "socket", |p| sends(p, "socket.send"));
+    let records = program["host"].as_array_mut().unwrap();
+    let at = records
+        .iter()
+        .position(|r| r["op"] == "socket.send")
+        .unwrap();
+    records.remove(at);
+    refused(&program, &format!("host record {at}"));
+    // A listener's exception: one the reference did not report, and one it
+    // reported that is not thrown here.
+    let mut program = first(&programs, "events", |p| sends(p, REPORT));
+    program["host"] = Json::Array(vec![]);
+    refused(&program, "L");
+    let mut program = first(&programs, "events", plain);
+    program["host"] = serde_json::json!([{"op": REPORT, "text": "Error/Error: seeded"}]);
+    refused(&program, "a listener threw \"Error/Error: seeded\"");
+    // A replay that does not end as the unbroken run did.
+    let program = first(&programs, "fetch", |p| sends(p, "fetch.cancel"));
+    assert_eq!(replayed(&program, None).map(|n| n > 2), Ok(true));
+    let failure = replayed(&program, Some(1)).err().unwrap();
+    assert!(
+        failure.starts_with("fork at boundary 1 changed"),
+        "{failure}"
+    );
+}
+
+/// The family reaches every host operation of a fetch and of a socket, the
+/// abandoned connection among them.
+#[test]
+fn the_family_sends_every_operation_of_a_fetch_and_a_socket() {
+    let programs = family();
+    for op in [
+        "fetch",
+        "fetch.write",
+        "fetch.cancel",
+        "socket.open",
+        "socket.send",
+        "socket.close",
+        "socket.abandon",
+    ] {
+        let count = programs.iter().filter(|program| sends(program, op)).count();
+        assert!(count >= 4, "{op}: {count} programs");
+    }
+}
+
+/// Pay for what you use: a program links the adapters of the globals it
+/// names and of no others, whatever the manifest grants.
+#[test]
+fn a_program_links_only_the_adapters_it_uses() {
+    use BuiltinUnit::*;
+    let manifest = manifest();
+    let family = Abort as u32 | Streams as u32 | Request as u32 | Fetch as u32 | WebSocket as u32;
+    for (body, links) in [
+        ("return 1;", 0),
+        ("return String(new URL('https://fixture.invalid/a').href.length);", 0),
+        (
+            "fetch('https://fixture.invalid/a').then(reply => reply.text()); return 1;",
+            Fetch as u32,
+        ),
+        (
+            "fetch('https://fixture.invalid/a', {method: 'POST', body: 'x'}).then(reply => reply.json()); return 1;",
+            Fetch as u32,
+        ),
+        (
+            "fetch('https://fixture.invalid/a').then(reply => reply.body); return 1;",
+            Fetch as u32 | Streams as u32,
+        ),
+        (
+            "fetch('https://fixture.invalid/a').then(reply => reply.arrayBuffer()); return 1;",
+            Fetch as u32 | Streams as u32,
+        ),
+        (
+            "fetch('https://fixture.invalid/a', {signal: AbortSignal.timeout(5)}); return 1;",
+            Fetch as u32 | Abort as u32,
+        ),
+        ("return String(new EventTarget() instanceof EventTarget);", Abort as u32),
+        ("return String(new ReadableStream().locked);", Streams as u32),
+        (
+            "return new Request('https://fixture.invalid/a').method;",
+            Request as u32 | Fetch as u32 | Abort as u32 | Streams as u32,
+        ),
+        (
+            "return String(new WebSocket('wss://fixture.invalid/s').readyState);",
+            WebSocket as u32 | Abort as u32,
+        ),
+    ] {
+        let source = Source {
+            name: "uses.ts".into(),
+            text: format!("export function run() {{ {body} }}"),
+        };
+        let mut host = Script::new(&serde_json::json!([]));
+        let started = exact_js_authoring::start(
+            &manifest,
+            &source,
+            |_, _| None,
+            LIMITS,
+            SessionInputs::default(),
+            &mut host,
+        )
+        .unwrap_or_else(|errors| panic!("{body}: {errors:?}"));
+        assert_eq!(started.realm.required_units() & family, links, "{body}");
+    }
 }

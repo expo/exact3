@@ -166,6 +166,18 @@ fn check_platform(sem: &oxc_semantic::Semantic<'_>, granted: u32) -> Result<()> 
                 (name.as_str(), sem.nodes().kind(node).span())
             };
             let bit = platform::unit_for_global(name);
+            if let Some(fix) = platform::refused_global(name) {
+                if !crate::profile::typeof_operand(parents) {
+                    missing.entry(span.start).or_insert_with(|| {
+                        Diagnostic::new(
+                            "s2.platform-global",
+                            format!("{name} is not offered. {fix}"),
+                            span.into(),
+                        )
+                    });
+                }
+                continue;
+            }
             if bit != 0 && granted & bit == 0 && !crate::profile::typeof_operand(parents) {
                 let module = platform::MODULES
                     .iter()

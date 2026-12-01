@@ -84,8 +84,11 @@ const ROUTES: [(&str, &str, bool); 12] = [
 fn every_route_to_a_platform_global_links_its_unit_and_no_other_does() {
     let mut checked = 0;
     for (name, unit, kind) in GLOBALS {
-        let selected =
-            exact_js_platform::selected(unit as u32).fold(0, |mask, unit| mask | unit.bit as u32);
+        // The unit and the units it imports, among those this run grants: a
+        // module imported from outside them is linked and names no unit.
+        let selected = exact_js_platform::selected(unit as u32)
+            .fold(0, |mask, unit| mask | unit.bit as u32)
+            & platform::UNITS;
         for (route, program, reaches) in ROUTES {
             let operation = program.replace('G', name);
             let fixture = runner::Fixture {

@@ -31,22 +31,145 @@ fn seeded_build_lists_every_missing_provider_before_evaluation() {
 }
 
 #[test]
-fn seeded_unregistered_external_platform_module_is_a_build_failure() {
-    let manifest = Manifest {
-        units: BuiltinUnit::Abort as u32 | BuiltinUnit::Request as u32,
-        ..Default::default()
+fn seeded_request_and_abort_build_and_what_is_not_offered_is_refused_by_name() {
+    let build = |units: u32, text: &str| {
+        let manifest = Manifest {
+            units,
+            ..Default::default()
+        };
+        let entry = Source {
+            name: "app.ts".into(),
+            text: text.into(),
+        };
+        exact_js_authoring::bundle(&manifest, &entry, |_, _| None)
     };
-    let entry = Source {
-        name: "app.ts".into(),
-        text: "export function f(){return [new Request('x'), new AbortController()]}".into(),
-    };
-    let errors = exact_js_authoring::bundle(&manifest, &entry, |_, _| None)
-        .err()
-        .unwrap();
+    // A grant covers the modules its module imports.
+    let program =
+        "export function f(){return [new AbortController().signal.aborted, new EventTarget()]}";
+    build(BuiltinUnit::Abort as u32, program).unwrap();
+    // A unit the manifest does not grant is named with its module.
+    let program =
+        "export function f(){return [new Request('https://a.invalid/x'), new AbortController()]}";
+    let errors = build(0, program).err().unwrap();
     let text = format!("{errors:?}");
     for name in ["AbortController", "Request", "exact:abort", "exact:request"] {
         assert!(text.contains(name), "{text}");
     }
+    // Granted, every module of a Request is found: what is left to supply
+    // is the provider of the regular expressions its fetch module uses.
+    let granted = BuiltinUnit::Request as u32;
+    let errors = build(granted, program).err().unwrap();
+    assert!(
+        errors.iter().all(|d| d.code != "s2.platform-unit")
+            && format!("{errors:?}").contains("RegExp"),
+        "{errors:?}"
+    );
+    let errors = build(granted, "export function f(){return new ReadableStream()}")
+        .err()
+        .unwrap();
+    assert!(
+        errors[0].code == "s2.platform-unit" && errors[0].message.contains("exact:streams"),
+        "{errors:?}"
+    );
+    // What no unit offers is refused by name, with what to use in its place.
+    for (name, fix) in [
+        ("FormData", "URLSearchParams"),
+        ("Blob", "Uint8Array"),
+        ("File", "Uint8Array"),
+        ("WritableStream", "getReader"),
+        ("TransformStream", "getReader"),
+        ("XMLHttpRequest", "fetch"),
+        ("EventSource", "stream"),
+    ] {
+        let errors = build(
+            u32::MAX,
+            &format!("export function f(){{return new {name}()}}"),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{name} built"));
+        assert!(
+            errors.iter().any(|d| d.code == "s2.platform-global"
+                && d.message.starts_with(&format!("{name} is not offered. "))
+                && d.message.contains(fix)),
+            "{errors:?}"
+        );
+        // A probe of the name is not a use of it.
+        build(0, &format!("export function f(){{return typeof {name}}}")).unwrap();
+        build(
+            0,
+            &format!("export function f({name}: number){{return {name}}}"),
+        )
+        .unwrap();
+    }
+}
+
+/// The names that link the streams unit, and the seeds beside them that
+/// must not: a body named as an option, and any of them without the grant.
+#[test]
+fn seeded_only_a_body_read_as_a_stream_or_as_bytes_links_the_streams_unit() {
+    use exact_js_syntax::{analyze, Mode, Options};
+    let granted = Options {
+        platform_units: platform::AUTHOR_UNITS,
+        ..Default::default()
+    };
+    let units = |source: &str, options: &Options| {
+        analyze(source, Mode::Module, options)
+            .unwrap()
+            .required_units
+    };
+    let streams = BuiltinUnit::Streams as u32;
+    for (source, links) in [
+        (
+            "export async function f(u) { return (await fetch(u)).text(); }",
+            false,
+        ),
+        (
+            "export async function f(u) { return (await fetch(u)).json(); }",
+            false,
+        ),
+        (
+            "export function f(u) { return fetch(u, {method: 'POST', body: 'x'}); }",
+            false,
+        ),
+        (
+            "export function f(u) { return new Headers({a: 'b'}).get('a'); }",
+            false,
+        ),
+        (
+            "export async function f(u) { return (await fetch(u)).body; }",
+            true,
+        ),
+        (
+            "export async function f(u) { return (await fetch(u)).bytes(); }",
+            true,
+        ),
+        (
+            "export async function f(u) { return (await fetch(u)).arrayBuffer(); }",
+            true,
+        ),
+        (
+            "export async function f(u) { return (await fetch(u)).clone(); }",
+            true,
+        ),
+        (
+            "export async function f(u) { const {body} = await fetch(u); return body; }",
+            true,
+        ),
+        ("export function f(r, how) { return r[how](); }", true),
+        ("export function f() { return new Response('x'); }", true),
+        ("export function f(u) { return new Request(u); }", true),
+        ("export function f() { return new ReadableStream(); }", true),
+    ] {
+        assert_eq!(units(source, &granted) & streams != 0, links, "{source}");
+        assert_eq!(units(source, &Options::default()) & streams, 0, "{source}");
+    }
+    // A socket told to take binary frames links the buffers they arrive in.
+    let typed = BuiltinUnit::TypedArrays as u32;
+    let source = "export function f(socket) { socket.binaryType = 'arraybuffer'; }";
+    assert_ne!(units(source, &granted) & typed, 0);
+    assert_eq!(units(source, &Options::default()) & typed, 0);
+    let source = "export function f(socket) { socket.onmessage = null; }";
+    assert_eq!(units(source, &granted) & typed, 0);
 }
 
 #[test]

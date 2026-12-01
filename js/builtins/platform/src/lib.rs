@@ -30,6 +30,9 @@ pub const UNITS: &[Unit] = &[
     Unit::new(BuiltinUnit::Performance, include_str!("performance.mjs")),
     Unit::new(BuiltinUnit::Base64, include_str!("base64.mjs")),
     Unit::new(BuiltinUnit::Intervals, include_str!("intervals.mjs")),
+    Unit::new(BuiltinUnit::Abort, include_str!("abort.mjs")),
+    Unit::new(BuiltinUnit::Streams, include_str!("streams.mjs")),
+    Unit::new(BuiltinUnit::Request, include_str!("request.mjs")),
     Unit::new(BuiltinUnit::Fetch, include_str!("fetch.mjs")),
     Unit::new(BuiltinUnit::Url, include_str!("url.mjs")),
     Unit::new(BuiltinUnit::Console, include_str!("console.mjs")),
@@ -66,10 +69,7 @@ mod tests {
                 assert!(operations.insert(entry.operation));
             }
         }
-        assert_eq!(
-            mask | BuiltinUnit::Abort as u32 | BuiltinUnit::Request as u32,
-            platform::AUTHOR_UNITS
-        );
+        assert_eq!(mask, platform::AUTHOR_UNITS);
         assert_eq!(selected(0).count(), 0);
     }
 }
