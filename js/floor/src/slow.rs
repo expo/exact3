@@ -746,6 +746,12 @@ impl Vm {
                     let name = String::from_utf8_lossy(self.bytes(*p.add(3))).into_owned();
                     return Err(self.leaves_out(&format!("the built-in {name} is left out")));
                 }
+                if self.reflective[id]
+                    && (self.is_proxy(this) || (0..argc).any(|i| self.is_proxy(*args.add(i))))
+                {
+                    let name = String::from_utf8_lossy(self.bytes(*p.add(3))).into_owned();
+                    return Err(self.leaves_out(&format!("{name} of a proxy is left out")));
+                }
                 // A built-in that answers without a frame continues into
                 // the block after the call, whose charge the call holds.
                 let after = (*ret.sub(1) >> 32) as u32;
@@ -1387,6 +1393,10 @@ impl Vm {
     pub unsafe fn instance_of(&mut self, v: V, class: V) -> Run<bool> {
         if !is_obj(class) {
             return Err(self.type_error("instanceof a value that is not callable"));
+        }
+        if self.is_proxy(v) {
+            // A proxy's prototype is its trap's or its target's.
+            return Err(self.leaves_out("instanceof of a proxy is left out"));
         }
         if kind_of(ptr(class)) == K_BOUND {
             return self.instance_of(v, *ptr(class).add(2));

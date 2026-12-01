@@ -186,6 +186,10 @@ pub struct Vm {
     pub atoms: HashMap<Vec<u8>, u32>,
     pub atom_values: Vec<V>,
     pub natives: Vec<(Native, &'static str)>,
+    /// For each built-in, whether it reads a record's own properties,
+    /// prototype or extensibility: the floor's proxies have traps only for
+    /// reads, stores and `in`, so such a built-in refuses a proxy.
+    pub reflective: Vec<bool>,
     pub native_values: Vec<V>,
     pub object_proto: V,
     pub function_proto: V,

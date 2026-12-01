@@ -177,6 +177,41 @@ unsafe fn function_helper(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V>
     Ok(f)
 }
 
+/// The built-ins that read a record's own properties, prototype or
+/// extensibility (see `Vm::reflective`).
+const REFLECTIVE: &[&str] = &[
+    "Object.keys",
+    "Object.getOwnPropertyNames",
+    "Object.getOwnPropertySymbols",
+    "Object.getOwnPropertyDescriptor",
+    "Object.getOwnPropertyDescriptors",
+    "Object.defineProperty",
+    "Object.defineProperties",
+    "Object.getPrototypeOf",
+    "Object.isExtensible",
+    "Object.preventExtensions",
+    "Object.freeze",
+    "Object.seal",
+    "Object.isFrozen",
+    "Object.isSealed",
+    "Object.assign",
+    "Object.entries",
+    "Object.values",
+    "Reflect.ownKeys",
+    "Reflect.getOwnPropertyDescriptor",
+    "Reflect.defineProperty",
+    "Reflect.getPrototypeOf",
+    "Reflect.isExtensible",
+    "Reflect.preventExtensions",
+    "object.hasOwnProperty",
+    "object.propertyIsEnumerable",
+    "object.toString",
+    "Array.isArray",
+    "JSON.stringify",
+    "\0copyDataProperties",
+    "\0objectRest",
+    "\0forIn",
+];
 const NATIVES: &[(Native, &str)] = &[
     (unsupported, ""),
     (array_push, "push"),
@@ -883,6 +918,11 @@ impl Vm {
                 .iter()
                 .chain(crate::builtins::TABLE)
                 .copied()
+                .collect(),
+            reflective: NATIVES
+                .iter()
+                .chain(crate::builtins::TABLE)
+                .map(|n| REFLECTIVE.contains(&n.1))
                 .collect(),
             native_values: vec![],
             object_proto: NULL,
