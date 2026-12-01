@@ -232,6 +232,11 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             BuiltinUnit::Crypto,
             BuiltinUnit::Request,
             BuiltinUnit::Performance,
+            BuiltinUnit::Streams,
+            BuiltinUnit::Events,
+            BuiltinUnit::Bodies,
+            BuiltinUnit::SocketEvents,
+            BuiltinUnit::FetchText,
         ];
         let names = names
             .iter()
@@ -747,4 +752,37 @@ fn is_stack_closure_safe(code: &[Instruction], constants: &[Literal], preserve_a
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_js_vm_api::bytecode::{BytecodeArtifact, Function, Op};
+
+    /// A program that needs a unit its host did not link is refused by the
+    /// unit's name, for every unit a manifest can grant.
+    #[test]
+    fn seeded_a_unit_that_is_not_linked_is_refused_by_its_name() {
+        let mut function = Function::new("noop", 1);
+        function.emit(Op::Return, &[0]);
+        let mut program = BytecodeArtifact::new(vec![function]);
+        let core = BuiltinUnit::Core as u32;
+        let refused = |program: &BytecodeArtifact| {
+            let refusal = verify_with_units(&program.encode(), core)
+                .err()
+                .expect("the unit is not linked");
+            assert_eq!(refusal.code, "MissingBuiltin");
+            refusal.message
+        };
+        for bit in 0..32 {
+            let unit = 1u32 << bit;
+            if unit & exact_js_vm_api::platform::AUTHOR_UNITS != 0 {
+                program.required_units = core | unit;
+                let message = refused(&program);
+                assert!(!message.contains("[]"), "{unit:#x}: {message}");
+            }
+        }
+        program.required_units = core | BuiltinUnit::Streams as u32;
+        assert_eq!(refused(&program), "install units [Streams] (mask 0x400000)");
+    }
 }
