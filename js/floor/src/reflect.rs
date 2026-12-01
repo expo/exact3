@@ -238,3 +238,95 @@ pub unsafe fn define_property(vm: &mut Vm, this: V, args: *mut V, argc: usize) -
         Err(e) => Err(e),
     }
 }
+
+/// `delete o[key]`: a configurable own property removed and the record's
+/// shape rebuilt without it; an array's element becomes a hole.
+pub unsafe fn delete(vm: &mut Vm, o: V, key: V) -> Run<V> {
+    if !is_obj(o) {
+        if o == UNDEF || o == NULL {
+            return Err(vm.type_error("deleting a property of undefined or null"));
+        }
+        return Ok(TRUE);
+    }
+    if is_kind(o, K_ARR) {
+        if let Ok(i) = vm.key(key)? {
+            if i < vm.array_len(o) {
+                *ptr(*ptr(o).add(2)).add(2 + i) = HOLE;
+            }
+            return Ok(TRUE);
+        }
+    }
+    if vm.is_proxy(o) || vm.view(o).is_some() {
+        return Err(vm.leaves_out("deleting from a proxy or a typed array is left out"));
+    }
+    let atom = match vm.key(key)? {
+        Ok(i) => vm.atom(i.to_string().as_bytes()),
+        Err(atom) => atom,
+    };
+    let Some((_, attrs, index)) = vm.own(o, atom) else {
+        return Ok(TRUE);
+    };
+    if attrs & A_FIXED != 0 {
+        return Err(vm.type_error("deleting a property that is not configurable"));
+    }
+    let p = ptr(o);
+    let keys = vm.keys(*p as u32);
+    let values: Vec<V> = (0..keys.len()).map(|i| *vm.slot(p, i as u32)).collect();
+    let s = &vm.shapes[*p as u32 as usize];
+    let (proto, kind, cap) = (s.proto, s.kind, s.cap as usize);
+    let mut shape = vm.root_shape(proto, kind, cap);
+    let mut kept = vec![];
+    for (i, &(k, a)) in keys.iter().enumerate() {
+        if i as u32 != index {
+            shape = vm.transition(shape, k, a);
+            kept.push(values[i]);
+        }
+    }
+    let p = ptr(o);
+    *p = (*p & !0xffff_ffff) | shape as u64;
+    for (i, v) in kept.into_iter().enumerate() {
+        *vm.slot(p, i as u32) = v;
+    }
+    vm.epoch += 1;
+    Ok(TRUE)
+}
+/// `Reflect.construct(target, arguments, newTarget)`.
+pub unsafe fn reflect_construct(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let list = arg(args, argc, 1);
+    if !is_kind(list, K_ARR) {
+        return Err(vm.type_error("Reflect.construct with arguments that are not an array"));
+    }
+    let target = arg(args, argc, 0);
+    let new_target = if argc > 2 { arg(args, argc, 2) } else { target };
+    let mut all = vec![target, new_target];
+    for i in 0..vm.array_len(list) {
+        let v = vm.array_get(list, i);
+        all.push(if v == HOLE { UNDEF } else { v });
+    }
+    vm.construct_nested(&all)
+}
+/// `Object.create(prototype, properties)`.
+pub unsafe fn create(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let proto = arg(args, argc, 0);
+    if !is_obj(proto) && proto != NULL {
+        return Err(vm.type_error("Object.create with a prototype that is not an object or null"));
+    }
+    vm.make_room(16)?;
+    let shape = vm.root_shape(*args, K_OBJ, 4);
+    let o = vm.new_object(shape);
+    let props = arg(args, argc, 1);
+    if props == UNDEF {
+        return Ok(o);
+    }
+    let at = vm.scratch.len();
+    vm.scratch.extend_from_slice(&[o, props]);
+    let from = vm.scratch.as_mut_ptr().add(at);
+    let out = crate::objects::define_properties(vm, UNDEF, from, 2);
+    let o = vm.scratch[at];
+    vm.scratch.truncate(at);
+    out.map(|_| o)
+}
+/// `Function(...)` and `new Function(...)`: no code is made from text.
+pub unsafe fn function_call(vm: &mut Vm, _: V, _: *mut V, _: usize) -> Run<V> {
+    Err(vm.type_error("EvalError: Dynamic code generation is disabled"))
+}

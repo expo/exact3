@@ -875,7 +875,7 @@ unsafe fn boolean_call(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     Ok(boolean(vm.truthy(arg(args, argc, 0))))
 }
 pub const TABLE: &[(Native, &str)] = &[
-    (create, "Object.create"),
+    (crate::reflect::create, "Object.create"),
     (get_prototype_of, "Object.getPrototypeOf"),
     (assign, "Object.assign"),
     (public_field, "\0publicField"),
@@ -941,6 +941,8 @@ pub const TABLE: &[(Native, &str)] = &[
     (is_safe_integer, "Number.isSafeInteger"),
     (keys, "Object.keys"),
     (crate::helpers::bind, "function.bind"),
+    (crate::reflect::reflect_construct, "Reflect.construct"),
+    (crate::reflect::function_call, "Function"),
     (crate::asyncgen::next, "asyncGenerator.next"),
     (crate::asyncgen::return_, "asyncGenerator.return"),
     (crate::asyncgen::throw, "asyncGenerator.throw"),

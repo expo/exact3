@@ -369,6 +369,9 @@ pub(crate) unsafe fn construct(
                 *dst = m;
                 return Ok(ret);
             }
+            if name == "Function" {
+                return Err(vm.type_error("EvalError: Dynamic code generation is disabled"));
+            }
             if name == "ArrayBuffer" {
                 let n = argc.saturating_sub(2);
                 *dst = crate::typed::construct_buffer(vm, args.add(2), n)?;

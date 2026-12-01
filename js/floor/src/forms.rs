@@ -245,6 +245,16 @@ pub unsafe fn exec(
             r!(a) = *pc.add(1);
             pc.add(2)
         }
+        DeleteProp | DeleteElem => {
+            let key = if op == DeleteProp {
+                vm.atom_values[z]
+            } else {
+                r!(z)
+            };
+            let out = crate::reflect::delete(vm, r!(y), key)?;
+            *vm.regs.add(a) = out;
+            pc.add(3)
+        }
         ArrayHole => {
             crate::helpers::array_hole(vm, a)?;
             pc.add(1)

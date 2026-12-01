@@ -347,7 +347,7 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
         Construct | Suspend | ArgumentCount | LazyArrayLen | EnsureArray | IsForwardingThunk
         | StrConcat | DefineField | PrivateField | PrivateGet | PrivateSet | PrivateHas
         | ObjectFromSpread | MaterializeIterator | TypedGlobal | RegExpGlobal
-        | NewModuleNamespace | ArrayHole | RegExpLiteral => {
+        | NewModuleNamespace | ArrayHole | RegExpLiteral | DeleteProp | DeleteElem => {
             return crate::forms::exec(vm, op, pc, a, b, c, y, z, d)
         }
         _ => return native::rare(vm, op, pc, a, y, z, d),
@@ -366,8 +366,11 @@ impl Vm {
             1.
         } else if is_str(v) && kind_of(ptr(v)) == K_STR {
             exact_js_builtins_core::string_number(&String::from_utf8_lossy(self.bytes(v)))
+        } else if is_obj(v) {
+            let p = self.primitive(v, false)?;
+            return self.to_number(p);
         } else {
-            return Err(self.leaves_out("the number of a record or a symbol is left out"));
+            return Err(self.type_error("a symbol has no number"));
         })
     }
     pub unsafe fn to_int32(&mut self, v: V) -> Run<i32> {
@@ -612,6 +615,36 @@ impl Vm {
                 self.step_from = true;
             }
         }
+    }
+    /// Constructs from a built-in, `(target, newTarget, ...arguments)`, and
+    /// runs the construction to its end.
+    pub unsafe fn construct_nested(&mut self, args: &[V]) -> Run<V> {
+        let at = self.scratch.len();
+        self.scratch.extend_from_slice(args);
+        let from = self.scratch.as_mut_ptr().add(at);
+        let saved = (self.pc, *self.result);
+        let result = self.result;
+        let out = native::construct(self, result, from, args.len(), self.halt);
+        self.scratch.truncate(at);
+        let next = out?;
+        if next != self.halt {
+            self.nested.push(saved.0);
+            self.drive(next);
+            self.nested.pop();
+            match self.status {
+                Status::Done => self.status = Status::Running,
+                Status::Thrown => {
+                    self.status = Status::Running;
+                    self.pc = saved.0;
+                    return Err(self.thrown);
+                }
+                _ => return Err(HOLE),
+            }
+        }
+        let v = *self.result;
+        self.pc = saved.0;
+        *self.result = saved.1;
+        Ok(v)
     }
     /// Calls a function from a built-in and runs it to its return.
     pub unsafe fn call(&mut self, f: V, this: V, args: &[V]) -> Run<V> {
