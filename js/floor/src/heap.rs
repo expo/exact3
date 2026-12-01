@@ -299,6 +299,9 @@ pub struct Vm {
     pub shapes: Vec<Shape>,
     pub roots: HashMap<(V, u8, u16), u32>,
     pub atoms: HashMap<Vec<u8>, u32>,
+    /// For names lately asked for, the address the bytes were read from
+    /// and the atom found: an address is compared, never read through.
+    pub recent: Box<[(usize, u32); 256]>,
     pub atom_values: Vec<V>,
     pub natives: Vec<(Native, &'static str)>,
     /// For each built-in, what is checked as it is called (none for most):
@@ -631,14 +634,32 @@ impl Vm {
     }
 
     pub fn atom(&mut self, name: &[u8]) -> u32 {
-        if let Some(&a) = self.atoms.get(name) {
-            return a;
+        // A name is asked for again and again from the same place (a
+        // built-in's own literal): the atom last found for bytes at this
+        // address is the answer where its name is these bytes.
+        let at = name.as_ptr() as usize;
+        let slot = at.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (usize::BITS - 8);
+        let (was, a) = self.recent[slot];
+        if was == at {
+            // SAFETY: `a` was found for a name, so its value is that name's
+            // permanent string, which is never moved or changed.
+            let known = unsafe { self.bytes(self.atom_values[a as usize]) };
+            if known.len() == name.len() && known.iter().zip(name).all(|(x, y)| x == y) {
+                return a;
+            }
         }
-        let a = self.atom_values.len() as u32;
-        // SAFETY: the permanent area holds every interned name.
-        let s = unsafe { self.perm_string(name, a) };
-        self.atoms.insert(name.to_vec(), a);
-        self.atom_values.push(s);
+        let a = match self.atoms.get(name) {
+            Some(&a) => a,
+            None => {
+                let a = self.atom_values.len() as u32;
+                // SAFETY: the permanent area holds every interned name.
+                let s = unsafe { self.perm_string(name, a) };
+                self.atoms.insert(name.to_vec(), a);
+                self.atom_values.push(s);
+                a
+            }
+        };
+        self.recent[slot] = (at, a);
         a
     }
     unsafe fn perm_string(&mut self, bytes: &[u8], atom: u32) -> V {

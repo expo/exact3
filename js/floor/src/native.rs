@@ -829,6 +829,7 @@ impl Vm {
             shapes: vec![],
             roots: HashMap::default(),
             atoms: HashMap::default(),
+            recent: Box::new([(0, 0); 256]),
             atom_values: vec![],
             natives: NATIVES
                 .iter()
