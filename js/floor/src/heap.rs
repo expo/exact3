@@ -260,6 +260,9 @@ pub struct Vm {
     /// When not zero, the words allocated between collections: a test's
     /// way to collect often.
     pub stress_words: usize,
+    /// The session's random stream: its seed, and the draws taken.
+    pub random_seed: [u8; 32],
+    pub random_position: u64,
 }
 
 impl Drop for Vm {

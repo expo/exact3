@@ -67,7 +67,9 @@ fn loaded(a: &exact_js_vm_api::bytecode::BytecodeArtifact) -> Realm {
 }
 
 fn oracle(a: &exact_js_vm_api::bytecode::BytecodeArtifact, warmups: usize) {
+    let t = Instant::now();
     let mut r = loaded(a);
+    let evaluated = t.elapsed().as_secs_f64() * 1000.;
     let call = |r: &mut Realm| match r.start_call("main", &[], &[], &Shape::Number, &mut Local) {
         CallOutcome::Settled(Ok(Value::Number(n))) => n,
         e => panic!("{e:?}"),
@@ -102,6 +104,7 @@ fn oracle(a: &exact_js_vm_api::bytecode::BytecodeArtifact, warmups: usize) {
         );
     }
     let _ = (hits, before, after);
+    println!("init,{evaluated:.6}");
 }
 
 /// The program initialised by `js/vm` and called there `calls` times: its
@@ -156,17 +159,29 @@ fn main() {
     unsafe {
         let mut vm = Vm::new(heap_mib << 17);
         config.install(&mut vm);
+        // Evaluation from the artifact's bytes: verified as `js/vm`
+        // verifies them, translated, and the module body run.
+        let bytes = a.encode();
+        let t = Instant::now();
+        assert!(exact_js_vm::verify_with_units(&bytes, a.required_units).is_ok());
+        let verified = t.elapsed().as_secs_f64() * 1000.;
+        let t = Instant::now();
         vm.load(&a, config.options());
+        let loaded = t.elapsed().as_secs_f64() * 1000.;
         vm.fuel = fuel;
         let mut expected = None;
+        let mut evaluated = 0.;
         if let Some(calls) = carry {
             let (answer, heap) = carried(&a, calls);
             vm.adopt(&heap);
             expected = Some(answer).filter(|_| calls > 0);
         } else {
+            let t = Instant::now();
             let init = vm.run_export("__init__", &[]);
+            evaluated = t.elapsed().as_secs_f64() * 1000.;
             assert!(init.is_ok(), "__init__: {init:?}");
         }
+        let init_fuel = fuel - vm.fuel;
         let mut answer = UNDEF;
         for _ in 0..warmups {
             vm.fuel = fuel;
@@ -202,6 +217,7 @@ fn main() {
             vm.misses - missed,
             vm.collections - collections
         );
+        println!("init,{verified:.6},{loaded:.6},{evaluated:.6},{init_fuel}");
         if vm.raised != raised {
             // A program that catches these may be on a path js/vm's run
             // did not take.

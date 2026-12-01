@@ -752,6 +752,8 @@ impl Vm {
             live_words: 0,
             nested: vec![],
             stress_words: 0,
+            random_seed: [0; 32],
+            random_position: 0,
             perm_base: perm,
         });
         // Each stub follows a zero word, the charge a return into it reads.
@@ -1008,9 +1010,21 @@ impl Vm {
         match self.status {
             Status::Done => Ok(*self.result),
             Status::LeftOut => Err((Status::LeftOut, self.left_out.replace('\0', ""))),
-            Status::Thrown => Err((Status::Thrown, self.describe(self.thrown))),
+            Status::Thrown => Err((Status::Thrown, self.describe_thrown(self.thrown))),
             s => Err((s, String::new())),
         }
+    }
+    /// A thrown value as text: a record by its own `message`, if it has one.
+    pub unsafe fn describe_thrown(&mut self, v: V) -> String {
+        if is_obj(v) && kind_of(ptr(v)) == K_OBJ {
+            let m = self.atom(b"message");
+            if let Some((slot, attrs, _)) = self.own(v, m) {
+                if attrs & A_ACCESSOR == 0 {
+                    return format!("[record] {}", self.describe(*slot));
+                }
+            }
+        }
+        self.describe(v)
     }
     /// Where a stopped run stands: its function, and the instruction of
     /// the artifact it would run next, passing those no word was emitted

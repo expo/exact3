@@ -229,7 +229,8 @@ impl Vm {
                     } else {
                         u32::MAX
                     };
-                    [(named, UNDEF), (FUNCTION, self.function_proto), object]
+                    // A built-in keeps the members read of it as its own.
+                    [(named, recv), (FUNCTION, self.function_proto), object]
                 }
                 K_FUN | K_BOUND => [(FUNCTION, self.function_proto), object, (u32::MAX, UNDEF)],
                 K_ARR => [(ARRAY, self.array_proto), object, (u32::MAX, UNDEF)],
@@ -242,8 +243,27 @@ impl Vm {
                 },
                 K_MAP => match group {
                     Some(group) => {
+                        // A collection's methods are kept on its class's
+                        // prototype, where its read sites cache them.
                         let named = self.atom(group) | NAMED;
-                        [(named, UNDEF), object, (u32::MAX, UNDEF)]
+                        let class: &[u8] = match group {
+                            b"map" => b"Map",
+                            b"set" => b"Set",
+                            b"weakMap" => b"WeakMap",
+                            b"weakSet" => b"WeakSet",
+                            _ => b"",
+                        };
+                        let holder = if class.is_empty() {
+                            UNDEF
+                        } else {
+                            self.collection_proto(class)
+                        };
+                        let holder = if is_obj(holder) && self.on_chain(recv, holder) {
+                            holder
+                        } else {
+                            UNDEF
+                        };
+                        [(named, holder), object, (u32::MAX, UNDEF)]
                     }
                     None => [object, (u32::MAX, UNDEF), (u32::MAX, UNDEF)],
                 },
@@ -293,8 +313,20 @@ impl Vm {
             }
             if let Some(v) = self.member(group, atom, lacking && group & NAMED != 0)? {
                 if is_obj(holder) && self.own(holder, atom).is_none() {
-                    self.make_room(64)?;
-                    self.add(holder, atom, A_HIDDEN, v);
+                    // Room first: a collection moves the holder and the value.
+                    let at = self.scratch.len();
+                    self.scratch.extend_from_slice(&[holder, v]);
+                    let room = self.make_room(64);
+                    let (holder, v) = (self.scratch[at], self.scratch[at + 1]);
+                    self.scratch.truncate(at);
+                    room?;
+                    let attrs = if group & NAMED != 0 && atom == self.prototype_atom {
+                        A_HIDDEN | A_READONLY | A_FIXED
+                    } else {
+                        A_HIDDEN
+                    };
+                    self.add(holder, atom, attrs, v);
+                    return Ok(Some(v));
                 }
                 return Ok(Some(v));
             }
@@ -306,6 +338,11 @@ impl Vm {
 /// A `Math` function, through the core built-ins' own arithmetic.
 pub unsafe fn math(vm: &mut Vm, name: V, args: *mut V, argc: usize) -> Run<V> {
     let full = vm.bytes(name).to_vec();
+    if full == b"Math.random" {
+        let v = exact_js_builtins_core::random(&vm.random_seed, vm.random_position);
+        vm.random_position += 1;
+        return Ok(num(v));
+    }
     let op = full
         .strip_prefix(b"Math.")
         .and_then(|n| exact_js_builtins_core::resolve("Math", n))

@@ -524,7 +524,29 @@ pub unsafe fn construct_array(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> R
     }
     of(vm, UNDEF, args, argc)
 }
-/// `Array.from(items, map)`: from an array, a string or an iterable.
+/// The elements of an array-like: its `length`, then each index read.
+pub unsafe fn array_like(vm: &mut Vm, source: V) -> Run<Vec<V>> {
+    let at = vm.scratch.len();
+    vm.scratch.push(source);
+    let out = (|| {
+        let len = vm.get(vm.scratch[at], vm.length_atom)?;
+        let n = vm.to_number(len)?;
+        let n = if n.is_nan() || n <= 0.0 { 0.0 } else { n.trunc().min(9007199254740991.0) };
+        if n > (1 << 24) as f64 {
+            return Err(vm.leaves_out("an array-like of more than 2^24 elements is left out"));
+        }
+        let base = vm.scratch.len();
+        for i in 0..n as usize {
+            let v = vm.get_elem(vm.scratch[at], num(i as f64))?;
+            vm.scratch.push(v);
+        }
+        Ok(vm.scratch[base..].to_vec())
+    })();
+    vm.scratch.truncate(at);
+    out
+}
+/// `Array.from(items, map)`: from an array, a string, an iterable or an
+/// array-like.
 pub unsafe fn from(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let source = arg(args, argc, 0);
     let mapper = arg(args, argc, 1);
@@ -534,7 +556,19 @@ pub unsafe fn from(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     if source == UNDEF || source == NULL {
         return Err(vm.type_error("Array.from of undefined or null"));
     }
-    let items = crate::reflect::iterate_all(vm, source)?;
+    let items = if is_obj(source) && !matches!(kind_of(ptr(source)), K_ARR) {
+        let at = vm.scratch.len();
+        vm.scratch.push(source);
+        let method = vm.get(source, vm.iterator_atom);
+        let source = vm.scratch.pop().unwrap();
+        let _ = at;
+        match method? {
+            UNDEF | NULL => array_like(vm, source)?,
+            _ => crate::reflect::iterate_all(vm, source)?,
+        }
+    } else {
+        crate::reflect::iterate_all(vm, source)?
+    };
     let at = vm.scratch.len();
     vm.scratch.extend_from_slice(&items);
     if mapper != UNDEF {

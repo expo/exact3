@@ -133,6 +133,16 @@ pub unsafe fn collect(vm: &mut Vm) {
     for i in 0..vm.error_protos.len() {
         c.slot(&mut vm.error_protos[i].1);
     }
+    // The permanent records: a built-in keeps the members a program read
+    // of it, and a program may store over them.
+    let mut at = vm.perm_base;
+    while at < vm.perm_top {
+        let n = size_of(at);
+        for i in values(at) {
+            c.slot(at.add(i));
+        }
+        at = at.add(n);
+    }
     for i in 0..vm.jobs.len() {
         c.slot(&mut vm.jobs[i]);
     }
@@ -383,6 +393,13 @@ impl Vm {
             }
             scan = scan.add(size_of(scan));
         }
+        f.random_seed = self.random_seed;
+        f.random_position = self.random_position;
+        f.symbol_registry = self
+            .symbol_registry
+            .iter()
+            .map(|(k, v)| (k.clone(), fix(*v)))
+            .collect();
         f.budget_words = self.budget_words;
         f.gc_mode = self.gc_mode;
         f.mem_checked = self.mem_checked;

@@ -821,6 +821,54 @@ unsafe fn create(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
 unsafe fn get_prototype_of(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     Ok(vm.proto_of(arg(args, argc, 0)))
 }
+/// Sets a record's prototype as `[[SetPrototypeOf]]` does: whether it was
+/// set (an unchanged prototype is), refusing a cycle, a record that is not
+/// extensible, and the immutable `Object.prototype`.
+pub unsafe fn try_set_proto(vm: &mut Vm, o: V, proto: V) -> Run<bool> {
+    if vm.is_proxy(o) || (is_obj(proto) && vm.is_proxy(proto)) {
+        return Err(vm.leaves_out("setting the prototype of a proxy is left out"));
+    }
+    if vm.proto_of(o) == proto {
+        return Ok(true);
+    }
+    if o == vm.object_proto || *ptr(o) & (F_NOEXT << 40) != 0 {
+        return Ok(false);
+    }
+    let mut p = proto;
+    while is_obj(p) {
+        if p == o {
+            return Ok(false);
+        }
+        p = vm.proto_of(p);
+    }
+    vm.set_proto(o, proto);
+    Ok(true)
+}
+/// `Object.setPrototypeOf(o, proto)`.
+unsafe fn set_prototype_of(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let (o, proto) = (arg(args, argc, 0), arg(args, argc, 1));
+    if o == UNDEF || o == NULL {
+        return Err(vm.type_error("Object.setPrototypeOf of undefined or null"));
+    }
+    if !is_obj(proto) && proto != NULL {
+        return Err(vm.type_error("a prototype that is neither an object nor null"));
+    }
+    if is_obj(o) && !try_set_proto(vm, o, proto)? {
+        return Err(vm.type_error("the prototype cannot be set"));
+    }
+    Ok(o)
+}
+/// `Reflect.setPrototypeOf(o, proto)`.
+unsafe fn reflect_set_prototype_of(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let (o, proto) = (arg(args, argc, 0), arg(args, argc, 1));
+    if !is_obj(o) {
+        return Err(vm.type_error("Reflect.setPrototypeOf of a value that is not an object"));
+    }
+    if !is_obj(proto) && proto != NULL {
+        return Err(vm.type_error("a prototype that is neither an object nor null"));
+    }
+    Ok(boolean(try_set_proto(vm, o, proto)?))
+}
 /// `Object.assign(target, ...sources)` over plain sources.
 unsafe fn assign(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     for s in 1..argc {
@@ -889,6 +937,8 @@ unsafe fn boolean_call(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
 pub const TABLE: &[(Native, &str)] = &[
     (crate::reflect::create, "Object.create"),
     (get_prototype_of, "Object.getPrototypeOf"),
+    (set_prototype_of, "Object.setPrototypeOf"),
+    (reflect_set_prototype_of, "Reflect.setPrototypeOf"),
     (assign, "Object.assign"),
     (public_field, "\0publicField"),
     (property_key, "\0propertyKey"),
