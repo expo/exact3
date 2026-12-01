@@ -247,13 +247,7 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
         }
         Lt | Le | Gt | Ge => {
             let (x, y) = (r!(b), r!(c));
-            let ord = if crate::bigints::is_big(x) || crate::bigints::is_big(y) {
-                vm.big_order(x, y)?
-            } else if is_str(x) && is_str(y) {
-                vm.bytes(x).partial_cmp(vm.bytes(y))
-            } else {
-                vm.to_number(x)?.partial_cmp(&vm.to_number(y)?)
-            };
+            let ord = vm.compare(x, y)?;
             use std::cmp::Ordering::*;
             r!(a) = boolean(match op {
                 Lt => ord == Some(Less),
@@ -567,6 +561,32 @@ impl Vm {
         } else {
             return Err(self.type_error("a symbol has no text"));
         })
+    }
+    /// IsLessThan's order of two values: each converted by the number
+    /// hint, the left first; two strings by their code units.
+    pub unsafe fn compare(&mut self, x: V, y: V) -> Run<Option<std::cmp::Ordering>> {
+        let at = self.scratch.len();
+        self.scratch.push(y);
+        let px = self.to_primitive(x, HINT_NUMBER);
+        let px = px.inspect_err(|_| self.scratch.truncate(at))?;
+        self.scratch.push(px);
+        let py = self.to_primitive(self.scratch[at], HINT_NUMBER);
+        let px = self.scratch[at + 1];
+        self.scratch.truncate(at);
+        let py = py?;
+        let text = |v: V| is_str(v) && kind_of(ptr(v)) == K_STR;
+        if text(px) && text(py) {
+            return Ok(Some(if ascii(px) && ascii(py) {
+                self.bytes(px).cmp(self.bytes(py))
+            } else {
+                crate::wtf8::units(self.bytes(px)).cmp(&crate::wtf8::units(self.bytes(py)))
+            }));
+        }
+        if crate::bigints::is_big(px) || crate::bigints::is_big(py) {
+            return self.big_order(px, py);
+        }
+        let nx = self.to_number(px)?;
+        Ok(nx.partial_cmp(&self.to_number(py)?))
     }
     pub unsafe fn loose_eq(&mut self, x: V, y: V) -> Run<bool> {
         let nullish = |v: V| v == NULL || v == UNDEF;
@@ -1117,9 +1137,7 @@ impl Vm {
             }
             self.visit(*ptr(recv).add(1))?;
             self.counted(*ptr(recv).add(1));
-            let units: usize = String::from_utf8_lossy(self.bytes(recv))
-                .encode_utf16()
-                .count();
+            let units = crate::wtf8::unit_count(self.bytes(recv));
             return Ok(int(units as i32));
         }
         match self.find_charged(recv, atom)? {
@@ -1289,12 +1307,7 @@ impl Vm {
                     // Indices count UTF-16 code units.
                     let units = self.code_units(o)?;
                     return match units.get(i) {
-                        Some(&u) => match String::from_utf16(&[u]) {
-                            Ok(s) => Ok(self.new_string(s.as_bytes())),
-                            Err(_) => {
-                                Err(self.leaves_out("a lone surrogate in a string is left out"))
-                            }
-                        },
+                        Some(&u) => Ok(self.new_string(&crate::wtf8::from_units(&[u]))),
                         None => Ok(UNDEF),
                     };
                 }

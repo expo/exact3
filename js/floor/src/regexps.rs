@@ -63,16 +63,12 @@ impl Vm {
     }
     pub unsafe fn units(&self, s: V) -> Vec<u16> {
         self.counted(*ptr(s).add(1));
-        String::from_utf8_lossy(self.bytes(s))
-            .encode_utf16()
-            .collect()
+        crate::wtf8::units(self.bytes(s))
     }
     unsafe fn text_of_units(&mut self, units: &[u16]) -> Run<V> {
-        let Ok(text) = String::from_utf16(units) else {
-            return Err(self.leaves_out("a lone surrogate in a string is left out"));
-        };
+        let text = crate::wtf8::from_units(units);
         self.make_room(4 + text.len() / 8)?;
-        Ok(self.new_string(text.as_bytes()))
+        Ok(self.new_string(&text))
     }
     unsafe fn field_slot(&mut self, o: V, name: &[u8]) -> Option<*mut V> {
         let atom = self.atom(name);
@@ -90,8 +86,8 @@ impl Vm {
         let index = match self.regexp_index.get(&key) {
             Some(&i) => i,
             None => {
-                let s: Vec<u16> = String::from_utf8_lossy(source).encode_utf16().collect();
-                let f: Vec<u16> = String::from_utf8_lossy(flags).encode_utf16().collect();
+                let s: Vec<u16> = crate::wtf8::units(source);
+                let f: Vec<u16> = crate::wtf8::units(flags);
                 let mut fuel = self.fuel;
                 let out = engine::program(
                     &s,
@@ -520,9 +516,7 @@ unsafe fn replace_rooted(vm: &mut Vm, at: usize, all: bool) -> Run<V> {
     } else {
         let needle = {
             let t = vm.to_text(pattern)?;
-            String::from_utf8_lossy(&t)
-                .encode_utf16()
-                .collect::<Vec<u16>>()
+            crate::wtf8::units(&t)
         };
         let mut from = 0;
         while from <= units.len() {
@@ -544,7 +538,7 @@ unsafe fn replace_rooted(vm: &mut Vm, at: usize, all: bool) -> Run<V> {
         vec![]
     } else {
         let t = vm.to_text(replacement)?;
-        String::from_utf8_lossy(&t).encode_utf16().collect()
+        crate::wtf8::units(&t)
     };
     let mut out = vec![];
     let mut last = 0;
@@ -568,7 +562,7 @@ unsafe fn replace_rooted(vm: &mut Vm, at: usize, all: bool) -> Run<V> {
             vm.scratch.truncate(base);
             let r = vm.call(vm.scratch[at + 2], UNDEF, &call_args)?;
             let t = vm.to_text(r)?;
-            out.extend(String::from_utf8_lossy(&t).encode_utf16());
+            out.extend(crate::wtf8::units(&t).into_iter());
         } else {
             out.extend(expand(&template, g, &units));
         }
@@ -648,7 +642,7 @@ pub unsafe fn split(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
         }
     } else {
         let t = vm.to_text(sep)?;
-        let needle: Vec<u16> = String::from_utf8_lossy(&t).encode_utf16().collect();
+        let needle: Vec<u16> = crate::wtf8::units(&t);
         if needle.is_empty() {
             for i in 0..units.len() {
                 pieces.push(Some(i..i + 1));

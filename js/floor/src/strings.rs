@@ -22,20 +22,18 @@ unsafe fn this_units(vm: &mut Vm, this: V, what: &str) -> Run<Vec<u16>> {
         return Ok(vm.units(this));
     }
     let t = vm.to_text(this)?;
-    Ok(String::from_utf8_lossy(&t).encode_utf16().collect())
+    Ok(crate::wtf8::units(&t))
 }
 unsafe fn units_of(vm: &mut Vm, v: V) -> Run<Vec<u16>> {
     let t = vm.to_text(v)?;
-    Ok(String::from_utf8_lossy(&t).encode_utf16().collect())
+    Ok(crate::wtf8::units(&t))
 }
 unsafe fn text(vm: &mut Vm, units: &[u16]) -> Run<V> {
     vm.visit(units.len() as u64)?;
     vm.counted(units.len() as u64);
-    let Ok(s) = String::from_utf16(units) else {
-        return Err(vm.leaves_out("a lone surrogate in a string is left out"));
-    };
+    let s = crate::wtf8::from_units(units);
     vm.make_room(4 + s.len() / 8)?;
-    Ok(vm.new_string(s.as_bytes()))
+    Ok(vm.new_string(&s))
 }
 /// An integer argument, NaN as zero, truncated.
 unsafe fn integer(vm: &mut Vm, v: V, absent: f64) -> Run<f64> {

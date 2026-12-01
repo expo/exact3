@@ -33,6 +33,7 @@ pub mod slow;
 pub mod strings;
 pub mod typed;
 pub mod value;
+pub mod wtf8;
 
 use heap::{Status, Vm};
 use interp::*;

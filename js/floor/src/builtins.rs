@@ -200,7 +200,17 @@ unsafe fn has_own(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
 }
 fn quote(text: &[u8], out: &mut Vec<u8>) {
     out.push(b'"');
-    for &b in text {
+    let mut i = 0;
+    while i < text.len() {
+        let b = text[i];
+        i += 1;
+        if b == 0xed && text.get(i).is_some_and(|&c| c >= 0xa0) {
+            // A lone surrogate, written as its escape (well-formed JSON).
+            let u = crate::wtf8::units(&text[i - 1..(i + 2).min(text.len())]);
+            out.extend(format!("\\u{:04x}", u[0]).bytes());
+            i += 2;
+            continue;
+        }
         match b {
             b'"' => out.extend(b"\\\""),
             b'\\' => out.extend(b"\\\\"),
@@ -363,9 +373,7 @@ unsafe fn units(vm: &mut Vm, this: V) -> Run<Vec<u16>> {
     }
     vm.visit(*ptr(this).add(1))?;
     vm.counted(*ptr(this).add(1));
-    Ok(String::from_utf8_lossy(vm.bytes(this))
-        .encode_utf16()
-        .collect())
+    Ok(crate::wtf8::units(vm.bytes(this)))
 }
 unsafe fn char_code_at(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let at = plain_number(vm, arg(args, argc, 0))?;
@@ -482,6 +490,14 @@ unsafe fn unshift(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     Ok(int(all.len() as i32))
 }
 unsafe fn concat(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    // The floor spreads arrays and nothing else: a value that says
+    // otherwise is refused.
+    let spreadable = vm.atom(b"\0Symbol.isConcatSpreadable");
+    for v in std::iter::once(this).chain((0..argc).map(|i| *args.add(i))) {
+        if is_obj(v) && vm.find(v, spreadable).is_some() {
+            return Err(vm.leaves_out("Symbol.isConcatSpreadable is left out"));
+        }
+    }
     let this = crate::arrays::plain_species(vm, this)?;
     let mut words = 0;
     for i in 0..argc {

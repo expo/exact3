@@ -254,6 +254,12 @@ fn the_classes_that_differed_drawn() {
          n+=g(i).flatMap(x=>[x,x]).toArray().length+(g(5).some(x=>x>i)?100:0);\
          n+=Iterator.from({next(){return{done:true}}}).toArray().length+o.b+o.c;\
          const h=g(3).map(x=>x);h.next();h.return();return n+(h.next().done?1000:0)}",
+        // Lone surrogates in strings, code-unit order, records compared.
+        "export function main(i){const s=String.fromCharCode(0xD800+i)+'x';\
+         const t=String.fromCharCode(0xD83D)+String.fromCharCode(0xDE00);\
+         return s.length*10+s.charCodeAt(0)-0xD800+[...s].length*100000+t.codePointAt(0)%1000\
+         +JSON.stringify(String.fromCharCode(0xDC00+i)).length*100+('\\u{10000}'>'\\uFFFF'?1000:0)\
+         +(new String('a')<'b'?10000:0)}",
         // A typed array's iteration.
         "export function main(i){const u=new Uint8Array([i,i+1,i+2]);let s=0;for(const x of u)s+=x;\
          return s+[...u.keys()].length+[...u.entries()][1][1]}",

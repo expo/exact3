@@ -633,7 +633,7 @@ pub unsafe fn sort(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     if cmp == UNDEF {
         for (k, t) in texts.iter_mut().enumerate() {
             match vm.to_text(vm.scratch[base + k]) {
-                Ok(b) => *t = Some(String::from_utf8_lossy(&b).encode_utf16().collect()),
+                Ok(b) => *t = Some(crate::wtf8::units(&b)),
                 Err(e) => {
                     failure = Some(e);
                     break;

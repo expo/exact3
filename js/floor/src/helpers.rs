@@ -87,9 +87,7 @@ pub unsafe fn for_in(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let mut keys: Vec<V> = vec![];
     let mut seen = std::collections::HashSet::new();
     if is_str(source) && kind_of(ptr(source)) == K_STR {
-        let n = String::from_utf8_lossy(vm.bytes(source))
-            .encode_utf16()
-            .count();
+        let n = crate::wtf8::unit_count(vm.bytes(source));
         for i in 0..n {
             vm.visit(1)?;
             let k = vm.intern(i.to_string().as_bytes());
@@ -307,8 +305,7 @@ pub unsafe fn object_to_string(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run
     Ok(vm.intern(&text))
 }
 
-/// `String.fromCharCode` and `String.fromCodePoint`: text the floor's
-/// strings hold, refusing a lone surrogate they cannot.
+/// `String.fromCharCode` and `String.fromCodePoint`.
 pub unsafe fn from_code_point(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let mut units = vec![];
     for i in 0..argc {
@@ -335,11 +332,9 @@ pub unsafe fn from_char_code(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Ru
     from_units(vm, &units)
 }
 unsafe fn from_units(vm: &mut Vm, units: &[u16]) -> Run<V> {
-    let Ok(text) = String::from_utf16(units) else {
-        return Err(vm.leaves_out("a lone surrogate in a string is left out"));
-    };
+    let text = crate::wtf8::from_units(units);
     vm.make_room(4 + text.len() / 8)?;
-    Ok(vm.new_string(text.as_bytes()))
+    Ok(vm.new_string(&text))
 }
 
 /// `ArrayHole`: an elision in an array literal.
@@ -540,17 +535,28 @@ pub unsafe fn array_iterator_next(vm: &mut Vm, this: V, _: *mut V, _: usize) -> 
     Ok(crate::generator::result(vm, value, false))
 }
 
+/// A string's code points, each as a string: a lone surrogate as itself.
+pub unsafe fn code_points(vm: &mut Vm, s: V) -> Vec<V> {
+    let units = crate::wtf8::units(vm.bytes(s));
+    let mut out = vec![];
+    let mut i = 0;
+    while i < units.len() {
+        let pair = (0xd800..0xdc00).contains(&units[i])
+            && units
+                .get(i + 1)
+                .is_some_and(|u| (0xdc00..0xe000).contains(u));
+        let n = if pair { 2 } else { 1 };
+        out.push(vm.intern(&crate::wtf8::from_units(&units[i..i + n])));
+        i += n;
+    }
+    out
+}
 /// A string's iterator: its code points, stepped as an array's values.
 pub unsafe fn string_iterator(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
     if !(is_str(this) && kind_of(ptr(this)) == K_STR) {
         return Err(vm.leaves_out("a string iterator of a value that is not a string"));
     }
-    let text = String::from_utf8_lossy(vm.bytes(this)).into_owned();
-    let mut items = vec![];
-    for c in text.chars() {
-        let mut b = [0u8; 4];
-        items.push(vm.intern(c.encode_utf8(&mut b).as_bytes()));
-    }
+    let items = code_points(vm, this);
     vm.make_room(16 + items.len())?;
     let array = vm.array_from(&items);
     vm.array_iterator(array, 0, 0)
@@ -696,10 +702,7 @@ impl Vm {
             let key = self.atom(b"\0primitive");
             self.add(o, key, A_HIDDEN | A_READONLY | A_FIXED, self.scratch[at]);
             for (i, u) in units.iter().enumerate() {
-                let Ok(s) = String::from_utf16(&[*u]) else {
-                    return Err(self.leaves_out("a lone surrogate in a string is left out"));
-                };
-                let c = self.intern(s.as_bytes());
+                let c = self.intern(&crate::wtf8::from_units(&[*u]));
                 let k = self.atom(i.to_string().as_bytes());
                 self.add(self.scratch[at + 1], k, A_READONLY | A_FIXED, c);
             }

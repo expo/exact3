@@ -78,14 +78,8 @@ pub unsafe fn iterate_all(vm: &mut Vm, from: V) -> Run<Vec<V>> {
             .collect());
     }
     if is_str(from) && kind_of(ptr(from)) == K_STR {
-        let text = String::from_utf8_lossy(vm.bytes(from)).into_owned();
-        let mut out = vec![];
-        for c in text.chars() {
-            vm.visit(1)?;
-            let mut b = [0u8; 4];
-            out.push(vm.intern(c.encode_utf8(&mut b).as_bytes()));
-        }
-        return Ok(out);
+        vm.visit(*ptr(from).add(1))?;
+        return Ok(crate::helpers::code_points(vm, from));
     }
     let at = vm.scratch.len();
     vm.scratch.push(from);

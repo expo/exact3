@@ -554,11 +554,8 @@ pub unsafe fn own_descriptor(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Ru
         let units = vm.code_units(o)?;
         let v = match vm.key(arg(args, argc, 1))? {
             Ok(i) if i < units.len() => {
-                let Ok(s) = String::from_utf16(&units[i..i + 1]) else {
-                    return Err(vm.leaves_out("a lone surrogate in a string is left out"));
-                };
                 vm.make_room(8)?;
-                vm.new_string(s.as_bytes())
+                vm.new_string(&crate::wtf8::from_units(&units[i..i + 1]))
             }
             Err(a) if a == vm.length_atom => int(units.len() as i32),
             _ => return Ok(UNDEF),

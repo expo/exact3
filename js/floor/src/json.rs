@@ -160,7 +160,7 @@ unsafe fn value(vm: &mut Vm, p: &mut Parser, depth: usize) -> Run<V> {
     }
 }
 
-/// A string literal's text, escapes decoded; a lone surrogate is refused.
+/// A string literal's text, escapes decoded.
 unsafe fn string(vm: &mut Vm, p: &mut Parser) -> Run<Vec<u8>> {
     p.at += 1;
     let mut units: Vec<u16> = vec![];
@@ -174,7 +174,7 @@ unsafe fn string(vm: &mut Vm, p: &mut Parser) -> Run<Vec<u8>> {
             b'"' => break,
             b'\\' => {
                 if !plain.is_empty() {
-                    units.extend(String::from_utf8_lossy(&plain).encode_utf16());
+                    units.extend(crate::wtf8::units(&plain).into_iter());
                     plain.clear();
                 }
                 let Some(e) = p.peek() else {
@@ -210,11 +210,9 @@ unsafe fn string(vm: &mut Vm, p: &mut Parser) -> Run<Vec<u8>> {
     if units.is_empty() {
         return Ok(plain);
     }
-    units.extend(String::from_utf8_lossy(&plain).encode_utf16());
-    match String::from_utf16(&units) {
-        Ok(s) => Ok(s.into_bytes()),
-        Err(_) => Err(vm.leaves_out("a lone surrogate in a string is left out")),
-    }
+    units.extend(crate::wtf8::units(&plain).into_iter());
+    let _ = &vm;
+    Ok(crate::wtf8::from_units(&units))
 }
 
 /// `JSON.parse(text, reviver)`.

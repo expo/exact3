@@ -39,6 +39,9 @@ impl Vm {
         }
         if is_str(v) && kind_of(ptr(v)) == K_STR {
             self.visit(*ptr(v).add(1))?;
+            if crate::wtf8::has_surrogate(self.bytes(v)) {
+                return Err(self.leaves_out("a host string with a lone surrogate is left out"));
+            }
             return Ok(HostArg::String(
                 String::from_utf8_lossy(self.bytes(v)).into_owned(),
             ));
@@ -71,6 +74,9 @@ impl Vm {
         }
         if is_str(v) && kind_of(ptr(v)) == K_STR {
             self.visit(*ptr(v).add(1))?;
+            if crate::wtf8::has_surrogate(self.bytes(v)) {
+                return Err(self.leaves_out("a host string with a lone surrogate is left out"));
+            }
             let text = String::from_utf8_lossy(self.bytes(v)).into_owned();
             return Ok((Value::from(text.as_str()), Shape::String));
         }

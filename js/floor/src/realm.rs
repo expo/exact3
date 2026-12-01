@@ -298,6 +298,11 @@ unsafe fn export(vm: &mut Vm, v: V, shape: &Shape, depth: u32) -> Result<Value, 
         Shape::Number if is_num(v) => Value::Number(to_f64(v)),
         Shape::Bool if v >> 48 == T_BOOL >> 48 => Value::Bool(v == TRUE),
         Shape::String if is_str(v) && kind_of(ptr(v)) == K_STR => {
+            if crate::wtf8::has_surrogate(vm.bytes(v)) {
+                return Err(
+                    refusal("LoneSurrogate", "an answer's string holds a lone surrogate").into(),
+                );
+            }
             Value::from(String::from_utf8_lossy(vm.bytes(v)).as_ref())
         }
         Shape::Unit if v == UNDEF || v == NULL => Value::Unit,

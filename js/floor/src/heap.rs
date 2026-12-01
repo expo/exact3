@@ -564,6 +564,13 @@ impl Vm {
         obj(p)
     }
     pub unsafe fn new_string(&mut self, bytes: &[u8]) -> V {
+        if !bytes.is_ascii() {
+            // A surrogate pair a concatenation put side by side is written
+            // as its code point; the result is shorter, so the room holds.
+            if let Some(c) = crate::wtf8::canonical(bytes) {
+                return self.new_string(&c);
+            }
+        }
         let words = 2 + bytes.len().div_ceil(8);
         let p = self.alloc(words);
         *p = header(0, K_STR, 0, 0) | if bytes.is_ascii() { S_ASCII } else { 0 };
