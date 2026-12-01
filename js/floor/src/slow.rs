@@ -843,24 +843,25 @@ impl Vm {
                     let name = String::from_utf8_lossy(self.bytes(*p.add(3))).into_owned();
                     return Err(self.leaves_out(&format!("the built-in {name} is left out")));
                 }
-                match self.requires[id] {
-                    1 if argc == 0 || !is_obj(*args) => {
-                        let name = String::from_utf8_lossy(self.bytes(*p.add(3))).into_owned();
+                let checks = self.checks[id];
+                if checks != 0 {
+                    let name = |vm: &Vm| String::from_utf8_lossy(vm.bytes(*p.add(3))).into_owned();
+                    if checks & native::CHECK_OBJECT != 0 && (argc == 0 || !is_obj(*args)) {
+                        let name = name(self);
                         return Err(
                             self.type_error(&format!("{name} of a value that is not an object"))
                         );
                     }
-                    2 if this == UNDEF || this == NULL => {
-                        let name = String::from_utf8_lossy(self.bytes(*p.add(3))).into_owned();
+                    if checks & native::CHECK_COERCIBLE != 0 && (this == UNDEF || this == NULL) {
+                        let name = name(self);
                         return Err(self.type_error(&format!("{name} of undefined or null")));
                     }
-                    _ => {}
-                }
-                if self.reflective[id]
-                    && (self.is_proxy(this) || (0..argc).any(|i| self.is_proxy(*args.add(i))))
-                {
-                    let name = String::from_utf8_lossy(self.bytes(*p.add(3))).into_owned();
-                    return Err(self.leaves_out(&format!("{name} of a proxy is left out")));
+                    if checks & native::CHECK_PROXY != 0
+                        && (self.is_proxy(this) || (0..argc).any(|i| self.is_proxy(*args.add(i))))
+                    {
+                        let name = name(self);
+                        return Err(self.leaves_out(&format!("{name} of a proxy is left out")));
+                    }
                 }
                 // A built-in that answers without a frame continues into
                 // the block after the call, whose charge the call holds.

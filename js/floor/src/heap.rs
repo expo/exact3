@@ -186,14 +186,13 @@ pub struct Vm {
     pub atoms: HashMap<Vec<u8>, u32>,
     pub atom_values: Vec<V>,
     pub natives: Vec<(Native, &'static str)>,
-    /// For each built-in, whether it reads a record's own properties,
-    /// prototype or extensibility: the floor's proxies have traps only for
-    /// reads, stores and `in`, so such a built-in refuses a proxy.
-    pub reflective: Vec<bool>,
-    /// For each built-in, what its first argument or receiver must be:
-    /// 1, an object (`Reflect`'s targets); 2, a receiver not undefined or
-    /// null (string methods); 0, anything.
-    pub requires: Vec<u8>,
+    /// For each built-in, what is checked as it is called (none for most):
+    /// `CHECK_PROXY`, it reads a record's own properties, prototype or
+    /// extensibility, and the floor's proxies trap only reads, stores and
+    /// `in`, so it refuses a proxy; `CHECK_OBJECT`, its first argument must
+    /// be an object (`Reflect`'s targets); `CHECK_COERCIBLE`, its receiver
+    /// must not be undefined or null (string methods).
+    pub checks: Vec<u8>,
     pub native_values: Vec<V>,
     pub object_proto: V,
     pub function_proto: V,

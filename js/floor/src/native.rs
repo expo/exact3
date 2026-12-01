@@ -221,8 +221,11 @@ unsafe fn function_helper(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V>
     Ok(f)
 }
 
+pub const CHECK_PROXY: u8 = 1;
+pub const CHECK_OBJECT: u8 = 2;
+pub const CHECK_COERCIBLE: u8 = 4;
 /// The built-ins that read a record's own properties, prototype or
-/// extensibility (see `Vm::reflective`).
+/// extensibility (see `Vm::checks`).
 const REFLECTIVE: &[&str] = &[
     "Object.keys",
     "Object.getOwnPropertyNames",
@@ -963,25 +966,16 @@ impl Vm {
                 .chain(crate::builtins::TABLE)
                 .copied()
                 .collect(),
-            reflective: NATIVES
-                .iter()
-                .chain(crate::builtins::TABLE)
-                .map(|n| REFLECTIVE.contains(&n.1))
-                .collect(),
-            requires: NATIVES
+            checks: NATIVES
                 .iter()
                 .chain(crate::builtins::TABLE)
                 .map(|n| {
-                    if n.1.starts_with("Reflect.")
+                    let reflect = n.1.starts_with("Reflect.")
                         && n.1 != "Reflect.apply"
-                        && n.1 != "Reflect.construct"
-                    {
-                        1
-                    } else if n.1.starts_with("string.") {
-                        2
-                    } else {
-                        0
-                    }
+                        && n.1 != "Reflect.construct";
+                    u8::from(REFLECTIVE.contains(&n.1)) * CHECK_PROXY
+                        | u8::from(reflect) * CHECK_OBJECT
+                        | u8::from(n.1.starts_with("string.")) * CHECK_COERCIBLE
                 })
                 .collect(),
             native_values: vec![],
