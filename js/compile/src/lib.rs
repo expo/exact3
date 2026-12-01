@@ -641,10 +641,11 @@ impl<'a> Compiler<'a> {
         let simple = self.p.fuel_schedule() >= 12
             && self.optimize
             && !self.helpers
-            && fun
-                .params
-                .iter()
-                .all(|p| matches!(p.kind, PatternKind::Id(_)));
+            && (self.seeded(|s| s.in_place_defaults)
+                || fun
+                    .params
+                    .iter()
+                    .all(|p| matches!(p.kind, PatternKind::Id(_))));
         for (i, p) in fun.params.iter().enumerate() {
             if let PatternKind::Id(id) = p.kind {
                 let s = &self.m.symbols[id];

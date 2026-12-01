@@ -561,6 +561,24 @@ fn undefined_at_a_join_requires_every_incoming_path() {
     assert_eq!(read(true, true), (true, answer(false)));
 }
 
+fn check_seeded_turns(source: &str, actions: &[u32], expected: &[&str], _seed: crate::Seeds) {
+    let check = |r: &mut Realm| {
+        let answers = turns(r, actions);
+        if answers == expected {
+            Ok(())
+        } else {
+            Err(answers)
+        }
+    };
+    check(&mut realm(source, Form::Current)).expect("ordinary compiler");
+    #[cfg(debug_assertions)]
+    {
+        let mut seeded = crate::temporaries_tests::realm(source, _seed);
+        let answers = check(&mut seeded).expect_err("the law must refuse the compiler defect");
+        eprintln!("expected {expected:?}, seeded compiler answered {answers:?}");
+    }
+}
+
 #[test]
 fn the_bottom_test_runs_before_entry_and_after_update_or_continue() {
     let source = r#"
@@ -575,13 +593,14 @@ export function step(n) {
     for(const k in {a:1,b:2}) log+=k;
     return log;
 }"#;
-    let mut r = realm(source, Form::Current);
-    assert_eq!(turn(&mut r, 0), "gvdIN1Rab");
-    assert_eq!(turn(&mut r, 2), "gv0fgv1fgvdIN1Rab");
-    let seed = source.replace("for(;i<stop.n;i++)", "for(;i++<stop.n;)");
-    assert_ne!(
-        turn(&mut realm(&seed, Form::Current), 2),
-        "gv0fgv1fgvdIN1Rab"
+    check_seeded_turns(
+        source,
+        &[0, 2],
+        &["gvdIN1Rab", "gv0fgv1fgvdIN1Rab"],
+        crate::Seeds {
+            skip_entry_test: true,
+            ..Default::default()
+        },
     );
 }
 
@@ -627,12 +646,15 @@ export function step(n) {
         &crate::compile_artifact_for_schedule_11(&module).unwrap()
     ));
     assert!(!loop_loads(&a));
-    assert_eq!(turn(&mut realm(source, Form::Current), 3), "9/7/4");
-    let seed = source.replace(
-        "for(let i=0;i<o.bound",
-        "const bound=+o.bound; for(let i=0;i<bound",
+    check_seeded_turns(
+        source,
+        &[3],
+        &["9/7/4"],
+        crate::Seeds {
+            hoist_loop_test: true,
+            ..Default::default()
+        },
     );
-    assert_eq!(turn(&mut realm(&seed, Form::Current), 3), "9/4/1");
 }
 
 #[test]
@@ -642,10 +664,17 @@ fn a_single_call_argument_can_use_its_entry_register() {
     f.emit(Op::Move, &[3, 1]);
     f.emit(Op::CallMethod, &[5, 0, 4, 3, 1]);
     f.emit(Op::Return, &[5]);
-    let mut g = Graph::decode(&f);
-    g.remove_dead(6, true);
-    assert!(matches!(g.sites[0], Site::Bypass));
-    assert!(matches!(g.sites[1], Site::Charged(i) if i.args[3] == 1));
+    let in_place = |single_arguments| {
+        let mut g = Graph::decode(&f);
+        g.remove_dead(6, single_arguments);
+        matches!(g.sites[0], Site::Bypass)
+            && matches!(g.sites[1], Site::Charged(i) if i.args[3] == 1)
+    };
+    assert!(in_place(true));
+    assert!(
+        !in_place(false),
+        "pinning the independent span keeps its copy"
+    );
     let source = r#"
 export function step(a) {
     const obj={m(v){return v;}};
@@ -665,11 +694,20 @@ export function step(n) {
     function defaults(x=()=>y,y=x()){return y;}
     let caught=false;
     try { defaults(); } catch(e) { caught=e instanceof ReferenceError; }
-    return [simple(3,n), caught].join("/");
+    function mixed(x=y,y) { return x; }
+    let later=false;
+    try { mixed(undefined,9); } catch(e) { later=e instanceof ReferenceError; }
+    return [simple(3,n), caught, later].join("/");
 }"#;
-    assert_eq!(turn(&mut realm(source, Form::Current), 4), "3,5,4/true");
-    let seed = source.replace("y=x()", "y=void 0");
-    assert_eq!(turn(&mut realm(&seed, Form::Current), 4), "3,5,4/false");
+    check_seeded_turns(
+        source,
+        &[4],
+        &["3,5,4/true/true"],
+        crate::Seeds {
+            in_place_defaults: true,
+            ..Default::default()
+        },
+    );
 }
 
 #[test]

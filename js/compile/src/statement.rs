@@ -390,7 +390,13 @@ impl<'a> Compiler<'a> {
                 let bottom = hoist && test.is_some();
                 let literals =
                     hoist.then(|| self.loop_literals(test.as_ref(), update.as_ref(), body));
-                let initial_test = (bottom && !post).then(|| self.jump(Op::Jump, &[]));
+                let hoisted_test = test
+                    .as_ref()
+                    .filter(|_| bottom && self.seeded(|s| s.hoist_loop_test))
+                    .map(|test| self.expr(test))
+                    .transpose()?;
+                let initial_test = (bottom && !post && !self.seeded(|s| s.skip_entry_test))
+                    .then(|| self.jump(Op::Jump, &[]));
                 let at_test = self.proofs();
                 let head = self.pc();
                 let mut end = Vec::new();
@@ -417,7 +423,12 @@ impl<'a> Compiler<'a> {
                         // The first test jumps over the body and update.
                         self.forget(at_test);
                     }
-                    self.back_when_true(test.as_ref().unwrap(), head)?;
+                    if let Some(value) = hoisted_test {
+                        let back = self.jump(Op::JumpIfTrue, &[value]);
+                        self.patch(back, head);
+                    } else {
+                        self.back_when_true(test.as_ref().unwrap(), head)?;
+                    }
                 } else {
                     if *post {
                         if let Some(c) = test {

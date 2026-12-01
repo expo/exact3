@@ -34,7 +34,7 @@ use super::*;
 /// before it answers "it may".
 const WALK: u32 = 64;
 
-/// Development only: each seed restores one general form the stage replaces.
+/// Development defects for the counted and semantic laws.
 #[derive(Clone, Copy, Default)]
 pub struct Seeds {
     /// Every operand is copied to a fresh register and every value is moved
@@ -83,6 +83,12 @@ pub struct Seeds {
     /// leading spread takes the first named literal of a longer run, so
     /// the others are defined one at a time.
     pub spread_splits: bool,
+    /// Start a rotated pre-test loop at its body.
+    pub skip_entry_test: bool,
+    /// Bind an incoming argument in place even across a default initializer.
+    pub in_place_defaults: bool,
+    /// Treat the value of the loop test as an invariant literal.
+    pub hoist_loop_test: bool,
 }
 
 impl<'a> Compiler<'a> {
