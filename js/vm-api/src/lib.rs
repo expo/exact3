@@ -23,9 +23,10 @@ impl Default for Limits {
         }
     }
 }
-/// One recorded change between turns, replayed before its associated completion.
+/// One recorded change between turns, replayed before the turn that reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionInput {
+    /// The session's time, in milliseconds, from the next turn on (LLP 1189 §5.12 H2).
     ClockMs(i64),
 }
 
@@ -265,4 +266,12 @@ pub trait JsRealm: Sized {
     fn fuel_spent(&self) -> u64;
     fn generation(&self) -> Generation;
     fn is_retired(&self) -> bool;
+    /// The time the next turn reads, given between turns: before a call
+    /// starts or a reply is delivered, never while a turn runs, so a turn's
+    /// time does not move (LLP 1189 §5.12 H2). Returns the input to record.
+    /// A time earlier than the realm's is refused and changes nothing. It
+    /// spends no fuel and mints no generation.
+    fn set_clock_ms(&mut self, now_ms: i64) -> Result<SessionInput, Refusal>;
+    /// Replay a recorded input, under the rule `set_clock_ms` applies.
+    fn apply_session_input(&mut self, input: SessionInput) -> Result<(), Refusal>;
 }

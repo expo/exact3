@@ -583,6 +583,31 @@ impl JsRealm for Realm {
     fn fuel_spent(&self) -> u64 {
         self.state.fuel
     }
+    fn set_clock_ms(&mut self, now: i64) -> Result<SessionInput, Refusal> {
+        let input = SessionInput::ClockMs(now);
+        self.apply_session_input(input)?;
+        Ok(input)
+    }
+    fn apply_session_input(&mut self, input: SessionInput) -> Result<(), Refusal> {
+        if self.retired || self.active {
+            return Err(Refusal::new(
+                "SessionInput",
+                "apply the clock input between turns of a live realm",
+            ));
+        }
+        match input {
+            SessionInput::ClockMs(now) if now >= self.state.inputs.clock_ms => {
+                self.state.inputs.clock_ms = now
+            }
+            SessionInput::ClockMs(_) => {
+                return Err(Refusal::new(
+                    "SessionInput",
+                    "advance the clock to the current time or later",
+                ))
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Realm {
@@ -709,33 +734,6 @@ impl Providers {
     }
 }
 impl Realm {
-    /// Advance wall time and return the input to append to the host's causal record.
-    pub fn set_clock_ms(&mut self, now: i64) -> Result<SessionInput, Refusal> {
-        let input = SessionInput::ClockMs(now);
-        self.apply_session_input(input)?;
-        Ok(input)
-    }
-    pub fn apply_session_input(&mut self, input: SessionInput) -> Result<(), Refusal> {
-        if self.retired || self.active {
-            return Err(Refusal::new(
-                "SessionInput",
-                "apply the clock input between turns of a live realm",
-            ));
-        }
-        match input {
-            SessionInput::ClockMs(now) if now >= self.state.inputs.clock_ms => {
-                self.state.inputs.clock_ms = now
-            }
-            SessionInput::ClockMs(_) => {
-                return Err(Refusal::new(
-                    "SessionInput",
-                    "advance the clock to the current time or later",
-                ))
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn describe_limit(&self, kind: LimitKind) -> String {
         let limits = self.state.limits;
         match kind {
