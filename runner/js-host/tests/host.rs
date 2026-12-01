@@ -94,7 +94,7 @@ fn refused_as_declared(grants: &str, url: &str) -> Result<(), String> {
     let Err(exact_runner::DataError::Failed(_, declared_message, _)) = read else {
         return Err(format!("the declared source read {read:?}"));
     };
-    let module_message = format!("threw Refused: {declared_message}");
+    let module_message = format!("threw FetchError: {declared_message}");
     (answer == module_message).then_some(()).ok_or_else(|| {
         format!("{url}: the module answered {answer:?}, a declared source {declared_message:?}")
     })
@@ -199,7 +199,7 @@ fn every_reply_is_bounded_before_it_enters_the_heap() {
         ("12345678", "12345678"),
         (
             "123456789",
-            "threw Refused: a response body of 9 bytes is over 8 bytes",
+            "threw FetchError: a response body of 9 bytes is over 8 bytes",
         ),
     ] {
         let mut turns = start(
@@ -444,7 +444,7 @@ fn seeded_a_wider_bound_copies_what_the_stated_one_refuses() {
             .unwrap();
         drive_on(&mut turns)
     };
-    assert!(answer(8).starts_with("threw Refused"));
+    assert!(answer(8).starts_with("threw FetchError"));
     assert_eq!(answer(9), "123456789");
 }
 
@@ -564,7 +564,7 @@ fn a_body_that_is_not_utf8_is_refused_whole() {
         body: vec![0xff; 8],
     });
     let answer = fetched(TEXT, bounds, reply);
-    assert_eq!(answer, "threw Refused: a response body is not UTF-8");
+    assert_eq!(answer, "threw FetchError: a response body is not UTF-8");
 }
 
 #[test]
@@ -579,7 +579,7 @@ fn response_headers_are_bounded_by_count_and_by_bytes() {
         });
         let answer = fetched(TEXT, Bounds::default(), reply);
         assert!(
-            answer.starts_with("threw Refused: a response's headers"),
+            answer.starts_with("threw FetchError: a response's headers"),
             "{answer}"
         );
     }
@@ -858,4 +858,16 @@ fn a_closed_socket_is_forgotten() {
         ],
         "{answers:?}"
     );
+}
+
+#[test]
+fn a_network_failure_keeps_the_class_a_declared_sources_road_exposes() {
+    let body = r#"try { await fetch("https://api.test/items"); return "sent"; }
+        catch (e) { return `${e.name} ${e.kind} ${e.message} ${e instanceof Error}`; }"#;
+    let failure = Outcome::Failed {
+        kind: FailureKind::Network,
+        message: "down".into(),
+    };
+    let answer = fetched(body, Bounds::default(), failure);
+    assert_eq!(answer, "FetchError Network down true");
 }

@@ -14,6 +14,24 @@ const OPTIONS = [
     ["priority", "auto"], ["window", null],
 ];
 
+// A rejected fetch, as a declared source's road throws one: the failure's
+// kind (`Network`, `Timeout`, `Refused`, `Aborted`) beside its words. The
+// host rejects with "Kind: words".
+class FetchError extends Error {
+    constructor(kind, message) {
+        super(message);
+        this.name = "FetchError";
+        this.kind = kind;
+    }
+    toString() { return this.name + ": " + this.message; }
+}
+
+function fetchError(error) {
+    const text = String(error);
+    const at = text.indexOf(": ");
+    return at < 0 ? new FetchError("Error", text) : new FetchError(text.slice(0, at), text.slice(at + 2));
+}
+
 function byteString(text, what) {
     if (/[^\x00-\xff]/.test(text)) throw new TypeError(what + " must be a byte string");
     return text;
@@ -150,7 +168,7 @@ function fetch(input, init = {}) {
             const response = new Response(reply.body, reply);
             fetched(response, url);
             resolve(response);
-        }, reject]);
+        }, error => reject(fetchError(error))]);
     });
 }
 
