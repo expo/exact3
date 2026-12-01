@@ -42,6 +42,13 @@ pub const SLOW: u8 = 2;
 /// form runs the instruction again in a handler kept out of line.
 pub const COLD: u8 = 3;
 
+/// Two texts, both interned, under different bits: different texts.
+#[inline(always)]
+unsafe fn interned_apart(x: V, y: V) -> bool {
+    const TEXT: u64 = 0xff << 32 | F_INTERNED << 40;
+    const INTERNED: u64 = (K_STR as u64) << 32 | F_INTERNED << 40;
+    *ptr(x) & TEXT == INTERNED && *ptr(y) & TEXT == INTERNED
+}
 #[inline(never)]
 unsafe fn truthy_slow(vm: *mut Vm, v: V) -> bool {
     (*vm).truthy(v)
@@ -211,6 +218,9 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
                 true
             } else if v == UNDEF || v == NULL {
                 false
+            } else if is_str(v) && kind_of(ptr(v)) == K_STR {
+                // A text is true unless it is empty.
+                *ptr(v).add(1) != 0
             } else if HOT && C & (COUNT | STEP) == 0 && C & FUEL != FUEL_EACH {
                 return COLD;
             } else {
@@ -409,8 +419,13 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
                 r!(a!()) = boolean(to_f64(x) == to_f64(y));
                 next!(1)
             }
-            if x == y && is_obj(x) {
+            if x == y && is_heap(x) {
+                // A record, a text or a symbol against itself.
                 r!(a!()) = TRUE;
+                next!(1)
+            }
+            if is_str(x) && is_str(y) && interned_apart(x, y) {
+                r!(a!()) = FALSE;
                 next!(1)
             }
             slow!()
@@ -426,8 +441,9 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
                 boolean(!is_dbl(x) || f64::from_bits(x) == f64::from_bits(x))
             } else if is_num(x) && is_num(y) {
                 boolean(to_f64(x) == to_f64(y))
-            } else if !(is_str(x) && is_str(y)) {
-                // Only two numbers or two texts are equal under other bits.
+            } else if !(is_str(x) && is_str(y)) || interned_apart(x, y) {
+                // Only two numbers or two texts are equal under other bits,
+                // and two interned texts are one text only under the same.
                 FALSE
             } else if HOT && C & (COUNT | STEP) == 0 && C & FUEL != FUEL_EACH {
                 return COLD;
