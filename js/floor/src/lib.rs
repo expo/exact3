@@ -38,7 +38,7 @@ macro_rules! runners {
     };
 }
 fn runner(bits: u32, threaded: bool) -> Runner {
-    runners!(bits, threaded, 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 33 37 41 45)
+    runners!(bits, threaded, 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 21 33 37 41 45)
 }
 
 impl Config {
@@ -64,6 +64,7 @@ impl Config {
         }
         vm.block_fuel_configured = self.fuel == 2;
         vm.mem_checked = self.mem;
+        vm.counting = self.count;
         vm.gc_mode = self.roots;
         // SAFETY: the realm's arena is its own.
         unsafe { gc::set_limit(vm) };

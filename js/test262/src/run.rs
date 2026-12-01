@@ -151,11 +151,19 @@ pub fn verdict(runs: Runs, judge: Judge) -> State {
 /// Every run the suite's rules ask of `engine` for one test file: sloppy,
 /// then strict, or the one run its flags name.
 pub fn execute<E: Engine>(engine: &E, files: &dyn Files, path: &str, source: &str) -> Runs {
+    execute_with(engine.profile(), files, source, |text, kind, start| {
+        run_program_with_prelude(engine, files, path, text, kind, start)
+    })
+}
+
+/// Draw the suite's runs and judge harness refusals for an interpreter that
+/// executes the same artifact through a different realm interface.
+pub fn execute_with(profile: crate::Profile, files: &dyn Files, source: &str,
+                    mut run_one: impl FnMut(&str, Kind, usize) -> Run) -> Runs {
     let meta = match meta::parse(source) {
         Ok(m) => m,
         Err(e) => return Err(State::Failed(format!("metadata: {e}"))),
     };
-    let profile = engine.profile();
     if let Some(f) = meta
         .features
         .iter()
@@ -229,7 +237,7 @@ pub fn execute<E: Engine>(engine: &E, files: &dyn Files, path: &str, source: &st
             (false, _) => (0, format!("{prelude}{source}")),
         };
         let test_start = text.len() - source.len();
-        let mut run = run_program_with_prelude(engine, files, path, &text, kind, test_start);
+        let mut run = run_one(&text, kind, test_start);
         if let End::Refused(Refused::Unsupported {
             detail,
             at: Some(at),

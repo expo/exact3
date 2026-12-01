@@ -1780,6 +1780,7 @@ dependencies = [
  "exact-js-normalize",
  "exact-js-regexp",
  "exact-js-syntax",
+ "exact-js-test262",
  "exact-js-typed-arrays",
  "exact-js-value",
  "exact-js-vm",

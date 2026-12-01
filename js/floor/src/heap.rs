@@ -146,6 +146,9 @@ pub struct Vm {
     pub epoch: u32,
     pub stack_limit: *mut V,
     pub count: u64,
+    pub allocations: u64,
+    pub read_hits: u64,
+    pub counting: bool,
     pub pc: *mut u64,
     pub status: Status,
     /// Where a run leaves its answer: a slot of its own, written while
@@ -416,6 +419,7 @@ impl Vm {
 
     #[inline(always)]
     pub unsafe fn alloc(&mut self, words: usize) -> *mut u64 {
+        if self.counting { self.allocations += 1; }
         let p = self.top;
         let end = p.add(words);
         if self.mem_checked && end > self.arena.add(self.space + self.budget_words) {

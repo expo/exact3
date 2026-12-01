@@ -56,19 +56,49 @@ fn reference(units: u32) -> Realm {
     r.with_throw_sites()
 }
 
+fn loaded(a: &exact_js_vm_api::bytecode::BytecodeArtifact) -> Realm {
+    let p = exact_js_vm::verify_with_units(&a.encode(), a.required_units).unwrap();
+    let mut r = reference(a.required_units);
+    r.load(p).unwrap();
+    match r.start_call("__init__", &[], &[], &Shape::Unit, &mut Local) {
+        CallOutcome::Settled(Ok(Value::Unit)) => r,
+        e => panic!("__init__: {e:?}"),
+    }
+}
+
+fn oracle(a: &exact_js_vm_api::bytecode::BytecodeArtifact, warmups: usize) {
+    let mut r = loaded(a);
+    let call = |r: &mut Realm| match r.start_call("main", &[], &[], &Shape::Number, &mut Local) {
+        CallOutcome::Settled(Ok(Value::Number(n))) => n,
+        e => panic!("{e:?}"),
+    };
+    for _ in 0..warmups { call(&mut r); }
+    #[cfg(debug_assertions)]
+    r.reset_counts();
+    let start_fuel = r.fuel_spent();
+    let before = r.ic_stats();
+    let start = Instant::now();
+    let n = call(&mut r);
+    let ms = start.elapsed().as_secs_f64()*1000.;
+    let after = r.ic_stats();
+    let hits = |s: &exact_js_vm::IcStats| s.monomorphic_hits+s.polymorphic_hits+s.megamorphic_hits;
+    println!("warm,{ms:.9},{n},0,{},{},0,0",r.fuel_spent()-start_fuel,r.charged_bytes());
+    #[cfg(debug_assertions)]
+    {
+        let c = r.counts();
+        println!("work,{},{},{},{}",c.ops.iter().map(|n|n.get()).sum::<u64>(),
+            c.allocations.iter().map(|n|n.get()).sum::<u64>(),hits(&after)-hits(&before),c.collections.get());
+    }
+    let _ = (hits, before, after);
+}
+
 /// The program initialised by `js/vm` and called there `calls` times: its
 /// answer, and its heap as plain data.
 fn carried(
     a: &exact_js_vm_api::bytecode::BytecodeArtifact,
     calls: usize,
 ) -> (f64, exact_js_vm::carry::Carry) {
-    let p = exact_js_vm::verify_with_units(&a.encode(), a.required_units).unwrap();
-    let mut r = reference(a.required_units);
-    r.load(p).unwrap();
-    match r.start_call("__init__", &[], &[], &Shape::Unit, &mut Local) {
-        CallOutcome::Settled(Ok(Value::Unit)) => {}
-        e => panic!("__init__: {e:?}"),
-    }
+    let mut r = loaded(a);
     let mut answer = f64::NAN;
     for _ in 0..calls {
         match r.start_call("main", &[], &[], &Shape::Number, &mut Local) {
@@ -86,6 +116,7 @@ fn main() {
     let mut config = Config::default();
     let mut fuel = 2_000_000_000i64;
     let mut heap_mib = 2048usize;
+    let mut oracle_only = false;
     let mut fork = false;
     let mut carry = None;
     for flag in &args[3..] {
@@ -98,6 +129,7 @@ fn main() {
             ("limit", v) => fuel = v.parse().unwrap(),
             ("heap", v) => heap_mib = v.parse().unwrap(),
             ("fork", _) => fork = true,
+            ("oracle", _) => oracle_only = true,
             ("carry", v) => carry = Some(v.parse().unwrap_or(1)),
             _ => panic!("unknown flag {flag}"),
         }
@@ -105,6 +137,7 @@ fn main() {
     let src = std::fs::read_to_string(format!("input/{job}.mjs")).unwrap();
     let m = exact_js_syntax::parse(&src, Mode::Module, &Default::default()).unwrap();
     let a = exact_js_compile::compile_artifact(&m).unwrap();
+    if oracle_only { return oracle(&a,warmups); }
     // SAFETY: the realm is used on this thread alone.
     unsafe {
         let mut vm = Vm::new(heap_mib << 17);
@@ -132,11 +165,13 @@ fn main() {
         vm.ops.fill(0);
         let missed = vm.misses;
         let raised = vm.raised;
-        let before = vm.top;
+        let collections = vm.collections;
+        vm.allocations = 0;
+        vm.read_hits = 0;
         let start = Instant::now();
         let out = vm.run_export("main", &[]);
         let elapsed = start.elapsed();
-        let v = out.unwrap_or_else(|e| panic!("main: {e:?} at {:?}", vm.stop_site()));
+        let v = out.unwrap_or_else(|e| panic!("main: {e:?}"));
         if warmups > 0 {
             assert_eq!(v, answer);
         }
@@ -149,9 +184,9 @@ fn main() {
             to_f64(v),
             vm.count,
             fuel - vm.fuel,
-            vm.top.offset_from(before) * 8,
+            vm.top.offset_from(vm.arena.add(vm.space)) * 8,
             vm.misses - missed,
-            vm.collections
+            vm.collections - collections
         );
         if vm.raised != raised {
             // A program that catches these may be on a path js/vm's run
@@ -159,6 +194,7 @@ fn main() {
             println!("raised,{}", vm.raised - raised);
         }
         if config.count {
+            println!("work,{},{},{},{}",vm.count,vm.allocations,vm.read_hits,vm.collections-collections);
             // The timed call's instructions by name; a quickened form
             // counts under its own name.
             let quick = [

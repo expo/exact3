@@ -18,3 +18,4 @@ exact-js-regexp = { path = "../builtins/regexp" }
 
 [dev-dependencies]
 exact-js-value = { path = "../value" }
+exact-js-test262 = { path = "../test262" }

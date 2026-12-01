@@ -12,7 +12,7 @@ use exact_js_regexp::{RegExp, REGEXP_WITH_PROPERTIES};
 use exact_js_structured_clone::StructuredClone;
 use exact_js_syntax::{analyze_named_global, modules, parse, Diagnostic, Mode, Options};
 use exact_js_typed_arrays::TypedArrays;
-use exact_js_vm::{verify_with_units, Realm};
+use exact_js_vm::{verify_with_units, Realm, VerifiedBytecode};
 use exact_js_vm_api::{bytecode::BytecodeArtifact, BuiltinUnit, Shape, Thrown};
 
 pub struct RustVm;
@@ -143,23 +143,8 @@ pub struct Unit {
     units: u32,
 }
 
-impl Engine for RustVm {
-    type Realm = Realm;
-    type Unit = Unit;
-    fn name(&self) -> &'static str {
-        "rust-vm"
-    }
-    fn profile(&self) -> Profile {
-        // Excluded from the profile by design (LLP 1189 E6); the host
-        // features the suite's `$262` needs are not provided.
-        Profile {
-            sloppy: false,
-            // A turn is bounded by fuel; nothing in a realm waits.
-            can_block: false,
-            unsupported: &["Atomics", "cross-realm", "IsHTMLDDA", "host-gc-required"],
-        }
-    }
-    fn compile(&self, program: &Program<'_>) -> Result<Unit, Refused> {
+/// The harness and test compiled and verified once, for either interpreter.
+pub fn verified_program(program: &Program<'_>) -> Result<(BytecodeArtifact, VerifiedBytecode), Refused> {
         let text = match program.kind {
             Kind::Script { strict: false } => {
                 return Err(Refused::Unsupported {
@@ -226,6 +211,27 @@ impl Engine for RustVm {
                 at: None,
             }
         })?;
+        Ok((artifact, code))
+}
+
+impl Engine for RustVm {
+    type Realm = Realm;
+    type Unit = Unit;
+    fn name(&self) -> &'static str {
+        "rust-vm"
+    }
+    fn profile(&self) -> Profile {
+        // Excluded from the profile by design (LLP 1189 E6); the host
+        // features the suite's `$262` needs are not provided.
+        Profile {
+            sloppy: false,
+            // A turn is bounded by fuel; nothing in a realm waits.
+            can_block: false,
+            unsupported: &["Atomics", "cross-realm", "IsHTMLDDA", "host-gc-required"],
+        }
+    }
+    fn compile(&self, program: &Program<'_>) -> Result<Unit, Refused> {
+        let (artifact, code) = verified_program(program)?;
         Ok(Unit {
             code,
             units: artifact.required_units,

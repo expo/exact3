@@ -119,7 +119,7 @@ pub fn read_reply(path: &str, line: &str) -> Result<State, State> {
     }
 }
 
-fn encode(state: &State) -> String {
+pub fn encode(state: &State) -> String {
     match state {
         State::Passed => "passed".into(),
         State::PassedStrict => "passed-strict".into(),
