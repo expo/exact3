@@ -267,6 +267,7 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
     const O_ARRAY_PUSH: u16 = op!(ArrayPush);
     const O_ARRAY_LEN: u16 = op!(ArrayLen);
     const O_CALL_METHOD: u16 = op!(CallMethod);
+    const O_CONSTRUCT: u16 = op!(Construct);
     const O_CHECK_FUEL: u16 = op!(CheckFuel);
     const O_PUSH_TRY: u16 = op!(PushTry);
     const O_POP_TRY: u16 = op!(PopTry);
@@ -845,6 +846,103 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
                         };
                         *fp = frame;
                         *regs = window;
+                        *pc = (*body).code;
+                        charge!((*body).entry_cost);
+                        return GO;
+                    }
+                }
+            }
+            slow!()
+        }
+        O_CONSTRUCT => {
+            // `new f(...)` where the function is its own new target, has
+            // constructed before (its own properties and its instances'
+            // shape are made) and holds no field initializer: the instance
+            // and the two frames the slow path's construction pushes, after
+            // its checks and its charge for the room it reserves.
+            const ROOM: usize = 64;
+            const FLAGS: u16 = 0xff | ((F_CTOR | F_OWN | F_DERIVED) as u16) << 8;
+            const PLAIN: u16 = K_FUN as u16 | ((F_CTOR | F_OWN) as u16) << 8;
+            let t = r!(b!());
+            if t == r!(c!()) && is_obj(t) {
+                let p = ptr(t);
+                let h = *p;
+                let made = *p.add(FUN_INSTANCES);
+                if (h >> 32) as u16 & FLAGS == PLAIN
+                    && made != UNDEF
+                    && (*(*vm).shapes.as_ptr().add(h as u32 as usize)).fieldless
+                {
+                    let w1 = *(*pc).add(1);
+                    let body = *p.add(FUN_BODY) as *const Body;
+                    let own = *ptr((**fp).closure).add(FUN_BODY) as *const Body;
+                    let shape = as_int(made) as u32;
+                    let cap = (*(*vm).shapes.as_ptr().add(shape as usize)).cap as usize;
+                    let units = (ROOM as u64 / PER_UNIT) as i64;
+                    if !(*body).keep_args
+                        && !(*own).keep_args
+                        && (*fp).add(2) <= (*vm).frames_limit
+                        && *fuel >= units
+                        && (C & MEM == 0 || (*vm).top.add(ROOM) <= (*vm).limit)
+                    {
+                        *fuel -= units;
+                        let o = (*vm).top;
+                        (*vm).top = o.add(2 + cap);
+                        if C & COUNT != 0 {
+                            (*vm).allocations += 1;
+                        }
+                        *o = header(shape, K_OBJ, 0, cap);
+                        let mut i = 1;
+                        while i < 2 + cap {
+                            *o.add(i) = UNDEF;
+                            i += 1;
+                        }
+                        let this = obj(o);
+                        if body == (*vm).empty_body {
+                            // No constructor to run: the instance is the answer.
+                            r!(a!()) = this;
+                            *pc = (*pc).add(2);
+                            charge!(w1 >> 32);
+                            return GO;
+                        }
+                        let count = ((w1 >> 16) & 0x7fff) as usize;
+                        let from = (*regs).add(w1 as u16 as usize);
+                        let base = (*regs).add((*own).nregs as usize);
+                        *base = this;
+                        let mut i = 0;
+                        while i < count {
+                            *base.add(1 + i) = *from.add(i);
+                            i += 1;
+                        }
+                        let fill = if C & CLEAR != 0 {
+                            (*body).nregs as usize
+                        } else {
+                            (*body).fill as usize
+                        };
+                        let mut i = count + 1;
+                        while i < fill {
+                            *base.add(i) = UNDEF;
+                            i += 1;
+                        }
+                        // The caller's record holds the instance for the
+                        // constructor's return, which lands in its last word.
+                        let record = (*fp).add(1);
+                        *record = Frame {
+                            ret_pc: (*pc).add(2),
+                            regs: *regs,
+                            dst: (*regs).add(a!()),
+                            closure: this,
+                            argc: UNDEF,
+                        };
+                        let frame = record.add(1);
+                        *frame = Frame {
+                            ret_pc: (*vm).ctor_fix,
+                            regs: *regs,
+                            dst: std::ptr::addr_of_mut!((*record).argc),
+                            closure: t,
+                            argc: (count + 1) as u64,
+                        };
+                        *fp = frame;
+                        *regs = base;
                         *pc = (*body).code;
                         charge!((*body).entry_cost);
                         return GO;

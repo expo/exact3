@@ -300,6 +300,7 @@ impl Vm {
                 trans,
                 table: None,
                 keys: None,
+                fieldless: false,
             });
         }
         f.rebuild_roots();

@@ -101,6 +101,9 @@ pub struct Shape {
     /// The shape's keys, nearest first, and after them each key's slot and
     /// attributes; made at the shape's first lookup.
     pub keys: Option<Box<[u32]>>,
+    /// A function of this shape was found to hold no field initializer,
+    /// which every record of the shape then lacks.
+    pub fieldless: bool,
 }
 
 /// A shape of at most this many keys is probed in the list of them.
@@ -489,6 +492,7 @@ impl Vm {
             trans: vec![],
             table: None,
             keys: None,
+            fieldless: false,
         });
         self.roots.insert((proto, kind, cap as u16), id);
         if is_obj(proto) {
@@ -515,6 +519,7 @@ impl Vm {
             trans: vec![],
             table: None,
             keys: None,
+            fieldless: false,
         });
         self.shapes[shape as usize].trans.push((atom, attrs, id));
         id

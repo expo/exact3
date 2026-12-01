@@ -384,6 +384,7 @@ impl Vm {
                 trans: s.trans.clone(),
                 table: None,
                 keys: None,
+                fieldless: false,
             });
         }
         f.rebuild_roots();

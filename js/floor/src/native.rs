@@ -585,6 +585,9 @@ pub(crate) unsafe fn construct(
             out?;
             this
         } else {
+            // No record of the target's shape holds a field initializer:
+            // the step constructs the next one itself.
+            vm.shapes[*ptr(target) as u32 as usize].fieldless = true;
             this
         }
     };
