@@ -237,7 +237,7 @@ impl Vm {
         assert!(total <= self.code.capacity(), "code area full");
         let base = self.code.as_mut_ptr();
         for (i, f) in a.functions.iter().enumerate() {
-            let plan = &plans[i];
+            let plan = &mut plans[i];
             self.bodies.push(Box::new(Body {
                 source: UNDEF,
                 code: base.add(starts[i]),
@@ -249,10 +249,12 @@ impl Vm {
                     .any(|x| matches!(x.op, Op::RestArgs | Op::CallExport)),
                 index: i as u32,
                 words: plan.total as u32,
-                handlers: plan.handlers.clone(),
-                inst_of: plan.inst_of.clone(),
-                live: plan.flow.live_in.clone(),
-                after: plan.flow.after.clone(),
+                // The tables the emission below does not read move into the
+                // body; `after`, which it reads, moves once it is done.
+                handlers: std::mem::take(&mut plan.handlers),
+                inst_of: std::mem::take(&mut plan.inst_of),
+                live: std::mem::take(&mut plan.flow.live_in),
+                after: Vec::new(),
                 live_words: plan.flow.words,
                 elided: decoded[i].iter().map(|x| elided(x.op)).collect(),
             }));
@@ -424,6 +426,7 @@ impl Vm {
                 }
             }
             assert_eq!(self.code.len(), starts[i] + plan.total);
+            self.bodies[first + i].after = std::mem::take(&mut plans[i].flow.after);
         }
     }
     fn emit(&mut self, w: &[u64], cost: u8, suffix: u16) {
