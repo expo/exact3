@@ -365,12 +365,7 @@ impl Vm {
         } else if v == TRUE {
             1.
         } else if is_str(v) && kind_of(ptr(v)) == K_STR {
-            let s = String::from_utf8_lossy(self.bytes(v)).trim().to_string();
-            if s.is_empty() {
-                0.
-            } else {
-                s.parse().unwrap_or(f64::NAN)
-            }
+            exact_js_builtins_core::string_number(&String::from_utf8_lossy(self.bytes(v)))
         } else {
             return Err(self.leaves_out("the number of a record or a symbol is left out"));
         })

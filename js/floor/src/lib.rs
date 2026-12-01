@@ -3,6 +3,7 @@
 pub mod arrays;
 pub mod builtins;
 pub mod carry;
+pub mod dates;
 pub mod decode;
 pub mod forms;
 pub mod gc;

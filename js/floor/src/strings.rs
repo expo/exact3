@@ -283,3 +283,25 @@ pub unsafe fn decode_uri_component(vm: &mut Vm, _: V, args: *mut V, argc: usize)
 pub unsafe fn decode_uri(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     uri(vm, args, argc, false, false)
 }
+
+/// The global number functions, by the core built-ins' parsers.
+pub unsafe fn is_nan(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    Ok(boolean(vm.to_number(arg(args, argc, 0))?.is_nan()))
+}
+pub unsafe fn is_finite(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    Ok(boolean(vm.to_number(arg(args, argc, 0))?.is_finite()))
+}
+pub unsafe fn parse_int(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let t = vm.to_text(arg(args, argc, 0))?;
+    let radix = vm.to_int32(arg(args, argc, 1))?;
+    Ok(num(exact_js_builtins_core::parse_int(
+        &String::from_utf8_lossy(&t),
+        radix,
+    )))
+}
+pub unsafe fn parse_float(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let t = vm.to_text(arg(args, argc, 0))?;
+    Ok(num(exact_js_builtins_core::parse_float(
+        &String::from_utf8_lossy(&t),
+    )))
+}

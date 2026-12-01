@@ -503,6 +503,7 @@ impl Vm {
             b"WeakSet",
             b"Promise",
             b"RegExp",
+            b"Date",
         ] {
             let mut key = b"%".to_vec();
             key.extend_from_slice(name);
@@ -519,6 +520,7 @@ impl Vm {
                         b"WeakMap" => b"weakMap",
                         b"Promise" => b"promise",
                         b"RegExp" => b"regexp",
+                        b"Date" => b"date",
                         _ => b"weakSet",
                     });
                 }

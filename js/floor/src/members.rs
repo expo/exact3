@@ -45,9 +45,8 @@ impl Vm {
                 b"Array" => self.array_proto,
                 b"Function" => self.function_proto,
                 b"String" => self.string_proto,
-                n @ (b"Map" | b"Set" | b"WeakMap" | b"WeakSet" | b"Promise" | b"RegExp") => {
-                    self.collection_proto(n)
-                }
+                n @ (b"Map" | b"Set" | b"WeakMap" | b"WeakSet" | b"Promise" | b"RegExp"
+                | b"Date") => self.collection_proto(n),
                 n if crate::objects::ERRORS.contains(&String::from_utf8_lossy(n).as_ref()) => {
                     self.error_proto(n)
                 }
@@ -162,8 +161,8 @@ impl Vm {
             let key = self.atom_values[atom as usize];
             if is_str(key) && kind_of(ptr(key)) == K_STR {
                 let name = String::from_utf8_lossy(self.bytes(key)).into_owned();
-                if name == "Reflect" {
-                    return Ok(Some(self.core_global(b"Reflect")));
+                if name == "Reflect" || name == "Date" {
+                    return Ok(Some(self.core_global(name.as_bytes())));
                 }
                 if vm_global(&name) {
                     return Err(self.leaves_out(&format!("the global {name} is left out")));

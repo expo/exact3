@@ -357,6 +357,11 @@ pub(crate) unsafe fn construct(
                 *dst = m;
                 return Ok(ret);
             }
+            if name == "Date" {
+                let n = argc.saturating_sub(2);
+                *dst = crate::dates::construct_date(vm, args.add(2), n)?;
+                return Ok(ret);
+            }
             if name == "RegExp" {
                 let n = argc.saturating_sub(2);
                 *dst = crate::regexps::construct_regexp(vm, args.add(2), n)?;

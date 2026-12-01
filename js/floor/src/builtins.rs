@@ -222,6 +222,16 @@ unsafe fn json(vm: &mut Vm, v: V, gap: &[u8], indent: &[u8], out: &mut Vec<u8>) 
     if matches!(kind, K_FUN | K_NATIVE | K_BOUND) {
         return Ok(false);
     }
+    if vm.is_date(v) {
+        // A date's own toJSON: its ISO text, or null when it is invalid.
+        let atom = vm.atom(b"\0dateTime");
+        let t = to_f64(*vm.own(v, atom).unwrap().0);
+        match exact_js_builtins_core::format_date(t, exact_js_builtins_core::DateFormat::Iso) {
+            Some(s) if t.is_finite() => quote(s.as_bytes(), out),
+            _ => out.extend(b"null"),
+        }
+        return Ok(true);
+    }
     let to_json = vm.atom(b"toJSON");
     if kind > K_ARR || vm.find(v, to_json).is_some() {
         return Err(vm.leaves_out("JSON of a record that is not plain is left out"));
@@ -919,6 +929,41 @@ pub const TABLE: &[(Native, &str)] = &[
     (is_safe_integer, "Number.isSafeInteger"),
     (keys, "Object.keys"),
     (crate::helpers::bind, "function.bind"),
+    (crate::strings::is_nan, "isNaN"),
+    (crate::strings::is_finite, "isFinite"),
+    (crate::strings::parse_int, "parseInt"),
+    (crate::strings::parse_float, "parseFloat"),
+    (crate::strings::parse_int, "Number.parseInt"),
+    (crate::strings::parse_float, "Number.parseFloat"),
+    (crate::dates::date_call, "Date"),
+    (crate::dates::utc, "Date.UTC"),
+    (crate::dates::date_parse, "Date.parse"),
+    (crate::dates::get_time, "date.getTime"),
+    (crate::dates::get_time, "date.valueOf"),
+    (crate::dates::full_year_of, "date.getFullYear"),
+    (crate::dates::full_year_of, "date.getUTCFullYear"),
+    (crate::dates::month, "date.getMonth"),
+    (crate::dates::month, "date.getUTCMonth"),
+    (crate::dates::day_of_month, "date.getDate"),
+    (crate::dates::day_of_month, "date.getUTCDate"),
+    (crate::dates::weekday, "date.getDay"),
+    (crate::dates::weekday, "date.getUTCDay"),
+    (crate::dates::hours, "date.getHours"),
+    (crate::dates::hours, "date.getUTCHours"),
+    (crate::dates::minutes, "date.getMinutes"),
+    (crate::dates::minutes, "date.getUTCMinutes"),
+    (crate::dates::seconds, "date.getSeconds"),
+    (crate::dates::seconds, "date.getUTCSeconds"),
+    (crate::dates::millis, "date.getMilliseconds"),
+    (crate::dates::millis, "date.getUTCMilliseconds"),
+    (crate::dates::timezone_offset, "date.getTimezoneOffset"),
+    (crate::dates::to_iso, "date.toISOString"),
+    (crate::dates::to_json, "date.toJSON"),
+    (crate::dates::to_string, "date.toString"),
+    (crate::dates::to_utc, "date.toUTCString"),
+    (crate::dates::to_date, "date.toDateString"),
+    (crate::dates::to_time, "date.toTimeString"),
+    (crate::dates::set_time, "date.setTime"),
     (crate::reflect::keys, "map.keys"),
     (crate::reflect::values, "map.values"),
     (crate::reflect::entries, "map.entries"),
