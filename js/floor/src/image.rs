@@ -299,6 +299,7 @@ impl Vm {
                 proto,
                 trans,
                 table: None,
+                keys: None,
             });
         }
         f.rebuild_roots();

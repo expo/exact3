@@ -383,6 +383,7 @@ impl Vm {
                 proto: fix(s.proto),
                 trans: s.trans.clone(),
                 table: None,
+                keys: None,
             });
         }
         f.rebuild_roots();

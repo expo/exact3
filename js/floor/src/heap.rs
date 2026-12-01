@@ -98,6 +98,52 @@ pub struct Shape {
     pub proto: V,
     pub trans: Vec<(u32, u8, u32)>,
     pub table: Option<Box<HashMap<u32, (u32, u8)>>>,
+    /// The shape's keys, nearest first, and after them each key's slot and
+    /// attributes; made at the shape's first lookup.
+    pub keys: Option<Box<[u32]>>,
+}
+
+/// A shape of at most this many keys is probed in the list of them.
+const LISTED: u32 = 32;
+
+/// The index of the first of `keys` equal to `atom`. The list's length is a
+/// multiple of four.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn find(keys: &[u32], atom: u32) -> Option<usize> {
+    use core::arch::x86_64::*;
+    assert!(keys.len() % 4 == 0);
+    // SAFETY: SSE2 is part of every x86-64 processor, and each load reads
+    // four keys that lie inside the slice, whose length is a multiple of
+    // four.
+    unsafe {
+        let needle = _mm_set1_epi32(atom as i32);
+        let mut at = 0;
+        while at < keys.len() {
+            let four = _mm_loadu_si128(keys.as_ptr().add(at) as *const __m128i);
+            let hit = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(four, needle)));
+            if hit != 0 {
+                return Some(at + hit.trailing_zeros() as usize);
+            }
+            at += 4;
+        }
+        None
+    }
+}
+#[cfg(not(target_arch = "x86_64"))]
+#[inline]
+fn find(keys: &[u32], atom: u32) -> Option<usize> {
+    find_each(keys, atom)
+}
+/// The same answer a key at a time: what a machine without the vector
+/// compare runs, and what the vector form is held to.
+#[cfg_attr(target_arch = "x86_64", allow(dead_code))]
+pub fn find_each(keys: &[u32], atom: u32) -> Option<usize> {
+    keys.iter().position(|&k| k == atom)
+}
+/// The vector form's answer, for the test that holds it to `find_each`.
+pub fn find_listed(keys: &[u32], atom: u32) -> Option<usize> {
+    find(keys, atom)
 }
 
 #[repr(C)]
@@ -361,6 +407,30 @@ pub fn alloc_words(words: usize) -> *mut u64 {
 impl Vm {
     pub fn lookup(&mut self, shape: u32, atom: u32) -> Option<(u32, u8)> {
         let s = &self.shapes[shape as usize];
+        if s.count == 0 {
+            return None;
+        }
+        if s.count <= LISTED {
+            if s.keys.is_none() {
+                // The chain's keys from this shape up, then the list padded
+                // to four with its first key, which changes no first match.
+                let n = (s.count as usize).next_multiple_of(4);
+                let mut list = vec![s.key; 2 * n];
+                let (mut at, mut i) = (shape, 0);
+                while self.shapes[at as usize].count > 0 {
+                    let k = &self.shapes[at as usize];
+                    list[i] = k.key;
+                    list[n + i] = (k.count - 1) | (k.attrs as u32) << 24;
+                    at = k.parent;
+                    i += 1;
+                }
+                self.shapes[shape as usize].keys = Some(list.into_boxed_slice());
+            }
+            let list = self.shapes[shape as usize].keys.as_deref().unwrap();
+            let n = list.len() / 2;
+            let v = list[n + find(&list[..n], atom)?];
+            return Some((v & 0xff_ffff, (v >> 24) as u8));
+        }
         if s.count > 8 {
             if s.table.is_none() {
                 let (parent, key, count, attrs) = (s.parent, s.key, s.count, s.attrs);
@@ -418,6 +488,7 @@ impl Vm {
             proto,
             trans: vec![],
             table: None,
+            keys: None,
         });
         self.roots.insert((proto, kind, cap as u16), id);
         if is_obj(proto) {
@@ -443,6 +514,7 @@ impl Vm {
             proto,
             trans: vec![],
             table: None,
+            keys: None,
         });
         self.shapes[shape as usize].trans.push((atom, attrs, id));
         id
