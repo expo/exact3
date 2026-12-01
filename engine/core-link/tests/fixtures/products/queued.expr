@@ -27,6 +27,8 @@ exact_core_plan::Links {
 ]).to_vec()),
         _ => Err("unlinked Contract body; regenerate the evaluator links".into()),
     },
+    product: Some(&exact_core_plan::Product { flex: false, grid: false, buttons: false, bound_edges: &[] }),
+    property_words: false,
     style_column: None,
     run: Some(exact_core_eval::run),
     layout: Some(exact_core_layout::driver_block_without_inline),

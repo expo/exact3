@@ -1209,6 +1209,10 @@ fn prepare_inner(
                         sites: page.region_sites,
                         covered: page.covered,
                         pattern_shell,
+                        early_controls: page
+                            .control_hooks
+                            .as_ref()
+                            .is_some_and(|hooks| hooks.activates_early()),
                     },
                 );
             }

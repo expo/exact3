@@ -1,21 +1,5 @@
 use super::*;
 
-/// The handler probe types a word that is no bar mode. The core refuses that turn; the
-/// current engine commits it and its reader refuses the revision (`navigation.bar-mode-phase`
-/// in the awaited record). Accept exactly that difference at boot.
-#[cfg(exact_native)]
-fn declared_bar_phase(run: &mut Run) {
-    let declared = run.other.as_deref().is_some_and(|d| {
-        d.starts_with("open\thandler probe text")
-            && d.contains("core Some(\"(Queued, CommitRefused) Some([])\")")
-            && d.contains("slot: \\\"mode\\\"")
-    });
-    if declared && run.differences == 1 {
-        run.other = None;
-        run.differences = 0;
-    }
-}
-
 #[cfg(exact_native)]
 #[test]
 fn bar_mode_and_scroll_reach_the_same_named_route_children_after_an_edit() {
@@ -42,7 +26,6 @@ fn bar_mode_and_scroll_reach_the_same_named_route_children_after_an_edit() {
     let (mut core, mut interim) = pair(&plan, false).unwrap();
     let mut run = Run::default();
     open(&mut run, &mut core, &mut interim);
-    declared_bar_phase(&mut run);
     for (value, mode, target) in [
         ("", 0, "first"),
         ("transparent", 2, "second"),
@@ -288,22 +271,17 @@ fn an_invalid_bar_edit_keeps_the_last_accepted_properties_and_the_following_edit
     let (mut core, mut interim) = pair(&plan, false).unwrap();
     let mut run = Run::default();
     open(&mut run, &mut core, &mut interim);
-    declared_bar_phase(&mut run);
     assert!(run.other.is_none(), "{:?}", run.other);
     let edit = |s: &str| contract_difftest::script::Event::Type("edit".into(), s.into());
-    assert_eq!(
+    for verdict in [
         case_input(&mut core, &edit("invalid")),
-        Ok((Verdict::Queued, Verdict::CommitRefused))
-    );
-    assert_eq!(core.receive(), Ok(None));
-    assert_eq!(
         case_input(&mut interim, &edit("invalid")),
-        Ok((Verdict::Queued, Verdict::Accepted))
-    );
-    assert!(interim
-        .receive()
-        .unwrap_err()
-        .contains("navigationBar `invalid`"));
+    ] {
+        assert_eq!(verdict, Ok((Verdict::Queued, Verdict::Accepted)));
+    }
+    let error = interim.receive().unwrap_err();
+    assert!(error.contains("navigationBar `invalid`"), "{error}");
+    assert_eq!(core.receive(), Err(error));
     for table in [core.scene.tables(), interim.scene.tables()] {
         assert_eq!(table.sides.labels.values().next().unwrap().1, "before");
         assert_eq!(table.sides.chrome.values().next().unwrap().0.mode, 0);

@@ -40,7 +40,8 @@ mod disabled_look;
 mod edits;
 mod entry;
 pub use entry::{
-    lower, lower_all, lower_with_collection_port, lower_with_collection_port_mapped, LoweredPlan,
+    lower, lower_all, lower_with_collection_port, lower_with_collection_port_captured,
+    lower_with_collection_port_mapped, LoweredPlan,
 };
 mod error;
 pub mod expr;

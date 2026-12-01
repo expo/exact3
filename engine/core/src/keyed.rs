@@ -470,12 +470,17 @@ impl Turn<'_> {
                     } else {
                         (LayoutKind::Text, StyleSite::default())
                     };
-                    let id =
-                        self.layout_node(&text, Some(p), kind, Constraints::default(), site)?;
+                    let id = self.layout_node_before(
+                        &text,
+                        Some(p),
+                        kind,
+                        Constraints::default(),
+                        site,
+                        Some(anchor.unwrap_or(p)),
+                    )?;
                     if named {
                         self.stage_row_name(id, &fields)?;
                     }
-                    self.session.place_child(p, id, anchor.unwrap_or(p), None)?;
                     let c = self.session.keyed.edit(p);
                     c.add_key(&fields[c.schema.key_field])?;
                     c.order.insert_in_turn(at, id, 1)?;

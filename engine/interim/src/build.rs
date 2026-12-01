@@ -47,6 +47,28 @@ impl Compiled {
     pub fn plan(&self) -> &Plan {
         &self.plan
     }
+
+    /// An app compiled elsewhere: `plan` with the development `map` of its sources, named
+    /// against the app's canonical `directory`, as [`Compiled::with_refusal`] makes one. Generic,
+    /// so a product that never calls it compiles none of it.
+    pub fn mapped<D: Into<PathBuf>>(
+        plan: Plan,
+        map: &contract::SourceMap,
+        directory: D,
+    ) -> Result<Self, String> {
+        let directory = directory.into();
+        let bytes = plan.encode();
+        let declarations = record::declarations(&map.json(&bytes), &directory);
+        let table = map.development_table(&bytes, &directory)?;
+        let table = contract::SourceMap::read_development_table(&table, &bytes)?;
+        let sites = shared(sites!(table));
+        Ok(Self {
+            directory,
+            plan,
+            sites,
+            declarations,
+        })
+    }
 }
 impl Interim {
     pub fn new(app: &Path, session: u64) -> Result<Self, String> {

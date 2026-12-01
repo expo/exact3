@@ -5,7 +5,8 @@ use exact_core::style_ir::{BorderPaint, ComputedStyle};
 use exact_core_plan::paint::PaintInputs;
 use exact_kernel::{style::inset_color, Color};
 
-pub(super) fn paint(
+#[inline(never)]
+pub(super) fn paint<const BORDERS: bool>(
     sides: &mut exact_scene::Sides,
     node: u32,
     border: BorderPaint,
@@ -14,7 +15,11 @@ pub(super) fn paint(
     text: bool,
     symbol: bool,
 ) -> Result<Option<exact_scene::Paint>, String> {
-    let widths = border.widths.map(f32::from_bits);
+    let widths = if BORDERS {
+        border.widths.map(f32::from_bits)
+    } else {
+        [0.; 4]
+    };
     let [light, dark] = paint.map_or([0; 2], |p| p.background);
     let corners = paint.map_or([[0.; 2]; 4], |p| p.corners);
     let mut roles = paint.map_or([0; 5], |p| p.roles);
@@ -117,12 +122,12 @@ mod tests {
         let mut border = BorderPaint::default();
         border.widths[3] = 1.001f32.to_bits();
         border.colours[3] = (0x336699ff, 0x112233ff);
-        let painted = paint(&mut sides, 7, border, &style, None, false, false);
+        let painted = paint::<true>(&mut sides, 7, border, &style, None, false, false);
         let painted = painted.unwrap().unwrap();
         let left = (painted.left, painted.left_light, painted.left_dark);
         assert_eq!((painted.node, left), (7, (1.001, 0x336699ff, 0x112233ff)));
         border.roles = 1 << 3;
-        let role = paint(&mut sides, 7, border, &style, None, false, false);
+        let role = paint::<true>(&mut sides, 7, border, &style, None, false, false);
         #[cfg(target_os = "ios")]
         assert_eq!(
             role.err().as_deref(),
@@ -135,7 +140,7 @@ mod tests {
             let roles = ColourRoles::of(&sides).get(&7).map(|(r, _)| r.left);
             assert_eq!(roles, Some(ColourRole::CanvasText));
         }
-        let none = paint(
+        let none = paint::<true>(
             &mut sides,
             7,
             BorderPaint::default(),

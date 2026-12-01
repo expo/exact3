@@ -7,7 +7,7 @@ use exact_plan::Value;
 /// journal given has its line. A carried column is written by the columns' link, which
 /// only a product whose plan sets one gives, and its line is read from the turn's writes.
 #[inline(never)]
-pub(super) fn publish(
+pub(super) fn publish<const SELECT: u8>(
     columns: Option<&'static crate::ColumnLink>,
     field: Field,
     turn: &mut Turn<'_>,
@@ -18,6 +18,9 @@ pub(super) fn publish(
 ) -> Result<(), CoreFault> {
     use exact_core::scene_delta::Operand;
     if let Field::Column(column, kind) = field {
+        if SELECT & crate::CARRIED == 0 {
+            return Err(CoreFault::InvalidPlan);
+        }
         let link = columns.ok_or(CoreFault::InvalidPlan)?;
         return (link.publish)(link.store, turn, id, column, kind, value).map(drop);
     }
@@ -53,7 +56,11 @@ pub(super) fn publish(
         Some(v) => Some(Operand::Text(v.as_str().ok_or(CoreFault::TypeMismatch)?)),
         None => None,
     };
-    field.publish(turn, names, id, value, ROLES)
+    if SELECT & crate::STYLED != 0 {
+        field.publish(turn, names, id, value, ROLES)
+    } else {
+        field.publish_selected::<false>(turn, names, id, value, ROLES)
+    }
 }
 
 /// Whether a value is an integer by the current engine's rule for an integer property:
@@ -69,20 +76,19 @@ pub(super) fn valid_level(n: f64) -> bool {
     n.fract() == 0. && (f64::from(min)..=f64::from(max)).contains(&n)
 }
 
-/// A repeated row's or an arm's field, in a product without the carried columns.
-pub(super) fn repeated(
-    field: Field,
-    turn: &mut Turn<'_>,
-    node: SlotId,
-    value: Option<&Value>,
-) -> Result<(), CoreFault> {
-    publish(
-        None,
-        field,
-        turn,
-        &mut Default::default(),
-        node,
-        value,
-        None,
-    )
+/// Each row uses the same selected publisher and the same column store as its parent.
+pub(super) fn repeated<const SELECT: u8>(
+    columns: Option<&'static crate::ColumnLink>,
+) -> impl Fn(Field, &mut Turn<'_>, SlotId, Option<&Value>) -> Result<(), CoreFault> + Copy {
+    move |field, turn, node, value| {
+        publish::<SELECT>(
+            columns,
+            field,
+            turn,
+            &mut Default::default(),
+            node,
+            value,
+            None,
+        )
+    }
 }

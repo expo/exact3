@@ -844,7 +844,7 @@ impl Sim {
         for queued in pending.arguments() {
             let args = settle_queued(calls, queued, &wire, !keep && !wire.is_empty())?;
             sim.queued
-                .push_back((crate::Tick(0), args.clone(), sim.pause_value(&*args)));
+                .push((crate::Tick(0), args.clone(), sim.pause_value(&*args)));
         }
         for (args, tick) in sim.queued.iter_mut().zip(pending.argument_ticks()) {
             args.0 = tick;

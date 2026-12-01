@@ -5,6 +5,6 @@ readings_ms = [1138, 1074, 1056, 1051, 1067]
 
 gate = true
 
-paths = ["game/fixtures/cairn", "game/fixtures/wharf/examples/schema", "game/web/fixture/examples/schema/body.rs"]
+paths = ["game/fixtures/cairn", "game/web/fixture/examples/schema"]
 
 reason = "Cairn's scenarios and seeds, its rollbacks, save and replay against the straight run, its pinned pictures and its counted work at rest and in motion block changes to the spatial physics game."

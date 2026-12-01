@@ -35,14 +35,7 @@ impl Game for Drift {
         Base::registration().list(list())
     }
     fn setup(w: &mut World, args: &Args) {
-        Base::setup(
-            w,
-            &exact_game_drift::Args {
-                bodies: args.bodies,
-                movers: if args.rest { 0 } else { 2 },
-                ..Default::default()
-            },
-        );
+        Base::setup(w, &base(args));
         w.insert_resource(Receipt { pointer: [0, 0] });
         let bodies: Vec<_> = w
             .query::<&Body>()
@@ -66,7 +59,7 @@ impl Game for Drift {
         if args.panic_at != 0 && w.tick().0 + 1 == args.panic_at {
             panic!("fixture panic at tick {}", args.panic_at);
         }
-        Base::tick(w, input, &exact_game_drift::Args::default());
+        exact_game_drift::tick_pinned(w, input, &base(args));
         let player = input.player(Player(0));
         for pointer in player.pointers() {
             w.resource_mut::<Receipt>().pointer = pointer.position;
@@ -91,6 +84,13 @@ impl Game for Drift {
         Base::view(w, v);
     }
 }
+fn base(args: &Args) -> exact_game_drift::Args {
+    exact_game_drift::Args {
+        bodies: args.bodies,
+        movers: if args.rest { 0 } else { 2 },
+        ..Default::default()
+    }
+}
 fn at(p: Vec2) -> Pose {
     Pose {
         translation: Vec3::new(p.x, p.y, 0.),
@@ -113,13 +113,26 @@ impl WebGame for Drift {
     fn identity() -> Identity {
         IDENTITY
     }
-    #[rustfmt::skip]    fn inspect(sim: &Sim) -> String {
-        let w = sim.world(); let x = w.query::<&Body>().iter().next().map_or(0., |(_, b)| b.position.x);
+    fn inspect(sim: &Sim) -> String {
+        let w = sim.world();
+        let mut bodies = w.query::<&Body>();
+        let x = bodies.iter().next().map_or(0., |(_, b)| b.position.x);
+        drop(bodies);
+        let [a, b] = w.resource::<Receipt>().pointer;
+        // The same JSON without `Debug` or formatting, which a delivery would link
+        // only for this.
         #[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
-        // The same JSON without `Debug`, which a delivery otherwise links only for this.
-        return { let [a, b] = w.resource::<Receipt>().pointer; format!("{{\"x_bits\":{},\"pointer\":[{a},{b}]}}", x.to_bits()) };
+        return data::text(&[
+            "{\"x_bits\":",
+            &data::decimal(x.to_bits().into()),
+            ",\"pointer\":[",
+            &data::signed(a.into()),
+            ",",
+            &data::signed(b.into()),
+            "]}",
+        ]);
         #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
-        format!("{{\"x\":{x},\"pointer\":{:?}}}", w.resource::<Receipt>().pointer)
+        format!("{{\"x\":{x},\"pointer\":{:?}}}", [a, b])
     }
 }
 exact_game_web::export!(Drift);

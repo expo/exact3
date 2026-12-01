@@ -108,6 +108,7 @@ pub mod product {
                     { LINKS.data.is_some() },
                     { exact_core_engine::edits(&LINKS) },
                     { exact_core_engine::routes(&LINKS) },
+                    { LINKS.selection() },
                 >;
                 pub fn core(plan: &Plan) -> Core<'_> {
                     Core::product(plan, 7, host(), LINKS).unwrap()
@@ -136,11 +137,11 @@ fn compiled(path: &str) -> Vec<u8> {
 
 /// Every named work counter of a core engine, from its development counters' fields, as
 /// `scene.`, `layout.` and `demand.` names.
-pub fn counts<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool>(
-    e: &CoreEngine<'p, DATA, EDITS, ROUTES>,
+pub fn counts<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>(
+    e: &CoreEngine<'p, DATA, EDITS, ROUTES, SELECT>,
 ) -> Vec<(String, u64)>
 where
-    CoreEngine<'p, DATA, EDITS, ROUTES>: exact_core_engine::DataPath,
+    CoreEngine<'p, DATA, EDITS, ROUTES, SELECT>: exact_core_engine::DataPath,
 {
     let Some((scene, layout, demand)) = e.work() else {
         return vec![];

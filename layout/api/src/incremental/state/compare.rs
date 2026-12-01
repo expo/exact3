@@ -1,0 +1,83 @@
+//! Compare the answers a later boundary revalidation reads, across arenas.
+//! A standing sizing question can outlive the run that asked it. Replay that
+//! actual question on the fresh tree, including its original constraint space.
+use crate::incremental::{parent_summary_eq, ObservedAnswer};
+use crate::*;
+
+impl LayoutJob {
+    /// The accepted fragment and its run, and whether the solver saved its children.
+    /// A different saved fragment with the same serial completed a resumed layout.
+    pub fn accepted_child_layout(&self, node: NodeKey) -> Option<(FragmentId, u64, bool)> {
+        let obs = self.state.observed.get(&node)?;
+        let fragment = obs.accepted?;
+        let saved = self
+            .state
+            .bookmarks
+            .get(&node)
+            .is_some_and(|b| b.fragment == fragment && b.serial == obs.run_serial);
+        Some((fragment, obs.run_serial, saved))
+    }
+
+    pub fn compare_observations(
+        &self,
+        node: NodeKey,
+        fresh: &mut Self,
+        other: NodeKey,
+    ) -> Result<usize, String> {
+        let Some(obs) = self.state.observed.get(&node) else {
+            return Ok(0);
+        };
+        if obs.parent.is_none()
+            || obs.ineligible
+            || !self.asked_by_accepted_layout(node, obs, false)
+        {
+            return Ok(0);
+        }
+        for &(solver, ref answer) in &obs.questions {
+            let question = match answer {
+                ObservedAnswer::Measure { space, .. } => {
+                    QuestionKind::Measure(self.arena().space(*space))
+                }
+                ObservedAnswer::Layout { space, .. } => {
+                    QuestionKind::Layout(self.arena().space(*space))
+                }
+                ObservedAnswer::Intrinsic(a) => QuestionKind::Intrinsic(IntrinsicInput {
+                    epoch: fresh.tree().epoch(other),
+                    ..a.input
+                }),
+            };
+            let actual = fresh
+                .run_isolated(
+                    other,
+                    solver,
+                    question,
+                    4096,
+                    &mut RevalidationResult::default(),
+                )
+                .map_err(|e| format!("fresh sizing refusal {e:?}"))?;
+            let equal = match (actual, answer) {
+                (
+                    FrameAnswer::Layout(id),
+                    ObservedAnswer::Measure { fragment, .. }
+                    | ObservedAnswer::Layout { fragment, .. },
+                ) => {
+                    let equal = parent_summary_eq(
+                        self.tree().style(node),
+                        &self.arena().get(*fragment),
+                        &fresh.arena().get(id),
+                    );
+                    fresh.arena().release(id);
+                    equal
+                }
+                (FrameAnswer::Intrinsic(sizes), ObservedAnswer::Intrinsic(a)) => sizes == a.sizes,
+                _ => false,
+            };
+            if !equal {
+                return Err(format!(
+                    "{solver:?} {answer:?} differs from fresh {actual:?}"
+                ));
+            }
+        }
+        Ok(obs.questions.len())
+    }
+}

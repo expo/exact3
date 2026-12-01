@@ -35,3 +35,22 @@ fn measure() {
     let frame_ns = started.elapsed().as_nanos() / 600;
     println!("tick_ns={tick_ns} frame_ns={frame_ns}");
 }
+
+/// The page's start: a renderer as the page makes it, and every producer
+/// registered on it, nine times; each run's nanoseconds.
+#[test]
+#[ignore = "records paired release timings"]
+fn measure_start() {
+    use exact_game_web::WebGame;
+    let runs: Vec<String> = (0..9)
+        .map(|_| {
+            let started = Instant::now();
+            let mut renderer = LanternField::renderer(1, 1);
+            LanternField::producers(&mut renderer);
+            let ns = started.elapsed().as_nanos();
+            drop(std::hint::black_box(renderer));
+            ns.to_string()
+        })
+        .collect();
+    println!("start-lantern-field {}", runs.join(" "));
+}

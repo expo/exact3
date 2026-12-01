@@ -1,0 +1,12 @@
+# test: exact-core-layout rollback columns::drawn_column_edits_match_fresh
+# expect: [MoveOut, EditMovedLeaf]: updated box
+--- a/layout/api/src/incremental.rs
++++ b/layout/api/src/incremental.rs
+@@ -643,7 +643,6 @@
+             }
+         }
+         if old_parent != Some(parent) {
+-            self.forget_parent_run(key);
+             if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
+                 mark.changed(index, usize::MAX);
+             }

@@ -33,6 +33,8 @@ use exact_js_vm_api::{
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+#[path = "loop_cases.rs"]
+mod loop_cases;
 #[path = "window_cases.rs"]
 mod window_cases;
 
@@ -387,7 +389,20 @@ fn programs(drawn_count: usize, iterations: usize) -> Vec<Program> {
         &[0, 2]
     };
     all.extend(window_cases::programs(depths, 3 * iterations / 2));
+    let turns: &[usize] = if iterations > ITERATIONS {
+        &[1, 3, 6]
+    } else {
+        &[3]
+    };
+    all.extend(loop_cases::programs(turns));
     all
+}
+
+/// The programs the ordinary pass reads at every limit, as the hourly pass
+/// reads every program: one of each kind, and every loop that holds a call
+/// or a property site.
+fn read_at_every_limit(name: &str) -> bool {
+    name.starts_with("loop-") || ["drawn-9", "kernel-poly", "kernel-catch", "hosted"].contains(&name)
 }
 
 const PICKS: usize = 4;
@@ -572,6 +587,7 @@ const REACHES: [Reach; 3] = [Reach::Live, Reach::Restored, Reach::Forked];
 
 /// Every reading of one program, as text.
 fn transcript(program: &Program, index: usize, seed: u8, every: bool) -> String {
+    let every = every || read_at_every_limit(&program.name);
     let code = Realm::verify_bytecode(&program.artifact.encode()).unwrap();
     let calls = sequence(program, &code);
     let mut text = format!("{}\n", program.name);
@@ -599,53 +615,73 @@ fn transcript(program: &Program, index: usize, seed: u8, every: bool) -> String 
         // An initializer's limits run on a realm that has made nothing; a
         // later call's on one restored or forked by turns, since a live
         // one would make every earlier call again for each limit. A
-        // program with no initializer takes the three in turn.
-        let reach = match calls[0].0 {
-            "__init__" if i == 0 => Reach::Live,
-            "__init__" => REACHES[1 + (index + i) % 2],
-            _ => REACHES[(index + i) % 3],
+        // program with no initializer takes the three in turn, and a loop
+        // that holds a call or a property site all three at every call.
+        let reaches: &[Reach] = match calls[0].0 {
+            "__init__" if i == 0 => &REACHES[..1],
+            "__init__" if program.name.starts_with("loop-") => &REACHES,
+            "__init__" => std::slice::from_ref(&REACHES[1 + (index + i) % 2]),
+            _ => std::slice::from_ref(&REACHES[(index + i) % 3]),
         };
-        let (_, base) = reached(&code, &calls, i, reach, seed);
-        let limited = |limit: Limit| {
-            let mut r = again(&code, &calls, i, &base, seed);
-            let reading = call(&mut r, &calls[i], Some(limit), true);
-            (reading, std::mem::take(&mut r.asked), r.collections.get())
-        };
-        // Every budget of a call and every 53rd of an initializer, whose
-        // calls install the realm's families at a cost of thousands of
-        // units; the ordinary pass runs every 13th of those.
-        let initializer = calls[i].0 == "__init__";
-        let stride = if initializer { 53 } else { 1 } * if every { 1 } else { 13 };
-        for fuel in (0..=cost + 1).step_by(stride) {
-            let (cut, _, _) = limited(Limit::Fuel(fuel));
-            let _ = writeln!(text, " {reach:?} {i} fuel {fuel} {cut:?}");
-        }
-        // The heap limits from zero upward, each step to the next charge a
-        // reservation asked for and, while the call collects with a filled
-        // mark stack, to the next limit that moves the mark reserve.
-        let mut bytes = 0;
-        loop {
-            let (cut, asked, collections) = limited(Limit::Heap(bytes));
-            let _ = writeln!(text, " {reach:?} {i} heap {bytes} {cut:?}");
-            let marked = (collections.0 > 0
-                && collections.1
-                && gc::mark_reserve(bytes) < gc::mark_reserve(usize::MAX))
-            .then(|| (bytes / 256 + 1) * 256);
-            // Every heap limit of a call, and of an initializer one in each
-            // 4 KiB; the ordinary pass runs one in each 1 KiB and 64 KiB.
-            let skip = match (initializer, every) {
-                (false, true) => 0,
-                (false, false) => 1 << 10,
-                (true, true) => 4 << 10,
-                (true, false) => 64 << 10,
-            };
-            match asked.into_iter().chain(marked).filter(|&w| w > bytes).min() {
-                Some(next) => bytes = next + skip,
-                None => break,
-            }
+        for &reach in reaches {
+            limits_of_call(&mut text, &code, &calls, i, cost, reach, seed, every);
         }
     }
     text
+}
+
+/// Call `i` of `calls`, whose whole cost is `cost`, at each fuel budget and
+/// each heap limit, from a realm that reached it as `reach` says.
+#[allow(clippy::too_many_arguments)]
+fn limits_of_call(
+    text: &mut String,
+    code: &VerifiedBytecode,
+    calls: &[Call],
+    i: usize,
+    cost: u64,
+    reach: Reach,
+    seed: u8,
+    every: bool,
+) {
+    let (_, base) = reached(code, calls, i, reach, seed);
+    let limited = |limit: Limit| {
+        let mut r = again(code, calls, i, &base, seed);
+        let reading = call(&mut r, &calls[i], Some(limit), true);
+        (reading, std::mem::take(&mut r.asked), r.collections.get())
+    };
+    // Every budget of a call and every 53rd of an initializer, whose
+    // calls install the realm's families at a cost of thousands of
+    // units; the ordinary pass runs every 13th of those.
+    let initializer = calls[i].0 == "__init__";
+    let stride = if initializer { 53 } else { 1 } * if every { 1 } else { 13 };
+    for fuel in (0..=cost + 1).step_by(stride) {
+        let (cut, _, _) = limited(Limit::Fuel(fuel));
+        let _ = writeln!(text, " {reach:?} {i} fuel {fuel} {cut:?}");
+    }
+    // The heap limits from zero upward, each step to the next charge a
+    // reservation asked for and, while the call collects with a filled
+    // mark stack, to the next limit that moves the mark reserve.
+    let mut bytes = 0;
+    loop {
+        let (cut, asked, collections) = limited(Limit::Heap(bytes));
+        let _ = writeln!(text, " {reach:?} {i} heap {bytes} {cut:?}");
+        let marked = (collections.0 > 0
+            && collections.1
+            && gc::mark_reserve(bytes) < gc::mark_reserve(usize::MAX))
+        .then(|| (bytes / 256 + 1) * 256);
+        // Every heap limit of a call, and of an initializer one in each
+        // 4 KiB; the ordinary pass runs one in each 1 KiB and 64 KiB.
+        let skip = match (initializer, every) {
+            (false, true) => 0,
+            (false, false) => 1 << 10,
+            (true, true) => 4 << 10,
+            (true, false) => 64 << 10,
+        };
+        match asked.into_iter().chain(marked).filter(|&w| w > bytes).min() {
+            Some(next) => bytes = next + skip,
+            None => break,
+        }
+    }
 }
 
 /// FNV-1a.
@@ -708,7 +744,7 @@ const DRAWN: usize = 12;
 const ITERATIONS: usize = 4;
 
 /// The readings every build computes.
-const READINGS: u64 = 0x6c8a_263d_0a25_757c;
+const READINGS: u64 = 0xb216_cb70_07b1_fe7f;
 
 fn stressed() -> bool {
     std::env::var_os("EXACT_JS_GC_STRESS").is_some()
@@ -776,7 +812,7 @@ fn a_long_run_keeps_no_frame_for_a_word() {
 }
 
 /// The fuel of that call, pinned like `READINGS`.
-const LONG_RUN: u64 = 10_003_202;
+const LONG_RUN: u64 = 5_003_204;
 
 /// The drawn programs hold every opcode but the ones `UNDRAWN` names.
 #[test]
@@ -809,7 +845,7 @@ fn many_drawn_programs_compute_the_pinned_readings() {
 
 const MANY: usize = 96;
 const MANY_ITERATIONS: usize = 9;
-const MANY_READINGS: u64 = 0xd5c7_b7ee_056c_c103;
+const MANY_READINGS: u64 = 0x4bf9_1f4a_7c68_3641;
 
 /// The readings hold what a window holds and how a value's tag is read:
 /// under each seeded defect of the windows and the value word

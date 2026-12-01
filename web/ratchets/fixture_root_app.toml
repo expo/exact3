@@ -28,7 +28,8 @@
 # category query (+66786); the form document, its region and the continuation link the single
 # control writer (+7110); two query shells admit addresses (+192); the live document drops the
 # text input writer (-187).
-raw = 414182
-brotli = 108849
-script = 338532
-script_brotli = 90853
+# The request-chunk kernel records its queued control models at the handoff, so its address changes: raw +59, brotli +1, script +59, script_brotli +116.
+raw = 414241
+brotli = 108850
+script = 338591
+script_brotli = 90969

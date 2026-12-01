@@ -108,6 +108,12 @@ fn main() {
         ""
     };
     writeln!(out, "pub const CATALOGUE: &str = {catalogue:?};").unwrap();
+    if native {
+        let keyboards: Vec<_> = rows(&table["field_traits"]["keyboard"])
+            .flat_map(|row| row[0].as_str().unwrap().split_ascii_whitespace())
+            .collect();
+        writeln!(out, "pub const KEYBOARDS: &[&str] = &{keyboards:?};").unwrap();
+    }
     out.push_str("pub const ROLES: &[(&str, u32)] = &[");
     let selected = |role: &&Value| images || role["feature"] != "images";
     for (i, role) in rows(&table["roles"]).filter(selected).enumerate() {

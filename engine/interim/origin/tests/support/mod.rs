@@ -123,7 +123,19 @@ pub fn declared(bytes: &[u8]) -> (u32, Vec<exact_collection_api::Field>) {
             apart: None,
         })
         .collect();
-    (declaration.shape.0, fields)
+    // The shape's id is the digest of the collection's name, its key's name and each
+    // field's name and kind, in order.
+    let name = |id| plan.str(plan.field(id).name);
+    let kind = |id| match plan.type_(plan.field(id).ty).kind {
+        TypeKind::Number => "number",
+        TypeKind::Bool => "bool",
+        _ => "string",
+    };
+    let mut parts = vec![declaration.name.as_str(), name(declaration.key)];
+    for id in plan.type_(declaration.shape).fields.iter() {
+        parts.extend([name(id), kind(id)]);
+    }
+    (exact_collection_api::digest_id(parts).unwrap(), fields)
 }
 
 /// A row of `shape` whose fields are all text.

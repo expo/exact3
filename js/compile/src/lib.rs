@@ -27,7 +27,10 @@ mod suspension;
 mod temporaries_tests;
 pub use modules::compile_graph;
 pub use operands::Seeds;
-pub use provenance::{compile_graph_for_authoring, compile_graph_with_provenance, Provenance};
+pub use provenance::{
+    compile_graph_for_authoring, compile_graph_for_schedule_11, compile_graph_with_provenance,
+    Provenance,
+};
 
 /// The same verifier is used at build and by the release realm at load.
 pub fn compile_and_verify<R: JsRealm>(
@@ -42,6 +45,12 @@ pub fn compile_and_verify<R: JsRealm>(
 pub fn compile_artifact(module: &Module) -> Result<BytecodeArtifact> {
     unlinked_platform(module.analysis.required_units, &[])?;
     Compiler::new(module).module()
+}
+
+/// The schedule-11 emitter used by the cross-schedule conformance cases.
+pub fn compile_artifact_for_schedule_11(module: &Module) -> Result<BytecodeArtifact> {
+    unlinked_platform(module.analysis.required_units, &[])?;
+    Compiler::with_artifact(module, BytecodeArtifact::new(Vec::new())).module()
 }
 
 /// The artifact as a compiler before fuel schedule 10 wrote it: every
@@ -191,6 +200,7 @@ struct Frame {
     /// The registers below this one hold the function's locals: entry code
     /// writes them, so no later store may move that write elsewhere.
     locals_end: Reg,
+    loop_literals: Vec<(statement::LoopLiteral, Reg)>,
 }
 impl Frame {
     fn new(name: &str, args: u32) -> Self {
@@ -217,12 +227,15 @@ impl Frame {
             in_switch: false,
             last: None,
             locals_end: 0,
+            loop_literals: Vec::new(),
         }
     }
 }
 impl<'a> Compiler<'a> {
     fn new(m: &'a Module) -> Self {
-        let mut p = BytecodeArtifact::new(vec![]);
+        Self::with_artifact(m, BytecodeArtifact::compiled())
+    }
+    fn with_artifact(m: &'a Module, mut p: BytecodeArtifact) -> Self {
         p.required_units = m.analysis.required_units;
         let globals = m
             .symbols
@@ -574,7 +587,12 @@ impl<'a> Compiler<'a> {
             return self.err(Span::default(), "Function exceeds 65,535 registers");
         }
         if self.optimize && !self.helpers {
-            optimize::simplify(&mut f.body, &mut f.positions, f.inputs);
+            optimize::simplify(
+                &mut f.body,
+                &mut f.positions,
+                f.inputs,
+                self.p.fuel_schedule(),
+            );
         }
         let idx = self.p.functions.len() as u32;
         if let Some(provenance) = &mut self.provenance {
@@ -618,11 +636,23 @@ impl<'a> Compiler<'a> {
                 self.frame().suspends = Some(0);
             }
         }
-        // A parameter no closure shares and with no dead zone is its argument's register.
+        // Simple parameters have no intervening initializer that can read a
+        // later binding before it is initialized. Keep its incoming argument.
+        let simple = self.p.fuel_schedule() >= 12
+            && self.optimize
+            && !self.helpers
+            && (self.seeded(|s| s.in_place_defaults)
+                || fun
+                    .params
+                    .iter()
+                    .all(|p| matches!(p.kind, PatternKind::Id(_))));
         for (i, p) in fun.params.iter().enumerate() {
             if let PatternKind::Id(id) = p.kind {
                 let s = &self.m.symbols[id];
-                if !self.in_cell(id) && !s.lexical && !s.global && !self.seeded(|s| s.copy_operands)
+                if !self.in_cell(id)
+                    && (simple || !s.lexical)
+                    && !s.global
+                    && !self.seeded(|s| s.copy_operands)
                 {
                     self.frame().locals.insert(id, i as u32 + 1);
                 }

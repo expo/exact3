@@ -2,7 +2,7 @@
 //! a later read of the other. The names initially live are fixed ABI inputs.
 //! Span operands pin a consecutive window; handlers define their catch slot
 //! at entry, even when the first instruction there does not read it.
-use super::{Graph, Omit, Op, Operand, Site};
+use super::{Graph, Inst, Omit, Op, Operand, Site};
 
 fn bit(r: usize) -> u64 {
     1 << (r % 64)
@@ -16,6 +16,8 @@ struct Groups {
     ceiling: Vec<usize>,
     /// Written register by registers that must survive the write.
     conflicts: Vec<Vec<u64>>,
+    /// Receivers and nonempty spans that must keep an independent frame.
+    independent: Vec<(usize, usize)>,
 }
 
 impl Groups {
@@ -44,6 +46,21 @@ impl Groups {
         if keep >= ceiling {
             return;
         }
+        let renamed = |r: usize| {
+            let group = self.name[r];
+            if group == drop {
+                keep
+            } else {
+                group
+            }
+        };
+        if self
+            .independent
+            .iter()
+            .any(|&(receiver, first)| renamed(receiver) + 1 == renamed(first))
+        {
+            return;
+        }
         self.ceiling[keep] = ceiling;
         for w in 0..self.conflicts[keep].len() {
             self.conflicts[keep][w] |= self.conflicts[drop][w];
@@ -61,8 +78,19 @@ impl Groups {
     }
 }
 
+impl Inst {
+    /// A single argument needs no particular neighbour. A call that already
+    /// lends its window keeps its receiver and argument together.
+    fn scalar_argument(self, k: usize) -> bool {
+        matches!(self.op, Op::Call | Op::CallMethod | Op::Construct)
+            && self.op.operands()[k] == Operand::Span
+            && self.args[k + 1] == 1
+            && !self.lends_window()
+    }
+}
+
 impl Graph {
-    pub(super) fn coalesce(&mut self, regs: usize, live: &[u64]) {
+    pub(super) fn coalesce(&mut self, regs: usize, live: &[u64], single_arguments: bool) {
         if regs > 256 {
             return;
         }
@@ -72,6 +100,7 @@ impl Graph {
             fixed: (0..regs).map(|r| live[r / 64] & bit(r) != 0).collect(),
             conflicts: vec![vec![0; words]; regs],
             ceiling: vec![regs; regs],
+            independent: Vec::new(),
         };
         let mut after = vec![0; words];
         for h in &self.handlers {
@@ -84,10 +113,15 @@ impl Graph {
         for (pc, site) in self.sites.iter().enumerate() {
             let Site::Charged(i) = site else { continue };
             for (k, op) in i.op.operands().iter().enumerate() {
-                if *op == Operand::Span {
+                if *op == Operand::Span && !(single_arguments && i.scalar_argument(k)) {
                     let start = i.args[k] as usize;
                     groups.fixed[start..start + i.args[k + 1] as usize].fill(true);
                 }
+            }
+            if single_arguments && i.op == Op::CallMethod && i.args[4] != 0 && !i.lends_window() {
+                groups
+                    .independent
+                    .push((i.args[2] as usize, i.args[3] as usize));
             }
             if i.lends_window() {
                 groups.fixed[i.args[2] as usize] = true;
@@ -131,6 +165,8 @@ impl Graph {
                 }
             }
         }
+        groups.independent.sort_unstable();
+        groups.independent.dedup();
         for site in &self.sites {
             if let Site::Charged(i) = site {
                 if i.op == Op::Move {
@@ -155,8 +191,9 @@ impl Graph {
         }
         for (pc, site) in self.sites.iter_mut().enumerate() {
             let Site::Charged(i) = site else { continue };
+            let original = *i;
             for (k, op) in i.op.operands().iter().enumerate() {
-                if *op == Operand::Reg {
+                if *op == Operand::Reg || single_arguments && original.scalar_argument(k) {
                     i.args[k] = groups.name[i.args[k] as usize] as u32;
                 }
             }

@@ -89,6 +89,26 @@ impl ChildList {
             .zip(other.chunks.all().get(chunk))
             .is_some_and(|(a, b)| Rc::ptr_eq(a, b))
     }
+    /// Keep complete chunks before the splice and rebuild its boundary chunk.
+    pub fn with_suffix(&self, first: usize, suffix: Vec<PlacedChild>) -> Self {
+        assert!(first <= self.len);
+        let len = first + suffix.len();
+        let whole = first / CHUNK_SIZE;
+        let mut chunks = self.chunks.all()[..whole].to_vec();
+        let boundary = self
+            .chunks
+            .all()
+            .get(whole)
+            .map_or(&[][..], |c| &c[..first % CHUNK_SIZE]);
+        let rest: Self = boundary.iter().copied().chain(suffix).collect();
+        chunks.extend(rest.chunks.all().iter().cloned());
+        let chunks = match chunks.len() {
+            0 => Chunks::Empty,
+            1 => Chunks::One(chunks.pop().unwrap()),
+            _ => Chunks::Many(Rc::new(chunks)),
+        };
+        Self { len, chunks }
+    }
     pub fn replace(&self, idx: usize, item: PlacedChild) -> Self {
         self.with_updates([(idx, item)])
     }

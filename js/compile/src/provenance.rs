@@ -20,7 +20,15 @@ pub fn compile_graph_with_provenance<'a>(
     graph: &'a Graph,
     entries: &[HostEntry<'a>],
 ) -> Result<(BytecodeArtifact, Provenance)> {
-    graph_with_provenance(graph, entries, false)
+    graph_with_provenance(graph, entries, BytecodeArtifact::compiled(), false)
+}
+
+/// Compile a linked graph with host entries and source ranges under fuel schedule 11.
+pub fn compile_graph_for_schedule_11<'a>(
+    graph: &'a Graph,
+    entries: &[HostEntry<'a>],
+) -> Result<(BytecodeArtifact, Provenance)> {
+    graph_with_provenance(graph, entries, BytecodeArtifact::new(Vec::new()), false)
 }
 
 /// The artifact an author module is encoded from, for the schedule it
@@ -31,16 +39,17 @@ pub fn compile_graph_for_authoring<'a>(
     graph: &'a Graph,
     entries: &[HostEntry<'a>],
 ) -> Result<(BytecodeArtifact, Provenance)> {
-    graph_with_provenance(graph, entries, true)
+    graph_with_provenance(graph, entries, BytecodeArtifact::compiled(), true)
 }
 
 fn graph_with_provenance<'a>(
     graph: &'a Graph,
     entries: &[HostEntry<'a>],
+    artifact: BytecodeArtifact,
     helpers: bool,
 ) -> Result<(BytecodeArtifact, Provenance)> {
     exact_js_syntax::nesting::on_large_stack(|| {
-        let mut compiler = Compiler::new(&graph.program);
+        let mut compiler = Compiler::with_artifact(&graph.program, artifact);
         compiler.helpers = helpers;
         install_entries(&mut compiler, graph, entries)?;
         compiler.provenance = Some(Provenance::default());

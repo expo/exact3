@@ -305,9 +305,14 @@ impl Run {
     ) {
         let receipts = [core.receive(), interim.receive()];
         let published = receipts.each_ref().map(|r| matches!(r, Ok(Some(_))));
-        if receipts
-            .iter()
-            .any(|r| !matches!(r, Ok(None) | Ok(Some(Verdict::Accepted))))
+        // A bad committed word refuses publication on both readers. Compare the exact
+        // diagnosis and every observation of the last accepted scene and the new turn.
+        let same_property_refusal = matches!(&receipts, [Err(a), Err(b)] if a == b &&
+            (a.starts_with("role `") || a.starts_with("navigationBar `")));
+        if !same_property_refusal
+            && receipts
+                .iter()
+                .any(|r| !matches!(r, Ok(None) | Ok(Some(Verdict::Accepted))))
         {
             self.difference(
                 step,
@@ -1009,6 +1014,8 @@ mod presented;
 mod properties;
 #[path = "comparison/routes.rs"]
 mod routes;
+#[path = "comparison/selection.rs"]
+mod selection;
 #[path = "comparison/styles.rs"]
 mod styles;
 

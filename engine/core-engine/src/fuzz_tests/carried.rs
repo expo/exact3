@@ -29,9 +29,6 @@ const STORE: exact_core::scene_delta::columns::Link = exact_core::scene_delta::c
 /// The seeded link: its store for a node of the plan's own, a repeated row and an arm.
 static SEEDED: exact_core_plan::ColumnLink = exact_core_plan::ColumnLink {
     store: &STORE,
-    repeated: |field, turn, node, value| {
-        exact_core_plan::repeated_through(&SEEDED, field, turn, node, value)
-    },
     ..exact_core_plan::COLUMNS
 };
 

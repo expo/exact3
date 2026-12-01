@@ -667,7 +667,7 @@ fn sync(
             look.metallic.is_some(),
             look.roughness.is_some(),
         ];
-        let overrides = set.contains(&true);
+        let overrides = set.iter().any(|&set| set);
         let payload = overrides.then(|| {
             let mut slots = [0.0; 32];
             slots[..4].copy_from_slice(&look.base.unwrap_or([0.0; 4]));
@@ -866,7 +866,7 @@ mod animated_state {
                 look.metallic.is_some(),
                 look.roughness.is_some(),
             ];
-            let overrides = set.contains(&true) || first_row.is_some();
+            let overrides = set.iter().any(|&set| set) || first_row.is_some();
             let payload = overrides.then(|| {
                 let mut slots = [0.0; 32];
                 slots[..4].copy_from_slice(&look.base.unwrap_or([0.0; 4]));

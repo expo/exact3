@@ -1,0 +1,13 @@
+# test: exact-core-layout rollback columns::drawn_column_edits_match_fresh
+# expect: shortest failing subsequence
+--- a/layout/api/src/incremental/children.rs
++++ b/layout/api/src/incremental/children.rs
+@@ -79,7 +79,7 @@
+             return None;
+         }
+         let len = self.tree.children(node).len();
+-        let first = mark.first.min(len);
++        let first = (mark.first + usize::from(mark.first < mark.end && mark.first < self.state.arena.get(mark.fragment).children.len())).min(len);
+         let end = mark.end.min(len);
+         let old = self.state.arena.get(mark.fragment);
+         let mut updates = Vec::new();

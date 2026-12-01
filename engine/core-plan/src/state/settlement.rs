@@ -1,7 +1,7 @@
 //! Prepare the graph, work and mounted scene in the same core turn.
 use super::*;
 
-impl<const DATA: bool> Session<'_, DATA> {
+impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
     pub(super) fn settle(
         &mut self,
         context: &Context<Value>,
@@ -17,7 +17,11 @@ impl<const DATA: bool> Session<'_, DATA> {
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
         reply: Option<(exact_core_data::Capability, Option<Value>)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        if SELECT & crate::STATEFUL == 0 {
+            return Err(ActionError::MissingRouter);
+        }
         let state = self.state.as_mut().ok_or(ActionError::MissingRouter)?;
+        let publish_row = crate::field::repeated::<SELECT>(state.columns::<SELECT>());
         let mut refusal = None;
         let mut refuse = |error, fault| {
             refusal = Some(error);
@@ -215,8 +219,8 @@ impl<const DATA: bool> Session<'_, DATA> {
                             Some(t) => value.map(|v| (t.themed)(self.plan, field, v)),
                             None => value,
                         };
-                        crate::field::publish(
-                            state.columns,
+                        crate::field::publish::<SELECT>(
+                            state.columns::<SELECT>(),
                             field,
                             turn,
                             &mut names,
@@ -224,6 +228,9 @@ impl<const DATA: bool> Session<'_, DATA> {
                             value.as_ref(),
                             Some(&mut journal),
                         )?;
+                    }
+                    Destination::Style(..) if SELECT & crate::BOUND_STYLE == 0 => {
+                        return Err(CoreFault::InvalidPlan)
                     }
                     Destination::Style(site, field, ref forms, view, _) => forms.publish(
                         turn,
@@ -280,7 +287,7 @@ impl<const DATA: bool> Session<'_, DATA> {
                         program: region.program.as_ref(),
                         theme: state.theme,
                         positions: region.positions,
-                        publish: repeated(state.columns),
+                        publish: &publish_row,
                     });
                     let kept = match (&region.rows, &program) {
                         (Some((k, rows)), Some(program)) => (k.fns.turn)(
@@ -339,7 +346,7 @@ impl<const DATA: bool> Session<'_, DATA> {
                                 &region.live,
                                 &mut live,
                                 Value::text,
-                                repeated(state.columns),
+                                &publish_row,
                             )?;
                             let kept = kept.map(|(links, mut k)| {
                                 (links.fns.placed)(k.as_mut(), turn, region.position.parent);
@@ -359,7 +366,7 @@ impl<const DATA: bool> Session<'_, DATA> {
                     region_reads = Some(change);
                 }
             }
-            if let Some(columns) = state.columns {
+            if let Some(columns) = state.columns::<SELECT>() {
                 (columns.store.lines)(turn, &mut journal);
             }
             let lines = once(journal);
@@ -399,7 +406,7 @@ impl<const DATA: bool> Session<'_, DATA> {
                 written,
             ))
         };
-        let baked = self.styles.as_ref().and_then(|s| s.values.as_deref());
+        let baked = self.styles.as_ref().and_then(|s| s.values());
         let publish = |turn: &mut Turn<'_>| turn.with_baked_styles(baked, operation);
         let result = if let Some(cap) = cap {
             use exact_core::door::{CapabilityClass, Completion};

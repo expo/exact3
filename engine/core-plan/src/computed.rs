@@ -26,12 +26,22 @@ pub type StyleLink = fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>;
 /// a product with a dynamic declaration takes the evaluator for a bound style.
 #[derive(Clone, Copy)]
 pub struct StyleUnit {
+    pub borders: Option<exact_core::layout_seam::BorderReader>,
     pub metric: Option<fn(&Plan, &BindingsRow, &Value, crate::StyleColumn) -> Option<StyleValue>>,
     pub baked: Option<crate::baked::Prepare>,
     pub paint: Option<&'static crate::paint::PaintUnit>,
     pub parse: StyleLink,
     pub bind: Option<Bind>,
 }
+/// All declarations use the scalar layout operands. No parser or mount table is needed.
+pub const SCALAR_STYLES: StyleUnit = StyleUnit {
+    borders: None,
+    metric: None,
+    baked: None,
+    paint: None,
+    bind: None,
+    parse: |_, _, _| None,
+};
 impl StyleUnit {
     pub(crate) fn prepare(
         self,
@@ -198,29 +208,51 @@ pub fn forms(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Vec<(Value, 
 /// no solver: a text, field or native button is laid out as a leaf whatever it says.
 pub fn display_forms(p: &Plan) -> Option<std::collections::BTreeSet<String>> {
     let mut forms = std::collections::BTreeSet::new();
+    each_display(p, |word| {
+        forms.insert(word.to_owned());
+    })?;
+    Some(forms)
+}
+
+/// Flex and grid roots used by a generated layout driver and required at admission.
+pub fn solvers(p: &Plan) -> (bool, bool) {
+    let (mut flex, mut grid) = (false, false);
+    let known = each_display(p, |word| match word {
+        "grid" => grid = true,
+        "block" | "none" => (),
+        _ => flex = true,
+    });
+    if known.is_some() {
+        (flex, grid)
+    } else {
+        (true, true)
+    }
+}
+
+fn each_display(p: &Plan, mut word: impl FnMut(&str)) -> Option<()> {
     let display = exact_kernel::StyleId::Display as u16;
-    let leaf = |kind: exact_core::layout_seam::LayoutKind| {
-        kind.is_text() || kind == exact_core::layout_seam::LayoutKind::Button
-    };
-    let boxes = p
-        .nodes
-        .iter()
-        .filter(|n| !crate::regions::layout_kind(p, n).is_some_and(leaf));
-    for b in boxes.flat_map(|n| n.bindings.iter().map(|id| p.binding(id))) {
-        if b.kind != exact_plan::BindingKind::Style || b.id != display {
-            continue;
-        }
-        match crate::direct(p.code(b.expr), exact_plan::Opcode::Str) {
-            Some(id) => {
-                forms.insert(p.str(exact_plan::StrId(id)).to_owned());
+    for node in p.nodes.iter() {
+        for b in node.bindings.iter().map(|id| p.binding(id)) {
+            if b.kind != exact_plan::BindingKind::Style || b.id != display {
+                continue;
             }
-            None => closed_values(p, &b, |v| {
-                forms.insert(v.as_str()?.to_owned());
-                Some(())
-            })?,
+            if crate::sites::layout_kind(p, &node).is_some_and(|kind| {
+                kind.is_text() || kind == exact_core::layout_seam::LayoutKind::Button
+            }) {
+                continue;
+            }
+            match crate::direct(p.code(b.expr), exact_plan::Opcode::Str) {
+                Some(id) => {
+                    word(p.str(exact_plan::StrId(id)));
+                }
+                None => closed_values(p, &b, |v| {
+                    word(v.as_str()?);
+                    Some(())
+                })?,
+            }
         }
     }
-    Some(forms)
+    Some(())
 }
 
 /// The typed literal a generated style link answers for, including numeric paint rows.
@@ -232,4 +264,26 @@ pub fn literal_value(p: &Plan, b: &BindingsRow) -> Option<Value> {
             crate::code::Value::Str(s) => Value::str(p.str(s)),
         },
     )
+}
+
+#[inline(never)]
+pub(crate) fn control_ancestors(p: &Plan) -> std::collections::BTreeSet<u32> {
+    // Native controls can restart inherited text metrics and alignment. A computed
+    // declaration above one cannot use the ordinary text inheritance path.
+    let mut control_ancestors = std::collections::BTreeSet::new();
+    for (i, node) in p.nodes.iter().enumerate() {
+        if matches!(
+            crate::catalog::name(crate::catalog::NODES, node.node_type.into()),
+            Some("Control" | "TextInput" | "Pressable")
+        ) {
+            let mut at = Some(exact_plan::NodesId(i as u32));
+            while let Some(id) = at {
+                if !control_ancestors.insert(id.0) {
+                    break;
+                }
+                at = exact_core_regions::template::layout_parent(p, &p.node(id));
+            }
+        }
+    }
+    control_ancestors
 }

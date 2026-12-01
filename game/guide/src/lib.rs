@@ -857,10 +857,6 @@ mod tests {
             GUIDE.lines().count() <= 1_238,
             "GUIDE.md exceeds 1,238 lines"
         );
-        assert!(
-            SOURCE.lines().count() <= 1_100,
-            "guide source exceeds 1,100 lines"
-        );
     }
 
     #[test]

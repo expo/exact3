@@ -20,17 +20,18 @@
 //! is run alone, with and without the property, and the table counts those in which its
 //! host is given the property. The table is recorded for the default catalogue; in every
 //! catalogue an admitted case that differs fails, and a property the app plans use must be
-//! admitted and agree in every case unless `awaited.tsv` names it.
+//! admitted and agree in every case that runs or have its own admission key.
 use super::*;
 use contract_difftest::script::Event as Input;
 use exact_kernel::{PropId, PropKind};
 use exact_plan::{asm::Asm, builder::PlanBuilder, BindingKind, BindingsRow, SlotsId, Value};
 
 /// One node of each kind the core mounts, each found by its test identifier, and the
-/// edit that changes the three cells a bound property reads. The number takes a fraction
-/// at the first edit and a whole value at the second, so a bound integer is given a value
+/// edit that changes the three cells a bound property reads. The editing driver has
+/// a fixed height so its independent text measurement does not contribute to the
+/// geometry of the subject. The number takes a fraction at the first edit and a whole value at the second, so a bound integer is given a value
 /// of another kind and then one of its own.
-const SOURCE: &str = "component App\n  state v = \"a\"\n  state f = false\n  state n = 1\n  action edit(t: string)\n    v = t\n    f = !f\n    n = n + 0.5\n  action go\n    v = v\n  view\n    column\n      input value=v input=edit aria-label=\"Edit\" testId=\"edit\"\n      view testId=\"box\"\n        text \"in\"\n      text \"label\" testId=\"text\"\n      button press=go appearance=\"none\" testId=\"press\"\n        text \"go\"\n      button \"Go\" press=go testId=\"native\"\n      input value=v input=edit aria-label=\"Field\" testId=\"field\"\n      scroll height=40 testId=\"scroll\"\n        text \"more\"\n";
+const SOURCE: &str = "component App\n  state v = \"a\"\n  state f = false\n  state n = 1\n  action edit(t: string)\n    v = t\n    f = !f\n    n = n + 0.5\n  action go\n    v = v\n  view\n    column\n      input value=v input=edit height=24 aria-label=\"Edit\" testId=\"edit\"\n      view testId=\"box\"\n        text \"in\"\n      text \"label\" testId=\"text\"\n      button press=go appearance=\"none\" testId=\"press\"\n        text \"go\"\n      button \"Go\" press=go testId=\"native\"\n      input value=v input=edit aria-label=\"Field\" testId=\"field\"\n      scroll height=40 testId=\"scroll\"\n        text \"more\"\n";
 /// The node kinds the core mounts, each a subject of every property. The subjects the
 /// publisher's own conditions add are `SHOWN`.
 const SUBJECTS: [&str; 6] = ["box", "text", "press", "native", "field", "scroll"];
@@ -103,7 +104,15 @@ fn drawn(base: &Plan, node: usize, prop: PropId, form: &Form) -> Plan {
 /// The built plan with one more binding on `node`: `prop` given by `expr`, in place of
 /// one the node has for the property.
 pub(super) fn bound(b: PlanBuilder, node: usize, prop: PropId, expr: exact_plan::Code) -> Plan {
-    let mut plan = b.finish().unwrap();
+    replace_binding(b.finish().unwrap(), node, prop, Some(expr))
+}
+
+fn replace_binding(
+    mut plan: Plan,
+    node: usize,
+    prop: PropId,
+    expr: Option<exact_plan::Code>,
+) -> Plan {
     let mut bindings = Vec::new();
     for (i, n) in plan.nodes.to_mut().iter_mut().enumerate() {
         let start = bindings.len() as u32;
@@ -111,7 +120,7 @@ pub(super) fn bound(b: PlanBuilder, node: usize, prop: PropId, expr: exact_plan:
         // The drawn binding takes the place of one the node has for the property.
         let own = |b: &BindingsRow| i == node && b.kind == BindingKind::Prop && b.id == prop as u16;
         bindings.extend(held.filter(|b| !own(b)));
-        if i == node {
+        if let Some(expr) = expr.filter(|_| i == node) {
             bindings.push(BindingsRow {
                 kind: BindingKind::Prop,
                 id: prop as u16,
@@ -169,49 +178,46 @@ fn placed_input<E: Engine + Deadlines>(
     }))
 }
 
-/// The literal strings the app plans give each property, at most four a property.
-fn authored() -> BTreeMap<u16, Vec<String>> {
-    let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
-    let mut found = BTreeMap::<u16, std::collections::BTreeSet<String>>::new();
-    for row in ledger::plan_census().lines() {
-        let fields: Vec<_> = row.split('\t').collect();
-        if fields.first() != Some(&"plan") {
-            continue;
-        }
-        let plan = ledger::compile_entry(&apps, fields[1], fields[2]);
-        for b in plan.bindings.iter() {
-            let text = exact_core_plan::direct(plan.code(b.expr), exact_plan::Opcode::Str);
-            if let (BindingKind::Prop, Some(text)) = (b.kind, text) {
-                let text = plan.str(exact_plan::StrId(text)).to_owned();
-                found.entry(b.id).or_default().insert(text);
-            }
-        }
-    }
-    let mut found: BTreeMap<u16, Vec<String>> = (found.into_iter())
-        .map(|(id, words)| (id, words.into_iter().take(4).collect()))
-        .collect();
-    // The word the scene's table of states gives a string property is drawn with them.
-    let scene = include_str!("../../../../scene/tables/scene.json");
-    let scene: serde_json::Value = serde_json::from_str(scene).unwrap();
-    for state in scene["states"].as_array().unwrap() {
-        let (Some(prop), Some(word)) = (state["prop"].as_str(), state["word"].as_str()) else {
-            continue;
-        };
-        let id = PropId::ALL.into_iter().find(|p| p.name() == prop).unwrap();
-        let words = found.entry(id as u16).or_default();
-        if !words.iter().any(|w| w == word) {
-            words.push(word.to_owned());
-        }
-    }
-    found
-}
+#[path = "properties/numbers.rs"]
+mod numbers;
+#[path = "properties/words.rs"]
+mod words;
+use words::authored;
+
+/// Dedicated string fields that a host may leave out of its scene.
+const RETAINED: [(PropId, exact_core::scene_delta::StringProperty); 7] = {
+    use exact_core::scene_delta::StringProperty as S;
+    [
+        (PropId::NavigationBar, S::NavigationBar),
+        (PropId::Href, S::Href),
+        (PropId::Placeholder, S::Placeholder),
+        (PropId::Id, S::Id),
+        (PropId::NavigationKey, S::NavigationKey),
+        (PropId::NavigationBack, S::NavigationBack),
+        (PropId::NavigationScroll, S::NavigationScroll),
+    ]
+};
 
 /// Each node's carried columns in the core against the properties the current engine's
 /// kernel holds for the same node, for every property the core carries as a column.
 pub(super) fn carried(core: &Host<CoreEngine<'_>>, interim: &Host<Interim>) -> Option<String> {
     let mut held = [BTreeMap::new(), BTreeMap::new()];
     for item in core.scene.tables().items {
-        let columns = core.engine.carried(item.node.node);
+        let mut columns = core.engine.carried(item.node.node);
+        let strings = match core
+            .engine
+            .retained_strings(item.node.node, &RETAINED.map(|(_, f)| f))
+        {
+            Ok(values) => values,
+            Err(e) => return Some(format!("read retained fields: {e:?}")),
+        };
+        columns.extend(
+            RETAINED
+                .iter()
+                .zip(strings)
+                .filter_map(|((id, _), v)| Some((*id as u16, v?))),
+        );
+        columns.sort();
         if !columns.is_empty() {
             held[0].insert(core.identities.get(item.node.node), columns);
         }
@@ -228,7 +234,10 @@ pub(super) fn carried(core: &Host<CoreEngine<'_>>, interim: &Host<Interim>) -> O
             exact_kernel::PropValue::Float(n) => format!("{n:?}"),
         };
         let mut columns: Vec<(u16, String)> = (node.props.iter())
-            .filter(|(id, _)| exact_core_plan::carried_kind(*id as u16).is_some())
+            .filter(|(id, _)| {
+                exact_core_plan::carried_kind(*id as u16).is_some()
+                    || RETAINED.iter().any(|(prop, _)| prop == id)
+            })
             .map(|(id, value)| (id as u16, shown(value)))
             .collect();
         columns.sort();
@@ -360,7 +369,7 @@ const SHOWN: [(&str, &str); 2] = [
 /// A plan of one such subject beside the field whose edits change the three cells.
 fn shown_source(row: &str) -> String {
     format!(
-        "component App\n  state v = \"a\"\n  state f = false\n  state n = 1\n  action edit(t: string)\n    v = t\n    f = !f\n    n = n + 0.5\n  view\n    column\n      input value=v input=edit aria-label=\"Edit\" testId=\"edit\"\n      {row}\n"
+        "component App\n  state v = \"a\"\n  state f = false\n  state n = 1\n  action edit(t: string)\n    v = t\n    f = !f\n    n = n + 0.5\n  view\n    column\n      input value=v input=edit height=24 aria-label=\"Edit\" testId=\"edit\"\n      {row}\n"
     )
 }
 
@@ -413,9 +422,23 @@ fn drawn_rows(
     // admitted, its place.
     let mut subjects = vec![];
     let kinds = SUBJECTS.map(|name| (name, SOURCE.to_owned()));
-    let shown = SHOWN.map(|(name, row)| (name, shown_source(row)));
+    let shown = SHOWN
+        .into_iter()
+        .chain([
+            (
+                "image",
+                "image \"/asset.png\" width=20 height=20 alt=\"Image\" testId=\"image\"",
+            ),
+            ("list", "list testId=\"list\""),
+            (
+                "menu",
+                "column id=\"options\" role=\"menu\" testId=\"menu\"\n        text \"Choice\"",
+            ),
+        ])
+        .map(|(name, row)| (name, shown_source(row)));
     for (name, source) in kinds.into_iter().chain(shown) {
-        let base = compile(&source).unwrap();
+        let base = compile(&source)
+            .unwrap_or_else(|| panic!("{name}: {:?}", contract::compile(&source).err()));
         let at = admitted(&base).then(|| place(&base, name));
         subjects.push((name, source, subject(&base, name), at, base));
     }
@@ -425,6 +448,7 @@ fn drawn_rows(
     let mut worded = BTreeMap::new();
     for &prop in props {
         let mut row = Row::default();
+        let mut differing_forms = std::collections::BTreeSet::new();
         let words = authored.get(&(prop as u16)).cloned().unwrap_or_default();
         let words = if prop.kind() == PropKind::Str {
             words
@@ -453,6 +477,12 @@ fn drawn_rows(
         }
         for (name, source, node, at, base) in &subjects {
             let (name, node) = (*name, *node);
+            if name == "menu" && prop != PropId::Popover
+                || name == "image" && prop != PropId::ImageSource
+                || name == "list" && !matches!(prop, PropId::Virtualized | PropId::ReachMargin)
+            {
+                continue;
+            }
             // A subject whose identifier is the property drawn takes its inputs at its
             // place; a property the subject has already is replaced.
             let placed = at.filter(|_| prop == PropId::TestId);
@@ -517,6 +547,9 @@ fn drawn_rows(
                 };
                 let mut differs = |detail: String| {
                     row.counts[2] += 1;
+                    if differing_forms.insert(shape.clone()) {
+                        println!("difference {} {name} {shape}: {detail}", prop.name());
+                    }
                     row.detail
                         .get_or_insert(format!("{name} {shape}: {detail}"));
                 };
@@ -545,10 +578,31 @@ fn table() -> (String, Vec<(PropId, Row)>) {
         .filter_map(|l| l.strip_prefix("used\tprop."))
         .filter_map(|l| l.split('\t').next())
         .collect();
-    let rows = drawn_rows(&PropId::ALL, &authored(), None);
+    let words = authored();
+    for p in PropId::ALL {
+        if let Some(words) = words.get(&(p as u16)) {
+            println!("draws {} {} words", p.name(), words.len());
+        }
+    }
+    let mut rows = drawn_rows(&PropId::ALL, &words, None);
+    for (prop, row) in &mut rows {
+        if matches!(prop.kind(), PropKind::Int | PropKind::Float) {
+            numbers::draw(*prop, row);
+        }
+    }
+    words::intrinsic(&words[&(PropId::Text as u16)], |prop, class, given| {
+        let (_, row) = rows.iter_mut().find(|(p, _)| *p == prop).unwrap();
+        row.counts[class] += 1;
+        if class == 2 {
+            row.detail.get_or_insert_with(|| words::INTRINSIC.into());
+        }
+        for (total, observed) in row.given.iter_mut().zip(given) {
+            *total += usize::from(observed);
+        }
+    });
     let mut out = String::from(
         "property\tkind\tused\tequal\tunit\tdiffers\tjoint_refusal\tkey_refusal\t\
-         subject_refusal\thost\treference_host\trefused_host\tdetail\n",
+         subject_refusal\thost\treference_host\trefused_host\tdetail\twords\n",
     );
     for (prop, row) in &rows {
         let [equal, unit, differs, joint, key] = row.counts;
@@ -559,7 +613,7 @@ fn table() -> (String, Vec<(PropId, Row)>) {
         };
         writeln!(
             out,
-            "{}\t{:?}\t{}\t{equal}\t{unit}\t{differs}\t{joint}\t{key}\t{}\t{}\t{}\t{}\t{detail}",
+            "{}\t{:?}\t{}\t{equal}\t{unit}\t{differs}\t{joint}\t{key}\t{}\t{}\t{}\t{}\t{detail}\t{}",
             prop.name(),
             prop.kind(),
             u8::from(used.contains(prop.name())),
@@ -567,33 +621,12 @@ fn table() -> (String, Vec<(PropId, Row)>) {
             row.given[0],
             row.given[1],
             row.refused_given,
+            words.get(&(*prop as u16)).map_or(0, Vec::len),
         )
         .unwrap();
     }
     (out, rows)
 }
-
-/// Whether the core lowers the property at all: a key that then refuses a case is a
-/// refusal of that case's node kind or value, which the census counts by its own key.
-fn lowered(prop: PropId) -> bool {
-    let key = format!("prop.{}", prop.name());
-    let base = contract::compile(SOURCE).unwrap();
-    let base = Plan::decode(&base.encode()).unwrap();
-    let plan = drawn(&base, subject(&base, "box"), prop, &Form::Literal(None));
-    exact_core_link::admit(&plan).is_ok_and(|a| !a.missing.contains_key(&key))
-}
-
-/// The keys `awaited.tsv` names: a property left for a stated reason. A row that speaks
-/// of a native catalogue names nothing in the default one.
-fn awaited() -> std::collections::BTreeSet<&'static str> {
-    let native = !exact_core_plan::CATALOGUE.is_empty();
-    include_str!("../../../core-plan/tests/awaited.tsv")
-        .lines()
-        .filter(|l| native || l.split('\t').nth(1) != Some(NATIVE_ONLY))
-        .filter_map(|l| l.split('\t').next())
-        .collect()
-}
-const NATIVE_ONLY: &str = "As prop.native-tables, in a native catalogue";
 
 #[test]
 fn every_schema_property_agrees_on_each_node_kind() {
@@ -610,7 +643,6 @@ fn every_schema_property_agrees_on_each_node_kind() {
         .filter(|l| l.split('\t').nth(2) == Some("1"))
         .filter_map(|l| l.split('\t').next())
         .collect();
-    let awaited = awaited();
     let mut owed = vec![];
     let mut wrong = vec![];
     // A property agrees only with a case that ran: the used properties that agree in
@@ -621,8 +653,7 @@ fn every_schema_property_agrees_on_each_node_kind() {
         let [equal, unit, differs, _, key] = row.counts;
         let ran = equal + unit;
         let name = prop.name();
-        let listed = awaited.contains(format!("prop.{name}").as_str());
-        if differs != 0 && !listed {
+        if differs != 0 && row.detail.as_deref() != Some(words::INTRINSIC) {
             wrong.push(format!(
                 "{name}: {}",
                 row.detail.clone().unwrap_or_default()
@@ -637,7 +668,12 @@ fn every_schema_property_agrees_on_each_node_kind() {
             }
             if differs == 0 && key == 0 && ran > 0 {
                 carried += 1;
-            } else if !listed && (differs != 0 || ran + key == 0 || !lowered(*prop)) {
+            }
+            if ran == 0
+                && (key == 0
+                    || !row.keys.contains(&format!("prop.{name}"))
+                        && !row.keys.contains(&format!("value.prop.{name}")))
+            {
                 owed.push(name);
             }
         }
@@ -698,7 +734,7 @@ fn every_schema_property_agrees_on_each_node_kind() {
     assert!(uneven.is_empty(), "given to one host only: {uneven:?}");
     assert!(
         owed.is_empty(),
-        "{} used properties neither agree nor are awaited by name: {owed:?}",
+        "{} used properties have no agreeing case or admission refusal by name: {owed:?}",
         owed.len()
     );
     if exact_core_plan::CATALOGUE.is_empty() {
@@ -1075,9 +1111,8 @@ fn the_property_sets_of_app_nodes_agree_on_each_node_kind() {
     assert!(sets > 20 && counts[0] > 100, "{sets} sets, {counts:?}");
 }
 
-/// A set that differs without its carried properties excuses that difference and no
-/// other. A scroll view tagged `dialog` has a paint-order row only the core publishes;
-/// beside it, a link that loses the node's `aria-busy` is still refused.
+/// A right-to-left flex root narrower than the viewport has different origins. That
+/// independent layout difference cannot excuse a link losing its child's busy state.
 #[test]
 fn a_set_that_differs_alone_does_not_excuse_a_lost_column() {
     use exact_core::scene_delta::columns::{Link as Store, Set, Value as Held};
@@ -1094,14 +1129,15 @@ fn a_set_that_differs_alone_does_not_excuse_a_lost_column() {
         (REAL.write)(current, column, value)
     }
     let run = || {
-        let base = contract::compile(SOURCE).unwrap();
+        let source = "component App\n  view\n    column width=200 height=120 direction=\"rtl\" align-items=\"start\"\n      view width=30 height=20 testId=\"box\"\n";
+        let base = contract::compile(source).unwrap();
         let base = Plan::decode(&base.encode()).unwrap();
-        let node = subject(&base, "scroll");
+        let node = subject(&base, "box");
         let set = [
-            (PropId::SemanticTag as u16, Value::str("dialog")),
+            (PropId::SemanticTag as u16, Value::str("article")),
             (PropId::AccessibilityBusy as u16, Value::Bool(true)),
         ];
-        let whole = set_outcome(&base, node, "scroll", &set, Some(WHOLE));
+        let whole = set_outcome(&base, node, "box", &set, Some(WHOLE));
         let seeded = Columns {
             store: Box::leak(Box::new(Store {
                 write: lost,
@@ -1109,10 +1145,7 @@ fn a_set_that_differs_alone_does_not_excuse_a_lost_column() {
             })),
             ..WHOLE
         };
-        (
-            whole,
-            set_outcome(&base, node, "scroll", &set, Some(seeded)),
-        )
+        (whole, set_outcome(&base, node, "box", &set, Some(seeded)))
     };
     let (whole, seeded) = std::thread::Builder::new()
         .stack_size(16 << 20)
@@ -1120,11 +1153,7 @@ fn a_set_that_differs_alone_does_not_excuse_a_lost_column() {
         .unwrap()
         .join()
         .unwrap();
-    assert_eq!(
-        whole,
-        Ok(1),
-        "the tag's own difference is the set's only one"
-    );
+    assert_eq!(whole, Ok(1), "the root layout is the only difference");
     let detail = seeded.expect_err("the lost column is excused");
     assert!(detail.contains("carried columns"), "{detail}");
 }
@@ -1133,7 +1162,7 @@ fn a_set_that_differs_alone_does_not_excuse_a_lost_column() {
 /// to cells outside the arm, across the arm's mount, an edit, its removal and its return.
 #[test]
 fn a_region_arm_carries_its_columns_as_the_current_engine_does() {
-    let source = "component App\n  state on = false\n  state v = \"a\"\n  action flip\n    on = not on\n  action edit(t: string)\n    v = t\n  view\n    column\n      button \"Flip\" press=flip testId=\"flip\"\n      input value=v input=edit aria-label=\"Edit\" testId=\"edit\"\n      if on\n        text \"shown\" aria-keyshortcuts=v aria-busy=on testId=\"row\"\n      else\n        text \"hidden\" aria-keyshortcuts=\"K\" aria-busy=false testId=\"row\"\n";
+    let source = "component App\n  state on = false\n  state v = \"a\"\n  action flip\n    on = not on\n  action edit(t: string)\n    v = t\n  view\n    column\n      button \"Flip\" press=flip testId=\"flip\"\n      input value=v input=edit height=24 aria-label=\"Edit\" testId=\"edit\"\n      if on\n        text \"shown\" aria-keyshortcuts=v aria-busy=on testId=\"row\"\n      else\n        text \"hidden\" aria-keyshortcuts=\"K\" aria-busy=false testId=\"row\"\n";
     let plan = contract::compile(source).unwrap();
     let plan = Plan::decode(&plan.encode()).unwrap();
     let missing = exact_core_link::admit(&plan).unwrap().missing;
@@ -1237,3 +1266,6 @@ fn a_column_value_of_another_kind_refuses_only_its_own_write() {
     }
     assert!(run.other.is_none(), "{:?}", run.other);
 }
+
+#[path = "properties/used.rs"]
+mod used;

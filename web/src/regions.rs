@@ -20,6 +20,10 @@ pub(crate) struct Document {
     pub sites: BTreeMap<exact_plan::NodesId, bool>,
     pub covered: bool,
     pub pattern_shell: bool,
+    /// The page links early control activation. The kernel adopting the live
+    /// document leaves early mode as a cold session does: each queued control
+    /// records its model, and nothing is delivered.
+    pub early_controls: bool,
 }
 
 pub(crate) struct Edit {
@@ -170,6 +174,9 @@ fn continuation(
         "const setup=regionSetup;regionSetup=null;for(const start of setup)start();",
         "published=nav;routeCapture();patch(r,source);",
     ));
+    if document.early_controls {
+        js.push_str(crate::control::COLD_MODELS);
+    }
     if literal_build {
         // The full literal session scopes its record at the first stamp.
         // Carry the focus and scroll just captured in that same write.

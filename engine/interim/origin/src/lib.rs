@@ -43,6 +43,15 @@ use exact_runner::runner::{
 use exact_runner::{DataError, DataSource, InFlight, Outcome, RequestOut, Runner, Store};
 use std::collections::BTreeMap;
 
+pub use catalog::{catalog, descriptor, shape_id};
+
+mod catalog;
+mod development;
+#[cfg(test)]
+mod development_tests;
+#[cfg(test)]
+mod measure_tests;
+
 /// The data source of a runner whose plan has an origin collection. It answers no source
 /// call; it holds the collection's state once the session opens.
 #[derive(Default)]
@@ -191,16 +200,30 @@ impl Collecting {
         links: impl Into<Linked>,
         origin: Origin,
     ) -> Result<Self, String> {
+        let links = links.into();
+        let inner = |plan: Plan| Calling::new(&plan.encode(), session, host, viewport, links);
+        Self::opened(envelope, session, viewport, origin, inner)
+    }
+
+    /// [`Collecting::new`], the inner engine built by `inner` from the plan it runs.
+    fn opened(
+        envelope: &[u8],
+        session: u64,
+        viewport: Viewport,
+        origin: Origin,
+        inner: impl FnOnce(Plan) -> Result<Calling<OriginSource>, String>,
+    ) -> Result<Self, String> {
         let opened =
             CollectionPlan::decode(envelope, Admission::Open).map_err(|e| e.to_string())?;
         let declaration = opened.declaration().clone();
         let mut plan = Plan::decode(&opened.plan().encode()).map_err(|e| e.to_string())?;
         let fields = row_fields(&plan, &declaration)?;
+        let shape = shape_id(&opened)?;
         let key_index = (declaration.key.0 - plan.type_(declaration.shape).fields.start) as usize;
         let window = feed_window(&mut plan, &declaration)?;
         let collection = collection_id(&origin.app_id, &declaration.name)
             .map_err(|e| format!("collection {:?}: {e:?}", declaration.name))?;
-        let engine = Calling::new(&plan.encode(), session, host, viewport, links)?;
+        let engine = inner(plan)?;
         Ok(Self {
             engine,
             session,
@@ -211,7 +234,7 @@ impl Collecting {
             },
             app_id: origin.app_id,
             collection,
-            shape: declaration.shape.0,
+            shape,
             fields,
             pending: Some(Pending {
                 declaration,
@@ -282,6 +305,18 @@ impl Collecting {
         let answer = self.answer(reply, read)?;
         self.state()
             .map_or(Err("the session is not open"), |s| s.fits(&answer))
+    }
+
+    /// The collection's open, minted by this engine's door for a host that opens the
+    /// collection before the app opens, so that a store refusing it refuses the start. Its
+    /// answer is the host's and is never delivered here: the door opens again when the app
+    /// opens. `None` once the app has opened.
+    pub fn opening(&mut self) -> Option<CollectionWork<CollectionCapability>> {
+        let name = self.pending.as_ref()?.declaration.name.clone();
+        let app_id = self.app_id.clone();
+        let capability = self.mint(CollectionKind::Open, None, 0);
+        let op = CollectionOp::Open { app_id, name };
+        Some(CollectionWork { capability, op })
     }
 
     /// The shape and version this engine's rows carry.
@@ -359,7 +394,7 @@ impl Collecting {
     /// (`run`, `sync`, `resize`, `deliver` and `open` record turns; a collection answer's own
     /// turn carries its projection). The publication's record is `Cause::Deliver` of the
     /// latest delivery, with no recorded input: a session journal cannot replay it from the
-    /// record, and re-derives it from the turn before it. No session selects this engine.
+    /// record, and re-derives it from the turn before it.
     fn publish_due(&mut self, verdict: Verdict) -> Verdict {
         let Some(runner) = self.engine.selected_runner() else {
             return verdict;

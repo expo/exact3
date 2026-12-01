@@ -61,6 +61,7 @@ pub mod space;
 pub(crate) mod stroke;
 pub mod symbols;
 pub(crate) mod table;
+pub use table::table_style_tags;
 pub mod theme;
 mod variations;
 pub mod wide;

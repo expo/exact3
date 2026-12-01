@@ -27,6 +27,12 @@ exact-scene = { path = "../scene" }
 exact-session-api = { path = "api" }
 exact-session-host = { path = "host" }
 exact-studio = { path = "../studio" }
+exact-collection-api = { path = "../store/collection-api" }
+exact-collection-door = { path = "../engine/api/collections" }
+exact-engine-origin = { path = "../engine/interim/origin" }
+exact-partition-writer = { path = "../engine/partition-writer" }
+exact-store-file-host = { path = "../store/file-host" }
+getrandom = "0.3"
 rustix = { version = "1", features = ["fs"] }
 serde_json = "1"
 tempfile = "3"

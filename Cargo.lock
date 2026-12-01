@@ -1110,6 +1110,7 @@ dependencies = [
  "exact-apple-session",
  "exact-core",
  "exact-core-eval",
+ "exact-core-fetch",
  "exact-core-layout",
  "exact-core-link",
  "exact-core-plan",
@@ -1430,6 +1431,7 @@ dependencies = [
 name = "exact-engine-origin"
 version = "0.1.0"
 dependencies = [
+ "contract",
  "contract-analyze",
  "contract-lower",
  "contract-syntax",
@@ -1441,6 +1443,9 @@ dependencies = [
  "exact-engine-shell",
  "exact-plan",
  "exact-runner",
+ "exact-style",
+ "exact-style-api",
+ "tempfile",
 ]
 
 [[package]]
@@ -3177,16 +3182,20 @@ dependencies = [
  "contract",
  "contract-lower",
  "contract-syntax",
+ "exact-collection-api",
+ "exact-collection-door",
  "exact-diag",
  "exact-engine-api",
  "exact-engine-calls",
  "exact-engine-carrier",
  "exact-engine-interim",
+ "exact-engine-origin",
  "exact-engine-slice",
  "exact-forma",
  "exact-kernel",
  "exact-location",
  "exact-op",
+ "exact-partition-writer",
  "exact-plan",
  "exact-runner",
  "exact-scene",
@@ -3194,9 +3203,11 @@ dependencies = [
  "exact-session-host",
  "exact-session-host-interim",
  "exact-session-web",
+ "exact-store-file-host",
  "exact-studio",
  "exact-style",
  "exact-style-api",
+ "getrandom 0.3.4",
  "libc",
  "rustix",
  "serde_json",

@@ -112,8 +112,21 @@ pub fn lower_with_collection_port_mapped(
     analysis: &Analysis,
     asset_root: Option<&Path>,
 ) -> Result<(LoweredPlan, Sites), Vec<LowerError>> {
-    let (plan, sites) = lower_selected(checked, analysis, asset_root, CaptureSites::Mapped)?;
+    let capture = CaptureSites::WithOmissions;
+    let (plan, sites) =
+        lower_with_collection_port_captured(checked, analysis, asset_root, capture)?;
     Ok((plan, sites.expect("mapped lowering produces source sites")))
+}
+
+/// Lower for the collection port with `capture` selected as the ordinary entries select it:
+/// a mapped compile records the style rows it omits.
+pub fn lower_with_collection_port_captured(
+    checked: &Checked<'_>,
+    analysis: &Analysis,
+    asset_root: Option<&Path>,
+    capture: CaptureSites,
+) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    lower_selected(checked, analysis, asset_root, capture)
 }
 
 fn lower_selected(

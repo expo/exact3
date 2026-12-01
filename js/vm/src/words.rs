@@ -172,10 +172,11 @@ impl<'a> Paid<'a> {
                     crate::counts::bump(&self.counts.fused, 1);
                 }
             }
-            // Seeded: a jump lands one word past its target.
+            // Seeded: a jump, or a branch taken backward, lands one word
+            // past its target.
             #[cfg(test)]
             if self.seed == 2
-                && matches!(word.opcode(), JUMP | F_FUEL_JUMP)
+                && (matches!(word.opcode(), JUMP | F_FUEL_JUMP) || pc <= index)
                 && (pc as usize) + 1 < self.code.len()
             {
                 pc += 1;

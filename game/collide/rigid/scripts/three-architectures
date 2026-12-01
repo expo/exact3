@@ -1,0 +1,58 @@
+#!/bin/sh
+# One script on three architectures: builds the digest of what a rigid step is
+# handed (tests/common/script.rs) for this machine, for the other native
+# architecture and for wasm32-unknown-unknown (run under Bun, as built and
+# optimized), and compares each with the digest pinned in tests/digest.rs. A leg
+# that cannot run here is reported as not run, by name, and fails the script.
+set -u
+cd "$(dirname "$0")/.."
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+pinned=$(sed -n 's/^const PINNED_DIGEST: u64 = \(0x[0-9a-f_]*\);$/\1/p' tests/digest.rs | tr -d _)
+[ -n "$pinned" ] || { echo "no pinned digest in tests/digest.rs"; exit 2; }
+work=$(mktemp -d "${TMPDIR:-/tmp}/exact-rigid-source-architectures.XXXXXX")
+trap 'rm -rf "$work"' EXIT HUP INT TERM
+echo "pinned                    $pinned"
+status=0
+
+leg() { # name, the command that builds it, the command that prints the digest
+    if ! $2 2>/dev/null; then
+        printf '%-25s not run: it does not build here\n' "$1"; status=1
+    elif digest=$($3 2>/dev/null) && [ -n "$digest" ]; then
+        if [ "$digest" = "$pinned" ]; then
+            printf '%-25s %s  agrees\n' "$1" "$digest"
+        else
+            printf '%-25s %s  DIFFERS\n' "$1" "$digest"; status=1
+        fi
+    else
+        printf '%-25s not run: it builds, and this machine cannot execute it\n' "$1"; status=1
+    fi
+}
+
+# The other native architecture: x86-64 beside arm64, arm64 beside x86-64.
+host=$(rustc -vV | sed -n 's/^host: //p')
+case "$host" in
+    aarch64-apple-darwin) other=x86_64-apple-darwin ;;
+    x86_64-apple-darwin) other=aarch64-apple-darwin ;;
+    aarch64-*) other=x86_64-unknown-linux-gnu ;;
+    *) other=aarch64-unknown-linux-gnu ;;
+esac
+if command -v aarch64-linux-gnu-gcc >/dev/null; then
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+fi
+
+artifact=../../scripts/artifact.mjs
+package="-p exact-game-rigid-source"
+build_native() { native_path=$(bun "$artifact" --name source_digest --kind example --executable -- build -q --release $package --example source_digest); }
+run_native() { "$native_path"; }
+build_other() { other_path=$(bun "$artifact" --name source_digest --kind example --executable -- build -q --release $package --example source_digest --target "$other"); }
+run_other() { "$other_path"; }
+build_wasm() { wasm_path=$(bun "$artifact" --name source_digest_wasm --kind example --extension wasm -- build -q --release $package --example source_digest_wasm --target wasm32-unknown-unknown); cp "$wasm_path" "$work/source.wasm"; }
+run_wasm() { bun scripts/digest-wasm.mjs "$work/source.wasm"; }
+build_optimized() { bun ../../scripts/optimizer.mjs "$work/source.wasm" "$work/source.optimized.wasm"; }
+run_optimized() { bun scripts/digest-wasm.mjs "$work/source.optimized.wasm"; }
+
+leg "$host" build_native run_native
+leg "$other" build_other run_other
+leg wasm32-unknown-unknown build_wasm run_wasm
+leg wasm32-optimized build_optimized run_optimized
+exit $status

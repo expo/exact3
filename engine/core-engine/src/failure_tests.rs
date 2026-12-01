@@ -716,3 +716,75 @@ fn props_only(mut plan: Plan) -> Plan {
     *plan.bindings.to_mut() = bindings;
     Plan::decode(&plan.encode()).unwrap()
 }
+
+#[cfg(exact_native)]
+#[test]
+fn secure_field_sites_mask_plain_and_captured_turns() {
+    let source = r#"component App
+  state value = ""
+  action edit(next: string)
+    value = next
+  view
+    view
+      input type="password" value=value input=edit aria-label="Bound" testId="bound"
+      input type="password" aria-label="Unbound" testId="bare"
+"#;
+    let secure = contract::compile(source).unwrap();
+    let report = exact_core_link::admit(&secure).unwrap();
+    assert_eq!(report.missing.get("value.prop.type"), Some(&2));
+    // Use the ordinary evaluator with the secure plan's real publication and input
+    // sites. This test link exercises masking while public admission refuses the plan.
+    let evaluator =
+        contract::compile(&source.replace("type=\"password\"", "type=\"text\"")).unwrap();
+    for captured in [false, true] {
+        let mut host = Host::new(&evaluator);
+        let links = exact_core_link::DYNAMIC;
+        host.engine.sites = publication::Sites::new(
+            &secure,
+            &report.used,
+            links.clips,
+            links.regions,
+            links.columns,
+        )
+        .unwrap();
+        host.engine.open("/").unwrap();
+        host.apply(&Op::Present);
+        let identity = captured.then(|| host.engine.shown_identity());
+        for (name, verdict) in [
+            ("bound", Verdict::Accepted),
+            ("bare", Verdict::CommitRefused),
+        ] {
+            let node = host.node(name);
+            let text = Event::Text {
+                node,
+                text: "sample input".into(),
+            };
+            let queued = match identity.as_ref() {
+                Some(identity) => host.engine.post_shown(
+                    identity.clone(),
+                    host.scene.header.revision,
+                    host.scene.item(node).unwrap().node.generation,
+                    text,
+                ),
+                None => host.engine.post(text),
+            };
+            assert_eq!(queued, Verdict::Queued);
+            assert_eq!(host.engine.run(), verdict);
+            let turn = host.engine.turns(0).pop().unwrap();
+            assert_eq!(turn.verdict, verdict);
+            assert_eq!(turn.writes.len(), usize::from(verdict == Verdict::Accepted));
+            assert!(turn.writes.iter().all(|w| w.value == "\"•••\""));
+            let Cause::Event(event) = turn.cause else {
+                panic!("expected input")
+            };
+            let event = match event {
+                Event::Shown { input, .. } => *input,
+                event => event,
+            };
+            assert!(matches!(event, Event::Text { text, .. } if text.is_empty()));
+            host.apply(&Op::Present);
+        }
+        let bound = host.node("bound");
+        assert_eq!(host.engine.texts(bound), Ok(vec!["•••".into()]));
+    }
+}

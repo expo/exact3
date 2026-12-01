@@ -25,11 +25,11 @@ impl Receiver {
     }
     /// Prepare the displayed strings and identify retired mounts. Retire them only
     /// after the publisher accepts these tables.
-    pub fn hold_text<const DATA: bool>(
+    pub fn hold_text<const DATA: bool, const SELECT: u8>(
         &mut self,
         tables: &mut exact_scene::Tables,
         numbers: &exact_core::scene_names::NodeNumbers,
-        session: &Session<'_, DATA>,
+        session: &Session<'_, DATA, SELECT>,
     ) -> Vec<u32> {
         let mut retired = Vec::new();
         if self.composing.is_empty() {
@@ -84,8 +84,8 @@ pub(super) fn field_flags(plan: &Plan, site: exact_core_plan::Site<'_>) -> u32 {
     flags
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> ShownInputs
-    for CoreEngine<'_, DATA, EDITS, ROUTES>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8> ShownInputs
+    for CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
 {
@@ -133,7 +133,8 @@ where
         self.enqueue(event, secure, true)
     }
 }
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> CoreEngine<'_, DATA, EDITS, ROUTES>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+    CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
 {

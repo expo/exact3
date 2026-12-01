@@ -110,7 +110,7 @@ pub fn descriptor(bytes: &[u8]) -> Descriptor<'static> {
     let collections: &'static [_] = Box::leak(Box::new([Collection {
         id: collection_id(APP, NAME).unwrap(),
         holding: Holding::Windowed,
-        shape: declaration.shape.0,
+        shape: exact_engine_origin::shape_id(&opened).unwrap(),
         version: 1,
         fields: Box::leak(fields.into_boxed_slice()),
         primary: &[0],

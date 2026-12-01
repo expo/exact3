@@ -307,6 +307,25 @@ test('the complete root journey matches runner checkpoints and native cold heads
     expect(retireSeed(dataSources(site))).not.toBe(dataSources(site));
     await expect(submitHandoff(retireSeed)).rejects.toThrow();
     console.info('root submit retirement seed refused');
+    // /products loads the request-chunk kernel; back on /form it adopts the
+    // cold document, and each typed key must stay in the field.
+    async function returnedForm(change=s=>s){mutate=change;let read;await page('self.errors=[];addEventListener("error",e=>errors.push(e.message));',async p=>{
+      await p.call('Page.navigate',{url:new URL('/form',server.url).href});
+      await fixtureReady(p,'release form',"!!document.querySelector('[data-testid=reply-address]')?._submitRun");
+      await p.evaluate("document.querySelector('[data-testid=nav-products]').click();true");
+      await fixtureReady(p,'products with the kernel',"location.pathname==='/products'&&performance.getEntriesByType('resource').some(e=>new URL(e.name).pathname.startsWith('/regions/'))");
+      await p.evaluate("document.querySelector('[data-testid=nav-form]').click();true");
+      await fixtureReady(p,'form by its link',"location.pathname==='/form'&&!!document.querySelector('[data-testid=reply-address]')?._submitRun");
+      const field="document.querySelector('[data-testid=reply-address]')",frames='new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
+      await p.evaluate(field+'.focus()');read=[];
+      for(const text of ['a','b']){await p.call('Input.insertText',{text});await p.evaluate(frames);read.push(await p.evaluate(field+'.value'));}
+      read.push(await p.evaluate('errors'));
+    });return read;}
+    expect(await returnedForm()).toEqual(['a','ab',[]]);
+    const activationSeed=s=>s.replaceAll('patch(r,source);for(const [n,v]of controlEarly)n.model=v;controlEarly=null;','patch(r,source);');
+    expect(activationSeed(dataSources(site))).not.toBe(dataSources(site));
+    expect(await returnedForm(activationSeed)).toEqual(['','',[]]);
+    console.info('root returned form keeps typed text; the seed whose kernel stays in early mode is refused');
     mutate=s=>s;
     expect(data.cold.length).toBe(14);
     for(const cold of data.cold)await page('',async p=>{

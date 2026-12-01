@@ -1,18 +1,20 @@
 //! Frame writes and projection of the same last composed matrices.
 
 use super::*;
+use exact_game_core::data::Replaced;
 use exact_game_core::math::Vec3;
 
 pub(super) fn text(text: &mut String) {
-    *text = text.replace("@location(5) @interpolate(flat) over: u32,", "@location(5) @interpolate(flat) over: u32,\n@location(6) @interpolate(flat) animated_mirror: u32,");
-    let start = text.find("@vertex\nfn model_vertex").expect("model vertex");
-    let end = start + text[start..].find("\n}").expect("vertex end") + 2;
-    let vertex = text[start..end].replace("model_vertex", "animated_vertex")
-        .replace("@builtin(instance_index)", "@builtin(vertex_index) vertex: u32, @builtin(instance_index)")
-        .replace("var out: LitOut;", "let deformation = animated_deform(record.payload, record.word0, vertex, at, normal);\nvar out: LitOut;")
-        .replace("exact_world(pose, at)", "exact_world(pose, deformation.position)")
-        .replace("normal * vec3f", "deformation.normal * vec3f")
-        .replace("out.world =", "out.animated_mirror = deformation.mirror;\nout.world =");
+    *text = text.replaced("@location(5) @interpolate(flat) over: u32,", "@location(5) @interpolate(flat) over: u32,\n@location(6) @interpolate(flat) animated_mirror: u32,");
+    let start =
+        exact_game_core::data::find(text, "@vertex\nfn model_vertex").expect("model vertex");
+    let end = start + exact_game_core::data::find(&text[start..], "\n}").expect("vertex end") + 2;
+    let vertex = text[start..end].replaced("model_vertex", "animated_vertex")
+        .replaced("@builtin(instance_index)", "@builtin(vertex_index) vertex: u32, @builtin(instance_index)")
+        .replaced("var out: LitOut;", "let deformation = animated_deform(record.payload, record.word0, vertex, at, normal);\nvar out: LitOut;")
+        .replaced("exact_world(pose, at)", "exact_world(pose, deformation.position)")
+        .replaced("normal * vec3f", "deformation.normal * vec3f")
+        .replaced("out.world =", "out.animated_mirror = deformation.mirror;\nout.world =");
     text.push_str(&vertex);
     text.push_str(crate::text::shader!("animate.wgsl"));
     text.push_str("\n@fragment\nfn lit_depth(in: LitOut) {}\n");
@@ -26,7 +28,7 @@ pub(super) fn text(text: &mut String) {
         "lit_cutout_depth",
         "lit_depth",
     ] {
-        let Some(start) = text.find(&["fn ", entry, "("].concat()) else {
+        let Some(start) = exact_game_core::data::find(text, &["fn ", entry, "("].concat()) else {
             continue;
         };
         let mut depth = 0;
@@ -47,11 +49,11 @@ pub(super) fn text(text: &mut String) {
         for cull in [false, true] {
             let function = source
                 .replacen(entry, &fragment(entry, cull), 1)
-                .replace(
+                .replaced(
                     "(in: LitOut)",
                     "(in: LitOut, @builtin(front_facing) facing: bool)",
                 )
-                .replace(
+                .replaced(
                     "@builtin(front_facing) front: bool",
                     "@builtin(front_facing) facing: bool",
                 );

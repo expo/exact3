@@ -1,5 +1,6 @@
 //! Device rows and reports share one composed attachment matrix.
 use super::*;
+use exact_game_core::data::Replaced;
 
 pub(super) fn text<const ENABLED: bool>(text: &mut String) {
     text.push_str(crate::text::shader!("sockets.wgsl"));
@@ -9,26 +10,26 @@ pub(super) fn text<const ENABLED: bool>(text: &mut String) {
         ("lit_vertex", "socket_stand_vertex"),
         ("animated_vertex", "animated_vertex"),
     ] {
-        let start = text
-            .find(&["@vertex\nfn ", entry].concat())
+        let start = exact_game_core::data::find(text, &["@vertex\nfn ", entry].concat())
             .expect("model vertex");
-        let end = start + text[start..].find("\n}").expect("vertex end") + 2;
+        let end =
+            start + exact_game_core::data::find(&text[start..], "\n}").expect("vertex end") + 2;
         let original = text[start..end].to_owned();
-        let normal_start = original.find("out.normal = ").expect("normal");
+        let normal_start = exact_game_core::data::find(&original, "out.normal = ").expect("normal");
         let normal_end = normal_start + original[normal_start..].find(';').expect("normal end");
         let normal = &original[normal_start + "out.normal = ".len()..normal_end];
-        let body = original.replace(entry, replace)
-            .replace("var out: LitOut;", "    let socket = socket_row(record.payload, (record.word1 & 0x20000000u) != 0u);\n    var out: LitOut;")
-            .replace("exact_world(pose, at)", "socket_point(socket, pose, at)")
-            .replace("exact_world(pose, deformation.position)", "socket_point(socket, pose, deformation.position)")
-            .replace(&original[normal_start..=normal_end], &[
+        let body = original.replaced(entry, replace)
+            .replaced("var out: LitOut;", "    let socket = socket_row(record.payload, (record.word1 & 0x20000000u) != 0u);\n    var out: LitOut;")
+            .replaced("exact_world(pose, at)", "socket_point(socket, pose, at)")
+            .replaced("exact_world(pose, deformation.position)", "socket_point(socket, pose, deformation.position)")
+            .replaced(&original[normal_start..=normal_end], &[
                 "    out.normal = socket_normal(socket, ",
                 if entry == "animated_vertex" { "deformation.normal" } else { "normal" },
                 ", ", normal, ");"
             ].concat())
-            .replace("return out;", "    if (socket.flag.x < 0.0) { out.position = vec4f(0.0, 0.0, 2.0, 1.0); }\n    if (socket.flag.x > 0.0) { out.animated_mirror ^= u32(socket_mirrors(socket)) ^ u32(lit_mirrors(pose.scale)); }\n    return out;");
+            .replaced("return out;", "    if (socket.flag.x < 0.0) { out.position = vec4f(0.0, 0.0, 2.0, 1.0); }\n    if (socket.flag.x > 0.0) { out.animated_mirror ^= u32(socket_mirrors(socket)) ^ u32(lit_mirrors(pose.scale)); }\n    return out;");
         let body = if entry == "lit_vertex" {
-            body.replace("socket_row(record.payload,", "socket_row(record.word0,")
+            body.replaced("socket_row(record.payload,", "socket_row(record.word0,")
         } else {
             body
         };

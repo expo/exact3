@@ -107,11 +107,8 @@ fn seeds() -> [(&'static str, Seeds); 3] {
     ]
 }
 
-/// Instructions a warm call of the bare loop executes: at most ten an
-/// iteration (the test, its bound and branch; `i & 1` and its constant; the
-/// sum; the step and its constant; the back edge's fuel check and jump) and
-/// 16 for the call, at 64 and 512 iterations. Each seed adds at least one an
-/// iteration.
+/// Five words per iteration (bitwise and, sum, step, test and branch) and
+/// 23 for entry and exit. The constant one is outside the loop.
 fn loop_law(seeds: Seeds) -> Result<(), String> {
     let mut over = vec![];
     for n in [64, 512] {
@@ -120,8 +117,8 @@ fn loop_law(seeds: Seeds) -> Result<(), String> {
         if answer != (n / 2) as f64 {
             over.push(format!("{n}: answer {answer}"));
         }
-        if ops > 10 * n as u64 + 16 {
-            over.push(format!("{n}: {ops} over {}", 10 * n + 16));
+        if ops > 5 * n as u64 + 23 {
+            over.push(format!("{n}: {ops} over {}", 5 * n + 23));
         }
     }
     if over.is_empty() {
@@ -194,4 +191,28 @@ fn seeded_a_loop_iteration_and_a_function_use_no_needless_temporaries() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn forwarding_a_live_parameter_keeps_the_method_window() {
+    let source = "class C { m(a) { this.n(a); return a; } n(x) { return x; } }
+        const c = new C(); export function main() { return c.m(4); }";
+    let module = exact_js_syntax::parse(source, Mode::Module, &Default::default()).unwrap();
+    let copied = |artifact| {
+        let mut realm = loaded(&artifact);
+        for _ in 0..2 {
+            realm.reset_counts();
+            assert_eq!(
+                realm.start_call("main", &[], &[], &Shape::Number, &mut Quiet),
+                CallOutcome::Settled(Ok(Value::Number(4.)))
+            );
+        }
+        realm.counts().copied_registers.get()
+    };
+    let previous = copied(crate::compile_artifact_for_schedule_11(&module).unwrap());
+    assert_eq!(
+        copied(crate::compile_artifact(&module).unwrap()),
+        previous,
+        "reading the live parameter after the method returns must preserve the outgoing window"
+    );
 }

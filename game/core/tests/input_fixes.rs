@@ -378,6 +378,66 @@ fn seeded_quadratic_fold_is_refused() {
     assert!(std::panic::catch_unwind(|| check_work(Some(InputFault::FoldScansQueue))).is_err());
 }
 
+#[cfg(debug_assertions)]
+fn check_argument_work(seed: Seed) {
+    // D changes of arguments due at the next tick and F = 4D queued for tick 100,
+    // the last of which pauses. Admitting the tick charges each due event, the
+    // event queue's moves and the argument queue's moves: at least D + 2(D + F).
+    // One pass over each queue stays under 32 + 4(D + F).
+    for due in [64, 512usize] {
+        let mut s = seeded(seed);
+        let future = 4 * due;
+        for at in 0..future {
+            let paused = at + 1 == future;
+            s.input(InputEvent {
+                at: Tick(100),
+                player: Player(0),
+                kind: InputKind::Arguments(exact_game_data::encode(&Args { paused })),
+            })
+            .unwrap();
+        }
+        for _ in 0..due {
+            pause(&mut s, false);
+        }
+        let before = s.input_work().1;
+        s.step(1);
+        let visits = s.input_work().1 - before;
+        let queued = due + future;
+        let bound = 32 + 4 * queued;
+        eprintln!("arguments D={due} F={future}: work={visits}, bound={bound}");
+        assert!(
+            visits >= due + 2 * queued,
+            "admission omits the argument queue's moves"
+        );
+        assert!(
+            visits <= bound,
+            "admission shifts the argument queue once a change"
+        );
+        assert!(
+            s.tick() == Tick(1) && !s.is_paused(),
+            "a tick admitted a change queued for a later one"
+        );
+        s.step(200);
+        assert!(
+            s.tick() == Tick(100) && s.is_paused(),
+            "the changes queued for tick 100 were not admitted there"
+        );
+    }
+}
+#[cfg(debug_assertions)]
+#[test]
+fn queued_arguments_are_admitted_in_one_pass() {
+    check_argument_work(None);
+}
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_front_removed_arguments_are_refused() {
+    assert!(std::panic::catch_unwind(|| check_argument_work(Some(
+        InputFault::FrontRemovedArguments
+    )))
+    .is_err());
+}
+
 #[test]
 fn queued_record_replays_pause_without_losing_stamps() {
     let mut live = sim();

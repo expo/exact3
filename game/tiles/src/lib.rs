@@ -213,6 +213,12 @@ impl Layer {
         }
         Ok(out)
     }
+    /// The retained 8 by 8 cell chunks for consumers comparing saved layers.
+    /// Borrowing the map permits reads and keeps all writes on the layer.
+    #[inline]
+    pub fn chunk_map(&self) -> &PagedMap<[i32; 2], [Cell; 64]> {
+        &self.chunks
+    }
 }
 /// Text refusal: correct the legend, rectangular rows, cell spelling or coordinate extent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,3 +228,5 @@ pub enum TextError {
     Unknown,
     Extent,
 }
+
+pub use query::{crosses_top, HALF_DEPTH};

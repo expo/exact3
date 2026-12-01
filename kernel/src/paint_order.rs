@@ -214,6 +214,11 @@ pub struct Facts<'a> {
     pub holds_layout_transition: bool,
 }
 
+/// Whether the platform button paints a stacking context for its look and state.
+pub fn button_policy(style: &str, disabled: bool) -> bool {
+    style.ends_with("glass") || disabled && !matches!(style, "bordered" | "gray")
+}
+
 /// A node's own facts from its rows, props and structure (§2.1, D2, D3).
 pub fn own_from(f: Facts<'_>) -> Own {
     let s = f.style;
@@ -254,10 +259,7 @@ pub fn own_from(f: Facts<'_>) -> Own {
         || (kind == NodeType::Image
             && (m.has(StyleId::TintColor)
                 || props.str(PropId::ImageSource).is_some_and(|s| s.starts_with("symbol:"))))
-        || (button && style.ends_with("glass"))
-        || (button
-            && props.bool(PropId::Disabled) == Some(true)
-            && !matches!(style, "bordered" | "gray"))
+        || (button && button_policy(style, props.bool(PropId::Disabled) == Some(true)))
         || props.str(PropId::BackgroundMaterial).is_some()
         || props.str(PropId::NavigationPresentation) == Some("modal")
         // A root traps what its children let escape, as a native host's

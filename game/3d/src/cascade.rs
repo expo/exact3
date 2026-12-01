@@ -110,23 +110,23 @@ impl<M: crate::producer::models::Moving> Parts<M> {
 /// input group, the comparison sampler at the producer's group's binding 1,
 /// the text that reads them, and their count.
 fn text(out: &mut String, n: u32) {
-    let digit = |d: u32| char::from(b'0' + d as u8);
-    let mut each = |line: &str| {
-        for i in (0..n).map(digit) {
-            out.extend(line.chars().map(|c| if c == 'I' { i } else { c }));
-        }
+    use exact_game_core::data::{decimal, replace};
+    // A line once for each cascade, its `I` the cascade's one digit (`NAMES` bounds them).
+    let each = |out: &mut String, line: &str| {
+        (0..n).for_each(|i| out.push_str(&replace(line, "I", &decimal(i.into()))))
     };
-    each("@group(2) @binding(I) var lit_sunI: texture_depth_2d;\n");
+    each(
+        out,
+        "@group(2) @binding(I) var lit_sunI: texture_depth_2d;\n",
+    );
     let mut cases = String::new();
-    for i in (0..n).map(digit) {
-        let case = "case Iu: { return textureSampleCompareLevel(lit_sunI, lit_compare, uv, z); }\n";
-        cases.extend(case.chars().map(|c| if c == 'I' { i } else { c }));
-    }
+    let case = "case Iu: { return textureSampleCompareLevel(lit_sunI, lit_compare, uv, z); }\n";
+    each(&mut cases, case);
     out.push_str("@group(1) @binding(1) var lit_compare: sampler_comparison;\n");
     out.push_str("fn lit_compared(i: u32, uv: vec2f, z: f32) -> f32 {\nswitch i {\n");
     out.push_str(&cases);
     out.push_str("default: { return 1.0; }\n}\n}\nconst LIT_CASCADES: u32 = ");
-    out.push(digit(n));
+    out.push_str(&decimal(n.into()));
     out.push_str("u;\n");
     out.push_str(crate::text::shader!("shadow.wgsl"));
 }

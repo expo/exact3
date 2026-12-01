@@ -135,7 +135,7 @@ pub fn place<V: Clone + PartialEq>(
     previous: &Instances<V>,
     next: &mut Instances<V>,
     text: fn(&V) -> &str,
-    publish: fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault>,
+    publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
 ) -> Result<Vec<SlotId>, CoreFault> {
     turn.table_work()
         .count(|c| c.rows_reconciled += edits.len() as u64);
@@ -197,7 +197,7 @@ fn publish_fields<V: Clone + PartialEq>(
     fields: Fields<V>,
     previous: &Instances<V>,
     next: &mut Instances<V>,
-    publish: fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault>,
+    publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
 ) -> Result<(), CoreFault> {
     let old = previous.fields.get(&id);
     for (i, (field, value)) in fields.iter().enumerate() {
@@ -221,7 +221,7 @@ pub fn reconcile<V: Clone + PartialEq>(
     previous: &Instances<V>,
     next: &mut Instances<V>,
     text: fn(&V) -> &str,
-    publish: fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault>,
+    publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
 ) -> Result<(), CoreFault> {
     descend(
         turn,
@@ -243,7 +243,7 @@ fn descend<V: Clone + PartialEq>(
     previous: &Instances<V>,
     next: &mut Instances<V>,
     text: fn(&V) -> &str,
-    publish: fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault>,
+    publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
 ) -> Result<(), CoreFault> {
     while let Some((parent, nodes)) = pending.pop() {
         if Some(parent) == region {

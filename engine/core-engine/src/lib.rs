@@ -22,7 +22,7 @@ mod submit;
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, SessionInputs};
 use exact_core::style_ir::BodyFont;
 use exact_core::{CoreFault, CoreVerdict, RefusalCause};
-use exact_core_plan::{boot_product, Links, Session};
+use exact_core_plan::{boot_linked, Links, Session};
 use exact_engine_api::*;
 use exact_location::Reason;
 use exact_plan::Plan;
@@ -80,6 +80,7 @@ pub struct CoreEngine<
     const DATA: bool = true,
     const EDITS: bool = true,
     const ROUTES: bool = true,
+    const SELECT: u8 = { u8::MAX },
 > {
     plan: &'p Plan,
     viewport: Constraints,
@@ -89,7 +90,7 @@ pub struct CoreEngine<
     measure: exact_core::layout_seam::MeasurePoints,
     /// The kernel text-style table column the host selected.
     column: usize,
-    session: Option<Session<'p, DATA>>,
+    session: Option<Session<'p, DATA, SELECT>>,
     url: String,
     queue: VecDeque<QueuedInput>,
     #[cfg(exact_native)]
@@ -105,7 +106,7 @@ pub struct CoreEngine<
     scene: Scene,
     reply_epoch: Option<reply_authority::ReplyEpoch>,
     generation: u32,
-    sites: publication::Sites<'p>,
+    sites: publication::Sites<'p, SELECT>,
     numbers: exact_core::scene_names::NodeNumbers,
     last: Option<publication::Projection>,
     entries: routing::Entries,
@@ -258,8 +259,8 @@ impl<'p> CoreEngine<'p> {
     }
 }
 
-impl<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool>
-    CoreEngine<'p, DATA, EDITS, ROUTES>
+impl<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+    CoreEngine<'p, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
 {
@@ -282,7 +283,7 @@ where
             None
         };
         let links = Links { routes, ..links };
-        let admission = links.admit_selected::<DATA>(plan)?;
+        let admission = links.admit_linked::<DATA, SELECT>(plan)?;
         admission.require_supported()?;
         // The location table refuses a routes table it cannot open, as the current engine's
         // constructor does; a product without a router links neither.
@@ -431,8 +432,8 @@ fn body_font(v: Viewport) -> Option<BodyFont> {
     BodyFont::from_points(v.font)
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> Engine
-    for CoreEngine<'_, DATA, EDITS, ROUTES>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8> Engine
+    for CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
 {
@@ -645,8 +646,14 @@ where
             .expect("kernel font column");
         inputs.measure = Some(self.measure.clone());
         inputs.body = self.body;
-        let opened =
-            boot_product::<DATA>(self.plan, inputs, self.viewport, &canonical, 0., self.links);
+        let opened = boot_linked::<DATA, SELECT>(
+            self.plan,
+            inputs,
+            self.viewport,
+            &canonical,
+            0.,
+            self.links,
+        );
         let session = opened.map_err(|detail| {
             let cause = Cause::Open(canonical.clone());
             self.record(cause, Verdict::CommitRefused, Vec::new());
@@ -661,7 +668,8 @@ where
         })?;
         // A launch the table spells is installed; one it refuses is refused before the
         // session is, so a host is never told a URL the table did not give.
-        let Some((canonical, entries)) = routing::projection::<DATA, ROUTES>(self.plan, &session)
+        let Some((canonical, entries)) =
+            routing::projection::<DATA, ROUTES, SELECT>(self.plan, &session)
         else {
             self.record(
                 Cause::Open(canonical.clone()),
@@ -714,8 +722,8 @@ where
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> Deadlines
-    for CoreEngine<'_, DATA, EDITS, ROUTES>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8> Deadlines
+    for CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
 {
@@ -741,7 +749,8 @@ where
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> CoreEngine<'_, DATA, EDITS, ROUTES>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+    CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
 {
@@ -919,7 +928,8 @@ where
 }
 
 #[cfg(test)]
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> CoreEngine<'_, DATA, EDITS, ROUTES>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+    CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
 {

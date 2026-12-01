@@ -122,7 +122,7 @@ struct State<C> {
 }
 
 impl<C> State<C> {
-    fn posted(&self) -> bool {
+    fn occupied(&self) -> bool {
         let waiting = |slot: &Slot<C>| matches!(slot, Slot::Posted(_));
         waiting(&self.open) || waiting(&self.edit) || self.read.is_some()
     }
@@ -344,7 +344,7 @@ impl<C> Inbox<C> {
     /// the worker is dropped.
     fn take<D: StoreDirectory>(&self, wait: Wait, writer: &mut Writer<'_, D, C>) -> bool {
         let mut state = self.lock();
-        let idle = |s: &mut State<C>| !s.posted() && !s.stop;
+        let idle = |s: &mut State<C>| !s.occupied() && !s.stop;
         state = match wait {
             Wait::No => state,
             Wait::Post => {

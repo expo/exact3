@@ -60,7 +60,14 @@ impl Navigation {
         let facts = fact::of(&node, site.press, false, None);
         self.0
             .visit(host, facts, node.node_type == NodeType::ScrollView)
-            .map_err(|e| format!("{e:?}"))
+            .map_err(|e| match props.str(PropId::NavigationBar) {
+                Some(mode)
+                    if exact_core::scene_delta::Properties::navigation_mode(mode).is_err() =>
+                {
+                    format!("navigationBar `{mode}` is unknown; use auto, none or transparent")
+                }
+                _ => format!("{e:?}"),
+            })
     }
     pub fn publish(self, sides: &mut Sides, pushed: &BTreeSet<u64>) -> Result<(), String> {
         let nodes = self.0.resolve()?;
@@ -91,6 +98,80 @@ impl Navigation {
         Ok(())
     }
 }
+/// Native dialog rows depend on the whole subtree, including text changed by an edit.
+pub(super) fn needs_dialogs(plan: &exact_plan::Plan) -> bool {
+    plan.bindings
+        .iter()
+        .filter(|b| b.kind == exact_plan::BindingKind::Prop)
+        .any(|b| {
+            b.id == PropId::AccessibilityRole as u16 && {
+                let mut alert = false;
+                let closed =
+                    exact_core_plan::closed_words(plan, &b, |word| alert |= word == "alertdialog");
+                alert || !closed
+            }
+        })
+}
+
+type Dialogs = std::collections::BTreeMap<u32, Option<String>>;
+
+pub(super) fn dialog(host: &HostRow, dialogs: &mut Dialogs) -> Result<(), String> {
+    let properties = &host.row.properties;
+    let alert = properties
+        .string(StringProperty::RoleTokens)
+        .is_some_and(|s| s == "alertdialog");
+    if alert {
+        let label = properties
+            .owned(StringProperty::Label)
+            .map_err(|e| format!("{e:?}"))?;
+        dialogs.insert(host.node, label);
+    }
+    Ok(())
+}
+
+pub(super) fn dialog_parts(tables: &mut exact_scene::Tables, dialogs: &Dialogs) {
+    use exact_scene::{Dialog, DialogPart};
+    let items: std::collections::BTreeMap<_, _> =
+        tables.items.iter().map(|i| (i.node.node, i)).collect();
+    for (&node, label) in dialogs {
+        let mut lines = Vec::new();
+        let mut stack: Vec<_> = items[&node].children.iter().copied().rev().collect();
+        while let Some(child) = stack.pop() {
+            if dialogs.contains_key(&child) {
+                continue;
+            }
+            let item = items[&child];
+            if item.node.kind == Kind::Button as u32 {
+                side(&mut tables.sides, DialogPart::new(child, node, 4, 0));
+                continue;
+            }
+            if item.node.kind == Kind::Text as u32 {
+                if let Some((_, text)) = tables
+                    .sides
+                    .texts
+                    .get(&u64::from(child))
+                    .filter(|(_, s)| !s.is_empty())
+                {
+                    let part = if label.is_none() && lines.is_empty() {
+                        1
+                    } else {
+                        2
+                    };
+                    lines.push(text.clone());
+                    side(&mut tables.sides, DialogPart::new(child, node, part, 0));
+                }
+            }
+            stack.extend(item.children.iter().copied().rev());
+        }
+        let (title, _) = exact_kernel::confirmation::alert_text(label.as_deref(), &lines);
+        insert(
+            &mut tables.sides,
+            Dialog::new(node, 0, 0, 1),
+            title.unwrap_or_default(),
+        );
+    }
+}
+
 pub(super) fn field(
     sides: &mut Sides,
     node: u32,

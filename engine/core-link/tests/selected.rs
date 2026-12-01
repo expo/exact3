@@ -37,7 +37,7 @@ fn selected_bodies_boot_and_refuse_a_foreign_body() {
     )
     .err()
     .unwrap()
-    .contains("unlinked Contract body"));
+    .contains("evaluator.body-unlinked"));
 }
 
 #[test]
@@ -51,10 +51,9 @@ fn unselected_data_refuses_a_plan_with_sources_before_boot() {
         0.,
         include!("fixtures/body.expr").in_column(exact_core_plan::StyleColumn::Web),
     );
-    assert_eq!(
-        result.err().as_deref(),
-        Some("select sources in the product's generated links")
-    );
+    assert!(result
+        .err()
+        .is_some_and(|e| e.contains("resources.unlinked")));
 }
 
 #[test]
@@ -104,7 +103,7 @@ fn an_alias_and_a_literal_absent_from_the_links_are_refused() {
         )
         .err()
         .unwrap();
-        assert!(refused.contains("unlinked Contract body"), "{refused}");
+        assert!(refused.contains("evaluator.body-unlinked"), "{refused}");
     }
 }
 
@@ -429,7 +428,7 @@ fn an_incompatible_data_link_refuses_a_send_before_the_action_can_run() {
     let queued = include_str!("fixtures/products/queued.contract");
     for (source, link, key) in [
         (plain, exact_core_plan::READS, "send.unlinked"),
-        (plain, exact_core_plan::HTTP_SENDS, "send.unlinked"),
+        (plain, exact_core_plan::HTTP_SENDS, "send.call-unlinked"),
         (
             queued,
             exact_core_plan::HTTP_SENDS,

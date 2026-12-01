@@ -48,8 +48,8 @@ fn admitted(source: &str, form: Form) -> Result<Realm, String> {
                     Form::Omitting(omit) => graph.omit = omit,
                     _ => continue,
                 }
-                graph.forward();
-                graph.remove_dead(f.reg_count as usize);
+                graph.forward(true);
+                graph.remove_dead(f.reg_count as usize, true);
                 if matches!(form, Form::Omitting(_)) {
                     graph.thread();
                 }
@@ -381,7 +381,7 @@ fn a_window_argument_can_overwrite_only_a_value_dead_on_both_exits() {
             handler_pc: catch,
             catch_reg: 5,
         });
-        super::simplify(&mut body, &mut Vec::new(), 1);
+        super::simplify(&mut body, &mut Vec::new(), 1, 11);
         let graph = Graph::decode(&body);
         let copies = graph
             .sites
@@ -394,4 +394,379 @@ fn a_window_argument_can_overwrite_only_a_value_dead_on_both_exits() {
             "read in handler {read_after_throw}"
         );
     }
+}
+
+/// A call can read a consecutive pair in the entry window. The argument
+/// values must still be snapshots when evaluating a later argument writes
+/// their source, throws, invokes user code or suspends.
+#[test]
+fn arguments_stay_in_order_when_the_call_reads_their_sources() {
+    let source = r#"
+function pair(a,b) { return 10*a+b; }
+function direct(x,y) { return pair(x,y); }
+function* suspended(x) { return pair(x, yield (x=8)); }
+export function step() {
+    let x=2, log="";
+    const obj={get m(){ log+="g"; return pair; }};
+    const v={valueOf(){log+="v"; return 3;}};
+    const ok=obj.m(x, (x=+v));
+    try { obj.m(x, (()=>{ log+="t"; throw 1; })()); } catch(e) {log+="c";}
+    const g=suspended(4), first=g.next(), last=g.next(6);
+    return [direct(1,7),ok,log,first.value,last.value].join("/");
+}"#;
+    let module = exact_js_syntax::parse(source, Mode::Module, &Default::default()).unwrap();
+    let moves = |a: exact_js_vm_api::bytecode::BytecodeArtifact| {
+        a.functions
+            .iter()
+            .map(|f| {
+                Graph::decode(f)
+                    .sites
+                    .iter()
+                    .filter(|s| matches!(s, Site::Charged(i) if i.op == super::Op::Move))
+                    .count()
+            })
+            .sum::<usize>()
+    };
+    let before = moves(crate::compile_artifact_for_schedule_11(&module).unwrap());
+    let after = moves(compile_artifact(&module).unwrap());
+    assert!(after < before, "{after} moves, previously {before}");
+    let mut r = realm(source, Form::Current);
+    assert_eq!(turn(&mut r, 0), "17/23/gvgtc/8/46");
+}
+
+#[test]
+fn a_redirected_definition_cannot_cross_a_write_to_its_destination() {
+    use super::{Body, Op};
+    let read = |clobber: bool, seed: bool| {
+        let mut body = Body::new("step", 3);
+        body.emit(Op::LoadInt, &[if seed { 1 } else { 2 }, 18]);
+        if clobber {
+            body.emit(Op::LoadInt, &[1, 7]);
+            body.emit(Op::StoreGlobal, &[0, 1]);
+        }
+        if !seed {
+            body.emit(Op::Move, &[1, 2]);
+        }
+        body.emit(Op::Return, &[1]);
+        let mut graph = Graph::decode(&body);
+        // Only register 1 is live after the copy.
+        let mut live = vec![0; graph.sites.len() + 1];
+        live[graph.sites.len() - 1] = 2;
+        let changed = graph.destinations(&live, 1);
+        graph.encode(&mut body, &mut Vec::new());
+        let mut artifact = bytecode::BytecodeArtifact::new(vec![body]);
+        artifact.globals = 1;
+        let code = Realm::verify_bytecode(&artifact.encode()).unwrap();
+        let mut realm = Realm::new(Default::default(), Default::default());
+        realm.load(code).unwrap();
+        let result = realm.start_call("step", &[], &[], &Shape::Number, &mut Quiet);
+        (changed, result)
+    };
+    let answer = |n| CallOutcome::Settled(Ok(Value::Number(n)));
+    assert_eq!(read(false, false), (true, answer(18.)));
+    assert_eq!(read(true, false), (false, answer(18.)));
+    assert_eq!(read(true, true).1, answer(7.));
+}
+
+#[test]
+fn a_closure_inherits_only_initializations_that_reach_its_creation() {
+    let source = r#"
+export function step() {
+    let value = 2;
+    const good = () => () => ++value;
+    const read = () => late;
+    let caught = false;
+    try { read(); } catch (e) { caught = e instanceof ReferenceError; }
+    let late = 9;
+    return [good()(), read(), caught].join("/");
+}"#;
+    let module = exact_js_syntax::parse(source, Mode::Module, &Default::default()).unwrap();
+    let mut artifact = compile_artifact(&module).unwrap();
+    let count = |a: &bytecode::BytecodeArtifact| {
+        a.functions
+            .iter()
+            .map(|f| {
+                Graph::decode(f)
+                    .sites
+                    .iter()
+                    .filter(|s| matches!(s, Site::Charged(i) if i.op == super::Op::CheckBinding))
+                    .count()
+            })
+            .sum::<usize>()
+    };
+    let old = crate::compile_artifact_for_schedule_11(&module).unwrap();
+    assert!(
+        count(&artifact) < count(&old),
+        "{} checks, previously {}",
+        count(&artifact),
+        count(&old)
+    );
+    let run = |a: &bytecode::BytecodeArtifact| {
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.load(Realm::verify_bytecode(&a.encode()).unwrap())
+            .unwrap();
+        turn(&mut r, 0)
+    };
+    assert_eq!(run(&artifact), "3/9/true");
+    for f in &mut artifact.functions {
+        let mut graph = Graph::decode(f);
+        for site in &mut graph.sites {
+            if matches!(site, Site::Charged(i) if i.op == super::Op::CheckBinding) {
+                *site = Site::Bypass;
+            }
+        }
+        graph.encode(f, &mut Vec::new());
+    }
+    assert_eq!(run(&artifact), "3/9/false");
+}
+
+#[test]
+fn undefined_at_a_join_requires_every_incoming_path() {
+    use super::{Body, Op};
+    let read = |write: bool, seed: bool| {
+        let mut f = Body::new("step", 3);
+        f.emit(Op::LoadUndef, &[1]);
+        let branch = f.emit_wide(Op::JumpIfTrue, &[0, 0]) as usize;
+        if write {
+            f.emit(Op::LoadInt, &[1, 23]);
+        }
+        let join = f.emit(Op::LoadUndef, &[1]);
+        f.code[branch + 6..branch + 10].copy_from_slice(&join.to_le_bytes());
+        f.emit(Op::LoadUndef, &[2]);
+        f.emit(Op::StrictEq, &[0, 1, 2]);
+        f.emit(Op::Return, &[0]);
+        let mut g = Graph::decode(&f);
+        if seed {
+            g.sites[3] = Site::Bypass;
+        }
+        g.undefined(3);
+        let redundant = matches!(g.sites[if write { 3 } else { 2 }], Site::Bypass);
+        g.encode(&mut f, &mut Vec::new());
+        let a = bytecode::BytecodeArtifact::new(vec![f]);
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.load(Realm::verify_bytecode(&a.encode()).unwrap())
+            .unwrap();
+        let value = r.start_call(
+            "step",
+            &[Value::Bool(false), Value::Number(12.), Value::Number(34.)],
+            &[Shape::Bool, Shape::Number, Shape::Number],
+            &Shape::Bool,
+            &mut Quiet,
+        );
+        (redundant, value)
+    };
+    let answer = |b| CallOutcome::Settled(Ok(Value::Bool(b)));
+    assert_eq!(read(false, false), (true, answer(true)));
+    assert_eq!(read(true, false), (false, answer(true)));
+    assert_eq!(read(true, true), (true, answer(false)));
+}
+
+fn check_seeded_turns(source: &str, actions: &[u32], expected: &[&str], _seed: crate::Seeds) {
+    let check = |r: &mut Realm| {
+        let answers = turns(r, actions);
+        if answers == expected {
+            Ok(())
+        } else {
+            Err(answers)
+        }
+    };
+    check(&mut realm(source, Form::Current)).expect("ordinary compiler");
+    #[cfg(debug_assertions)]
+    {
+        let mut seeded = crate::temporaries_tests::realm(source, _seed);
+        let answers = check(&mut seeded).expect_err("the law must refuse the compiler defect");
+        eprintln!("expected {expected:?}, seeded compiler answered {answers:?}");
+    }
+}
+
+#[test]
+fn the_bottom_test_runs_before_entry_and_after_update_or_continue() {
+    let source = r#"
+export function step(n) {
+    let log="", i=0;
+    const stop={get n(){ log+="g"; return {valueOf(){log+="v"; return n;}}; }};
+    for(;i<stop.n;i++) { try {log+=i; continue;} finally {log+="f";} }
+    do {log+="d";} while(false);
+    const iter={ [Symbol.iterator](){log+="I"; return this;},
+        next(){log+="N"; return {value:1,done:false};}, return(){log+="R"; return {}; } };
+    for(const x of iter) { log+=x; break; }
+    for(const k in {a:1,b:2}) log+=k;
+    return log;
+}"#;
+    check_seeded_turns(
+        source,
+        &[0, 2],
+        &["gvdIN1Rab", "gv0fgv1fgvdIN1Rab"],
+        crate::Seeds {
+            skip_entry_test: true,
+            ..Default::default()
+        },
+    );
+}
+
+#[test]
+fn only_primitive_literals_leave_a_loop() {
+    let source = r#"
+export function step(n) {
+    let reads=0, conversions=0, s=0;
+    const o={get bound(){ reads++; return {valueOf(){ conversions++; return n; }}; }};
+    for(let i=0;i<o.bound;i++) { s+=i*3; if ((i & 7) === 7 || o.bound === false || o === null) break; }
+    return [s,reads,conversions].join("/");
+}"#;
+    let module = exact_js_syntax::parse(source, Mode::Module, &Default::default()).unwrap();
+    let a = compile_artifact(&module).unwrap();
+    let loop_loads = |a: &bytecode::BytecodeArtifact| {
+        a.functions
+            .iter()
+            .find_map(|f| {
+                let g = Graph::decode(f);
+                let mut range = g.sites.iter().enumerate().find_map(|(pc, site)| {
+                    let Site::Charged(i) = site else { return None };
+                    match i.normal() {
+                        super::Normal::Test(to) | super::Normal::Jump(to) if to < pc => {
+                            Some(to..pc)
+                        }
+                        _ => None,
+                    }
+                })?;
+                Some(range.any(|pc| {
+                    let Site::Charged(i) = g.sites[pc] else {
+                        return false;
+                    };
+                    match i.op {
+                        super::Op::LoadInt => [1, 3, 7].contains(&i.args[1]),
+                        super::Op::LoadBool | super::Op::LoadNull => true,
+                        _ => false,
+                    }
+                }))
+            })
+            .expect("counted loop")
+    };
+    assert!(loop_loads(
+        &crate::compile_artifact_for_schedule_11(&module).unwrap()
+    ));
+    assert!(!loop_loads(&a));
+    check_seeded_turns(
+        source,
+        &[3],
+        &["9/7/4"],
+        crate::Seeds {
+            hoist_loop_test: true,
+            ..Default::default()
+        },
+    );
+}
+
+#[test]
+fn a_single_call_argument_can_use_its_entry_register() {
+    use super::{Body, Op};
+    let mut f = Body::new("caller", 6);
+    f.emit(Op::Move, &[3, 1]);
+    f.emit(Op::CallMethod, &[5, 0, 4, 3, 1]);
+    f.emit(Op::Return, &[5]);
+    let in_place = |single_arguments| {
+        let mut g = Graph::decode(&f);
+        g.remove_dead(6, single_arguments);
+        matches!(g.sites[0], Site::Bypass)
+            && matches!(g.sites[1], Site::Charged(i) if i.args[3] == 1)
+    };
+    assert!(in_place(true));
+    assert!(
+        !in_place(false),
+        "pinning the independent span keeps its copy"
+    );
+    let source = r#"
+export function step(a) {
+    const obj={m(v){return v;}};
+    const first=obj.m(a);
+    function read(x=y,y=7){return x;}
+    try {read(undefined,9);} catch(e){return [first,e instanceof ReferenceError].join("/");}
+    return "unchecked";
+}"#;
+    assert_eq!(turn(&mut realm(source, Form::Current), 4), "4/true");
+}
+
+#[test]
+fn parameter_defaults_keep_the_dead_zone_and_simple_parameters_keep_their_values() {
+    let source = r#"
+export function step(n) {
+    function simple(x,y) { const g=()=>x; y++; return [g(),y,arguments[1]]; }
+    function defaults(x=()=>y,y=x()){return y;}
+    let caught=false;
+    try { defaults(); } catch(e) { caught=e instanceof ReferenceError; }
+    function mixed(x=y,y) { return x; }
+    let later=false;
+    try { mixed(undefined,9); } catch(e) { later=e instanceof ReferenceError; }
+    return [simple(3,n), caught, later].join("/");
+}"#;
+    check_seeded_turns(
+        source,
+        &[4],
+        &["3,5,4/true/true"],
+        crate::Seeds {
+            in_place_defaults: true,
+            ..Default::default()
+        },
+    );
+}
+
+#[test]
+fn forwarding_an_argument_refuses_a_later_version_of_its_source() {
+    use super::{Body, Op};
+    let read = |seed| {
+        let mut caller = Body::new("step", 6);
+        caller.emit(Op::NewClosure, &[2, 1, 0, 0]);
+        caller.emit(Op::Move, &[3, 0]);
+        caller.emit(Op::LoadInt, &[0, 9]);
+        caller.emit(Op::LoadUndef, &[4]);
+        caller.emit(Op::CallMethod, &[5, 2, 4, 3, 1]);
+        caller.emit(Op::Return, &[5]);
+        let mut graph = Graph::decode(&caller);
+        graph.forward(true);
+        if seed {
+            let Site::Charged(call) = &mut graph.sites[4] else {
+                unreachable!()
+            };
+            call.args[3] = 0;
+        }
+        graph.encode(&mut caller, &mut Vec::new());
+        let mut callee = Body::new("", 2);
+        callee.emit(Op::Return, &[1]);
+        let a = bytecode::BytecodeArtifact::new(vec![caller, callee]);
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.load(Realm::verify_bytecode(&a.encode()).unwrap())
+            .unwrap();
+        r.start_call(
+            "step",
+            &[Value::Number(3.)],
+            &[Shape::Number],
+            &Shape::Number,
+            &mut Quiet,
+        )
+    };
+    assert_eq!(read(false), CallOutcome::Settled(Ok(Value::Number(3.))));
+    assert_eq!(read(true), CallOutcome::Settled(Ok(Value::Number(9.))));
+}
+
+#[test]
+fn coalescing_keeps_an_independent_receiver_apart_from_the_argument() {
+    use super::{Body, Op};
+    let mut f = Body::new("caller", 6);
+    f.emit(Op::Move, &[4, 1]);
+    f.emit(Op::CallMethod, &[5, 2, 0, 4, 1]);
+    f.emit(Op::Return, &[1]);
+    let mut graph = Graph::decode(&f);
+    graph.remove_dead(6, true);
+    assert!(matches!(graph.sites[1], Site::Charged(i) if !i.lends_window()));
+}
+
+#[test]
+fn packing_keeps_an_independent_receiver_apart_from_the_argument() {
+    use super::{Body, Op};
+    let mut f = Body::new("caller", 5);
+    f.emit(Op::CallMethod, &[4, 4, 0, 3, 1]);
+    f.emit(Op::Return, &[3]);
+    let mut graph = Graph::decode(&f);
+    graph.pack(5, 1, true);
+    assert!(matches!(graph.sites[0], Site::Charged(i) if !i.lends_window()));
 }

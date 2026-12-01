@@ -10,17 +10,28 @@ pub(crate) struct Mounted {
     pub(crate) paint: Option<crate::paint::PaintRows>,
     pub(crate) values: Option<Box<dyn exact_core::style_ir::literal::Baked>>,
 }
-impl Mounted {
-    pub(crate) fn prepare(p: &Plan, links: Links, stateful: bool) -> Option<Box<Self>> {
-        let unit = links.styles?;
-        let paint = unit.paint.and_then(|paint| (paint.prepare)(p, unit.parse));
-        let values = if stateful {
-            unit.baked.and_then(|prepare| prepare(p, links))
-        } else {
-            None
-        };
-        (paint.is_some() || values.is_some()).then(|| Box::new(Self { paint, values }))
+pub(crate) trait Operands {
+    fn paint(&self) -> Option<&crate::paint::PaintRows>;
+    fn values(&self) -> Option<&dyn exact_core::style_ir::literal::Baked>;
+}
+impl Operands for Mounted {
+    fn paint(&self) -> Option<&crate::paint::PaintRows> {
+        self.paint.as_ref()
     }
+    fn values(&self) -> Option<&dyn exact_core::style_ir::literal::Baked> {
+        self.values.as_deref()
+    }
+}
+#[inline(never)]
+pub(crate) fn mount_operands(p: &Plan, links: Links, stateful: bool) -> Option<Box<dyn Operands>> {
+    let unit = links.styles?;
+    let paint = unit.paint.and_then(|paint| (paint.prepare)(p, unit.parse));
+    let values = if stateful {
+        unit.baked.and_then(|prepare| prepare(p, links))
+    } else {
+        None
+    };
+    (paint.is_some() || values.is_some()).then(|| Box::new(Mounted { paint, values }) as _)
 }
 
 pub type Prepare = fn(&Plan, Links) -> Option<Box<dyn exact_core::style_ir::literal::Baked>>;

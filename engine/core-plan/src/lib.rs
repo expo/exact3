@@ -9,12 +9,13 @@ pub use catalog::CATALOGUE;
 pub use catalog::IMAGE_NODES;
 pub mod baked;
 mod code;
+pub use code::closed_words;
 mod computed;
 pub mod paint;
 mod paint_field;
 pub use computed::{
-    bind_border, bind_painted_style, bind_style, display_forms, forms, literal_value, BoundStyle,
-    Declaration, StyleLink, StyleUnit,
+    bind_border, bind_painted_style, bind_style, display_forms, forms, literal_value, solvers,
+    BoundStyle, Declaration, StyleLink, StyleUnit, SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -27,22 +28,24 @@ mod panels;
 mod regions;
 mod sites;
 mod state;
+pub use exact_core::layout_seam::read_border;
 pub use exact_kernel::style::metrics::Column as StyleColumn;
 pub use sites::{button_box, needs_clips, Site};
 pub use state::{
-    boot_product, boot_selected, direct, needs_session, ActionError, Session, MAX_CLOCK,
+    boot_linked, boot_product, boot_selected, direct, needs_session, ActionError, Session,
+    MAX_CLOCK,
 };
 /// The source book and optional current-time scheduler named by a generated product.
 pub struct SourceLinks {
     lower: exact_core_data::DataLink,
     sends: bool,
     calls: bool,
-    schedule: Option<&'static state::scheduled::Schedule>,
+    schedule: bool,
 }
 
 impl SourceLinks {
-    pub fn has_schedule(&self) -> bool {
-        self.schedule.is_some()
+    pub const fn has_schedule(&self) -> bool {
+        self.schedule
     }
 }
 
@@ -50,33 +53,45 @@ pub const READS: &SourceLinks = &SourceLinks {
     lower: exact_core_data::READS,
     sends: false,
     calls: false,
-    schedule: None,
+    schedule: false,
 };
 pub const CALL_SENDS: &SourceLinks = &SourceLinks {
     lower: exact_core_data::SOURCES,
     sends: true,
     calls: true,
-    schedule: None,
+    schedule: false,
 };
 pub const HTTP_SENDS: &SourceLinks = &SourceLinks {
     lower: exact_core_data::HTTP_SENDS,
     sends: true,
     calls: false,
-    schedule: None,
+    schedule: false,
 };
 pub const SOURCES: &SourceLinks = &SourceLinks {
-    schedule: Some(state::scheduled::SCHEDULE),
+    schedule: true,
     ..*CALL_SENDS
 };
 pub const SCHEDULED_HTTP_SENDS: &SourceLinks = &SourceLinks {
-    schedule: Some(state::scheduled::SCHEDULE),
+    schedule: true,
     ..*HTTP_SENDS
 };
 
+/// Capabilities of generated entries that share the same selection bits.
+#[derive(Clone, Copy)]
+pub struct Product {
+    pub flex: bool,
+    pub grid: bool,
+    pub buttons: bool,
+    pub bound_edges: &'static [u16],
+}
+
 #[derive(Clone, Copy)]
 pub struct Links {
+    pub product: Option<&'static Product>,
     /// The host may name a metric column distinct from its typography column.
     pub style_column: Option<StyleColumn>,
+    /// The plan sets a property whose words select layout, publication or secure input.
+    pub property_words: bool,
     pub body: BodyLink,
     /// The session's layout driver over the solvers of LLP 1186: present exactly when the
     /// plan has a node or a region, and built from the solvers the plan's boxes use.
@@ -100,14 +115,15 @@ pub struct Links {
 }
 mod columns;
 /// A repeated row's or an arm's field, published on its node.
-pub type Repeated = fn(
-    exact_core::scene_delta::Field,
-    &mut exact_core::Turn<'_>,
-    exact_core::SlotId,
-    Option<&exact_plan::Value>,
-) -> Result<(), exact_core::CoreFault>;
+pub type Repeated<'a> = dyn Fn(
+        exact_core::scene_delta::Field,
+        &mut exact_core::Turn<'_>,
+        exact_core::SlotId,
+        Option<&exact_plan::Value>,
+    ) -> Result<(), exact_core::CoreFault>
+    + 'a;
 use columns::rule_of;
-pub use columns::{carried_kind, needs_columns, repeated_through, ColumnLink, COLUMNS};
+pub use columns::{carried_kind, needs_columns, ColumnLink, COLUMNS};
 /// A theme's fixed colour entry by name; a product whose plan has no theme names none.
 #[derive(Clone, Copy)]
 pub struct ThemeLink {
@@ -287,7 +303,69 @@ pub const KEYED_REGIONS: RegionLinks = RegionLinks {
     ..REGIONS
 };
 
+/// Bits of the generated product's entry, shared by admission, mount and settlement.
+pub const CARRIED: u8 = 1;
+pub const SCHEDULED: u8 = 2;
+pub const STATEFUL: u8 = 4;
+
+pub const STYLED: u8 = 8;
+pub const BOUND_STYLE: u8 = 16;
+pub const MOUNTED_STYLE: u8 = 32;
+pub const BORDERS: u8 = 64;
+pub const PROPERTY_WORDS: u8 = 128;
+
+fn word_property(b: &exact_plan::BindingsRow) -> bool {
+    use exact_kernel::PropId;
+    b.kind == BindingKind::Prop
+        && (b.id == PropId::AccessibilityRole as u16
+            || b.id == PropId::SemanticTag as u16
+            || b.id == PropId::Type as u16
+            || cfg!(exact_native) && b.id == PropId::NavigationBar as u16)
+}
+pub fn needs_property_words(p: &Plan) -> bool {
+    p.bindings.iter().any(|b| word_property(&b))
+}
+
 impl Links {
+    pub const fn selection(&self) -> u8 {
+        (match self.styles {
+            None => 0,
+            Some(s) => {
+                STYLED
+                    | (if s.bind.is_some() || matches!(s.paint, Some(p) if p.bind.is_some()) {
+                        BOUND_STYLE
+                    } else {
+                        0
+                    })
+                    | (if s.baked.is_some() || s.paint.is_some() {
+                        MOUNTED_STYLE
+                    } else {
+                        0
+                    })
+                    | (if s.borders.is_some() { BORDERS } else { 0 })
+            }
+        }) | (if self.run.is_some() { STATEFUL } else { 0 })
+            | (if self.columns.is_some() { CARRIED } else { 0 })
+            | (if self.property_words {
+                PROPERTY_WORDS
+            } else {
+                0
+            })
+            | (if matches!(self.data, Some(d) if d.schedule) {
+                SCHEDULED
+            } else {
+                0
+            })
+    }
+
+    #[inline]
+    fn selected_columns<const SELECT: u8>(&self) -> Option<&'static ColumnLink> {
+        if SELECT & CARRIED != 0 {
+            self.columns
+        } else {
+            None
+        }
+    }
     pub const fn in_column(self, column: StyleColumn) -> Self {
         Self {
             style_column: Some(column),
@@ -301,10 +379,18 @@ impl Links {
 
     /// Admission as a product with this source selection inspects it.
     pub fn admit_selected<const DATA: bool>(self, p: &Plan) -> Result<Admission, String> {
-        inspect_selected::<DATA>(p, support::lookup, &mut code::Scan::default(), self)
+        self.admit_linked::<DATA, { u8::MAX }>(p)
+    }
+
+    pub fn admit_linked<const DATA: bool, const SELECT: u8>(
+        self,
+        p: &Plan,
+    ) -> Result<Admission, String> {
+        inspect_selected::<DATA, SELECT>(p, support::lookup, &mut code::Scan::default(), self)
     }
 }
 mod support;
+mod tags;
 mod translate;
 pub use translate::mount_order;
 
@@ -343,10 +429,10 @@ fn inspect(
     scan: &mut code::Scan,
     links: Links,
 ) -> Result<Admission, String> {
-    inspect_selected::<true>(p, lookup, scan, links)
+    inspect_selected::<true, { u8::MAX }>(p, lookup, scan, links)
 }
 
-fn inspect_selected<const DATA: bool>(
+fn inspect_selected<const DATA: bool, const SELECT: u8>(
     p: &Plan,
     lookup: impl Fn(&str) -> Option<Lower>,
     scan: &mut code::Scan,
@@ -365,10 +451,10 @@ fn inspect_selected<const DATA: bool>(
             lookup(&key).is_some() || (DATA && support::MUTATION_WORK.contains(&key.as_str()));
         a.count(key, n, supported);
     };
+    if (!DATA || links.data.is_none()) && needs_data(p) {
+        mapped("resources.unlinked".into(), 1);
+    }
     if DATA {
-        if links.data.is_none() && needs_data(p) {
-            mapped("resources.unlinked".into(), 1);
-        }
         if links.fetches.is_none() && !p.fetches.is_empty() {
             mapped("fetches.unlinked".into(), 1);
         }
@@ -471,12 +557,13 @@ fn inspect_selected<const DATA: bool>(
                 if scheduled {
                     mapped("send.scheduled".into(), 1);
                 }
-                if links
-                    .data
-                    .is_none_or(|d| !d.sends || (kind == "sources" && !d.calls))
-                {
+                if links.data.is_none_or(|d| !d.sends) {
                     mapped("send.unlinked".into(), 1);
-                } else if scheduled && links.data.is_some_and(|d| d.schedule.is_none()) {
+                } else if kind == "sources" && links.data.is_some_and(|d| !d.calls) {
+                    mapped("send.call-unlinked".into(), 1);
+                } else if scheduled
+                    && (SELECT & SCHEDULED == 0 || links.data.is_some_and(|d| !d.schedule))
+                {
                     mapped("send.schedule-unlinked".into(), 1);
                 }
                 for prefix in ["send", "completion"] {
@@ -526,6 +613,9 @@ fn inspect_selected<const DATA: bool>(
     let ended = p.sequences.iter().filter(|r| r.ended.is_some()).count();
     mapped("completion.sequences.ended".into(), ended);
     if let Some(router) = p.router {
+        if links.routes.is_none() {
+            mapped("routes.unlinked".into(), 1);
+        }
         let writes = p.writes.iter().filter(|r| r.slot == router).count();
         mapped("routes.navigation-effect".into(), writes);
     }
@@ -575,9 +665,16 @@ fn inspect_selected<const DATA: bool>(
         mapped("derives.cycle".into(), 1);
     }
     if !p.regions.is_empty() {
+        if links.regions.is_some_and(|r| r.kept.is_none())
+            && p.regions
+                .iter()
+                .any(|r| r.kind == exact_plan::RegionKind::Each)
+        {
+            mapped("regions.kept-unlinked".into(), 1);
+        }
         if let Err(reason) = shape
             .ok_or("regions.unlinked")
-            .and_then(|check| check(p, styles, links.columns))
+            .and_then(|check| check(p, styles, links.selected_columns::<SELECT>()))
         {
             mapped(reason.into(), 1);
         }
@@ -589,27 +686,69 @@ fn inspect_selected<const DATA: bool>(
         if b.kind == BindingKind::Style && !b.written {
             mapped("style-binding.implied".into(), 1);
         }
-        let rule = lookup(&key).or_else(|| columns::column(&b, links.columns));
+        let rule = lookup(&key).or_else(|| columns::column(&b, links.selected_columns::<SELECT>()));
+        let style = rule.and_then(Lower::style);
+        let unlinked = if SELECT & STYLED == 0 && (b.kind == BindingKind::Style || style.is_some())
+        {
+            Some("style.unlinked")
+        } else if SELECT & BORDERS == 0 && style.is_some_and(|p| p.border_style_side().is_some()) {
+            Some("style.border-unlinked")
+        } else if SELECT & PROPERTY_WORDS == 0 && word_property(&b) {
+            Some("property-words.unlinked")
+        } else {
+            None
+        };
+        if let Some(reason) = unlinked {
+            mapped(reason.into(), 1);
+            bindings.push((key, rule, None, false));
+            continue;
+        }
         let mut constant = None;
         let mut computed_style = false;
         if let Some(rule) = rule {
             match scan.literal(p.code(b.expr)) {
                 Ok(value) => {
-                    constant = translate::binding(p, &b, rule, value, links);
-                    if matches!(constant, Some(translate::Binding::Linked(..)))
-                        && styles.and_then(|s| s.baked).is_none()
+                    constant = translate::binding::<SELECT>(p, &b, rule, value, links);
+                    let word = match value {
+                        code::Value::Str(id) => Some(p.str(id)),
+                        _ => None,
+                    };
+                    if matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::COLOR))
+                        && links.theme.is_none()
+                        && word.is_some_and(|s| p.theme.iter().any(|t| p.str(t.name) == s))
+                    {
+                        // The token takes its colour from the missing theme.
+                    } else if SELECT & STYLED != 0
+                        && links.product.is_some()
+                        && !b.written
+                        && constant.is_none()
+                        && matches!(rule, Lower::Style(_))
+                        && word.is_some_and(|name| name.starts_with("-exact-"))
+                    {
+                        mapped("style.metric-unlinked".into(), 1);
+                    } else if matches!(rule, Lower::Style(_))
+                        && ((matches!(constant, Some(translate::Binding::Linked(..)))
+                            || links.product.is_some() && constant.is_none())
+                            && styles.and_then(|s| s.baked).is_none()
+                            || SELECT & MOUNTED_STYLE == 0
+                                && !matches!(constant, Some(translate::Binding::Style(..))))
                     {
                         mapped("style-literal.unlinked".into(), 1);
-                    }
-                    if (matches!(rule, Lower::Paint(_))
+                    } else if (matches!(rule, Lower::Paint(_))
                         && !matches!(constant, Some(translate::Binding::NoLayout))
                         || matches!(rule, Lower::PlaceholderColour))
-                        && styles.and_then(|s| s.paint).is_none()
+                        && (SELECT & MOUNTED_STYLE == 0 || styles.and_then(|s| s.paint).is_none())
                     {
                         mapped("paint.unlinked".into(), 1);
-                    }
-                    if constant.is_none() {
-                        mapped(format!("value.{key}"), 1);
+                    } else if constant.is_none() {
+                        if SELECT & STYLED != 0
+                            && links.product.is_some()
+                            && b.kind == BindingKind::Style
+                        {
+                            mapped("style.value-unlinked".into(), 1);
+                        } else {
+                            mapped(format!("value.{key}"), 1);
+                        }
                     }
                 }
                 Err(code::ExpressionError::Shape) => mapped("expression.literal-shape".into(), 1),
@@ -626,14 +765,63 @@ fn inspect_selected<const DATA: bool>(
                     {
                         mapped("value.prop.href".into(), 1);
                     }
+                    if SELECT & PROPERTY_WORDS != 0
+                        && matches!(
+                            rule,
+                            Lower::Property(
+                                support::Field::Role
+                                    | support::Field::String(
+                                        exact_core::scene_delta::StringProperty::NavigationBar
+                                    )
+                            )
+                        )
+                    {
+                        let initial = state::direct(p.code(b.expr), Opcode::LoadSlot)
+                            .and_then(|id| scan.literal(p.code(p.slot(SlotsId(id)).init)).ok());
+                        if let Some(code::Value::Str(word)) = initial {
+                            if !translate::first_word(rule, p.str(word)) {
+                                mapped(format!("value.{key}"), 1);
+                            }
+                        }
+                    }
                     let paint = matches!(rule, Lower::Paint(_));
-                    computed_style = (rule.style().is_some() || paint)
+                    let edge_missing = SELECT & BOUND_STYLE != 0
+                        && links.product.is_some_and(|product| {
+                            rule.style().is_some_and(|p| {
+                                p.border_width_side().is_some() || p.border_style_side().is_some()
+                            }) && !product.bound_edges.contains(&b.id)
+                        });
+                    computed_style = !edge_missing
+                        && SELECT & BOUND_STYLE != 0
+                        && (rule.style().is_some() || paint)
                         && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
                     if !computed_style
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && exact_core_eval::supported_opcode(op)
                     {
-                        mapped("style-binding.computed".into(), 1);
+                        mapped(
+                            if matches!(rule, Lower::ControlType) {
+                                format!("value.{key}")
+                            } else if edge_missing {
+                                "style.border-binding-unlinked".into()
+                            } else if SELECT & BOUND_STYLE != 0
+                                && links.product.is_some()
+                                && (paint || rule.style().is_some())
+                            {
+                                if paint && styles.and_then(|s| s.paint?.bind).is_none() {
+                                    "paint.binding-unlinked".into()
+                                } else if !paint && styles.and_then(|s| s.bind).is_none() {
+                                    "style.binding-unlinked".into()
+                                } else if code::closed_values(p, &b, |_| Some(())).is_some() {
+                                    "style.value-unlinked".into()
+                                } else {
+                                    "style-binding.computed".into()
+                                }
+                            } else {
+                                "style-binding.computed".into()
+                            },
+                            1,
+                        );
                     }
                 }
             }
@@ -647,6 +835,18 @@ fn inspect_selected<const DATA: bool>(
         mapped("layout.container-unlinked".into(), 1);
     }
 
+    if SELECT & STYLED != 0 {
+        if let Some(product) = links.product.filter(|g| !g.flex || !g.grid) {
+            let (flex, grid) = computed::solvers(p);
+            use exact_core::layout_seam::LayoutRefusalKey::*;
+            if flex && !product.flex {
+                mapped(UnlinkedFlex.key().into(), 1);
+            }
+            if grid && !product.grid {
+                mapped(UnlinkedGrid.key().into(), 1);
+            }
+        }
+    }
     let mut boxes = Vec::with_capacity(p.nodes.len());
     let mut children = vec![0usize; p.nodes.len()];
     for n in p.nodes.iter() {
@@ -654,25 +854,14 @@ fn inspect_selected<const DATA: bool>(
             children[parent.0 as usize] += 1;
         }
     }
-    // Native controls can restart inherited text metrics and alignment. A computed
-    // declaration above one cannot use the ordinary text inheritance path.
-    let mut control_ancestors = std::collections::BTreeSet::new();
-    for (i, node) in p.nodes.iter().enumerate() {
-        if matches!(
-            catalog::name(catalog::NODES, node.node_type.into()),
-            Some("Control" | "TextInput" | "Pressable")
-        ) {
-            let mut at = Some(exact_plan::NodesId(i as u32));
-            while let Some(id) = at {
-                if !control_ancestors.insert(id.0) {
-                    break;
-                }
-                at = exact_core_regions::template::layout_parent(p, &p.node(id));
-            }
-        }
-    }
+    let control_ancestors = if SELECT & BOUND_STYLE != 0 && bindings.iter().any(|b| b.3) {
+        computed::control_ancestors(p)
+    } else {
+        Default::default()
+    };
     for (i, n) in p.nodes.iter().enumerate() {
-        if control_ancestors.contains(&(i as u32))
+        if SELECT & BOUND_STYLE != 0
+            && control_ancestors.contains(&(i as u32))
             && n.bindings.iter().any(|id| {
                 use exact_core::style_ir::StylePropId as P;
                 let (_, rule, _, computed) = &bindings[id.0 as usize];
@@ -719,9 +908,30 @@ fn inspect_selected<const DATA: bool>(
         {
             mapped("layout.covered-header".into(), 1);
         }
+        if SELECT & PROPERTY_WORDS != 0 {
+            tags::inspect(p, &n, &mut mapped);
+        }
         let key = ordinal("node", catalog::NODES, n.node_type.into());
         let text = matches!(lookup(&key), Some(Lower::Node(k)) if k.is_text());
         let name = catalog::name(catalog::NODES, n.node_type.into());
+        #[cfg(exact_native)]
+        if SELECT & PROPERTY_WORDS != 0 && name == Some("TextInput") {
+            for id in n.bindings.iter() {
+                let b = p.binding(id);
+                if b.kind == BindingKind::Prop
+                    && b.id == exact_kernel::PropId::Type as u16
+                    && direct(p.code(b.expr), Opcode::Str).is_some_and(|s| {
+                        !catalog::KEYBOARDS
+                            .iter()
+                            .any(|k| k.eq_ignore_ascii_case(p.str(exact_plan::StrId(s))))
+                    })
+                {
+                    if bindings[id.0 as usize].2.is_some() {
+                        mapped("value.prop.type".into(), 1);
+                    }
+                }
+            }
+        }
         mapped(key, 1);
         mapped("nodes.arm".into(), usize::from(n.arm.is_some()));
         mapped("nodes.surface".into(), usize::from(n.surface.is_some()));
@@ -736,15 +946,17 @@ fn inspect_selected<const DATA: bool>(
             }
         }
         // The core sizes no control mark; only a native button has its fixed face.
-        if name == Some("Control") && !sites::button(p, &n) {
+        let button = sites::button(p, &n);
+        let button_box = sites::button_box(p, &n);
+        if name == Some("Control") && !button {
             mapped("layout.control-metrics".into(), 1);
         }
         // A pressable without a destination is a button box and one with a destination
         // a link: two layouts. One whose destination is computed is either at run time,
         // and the seam fixes a node's kind when it mounts.
         if name == Some("Pressable")
-            && !sites::button_box(p, &n)
-            && sites::literal_prop(p, &n, "href").is_none()
+            && !button_box
+            && sites::literal_prop(p, &n, exact_kernel::PropId::Href).is_none()
         {
             mapped("layout.button-table-item".into(), 1);
         }
@@ -779,12 +991,15 @@ fn inspect_selected<const DATA: bool>(
                     matches!(bindings[id.0 as usize].2, Some(translate::Binding::Text(_)))
                 }),
             text,
-            button: sites::button(p, &n),
-            button_box: sites::button_box(p, &n),
+            button,
+            button_box,
             control: name == Some("Control"),
             field: name == Some("TextInput"),
             image: name == Some("Image"),
         };
+        if kind.button_box && links.product.is_some_and(|g| !g.buttons) {
+            mapped("layout.button-frame-unlinked".into(), 1);
+        }
         let declarations = n.bindings.iter().map(|id| {
             let (key, rule, literal, _) = &bindings[id.0 as usize];
             let value = match literal {
@@ -858,8 +1073,19 @@ fn inspect_selected<const DATA: bool>(
         cfg!(not(target_os = "ios")),
         |key| mapped(key.into(), 1),
     );
-    if let Some(columns) = links.columns {
+    if let Some(columns) = links.selected_columns::<SELECT>() {
         (columns.admit)(p, &mut a);
+    }
+    if (SELECT & STATEFUL == 0 || links.product.is_some()) && needs_session(p, &a.used) {
+        if SELECT & STATEFUL == 0 {
+            a.count("evaluator.unlinked".into(), 1, false);
+        } else if links.product.is_some() && a.missing.is_empty() {
+            p.each_code(&mut |row| {
+                if row.len != 0 && (links.body)(p.code(row)).is_err() {
+                    a.count("evaluator.body-unlinked".into(), 1, false);
+                }
+            });
+        }
     }
     Ok(a)
 }
@@ -928,11 +1154,14 @@ mod dynamic_style;
 /// The dynamic loader's links, for this crate's own tests.
 #[cfg(test)]
 const DYNAMIC: Links = Links {
+    product: None,
+    property_words: true,
     style_column: Some(StyleColumn::Web),
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
     run: Some(exact_core_eval::run),
     styles: Some(&StyleUnit {
+        borders: Some(exact_core::layout_seam::read_border),
         metric: Some(dynamic_style::metric),
         baked: Some(baked::prepare),
         paint: Some(&paint::BOUND),

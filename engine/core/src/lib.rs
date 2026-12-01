@@ -93,7 +93,8 @@ pub struct CoreSession {
     scene: Scene,
     scratch: TurnScratch,
     protocol: PreAdmissionReserve,
-    last_refusal: Option<usize>,
+    /// Number of outcomes through the last refusal, or zero.
+    refusal_end: usize,
     settled_records: usize,
     effects: Vec<u64>,
     timers: Vec<CapabilityRecord>,
@@ -155,10 +156,13 @@ pub(crate) enum TakeSeed {
 impl CoreSession {
     /// The host supplies a distinct issuing id for each new session, including after restart.
     pub fn new(session_id: u64) -> Self {
+        Self::with_borders(session_id, Some(layout_seam::read_border))
+    }
+    fn with_borders(session_id: u64, borders: Option<layout_seam::BorderReader>) -> Self {
         Self {
             keyed: keyed::Collections::new(session_id),
             layout: layout_seam::LayoutSeam::default(),
-            layout_links: Default::default(),
+            layout_links: layout_seam::LayoutLinks::with_borders(borders),
             demand: demand::DemandGraph::default(),
             evaluation: demand::DemandTurn::default(),
             door: CompletionDoor::new(session_id),
@@ -169,7 +173,7 @@ impl CoreSession {
             scene: Scene::default(),
             scratch: TurnScratch::default(),
             protocol: PreAdmissionReserve::default(),
-            last_refusal: None,
+            refusal_end: 0,
             settled_records: 0,
             effects: Vec::new(),
             timers: Vec::new(),
@@ -199,18 +203,25 @@ impl CoreSession {
         self.protocol.records()
     }
     pub fn status(&self) -> Option<TurnRecord> {
-        self.outcomes().get(self.last_refusal?).copied()
+        self.outcomes()
+            .get(self.refusal_end.checked_sub(1)?)
+            .copied()
     }
     /// Forget the outcome of every settled transaction but the last refusal's, which
     /// [`status`](Self::status) reports; the unsettled ones stay pending.
     pub fn forget_settled_outcomes(&mut self) {
         let settled = self.settled_records;
-        let forgotten = self.protocol.forget(settled, self.last_refusal);
+        let forgotten = self
+            .protocol
+            .forget(settled, self.refusal_end.checked_sub(1));
         self.settled_records -= forgotten;
-        self.last_refusal = self.last_refusal.map(|at| match at < settled {
-            true => 0,
-            false => at - forgotten,
-        });
+        if self.refusal_end > 0 {
+            self.refusal_end = if self.refusal_end <= settled {
+                1
+            } else {
+                self.refusal_end - forgotten
+            };
+        }
     }
     pub fn pending_status_marker(&self) -> bool {
         self.outcomes().len() != self.settled_records
@@ -461,7 +472,7 @@ impl CoreSession {
             Ok(())
         })?;
         if cause.is_some() {
-            self.last_refusal = Some(self.outcomes().len() - 1);
+            self.refusal_end = self.outcomes().len();
         }
         Ok(())
     }
@@ -540,7 +551,7 @@ impl CoreSession {
                 self.counters.settlement_row_visits += 1;
             }
             let layout = self.layout.output(id);
-            let extended = layout.and(self.layout.extended(id));
+            let extended = layout.and(self.layout.extended_with(id, self.layout_links.borders));
             #[cfg(test)]
             let extended = extended.and_then(|mut e| {
                 let seeds = &self.seeds;
@@ -570,9 +581,9 @@ impl CoreSession {
                 #[cfg(debug_assertions)]
                 &mut self.counters,
             )?;
-            reader.set(
+            let new = reader.set(
                 id.slot,
-                new.clone(),
+                new,
                 #[cfg(debug_assertions)]
                 &mut self.counters,
             )?;
@@ -722,7 +733,9 @@ impl Turn<'_> {
         self.stage(|s| {
             s.stage(Write::Property(
                 id,
-                scene_delta::PropertyWrite::Style(field, choice),
+                scene_delta::PropertyWrite::Section(alloc::boxed::Box::new(scene_delta::Choice(
+                    field, choice,
+                ))),
             ))
         })
     }
@@ -732,7 +745,7 @@ impl Turn<'_> {
     /// arm alike. Reached through the columns' link.
     pub fn unset_lines(&self, lines: &mut alloc::vec::Vec<alloc::string::String>) {
         for write in &self.session.scratch.writes {
-            if let Write::Property(_, scene_delta::PropertyWrite::Column(staged)) = write {
+            if let Write::Property(_, scene_delta::PropertyWrite::Section(staged)) = write {
                 lines.extend(staged.refused());
             }
         }
@@ -767,7 +780,7 @@ impl Turn<'_> {
             let staged = alloc::boxed::Box::new(staged);
             s.stage(Write::Property(
                 id,
-                scene_delta::PropertyWrite::Column(staged),
+                scene_delta::PropertyWrite::Section(staged),
             ))?;
             Ok(held)
         })

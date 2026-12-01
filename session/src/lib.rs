@@ -37,6 +37,9 @@ pub mod edit;
 mod handles;
 mod hosts;
 mod observed;
+mod origin;
+#[cfg(test)]
+mod origin_tests;
 mod paint_requests;
 mod state;
 pub mod test_driver;
@@ -156,6 +159,14 @@ pub trait Carries: Engine {
         reply: exact_engine_api::Reply,
         admitted: impl FnOnce(&exact_engine_api::Reply),
     ) -> Result<Verdict, Verdict>;
+    /// Deliver what the partition's writer answered since the last wake; nothing for an
+    /// engine with no origin collection.
+    fn collected(&mut self) {}
+    /// Why this engine can be neither rebuilt nor have its app's sources edited, if it
+    /// cannot: every such operation is answered with it before anything moves.
+    fn fixed(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 impl<S: Answering> Carries for Interim<S>
@@ -521,6 +532,20 @@ pub fn start_app(
     start_app_verifying(dir, app, hosts, carrying, None)
 }
 
+/// [`start_app`] with a data directory, absolute, for an app whose plan has an origin
+/// collection: the partition's writer keeps its rows there while the session runs. An app
+/// with an origin collection started with none is refused; any other app does not read it.
+pub fn start_app_with_data(
+    dir: &Path,
+    app: &Path,
+    hosts: Hosts,
+    carrying: Carrying,
+    data: Option<PathBuf>,
+) -> Result<Started, String> {
+    let calls = |plain: &Interim, _: &Path| !plain.own_app_sources().is_empty();
+    start_chosen(dir, app, (hosts, None, None, data), carrying, calls)
+}
+
 /// [`start_app`], serving `verify` with `verifier`.
 pub fn start_app_verifying(
     dir: &Path,
@@ -530,14 +555,14 @@ pub fn start_app_verifying(
     verifier: Option<Verifier>,
 ) -> Result<Started, String> {
     let calls = |plain: &Interim, _: &Path| !plain.own_app_sources().is_empty();
-    start_chosen(dir, app, (hosts, verifier, None), carrying, calls)
+    start_chosen(dir, app, (hosts, verifier, None, None), carrying, calls)
 }
 
 /// [`start_app`], building the calling engine where `calls` says.
 fn start_chosen(
     dir: &Path,
     app: &Path,
-    (hosts, verifier, faults): (Hosts, Option<Verifier>, Option<test_faults::Faults>),
+    (hosts, verifier, faults, data): Chosen,
     carrying: Carrying,
     calls: fn(&Interim, &Path) -> bool,
 ) -> Result<Started, String> {
@@ -548,8 +573,9 @@ fn start_chosen(
             .expect("an app session has an app directory");
         begun.verifier = verifier;
         begun.test_faults = faults;
-        let plain = match interim(&app) {
-            Ok(engine) => engine,
+        let plain = match origin::plain(&app) {
+            Ok(Some(engine)) => engine,
+            Ok(None) => return origin::start(begun, ready, &app, data),
             Err(e) => return ready.send(Err(e)).unwrap_or(()),
         };
         if !calls(&plain, &app) {
@@ -568,6 +594,14 @@ fn start_chosen(
         begun.run(engine, Box::new(make), Some(carried))
     })
 }
+
+/// What a session starts with besides its app: hosts, verifier, test faults, data directory.
+type Chosen = (
+    Hosts,
+    Option<Verifier>,
+    Option<test_faults::Faults>,
+    Option<PathBuf>,
+);
 
 /// What a session's thread starts with, before it has an engine.
 struct Begun {
@@ -728,6 +762,8 @@ enum Msg {
     Detach(usize),
     /// What the carrier of this generation said.
     Carried,
+    /// The partition's writer queued an answer.
+    Collected,
     /// A hosted carrier's mailbox is ready. The tag identifies this attachment.
     Hosted(Arc<str>, Arc<()>),
     CheckHostJournal(
@@ -998,6 +1034,7 @@ fn serve<E: Carries + Resolved + Provenance>(
                     carried.arm(false);
                 }
             }
+            Ok(Msg::Collected) => state.collected(),
             Ok(Msg::Hosted(name, key)) => hosts.hear(&name, &key),
             Ok(Msg::CheckHostJournal(name, index, sample, tell)) => {
                 let _ = tell.send(hosts.check_host_journal(&name, index, &sample));
@@ -1097,7 +1134,7 @@ fn serve<E: Carries + Resolved + Provenance>(
                     Ok(Op::ReopenHost { host, checkpoint }) => {
                         (hosts.reopen(&host, &checkpoint), Some(host))
                     }
-                    op => (op.and_then(|op| state.handle(op)), None),
+                    op => (op.and_then(|op| origin::handled(&mut state, op)), None),
                 };
                 ask(
                     &mut state,

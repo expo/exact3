@@ -1,4 +1,4 @@
 component App
   view
-    view href="/article" testId="link"
+    view href="/article" role="link" testId="link"
       text "article"

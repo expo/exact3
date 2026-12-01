@@ -55,6 +55,15 @@ pub trait Data: Sized {
     fn about() -> About {
         About::Plain
     }
+    /// Reads a growing list of this type, as `Vec<Self>` decodes: each item through
+    /// the one loop every list shares. A byte's list is one copy.
+    #[doc(hidden)]
+    fn decode_list(r: &mut Reader) -> Result<Vec<Self>, DecodeError> {
+        // Not `with_capacity`: a count is not trusted to size an allocation.
+        let mut out = Vec::new();
+        grown(r, &mut |r| Self::decode(r).map(|item| out.push(item)))?;
+        Ok(out)
+    }
 }
 
 /// The name a derived type's id is the hash of: the type's name, or the one
@@ -131,6 +140,72 @@ pub fn text(parts: &[&str]) -> String {
     out
 }
 
+/// Where `pattern` first begins in `text`, as `str::find` gives it. This, [`replace`]
+/// and [`replacen`] are one small body in place of the standard library's searcher,
+/// which a delivery would link only for the text it assembles (a shader's).
+pub fn find(text: &str, pattern: &str) -> Option<usize> {
+    let (bytes, pattern) = (text.as_bytes(), pattern.as_bytes());
+    let last = bytes.len().checked_sub(pattern.len())?;
+    let Some((&first, rest)) = pattern.split_first() else {
+        return Some(0);
+    };
+    // A match of whole characters begins and ends on a character's boundary. The
+    // first byte is compared alone, so most places cost one comparison.
+    (0..=last).find(|&at| bytes[at] == first && bytes[at + 1..].starts_with(rest))
+}
+
+/// `text` with each `from` replaced by `to`, left to right, as `str::replace` gives
+/// it: an empty `from` is found at each character's boundary, the ends included.
+pub fn replace(text: &str, from: &str, to: &str) -> String {
+    replacen(text, from, to, usize::MAX)
+}
+
+/// `text` with the first `count` of `from` replaced by `to`, as `str::replacen`
+/// gives it, an empty `from` as [`replace`] finds it.
+pub fn replacen(text: &str, from: &str, to: &str, count: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut kept, mut next) = (0, 0);
+    for _ in 0..count {
+        let Some(at) = find(&text[next..], from).map(|at| next + at) else {
+            break;
+        };
+        out.push_str(&text[kept..at]);
+        out.push_str(to);
+        kept = at + from.len();
+        // The next match begins after this one; after an empty one, a character on.
+        next = kept + usize::from(from.is_empty());
+        while next < text.len() && !text.is_char_boundary(next) {
+            next += 1;
+        }
+        if next > text.len() {
+            break;
+        }
+    }
+    out.push_str(&text[kept..]);
+    out
+}
+
+/// [`replace`] as a method of text, so a chain of replacements reads as one.
+pub trait Replaced {
+    fn replaced(&self, from: &str, to: &str) -> String;
+}
+
+impl Replaced for str {
+    #[inline]
+    fn replaced(&self, from: &str, to: &str) -> String {
+        replace(self, from, to)
+    }
+}
+
+/// `n` in decimal, as `n.to_string()` writes it: [`decimal`] with a sign.
+pub fn signed(n: i64) -> String {
+    let digits = decimal(n.unsigned_abs());
+    match n < 0 {
+        true => text(&["-", &digits]),
+        false => digits,
+    }
+}
+
 /// Digits as text: they are ASCII, so every byte is a character.
 fn ascii(digits: &[u8]) -> String {
     String::from(core::str::from_utf8(digits).unwrap_or_default())
@@ -167,7 +242,7 @@ pub trait NotCopy {
 impl<T> NotCopy for IsCopy<T> {}
 
 macro_rules! leaf {
-    ($($ty:ty: $put:ident, $shape:ident;)*) => {$(
+    ($($ty:ty: $put:ident, $shape:ident $({ $($more:tt)* })?;)*) => {$(
         impl Data for $ty {
             #[inline]
             fn encode(&self, w: &mut Writer) {
@@ -183,6 +258,7 @@ macro_rules! leaf {
             fn skip(r: &mut Reader) -> Result<(), DecodeError> {
                 r.pass(std::mem::size_of::<$ty>(), Shape::$shape == Shape::Bool)
             }
+            $($($more)*)?
         }
         impl SavedField for $ty {
             const INLINE: bool = true;
@@ -192,7 +268,13 @@ macro_rules! leaf {
 
 leaf! {
     bool: bool, Bool;
-    u8: u8, U8;
+    u8: u8, U8 {
+        // `count` bounds the count by the bytes that remain, each item one of them.
+        fn decode_list(r: &mut Reader) -> Result<Vec<u8>, DecodeError> {
+            let n = r.count()?;
+            r.take(n).map(<[u8]>::to_vec)
+        }
+    };
     u16: u16, U16;
     u32: u32, U32;
     u64: u64, U64;
@@ -278,21 +360,7 @@ impl<T: Data> Data for Vec<T> {
         self.iter().for_each(|item| item.encode(w));
     }
     fn decode(r: &mut Reader) -> Result<Self, DecodeError> {
-        // Not `with_capacity`: a count is not trusted to size an allocation.
-        let n = r.count()?;
-        let mut out = Vec::new();
-        for _ in 0..n {
-            let at = r.position();
-            let item = T::decode(r)?;
-            if r.position() == at {
-                return Err(DecodeError::Invalid {
-                    at,
-                    what: "a growing list whose items encode to at least one byte",
-                });
-            }
-            out.push(item);
-        }
-        Ok(out)
+        T::decode_list(r)
     }
     fn shape() -> Shape {
         let item = T::shape();
@@ -306,22 +374,32 @@ impl<T: Data> Data for Vec<T> {
         Shape::Seq(Box::new(item), Cap::NONE)
     }
     fn skip(r: &mut Reader) -> Result<(), DecodeError> {
-        let n = r.count()?;
-        for _ in 0..n {
-            let at = r.position();
-            T::skip(r)?;
-            if r.position() == at {
-                return Err(DecodeError::Invalid {
-                    at,
-                    what: "a growing list whose items encode to at least one byte",
-                });
-            }
-        }
-        Ok(())
+        grown(r, &mut T::skip)
     }
     fn about() -> About {
         About::Items(T::about)
     }
+}
+
+/// Reads a growing list: its count, then each item by `item`, refusing an item that
+/// reads no byte. One body for every list's decode and skip, whatever its items.
+#[inline(never)]
+fn grown(
+    r: &mut Reader,
+    item: &mut dyn FnMut(&mut Reader) -> Result<(), DecodeError>,
+) -> Result<(), DecodeError> {
+    let n = r.count()?;
+    for _ in 0..n {
+        let at = r.position();
+        item(r)?;
+        if r.position() == at {
+            return Err(DecodeError::Invalid {
+                at,
+                what: "a growing list whose items encode to at least one byte",
+            });
+        }
+    }
+    Ok(())
 }
 
 impl<T: Data + Clone> OwnedField for Vec<T> {}

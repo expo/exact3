@@ -754,6 +754,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.land(ticket, capability.clone(), reply);
         true
     }
+    /// Deliver what the partition's writer answered, and journal the turns it caused.
+    pub fn collected(&mut self) {
+        self.engine.collected();
+        self.absorb(None);
+    }
     pub fn enable_test_work(&mut self) {
         self.test_work = Some(std::mem::take(&mut self.work));
     }

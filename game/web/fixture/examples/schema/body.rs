@@ -30,93 +30,36 @@ fn shape_with_caps(s: &Shape, caps: Option<(u32, u32)>) -> String {
         Seq(item, cap) if caps.is_some() => format!(
             "{{seq:{},max:{}}}",
             shape_with_caps(item, caps),
-            if cap.0 == u32::MAX { caps.unwrap().0 } else { cap.0 }
+            if cap.0 == u32::MAX {
+                caps.unwrap().0
+            } else {
+                cap.0
+            }
         ),
         Seq(item, _) => format!("{{seq:{}}}", shape_with_caps(item, caps)),
-        Str(cap) if caps.is_some() => format!("{{str:{}}}", if cap.0 == u32::MAX { caps.unwrap().1 } else { cap.0 }),
+        Str(cap) if caps.is_some() => format!(
+            "{{str:{}}}",
+            if cap.0 == u32::MAX {
+                caps.unwrap().1
+            } else {
+                cap.0
+            }
+        ),
         Bool | U8 | U16 | U32 | U64 | I8 | I16 | I32 | I64 | F32 | F64 | Str(_) => {
             format!("'{s:?}'")
         }
     }
 }
 
-/// The names a delivery build does not carry, by id: a list's, a component's, a
-/// look's, a resource's, a record's and an enum's by `0x…`, a variant's by `0x…/tag`;
-/// with the shape a name was found with, where it has one.
-type Names = BTreeMap<String, (&'static str, Option<Shape>)>;
+include!("names.rs");
 
-fn key(id: u64) -> String {
-    format!("{id:#018x}")
-}
-
-/// Adds one name, refusing another name, or another shape, under the same id.
-fn put(
-    names: &mut Names,
-    key: String,
-    name: &'static str,
-    shape: Option<&Shape>,
-) -> Result<(), String> {
-    let (held, was) = names.entry(key.clone()).or_insert((name, None));
-    let fix = "fix: give one a distinct #[data(name = \"…\")]";
-    if *held != name {
-        return Err(format!("`{held}` and `{name}` have one id, {key}; {fix}"));
-    }
-    match (was.as_ref(), shape) {
-        (Some(was), Some(shape)) if was != shape => Err(format!(
-            "two types named `{name}` have one id, {key}, and different shapes; {fix}"
-        )),
-        (None, Some(shape)) => {
-            *was = Some(shape.clone());
-            Ok(())
-        }
-        _ => Ok(()),
-    }
-}
-
-fn shaped(s: &Shape, names: &mut Names) -> Result<(), String> {
-    let within = |fields: &[exact_game_core::data::Field], names: &mut Names| {
-        fields.iter().try_for_each(|f| shaped(&f.shape, names))
-    };
-    match s {
-        Shape::Record(r) => {
-            put(names, key(r.id), r.name, Some(s))?;
-            within(&r.fields, names)
-        }
-        Shape::Enum(e) => {
-            put(names, key(e.id), e.name, Some(s))?;
-            for v in &e.variants {
-                put(names, format!("{}/{}", key(e.id), v.tag), v.name, None)?;
-                within(&v.fields, names)?;
-            }
-            Ok(())
-        }
-        Shape::Array(item, _) | Shape::Option(item) | Shape::Seq(item, _) => shaped(item, names),
-        _ => Ok(()),
-    }
-}
-
-/// Every name `data::shown` erases from a delivery of this registration, and from
-/// the shapes of its arguments and input.
 fn sidecar(registration: &Registration, more: &[Shape]) -> Result<Names, String> {
-    let mut names = Names::new();
-    for list in registration.lists() {
-        put(&mut names, key(list.id.0), list.name, None)?;
-        for c in list.columns {
-            put(&mut names, key(c.id), c.name, None)?;
-            (c.kind)(64)
-                .shape()
-                .map_or(Ok(()), |s| shaped(&s, &mut names))?;
-        }
-        for l in list.looks {
-            put(&mut names, key(l.id), l.name, None)?;
-        }
-        for r in list.resources {
-            put(&mut names, key(r.id), r.name, None)?;
-            shaped(&(r.shape)(), &mut names)?;
-        }
-    }
-    more.iter().try_for_each(|s| shaped(s, &mut names))?;
-    Ok(names)
+    collect_names(
+        registration,
+        more.iter()
+            .enumerate()
+            .map(|(i, s)| (if i == 0 { "arguments" } else { "input" }, s)),
+    )
 }
 
 /// The words a delivery's files are scanned for: the reserved topic prefix, then
@@ -137,7 +80,10 @@ fn development_commands() -> Vec<String> {
 }
 
 fn main() {
-    println!("export const developmentCommands = {:?};", development_commands());
+    println!(
+        "export const developmentCommands = {:?};",
+        development_commands()
+    );
     println!("export const input = {};", shape(&InputEvent::shape()));
     println!("export const argumentsShape = {};", shape(&Args::shape()));
     println!(
@@ -148,8 +94,19 @@ fn main() {
     let more = [Args::shape(), InputEvent::shape()];
     let names =
         sidecar(&Drift::registration(), &more).unwrap_or_else(|refused| panic!("{refused}"));
+    // A single map has an unambiguous bare name in the page wire format.
+    let several_maps = names
+        .iter()
+        .filter(|(k, (n, _))| *n == MAP && k.contains('/'))
+        .count()
+        > 1;
     let rows: Vec<_> = names
         .iter()
+        .filter(|(id, (name, shape))| {
+            several_maps
+                || !id.contains('/')
+                || !matches!((name, shape), (&MAP | &ENTRY, Some(Shape::Record(_))))
+        })
         .map(|(id, (name, _))| format!("{id:?}:{name:?}"))
         .collect();
     println!("export const names = {{{}}};", rows.join(","));

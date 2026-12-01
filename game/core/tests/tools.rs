@@ -695,7 +695,7 @@ fn a_warning_is_never_an_error_and_the_fixture_has_none() {
     let mut sim = started::<Drift>(Args::default());
     sim.step(600);
     assert_eq!(sim.warnings(), vec![]);
-    assert_eq!(sim.hash(), exact_game_drift::run(600));
+    assert_eq!(sim.hash(), exact_game_drift::run(&Args::default(), 600));
 }
 
 // 4. Why a world has not come to rest.

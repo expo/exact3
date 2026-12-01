@@ -33,6 +33,7 @@ impl LayoutJob {
             patched_live,
             patched_above,
             txn,
+            bookmarks: _, // Non-owning solver cache hints, stamped by the accepted fragment.
             pass_serial: _,
             last_root_run_serial: _,
             current,
@@ -149,7 +150,9 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         legacy_saved,
         removed_on_commit,
         calculations: _,
+        initial_slots: _,
         retired,
+        isolated: _, // Discarded before revalidation returns.
         scratch_heap,
         scratch_queued,
         scratch_solved,
@@ -167,3 +170,5 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         scratch_solved.len(),
     );
 }
+
+mod compare;

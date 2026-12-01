@@ -941,15 +941,24 @@ impl WebGame for LanternField {
             dark += usize::from(lantern.fuel == 0);
             lanterns += 1;
         });
-        format!(
-            "{{\"tick\":{},\"score\":{},\"left\":{},\"moths\":{},\"dark\":{},\"lanterns\":{}}}",
-            sim.tick().0,
-            round.score_ticks / HZ as u64,
-            round.ticks_left,
-            moths,
-            dark,
-            lanterns
-        )
+        // As `format!` writes it, without the formatting machinery a delivery would
+        // link only for this.
+        let n = |n: usize| data::decimal(n as u64);
+        data::text(&[
+            "{\"tick\":",
+            &data::decimal(sim.tick().0),
+            ",\"score\":",
+            &data::decimal(round.score_ticks / HZ as u64),
+            ",\"left\":",
+            &data::decimal(round.ticks_left.into()),
+            ",\"moths\":",
+            &n(moths),
+            ",\"dark\":",
+            &n(dark),
+            ",\"lanterns\":",
+            &n(lanterns),
+            "}",
+        ])
     }
 }
 

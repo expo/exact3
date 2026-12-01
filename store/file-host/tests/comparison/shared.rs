@@ -13,6 +13,8 @@ mod isolated;
 #[cfg(feature = "profile-reads")]
 mod maintenance;
 #[allow(dead_code)]
+mod merge_charge;
+#[allow(dead_code)]
 mod ratios;
 #[allow(dead_code)]
 mod session;

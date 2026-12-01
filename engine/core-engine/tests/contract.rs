@@ -281,20 +281,15 @@ fn host_selected_session_uses_its_generated_bodies_and_rejects_a_foreign_plan() 
 
     let plan =
         contract::compile("component App\n  state n = 7\n  view\n    text n.toString()\n").unwrap();
-    let mut foreign = exact_core_engine::CoreEngine::selected(
+    let refusal = exact_core_engine::CoreEngine::selected(
         &plan,
         1,
         host(VIEWPORT),
         include!("../../core-link/tests/fixtures/body.expr"),
     )
+    .err()
     .unwrap();
-    assert!(foreign
-        .open("/")
-        .unwrap_err()
-        .detail
-        .contains("unlinked Contract body"));
-    assert_eq!(foreign.url(), "");
-    assert!(foreign.take_revision().unwrap().is_none());
+    assert!(refusal.contains("evaluator.body-unlinked"), "{refusal}");
 }
 
 #[test]

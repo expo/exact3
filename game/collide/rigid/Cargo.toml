@@ -1,0 +1,19 @@
+[package]
+name = "exact-game-rigid-source"
+description = "What a rigid step reads of an obstacle source: accepted geometry in binary32, patches, motion and exact changes."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-collide.workspace = true
+exact-game-spatial.workspace = true
+exact-game-tiles.workspace = true
+
+[[example]]
+name = "source_digest"
+
+[[example]]
+name = "source_digest_wasm"
+crate-type = ["cdylib"]

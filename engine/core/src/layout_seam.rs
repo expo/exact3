@@ -266,6 +266,8 @@ pub struct LayoutCounters {
     pub host_measurements: u64,
     /// Questions the delegated solver asked its children's solvers.
     pub solver_questions: u64,
+    #[cfg(debug_assertions)]
+    pub measured_leaf_questions: u64,
 }
 /// A committed scroll container's inner clip and furthest vertical offset in pixels.
 pub struct ScrollPort {
@@ -352,6 +354,11 @@ impl LayoutOutput {
         self.text != Default::default() || self.relative || self.appearance != 0
     }
 }
+/// A product with a border-style declaration retains its painted sides.
+pub type BorderReader = fn(&ComputedStyle) -> crate::style_ir::BorderPaint;
+pub fn read_border(style: &ComputedStyle) -> crate::style_ir::BorderPaint {
+    style.border_paint()
+}
 mod inheritance;
 use inheritance::Subscribers;
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -411,9 +418,9 @@ impl LayoutRow {
             display: self.style.display,
         }
     }
-    fn extended(&self) -> Option<Extended> {
+    fn extended(&self, borders: Option<BorderReader>) -> Option<Extended> {
         let e = Extended {
-            border: self.style.border_paint(),
+            border: borders.map_or_else(Default::default, |read| read(&self.style)),
             scroll: self.scroll,
         };
         (e.bits() != 0).then_some(e)
@@ -500,7 +507,14 @@ impl LayoutSeam {
         self.rows.get(id).map(LayoutRow::output)
     }
     pub fn extended(&self, id: SlotId) -> Option<Extended> {
-        self.rows.get(id).and_then(LayoutRow::extended)
+        self.extended_with(id, Some(read_border))
+    }
+    pub(super) fn extended_with(
+        &self,
+        id: SlotId,
+        borders: Option<BorderReader>,
+    ) -> Option<Extended> {
+        self.rows.get(id)?.extended(borders)
     }
     pub fn style(&self, id: SlotId) -> Option<&ComputedStyle> {
         self.rows.get(id).map(|r| &r.style)
@@ -858,6 +872,7 @@ impl LayoutSeam {
             self.counters.boundary_short_circuits += stats.short_circuits;
             self.counters.child_visits += stats.child_questions;
             self.counters.solver_questions += stats.child_questions;
+            self.counters.measured_leaf_questions += stats.measured_leaf_questions;
             self.counters.host_measurements += stats.host_measurements;
         }
         #[cfg(not(debug_assertions))]

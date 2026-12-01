@@ -44,7 +44,8 @@ pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
     }
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> CoreEngine<'_, DATA, EDITS, ROUTES>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+    CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
 {
@@ -306,7 +307,7 @@ where
         for slot in changed {
             writes.push(journal::write(self.plan, slot, session.slot(slot).unwrap()));
             if Some(slot) == self.plan.router {
-                routing::reproject::<DATA, ROUTES>(
+                routing::reproject::<DATA, ROUTES, SELECT>(
                     self.plan,
                     session,
                     &mut self.url,

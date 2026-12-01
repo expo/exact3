@@ -5,8 +5,6 @@
 mod cache;
 #[cfg(unix)]
 include!("shared.rs");
-#[cfg(unix)]
-mod merge_charge;
 
 #[cfg(unix)]
 fn main() {

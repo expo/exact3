@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::SystemTime;
 
 /// The fault items, each named in a function of its own.
 const PROBE: &[(&str, &str)] = &[
@@ -27,17 +28,36 @@ const PROBE: &[(&str, &str)] = &[
     ),
 ];
 
-/// The library this test binary was linked with: the newest of its name beside it.
-fn library(deps: &Path) -> PathBuf {
+/// The library this test binary was linked with. The probe names it alone, and rustc
+/// finds each crate it depends on by the hash its metadata records, so no two builds
+/// of a dependency can meet in the probe. A whole-workspace build also leaves a build
+/// script's copy beside the test's; neither is written after the test binary that
+/// links one of them, so of those the newest is taken, and none, or two equally new,
+/// is a refusal that lists what was found.
+fn library(deps: &Path, linked: SystemTime) -> Result<PathBuf, String> {
     let rlibs = std::fs::read_dir(deps)
         .expect("the test binary's directory")
         .flatten();
-    let rlibs = rlibs.map(|e| e.path()).filter(|p| {
-        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        name.starts_with("libexact_game_clips-") && name.ends_with(".rlib")
-    });
-    let newest = rlibs.max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
-    newest.expect("the clips library beside the test binary")
+    let mut found: Vec<(SystemTime, PathBuf)> = rlibs
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            name.starts_with("libexact_game_clips-") && name.ends_with(".rlib")
+        })
+        .map(|p| (p.metadata().and_then(|m| m.modified()).unwrap(), p))
+        .collect();
+    found.sort();
+    let listing = format!("{found:?}");
+    found.retain(|(written, _)| *written <= linked);
+    match found.as_slice() {
+        [.., (a, _), (b, _)] if a == b => Err(format!(
+            "two clips libraries are equally new; remove the stale one: {listing}"
+        )),
+        [.., (_, newest)] => Ok(newest.clone()),
+        [] => Err(format!(
+            "no clips library written before the test binary: {listing}"
+        )),
+    }
 }
 
 /// The names of a probe a build of the library exposes: those rustc does not refuse.
@@ -53,7 +73,10 @@ fn exposed(probe: &[(&'static str, &str)]) -> Vec<&'static str> {
     let source = dir.join("probe.rs");
     let body: Vec<&str> = probe.iter().map(|(_, f)| *f).collect();
     std::fs::write(&source, body.join("\n")).unwrap();
-    let extern_ = format!("exact_game_clips={}", library(&deps).display());
+    let test = std::env::current_exe().unwrap();
+    let linked = test.metadata().and_then(|m| m.modified()).unwrap();
+    let library = library(&deps, linked).unwrap_or_else(|refusal| panic!("{refusal}"));
+    let extern_ = format!("exact_game_clips={}", library.display());
     let output = Command::new("rustc")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args([
@@ -105,4 +128,20 @@ fn a_release_build_exposes_no_fault() {
 fn seeded_public_item_in_the_probe_is_refused() {
     let probe = [("sample", "pub fn f() { let _ = exact_game_clips::sample; }")];
     assert_eq!(exposed(&probe), ["sample"]);
+}
+
+/// The seed: a library written after the test binary, which cannot be the one it
+/// linked, is not taken, and with nothing else beside it the choice is refused.
+#[test]
+fn seeded_a_library_written_after_the_test_is_refused() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("clips-release-later");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("libexact_game_clips-aaaaaaaaaaaaaaaa.rlib");
+    std::fs::write(&path, "").unwrap();
+    let written = path.metadata().and_then(|m| m.modified()).unwrap();
+    let before = written - std::time::Duration::from_secs(1);
+    let refusal = library(&dir, before).unwrap_err();
+    assert!(refusal.contains("no clips library"), "{refusal}");
+    assert_eq!(library(&dir, written), Ok(path));
 }

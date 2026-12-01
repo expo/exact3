@@ -288,3 +288,38 @@ fn portable_drive_keeps_a_hash_with_the_unsigned_bit_set() {
     assert_eq!(hashes[0].emitted, 1_659_859_561_393_241_920);
     assert_eq!(hashes[0].world >> 63, 1);
 }
+
+/// The first tick at which `inspect` writes other text than the page's inspection
+/// was written with `format!`: the text recorded at db2978b00, before it was
+/// joined from parts.
+fn first_inspection_difference(inspect: fn(&exact_game_core::Sim) -> String) -> Option<u64> {
+    let pinned = [
+        (
+            0,
+            r#"{"tick":0,"score":0,"left":10800,"moths":240,"dark":0,"lanterns":5}"#,
+        ),
+        (
+            700,
+            r#"{"tick":700,"score":58,"left":10100,"moths":240,"dark":0,"lanterns":5}"#,
+        ),
+    ];
+    let mut sim = start(Args::default(), 7);
+    let found = pinned.into_iter().find(|(tick, text)| {
+        sim.step(tick - sim.tick().0);
+        inspect(&sim) != *text
+    });
+    found.map(|(tick, _)| tick)
+}
+
+#[test]
+fn the_page_inspection_is_the_json_it_has_always_been() {
+    use exact_game_web::WebGame;
+    assert_eq!(first_inspection_difference(LanternField::inspect), None);
+}
+
+#[test]
+fn seeded_inspection_with_a_space_after_a_colon_is_refused() {
+    use exact_game_web::WebGame;
+    let spaced = |sim: &_| LanternField::inspect(sim).replacen(':', ": ", 1);
+    assert_eq!(first_inspection_difference(spaced), Some(0));
+}

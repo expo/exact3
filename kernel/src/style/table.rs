@@ -60,19 +60,33 @@ pub(crate) enum Part {
     Cell,
 }
 
+const PARTS: &[(&str, Part)] = &[
+    ("table", Part::Table),
+    ("caption", Part::Caption),
+    ("thead", Part::Group),
+    ("tbody", Part::Group),
+    ("tfoot", Part::Group),
+    ("tr", Part::Row),
+    ("th", Part::Cell),
+    ("td", Part::Cell),
+];
+const LIST: &str = "dl";
+const DESCRIPTION: &str = "dd";
+
+/// HTML tags for which the kernel supplies table or description-list styling.
+pub fn table_style_tags() -> impl Iterator<Item = &'static str> {
+    PARTS.iter().map(|(tag, _)| *tag).chain([LIST, DESCRIPTION])
+}
+
 impl Part {
     pub(crate) fn of(arena: &NodeArena, slot: u32) -> Option<Part> {
         if arena.node_type(slot) != NodeType::View {
             return None;
         }
-        Some(match arena.props(slot).str(PropId::SemanticTag)? {
-            "table" => Part::Table,
-            "caption" => Part::Caption,
-            "thead" | "tbody" | "tfoot" => Part::Group,
-            "tr" => Part::Row,
-            "th" | "td" => Part::Cell,
-            _ => return None,
-        })
+        let tag = arena.props(slot).str(PropId::SemanticTag)?;
+        PARTS
+            .iter()
+            .find_map(|&(word, part)| (word == tag).then_some(part))
     }
 }
 
@@ -83,7 +97,7 @@ pub(crate) fn styled(arena: &NodeArena, slot: u32) -> bool {
         || (arena.node_type(slot) == NodeType::View
             && matches!(
                 arena.props(slot).str(PropId::SemanticTag),
-                Some("dl" | "dd")
+                Some(LIST | DESCRIPTION)
             ))
 }
 
@@ -179,7 +193,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
     let style = arena.style(slot);
     match arena.props(slot).str(PropId::SemanticTag) {
         // `margin-block: 1em`.
-        Some("dl") if arena.node_type(slot) == NodeType::View => {
+        Some(LIST) if arena.node_type(slot) == NodeType::View => {
             let em = arena.computed_source(slot, StyleId::FontSize).font_size;
             if !style.mask.has(StyleId::MarginTop) {
                 s.margin.top = length(em);
@@ -192,7 +206,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
         // `margin-inline-start`, where its author said none: the right
         // right to left. This runs after `sides::mirror_unsaid`, so the side
         // written is the side the box has.
-        Some("dd") if arena.node_type(slot) == NodeType::View => {
+        Some(DESCRIPTION) if arena.node_type(slot) == NodeType::View => {
             let rtl = arena.computed_source(slot, StyleId::Direction).direction == Direction::Rtl;
             if rtl && !style.mask.has(StyleId::MarginRight) {
                 s.margin.right = length(DD_INDENT);

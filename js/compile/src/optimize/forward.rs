@@ -9,6 +9,7 @@ struct Register {
     copy: Option<Name>,
     negated: Option<Name>,
     truth: Option<bool>,
+    literal: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -38,11 +39,17 @@ impl Block {
         self.reg(r).copy.and_then(|n| self.valid(n)).unwrap_or(r)
     }
 
-    fn inputs(&self, i: &mut Inst, suspends: bool) {
-        let window = i.lends_window();
+    fn inputs(&self, i: &mut Inst, suspends: bool, read_arguments_in_place: bool) {
+        let original = *i;
+        let window = i.lends_window()
+            && (!read_arguments_in_place || {
+                let base = i.args[3];
+                let count = i.args[4];
+                count > 0 && (base..base + count).all(|r| self.reg(r).literal)
+            });
         for (k, operand) in i.op.operands().iter().enumerate() {
             if window && (k == 2 || k == 3) {
-                // The receiver and arguments are one contiguous callee window.
+                // Keep the reserved outgoing window for schedule 11 and for literal arguments.
                 continue;
             }
             match operand {
@@ -62,11 +69,21 @@ impl Block {
                 _ => {}
             }
         }
+        if read_arguments_in_place && i.op == Op::CallMethod {
+            if i.lends_window() && i.args[2..4] != original.args[2..4] {
+                // A lower receiver could lend registers still live at return or in a handler.
+                i.args[2..4].copy_from_slice(&original.args[2..4]);
+            }
+            if !i.lends_window() && i.args[4] == 0 {
+                // An independent empty span has no first argument to place.
+                i.args[3] = 0;
+            }
+        }
     }
 }
 
 impl Graph {
-    pub(super) fn forward(&mut self) {
+    pub(super) fn forward(&mut self, read_arguments_in_place: bool) {
         use Op::*;
         let mut block = Block::default();
         let suspends = !self.omits(Omit::SuspendCopies);
@@ -78,7 +95,7 @@ impl Graph {
                 continue;
             };
             let normal = i.normal();
-            block.inputs(&mut i, suspends);
+            block.inputs(&mut i, suspends, read_arguments_in_place);
             let [dst, b, ..] = i.args;
             let literal = matches!(
                 i.op,
@@ -132,6 +149,7 @@ impl Graph {
                 let source = i.args[1];
                 let mut fact = Register {
                     version: pc + 1,
+                    literal: matches!(i.op, LoadInt | LoadBool | LoadNull | LoadUndef | LoadConst),
                     ..Default::default()
                 };
                 match i.op {
@@ -140,6 +158,7 @@ impl Graph {
                         fact.copy = Some(block.name(source));
                         fact.negated = from.negated;
                         fact.truth = from.truth;
+                        fact.literal = from.literal;
                     }
                     Not => {
                         fact.negated = Some(block.name(source));

@@ -131,6 +131,31 @@ const SESSIONS: &[&str] = &[
 ];
 
 const FAMILIES: &[Family] = &[
+    Family {
+        path: &["exact_core_plan", "translate", "first_word"],
+        users: &["link"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "state", "mount"],
+        users: SESSIONS,
+        bound: None,
+    },
+    Family {
+        path: &["exact_core", "layout_seam", "read_border"],
+        users: &["colour"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "computed", "control_ancestors"],
+        users: &["colour"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "baked", "mount_operands"],
+        users: &["style", "colour"],
+        bound: None,
+    },
     // The carried columns' store and value rules, and the number formatter a string
     // column names: held only by a product whose plan sets a carried property.
     Family {
@@ -650,9 +675,45 @@ fn plan(source: &str) -> exact_plan::Plan {
     exact_plan::Plan::decode(&p.encode()).unwrap()
 }
 
+/// A generic instantiated for a column is part of its cost even when the symbol
+/// belongs to the allocator or the record that owns it.
+fn column_types(map: &Map) -> u64 {
+    map.sections
+        .iter()
+        .filter(|s| {
+            s.name.contains("11scene_delta7columns") || s.name.contains("10properties7Carried")
+        })
+        .map(|s| s.size)
+        .sum()
+}
+
+/// Destruction of the concrete evaluator state, including generic owners of it.
+fn state_drop(map: &Map) -> u64 {
+    map.sections
+        .iter()
+        .filter(|s| {
+            (s.name.contains("9drop_glue") || s.name.contains("13drop_in_place"))
+                && s.name.contains("5state5State")
+        })
+        .map(|s| s.size)
+        .sum()
+}
+
 /// Every family a product holds that its plan does not use, and every used one it lacks.
 fn refusals(name: &str, map: &Map) -> Vec<String> {
     let mut out = Vec::new();
+    if !SESSIONS.contains(&name) && state_drop(map) != 0 {
+        out.push(format!(
+            "{name} holds evaluator state destruction ({} B)",
+            state_drop(map)
+        ));
+    }
+    if name != "carried" && column_types(map) != 0 {
+        out.push(format!(
+            "{name} holds column types ({} B)",
+            column_types(map)
+        ));
+    }
     for f in FAMILIES {
         let bytes = map.family(f.path);
         let used = f.users.contains(&name);
@@ -887,7 +948,7 @@ fn the_map_reader_names_crates_and_modules() {
     let inherent = "NvMs0_NtCs1_12exact_kernel5styleNtB4_8Overflow9from_name";
     assert_eq!(symbol_path(inherent).unwrap(), ["exact_kernel", "style"]);
     // A generic instantiated for a module's type is the generic's own: the drop of the
-    // erased column set, which a product that carries no column still holds, is counted
+    // erased column set, which the column-type check counts separately, is attributed
     // to `alloc::rc` and not to the columns' family.
     let erased = "NvMs6_NtCs6SjEax68zxx_5alloc2rcINtB5_2RcDNtNtNtCslXmIYPpdu2g_10exact_core11scene_delta7columns3SetEL_E9drop_slowBK_";
     assert_eq!(symbol_path(erased).unwrap(), ["alloc", "rc"]);
@@ -1027,6 +1088,12 @@ fn the_source_and_router_free_engine_product_links_neither_family() {
     };
     let hello = product_in("exact-core-engine", "adapter_hello", &[]);
     report("engine hello", &hello);
+    assert_eq!(column_types(&hello), 0, "engine hello holds column types");
+    assert_eq!(
+        state_drop(&hello),
+        0,
+        "static Hello holds evaluator state destruction"
+    );
     assert!(held(&hello).is_empty(), "{:#?}", held(&hello));
     let source = std::fs::read_to_string(workspace().join("apps/hello/app.contract")).unwrap();
     let steps = call_steps::refusals("engine hello", &plan(&source), |s| step_held(&hello, s));
@@ -1050,4 +1117,84 @@ fn the_source_and_router_free_engine_product_links_neither_family() {
         0,
         "the seed's route selection is the product's"
     );
+}
+
+#[test]
+#[ignore = "links a product with an unused column entry"]
+fn an_unused_column_entry_is_refused() {
+    let map = product("seed_state_columns", &plan(PRODUCTS[0].contract).encode());
+    let refused = refusals("state", &map);
+    assert!(
+        refused.iter().any(|r| r.contains("holds column types")),
+        "{refused:?}"
+    );
+    assert!(
+        refused
+            .iter()
+            .any(|r| r.contains("holds exact_core::scene_delta::columns")),
+        "{refused:?}"
+    );
+}
+
+#[test]
+#[ignore = "links the stateful mount in a static style product"]
+fn an_unused_stateful_mount_is_refused() {
+    let style = PRODUCTS.iter().find(|p| p.name == "style").unwrap();
+    let map = product("seed_style_session", &plan(style.contract).encode());
+    let refused = refusals("style", &map);
+    assert!(
+        refused
+            .iter()
+            .any(|r| r.contains("holds exact_core_plan::state::mount")),
+        "{refused:?}"
+    );
+    assert!(
+        refused
+            .iter()
+            .any(|r| r.contains("evaluator state destruction")),
+        "{refused:?}"
+    );
+}
+
+/// Count both projections through the engine entry. Adding the style links to Hello
+/// must make the very same checks refuse every added family.
+#[test]
+#[ignore = "links release engine products"]
+fn an_engine_links_only_the_fields_its_plan_selects() {
+    let style_fields: &[&[&str]] = &[
+        &["exact_core_engine", "border", "paint"],
+        &["exact_core", "layout_seam", "read_border"],
+        &["exact_core_plan", "computed", "control_ancestors"],
+        &["exact_core_plan", "baked", "mount_operands"],
+    ];
+    let words = &["exact_core_plan", "translate", "first_word"][..];
+    let mismatches = |map: &Map, styled: bool| {
+        style_fields
+            .iter()
+            .map(|&path| (path, styled))
+            .chain([(words, false)])
+            .filter_map(|(path, needed)| {
+                let bytes = map.family(path);
+                ((bytes != 0) != needed).then_some((path, bytes))
+            })
+            .collect::<Vec<_>>()
+    };
+    for (name, styled, routed) in [
+        ("adapter_hello", false, false),
+        ("adapter_colour", true, false),
+        ("adapter_route", false, true),
+    ] {
+        let map = product_in("exact-core-engine", name, &[]);
+        let failed = mismatches(&map, styled);
+        assert!(failed.is_empty(), "{name}: {failed:?}");
+        assert_eq!(
+            map.family(&["exact_location", "declared"]) != 0,
+            routed,
+            "{name}"
+        );
+        assert_eq!(column_types(&map), 0, "{name}");
+    }
+    let seed = product_in("exact-core-engine", "seed_adapter_hello_styles", &[]);
+    let failed = mismatches(&seed, false);
+    assert_eq!(failed.len(), style_fields.len() + 1, "Hello: {failed:?}");
 }

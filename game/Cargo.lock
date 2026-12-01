@@ -1080,6 +1080,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-rigid-source"
+version = "0.1.0"
+dependencies = [
+ "exact-game-collide",
+ "exact-game-core",
+ "exact-game-spatial",
+ "exact-game-tiles",
+]
+
+[[package]]
 name = "exact-game-save-check"
 version = "0.1.0"
 dependencies = [

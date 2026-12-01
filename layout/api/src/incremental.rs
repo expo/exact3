@@ -3,6 +3,9 @@
 use crate::*;
 use std::collections::{BinaryHeap, HashSet};
 
+mod children;
+pub(crate) use children::Bookmark;
+pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
 mod rollback;
 mod state;
 
@@ -145,6 +148,8 @@ pub struct RevalidationResult {
     pub nodes_revalidated: u32,
     pub spent: u32,
     pub child_questions: u32,
+    #[cfg(debug_assertions)]
+    pub measured_leaf_questions: u32,
 }
 
 pub(crate) enum TxnUndo {
@@ -205,8 +210,13 @@ pub(crate) struct TxnState {
     pub(crate) removed_on_commit: Vec<NodeKey>,
     /// The calculation table's length when the turn began: what a rollback cuts it to.
     pub(crate) calculations: usize,
+    /// An insertion undoes all observations and leaf fields of a newly appended slot.
+    initial_slots: usize,
     /// Boxes of layouts that lost their root, until a revalidation reports them.
     pub(crate) retired: Vec<SceneKey>,
+    /// A boundary's newly solved layout that changed its parent summary. The
+    /// parent can take it from cache in this flush with the very same child observations.
+    pub(crate) isolated: std::collections::HashMap<NodeKey, (FragmentId, u64)>,
     scratch_heap: BinaryHeap<(usize, NodeKey)>,
     scratch_queued: HashSet<NodeKey>,
     scratch_solved: HashSet<NodeKey>,
@@ -287,6 +297,10 @@ impl TxnState {
         self.removed_on_commit.clear();
         self.active = false;
         self.turn_begun = false;
+        if self.isolated.capacity() > KEPT {
+            self.isolated = Default::default();
+        }
+        self.isolated.clear();
         self.flushed_since_turn = false;
     }
 }
@@ -313,7 +327,10 @@ impl LayoutJob {
 
 impl<T: LayoutTree> LayoutJob<T> {
     pub(crate) fn save_observed_for_txn(&mut self, key: NodeKey) {
-        if !self.state.txn.active || !self.state.txn.observed_saved.insert(key) {
+        if !self.state.txn.active
+            || key.index as usize >= self.state.txn.initial_slots
+            || !self.state.txn.observed_saved.insert(key)
+        {
             return;
         }
         let old = self
@@ -439,6 +456,7 @@ impl LayoutJob {
         self.state.txn.turn_begun = false;
         self.state.txn.flushed_since_turn = false;
         self.state.txn.calculations = self.tree.calc.expressions.len();
+        self.state.txn.initial_slots = self.tree.slot_count();
     }
 
     /// Commit the current transaction, discarding undo state and retiring removed caches.
@@ -495,8 +513,16 @@ impl LayoutJob {
         let grew_slots = self.tree.will_grow_slots();
         let parent_epoch = parent.map(|p| (p, self.tree.epoch(p)));
         let mut crossed = Vec::new();
+        if let Some((p, _)) = parent_epoch {
+            if let Some(mark) = self.state.bookmarks.get_mut(&p) {
+                mark.changed(self.tree.children(p).len(), usize::MAX);
+            }
+        }
         let key = self.tree.insert_shared(parent, style, &mut crossed);
         if self.state.txn.active {
+            if !grew_slots && (key.index as usize) < self.state.txn.initial_slots {
+                self.state.txn.observed_saved.insert(key);
+            }
             self.state.txn.undo.push(TxnUndo::Insert {
                 key,
                 grew_slots,
@@ -522,6 +548,8 @@ impl LayoutJob {
         if *self.tree.style(key) == *style {
             return;
         }
+        self.state.bookmarks.remove(&key);
+        self.child_changed(key);
         self.ensure_txn_turn();
         if self.state.txn.active {
             let snapshot = Box::new(self.tree.snapshot_fields(key));
@@ -544,8 +572,9 @@ impl LayoutJob {
     }
 
     pub fn txn_set_leaf(&mut self, key: NodeKey, source: Option<std::rc::Rc<dyn MeasureLeaf>>) {
+        self.state.bookmarks.remove(&key);
         self.ensure_txn_turn();
-        if self.state.txn.active {
+        if self.state.txn.active && (key.index as usize) < self.state.txn.initial_slots {
             let snapshot = Box::new(self.tree.snapshot_fields(key));
             let parent_epoch = self.tree.parent(key).map(|p| (p, self.tree.epoch(p)));
             self.state.txn.undo.push(TxnUndo::Fields {
@@ -554,10 +583,21 @@ impl LayoutJob {
                 parent_epoch,
             });
         }
+        // Replacing a source can withdraw the guarantee under which flex reused
+        // its natural answer as final. Its parent must establish a new contract.
+        let contract_changed = self
+            .tree
+            .measured_leaf(key)
+            .zip(source.as_ref())
+            .is_some_and(|(a, b)| a.natural_block_is_final() != b.natural_block_is_final());
+        let added = source.is_some();
         let local_only = self.tree.replace_measured_leaf_local(key, source);
         self.state.txn.mark_dirty(key);
         if !local_only {
+            self.changed_leaf_membership(key, added);
+        } else if contract_changed {
             if let Some(p) = self.tree.parent(key) {
+                self.state.bookmarks.remove(&p);
                 self.touch_local_with_undo(p);
                 self.state.txn.mark_dirty(p);
             }
@@ -568,6 +608,7 @@ impl LayoutJob {
         if self.tree.text(key) == text {
             return;
         }
+        self.state.bookmarks.remove(&key);
         self.ensure_txn_turn();
         if self.state.txn.active {
             let snapshot = Box::new(self.tree.snapshot_fields(key));
@@ -588,13 +629,25 @@ impl LayoutJob {
     pub fn txn_reparent(&mut self, key: NodeKey, parent: NodeKey, index: usize) {
         self.ensure_txn_turn();
         let old_parent = self.tree.parent(key);
-        let old_index = old_parent.map(|p| {
-            self.tree
-                .children(p)
-                .iter()
-                .position(|&c| c == key)
-                .expect("child in old parent")
-        });
+        let old_index = self.tree.child_index(key);
+        if let (Some(old), Some(i)) = (old_parent, old_index) {
+            if let Some(mark) = self.state.bookmarks.get_mut(&old) {
+                mark.changed(
+                    i.min(if old == parent { index } else { i }),
+                    if old == parent {
+                        i.max(index) + 1
+                    } else {
+                        usize::MAX
+                    },
+                );
+            }
+        }
+        if old_parent != Some(parent) {
+            self.forget_parent_run(key);
+            if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
+                mark.changed(index, usize::MAX);
+            }
+        }
         let old_parent_epoch = old_parent.map(|p| self.tree.epoch(p));
         let new_parent_epoch = self.tree.epoch(parent);
         if self.state.txn.active {
@@ -638,6 +691,12 @@ impl LayoutJob {
             .tree
             .remove_one_capturing(key, &mut crossed, self.state.txn.active);
         let children: Vec<NodeKey> = removed.child_epochs.iter().map(|&(c, _)| c).collect();
+        self.state.bookmarks.remove(&key);
+        if let (Some(p), Some(i)) = (parent, removed.index) {
+            if let Some(mark) = self.state.bookmarks.get_mut(&p) {
+                mark.changed(i, usize::MAX);
+            }
+        }
         let observed = self.state.observed.remove(&key);
         let accepted_root = self.state.accepted_roots.remove(&key);
         if let Some((_, _, fragment)) = accepted_root {
@@ -673,6 +732,8 @@ impl LayoutJob {
     }
 
     pub fn mark_dirty(&mut self, key: NodeKey) {
+        self.state.bookmarks.remove(&key);
+        self.child_changed(key);
         self.state.txn.mark_dirty(key);
     }
 
@@ -711,7 +772,22 @@ impl<T: LayoutTree> LayoutJob<T> {
         let switched_serial = if node_run.is_none() {
             if let FrameAnswer::Layout(frag) = answer {
                 let prev = self.state.observed.get(&node).and_then(|o| o.accepted);
-                if prev != Some(frag) {
+                if let Some(mark) = self
+                    .state
+                    .bookmarks
+                    .get(&node)
+                    .filter(|m| m.fragment == frag)
+                {
+                    Some(mark.serial)
+                } else if let Some(&(_, serial)) = self
+                    .state
+                    .txn
+                    .isolated
+                    .get(&node)
+                    .filter(|(id, _)| *id == frag)
+                {
+                    Some(serial)
+                } else if prev != Some(frag) {
                     self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
                     Some(self.state.pass_serial)
                 } else {
@@ -842,8 +918,7 @@ impl LayoutJob {
         solver: Solver,
         kind: QuestionKind,
         budget_limit: u32,
-        spent_total: &mut u32,
-        questions_total: &mut u32,
+        counts: &mut RevalidationResult,
     ) -> Result<FrameAnswer, LayoutRefusal> {
         self.state.last_root_run_serial = 0;
         let mut work = Work {
@@ -855,8 +930,8 @@ impl LayoutJob {
         self.state.current = Some(work);
         loop {
             let mut budget = Budget::new(budget_limit.max(64));
-            let answer = self.step_until_answer(&mut budget, questions_total)?;
-            *spent_total = spent_total.saturating_add(budget.spent);
+            let answer = self.step_until_answer(&mut budget, counts)?;
+            counts.spent = counts.spent.saturating_add(budget.spent);
             if let Some(ans) = answer {
                 return Ok(ans);
             }
@@ -867,7 +942,7 @@ impl LayoutJob {
     fn step_until_answer(
         &mut self,
         budget: &mut Budget,
-        questions_total: &mut u32,
+        counts: &mut RevalidationResult,
     ) -> Result<Option<FrameAnswer>, LayoutRefusal> {
         while budget.remaining > 0 {
             let Some(mut w) = self.state.current.take() else {
@@ -887,6 +962,10 @@ impl LayoutJob {
                 _ => None,
             };
             let mut ctx = StepContext {
+                prior: Some(ChildAnswers {
+                    serial: frame.run_serial,
+                    observed: &self.state.observed,
+                }),
                 tree: &self.tree,
                 arena: &self.state.arena,
                 node: frame.node,
@@ -904,10 +983,12 @@ impl LayoutJob {
             match next {
                 FrameStep::Continue => {}
                 FrameStep::Ask(q) => {
-                    *questions_total = questions_total.saturating_add(1);
+                    counts.child_questions = counts.child_questions.saturating_add(1);
                     #[cfg(debug_assertions)]
                     {
                         budget.layout_work.child_questions += 1;
+                        counts.measured_leaf_questions +=
+                            u32::from(self.tree.has_measured_leaf(q.node));
                     }
                     w.clear_answer(&self.state.arena);
                     if let Err(e) = self.ask(&mut w, q) {
@@ -945,6 +1026,7 @@ impl LayoutJob {
                                 id
                             };
                             cache.store(frame.solver_id, kind, id);
+                            frame.finished_children(&mut self.state.bookmarks, id);
                             if w.stack.is_empty() {
                                 self.state.last_root_run_serial = frame.run_serial;
                             } else {
@@ -996,30 +1078,18 @@ impl LayoutJob {
         depth
     }
 
-    /// Whether a box's recorded questions are those of the layout now accepted: each
-    /// box from its parent to the root last ran when the accepted run of the box above
-    /// asked it. A box answered from its cache with another fragment takes a serial no
-    /// child holds, and the boxes below its children were not visited: only the walk
-    /// to the root finds that their questions belong to a layout no longer accepted.
-    fn asked_by_accepted_layout<'a>(&'a self, mut obs: &'a ObservedNode) -> bool {
-        while let Some(parent) = obs.parent {
-            let above = self.state.observed.get(&parent);
-            if !self.tree.contains(parent)
-                || self.tree.epoch(parent) != obs.parent_epoch
-                || above.map_or(0, |p| p.run_serial) != obs.parent_run
-            {
-                return false;
-            }
-            let Some(above) = above else { break };
-            obs = above;
-        }
-        true
-    }
-
     /// Mark every box above a boundary that held. The walk does not stop at a marked
     /// box: a box asked since its mark is unmarked while boxes above it still are.
-    fn mark_patched_ancestors(&mut self, mut node: Option<NodeKey>) {
+    fn mark_patched_ancestors(&mut self, child: NodeKey, mut node: Option<NodeKey>) {
+        if let Some(parent) = node {
+            if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
+                if let Some(i) = self.tree.child_index(child) {
+                    mark.overlays.insert(i);
+                }
+            }
+        }
         while let Some(id) = node {
+            self.child_changed(id);
             let Some(obs) = self.state.observed.get(&id) else {
                 break;
             };
@@ -1076,12 +1146,27 @@ impl LayoutJob {
         queued.clear();
         solved_roots.clear();
         let dirty = std::mem::take(&mut self.state.txn.dirty);
-        self.state.txn.dirty_set.clear();
         for node in dirty {
-            if self.tree.contains(node) && queued.insert(node) {
+            if !self.tree.contains(node) {
+                continue;
+            }
+            // A newly mounted child has no accepted question to revalidate.
+            // Its dirty parent will ask for the first answer in source order.
+            if node.index as usize >= self.state.txn.initial_slots
+                && self.tree.epoch(node) == self.tree.turn()
+                && !self.state.observed.contains_key(&node)
+                && self.tree.parent(node).is_some_and(|p| {
+                    self.state.txn.dirty_set.contains(&p) && self.tree.epoch(p) == self.tree.turn()
+                })
+                && !roots.iter().any(|(r, ..)| *r == node)
+            {
+                continue;
+            }
+            if queued.insert(node) {
                 heap.push((self.depth_of(node), node));
             }
         }
+        self.state.txn.dirty_set.clear();
         let result = (|| -> Result<(), LayoutRefusal> {
             while let Some((_, node)) = heap.pop() {
                 if !self.tree.contains(node) {
@@ -1102,8 +1187,7 @@ impl LayoutJob {
                         solver,
                         QuestionKind::Layout(root_space.clone()),
                         budget_limit,
-                        &mut out.spent,
-                        &mut out.child_questions,
+                        &mut out,
                     )? {
                         FrameAnswer::Layout(id) => id,
                         FrameAnswer::Intrinsic(_) => unreachable!(),
@@ -1165,7 +1249,7 @@ impl LayoutJob {
                     {
                         return None;
                     }
-                    if queued.contains(&parent) || !self.asked_by_accepted_layout(obs) {
+                    if queued.contains(&parent) || !self.asked_by_accepted_layout(node, obs, true) {
                         return None;
                     }
                     Some((parent, obs.questions.clone()))
@@ -1180,6 +1264,7 @@ impl LayoutJob {
                         .or_else(|| self.tree.parent(node));
                     self.touch_local_with_undo(node);
                     if let Some(p) = parent.filter(|&p| self.tree.contains(p)) {
+                        self.child_changed(node);
                         self.touch_local_with_undo(p);
                         if queued.insert(p) {
                             heap.push((self.depth_of(p), p));
@@ -1212,14 +1297,7 @@ impl LayoutJob {
                             QuestionKind::Intrinsic(input)
                         }
                     };
-                    let new_ans = self.run_isolated(
-                        node,
-                        solver,
-                        qkind,
-                        budget_limit,
-                        &mut out.spent,
-                        &mut out.child_questions,
-                    );
+                    let new_ans = self.run_isolated(node, solver, qkind, budget_limit, &mut out);
                     // A refusal part-way gives back the answers already taken.
                     let new_ans = match new_ans {
                         Ok(answer) => answer,
@@ -1244,6 +1322,10 @@ impl LayoutJob {
                                 &self.state.arena.get(new_frag),
                             );
                             if !equal {
+                                let serial = self.state.last_root_run_serial;
+                                if serial != 0 && !self.tree.children(node).is_empty() {
+                                    self.state.txn.isolated.insert(node, (new_frag, serial));
+                                }
                                 self.state.arena.release(new_frag);
                                 all_equal = false;
                                 break;
@@ -1325,11 +1407,21 @@ impl LayoutJob {
                                 &mut self.state.patched_live,
                                 &mut self.state.patched_above,
                             );
-                            if !receipt.ops.is_empty() {
+                            let emitted = !receipt.ops.is_empty();
+                            // An equal leaf still owns its current answer. Only a
+                            // difference from the published subtree needs a substitute
+                            // in the next receipt comparison.
+                            let keep = emitted
+                                || !consumed.is_empty()
+                                || self.state.patched_live.contains_key(&node)
+                                || !self.tree.has_measured_leaf(node);
+                            if emitted {
                                 out.receipts.push((node, false, receipt));
                             }
                             self.consume_patched_live(consumed);
-                            self.record_patched_live(node, new_frag, Some(parent));
+                            if keep {
+                                self.record_patched_live(node, new_frag, Some(parent));
+                            }
                         }
                     }
                     self.save_observed_for_txn(node);
@@ -1347,11 +1439,12 @@ impl LayoutJob {
                             self.state.arena.release(old);
                         }
                     }
-                    self.mark_patched_ancestors(Some(parent));
+                    self.mark_patched_ancestors(node, Some(parent));
                 } else {
                     for (_, a) in updated {
                         a.release(&self.state.arena);
                     }
+                    self.child_changed(node);
                     self.touch_local_with_undo(parent);
                     if queued.insert(parent) {
                         heap.push((self.depth_of(parent), parent));
@@ -1367,6 +1460,7 @@ impl LayoutJob {
         self.state.txn.scratch_queued = queued;
         self.state.txn.scratch_solved = solved_roots;
         self.state.txn.flushed_since_turn = true;
+        self.state.txn.isolated.clear();
         result?;
         Ok(out)
     }

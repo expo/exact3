@@ -225,17 +225,27 @@ impl Graph {
 mod branches;
 mod coalesce;
 mod condition;
+mod destinations;
 mod flow;
 mod forward;
 mod pack;
+mod undefined;
 
-pub(super) fn simplify(body: &mut Body, positions: &mut Vec<Option<(usize, Span)>>, inputs: u32) {
+pub(super) fn simplify(
+    body: &mut Body,
+    positions: &mut Vec<Option<(usize, Span)>>,
+    inputs: u32,
+    schedule: u32,
+) {
     let mut graph = Graph::decode(body);
     let regs = body.reg_count as usize;
-    graph.forward();
-    graph.remove_dead(regs);
+    if schedule >= 12 {
+        graph.undefined(regs);
+    }
+    graph.forward(schedule >= 12);
+    graph.remove_dead(regs, schedule >= 12);
     graph.thread();
-    body.reg_count = graph.pack(body.reg_count, inputs);
+    body.reg_count = graph.pack(body.reg_count, inputs, schedule >= 12);
     graph.encode(body, positions);
 }
 

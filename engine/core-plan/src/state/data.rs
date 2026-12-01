@@ -170,7 +170,7 @@ pub struct Delivered {
     pub refused: Option<(Option<ActionsId>, ActionError)>,
 }
 
-impl Session<'_> {
+impl<const SELECT: u8> Session<'_, true, SELECT> {
     #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub fn retained_work(&self) -> Option<String> {
@@ -298,12 +298,13 @@ impl Session<'_> {
         let Some((at, due)) = self.due() else {
             return Ok(vec![]);
         };
-        let schedule = self
-            .state
-            .as_ref()
-            .and_then(|s| s.schedule)
-            .expect("scheduled work");
-        (schedule.step)(self, at, due)
+        if SELECT & crate::SCHEDULED != 0 && self.state.as_ref().is_some_and(|s| s.schedule) {
+            scheduled::step(self, at, due)
+        } else {
+            Err(ActionError::Core(CoreVerdict::Refused(
+                exact_core::RefusalCause::Fault(CoreFault::InvalidPlan),
+            )))
+        }
     }
 
     /// Settle the answer at the delivery clock. Schedulers observe its committed work
@@ -325,8 +326,8 @@ impl Session<'_> {
         value: Option<Value>,
         now: Option<f64>,
     ) -> Result<Delivered, ActionError> {
-        if let Some(schedule) = self.state.as_ref().and_then(|s| s.schedule) {
-            return (schedule.deliver)(self, cap, value, now);
+        if SELECT & crate::SCHEDULED != 0 && self.state.as_ref().is_some_and(|s| s.schedule) {
+            return scheduled::deliver(self, cap, value, now);
         }
         self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle_reply(cap, value, |_, _| Ok(()))

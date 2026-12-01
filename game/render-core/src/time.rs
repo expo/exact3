@@ -17,7 +17,8 @@ impl Registrar<'_> {
     pub fn displayed_tick(&mut self) {
         self.registered.time = Some(&Uniform {
             shader: |source| {
-                *source = source.replacen(">,\n}", ">,\n    time: vec4u,\n}", 1);
+                *source =
+                    exact_game_core::data::replacen(source, ">,\n}", ">,\n    time: vec4u,\n}", 1);
             },
             write: |gpu, writer, tick, phase, base| {
                 let mut globals = [0; GLOBALS_BYTES as usize + 16];

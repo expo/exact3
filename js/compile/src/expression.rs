@@ -170,7 +170,13 @@ impl<'a> Compiler<'a> {
             self.emit(Op::Move, &[base + i as u32, r]);
         }
         for (i, x) in args.iter().enumerate() {
-            let r = self.operand(x)?;
+            // A literal in an outgoing window costs one word in its final
+            // slot. Borrowing an invariant register here could force the
+            // callee to copy the receiver and its arguments on entry.
+            let r = match statement::LoopLiteral::of(x) {
+                Some(literal) if self.cached_literal(literal).is_some() => literal.load(self),
+                _ => self.operand(x)?,
+            };
             self.into(r, base + (prefix.len() + i) as u32);
         }
         Ok((base, n))
@@ -712,8 +718,12 @@ impl<'a> Compiler<'a> {
         result
     }
     fn expression(&mut self, x: &'a Expr) -> Result<Reg> {
+        use statement::LoopLiteral;
         Ok(match &x.kind {
-            ExprKind::Number(n) => self.number(*n),
+            ExprKind::Number(n) => self.literal_value(LoopLiteral::Number(n.to_bits())),
+            ExprKind::Bool(b) => self.literal_value(LoopLiteral::Boolean(*b)),
+            ExprKind::Null => self.literal_value(LoopLiteral::Null),
+            ExprKind::Undefined => self.literal_value(LoopLiteral::Undefined),
             ExprKind::String(b) => self.text(b),
             ExprKind::BigInt(hex) => {
                 let k = self.string(hex);
@@ -724,9 +734,6 @@ impl<'a> Compiler<'a> {
                 let flags = self.string(flags);
                 self.value(Op::RegExpLiteral, &[pattern, flags])
             }
-            ExprKind::Bool(b) => self.value(Op::LoadBool, &[*b as u32]),
-            ExprKind::Null => self.value(Op::LoadNull, &[]),
-            ExprKind::Undefined => self.value(Op::LoadUndef, &[]),
             ExprKind::Local(id) => self.read(*id),
             ExprKind::Global(n) => self.global(n, false),
             ExprKind::Function(f) => self.closure(f)?,
@@ -1011,7 +1018,7 @@ impl<'a> Compiler<'a> {
         if self.seeded(|s| s.update_temporaries) {
             let old = self.read_place(&p);
             let old = self.value(Op::ToNumeric, &[old]);
-            let one = self.number(1.);
+            let one = self.number_operand(1.);
             let new = self.value(step, &[old, one]);
             self.store(&p, new);
             return Ok(if prefix { new } else { old });
@@ -1019,7 +1026,7 @@ impl<'a> Compiler<'a> {
         if let Place::Binding(id) = p {
             if !self.m.symbols[id].immutable {
                 if let Some(r) = self.direct(id) {
-                    let one = self.number(1.);
+                    let one = self.number_operand(1.);
                     return Ok(if prefix {
                         let new = self.value(step, &[r, one]);
                         self.emit(Op::Move, &[r, new]);
@@ -1038,7 +1045,7 @@ impl<'a> Compiler<'a> {
         } else {
             self.value(Op::ToNumeric, &[old])
         };
-        let one = self.number(1.);
+        let one = self.number_operand(1.);
         let new = self.value(step, &[old, one]);
         self.store(&p, new);
         Ok(if prefix { new } else { old })

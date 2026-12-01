@@ -1,6 +1,7 @@
 //! Local lights and the optional frame path (LLP 1183.007 L4).
 use crate::clusters::{Grid, Light, CELLS};
 use crate::producer::Solids;
+use exact_game_core::data::Replaced;
 use exact_game_core::math::{cos, Lerp};
 use exact_game_core::{components, Owner, ViewId};
 use exact_game_render_core::{
@@ -106,23 +107,23 @@ pub(crate) static HOOKS: Hooks = Hooks {
     socket_frame: None,
     text: |lamps, text| {
         text.push_str(crate::text::shader!("clusters.wgsl"));
-        *text = text.replace(
+        *text = text.replaced(
             "var c = m[1].rgb;",
             "var c = m[1].rgb + lit_local(in, n, v, base, metallic, alpha);",
         );
         #[cfg(debug_assertions)]
         match lamps.seed {
             Some(ClusterFault::IntensitySquared) => {
-                *text = text.replace(
+                *text = text.replaced(
                     "l.colour.rgb * l.colour.w * weight",
                     "l.colour.rgb * l.colour.w * l.colour.w * weight",
                 )
             }
             Some(ClusterFault::NoFalloff) => {
-                *text = text.replace("window * window / max(d2, 0.0001)", "window * window")
+                *text = text.replaced("window * window / max(d2, 0.0001)", "window * window")
             }
             Some(ClusterFault::NoCone) => {
-                *text = text.replace(
+                *text = text.replaced(
                     "smoothstep(l.direction.w, l.cone.x, dot(l.direction.xyz, -toward))",
                     "1.0",
                 )

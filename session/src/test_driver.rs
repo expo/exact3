@@ -60,7 +60,7 @@ pub fn run<T>(
     let started = crate::start_chosen(
         &dir.0,
         app,
-        (Hosts::default(), None, Some(faults.clone())),
+        (Hosts::default(), None, Some(faults.clone()), None),
         carrying,
         |engine, _| !engine.own_app_sources().is_empty(),
     )?;

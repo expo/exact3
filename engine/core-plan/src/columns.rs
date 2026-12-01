@@ -26,9 +26,6 @@ pub struct ColumnLink {
     /// Write one node's column from a binding's value through the store given; `false`
     /// where the value was of another kind and the column is unset.
     pub publish: Publish,
-    /// A repeated row's or an arm's field, where a field may be a column: written
-    /// through the product's own store.
-    pub repeated: crate::Repeated,
 }
 pub type Publish = fn(
     &'static Link,
@@ -48,22 +45,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     state,
     admit,
     publish,
-    repeated: |field, turn, node, value| repeated_through(&COLUMNS, field, turn, node, value),
 };
-
-/// A repeated row's or an arm's field written through the link given: the entry a link
-/// names as its `repeated`, which has no other way to its own store.
-#[doc(hidden)]
-pub fn repeated_through(
-    link: &'static ColumnLink,
-    field: exact_core::scene_delta::Field,
-    turn: &mut exact_core::Turn<'_>,
-    node: exact_core::SlotId,
-    value: Option<&exact_plan::Value>,
-) -> Result<(), exact_core::CoreFault> {
-    let names = &mut Default::default();
-    crate::field::publish(Some(link), field, turn, names, node, value, None)
-}
 
 /// A binding's value as the operand a column's rule reads: a boolean, a number, a
 /// string, or a value that is none of them and so of no column's kind.

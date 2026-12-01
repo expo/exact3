@@ -1,5 +1,7 @@
 //! Unified WGSL for sprites, signed-distance shapes, and built-in bitmap digits.
 
+use exact_game_core::data::{text, Replaced};
+
 /// `depth_2d` is the 2D depth rule: a look's clip depth times `1 + layer / 2^22`,
 /// its layer clamped to -127..=127, and a point on or inside the near plane kept there
 /// (the crate's docs say why). A product of a depth of zero or more is zero or more,
@@ -79,7 +81,7 @@ pub(crate) fn seed_depth(source: String, seed: crate::LayerDepthSeed) -> String 
         PastPlane => ("select(z, min(z, p.w), p.z <= p.w)", "z"),
     };
     assert!(source.contains(from), "the seed {from:?} matches nothing");
-    source.replace(from, to)
+    source.replaced(from, to)
 }
 
 #[derive(Default)]
@@ -102,13 +104,13 @@ pub(crate) fn source(parts: Parts) -> String {
     } else {
         digit_atlas
     };
-    WGSL.replace("DIGIT_BINDING", parts.binding)
-        .replace("SHAPE_VERTEX", &parts.vertex)
-        .replace("DISTANCE_FUNCTIONS", &parts.distance)
-        .replace("DIGIT_FRAGMENT", parts.digit)
-        .replace("DIGIT_ATLAS", digit_atlas)
-        .replace("SHAPE_EVALUATION", parts.evaluation)
-        .replace(
+    WGSL.replaced("DIGIT_BINDING", parts.binding)
+        .replaced("SHAPE_VERTEX", &parts.vertex)
+        .replaced("DISTANCE_FUNCTIONS", &parts.distance)
+        .replaced("DIGIT_FRAGMENT", parts.digit)
+        .replaced("DIGIT_ATLAS", digit_atlas)
+        .replaced("SHAPE_EVALUATION", parts.evaluation)
+        .replaced(
             "SHAPE_FRAGMENT",
             parts.finish.unwrap_or("return vec4f(0.0);"),
         )
@@ -116,17 +118,20 @@ pub(crate) fn source(parts: Parts) -> String {
 
 pub(crate) fn patch_text(source: String) -> String {
     source
-        .replace(
+        .replaced(
             "@group(1) @binding(2) var sprite_sampler: sampler;",
             "@group(1) @binding(2) var sprite_sampler: sampler;\n@group(1) @binding(4) var text_atlas: texture_2d<f32>;",
         )
-        .replace(
+        .replaced(
             "if (kind <= 1u)",
             "if (kind <= 1u || kind == 9u || kind == 10u)",
         )
-        .replace(
+        .replaced(
             "return select(s, vec4f(s.rgb, 1.0), blend == 0u);\n    }",
-            &format!("return select(s, vec4f(s.rgb, 1.0), blend == 0u);\n    }}\n{TEXT_FRAGMENT}"),
+            &text(&[
+                "return select(s, vec4f(s.rgb, 1.0), blend == 0u);\n    }\n",
+                TEXT_FRAGMENT,
+            ]),
         )
 }
 
@@ -136,19 +141,19 @@ pub(crate) fn patch_pixel(source: String, snapping: bool) -> String {
     } else {
         ""
     };
-    let pixel_fn = PIXEL_FUNCTION.replace("PIXEL_SNAP", snap);
+    let pixel_fn = PIXEL_FUNCTION.replaced("PIXEL_SNAP", snap);
     source
-        .replace(
+        .replaced(
             "@group(1) @binding(2) var sprite_sampler: sampler;",
             "@group(1) @binding(2) var sprite_sampler: sampler;\nstruct PixelView2d { camera: vec3f, snapping: u32 }\n@group(1) @binding(5) var<uniform> pixel_view_2d: PixelView2d;",
         )
-        .replace("@vertex", &format!("{pixel_fn}\n\n@vertex"))
-        .replace(
+        .replaced("@vertex", &text(&[&pixel_fn, "\n\n@vertex"]))
+        .replaced(
             "    var out: VertexOut;",
             "    let parallax = bitcast<f32>(p.extra);\n    var out: VertexOut;",
         )
-        .replace("exact_clip(exact_world(pose, ", "pixel_clip(pose, ")
-        .replace(", 0.0)))", ", 0.0), parallax)")
+        .replaced("exact_clip(exact_world(pose, ", "pixel_clip(pose, ")
+        .replaced(", 0.0)))", ", 0.0), parallax)")
 }
 
 const PIXEL_FUNCTION: &str = r#"fn pixel_parallax(pose: ExactPose, local: vec3f, factor: f32) -> vec4f {
@@ -185,7 +190,7 @@ pub(crate) fn shapes(
     rim_depth: bool,
     radial_caps: bool,
 ) {
-    parts.vertex = format!("else {{ {} }}", SHAPE_VERTEX);
+    parts.vertex = text(&["else { ", SHAPE_VERTEX, " }"]);
     let finish = if rim_depth {
         "if (shape.a <= 0.0) { discard; } return shape;"
     } else {
@@ -194,20 +199,18 @@ pub(crate) fn shapes(
     {
         let mut distance = DISTANCE.to_owned();
         if !unwrapped {
-            distance = distance.replace("let sweep = to_a - from_a;", "let delta = to_a - from_a; var sweep = delta; if (delta < 0.0) { sweep = delta - floor(delta / 6.283185307179586) * 6.283185307179586; }")
-        .replace("0.5 * (from_a + to_a)", "from_a + 0.5 * sweep");
+            distance = distance.replaced("let sweep = to_a - from_a;", "let delta = to_a - from_a; var sweep = delta; if (delta < 0.0) { sweep = delta - floor(delta / 6.283185307179586) * 6.283185307179586; }")
+        .replaced("0.5 * (from_a + to_a)", "from_a + 0.5 * sweep");
         }
         let mut fragment = SHAPE_COLOUR.to_owned();
         if radial_caps {
-            fragment = fragment.replace("CAP_METRIC", OLD_CAP_METRIC);
+            fragment = fragment.replaced("CAP_METRIC", OLD_CAP_METRIC);
         } else {
-            fragment = fragment.replace("CAP_METRIC", CAP_METRIC);
+            fragment = fragment.replaced("CAP_METRIC", CAP_METRIC);
         }
-        fragment = fragment.replace("PIXEL_SCALE", if narrow { "0.1" } else { "1.0" });
-        parts.distance = format!(
-            "{}\nfn shape_colour(in: VertexOut) -> vec4f {{ {} }}",
-            distance, fragment
-        );
+        fragment = fragment.replaced("PIXEL_SCALE", if narrow { "0.1" } else { "1.0" });
+        let colour = "\nfn shape_colour(in: VertexOut) -> vec4f { ";
+        parts.distance = text(&[&distance, colour, &fragment, " }"]);
     }
     parts.evaluation = "let shape = shape_colour(in);";
     parts.finish = Some(finish);

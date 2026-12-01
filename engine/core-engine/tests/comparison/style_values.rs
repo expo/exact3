@@ -197,5 +197,5 @@ fn selected_style_alternatives_set_clear_and_refuse_a_foreign_value() {
         .admit(&other)
         .unwrap()
         .missing
-        .contains_key("style-binding.computed"));
+        .contains_key("style.value-unlinked"));
 }

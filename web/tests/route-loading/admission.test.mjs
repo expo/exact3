@@ -294,3 +294,84 @@ test.skipIf(!main)('D the byte comparison refuses missing and unexpected admissi
   assert.deepEqual([missing.failures[0]?.[1], unexpected.failures[0]?.[1]],
     ['required deferred regions', 'unexpected deferred regions']);
 });
+
+// The request kernel adopts the cold page, and the page's field is kept on
+// every route. The cold scalar script gives an unread field no model.
+const adoptedField = (field, actions, destination = '') => `routes nav
+  home "/" render=build
+  item "/items/:id" render=request
+
+component App
+  state count = 0
+${actions}  action increment
+    count = count + 1
+  view
+    column
+      if top(nav).name == "home"
+        link href=path("item", "one") testId="open"
+          text "Open item"
+      if top(nav).name == "item"
+        text "Item" testId="item"
+${destination}      ${field}
+      button press=increment testId="increment"
+        text count.toString() testId="count"
+`;
+const keptField = adoptedField('input value=kept readonly=false aria-label=label testId="kept"',
+  '  state kept = ""\n  state label = "Kept"\n  action relabel(value: string)\n    label = value\n',
+  '        input input=relabel aria-label="Second" testId="second"\n');
+const countedField = adoptedField('input input=deliver aria-label="Counted" testId="counted"\n      text deliveries.toString() testId="deliveries"',
+  '  state deliveries = 0\n  action deliver(value: string)\n    deliveries = deliveries + 1\n');
+const leaveEarly = 'patch(r,source);for(const [n,v]of controlEarly)n.model=v;controlEarly=null;';
+
+async function adopted(source, scalar, kernelSeed, run) {
+  const site = publish(fixture(source));
+  assert.ok(site.regions, 'the cold page loads the request kernel');
+  assert.equal(readFileSync(join(site.out, 'index.html'), 'utf8').includes('controlActivate()'), !scalar,
+    'the cold page activates its controls early unless it uses the scalar script');
+  const path = join(site.out, site.regions.continuation);
+  const kernel = readFileSync(path, 'utf8');
+  assert.equal(kernel.split(leaveEarly).length, 2, 'the kernel leaves early mode once, after adopting');
+  writeFileSync(path, kernelSeed(kernel));
+  let read;
+  await open(site, async (page, origin, documents) => {
+    await page.goto(origin.href);
+    read = await run(page);
+    assert.deepEqual(documents, ['/'], 'the kernel continues in the cold document');
+  });
+  return read;
+}
+
+const follow = async page => {
+  await page.getByTestId('open').click();
+  await page.getByTestId('item').waitFor({timeout: 4000});
+};
+
+test('the request kernel records the models of the cold page it adopts', async () => {
+  const typed = kernelSeed => adopted(keptField, true, kernelSeed, async page => {
+    await page.getByTestId('kept').fill('abc');
+    await follow(page);
+    await page.getByTestId('second').fill('Relabelled');
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid=kept]').getAttribute('aria-label') === 'Relabelled');
+    return page.getByTestId('kept').inputValue();
+  });
+  assert.equal(await typed(s => s), 'abc');
+  // A kernel that drops its queue leaves the field without a model, and the
+  // next visit of its row writes the published value over the typed text.
+  assert.equal(await typed(s => s.replace(leaveEarly, 'patch(r,source);controlEarly=null;')), '');
+  console.info('A kernel that drops its queued models is refused');
+});
+
+test('the request kernel delivers nothing the cold page delivered', async () => {
+  const delivered = kernelSeed => adopted(countedField, false, kernelSeed, async page => {
+    await page.getByTestId('counted').fill('abc');
+    const before = await page.getByTestId('deliveries').textContent();
+    await follow(page);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    return [before, await page.getByTestId('deliveries').textContent(), await page.getByTestId('counted').inputValue()];
+  });
+  assert.deepEqual(await delivered(s => s), ['1', '1', 'abc']);
+  // A kernel that runs control activation delivers the typed text again.
+  assert.deepEqual(await delivered(s => s.replace(leaveEarly, 'patch(r,source);controlActivate();')), ['1', '2', 'abc']);
+  console.info('A kernel that delivers again is refused');
+});

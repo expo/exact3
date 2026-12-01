@@ -28,7 +28,9 @@ pub trait DataPath {
     fn work_events(&mut self) -> exact_core_plan::WorkEvents;
 }
 
-impl<const EDITS: bool, const ROUTES: bool> DataPath for CoreEngine<'_, false, EDITS, ROUTES> {
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u8> DataPath
+    for CoreEngine<'_, false, EDITS, ROUTES, SELECT>
+{
     fn deliver_reply(&mut self, _: &Capability, _: Reply) -> Verdict {
         Verdict::UnknownCapability
     }
@@ -50,7 +52,9 @@ impl<const EDITS: bool, const ROUTES: bool> DataPath for CoreEngine<'_, false, E
     }
 }
 
-impl<const EDITS: bool, const ROUTES: bool> DataPath for CoreEngine<'_, true, EDITS, ROUTES> {
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u8> DataPath
+    for CoreEngine<'_, true, EDITS, ROUTES, SELECT>
+{
     fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
         CoreEngine::deliver_reply(self, cap, reply)
     }
@@ -125,7 +129,9 @@ impl<const EDITS: bool, const ROUTES: bool> DataPath for CoreEngine<'_, true, ED
     }
 }
 
-impl<const EDITS: bool, const ROUTES: bool> CoreEngine<'_, true, EDITS, ROUTES> {
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+    CoreEngine<'_, true, EDITS, ROUTES, SELECT>
+{
     fn drive_due(&mut self, end: f64) -> Verdict {
         let mut result = Verdict::Accepted;
         self.session
@@ -139,7 +145,7 @@ impl<const EDITS: bool, const ROUTES: bool> CoreEngine<'_, true, EDITS, ROUTES> 
                     Ok(slots) => {
                         let routed = ROUTES && self.plan.router.is_some_and(|s| slots.contains(&s));
                         if routed {
-                            routing::reproject::<true, ROUTES>(
+                            routing::reproject::<true, ROUTES, SELECT>(
                                 self.plan,
                                 session,
                                 &mut self.url,
@@ -328,7 +334,7 @@ impl<const EDITS: bool, const ROUTES: bool> CoreEngine<'_, true, EDITS, ROUTES> 
         let routed =
             ROUTES && (self.plan.router).is_some_and(|slot| receipt.writes.contains(&slot));
         if routed {
-            routing::reproject::<true, ROUTES>(
+            routing::reproject::<true, ROUTES, SELECT>(
                 self.plan,
                 session,
                 &mut self.url,
@@ -352,7 +358,9 @@ impl<const EDITS: bool, const ROUTES: bool> CoreEngine<'_, true, EDITS, ROUTES> 
     }
 }
 
-impl<const EDITS: bool, const ROUTES: bool> Calls for CoreEngine<'_, true, EDITS, ROUTES> {
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u8> Calls
+    for CoreEngine<'_, true, EDITS, ROUTES, SELECT>
+{
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
         let calls = self
             .session

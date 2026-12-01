@@ -256,85 +256,7 @@ impl Game for Drift {
     }
 
     fn tick(w: &mut World, input: &Input, args: &Args) {
-        if input.player(Player(0)).pressed("gust") {
-            let mut wind = w.resource_mut::<Wind>();
-            wind.gusts += 1;
-            wind.push = Vec2::new(0.5, 0.25).rotate(wind.gusts as f32);
-        }
-        let (push, dt, time) = (
-            w.resource::<Wind>().push,
-            w.dt(),
-            w.tick().0 as f32 * w.dt(),
-        );
-        let mut order = (args.seeded == Seeded::HashOrder).then(HashMap::new);
-        let mut stream = w.tick().0;
-        let mut crossed = Vec::new();
-        let mut moved = Vec::new();
-        let mut bodies = w.query::<(&mut Body, &mut Reach, Option<&Drifter>)>();
-        for (entity, (mut body, mut reach_now, drifter)) in bodies.iter() {
-            if let Some(order) = &mut order {
-                order.insert(entity, body.velocity);
-            }
-            if args.seeded == Seeded::WriteAll {
-                body.position += Vec2::ZERO;
-            }
-            if body.velocity == Vec2::ZERO {
-                continue;
-            }
-            let mut velocity = body.velocity;
-            if let Some(drifter) = drifter {
-                velocity = velocity.rotate(sin(drifter.phase + time) * 0.05);
-            }
-            let jitter = match args.seeded {
-                Seeded::Stream => {
-                    stream = stream
-                        .wrapping_mul(6364136223846793005)
-                        .wrapping_add(1442695040888963407);
-                    stream
-                }
-                _ => w.roll(entity, "jitter"),
-            };
-            if args.extra_roll == entity.index + 1 {
-                match args.seeded {
-                    Seeded::Stream => {
-                        stream = stream.wrapping_mul(6364136223846793005).wrapping_add(1)
-                    }
-                    _ => drop(w.roll(entity, "extra")),
-                }
-            }
-            velocity += Vec2::new(signed(jitter), signed(jitter >> 13)) * 0.01;
-            if reach_now.distance > EDGE && body.position.dot(velocity) > 0.0 {
-                velocity = -velocity;
-            }
-            let before = body.position;
-            let after = before + (velocity + push) * dt;
-            if (before.x < LINE) != (after.x < LINE) {
-                crossed.push(entity);
-            }
-            *body = Body {
-                position: after,
-                velocity,
-            };
-            *reach_now = reach(&body);
-            moved.push((entity, after));
-        }
-        drop(bodies);
-        // A body that is drawn carries its position as a transform.
-        for (entity, position) in moved {
-            if let Some(mut transform) = w.get_mut::<Transform>(entity) {
-                *transform = Transform(at(position));
-            }
-        }
-        // Seeded: an update whose result depends on the order of a hash map.
-        let mut nudge = 0.0;
-        for (entity, velocity) in order.into_iter().flatten() {
-            nudge += velocity.x * 1e-3 + 1e-3;
-            w.require_mut::<Body>(entity).position.y += nudge;
-        }
-        for entity in crossed {
-            w.emit("crossed", entity);
-            w.cue(CROSSED, Some(entity), w.require::<Body>(entity).position);
-        }
+        tick::<true>(w, input, args);
     }
 
     fn present(w: &Read, p: &mut Present, settings: &Settings) {
@@ -461,12 +383,42 @@ pub fn script() -> Vec<InputEvent> {
 
 /// A simulation of the fixture with the pinned seed and script queued.
 pub fn start(args: Args) -> Sim {
-    let mut sim =
-        Sim::new::<Drift>(args, SEED, Identity::default()).expect("the fixture registers");
+    started::<Drift>(args)
+}
+
+fn started<G: Game<Args = Args>>(args: Args) -> Sim {
+    let mut sim = Sim::new::<G>(args, SEED, Identity::default()).expect("the fixture registers");
     for event in script() {
         sim.input(event).expect("the script is in the future");
     }
     sim
+}
+
+/// Drift as a page runs it: its tick is [`tick_pinned`], which reads no seed.
+struct Pinned;
+
+impl Game for Pinned {
+    type Args = Args;
+
+    fn registration() -> Registration {
+        Drift::registration()
+    }
+
+    fn setup(w: &mut World, args: &Args) {
+        Drift::setup(w, args);
+    }
+
+    fn tick(w: &mut World, input: &Input, args: &Args) {
+        tick_pinned(w, input, args);
+    }
+
+    fn present(w: &Read, p: &mut Present, settings: &Settings) {
+        Drift::present(w, p, settings);
+    }
+
+    fn view(w: &Read, v: &mut ViewTick) {
+        Drift::view(w, v);
+    }
 }
 
 /// As [`start`], with a transform on every body and three props, so the fixture
@@ -492,18 +444,109 @@ pub fn drawn(args: Args) -> Sim {
     sim
 }
 
-/// The world's hash after `ticks` ticks of the pinned run.
-pub fn run(ticks: u64) -> u64 {
-    let mut sim = start(Args::default());
+/// The world's hash after `ticks` ticks of the pinned run, stepped by the tick a
+/// page ships ([`tick_pinned`]): a seed in `args` is not read.
+pub fn run(args: &Args, ticks: u64) -> u64 {
+    let mut sim = started::<Pinned>(*args);
     sim.step(ticks);
     sim.hash()
 }
 
-/// The pinned run's hash, for a host that loads this crate as a module.
-#[cfg(target_arch = "wasm32")]
+/// The pinned run's hash, for a host that loads this crate as a module: the
+/// architecture script's build alone exports it (`--cfg exact_architecture`), so a
+/// page that links the crate exports nothing of it and links no second game.
+#[cfg(all(target_arch = "wasm32", exact_architecture))]
 #[no_mangle]
 // Exported by name to the wasm host; `no_mangle` is an unsafe attribute.
 #[allow(unsafe_code)]
 pub extern "C" fn drift_hash(ticks: u32) -> u64 {
-    run(ticks as u64)
+    run(&Args::default(), ticks as u64)
+}
+
+/// Drift's tick without its seeds: it reads every field of `args` but `seeded`. A
+/// page calls it, and links no seeded path; the pinned run steps it.
+pub fn tick_pinned(w: &mut World, input: &Input, args: &Args) {
+    tick::<false>(w, input, args);
+}
+
+fn tick<const SEEDS: bool>(w: &mut World, input: &Input, args: &Args) {
+    let seeded = if SEEDS { args.seeded } else { Seeded::None };
+    if input.player(Player(0)).pressed("gust") {
+        let mut wind = w.resource_mut::<Wind>();
+        wind.gusts += 1;
+        wind.push = Vec2::new(0.5, 0.25).rotate(wind.gusts as f32);
+    }
+    let (push, dt, time) = (
+        w.resource::<Wind>().push,
+        w.dt(),
+        w.tick().0 as f32 * w.dt(),
+    );
+    // With `SEEDS` false every seeded path folds away, and the map with them.
+    let mut order = (SEEDS && seeded == Seeded::HashOrder).then(HashMap::new);
+    let mut stream = w.tick().0;
+    let mut crossed = Vec::new();
+    let mut moved = Vec::new();
+    let mut bodies = w.query::<(&mut Body, &mut Reach, Option<&Drifter>)>();
+    for (entity, (mut body, mut reach_now, drifter)) in bodies.iter() {
+        if let Some(order) = order.as_mut().filter(|_| SEEDS) {
+            order.insert(entity, body.velocity);
+        }
+        if seeded == Seeded::WriteAll {
+            body.position += Vec2::ZERO;
+        }
+        if body.velocity == Vec2::ZERO {
+            continue;
+        }
+        let mut velocity = body.velocity;
+        if let Some(drifter) = drifter {
+            velocity = velocity.rotate(sin(drifter.phase + time) * 0.05);
+        }
+        let jitter = match seeded {
+            Seeded::Stream => {
+                stream = stream
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                stream
+            }
+            _ => w.roll(entity, "jitter"),
+        };
+        if args.extra_roll == entity.index + 1 {
+            match seeded {
+                Seeded::Stream => stream = stream.wrapping_mul(6364136223846793005).wrapping_add(1),
+                _ => drop(w.roll(entity, "extra")),
+            }
+        }
+        velocity += Vec2::new(signed(jitter), signed(jitter >> 13)) * 0.01;
+        if reach_now.distance > EDGE && body.position.dot(velocity) > 0.0 {
+            velocity = -velocity;
+        }
+        let before = body.position;
+        let after = before + (velocity + push) * dt;
+        if (before.x < LINE) != (after.x < LINE) {
+            crossed.push(entity);
+        }
+        *body = Body {
+            position: after,
+            velocity,
+        };
+        *reach_now = reach(&body);
+        moved.push((entity, after));
+    }
+    drop(bodies);
+    // A body that is drawn carries its position as a transform.
+    for (entity, position) in moved {
+        if let Some(mut transform) = w.get_mut::<Transform>(entity) {
+            *transform = Transform(at(position));
+        }
+    }
+    // Seeded: an update whose result depends on the order of a hash map.
+    let mut nudge = 0.0;
+    for (entity, velocity) in order.into_iter().filter(|_| SEEDS).flatten() {
+        nudge += velocity.x * 1e-3 + 1e-3;
+        w.require_mut::<Body>(entity).position.y += nudge;
+    }
+    for entity in crossed {
+        w.emit("crossed", entity);
+        w.cue(CROSSED, Some(entity), w.require::<Body>(entity).position);
+    }
 }

@@ -3,7 +3,7 @@ use super::{columns, CoreFault, Handle, Pool, Text};
 use alloc::{rc::Rc, vec::Vec};
 #[path = "scene_delta_styles.rs"]
 mod styles;
-use styles::Retained;
+pub(crate) use styles::{Choice, Part, Retained};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -26,70 +26,10 @@ pub enum StringProperty {
 /// A node's own fields: the record a node holds when its plan sets a property with a
 /// field of its own. It has no member for carried columns.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
-pub(super) struct Fields {
+pub(crate) struct Fields {
     role: Option<u32>,
     level: Option<u32>,
     strings: [Option<Text>; 13],
-}
-
-/// The record of a node that carries a column, erased: this module's paths for a node
-/// without one ask it what they ask a pooled record and follow nothing of it. The record
-/// itself, its set, its comparison and its drop are code only a product with the
-/// columns' link holds.
-trait Carried {
-    fn role(&self) -> Option<u32>;
-    fn level(&self) -> Option<u32>;
-    fn string(&self, field: StringProperty) -> Option<Text>;
-    fn bytes(&self) -> usize;
-    fn encode(&self, bytes: &mut Vec<u8>);
-    fn same(&self, other: &dyn Carried) -> bool;
-    fn fields(&self) -> &Retained;
-    /// The node's own fields, cloned.
-    fn own(&self) -> Retained;
-    fn set(&self) -> &Rc<dyn columns::Set>;
-    /// The link that built the record, which builds the next one from it.
-    fn link(&self) -> &'static columns::Link;
-}
-
-struct Wide {
-    fields: Retained,
-    carried: Rc<dyn columns::Set>,
-    link: &'static columns::Link,
-}
-impl Carried for Wide {
-    fn role(&self) -> Option<u32> {
-        self.fields.role
-    }
-    fn level(&self) -> Option<u32> {
-        self.fields.level
-    }
-    fn string(&self, field: StringProperty) -> Option<Text> {
-        self.fields.strings[field as usize].clone()
-    }
-    fn bytes(&self) -> usize {
-        record_bytes(&self.fields, true) + self.carried.bytes()
-    }
-    fn encode(&self, bytes: &mut Vec<u8>) {
-        encode_record(&self.fields, true, bytes);
-        self.carried.encode(bytes);
-    }
-    fn same(&self, other: &dyn Carried) -> bool {
-        let set = other.set();
-        self.fields == *other.fields()
-            && (Rc::ptr_eq(&self.carried, set) || self.carried.same(&**set))
-    }
-    fn fields(&self) -> &Retained {
-        &self.fields
-    }
-    fn own(&self) -> Retained {
-        self.fields.clone()
-    }
-    fn set(&self) -> &Rc<dyn columns::Set> {
-        &self.carried
-    }
-    fn link(&self) -> &'static columns::Link {
-        self.link
-    }
 }
 
 impl Fields {
@@ -126,84 +66,17 @@ impl Fields {
     }
 }
 
-/// The bytes of [`encode_record`].
-fn record_bytes(f: &Retained, columns: bool) -> usize {
-    let choices = f.choices().len();
-    f.bytes()
-        + usize::from(choices != 0 || columns)
-        + if choices == 0 { 0 } else { 4 + 6 * choices }
-}
-
-/// A node's fields, then, where it holds style choices or carried columns, mask bit 15
-/// and one byte naming which follow (1 the choices, 2 the columns): the choices as a
-/// count and each field and choice in field order. The columns' link writes the columns.
-fn encode_record(f: &Retained, columns: bool, bytes: &mut Vec<u8>) {
-    let choices = f.choices();
-    let which = u8::from(!choices.is_empty()) | u8::from(columns) << 1;
-    f.encode(u16::from(which != 0) << 15, bytes);
-    if which != 0 {
-        bytes.push(which);
-    }
-    if !choices.is_empty() {
-        bytes.extend((choices.len() as u32).to_le_bytes());
-        for &(field, choice) in choices {
-            bytes.extend(field.to_le_bytes());
-            bytes.extend(choice.to_le_bytes());
-        }
-    }
-}
-
-/// What a node holds: its own fields in the session's pool, or otherwise nothing or, only
-/// where its plan sets a carried property, the wide record. The two shapes share the
-/// sixteen bytes of one pooled handle: a wide record's pointer lies beside the pool's.
-#[derive(Clone)]
-enum Held {
-    Own(Handle<Retained>),
-    Other(Option<Rc<alloc::boxed::Box<dyn Carried>>>),
-}
-impl Default for Held {
-    fn default() -> Self {
-        Self::Other(None)
-    }
-}
-
 #[derive(Clone, Default)]
-pub struct Properties(Held);
+pub struct Properties(Option<Handle<Retained>>);
 impl Properties {
-    /// The wide record, where the node holds one.
-    fn wide(&self) -> Option<&dyn Carried> {
-        match &self.0 {
-            Held::Other(Some(wide)) => Some(&***wide),
-            _ => None,
-        }
-    }
     pub(super) fn present(&self) -> bool {
-        !matches!(self.0, Held::Other(None))
-    }
-    pub fn style_choice(&self, field: u16) -> Option<u32> {
-        let find = |f: &Retained| {
-            let values = f.choices();
-            values
-                .binary_search_by_key(&field, |p| p.0)
-                .ok()
-                .map(|i| values[i].1)
-        };
-        match &self.0 {
-            Held::Own(fields) => fields.read(find),
-            Held::Other(wide) => find(wide.as_ref()?.fields()),
-        }
+        self.0.is_some()
     }
     pub fn role(&self) -> Option<u32> {
-        match &self.0 {
-            Held::Own(fields) => fields.read(|f| f.role),
-            Held::Other(wide) => wide.as_ref()?.role(),
-        }
+        self.0.as_ref()?.read(|f| f.role)
     }
     pub fn heading_level(&self) -> Option<u32> {
-        match &self.0 {
-            Held::Own(fields) => fields.read(|f| f.level),
-            Held::Other(wide) => wide.as_ref()?.level(),
-        }
+        self.0.as_ref()?.read(|f| f.level)
     }
     pub fn navigation_mode(text: &str) -> Result<u32, CoreFault> {
         match text {
@@ -217,42 +90,52 @@ impl Properties {
         self.string(field).map(|t| t.try_string()).transpose()
     }
     pub fn string(&self, field: StringProperty) -> Option<Text> {
-        match &self.0 {
-            Held::Own(fields) => fields.read(|f| f.strings[field as usize].clone()),
-            Held::Other(wide) => wide.as_ref()?.string(field),
-        }
+        self.0.as_ref()?.read(|f| f.strings[field as usize].clone())
     }
-    /// A carried boolean column, where the node holds it.
+    /// Optional wire sections are reached through the pooled field record. An
+    /// ordinary property reader always takes the same path to its field.
+    pub fn style_choice(&self, field: u16) -> Option<u32> {
+        self.0.as_ref()?.read(|f| f.choice(field))
+    }
+    pub fn carried(&self) -> Option<Rc<dyn columns::Set>> {
+        self.0.as_ref()?.read(columns::held)
+    }
     pub fn flag(&self, column: u16) -> Option<bool> {
-        match self.wide()?.set().get(column)? {
+        match self.carried()?.get(column)? {
             columns::Value::Bool(b) => Some(*b),
             _ => None,
         }
     }
-    /// The node's carried columns; a node whose plan sets none has no set.
-    pub fn carried(&self) -> Option<Rc<dyn columns::Set>> {
-        self.wide().map(|wide| wide.set().clone())
-    }
     pub(super) fn bytes(&self) -> usize {
-        match &self.0 {
-            Held::Own(fields) => fields.read(|f| record_bytes(f, false)),
-            Held::Other(wide) => wide.as_ref().map_or(0, |wide| wide.bytes()),
-        }
+        self.0.as_ref().map_or(0, |h| {
+            h.read(|f| {
+                let parts = f.parts();
+                f.bytes()
+                    + usize::from(!parts.is_empty())
+                    + parts.iter().map(|p| p.bytes()).sum::<usize>()
+            })
+        })
     }
     pub(super) fn encode(&self, bytes: &mut Vec<u8>) {
-        match &self.0 {
-            Held::Own(fields) => fields.read(|f| encode_record(f, false, bytes)),
-            Held::Other(Some(wide)) => wide.encode(bytes),
-            Held::Other(None) => {}
+        if let Some(record) = &self.0 {
+            record.read(|f| {
+                let parts = f.parts();
+                f.encode(u16::from(!parts.is_empty()) << 15, bytes);
+                if !parts.is_empty() {
+                    bytes.push(parts.iter().fold(0, |bits, part| bits | part.bit()));
+                    for part in parts {
+                        part.encode(bytes);
+                    }
+                }
+            });
         }
     }
 }
 impl PartialEq for Properties {
     fn eq(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
-            (Held::Own(a), Held::Own(b)) => a.identical(b) || a.read(|x| b.read(|y| x == y)),
-            (Held::Other(None), Held::Other(None)) => true,
-            (Held::Other(Some(a)), Held::Other(Some(b))) => Rc::ptr_eq(a, b) || a.same(&***b),
+            (Some(a), Some(b)) => a.identical(b) || a.read(|x| b.read(|y| x == y)),
+            (None, None) => true,
             _ => false,
         }
     }
@@ -261,27 +144,24 @@ impl Eq for Properties {}
 impl core::fmt::Debug for Properties {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match &self.0 {
-            Held::Own(fields) => fields.read(|fields| core::fmt::Debug::fmt(fields, f)),
-            Held::Other(None) => f.write_str("{}"),
-            Held::Other(Some(wide)) => {
-                core::fmt::Debug::fmt(wide.fields(), f)?;
-                f.debug_list().entries(wide.set().rows()).finish()
-            }
+            Some(h) => h.read(|fields| core::fmt::Debug::fmt(fields, f)),
+            None => f.write_str("{}"),
         }
     }
 }
-/// One staged write to a node's record. Opaque outside the crate: the columns' link is
-/// handed it and passes it on.
-pub enum PropertyWrite {
-    Style(u16, u32),
+pub(crate) enum PropertyWrite {
     Role(Option<u32>),
     Heading(Option<u32>),
     String(StringProperty, Option<Text>),
-    /// A carried column, set or cleared, with the link that wrote it.
-    Column(alloc::boxed::Box<dyn columns::Staging>),
+    Section(alloc::boxed::Box<dyn Change>),
 }
-/// The session's pool of field records. It holds nothing of the carried columns: a
-/// column's write names its link, and a record with a set holds the link that built it.
+
+/// A change to an optional wire section. Only its writer links its representation.
+pub(crate) trait Change {
+    fn apply(&self, record: &mut Retained) -> Result<(), CoreFault>;
+    fn refused(&self) -> Option<alloc::string::String>;
+}
+
 #[derive(Default)]
 pub(crate) struct PropertyStorage {
     pool: Option<Pool<Retained>>,
@@ -292,68 +172,22 @@ impl PropertyStorage {
         current: &Properties,
         write: &PropertyWrite,
     ) -> Result<Properties, CoreFault> {
-        let mut fields = match &current.0 {
-            Held::Own(fields) => fields.read(Clone::clone),
-            Held::Other(None) => Retained::default(),
-            Held::Other(Some(wide)) => wide.own(),
-        };
+        let mut fields = current
+            .0
+            .as_ref()
+            .map_or_else(Retained::default, |h| h.read(Clone::clone));
         match write {
-            PropertyWrite::Style(field, choice) => fields.choose(*field, *choice)?,
             PropertyWrite::String(kind, text) => fields.strings[*kind as usize] = text.clone(),
             PropertyWrite::Role(role) => fields.role = *role,
             PropertyWrite::Heading(level) => fields.level = *level,
-            PropertyWrite::Column(_) => {}
-        }
-        // A column's write, and any write to a node that carries a set, is the link's:
-        // it builds the record that holds the set, or hands the fields back where no
-        // column is left.
-        let link = match (write, current.wide()) {
-            (PropertyWrite::Column(staged), _) => Some(staged.link()),
-            (_, Some(wide)) => Some(wide.link()),
-            _ => None,
-        };
-        if let Some(link) = link {
-            match (link.carry)(link, current, Own(fields), write)? {
-                Ok(wide) => return Ok(wide),
-                Err(own) => fields = own.0,
-            }
+            PropertyWrite::Section(change) => change.apply(&mut fields)?,
         }
         if fields == Retained::default() {
             return Ok(Properties::default());
         }
         let pool = self.pool.get_or_insert_with(Pool::default);
-        Ok(Properties(Held::Own(pool.put(fields)?)))
+        Ok(Properties(Some(pool.put(fields)?)))
     }
-}
-
-/// A node's own fields, opaque outside this module: what the link's entry is handed, and
-/// hands back where the node is left no set.
-pub struct Own(Retained);
-
-/// The record of a node with the set `held` carries, a column of it written where the
-/// write is one, beside the fields given; the fields again where no column is left.
-/// Reached through the columns' link alone, so a product without it builds no record
-/// with a set.
-pub(super) fn carry(
-    link: &'static columns::Link,
-    held: &Properties,
-    fields: Own,
-    write: &PropertyWrite,
-) -> Result<Result<Properties, Own>, CoreFault> {
-    let mut set = held.carried();
-    if let PropertyWrite::Column(staged) = write {
-        (link.write)(&mut set, staged.column(), staged.value())?;
-    }
-    let Some(carried) = set else {
-        return Ok(Err(fields));
-    };
-    let wide = Wide {
-        fields: fields.0,
-        carried,
-        link,
-    };
-    let wide: alloc::boxed::Box<dyn Carried> = alloc::boxed::Box::new(wide);
-    Ok(Ok(Properties(Held::Other(Some(Rc::new(wide))))))
 }
 
 /// A property binding lowered by the plan, with its committed scene representation.
@@ -402,17 +236,12 @@ impl Field {
     ) -> Result<(), CoreFault> {
         match self {
             Self::Text => turn.set_text(id, text),
-            Self::String(kind) => {
-                if kind == StringProperty::NavigationBar {
-                    Properties::navigation_mode(text)?;
-                }
-                turn.set_string_property(id, kind, text)
-            }
+            Self::String(kind) => turn.set_string_property(id, kind, text),
             Self::Role if text.trim().is_empty() => {
                 turn.clear_string_property(id, StringProperty::RoleTokens)?;
                 turn.set_role(id, None)
             }
-            // Tokens none of which names a role leave the node's kind role in force.
+            // Keep an unknown token list so the scene reader can refuse it by its spelling.
             Self::Role => {
                 let role = text.split_ascii_whitespace().find_map(|word| {
                     roles
@@ -451,9 +280,19 @@ impl Field {
         value: Option<Operand<'_>>,
         roles: &[(&str, u32)],
     ) -> Result<(), CoreFault> {
+        self.publish_selected::<true>(turn, names, id, value, roles)
+    }
+    pub fn publish_selected<const STYLES: bool>(
+        self,
+        turn: &mut crate::Turn<'_>,
+        names: &mut crate::scene_names::Names,
+        id: crate::SlotId,
+        value: Option<Operand<'_>>,
+        roles: &[(&str, u32)],
+    ) -> Result<(), CoreFault> {
         // The name index changes only after the property write has accepted the node.
         let (field, edge) = match self {
-            Self::Border { ordinal, property } => (
+            Self::Border { ordinal, property } if STYLES => (
                 Self::Style(
                     crate::style_ir::StylePropId(u16::from(property & 127)),
                     property & 128 != 0,
@@ -465,7 +304,7 @@ impl Field {
         match (field, value) {
             (Self::Border { .. } | Self::HostStyle(_), _) => Err(CoreFault::TypeMismatch),
             (Self::Heading, Some(Operand::Level(n))) => turn.set_heading_level(id, n),
-            (Self::Style(property, written), Some(operand)) => {
+            (Self::Style(property, written), Some(operand)) if STYLES => {
                 use crate::style_ir::{
                     literal::{self, Literal},
                     StyleOperand,
@@ -488,7 +327,8 @@ impl Field {
                 }
                 turn.set_style_value(id, property, Some(StyleOperand::binding(typed, written)))
             }
-            (Self::Style(..) | Self::Column(..), None)
+            (Self::Style(..), _)
+            | (Self::Column(..), None)
             | (
                 _,
                 Some(Operand::Number(_) | Operand::Level(_) | Operand::Bool(_) | Operand::Other),
@@ -636,9 +476,25 @@ impl super::TextNode {
         self.paint_position_with_tint(false)
     }
     pub fn paint_position_with_tint(&self, tinted_image: bool) -> Option<(bool, bool)> {
+        self.paint_position_for(tinted_image, true)
+    }
+    #[inline]
+    pub fn paint_position_for(
+        &self,
+        host_policy: bool,
+        authored_tag: bool,
+    ) -> Option<(bool, bool)> {
         let l = self.layout?;
         l.parent?;
-        let policy = tinted_image
+        if authored_tag
+            && self
+                .properties
+                .string(StringProperty::SemanticTag)
+                .is_some_and(|tag| tag == "dialog")
+        {
+            return None;
+        }
+        let policy = host_policy
             || self
                 .properties
                 .string(StringProperty::ImageSource)
@@ -679,9 +535,6 @@ mod tests {
             size_of::<Properties>(),
             size_of::<Option<Handle<Retained>>>()
         );
-        // The record of a node with a column is the wider one, and only that node's.
-        let set = size_of::<Rc<dyn columns::Set>>() + size_of::<&columns::Link>();
-        assert_eq!(size_of::<Wide>(), own + set);
         // A session's storage is its pool alone, as before a node could carry a column,
         // and a staged write is no larger for the column it may be.
         assert_eq!(

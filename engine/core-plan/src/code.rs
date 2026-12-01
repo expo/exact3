@@ -111,9 +111,10 @@ mod domain {
         }
     }
 
-    pub(crate) fn closed_values(
+    pub(super) fn values(
         p: &Plan,
         b: &BindingsRow,
+        allow_identical_arms: bool,
         mut add: impl FnMut(Value) -> Option<()>,
     ) -> Option<()> {
         let Some(slot) = direct(p.code(b.expr), Opcode::LoadSlot).map(SlotsId) else {
@@ -159,9 +160,9 @@ mod domain {
             let (a, x, b, y) = (*a, *x, *b, *y);
             let a = literal(p, a, x)?;
             let b = literal(p, b, y)?;
-            // Guard changes between identical arms must not repeat a diagnostic.
+            // A word is present once. A style with identical arms can repeat a diagnostic.
             if a == b {
-                return None;
+                return if allow_identical_arms { add(a) } else { None };
             }
             add(a)?;
             add(b)?;
@@ -200,4 +201,31 @@ mod domain {
         Some(())
     }
 }
-pub(super) use domain::closed_values;
+pub(crate) fn closed_values(
+    p: &exact_plan::Plan,
+    b: &exact_plan::BindingsRow,
+    add: impl FnMut(exact_plan::Value) -> Option<()>,
+) -> Option<()> {
+    domain::values(p, b, false, add)
+}
+
+/// Visits the known strings and returns whether they exhaust the possible words.
+pub fn closed_words(
+    p: &exact_plan::Plan,
+    b: &exact_plan::BindingsRow,
+    mut word: impl FnMut(&str),
+) -> bool {
+    if let Ok(value) = Scan::default().literal(p.code(b.expr)) {
+        if let Value::Str(id) = value {
+            word(p.str(id));
+        }
+        return true;
+    }
+    domain::values(p, b, true, |value| {
+        if let Some(s) = value.as_str() {
+            word(s);
+        }
+        Some(())
+    })
+    .is_some()
+}

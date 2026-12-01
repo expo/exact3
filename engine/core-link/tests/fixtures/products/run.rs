@@ -9,20 +9,20 @@ macro_rules! product {
     };
     ($links:expr, $settle:expr $(,)?) => {{
         const LINKS: exact_core_plan::Links = $links;
-        $crate::run::run_with::<{ LINKS.data.is_some() }>(LINKS, $settle);
+        $crate::run::run_with::<{ LINKS.data.is_some() }, { LINKS.selection() }>(LINKS, $settle);
     }};
 }
 pub(crate) use product;
 
-pub fn run_with<const DATA: bool>(
+pub fn run_with<const DATA: bool, const SELECT: u8>(
     links: exact_core_plan::Links,
-    settle: impl FnOnce(&mut exact_core_plan::Session<'_, DATA>),
+    settle: impl FnOnce(&mut exact_core_plan::Session<'_, DATA, SELECT>),
 ) {
     let path = std::env::args_os()
         .nth(1)
         .expect("supply the compiled plan");
     let p = Plan::decode(&std::fs::read(path).unwrap()).unwrap();
-    let mut session = exact_core_plan::boot_product::<DATA>(
+    let mut session = exact_core_plan::boot_linked::<DATA, SELECT>(
         &p,
         1,
         Default::default(),

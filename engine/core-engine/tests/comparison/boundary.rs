@@ -158,7 +158,7 @@ mod native {
     }
 
     #[test]
-    fn a_secure_field_masks_its_typed_value_in_the_record_even_when_refused() {
+    fn password_fields_have_the_control_type_admission_key() {
         let plan = without_styles(
             contract::compile(
                 r#"component App
@@ -173,29 +173,8 @@ mod native {
             )
             .unwrap(),
         );
-        let (mut core, mut interim) = pair(&plan, false).unwrap();
-        let mut run = Run::default();
-        open(&mut run, &mut core, &mut interim);
-        for (name, verdict) in [
-            ("secret", Verdict::Accepted),
-            ("bare", Verdict::CommitRefused),
-        ] {
-            let typed = contract_difftest::script::Event::Type(name.into(), "hunter2".into());
-            assert_eq!(
-                case_input(&mut core, &typed),
-                Ok((Verdict::Queued, verdict))
-            );
-            case_input(&mut interim, &typed).unwrap();
-            let record = format!("{:?}", core.engine.turns(0).last().unwrap());
-            assert!(!record.contains("hunter2"), "{name}: {record}");
-            run.checkpoint(name, &mut core, &mut interim);
-        }
-        assert_eq!(
-            texts(&mut core, "secret"),
-            Ok(Answered::Texts(vec!["•••".into()]))
-        );
-        assert_eq!(texts(&mut core, "secret"), texts(&mut interim, "secret"));
-        println!("{:?}", run.other);
+        let report = exact_core_link::admit(&plan).unwrap();
+        assert_eq!(report.missing.get("value.prop.type"), Some(&2));
     }
 
     #[test]

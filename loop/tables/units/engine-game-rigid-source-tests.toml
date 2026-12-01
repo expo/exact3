@@ -1,0 +1,10 @@
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-rigid-source"
+measured_ms = 1070
+budget_ms = 2200
+readings_ms = [980, 960, 1060, 1070, 890]
+
+gate = true
+
+paths = ["game/collide", "game/tiles", "game/store", "game/core", "game/spatial"]
+
+reason = "Patches across seams and folds, exact changes from a saved record, refusals before anything is kept, reaches along a moving source's path and the counted cost of each block changes to the rigid source boundary and to the collision, tile and paged state it stands on."

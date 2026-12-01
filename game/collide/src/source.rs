@@ -440,3 +440,11 @@ impl<H: Fn([i32; 2]) -> f32> Heightfield<H> {
         audit.next = ((u128::from(w) + 1) % n.div_ceil(WINDOW)) as u64;
     }
 }
+
+impl Part {
+    /// The complete subshape key, including both coordinates of a cell.
+    #[inline]
+    pub fn bits(self) -> u64 {
+        self.0
+    }
+}

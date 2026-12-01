@@ -2,11 +2,11 @@
 //! through, and the work a bound column costs.
 use super::*;
 
-impl<const DATA: bool> Session<'_, DATA> {
+impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
     /// Replace the carried columns' link, for a check that seeds a defective one.
     #[doc(hidden)]
     pub fn relink_columns(&mut self, link: crate::ColumnLink) {
-        if let Some(state) = &mut self.state {
+        if let Some(state) = self.state.as_mut() {
             state.columns = Some(Box::leak(Box::new(link)));
         }
     }

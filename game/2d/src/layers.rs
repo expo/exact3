@@ -14,6 +14,7 @@
 use crate::{refusal, Region};
 use exact_game_asset::record::ReadSeed;
 use exact_game_asset::{Arrival, Missed, Place, Sampling, Shelf, Target, NAMED};
+use exact_game_core::data::{decimal, text, Replaced};
 use exact_game_core::math::Vec2;
 use exact_game_render_core::{Filter, Registrar, Renderer, Reported, ViewMath};
 use std::cell::RefCell;
@@ -226,9 +227,23 @@ impl Pictures for Arrays {
                 continue;
             }
             let binding = BINDINGS[i];
-            declared +=
-                &format!("\n@group(1) @binding({binding}) var {texture}: texture_2d_array<f32>;");
-            sampled += &format!("    if (kind == {kind}u) {{ let s = textureSampleLevel({texture}, {sampler}, in.uv_or_local, (in.meta_word >> 8u) & 0xffu, 0.0) * in.colour; return select(s, vec4f(s.rgb, 1.0), blend == 0u); }}\n");
+            let (binding, kind) = (decimal(binding.into()), decimal(kind.into()));
+            declared += &text(&[
+                "\n@group(1) @binding(",
+                &binding,
+                ") var ",
+                texture,
+                ": texture_2d_array<f32>;",
+            ]);
+            sampled += &text(&[
+                "    if (kind == ",
+                &kind,
+                "u) { let s = textureSampleLevel(",
+                texture,
+                ", ",
+                sampler,
+                ", in.uv_or_local, (in.meta_word >> 8u) & 0xffu, 0.0) * in.colour; return select(s, vec4f(s.rgb, 1.0), blend == 0u); }\n",
+            ]);
         }
         if layers[1].is_some() {
             declared += "\n@group(1) @binding(8) var sprite_linear_sampler: sampler;";
@@ -243,16 +258,16 @@ impl Pictures for Arrays {
         };
         sampled += placeholder;
         sampled += "    if (kind == 0u) {";
-        let source = layer_kinds(source, hook).replace(
+        let source = layer_kinds(source, hook).replaced(
             "    out.meta_word = record.word1;",
             "    out.meta_word = record.word1;\n    if ((kind == 0u || kind == 11u || kind == 12u || kind == 13u) && p.b.x == p.b.z) {\n        out.colour = vec4f(1.0, 0.0, 1.0, out.colour.a);\n        out.meta_word = (record.word1 & ~15u) | 13u;\n        if (p.b.w == 0.0) { out.position = vec4f(2.0, 2.0, 2.0, 1.0); }\n    }",
         );
         let mut source = source
-            .replace(
+            .replaced(
                 "@group(1) @binding(2) var sprite_sampler: sampler;",
                 &declared,
             )
-            .replace("    if (kind == 0u) {", &sampled);
+            .replaced("    if (kind == 0u) {", &sampled);
         let shelf = self.shelf.as_ref();
         #[cfg(debug_assertions)]
         if let Some(shelf) = shelf.filter(|s| s.seeded(ReadSeed::SecondRegistration)) {
@@ -265,11 +280,11 @@ impl Pictures for Arrays {
         if let (Some(kept), Some(shelf)) = (&self.atlas, shelf) {
             r.array(ATLAS, shelf.keep(kept.handle, kept.size), kept.size, 1);
             source = source
-                .replace(
+                .replaced(
                     "textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0)",
                     "textureSampleLevel(sprite_atlas_kept, sprite_sampler, in.uv_or_local, 0, 0.0)",
                 )
-                .replace(
+                .replaced(
                     "struct VertexOut",
                     "@group(1) @binding(9) var sprite_atlas_kept: texture_2d_array<f32>;\nstruct VertexOut",
                 );
@@ -388,42 +403,92 @@ impl Arrays {
             let binding = GLYPHS + i as u32;
             r.array(binding, shelf.keep(g.handle, g.size), g.size, 1);
             let [w, h] = g.size;
-            let n = i + 1;
-            declared += &format!(
-                "@group(1) @binding({binding}) var glyph_kept_{n}: texture_2d_array<f32>;\n"
-            );
-            sizes += &format!("vec2f({w}.0, {h}.0), ");
-            sampled += &format!("        if (in.glyph_kept == {n}u) {{ s = textureSampleLevel(glyph_kept_{n}, sprite_sampler, in.uv_or_local, 0, 0.0); }}\n");
+            let (binding, n) = (decimal(binding.into()), decimal(i as u64 + 1));
+            declared += &text(&[
+                "@group(1) @binding(",
+                &binding,
+                ") var glyph_kept_",
+                &n,
+                ": texture_2d_array<f32>;\n",
+            ]);
+            sizes += &text(&[
+                "vec2f(",
+                &decimal(w.into()),
+                ".0, ",
+                &decimal(h.into()),
+                ".0), ",
+            ]);
+            sampled += &text(&[
+                "        if (in.glyph_kept == ",
+                &n,
+                "u) { s = textureSampleLevel(glyph_kept_",
+                &n,
+                ", sprite_sampler, in.uv_or_local, 0, 0.0); }\n",
+            ]);
         }
         let last = self.glyphs.len() - 1;
         // The picture is the one the cell's left edge is in, the same at every
         // corner: a cell may end on its picture's right edge, where the next
         // picture's place begins.
-        let vertex = format!(
-            "    let left = round(p.b.x * {aw}.0) - ({aw}.0 + 1.0);\n    if (kind == 9u && left >= 0.0) {{\n        let i = min(u32(left) / {GLYPH_STRIDE}u, {last}u);\n        var sizes = array<vec2f, {}>({sizes});\n        let kept = round(out.uv_or_local * vec2f({aw}.0, {ah}.0)) - vec2f({aw}.0 + 1.0 + f32(i * {GLYPH_STRIDE}u), 0.0);\n        out.glyph_kept = i + 1u;\n        out.uv_or_local = kept / sizes[i];\n    }}\n    out.position = depth_2d(out.position, record.word1);",
-            last + 1
+        let (aw, ah, stride) = (
+            decimal(aw.into()),
+            decimal(ah.into()),
+            decimal(GLYPH_STRIDE.into()),
         );
+        let vertex = text(&[
+            "    let left = round(p.b.x * ",
+            &aw,
+            ".0) - (",
+            &aw,
+            ".0 + 1.0);\n    if (kind == 9u && left >= 0.0) {\n        let i = min(u32(left) / ",
+            &stride,
+            "u, ",
+            &decimal(last as u64),
+            "u);\n        var sizes = array<vec2f, ",
+            &decimal(last as u64 + 1),
+            ">(",
+            &sizes,
+            ");\n        let kept = round(out.uv_or_local * vec2f(",
+            &aw,
+            ".0, ",
+            &ah,
+            ".0)) - vec2f(",
+            &aw,
+            ".0 + 1.0 + f32(i * ",
+            &stride,
+            "u), 0.0);\n        out.glyph_kept = i + 1u;\n        out.uv_or_local = kept / sizes[i];\n    }\n    out.position = depth_2d(out.position, record.word1);",
+        ]);
         #[cfg(debug_assertions)]
         let vertex = match shelf.seeded(ReadSeed::GlyphIndexEachVertex) {
-            true => vertex.replace(
+            true => vertex.replaced(
                 "u32(left)",
-                &format!("u32(round(out.uv_or_local.x * {aw}.0) - ({aw}.0 + 1.0))"),
+                &text(&[
+                    "u32(round(out.uv_or_local.x * ",
+                    &aw,
+                    ".0) - (",
+                    &aw,
+                    ".0 + 1.0))",
+                ]),
             ),
             false => vertex,
         };
         source
-            .replace("struct VertexOut", &format!("{declared}struct VertexOut"))
-            .replace(
+            .replaced("struct VertexOut", &text(&[&declared, "struct VertexOut"]))
+            .replaced(
                 "    @location(3) @interpolate(flat) meta_word: u32,",
                 "    @location(3) @interpolate(flat) meta_word: u32,\n    @location(4) @interpolate(flat) glyph_kept: u32,",
             )
-            .replace(
+            .replaced(
                 "    out.position = depth_2d(out.position, record.word1);",
                 &vertex,
             )
-            .replace(
+            .replaced(
                 "        let s = textureSampleLevel(text_atlas, sprite_sampler, in.uv_or_local, 0.0) * in.colour;",
-                &format!("        var s = textureSampleLevel(text_atlas, sprite_sampler, in.uv_or_local, 0.0);\n{sampled}        s = s * in.colour;"),
+                &text(&[
+                    "        var s = textureSampleLevel(text_atlas, sprite_sampler, in.uv_or_local, 0.0);\n",
+                    &sampled,
+                    "        s = s * in.colour;",
+                ]),
             )
     }
 
@@ -550,7 +615,7 @@ impl crate::Sprites {
 fn layer_kinds(source: String, hook: Option<LayerKinds>) -> String {
     match hook {
         Some(hook) => hook(source),
-        None => source.replace("if (kind <= 1u", "if (kind <= 1u || kind >= 11u"),
+        None => source.replaced("if (kind <= 1u", "if (kind <= 1u || kind >= 11u"),
     }
 }
 
@@ -562,12 +627,12 @@ fn particle_layer_kinds(source: String) -> String {
         .windows(marker.len())
         .any(|part| part == marker)
     {
-        source.replace(
+        source.replaced(
             "if (kind <= 1u",
             "if (kind <= 1u || kind == 11u || kind == 12u",
         )
     } else {
-        source.replace("if (kind <= 1u", "if (kind <= 1u || kind >= 11u")
+        source.replaced("if (kind <= 1u", "if (kind <= 1u || kind >= 11u")
     }
 }
 

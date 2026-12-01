@@ -99,7 +99,7 @@ pub(crate) struct Program<'a> {
     /// Some body of the plan reads an occurrence's index.
     pub positions: bool,
     /// The publisher of a row's field.
-    pub publish: crate::Repeated,
+    pub publish: &'a crate::Repeated<'a>,
 }
 
 /// Whether any body of the plan reads an occurrence's index.

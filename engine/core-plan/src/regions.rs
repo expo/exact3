@@ -1,25 +1,7 @@
-use super::{
-    catalog,
-    support::{lookup, Field, Lower},
-};
-use exact_core::layout_seam::LayoutKind;
+use super::sites::layout_kind;
+use super::support::{Field, Lower};
 use exact_core_regions::template::Template;
 use exact_plan::Plan;
-/// The kind a node mounts as, before a text binding is read: a native button, a
-/// button box, or the kind its node type lowers to.
-pub fn layout_kind(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutKind> {
-    if crate::sites::button(p, n) {
-        return Some(LayoutKind::Button);
-    }
-    if crate::sites::button_box(p, n) {
-        return Some(LayoutKind::ButtonBox);
-    }
-    match lookup(&super::ordinal("node", catalog::NODES, n.node_type.into())) {
-        Some(Lower::Node(kind)) => Some(kind),
-        _ => None,
-    }
-}
-
 pub fn shape(
     p: &Plan,
     unit: Option<&'static crate::StyleUnit>,

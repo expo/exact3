@@ -51,7 +51,7 @@ fn unplaced(why: collide::Unplaced) -> ! {
 fn tile(cell: [i32; 2]) -> Placed {
     placed(
         Vec3::new(cell[0] as f32 + 0.5, cell[1] as f32 + 0.5, 0.0),
-        Vec3::new(0.5, 0.5, 1024.0),
+        Vec3::new(0.5, 0.5, HALF_DEPTH),
     )
 }
 const MAX_CELLS: u64 = 65_536;
@@ -65,7 +65,7 @@ fn motion_check(motion: Vec3) {
 }
 fn blocks(flags: u8, bottom: f64, y: i32, down: bool) -> bool {
     flags & (SOLID | ONE_WAY) != 0
-        && (flags & ONE_WAY == 0 || (down && bottom >= f64::from(y) + 1.0 - 0.00001))
+        && (flags & ONE_WAY == 0 || self::from_above!(down, bottom, f64::from(y) + 1.0))
 }
 /// Each row intersects the translated box during one interval; only columns touched in that interval are visited.
 fn candidates(
@@ -301,11 +301,11 @@ impl Changes for Obstacles<'_> {
         let mut any = false;
         self.layer.changes(before, |[x, y]| {
             let cell = [x * CHUNK, y * CHUNK];
-            let lo = Vec3::new(cell[0] as f32, cell[1] as f32, -1024.0);
+            let lo = Vec3::new(cell[0] as f32, cell[1] as f32, -HALF_DEPTH);
             changed(
                 Part::cell(cell),
                 lo,
-                lo + Vec3::new(CHUNK as f32, CHUNK as f32, 2048.0),
+                lo + Vec3::new(CHUNK as f32, CHUNK as f32, 2.0 * HALF_DEPTH),
             );
             any = true;
         });
@@ -316,4 +316,19 @@ impl Changes for Obstacles<'_> {
         }
         true
     }
+}
+
+pub const HALF_DEPTH: f32 = 1024.;
+
+macro_rules! from_above {
+    ($down:expr, $bottom:expr, $top:expr) => {
+        $down && $bottom >= $top - 0.00001
+    };
+}
+use from_above;
+
+/// Whether a descending body starts at or above a one-way top's tolerance.
+#[inline(always)]
+pub fn crosses_top(down: bool, bottom: f64, top: f64) -> bool {
+    from_above!(down, bottom, top)
 }

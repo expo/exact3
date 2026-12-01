@@ -18,6 +18,7 @@ type Core<'p> = exact_core_engine::CoreEngine<
     { LINKS.data.is_some() },
     { exact_core_engine::edits(&LINKS) },
     { exact_core_engine::routes(&LINKS) },
+    { LINKS.selection() },
 >;
 
 /// Hello's source with one button added, which the build derives from Hello's (its text
@@ -30,6 +31,7 @@ type Control<'p> = exact_core_engine::CoreEngine<
     { CONTROL_LINKS.data.is_some() },
     { exact_core_engine::edits(&CONTROL_LINKS) },
     { exact_core_engine::routes(&CONTROL_LINKS) },
+    { CONTROL_LINKS.selection() },
 >;
 
 /// The body sizes the hosts report: the Mac's 13 points, the web's 16, and the body of each

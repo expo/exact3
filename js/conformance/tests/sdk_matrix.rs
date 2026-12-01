@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+#[path = "support/replay.rs"]
+mod replay;
 #[path = "sdk/runner.rs"]
 mod runner;
 
@@ -10,7 +12,19 @@ fn pinned_sdk_operations() {
     let bundles = PathBuf::from(
         std::env::var_os("S2_BUNDLES").expect("set S2_BUNDLES to the bundle output directory"),
     );
-    let ledger = runner::ledger(&bundles);
+    let previous = runner::Schedule::Eleven;
+    runner::check(
+        &runner::ledger(&bundles, previous),
+        include_str!("sdk/ledger-11.tsv"),
+    )
+    .expect("schedule 11 matrix ledger");
+    let rows = replay::lines(
+        |name| fs::read_to_string(bundles.join(format!("{name}.mjs"))).unwrap(),
+        previous,
+    );
+    runner::check(&rows, include_str!("../examples/sdk-replay-11.tsv"))
+        .expect("schedule 11 replay");
+    let ledger = runner::ledger(&bundles, runner::Schedule::Current);
     print!("{ledger}");
     if let Some(path) = std::env::var_os("EXACT_JS_WRITE_SDK_LEDGER") {
         fs::write(path, ledger).unwrap();

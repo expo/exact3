@@ -131,6 +131,7 @@ fn intrinsic_admission_visits_children_once_across_yields() {
         }
         let arena = FragmentArena::default();
         let mut ctx = StepContext {
+            prior: None,
             tree: &tree,
             arena: &arena,
             node: root,

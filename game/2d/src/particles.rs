@@ -2,6 +2,7 @@
 use super::*;
 #[path = "particle_report.rs"]
 mod report;
+use exact_game_core::data::Replaced;
 use exact_game_core::{Tick, ViewId};
 use exact_game_fx::{Content, Definition, Emit, Generation, Ring, Table};
 
@@ -287,11 +288,11 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
         });
         if REGIONS {
             source = source
-                .replace(
+                .replaced(
                     "if particle.frame!=0xffffffffu{",
                     exact_game_fx::REGION_VERTEX,
                 )
-                .replace("if in.meta_word==0u", "if in.meta_word!=14u");
+                .replaced("if in.meta_word==0u", "if in.meta_word!=14u");
         }
         source
     }

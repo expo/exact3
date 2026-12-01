@@ -1,9 +1,9 @@
 use super::*;
 use exact_plan::{SlotsId, Value};
 
-pub(super) fn initial_writes<const DATA: bool>(
+pub(super) fn initial_writes<const DATA: bool, const SELECT: u8>(
     plan: &Plan,
-    session: &Session<'_, DATA>,
+    session: &Session<'_, DATA, SELECT>,
 ) -> Vec<Write> {
     plan.slots
         .iter()

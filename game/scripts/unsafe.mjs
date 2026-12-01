@@ -28,7 +28,7 @@ export const rules = {
       'web/src/panic.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn panic_len() -> u32',
     ],
     'exact-game-drift': [
-      'fixtures/drift/src/lib.rs: #[cfg(target_arch = "wasm32")] #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn drift_hash(ticks: u32) -> u64',
+      'fixtures/drift/src/lib.rs: #[cfg(all(target_arch = "wasm32", exact_architecture))] #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn drift_hash(ticks: u32) -> u64',
     ],
     'exact-game-audio-web': [
       'audio/web/src/exports.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn $name($($arg: $ty),*) -> $out',

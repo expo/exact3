@@ -3,7 +3,7 @@ pub mod platform_cases;
 pub mod trace;
 
 use exact_js_bigint::{BigIntTypedArrays, BigInts};
-use exact_js_compile::{compile_graph_with_provenance, Provenance};
+use exact_js_compile::{compile_graph_for_schedule_11, compile_graph_with_provenance, Provenance};
 use exact_js_intl::EN;
 use exact_js_normalize::Unicode18;
 use exact_js_regexp::{RegExp, REGEXP_WITH_PROPERTIES};
@@ -32,6 +32,31 @@ const LIMITS: Limits = Limits {
     task_fuel: 32_000_000,
     snapshot_holder_bytes: 128 << 20,
 };
+
+#[derive(Clone, Copy)]
+pub enum Schedule {
+    Current,
+    Eleven,
+}
+
+impl Schedule {
+    pub fn artifact(
+        self,
+        module: &exact_js_syntax::hir::Module,
+    ) -> exact_js_syntax::Result<bytecode::BytecodeArtifact> {
+        match self {
+            Self::Current => exact_js_compile::compile_artifact(module),
+            Self::Eleven => exact_js_compile::compile_artifact_for_schedule_11(module),
+        }
+    }
+
+    fn ledger(self) -> &'static str {
+        match self {
+            Self::Current => include_str!("ledger.tsv"),
+            Self::Eleven => include_str!("ledger-11.tsv"),
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct Matrix {
@@ -385,12 +410,18 @@ fn compare_outcomes(kind: &str, outcome: &Outcome, original: &Outcome) -> Result
 }
 
 pub fn run(fixture: &Fixture, source: &str) -> Reading {
+    run_for(fixture, source, Schedule::Current)
+}
+
+fn run_for(fixture: &Fixture, source: &str, schedule: Schedule) -> Reading {
     let mut row = Reading {
         stage: "input",
         checkpoint: "-".into(),
         ..Default::default()
     };
-    row.stop = execute(fixture, source, &mut row).err().unwrap_or_default();
+    row.stop = execute(fixture, source, &mut row, schedule)
+        .err()
+        .unwrap_or_default();
     if row.stop.starts_with("e6.strict-member")
         || row.stop.starts_with("e6.shared-memory")
         || row
@@ -402,7 +433,12 @@ pub fn run(fixture: &Fixture, source: &str) -> Reading {
     row
 }
 
-fn execute(fixture: &Fixture, source: &str, row: &mut Reading) -> Result<(), String> {
+fn execute(
+    fixture: &Fixture,
+    source: &str,
+    row: &mut Reading,
+    schedule: Schedule,
+) -> Result<(), String> {
     let options = exact_js_syntax::Options {
         platform_units: platform::UNITS,
         ..Default::default()
@@ -465,8 +501,11 @@ fn execute(fixture: &Fixture, source: &str, row: &mut Reading) -> Result<(), Str
     {
         entries.push(BELL_ENTRY);
     }
-    let (artifact, provenance) =
-        compile_graph_with_provenance(&graph, &entries).map_err(|e| diagnostics(&e, source))?;
+    let compile = match schedule {
+        Schedule::Current => compile_graph_with_provenance,
+        Schedule::Eleven => compile_graph_for_schedule_11,
+    };
+    let (artifact, provenance) = compile(&graph, &entries).map_err(|e| diagnostics(&e, source))?;
     row.stage = "compiled";
     let mut realm = realm(artifact.required_units);
     let code = verify_with_units(&artifact.encode(), artifact.required_units)
@@ -562,17 +601,17 @@ fn matrix() -> Matrix {
     matrix
 }
 
-fn pinned(fixture: &Fixture, source: &str) -> Reading {
+fn pinned(fixture: &Fixture, source: &str, schedule: Schedule) -> Reading {
     assert_eq!(
         format!("{:x}", Sha256::digest(source.as_bytes())),
         fixture.sha256,
         "{} digest",
         fixture.name
     );
-    run(fixture, source)
+    run_for(fixture, source, schedule)
 }
 
-pub fn ledger(bundles: &Path) -> String {
+pub fn ledger(bundles: &Path, schedule: Schedule) -> String {
     matrix()
         .bundle
         .iter()
@@ -580,19 +619,20 @@ pub fn ledger(bundles: &Path) -> String {
             let path = bundles.join(format!("{}.mjs", fixture.name));
             let source =
                 fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            pinned(fixture, &source).line(&fixture.name)
+            pinned(fixture, &source, schedule).line(&fixture.name)
         })
         .collect()
 }
 
 #[allow(dead_code)]
-pub fn replay(read: impl Fn(&str) -> String) -> String {
+pub fn replay(read: impl Fn(&str) -> String, schedule: Schedule) -> String {
     let by_name: std::collections::BTreeMap<_, _> = matrix()
         .bundle
         .into_iter()
         .map(|f| (f.name.clone(), f))
         .collect();
-    include_str!("ledger.tsv")
+    schedule
+        .ledger()
         .lines()
         .filter_map(|line| {
             let mut fields = line.split('\t');
@@ -600,7 +640,7 @@ pub fn replay(read: impl Fn(&str) -> String) -> String {
             (stage == "equal").then_some(name)
         })
         .map(|name| {
-            let row = pinned(&by_name[name], &read(name));
+            let row = pinned(&by_name[name], &read(name), schedule);
             assert_eq!(row.stage, "equal", "{name}: {}", row.stop);
             let budget = Limits::default().call_fuel;
             assert!(

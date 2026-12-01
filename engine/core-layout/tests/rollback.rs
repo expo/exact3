@@ -24,7 +24,17 @@ use std::{collections::HashMap, fmt::Write, rc::Rc};
 
 struct Mono(&'static str);
 
+struct FreshLeaf(Rc<dyn MeasureLeaf>);
+impl MeasureLeaf for FreshLeaf {
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        self.0.measure(known)
+    }
+}
 impl MeasureLeaf for Mono {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let unit = |n: i32| LayoutUnit::from_raw(n * 64);
         let chars = self.0.chars().count() as i32;
@@ -155,6 +165,13 @@ impl World {
     /// Lay out every parentless box and apply the receipts as a scene does: every
     /// removal first, and a held boundary's own place left as its parent put it.
     fn layout(&mut self) -> Result<(), LayoutRefusal> {
+        self.layout_checking_updates(|_| {})
+    }
+
+    fn layout_checking_updates(
+        &mut self,
+        mut check: impl FnMut(SceneKey),
+    ) -> Result<(), LayoutRefusal> {
         let tree = self.job.tree();
         let roots: Vec<_> = (0..self.names.len())
             .filter_map(|name| self.live(name))
@@ -191,6 +208,7 @@ impl World {
                         self.scene.insert(key, record);
                     }
                     ReceiptOp::Update { key, geometry } => {
+                        check(key);
                         self.scene.get_mut(&key).expect("updated box").geometry = geometry;
                     }
                     ReceiptOp::Replace {
@@ -256,9 +274,11 @@ impl World {
         while let Some((key, parent)) = pending.pop() {
             let made = fresh.job.txn_insert(parent, tree.style(key).clone());
             if tree.has_measured_leaf(key) {
-                fresh
-                    .job
-                    .txn_set_leaf(made, tree.measured_leaf(key).cloned());
+                fresh.job.txn_set_leaf(
+                    made,
+                    tree.measured_leaf(key)
+                        .map(|s| Rc::new(FreshLeaf(s.clone())) as Rc<dyn MeasureLeaf>),
+                );
             }
             if !tree.text(key).is_empty() {
                 fresh.job.txn_set_text(made, tree.text(key).to_owned());
@@ -717,3 +737,6 @@ fn a_revalidation_refused_part_way_leaves_no_reference_behind() {
         assert!(after == before, "{}", first_difference(&before, &after));
     }
 }
+
+#[path = "rollback/columns.rs"]
+mod columns;

@@ -60,19 +60,19 @@ const LIMITS: Limits = Limits {
 };
 
 /// One line per call: its name, answer, fuel and the final image digest.
-pub fn lines() -> String {
+pub fn lines(schedule: super::Schedule) -> String {
     let mut out = String::new();
     for (l, length) in LENGTHS.iter().enumerate() {
         for (c, call) in CALLS.iter().enumerate() {
             let source = format!(
                 "export function run() {{\n  const L = {length};\n  const o = {{length: L}};\n  o[L - 1] = 'a';\n  o[L - 2] = 'b';\n  try {{ return String({call}); }} catch (e) {{ return 'throw ' + e.name; }}\n}}\n"
             );
-            let (_, code) = exact_js_compile::compile_and_verify::<Realm>(
-                &source,
-                Mode::Module,
-                &Options::default(),
-            )
-            .unwrap_or_else(|e| panic!("{call}: {e:?}"));
+            let module =
+                exact_js_syntax::parse(&source, Mode::Module, &Options::default()).unwrap();
+            let artifact = schedule
+                .artifact(&module)
+                .unwrap_or_else(|e| panic!("{call}: {e:?}"));
+            let code = Realm::verify_bytecode(&artifact.encode()).unwrap();
             let mut realm = Realm::with_builtins(LIMITS, Default::default(), &TypedArrays);
             realm.load(code).unwrap();
             let answer = match realm.start_call("run", &[], &[], &Shape::String, &mut LocalHost) {

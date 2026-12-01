@@ -79,6 +79,7 @@ pub use text::{Alignment, Glyph, GlyphSet, GlyphSetId, Text, TEXT_BYTES};
 
 #[cfg(debug_assertions)]
 use exact_game_core::data::OrderedSet;
+use exact_game_core::data::Replaced;
 use exact_game_core::math::{Vec2, Vec3};
 use exact_game_core::{components, Owner};
 use exact_game_render_core::{
@@ -1305,7 +1306,7 @@ impl Sprites {
             wgsl = layers.register(r, wgsl, self.layer_kinds);
         }
         if cutout {
-            wgsl = wgsl.replace(
+            wgsl = wgsl.replaced(
                 "return select(s, vec4f(s.rgb, 1.0), blend == 0u);",
                 "if (blend == 0u && s.a < 0.5) { discard; } return select(s, vec4f(s.rgb, 1.0), blend == 0u);",
             );

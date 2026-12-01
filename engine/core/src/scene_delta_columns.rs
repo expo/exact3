@@ -94,27 +94,42 @@ pub type Intern<'a> = &'a mut dyn FnMut(&str) -> Result<Text, CoreFault>;
 /// it, the column, its value or none, and its journal line where it is cleared because
 /// its value was of another kind. A write is no larger than it is without the columns,
 /// and a product without them holds none of a staged write's code.
-pub trait Staging {
-    fn link(&self) -> &'static Link;
-    fn column(&self) -> u16;
-    fn value(&self) -> Option<&Value>;
-    fn refused(&self) -> Option<String>;
-}
 pub(crate) struct Staged {
     pub(crate) link: &'static Link,
     pub(crate) column: u16,
     pub(crate) value: Option<Value>,
     pub(crate) refused: bool,
 }
-impl Staging for Staged {
-    fn link(&self) -> &'static Link {
-        self.link
+struct Carried(Rc<dyn Set>);
+impl core::fmt::Debug for Carried {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_list().entries(self.0.rows()).finish()
     }
-    fn column(&self) -> u16 {
-        self.column
+}
+impl super::properties::Part for Carried {
+    fn bit(&self) -> u8 {
+        2
     }
-    fn value(&self) -> Option<&Value> {
-        self.value.as_ref()
+    fn bytes(&self) -> usize {
+        self.0.bytes()
+    }
+    fn encode(&self, bytes: &mut Vec<u8>) {
+        self.0.encode(bytes);
+    }
+    fn same(&self, other: &dyn super::properties::Part) -> bool {
+        (other as &dyn core::any::Any)
+            .downcast_ref::<Self>()
+            .is_some_and(|rhs| Rc::ptr_eq(&self.0, &rhs.0) || self.0.same(&*rhs.0))
+    }
+}
+pub(super) fn held(record: &super::properties::Retained) -> Option<Rc<dyn Set>> {
+    record.part::<Carried>().map(|c| c.0.clone())
+}
+impl super::properties::Change for Staged {
+    fn apply(&self, record: &mut super::properties::Retained) -> Result<(), CoreFault> {
+        let mut set = held(record);
+        (self.link.write)(&mut set, self.column, self.value.as_ref())?;
+        record.replace(2, set.map(|s| Rc::new(Carried(s)) as _))
     }
     fn refused(&self) -> Option<String> {
         self.refused.then(|| (self.link.line)(self.column))
@@ -122,7 +137,7 @@ impl Staging for Staged {
 }
 
 /// The entries a product with a carried column runs. A session holds no link: each write
-/// of a column names it, and a record that holds a set holds the link that built it.
+/// of a column names it. A committed section retains only its immutable set.
 #[derive(Clone, Copy)]
 pub struct Link {
     /// The value a column of `kind` holds for an evaluated operand, by the current
@@ -133,22 +148,12 @@ pub struct Link {
     pub write: Write,
     /// A number as a string property shows it.
     pub number: fn(f64, &mut String),
-    /// The record a write leaves a node that carries a set or is given a column, built
-    /// from the node's fields with the write applied: every record that holds a set is
-    /// built here, and the fields come back where no column is left.
-    pub carry: Carry,
     /// The journal line for a column given a value of another kind, which the plan's
     /// link words with the property's name.
     pub line: fn(u16) -> String,
     /// That line for each column an open turn's writes cleared for such a value.
     pub lines: fn(&crate::Turn<'_>, &mut Vec<String>),
 }
-pub type Carry = fn(
-    &'static Link,
-    &super::Properties,
-    super::properties::Own,
-    &super::PropertyWrite,
-) -> Result<Result<super::Properties, super::properties::Own>, CoreFault>;
 pub type Write = fn(&mut Option<Rc<dyn Set>>, u16, Option<&Value>) -> Result<(), CoreFault>;
 
 /// The link, with the formatter of a number bound to a string property.
@@ -157,7 +162,6 @@ pub const fn link(number: fn(f64, &mut String)) -> Link {
         value,
         write,
         number,
-        carry: super::properties::carry,
         line: |_| String::new(),
         lines: |turn, lines| turn.unset_lines(lines),
     }

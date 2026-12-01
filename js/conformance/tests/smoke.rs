@@ -232,7 +232,7 @@ fn seeded_programs_of_earlier_schedules_answer_as_they_did() {
             "{name} at schedule {schedule}"
         );
         schedules.push(schedule.parse::<u32>().unwrap());
-        if schedule == "10" {
+        if matches!(schedule, "10" | "11") {
             // The compiled forms' own compiler wrote these bytes; the
             // author compiler keeps the helpers.
             continue;
@@ -252,7 +252,7 @@ fn seeded_programs_of_earlier_schedules_answer_as_they_did() {
         authored[8..12].copy_from_slice(&bytes[8..12]);
         assert!(authored == bytes, "{name} at schedule {schedule}: bytes");
     }
-    assert_eq!(schedules, [7, 8, 9, 10, 7, 8, 9, 10]);
+    assert_eq!(schedules, [7, 8, 9, 10, 7, 8, 9, 10, 11, 11]);
     assert_eq!(AUTHORING_SCHEDULE, 9);
     // The newest schedule keeps the collation state of schedule 8, as the
     // table's schedule-10 line shows the forms' does.
@@ -263,6 +263,6 @@ fn seeded_programs_of_earlier_schedules_answer_as_they_did() {
         .unwrap()
         .0
         .encode();
-    assert_eq!(u32::from_le_bytes(now[8..12].try_into().unwrap()), 11);
+    assert_eq!(u32::from_le_bytes(now[8..12].try_into().unwrap()), 12);
     assert_eq!(earlier_schedules::reading(&now, export).0, "en");
 }

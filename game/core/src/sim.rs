@@ -14,7 +14,6 @@ use crate::{Data, Player, Tick};
 use exact_game_store::{Counters, Fault, Store};
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::fmt;
 use std::mem::ManuallyDrop;
 use std::rc::Rc;
@@ -289,7 +288,7 @@ pub struct Sim {
     pub(crate) input: Input,
     /// The value of each queued change of arguments, in the queue's order: an
     /// event of arguments is decoded when it is queued, so a tick admits a value.
-    pub(crate) queued: VecDeque<QueuedArgs>,
+    pub(crate) queued: Vec<QueuedArgs>,
     pub(crate) content: Option<Rc<dyn Any>>,
     /// The call that a panic unwound out of, part-way through changing what the
     /// simulation saves.
@@ -476,7 +475,7 @@ impl Sim {
             content_args: Rc::new(()),
             identity,
             input: Input::default(),
-            queued: VecDeque::new(),
+            queued: Vec::new(),
             content: Default::default(),
             poison: None,
             trace: Rc::default(),

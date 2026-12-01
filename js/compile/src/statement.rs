@@ -1,4 +1,8 @@
 use super::*;
+mod iterator;
+mod literals;
+use iterator::ForOfStep;
+pub(super) use literals::LoopLiteral;
 impl<'a> Compiler<'a> {
     pub(super) fn bind(&mut self, p: &'a Pattern, v: Reg) -> Result<()> {
         match &p.kind {
@@ -377,9 +381,26 @@ impl<'a> Compiler<'a> {
                     }
                     self.stmt(init, vec![])?
                 }
+                let hoist = self.p.fuel_schedule() >= 12
+                    && self.optimize
+                    && !self.helpers
+                    && test
+                        .as_ref()
+                        .is_none_or(|c| *post || !Self::indexed_sum(c, body));
+                let bottom = hoist && test.is_some();
+                let literals =
+                    hoist.then(|| self.loop_literals(test.as_ref(), update.as_ref(), body));
+                let hoisted_test = test
+                    .as_ref()
+                    .filter(|_| bottom && self.seeded(|s| s.hoist_loop_test))
+                    .map(|test| self.expr(test))
+                    .transpose()?;
+                let initial_test = (bottom && !post && !self.seeded(|s| s.skip_entry_test))
+                    .then(|| self.jump(Op::Jump, &[]));
+                let at_test = self.proofs();
                 let head = self.pc();
                 let mut end = Vec::new();
-                if !post {
+                if !post && !bottom {
                     if let Some(c) = test {
                         end = self.false_exits(c)?
                     }
@@ -396,13 +417,30 @@ impl<'a> Compiler<'a> {
                 if let Some(u) = update {
                     self.effect(u)?;
                 }
-                if *post {
-                    if let Some(c) = test {
-                        end = self.false_exits(c)?
+                if bottom {
+                    if let Some(first) = initial_test {
+                        self.here(first);
+                        // The first test jumps over the body and update.
+                        self.forget(at_test);
                     }
+                    if let Some(value) = hoisted_test {
+                        let back = self.jump(Op::JumpIfTrue, &[value]);
+                        self.patch(back, head);
+                    } else {
+                        self.back_when_true(test.as_ref().unwrap(), head)?;
+                    }
+                } else {
+                    if *post {
+                        if let Some(c) = test {
+                            end = self.false_exits(c)?
+                        }
+                    }
+                    self.back(head);
                 }
-                self.back(head);
                 self.resolve_exits(end);
+                if let Some(start) = literals {
+                    self.frame().loop_literals.truncate(start);
+                }
                 self.forget(proofs);
                 self.close();
             }
@@ -414,9 +452,16 @@ impl<'a> Compiler<'a> {
                 let cursor = self.number(0.);
                 let value = self.reg();
                 let done = self.reg();
+                let literals = (self.p.fuel_schedule() >= 12 && self.optimize && !self.helpers)
+                    .then(|| self.loop_literals(None, None, body));
+                let first = literals.map(|_| self.jump(Op::Jump, &[]));
                 let head = self.pc();
-                self.emit(Op::IteratorStep, &[value, iterator, cursor, done]);
-                let end = self.jump(Op::JumpIfTrue, &[done]);
+                let end = if first.is_none() {
+                    self.emit(Op::IteratorStep, &[value, iterator, cursor, done]);
+                    Some(self.jump(Op::JumpIfTrue, &[done]))
+                } else {
+                    None
+                };
                 match target {
                     ForInTarget::Binding(pattern, fresh) => {
                         if *fresh {
@@ -429,9 +474,19 @@ impl<'a> Compiler<'a> {
                     }
                 }
                 self.stmt(body, vec![])?;
+                if let Some(start) = literals {
+                    self.frame().loop_literals.truncate(start);
+                }
                 self.continues();
-                self.back(head);
-                self.here(end);
+                if let Some(first) = first {
+                    self.here(first);
+                    self.emit(Op::IteratorStep, &[value, iterator, cursor, done]);
+                    let more = self.jump(Op::JumpIfFalse, &[done]);
+                    self.patch(more, head);
+                } else if let Some(end) = end {
+                    self.back(head);
+                    self.here(end);
+                }
                 self.forget(proofs);
                 self.close();
             }
@@ -470,30 +525,27 @@ impl<'a> Compiler<'a> {
                 }
                 self.here(basic);
                 let index = self.number(0.);
+                let bottom = self.p.fuel_schedule() >= 12 && self.optimize && !self.helpers;
+                let literals = bottom.then(|| self.loop_literals(None, None, body));
+                let first = bottom.then(|| self.jump(Op::Jump, &[]));
                 let head = self.pc();
                 let val = self.reg();
                 let done = self.reg();
-                let stepped = native.map(|native| self.jump(Op::JumpIfTrue, &[native]));
-                let fast = self.jump(Op::JumpIfFalse, &[method]);
-                let result = self.value(Op::CallMethod, &[get_next, iter, 0, 0]);
-                self.iterator_object(result);
-                let d = self.get(result, "done");
-                let stop = self.jump(Op::JumpIfTrue, &[d]);
-                let v = self.get(result, "value");
-                self.emit(Op::Move, &[val, v]);
-                let protocol_body = self.jump(Op::Jump, &[]);
-                self.here(fast);
-                self.emit(Op::IteratorStep, &[val, obj, index, done]);
-                let end = self.jump(Op::JumpIfTrue, &[done]);
-                let finished = stepped.map(|stepped| {
-                    let basic_body = self.jump(Op::Jump, &[]);
-                    self.here(stepped);
-                    self.emit(Op::IteratorStep, &[val, iter, index, done]);
-                    let finished = self.jump(Op::JumpIfTrue, &[done]);
-                    self.here(basic_body);
-                    finished
-                });
-                self.here(protocol_body);
+                let step = ForOfStep {
+                    native,
+                    method,
+                    get_next,
+                    iter,
+                    obj,
+                    index,
+                    val,
+                    done,
+                };
+                let mut exits = if bottom {
+                    Vec::new()
+                } else {
+                    self.for_of_step(&step, None)?
+                };
                 let saved = self.reg();
                 self.frame().finalizers.push((saved, vec![]));
                 self.frame().targets.last_mut().unwrap().continue_depth += 1;
@@ -504,9 +556,17 @@ impl<'a> Compiler<'a> {
                 }
                 self.bind(p, val)?;
                 self.stmt(body, vec![])?;
+                if let Some(start) = literals {
+                    self.frame().loop_literals.truncate(start);
+                }
                 let body_end = self.pc();
                 self.continues();
-                self.back(head);
+                if let Some(first) = first {
+                    self.here(first);
+                    exits = self.for_of_step(&step, Some(head))?;
+                } else {
+                    self.back(head);
+                }
                 let (_, transfers) = self.frame().finalizers.pop().unwrap();
                 let thrown = self.reg();
                 self.handler(protected, body_end, thrown);
@@ -521,11 +581,7 @@ impl<'a> Compiler<'a> {
                     self.close_iterator(method, iter, native, index, true);
                     self.exit(exit);
                 }
-                self.here(end);
-                self.here(stop);
-                if let Some(finished) = finished {
-                    self.here(finished);
-                }
+                self.resolve_exits(exits);
                 self.forget(proofs);
                 self.close();
             }

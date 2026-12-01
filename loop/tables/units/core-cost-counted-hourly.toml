@@ -1,4 +1,4 @@
-check = "cargo test -p exact-core-cost --test counted -- --ignored --nocapture"
+check = "cargo test -p exact-core-cost --test counted --test column_edits -- --include-ignored --nocapture --test-threads=1"
 
 gate = false
 platform = "macos"
@@ -7,4 +7,4 @@ package = "exact-core-cost"
 
 paths = ["engine/core-cost", "engine/cost", "engine/core", "engine/core-data", "engine/core-engine", "engine/core-eval", "engine/core-fetch", "engine/core-http", "engine/core-layout", "engine/core-link", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/api", "engine/host", "engine/interim", "engine/shell", "apps/hello", "apps/notes", "contract", "plan", "kernel", "runner", "scene", "layout/api", "layout/block", "layout/flex", "layout/unit", "text/engine", "text/tables"]
 
-reason = "Read the core's development work counters for every Rows operation and Notes turn at 10 and 10,000 rows on its product links, and check that a Notes turn's layout work is the same at both."
+reason = "Read the core's development work counters for every Rows operation and Notes turn at 10 and 10,000 rows on its product links, and check that a Notes turn's layout work is the same at both. The column edit table bounds layout questions and steps by the surviving rows whose rectangles changed."

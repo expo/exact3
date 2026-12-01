@@ -9,7 +9,7 @@ use exact_scene::{ClipRect, Font, Item, Kind, Node, Tables, Text, TextColour, Te
 #[cfg(not(exact_native))]
 mod structure;
 
-pub(super) struct Sites<'p> {
+pub(super) struct Sites<'p, const SELECT: u8> {
     authored: Vec<(Kind, Site<'p>)>,
     clips: Option<exact_core_plan::ClipUnit>,
     columns: Option<&'static exact_core_plan::ColumnLink>,
@@ -17,6 +17,8 @@ pub(super) struct Sites<'p> {
     plan: &'p Plan,
     #[cfg(exact_native)]
     navigation: bool,
+    #[cfg(exact_native)]
+    dialogs: bool,
     #[cfg(exact_native)]
     pub submit: bool,
     #[cfg(exact_native)]
@@ -75,7 +77,7 @@ pub(super) fn properties(
     Ok(props)
 }
 
-impl<'p> Sites<'p> {
+impl<'p, const SELECT: u8> Sites<'p, SELECT> {
     pub fn new(
         plan: &'p Plan,
         _uses: &exact_core_plan::Counts,
@@ -106,6 +108,9 @@ impl<'p> Sites<'p> {
             plan,
             #[cfg(exact_native)]
             navigation: chrome.iter().any(|key| _uses.contains_key(*key)),
+            #[cfg(exact_native)]
+            dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0
+                && crate::native::needs_dialogs(plan),
             #[cfg(exact_native)]
             submit: _uses.contains_key("handlers.event.submit"),
             #[cfg(exact_native)]
@@ -177,6 +182,8 @@ impl<'p> Sites<'p> {
         tables.sides.entries.clone_from(&entries.rows);
         #[cfg(exact_native)]
         let mut navigation = self.navigation.then(crate::native::Navigation::default);
+        #[cfg(exact_native)]
+        let mut dialogs = std::collections::BTreeMap::new();
         for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
             let host = record.map_err(fault)?;
             if KEYED {
@@ -197,12 +204,20 @@ impl<'p> Sites<'p> {
                 let (_, site) = self.site(core, host.row.id).ok_or("missing mounted site")?;
                 tree.node(&host, site, site.control.unwrap_or("text"))?;
             }
+            #[cfg(exact_native)]
+            if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+                crate::native::dialog(&host, &mut dialogs)?;
+            }
             tables.items.push(self.row(core, host, &mut tables.sides)?);
             core.table_work().count(|c| c.sites_projected += 1);
         }
         #[cfg(exact_native)]
         if let Some(tree) = navigation {
             tree.publish(&mut tables.sides, &entries.pushed)?;
+        }
+        #[cfg(exact_native)]
+        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && !dialogs.is_empty() {
+            crate::native::dialog_parts(&mut tables, &dialogs);
         }
         if tables.items.len() != reader.len() as usize {
             return Err("publish every core node in a rooted scene tree".into());
@@ -219,7 +234,7 @@ impl<'p> Sites<'p> {
     #[cfg(exact_native)]
     pub(super) fn delta_only(&self, entries: &routing::Entries) -> bool {
         #[cfg(exact_native)]
-        if self.navigation {
+        if self.navigation || self.dialogs {
             return false;
         }
         entries.rows.is_empty()
@@ -351,22 +366,45 @@ impl<'p> Sites<'p> {
             kind
         };
         let (row, node) = (&host.row, host.node);
+        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && row.properties.role().is_none() {
+            if let Some(tokens) = row
+                .properties
+                .owned(StringProperty::RoleTokens)
+                .map_err(fault)?
+            {
+                return Err(format!(
+                    "role `{tokens}` is not in scene/tables/scene.json; add it there"
+                ));
+            }
+        }
         let [x, y, width, height] = core.host_frame(row);
         let extended = core.reader_extended(row.id);
-        let paint = core.paint(site.declaration, row, [width, height]);
+        let paint = if SELECT & exact_core_plan::MOUNTED_STYLE != 0 {
+            core.paint(site.declaration, row, [width, height])
+        } else {
+            None
+        };
         #[cfg(exact_native)]
         {
             let mut site = site;
             site.placeholder_colour = paint.as_ref().and_then(|p| p.placeholder);
             crate::native::field(sides, node, kind, site, row)?;
         }
-        if let Some(style) = core.computed_style(row.id) {
+        if let Some(style) = (SELECT & exact_core_plan::STYLED != 0)
+            .then(|| core.computed_style(row.id))
+            .flatten()
+        {
             let symbol = cfg!(exact_canvas_images)
                 && row
                     .properties
                     .string(StringProperty::ImageSource)
                     .is_some_and(|s| s.starts_with("symbol:"));
-            if let Some(paint) = crate::border::paint(
+            let project = if SELECT & exact_core_plan::BORDERS != 0 {
+                crate::border::paint::<true>
+            } else {
+                crate::border::paint::<false>
+            };
+            if let Some(paint) = project(
                 sides,
                 node,
                 extended.map_or_else(Default::default, |e| e.border),
@@ -382,7 +420,14 @@ impl<'p> Sites<'p> {
         let tinted = kind == Kind::Image && paint.as_ref().is_some_and(|p| p.tint.is_some());
         #[cfg(not(exact_canvas_images))]
         let tinted = false;
-        if let Some((positioned, policy)) = row.paint_position_with_tint(tinted) {
+        let button = SELECT & exact_core_plan::CARRIED != 0
+            && kind == Kind::Button
+            && site.node_type == NodeType::Control as u8
+            && crate::carried::button_policy(&row.properties);
+        if let Some((positioned, policy)) = row.paint_position_for(
+            tinted || button,
+            SELECT & exact_core_plan::PROPERTY_WORDS != 0,
+        ) {
             use exact_kernel::paint_order::{rank, Own};
             let own = Own {
                 positioned,
@@ -425,13 +470,13 @@ impl<'p> Sites<'p> {
         // A carried `focusable` or `disabled` is the node's flag, as the current engine's
         // walk reads the property, and a carried accessibility state is a bit of its
         // authored row; a product without carried columns reads none of them.
-        let (flags, state) = match self.columns {
-            Some(columns) => {
+        let (flags, state) = match (SELECT & exact_core_plan::CARRIED != 0, self.columns) {
+            (true, Some(columns)) => {
                 let bits = [exact_scene::flag::FOCUSABLE, exact_scene::flag::DISABLED];
                 let flags = (columns.flags)(&row.properties, flags, bits);
                 (flags, (columns.state)(&row.properties))
             }
-            None => (flags, (0, 0)),
+            _ => (flags, (0, 0)),
         };
         if flags & exact_scene::flag::SCROLLS != 0 && site.clips && !host.children.is_empty() {
             let layout = row.layout.ok_or("missing scrollport layout")?;
@@ -748,7 +793,8 @@ fn remove_rows(sides: &mut exact_scene::Sides, node: u32) {
     exact_scene::each_side(&mut Remove(sides, u64::from(node)));
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> CoreEngine<'_, DATA, EDITS, ROUTES>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u8>
+    CoreEngine<'_, DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
 {

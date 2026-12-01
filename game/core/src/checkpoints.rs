@@ -14,7 +14,7 @@ pub(super) struct State {
     outbox: Outbox,
     input: Pending,
     moves: Vec<InputEvent>,
-    queued: VecDeque<QueuedArgs>,
+    queued: Vec<QueuedArgs>,
     content: Option<Rc<dyn Any>>,
     args: Rc<dyn Any>,
     content_args: Rc<dyn Any>,

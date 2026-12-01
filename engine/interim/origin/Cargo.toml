@@ -13,8 +13,12 @@ exact-collection-api = { path = "../../../store/collection-api" }
 exact-engine-interim = { path = ".." }
 exact-runner = { path = "../../../runner" }
 exact-plan = { path = "../../../plan" }
+contract = { path = "../../../contract/cli" }
+exact-style = { path = "../../style" }
+exact-style-api = { path = "../../style/api" }
 
 [dev-dependencies]
+tempfile = "3"
 contract-syntax = { path = "../../../contract/syntax" }
 contract-types = { path = "../../../contract/types" }
 contract-analyze = { path = "../../../contract/analyze" }

@@ -33,7 +33,7 @@ run_native() { "$native_path"; }
 build_x86() { x86_path=$(bun "$artifact" --name hash --kind example --executable -- build -q --release -p exact-game-drift --example hash --target x86_64-apple-darwin); }
 run_x86() { "$x86_path"; }
 build_wasm() {
-    wasm_path=$(bun "$artifact" --name exact_game_drift --kind cdylib --extension wasm -- build -q --release -p exact-game-drift --lib --target wasm32-unknown-unknown)
+    wasm_path=$(RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg exact_architecture" bun "$artifact" --name exact_game_drift --kind cdylib --extension wasm -- build -q --release -p exact-game-drift --lib --target wasm32-unknown-unknown)
     cp "$wasm_path" "$temporary/drift.wasm"
 }
 run_wasm() { bun scripts/hash-wasm.mjs "$temporary/drift.wasm"; }

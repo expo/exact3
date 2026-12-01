@@ -20,6 +20,7 @@ exact-scene = { path = "../../scene" }
 exact-num = { path = "../../num" }
 
 [dev-dependencies]
+exact-core-fetch = { path = "../core-fetch" }
 serde_json = "1"
 exact-core-layout = { path = "../core-layout" }
 exact-core-regions = { path = "../core-regions" }
@@ -34,6 +35,8 @@ serde = "1"
 tempfile = "3"
 
 [build-dependencies]
+exact-kernel = { path = "../../kernel" }
+exact-plan = { path = "../../plan" }
 contract = { path = "../../contract/cli" }
 exact-core-link = { path = "../core-link" }
 serde_json = "1"

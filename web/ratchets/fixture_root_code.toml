@@ -19,7 +19,8 @@
 # S2 unifies control writing on /form and the continuation.
 # The form route has a control that writes, so the continuation carries the single control
 # writer in place of the row text writer: +3246 raw, +951 Brotli.
-"@continuation" = { raw = 33561, brotli = 10335 }
+# The request-chunk kernel records its queued control models at the handoff, so its address changes: raw +59, brotli +7.
+"@continuation" = { raw = 33620, brotli = 10342 }
 "counter" = { raw = 8531, brotli = 1673 }
 "docs" = { raw = 49320, brotli = 11262 }
 "form" = { raw = 9354, brotli = 1890 }

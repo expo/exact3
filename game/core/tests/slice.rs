@@ -96,7 +96,43 @@ fn one_hash(seeded: Seeded) -> Check {
 #[test]
 fn the_hash_after_600_ticks_is_pinned() {
     one_hash(Seeded::None).unwrap();
-    assert_eq!(exact_game_drift::run(600), PINNED);
+}
+
+/// The pinned run, which the architecture script compares, steps the tick a
+/// page ships: the body that reads no seed, so two runs given the seed of a hash
+/// map's order agree.
+fn pinned_run(run: impl Fn(&Args) -> u64) -> Check {
+    let found = run(&Args::default());
+    ensure!(
+        found == PINNED,
+        "the pinned run hashes to {found:#018x}, not the pinned one"
+    );
+    let seeded = Args {
+        seeded: Seeded::HashOrder,
+        ..Args::default()
+    };
+    let (first, second) = (run(&seeded), run(&seeded));
+    ensure!(
+        first == second,
+        "two pinned runs given a hash map's order differ ({first:#018x} and {second:#018x}): \
+         the run steps a tick that reads a seed, which a page does not ship"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_pinned_run_steps_the_tick_a_page_ships() {
+    pinned_run(|args| exact_game_drift::run(args, 600)).unwrap();
+}
+
+#[test]
+fn seeded_pinned_run_through_the_seeded_tick_is_refused() {
+    let seeded = |args: &Args| {
+        let mut sim = start(*args);
+        sim.step(600);
+        sim.hash()
+    };
+    refused(pinned_run(seeded), "steps a tick that reads a seed");
 }
 
 #[test]

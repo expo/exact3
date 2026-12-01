@@ -1,7 +1,7 @@
 //! Model registration and drawing through the lit producer's existing passes.
 
 use super::*;
-use exact_game_core::data::{self, decimal};
+use exact_game_core::data::{self, decimal, Replaced};
 use exact_game_render_core::Blend;
 
 pub(super) fn register(a: &mut Attached<()>, solids: &mut Solids, r: &mut Registrar<'_>) {
@@ -209,30 +209,30 @@ pub(super) fn draw(
 }
 
 pub(super) fn text(a: &Attached<()>, text: &mut String) {
-    let vertex = text[text.find("@vertex\nfn lit_vertex").expect("vertex")
-        ..text.find("\nfn lit_det").expect("vertex end")]
+    let vertex = text[exact_game_core::data::find(text, "@vertex\nfn lit_vertex").expect("vertex")
+        ..exact_game_core::data::find(text, "\nfn lit_det").expect("vertex end")]
         .to_owned();
-    let vertex = vertex.replace("lit_vertex", "model_vertex").replace("@builtin(instance_index)", "@location(3) uv: vec2f, @builtin(instance_index)").replace("out.material = record.payload;", "out.material = record.word0;\n    out.over = select(0u, record.payload, (record.word1 & 0x80000000u) != 0u);\n    out.uv = uv;");
-    *text = text.replace("@location(3) @interpolate(flat) material: u32,", "@location(3) @interpolate(flat) material: u32,\n    @location(4) uv: vec2f,\n    @location(5) @interpolate(flat) over: u32,");
+    let vertex = vertex.replaced("lit_vertex", "model_vertex").replaced("@builtin(instance_index)", "@location(3) uv: vec2f, @builtin(instance_index)").replaced("out.material = record.payload;", "out.material = record.word0;\n    out.over = select(0u, record.payload, (record.word1 & 0x80000000u) != 0u);\n    out.uv = uv;");
+    *text = text.replaced("@location(3) @interpolate(flat) material: u32,", "@location(3) @interpolate(flat) material: u32,\n    @location(4) uv: vec2f,\n    @location(5) @interpolate(flat) over: u32,");
     *text = text
-        .replace(
+        .replaced(
             "let m = lit_payloads[in.material].v;",
             "let m = model_material(in);",
         )
-        .replace(
+        .replaced(
             "let base = m[0].rgb * in.colour.rgb;",
             "let base = m[0].rgb * in.colour.rgb * model_picture(in).rgb;",
         )
-        .replace(
+        .replaced(
             "lit_payloads[in.material].v[0].a",
             "model_material(in)[0].a * model_picture(in).a",
         );
     text.push_str(&vertex);
     text.push_str(
         &vertex
-            .replace("model_vertex", "model_missing_vertex")
-            .replace("out.material = record.word0;", "out.material = 1u;")
-            .replace(
+            .replaced("model_vertex", "model_missing_vertex")
+            .replaced("out.material = record.word0;", "out.material = 1u;")
+            .replaced(
                 "out.over = select(0u, record.payload, (record.word1 & 0x80000000u) != 0u);",
                 "out.over = 0u;",
             ),
@@ -617,30 +617,31 @@ pub(super) mod animated {
     }
 
     pub(in crate::producer::models) fn text<M: Moving>(a: &Attached<M>, text: &mut String) {
-        let vertex = text[text.find("@vertex\nfn lit_vertex").expect("vertex")
-            ..text.find("\nfn lit_det").expect("vertex end")]
+        let vertex = text[exact_game_core::data::find(text, "@vertex\nfn lit_vertex")
+            .expect("vertex")
+            ..exact_game_core::data::find(text, "\nfn lit_det").expect("vertex end")]
             .to_owned();
-        let vertex = vertex.replace("lit_vertex", "model_vertex").replace("@builtin(instance_index)", "@location(3) uv: vec2f, @builtin(instance_index)").replace("out.material = record.payload;", "out.material = record.word0;\n    out.over = select(0u, record.payload, (record.word1 & 0x80000000u) != 0u);\n    out.uv = uv;");
-        *text = text.replace("@location(3) @interpolate(flat) material: u32,", "@location(3) @interpolate(flat) material: u32,\n    @location(4) uv: vec2f,\n    @location(5) @interpolate(flat) over: u32,");
+        let vertex = vertex.replaced("lit_vertex", "model_vertex").replaced("@builtin(instance_index)", "@location(3) uv: vec2f, @builtin(instance_index)").replaced("out.material = record.payload;", "out.material = record.word0;\n    out.over = select(0u, record.payload, (record.word1 & 0x80000000u) != 0u);\n    out.uv = uv;");
+        *text = text.replaced("@location(3) @interpolate(flat) material: u32,", "@location(3) @interpolate(flat) material: u32,\n    @location(4) uv: vec2f,\n    @location(5) @interpolate(flat) over: u32,");
         *text = text
-            .replace(
+            .replaced(
                 "let m = lit_payloads[in.material].v;",
                 "let m = model_material(in);",
             )
-            .replace(
+            .replaced(
                 "let base = m[0].rgb * in.colour.rgb;",
                 "let base = m[0].rgb * in.colour.rgb * model_picture(in).rgb;",
             )
-            .replace(
+            .replaced(
                 "lit_payloads[in.material].v[0].a",
                 "model_material(in)[0].a * model_picture(in).a",
             );
         text.push_str(&vertex);
         text.push_str(
             &vertex
-                .replace("model_vertex", "model_missing_vertex")
-                .replace("out.material = record.word0;", "out.material = 1u;")
-                .replace(
+                .replaced("model_vertex", "model_missing_vertex")
+                .replaced("out.material = record.word0;", "out.material = 1u;")
+                .replaced(
                     "out.over = select(0u, record.payload, (record.word1 & 0x80000000u) != 0u);",
                     "out.over = 0u;",
                 ),

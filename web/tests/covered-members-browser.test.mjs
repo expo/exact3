@@ -94,7 +94,7 @@ describe('covered collection membership', () => {
     if (temp) rmSync(temp, { recursive: true, force: true });
   });
 
-  async function page(mode, size, run, { fixture = 'members', counted = false, eager = false, first = 0, mutate = s => s, requestSeed, perVisit = false } = {}) {
+  async function page(mode, size, run, { fixture = 'members', counted = false, eager = false, first = 0, mutate = s => s, requestSeed, kernelSeed = s => s, perVisit = false } = {}) {
     rows = Array.from({ length: size }, (_, id) => first + id);
     requests = 0;
     const name = fixture + '-' + mode;
@@ -103,7 +103,7 @@ describe('covered collection membership', () => {
     const withChunks = fixture.startsWith('member-request');
     const replacing = fixture === 'member-replace';
     const hasResource = fixture === 'member-selector-array' || !selector && !owned && !withChunks && !replacing && !fixture.startsWith('member-gates');
-    requestSite = withChunks ? { root: join(temp ?? process.env.EXACT_TURN_CASES, name), seed: requestSeed, probe: source => counted && source.includes('function scopeCovered(') ? instrument(source, eager, false, perVisit) : source } : null;
+    requestSite = withChunks ? { root: join(temp ?? process.env.EXACT_TURN_CASES, name), seed: requestSeed, probe: source => kernelSeed(counted && source.includes('function scopeCovered(') ? instrument(source, eager, false, perVisit) : source) } : null;
     served = readFileSync(join(temp ?? process.env.EXACT_TURN_CASES, name + '.html'), 'utf8');
     if (hasResource) served = once(served, 'https://covered.example/rows/', new URL('/rows/', server.url).href);
     const shared = /^member-(?:draft-)?(shared|routed|deep-|leaf)/.test(fixture);
@@ -361,9 +361,8 @@ describe('covered collection membership', () => {
     }
   }, 30000);
 
-  for (const mode of modes) for (const fixture of ['member-request', 'member-request-group']) {
-    test(mode + ' request chunks keep covered rows current across a gate flip (' + fixture + ')', async () => {
-      await page(mode, 0, async (evaluate, send) => {
+  const gateFlip = (mode, fixture, kernelSeed) =>
+      page(mode, 0, async (evaluate, send) => {
         const goto = async (id, path) => {
           await evaluate(`click('${id}')`);
           await fixtureReady({ evaluate }, path, `errors.length>0 ||
@@ -390,9 +389,23 @@ describe('covered collection membership', () => {
           .toEqual([false, 'Nested row']);
         await goto('away', '/away');
         expect(await evaluate("get('draft').value")).toBe('k');
-      }, { fixture });
-    }, 30000);
+      }, { fixture, kernelSeed });
+
+  for (const mode of modes) for (const fixture of ['member-request', 'member-request-group']) {
+    test(mode + ' request chunks keep covered rows current across a gate flip (' + fixture + ')', () => gateFlip(mode, fixture), 30000);
   }
+
+  // The kernel adopts the live document; a kernel that stays in early mode
+  // queues its adopted controls for an activation that never runs, and an
+  // edit is undone.
+  test('release request chunks refuse a kernel that stays in early mode', async () => {
+    let seeded = 0;
+    // The probe also passes each document; only the kernel carries the anchor.
+    const seed = js => js.startsWith('(function(r,regionState,')
+      ? (seeded++, once(js, 'patch(r,source);for(const [n,v]of controlEarly)n.model=v;controlEarly=null;', 'patch(r,source);')) : js;
+    await expect(gateFlip('release', 'member-request', seed)).rejects.toThrow(/Expected: "k"\s+Received: ""/);
+    expect(seeded).toBeGreaterThan(0);
+  }, 30000);
 
   test('release request chunks refuse a missing local name table seed', async () => {
     const declaration = 'const routeMemberTable0={__proto__:null,["detail"]:0,["home"]:0};';

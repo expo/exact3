@@ -27,7 +27,27 @@ pub(super) fn href(s: &str) -> bool {
         || s.starts_with("http://")
 }
 
-pub(super) fn binding(
+/// A named value that cannot produce the first revision in this catalogue.
+#[inline(never)]
+pub(super) fn first_word(rule: Lower, word: &str) -> bool {
+    use exact_core::scene_delta::StringProperty;
+    match rule {
+        Lower::Property(Field::Role) => {
+            word.trim().is_empty()
+                || word.split_ascii_whitespace().any(|token| {
+                    catalog::ROLES
+                        .iter()
+                        .any(|(name, _)| name.eq_ignore_ascii_case(token))
+                })
+        }
+        Lower::Property(Field::String(StringProperty::NavigationBar)) if cfg!(exact_native) => {
+            exact_core::scene_delta::Properties::navigation_mode(word).is_ok()
+        }
+        _ => true,
+    }
+}
+
+pub(super) fn binding<const SELECT: u8>(
     plan: &Plan,
     binding: &exact_plan::BindingsRow,
     rule: Lower,
@@ -43,13 +63,19 @@ pub(super) fn binding(
             Lower::Property(Field::String(exact_core::scene_delta::StringProperty::Href)),
             Value::Str(s),
         ) => href(plan.str(s)).then_some(Binding::NoLayout),
-        (Lower::Property(Field::Role | Field::String(_)) | Lower::ControlType, Value::Str(_)) => {
-            Some(Binding::NoLayout)
+        (_, Value::Str(s))
+            if SELECT & crate::PROPERTY_WORDS != 0 && !first_word(rule, plan.str(s)) =>
+        {
+            None
         }
+        (Lower::ControlType, Value::Str(s)) => {
+            (!plan.str(s).eq_ignore_ascii_case("password")).then_some(Binding::NoLayout)
+        }
+        (Lower::Property(Field::Role | Field::String(_)), Value::Str(_)) => Some(Binding::NoLayout),
         (Lower::Property(Field::Text), Value::Str(s)) => Some(Binding::Text(s)),
         // A literal of the column's kind, as the current engine's rule for a property
         // value takes it: a number is also a string, and an integer has no fraction.
-        (Lower::Column(_, kind), v) => {
+        (Lower::Column(_, kind), v) if SELECT & crate::CARRIED != 0 => {
             use exact_core::scene_delta::columns::Kind;
             match (kind, v) {
                 (Kind::Str, Value::Str(_) | Value::Number(_))
@@ -63,11 +89,11 @@ pub(super) fn binding(
                 _ => None,
             }
         }
-        (Lower::PlaceholderColour, Value::Str(s)) => {
+        (Lower::PlaceholderColour, Value::Str(s)) if SELECT & crate::STYLED != 0 => {
             let decl = styles?(plan, binding, &exact_plan::Value::str(plan.str(s)))?;
             matches!(decl, crate::Declaration::PlaceholderColour(_)).then_some(Binding::NoLayout)
         }
-        (Lower::Paint(_), _) => {
+        (Lower::Paint(_), _) if SELECT & crate::STYLED != 0 => {
             let value = crate::literal_value(plan, binding)?;
             match styles?(plan, binding, &value)? {
                 crate::Declaration::Shadows(_) => {
@@ -78,7 +104,7 @@ pub(super) fn binding(
                 _ => None,
             }
         }
-        (Lower::Style(id), v) => {
+        (Lower::Style(id), v) if SELECT & crate::STYLED != 0 => {
             let value = match v {
                 Value::Bool(b) => styles::Literal::Bool(b),
                 Value::Number(n) => styles::Literal::Number(n),
@@ -123,7 +149,7 @@ pub fn linked_literal(
         return None;
     };
     let v = code::Scan::default().literal(p.code(b.expr)).ok()?;
-    match binding(p, b, rule, v, links)? {
+    match binding::<{ crate::STYLED }>(p, b, rule, v, links)? {
         Binding::Linked(_, v) => Some(v),
         _ => None,
     }
@@ -148,7 +174,7 @@ pub(super) fn with_support(
     if crate::needs_session(p, &report.used) {
         return Err("stateful format-6 plan requires a Contract session; use boot".into());
     }
-    scene(
+    scene::<{ u8::MAX }>(
         p,
         space,
         lookup,
@@ -159,7 +185,7 @@ pub(super) fn with_support(
     )
 }
 
-pub(super) fn scene(
+pub(super) fn scene<const SELECT: u8>(
     p: &Plan,
     space: Constraints,
     lookup: impl Fn(&str) -> Option<Lower>,
@@ -180,6 +206,9 @@ pub(super) fn scene(
         let parent = n.parent.map(|p| indices[p.0 as usize]);
         let mut text = None;
         let mut rules = vec![StyleRule::initial_content_box()];
+        if SELECT & crate::PROPERTY_WORDS != 0 {
+            crate::tags::defaults(p, &n, &mut rules);
+        }
         for binding_id in n.bindings.iter() {
             let b = p.binding(binding_id);
             if defer_properties {
@@ -191,7 +220,7 @@ pub(super) fn scene(
                 code::ExpressionError::Shape => format!("invalid literal expression for {key}"),
             })?;
             match lookup(&key)
-                .and_then(|rule| binding(p, &b, rule, v, links))
+                .and_then(|rule| binding::<SELECT>(p, &b, rule, v, links))
                 .ok_or(key)?
             {
                 Binding::NoLayout | Binding::Paint(_) => {}

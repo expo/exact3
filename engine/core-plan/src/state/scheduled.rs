@@ -3,25 +3,18 @@ use super::data::Delivered;
 use super::*;
 use exact_core_data::{Capability, Due};
 
-pub(crate) struct Schedule {
-    pub step: fn(&mut Session<'_>, f64, Due) -> Result<Vec<SlotsId>, ActionError>,
-    pub deliver: fn(
-        &mut Session<'_>,
-        Capability,
-        Option<Value>,
-        Option<f64>,
-    ) -> Result<Delivered, ActionError>,
-}
-
-pub(crate) const SCHEDULE: &Schedule = &Schedule { step, deliver };
-
-fn step(session: &mut Session<'_>, at: f64, due: Due) -> Result<Vec<SlotsId>, ActionError> {
+#[inline(never)]
+pub(super) fn step<const SELECT: u8>(
+    session: &mut Session<'_, true, SELECT>,
+    at: f64,
+    due: Due,
+) -> Result<Vec<SlotsId>, ActionError> {
     match due {
         crate::Due::Then(index) => {
             let id = session.plan.mutations[index]
                 .then
                 .expect("armed continuation");
-            let set_follow = |s: &mut Session<'_>, armed, time| {
+            let set_follow = |s: &mut Session<'_, true, SELECT>, armed, time| {
                 s.state
                     .as_mut()
                     .expect("armed session")
@@ -55,8 +48,9 @@ fn step(session: &mut Session<'_>, at: f64, due: Due) -> Result<Vec<SlotsId>, Ac
     }
 }
 
-fn deliver(
-    session: &mut Session<'_>,
+#[inline(never)]
+pub(super) fn deliver<const SELECT: u8>(
+    session: &mut Session<'_, true, SELECT>,
     cap: Capability,
     value: Option<Value>,
     now: Option<f64>,

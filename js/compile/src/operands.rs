@@ -14,8 +14,8 @@
 //! makes the binding again, in its dead zone), and leaving it ends the
 //! binding's scope, so every use the compiler reaches later in that block
 //! runs after the declaration. Three things break that order and are
-//! excluded: a closure may run before the declaration (a use in another
-//! function is always checked); a `switch` jumps from its discriminant to any
+//! excluded: a closure may run before the declaration (its creation must
+//! inherit the proof); a `switch` jumps from its discriminant to any
 //! case (a binding declared in a case keeps its check in every other case);
 //! and a block compiled more than once, as a `finally` block is at each exit,
 //! forgets its declarations when it ends. A generator resumes where it
@@ -34,7 +34,7 @@ use super::*;
 /// before it answers "it may".
 const WALK: u32 = 64;
 
-/// Development only: each seed restores one general form the stage replaces.
+/// Development defects for the counted and semantic laws.
 #[derive(Clone, Copy, Default)]
 pub struct Seeds {
     /// Every operand is copied to a fresh register and every value is moved
@@ -83,6 +83,12 @@ pub struct Seeds {
     /// leading spread takes the first named literal of a longer run, so
     /// the others are defined one at a time.
     pub spread_splits: bool,
+    /// Start a rotated pre-test loop at its body.
+    pub skip_entry_test: bool,
+    /// Bind an incoming argument in place even across a default initializer.
+    pub in_place_defaults: bool,
+    /// Treat the value of the loop test as an invariant literal.
+    pub hoist_loop_test: bool,
 }
 
 impl<'a> Compiler<'a> {
@@ -99,6 +105,9 @@ impl<'a> Compiler<'a> {
     /// runs: a local's own register, checked if its initialisation is not
     /// proven, or the value of any other expression.
     pub(super) fn operand(&mut self, x: &'a Expr) -> Result<Reg> {
+        if let Some(r) = statement::LoopLiteral::of(x).and_then(|v| self.cached_literal(v)) {
+            return Ok(r);
+        }
         if let ExprKind::Local(id) = x.kind {
             // A binding check emitted here reports the name's source range.
             let previous = self.position.replace(x.span);
@@ -140,6 +149,21 @@ impl<'a> Compiler<'a> {
     /// The dead-zone check of a read of `id` whose value is in `r`.
     pub(super) fn check(&mut self, id: Id, r: Reg) {
         if !self.m.symbols[id].lexical || self.proven(id) {
+            return;
+        }
+        // A closure can run only after it has been created. An enclosing
+        // declaration already reached at that point initialized this exact
+        // global or captured cell. A fresh iteration gets a different cell.
+        if self.p.fuel_schedule() >= 12
+            && !self.helpers
+            && !self.seeded(|s| s.check_bindings)
+            && self
+                .frames
+                .iter()
+                .rev()
+                .skip(1)
+                .any(|frame| frame.proven.contains(&id))
+        {
             return;
         }
         // A closure holds by value only a binding whose declaration had run
@@ -264,7 +288,7 @@ impl<'a> Compiler<'a> {
                     };
                     if !self.m.symbols[id].immutable {
                         if let Some(r) = self.direct(id) {
-                            let one = self.number(1.);
+                            let one = self.number_operand(1.);
                             self.emit(step, &[r, r, one]);
                             return Ok(());
                         }

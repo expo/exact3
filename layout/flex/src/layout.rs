@@ -23,12 +23,13 @@ struct Line {
 
 #[derive(Clone, Copy)]
 enum Phase {
+    ResumeCheck,
     InlineSize,
     InlineSizeAnswer,
     Collect,
     Base,
     BaseFitAnswer(U, bool),
-    BaseAnswer,
+    BaseAnswer(bool),
     Line,
     Minimum,
     MinimumFitAnswer(U),
@@ -88,6 +89,8 @@ pub(crate) struct Layout {
     first_aligned: bool,
     last_aligned: bool,
     proved: bool,
+    pub independent: bool,
+    resume: Option<crate::resume::Resume>,
 }
 
 impl Layout {
@@ -161,7 +164,24 @@ impl Layout {
             first_aligned: false,
             last_aligned: false,
             proved: true,
+            independent: enable_fast
+                && ctx.prior.is_some()
+                && crate::resume::column(&c, s)
+                && !rendered_text(ctx.tree, node),
+            resume: None,
         })
+    }
+    pub fn resume(&mut self, resume: crate::resume::Resume) {
+        self.resume = Some(resume);
+        self.phase = Phase::ResumeCheck;
+        self.fast = false;
+    }
+    fn restart(&mut self, ctx: &StepContext<'_>) -> FrameStep {
+        *self = match Self::new(ctx.node, self.space.clone(), ctx, true) {
+            Ok(layout) => layout,
+            Err(e) => return e.into(),
+        };
+        FrameStep::Continue
     }
     fn add_to_line(&mut self, ctx: &StepContext<'_>) {
         let item = self.items.last().unwrap();
@@ -199,14 +219,30 @@ impl Layout {
     fn measure_base(&mut self, ctx: &StepContext<'_>, fitted_inline: Option<U>) -> FrameStep {
         let item = self.items.last().unwrap();
         if item.base.is_none() || (item.minimum.is_none() && !item.deferred) {
-            self.phase = Phase::BaseAnswer;
-            return FrameStep::Ask(item.content_question(
-                ctx.tree.style(item.node),
-                &self.c,
-                ctx,
-                self.space.env,
-                fitted_inline,
-            ));
+            let style = ctx.tree.style(item.node);
+            let mut q = item.content_question(style, &self.c, ctx, self.space.env, fitted_inline);
+            let natural = self.independent
+                && item.stretch
+                && !item.basis_definite
+                && fitted_inline.is_none()
+                && style.writing.mode == WritingMode::HorizontalTb
+                && style.aspect_ratio.is_none()
+                && style.size[1] == LengthValue::Auto
+                && style.min_size[1] == LengthValue::Auto
+                && style.max_size[1] == LengthValue::Auto
+                && ctx
+                    .tree
+                    .leaf_source(item.node)
+                    .flatten()
+                    .is_some_and(|s| s.natural_block_is_final());
+            if natural {
+                let QuestionKind::Measure(space) = q.kind else {
+                    unreachable!()
+                };
+                q.kind = QuestionKind::Layout(space);
+            }
+            self.phase = Phase::BaseAnswer(natural);
+            return FrameStep::Ask(q);
         }
         self.add_to_line(ctx);
         self.phase = Phase::Base;
@@ -247,12 +283,10 @@ impl Layout {
     fn collect_cross(
         &mut self,
         ctx: &StepContext<'_>,
+        id: FragmentId,
         measure: bool,
         #[cfg(debug_assertions)] budget: &mut Budget,
     ) {
-        let FrameAnswer::Layout(id) = child_answer(ctx) else {
-            panic!("expected a flex item fragment")
-        };
         let f = ctx.arena.get(id);
         let c = &self.c;
         let b = 1 - c.main;
@@ -380,6 +414,7 @@ impl Layout {
                 Err(error) => return error.into(),
             }
         }
+        self.independent = self.independent && crate::resume::contained(&f, style, offset.x, c);
         self.placed.push(PlacedChild {
             offset,
             fragment: id,
@@ -555,6 +590,24 @@ impl Layout {
         let b = 1 - a;
         let parent = ctx.tree.style(ctx.node);
         match self.phase {
+            Phase::ResumeCheck => {
+                match self
+                    .resume
+                    .as_mut()
+                    .unwrap()
+                    .check(ctx, c, &mut self.in_source_order)
+                {
+                    None => return self.restart(ctx),
+                    Some(true) => {
+                        self.phase = if self.in_source_order.is_empty() {
+                            Phase::Finish
+                        } else {
+                            Phase::Base
+                        }
+                    }
+                    Some(false) => (),
+                }
+            }
             Phase::InlineSize => {
                 self.phase = Phase::InlineSizeAnswer;
                 return FrameStep::Ask(Question {
@@ -613,6 +666,9 @@ impl Layout {
                         budget.layout_work.flex_items += 1;
                     }
                     let s = ctx.tree.style(node);
+                    self.independent = self.independent
+                        && ctx.tree.parent(node) == Some(ctx.node)
+                        && crate::resume::item(s, parent);
                     if in_flow(s) {
                         if let Err(error) =
                             self.admission
@@ -692,7 +748,14 @@ impl Layout {
                 }
                 return self.measure_base(ctx, fitted_minimum.then_some(inline));
             }
-            Phase::BaseAnswer => {
+            Phase::BaseAnswer(natural) => {
+                if natural {
+                    let FrameAnswer::Layout(id) = child_answer(ctx) else {
+                        unreachable!()
+                    };
+                    self.items.last_mut().unwrap().final_id =
+                        Some(OwnedFragment::borrow(ctx.arena, id));
+                }
                 self.proved &= a != 1 || ctx.child_proof != Some(HeightProof::Unproved);
                 self.items
                     .last_mut()
@@ -821,7 +884,20 @@ impl Layout {
                     self.line += 1;
                     self.phase = Phase::Line;
                 } else {
-                    let item = &self.items[self.i];
+                    let item = &mut self.items[self.i];
+                    if let Some(natural) = item.final_id.take() {
+                        let target = self.targets[self.i].size + item.metrics.edges[1];
+                        if target == ctx.arena.get(natural.id).size.height {
+                            self.collect_cross(
+                                ctx,
+                                natural.id,
+                                false,
+                                #[cfg(debug_assertions)]
+                                budget,
+                            );
+                            return FrameStep::Continue;
+                        }
+                    }
                     let style = ctx.tree.style(item.node);
                     let growing_ratio_cross =
                         b == 1 && c.ratio_axis == Some(1) && self.ratio_block_floor;
@@ -890,12 +966,18 @@ impl Layout {
                 self.phase = Phase::CrossAnswer(measure);
                 return FrameStep::Ask(question);
             }
-            Phase::CrossAnswer(measure) => self.collect_cross(
-                ctx,
-                measure,
-                #[cfg(debug_assertions)]
-                budget,
-            ),
+            Phase::CrossAnswer(measure) => {
+                let FrameAnswer::Layout(id) = child_answer(ctx) else {
+                    unreachable!()
+                };
+                self.collect_cross(
+                    ctx,
+                    id,
+                    measure,
+                    #[cfg(debug_assertions)]
+                    budget,
+                );
+            }
             Phase::Pack => self.pack(parent),
             Phase::Place => {
                 let l = &self.lines[self.line];
@@ -962,6 +1044,30 @@ impl Layout {
                 }
             }
             Phase::Finish => {
+                let mut children = None;
+                if let Some(resume) = self.resume.as_mut() {
+                    if !self.independent {
+                        return self.restart(ctx);
+                    }
+                    match resume.place(ctx, c, &self.placed) {
+                        None => return self.restart(ctx),
+                        Some(false) => return FrameStep::Continue,
+                        Some(true) => (),
+                    }
+                    let Some((joined, height, baselines)) =
+                        self.resume.take().unwrap().finish(ctx, c)
+                    else {
+                        return self.restart(ctx);
+                    };
+                    self.main = height;
+                    self.cross = c.inner[0].unwrap();
+                    self.baselines = baselines;
+                    children = Some(joined);
+                } else {
+                    self.independent &= self.placed.len() == ctx.tree.children(ctx.node).len()
+                        && self.main < U::MAX - c.metrics.edges[1]
+                        && self.proved;
+                }
                 let inner = self.inner();
                 let size = self.border_size();
                 let scroll = self.bounds.finish(parent, size, self.scroll_axes());
@@ -987,7 +1093,7 @@ impl Layout {
                     padding: c.metrics.padding,
                     border: parent.border,
                     baselines: self.baselines,
-                    children: std::mem::take(&mut self.placed).into(),
+                    children: children.unwrap_or_else(|| std::mem::take(&mut self.placed).into()),
                     out_of_flow: std::mem::take(&mut self.oof).into(),
                     provisional: ctx.provisional,
                     ..Default::default()

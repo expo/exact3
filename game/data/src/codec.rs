@@ -129,9 +129,22 @@ impl Writer {
 
     /// Writes what `body` writes, behind its length, so a reader can take it whole.
     pub fn section(&mut self, body: impl FnOnce(&mut Writer)) {
+        let at = self.open_section();
+        body(self);
+        self.close_section(at);
+    }
+
+    /// A section's length, written as zero until its body is: one body for every
+    /// section's writer.
+    #[inline(never)]
+    fn open_section(&mut self) -> usize {
         let at = self.bytes.len();
         self.u32(0);
-        body(self);
+        at
+    }
+
+    #[inline(never)]
+    fn close_section(&mut self, at: usize) {
         let len = u32::try_from(self.bytes.len() - at - 4).expect("a section fits in 32 bits");
         self.bytes[at..at + 4].copy_from_slice(&len.to_le_bytes());
     }

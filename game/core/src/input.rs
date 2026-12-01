@@ -10,7 +10,7 @@ use crate::data::{DecodeError, Reader, Writer};
 use crate::sim::QueuedArgs;
 use crate::{Data, Player, Tick};
 use exact_game_data::OrderedMap;
-use std::{cell::RefCell, collections::VecDeque};
+use std::cell::RefCell;
 
 /// Where a pointer contact is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Data)]
@@ -76,6 +76,7 @@ pub enum InputFault {
     ReverseStream,
     HashOmitsHeldMoves,
     AdmissionKeepsHeldMove,
+    FrontRemovedArguments,
 }
 
 /// What happened.
@@ -519,9 +520,10 @@ impl Input {
         &mut self,
         tick: Tick,
         fold: bool,
-        queued: &mut VecDeque<QueuedArgs>,
+        queued: &mut Vec<QueuedArgs>,
     ) -> Option<QueuedArgs> {
         let mut arguments = None;
+        let mut admitted = 0;
         self.tick = tick;
         visits!(
             self,
@@ -685,10 +687,26 @@ impl Input {
                         contacts.remove(at);
                     }
                 }
-                InputKind::Arguments(_) => arguments = queued.pop_front().or(arguments),
+                InputKind::Arguments(_) => {
+                    #[cfg(debug_assertions)]
+                    if self.fault == Some(InputFault::FrontRemovedArguments) {
+                        visits!(self, queued.len());
+                        arguments = (!queued.is_empty()).then(|| queued.remove(0)).or(arguments);
+                        continue;
+                    }
+                    admitted += 1;
+                }
                 InputKind::Message(inbound) => self.messages.push(inbound),
                 InputKind::Content { .. } => {}
             }
+        }
+        // The admitted changes are the argument queue's prefix, in its order: the
+        // changes still to come are copied out once, and the last admitted is kept.
+        let admitted = admitted.min(queued.len());
+        if admitted > 0 {
+            visits!(self, queued.len());
+            let later = queued.split_off(admitted);
+            arguments = std::mem::replace(queued, later).pop();
         }
         for ((player, action), (was, now)) in before.iter() {
             visits!(self, 1);

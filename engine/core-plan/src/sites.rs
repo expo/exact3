@@ -1,5 +1,7 @@
 //! Static publications in the same mount order as the session.
 use crate::catalog;
+use exact_core::layout_seam::LayoutKind;
+use exact_kernel::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, Opcode, Plan, StrId};
 
 #[derive(Copy, Clone, Default)]
@@ -47,18 +49,16 @@ impl<'p> Site<'p> {
                 .handlers
                 .iter()
                 .any(|id| p.handler(id).event == EventKind::Press),
-            control: literal_prop(p, &node, "type").map(|id| p.str(id)),
+            control: literal_prop(p, &node, PropId::Type).map(|id| p.str(id)),
         }
     }
 }
 
-pub(super) fn literal_prop(p: &Plan, node: &exact_plan::NodesRow, name: &str) -> Option<StrId> {
+pub(super) fn literal_prop(p: &Plan, node: &exact_plan::NodesRow, prop: PropId) -> Option<StrId> {
     node.bindings
         .iter()
         .map(|id| p.binding(id))
-        .filter(|b| {
-            b.kind == BindingKind::Prop && catalog::name(catalog::PROPS, b.id) == Some(name)
-        })
+        .filter(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
         .last()
         .and_then(|b| crate::direct(p.code(b.expr), Opcode::Str))
         .map(StrId)
@@ -66,14 +66,16 @@ pub(super) fn literal_prop(p: &Plan, node: &exact_plan::NodesRow, name: &str) ->
 /// A pressable with no destination declared: a button box. One whose destination is
 /// computed is decided at run time and is refused.
 pub fn button_box(p: &Plan, n: &exact_plan::NodesRow) -> bool {
-    catalog::name(catalog::NODES, n.node_type.into()) == Some("Pressable")
-        && !n.bindings.iter().map(|id| p.binding(id)).any(|b| {
-            b.kind == BindingKind::Prop && catalog::name(catalog::PROPS, b.id) == Some("href")
-        })
+    n.node_type == NodeType::Pressable as u8
+        && !n
+            .bindings
+            .iter()
+            .map(|id| p.binding(id))
+            .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Href as u16)
 }
 pub(super) fn button(p: &Plan, n: &exact_plan::NodesRow) -> bool {
-    catalog::name(catalog::NODES, n.node_type.into()) == Some("Control")
-        && literal_prop(p, n, "type").is_some_and(|id| p.str(id) == "button")
+    n.node_type == NodeType::Control as u8
+        && literal_prop(p, n, PropId::Type).is_some_and(|id| p.str(id) == "button")
 }
 
 /// Whether the node's clipping needs the clip lowering: a scroll view, or an
@@ -128,4 +130,19 @@ pub(super) fn clip_axes(p: &Plan, n: &exact_plan::NodesRow) -> [bool; 2] {
         x.computed(y) != Overflow::Visible,
         y.computed(x) != Overflow::Visible,
     ]
+}
+
+/// The kind a node mounts as, before a text binding is read: a native button, a
+/// button box, or the kind its node type lowers to.
+pub(crate) fn layout_kind(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutKind> {
+    if crate::sites::button(p, n) {
+        return Some(LayoutKind::Button);
+    }
+    if crate::sites::button_box(p, n) {
+        return Some(LayoutKind::ButtonBox);
+    }
+    match crate::support::lookup(&super::ordinal("node", catalog::NODES, n.node_type.into())) {
+        Some(crate::support::Lower::Node(kind)) => Some(kind),
+        _ => None,
+    }
 }

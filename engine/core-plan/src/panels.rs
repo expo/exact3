@@ -32,7 +32,7 @@ fn enclosing(p: &Plan, n: NodesId) -> Option<NodesId> {
 /// action too.
 pub(super) fn deferred(p: &Plan) -> usize {
     let panel = |n: &NodesId| {
-        let role = literal_prop(p, &p.node(*n), "accessibilityRole");
+        let role = literal_prop(p, &p.node(*n), exact_kernel::PropId::AccessibilityRole);
         if role.map(|id| p.str(id)) != Some("tabpanel") {
             return false;
         }

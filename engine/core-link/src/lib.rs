@@ -20,11 +20,14 @@ pub use style::parse as parse_style;
 
 /// Every link, each answering at run time: the dynamic loader's.
 pub const DYNAMIC: Links = Links {
+    product: None,
+    property_words: true,
     style_column: None,
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
     run: Some(exact_core_eval::run),
     styles: Some(&StyleUnit {
+        borders: Some(exact_core_plan::read_border),
         metric: Some(style::metric),
         baked: Some(exact_core_plan::baked::prepare),
         paint: Some(&paint::BOUND),
@@ -84,15 +87,12 @@ pub fn boot_at<'p>(
 /// Each solver is linked where a display form names it: a literal's keyword, or a
 /// closed alternative of a computed binding. An open domain names them all.
 pub fn layout_link(p: &Plan) -> &'static str {
-    let forms = exact_core_plan::display_forms(p);
-    let names = |solver: fn(&str) -> bool| {
-        forms
-            .as_ref()
-            .is_none_or(|forms| forms.iter().any(|form| solver(form)))
-    };
-    let grid = names(|form| form == "grid");
-    let flex = names(|form| !matches!(form, "block" | "none" | "grid"));
+    let (flex, grid) = exact_core_plan::solvers(p);
     let buttons = p.nodes.iter().any(|n| exact_core_plan::button_box(p, &n));
+    driver(p, flex, grid, buttons)
+}
+
+fn driver(p: &Plan, flex: bool, grid: bool, buttons: bool) -> &'static str {
     match (exact_core_plan::needs_layout(p), grid, flex, buttons) {
         (false, ..) => "None",
         (true, true, true, true) => "Some(exact_core_layout::driver_all_without_inline)",
@@ -133,7 +133,9 @@ pub fn emit(p: &Plan) -> Result<String, String> {
         }
     }
     out.push_str("        _ => Err(\"unlinked Contract body; regenerate the evaluator links\".into()),\n    },\n");
-    let layout = layout_link(p);
+    let (flex, grid) = exact_core_plan::solvers(p);
+    let buttons = p.nodes.iter().any(|n| exact_core_plan::button_box(p, &n));
+    let layout = driver(p, flex, grid, buttons);
     let routes = if p.router.is_some() {
         "Some(exact_core_plan::ROUTES)"
     } else {
@@ -161,7 +163,8 @@ pub fn emit(p: &Plan) -> Result<String, String> {
     } else {
         "Some(exact_core_plan::REGIONS)"
     };
-    let styles = linked_styles(p).unwrap_or_else(|| "None".into());
+    let mut edges = BTreeSet::new();
+    let styles = style_entries(p, &mut edges).unwrap_or_else(|| "None".into());
     let data = if !exact_core_plan::uses_data(p, &admission.used) {
         "None"
     } else if !admission.used.contains_key("opcode.Send") {
@@ -192,9 +195,11 @@ pub fn emit(p: &Plan) -> Result<String, String> {
     } else {
         "None"
     };
+    let edges: Vec<_> = edges.into_iter().collect();
+    let words = exact_core_plan::needs_property_words(p);
     writeln!(
         out,
-        "    style_column: None,\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n}}"
+        "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    property_words: {words},\n    style_column: None,\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n}}"
     )
     .unwrap();
     Ok(out)
@@ -202,16 +207,23 @@ pub fn emit(p: &Plan) -> Result<String, String> {
 
 /// The styles reached by the plan's computed bindings, lowered before product link.
 pub fn linked_styles(p: &Plan) -> Option<String> {
+    style_entries(p, &mut BTreeSet::new())
+}
+
+fn style_entries(p: &Plan, painted_edges: &mut BTreeSet<u16>) -> Option<String> {
     use std::fmt::Write;
     let mut arms = std::collections::BTreeSet::new();
     let mut metrics = BTreeSet::new();
+    let mut styled = false;
+    let mut borders = false;
     let mut computed = false;
     let mut paints = false;
     let mut bound_paint = false;
-    let mut painted_edges = BTreeSet::new();
     let mut baked = false;
     for b in p.bindings.iter() {
         if b.kind != exact_plan::BindingKind::Style {
+            styled |= b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel::PropId::FontShorthand as u16;
             continue;
         }
         let mut arm = |guard: String, d: Declaration| {
@@ -270,6 +282,8 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
             ));
         };
         let id = exact_kernel::StyleId::from_bit(u32::from(b.id))?;
+        styled = true;
+        borders |= style_operand(id).is_some_and(|p| p.border_style_side().is_some());
         let paint =
             paint::field(id.name()).is_some() || id == exact_kernel::StyleId::PlaceholderColor;
         if let Some(v) = exact_core_plan::literal_value(p, &b).filter(|v| {
@@ -316,7 +330,7 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
         if style_operand(id)
             .is_some_and(|p| p.border_width_side().is_some() || p.border_style_side().is_some())
         {
-            painted_edges.insert(b.id.to_string());
+            painted_edges.insert(b.id);
         }
         for (v, d) in forms {
             if !p.regions.is_empty()
@@ -329,10 +343,19 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
             arm(guard, d);
         }
     }
-    if arms.is_empty() && metrics.is_empty() {
+    if !styled {
         return None;
     }
-    let mut out = String::from("Some(&exact_core_plan::StyleUnit { parse: |_, b, v| { #[allow(unused_imports)] use exact_core_plan::{Declaration::*, StyleValue::*, Direction as Dir, paint::{ShadowLayer, ShadowColour::*}}; match b.id {\n");
+    let borders = if borders {
+        "Some(exact_core_plan::read_border)"
+    } else {
+        "None"
+    };
+    if arms.is_empty() && metrics.is_empty() {
+        return Some(format!("Some(&exact_core_plan::StyleUnit {{ borders: {borders}, ..exact_core_plan::SCALAR_STYLES }})"));
+    }
+    let mut out = format!("Some(&exact_core_plan::StyleUnit {{ borders: {borders}, ");
+    out.push_str("parse: |_, b, v| { #[allow(unused_imports)] use exact_core_plan::{Declaration::*, StyleValue::*, Direction as Dir, paint::{ShadowLayer, ShadowColour::*}}; match b.id {\n");
     for arm in arms {
         writeln!(out, "        {arm}").unwrap();
     }
@@ -344,7 +367,11 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
             "None"
         });
     } else {
-        let fields = painted_edges.into_iter().collect::<Vec<_>>().join(" | ");
+        let fields = painted_edges
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(" | ");
         write!(out, "Some(|p,b,parse| match b.id {{ {fields} => exact_core_plan::bind_border(p,b,parse), _ => exact_core_plan::bind_style(p,b,parse) }})").unwrap();
     }
     if metrics.is_empty() {

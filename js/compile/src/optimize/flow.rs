@@ -67,7 +67,11 @@ impl Graph {
         }
     }
 
-    pub(super) fn remove_dead(&mut self, registers: usize) {
+    pub(super) fn remove_dead(&mut self, registers: usize, latest: bool) {
+        self.allocate(registers, latest, latest);
+    }
+
+    fn allocate(&mut self, registers: usize, redirect: bool, single_arguments: bool) {
         let n = self.sites.len();
         let words = registers.div_ceil(64);
         // A large or slow-to-converge function keeps all its writes.
@@ -93,7 +97,12 @@ impl Graph {
                         *s = Site::Bypass;
                     }
                 }
-                self.coalesce(registers, &live);
+                if redirect && self.destinations(&live, words) {
+                    // A redirected definition starts its new lifetime earlier.
+                    self.allocate(registers, false, single_arguments);
+                } else {
+                    self.coalesce(registers, &live, single_arguments);
+                }
                 return;
             }
         }

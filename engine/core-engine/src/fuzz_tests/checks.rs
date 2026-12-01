@@ -340,6 +340,7 @@ use exact_kernel::StyleId;
 struct Frozen<const FIELD: u16>;
 impl<const FIELD: u16> Frozen<FIELD> {
     const STYLES: exact_core_plan::StyleUnit = exact_core_plan::StyleUnit {
+        borders: Some(exact_core_plan::read_border),
         parse: Self::parse,
         ..*exact_core_link::DYNAMIC.styles.unwrap()
     };

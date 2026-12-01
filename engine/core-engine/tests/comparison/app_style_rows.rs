@@ -211,6 +211,7 @@ pub(super) fn sample(p: &Plan, oracle: &Plan, field: StyleId) -> Option<bool> {
 
 pub(super) const fn rule(parse: exact_core_plan::StyleLink) -> exact_core_plan::StyleUnit {
     exact_core_plan::StyleUnit {
+        borders: Some(exact_core_plan::read_border),
         parse,
         ..*exact_core_link::DYNAMIC.styles.unwrap()
     }

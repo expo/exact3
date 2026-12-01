@@ -6,6 +6,7 @@ use crate::{
 };
 use exact_layout_unit::*;
 
+mod order;
 mod state;
 mod undo;
 pub(crate) use undo::{NodeFieldsSnapshot, RemovedNode};
@@ -649,9 +650,7 @@ pub trait LayoutTree {
     where
         Self: Sized;
     /// Missing, awaiting a host post, or ready with a measurement.
-    fn leaf_source(&self, node: NodeKey) -> Option<Option<&std::rc::Rc<dyn crate::MeasureLeaf>>>
-    where
-        Self: Sized;
+    fn leaf_source(&self, node: NodeKey) -> Option<Option<&std::rc::Rc<dyn crate::MeasureLeaf>>>;
     fn mutations(&mut self) -> Option<&mut dyn crate::TreeMutations>
     where
         Self: Sized;
@@ -720,6 +719,7 @@ fn renders_text(text: &str, white_space: WhiteSpace) -> bool {
 struct TreeNode {
     parent: Option<NodeKey>,
     children: Vec<NodeKey>,
+    ordinal: u32,
     /// Shared by every node handed the same style: the rows of a list hold one.
     style: std::rc::Rc<BoxStyle>,
     /// Shared with every node that never set one: the tree's default.
@@ -880,6 +880,7 @@ impl SimpleTree {
             parent,
             keyword_children: KeywordUses::default(),
             children: vec![],
+            ordinal: parent.map_or(0, |p| self.children(p).len() as u32),
             anonymous: std::cell::OnceCell::new(),
             style,
             text_style: self.plain_text.clone(),
@@ -984,33 +985,34 @@ impl SimpleTree {
         }
         let same_parent = self.parent(k) == Some(p);
         assert!(index <= self.children(p).len() - usize::from(same_parent));
+        if same_parent {
+            self.move_at(p, k, index);
+            self.touch_local(p);
+            return;
+        }
         if let Some(old_p) = self.parent(k) {
-            self.node_mut(old_p).children.retain(|&child| child != k);
-            if !same_parent {
-                self.adjust_unsupported(Some(old_p), self.unsupported_boxes(k), 0);
-                self.adjust_keywords(
-                    Some(old_p),
-                    self.node(k).keyword_uses(),
-                    KeywordUses::default(),
-                );
-                self.adjust_crossed(Some(old_p), *self.deps(k), SubtreeDeps::default(), crossed);
-                self.touch_local(old_p);
-            }
+            self.detach_at(old_p, k);
+            self.adjust_unsupported(Some(old_p), self.unsupported_boxes(k), 0);
+            self.adjust_keywords(
+                Some(old_p),
+                self.node(k).keyword_uses(),
+                KeywordUses::default(),
+            );
+            self.adjust_crossed(Some(old_p), *self.deps(k), SubtreeDeps::default(), crossed);
+            self.touch_local(old_p);
         }
         self.node_mut(k).parent = Some(p);
-        self.node_mut(p).children.insert(index, k);
-        if !same_parent {
-            self.adjust_unsupported(Some(p), 0, self.unsupported_boxes(k));
-            self.adjust_keywords(Some(p), KeywordUses::default(), self.node(k).keyword_uses());
-            self.adjust_crossed(Some(p), SubtreeDeps::default(), *self.deps(k), crossed);
-        }
+        self.insert_at(p, index, k);
+        self.adjust_unsupported(Some(p), 0, self.unsupported_boxes(k));
+        self.adjust_keywords(Some(p), KeywordUses::default(), self.node(k).keyword_uses());
+        self.adjust_crossed(Some(p), SubtreeDeps::default(), *self.deps(k), crossed);
         self.touch_local(p);
     }
     /// Detach `k` from its parent and promote its direct children to roots, without
     /// walking ancestor epochs. Returns the removed node's former children.
     pub fn remove_one_local(&mut self, k: NodeKey, crossed: &mut Vec<NodeKey>) -> Vec<NodeKey> {
         if let Some(p) = self.parent(k) {
-            self.node_mut(p).children.retain(|&child| child != k);
+            self.detach_at(p, k);
             self.adjust_unsupported(Some(p), self.unsupported_boxes(k), 0);
             self.adjust_keywords(Some(p), self.node(k).keyword_uses(), KeywordUses::default());
             self.adjust_crossed(Some(p), *self.deps(k), SubtreeDeps::default(), crossed);
@@ -1116,6 +1118,7 @@ impl SimpleTree {
             keyword_children: KeywordUses::default(),
             parent,
             children: vec![],
+            ordinal: parent.map_or(0, |p| self.children(p).len() as u32),
             anonymous: std::cell::OnceCell::new(),
             style,
             text_style: self.plain_text.clone(),
@@ -1205,7 +1208,7 @@ impl SimpleTree {
     }
     fn detach(&mut self, k: NodeKey) {
         if let Some(p) = self.parent(k) {
-            self.node_mut(p).children.retain(|&child| child != k);
+            self.detach_at(p, k);
             self.adjust_unsupported(Some(p), self.unsupported_boxes(k), 0);
             self.adjust_keywords(Some(p), self.node(k).keyword_uses(), KeywordUses::default());
             self.adjust(Some(p), *self.deps(k), SubtreeDeps::default());
@@ -1223,7 +1226,7 @@ impl SimpleTree {
         assert!(index <= self.children(p).len() - usize::from(self.parent(k) == Some(p)));
         self.detach(k);
         self.node_mut(k).parent = Some(p);
-        self.node_mut(p).children.insert(index, k);
+        self.insert_at(p, index, k);
         self.adjust_unsupported(Some(p), 0, self.unsupported_boxes(k));
         self.adjust_keywords(Some(p), KeywordUses::default(), self.node(k).keyword_uses());
         self.adjust(Some(p), SubtreeDeps::default(), *self.deps(k));

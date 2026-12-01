@@ -4,7 +4,7 @@ use super::Session;
 use exact_core::layout_seam::Constraints;
 use exact_core::{CoreSession, SlotId};
 
-impl<const DATA: bool> Session<'_, DATA> {
+impl<const DATA: bool, const SELECT: u8> Session<'_, DATA, SELECT> {
     /// The reservation bounds for this session's turns.
     pub fn limits(&mut self) -> &mut exact_core::journal::Limits {
         self.core.limits()
