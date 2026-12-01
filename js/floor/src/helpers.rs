@@ -281,6 +281,21 @@ pub unsafe fn object_to_string(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run
         match kind_of(ptr(this)) {
             K_ARR => b"Array",
             K_FUN | K_NATIVE | K_BOUND => b"Function",
+            K_OBJ if vm.is_date(this) => b"Date",
+            K_OBJ if vm.is_regexp(this) => b"RegExp",
+            K_OBJ if vm.unwrapped(this) != this => {
+                // A wrapper's internal slot names its class.
+                let v = vm.unwrapped(this);
+                if is_num(v) {
+                    b"Number"
+                } else if v >> 48 == T_BOOL >> 48 {
+                    b"Boolean"
+                } else if is_str(v) && kind_of(ptr(v)) == K_STR {
+                    b"String"
+                } else {
+                    b"Object"
+                }
+            }
             K_OBJ => {
                 let error = vm.error_proto(b"Error");
                 let mut o = vm.proto_of(this);

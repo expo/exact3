@@ -966,8 +966,51 @@ unsafe fn create(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let shape = vm.root_shape(*args, K_OBJ, 4);
     Ok(vm.new_object(shape))
 }
+/// `Object.getPrototypeOf(v)`: a primitive's is its class's prototype.
 unsafe fn get_prototype_of(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    Ok(vm.proto_of(arg(args, argc, 0)))
+    let v = arg(args, argc, 0);
+    if v == UNDEF || v == NULL {
+        return Err(vm.type_error("Object.getPrototypeOf of undefined or null"));
+    }
+    if !is_obj(v) {
+        return Ok(if is_str(v) && kind_of(ptr(v)) == K_STR {
+            vm.string_proto
+        } else if is_num(v) {
+            vm.collection_proto(b"Number")
+        } else if v >> 48 == T_BOOL >> 48 {
+            vm.collection_proto(b"Boolean")
+        } else if crate::bigints::is_big(v) {
+            vm.collection_proto(b"BigInt")
+        } else {
+            vm.collection_proto(b"Symbol")
+        });
+    }
+    builtin_proto(vm, v)
+}
+/// `Reflect.getPrototypeOf(o)`: an object's only.
+unsafe fn reflect_get_prototype_of(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let v = arg(args, argc, 0);
+    if !is_obj(v) {
+        return Err(vm.type_error("Reflect.getPrototypeOf of a value that is not an object"));
+    }
+    builtin_proto(vm, v)
+}
+/// A record's prototype; the floor keeps `Math`, `JSON` and `Reflect` as
+/// built-in records under the function prototype, and every error class
+/// alike, where the language has them under `Object.prototype` and under
+/// `Error`.
+unsafe fn builtin_proto(vm: &mut Vm, v: V) -> Run<V> {
+    if is_kind(v, K_NATIVE) {
+        let name = vm.bytes(*ptr(v).add(3)).to_vec();
+        if matches!(name.as_slice(), b"Math" | b"JSON" | b"Reflect" | b"Atomics") {
+            return Ok(vm.object_proto);
+        }
+        let text = String::from_utf8_lossy(&name);
+        if text != "Error" && crate::objects::ERRORS.contains(&text.as_ref()) {
+            return Ok(vm.error_ctor(b"Error"));
+        }
+    }
+    Ok(vm.proto_of(v))
 }
 /// Sets a record's prototype as `[[SetPrototypeOf]]` does: whether it was
 /// set (an unchanged prototype is), refusing a cycle, a record that is not
@@ -1343,7 +1386,7 @@ pub const TABLE: &[(Native, &str)] = &[
     (crate::reflect::get, "Reflect.get"),
     (crate::reflect::apply, "Reflect.apply"),
     (crate::reflect::define_property, "Reflect.defineProperty"),
-    (get_prototype_of, "Reflect.getPrototypeOf"),
+    (reflect_get_prototype_of, "Reflect.getPrototypeOf"),
     (
         crate::objects::own_descriptor,
         "Reflect.getOwnPropertyDescriptor",
