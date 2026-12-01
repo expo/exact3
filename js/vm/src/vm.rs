@@ -331,6 +331,8 @@ macro_rules! run_loop {
                 continue;
             }
             let inst = body.unpack(word);
+            #[cfg(debug_assertions)]
+            counts::bump(&$self.state.counts.general[inst.op as usize], 1);
             // A call or a return completed here leaves another frame
             // running: the run ends with no instruction for the general
             // path, and the next begins in that frame.
@@ -340,8 +342,6 @@ macro_rules! run_loop {
             {
                 break None;
             }
-            #[cfg(debug_assertions)]
-            counts::bump(&$self.state.counts.general[inst.op as usize], 1);
             break Some(inst);
         };
         inst.map(|inst| (inst, func, pc))

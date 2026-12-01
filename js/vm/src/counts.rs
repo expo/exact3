@@ -39,7 +39,8 @@ pub struct Counts {
     pub fused: Cell<u64>,
     /// Named reads answered by the dispatcher's inline path.
     pub inline_reads: Cell<u64>,
-    /// Instructions the dispatcher sent down the general path, by opcode.
+    /// Instructions the loop unpacked, by opcode: those the general path
+    /// executes, and the calls and returns the loop completes itself.
     pub general: Vec<Cell<u64>>,
     pub calls: [Cell<u64>; 7],
     pub frames: Cell<u64>,
