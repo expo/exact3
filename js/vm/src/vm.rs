@@ -14,14 +14,15 @@ pub(crate) enum Control {
 /// One run of the loop: every instruction it completes, through branches,
 /// up to the one the general path takes; its value is that instruction, its
 /// function and the position it ends at, or nothing where the run ended by
-/// completing a call or a return (`window_step`) and another frame runs. A build compiles this text once,
-/// where it runs fastest or nests least (LLP 1189 E1). An optimized build
-/// expands it in `dispatch`: the loop's state is `dispatch`'s own, the
-/// program's constants are read in the arms that take one, and the
-/// instruction is unpacked into the slot `execute` reads. An unoptimized
-/// build keeps every arm's slots in the frame of the function that holds
-/// the loop, so there it is the body of `span`, which has returned before
-/// that instruction runs: a native callback nests none of it.
+/// completing a call or a return (`window_step`) and another frame runs. A
+/// build compiles this text once, where it runs fastest or nests least (LLP
+/// 1189 E1). An optimized build expands it in `dispatch`: the loop's state
+/// is `dispatch`'s own, the program's constants are read in the arms that
+/// take one, and the instruction is unpacked into the slot `execute` reads.
+/// An unoptimized build keeps every arm's slots in the frame of the
+/// function that holds the loop, so there it is the body of `span`, which
+/// has returned before that instruction runs: a native callback nests none
+/// of it.
 macro_rules! run_loop {
     ($self:ident, $p:ident, $boundary:expr) => {{
         let f = $self.frames.last().unwrap();
@@ -326,16 +327,19 @@ macro_rules! run_loop {
                 $self.spend(entry - left)?;
             }
             $self.frames.last_mut().unwrap().pc = pc;
-            // A call or a return completed here leaves another frame
-            // running: the run ends with no instruction for the general
-            // path, and the next begins in that frame.
-            if windows && word.enters() && $self.window_step(&$p, word, $boundary) {
-                break None;
-            }
             if $self.store_hit(word, base, body.site_row)? || $self.add_hit(word, base)? {
                 continue;
             }
             let inst = body.unpack(word);
+            // A call or a return completed here leaves another frame
+            // running: the run ends with no instruction for the general
+            // path, and the next begins in that frame.
+            if windows
+                && matches!(inst.op, Op::Call | Op::CallMethod | Op::Return)
+                && $self.window_step(&$p, inst, $boundary)
+            {
+                break None;
+            }
             #[cfg(debug_assertions)]
             counts::bump(&$self.state.counts.general[inst.op as usize], 1);
             break Some(inst);
@@ -677,7 +681,7 @@ impl Realm {
     ) -> Run<Option<(verify::Instruction, u32, u32)>> {
         Ok(run_loop!(self, p, boundary))
     }
-    fn special_return(&self) -> bool {
+    pub(super) fn special_return(&self) -> bool {
         let depth = self.frames.len();
         self.pause.is_some()
             || self.deliveries.last().is_some_and(|(at, _)| *at == depth)
@@ -688,7 +692,7 @@ impl Realm {
             || self.frames.last().unwrap().iterator_result()
     }
 
-    fn constructor_result(&self, value: V) -> V {
+    pub(super) fn constructor_result(&self, value: V) -> V {
         match self.constructors.last() {
             Some(entry) if self.frames.len() == entry.depth && !value.is_object() => entry.receiver,
             _ => value,

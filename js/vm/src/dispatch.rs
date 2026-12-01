@@ -25,8 +25,7 @@ opcode! {
     BitOr => BIT_OR, BitXor => BIT_XOR, Shl => SHL, Shr => SHR, UShr => USHR,
     CoreGlobal => CORE_GLOBAL, GetElem => GET_ELEM, TypeOf => TYPE_OF,
     ArgumentCount => ARGUMENT_COUNT, LazyArrayLen => LAZY_ARRAY_LEN,
-    Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE,
-    Call => CALL, CallMethod => CALL_METHOD, Return => RETURN
+    Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE
 }
 /// Fused words. One dispatch completes the instruction at the word's index
 /// and the one or two that follow it, each exactly as its own word would:
@@ -230,12 +229,6 @@ impl Word {
     #[inline(always)]
     pub(super) fn opcode(self) -> u8 {
         self.0 as u8
-    }
-    /// Whether the word may be a call or a return: one in the register
-    /// format, or a wide word, which its instruction tells.
-    #[inline(always)]
-    pub(super) fn enters(self) -> bool {
-        matches!(self.0 as u8, CALL | CALL_METHOD | RETURN | WIDE)
     }
     pub(super) fn reduction(index: usize) -> Self {
         Self((index as u64) << 8 | u64::from(REDUCTION))

@@ -15,7 +15,7 @@ use super::*;
 use exact_js_vm_api::bytecode::Op;
 
 impl Realm {
-    /// Completes the running frame's `word` if it is a call or a return
+    /// Completes the running frame's `inst` if it is a call or a return
     /// this module takes, and answers whether it did. The frame's `pc` is
     /// already past it. It is a function of its own, so the loop that calls
     /// it holds none of its text.
@@ -23,11 +23,9 @@ impl Realm {
     pub(super) fn window_step(
         &mut self,
         p: &verify::Program,
-        word: dispatch::Word,
+        inst: verify::Instruction,
         boundary: usize,
     ) -> bool {
-        let func = self.frames.last().unwrap().func;
-        let inst = p.functions[func as usize].unpack(word);
         match inst.op {
             Op::Call | Op::CallMethod => self.window_call(p, inst),
             Op::Return => self.window_return(inst.args[0], boundary),
@@ -49,9 +47,11 @@ impl Realm {
         let frame = self.frames.last().unwrap();
         let (base, caller) = (frame.base(), frame.func);
         let target = self.regs[base + b as usize];
+        // A target of another kind is told by its word, with no error made
+        // for it: most calls of a program are of built-ins.
         let Some(func) = (self.state.heap)
-            .first_word(target, K::Closure)
-            .ok()
+            .optional_record_bytes(target, K::Closure)
+            .and_then(|words| heap::word_at(words, 0).ok())
             .and_then(V::as_number)
         else {
             return false;
@@ -126,44 +126,31 @@ impl Realm {
         true
     }
 
-    /// A return to a caller in this run: the record leaves, the file is cut
-    /// to its length before the call, a lent window's registers are cleared
-    /// and the value goes to the caller's register. It declines the return
-    /// that ends the run, and one whose frame a constructor, a class's
-    /// fields, a generator, an async function, a delegation or a forwarding
-    /// caller has more to do for.
+    /// A return to a caller in this run: the record leaves as `Realm::pop`
+    /// takes it, with a constructor's receiver in place of a value that is
+    /// no object, and the value goes to the caller's register. It declines
+    /// the return that ends the run, and one a class's fields, a generator,
+    /// an async function, a delegation or a forwarding caller has more to
+    /// do for.
     #[inline(always)]
     fn window_return(&mut self, a: u32, boundary: usize) -> bool {
         let depth = self.frames.len();
-        if depth < boundary + 2 {
-            return false;
-        }
-        let (frame, caller) = (&self.frames[depth - 1], &self.frames[depth - 2]);
-        if frame.iterator_result()
-            || caller.forward_return()
-            || self.pause.is_some()
-            || self.deliveries.last().is_some_and(|(at, _)| *at == depth)
-            || self.derived_fields.last().is_some_and(|e| e.depth == depth)
-            || self.constructors.last().is_some_and(|e| e.depth == depth)
-            || self.resumptions.last().is_some_and(|(at, _)| *at == depth)
+        if depth < boundary + 2 || self.frames[depth - 2].forward_return() || self.special_return()
         {
             return false;
         }
-        let (base, top, dest) = (frame.base(), frame.top(), frame.dest);
-        let to = caller.base();
-        let value = self.regs[base + a as usize];
-        self.frames.pop();
-        self.regs.truncate(top);
-        // Seeded: a lent window's values stay in the caller's registers,
-        // or the value stays out of the caller's register.
+        let base = self.frames[depth - 1].base();
+        let value = self.constructor_result(self.regs[base + a as usize]);
+        let dest = self.pop().dest;
+        // Seeded: the value stays out of the caller's register.
         #[cfg(test)]
-        let (keeps, lost) = (self.window_seed == 5, self.window_seed == 3);
-        #[cfg(not(test))]
-        let (keeps, lost) = (false, false);
-        if base < top && !keeps {
-            self.regs[base..top].fill(V::UNDEFINED);
-        }
-        if dest != call::DISCARD && !lost {
+        let dest = if self.window_seed == 3 {
+            call::DISCARD
+        } else {
+            dest
+        };
+        if dest != call::DISCARD {
+            let to = self.frames[depth - 2].base();
             self.regs[to + dest as usize] = value;
         }
         true
