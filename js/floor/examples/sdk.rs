@@ -10,7 +10,7 @@ use exact_js_vm_api::platform::{HostEntry, UNITS};
 
 const BELL: &str = "export function silence(request) {}";
 
-fn operations(matrix: &str) -> Vec<(String, String)> {
+fn operations(matrix: &str) -> Vec<(String, String, String)> {
     let mut out = vec![];
     for block in matrix.split("[[bundle]]").skip(1) {
         let name = block
@@ -25,9 +25,41 @@ fn operations(matrix: &str) -> Vec<(String, String)> {
             .and_then(|s| s.split("'''").next())
             .unwrap_or("")
             .to_string();
-        out.push((name, op));
+        let answer = block
+            .lines()
+            .find_map(|l| l.strip_prefix("answer = '"))
+            .map(|a| a.trim_end_matches('\'').to_string())
+            .unwrap_or_default();
+        out.push((name, op, answer));
     }
     out
+}
+
+/// An operation's answer: a settled promise's value, compared with the
+/// matrix's pinned answer.
+unsafe fn answered(vm: &mut Vm, v: exact_js_floor::value::V, expected: &str) -> String {
+    use exact_js_floor::value::*;
+    let mut v = v;
+    if vm.is_promise(v) {
+        let state = vm.atom(b"\0promiseState");
+        let value = vm.atom(b"\0promiseValue");
+        let s = *vm.own(v, state).unwrap().0;
+        v = *vm.own(v, value).unwrap().0;
+        if as_int(s) != 1 {
+            return format!("operation\tpromise state {}: {}", as_int(s), vm.describe(v));
+        }
+    }
+    let text = if is_str(v) {
+        String::from_utf8_lossy(vm.bytes(v)).into_owned()
+    } else {
+        vm.describe(v)
+    };
+    let same = if text == expected {
+        "equal"
+    } else {
+        "different"
+    };
+    format!("answered\t{same}\t{text}")
 }
 
 /// A thrown record's message, if it has one.
@@ -50,7 +82,7 @@ fn main() {
         platform_units: UNITS,
         ..Default::default()
     };
-    for (name, operation) in operations(&matrix) {
+    for (name, operation, expected) in operations(&matrix) {
         let source = std::fs::read_to_string(dir.join(format!("{name}.mjs"))).unwrap();
         let Ok(bundle) = analyze(&source, Mode::Module, &options) else {
             println!("{name}\tinput\trefused at admission, as js/vm refuses it");
@@ -148,7 +180,7 @@ fn main() {
                     vm.fuel = 32_000_000;
                     match vm.run_export("runFixture", &[]) {
                         Err(e) => format!("operation\t{:?}: {} {}", e.0, e.1, message(&mut vm)),
-                        Ok(v) => format!("answered\t{}", vm.describe(v)),
+                        Ok(v) => answered(&mut vm, v, &expected),
                     }
                 }
             }

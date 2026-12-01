@@ -85,7 +85,7 @@ pub unsafe fn exec(
                     vm.block_charge(after);
                     return Ok(ret);
                 }
-                SUSPEND_AWAIT => return Err(vm.leaves_out("an async function's await is left out")),
+                SUSPEND_AWAIT => return crate::promises::await_at(vm, received, mode, c, ret),
                 _ => {
                     let at = vm.scratch.len();
                     vm.scratch.push(r!(c));

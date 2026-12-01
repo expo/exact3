@@ -189,10 +189,13 @@ const NATIVES: &[(Native, &str)] = &[
     // An async function is made as any function; its body's first
     // instruction, `\0asyncStart`, is where the floor refuses it.
     (generator_function, "\0asyncFunction"),
+    (unsupported, "\0asyncStart"),
 ];
+/// The helper that makes an async function's frame a driven generator.
+pub const N_ASYNC_START: usize = NATIVES.len() - 1;
 pub const NATIVES_LEN: usize = NATIVES.len();
 /// A `Math` function the core built-ins compute.
-pub const N_MATH: usize = NATIVES.len() - 3;
+pub const N_MATH: usize = NATIVES.len() - 4;
 
 /// The built-in a carried record of this name takes.
 pub fn carried(name: &[u8]) -> usize {
@@ -225,6 +228,7 @@ pub unsafe fn frames(
     use crate::generator::{resume, start, suspend};
     match id {
         N_CONSTRUCT => construct(vm, dst, args, argc, ret).map(Some),
+        N_ASYNC_START => crate::promises::async_start(vm, dst, ret).map(Some),
         N_GENERATOR_START => start(vm, dst, None, ret).map(Some),
         N_YIELD => suspend(vm, dst, None, args, argc, ret).map(Some),
         N_GENERATOR_NEXT => resume(vm, dst, this, args, argc, ret, 0).map(Some),
@@ -347,6 +351,12 @@ pub(crate) unsafe fn construct(
                     }
                 }
                 *dst = m;
+                return Ok(ret);
+            }
+            if name == "Promise" {
+                let n = argc.saturating_sub(2);
+                let p = crate::promises::construct_promise(vm, args.add(2), n)?;
+                *dst = p;
                 return Ok(ret);
             }
             if name == "Array" {
@@ -669,6 +679,7 @@ impl Vm {
             left_out: String::new(),
             members: HashMap::new(),
             error_protos: vec![],
+            jobs: vec![],
             raised: 0,
             budget_words: arena_words / 2 - crate::gc::SLACK,
             gc_mode: 0,
@@ -931,6 +942,18 @@ impl Vm {
             Err(v) => {
                 self.status = Status::Thrown;
                 self.thrown = v;
+            }
+        }
+        if self.status == Status::Done && !self.jobs.is_empty() {
+            // The call's own work is done: its microtasks run now.
+            let answer = *self.result;
+            self.scratch.push(answer);
+            self.status = Status::Running;
+            let drained = self.drain();
+            let answer = self.scratch.pop().unwrap();
+            if drained.is_ok() || self.status == Status::Running {
+                *self.result = answer;
+                self.status = Status::Done;
             }
         }
         match self.status {

@@ -14,6 +14,7 @@ pub mod load;
 pub mod members;
 pub mod native;
 pub mod objects;
+pub mod promises;
 pub mod slow;
 pub mod value;
 

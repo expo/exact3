@@ -694,6 +694,21 @@ impl Vm {
                 let outer = *self.fp;
                 if f.ret_pc == self.gen_fix {
                     *ptr(outer.closure).add(crate::generator::GEN_STATE) = int(2);
+                    if let Some(p) = self.async_promise(outer.closure) {
+                        // An async function's throw rejects its promise;
+                        // whoever resumed it is answered the promise.
+                        self.scratch.push(p);
+                        let settled = self.settle(p, 2, v);
+                        let p = self.scratch.pop().unwrap();
+                        self.regs = outer.regs;
+                        self.fp = self.fp.sub(1);
+                        if settled.is_err() {
+                            return std::ptr::null_mut();
+                        }
+                        *outer.dst = p;
+                        self.block_charge((*outer.ret_pc.sub(1) >> 32) as u32);
+                        return outer.ret_pc;
+                    }
                 }
                 self.regs = outer.regs;
                 self.fp = self.fp.sub(1);

@@ -45,7 +45,9 @@ impl Vm {
                 b"Array" => self.array_proto,
                 b"Function" => self.function_proto,
                 b"String" => self.string_proto,
-                n @ (b"Map" | b"Set" | b"WeakMap" | b"WeakSet") => self.collection_proto(n),
+                n @ (b"Map" | b"Set" | b"WeakMap" | b"WeakSet" | b"Promise") => {
+                    self.collection_proto(n)
+                }
                 n if crate::objects::ERRORS.contains(&String::from_utf8_lossy(n).as_ref()) => {
                     self.error_proto(n)
                 }
@@ -206,7 +208,13 @@ impl Vm {
                     }
                     None => [object, (u32::MAX, UNDEF), (u32::MAX, UNDEF)],
                 },
-                _ => [object, (u32::MAX, UNDEF), (u32::MAX, UNDEF)],
+                _ => match self.collection_group(recv) {
+                    Some(group) => {
+                        let named = self.atom(group) | NAMED;
+                        [(named, UNDEF), object, (u32::MAX, UNDEF)]
+                    }
+                    None => [object, (u32::MAX, UNDEF), (u32::MAX, UNDEF)],
+                },
             };
         } else if is_str(recv) && kind_of(ptr(recv)) == K_STR {
             groups = [(STRING, self.string_proto), object, (u32::MAX, UNDEF)];

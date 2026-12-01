@@ -133,6 +133,9 @@ pub unsafe fn collect(vm: &mut Vm) {
     for i in 0..vm.error_protos.len() {
         c.slot(&mut vm.error_protos[i].1);
     }
+    for i in 0..vm.jobs.len() {
+        c.slot(&mut vm.jobs[i]);
+    }
     for i in 0..vm.shapes.len() {
         vm.shapes[i].proto = c.copy(vm.shapes[i].proto);
     }
@@ -346,6 +349,7 @@ impl Vm {
             .iter()
             .map(|&(a, v)| (a, fix(v)))
             .collect();
+        f.jobs = self.jobs.iter().map(|&v| fix(v)).collect();
         f.members = self
             .members
             .iter()

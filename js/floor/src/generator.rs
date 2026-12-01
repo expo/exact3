@@ -207,6 +207,20 @@ pub unsafe fn finish(vm: &mut Vm) -> Run<*mut u64> {
     let r = *vm.fp;
     *ptr(r.closure).add(GEN_STATE) = int(DONE);
     *ptr(r.closure).add(GEN_SAVED) = UNDEF;
+    if let Some(p) = vm.async_promise(r.closure) {
+        // An async function's return resolves its promise, which whoever
+        // resumed it is answered.
+        vm.scratch.push(p);
+        let resolved = vm.resolve_promise(p, r.argc);
+        let p = vm.scratch.pop().unwrap();
+        resolved?;
+        let r = *vm.fp;
+        *r.dst = p;
+        vm.regs = r.regs;
+        vm.fp = vm.fp.sub(1);
+        after(vm, r.ret_pc);
+        return Ok(r.ret_pc);
+    }
     let out = result(vm, r.argc, true);
     *r.dst = out;
     vm.regs = r.regs;

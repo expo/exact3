@@ -230,6 +230,8 @@ pub struct Vm {
     pub members: HashMap<(u32, u32), Option<V>>,
     /// Each error class's prototype, by its name's atom.
     pub error_protos: Vec<(u32, V)>,
+    /// The microtask queue: jobs not yet run.
+    pub jobs: Vec<V>,
     pub symbol_registry: Vec<(Vec<u8>, V)>,
     pub block_fuel: bool,
     pub block_fuel_configured: bool,
