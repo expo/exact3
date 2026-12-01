@@ -113,6 +113,9 @@ pub struct Frame {
 /// A function's translated code and what a call needs to know of it.
 #[repr(C)]
 pub struct Body {
+    /// The function's source text, as its last creation gave it (a
+    /// permanent string), or undefined.
+    pub source: V,
     pub code: *mut u64,
     pub nregs: u32,
     /// Registers below this are read before they are written on some path,

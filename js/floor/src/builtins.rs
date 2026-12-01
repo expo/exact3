@@ -1111,6 +1111,7 @@ pub const TABLE: &[(Native, &str)] = &[
     (is_safe_integer, "Number.isSafeInteger"),
     (keys, "Object.keys"),
     (crate::helpers::bind, "function.bind"),
+    (crate::helpers::function_to_string, "function.toString"),
     (crate::bigints::bigint_call, "BigInt"),
     (crate::strings::number_to_string, "number.toString"),
     (crate::strings::number_to_fixed, "number.toFixed"),

@@ -46,7 +46,7 @@ impl Vm {
                 b"Function" => self.function_proto,
                 b"String" => self.string_proto,
                 n @ (b"Map" | b"Set" | b"WeakMap" | b"WeakSet" | b"Promise" | b"RegExp"
-                | b"Date" | b"DataView") => self.collection_proto(n),
+                | b"Date" | b"DataView" | b"Iterator") => self.collection_proto(n),
                 n @ (b"Number" | b"Boolean" | b"BigInt" | b"Symbol") => {
                     let p = self.collection_proto(n);
                     let i = [&b"Number"[..], b"Boolean", b"BigInt", b"Symbol"]
@@ -139,6 +139,17 @@ impl Vm {
                 self.members.insert((group, atom), v);
                 return Ok(v);
             }
+        }
+        if atom == self.iterator_atom
+            && group & NAMED != 0
+            && self.group_name(group) == b"iterator"
+        {
+            // %IteratorPrototype%[Symbol.iterator] answers its receiver.
+            let id = crate::native::carried(b"global.\0iteratorIdentity");
+            let a = self.atom(b"global.\0iteratorIdentity");
+            let v = Some(self.native_perm(id, a));
+            self.members.insert((group, atom), v);
+            return Ok(v);
         }
         if atom == self.iterator_atom && group == GENERATOR {
             // A generator is its own iterator.

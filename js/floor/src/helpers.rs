@@ -371,7 +371,8 @@ impl Vm {
         if let Some(&(_, v)) = self.error_protos.iter().find(|e| e.0 == atom) {
             return v;
         }
-        let shape = self.root_shape(self.object_proto, K_OBJ, 4);
+        let parent = self.collection_proto(b"Iterator");
+        let shape = self.root_shape(parent, K_OBJ, 4);
         let o = self.new_object(shape);
         self.error_protos.push((atom, o));
         let at = self.error_protos.len() - 1;
@@ -540,6 +541,7 @@ impl Vm {
                 }
                 return Some(match &name[1..] {
                     b"Map" => b"map",
+                    b"Iterator" => b"iterator",
                     b"DataView" => b"dataView",
                     b"Number" => b"number",
                     b"Boolean" => b"boolean",
@@ -656,4 +658,30 @@ pub unsafe fn boolean_value_of(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Res
 pub unsafe fn boolean_to_string(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Result<V, V> {
     let b = boolean_value_of(vm, this, args, argc)?;
     Ok(vm.intern(if b == TRUE { b"true" } else { b"false" }))
+}
+
+/// `Function.prototype.toString`: a closure's source text, or a built-in's
+/// `function name() { [native code] }`.
+pub unsafe fn function_to_string(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Result<V, V> {
+    if !is_obj(this) || !matches!(kind_of(ptr(this)), K_FUN | K_NATIVE | K_BOUND) {
+        return Err(vm.type_error("Function.prototype.toString of a value that is not a function"));
+    }
+    if is_kind(this, K_FUN) {
+        let body = *ptr(this).add(FUN_BODY) as *const Body;
+        let source = (*body).source;
+        if is_str(source) && kind_of(ptr(source)) == K_STR {
+            return Ok(source);
+        }
+    }
+    let name = if is_kind(this, K_NATIVE) {
+        let full = vm.bytes(*ptr(this).add(3)).to_vec();
+        full.rsplit(|&c| c == b'.').next().unwrap_or(&[]).to_vec()
+    } else {
+        vec![]
+    };
+    let mut text = b"function ".to_vec();
+    text.extend_from_slice(&name);
+    text.extend_from_slice(b"() { [native code] }");
+    vm.make_room(4 + text.len() / 8)?;
+    Ok(vm.new_string(&text))
 }

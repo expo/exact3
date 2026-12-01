@@ -364,6 +364,9 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
                 *ptr(f).add(FUN_UPVALUES + i) = *vm.regs.add(b + i);
             }
             *ptr(f).add(FUN_NAME) = *vm.regs.add(b + c - 2);
+            // SAFETY: the body is the realm's own and nothing else holds
+            // a reference into it while the instruction runs.
+            (*(body as *mut Body)).source = *vm.regs.add(b + c - 1);
             *vm.regs.add(a) = f;
             pc.add(3)
         }

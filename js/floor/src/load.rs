@@ -239,6 +239,7 @@ impl Vm {
         for (i, f) in a.functions.iter().enumerate() {
             let plan = &plans[i];
             self.bodies.push(Box::new(Body {
+                source: UNDEF,
                 code: base.add(starts[i]),
                 nregs: f.reg_count,
                 fill: plan.fill,

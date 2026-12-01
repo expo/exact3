@@ -933,6 +933,7 @@ impl Vm {
         }
         for (nregs, code) in [(2, code.add(at)), (0, vm.halt)] {
             vm.bodies.push(Box::new(Body {
+                source: UNDEF,
                 code,
                 nregs,
                 fill: 0,
@@ -958,6 +959,10 @@ impl Vm {
             closure: under,
             argc: 0,
         };
+        // %IteratorPrototype% sits between Object.prototype and the
+        // generators' prototype.
+        let iterators = vm.collection_proto(b"Iterator");
+        vm.set_proto(vm.generator_proto, iterators);
         vm
     }
     /// A built-in's record in the permanent area, which nothing moves, so
