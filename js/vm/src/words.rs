@@ -1,20 +1,22 @@
 //! Blocks paid where control enters them (LLP 1189 E1, E5).
 //!
-//! A run of the loop begins here. The charge beside the word at `pc` is
-//! taken if the fuel left covers it, and the block's words then run with no
-//! count kept: the fuel at any moment is what is left and the block's words
-//! not yet run, which is what a unit an instruction leaves. A jump takes the
-//! charge of the block it enters. The run ends where a word needs another
-//! path, whose unit and those of the words after it in its block are given
-//! back, or where the fuel left cannot pay for a block; the loop goes on
-//! from there a unit an instruction, so a turn ends on the instruction it
-//! would have ended on, with every unit spent.
+//! A run of paid blocks begins at the head of a loop each of whose words
+//! `Word::step` has an arm for, which `Cell::pays` marks when the words are
+//! made. The charge beside the word at `pc` is taken if the fuel left covers
+//! it, and the block's words then run with no count kept: the fuel at any
+//! moment is what is left and the block's words not yet run, which is what a
+//! unit an instruction leaves. A jump takes the charge of the block it
+//! enters. The run ends where a word needs another path, whose unit and
+//! those of the words after it in its block are given back, or where the
+//! fuel left cannot pay for a block; the loop goes on from there a unit an
+//! instruction, so a turn ends on the instruction it would have ended on,
+//! with every unit spent.
 //!
-//! The words run in a `match` loop. Where an optimized build makes a call in
-//! tail position to a function of the same signature a jump (x86-64 and
-//! arm64), a run that outlasts its first few words goes on through a table:
-//! each word's dispatch is a function of the opcode it was compiled for and
-//! ends by calling the next word's. Both are `Word::step`'s text.
+//! Where an optimized build makes a call in tail position to a function of
+//! the same signature a jump (x86-64 and arm64), each word's dispatch is a
+//! function of the opcode it was compiled for and ends by calling the next
+//! word's through a table. Every other build walks the words in a `match`
+//! loop. Both are `Word::step`'s text.
 use super::*;
 
 /// What a run of paid blocks reads and leaves.
@@ -38,16 +40,15 @@ pub(crate) struct Paid<'a> {
 }
 
 impl<'a> Paid<'a> {
-    /// Runs paid blocks from `pc`. It answers whether the run stopped at a
-    /// word that needs another path (otherwise it stopped at the start of a
-    /// block the fuel left cannot pay for), the fuel not taken, which is
-    /// what a unit an instruction would have left there, and that word's
-    /// index.
-    #[cfg_attr(debug_assertions, inline(never))]
-    #[cfg_attr(not(debug_assertions), inline(always))]
-    pub(crate) fn run(self, regs: &mut [V]) -> (bool, u64, u32) {
+    /// Runs paid blocks from `pc`, the head of a marked loop. It answers the
+    /// fuel not taken, which is what a unit an instruction would have left,
+    /// and the index it stopped at: a word that needs another path, or the
+    /// start of a block the fuel left cannot pay for. It is a function of
+    /// its own, so the loop that calls it holds none of its text.
+    #[inline(never)]
+    pub(crate) fn run(self, regs: &mut [V]) -> (u64, u32) {
         let (mut pc, mut left) = (self.pc, self.left);
-        let charge = self.code[pc as usize].charge;
+        let charge = u64::from(self.code[pc as usize].charge);
         // Seeded: a block the fuel left cannot pay for runs, and takes what
         // is left where it ends.
         #[cfg(test)]
@@ -55,33 +56,24 @@ impl<'a> Paid<'a> {
         #[cfg(test)]
         let charge = if late { left } else { charge };
         if left < charge {
-            return (false, left, pc);
+            return (left, pc);
         }
         left -= charge;
         #[cfg(all(
             not(debug_assertions),
             any(target_arch = "x86_64", target_arch = "aarch64")
         ))]
-        let mut walked = 0;
-        let refused = loop {
-            #[cfg(all(
-                not(debug_assertions),
-                any(target_arch = "x86_64", target_arch = "aarch64")
-            ))]
-            {
-                #[cfg(test)]
-                let walked = if self.seed != 0 { 0 } else { walked };
-                if walked == WALKED {
-                    return self.thread(regs, left, pc);
-                }
+        {
+            // A seeded realm walks its words, where the defects are.
+            #[cfg(test)]
+            let table = self.seed == 0;
+            #[cfg(not(test))]
+            let table = true;
+            if table {
+                return self.thread(regs, left, pc);
             }
-            #[cfg(all(
-                not(debug_assertions),
-                any(target_arch = "x86_64", target_arch = "aarch64")
-            ))]
-            {
-                walked += 1;
-            }
+        }
+        loop {
             let index = pc;
             let word = self.code[pc as usize].word;
             pc += 1;
@@ -102,7 +94,7 @@ impl<'a> Paid<'a> {
                 // The word's unit and those of the words after it in its
                 // block. Seeded: the word's alone, or none of a block that
                 // ran unpaid.
-                let unrun = self.code[index as usize].charge;
+                let unrun = u64::from(self.code[index as usize].charge);
                 #[cfg(test)]
                 let unrun = match self.seed {
                     3 => 1,
@@ -111,7 +103,7 @@ impl<'a> Paid<'a> {
                 };
                 left += unrun;
                 pc = index;
-                break true;
+                break;
             }
             #[cfg(debug_assertions)]
             for at in index..=index + word.fused_after(index, pc) {
@@ -123,14 +115,17 @@ impl<'a> Paid<'a> {
             }
             // Seeded: a jump lands one word past its target.
             #[cfg(test)]
-            if self.seed == 2 && word.opcode() == JUMP && (pc as usize) + 1 < self.code.len() {
+            if self.seed == 2
+                && matches!(word.opcode(), JUMP | F_FUEL_JUMP)
+                && (pc as usize) + 1 < self.code.len()
+            {
                 pc += 1;
             }
             if step == Step::Short {
-                break false;
+                break;
             }
-        };
-        (refused, left, pc)
+        }
+        (left, pc)
     }
 
     /// The rest of a run through the table of handlers, from the word at
@@ -140,30 +135,18 @@ impl<'a> Paid<'a> {
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
     #[inline(always)]
-    fn thread(self, regs: &mut [V], left: u64, pc: u32) -> (bool, u64, u32) {
+    fn thread(self, regs: &mut [V], left: u64, pc: u32) -> (u64, u32) {
         let mut rest = Paid { left, pc, ..self };
         let word = rest.code[pc as usize].word;
-        let refused = HANDLERS[word.opcode() as usize](&mut rest, regs, pc + 1, word);
-        if refused {
-            rest.left += rest.code[rest.pc as usize].charge;
+        if HANDLERS[word.opcode() as usize](&mut rest, regs, pc + 1, word) {
+            rest.left += u64::from(rest.code[rest.pc as usize].charge);
         }
-        (refused, rest.left, rest.pc)
+        (rest.left, rest.pc)
     }
 }
 
-/// The words a run takes in its `match` loop before it goes on through the
-/// table of handlers: a run that an instruction for another path ends within
-/// a few words calls nothing, and a loop that keeps to these words is in the
-/// table from its second turn or so.
-#[cfg(all(
-    not(debug_assertions),
-    any(target_arch = "x86_64", target_arch = "aarch64")
-))]
-const WALKED: u32 = 8;
-
 impl Word {
-    /// Whether `Word::step` has an arm for this word's opcode. A run of
-    /// paid blocks begins only at such a word.
+    /// Whether `Word::step` has an arm for this word's opcode.
     #[inline(always)]
     pub(crate) fn stepped(self) -> bool {
         STEPPED[self.opcode() as usize]
@@ -171,7 +154,8 @@ impl Word {
 }
 
 /// The opcodes `Word::step` has an arm for, given to `$with`. An arm this
-/// list leaves out is never run: its words take the loop's other paths.
+/// list leaves out has no handler, and a loop that holds its word is not
+/// marked: its words take the loop's other paths.
 macro_rules! stepped {
     ($with:ident) => {
         $with!(
@@ -276,7 +260,7 @@ fn handler<const OP: u8>(paid: &mut Paid<'_>, regs: &mut [V], pc: u32, word: Wor
         &mut paid.left,
     );
     match step {
-        Step::Done => {
+        Step::Done | Step::Jump => {
             // SAFETY: `at` is below the length. The verifier admits a
             // function only if its last instruction is a jump, a return or
             // a throw and every jump's target is one of its instructions,

@@ -692,25 +692,33 @@ fn every_build_computes_the_pinned_readings() {
 
 /// The readings hold where a block is charged, where a jump lands and what
 /// a word that leaves its block gives back: under each seeded defect of
-/// the paid blocks (`Realm::word_seed`) the kernels and the assembled
-/// program compute others.
+/// the paid blocks (`Realm::word_seed`) the kernels whose loops are marked
+/// compute others at some fuel budget, every budget being read.
 #[test]
 fn seeded_defects_of_the_paid_blocks_compute_other_readings() {
     if stressed() {
         return;
     }
-    let programs = programs(0, ITERATIONS);
-    let sound = transcripts(&programs, 0, false);
+    let mut programs = programs(0, ITERATIONS);
+    programs.retain(|p| MARKED.contains(&p.name.as_str()));
+    assert_eq!(programs.len(), MARKED.len());
+    let sound = transcripts(&programs, 0, true);
     for seed in 1..=3 {
-        let seeded = transcripts(&programs, seed, false);
-        let moved = sound.iter().zip(&seeded).filter(|(a, b)| a != b).count();
-        eprintln!(
-            "seed {seed}: {moved} of {} programs compute other readings",
-            programs.len()
-        );
-        assert!(moved > 0, "seed {seed}");
+        let seeded = transcripts(&programs, seed, true);
+        let moved: Vec<&str> = programs
+            .iter()
+            .zip(sound.iter().zip(&seeded))
+            .filter(|(_, (a, b))| a != b)
+            .map(|(p, _)| p.name.as_str())
+            .collect();
+        eprintln!("seed {seed}: {moved:?} compute other readings");
+        assert!(!moved.is_empty(), "seed {seed}");
     }
 }
+
+/// Kernels with a loop each of whose words the paid blocks run, the last
+/// with a word that leaves its block each turn.
+const MARKED: [&str; 4] = ["kernel-loop", "kernel-add", "kernel-arith", "kernel-text"];
 
 /// A loop of a million turns runs in the stack it began with and spends
 /// what a unit an instruction spends: where the build runs words through

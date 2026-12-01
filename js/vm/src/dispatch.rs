@@ -161,15 +161,32 @@ pub(super) struct Word(u64);
 #[derive(Clone, Copy)]
 pub(super) struct Cell {
     pub word: Word,
-    pub charge: u64,
+    pub charge: u32,
+    /// Whether a run of paid blocks begins here: the head of a loop each of
+    /// whose words `Word::step` has an arm for. It decides only which path
+    /// runs the words; every path leaves the same fuel.
+    pub pays: bool,
 }
 
 impl Cell {
     /// The cells of `words`, whose instructions are `code`.
     pub(super) fn charged(code: &[Instruction], words: Vec<Word>) -> Vec<Self> {
+        // For each index, how many words before it `step` has no arm for,
+        // a word after a fused one counted as part of it.
+        let mut other = Vec::with_capacity(words.len() + 1);
+        other.push(0u32);
+        for (i, word) in words.iter().enumerate() {
+            let fused = |w: &Word| (FUSED..REDUCTION).contains(&w.opcode());
+            let stepped = word.stepped() || i.checked_sub(1).is_some_and(|b| fused(&words[b]));
+            other.push(other[i] + u32::from(!stepped));
+        }
         let mut cells: Vec<Self> = words
             .into_iter()
-            .map(|word| Self { word, charge: 1 })
+            .map(|word| Self {
+                word,
+                charge: 1,
+                pays: false,
+            })
             .collect();
         for i in (0..cells.len().saturating_sub(1)).rev() {
             if !matches!(
@@ -177,6 +194,16 @@ impl Cell {
                 Op::Jump | Op::JumpIfTrue | Op::JumpIfFalse | Op::Return | Op::Throw
             ) {
                 cells[i].charge = cells[i + 1].charge + 1;
+            }
+        }
+        for (i, inst) in code.iter().enumerate() {
+            let head = match inst.op {
+                Op::Jump => inst.args[0] as usize,
+                Op::JumpIfTrue | Op::JumpIfFalse => inst.args[1] as usize,
+                _ => continue,
+            };
+            if head <= i && other[head] == other[i + 1] {
+                cells[head].pays = true;
             }
         }
         cells
@@ -188,6 +215,9 @@ impl Cell {
 pub(super) enum Step {
     /// The word's instructions are complete.
     Done,
+    /// An unpaid word's instructions are complete, the last of them a jump:
+    /// control stands at the start of a block.
+    Jump,
     /// The word did nothing: another path completes its instruction.
     Leave,
     /// A paid word completed and control stands at a block the fuel left
@@ -522,41 +552,6 @@ impl Word {
         ((self.0 >> 32) & OPERAND_MASK) as usize
     }
 
-    /// `step` unpaid, as a function of its own: it runs the words of a block
-    /// the fuel left cannot pay for, and every word of a realm seeded to pay
-    /// for no block. The index and the fuel left go in and come back as
-    /// values, so the loop that calls this keeps both where it keeps them.
-    #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn exact(
-        self,
-        regs: &mut [V],
-        upvals: &[V],
-        globals: &mut [V],
-        heap: &Heap,
-        closure: V,
-        argc: usize,
-        constants: &[Literal],
-        code: &[Cell],
-        mut pc: u32,
-        mut left: u64,
-    ) -> (Step, u32, u64) {
-        let step = self.step::<false>(
-            self.opcode(),
-            regs,
-            upvals,
-            globals,
-            heap,
-            closure,
-            argc,
-            constants,
-            code,
-            &mut pc,
-            &mut left,
-        );
-        (step, pc, left)
-    }
-
     /// One dispatch of this word, whose opcode is `opcode`: a caller that
     /// knows the opcode as it compiles gets that arm alone. Unpaid, each
     /// instruction after a fused word's first runs if a unit is left and
@@ -564,6 +559,7 @@ impl Word {
     /// entered it: every instruction of the word runs, `left` is read and
     /// written only where a jump enters the next block, which pays that
     /// block's charge or ends `Short` with the jump made and nothing taken.
+    /// Unpaid, a word that ends in a jump answers `Jump`.
     #[inline(always)]
     pub(super) fn step<const PAID: bool>(
         self,
@@ -599,13 +595,14 @@ impl Word {
         macro_rules! enter {
             () => {{
                 if PAID {
-                    let charge = code[*pc as usize].charge;
+                    let charge = u64::from(code[*pc as usize].charge);
                     if *left < charge {
                         return Step::Short;
                     }
                     *left -= charge;
+                    return Step::Done;
                 }
-                return Step::Done;
+                return Step::Jump;
             }};
         }
         // A fused comparison: the test's register, then the branch on it.

@@ -33,8 +33,9 @@ macro_rules! run_loop {
         let seeded = seeded || $self.general_loop;
         #[cfg(debug_assertions)]
         let record_words = $self.seeded(counts::Seed::RecordWord);
-        // Blocks are paid on entry (`dispatch::Paid`) unless the realm is
-        // seeded to run its words another way.
+        // Blocks are paid from where a jump enters a marked loop
+        // (`dispatch::Paid`) unless the realm is seeded to run its words
+        // another way.
         let pays = true;
         #[cfg(debug_assertions)]
         let pays = pays && !seeded && !record_words;
@@ -129,30 +130,6 @@ macro_rules! run_loop {
                 _ => (argc, upvals),
             };
             let exit = loop {
-                // Whether the word at `pc` is known to need another path:
-                // `Word::step` has no arm for it, or the paid blocks
-                // stopped at it.
-                let mut refused = pays;
-                if pays && body.code[pc as usize].word.stepped() {
-                    let blocks = dispatch::Paid {
-                        upvals,
-                        globals: &mut state.globals,
-                        heap: &state.heap,
-                        closure,
-                        argc,
-                        constants: &$p.constants,
-                        code: &body.code,
-                        left,
-                        pc,
-                        #[cfg(debug_assertions)]
-                        counts: &state.counts,
-                        #[cfg(test)]
-                        seed: word_seed,
-                    };
-                    (refused, left, pc) = blocks.run(regs);
-                }
-                // From here a unit an instruction: the word the paid blocks
-                // stopped at, or each word of a block the fuel cannot cover.
                 if left == 0 {
                     break Exit::Spent;
                 }
@@ -184,22 +161,20 @@ macro_rules! run_loop {
                 let (first, before) = (pc as usize, left);
                 #[cfg(test)]
                 let (paid, at) = (left, pc);
-                let mut step = dispatch::Step::Leave;
-                if !refused {
-                    (step, pc, left) = word.exact(
-                        regs,
-                        upvals,
-                        &mut state.globals,
-                        &state.heap,
-                        closure,
-                        argc,
-                        &$p.constants,
-                        &body.code,
-                        pc,
-                        left,
-                    );
-                }
-                if step == dispatch::Step::Done {
+                let step = word.step::<false>(
+                    word.opcode(),
+                    regs,
+                    upvals,
+                    &mut state.globals,
+                    &state.heap,
+                    closure,
+                    argc,
+                    &$p.constants,
+                    &body.code,
+                    &mut pc,
+                    &mut left,
+                );
+                if step != dispatch::Step::Leave {
                     // The instructions a fused word completed after its
                     // first are counted as their own words would be.
                     #[cfg(debug_assertions)]
@@ -217,6 +192,27 @@ macro_rules! run_loop {
                     #[cfg(test)]
                     if $self.fused_late_copy && left == 0 && pc == at {
                         word.seeded_second_copy(regs);
+                    }
+                    // A jump that lands on the head of a marked loop begins
+                    // a run of paid blocks; the loop goes on from where that
+                    // run stops, a unit an instruction.
+                    if step == dispatch::Step::Jump && pays && body.code[pc as usize].pays {
+                        let blocks = dispatch::Paid {
+                            upvals,
+                            globals: &mut state.globals,
+                            heap: &state.heap,
+                            closure,
+                            argc,
+                            constants: &$p.constants,
+                            code: &body.code,
+                            left,
+                            pc,
+                            #[cfg(debug_assertions)]
+                            counts: &state.counts,
+                            #[cfg(test)]
+                            seed: word_seed,
+                        };
+                        (left, pc) = blocks.run(regs);
                     }
                     continue;
                 }
