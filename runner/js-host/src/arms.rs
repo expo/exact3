@@ -282,16 +282,12 @@ impl ModuleHost {
         let code = number(args, 1, "a close code")?;
         let reason = text(args, 2, "a close reason")?;
         let code = if code == NO_STATUS { 1000 } else { code as u16 };
-        let now = self.now;
-        let (_, socket) = self.socket(args)?;
-        let token = socket.token;
-        socket.close = Some(request);
+        let token = self.socket(args)?.1.token;
         if !self.held.contains_key(&token) {
-            let (_, socket) = self.socket(args)?;
-            socket.close = None;
-            self.complete(now, request, Completion::Ok(HostValue::Undefined));
+            self.complete(self.now, request, Completion::Ok(HostValue::Undefined));
             return Ok(());
         }
+        self.socket(args)?.1.close = Some(request);
         let op = SocketOp::Close { code, reason };
         self.work.push(Work::Send { token, op });
         Ok(())

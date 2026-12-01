@@ -2872,6 +2872,15 @@ ceiling = 1200
 grow = []
 
 [[piece]]
+path = "runner/js-host"
+check = "cargo test -p exact-runner-js-host"
+seeded = "cargo test -p exact-runner-js-host seeded_"
+interface = "js/vm-api/src/lib.rs"
+# The product's host for a data module (LLP 1189 §5.12): 662 lines.
+ceiling = 700
+grow = []
+
+[[piece]]
 path = "js/bench"
 check = "cargo test -p exact-js-bench"
 seeded = "cargo test -p exact-js-bench seeded_"

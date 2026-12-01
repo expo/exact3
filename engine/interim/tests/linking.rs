@@ -1,3 +1,5 @@
+#[path = "linking/module_host.rs"]
+mod module_host;
 #[path = "linking/origin_set.rs"]
 mod origin_set;
 #[path = "linking/reply.rs"]

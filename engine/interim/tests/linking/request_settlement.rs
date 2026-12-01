@@ -87,7 +87,7 @@ fn request_settlement_links_only_with_the_requests_entry() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-fn size_build(build: &mut Command) {
+pub(super) fn size_build(build: &mut Command) {
     build.args([
         "build",
         "--locked",
