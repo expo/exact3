@@ -1068,6 +1068,9 @@ impl Vm {
         if self.is_proxy(recv) {
             return self.proxy_set(recv, atom, v);
         }
+        if kind_of(ptr(recv)) == K_ARR && atom == self.length_atom {
+            return self.set_array_length(recv, v);
+        }
         if kind_of(ptr(recv)) == K_FUN && atom == self.prototype_atom {
             *ptr(recv).add(FUN_INSTANCES) = UNDEF;
         }
@@ -1124,6 +1127,34 @@ impl Vm {
             *pc.add(1) = atom as u64 | (before as u32 as u64) << 32;
             *pc.add(2) = code as u64 | (self.epoch as u64) << 32;
             *pc.add(3) = *ptr(recv) as u32 as u64;
+        }
+        Ok(())
+    }
+    /// An array's length set: shorter drops elements, longer adds holes.
+    pub unsafe fn set_array_length(&mut self, a: V, v: V) -> Run<()> {
+        self.scratch.push(a);
+        let n = self.to_number(v);
+        let a = self.scratch.pop().unwrap();
+        let n = n?;
+        if n.is_nan() || n < 0.0 || n != n.trunc() || n > 4294967295.0 {
+            return Err(self.type_error("RangeError: an invalid array length"));
+        }
+        let n = n as usize;
+        let len = self.array_len(a);
+        if n <= len {
+            *ptr(a).add(3) = n as u64;
+            return Ok(());
+        }
+        if n > 1 << 24 {
+            return Err(self.leaves_out("an array of more than 2^24 holes is left out"));
+        }
+        self.visit((n - len) as u64)?;
+        self.scratch.push(a);
+        let room = self.make_room(16 + 2 * n);
+        let a = self.scratch.pop().unwrap();
+        room?;
+        for _ in len..n {
+            self.array_push(a, HOLE);
         }
         Ok(())
     }

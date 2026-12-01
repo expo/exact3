@@ -681,7 +681,9 @@ unsafe fn property_key(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     if is_str(k) || is_num(k) {
         Ok(k)
     } else {
-        Err(vm.leaves_out("a property key that is no string, symbol or number is left out"))
+        // ToPropertyKey: the key's text, or the symbol a record gives.
+        let a = crate::forms::key_atom(vm, k)?;
+        Ok(vm.atom_values[a as usize])
     }
 }
 /// `(target, source)`: the source's own enumerable properties copied.

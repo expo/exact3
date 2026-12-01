@@ -111,6 +111,36 @@ impl Vm {
     }
     /// Whether the floor keeps `o`'s properties in its shape: an array's
     /// elements and a built-in's permanent record are left out.
+    /// A record whose properties all live in its shape: a plain one, a
+    /// function, a built-in, a bound function, a map or set, and (for a
+    /// key that is no index and not its length) an array.
+    unsafe fn shaped_for(&mut self, o: V, atom: Option<u32>, what: &str) -> Run<()> {
+        if !is_obj(o) {
+            return Err(self.type_error(&format!("{what} of a value that is not an object")));
+        }
+        match kind_of(ptr(o)) {
+            K_OBJ | K_FUN | K_GEN | K_NATIVE | K_BOUND | K_MAP => {
+                self.settle_own(o);
+                Ok(())
+            }
+            K_ARR => {
+                let name = atom.map(|a| self.atom_values[a as usize]);
+                let index = name.is_some_and(|n| {
+                    is_str(n)
+                        && kind_of(ptr(n)) == K_STR
+                        && self.bytes(n).first().is_some_and(u8::is_ascii_digit)
+                });
+                if atom.is_none() {
+                    return Err(self.leaves_out(&format!(
+                        "{what} of an array's elements or length is left out"
+                    )));
+                }
+                let _ = index;
+                Ok(())
+            }
+            _ => Err(self.leaves_out(&format!("{what} of a record that is not plain is left out"))),
+        }
+    }
     unsafe fn shaped(&mut self, o: V, what: &str) -> Run<()> {
         if !is_obj(o) {
             return Err(self.type_error(&format!("{what} of a value that is not an object")));
@@ -330,8 +360,14 @@ pub const ERRORS: &[&str] = &[
 
 /// `Object.defineProperty(o, key, descriptor)`.
 pub unsafe fn define_property(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    vm.shaped(arg(args, argc, 0), "defineProperty")?;
+    if !is_obj(arg(args, argc, 0)) {
+        return Err(vm.type_error("defineProperty of a value that is not an object"));
+    }
     let atom = key_atom(vm, arg(args, argc, 1))?;
+    vm.shaped_for(arg(args, argc, 0), Some(atom), "defineProperty")?;
+    if is_kind(arg(args, argc, 0), K_ARR) {
+        return define_on_array(vm, args, argc, atom);
+    }
     let at = vm.scratch.len();
     vm.scratch.push(arg(args, argc, 0));
     let out = vm
@@ -672,4 +708,59 @@ pub unsafe fn accessor(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let out = vm.define_accessor(at, atom, at + 1, getter, enumerable);
     vm.scratch.truncate(at);
     out.map(|_| UNDEF)
+}
+
+/// `defineProperty` on an array: a named key as on any record; an element
+/// or the length where the array's storage holds what the descriptor asks
+/// (elements writable, enumerable and configurable; a writable length).
+unsafe fn define_on_array(vm: &mut Vm, args: *mut V, argc: usize, atom: u32) -> Run<V> {
+    let name = vm.atom_values[atom as usize];
+    let text = if is_str(name) && kind_of(ptr(name)) == K_STR {
+        vm.bytes(name).to_vec()
+    } else {
+        vec![]
+    };
+    let index = (!text.is_empty()
+        && text.len() < 11
+        && text.iter().all(u8::is_ascii_digit)
+        && (text[0] != b'0' || text.len() == 1))
+        .then(|| std::str::from_utf8(&text).unwrap().parse::<u64>().unwrap())
+        .filter(|&i| i < 4294967295);
+    let at = vm.scratch.len();
+    vm.scratch.push(arg(args, argc, 0));
+    let out = (|| {
+        let d = vm.descriptor(arg(args, argc, 2))?;
+        let value = if d.value { Some(vm.scratch[d.base + 1]) } else { None };
+        if d.get || d.set {
+            return Err(vm.leaves_out("an accessor on an array's element or length is left out"));
+        }
+        let a = vm.scratch[at];
+        if atom == vm.length_atom {
+            if d.writable == Some(false) {
+                return Err(vm.leaves_out("a read-only array length is left out"));
+            }
+            if d.enumerable == Some(true) || d.configurable == Some(true) {
+                return Err(vm.type_error("redefining an array's length as enumerable or configurable"));
+            }
+            if let Some(v) = value {
+                vm.set_array_length(a, v)?;
+            }
+            return Ok(());
+        }
+        let Some(i) = index else {
+            // A named property, as on any record.
+            return vm.define_from(at, atom, &d);
+        };
+        let i = i as usize;
+        let present = i < vm.array_len(a) && vm.array_get(a, i) != HOLE;
+        let all = |o: Option<bool>| if present { o != Some(false) } else { o == Some(true) };
+        if !(all(d.writable) && all(d.enumerable) && all(d.configurable)) {
+            return Err(vm.leaves_out("an array element with attributes other than plain is left out"));
+        }
+        let v = value.unwrap_or(if present { vm.array_get(a, i) } else { UNDEF });
+        vm.set_elem(vm.scratch[at], num(i as f64), v)
+    })();
+    let o = vm.scratch[at];
+    vm.scratch.truncate(at);
+    out.map(|_| o)
 }

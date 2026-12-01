@@ -11,7 +11,7 @@ type Run<T> = Result<T, V>;
 /// The flag of a buffer or a view: never a proxy's.
 pub const F_TYPED: u64 = F_CTOR;
 
-const NAMES: [&[u8]; 11] = [
+const NAMES: [&[u8]; 12] = [
     b"Int8Array",
     b"Uint8Array",
     b"Uint8ClampedArray",
@@ -23,10 +23,13 @@ const NAMES: [&[u8]; 11] = [
     b"Float64Array",
     b"BigInt64Array",
     b"BigUint64Array",
+    b"Float16Array",
 ];
-const WIDTH: [usize; 11] = [1, 1, 1, 2, 2, 4, 4, 4, 8, 8, 8];
+const WIDTH: [usize; 12] = [1, 1, 1, 2, 2, 4, 4, 4, 8, 8, 8, 2];
 /// The kinds whose elements are BigInts.
 pub const BIG_KINDS: usize = 9;
+/// The kind whose elements are binary16 numbers.
+pub const FLOAT16: usize = 11;
 
 /// A BigInt's low 64 bits, two's complement for a negative one.
 pub(crate) unsafe fn big_bits(vm: &Vm, v: V) -> u64 {
@@ -205,6 +208,7 @@ impl Vm {
         let mut b = [0u8; 8];
         std::ptr::copy_nonoverlapping(at, b.as_mut_ptr(), WIDTH[v.kind]);
         match v.kind {
+            FLOAT16 => num(exact_js_builtins_core::binary16::decode(u16::from_le_bytes([b[0], b[1]]))),
             9 => big_of(self, u64::from_le_bytes(b), true),
             10 => big_of(self, u64::from_le_bytes(b), false),
             0 => int(b[0] as i8 as i32),
@@ -218,6 +222,15 @@ impl Vm {
         }
     }
     pub unsafe fn view_set(&mut self, v: View, i: usize, x: V) -> Run<()> {
+        if v.kind == FLOAT16 {
+            let n = self.to_number(x)?;
+            if i < v.length {
+                let bits = exact_js_builtins_core::binary16::encode(n).to_le_bytes();
+                let (base, _) = self.buffer_bytes(v.buffer).unwrap();
+                std::ptr::copy_nonoverlapping(bits.as_ptr(), base.add(v.offset + i * 2), 2);
+            }
+            return Ok(());
+        }
         if v.kind >= BIG_KINDS {
             // ToBigInt: a BigInt, a boolean, or text that parses as one.
             let x = self.primitive(x, false)?;
