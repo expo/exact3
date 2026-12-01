@@ -488,7 +488,13 @@ impl Vm {
         if let Some(&(_, v)) = self.error_protos.iter().find(|e| e.0 == atom) {
             return v;
         }
-        let shape = self.root_shape(self.object_proto, K_OBJ, 4);
+        // Each typed array's prototype is under %TypedArray.prototype%.
+        let parent = if crate::typed::type_of(name).is_some() {
+            self.collection_proto(b"TypedArray")
+        } else {
+            self.object_proto
+        };
+        let shape = self.root_shape(parent, K_OBJ, 4);
         let o = self.new_object(shape);
         self.error_protos.push((atom, o));
         o
@@ -505,6 +511,7 @@ impl Vm {
             b"RegExp",
             b"Date",
             b"ArrayBuffer",
+            b"TypedArray",
             b"Int8Array",
             b"Uint8Array",
             b"Uint8ClampedArray",
@@ -532,6 +539,7 @@ impl Vm {
                         b"RegExp" => b"regexp",
                         b"Date" => b"date",
                         b"ArrayBuffer" => b"arrayBuffer",
+                        b"TypedArray" => b"typed-array",
                         n if crate::typed::type_of(n).is_some() => b"typed-array",
                         _ => b"weakSet",
                     });

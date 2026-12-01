@@ -380,6 +380,12 @@ pub unsafe fn own_descriptor(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Ru
     vm.make_room(64)?;
     let o = arg(args, argc, 0);
     let Some((slot, attrs, _)) = vm.own(o, atom) else {
+        // A member the floor answers by name has no descriptor here.
+        let realm_proto = vm.error_protos.iter().any(|e| e.1 == o);
+        if realm_proto || vm.builtin_member(o, atom)?.is_some() || vm.collection_group(o).is_some()
+        {
+            return Err(vm.leaves_out("a built-in's property descriptor is left out"));
+        }
         return Ok(UNDEF);
     };
     let v = *slot;
