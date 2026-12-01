@@ -603,10 +603,6 @@ impl Vm {
             if is_obj(holder) && !self.on_chain(recv, holder) {
                 continue;
             }
-            if is_obj(holder) && self.deleted(holder, atom) {
-                // The program deleted this member of the built-in.
-                continue;
-            }
             if group == FUNCTION && (atom == self.name_atom || atom == self.length_atom) {
                 // A function's own name and length.
                 let p = ptr(recv);
@@ -625,6 +621,10 @@ impl Vm {
                 });
             }
             if let Some(v) = self.member(group, atom, lacking && group & NAMED != 0)? {
+                if is_obj(holder) && self.deleted(holder, atom) {
+                    // The program deleted this member of the built-in.
+                    continue;
+                }
                 if is_obj(holder) && self.own(holder, atom).is_none() {
                     // Room first: a collection moves the holder and the value.
                     let at = self.scratch.len();
