@@ -13,7 +13,9 @@
 //! cost and at every heap limit that changes what a reservation answers,
 //! from a realm that reached the call live, restored or forked by turns (an
 //! initializer, at a sample of both; the ordinary pass, at a sample of
-//! every call's). A
+//! every call's); a call that follows an initializer, restored or forked
+//! by turns and live at the sample an initializer is read at, since a live
+//! realm makes every earlier call again for each limit. A
 //! reading is the answer or refusal, the budget spent, the lifetime counter,
 //! the charge, retirement, the frames (function and instruction) and every
 //! register at a limit, the host's record and the image's digest.
@@ -621,26 +623,42 @@ fn transcript(program: &Program, index: usize, seed: u8, every: bool) -> String 
         if cost > 100_000 {
             continue;
         }
-        // An initializer's limits run on a realm that has made nothing; a
-        // later call's on one restored or forked by turns, since a live
-        // one would make every earlier call again for each limit. A
-        // program with no initializer takes the three in turn, and a loop
-        // that holds a call or a property site all three at every call.
+        // An initializer's limits run on a realm that has made nothing. A
+        // later call's run on one restored or forked by turns and, since a
+        // live one makes every earlier call again for each limit, on a
+        // live one at the limits an initializer is read at. A program with
+        // no initializer takes the three in turn, and a loop that holds a
+        // call or a property site all three at every call.
+        let looped = program.name.starts_with("loop-");
         let reaches: &[Reach] = match calls[0].0 {
             "__init__" if i == 0 => &REACHES[..1],
-            "__init__" if program.name.starts_with("loop-") => &REACHES,
+            "__init__" if looped => &REACHES,
             "__init__" => std::slice::from_ref(&REACHES[1 + (index + i) % 2]),
             _ => std::slice::from_ref(&REACHES[(index + i) % 3]),
         };
         for &reach in reaches {
-            limits_of_call(&mut text, &code, &calls, i, cost, reach, seed, every);
+            limits_of_call(&mut text, &code, &calls, i, cost, reach, seed, every, false);
+        }
+        if calls[0].0 == "__init__" && i > 0 && !looped {
+            limits_of_call(
+                &mut text,
+                &code,
+                &calls,
+                i,
+                cost,
+                Reach::Live,
+                seed,
+                every,
+                true,
+            );
         }
     }
     text
 }
 
 /// Call `i` of `calls`, whose whole cost is `cost`, at each fuel budget and
-/// each heap limit, from a realm that reached it as `reach` says.
+/// each heap limit, from a realm that reached it as `reach` says; `sparse`
+/// reads a call at the limits an initializer is read at.
 #[allow(clippy::too_many_arguments)]
 fn limits_of_call(
     text: &mut String,
@@ -651,6 +669,7 @@ fn limits_of_call(
     reach: Reach,
     seed: u8,
     every: bool,
+    sparse: bool,
 ) {
     let (_, base) = reached(code, calls, i, reach, seed);
     let limited = |limit: Limit| {
@@ -660,8 +679,9 @@ fn limits_of_call(
     };
     // Every budget of a call and every 53rd of an initializer, whose
     // calls install the realm's families at a cost of thousands of
-    // units; the ordinary pass runs every 13th of those.
-    let initializer = calls[i].0 == "__init__";
+    // units, and of a call read sparsely; the ordinary pass runs every
+    // 13th of those.
+    let initializer = sparse || calls[i].0 == "__init__";
     let stride = if initializer { 53 } else { 1 } * if every { 1 } else { 13 };
     for fuel in (0..=cost + 1).step_by(stride) {
         let (cut, _, _) = limited(Limit::Fuel(fuel));
@@ -753,7 +773,7 @@ const DRAWN: usize = 12;
 const ITERATIONS: usize = 4;
 
 /// The readings every build computes.
-const READINGS: u64 = 0x1a51_287a_e64c_e4b3;
+const READINGS: u64 = 0x62d6_adc7_b13a_972d;
 
 fn stressed() -> bool {
     std::env::var_os("EXACT_JS_GC_STRESS").is_some()
@@ -932,7 +952,7 @@ fn many_drawn_programs_compute_the_pinned_readings() {
 
 const MANY: usize = 96;
 const MANY_ITERATIONS: usize = 9;
-const MANY_READINGS: u64 = 0x4bf9_1f4a_7c68_3641;
+const MANY_READINGS: u64 = 0x6cd1_b2a1_84bf_e28c;
 
 /// The readings hold what a window holds and how a value's tag is read:
 /// under each seeded defect of the windows and the value word
