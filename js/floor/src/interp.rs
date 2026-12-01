@@ -268,6 +268,9 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
     const O_ARRAY_LEN: u16 = op!(ArrayLen);
     const O_CALL_METHOD: u16 = op!(CallMethod);
     const O_CONSTRUCT: u16 = op!(Construct);
+    const O_ENSURE_ARRAY: u16 = op!(EnsureArray);
+    const O_LAZY_ARRAY_LEN: u16 = op!(LazyArrayLen);
+    const O_ARGUMENT_COUNT: u16 = op!(ArgumentCount);
     const O_NEW_CLOSURE: u16 = op!(NewClosure);
     const O_NEW_FUNCTION: u16 = op!(NewFunction);
     const O_CHECK_FUEL: u16 = op!(CheckFuel);
@@ -584,6 +587,45 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
             r!(a!()) = int(*ptr(r!(b!())).add(3) as i32);
             next!(1)
         }
+        O_ARGUMENT_COUNT => {
+            r!(a!()) = int(((**fp).argc as i32 - 1).max(0));
+            next!(1)
+        }
+        O_LAZY_ARRAY_LEN => {
+            let v = r!(b!());
+            if v == UNDEF {
+                r!(a!()) = int(0);
+                next!(1)
+            }
+            if is_obj(v) && kind_of(ptr(v)) == K_ARR {
+                r!(a!()) = int(*ptr(v).add(3) as i32);
+                next!(1)
+            }
+            slow!()
+        }
+        O_ENSURE_ARRAY => {
+            // An array not yet made is made here, after the unit and the
+            // room the slow path charges and checks for it.
+            const ROOM: usize = 16;
+            if r!(a!()) != UNDEF {
+                next!(1)
+            }
+            if *fuel >= 1 && (C & MEM == 0 || (*vm).top.add(ROOM) <= (*vm).limit) {
+                *fuel -= 1;
+                let p = (*vm).top;
+                (*vm).top = p.add(4);
+                if C & COUNT != 0 {
+                    (*vm).allocations += 1;
+                }
+                *p = header((*vm).array_shape, K_ARR, 0, 0);
+                *p.add(1) = UNDEF;
+                *p.add(2) = UNDEF;
+                *p.add(3) = 0;
+                r!(a!()) = obj(p);
+                next!(1)
+            }
+            slow!()
+        }
         O_GET_ELEM => {
             let (o, k) = (r!(b!()), r!(c!()));
             if is_obj(o) && is_int(k) {
@@ -720,6 +762,14 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
             let o = r!(b!());
             if is_obj(o) && kind_of(ptr(o)) == K_ARR {
                 r!(a!()) = int(*ptr(o).add(3) as i32);
+                if C & COUNT != 0 {
+                    (*vm).read_hits += 1;
+                }
+                next!(4)
+            }
+            // A text of ASCII bytes has as many code units as bytes.
+            if is_str(o) && kind_of(ptr(o)) == K_STR && ascii(o) {
+                r!(a!()) = int(*ptr(o).add(1) as i32);
                 if C & COUNT != 0 {
                     (*vm).read_hits += 1;
                 }

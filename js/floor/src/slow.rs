@@ -945,6 +945,10 @@ impl Vm {
                 }
             };
         }
+        if is_str(recv) && kind_of(ptr(recv)) == K_STR && atom == self.length_atom {
+            // A text's length: the step reads it where the text is ASCII.
+            *pc = (*pc & !0xffff) | X_GET_LEN as u64;
+        }
         self.get(recv, atom)
     }
     /// Caches a read the receiver's own shape answers: one shape, or with
