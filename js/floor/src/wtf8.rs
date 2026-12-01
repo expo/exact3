@@ -11,6 +11,10 @@ pub fn has_surrogate(b: &[u8]) -> bool {
 
 /// The UTF-16 code units of WTF-8 bytes.
 pub fn units(b: &[u8]) -> Vec<u16> {
+    if b.is_ascii() {
+        // A byte a unit.
+        return b.iter().map(|&c| c as u16).collect();
+    }
     if !has_surrogate(b) {
         return match std::str::from_utf8(b) {
             Ok(s) => s.encode_utf16().collect(),
@@ -88,6 +92,10 @@ fn push_code_point(out: &mut Vec<u8>, cp: u32) {
 /// WTF-8 bytes for code units: a pair as its code point, a lone
 /// surrogate as its own three bytes.
 pub fn from_units(units: &[u16]) -> Vec<u8> {
+    if units.iter().all(|&u| u < 0x80) {
+        // A unit a byte.
+        return units.iter().map(|&u| u as u8).collect();
+    }
     let mut out = Vec::with_capacity(units.len());
     let mut i = 0;
     while i < units.len() {
