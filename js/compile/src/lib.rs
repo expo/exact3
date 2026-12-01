@@ -27,7 +27,10 @@ mod suspension;
 mod temporaries_tests;
 pub use modules::compile_graph;
 pub use operands::Seeds;
-pub use provenance::{compile_graph_for_authoring, compile_graph_with_provenance, Provenance};
+pub use provenance::{
+    compile_graph_for_authoring, compile_graph_for_schedule_11, compile_graph_with_provenance,
+    Provenance,
+};
 
 /// The same verifier is used at build and by the release realm at load.
 pub fn compile_and_verify<R: JsRealm>(

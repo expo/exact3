@@ -14,7 +14,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn lines() -> String {
+pub fn lines(schedule: super::Schedule) -> String {
     let cases: Vec<(String, String, String, String)> = serde_json::from_str(REFERENCE).unwrap();
     let mut out = String::new();
     for (heap, label) in [(64usize << 20, "ordinary"), (3 << 20, "tight")] {
@@ -37,7 +37,7 @@ pub fn lines() -> String {
                 ..Options::default()
             };
             let module = exact_js_syntax::parse(&source, Mode::Module, &options).unwrap();
-            let artifact = exact_js_compile::compile_artifact(&module).unwrap();
+            let artifact = schedule.artifact(&module).unwrap();
             let code = exact_js_vm::verify_with_units(&artifact.encode(), artifact.required_units)
                 .unwrap();
             let mut realm = Realm::with_builtins(
