@@ -397,7 +397,7 @@ fn each_declared_operation_is_one_row_and_an_unknown_one_is_refused_by_number() 
     }
     assert_eq!(rows, 8);
     assert_eq!(answers(Operation::SocketReceive as u32 + 1), None);
-    let mut host = ModuleHost::new("", Bounds::default()).unwrap();
+    let mut host = ModuleHost::new("", Bounds::default(), 1).unwrap();
     host.post(RequestId(7), 264, vec![HostArg::Number(1.)]);
     let (_, request, completion) = host.next().unwrap();
     assert_eq!(request, RequestId(7));
@@ -504,4 +504,34 @@ fn a_second_retirement_changes_nothing() {
     turns.host.retire();
     turns.host.retire();
     assert_eq!(turns.host.take_work(), [Work::Cancel { token }]);
+}
+
+/// A host for `app_grants()` in generation `generation`.
+fn host_in(generation: u32) -> ModuleHost {
+    ModuleHost::new(&app_grants(), Bounds::default(), generation).unwrap()
+}
+
+#[test]
+fn a_retired_realms_late_reply_settles_nothing_in_the_next_realm() {
+    let fetching =
+        module(r#"const r = await fetch("https://api.test/items"); return await r.text();"#);
+    let bytes = compile(&fetching);
+    let mut first = start(&bytes, &app_grants(), Bounds::default(), Limits::default());
+    first.host = host_in(1);
+    let (_, work) = drive(&mut first);
+    let late = token_of(&work);
+    first.host.retire();
+    let mut next = start(&bytes, &app_grants(), Bounds::default(), Limits::default());
+    next.host = host_in(2);
+    let (_, work) = drive(&mut next);
+    let own = token_of(&work);
+    let taken = next.host.arrived(0, late, response(200, &[], "first"));
+    assert!(
+        taken.is_err(),
+        "the next realm took the retired one's reply"
+    );
+    next.host
+        .arrived(0, own, response(200, &[], "next"))
+        .unwrap();
+    assert_eq!(drive_on(&mut next), "next");
 }

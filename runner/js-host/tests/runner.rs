@@ -87,7 +87,7 @@ fn app(asks: &[&str]) -> String {
 
 fn boot(asks: &[&str]) -> (Runner<Module>, Arc<Mutex<ModuleHost>>) {
     let host = Arc::new(Mutex::new(
-        ModuleHost::new(GRANTS, Bounds::default()).unwrap(),
+        ModuleHost::new(GRANTS, Bounds::default(), 1).unwrap(),
     ));
     let source = Module { host: host.clone() };
     let plan = contract::compile(&app(asks)).unwrap();

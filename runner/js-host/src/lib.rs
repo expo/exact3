@@ -155,6 +155,9 @@ pub struct ModuleHost {
     now: i64,
     /// The order the host takes things in: posts and arrivals.
     taken: u64,
+    /// The realm's generation, the high half of each token.
+    generation: u32,
+    /// The tokens made, the low half of the next.
     tokens: u64,
     held: BTreeMap<u64, Held>,
     /// Each token's generation with the runner, until its request ends.
@@ -172,14 +175,18 @@ impl ModuleHost {
     /// A host for a module of an app that holds `grants`: the module's
     /// lines with each declared source's beside them, as the runner reports
     /// them. A set with a line that does not parse admits nothing, as the
-    /// executor reads it, so no host is made for it.
-    pub fn new(grants: &str, bounds: Bounds) -> Result<Self, String> {
+    /// executor reads it, so no host is made for it. `generation` is the
+    /// realm's, which its owner allocates, one for each realm it opens: each
+    /// token the host makes carries it, so a retired realm's late reply
+    /// names no request of the next.
+    pub fn new(grants: &str, bounds: Bounds, generation: u32) -> Result<Self, String> {
         exact_runner::grants::parse(grants).map_err(|e| exact_runner::grants::refusal(&e))?;
         Ok(Self {
             grants: grants.into(),
             bounds,
             now: 0,
             taken: 0,
+            generation,
             tokens: 0,
             held: BTreeMap::new(),
             runs: BTreeMap::new(),
@@ -215,6 +222,12 @@ impl ModuleHost {
     pub fn arrived(&mut self, now: i64, token: u64, outcome: Outcome) -> Result<(), String> {
         if self.retired {
             return Err(format!("request {token} was a retired realm's"));
+        }
+        if token >> 32 != u64::from(self.generation) {
+            let (theirs, ours) = (token >> 32, self.generation);
+            return Err(format!(
+                "request {token} is generation {theirs}'s, not this realm's ({ours})"
+            ));
         }
         match self.held.get(&token).cloned() {
             None => Err(format!("no request {token} is held")),
@@ -312,11 +325,15 @@ impl ModuleHost {
         self.ready.insert((time, self.taken), ready);
     }
 
-    /// A new token for `held`.
-    fn hold(&mut self, held: Held) -> u64 {
+    /// A new token for `held`: the realm's generation, then its number.
+    fn hold(&mut self, held: Held) -> Result<u64, String> {
+        if self.tokens == u64::from(u32::MAX) {
+            return Err("the realm has made all the requests it may".into());
+        }
         self.tokens += 1;
-        self.held.insert(self.tokens, held);
-        self.tokens
+        let token = u64::from(self.generation) << 32 | self.tokens;
+        self.held.insert(token, held);
+        Ok(token)
     }
 
     /// Hand the runner `request` under `token`, with the token's own

@@ -57,7 +57,7 @@ fn declared(drawn: &Drawn) -> Answer {
 
 /// `drawn` posted to the host as a module's `fetch` posts it.
 fn module(drawn: &Drawn) -> Answer {
-    let mut host = ModuleHost::new(GRANTS, Bounds::default()).unwrap();
+    let mut host = ModuleHost::new(GRANTS, Bounds::default(), 1).unwrap();
     let headers = drawn
         .header
         .map(|name| Value::list(vec![Value::str(name), Value::str("v")]));
@@ -196,7 +196,7 @@ fn every_drawn_request_is_answered_alike_by_a_declared_source_and_a_module() {
 /// A socket's URL is held to the same rule for userinfo.
 #[test]
 fn a_socket_with_userinfo_is_refused_in_the_rules_words() {
-    let mut host = ModuleHost::new(GRANTS, Bounds::default()).unwrap();
+    let mut host = ModuleHost::new(GRANTS, Bounds::default(), 1).unwrap();
     let args = |url: &str| vec![HostArg::Number(1.), HostArg::String(url.into())];
     host.post(
         RequestId(1),
@@ -215,7 +215,7 @@ fn a_socket_with_userinfo_is_refused_in_the_rules_words() {
 #[test]
 fn a_malformed_grant_set_admits_nothing() {
     let grants = format!("{GRANTS}\nnet.fetch not a grant");
-    let refused = ModuleHost::new(&grants, Bounds::default()).map(|_| ());
+    let refused = ModuleHost::new(&grants, Bounds::default(), 1).map(|_| ());
     assert_eq!(
         refused,
         Err(

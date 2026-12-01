@@ -125,7 +125,7 @@ impl ModuleHost {
         out.headers = headers;
         out.body = body;
         out.grants = Some(line);
-        let token = self.hold(Held::Fetch(request));
+        let token = self.hold(Held::Fetch(request))?;
         self.run(token, out);
         Ok(())
     }
@@ -184,7 +184,7 @@ impl ModuleHost {
             request,
             due,
             order,
-        });
+        })?;
         self.timers.insert(id, token);
         let out = Request::continuation(token).due(due.max(0) as u64);
         self.run(token, out);
@@ -226,7 +226,7 @@ impl ModuleHost {
             .to_owned();
         let mut out = Request::socket(&url);
         out.grants = Some(line);
-        let token = self.hold(Held::Socket(id));
+        let token = self.hold(Held::Socket(id))?;
         let socket = Socket {
             token,
             open: Some(request),
