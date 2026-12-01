@@ -82,6 +82,9 @@ impl Program {
                 &exact_js_bigint::BigIntTypedArrays,
             )
             .with_bigint_provider(&exact_js_bigint::BigInts)
+        } else if self.artifact.required_units & exact_js_vm_api::BuiltinUnit::BigInt as u32 != 0 {
+            Realm::new(Default::default(), Default::default())
+                .with_bigint_provider(&exact_js_bigint::BigInts)
         } else {
             Realm::new(Default::default(), Default::default())
         };

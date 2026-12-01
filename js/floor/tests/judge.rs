@@ -263,6 +263,42 @@ fn the_classes_that_differed_drawn() {
         // A typed array's iteration.
         "export function main(i){const u=new Uint8Array([i,i+1,i+2]);let s=0;for(const x of u)s+=x;\
          return s+[...u.keys()].length+[...u.entries()][1][1]}",
+        // Numeric operators convert records by ToNumeric, the left operand
+        // fully first.
+        "export function main(i){let log='';const a={valueOf(){log+='a';return i}};\
+         const b={valueOf(){log+='b';return 2}};let n=a*b+(a-b)+(a%b)+(b**a>0?1:0);\
+         let c={valueOf(){return i}};c++;n+=c-a;n+=-a+~b;return n*100+log.length}",
+        // Destructuring closes an iterator it leaves unfinished, not one
+        // whose step threw; a `return` that answers no record is a TypeError.
+        "export function main(i){let closed=0,n=0;const it={[Symbol.iterator](){return{\
+         next(){if(i%2)throw 1;return{done:false,value:i}},return(){closed++;return{}}}}};\
+         try{const [x]=it;n+=x}catch(e){n+=100}const it2={[Symbol.iterator](){return{\
+         next(){return{done:false,value:1}},return(){return 1}}}};\
+         try{const [y]=it2}catch(e){n+=e instanceof TypeError?1000:0}return n+closed*10}",
+        // A class constructor called throws; a private method is named by
+        // its private name; a generator function's generators take its
+        // prototype.
+        "export function main(i){class C{#m(){return i}get(){return this.#m.name}}\
+         let n=new C().get().length;try{C()}catch(e){n+=e instanceof TypeError?10:0}\
+         function* g(){yield i}n+=Object.getPrototypeOf(g())===g.prototype?100:0;\
+         return n+g().next().value*1000}",
+        // Tags of dates and wrappers; prototypes of primitives;
+        // Reflect's targets; a BigInt to JSON; error classes called.
+        "export function main(i){const t=x=>Object.prototype.toString.call(x).length;\
+         let n=t(new Date(0))+t(new Boolean(i%2))+t(new Number(i))+t(true);\
+         n+=Object.getPrototypeOf(i)===Number.prototype?100:0;\
+         try{Reflect.ownKeys(i)}catch(e){n+=e instanceof TypeError?1000:0}\
+         try{JSON.stringify(BigInt(i))}catch(e){n+=e instanceof TypeError?10000:0}\
+         n+=AggregateError.prototype.name.length*100000;\
+         n+=Object.getPrototypeOf(AggregateError.prototype)===Error.prototype?1:0;\
+         n+=typeof Object.prototype.valueOf.call(i)==='object'?2:0;\
+         const e=Error('m'+i);return n+e.message.length*1000000+(e instanceof Error?4:0)}",
+        // A view checks its buffer after converting its arguments.
+        "export function main(i){const b=new ArrayBuffer(8);const v=new DataView(b);let n=0;\
+         try{v.getInt8(8+i%2)}catch(e){n+=e instanceof RangeError?1:0}\
+         v.setInt16(0,i);n+=v.getInt16(0)*10;\
+         const at={valueOf(){b.transfer();return 0}};\
+         try{v.getInt8(at)}catch(e){n+=e instanceof TypeError?1000:0}return n}",
     ];
     for (k, source) in PROGRAMS.iter().enumerate() {
         let p = Program::new(source);

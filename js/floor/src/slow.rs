@@ -1296,15 +1296,18 @@ impl Vm {
         if kind_of(ptr(class)) == K_BOUND {
             return self.instance_of(v, *ptr(class).add(2));
         }
-        if let Some((holder, slot, _, _)) = self.find(class, self.has_instance_atom) {
-            // The realm's own handler, on the function prototype, is the
-            // ordinary walk; any other is called.
-            if holder != self.function_proto {
-                let out = self.call(*slot, class, &[v])?;
-                return Ok(self.truthy(out));
-            }
-        }
-        let proto = self.get(class, self.prototype_atom)?;
+        // Finding the handler and reading `prototype` may make a built-in
+        // member, and so collect: both operands are kept rooted and read
+        // again after each.
+        let at = self.scratch.len();
+        self.scratch.extend([v, class]);
+        let proto = self.instance_handler(at);
+        let v = self.scratch[at];
+        self.scratch.truncate(at);
+        let proto = match proto? {
+            Ok(proto) => proto,
+            Err(answer) => return Ok(answer),
+        };
         if !is_obj(v) {
             return Ok(false);
         }
@@ -1317,5 +1320,21 @@ impl Vm {
             o = self.proto_of(o);
         }
         Ok(false)
+    }
+    /// For `instanceof` with its operands at `scratch[at..at + 2]`: the
+    /// class's own handler's answer, or the `prototype` to walk to.
+    unsafe fn instance_handler(&mut self, at: usize) -> Run<Result<V, bool>> {
+        let class = self.scratch[at + 1];
+        if let Some((holder, slot, _, _)) = self.find(class, self.has_instance_atom) {
+            // The realm's own handler, on the function prototype, is the
+            // ordinary walk; any other is called.
+            if holder != self.function_proto {
+                let (v, class) = (self.scratch[at], self.scratch[at + 1]);
+                let out = self.call(*slot, class, &[v])?;
+                return Ok(Err(self.truthy(out)));
+            }
+        }
+        let class = self.scratch[at + 1];
+        Ok(Ok(self.get(class, self.prototype_atom)?))
     }
 }
