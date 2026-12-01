@@ -312,7 +312,7 @@ impl Vm {
         let errors: Vec<(u32, V)> = (0..r.word())
             .map(|_| (r.word() as u32, r.value()))
             .collect();
-        let mut members = std::collections::HashMap::new();
+        let mut members = HashMap::default();
         for _ in 0..r.word() {
             let k = r.word();
             let some = r.word() != 0;
@@ -333,7 +333,7 @@ impl Vm {
         let random_position = r.word();
         let regexps: Vec<(u8, Vec<u8>)> =
             (0..r.word()).map(|_| (r.word() as u8, r.bytes())).collect();
-        let mut regexp_index = std::collections::HashMap::new();
+        let mut regexp_index = HashMap::default();
         for _ in 0..r.word() {
             let (s, fl) = (r.bytes(), r.bytes());
             regexp_index.insert((s, fl), r.word() as usize);

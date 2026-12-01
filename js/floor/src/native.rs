@@ -4,7 +4,6 @@ use crate::heap::*;
 use crate::load::*;
 use crate::value::*;
 use exact_js_vm_api::bytecode::Op;
-use std::collections::HashMap;
 
 type Run<T> = Result<T, V>;
 
@@ -828,8 +827,8 @@ impl Vm {
             ctor_fix: std::ptr::null_mut(),
             gen_fix: std::ptr::null_mut(),
             shapes: vec![],
-            roots: HashMap::new(),
-            atoms: HashMap::new(),
+            roots: HashMap::default(),
+            atoms: HashMap::default(),
             atom_values: vec![],
             natives: NATIVES
                 .iter()
@@ -886,11 +885,11 @@ impl Vm {
             mem_checked: false,
             refused: false,
             left_out: String::new(),
-            members: HashMap::new(),
+            members: HashMap::default(),
             error_protos: vec![],
             jobs: vec![],
             regexps: vec![],
-            regexp_index: HashMap::new(),
+            regexp_index: HashMap::default(),
             raised: 0,
             budget_words: arena_words / 2 - crate::gc::SLACK,
             gc_mode: 0,

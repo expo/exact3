@@ -1,7 +1,73 @@
 //! The heap: one arena filled by a bump pointer, records of 64-bit words,
 //! shapes in a table beside it, and property access with its slow paths.
 use crate::value::*;
-use std::collections::HashMap;
+use std::hash::{BuildHasher, Hasher};
+
+/// The realm's tables hash their keys eight bytes at a time through one
+/// multiplication folded in half, from a seed drawn as each table is made:
+/// their keys are names, shapes and atoms, read many times a call.
+pub type HashMap<K, V> = std::collections::HashMap<K, V, Seeded>;
+#[derive(Clone)]
+pub struct Seeded(u64);
+impl Default for Seeded {
+    fn default() -> Self {
+        Seeded(std::collections::hash_map::RandomState::new().hash_one(0u8))
+    }
+}
+impl BuildHasher for Seeded {
+    type Hasher = Folded;
+    #[inline]
+    fn build_hasher(&self) -> Folded {
+        Folded(self.0)
+    }
+}
+pub struct Folded(u64);
+#[inline(always)]
+fn fold(x: u64) -> u64 {
+    let m = (x as u128).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    (m as u64) ^ (m >> 64) as u64
+}
+impl Hasher for Folded {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        let mut rest = bytes;
+        while rest.len() >= 8 {
+            h = fold(h ^ u64::from_le_bytes(rest[..8].try_into().unwrap()));
+            rest = &rest[8..];
+        }
+        if !rest.is_empty() {
+            let mut last = [0u8; 8];
+            last[..rest.len()].copy_from_slice(rest);
+            h = fold(h ^ u64::from_le_bytes(last));
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u8(&mut self, v: u8) {
+        self.0 = fold(self.0 ^ v as u64);
+    }
+    #[inline]
+    fn write_u16(&mut self, v: u16) {
+        self.0 = fold(self.0 ^ v as u64);
+    }
+    #[inline]
+    fn write_u32(&mut self, v: u32) {
+        self.0 = fold(self.0 ^ v as u64);
+    }
+    #[inline]
+    fn write_u64(&mut self, v: u64) {
+        self.0 = fold(self.0 ^ v);
+    }
+    #[inline]
+    fn write_usize(&mut self, v: usize) {
+        self.0 = fold(self.0 ^ v as u64);
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
 
 pub const K_OBJ: u8 = 0;
 pub const K_ARR: u8 = 1;
@@ -449,7 +515,7 @@ impl Vm {
                     t.insert(key, (count - 1, attrs));
                     t
                 } else {
-                    let mut t = HashMap::new();
+                    let mut t = HashMap::default();
                     let mut at = shape;
                     while self.shapes[at as usize].count > 0 {
                         let n = &self.shapes[at as usize];
