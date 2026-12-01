@@ -92,7 +92,7 @@ pub fn config() -> Config {
     core_config(&std::env::var("FLOOR_CORE").unwrap_or_default())
 }
 /// The dispatch cores this build has, the loop form first.
-pub const CORES: &[&str] = &["loop", "table", "asm"];
+pub const CORES: &[&str] = &["loop", "table", "asm", "fused", "asm+fused"];
 pub fn core_config(core: &str) -> Config {
     assert!(core.is_empty() || CORES.contains(&core), "no core {core}");
     Config {
@@ -100,7 +100,8 @@ pub fn core_config(core: &str) -> Config {
         mem: true,
         roots: 2,
         threaded: core != "loop" && !core.is_empty(),
-        asm: core == "asm",
+        asm: core.starts_with("asm"),
+        fuse: core.ends_with("fused"),
         ..Default::default()
     }
 }

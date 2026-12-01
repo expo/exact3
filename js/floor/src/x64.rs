@@ -29,7 +29,7 @@ use exact_js_vm_api::bytecode::Op;
 pub const CORE: u32 = FUEL_BLOCK | MEM | ASM;
 /// The table the handlers dispatch through, and the Rust handlers they fall
 /// back to.
-pub static TABLE: [Handler; OPS] = Table::<CORE>::TABLE;
+pub static TABLE: [Handler; HANDLERS] = Table::<CORE>::TABLE;
 pub static RUST: [Handler; OPS] = Table::<CORE>::RUST;
 
 /// Decodes the instruction at the program counter and jumps to its handler.

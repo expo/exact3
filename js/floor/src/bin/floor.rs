@@ -138,6 +138,10 @@ fn main() {
             ("roots", v) => config.roots = v.parse().unwrap(),
             ("count", _) => config.count = true,
             ("threaded", _) => config.threaded = true,
+            ("fuse", _) => {
+                config.threaded = true;
+                config.fuse = true;
+            }
             ("asm", _) => {
                 config.threaded = true;
                 config.asm = true;

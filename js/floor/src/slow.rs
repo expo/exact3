@@ -75,7 +75,7 @@ fn decode(op: u16) -> Option<Op> {
 
 unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
     let w = *pc;
-    let op = w as u16;
+    let op = first_of(w as u16);
     let (a, b, c) = (
         ((w >> 16) & 0xffff) as usize,
         ((w >> 32) & 0xffff) as usize,

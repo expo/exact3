@@ -774,7 +774,13 @@ pub unsafe fn run_loop<const C: u32>(vm: *mut Vm, start: *mut u64) {
     let mut fp = (*vm).fp;
     let mut fuel = (*vm).fuel;
     loop {
-        let op = *pc as u16;
+        // The loop form runs code with fused pairs only as the stepper,
+        // which takes a pair's first word as its first instruction.
+        let op = if C & STEP != 0 {
+            first_of(*pc as u16)
+        } else {
+            *pc as u16
+        };
         match step::<C, false>(op, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
             GO => {}
             SLOW => {
@@ -953,6 +959,87 @@ handler! {
     }
 }
 
+handler! {
+    /// Two adjacent instructions in one handler: the first's step, then the
+    /// second's on the word after it, then one dispatch. Each step is whole,
+    /// so a stop, a slow path or a call out of either leaves the program
+    /// counter at that instruction's own word; at the first's, the word is
+    /// the pair's and names its first half (`first_of`). Pairs are fused
+    /// under block fuel alone, so the other configurations hold no body.
+    pub unsafe fn fused<const C: u32, const A: u16, const B: u16>(
+        pc: *mut u64,
+        regs: *mut V,
+        fp: *mut Frame,
+        vm: *mut Vm,
+        fuel: i64,
+    ) {
+        if C & FUEL != FUEL_BLOCK || C & (COUNT | STEP) != 0 {
+            unreachable!("pairs are fused under block fuel alone");
+        }
+        let (mut pc, mut regs, mut fp, mut fuel) = (pc, regs, fp, fuel);
+        match step::<C, true>(A, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
+            GO => match step::<C, true>(B, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
+                GO => {
+                    let next = *Table::<C>::TABLE.as_ptr().add(*pc as u16 as usize);
+                    tail!(next(pc, regs, fp, vm, fuel))
+                }
+                SLOW => tail!(leave::<C>(pc, regs, fp, vm, fuel)),
+                COLD => {
+                    if Calls::<B>::SOME {
+                        tail!(cold::<C, B>(pc, regs, fp, vm, fuel))
+                    }
+                }
+                _ => stopped::<C>(regs, fp, vm, fuel),
+            },
+            SLOW => tail!(leave::<C>(pc, regs, fp, vm, fuel)),
+            COLD => {
+                if Calls::<A>::SOME {
+                    tail!(cold::<C, A>(pc, regs, fp, vm, fuel))
+                }
+            }
+            _ => stopped::<C>(regs, fp, vm, fuel),
+        }
+    }
+}
+#[inline(always)]
+unsafe fn stopped<const C: u32>(regs: *mut V, fp: *mut Frame, vm: *mut Vm, fuel: i64) {
+    if C & FUEL != 0 && (*vm).status == Status::Fuel {
+        (*vm).regs = regs;
+        (*vm).fp = fp;
+        (*vm).fuel = fuel;
+    }
+}
+macro_rules! pairs {
+    ($(($a:ident, $b:ident))*) => {
+        /// The adjacent pairs fused at load: the hottest on the two package
+        /// workloads and the kernels' loop ends, of those whose halves are
+        /// no quickened form and whose first half passes control on.
+        pub const FUSED: [(u16, u16); PAIRS] = [$((op!($a), op!($b))),*];
+        impl<const C: u32> Table<C> {
+            pub const PAIR: [Handler; PAIRS] = [$(fused::<C, { op!($a) }, { op!($b) }>),*];
+        }
+    };
+}
+pairs!((StrictEq, JumpIfFalse)(StrictEq, JumpIfTrue)(
+    LoadConst, StrictEq
+)(Move, Move)(Move, CallMethod)(LoadUndef, CallMethod)(
+    LoadUpvalue,
+    LoadCell
+)(LoadGlobal, LoadUndef)(LoadUndef, Return)(
+    TypeOf, LoadConst
+)(LoadUndef, Move)(LoadConst, LoadConst)(
+    LoadUpvalue, LoadUndef
+)(Lt, JumpIfTrue)(Add, Increment)(LoadGlobal, CheckBinding));
+const fn join(ops: [Handler; OPS], pairs: [Handler; PAIRS]) -> [Handler; HANDLERS] {
+    let mut t = [ops[0]; HANDLERS];
+    let mut i = 0;
+    while i < HANDLERS {
+        t[i] = if i < OPS { ops[i] } else { pairs[i - OPS] };
+        i += 1;
+    }
+    t
+}
+
 pub struct Table<const C: u32>;
 macro_rules! table {
     ($($n:literal)*) => {
@@ -962,7 +1049,7 @@ macro_rules! table {
             /// The table the handlers dispatch through: the Rust handlers,
             /// with the assembler core's in their places where the
             /// configuration asks for it and the build has one.
-            pub const TABLE: [Handler; OPS] = core_table::<C>(Self::RUST);
+            pub const TABLE: [Handler; HANDLERS] = join(core_table::<C>(Self::RUST), Self::PAIR);
         }
     };
 }

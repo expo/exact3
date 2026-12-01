@@ -47,6 +47,9 @@ pub struct Config {
     /// The table form with the machine's assembler core, where the build
     /// has one for the configuration; elsewhere the table form alone.
     pub asm: bool,
+    /// The table form on code whose hottest adjacent pairs are fused at
+    /// load.
+    pub fuse: bool,
 }
 
 type Runner = unsafe fn(*mut Vm, *mut u64);
@@ -74,6 +77,7 @@ impl Config {
         load::Options {
             keep_checks: matches!(self.fuel, 1 | 3) || self.count,
             block_fuel: self.fuel == 2,
+            fuse: self.fuse,
         }
     }
     /// Sets a realm to run under this configuration.
@@ -82,6 +86,14 @@ impl Config {
         assert!(
             !self.asm || self.threaded,
             "the assembler core is a table form"
+        );
+        assert!(
+            !self.fuse || self.threaded,
+            "fused pairs run in the table form"
+        );
+        assert!(
+            !self.fuse || self.fuel == 2,
+            "pairs are fused under block fuel alone"
         );
         vm.fast = runner(bits, self.threaded);
         vm.runner = vm.fast;

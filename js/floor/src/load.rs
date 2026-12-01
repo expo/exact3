@@ -26,6 +26,20 @@ pub const X_GET_MANY: u16 = 211;
 /// A store at a site of many shapes, through the same table.
 pub const X_SET_MANY: u16 = 212;
 pub const OPS: usize = 213;
+/// The adjacent pairs fused at load are numbered from `OPS` up, in the order
+/// of `interp::FUSED`; the dispatch table holds a handler for each.
+pub const PAIRS: usize = 16;
+pub const HANDLERS: usize = OPS + PAIRS;
+/// The instruction a first word's number names: a pair's number names its
+/// first half, whose operands the word still holds.
+#[inline(always)]
+pub fn first_of(op: u16) -> u16 {
+    if (op as usize) < OPS {
+        op
+    } else {
+        crate::interp::FUSED[op as usize - OPS].0
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 pub struct Options {
@@ -33,6 +47,9 @@ pub struct Options {
     pub keep_checks: bool,
     /// Charge fuel a block at a time.
     pub block_fuel: bool,
+    /// Number the first word of each adjacent pair in `interp::FUSED` as
+    /// the pair, for a table form whose handler runs both.
+    pub fuse: bool,
 }
 
 /// Whether `op` writes its first operand without reading it; any other
@@ -423,6 +440,33 @@ impl Vm {
                 }
             }
             assert_eq!(self.code.len(), starts[i] + plan.total);
+            if options.fuse {
+                self.fuse(code, plan, starts[i]);
+            }
+        }
+    }
+    /// Renumbers the first word of each adjacent pair the table has a
+    /// handler for. Nothing else changes: both instructions keep their
+    /// words and operands, so a jump to the second, a stop between the two,
+    /// the cost table, the handler ranges and the liveness maps are as they
+    /// were, and the pair is found again from the same artifact.
+    fn fuse(&mut self, code: &[Inst], plan: &Plan, start: usize) {
+        let mut n = 0;
+        while n + 1 < code.len() {
+            let (a, b) = (code[n].op, code[n + 1].op);
+            let adjacent =
+                plan.fuel_before[n + 1] == 0 && plan.word[n + 1] == plan.word[n] + words(a) as u32;
+            let pair = crate::interp::FUSED
+                .iter()
+                .position(|&p| p == (a as u16, b as u16));
+            match pair {
+                Some(k) if adjacent => {
+                    let at = start + plan.word[n] as usize;
+                    self.code[at] = (self.code[at] & !0xffff) | (OPS + k) as u64;
+                    n += 2;
+                }
+                _ => n += 1,
+            }
         }
     }
     fn emit(&mut self, w: &[u64], cost: u8, suffix: u16) {
