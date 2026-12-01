@@ -690,10 +690,60 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
         O_CALL_METHOD => {
             let f = r!(b!());
             let w1 = *(*pc).add(1);
-            if is_obj(f) && w1 & (1 << 31) != 0 {
+            // A function, not a class constructor (whose call throws on
+            // the slow path): kind and flag in one compare.
+            if is_obj(f)
+                && w1 & (1 << 31) == 0
+                && (*ptr(f) >> 32) as u16 & (0xff | (F_CLASS as u16) << 8) == K_FUN as u16
+            {
+                // A closure called with a receiver and arguments that are no
+                // window (the callee's register lies between them, as in
+                // every `o.m()`): they are copied above the caller's
+                // registers and the frame the slow path's call would push is
+                // pushed here, after the same checks.
+                let body = *ptr(f).add(FUN_BODY) as *const Body;
+                let own = *ptr((**fp).closure).add(FUN_BODY) as *const Body;
+                let count = ((w1 >> 16) & 0x7fff) as usize;
+                let n = (*body).nregs as usize;
+                let base = (*regs).add((*own).nregs as usize);
+                if !(*body).keep_args
+                    && !(*own).keep_args
+                    && (C & MEM == 0 || base.add(n + count + 1) <= (*vm).stack_limit)
+                    && *fp < (*vm).frames_limit
+                {
+                    let from = (*regs).add(w1 as u16 as usize);
+                    *base = r!(c!());
+                    let mut i = 0;
+                    while i < count {
+                        *base.add(1 + i) = *from.add(i);
+                        i += 1;
+                    }
+                    let fill = if C & CLEAR != 0 {
+                        n
+                    } else {
+                        (*body).fill as usize
+                    };
+                    let mut i = count + 1;
+                    while i < fill {
+                        *base.add(i) = UNDEF;
+                        i += 1;
+                    }
+                    let frame = (*fp).add(1);
+                    *frame = Frame {
+                        ret_pc: (*pc).add(2),
+                        regs: *regs,
+                        dst: (*regs).add(a!()),
+                        closure: f,
+                        argc: (count + 1) as u64,
+                    };
+                    *fp = frame;
+                    *regs = base;
+                    *pc = (*body).code;
+                    charge!((*body).entry_cost);
+                    return GO;
+                }
+            } else if is_obj(f) {
                 let p = ptr(f);
-                // A function, not a class constructor (whose call throws on
-                // the slow path): kind and flag in one compare.
                 if (*p >> 32) as u16 & (0xff | (F_CLASS as u16) << 8) == K_FUN as u16 {
                     let body = *p.add(FUN_BODY) as *const Body;
                     let argc = 1 + ((w1 >> 16) & 0x7fff) as usize;
