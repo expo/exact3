@@ -634,7 +634,7 @@ pub unsafe fn replace_for_json(vm: &mut Vm, value: V, replacer: V) -> Run<V> {
     let empty = vm.atom(b"");
     vm.add(vm.scratch[at + 1], empty, 0, value);
     let key = vm.intern(b"");
-    let out = walk(vm, at, at + 1, key, function, keep.as_deref());
+    let out = walk(vm, at, at + 1, key, function, keep.as_deref(), &mut vec![]);
     vm.scratch.truncate(at);
     out
 }
@@ -646,6 +646,7 @@ unsafe fn walk(
     key: V,
     function: bool,
     keep: Option<&[u32]>,
+    open: &mut Vec<usize>,
 ) -> Run<V> {
     let mut v = vm.get_elem(vm.scratch[holder], key)?;
     if is_obj(v) {
@@ -664,8 +665,18 @@ unsafe fn walk(
     if !is_obj(v) || !matches!(kind_of(ptr(v)), K_OBJ | K_ARR) {
         return Ok(v);
     }
+    // The records being written, by their places among the scratch roots:
+    // one met again is a cycle; past 4,096 levels the walk is left out,
+    // as it is the native stack's.
+    if open.iter().any(|&p| vm.scratch[p] == v) {
+        return Err(vm.type_error("JSON.stringify of a cyclic structure"));
+    }
+    if open.len() >= 4096 {
+        return Err(vm.leaves_out("JSON nested past 4,096 levels is left out"));
+    }
     let base = vm.scratch.len();
     vm.scratch.push(v);
+    open.push(base);
     let out = (|| -> Run<V> {
         vm.make_room(16)?;
         if is_kind(vm.scratch[base], K_ARR) {
@@ -674,9 +685,11 @@ unsafe fn walk(
             for i in 0..vm.array_len(vm.scratch[base]) {
                 vm.visit(1)?;
                 let k = vm.intern(i.to_string().as_bytes());
-                let x = walk(vm, at, base, k, function, None)?;
+                let x = walk(vm, at, base, k, function, None, open)?;
                 vm.scratch.push(x);
-                vm.make_room(16)?;
+                // A push that fills the copy's slots doubles them.
+                let grows = 2 * vm.array_len(vm.scratch[base + 1]) + 8;
+                vm.make_room(16 + grows)?;
                 let x = vm.scratch.pop().unwrap();
                 vm.array_push(vm.scratch[base + 1], x);
             }
@@ -701,7 +714,7 @@ unsafe fn walk(
                 continue;
             }
             let name = vm.atom_values[k as usize];
-            let x = walk(vm, at, base, name, function, keep)?;
+            let x = walk(vm, at, base, name, function, keep, open)?;
             if x == UNDEF || (is_obj(x) && matches!(kind_of(ptr(x)), K_FUN | K_NATIVE | K_BOUND)) {
                 continue;
             }
@@ -712,6 +725,7 @@ unsafe fn walk(
         }
         Ok(vm.scratch[base + 1])
     })();
+    open.pop();
     vm.scratch.truncate(base);
     out
 }

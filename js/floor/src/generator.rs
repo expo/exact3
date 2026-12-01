@@ -171,7 +171,7 @@ pub unsafe fn resume(
     let saved = *p.add(GEN_SAVED);
     let n = *ptr(saved).add(1) as usize;
     let base = vm.frame_top();
-    if base.add(n + 64) > vm.stack_limit {
+    if base.add(n + 64) > vm.stack_limit || vm.fp.add(2) > vm.frames_limit {
         return Err(vm.type_error("RangeError: the stack is full"));
     }
     std::ptr::copy_nonoverlapping(ptr(saved).add(2), base, n);

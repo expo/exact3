@@ -264,12 +264,19 @@ unsafe fn gather(vm: &mut Vm, this: V, args: *mut V, argc: usize, keep: bool) ->
     let (this, len) = receiver(vm, this, if keep { "filter" } else { "map" })?;
     callable(vm, arg(args, argc, 0), if keep { "filter" } else { "map" })?;
     let this = plain_species(vm, this)?;
+    if !keep && len > u32::MAX as usize {
+        return Err(vm.type_error("RangeError: an invalid array length"));
+    }
+    // `map` answers `len` elements; `filter` grows its answer as it keeps.
+    let cap = if keep { len.min(16) } else { len };
     let at = vm.scratch.len();
     vm.scratch.push(this);
-    let made = vm.make_room(16 + len);
-    let out = vm.new_array(len);
+    if let Err(e) = vm.make_room(16 + cap) {
+        vm.scratch.truncate(at);
+        return Err(e);
+    }
+    let out = vm.new_array(cap);
     vm.scratch.push(out);
-    made?;
     let r = each_on(
         vm,
         vm.scratch[at],
@@ -281,9 +288,24 @@ unsafe fn gather(vm: &mut Vm, this: V, args: *mut V, argc: usize, keep: bool) ->
         false,
         |vm, i, v, r| {
             let out = vm.scratch[at + 1];
+            // A push that fills the answer's slots doubles them: room for
+            // that first.
+            let grows = {
+                let e = *ptr(out).add(2);
+                let cap = if e == UNDEF {
+                    0
+                } else {
+                    *ptr(e).add(1) as usize
+                };
+                if vm.array_len(out) == cap {
+                    2 * cap + 8
+                } else {
+                    0
+                }
+            };
             vm.scratch.push(r);
             vm.scratch.push(v);
-            let room = vm.make_room(16);
+            let room = vm.make_room(16 + grows);
             let v = vm.scratch.pop().unwrap();
             let r = vm.scratch.pop().unwrap();
             room?;

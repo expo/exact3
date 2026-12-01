@@ -648,6 +648,12 @@ impl Vm {
     }
     pub unsafe fn make_room(&mut self, words: usize) -> Run<()> {
         self.visit(words as u64)?;
+        if words > self.arena_words / 2 {
+            // More than a half could hold: the limit, before a pointer
+            // past the arena is formed.
+            self.status = Status::Heap;
+            return Err(HOLE);
+        }
         self.reserved += words;
         if self.mem_checked && self.top.add(words) > self.limit {
             crate::gc::pressure(self, words)?;
@@ -780,6 +786,9 @@ impl Vm {
         }
         for i in n..fill.max(n).min(regs) {
             *base.add(i) = UNDEF;
+        }
+        if self.fp >= self.frames_limit {
+            return Err(self.type_error("RangeError: call stack depth"));
         }
         let frame = self.fp.add(1);
         *frame = Frame {
@@ -1297,8 +1306,21 @@ impl Vm {
                 if i < len {
                     *ptr(*ptr(o).add(2)).add(2 + i) = v;
                 } else {
+                    if i - len > 1 << 20 {
+                        // Holes the floor would store one by one.
+                        return Err(
+                            self.leaves_out("an element far past an array's length is left out")
+                        );
+                    }
                     self.scratch.push(o);
                     self.scratch.push(v);
+                    // The array's slots double as they fill: room for all
+                    // of them first.
+                    let room = self.make_room(2 * (i + 1) + 16);
+                    if let Err(e) = room {
+                        self.scratch.truncate(self.scratch.len() - 2);
+                        return Err(e);
+                    }
                     for _ in len..i {
                         self.visit(1)?;
                         let o = self.scratch[self.scratch.len() - 2];
@@ -1315,7 +1337,9 @@ impl Vm {
                 }
                 if o == self.array_proto || o == self.object_proto {
                     // An array's hole reads no element of its prototypes.
-                    return Err(self.leaves_out("an element on Array.prototype or Object.prototype is left out"));
+                    return Err(self.leaves_out(
+                        "an element on Array.prototype or Object.prototype is left out",
+                    ));
                 }
                 let atom = self.atom(i.to_string().as_bytes());
                 self.set_site(std::ptr::null_mut(), o, atom, v)

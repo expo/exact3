@@ -342,7 +342,10 @@ pub(crate) unsafe fn construct(
                 all.push(vm.array_get(extra, i));
             }
         }
-        all.extend_from_slice(std::slice::from_raw_parts(args.add(2), argc.saturating_sub(2)));
+        all.extend_from_slice(std::slice::from_raw_parts(
+            args.add(2),
+            argc.saturating_sub(2),
+        ));
         *dst = vm.construct_nested(&all)?;
         return Ok(ret);
     }
@@ -576,6 +579,9 @@ pub(crate) unsafe fn construct(
         return Ok(ret);
     }
     let base = vm.frame_top();
+    if vm.fp.add(2) > vm.frames_limit {
+        return Err(vm.type_error("RangeError: call stack depth"));
+    }
     *base = this;
     std::ptr::copy(args.add(2), base.add(1), n);
     let record = vm.fp.add(1);
@@ -777,7 +783,8 @@ impl Vm {
         let perm = alloc_words(perm_words);
         let stack_words = 1 << 20;
         let stack = alloc_words(stack_words);
-        let frames = alloc_words(5 << 16) as *mut Frame;
+        let frame_count = 1 << 16;
+        let frames = alloc_words(5 * frame_count) as *mut Frame;
         let mut vm = Box::new(Vm {
             regs: stack,
             fp: frames,
@@ -843,6 +850,7 @@ impl Vm {
             stack,
             stack_words,
             frames,
+            frames_limit: frames.add(frame_count - 16),
             mem_checked: false,
             refused: false,
             left_out: String::new(),

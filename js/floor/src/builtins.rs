@@ -218,6 +218,19 @@ fn quote(text: &[u8], out: &mut Vec<u8>) {
 /// Writes `v` as JSON and answers whether it has any. Plain records,
 /// arrays and primitives are taken; nothing here allocates.
 unsafe fn json(vm: &mut Vm, v: V, gap: &[u8], indent: &[u8], out: &mut Vec<u8>) -> Run<bool> {
+    json_in(vm, v, gap, indent, out, &mut vec![])
+}
+/// `json` with the records being written: one met again is a cycle, a
+/// TypeError; past 4,096 levels the nesting is left out, as the walk is
+/// the native stack's.
+unsafe fn json_in(
+    vm: &mut Vm,
+    v: V,
+    gap: &[u8],
+    indent: &[u8],
+    out: &mut Vec<u8>,
+    open: &mut Vec<V>,
+) -> Run<bool> {
     if !is_obj(v) {
         if is_str(v) && kind_of(ptr(v)) == K_STR {
             vm.visit(*ptr(v).add(1))?;
@@ -255,13 +268,20 @@ unsafe fn json(vm: &mut Vm, v: V, gap: &[u8], indent: &[u8], out: &mut Vec<u8>) 
     if kind > K_ARR || vm.find(v, to_json).is_some() {
         return Err(vm.leaves_out("JSON of a record that is not plain is left out"));
     }
+    if open.contains(&v) {
+        return Err(vm.type_error("JSON.stringify of a cyclic structure"));
+    }
+    if open.len() >= 4096 {
+        return Err(vm.leaves_out("JSON nested past 4,096 levels is left out"));
+    }
+    open.push(v);
     let inner = [indent, gap].concat();
     let mut parts: Vec<Vec<u8>> = vec![];
     if kind == K_ARR {
         for i in 0..vm.array_len(v) {
             vm.visit(1)?;
             let mut part = vec![];
-            if !json(vm, vm.array_get(v, i), gap, &inner, &mut part)? {
+            if !json_in(vm, vm.array_get(v, i), gap, &inner, &mut part, open)? {
                 part.extend(b"null");
             }
             parts.push(part);
@@ -282,11 +302,12 @@ unsafe fn json(vm: &mut Vm, v: V, gap: &[u8], indent: &[u8], out: &mut Vec<u8>) 
             if !gap.is_empty() {
                 part.push(b' ');
             }
-            if json(vm, *vm.slot(ptr(v), i as u32), gap, &inner, &mut part)? {
+            if json_in(vm, *vm.slot(ptr(v), i as u32), gap, &inner, &mut part, open)? {
                 parts.push(part);
             }
         }
     }
+    open.pop();
     let (open, close) = if kind == K_ARR {
         (b'[', b']')
     } else {

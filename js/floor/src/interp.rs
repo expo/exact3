@@ -691,7 +691,10 @@ pub unsafe fn step<const C: u32>(
                     } else {
                         (*body).fill as usize
                     };
-                    if !(*body).keep_args && (C & MEM == 0 || window.add(n) <= (*vm).stack_limit) {
+                    if !(*body).keep_args
+                        && (C & MEM == 0
+                            || (window.add(n) <= (*vm).stack_limit && *fp < (*vm).frames_limit))
+                    {
                         let mut i = argc;
                         while i < fill {
                             *window.add(i) = UNDEF;

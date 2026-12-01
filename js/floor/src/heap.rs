@@ -221,6 +221,8 @@ pub struct Vm {
     pub stack: *mut V,
     pub stack_words: usize,
     pub frames: *mut Frame,
+    /// The last frame a call may take: past it, a call is a RangeError.
+    pub frames_limit: *mut Frame,
     pub mem_checked: bool,
     pub refused: bool,
     /// What a run stopped for want of.
