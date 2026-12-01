@@ -1,6 +1,7 @@
 //! One arm for each row of the host's table (LLP 1189 §5.12 H3), and what
 //! each makes of the runner's outcome (H4).
-use super::{failed, Frame, Held, ModuleHost, Socket, Work};
+use super::{failed, Frame, Held, ModuleHost, Ready, Socket, Work};
+use super::{CLOSE_REASON_BYTES, STAGED_BYTES};
 use exact_js_vm_api::{Completion, HostArg, HostValue, RequestId, Shape, Value};
 use exact_request_rule as rule;
 use exact_runner::{Console, FailureKind, Outcome, Request, SocketOp, MAX_HOST_WORK_BYTES};
@@ -17,9 +18,9 @@ const OUTSIDE_SOCKET: &str = "outside the app's grants (net.websocket)";
 /// 3000 to 4999 (`SocketOp::Close`), and the adapter reports 1005 itself.
 const NO_STATUS: f64 = 1005.;
 
-fn text(args: &[HostArg], i: usize, what: &str) -> Result<String, String> {
+fn text<'a>(args: &'a [HostArg], i: usize, what: &str) -> Result<&'a str, String> {
     match args.get(i) {
-        Some(HostValue::String(s)) => Ok(s.clone()),
+        Some(HostValue::String(s)) => Ok(s),
         other => Err(format!("{what} is text, not {other:?}")),
     }
 }
@@ -39,52 +40,74 @@ fn identity(args: &[HostArg], what: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("{what} {n} is not an identity"))
 }
 
-/// A list of texts.
-fn texts(value: &Value, what: &str) -> Result<Vec<String>, String> {
-    let Value::List(items) = value else {
-        return Err(format!("{what} is a list"));
-    };
-    (items.iter())
-        .map(|item| (item.as_str().map(str::to_owned)).ok_or_else(|| format!("{what} holds text")))
-        .collect()
-}
-
-/// A list of name and value pairs.
-fn pairs(arg: Option<&HostArg>) -> Result<Vec<(String, String)>, String> {
+/// A list of name and value pairs, at most `count` of them and `bytes` of
+/// names and values together, each checked before it is copied.
+fn pairs(
+    arg: Option<&HostArg>,
+    count: usize,
+    bytes: usize,
+) -> Result<Vec<(String, String)>, String> {
     let Some(HostValue::Plan(Value::List(items), _)) = arg else {
         return Err("headers are a list of pairs".into());
     };
-    (items.iter())
-        .map(|pair| match &texts(pair, "a header")?[..] {
-            [name, value] => Ok((name.clone(), value.clone())),
-            _ => Err("a header is a name and a value".into()),
-        })
-        .collect()
+    if items.len() > count {
+        let n = items.len();
+        return Err(format!("a request's headers are {n}, over {count}"));
+    }
+    let (mut out, mut total) = (Vec::new(), 0);
+    for pair in items.iter() {
+        let Value::List(pair) = pair else {
+            return Err("a header is a name and a value".into());
+        };
+        let [name, value] = &pair[..] else {
+            return Err("a header is a name and a value".into());
+        };
+        let (Some(name), Some(value)) = (name.as_str(), value.as_str()) else {
+            return Err("a header holds text".into());
+        };
+        total += name.len() + value.len();
+        if total > bytes {
+            return Err(format!("a request's headers are over {bytes} bytes"));
+        }
+        out.push((name.to_owned(), value.to_owned()));
+    }
+    Ok(out)
 }
 
-/// `line` cut to at most `max` bytes, at a character boundary.
-fn cut(mut line: String, max: usize) -> String {
-    if line.len() > max {
-        let mut end = max;
-        while !line.is_char_boundary(end) {
-            end -= 1;
-        }
-        line.truncate(end);
+/// `text` pushed onto `line` as far as `max` bytes reach, cut at a
+/// character boundary; whether all of it fit.
+fn push_within(line: &mut String, text: &str, max: usize) -> bool {
+    let room = max.saturating_sub(line.len());
+    if text.len() <= room {
+        line.push_str(text);
+        return true;
     }
-    line
+    let mut end = room;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    line.push_str(&text[..end]);
+    false
 }
 
 impl ModuleHost {
     /// `ConsoleWrite`: the level and the formatted values, joined by spaces,
-    /// into the source's logs.
+    /// into the source's logs. The marked line is built only as far as its
+    /// bound, so no more of the values is copied.
     pub(super) fn console(&mut self, args: &[HostArg]) -> Result<HostValue, String> {
         let level = text(args, 0, "a console level")?;
-        let method = Console::named(&level).ok_or_else(|| format!("console has no {level}"))?;
-        let Some(HostValue::Plan(values, _)) = args.get(1) else {
+        let method = Console::named(level).ok_or_else(|| format!("console has no {level}"))?;
+        let Some(HostValue::Plan(Value::List(values), _)) = args.get(1) else {
             return Err("console writes a list of values".into());
         };
-        let line = cut(texts(values, "a console line")?.join(" "), self.bounds.line);
-        self.logs.push_back(method.mark(&line));
+        let (mut line, max) = (method.mark(""), self.bounds.line);
+        for (i, value) in values.iter().enumerate() {
+            let value = value.as_str().ok_or("a console line holds text")?;
+            if (i > 0 && !push_within(&mut line, " ", max)) || !push_within(&mut line, value, max) {
+                break;
+            }
+        }
+        self.logs.push_back(line);
         while self.logs.len() > self.bounds.lines {
             self.logs.pop_front();
         }
@@ -98,40 +121,42 @@ impl ModuleHost {
     pub(super) fn fetch(&mut self, request: RequestId, args: &[HostArg]) -> Result<(), String> {
         let method = text(args, 0, "a method")?;
         let url = text(args, 1, "a URL")?;
-        rule::origin(&url, &rule::FETCH)?;
-        rule::method(&method)?;
-        let headers = pairs(args.get(2))?;
+        rule::origin(url, &rule::FETCH)?;
+        rule::method(method)?;
+        let (count, bytes) = (self.bounds.headers, self.bounds.header_bytes);
+        let headers = pairs(args.get(2), count, bytes)?;
         for (name, value) in &headers {
             rule::header(name)?;
             rule::value(name, value)?;
         }
         let body = match args.get(3) {
-            Some(HostValue::String(s)) => s.as_bytes().to_vec(),
-            Some(HostValue::Null | HostValue::Undefined) | None => Vec::new(),
+            Some(HostValue::String(s)) => s.as_str(),
+            Some(HostValue::Null | HostValue::Undefined) | None => "",
             Some(other) => return Err(format!("a fetch's body is text, not {other:?}")),
         };
-        if !body.is_empty() {
-            rule::body(&method)?;
-        }
         if body.len() > MAX_HOST_WORK_BYTES {
             let (n, max) = (body.len(), MAX_HOST_WORK_BYTES);
             return Err(format!("a request body of {n} bytes is over {max} bytes"));
         }
-        let line = exact_runner::grants::admitting(&self.grants, None, &url)
+        if !body.is_empty() {
+            rule::body(method)?;
+        }
+        let line = exact_runner::grants::admitting(&self.grants, None, url)
             .ok_or(OUTSIDE_FETCH)?
             .to_owned();
-        let mut out = Request::get(&url);
-        out.method = method;
+        let mut out = Request::get(url);
+        out.method = method.to_owned();
         out.headers = headers;
-        out.body = body;
+        out.body = body.as_bytes().to_vec();
         out.grants = Some(line);
         let token = self.hold(Held::Fetch(request))?;
         self.run(token, out);
         Ok(())
     }
 
-    /// A fetch's outcome as its completion: a response bounded before its
-    /// body is copied, or the executor's failure.
+    /// A fetch's outcome as its completion: a response whose body and
+    /// headers are bounded, and its body UTF-8, before any of it is copied;
+    /// or the executor's failure.
     pub(super) fn reply(&self, outcome: Outcome) -> Completion {
         let response = match outcome {
             Outcome::Response(response) => response,
@@ -146,13 +171,30 @@ impl ModuleHost {
             let message = format!("a response body of {n} bytes is over {max} bytes");
             return failed(FailureKind::Refused, message);
         }
+        let (count, max) = (response.headers.len(), self.bounds.headers);
+        if count > max {
+            let message = format!("a response's headers are {count}, over {max}");
+            return failed(FailureKind::Refused, message);
+        }
+        let bytes: usize = (response.headers.iter())
+            .map(|(name, value)| name.len() + value.len())
+            .sum();
+        if bytes > self.bounds.header_bytes {
+            let max = self.bounds.header_bytes;
+            let message = format!("a response's headers are {bytes} bytes, over {max} bytes");
+            return failed(FailureKind::Refused, message);
+        }
+        let Ok(body) = String::from_utf8(response.body) else {
+            let message = "a response body is not UTF-8".to_owned();
+            return failed(FailureKind::Refused, message);
+        };
         let headers = (response.headers.iter())
             .map(|(name, value)| Value::list(vec![Value::str(name), Value::str(value)]))
             .collect();
         let value = Value::record(vec![
             Value::Number(response.status.into()),
             Value::list(headers),
-            Value::str(&String::from_utf8_lossy(&response.body)),
+            Value::str(&body),
         ]);
         let pairs = Shape::List(Box::new(Shape::List(Box::new(Shape::String))));
         let shape = Shape::Record(vec![
@@ -233,6 +275,8 @@ impl ModuleHost {
             close: None,
             receive: None,
             frames: VecDeque::new(),
+            holding: 0,
+            staged: 0,
         };
         self.sockets.insert(id, socket);
         self.run(token, out);
@@ -245,16 +289,26 @@ impl ModuleHost {
         Ok((id, socket.ok_or_else(|| format!("no socket {id}"))?))
     }
 
-    /// `SocketSend`: a text frame staged on the socket's stream; on a
-    /// stream that has ended it is dropped, as a browser drops it.
+    /// `SocketSend`: a text frame staged on the socket's stream, held to
+    /// the runner's limits before it is copied; on a stream that has ended
+    /// it is dropped, as a browser drops it.
     pub(super) fn send(&mut self, args: &[HostArg]) -> Result<HostValue, String> {
         let frame = text(args, 1, "a frame")?;
-        let (_, socket) = self.socket(args)?;
-        let token = socket.token;
-        if self.held.contains_key(&token) {
-            let op = SocketOp::Text(frame);
-            self.work.push(Work::Send { token, op });
+        let (n, max) = (frame.len(), self.bounds.frame);
+        if n > max {
+            return Err(format!("a frame of {n} bytes is over {max} bytes"));
         }
+        let token = self.socket(args)?.1.token;
+        if !self.held.contains_key(&token) {
+            return Ok(HostValue::Undefined);
+        }
+        let socket = self.socket(args)?.1;
+        if socket.staged + n > STAGED_BYTES {
+            return Err("QuotaExceededError: socket buffer exceeds 1 MiB".into());
+        }
+        socket.staged += n;
+        let op = SocketOp::Text(frame.to_owned());
+        self.work.push(Work::Send { token, op });
         Ok(HostValue::Undefined)
     }
 
@@ -263,7 +317,17 @@ impl ModuleHost {
     pub(super) fn close(&mut self, request: RequestId, args: &[HostArg]) -> Result<(), String> {
         let code = number(args, 1, "a close code")?;
         let reason = text(args, 2, "a close reason")?;
-        let code = if code == NO_STATUS { 1000 } else { code as u16 };
+        let code = match code {
+            NO_STATUS => 1000,
+            1000. => 1000,
+            n if (3000. ..=4999.).contains(&n) && n.fract() == 0. => n as u16,
+            _ => return Err("InvalidAccessError: invalid socket close code".into()),
+        };
+        if reason.len() > CLOSE_REASON_BYTES {
+            let why = "SyntaxError: socket close reason exceeds 123 UTF-8 bytes";
+            return Err(why.into());
+        }
+        let reason = reason.to_owned();
         let (id, socket) = self.socket(args)?;
         let (token, opening) = (socket.token, socket.open.is_some());
         if !self.held.contains_key(&token) {
@@ -306,7 +370,7 @@ impl ModuleHost {
                 return self.ended(now, id, Some((FailureKind::Refused, message)));
             }
         };
-        let max = self.bounds.frame;
+        let (max, queued) = (self.bounds.frame, self.bounds.queued);
         for message in messages {
             let Some(socket) = self.sockets.get_mut(&id) else {
                 return;
@@ -321,9 +385,14 @@ impl ModuleHost {
             let refusal = match &message.binary {
                 Some(_) => Some("a byte frame is not offered".to_owned()),
                 None if n > max => Some(format!("a frame of {n} bytes is over {max} bytes")),
+                // What a module does not take fails its socket at the bound.
+                None if socket.holding + n > queued => Some(format!(
+                    "QuotaExceededError: frames waiting on socket {id} exceed {queued} bytes"
+                )),
                 None => None,
             };
             let Some(refusal) = refusal else {
+                socket.holding += n;
                 socket.frames.push_back(Frame::Text(message.data));
                 continue;
             };
@@ -372,18 +441,30 @@ impl ModuleHost {
         let Some(socket) = self.sockets.get_mut(&id) else {
             return;
         };
-        let (Some(request), Some(frame)) = (socket.receive, socket.frames.front()) else {
+        let Some(request) = socket.receive else {
             return;
         };
-        let completion = match frame {
-            Frame::Text(frame) => Completion::Ok(HostValue::String(frame.clone())),
-            Frame::Refused(why) => failed(FailureKind::Refused, why.clone()),
-            Frame::End => Completion::Ok(HostValue::Null),
+        // The end stays for every receive after it.
+        let (completion, held) = match socket.frames.pop_front() {
+            None => return,
+            Some(Frame::Text(frame)) => {
+                let n = frame.len();
+                (Completion::Ok(HostValue::String(frame)), Some((id, n)))
+            }
+            Some(Frame::Refused(why)) => (failed(FailureKind::Refused, why), None),
+            Some(Frame::End) => {
+                socket.frames.push_front(Frame::End);
+                (Completion::Ok(HostValue::Null), None)
+            }
         };
-        if *frame != Frame::End {
-            socket.frames.pop_front();
-        }
         socket.receive = None;
-        self.complete(now, request, completion);
+        self.taken += 1;
+        let ready = Ready {
+            request,
+            completion,
+            timer: None,
+            frame: held,
+        };
+        self.ready.insert((now, self.taken), ready);
     }
 }

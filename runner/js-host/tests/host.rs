@@ -189,8 +189,9 @@ fn every_reply_is_bounded_before_it_enters_the_heap() {
     let bounds = Bounds {
         body: 8,
         frame: 4,
-        line: 6,
+        line: 20,
         lines: 2,
+        ..Bounds::default()
     };
     let fetching =
         module(r#"const r = await fetch("https://api.test/items"); return await r.text();"#);
@@ -534,4 +535,202 @@ fn a_retired_realms_late_reply_settles_nothing_in_the_next_realm() {
         .arrived(0, own, response(200, &[], "next"))
         .unwrap();
     assert_eq!(drive_on(&mut next), "next");
+}
+
+/// `module(body)` with one fetch answered by `reply`: its answer.
+fn fetched(body: &str, bounds: Bounds, reply: Outcome) -> String {
+    let mut turns = start(
+        &compile(&module(body)),
+        &app_grants(),
+        bounds,
+        Limits::default(),
+    );
+    let (_, work) = drive(&mut turns);
+    turns.host.arrived(0, token_of(&work), reply).unwrap();
+    drive_on(&mut turns)
+}
+
+const TEXT: &str = r#"const r = await fetch("https://api.test/items"); return await r.text();"#;
+
+#[test]
+fn a_body_that_is_not_utf8_is_refused_whole() {
+    let bounds = Bounds {
+        body: 8,
+        ..Bounds::default()
+    };
+    let reply = Outcome::Response(exact_runner::Response {
+        status: 200,
+        headers: vec![],
+        body: vec![0xff; 8],
+    });
+    let answer = fetched(TEXT, bounds, reply);
+    assert_eq!(answer, "threw Refused: a response body is not UTF-8");
+}
+
+#[test]
+fn response_headers_are_bounded_by_count_and_by_bytes() {
+    let many: Vec<(String, String)> = (0..300).map(|i| (format!("x-{i}"), "v".into())).collect();
+    let long = vec![("x-long".to_owned(), "v".repeat(70 << 10))];
+    for headers in [many, long] {
+        let reply = Outcome::Response(exact_runner::Response {
+            status: 200,
+            headers,
+            body: Vec::new(),
+        });
+        let answer = fetched(TEXT, Bounds::default(), reply);
+        assert!(
+            answer.starts_with("threw Refused: a response's headers"),
+            "{answer}"
+        );
+    }
+}
+
+#[test]
+fn frames_waiting_between_turns_are_bounded_and_the_socket_fails_by_name() {
+    let program = module(
+        r#"return await new Promise(resolve => {
+            let n = 0;
+            const socket = new WebSocket("wss://feed.test/live");
+            socket.onmessage = () => { if (++n === 5) resolve("5 frames"); };
+            socket.onerror = event => resolve(n + " frames, " + event.message);
+        });"#,
+    );
+    let mut turns = start(
+        &compile(&program),
+        &app_grants(),
+        Bounds::default(),
+        Limits::default(),
+    );
+    let (_, work) = drive(&mut turns);
+    let token = token_of(&work);
+    turns.host.arrived(0, token, message("open", "")).unwrap();
+    let frame = "x".repeat(exact_runner::request::MODULE_FRAME_BYTES);
+    for _ in 0..5 {
+        turns.host.arrived(0, token, message("", &frame)).unwrap();
+    }
+    assert_eq!(
+        drive_on(&mut turns),
+        "4 frames, Refused: QuotaExceededError: frames waiting on socket 1 exceed 4194304 bytes"
+    );
+    assert_eq!(turns.host.take_work(), [Work::Cancel { token }]);
+}
+
+#[test]
+fn a_console_line_is_held_to_its_bound_with_its_mark() {
+    let bounds = Bounds {
+        line: 16,
+        ..Bounds::default()
+    };
+    let logging = module(r#"console.log("x".repeat(16), "y"); return "logged";"#);
+    let mut turns = start(&compile(&logging), &app_grants(), bounds, Limits::default());
+    drive(&mut turns);
+    assert_eq!(turns.host.take_logs(), ["console.log: xxx"]);
+}
+
+/// A host for `app_grants()` with socket 1 open.
+fn open_socket() -> (ModuleHost, u64) {
+    let mut host = host_in(1);
+    let args = vec![
+        HostArg::Number(1.),
+        HostArg::String("wss://feed.test/live".into()),
+    ];
+    host.post(RequestId(1), Operation::SocketOpen as u32, args);
+    let token = token_of(&host.take_work());
+    host.arrived(0, token, message("open", "")).unwrap();
+    assert!(host.next().is_some());
+    (host, token)
+}
+
+fn close_args(code: f64, reason: &str) -> Vec<HostArg> {
+    vec![
+        HostArg::Number(1.),
+        HostArg::Number(code),
+        HostArg::String(reason.into()),
+    ]
+}
+
+#[test]
+fn an_outgoing_frame_and_close_are_held_to_the_runners_limits_before_work_is_made() {
+    let (mut host, _) = open_socket();
+    let frame = |n: usize| vec![HostArg::Number(1.), HostArg::String("x".repeat(n))];
+    let max = exact_runner::request::MODULE_FRAME_BYTES;
+    let send = host.call_sync(Operation::SocketSend as u32, frame(max + 1));
+    assert_eq!(
+        send,
+        Err(format!("a frame of {} bytes is over {max} bytes", max + 1))
+    );
+    let half = host.call_sync(Operation::SocketSend as u32, frame(max / 2 + 1));
+    assert!(half.is_ok());
+    let over = host.call_sync(Operation::SocketSend as u32, frame(max / 2 + 1));
+    assert_eq!(
+        over,
+        Err("QuotaExceededError: socket buffer exceeds 1 MiB".into())
+    );
+    assert_eq!(
+        host.take_work().len(),
+        1,
+        "only the frame within the bounds"
+    );
+    for (code, reason, why) in [
+        (
+            1000.,
+            "x".repeat(124),
+            "SyntaxError: socket close reason exceeds 123 UTF-8 bytes",
+        ),
+        (
+            1001.,
+            String::new(),
+            "InvalidAccessError: invalid socket close code",
+        ),
+    ] {
+        host.post(
+            RequestId(2),
+            Operation::SocketClose as u32,
+            close_args(code, &reason),
+        );
+        assert!(host.take_work().is_empty(), "{why}");
+        let Some((_, _, Completion::Err { message, .. })) = host.next() else {
+            panic!("{why}: not refused")
+        };
+        assert_eq!(message, why);
+    }
+}
+
+#[test]
+fn a_realms_outstanding_requests_timers_and_sockets_are_bounded() {
+    let mut host = host_in(1);
+    for id in 1..=1025 {
+        let args = vec![HostArg::Number(id as f64), HostArg::Number(1e6)];
+        host.post(RequestId(id), Operation::TimerSchedule as u32, args);
+    }
+    assert_eq!(host.take_work().len(), 1024);
+    let Some((_, request, Completion::Err { message, .. })) = host.next() else {
+        panic!("the 1025th timer was not refused")
+    };
+    assert_eq!(request, RequestId(1025));
+    assert_eq!(
+        message,
+        "a realm holds at most 1024 requests, timers and sockets with the runner"
+    );
+}
+
+#[test]
+fn a_bound_may_narrow_the_stated_one_never_widen_it() {
+    let stated = Bounds::default();
+    for wider in [
+        Bounds {
+            body: stated.body + 1,
+            ..stated
+        },
+        Bounds {
+            lines: stated.lines + 1,
+            ..stated
+        },
+        Bounds {
+            held: stated.held + 1,
+            ..stated
+        },
+    ] {
+        assert!(ModuleHost::new("", wider, 1).is_err(), "{wider:?}");
+    }
 }

@@ -40,18 +40,49 @@ pub enum Work {
     Cancel { token: u64 },
 }
 
-/// What a reply may copy into the heap, and how much of the `console` the
-/// host holds between takes (H4).
+/// The most response headers a reply may bring, or request headers a fetch
+/// may send.
+pub const HEADERS: usize = 256;
+
+/// The most bytes of names and values those headers may have together.
+pub const HEADER_BYTES: usize = 64 << 10;
+
+/// The most bytes of text frames the host holds for one socket between the
+/// turns that take them: four of the largest frame.
+pub const QUEUED_BYTES: usize = 4 * MODULE_FRAME_BYTES;
+
+/// The most requests, timers and sockets a realm holds with the runner.
+pub const HELD: usize = 1024;
+
+/// The most bytes a module stages on one socket between takes: the 1 MiB
+/// socket buffer the runner allows a call (`runner/src/store/socket.rs`).
+pub const STAGED_BYTES: usize = 1 << 20;
+
+/// The longest close reason, in UTF-8 bytes, as a browser and the runner
+/// take one.
+pub const CLOSE_REASON_BYTES: usize = 123;
+
+/// What the host copies into the heap or holds for a realm, each checked
+/// before anything of that size is allocated (H4). A host may narrow them,
+/// never widen them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bounds {
     /// A fetch's response body, in bytes.
     pub body: usize,
-    /// A socket's text frame, in bytes.
+    /// A socket's text frame, in or out, in bytes.
     pub frame: usize,
-    /// A `console` line, in bytes.
+    /// A `console` line with its mark, in bytes.
     pub line: usize,
     /// `console` lines held between takes.
     pub lines: usize,
+    /// A response's or request's headers.
+    pub headers: usize,
+    /// Their names' and values' bytes together.
+    pub header_bytes: usize,
+    /// The bytes of frames held for one socket between turns.
+    pub queued: usize,
+    /// The requests, timers and sockets held with the runner.
+    pub held: usize,
 }
 
 impl Default for Bounds {
@@ -61,7 +92,28 @@ impl Default for Bounds {
             frame: MODULE_FRAME_BYTES,
             line: MODULE_LINE_BYTES,
             lines: JOURNAL_RING,
+            headers: HEADERS,
+            header_bytes: HEADER_BYTES,
+            queued: QUEUED_BYTES,
+            held: HELD,
         }
+    }
+}
+
+impl Bounds {
+    /// Whether every bound is at most the stated one.
+    fn within(&self, stated: &Bounds) -> bool {
+        let pairs = [
+            (self.body, stated.body),
+            (self.frame, stated.frame),
+            (self.line, stated.line),
+            (self.lines, stated.lines),
+            (self.headers, stated.headers),
+            (self.header_bytes, stated.header_bytes),
+            (self.queued, stated.queued),
+            (self.held, stated.held),
+        ];
+        pairs.iter().all(|(bound, stated)| bound <= stated)
     }
 }
 
@@ -115,6 +167,9 @@ struct Ready {
     completion: Completion,
     /// The timer it fires, which `clearTimeout` may still cancel.
     timer: Option<u64>,
+    /// The socket whose frame it carries, and the frame's bytes, which the
+    /// host holds for that socket until it is delivered.
+    frame: Option<(u64, usize)>,
 }
 
 /// What a socket's stream brought that no receive has taken yet.
@@ -134,6 +189,10 @@ struct Socket {
     close: Option<RequestId>,
     receive: Option<RequestId>,
     frames: VecDeque<Frame>,
+    /// The bytes of its text frames the host holds: waiting, or ready.
+    holding: usize,
+    /// The bytes staged on it since the last take of the work.
+    staged: usize,
 }
 
 /// A request's own generation with the runner ([`Request::module`]): one a
@@ -181,6 +240,9 @@ impl ModuleHost {
     /// names no request of the next.
     pub fn new(grants: &str, bounds: Bounds, generation: u32) -> Result<Self, String> {
         exact_runner::grants::parse(grants).map_err(|e| exact_runner::grants::refusal(&e))?;
+        if !bounds.within(&Bounds::default()) {
+            return Err(format!("{bounds:?} passes the stated bounds"));
+        }
         Ok(Self {
             grants: grants.into(),
             bounds,
@@ -208,6 +270,9 @@ impl ModuleHost {
 
     /// The work made since the last take, in order.
     pub fn take_work(&mut self) -> Vec<Work> {
+        for socket in self.sockets.values_mut() {
+            socket.staged = 0;
+        }
         std::mem::take(&mut self.work)
     }
 
@@ -253,6 +318,7 @@ impl ModuleHost {
                     request,
                     completion,
                     timer: Some(id),
+                    frame: None,
                 };
                 self.ready.insert((due, order), ready);
                 Ok(())
@@ -269,6 +335,11 @@ impl ModuleHost {
     /// order the host took it.
     pub fn next(&mut self) -> Option<(i64, RequestId, Completion)> {
         let ((time, _), ready) = self.ready.pop_first()?;
+        if let Some((id, n)) = ready.frame {
+            if let Some(socket) = self.sockets.get_mut(&id) {
+                socket.holding -= n;
+            }
+        }
         Some((time, ready.request, ready.completion))
     }
 
@@ -321,6 +392,7 @@ impl ModuleHost {
             request,
             completion,
             timer: None,
+            frame: None,
         };
         self.ready.insert((time, self.taken), ready);
     }
@@ -329,6 +401,12 @@ impl ModuleHost {
     fn hold(&mut self, held: Held) -> Result<u64, String> {
         if self.tokens == u64::from(u32::MAX) {
             return Err("the realm has made all the requests it may".into());
+        }
+        if self.held.len() >= self.bounds.held {
+            let max = self.bounds.held;
+            return Err(format!(
+                "a realm holds at most {max} requests, timers and sockets with the runner"
+            ));
         }
         self.tokens += 1;
         let token = u64::from(self.generation) << 32 | self.tokens;
