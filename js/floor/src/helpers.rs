@@ -1,0 +1,521 @@
+//! Built-ins and compiler helpers of the third tranche: bound functions,
+//! symbols, `for-in` keys, the rest of an iterator, member names, class
+//! initializers, `Object.prototype.toString` and code points.
+use crate::heap::*;
+use crate::value::*;
+
+type Run<T> = Result<T, V>;
+
+unsafe fn arg(args: *mut V, argc: usize, i: usize) -> V {
+    if i < argc {
+        *args.add(i)
+    } else {
+        UNDEF
+    }
+}
+
+/// `f.bind(receiver, ...arguments)`.
+pub unsafe fn bind(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    if !is_obj(this) || !matches!(kind_of(ptr(this)), K_FUN | K_NATIVE | K_BOUND) {
+        return Err(vm.type_error("bind of a value that is not a function"));
+    }
+    let at = vm.scratch.len();
+    vm.scratch.push(this);
+    vm.make_room(16 + argc)?;
+    let extra = if argc > 1 {
+        let items = std::slice::from_raw_parts(args.add(1), argc - 1).to_vec();
+        vm.array_from(&items)
+    } else {
+        UNDEF
+    };
+    vm.scratch.push(extra);
+    let target = vm.scratch[at];
+    let proto = vm.proto_of(target);
+    let shape = vm.root_shape(proto, K_BOUND, 0);
+    let p = vm.alloc(5);
+    *p = header(shape, K_BOUND, 0, 0);
+    *p.add(1) = UNDEF;
+    *p.add(2) = vm.scratch[at];
+    *p.add(3) = arg(args, argc, 0);
+    *p.add(4) = vm.scratch[at + 1];
+    vm.scratch.truncate(at);
+    Ok(obj(p))
+}
+
+impl Vm {
+    /// A symbol in the permanent area under a fresh atom.
+    unsafe fn perm_symbol(&mut self, description: V) -> V {
+        let atom = self.atom_values.len() as u32;
+        let p = self.perm_top;
+        self.perm_top = p.add(2);
+        *p = header(atom + 1, K_SYM, 0, 0);
+        *p.add(1) = description;
+        self.atom_values.push(strv(p));
+        strv(p)
+    }
+}
+
+/// `Symbol(description)`.
+pub unsafe fn symbol(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let d = arg(args, argc, 0);
+    let description = if d == UNDEF {
+        UNDEF
+    } else {
+        let text = vm.to_text(d)?;
+        vm.intern(&text)
+    };
+    Ok(vm.perm_symbol(description))
+}
+
+/// `Symbol.for(key)`: one symbol a key, for the realm's life.
+pub unsafe fn symbol_for(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let text = vm.to_text(arg(args, argc, 0))?;
+    let key = vm.intern(&text);
+    let atom = vm.atom_of(key);
+    if let Some(&Some(v)) = vm.members.get(&(u32::MAX - 2, atom)) {
+        return Ok(v);
+    }
+    let s = vm.perm_symbol(key);
+    vm.members.insert((u32::MAX - 2, atom), Some(s));
+    Ok(s)
+}
+
+/// `\0forIn(source)`: the enumerable string keys of the value and its
+/// prototypes, each once, as an array the loop steps natively.
+pub unsafe fn for_in(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let source = arg(args, argc, 0);
+    let mut keys: Vec<V> = vec![];
+    let mut seen = std::collections::HashSet::new();
+    if is_str(source) && kind_of(ptr(source)) == K_STR {
+        let n = String::from_utf8_lossy(vm.bytes(source))
+            .encode_utf16()
+            .count();
+        for i in 0..n {
+            let k = vm.intern(i.to_string().as_bytes());
+            keys.push(k);
+        }
+    } else if is_obj(source) {
+        let mut o = source;
+        while is_obj(o) {
+            let kind = kind_of(ptr(o));
+            if kind == K_ARR {
+                for i in 0..vm.array_len(o) {
+                    if vm.array_get(o, i) != HOLE {
+                        let k = vm.intern(i.to_string().as_bytes());
+                        if seen.insert(vm.atom_of(k)) {
+                            keys.push(k);
+                        }
+                    }
+                }
+            } else if !matches!(kind, K_OBJ | K_FUN | K_NATIVE | K_GEN | K_BOUND) {
+                return Err(vm.leaves_out("for-in over a record that is not plain is left out"));
+            }
+            for (k, attrs) in vm.keys(*ptr(o) as u32) {
+                let name = vm.atom_values[k as usize];
+                if !(is_str(name) && kind_of(ptr(name)) == K_STR)
+                    || vm.bytes(name).first() == Some(&0)
+                {
+                    continue;
+                }
+                // A shadowing property hides an inherited one either way.
+                if seen.insert(k) && attrs & A_HIDDEN == 0 {
+                    keys.push(name);
+                }
+            }
+            o = vm.proto_of(o);
+        }
+    }
+    vm.make_room(16 + keys.len())?;
+    Ok(vm.array_from(&keys))
+}
+
+/// `\0iteratorRest(record)`: what remains of an iterator, as an array.
+pub unsafe fn iterator_rest(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let record = arg(args, argc, 0);
+    let p = ptr(record);
+    let iterator = *p.add(2);
+    vm.make_room(16)?;
+    let out = vm.new_array(0);
+    let at = vm.scratch.len();
+    vm.scratch.push(out);
+    let mut result = Ok(());
+    if *ptr(*args).add(4) != TRUE {
+        if is_kind(iterator, K_ARR) {
+            let p = ptr(*args);
+            let from = as_int(*p.add(3)) as usize;
+            let n = vm.array_len(*p.add(2));
+            vm.make_room(16 + n)?;
+            for i in from..n {
+                let p = ptr(*args);
+                let v = vm.array_get(*p.add(2), i);
+                vm.array_push(vm.scratch[at], if v == HOLE { UNDEF } else { v });
+            }
+            let p = ptr(*args);
+            *p.add(3) = int(n as i32);
+            *p.add(4) = TRUE;
+        } else {
+            loop {
+                let p = ptr(*args);
+                let out = match vm.call(*p.add(3), *p.add(2), &[]) {
+                    Ok(o) => o,
+                    Err(e) => {
+                        result = Err(e);
+                        break;
+                    }
+                };
+                if !is_obj(out) {
+                    result = Err(vm.type_error("an iterator result that is not an object"));
+                    break;
+                }
+                vm.scratch.push(out);
+                let done = vm.get(out, vm.done_atom);
+                let done = match done {
+                    Ok(d) => vm.truthy(d),
+                    Err(e) => {
+                        result = Err(e);
+                        break;
+                    }
+                };
+                let out = vm.scratch.pop().unwrap();
+                if done {
+                    *ptr(*args).add(4) = TRUE;
+                    break;
+                }
+                match vm.get(out, vm.value_atom) {
+                    Ok(v) => {
+                        vm.scratch.push(v);
+                        if let Err(e) = vm.make_room(16) {
+                            result = Err(e);
+                            break;
+                        }
+                        let v = vm.scratch.pop().unwrap();
+                        vm.array_push(vm.scratch[at], v);
+                    }
+                    Err(e) => {
+                        result = Err(e);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let out = vm.scratch[at];
+    vm.scratch.truncate(at);
+    result.map(|_| out)
+}
+
+/// `\0memberName(function, key, kind)`: a method's name, `get ` or `set `
+/// before an accessor's.
+pub unsafe fn member_name(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let (f, key, kind) = (arg(args, argc, 0), arg(args, argc, 1), arg(args, argc, 2));
+    if !is_kind(f, K_FUN) {
+        return Ok(f);
+    }
+    let mut text = match kind {
+        k if k == int(1) => b"get ".to_vec(),
+        k if k == int(2) => b"set ".to_vec(),
+        _ => vec![],
+    };
+    if is_str(key) && kind_of(ptr(key)) == K_SYM {
+        let d = *ptr(key).add(1);
+        if is_str(d) {
+            text.push(b'[');
+            text.extend_from_slice(vm.bytes(d));
+            text.push(b']');
+        }
+    } else {
+        text.extend(vm.to_text(key)?);
+    }
+    let name = vm.intern(&text);
+    *ptr(arg(args, argc, 0)).add(FUN_NAME) = name;
+    Ok(arg(args, argc, 0))
+}
+
+/// `\0classInitializer(class, fields)`: the function each construction
+/// runs to define the instance's fields.
+pub unsafe fn class_initializer(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let class = arg(args, argc, 0);
+    if !is_kind(class, K_FUN) {
+        return Err(vm.leaves_out("fields of a class that is not a closure are left out"));
+    }
+    vm.make_room(64)?;
+    let (class, f) = (arg(args, argc, 0), arg(args, argc, 1));
+    vm.define(class, vm.init_atom, A_HIDDEN, f);
+    Ok(class)
+}
+
+/// `Object.prototype.toString`, for a receiver with no `Symbol.toStringTag`.
+pub unsafe fn object_to_string(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    let tag: &[u8] = if this == UNDEF {
+        b"Undefined"
+    } else if this == NULL {
+        b"Null"
+    } else if is_num(this) {
+        b"Number"
+    } else if this >> 48 == T_BOOL >> 48 {
+        b"Boolean"
+    } else if is_str(this) && kind_of(ptr(this)) == K_STR {
+        b"String"
+    } else if !is_obj(this) {
+        return Err(vm.leaves_out("the text of a symbol's record is left out"));
+    } else {
+        let tag_atom = vm.atom(b"\0Symbol.toStringTag");
+        if vm.find(this, tag_atom).is_some() {
+            return Err(vm.leaves_out("a toStringTag is left out"));
+        }
+        match kind_of(ptr(this)) {
+            K_ARR => b"Array",
+            K_FUN | K_NATIVE | K_BOUND => b"Function",
+            K_OBJ => {
+                let error = vm.error_proto(b"Error");
+                let mut o = vm.proto_of(this);
+                let mut is_error = false;
+                while is_obj(o) {
+                    is_error |= o == error;
+                    o = vm.proto_of(o);
+                }
+                if is_error {
+                    b"Error"
+                } else {
+                    b"Object"
+                }
+            }
+            _ => b"Object",
+        }
+    };
+    let mut text = b"[object ".to_vec();
+    text.extend_from_slice(tag);
+    text.push(b']');
+    Ok(vm.intern(&text))
+}
+
+/// `String.fromCharCode` and `String.fromCodePoint`: text the floor's
+/// strings hold, refusing a lone surrogate they cannot.
+pub unsafe fn from_code_point(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let mut units = vec![];
+    for i in 0..argc {
+        let n = vm.to_number(*args.add(i))?;
+        if n.fract() != 0. || !(0. ..=1114111.).contains(&n) {
+            return Err(vm.type_error("RangeError: an invalid code point"));
+        }
+        let c = n as u32;
+        if c >= 0x10000 {
+            let c = c - 0x10000;
+            units.push(0xd800 + (c >> 10) as u16);
+            units.push(0xdc00 + (c & 0x3ff) as u16);
+        } else {
+            units.push(c as u16);
+        }
+    }
+    from_units(vm, &units)
+}
+pub unsafe fn from_char_code(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let mut units = vec![];
+    for i in 0..argc {
+        units.push(vm.to_int32(*args.add(i))? as u16);
+    }
+    from_units(vm, &units)
+}
+unsafe fn from_units(vm: &mut Vm, units: &[u16]) -> Run<V> {
+    let Ok(text) = String::from_utf16(units) else {
+        return Err(vm.leaves_out("a lone surrogate in a string is left out"));
+    };
+    vm.make_room(4 + text.len() / 8)?;
+    Ok(vm.new_string(text.as_bytes()))
+}
+
+/// `ArrayHole`: an elision in an array literal.
+pub unsafe fn array_hole(vm: &mut Vm, a: usize) -> Run<()> {
+    vm.make_room(16)?;
+    let arr = *vm.regs.add(a);
+    if !is_kind(arr, K_ARR) {
+        return Err(vm.type_error("an elision in a value that is not an array"));
+    }
+    vm.array_push(arr, HOLE);
+    Ok(())
+}
+
+/// `Object.prototype.propertyIsEnumerable(key)`.
+pub unsafe fn property_is_enumerable(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let key = arg(args, argc, 0);
+    if !is_obj(this) {
+        return Err(vm.leaves_out("propertyIsEnumerable of a primitive is left out"));
+    }
+    if is_kind(this, K_ARR) {
+        if let Ok(i) = vm.key(key)? {
+            return Ok(boolean(
+                i < vm.array_len(this) && vm.array_get(this, i) != HOLE,
+            ));
+        }
+    }
+    let atom = crate::forms::key_atom(vm, key)?;
+    let this = if is_obj(this) { this } else { UNDEF };
+    Ok(boolean(
+        vm.own(this, atom)
+            .is_some_and(|(_, attrs, _)| attrs & A_HIDDEN == 0),
+    ))
+}
+
+impl Vm {
+    /// The prototype of array iterators, made once and kept with the
+    /// error prototypes as a root.
+    pub unsafe fn array_iterator_proto(&mut self) -> V {
+        let atom = self.atom(b"%ArrayIteratorPrototype%");
+        if let Some(&(_, v)) = self.error_protos.iter().find(|e| e.0 == atom) {
+            return v;
+        }
+        let shape = self.root_shape(self.object_proto, K_OBJ, 4);
+        let o = self.new_object(shape);
+        self.error_protos.push((atom, o));
+        let at = self.error_protos.len() - 1;
+        let next_id = crate::native::carried(b"arrayIterator.next");
+        let next_name = self.atom(b"arrayIterator.next");
+        let next = self.native_perm(next_id, next_name);
+        let same_id = crate::native::carried(b"global.\0iteratorIdentity");
+        let same_name = self.atom(b"global.\0iteratorIdentity");
+        let same = self.native_perm(same_id, same_name);
+        let (next_atom, iterator_atom) = (self.next_atom, self.iterator_atom);
+        self.add(self.error_protos[at].1, next_atom, A_HIDDEN, next);
+        self.add(self.error_protos[at].1, iterator_atom, A_HIDDEN, same);
+        self.error_protos[at].1
+    }
+    /// An iterator over `array` from `index`: of values, keys or entries
+    /// by `kind` 0, 1, 2.
+    pub unsafe fn array_iterator(&mut self, array: V, index: i32, kind: i32) -> Run<V> {
+        self.scratch.push(array);
+        let made = self.make_room(32);
+        let array = self.scratch.pop().unwrap();
+        made?;
+        self.scratch.push(array);
+        let proto = self.array_iterator_proto();
+        let shape = self.root_shape(proto, K_OBJ, 4);
+        let o = self.new_object(shape);
+        let array = self.scratch.pop().unwrap();
+        let (a, i, k) = (
+            self.atom(b"\0array"),
+            self.atom(b"\0index"),
+            self.atom(b"\0kind"),
+        );
+        self.add(o, a, A_HIDDEN, array);
+        self.add(o, i, A_HIDDEN, int(index));
+        self.add(o, k, A_HIDDEN, int(kind));
+        Ok(o)
+    }
+}
+unsafe fn iterate(vm: &mut Vm, this: V, kind: i32) -> Run<V> {
+    if !is_kind(this, K_ARR) {
+        return Err(vm.leaves_out("iterating an array-like that is not an array is left out"));
+    }
+    vm.array_iterator(this, 0, kind)
+}
+pub unsafe fn array_values(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    iterate(vm, this, 0)
+}
+pub unsafe fn array_keys(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    iterate(vm, this, 1)
+}
+pub unsafe fn array_entries(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    iterate(vm, this, 2)
+}
+/// `%ArrayIteratorPrototype%.next`.
+pub unsafe fn array_iterator_next(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    let (a, i, k) = (vm.atom(b"\0array"), vm.atom(b"\0index"), vm.atom(b"\0kind"));
+    let fields = if is_obj(this) {
+        match (vm.own(this, a), vm.own(this, i), vm.own(this, k)) {
+            (Some(x), Some(y), Some(z)) => Some((x.0, y.0, *z.0)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let Some((array_slot, index_slot, kind)) = fields else {
+        return Err(vm.type_error("next of a value that is not an array iterator"));
+    };
+    vm.make_room(16)?;
+    let (array_slot, index_slot) = {
+        let this = this;
+        let _ = (array_slot, index_slot);
+        (vm.own(this, a).unwrap().0, vm.own(this, i).unwrap().0)
+    };
+    let array = *array_slot;
+    let index = as_int(*index_slot);
+    if !is_kind(array, K_ARR) || index as usize >= vm.array_len(array) {
+        *array_slot = UNDEF;
+        return Ok(crate::generator::result(vm, UNDEF, true));
+    }
+    *index_slot = int(index + 1);
+    let value = match as_int(kind) {
+        1 => int(index),
+        k => {
+            let v = vm.array_get(array, index as usize);
+            let v = if v == HOLE { UNDEF } else { v };
+            if k == 2 {
+                vm.array_from(&[int(index), v])
+            } else {
+                v
+            }
+        }
+    };
+    vm.scratch.push(value);
+    let made = vm.make_room(8);
+    let value = vm.scratch.pop().unwrap();
+    made?;
+    Ok(crate::generator::result(vm, value, false))
+}
+
+/// A string's iterator: its code points, stepped as an array's values.
+pub unsafe fn string_iterator(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    if !(is_str(this) && kind_of(ptr(this)) == K_STR) {
+        return Err(vm.leaves_out("a string iterator of a value that is not a string"));
+    }
+    let text = String::from_utf8_lossy(vm.bytes(this)).into_owned();
+    let mut items = vec![];
+    for c in text.chars() {
+        let mut b = [0u8; 4];
+        items.push(vm.intern(c.encode_utf8(&mut b).as_bytes()));
+    }
+    vm.make_room(16 + items.len())?;
+    let array = vm.array_from(&items);
+    vm.array_iterator(array, 0, 0)
+}
+
+impl Vm {
+    /// The prototype a collection class's instances take, by its name.
+    pub unsafe fn collection_proto(&mut self, name: &[u8]) -> V {
+        let mut key = b"%".to_vec();
+        key.extend_from_slice(name);
+        let atom = self.atom(&key);
+        if let Some(&(_, v)) = self.error_protos.iter().find(|e| e.0 == atom) {
+            return v;
+        }
+        let shape = self.root_shape(self.object_proto, K_OBJ, 4);
+        let o = self.new_object(shape);
+        self.error_protos.push((atom, o));
+        o
+    }
+    /// The group a collection's methods are found in: the name of the
+    /// class whose prototype is on its chain.
+    pub unsafe fn collection_group(&mut self, recv: V) -> Option<&'static [u8]> {
+        for name in [&b"Map"[..], b"Set", b"WeakMap", b"WeakSet"] {
+            let mut key = b"%".to_vec();
+            key.extend_from_slice(name);
+            let atom = self.atom(&key);
+            let Some(&(_, proto)) = self.error_protos.iter().find(|e| e.0 == atom) else {
+                continue;
+            };
+            let mut o = self.proto_of(recv);
+            while is_obj(o) {
+                if o == proto {
+                    return Some(match name {
+                        b"Map" => b"map",
+                        b"Set" => b"set",
+                        b"WeakMap" => b"weakMap",
+                        _ => b"weakSet",
+                    });
+                }
+                o = self.proto_of(o);
+            }
+        }
+        None
+    }
+}

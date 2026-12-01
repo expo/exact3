@@ -45,6 +45,7 @@ impl Vm {
                 b"Array" => self.array_proto,
                 b"Function" => self.function_proto,
                 b"String" => self.string_proto,
+                n @ (b"Map" | b"Set" | b"WeakMap" | b"WeakSet") => self.collection_proto(n),
                 n if crate::objects::ERRORS.contains(&String::from_utf8_lossy(n).as_ref()) => {
                     self.error_proto(n)
                 }
@@ -59,10 +60,15 @@ impl Vm {
         }
         let key = self.atom_values[atom as usize];
         if atom == self.iterator_atom && (group == ARRAY || group == STRING) {
-            // The floor steps arrays and strings natively; a program that
-            // reads the method itself and calls it is refused there.
-            let a = self.atom(b"@@iterator");
-            let v = Some(self.native_perm(crate::native::N_UNSUPPORTED, a));
+            // An array's own iterator is its values; a string's is refused
+            // where it is called.
+            let name: &[u8] = if group == ARRAY {
+                b"array.values"
+            } else {
+                b"string.@@iterator"
+            };
+            let a = self.atom(name);
+            let v = Some(self.native_perm(crate::native::carried(name), a));
             self.members.insert((group, atom), v);
             return Ok(v);
         }
@@ -166,7 +172,18 @@ impl Vm {
         let mut groups: [(u32, V); 3] = [(u32::MAX, UNDEF); 3];
         let mut lacking = false;
         let object = (OBJECT, self.object_proto);
-        if is_obj(recv) {
+        // A prototype read as itself answers its own group's methods.
+        let own_group = [
+            (self.array_proto, ARRAY),
+            (self.string_proto, STRING),
+            (self.function_proto, FUNCTION),
+            (self.generator_proto, GENERATOR),
+        ]
+        .into_iter()
+        .find(|&(p, _)| p == recv);
+        if let Some((holder, group)) = own_group {
+            groups = [(group, holder), object, (u32::MAX, UNDEF)];
+        } else if is_obj(recv) {
             let p = ptr(recv);
             groups = match kind_of(p) {
                 K_NATIVE => {
@@ -182,6 +199,13 @@ impl Vm {
                 K_FUN | K_BOUND => [(FUNCTION, self.function_proto), object, (u32::MAX, UNDEF)],
                 K_ARR => [(ARRAY, self.array_proto), object, (u32::MAX, UNDEF)],
                 K_GEN => [(GENERATOR, self.generator_proto), object, (u32::MAX, UNDEF)],
+                K_MAP => match self.collection_group(recv) {
+                    Some(group) => {
+                        let named = self.atom(group) | NAMED;
+                        [(named, UNDEF), object, (u32::MAX, UNDEF)]
+                    }
+                    None => [object, (u32::MAX, UNDEF), (u32::MAX, UNDEF)],
+                },
                 _ => [object, (u32::MAX, UNDEF), (u32::MAX, UNDEF)],
             };
         } else if is_str(recv) && kind_of(ptr(recv)) == K_STR {

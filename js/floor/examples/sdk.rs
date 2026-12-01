@@ -30,6 +30,19 @@ fn operations(matrix: &str) -> Vec<(String, String)> {
     out
 }
 
+/// A thrown record's message, if it has one.
+unsafe fn message(vm: &mut Vm) -> String {
+    let thrown = vm.thrown;
+    if !exact_js_floor::value::is_obj(thrown) {
+        return String::new();
+    }
+    let atom = vm.atom(b"message");
+    match vm.get(thrown, atom) {
+        Ok(m) => vm.describe(m),
+        Err(_) => String::new(),
+    }
+}
+
 fn main() {
     let dir = std::path::PathBuf::from(std::env::args().nth(1).unwrap());
     let matrix = std::fs::read_to_string(std::env::args().nth(2).unwrap()).unwrap();
@@ -129,12 +142,12 @@ fn main() {
                             eprintln!("{k:?}");
                         }
                     }
-                    format!("ready\t{:?}: {}", e.0, e.1)
+                    format!("ready\t{:?}: {} {}", e.0, e.1, message(&mut vm))
                 }
                 Ok(_) => {
                     vm.fuel = 32_000_000;
                     match vm.run_export("runFixture", &[]) {
-                        Err(e) => format!("operation\t{:?}: {}", e.0, e.1),
+                        Err(e) => format!("operation\t{:?}: {} {}", e.0, e.1, message(&mut vm)),
                         Ok(v) => format!("answered\t{}", vm.describe(v)),
                     }
                 }

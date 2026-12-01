@@ -7,6 +7,7 @@ pub mod forms;
 pub mod gc;
 pub mod generator;
 pub mod heap;
+pub mod helpers;
 pub mod interp;
 pub mod load;
 pub mod members;

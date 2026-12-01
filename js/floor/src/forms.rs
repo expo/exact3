@@ -164,9 +164,35 @@ pub unsafe fn exec(
                 return Err(vm.type_error("a private member of a value that is not an object"));
             }
             let atom = vm.atom_of(key);
-            let own = vm.own(o, atom);
-            if own.is_some_and(|(_, attrs, _)| attrs & A_ACCESSOR != 0) {
-                return Err(vm.leaves_out("a private accessor is left out"));
+            let mut own = vm.own(o, atom);
+            if own.is_none() && op != PrivateField {
+                // A private method or accessor is kept on the prototype or
+                // the class that defined it.
+                own = vm
+                    .find(o, atom)
+                    .map(|(_, slot, attrs, index)| (slot, attrs, index));
+            }
+            if let Some((slot, _, _)) = own.filter(|o| o.1 & A_ACCESSOR != 0) {
+                let pair = *slot;
+                if op == PrivateHas {
+                    r!(a) = TRUE;
+                    return Ok(pc.add(1));
+                }
+                if op == PrivateField {
+                    return Err(vm.type_error("a private field defined twice"));
+                }
+                let getting = op == PrivateGet;
+                let f = *ptr(pair).add(if getting { 2 } else { 3 });
+                if f == UNDEF {
+                    return Err(vm.type_error("a private accessor without that half"));
+                }
+                if getting {
+                    let out = vm.call(f, r!(b), &[])?;
+                    *vm.regs.add(a) = out;
+                } else {
+                    vm.call(f, r!(a), &[r!(c)])?;
+                }
+                return Ok(pc.add(1));
             }
             match op {
                 PrivateField => {
@@ -207,7 +233,10 @@ pub unsafe fn exec(
             // An array stepped natively becomes an iterator only where
             // something outside the loop reads it.
             if is_kind(r!(y), K_ARR) && r!(z) == TRUE {
-                return Err(vm.leaves_out("an array iterator made from a native loop is left out"));
+                let cursor = as_int(r!(d));
+                let it = vm.array_iterator(r!(y), cursor, 0)?;
+                *vm.regs.add(a) = it;
+                return Ok(pc.add(3));
             }
             r!(a) = r!(y);
             pc.add(3)
@@ -215,6 +244,10 @@ pub unsafe fn exec(
         TypedGlobal => {
             r!(a) = *pc.add(1);
             pc.add(2)
+        }
+        ArrayHole => {
+            crate::helpers::array_hole(vm, a)?;
+            pc.add(1)
         }
         NewModuleNamespace => {
             // A record with no prototype whose one hidden field lists the

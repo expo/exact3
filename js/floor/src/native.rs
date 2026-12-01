@@ -48,17 +48,39 @@ unsafe fn array_push(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> 
 /// `(constructor, parent, name)`: the constructor's own record becomes the
 /// class, with a prototype object under the parent's.
 unsafe fn class_definition(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let parent = arg(args, argc, 1);
+    // A heritage: a constructor whose prototype is a record or null.
+    let above = if parent == NULL {
+        NULL
+    } else if is_obj(parent) {
+        if !matches!(kind_of(ptr(parent)), K_FUN | K_NATIVE | K_BOUND) {
+            return Err(vm.type_error("a class heritage that is not a constructor"));
+        }
+        let p = vm.get(parent, vm.prototype_atom)?;
+        if !is_obj(p) && p != NULL {
+            return Err(vm.type_error("a class heritage whose prototype is not an object"));
+        }
+        p
+    } else if arg(args, argc, 3) == TRUE {
+        return Err(vm.type_error("a class heritage that is not a constructor"));
+    } else {
+        vm.object_proto
+    };
+    vm.scratch.push(above);
+    vm.make_room(64)?;
+    let above = vm.scratch.pop().unwrap();
     let (ctor, parent, name) = (arg(args, argc, 0), arg(args, argc, 1), arg(args, argc, 2));
-    if is_obj(parent) {
-        return Err(vm.leaves_out("a class with a parent is left out"));
-    }
     let class = if ctor == UNDEF {
         vm.new_function(vm.empty_body, 0, 1)
     } else {
         ctor
     };
+    if is_obj(parent) {
+        *ptr(class) |= F_DERIVED << 40;
+        vm.set_proto(class, parent);
+    }
     vm.scratch.push(class);
-    let shape = vm.root_shape(vm.object_proto, K_OBJ, 4);
+    let shape = vm.root_shape(above, K_OBJ, 4);
     let prototype = vm.new_object(shape);
     let class = vm.scratch.pop().unwrap();
     *ptr(class) |= (F_CLASS | F_CTOR | F_OWN) << 40;
@@ -75,9 +97,13 @@ unsafe fn class_definition(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<
 /// `(owner, key, function, kind, placement)`.
 unsafe fn class_method(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let (owner, key, f) = (arg(args, argc, 0), arg(args, argc, 1), arg(args, argc, 2));
-    if arg(args, argc, 4) != int(0) {
-        return Err(vm.leaves_out("private methods and accessors of a class are left out"));
-    }
+    let owner = if arg(args, argc, 4) == int(2) {
+        // An instance's private method lives on the class's prototype.
+        vm.get(owner, vm.prototype_atom)?
+    } else {
+        owner
+    };
+    let (key, f) = (arg(args, argc, 1), arg(args, argc, 2));
     let kind = arg(args, argc, 3);
     if kind != int(0) {
         let atom = crate::forms::key_atom(vm, key)?;
@@ -88,7 +114,16 @@ unsafe fn class_method(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
         vm.scratch.truncate(at);
         return out.map(|_| f);
     }
-    let atom = vm.atom_of(key);
+    let atom = crate::forms::key_atom(vm, key)?;
+    vm.make_room(64)?;
+    let (owner, f) = if arg(args, argc, 4) == int(2) {
+        (
+            vm.get(arg(args, argc, 0), vm.prototype_atom)?,
+            arg(args, argc, 2),
+        )
+    } else {
+        (arg(args, argc, 0), arg(args, argc, 2))
+    };
     vm.define(owner, atom, A_HIDDEN, f);
     Ok(f)
 }
@@ -260,8 +295,15 @@ pub(crate) unsafe fn construct(
     }
     if !is_kind(target, K_FUN) || *ptr(target) & (F_CTOR << 40) == 0 {
         if is_kind(target, K_NATIVE) && as_int(*ptr(target).add(2)) as usize == N_ERROR {
-            // An error class: an object under its prototype with a message.
-            let proto = vm.get(target, vm.prototype_atom)?;
+            // An error class: an object under the new target's prototype
+            // with a message.
+            let new_target = arg(args, argc, 1);
+            let from = if is_kind(new_target, K_FUN) {
+                new_target
+            } else {
+                target
+            };
+            let proto = vm.get(from, vm.prototype_atom)?;
             let shape = vm.root_shape(proto, K_OBJ, 4);
             let o = vm.new_object(shape);
             let message = vm.atom(b"message");
@@ -271,8 +313,9 @@ pub(crate) unsafe fn construct(
         }
         if is_kind(target, K_NATIVE) {
             let name = String::from_utf8_lossy(vm.bytes(*ptr(target).add(3))).into_owned();
-            let set = name == "global.Set" || name == "global.WeakSet";
-            if set || name == "global.Map" || name == "global.WeakMap" {
+            let name = name.strip_prefix("global.").unwrap_or(&name).to_string();
+            let set = name == "Set" || name == "WeakSet";
+            if set || name == "Map" || name == "WeakMap" {
                 // A map or a set, from nothing or from an array's items.
                 let proto = vm.get(arg(args, argc, 0), vm.prototype_atom)?;
                 let shape = vm.root_shape(proto, K_MAP, 0);
