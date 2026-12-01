@@ -170,11 +170,16 @@ fn a_restore_is_a_fork_and_a_fresh_run_at_every_boundary() {
                     let _ = r.run_export("main", &[]);
                 }
                 let image = r.write_image();
-                let mut restored = Vm::read_image(&image, r.arena_words, &p.artifact, config().options());
+                let mut restored =
+                    Vm::read_image(&image, r.arena_words, &p.artifact, config().options());
                 let mut forked = r.fork(&p.artifact, config().options());
                 config().install(&mut restored);
                 config().install(&mut forked);
-                assert_eq!(restored.image(), forked.image(), "the restored realm is the fork");
+                assert_eq!(
+                    restored.image(),
+                    forked.image(),
+                    "the restored realm is the fork"
+                );
                 for (k, realm) in [&mut restored, &mut forked].into_iter().enumerate() {
                     for want in &want[at + 1..] {
                         realm.fuel = 1 << 40;
@@ -188,4 +193,47 @@ fn a_restore_is_a_fork_and_a_fresh_run_at_every_boundary() {
         }
     }
     eprintln!("boundaries {boundaries}: restored = forked = fresh in answer and fuel");
+}
+
+/// The classes of Test262 files where the floor once answered otherwise
+/// than `js/vm`, drawn as programs: each answer is a number the two must
+/// agree on at every budget, so a class that returns fails here first.
+#[test]
+fn the_classes_that_differed_drawn() {
+    const PROGRAMS: &[&str] = &[
+        // A generator not yet started: `return` and `throw` end it without
+        // running its body.
+        "export function main(i){let n=0;function* g(){n+=1;yield 1}const it=g();let r=0;\
+         if(i%2){r=it.return(i).value}else{try{it.throw(i)}catch(e){r=e}}\
+         return n*1000+r+(it.next().done?1:0)}",
+        // Array methods over array-likes, with arguments converted.
+        "export function main(i){const o={length:i%5+2,0:3,1:i,2:NaN};let s=0;\
+         Array.prototype.forEach.call(o,function(x,k){s+=k*this.m},{m:2});\
+         s+=Array.prototype.indexOf.call(o,i,String(-(i%3)))*10;\
+         s+=[1,NaN,3].includes(NaN)?100:0;s+=[1,,3].includes(undefined)?1000:0;\
+         s+=[1,,3].indexOf(undefined)+[5,6,7,6].lastIndexOf(6,'2');\
+         return s+[1,2,3,4].slice('1',String(i%4)).length+[1,2,3].splice(true,'1')[0]}",
+        // `Math` with primitives converted and its signed zeros.
+        "export function main(i){return Math.abs(String(-i))+Math.max('3',i)+Math.round(-0.4-i%2)\
+         +(Object.is(Math.max(-0,0),0)?10:0)+(Object.is(Math.min(0,-0),-0)?100:0)\
+         +(Object.is(Math.round(-0.2),-0)?1000:0)+Math.round(0.49999999999999994)}",
+        // A wrapper reads its prototype's methods; the primitive prototypes
+        // are wrappers themselves.
+        "export function main(i){const s=new String('lego'+i);\
+         return s.charAt(i%4).charCodeAt(0)+s.slice(1,3).length+Number.prototype.toString().length\
+         +(Boolean.prototype.valueOf()?1:0)+String(String.prototype).length}",
+        // A built-in's tag.
+        "export function main(i){return Object.prototype.toString.call(i%2?Math:JSON).length\
+         +Object.prototype.toString.call([]).length}",
+    ];
+    for (k, source) in PROGRAMS.iter().enumerate() {
+        let p = Program::new(source);
+        let case = Case {
+            calls: (0..4).map(|i| ("main", vec![i * 3 + 1])).collect(),
+            boundary: (Boundary::None, 0),
+        };
+        let t = judge(&p, &case, None, 40);
+        print(&format!("class {k}"), &t);
+        assert!(agrees(&t), "class {k}: {t:?}");
+    }
 }

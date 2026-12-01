@@ -110,66 +110,71 @@ unsafe fn require_coercible(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run
 unsafe fn now(_: &mut Vm, _: V, _: *mut V, _: usize) -> Run<V> {
     Ok(int(0))
 }
-unsafe fn for_each(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
-    if !is_kind(this, K_ARR) || argc == 0 {
-        return Err(vm.type_error("forEach on a value that is not an array"));
+/// An argument as a number without running a program: a primitive is
+/// converted; an object, whose conversion would call its methods, is left
+/// out here.
+pub unsafe fn plain_number(vm: &mut Vm, v: V) -> Run<f64> {
+    if is_obj(v) {
+        return Err(vm.leaves_out("an object converted to a number here is left out"));
     }
-    let at = vm.scratch.len();
-    vm.scratch.push(this);
-    let mut i = 0;
-    while i < vm.array_len(vm.scratch[at]) {
-        vm.visit(1)?;
-        let list = vm.scratch[at];
-        let v = vm.array_get(list, i);
-        if v != HOLE {
-            if let Err(e) = vm.call(*args, UNDEF, &[v, int(i as i32), list]) {
-                vm.scratch.truncate(at);
-                return Err(e);
+    vm.to_number(v)
+}
+unsafe fn math(vm: &mut Vm, args: *mut V, argc: usize, f: fn(f64) -> f64) -> Run<V> {
+    Ok(num(f(plain_number(vm, arg(args, argc, 0))?)))
+}
+unsafe fn floor(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    math(vm, args, argc, f64::floor)
+}
+unsafe fn ceil(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    math(vm, args, argc, f64::ceil)
+}
+unsafe fn trunc(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    math(vm, args, argc, f64::trunc)
+}
+unsafe fn abs(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    math(vm, args, argc, f64::abs)
+}
+unsafe fn sqrt(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    math(vm, args, argc, f64::sqrt)
+}
+unsafe fn round(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    math(vm, args, argc, |x| {
+        if !x.is_finite() || x == 0.0 {
+            x
+        } else if (-0.5..0.0).contains(&x) {
+            -0.0
+        } else {
+            let r = x.floor();
+            if x - r >= 0.5 {
+                r + 1.0
+            } else {
+                r
             }
         }
-        i += 1;
-    }
-    vm.scratch.truncate(at);
-    Ok(UNDEF)
+    })
 }
-unsafe fn math(args: *mut V, argc: usize, f: fn(f64) -> f64) -> Run<V> {
-    Ok(num(f(number(arg(args, argc, 0)).unwrap_or(f64::NAN))))
-}
-unsafe fn floor(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    math(args, argc, f64::floor)
-}
-unsafe fn ceil(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    math(args, argc, f64::ceil)
-}
-unsafe fn trunc(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    math(args, argc, f64::trunc)
-}
-unsafe fn abs(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    math(args, argc, f64::abs)
-}
-unsafe fn sqrt(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    math(args, argc, f64::sqrt)
-}
-unsafe fn round(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    math(args, argc, |x| (x + 0.5).floor())
-}
-unsafe fn fold(args: *mut V, argc: usize, from: f64, f: fn(f64, f64) -> f64) -> Run<V> {
+/// `Math.min` and `Math.max`: every argument converted, in order; `-0` is
+/// less than `+0`.
+unsafe fn fold(vm: &mut Vm, args: *mut V, argc: usize, from: f64, less: bool) -> Run<V> {
     let mut out = from;
     for i in 0..argc {
-        let x = number(*args.add(i)).unwrap_or(f64::NAN);
+        let x = plain_number(vm, *args.add(i))?;
+        let before = |a: f64, b: f64| a < b || (a == 0.0 && b == 0.0 && a.is_sign_negative());
         out = if x.is_nan() || out.is_nan() {
             f64::NAN
+        } else if before(x, out) == less {
+            x
         } else {
-            f(out, x)
+            out
         };
     }
     Ok(num(out))
 }
-unsafe fn min(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    fold(args, argc, f64::INFINITY, f64::min)
+unsafe fn min(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    fold(vm, args, argc, f64::INFINITY, true)
 }
-unsafe fn max(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    fold(args, argc, f64::NEG_INFINITY, f64::max)
+unsafe fn max(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    fold(vm, args, argc, f64::NEG_INFINITY, false)
 }
 unsafe fn value_of(_: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
     Ok(this)
@@ -332,7 +337,8 @@ unsafe fn units(vm: &mut Vm, this: V) -> Run<Vec<u16>> {
         .collect())
 }
 unsafe fn char_code_at(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
-    let at = number(arg(args, argc, 0)).unwrap_or(0.0);
+    let at = plain_number(vm, arg(args, argc, 0))?;
+    let at = if at.is_nan() { 0.0 } else { at.trunc() };
     if is_str(this) && kind_of(ptr(this)) == K_STR && ascii(this) {
         // One byte a unit.
         let b = vm.bytes(this);
@@ -350,9 +356,7 @@ unsafe fn char_code_at(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V
     })
 }
 unsafe fn pop(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
-    if !is_kind(this, K_ARR) {
-        return Err(vm.type_error("pop on a value that is not an array"));
-    }
+    crate::arrays::array(vm, this, "pop")?;
     let n = vm.array_len(this);
     if n == 0 {
         return Ok(UNDEF);
@@ -364,9 +368,7 @@ unsafe fn pop(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
 /// The receiver, an array, with room for `words` more: a built-in
 /// allocates only after this, and holds no other record across it.
 unsafe fn array_with_room(vm: &mut Vm, this: V, words: usize) -> Run<V> {
-    if !is_kind(this, K_ARR) {
-        return Err(vm.type_error("an array method on a value that is not an array"));
-    }
+    crate::arrays::array(vm, this, "an array method")?;
     let at = vm.scratch.len();
     vm.scratch.push(this);
     let room = vm.make_room(words + 2 * vm.array_len(this) + 16);
@@ -379,17 +381,17 @@ unsafe fn items(vm: &Vm, a: V) -> Vec<V> {
     (0..vm.array_len(a)).map(|i| vm.array_get(a, i)).collect()
 }
 /// An index counted from the end when negative, held to the length.
-unsafe fn relative(v: V, len: usize, absent: usize) -> usize {
+unsafe fn relative(vm: &mut Vm, v: V, len: usize, absent: usize) -> Run<usize> {
     if v == UNDEF {
-        return absent;
+        return Ok(absent);
     }
-    let n = number(v).unwrap_or(0.0);
+    let n = plain_number(vm, v)?;
     let n = if n.is_nan() { 0.0 } else { n.trunc() };
-    if n < 0.0 {
+    Ok(if n < 0.0 {
         (len as f64 + n).max(0.0) as usize
     } else {
         n.min(len as f64) as usize
-    }
+    })
 }
 unsafe fn refill(vm: &mut Vm, a: V, with: &[V]) {
     *ptr(a).add(3) = 0;
@@ -403,16 +405,15 @@ unsafe fn splice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     }
     let a = array_with_room(vm, this, 2 * argc)?;
     let all = items(vm, a);
-    let start = relative(arg(args, argc, 0), all.len(), 0);
+    let start = relative(vm, arg(args, argc, 0), all.len(), 0)?;
     let delete = match argc {
         0 => 0,
         1 => all.len() - start,
-        _ => relative(arg(args, argc, 1), all.len() - start, 0),
-    };
-    let delete = if argc > 1 && number(arg(args, argc, 1)).is_some_and(|n| n < 0.0) {
-        0
-    } else {
-        delete
+        _ => {
+            let n = plain_number(vm, arg(args, argc, 1))?;
+            let n = if n.is_nan() { 0.0 } else { n.trunc() };
+            n.max(0.0).min((all.len() - start) as f64) as usize
+        }
     };
     let removed = vm.array_from(&all[start..start + delete]);
     let mut kept = all[..start].to_vec();
@@ -427,8 +428,8 @@ unsafe fn splice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
 unsafe fn slice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let a = array_with_room(vm, this, 0)?;
     let all = items(vm, a);
-    let from = relative(arg(args, argc, 0), all.len(), 0);
-    let to = relative(arg(args, argc, 1), all.len(), all.len()).max(from);
+    let from = relative(vm, arg(args, argc, 0), all.len(), 0)?;
+    let to = relative(vm, arg(args, argc, 1), all.len(), all.len())?.max(from);
     Ok(vm.array_from(&all[from..to]))
 }
 unsafe fn shift(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
@@ -471,29 +472,6 @@ unsafe fn concat(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     }
     Ok(vm.array_from(&all))
 }
-unsafe fn position(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<Option<usize>> {
-    if !is_kind(this, K_ARR) {
-        return Err(vm.type_error("an array method on a value that is not an array"));
-    }
-    let all = items(vm, this);
-    let from = relative(arg(args, argc, 1), all.len(), 0);
-    let x = arg(args, argc, 0);
-    Ok((from..all.len()).find(|&i| vm.strict_eq(all[i], x)))
-}
-unsafe fn index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
-    Ok(int(position(vm, this, args, argc)?.map_or(-1, |i| i as i32)))
-}
-unsafe fn includes(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
-    let x = arg(args, argc, 0);
-    if number(x).is_some_and(f64::is_nan) {
-        let found = items(vm, this)
-            .iter()
-            .any(|&v| number(v).is_some_and(f64::is_nan));
-        return Ok(boolean(found));
-    }
-    Ok(boolean(position(vm, this, args, argc)?.is_some()))
-}
-
 // A map is its keys and values in insertion order, searched in order: the
 // whole programs' maps are small and their timed calls barely touch them.
 const MAP_ROWS: usize = 2;
@@ -1017,7 +995,7 @@ pub const TABLE: &[(Native, &str)] = &[
     (iterator_close, "\0iteratorClose"),
     (require_coercible, "\0requireCoercible"),
     (now, "Date.now"),
-    (for_each, "array.forEach"),
+    (crate::arrays::for_each, "array.forEach"),
     (pop, "array.pop"),
     (char_code_at, "string.charCodeAt"),
     (stringify, "JSON.stringify"),
@@ -1038,8 +1016,8 @@ pub const TABLE: &[(Native, &str)] = &[
     (shift, "array.shift"),
     (unshift, "array.unshift"),
     (concat, "array.concat"),
-    (index_of, "array.indexOf"),
-    (includes, "array.includes"),
+    (crate::arrays::index_of, "array.indexOf"),
+    (crate::arrays::includes, "array.includes"),
     (map_get, "map.get"),
     (map_has, "map.has"),
     (map_set, "map.set"),
@@ -1074,10 +1052,16 @@ pub const TABLE: &[(Native, &str)] = &[
     (crate::typed::get_byte_length, "typed-array.get byteLength"),
     (crate::typed::get_byte_offset, "typed-array.get byteOffset"),
     (crate::typed::get_buffer, "typed-array.get buffer"),
-    (crate::typed::get_buffer_byte_length, "arrayBuffer.get byteLength"),
+    (
+        crate::typed::get_buffer_byte_length,
+        "arrayBuffer.get byteLength",
+    ),
     (crate::typed::get_detached, "arrayBuffer.get detached"),
     (crate::typed::get_resizable, "arrayBuffer.get resizable"),
-    (crate::typed::get_max_byte_length, "arrayBuffer.get maxByteLength"),
+    (
+        crate::typed::get_max_byte_length,
+        "arrayBuffer.get maxByteLength",
+    ),
     (crate::regexps::get_source, "regexp.get source"),
     (crate::regexps::get_flags, "regexp.get flags"),
     (crate::regexps::get_global, "regexp.get global"),
@@ -1162,7 +1146,10 @@ pub const TABLE: &[(Native, &str)] = &[
     (crate::typed::buffer_slice, "arrayBuffer.slice"),
     (crate::typed::resize, "arrayBuffer.resize"),
     (crate::typed::transfer, "arrayBuffer.transfer"),
-    (crate::typed::transfer_fixed, "arrayBuffer.transferToFixedLength"),
+    (
+        crate::typed::transfer_fixed,
+        "arrayBuffer.transferToFixedLength",
+    ),
     (crate::strings::is_nan, "isNaN"),
     (crate::strings::is_finite, "isFinite"),
     (crate::strings::parse_int, "parseInt"),

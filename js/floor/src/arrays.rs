@@ -14,7 +14,7 @@ unsafe fn arg(args: *mut V, argc: usize, i: usize) -> V {
 }
 
 /// The receiver as an array, or a refusal: generic array-likes are left out.
-unsafe fn array(vm: &mut Vm, this: V, what: &str) -> Run<()> {
+pub(crate) unsafe fn array(vm: &mut Vm, this: V, what: &str) -> Run<()> {
     if is_kind(this, K_ARR) {
         Ok(())
     } else if this == UNDEF || this == NULL {
@@ -34,7 +34,11 @@ unsafe fn receiver(vm: &mut Vm, this: V, what: &str) -> Run<(V, usize)> {
     if this == UNDEF || this == NULL {
         return Err(vm.type_error(&format!("{what} of undefined or null")));
     }
-    let o = if is_obj(this) { this } else { vm.wrapper(this)? };
+    let o = if is_obj(this) {
+        this
+    } else {
+        vm.wrapper(this)?
+    };
     if vm.is_proxy(o) {
         return Err(vm.leaves_out(&format!("{what} of a proxy is left out")));
     }
@@ -45,7 +49,11 @@ unsafe fn receiver(vm: &mut Vm, this: V, what: &str) -> Run<(V, usize)> {
     let n = vm.to_number(len?);
     let o = vm.scratch.pop().unwrap();
     let n = n?;
-    let n = if n.is_nan() || n <= 0.0 { 0.0 } else { n.trunc().min(9007199254740991.0) };
+    let n = if n.is_nan() || n <= 0.0 {
+        0.0
+    } else {
+        n.trunc().min(9007199254740991.0)
+    };
     Ok((o, n as usize))
 }
 /// Element `i` of a generic receiver, or a hole where it has none.
@@ -402,7 +410,12 @@ pub unsafe fn last_index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> 
         return Ok(int(-1));
     }
     let from = if argc > 1 {
-        let n = vm.to_number(*args.add(1))?;
+        // A `valueOf` may collect: the receiver is read again after it.
+        let at = vm.scratch.len();
+        vm.scratch.push(this);
+        let n = vm.to_number(*args.add(1));
+        vm.scratch.truncate(at + 1);
+        let n = n.inspect_err(|_| vm.scratch.truncate(at))?;
         let n = if n.is_nan() { 0.0 } else { n.trunc() };
         if n < 0.0 {
             len as f64 + n
@@ -412,17 +425,103 @@ pub unsafe fn last_index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> 
     } else {
         len as f64 - 1.0
     };
+    let this = if argc > 1 {
+        vm.scratch.pop().unwrap()
+    } else {
+        this
+    };
     let x = arg(args, argc, 0);
     let mut i = from;
     while i >= 0.0 {
         vm.visit(1)?;
-        let v = vm.array_get(this, i as usize);
-        if v != HOLE && vm.strict_eq(v, x) {
-            return Ok(int(i as i32));
+        // A `valueOf` may have shortened the array: what it cut is absent.
+        if (i as usize) < vm.array_len(this) {
+            let v = vm.array_get(this, i as usize);
+            if v != HOLE && vm.strict_eq(v, x) {
+                return Ok(int(i as i32));
+            }
         }
         i -= 1.0;
     }
     Ok(int(-1))
+}
+/// `indexOf` and `includes` over any array-like: `includes` compares by
+/// SameValueZero and reads holes as `undefined`.
+unsafe fn search(
+    vm: &mut Vm,
+    this: V,
+    args: *mut V,
+    argc: usize,
+    includes: bool,
+) -> Run<Option<usize>> {
+    let what = if includes { "includes" } else { "indexOf" };
+    let (o, len) = receiver(vm, this, what)?;
+    if len == 0 {
+        return Ok(None);
+    }
+    let at = vm.scratch.len();
+    vm.scratch.push(o);
+    let from = relative(vm, arg(args, argc, 1), len, 0);
+    let from = match from {
+        Ok(n) => n,
+        Err(e) => {
+            vm.scratch.truncate(at);
+            return Err(e);
+        }
+    };
+    let x = arg(args, argc, 0);
+    let nan = is_num(x) && to_f64(x).is_nan();
+    let mut out = Ok(None);
+    for i in from..len {
+        if let Err(e) = vm.visit(1) {
+            out = Err(e);
+            break;
+        }
+        let o = vm.scratch[at];
+        let v = match element(vm, o, i, true) {
+            Ok(v) => v,
+            Err(e) => {
+                out = Err(e);
+                break;
+            }
+        };
+        let x = arg(args, argc, 0);
+        let found = if v == HOLE {
+            includes && x == UNDEF
+        } else {
+            vm.strict_eq(v, x) || (includes && nan && is_num(v) && to_f64(v).is_nan())
+        };
+        if found {
+            out = Ok(Some(i));
+            break;
+        }
+    }
+    vm.scratch.truncate(at);
+    out
+}
+pub unsafe fn index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let at = search(vm, this, args, argc, false)?;
+    Ok(at.map_or(int(-1), |i| num(i as f64)))
+}
+pub unsafe fn includes(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    Ok(if search(vm, this, args, argc, true)?.is_some() {
+        TRUE
+    } else {
+        FALSE
+    })
+}
+pub unsafe fn for_each(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    each(
+        vm,
+        this,
+        args,
+        argc,
+        "forEach",
+        false,
+        false,
+        |_, _, _, _| Ok(None),
+    )?;
+    Ok(UNDEF)
 }
 pub unsafe fn reverse(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
     array(vm, this, "reverse")?;
@@ -649,7 +748,11 @@ pub unsafe fn array_like(vm: &mut Vm, source: V) -> Run<Vec<V>> {
     let out = (|| {
         let len = vm.get(vm.scratch[at], vm.length_atom)?;
         let n = vm.to_number(len)?;
-        let n = if n.is_nan() || n <= 0.0 { 0.0 } else { n.trunc().min(9007199254740991.0) };
+        let n = if n.is_nan() || n <= 0.0 {
+            0.0
+        } else {
+            n.trunc().min(9007199254740991.0)
+        };
         if n > (1 << 24) as f64 {
             return Err(vm.leaves_out("an array-like of more than 2^24 elements is left out"));
         }

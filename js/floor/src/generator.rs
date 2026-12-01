@@ -15,6 +15,9 @@ pub const GEN_ARGC: usize = 7;
 const WAITING: i32 = 0;
 const RUNNING: i32 = 1;
 const DONE: i32 = 2;
+/// Made and not yet resumed: `return` and `throw` complete it without
+/// running its body.
+pub const FRESH: i32 = 3;
 
 /// `{ value, done }`, in room the caller has made.
 pub unsafe fn result(vm: &mut Vm, value: V, done: bool) -> V {
@@ -79,7 +82,7 @@ pub unsafe fn start(vm: &mut Vm, dst: *mut V, mode: Option<usize>, ret: *mut u64
     let p = vm.alloc(8);
     *p = header(shape, K_GEN, 0, 0);
     *p.add(1) = UNDEF;
-    *p.add(GEN_STATE) = int(WAITING);
+    *p.add(GEN_STATE) = int(FRESH);
     *p.add(GEN_CLOSURE) = (*vm.fp).closure;
     *p.add(GEN_RESUME) = int(ret.offset_from(vm.code.as_ptr()) as i32);
     *p.add(GEN_SAVED) = saved;
@@ -146,7 +149,11 @@ pub unsafe fn resume(
         return Err(vm.type_error("resuming a value that is not a generator"));
     }
     let sent = if argc > 0 { *args } else { UNDEF };
-    let state = as_int(*ptr(this).add(GEN_STATE));
+    let mut state = as_int(*ptr(this).add(GEN_STATE));
+    if state == FRESH && kind != 0 {
+        *ptr(this).add(GEN_STATE) = int(DONE);
+        state = DONE;
+    }
     if state == RUNNING {
         return Err(vm.type_error("the generator is already running"));
     }

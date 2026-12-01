@@ -59,15 +59,16 @@ pub unsafe fn iterate_all(vm: &mut Vm, from: V) -> Run<Vec<V>> {
     } else {
         None
     };
-    let plain = quick.unwrap_or(false) || quick.is_none() && is_kind(from, K_ARR) && {
-        // The read may collect: the array is held where the collector
-        // finds it.
-        vm.scratch.push(from);
-        let method = vm.get(from, vm.iterator_atom);
-        from = vm.scratch.pop().unwrap();
-        let method = method?;
-        vm.plain_array_iteration(method)
-    };
+    let plain = quick.unwrap_or(false)
+        || quick.is_none() && is_kind(from, K_ARR) && {
+            // The read may collect: the array is held where the collector
+            // finds it.
+            vm.scratch.push(from);
+            let method = vm.get(from, vm.iterator_atom);
+            from = vm.scratch.pop().unwrap();
+            let method = method?;
+            vm.plain_array_iteration(method)
+        };
     if plain {
         return Ok((0..vm.array_len(from))
             .map(|i| match vm.array_get(from, i) {

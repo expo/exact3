@@ -263,8 +263,22 @@ pub unsafe fn object_to_string(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run
         return Err(vm.leaves_out("the text of a symbol's record is left out"));
     } else {
         let tag_atom = vm.atom(b"\0Symbol.toStringTag");
-        if vm.find(this, tag_atom).is_some() {
-            return Err(vm.leaves_out("a toStringTag is left out"));
+        // A tag on the chain, or a built-in's (`Promise`, `Math`) or its
+        // refusal; a tag that is not text is no tag.
+        let tag = match vm.find(this, tag_atom) {
+            Some((_, _, attrs, _)) if attrs & A_ACCESSOR != 0 => {
+                return Err(vm.leaves_out("a toStringTag getter is left out"))
+            }
+            Some((_, slot, _, _)) => Some(*slot),
+            None => vm.builtin_member(this, tag_atom)?,
+        };
+        if let Some(tag) = tag {
+            if is_str(tag) && kind_of(ptr(tag)) == K_STR {
+                let mut text = b"[object ".to_vec();
+                text.extend_from_slice(vm.bytes(tag));
+                text.push(b']');
+                return Ok(vm.intern(&text));
+            }
         }
         match kind_of(ptr(this)) {
             K_ARR => b"Array",
@@ -633,15 +647,31 @@ impl Vm {
             if !units.is_empty() || class == b"String" {
                 let length = self.length_atom;
                 let n = int(units.len() as i32);
-                self.add(self.scratch[at + 1], length, A_HIDDEN | A_READONLY | A_FIXED, n);
+                self.add(
+                    self.scratch[at + 1],
+                    length,
+                    A_HIDDEN | A_READONLY | A_FIXED,
+                    n,
+                );
             }
             Ok(self.scratch[at + 1])
         })();
         self.scratch.truncate(at);
         out
     }
-    /// The primitive a wrapper holds, or the value itself.
+    /// The primitive a wrapper holds, or the value itself. `Number`,
+    /// `Boolean` and `String` prototypes are wrappers of `0`, `false` and
+    /// the empty string.
     pub unsafe fn unwrapped(&mut self, v: V) -> V {
+        if is_obj(v) && v == self.prim_protos[0] {
+            return int(0);
+        }
+        if is_obj(v) && v == self.prim_protos[1] {
+            return FALSE;
+        }
+        if is_obj(v) && v == self.string_proto {
+            return self.intern(b"");
+        }
         if is_kind(v, K_OBJ) {
             let key = self.atom(b"\0primitive");
             if let Some((slot, _, _)) = self.own(v, key) {

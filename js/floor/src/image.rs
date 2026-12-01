@@ -315,9 +315,8 @@ impl Vm {
             c.copy_from_slice(&r.word().to_le_bytes());
         }
         let random_position = r.word();
-        let regexps: Vec<(u8, Vec<u8>)> = (0..r.word())
-            .map(|_| (r.word() as u8, r.bytes()))
-            .collect();
+        let regexps: Vec<(u8, Vec<u8>)> =
+            (0..r.word()).map(|_| (r.word() as u8, r.bytes())).collect();
         let mut regexp_index = std::collections::HashMap::new();
         for _ in 0..r.word() {
             let (s, fl) = (r.bytes(), r.bytes());

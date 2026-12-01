@@ -110,6 +110,11 @@ impl Vm {
                 }
                 let request = self.array_get(queue, 0);
                 let kind = as_int(self.array_get(request, 0));
+                if state == crate::generator::FRESH && kind != 0 {
+                    // `return` or `throw` before the body starts completes it.
+                    *ptr(g).add(crate::generator::GEN_STATE) = int(DONE);
+                    return self.finish_requests(g);
+                }
                 let value = self.array_get(request, 1);
                 let id = match kind {
                     0 => crate::native::N_GENERATOR_NEXT,

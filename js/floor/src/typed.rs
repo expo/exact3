@@ -114,7 +114,8 @@ impl Vm {
     }
     /// A resizable buffer's maximum length.
     pub unsafe fn buffer_max(&mut self, buffer: V) -> Option<usize> {
-        self.hidden_of(buffer, b"\0bufferMax").map(|n| as_int(n) as usize)
+        self.hidden_of(buffer, b"\0bufferMax")
+            .map(|n| as_int(n) as usize)
     }
     pub unsafe fn is_buffer(&mut self, v: V) -> bool {
         is_kind(v, K_OBJ) && *ptr(v) & (F_TYPED << 40) != 0 && self.buffer_bytes(v).is_some()
@@ -208,7 +209,9 @@ impl Vm {
         let mut b = [0u8; 8];
         std::ptr::copy_nonoverlapping(at, b.as_mut_ptr(), WIDTH[v.kind]);
         match v.kind {
-            FLOAT16 => num(exact_js_builtins_core::binary16::decode(u16::from_le_bytes([b[0], b[1]]))),
+            FLOAT16 => num(exact_js_builtins_core::binary16::decode(
+                u16::from_le_bytes([b[0], b[1]]),
+            )),
             9 => big_of(self, u64::from_le_bytes(b), true),
             10 => big_of(self, u64::from_le_bytes(b), false),
             0 => int(b[0] as i8 as i32),
@@ -242,7 +245,9 @@ impl Vm {
                 let text = self.bytes(x).to_vec();
                 match self.big_parse(&text)? {
                     Some(b) => b,
-                    None => return Err(self.type_error("SyntaxError: a string that is not a BigInt")),
+                    None => {
+                        return Err(self.type_error("SyntaxError: a string that is not a BigInt"))
+                    }
                 }
             } else {
                 return Err(self.type_error("a BigInt typed array's element that is not a BigInt"));
@@ -335,10 +340,14 @@ unsafe fn resizable(vm: &mut Vm, n: usize, max: usize) -> Run<V> {
 }
 unsafe fn this_buffer(vm: &mut Vm, this: V, what: &str) -> Run<()> {
     if !vm.is_buffer(this) {
-        return Err(vm.type_error(&format!("ArrayBuffer.prototype.{what} of a value that is not one")));
+        return Err(vm.type_error(&format!(
+            "ArrayBuffer.prototype.{what} of a value that is not one"
+        )));
     }
     if vm.buffer_detached(this) {
-        return Err(vm.type_error(&format!("ArrayBuffer.prototype.{what} of a detached buffer")));
+        return Err(vm.type_error(&format!(
+            "ArrayBuffer.prototype.{what} of a detached buffer"
+        )));
     }
     Ok(())
 }

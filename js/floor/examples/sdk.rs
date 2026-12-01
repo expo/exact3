@@ -170,7 +170,10 @@ fn main() {
             let mut vm = Vm::new(2 * (64 << 17));
             config.install(&mut vm);
             vm.load(&artifact, config.options());
-            vm.fuel = std::env::var("SDK_FUEL").ok().and_then(|f| f.parse().ok()).unwrap_or(32_000_000);
+            vm.fuel = std::env::var("SDK_FUEL")
+                .ok()
+                .and_then(|f| f.parse().ok())
+                .unwrap_or(32_000_000);
             match vm.run_export("ready", &[]) {
                 Err(e) => {
                     if std::env::var_os("SDK_SITE").is_some() {

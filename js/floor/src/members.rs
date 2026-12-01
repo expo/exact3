@@ -140,9 +140,7 @@ impl Vm {
                 return Ok(v);
             }
         }
-        if atom == self.iterator_atom
-            && group & NAMED != 0
-            && self.group_name(group) == b"iterator"
+        if atom == self.iterator_atom && group & NAMED != 0 && self.group_name(group) == b"iterator"
         {
             // %IteratorPrototype%[Symbol.iterator] answers its receiver.
             let id = crate::native::carried(b"global.\0iteratorIdentity");
@@ -160,9 +158,13 @@ impl Vm {
             return Ok(v);
         }
         if !(is_str(key) && kind_of(ptr(key)) == K_STR) {
-            return Ok(None);
+            return self.symbol_member(group, atom);
         }
         let name = self.bytes(key).to_vec();
+        if name.starts_with(b"\0Symbol.") {
+            // A well-known symbol's atom is its hidden name.
+            return self.symbol_member(group, atom);
+        }
         let group_name = self.group_name(group);
         let mut full = group_name.clone();
         full.push(b'.');
@@ -207,6 +209,60 @@ impl Vm {
                 String::from_utf8_lossy(&full)
             );
             return Err(self.leaves_out(&text));
+        } else {
+            None
+        };
+        self.members.insert((group, atom), found);
+        Ok(found)
+    }
+    /// A well-known symbol's member of `group`: `js/vm`'s text where its
+    /// value is text (a `Symbol.toStringTag`), a refusal for any other it
+    /// has, and absent otherwise.
+    unsafe fn symbol_member(&mut self, group: u32, atom: u32) -> Run<Option<V>> {
+        const NAMES: &[&[u8]] = &[
+            b"asyncIterator",
+            b"hasInstance",
+            b"toPrimitive",
+            b"toStringTag",
+            b"species",
+            b"isConcatSpreadable",
+            b"unscopables",
+            b"match",
+            b"matchAll",
+            b"replace",
+            b"search",
+            b"split",
+            b"iterator",
+        ];
+        let Some(name) = NAMES.iter().find(|n| {
+            let mut key = b"\0Symbol.".to_vec();
+            key.extend_from_slice(n);
+            self.atom(&key) == atom
+        }) else {
+            return Ok(None);
+        };
+        let group_text = String::from_utf8_lossy(&self.group_name(group)).into_owned();
+        let mut member = b"@@".to_vec();
+        member.extend_from_slice(name);
+        let mut prefix = group_text.as_bytes().to_vec();
+        prefix.push(b'.');
+        prefix.extend_from_slice(&member);
+        prefix.push(b'=');
+        let names = self
+            .vm_names
+            .get_or_insert_with(crate::census::vm_member_names);
+        let text = names
+            .iter()
+            .find(|k| k.starts_with(&prefix))
+            .map(|k| k[prefix.len()..].to_vec());
+        let found = if let Some(text) = text {
+            Some(self.intern(&text))
+        } else if self.vm_has(&group_text, &member) {
+            let what = format!(
+                "the built-in {group_text}[Symbol.{}] is left out",
+                String::from_utf8_lossy(name)
+            );
+            return Err(self.leaves_out(&what));
         } else {
             None
         };
@@ -306,14 +362,28 @@ impl Vm {
         ]
         .into_iter()
         .find(|&(p, _)| p == recv);
-        let realm_own = if own_group.is_none()
-            && is_kind(recv, K_OBJ)
-            && *ptr(recv) & (F_REALM << 40) != 0
-        {
-            self.realm_group(recv, false)
-        } else {
-            None
-        };
+        let realm_own =
+            if own_group.is_none() && is_kind(recv, K_OBJ) && *ptr(recv) & (F_REALM << 40) != 0 {
+                self.realm_group(recv, false)
+            } else {
+                None
+            };
+        if own_group.is_none() && realm_own.is_none() && group.is_none() && is_kind(recv, K_OBJ) {
+            // A record under one of the realm's own prototypes (a string's
+            // wrapper, a record made from `Array.prototype`) reads that
+            // prototype's methods as the prototype itself does.
+            let mut o = self.proto_of(recv);
+            while is_obj(o) {
+                if o == self.array_proto
+                    || o == self.string_proto
+                    || o == self.function_proto
+                    || o == self.generator_proto
+                {
+                    return self.builtin_member(o, atom);
+                }
+                o = self.proto_of(o);
+            }
+        }
         if let Some((holder, group)) = own_group {
             groups = [(group, holder), object, (u32::MAX, UNDEF)];
         } else if let Some(g) = realm_own {

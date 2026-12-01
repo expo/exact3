@@ -8,6 +8,8 @@ use std::collections::HashSet;
 /// Each group the floor names its built-ins by, and the record `js/vm`
 /// holds that group's members on.
 const PROBE: &str = r#"
+const WELL_KNOWN = ["asyncIterator", "hasInstance", "isConcatSpreadable", "iterator", "match",
+  "matchAll", "replace", "search", "species", "split", "toPrimitive", "toStringTag", "unscopables"];
 export function names() {
   const it = typeof Iterator === "undefined" ? undefined : Iterator;
   const roots = [
@@ -31,6 +33,12 @@ export function names() {
   for (const [g, o] of roots) {
     if (o == null) continue;
     for (const k of Object.getOwnPropertyNames(o)) out += g + "." + k + "\n";
+    for (const d of WELL_KNOWN) {
+      const desc = Object.getOwnPropertyDescriptor(o, Symbol[d]);
+      if (desc === undefined) continue;
+      out += g + ".@@" + d + "\n";
+      if (typeof desc.value === "string") out += g + ".@@" + d + "=" + desc.value + "\n";
+    }
   }
   return out;
 }
@@ -44,7 +52,9 @@ impl Host for Quiet {
     }
 }
 
-/// `group.name` for every built-in member `js/vm` has with every unit.
+/// `group.name` for every built-in member `js/vm` has with every unit;
+/// `group.@@name` for a well-known symbol's, and `group.@@name=text` too
+/// where its value is text.
 pub fn vm_member_names() -> HashSet<Vec<u8>> {
     use exact_js_bigint::{BigIntTypedArrays, BigInts};
     let module = exact_js_syntax::parse(PROBE, exact_js_syntax::Mode::Module, &Default::default())

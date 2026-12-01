@@ -91,15 +91,11 @@ pub unsafe fn construct(vm: &mut Vm, args: *mut V, argc: usize) -> Run<V> {
 }
 
 /// The bytes of a DataView access: its place in the buffer, or an error.
-unsafe fn place(
-    vm: &mut Vm,
-    this: V,
-    at: V,
-    width: usize,
-    what: &str,
-) -> Run<*mut u8> {
+unsafe fn place(vm: &mut Vm, this: V, at: V, width: usize, what: &str) -> Run<*mut u8> {
     let Some((buffer, offset, length)) = vm.data_view(this) else {
-        return Err(vm.type_error(&format!("DataView.prototype.{what} of a value that is not a DataView")));
+        return Err(vm.type_error(&format!(
+            "DataView.prototype.{what} of a value that is not a DataView"
+        )));
     };
     let i = vm.to_index(at)?;
     if i + width > length {

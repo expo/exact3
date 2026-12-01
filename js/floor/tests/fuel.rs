@@ -229,4 +229,3 @@ fn a_heap_limit_is_never_passed_and_refusal_is_monotone() {
     }
     eprintln!("heap limits tried {points}: none passed, none refused above a completion");
 }
-

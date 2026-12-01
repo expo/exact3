@@ -142,7 +142,10 @@ fn carried(
     let t = Instant::now();
     let carry = r.carry();
     let read = t.elapsed().as_secs_f64() * 1000.;
-    eprintln!("migrate,{},{encoded:.6},{restored:.6},{read:.6}", image.bytes.len());
+    eprintln!(
+        "migrate,{},{encoded:.6},{restored:.6},{read:.6}",
+        image.bytes.len()
+    );
     (answer, carry)
 }
 

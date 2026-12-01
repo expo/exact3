@@ -47,8 +47,8 @@ impl Host for Local {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn job(warmups: u32, engine: u32) -> f64 {
     let src = String::from_utf8_lossy(&*std::ptr::addr_of!(INPUT)).into_owned();
-    let m = exact_js_syntax::parse(&src, exact_js_syntax::Mode::Module, &Default::default())
-        .unwrap();
+    let m =
+        exact_js_syntax::parse(&src, exact_js_syntax::Mode::Module, &Default::default()).unwrap();
     let a = exact_js_compile::compile_artifact(&m).unwrap();
     if engine == 1 {
         let verified = exact_js_vm::verify_with_units(&a.encode(), a.required_units).unwrap();
@@ -73,11 +73,15 @@ pub unsafe extern "C" fn job(warmups: u32, engine: u32) -> f64 {
         }
         r.load(verified).unwrap();
         let _ = r.start_call("__init__", &[], &[], &Shape::Unit, &mut Local);
-        let mut call = |r: &mut exact_js_vm::Realm| {
-            match r.start_call("main", &[], &[], &Shape::Number, &mut Local) {
-                CallOutcome::Settled(Ok(Value::Number(n))) => n,
-                _ => f64::NAN,
-            }
+        let mut call = |r: &mut exact_js_vm::Realm| match r.start_call(
+            "main",
+            &[],
+            &[],
+            &Shape::Number,
+            &mut Local,
+        ) {
+            CallOutcome::Settled(Ok(Value::Number(n))) => n,
+            _ => f64::NAN,
         };
         for _ in 0..warmups {
             call(&mut r);

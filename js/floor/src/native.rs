@@ -45,9 +45,7 @@ unsafe fn unsupported(vm: &mut Vm, _: V, _: *mut V, _: usize) -> Run<V> {
     Err(vm.leaves_out("a built-in this interpreter leaves out was called"))
 }
 unsafe fn array_push(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
-    if !is_kind(this, K_ARR) {
-        return Err(vm.type_error("push on a value that is not an array"));
-    }
+    crate::arrays::array(vm, this, "push")?;
     for i in 0..argc {
         vm.array_push(this, *args.add(i));
     }
@@ -1044,7 +1042,14 @@ impl Vm {
             return v;
         }
         let id = carried(name);
-        let v = self.native_perm(if id != N_UNSUPPORTED { id } else { N_UNSUPPORTED }, atom);
+        let v = self.native_perm(
+            if id != N_UNSUPPORTED {
+                id
+            } else {
+                N_UNSUPPORTED
+            },
+            atom,
+        );
         self.members.insert((GLOBALS, atom), Some(v));
         if crate::typed::type_of(name).is_some() {
             // Each typed array constructor inherits from %TypedArray%.
@@ -1075,7 +1080,8 @@ impl Vm {
             self.iteration_ids = (carried(b"array.values"), carried(b"arrayIterator.next"));
         }
         let (values, next_id) = self.iteration_ids;
-        let builtin = |v: V, id: usize| is_kind(v, K_NATIVE) && as_int(*ptr(v).add(2)) as usize == id;
+        let builtin =
+            |v: V, id: usize| is_kind(v, K_NATIVE) && as_int(*ptr(v).add(2)) as usize == id;
         if !builtin(method, values) {
             return false;
         }

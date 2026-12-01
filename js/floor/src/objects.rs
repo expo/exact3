@@ -488,9 +488,9 @@ pub unsafe fn native_length(vm: &mut Vm, f: V) -> Option<i32> {
     let full = String::from_utf8_lossy(vm.bytes(*ptr(f).add(3))).into_owned();
     match full.split_once('.') {
         Some((_, name)) if name.starts_with("get ") => Some(0),
-        Some((group, name)) => {
-            exact_js_builtins_core::members(group).find(|m| m.1 == name).map(|m| m.2)
-        }
+        Some((group, name)) => exact_js_builtins_core::members(group)
+            .find(|m| m.1 == name)
+            .map(|m| m.2),
         None => exact_js_builtins_core::FAMILIES
             .iter()
             .find(|f| f.constructor == full)
@@ -539,10 +539,13 @@ pub unsafe fn own_descriptor(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Ru
     if !is_obj(o) {
         return Ok(UNDEF);
     }
-    if !matches!(kind_of(ptr(o)), K_OBJ | K_FUN | K_GEN | K_NATIVE | K_BOUND | K_MAP) {
-        return Err(vm.leaves_out(
-            "getOwnPropertyDescriptor of a record that is not plain is left out",
-        ));
+    if !matches!(
+        kind_of(ptr(o)),
+        K_OBJ | K_FUN | K_GEN | K_NATIVE | K_BOUND | K_MAP
+    ) {
+        return Err(
+            vm.leaves_out("getOwnPropertyDescriptor of a record that is not plain is left out")
+        );
     }
     let atom = key_atom(vm, arg(args, argc, 1))?;
     vm.make_room(64)?;
@@ -581,9 +584,7 @@ pub unsafe fn own_descriptor(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Ru
                 Some(n) => Some(int(n)),
                 None => return Err(vm.leaves_out("the length of a built-in is left out")),
             },
-            K_BOUND => {
-                return Err(vm.leaves_out("a bound function's name and length are left out"))
-            }
+            K_BOUND => return Err(vm.leaves_out("a bound function's name and length are left out")),
             _ => None,
         };
         if let Some(v) = v {
@@ -730,7 +731,11 @@ unsafe fn define_on_array(vm: &mut Vm, args: *mut V, argc: usize, atom: u32) -> 
     vm.scratch.push(arg(args, argc, 0));
     let out = (|| {
         let d = vm.descriptor(arg(args, argc, 2))?;
-        let value = if d.value { Some(vm.scratch[d.base + 1]) } else { None };
+        let value = if d.value {
+            Some(vm.scratch[d.base + 1])
+        } else {
+            None
+        };
         if d.get || d.set {
             return Err(vm.leaves_out("an accessor on an array's element or length is left out"));
         }
@@ -740,7 +745,9 @@ unsafe fn define_on_array(vm: &mut Vm, args: *mut V, argc: usize, atom: u32) -> 
                 return Err(vm.leaves_out("a read-only array length is left out"));
             }
             if d.enumerable == Some(true) || d.configurable == Some(true) {
-                return Err(vm.type_error("redefining an array's length as enumerable or configurable"));
+                return Err(
+                    vm.type_error("redefining an array's length as enumerable or configurable")
+                );
             }
             if let Some(v) = value {
                 vm.set_array_length(a, v)?;
@@ -753,9 +760,17 @@ unsafe fn define_on_array(vm: &mut Vm, args: *mut V, argc: usize, atom: u32) -> 
         };
         let i = i as usize;
         let present = i < vm.array_len(a) && vm.array_get(a, i) != HOLE;
-        let all = |o: Option<bool>| if present { o != Some(false) } else { o == Some(true) };
+        let all = |o: Option<bool>| {
+            if present {
+                o != Some(false)
+            } else {
+                o == Some(true)
+            }
+        };
         if !(all(d.writable) && all(d.enumerable) && all(d.configurable)) {
-            return Err(vm.leaves_out("an array element with attributes other than plain is left out"));
+            return Err(
+                vm.leaves_out("an array element with attributes other than plain is left out")
+            );
         }
         let v = value.unwrap_or(if present { vm.array_get(a, i) } else { UNDEF });
         vm.set_elem(vm.scratch[at], num(i as f64), v)
