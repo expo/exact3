@@ -270,22 +270,28 @@ impl ModuleHost {
         self.held.keys().copied().collect()
     }
 
-    /// The realm retired (H5): every request, socket and timer held for it
-    /// is cancelled, what was not yet handed out is dropped, and nothing is
-    /// delivered to it again. Its `console` lines stay for the runner.
+    /// The realm retired (H5): every request, socket and timer handed to
+    /// the runner for it is cancelled, as is every one already cancelled in
+    /// its last turn; what was not yet handed out is dropped; and nothing is
+    /// delivered to it again. Its `console` lines stay for the runner. A
+    /// second retirement changes nothing.
     pub fn retire(&mut self) {
-        let unsent: Vec<u64> = (self.work.drain(..))
+        if self.retired {
+            return;
+        }
+        let unsent: Vec<u64> = (self.work.iter())
             .filter_map(|work| match work {
-                Work::Run { token, .. } => Some(token),
+                Work::Run { token, .. } => Some(*token),
                 _ => None,
             })
             .collect();
+        self.work.retain(|work| match work {
+            Work::Cancel { token } => !unsent.contains(token),
+            _ => false,
+        });
         for token in std::mem::take(&mut self.held).into_keys() {
             if !unsent.contains(&token) {
-                self.work.push(Work::Cancel { token });
-                if let Some(run) = self.runs.get(&token) {
-                    run.0.retire("the module's realm retired".into());
-                }
+                self.stop(token, "the module's realm retired".into());
             }
         }
         self.runs.clear();

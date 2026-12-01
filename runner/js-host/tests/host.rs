@@ -446,3 +446,62 @@ fn seeded_a_wider_bound_copies_what_the_stated_one_refuses() {
     assert!(answer(8).starts_with("threw Refused"));
     assert_eq!(answer(9), "123456789");
 }
+
+fn token_of(work: &[Work]) -> u64 {
+    match work {
+        [Work::Run { token, .. }] => *token,
+        _ => panic!("{work:?}"),
+    }
+}
+
+#[test]
+fn retirement_keeps_a_cancel_queued_in_its_own_turn() {
+    let program = module(
+        r#"const t1 = setTimeout(() => {}, 50);
+        setTimeout(() => { clearTimeout(t1); for (;;) {} }, 1);
+        return "asked";"#,
+    );
+    let fuel = Limits {
+        call_fuel: 2_000_000,
+        ..Limits::default()
+    };
+    let mut turns = start(&compile(&program), &app_grants(), Bounds::default(), fuel);
+    let (_, handed) = drive(&mut turns);
+    let tokens: Vec<u64> = (handed.iter())
+        .map(|w| match w {
+            Work::Run { token, .. } => *token,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let [t1, t2] = tokens[..] else {
+        panic!("{handed:?}")
+    };
+    turns
+        .host
+        .arrived(1, t2, Outcome::Storage(Vec::new()))
+        .unwrap();
+    let turn = turns.step().unwrap();
+    assert_eq!(turn.failed, Some(Failure::Limit(LimitKind::Fuel)));
+    let work = turns.host.take_work();
+    assert_eq!(
+        work,
+        [Work::Cancel { token: t1 }],
+        "the cleared timer's cancel"
+    );
+}
+
+#[test]
+fn a_second_retirement_changes_nothing() {
+    let fetching = module(r#"await fetch("https://api.test/items"); return "sent";"#);
+    let mut turns = start(
+        &compile(&fetching),
+        &app_grants(),
+        Bounds::default(),
+        Limits::default(),
+    );
+    let (_, work) = drive(&mut turns);
+    let token = token_of(&work);
+    turns.host.retire();
+    turns.host.retire();
+    assert_eq!(turns.host.take_work(), [Work::Cancel { token }]);
+}
