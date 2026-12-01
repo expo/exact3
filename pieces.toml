@@ -3057,7 +3057,7 @@ check = "cargo test -p exact-js-conformance --test sdk_matrix platform_units"
 seeded = "cargo test -p exact-js-conformance --test sdk_matrix an_adapter_that_changes_what_it_forwards_is_refused"
 interface = "js/vm-api/src/platform.rs"
 ceiling = 896
-grow = []
+grow = [[1387, "Events and abort signals, streams and requests are adapters, and fetch and socket carry streamed and byte bodies, cancellation and events."]]
 
 [[piece]]
 path = "gpu/census"
