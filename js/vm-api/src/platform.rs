@@ -102,6 +102,22 @@ pub enum Operation {
     /// A socket identity. The completion is the next text frame the server
     /// sent on that socket, or null once the socket has closed.
     SocketReceive = 263,
+    /// A fetch identity and a mode. Mode 0: the completion is every byte of
+    /// the response body that has arrived and not been read, or null at its
+    /// end. Mode 1: the rest of the body as text, decoded as UTF-8 with a
+    /// leading byte order mark dropped. Mode 2: the rest of the body as
+    /// bytes. A failure completion is a transfer that failed mid-body. One
+    /// read is outstanding at a time.
+    FetchRead = 264,
+    /// A fetch identity and the next chunk of a streamed request body as
+    /// bytes, or null at its end. The completion is the host's demand for
+    /// the chunk after it.
+    FetchWrite = 265,
+    /// A fetch identity, sent synchronously when the program abandons the
+    /// fetch. The host stops the transfer, drops what it holds of the body,
+    /// and completes each request of that fetch still outstanding (the
+    /// head, a read, a write) once, with null. Reply undefined.
+    FetchCancel = 266,
 }
 
 /// A shaped operation. The linker derives the shell's arity from the same

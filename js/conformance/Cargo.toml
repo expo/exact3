@@ -17,6 +17,7 @@ exact-js-typed-arrays = { path = "../builtins/typed-arrays" }
 [dev-dependencies]
 exact-js-platform = { path = "../builtins/platform" }
 exact-js-bridge = { path = "../bridge" }
+exact-js-authoring = { path = "../bridge/build" }
 exact-js-vm-fixtures = { path = "../vm-fixtures" }
 exact-js-regexp = { path = "../builtins/regexp" }
 exact-js-builtins-core = { path = "../builtins/core" }

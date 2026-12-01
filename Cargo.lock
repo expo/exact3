@@ -1749,6 +1749,7 @@ dependencies = [
 name = "exact-js-conformance"
 version = "0.1.0"
 dependencies = [
+ "exact-js-authoring",
  "exact-js-bigint",
  "exact-js-bridge",
  "exact-js-builtins-core",
