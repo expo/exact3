@@ -189,7 +189,9 @@ pub fn carried(name: &[u8]) -> usize {
         .map_or(N_UNSUPPORTED, |i| NATIVES.len() + i)
 }
 
-/// The helpers a call of which pushes a frame instead of answering.
+/// The helpers a call of which pushes a frame instead of answering. Its
+/// one caller is every built-in's call: the choice by number is made there.
+#[inline(always)]
 pub unsafe fn frames(
     vm: &mut Vm,
     id: usize,

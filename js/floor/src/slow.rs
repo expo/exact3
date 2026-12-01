@@ -14,7 +14,13 @@ type Run<T> = Result<T, V>;
 pub unsafe fn slow(vm: *mut Vm, pc: *mut u64) -> *mut u64 {
     let vm = &mut *vm;
     vm.pc = pc;
-    let mut out = exec(vm, pc);
+    let mut out = if *pc as u16 == Op::CallMethod as u16 {
+        // The commonest leaver, a call of what is no plain closure: begun
+        // here, not through the executor of every instruction.
+        call_method(vm, pc)
+    } else {
+        exec(vm, pc)
+    };
     if vm.unpaid != 0 && out.is_ok() {
         // Allocation no reservation paid for: charged as the instruction
         // ends.
@@ -56,6 +62,27 @@ pub unsafe fn slow(vm: *mut Vm, pc: *mut u64) -> *mut u64 {
             next
         }
     }
+}
+
+#[inline(never)]
+unsafe fn call_method(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
+    let (w, w1) = (*pc, *pc.add(1));
+    let (a, b, c) = (
+        ((w >> 16) & 0xffff) as usize,
+        ((w >> 32) & 0xffff) as usize,
+        (w >> 48) as usize,
+    );
+    let regs = vm.regs;
+    let (span, count) = (w1 as u16 as usize, ((w1 >> 16) & 0x7fff) as usize);
+    vm.call_value(
+        regs.add(a),
+        *regs.add(b),
+        *regs.add(c),
+        regs.add(span),
+        count,
+        true,
+        pc.add(2),
+    )
 }
 
 fn decode(op: u16) -> Option<Op> {
