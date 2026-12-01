@@ -108,9 +108,13 @@ impl IndexMut<usize> for Registers<'_> {
     }
 }
 
-/// The units of fuel whose words one descent through the table of handlers
-/// may dispatch before its calls return: the bound on the native stack of
-/// a build that keeps a frame for each.
+/// The units of fuel one descent through the table of handlers holds, so
+/// the words it dispatches before its calls return: the bound on the native
+/// stack of a build that keeps a handler's frame for the next. A descent
+/// pays for its first block from them and for each block after it where
+/// control enters; a call gives back units the descent paid; a surcharge
+/// they do not cover ends the descent (`Paid::pay_beyond`); and a block of
+/// more words than this is walked in a loop, which keeps no frame.
 const SLICE: u64 = 256;
 
 /// A run of paid blocks: the realm, held exclusively, and the running
@@ -213,7 +217,7 @@ impl<'a> Paid<'a> {
             paid.left = slice - charge;
             paid.beyond = left - slice;
             let regs = paid.window();
-            let leave = paid.descend(regs, at);
+            let leave = paid.descend(regs, at, charge <= SLICE);
             left = paid.left + paid.beyond;
             if !leave {
                 if late {
@@ -248,6 +252,10 @@ impl<'a> Paid<'a> {
             let taken = paid.taken(left);
             let realm = &mut *paid.realm;
             let _ = realm.spend(taken);
+            #[cfg(test)]
+            {
+                realm.block_debits += 1;
+            }
             realm.frames.last_mut().unwrap().pc = index + 1;
             let inst = paid.body.unpack(word);
             #[cfg(debug_assertions)]
@@ -272,6 +280,10 @@ impl<'a> Paid<'a> {
         let taken = paid.taken(left);
         let realm = paid.realm;
         let _ = realm.spend(taken);
+        #[cfg(test)]
+        {
+            realm.block_debits += 1;
+        }
         realm.frames.last_mut().unwrap().pc = paid.pc;
         None
     }
@@ -314,9 +326,12 @@ impl<'a> Paid<'a> {
 
     /// The words from `at`, whose block is paid for, until one needs
     /// another path (true: `pc` names it) or the fuel of this descent
-    /// cannot pay for a block (false: `pc` is its start).
+    /// cannot pay for a block (false: `pc` is its start). `table`: that
+    /// block holds no more words than a slice, so the table of handlers
+    /// may run it where the build has one.
     #[inline(always)]
-    fn descend(&mut self, regs: Registers<'_>, at: u32) -> bool {
+    fn descend(&mut self, regs: Registers<'_>, at: u32, table: bool) -> bool {
+        let _ = table;
         #[cfg(all(
             not(debug_assertions),
             any(target_arch = "x86_64", target_arch = "aarch64")
@@ -324,9 +339,7 @@ impl<'a> Paid<'a> {
         {
             // A seeded realm walks its words, where the defects are.
             #[cfg(test)]
-            let table = self.seed == 0;
-            #[cfg(not(test))]
-            let table = true;
+            let table = table && self.seed == 0;
             if table {
                 let word = self.code[at as usize].word;
                 return HANDLERS[word.opcode() as usize](self, regs, at + 1, word);
@@ -531,6 +544,12 @@ pub(super) const REALM_ARM: [bool; 256] = {
     realm_arms!(mark);
     table
 };
+
+/// Whether a run of paid blocks has an arm for an instruction's opcode.
+#[cfg(test)]
+pub(crate) fn has_arm(opcode: u8) -> bool {
+    SCALAR_ARM[opcode as usize] || REALM_ARM[opcode as usize]
+}
 
 /// The opcode of a word's first instruction: a fused word's, or its own.
 const fn first(opcode: u8) -> u8 {

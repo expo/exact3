@@ -402,8 +402,16 @@ fn programs(drawn_count: usize, iterations: usize) -> Vec<Program> {
 /// reads every program: one of each kind, and every loop that holds a call
 /// or a property site.
 fn read_at_every_limit(name: &str) -> bool {
-    name.starts_with("loop-")
-        || ["drawn-9", "kernel-poly", "kernel-catch", "hosted"].contains(&name)
+    const ONE_OF_EACH: [&str; 7] = [
+        "drawn-9",
+        "kernel-poly",
+        "kernel-catch",
+        "hosted",
+        "window-forms",
+        "window-edges",
+        "value-kinds",
+    ];
+    name.starts_with("loop-") || ONE_OF_EACH.contains(&name)
 }
 
 const PICKS: usize = 4;
@@ -745,7 +753,7 @@ const DRAWN: usize = 12;
 const ITERATIONS: usize = 4;
 
 /// The readings every build computes.
-const READINGS: u64 = 0xb216_cb70_07b1_fe7f;
+const READINGS: u64 = 0x1a51_287a_e64c_e4b3;
 
 fn stressed() -> bool {
     std::env::var_os("EXACT_JS_GC_STRESS").is_some()
@@ -847,6 +855,52 @@ fn a_long_run_keeps_no_frame_for_a_word() {
 /// The fuel of that call, pinned like `READINGS`.
 const LONG_RUN: u64 = 5_003_204;
 
+/// Every word a run of paid blocks has an arm for runs in a stack of two
+/// mebibytes: the judge's programs as it runs them, which between them
+/// hold each such opcode (asserted here), and every kernel at 2,000
+/// turns. The bound on a descent's frames is a slice's
+/// (`dispatch::words::SLICE`) and no compiler's: an hourly unit runs this
+/// and the million turns above in a build that keeps the table of handlers
+/// and optimizes nothing, where a call in tail position keeps its frame.
+/// There the fuel spent is the pinned sum too; a slice without bound
+/// overflows the million turns' stack, and a surcharge that went on with
+/// all the run's fuel overflows this one.
+#[test]
+fn a_long_run_through_every_handler_keeps_a_bounded_stack() {
+    let mut all = programs(DRAWN, ITERATIONS);
+    all.extend(KERNELS.iter().map(|k| kernel(k, 2_000)));
+    let mut seen = BTreeSet::new();
+    for program in &all {
+        opcodes(&program.artifact, &mut seen);
+    }
+    let unheld: Vec<Op> = Op::ALL
+        .iter()
+        .copied()
+        .filter(|op| dispatch::has_arm(*op as u8) && !seen.contains(&(*op as u8)))
+        .collect();
+    assert_eq!(unheld, [], "arms no program here reaches");
+    let spent = std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let mut spent = 0;
+            for program in &all {
+                let code = Realm::verify_bytecode(&program.artifact.encode()).unwrap();
+                let mut r = fresh(&code, 0);
+                for c in &program.calls {
+                    spent += call(&mut r, c, Some(Limit::Fuel(1 << 40)), false).spent;
+                }
+            }
+            spent
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(spent, EVERY_HANDLER, "spent {spent}");
+}
+
+/// The fuel of those calls, pinned like `READINGS`.
+const EVERY_HANDLER: u64 = 21_922_595;
+
 /// The drawn programs hold every opcode but the ones `UNDRAWN` names.
 #[test]
 fn the_drawn_programs_hold_every_opcode() {
@@ -913,20 +967,23 @@ fn seeded_defects_of_the_windows_compute_other_readings() {
     );
 }
 
-/// What a realm that collects before every reservation answers, throws and
-/// posts, call by call, is what one that collects when its threshold says
-/// answers: the ordinary pass's programs, the kernels among them.
+/// What a realm that collects before every reservation, or before every
+/// seventh, answers, throws and posts, call by call, is what one that
+/// collects when its threshold says answers: the ordinary pass's programs,
+/// the kernels among them.
 #[test]
 fn collecting_at_every_allocation_answers_the_same() {
     let programs = programs(DRAWN, ITERATIONS);
     // A call that nests to the frame limit collects once a frame with every
     // frame below it a root, so the calls that cost more than the bound of
     // the every-limit pass are left out of both realms' sequences.
-    let outcomes = |program: &Program, collecting: bool, costly: &[bool]| {
+    let outcomes = |program: &Program, collecting: Option<u64>, costly: &[bool]| {
         let code = Realm::verify_bytecode(&program.artifact.encode()).unwrap();
         let mut r = fresh(&code, 0);
-        if collecting {
-            r.collect_at_every_allocation();
+        match collecting {
+            Some(1) => r.collect_at_every_allocation(),
+            Some(period) => r.collect_at_allocations(period),
+            None => {}
         }
         let calls = sequence(program, &code);
         let kept = calls
@@ -947,15 +1004,17 @@ fn collecting_at_every_allocation_answers_the_same() {
     std::thread::scope(|scope| {
         for program in &programs {
             scope.spawn(move || {
-                let costly: Vec<bool> = outcomes(program, false, &[])
+                let costly: Vec<bool> = outcomes(program, None, &[])
                     .iter()
                     .map(|reading| reading.3 > 100_000)
                     .collect();
-                let answers = |collecting: bool| -> Vec<(String, bool, Vec<String>)> {
+                let answers = |collecting: Option<u64>| -> Vec<(String, bool, Vec<String>)> {
                     let readings = outcomes(program, collecting, &costly);
                     readings.into_iter().map(|r| (r.0, r.1, r.2)).collect()
                 };
-                assert_eq!(answers(false), answers(true), "{}", program.name);
+                let plain = answers(None);
+                assert_eq!(plain, answers(Some(1)), "{}", program.name);
+                assert_eq!(plain, answers(Some(7)), "{} at every seventh", program.name);
             });
         }
     });

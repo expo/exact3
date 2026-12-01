@@ -553,7 +553,17 @@ impl super::Realm {
     /// and the fuel a collection takes are those of a heap collected
     /// sooner.
     pub fn collect_at_every_allocation(&mut self) {
+        self.collect_at_allocations(1);
+    }
+
+    /// From here on the collector runs before every `period`-th
+    /// reservation, and the realm takes every path it takes when each one
+    /// collects. A collection costs the live heap, so a program's cost
+    /// under `collect_at_every_allocation` is its allocations times its
+    /// live heap; a period bounds that for a program no run affords at one.
+    pub fn collect_at_allocations(&mut self, period: u64) {
         self.gc_stress = true;
+        self.stress_period = period.max(1);
     }
 
     /// Development only: reads through a reclaimed handle since

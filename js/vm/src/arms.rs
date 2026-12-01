@@ -20,8 +20,9 @@ use crate::{ic, vm};
 enum Pay {
     /// From the fuel left: the run goes on.
     Taken,
-    /// With the units of the block's words not yet run: the run stands just
-    /// past the instruction, its block unpaid.
+    /// With fuel this descent did not hold, the units of the block's words
+    /// not yet run among it: the run stands just past the instruction, its
+    /// block unpaid.
     Stand,
     /// Not at all: the turn's fuel is spent and the instruction's value is
     /// not written.
@@ -76,17 +77,20 @@ impl Paid<'_> {
         self.pay_beyond(fuel, after)
     }
 
+    /// The fuel of this descent does not cover the surcharge. The fuel
+    /// beyond it and the units of the block's words after the instruction
+    /// come back, and where they cover it the descent ends just past the
+    /// instruction with that block unpaid: a descent that went on with all
+    /// the run's fuel would dispatch words without bound, and a build that
+    /// keeps a handler's frame for the next would keep that many.
     #[cold]
     #[inline(never)]
     fn pay_beyond(&mut self, fuel: u64, after: u32) -> Pay {
-        let left = self.left + std::mem::take(&mut self.beyond);
-        if fuel <= left {
-            self.left = left - fuel;
-            return Pay::Taken;
-        }
-        let with_block = left + u64::from(self.code[after as usize].charge);
-        if fuel <= with_block {
-            self.left = with_block - fuel;
+        let all = self.left
+            + std::mem::take(&mut self.beyond)
+            + u64::from(self.code[after as usize].charge);
+        if fuel <= all {
+            self.left = all - fuel;
             return Pay::Stand;
         }
         self.left = 0;

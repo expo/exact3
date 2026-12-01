@@ -354,7 +354,10 @@ pub const IMAGES: &str = "EXACT_TEST262_IMAGES";
 
 /// With this variable set, the Rust VM's realm collects before every
 /// reservation, so each allocation that could have collected does; a test's
-/// record must be the one it has without.
+/// record must be the one it has without. A collection costs the live heap,
+/// so a file costs its allocations times its live heap: where the variable
+/// is a number, the realm collects before every that-many-th reservation,
+/// which bounds the files no run affords at one.
 pub const COLLECTING: &str = "EXACT_TEST262_COLLECTING";
 
 fn round_trip<R: JsRealm>(realm: &R, limits: Limits) -> Result<(), String> {

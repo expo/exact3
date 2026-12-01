@@ -240,8 +240,9 @@ impl Engine for RustVm {
             (true, false) => Realm::with_builtins(limits, Default::default(), &TypedArrays),
             (false, _) => Realm::new(limits, Default::default()),
         };
-        if std::env::var_os(crate::run::COLLECTING).is_some() {
-            realm.collect_at_every_allocation();
+        if let Some(period) = std::env::var_os(crate::run::COLLECTING) {
+            let period = period.to_str().and_then(|n| n.parse().ok());
+            realm.collect_at_allocations(period.unwrap_or(1));
         }
         if has(BuiltinUnit::BigInt) {
             realm = realm.with_bigint_provider(&BigInts);

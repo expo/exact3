@@ -1086,6 +1086,8 @@ mod tests {
 mod arms;
 #[path = "words.rs"]
 mod words;
+#[cfg(test)]
+pub(crate) use words::has_arm;
 pub(super) use words::{Paid, Registers};
 
 #[cfg(test)]

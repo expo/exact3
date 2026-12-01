@@ -409,8 +409,10 @@ pub struct Realm {
     /// Their words are those the bound arguments reserved, so holding them
     /// is no charge.
     constructing: Vec<V>,
-    /// Every reservation collects first (`collect_at_every_allocation`).
+    /// Reservations collect first (`collect_at_every_allocation`): each,
+    /// or one in every `stress_period`.
     gc_stress: bool,
+    stress_period: u64,
     #[cfg(debug_assertions)]
     work_reading: Cell<Option<work::Reading>>,
     #[cfg(debug_assertions)]
@@ -563,6 +565,7 @@ impl Realm {
             roots: vec![],
             constructing: vec![],
             gc_stress: cfg!(debug_assertions) && std::env::var_os("EXACT_JS_GC_STRESS").is_some(),
+            stress_period: 1,
             #[cfg(debug_assertions)]
             work_reading: Cell::new(None),
             #[cfg(debug_assertions)]
@@ -609,7 +612,7 @@ impl Realm {
         additional: impl Fn(&Self) -> usize,
     ) -> Run<()> {
         self.reservations = self.reservations.wrapping_add(1);
-        if self.gc_stress {
+        if self.gc_stress && self.reservations % self.stress_period == 0 {
             self.stress_collect(extra, old)?;
         }
         let wanted = |r: &Self| r.charged().checked_add(additional(r));

@@ -1,0 +1,10 @@
+check = "env CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo test --locked --release -p exact-js-vm --lib words_differential::a_long_run"
+builds = "Compile the engine's tests with the release profile's optimization level set to zero."
+exclusive = ["build-directory"]
+
+gate = false
+
+package = "exact-js-vm"
+paths = ["js/vm", "js/vm-api", "js/compile", "js/syntax"]
+
+reason = "A run of paid blocks in a build that keeps the table of handlers and optimizes nothing, so a handler's call of the next keeps its frame: a million-turn loop in a one-mebibyte stack and every word that has an arm in two, at the pinned fuel. A descent that dispatched words without bound overflows either."
