@@ -97,8 +97,22 @@ pub unsafe fn class_method(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<
             *slot = name;
         }
     }
+    let atom = crate::forms::key_atom(vm, key)?;
+    if arg(args, argc, 4) != int(2) && is_obj(arg(args, argc, 0)) {
+        // A method may not replace a member that is not configurable: a
+        // static named `prototype`.
+        if let Some((_, attrs, _)) = vm.own(arg(args, argc, 0), atom) {
+            if attrs & A_FIXED != 0 {
+                return Err(vm.type_error("redefining a property that is not configurable"));
+            }
+        }
+    }
+    let owner = if arg(args, argc, 4) == int(2) {
+        owner
+    } else {
+        arg(args, argc, 0)
+    };
     if kind != int(0) {
-        let atom = crate::forms::key_atom(vm, key)?;
         let at = vm.scratch.len();
         vm.scratch.extend_from_slice(&[owner, f]);
         let out = vm.define_accessor(at, atom, at + 1, kind == int(1), false);
@@ -106,7 +120,6 @@ pub unsafe fn class_method(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<
         vm.scratch.truncate(at);
         return out.map(|_| f);
     }
-    let atom = crate::forms::key_atom(vm, key)?;
     vm.make_room(64)?;
     let (owner, f) = if arg(args, argc, 4) == int(2) {
         (

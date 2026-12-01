@@ -302,6 +302,10 @@ fn the_classes_that_differed_drawn() {
         // The global object reads `Object.prototype`'s members.
         "export function main(i){return (typeof globalThis.hasOwnProperty==='function'?1:0)\
          +(globalThis.propertyIsEnumerable('Math')?0:10)+(globalThis.hasOwnProperty('Math')?100:0)+i}",
+        // A class's static method may not replace its `prototype`.
+        "export function main(i){let n=0;const k='proto'+'type';try{class C{static [k](){}}}\
+         catch(e){n+=e instanceof TypeError?1:0}try{class D{static get [k](){return 1}}}\
+         catch(e){n+=e instanceof TypeError?10:0}class E{static m(){return i}}return n+E.m()*100}",
     ];
     for (k, source) in PROGRAMS.iter().enumerate() {
         let p = Program::new(source);

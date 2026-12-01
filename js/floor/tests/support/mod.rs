@@ -88,6 +88,9 @@ impl Program {
         } else {
             Realm::new(Default::default(), Default::default())
         };
+        if self.artifact.required_units & exact_js_vm_api::BuiltinUnit::RegExp as u32 != 0 {
+            r = r.with_regexp(&exact_js_regexp::RegExp);
+        }
         r.load(self.verified.clone()).unwrap();
         r
     }
