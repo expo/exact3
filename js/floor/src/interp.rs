@@ -581,6 +581,50 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
                 *p.add(3) = (len + 1) as u64;
                 next!(1)
             }
+            // The push that makes an array's slots or doubles a short
+            // array's: the room is charged and checked as the slow path
+            // charges and checks it.
+            const SHORT: usize = 32;
+            let cap = if e == UNDEF {
+                0
+            } else {
+                *ptr(e).add(1) as usize
+            };
+            let room = 8 + 2 * len;
+            let total = (*vm).work_carry + room as u64;
+            let units = (total / PER_UNIT) as i64;
+            if is_obj(arr)
+                && kind_of(p) == K_ARR
+                && len == cap
+                && len <= SHORT
+                && *fuel >= units
+                && (C & MEM == 0 || (*vm).top.add(room) <= (*vm).limit)
+            {
+                (*vm).work_carry = total % PER_UNIT;
+                *fuel -= units;
+                let wide = (cap * 2).max(4);
+                let n = (*vm).top;
+                (*vm).top = n.add(2 + wide);
+                if C & COUNT != 0 {
+                    (*vm).allocations += 1;
+                }
+                *n = header(0, K_SLOTS, 0, 0);
+                *n.add(1) = wide as u64;
+                let mut i = 0;
+                while i < len {
+                    *n.add(2 + i) = *ptr(e).add(2 + i);
+                    i += 1;
+                }
+                *n.add(2 + len) = r!(b!());
+                i = len + 1;
+                while i < wide {
+                    *n.add(2 + i) = UNDEF;
+                    i += 1;
+                }
+                *p.add(2) = obj(n);
+                *p.add(3) = (len + 1) as u64;
+                next!(1)
+            }
             slow!()
         }
         O_ARRAY_LEN => {
