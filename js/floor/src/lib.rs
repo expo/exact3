@@ -1,5 +1,6 @@
 //! A second interpreter for the compiler's bytecode, written for speed alone.
 #![allow(clippy::missing_safety_doc)]
+pub mod arrays;
 pub mod builtins;
 pub mod carry;
 pub mod decode;

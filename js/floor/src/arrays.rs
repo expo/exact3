@@ -1,0 +1,575 @@
+//! The array methods the floor keeps of its own, on its own arrays: each
+//! reads its receiver from a scratch root, since a callback may collect.
+use crate::heap::*;
+use crate::value::*;
+
+type Run<T> = Result<T, V>;
+
+unsafe fn arg(args: *mut V, argc: usize, i: usize) -> V {
+    if i < argc {
+        *args.add(i)
+    } else {
+        UNDEF
+    }
+}
+
+/// The receiver as an array, or a refusal: generic array-likes are left out.
+unsafe fn array(vm: &mut Vm, this: V, what: &str) -> Run<()> {
+    if is_kind(this, K_ARR) {
+        Ok(())
+    } else if this == UNDEF || this == NULL {
+        Err(vm.type_error(&format!("{what} of undefined or null")))
+    } else {
+        Err(vm.leaves_out(&format!(
+            "{what} of a value that is not an array is left out"
+        )))
+    }
+}
+unsafe fn callable(vm: &mut Vm, f: V, what: &str) -> Run<()> {
+    if is_obj(f) && matches!(kind_of(ptr(f)), K_FUN | K_NATIVE | K_BOUND) {
+        Ok(())
+    } else {
+        Err(vm.type_error(&format!("{what} with a callback that is not a function")))
+    }
+}
+unsafe fn slot(vm: &Vm, a: V, i: usize) -> *mut V {
+    let _ = vm;
+    ptr(*ptr(a).add(2)).add(2 + i)
+}
+/// An integer argument relative to `len`: negative counts from the end.
+unsafe fn relative(vm: &mut Vm, v: V, len: usize, absent: usize) -> Run<usize> {
+    if v == UNDEF {
+        return Ok(absent);
+    }
+    let n = vm.to_number(v)?;
+    let n = if n.is_nan() { 0.0 } else { n.trunc() };
+    Ok(if n < 0.0 {
+        (len as f64 + n).max(0.0) as usize
+    } else {
+        n.min(len as f64) as usize
+    })
+}
+
+/// Runs `f(callback, this, [value, index, array])` over the receiver's
+/// present elements in order, stopping where `step` answers `Some`.
+unsafe fn each(
+    vm: &mut Vm,
+    this: V,
+    args: *mut V,
+    argc: usize,
+    what: &str,
+    reverse: bool,
+    holes: bool,
+    mut step: impl FnMut(&mut Vm, usize, V, V) -> Run<Option<V>>,
+) -> Run<Option<V>> {
+    array(vm, this, what)?;
+    callable(vm, arg(args, argc, 0), what)?;
+    let at = vm.scratch.len();
+    vm.scratch.push(this);
+    let len = vm.array_len(this);
+    let mut out = Ok(None);
+    for k in 0..len {
+        let i = if reverse { len - 1 - k } else { k };
+        let list = vm.scratch[at];
+        let v = if i < vm.array_len(list) {
+            vm.array_get(list, i)
+        } else {
+            HOLE
+        };
+        if v == HOLE && !holes {
+            continue;
+        }
+        let v = if v == HOLE { UNDEF } else { v };
+        let r = vm.call(*args, arg(args, argc, 1), &[v, int(i as i32), list]);
+        let r = match r {
+            Ok(r) => r,
+            Err(e) => {
+                out = Err(e);
+                break;
+            }
+        };
+        match step(vm, i, v, r) {
+            Ok(Some(found)) => {
+                out = Ok(Some(found));
+                break;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                out = Err(e);
+                break;
+            }
+        }
+    }
+    vm.scratch.truncate(at);
+    out
+}
+
+pub unsafe fn every(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let r = each(
+        vm,
+        this,
+        args,
+        argc,
+        "every",
+        false,
+        false,
+        |vm, _, _, r| Ok((!vm.truthy(r)).then_some(FALSE)),
+    )?;
+    Ok(r.unwrap_or(TRUE))
+}
+pub unsafe fn some(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let r = each(vm, this, args, argc, "some", false, false, |vm, _, _, r| {
+        Ok(vm.truthy(r).then_some(TRUE))
+    })?;
+    Ok(r.unwrap_or(FALSE))
+}
+pub unsafe fn find(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let r = each(vm, this, args, argc, "find", false, true, |vm, _, v, r| {
+        Ok(vm.truthy(r).then_some(v))
+    })?;
+    Ok(r.unwrap_or(UNDEF))
+}
+pub unsafe fn find_index(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let r = each(
+        vm,
+        this,
+        args,
+        argc,
+        "findIndex",
+        false,
+        true,
+        |vm, i, _, r| Ok(vm.truthy(r).then_some(int(i as i32))),
+    )?;
+    Ok(r.unwrap_or(int(-1)))
+}
+pub unsafe fn find_last(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let r = each(
+        vm,
+        this,
+        args,
+        argc,
+        "findLast",
+        true,
+        true,
+        |vm, _, v, r| Ok(vm.truthy(r).then_some(v)),
+    )?;
+    Ok(r.unwrap_or(UNDEF))
+}
+pub unsafe fn find_last_index(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let r = each(
+        vm,
+        this,
+        args,
+        argc,
+        "findLastIndex",
+        true,
+        true,
+        |vm, i, _, r| Ok(vm.truthy(r).then_some(int(i as i32))),
+    )?;
+    Ok(r.unwrap_or(int(-1)))
+}
+/// `map` and `filter`: the results gathered in a rooted array.
+unsafe fn gather(vm: &mut Vm, this: V, args: *mut V, argc: usize, keep: bool) -> Run<V> {
+    array(vm, this, if keep { "filter" } else { "map" })?;
+    let at = vm.scratch.len();
+    vm.scratch.push(this);
+    let made = vm.make_room(16 + vm.array_len(this));
+    let out = vm.new_array(0);
+    vm.scratch.push(out);
+    made?;
+    let r = each(
+        vm,
+        vm.scratch[at],
+        args,
+        argc,
+        "map",
+        false,
+        false,
+        |vm, i, v, r| {
+            let out = vm.scratch[at + 1];
+            vm.scratch.push(r);
+            vm.scratch.push(v);
+            let room = vm.make_room(16);
+            let v = vm.scratch.pop().unwrap();
+            let r = vm.scratch.pop().unwrap();
+            room?;
+            let out_now = vm.scratch[at + 1];
+            let _ = out;
+            if keep {
+                if vm.truthy(r) {
+                    vm.array_push(out_now, v);
+                }
+            } else {
+                while vm.array_len(out_now) < i {
+                    vm.array_push(out_now, HOLE);
+                }
+                vm.array_push(out_now, r);
+            }
+            Ok(None)
+        },
+    );
+    let out = vm.scratch[at + 1];
+    if r.is_ok() && !keep {
+        let len = vm.array_len(vm.scratch[at]);
+        vm.make_room(16 + len)?;
+        let out = vm.scratch[at + 1];
+        while vm.array_len(out) < len {
+            vm.array_push(out, HOLE);
+        }
+    }
+    vm.scratch.truncate(at);
+    r.map(|_| out)
+}
+pub unsafe fn map(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    gather(vm, this, args, argc, false)
+}
+pub unsafe fn filter(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    gather(vm, this, args, argc, true)
+}
+/// `reduce` and `reduceRight`; the accumulator is a scratch root.
+unsafe fn fold(vm: &mut Vm, this: V, args: *mut V, argc: usize, right: bool) -> Run<V> {
+    array(vm, this, "reduce")?;
+    callable(vm, arg(args, argc, 0), "reduce")?;
+    let at = vm.scratch.len();
+    vm.scratch.push(this);
+    vm.scratch.push(arg(args, argc, 1));
+    let mut have = argc > 1;
+    let len = vm.array_len(this);
+    let mut out = Ok(());
+    for k in 0..len {
+        let i = if right { len - 1 - k } else { k };
+        let list = vm.scratch[at];
+        if i >= vm.array_len(list) {
+            continue;
+        }
+        let v = vm.array_get(list, i);
+        if v == HOLE {
+            continue;
+        }
+        if !have {
+            vm.scratch[at + 1] = v;
+            have = true;
+            continue;
+        }
+        let acc = vm.scratch[at + 1];
+        match vm.call(*args, UNDEF, &[acc, v, int(i as i32), list]) {
+            Ok(r) => vm.scratch[at + 1] = r,
+            Err(e) => {
+                out = Err(e);
+                break;
+            }
+        }
+    }
+    let acc = vm.scratch[at + 1];
+    vm.scratch.truncate(at);
+    out?;
+    if have {
+        Ok(acc)
+    } else {
+        Err(vm.type_error("reduce of an empty array with no initial value"))
+    }
+}
+pub unsafe fn reduce(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    fold(vm, this, args, argc, false)
+}
+pub unsafe fn reduce_right(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    fold(vm, this, args, argc, true)
+}
+/// `join(separator)`: each element's text, `undefined` and `null` empty.
+pub unsafe fn join(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    array(vm, this, "join")?;
+    let sep = match arg(args, argc, 0) {
+        UNDEF => b",".to_vec(),
+        s => vm.to_text(s)?,
+    };
+    let at = vm.scratch.len();
+    vm.scratch.push(this);
+    let mut text = vec![];
+    let mut out = Ok(());
+    let len = vm.array_len(this);
+    for i in 0..len {
+        if i > 0 {
+            text.extend_from_slice(&sep);
+        }
+        let list = vm.scratch[at];
+        let v = if i < vm.array_len(list) {
+            vm.array_get(list, i)
+        } else {
+            HOLE
+        };
+        if matches!(v, HOLE | UNDEF | NULL) {
+            continue;
+        }
+        if is_kind(v, K_ARR) && v == list {
+            continue;
+        }
+        match vm.to_text(v) {
+            Ok(t) => text.extend(t),
+            Err(e) => {
+                out = Err(e);
+                break;
+            }
+        }
+    }
+    vm.scratch.truncate(at);
+    out?;
+    vm.make_room(4 + text.len() / 8)?;
+    Ok(vm.new_string(&text))
+}
+pub unsafe fn to_string(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    join(vm, this, std::ptr::null_mut(), 0)
+}
+pub unsafe fn last_index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    array(vm, this, "lastIndexOf")?;
+    let len = vm.array_len(this);
+    if len == 0 {
+        return Ok(int(-1));
+    }
+    let from = if argc > 1 {
+        let n = vm.to_number(*args.add(1))?;
+        let n = if n.is_nan() { 0.0 } else { n.trunc() };
+        if n < 0.0 {
+            len as f64 + n
+        } else {
+            n.min(len as f64 - 1.0)
+        }
+    } else {
+        len as f64 - 1.0
+    };
+    let x = arg(args, argc, 0);
+    let mut i = from;
+    while i >= 0.0 {
+        let v = vm.array_get(this, i as usize);
+        if v != HOLE && vm.strict_eq(v, x) {
+            return Ok(int(i as i32));
+        }
+        i -= 1.0;
+    }
+    Ok(int(-1))
+}
+pub unsafe fn reverse(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    array(vm, this, "reverse")?;
+    let len = vm.array_len(this);
+    for i in 0..len / 2 {
+        let (a, b) = (slot(vm, this, i), slot(vm, this, len - 1 - i));
+        std::ptr::swap(a, b);
+    }
+    Ok(this)
+}
+pub unsafe fn fill(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    array(vm, this, "fill")?;
+    let len = vm.array_len(this);
+    let start = relative(vm, arg(args, argc, 1), len, 0)?;
+    let end = relative(vm, arg(args, argc, 2), len, len)?;
+    for i in start..end.max(start) {
+        *slot(vm, this, i) = arg(args, argc, 0);
+    }
+    Ok(this)
+}
+pub unsafe fn at(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    array(vm, this, "at")?;
+    let len = vm.array_len(this) as f64;
+    let n = vm.to_number(arg(args, argc, 0))?;
+    let n = if n.is_nan() { 0.0 } else { n.trunc() };
+    let i = if n < 0.0 { len + n } else { n };
+    if i < 0.0 || i >= len {
+        return Ok(UNDEF);
+    }
+    let v = vm.array_get(this, i as usize);
+    Ok(if v == HOLE { UNDEF } else { v })
+}
+/// `sort(compare)`: a stable merge of the present values, `undefined`
+/// after them and holes last.
+pub unsafe fn sort(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    array(vm, this, "sort")?;
+    let cmp = arg(args, argc, 0);
+    if cmp != UNDEF {
+        callable(vm, cmp, "sort")?;
+    }
+    let at = vm.scratch.len();
+    vm.scratch.push(this);
+    let len = vm.array_len(this);
+    let (mut values, mut undefs, mut holes) = (vec![], 0, 0);
+    for i in 0..len {
+        match vm.array_get(this, i) {
+            HOLE => holes += 1,
+            UNDEF => undefs += 1,
+            v => values.push(v),
+        }
+    }
+    // The values are rooted while comparisons run.
+    let base = vm.scratch.len();
+    vm.scratch.extend_from_slice(&values);
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    let mut failure = None;
+    let mut texts: Vec<Option<Vec<u16>>> = vec![None; values.len()];
+    if cmp == UNDEF {
+        for (k, t) in texts.iter_mut().enumerate() {
+            match vm.to_text(vm.scratch[base + k]) {
+                Ok(b) => *t = Some(String::from_utf8_lossy(&b).encode_utf16().collect()),
+                Err(e) => {
+                    failure = Some(e);
+                    break;
+                }
+            }
+        }
+    }
+    if failure.is_none() {
+        // Insertion into a sorted run keeps equal elements in order.
+        let mut sorted: Vec<usize> = vec![];
+        for &k in &order {
+            let (mut lo, mut hi) = (0, sorted.len());
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                let before = if cmp == UNDEF {
+                    texts[k] < texts[sorted[mid]]
+                } else {
+                    let (x, y) = (vm.scratch[base + k], vm.scratch[base + sorted[mid]]);
+                    match vm.call(*args, UNDEF, &[x, y]).and_then(|r| vm.to_number(r)) {
+                        Ok(n) => n < 0.0,
+                        Err(e) => {
+                            failure = Some(e);
+                            break;
+                        }
+                    }
+                };
+                if before {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            if failure.is_some() {
+                break;
+            }
+            sorted.insert(lo, k);
+        }
+        order = sorted;
+    }
+    if let Some(e) = failure {
+        vm.scratch.truncate(at);
+        return Err(e);
+    }
+    let list = vm.scratch[at];
+    let n = vm.array_len(list).min(len);
+    let mut i = 0;
+    for &k in &order {
+        if i < n {
+            *slot(vm, list, i) = vm.scratch[base + k];
+        }
+        i += 1;
+    }
+    for _ in 0..undefs {
+        if i < n {
+            *slot(vm, list, i) = UNDEF;
+        }
+        i += 1;
+    }
+    for _ in 0..holes {
+        if i < n {
+            *slot(vm, list, i) = HOLE;
+        }
+        i += 1;
+    }
+    vm.scratch.truncate(at);
+    Ok(list)
+}
+/// `flat(depth)`, of arrays nested in arrays.
+pub unsafe fn flat(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    array(vm, this, "flat")?;
+    let depth = match arg(args, argc, 0) {
+        UNDEF => 1,
+        d => vm.to_number(d)?.max(0.0).min(64.0) as usize,
+    };
+    unsafe fn spread(vm: &Vm, a: V, depth: usize, out: &mut Vec<V>) {
+        for i in 0..vm.array_len(a) {
+            let v = vm.array_get(a, i);
+            if v == HOLE {
+                continue;
+            }
+            if depth > 0 && is_kind(v, K_ARR) {
+                spread(vm, v, depth - 1, out);
+            } else {
+                out.push(v);
+            }
+        }
+    }
+    let mut items = vec![];
+    spread(vm, this, depth, &mut items);
+    vm.make_room(16 + items.len())?;
+    Ok(vm.array_from(&items))
+}
+/// `Array.of(...items)`.
+pub unsafe fn of(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    vm.make_room(16 + argc)?;
+    let items = std::slice::from_raw_parts(args, argc).to_vec();
+    Ok(vm.array_from(&items))
+}
+/// `Array(...)` and `new Array(...)`: a length, or the items.
+pub unsafe fn construct_array(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    if argc == 1 && is_num(*args) {
+        let n = to_f64(*args);
+        if n < 0.0 || n.fract() != 0.0 || n > 4294967295.0 {
+            return Err(vm.type_error("RangeError: an invalid array length"));
+        }
+        if n > (1 << 24) as f64 {
+            return Err(vm.leaves_out("an array of more than 2^24 holes is left out"));
+        }
+        vm.make_room(16 + n as usize)?;
+        let a = vm.new_array(0);
+        for _ in 0..n as usize {
+            vm.array_push(a, HOLE);
+        }
+        return Ok(a);
+    }
+    of(vm, UNDEF, args, argc)
+}
+/// `Array.from(items, map)`: from an array, a string or an iterable.
+pub unsafe fn from(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let source = arg(args, argc, 0);
+    let mapper = arg(args, argc, 1);
+    if mapper != UNDEF {
+        callable(vm, mapper, "Array.from")?;
+    }
+    let items = if is_kind(source, K_ARR) {
+        (0..vm.array_len(source))
+            .map(|i| match vm.array_get(source, i) {
+                HOLE => UNDEF,
+                v => v,
+            })
+            .collect::<Vec<_>>()
+    } else if is_str(source) && kind_of(ptr(source)) == K_STR {
+        let text = String::from_utf8_lossy(vm.bytes(source)).into_owned();
+        let mut out = vec![];
+        for c in text.chars() {
+            let mut b = [0u8; 4];
+            out.push(vm.intern(c.encode_utf8(&mut b).as_bytes()));
+        }
+        out
+    } else {
+        return Err(vm.leaves_out("Array.from of a value that is not an array or a string"));
+    };
+    let at = vm.scratch.len();
+    vm.scratch.extend_from_slice(&items);
+    if mapper != UNDEF {
+        for k in 0..items.len() {
+            let item = vm.scratch[at + k];
+            match vm.call(
+                arg(args, argc, 1),
+                arg(args, argc, 2),
+                &[item, int(k as i32)],
+            ) {
+                Ok(v) => vm.scratch[at + k] = v,
+                Err(e) => {
+                    vm.scratch.truncate(at);
+                    return Err(e);
+                }
+            }
+        }
+    }
+    let made = vm.make_room(16 + items.len());
+    let items = vm.scratch[at..].to_vec();
+    vm.scratch.truncate(at);
+    made?;
+    Ok(vm.array_from(&items))
+}

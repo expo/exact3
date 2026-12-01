@@ -349,7 +349,7 @@ pub(crate) unsafe fn construct(
                 *dst = m;
                 return Ok(ret);
             }
-            if name == "global.Array" {
+            if name == "Array" {
                 // `new Array(length)` is that many holes; otherwise the items.
                 let n = argc.saturating_sub(2);
                 let length = match arg(args, argc, 2) {
