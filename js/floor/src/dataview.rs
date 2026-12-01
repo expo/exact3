@@ -90,35 +90,53 @@ pub unsafe fn construct(vm: &mut Vm, args: *mut V, argc: usize) -> Run<V> {
     Ok(o)
 }
 
-/// The bytes of a DataView access: its place in the buffer, or an error.
-unsafe fn place(vm: &mut Vm, this: V, at: V, width: usize, what: &str) -> Run<*mut u8> {
-    let Some((buffer, offset, length)) = vm.data_view(this) else {
+/// A DataView access's receiver checked, then its index converted, while
+/// the receiver is held: the index's conversion may run a program.
+unsafe fn index_of(vm: &mut Vm, this: V, at: V, what: &str) -> Run<(V, usize)> {
+    if vm.data_view(this).is_none() {
         return Err(vm.type_error(&format!(
             "DataView.prototype.{what} of a value that is not a DataView"
         )));
-    };
-    let i = vm.to_index(at)?;
+    }
+    vm.scratch.push(this);
+    let i = vm.to_index(at);
+    let this = vm.scratch.pop().unwrap();
+    Ok((this, i?))
+}
+/// The bytes of a DataView access at index `i`, read after every
+/// conversion: a view whose buffer is detached or no longer holds its
+/// bytes is a TypeError, an access past the view's end a RangeError.
+unsafe fn place(vm: &mut Vm, this: V, i: usize, width: usize) -> Run<*mut u8> {
+    let (buffer, offset, length) = vm.data_view(this).unwrap();
+    let (base, size) = vm.buffer_bytes(buffer).unwrap();
+    if vm.buffer_detached(buffer) || offset + length > size {
+        return Err(vm.type_error("a DataView whose buffer is detached or out of bounds"));
+    }
     if i + width > length {
         return Err(vm.type_error("RangeError: a DataView access past its end"));
     }
-    let (base, _) = vm.buffer_bytes(buffer).unwrap();
     Ok(base.add(offset + i))
 }
 
 macro_rules! accessors {
     ($($get:ident, $set:ident, $width:literal, $t:ty, $name:literal;)*) => {$(
         pub unsafe fn $get(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+            let (this, i) = index_of(vm, this, arg(args, argc, 0), concat!("get", $name))?;
             let little = vm.truthy(arg(args, argc, 1));
-            let p = place(vm, this, arg(args, argc, 0), $width, concat!("get", $name))?;
+            let p = place(vm, this, i, $width)?;
             let mut b = [0u8; $width];
             std::ptr::copy_nonoverlapping(p, b.as_mut_ptr(), $width);
             let x = if little { <$t>::from_le_bytes(b) } else { <$t>::from_be_bytes(b) };
             Ok(num(x as f64))
         }
         pub unsafe fn $set(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
-            let n = vm.to_number(arg(args, argc, 1))?;
+            let (this, i) = index_of(vm, this, arg(args, argc, 0), concat!("set", $name))?;
+            vm.scratch.push(this);
+            let n = vm.to_number(arg(args, argc, 1));
+            let this = vm.scratch.pop().unwrap();
+            let n = n?;
             let little = vm.truthy(arg(args, argc, 2));
-            let p = place(vm, this, arg(args, argc, 0), $width, concat!("set", $name))?;
+            let p = place(vm, this, i, $width)?;
             let x = crate::dataview::cast::<$t>(n);
             let b = if little { x.to_le_bytes() } else { x.to_be_bytes() };
             std::ptr::copy_nonoverlapping(b.as_ptr(), p, $width);
@@ -187,8 +205,9 @@ parts! {
 macro_rules! big_accessors {
     ($($get:ident, $set:ident, $signed:literal, $name:literal;)*) => {$(
         pub unsafe fn $get(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+            let (this, i) = index_of(vm, this, arg(args, argc, 0), concat!("get", $name))?;
             let little = vm.truthy(arg(args, argc, 1));
-            let p = place(vm, this, arg(args, argc, 0), 8, concat!("get", $name))?;
+            let p = place(vm, this, i, 8)?;
             let mut b = [0u8; 8];
             std::ptr::copy_nonoverlapping(p, b.as_mut_ptr(), 8);
             let bits = if little { u64::from_le_bytes(b) } else { u64::from_be_bytes(b) };
@@ -196,13 +215,17 @@ macro_rules! big_accessors {
             Ok(crate::typed::big_of(vm, bits, $signed))
         }
         pub unsafe fn $set(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
-            let x = vm.primitive(arg(args, argc, 1), false)?;
+            let (this, i) = index_of(vm, this, arg(args, argc, 0), concat!("set", $name))?;
+            vm.scratch.push(this);
+            let x = vm.primitive(arg(args, argc, 1), false);
+            let this = vm.scratch.pop().unwrap();
+            let x = x?;
             if !crate::bigints::is_big(x) {
                 return Err(vm.type_error("a BigInt DataView store of a value that is not a BigInt"));
             }
             let bits = crate::typed::big_bits(vm, x);
             let little = vm.truthy(arg(args, argc, 2));
-            let p = place(vm, this, arg(args, argc, 0), 8, concat!("set", $name))?;
+            let p = place(vm, this, i, 8)?;
             let b = if little { bits.to_le_bytes() } else { bits.to_be_bytes() };
             std::ptr::copy_nonoverlapping(b.as_ptr(), p, 8);
             Ok(UNDEF)

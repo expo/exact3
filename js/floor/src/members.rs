@@ -659,7 +659,10 @@ impl Vm {
                     let (holder, v) = (self.scratch[at], self.scratch[at + 1]);
                     self.scratch.truncate(at);
                     room?;
-                    let attrs = if group & NAMED != 0 && atom == self.prototype_atom {
+                    // A constructor's prototype and a numeric constant
+                    // (`Math.PI`, `Number.EPSILON`) are fixed.
+                    let attrs = if (group & NAMED != 0 && atom == self.prototype_atom) || is_num(v)
+                    {
                         A_HIDDEN | A_READONLY | A_FIXED
                     } else {
                         A_HIDDEN

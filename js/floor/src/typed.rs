@@ -357,9 +357,19 @@ pub unsafe fn resize(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> 
     let Some(max) = vm.buffer_max(this) else {
         return Err(vm.type_error("resizing a buffer that is not resizable"));
     };
-    let n = vm.to_number(arg(args, argc, 0))?;
+    // ToIndex, which may run a program, then the buffer as it is after.
+    vm.scratch.push(this);
+    let n = vm.to_number(arg(args, argc, 0));
+    let this = vm.scratch.pop().unwrap();
+    let n = n?;
     let n = if n.is_nan() { 0.0 } else { n.trunc() };
-    if !(0.0..=max as f64).contains(&n) {
+    if !(0.0..=9007199254740991.0).contains(&n) {
+        return Err(vm.type_error("RangeError: an invalid buffer length"));
+    }
+    if vm.buffer_detached(this) {
+        return Err(vm.type_error("resizing a detached buffer"));
+    }
+    if n > max as f64 {
         return Err(vm.type_error("RangeError: a length past the buffer's maximum"));
     }
     let (p, old) = vm.buffer_bytes(this).unwrap();
@@ -377,17 +387,22 @@ pub unsafe fn resize(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> 
 unsafe fn transfer_with(vm: &mut Vm, this: V, args: *mut V, argc: usize, fixed: bool) -> Run<V> {
     this_buffer(vm, this, "transfer")?;
     let (_, old) = vm.buffer_bytes(this).unwrap();
+    // ToIndex, which may run a program, then the buffer as it is after.
+    vm.scratch.push(this);
     let n = match arg(args, argc, 0) {
-        UNDEF => old,
-        v => {
-            let n = vm.to_number(v)?;
-            let n = if n.is_nan() { 0.0 } else { n.trunc() };
-            if !(0.0..=9007199254740991.0).contains(&n) {
-                return Err(vm.type_error("RangeError: an invalid buffer length"));
-            }
-            n as usize
-        }
+        UNDEF => Ok(old as f64),
+        v => vm.to_number(v),
     };
+    let this = vm.scratch.pop().unwrap();
+    let n = n?;
+    let n = if n.is_nan() { 0.0 } else { n.trunc() };
+    if !(0.0..=9007199254740991.0).contains(&n) {
+        return Err(vm.type_error("RangeError: an invalid buffer length"));
+    }
+    if vm.buffer_detached(this) {
+        return Err(vm.type_error("transferring a detached buffer"));
+    }
+    let n = n as usize;
     let max = if fixed { None } else { vm.buffer_max(this) };
     if max.is_some_and(|m| n > m) {
         return Err(vm.type_error("RangeError: a length past the buffer's maximum"));
@@ -821,36 +836,54 @@ pub unsafe fn join(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
 }
 /// `ArrayBuffer.isView(v)`.
 pub unsafe fn is_view(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
-    Ok(boolean(vm.view(arg(args, argc, 0)).is_some()))
+    // A typed array or a DataView: both have [[ViewedArrayBuffer]].
+    let v = arg(args, argc, 0);
+    Ok(boolean(vm.view(v).is_some() || vm.data_view(v).is_some()))
 }
 /// `buffer.slice(begin, end)`.
 pub unsafe fn buffer_slice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
-    let Some((_, size)) = vm.is_buffer(this).then(|| vm.buffer_bytes(this).unwrap()) else {
+    if !vm.is_buffer(this) {
         return Err(vm.type_error("slice of a value that is not an array buffer"));
-    };
-    let b = bound(
-        match arg(args, argc, 0) {
-            UNDEF => 0.0,
-            x => vm.to_number(x)?,
-        },
-        size,
-    );
-    let e = bound(
-        match arg(args, argc, 1) {
-            UNDEF => size as f64,
-            x => vm.to_number(x)?,
-        },
-        size,
-    );
-    let n = e.saturating_sub(b);
+    }
+    if vm.buffer_detached(this) {
+        return Err(vm.type_error("slice of a detached buffer"));
+    }
+    let (_, size) = vm.buffer_bytes(this).unwrap();
     let at = vm.scratch.len();
     vm.scratch.push(this);
-    let out = vm.new_buffer(n).map(|copy| {
-        let (s, _) = vm.buffer_bytes(vm.scratch[at]).unwrap();
+    let out = (|| -> Run<V> {
+        let (b, e) = (arg(args, argc, 0), arg(args, argc, 1));
+        let b = bound(if b == UNDEF { 0.0 } else { vm.to_number(b)? }, size);
+        let e = bound(
+            if e == UNDEF {
+                size as f64
+            } else {
+                vm.to_number(e)?
+            },
+            size,
+        );
+        let n = e.saturating_sub(b);
+        // The floor makes a plain buffer: a species it would ignore is
+        // refused.
+        let c = vm.get(vm.scratch[at], vm.constructor_atom)?;
+        if c != UNDEF && c != vm.core_global(b"ArrayBuffer") {
+            return Err(vm.leaves_out("an array buffer's species constructor is left out"));
+        }
+        let copy = vm.new_buffer(n)?;
+        // The source as it is now: a conversion may have detached or
+        // shrunk it.
+        let source = vm.scratch[at];
+        if vm.buffer_detached(source) {
+            return Err(vm.type_error("slice of a buffer detached while its arguments converted"));
+        }
+        let (s, now) = vm.buffer_bytes(source).unwrap();
         let (d, _) = vm.buffer_bytes(copy).unwrap();
-        std::ptr::copy(s.add(b), d, n);
-        copy
-    });
+        let count = now.saturating_sub(b).min(n);
+        // SAFETY: `count` bytes from `b` lie within the source's present
+        // length, and the copy, a fresh buffer, has `n >= count` bytes.
+        std::ptr::copy_nonoverlapping(s.add(b), d, count);
+        Ok(copy)
+    })();
     vm.scratch.truncate(at);
     out
 }

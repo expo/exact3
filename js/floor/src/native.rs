@@ -138,7 +138,17 @@ unsafe fn class_method(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
 unsafe fn define_global(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let (o, key, v) = (arg(args, argc, 0), arg(args, argc, 1), arg(args, argc, 2));
     let atom = vm.atom_of(key);
-    vm.define(o, atom, A_HIDDEN, v);
+    // The global value properties are fixed; the rest are methods'.
+    let fixed = matches!(
+        vm.bytes(vm.atom_values[atom as usize]),
+        b"Infinity" | b"NaN" | b"undefined"
+    );
+    let attrs = if fixed {
+        A_HIDDEN | A_READONLY | A_FIXED
+    } else {
+        A_HIDDEN
+    };
+    vm.define(o, atom, attrs, v);
     Ok(UNDEF)
 }
 

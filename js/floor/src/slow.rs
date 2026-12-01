@@ -1175,10 +1175,12 @@ impl Vm {
         }
         if let Some((slot, attrs, index)) = self.own(recv, atom) {
             if attrs & A_ACCESSOR != 0 {
+                // Strict code's store: an accessor with no setter throws.
                 let setter = *ptr(*slot).add(3);
-                if setter != UNDEF {
-                    self.call(setter, recv, &[v])?;
+                if setter == UNDEF {
+                    return Err(self.type_error("storing a property that has no setter"));
                 }
+                self.call(setter, recv, &[v])?;
             } else if attrs & A_READONLY != 0 {
                 return Err(self.type_error("storing a property that is not writable"));
             } else {
@@ -1202,9 +1204,10 @@ impl Vm {
             if let Some((slot, attrs, _)) = self.own(o, atom) {
                 if attrs & A_ACCESSOR != 0 {
                     let setter = *ptr(*slot).add(3);
-                    if setter != UNDEF {
-                        self.call(setter, recv, &[v])?;
+                    if setter == UNDEF {
+                        return Err(self.type_error("storing a property that has no setter"));
                     }
+                    self.call(setter, recv, &[v])?;
                     return Ok(());
                 }
                 if attrs & A_READONLY != 0 {
