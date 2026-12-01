@@ -112,6 +112,27 @@ unsafe fn class_method(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     };
     let (key, f) = (arg(args, argc, 1), arg(args, argc, 2));
     let kind = arg(args, argc, 3);
+    if arg(args, argc, 4) != int(0)
+        && is_kind(f, K_FUN)
+        && is_str(key)
+        && kind_of(ptr(key)) == K_SYM
+    {
+        // A private method's name is its private name: `#m`, `get #m`.
+        let d = *ptr(key).add(1);
+        let mut text = match kind {
+            k if k == int(1) => b"get #".to_vec(),
+            k if k == int(2) => b"set #".to_vec(),
+            _ => b"#".to_vec(),
+        };
+        if is_str(d) {
+            text.extend_from_slice(vm.bytes(d));
+        }
+        let name = vm.intern(&text);
+        *ptr(f).add(FUN_NAME) = name;
+        if let Some((slot, _, _)) = vm.own(f, vm.name_atom) {
+            *slot = name;
+        }
+    }
     if kind != int(0) {
         let atom = crate::forms::key_atom(vm, key)?;
         let at = vm.scratch.len();
