@@ -274,6 +274,7 @@ pub unsafe fn to_lower(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
     cased(vm, this, false)
 }
 pub unsafe fn to_string(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    let this = vm.unwrapped(this);
     if is_str(this) && kind_of(ptr(this)) == K_STR {
         return Ok(this);
     }
@@ -331,6 +332,7 @@ pub unsafe fn parse_float(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V
 /// `number.toString(radix)`, `toFixed(digits)` and `valueOf`, by the core
 /// built-ins' formatters.
 pub unsafe fn number_to_string(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let this = vm.unwrapped(this);
     if !is_num(this) {
         return Err(vm.type_error("Number.prototype.toString of a value that is not a number"));
     }
@@ -351,6 +353,7 @@ pub unsafe fn number_to_string(vm: &mut Vm, this: V, args: *mut V, argc: usize) 
     Ok(vm.new_string(t.as_bytes()))
 }
 pub unsafe fn number_to_fixed(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let this = vm.unwrapped(this);
     if !is_num(this) {
         return Err(vm.type_error("Number.prototype.toFixed of a value that is not a number"));
     }
@@ -370,6 +373,7 @@ pub unsafe fn number_to_fixed(vm: &mut Vm, this: V, args: *mut V, argc: usize) -
     Ok(vm.new_string(t.as_bytes()))
 }
 pub unsafe fn number_value_of(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    let this = vm.unwrapped(this);
     if !is_num(this) {
         return Err(vm.type_error("Number.prototype.valueOf of a value that is not a number"));
     }

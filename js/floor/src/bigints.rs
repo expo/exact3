@@ -207,6 +207,7 @@ pub unsafe fn to_string(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<
     Ok(vm.new_string(&t))
 }
 pub unsafe fn value_of(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    let this = vm.unwrapped(this);
     if !is_big(this) {
         return Err(vm.type_error("BigInt.prototype.valueOf of a value that is not a BigInt"));
     }

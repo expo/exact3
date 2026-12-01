@@ -397,6 +397,14 @@ pub(crate) unsafe fn construct(
                 *dst = crate::typed::construct_view(vm, kind, args.add(2), n)?;
                 return Ok(ret);
             }
+            if matches!(name.as_str(), "String" | "Number" | "Boolean") {
+                // A wrapper of the primitive the call would answer.
+                let n = argc.saturating_sub(2);
+                let f = vm.core_global(name.as_bytes());
+                let prim = vm.call(f, UNDEF, std::slice::from_raw_parts(args.add(2), n))?;
+                *dst = vm.wrapper(prim)?;
+                return Ok(ret);
+            }
             if name == "Proxy" {
                 let n = argc.saturating_sub(2);
                 *dst = crate::proxies::construct_proxy(vm, args.add(2), n)?;

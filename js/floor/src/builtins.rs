@@ -1266,6 +1266,8 @@ pub const TABLE: &[(Native, &str)] = &[
     (crate::objects::own_names, "Object.getOwnPropertyNames"),
     (crate::objects::accessor, "\0accessor"),
     (string_call, "String"),
+    (crate::helpers::boolean_value_of, "boolean.valueOf"),
+    (crate::helpers::boolean_to_string, "boolean.toString"),
     (number_call, "Number"),
     (boolean_call, "Boolean"),
 ];

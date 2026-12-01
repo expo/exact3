@@ -569,5 +569,87 @@ pub unsafe fn object_call(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V
         vm.make_room(16)?;
         return Ok(vm.plain());
     }
-    Err(vm.leaves_out("a primitive's wrapper record is left out"))
+    vm.wrapper(v)
+}
+
+impl Vm {
+    /// A primitive's wrapper record: a plain record under its class's
+    /// prototype holding the primitive in a hidden fixed property; a
+    /// string's also has its indices and length.
+    pub unsafe fn wrapper(&mut self, prim: V) -> Result<V, V> {
+        let class: &[u8] = if is_num(prim) {
+            b"Number"
+        } else if prim >> 48 == T_BOOL >> 48 {
+            b"Boolean"
+        } else if crate::bigints::is_big(prim) {
+            b"BigInt"
+        } else if is_str(prim) && kind_of(ptr(prim)) == K_STR {
+            b"String"
+        } else {
+            b"Symbol"
+        };
+        let units: Vec<u16> = if class == b"String" {
+            self.code_units(prim)?
+        } else {
+            vec![]
+        };
+        let at = self.scratch.len();
+        self.scratch.push(prim);
+        let out = (|| {
+            self.make_room(32 + 4 * units.len())?;
+            let proto = match class {
+                b"String" => self.string_proto,
+                _ => {
+                    // The prototype is made, and kept for primitives, here.
+                    let ctor = self.core_global(class);
+                    let p = self.atom(b"prototype");
+                    self.get(ctor, p)?
+                }
+            };
+            let shape = self.root_shape(proto, K_OBJ, 4);
+            let o = self.new_object(shape);
+            self.scratch.push(o);
+            let key = self.atom(b"\0primitive");
+            self.add(o, key, A_HIDDEN | A_READONLY | A_FIXED, self.scratch[at]);
+            for (i, u) in units.iter().enumerate() {
+                let Ok(s) = String::from_utf16(&[*u]) else {
+                    return Err(self.leaves_out("a lone surrogate in a string is left out"));
+                };
+                let c = self.intern(s.as_bytes());
+                let k = self.atom(i.to_string().as_bytes());
+                self.add(self.scratch[at + 1], k, A_READONLY | A_FIXED, c);
+            }
+            if !units.is_empty() || class == b"String" {
+                let length = self.length_atom;
+                let n = int(units.len() as i32);
+                self.add(self.scratch[at + 1], length, A_HIDDEN | A_READONLY | A_FIXED, n);
+            }
+            Ok(self.scratch[at + 1])
+        })();
+        self.scratch.truncate(at);
+        out
+    }
+    /// The primitive a wrapper holds, or the value itself.
+    pub unsafe fn unwrapped(&mut self, v: V) -> V {
+        if is_kind(v, K_OBJ) {
+            let key = self.atom(b"\0primitive");
+            if let Some((slot, _, _)) = self.own(v, key) {
+                return *slot;
+            }
+        }
+        v
+    }
+}
+
+/// `Boolean.prototype.valueOf` and `toString`.
+pub unsafe fn boolean_value_of(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Result<V, V> {
+    let this = vm.unwrapped(this);
+    if this >> 48 != T_BOOL >> 48 {
+        return Err(vm.type_error("Boolean.prototype.valueOf of a value that is not a boolean"));
+    }
+    Ok(this)
+}
+pub unsafe fn boolean_to_string(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Result<V, V> {
+    let b = boolean_value_of(vm, this, args, argc)?;
+    Ok(vm.intern(if b == TRUE { b"true" } else { b"false" }))
 }
