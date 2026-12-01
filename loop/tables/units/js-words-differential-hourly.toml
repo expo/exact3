@@ -5,4 +5,4 @@ gate = false
 package = "exact-js-vm"
 paths = ["js/vm", "js/vm-api", "js/compile", "js/syntax"]
 
-reason = "The words' judge at width: 123 programs (96 drawn from the statement table, the kernels and the assembled host calls), each call live, restored and forked, at every fuel budget to one past its cost and at every heap limit where a reservation changes, folded into the pinned digest, in about seven minutes."
+reason = "The words' judge at width: 126 programs (96 drawn from the statement table, the kernels, the assembled host calls, and the three of the register window and the value word: calls of every form at four depths, seven forms at the frame limit and one frame past it, and every kind of value through the words that read and write a register), each call live, restored and forked, at every fuel budget to one past its cost and at every heap limit where a reservation changes, folded into the pinned digest, in about forty minutes of one processor on a loaded machine."
