@@ -785,6 +785,7 @@ fn a_forced_break_keeps_the_next_lines_indentation() {
     let lines = platform(text, &style, &settings(200.)).unwrap();
     assert_eq!(sources(text, &lines), ["a\n", "  b"]);
     assert!(lines[0].forced && !lines[1].forced);
+    assert!(lines[1].text_ranges.is_empty());
     let second = lines[1].glyphs.iter().map(|g| &text[g.source.clone()]);
     assert_eq!(second.collect::<Vec<_>>(), [" ", " ", "b"]);
     let (_, space) = glyph(" ");
@@ -831,13 +832,23 @@ fn a_tab_and_a_break_have_their_own_source_ranges() {
         let engine = engine(&text, &style, &settings(200.));
         assert_eq!(placed(&lines), placed(&engine), "{control:?}");
     }
-    // A character that orders or joins text and draws nothing is no item of
-    // its own: it stays in the cluster before it, as the engine's record
-    // has it.
+    // An authored directional mark is a glyphless interval of its own, and
+    // no glyph's. A character that joins or breaks text and draws nothing
+    // is no item of its own: it stays in the cluster before it, as the
+    // engine's record has it.
     let text = "a\u{200e}b\u{200b}c\u{2060}d";
     let lines = platform(text, &style, &settings(200.)).unwrap();
     let found: Vec<_> = lines[0].glyphs.iter().map(|g| g.source.clone()).collect();
-    assert_eq!(found, [0..4, 4..8, 8..12, 12..13]);
+    assert_eq!(found, [0..1, 4..8, 8..12, 12..13]);
+    let ranges: Vec<_> = lines[0]
+        .text_ranges
+        .iter()
+        .map(|r| r.range.source.clone())
+        .collect();
+    assert_eq!(ranges, [1..4]);
+    let styles = [style.clone()];
+    let flow = whitespace::phase_one(&Items::plain(text), &styles);
+    assert_eq!(law(&lines, &flow, &styles, Direction::Ltr), Ok(()));
     assert_eq!(
         placed(&lines),
         placed(&engine(text, &style, &settings(200.)))
@@ -906,27 +917,38 @@ fn a_space_removed_before_a_forced_break_is_no_letters() {
     );
 }
 
-/// `"ab\u{ad} WWW"`, the default style, 50 px: the first line ends after the
-/// space, not at the soft hyphen. It shows no hyphen and keeps no source for
-/// one: the soft hyphen stays in the cluster before it.
+/// `"ab\u{ad} WWW"`, 50 px: Core Text ends the first line after the space,
+/// and the word goes on in the same text item, so the line shows the soft
+/// hyphen's glyph after `b`. Its used width is the three advances. The space
+/// is removed under `normal` and hangs past the hyphen under `pre-wrap`.
 #[test]
-fn a_soft_hyphen_the_line_does_not_end_at_shows_no_hyphen() {
+fn a_soft_hyphen_before_a_space_shows_its_hyphen_where_the_word_goes_on() {
     let text = "ab\u{ad} WWW";
     for style in [TextStyle::default(), with(WhiteSpace::PreWrap)] {
         let lines = platform(text, &style, &settings(50.)).unwrap();
         assert_eq!(sources(text, &lines), ["ab\u{ad} ", "WWW"]);
-        let letters: Vec<_> = lines[0].glyphs.iter().take(2).collect();
-        assert_eq!((&letters[0].source, &letters[1].source), (&(0..1), &(1..4)));
-        let drawn = lines[0].glyphs.iter().filter(|g| g.source.start < 4);
-        assert_eq!(drawn.count(), 2);
-        let ink = glyph("a").1 + glyph("b").1;
+        let first = &lines[0].glyphs;
+        let found: Vec<_> = first.iter().map(|g| g.source.clone()).collect();
+        let hyphen = first[2].glyph.advance;
+        let ink = glyph("a").1 + glyph("b").1 + f64::from(hyphen);
         assert!(
             (px(lines[0].used) - ink).abs() < 0.02,
             "{:?}",
             lines[0].used
         );
-        assert_eq!(selection(&lines, 2..4), selection(&lines, 1..2));
+        assert_eq!(px(first[2].inline), px(lines[0].used) - f64::from(hyphen));
+        if style.white_space == WhiteSpace::PreWrap {
+            assert_eq!(found, [0..1, 1..2, 2..4, 4..5]);
+            let [start, end] = lines[0].hanging.expect("a hanging space");
+            assert_eq!((start, first[3].inline), (lines[0].used, lines[0].used));
+            assert!((px(end) - px(start) - f64::from(first[3].glyph.advance)).abs() < 0.02);
+        } else {
+            assert_eq!(found, [0..1, 1..2, 2..4]);
+            assert_eq!(lines[0].hanging, None);
+        }
         let engine = engine(text, &style, &settings(50.));
+        assert_eq!(lines[0].discretionary, Some(2));
+        assert_eq!(engine[0].discretionary, Some(2));
         assert_eq!(placed(&lines), placed(&engine));
     }
 }
@@ -1220,17 +1242,22 @@ fn seeded_the_laws_refusals() {
         &seeded,
         "has a glyph whose source holds ' ' at 1",
     );
-    // A hyphen shown for a soft hyphen that white space follows on its line.
+    // The hyphen dropped where white space follows its soft hyphen and the
+    // word goes on; a hyphen shown where the line does not break.
     let text = "ab\u{ad} WWW";
     let lines = platform(text, &style, &settings(50.)).unwrap();
     assert_eq!(law(text, &style, &lines), Ok(()));
     let mut seeded = lines.clone();
-    let mut hyphen = seeded[0].glyphs[1].clone();
-    (hyphen.glyph.cluster, hyphen.source) = (2, 2..4);
-    hyphen.inline = hyphen.inline.add(seeded[0].used);
+    seeded[0].glyphs.retain(|g| g.source != (2..4));
+    refused(text, &style, &seeded, "no discretionary glyph at byte 2");
+    let hyphen = lines[0].glyphs[2].clone();
+    let text = "ab\u{ad}cd";
+    let lines = platform(text, &style, &settings(200.)).unwrap();
+    assert_eq!(law(text, &style, &lines), Ok(()));
+    let mut seeded = lines.clone();
     seeded[0].glyphs[1].source = 1..2;
-    seeded[0].glyphs.push(hyphen);
-    refused(text, &style, &seeded, "shows a hyphen for the soft hyphen");
+    seeded[0].glyphs.insert(2, hyphen);
+    refused(text, &style, &seeded, "outside a discretionary break");
     // A space that begins a line and is removed, drawn as indentation.
     let text = " a";
     let lines = platform(text, &with(WhiteSpace::PreWrap), &settings(200.)).unwrap();
@@ -1265,7 +1292,7 @@ fn seeded_the_laws_refusals() {
         text,
         &style,
         &seeded,
-        "line 0 has no glyph for '\\u{ad}' at 8",
+        "line 0 has no discretionary glyph at byte 8",
     );
     let mut seeded = lines.clone();
     seeded[0].glyphs[7].source = 7..10;
@@ -1301,7 +1328,12 @@ fn seeded_the_laws_refusals() {
     );
     let mut seeded = lines.clone();
     seeded[0].glyphs[8].source = 8..9;
-    refused(text, &style, &seeded, "which is not its cells'");
+    refused(
+        text,
+        &style,
+        &seeded,
+        "extends a discretionary glyph beyond its source",
+    );
     let mut seeded = lines.clone();
     seeded[1].bytes.start += 1;
     refused(text, &style, &seeded, "line 1 holds bytes");

@@ -45,6 +45,32 @@ pub enum ItemKind {
 /// each decides (LLP 1177.010 W1); a release build cannot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaceRule {
+    /// A box whose entire text collapses keeps an empty inline position.
+    CollapsedBox,
+    /// A preserved newline supplies its source range at the line edge.
+    NewlineRange,
+    /// A forced ending outside a kept space’s bidi item follows its soft wrap.
+    WrapBeforeNewline,
+    /// A preserved tab spans the distance to its stop in text selection.
+    TabRange,
+    /// A directional mark occupies its source position in the visual line.
+    DirectionalMark,
+    /// A discretionary hyphen has a source position and a separate painted glyph.
+    DiscretionaryPiece,
+    /// A word ending in a discretionary hyphen must fit before its following space.
+    HyphenBeforeSpace,
+    /// Break-spaces fits bidi text items and publishes a space at its visual level.
+    BreakSpacesLevel,
+    /// A paragraph’s first preserved spaces are a separate text item.
+    LeadingSpaceRun,
+    /// A fitting soft continuation of a hanging text item splits at its first space.
+    SpaceAfterPlace,
+    /// A break between preserved spaces also falls after the intervening places.
+    PlaceBetweenSpaces,
+    /// A soft break projected through separated places retains the leading opportunity.
+    SeparatedPlaces,
+    /// An overflowing word keeps the place within a continuous run of hanging space.
+    OverflowingWord,
     /// White-space collapsing reads past a place.
     Collapsing,
     /// A line's leading collapsible spaces are removed past a place.
@@ -67,6 +93,14 @@ pub enum PlaceRule {
     RemovedBesideNext,
 }
 impl ItemKind {
+    /// A source-bearing instance has its own selection interval outside glyph clusters.
+    pub fn glyphless_interval(&self) -> bool {
+        matches!(
+            self,
+            Self::Tab | Self::ForcedBreak | Self::BidiControl('\u{200e}' | '\u{200f}' | '\u{61c}')
+        )
+    }
+
     /// The place of an out-of-flow box. It is no content of its line (LLP
     /// 1186): white-space collapsing, the trimming of a line's leading and
     /// trailing white space, the reset of trailing white space when a line
@@ -252,14 +286,14 @@ pub struct Flow {
     pub text: String,
     pub cells: Vec<Cell>,
     pub edges: Vec<Item>,
-    pub(crate) has_empty_inline: bool,
+    pub(crate) has_paint_positions: bool,
     /// An out-of-flow box has its place in the paragraph.
     pub(crate) has_place: bool,
     indices: Vec<u32>,
 }
 impl Flow {
     pub(crate) fn push_cell(&mut self, mut c: Cell) {
-        self.has_empty_inline |= c.kind.outside_line_breaking();
+        self.has_paint_positions |= c.kind.outside_line_breaking();
         self.has_place |= c.kind.place();
         c.byte = self.text.len();
         let i = u32::try_from(self.cells.len()).expect("paragraph exceeds cluster index range");
@@ -269,6 +303,39 @@ impl Flow {
         self.text.push(c.ch);
         self.cells.push(c);
     }
+    pub(crate) fn edges_at(&self, byte: usize) -> impl Iterator<Item = &Item> {
+        let start = self.edges.partition_point(|edge| edge.bytes.start < byte);
+        self.edges[start..]
+            .iter()
+            .take_while(move |edge| edge.bytes.start == byte)
+    }
+    /// One flag per opening inline, from outermost to innermost.
+    pub(crate) fn opening_decorations_at(&self, byte: usize) -> impl Iterator<Item = bool> + '_ {
+        self.edges_at(byte).filter_map(|edge| match edge.kind {
+            ItemKind::InlineBoxStart { paint_only, .. } => Some(!paint_only),
+            _ => None,
+        })
+    }
+    pub(crate) fn opens_inline_at(&self, byte: usize) -> bool {
+        self.opening_decorations_at(byte).next().is_some()
+    }
+    pub(crate) fn resumes_outer_text_at(&self, byte: usize) -> bool {
+        self.edges_at(byte).next().is_some() && !self.opens_inline_at(byte)
+    }
+    /// Whether a source text item continues between these two characters.
+    /// Even equal computed styles can belong to distinct text fragments.
+    pub(crate) fn same_text_item(&self, left: usize, right: usize) -> bool {
+        if self.cells[left].style != self.cells[right].style {
+            return false;
+        }
+        let edge = self
+            .edges
+            .partition_point(|edge| edge.bytes.start <= self.byte(left));
+        self.edges
+            .get(edge)
+            .is_none_or(|edge| edge.bytes.start > self.byte(right))
+    }
+
     pub fn styles_valid(&self, styles: &[TextStyle]) -> bool {
         self.cells.iter().all(|c| c.style < styles.len())
     }

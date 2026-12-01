@@ -1,19 +1,23 @@
 //! The engine's published lines, read back as the browser measures text: a
 //! rectangle for each line an authored box's own text lies on. The block
-//! solver's line records carry each glyph's inline position, advance, source
-//! range and baseline; the source range addresses the paragraph's text, which
+//! solver records glyphs and glyphless intervals with their inline position,
+//! width, source range and baseline. The range addresses the paragraph’s text, which
 //! the solver collects in tree order (a box's own text, then its inline
 //! children; an atomic inline takes one byte; floats and positioned boxes
 //! none). A paragraph ends at a block-level child.
 use crate::document::Node;
 use exact_layout::{rendered_text, Display, FloatSide, LayoutTree, NodeKey, Position};
 use std::ops::Range;
+#[path = "lines_legacy.rs"]
+mod legacy;
 
 /// One paragraph of a block container: whose text each source range is, at
 /// what font size, and whether it can make a line at all.
 #[derive(Clone, Debug, Default)]
 pub struct Paragraph {
     segments: Vec<(usize, Range<usize>, f32)>,
+    controls: Vec<(Range<usize>, char)>,
+    direction: exact_layout::Direction,
     /// The paragraph's source text, an atomic inline as the one byte U+0001
     /// (the solver counts it as one source byte).
     text: String,
@@ -32,6 +36,7 @@ impl Paragraph {
             };
             // A taken soft hyphen is drawn as a hyphen.
             char::from_u32(id) == Some(found)
+                || (id == u32::from('\n') && found == '\r')
                 || (id == u32::from(' ') && found.is_ascii_whitespace())
                 || (id == 0x2010 && found == '\u{ad}')
         })
@@ -48,6 +53,11 @@ pub fn paragraphs(tree: &dyn LayoutTree, keys: &[NodeKey]) -> Vec<Vec<Paragraph>
             return;
         }
         let start = paragraph.text.len();
+        paragraph.controls.extend(legacy::candidates(
+            text,
+            start,
+            tree.text_style(key).white_space,
+        ));
         paragraph.text.push_str(text);
         paragraph.segments.push((
             key.index as usize - 1,
@@ -60,6 +70,7 @@ pub fn paragraphs(tree: &dyn LayoutTree, keys: &[NodeKey]) -> Vec<Vec<Paragraph>
         paragraph: &mut Paragraph,
         done: &mut Vec<Paragraph>,
         key: NodeKey,
+        inside_inline: bool,
     ) {
         for &child in tree.children(key) {
             let style = tree.style(child);
@@ -70,18 +81,25 @@ pub fn paragraphs(tree: &dyn LayoutTree, keys: &[NodeKey]) -> Vec<Vec<Paragraph>
                     || matches!(style.position, Position::Absolute | Position::Fixed));
             match style.display {
                 Display::None => (),
-                _ if out_of_flow => (),
+                _ if out_of_flow => {
+                    if style.float != FloatSide::None
+                        && !inside_inline
+                        && !paragraph.text.is_empty()
+                    {
+                        done.push(std::mem::take(paragraph));
+                    }
+                }
                 Display::Contents => {
-                    // At a paragraph's start the solver's flow walk applies
-                    // the rendered-text rule; inside one, any text counts.
-                    if !paragraph.text.is_empty() || rendered_text(tree, child) {
+                    // The block's child walk admits rendered text; an inline's
+                    // child walk collects every anonymous text node.
+                    if inside_inline || rendered_text(tree, child) {
                         text(tree, paragraph, child);
                     }
-                    members(tree, paragraph, done, child);
+                    members(tree, paragraph, done, child, inside_inline);
                 }
                 Display::Inline if !tree.has_measured_leaf(child) => {
                     text(tree, paragraph, child);
-                    members(tree, paragraph, done, child);
+                    members(tree, paragraph, done, child, true);
                 }
                 Display::Inline
                 | Display::InlineBlock
@@ -100,8 +118,11 @@ pub fn paragraphs(tree: &dyn LayoutTree, keys: &[NodeKey]) -> Vec<Vec<Paragraph>
             if rendered_text(tree, key) {
                 text(tree, &mut paragraph, key);
             }
-            members(tree, &mut paragraph, &mut done, key);
+            members(tree, &mut paragraph, &mut done, key, false);
             done.push(paragraph);
+            for p in &mut done {
+                p.direction = tree.style(key).writing.direction;
+            }
             done
         })
         .collect()
@@ -141,40 +162,8 @@ pub fn attribute(
     let mut first = true;
     for record in records {
         let source = &record.source;
-        let (x, y) = (record.origin.x.raw(), record.origin.y.raw());
-        let line_baseline = record.baseline.raw();
-        // An empty line (white space the solver kept no glyph of) belongs to
-        // no paragraph the browser draws, unless a preserved newline ends
-        // it: the browser draws that newline as a zero-width rectangle at
-        // the line's start edge, in its box's font.
-        if record.glyphs.is_empty() && record.atomics.is_empty() {
-            let restart = !first && source.start < previous_end;
-            let from = if restart { paragraph + 1 } else { paragraph };
-            let newline = (from..paragraphs.len()).find_map(|p| {
-                let shift = if p == paragraph { base } else { 0 };
-                let found = paragraphs[p]
-                    .text
-                    .get(shift + source.start..shift + source.end)?;
-                let at = shift + source.start + found.find(['\n', '\r'])?;
-                paragraphs[p]
-                    .segments
-                    .iter()
-                    .find(|(_, r, _)| r.contains(&at))
-                    .map(|&(owner, _, size)| (owner, size))
-            });
-            if let Some((owner, size)) = newline {
-                let [ascent, descent] = metrics(size);
-                if let Some(rects) = text[owner].as_mut() {
-                    rects.push([
-                        origin[0] + x,
-                        origin[1] + y + line_baseline - ascent,
-                        0,
-                        ascent + descent,
-                    ]);
-                }
-            }
-            continue;
-        }
+        let glyphless =
+            record.glyphs.is_empty() && record.text_ranges.is_empty() && record.atomics.is_empty();
         // The line is the current paragraph's unless its source starts over
         // or its glyphs are not that paragraph's text; then it is the next
         // paragraph's whose text they are (white space the browser draws no
@@ -183,20 +172,32 @@ pub fn attribute(
             .glyphs
             .iter()
             .map(|g| (g.glyph.id, g.source.start))
+            .chain(
+                record
+                    .text_ranges
+                    .iter()
+                    .map(|r| (u32::from(r.character), r.source.start)),
+            )
             .collect();
         let restart = !first && source.start < previous_end;
-        first = false;
         let from = if restart { paragraph + 1 } else { paragraph };
-        let holds =
-            |p: usize| paragraphs[p].holds(if p == paragraph { base } else { 0 }, &characters);
-        match (from..paragraphs.len()).find(|&p| holds(p)) {
+        let holds = |p: usize, shift| {
+            paragraphs[p].holds(shift, &characters)
+                && (!glyphless
+                    || !paragraphs[p].candidates(shift, source).is_empty()
+                    || !record.forced
+                        && paragraphs[p]
+                            .text
+                            .get(shift + source.start..shift + source.end)
+                            .is_some_and(|s| s.chars().all(|c| c.is_whitespace() || c == '\u{ad}')))
+        };
+        match (from..paragraphs.len()).find(|&p| holds(p, if p == paragraph { base } else { 0 })) {
             Some(p) if p == paragraph => {}
             Some(p) => (paragraph, base) = (p, 0),
             // The solver began a paragraph inside this one, where the last
             // one's source ended: its positions count from there.
-            None if restart && paragraphs[paragraph].holds(base + previous_end, &characters) => {
-                base += previous_end
-            }
+            None if restart && holds(paragraph, base + previous_end) => base += previous_end,
+            None if glyphless => continue,
             None => {
                 let count = paragraphs.len();
                 return Err(format!(
@@ -205,21 +206,40 @@ pub fn attribute(
                 ));
             }
         }
+        first = false;
         previous_end = source.end;
         let segments = paragraphs[paragraph].segments.as_slice();
         // Per box on this line: left, right, baseline.
         let mut line: Vec<(usize, [i32; 3], f32)> = Vec::new();
-        for placed in &record.glyphs {
-            let (inline, baseline) = (placed.position.x.raw(), placed.position.y.raw());
-            let advance = placed.glyph.advance;
-            let glyph = &placed.source;
+        let glyphs = record.glyphs.iter().map(|g| {
+            // This range selects the entire source text node.
+            let extra = record
+                .selection_extension
+                .as_ref()
+                .filter(|extent| extent.source.end == g.source.end)
+                .map_or(0, |extent| extent.advance.raw());
+            let mut position = g.position;
+            position.x = position.x + exact_layout::LayoutUnit::from_raw(extra.min(0));
+            (
+                g.source.start,
+                position,
+                (f64::from(g.glyph.advance) * 64.).round() as i32 + extra.abs(),
+            )
+        });
+        let ranges = record
+            .text_ranges
+            .iter()
+            .map(|r| (r.source.start, r.position, r.width.raw()));
+        let fallback = paragraphs[paragraph].legacy_ranges(record, base);
+        for (start, position, width) in glyphs.chain(ranges).chain(fallback) {
+            let (inline, baseline) = (position.x.raw(), position.y.raw());
             let Some(&(owner, _, size)) = segments
                 .iter()
-                .find(|(_, r, _)| r.contains(&(base + glyph.start)))
+                .find(|(_, r, _)| r.contains(&(base + start)))
             else {
-                return Err(format!("a glyph at source {} has no owner", glyph.start));
+                return Err(format!("a character at source {start} has no owner"));
             };
-            let right = inline + (f64::from(advance) * 64.).round() as i32;
+            let right = inline + width;
             // A box's glyphs on one line share a baseline; one drawn at
             // another baseline (a collapsed space kept in a neighbour's
             // style) is a rectangle of its own, which the browser's count

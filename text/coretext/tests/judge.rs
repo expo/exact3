@@ -834,7 +834,7 @@ fn the_adapters_lines_are_textkits_on_generated_paragraphs_at_every_width() {
     assert_eq!(report.verdict("generated", true), Ok(()));
     report.mutants.print();
     assert_eq!(report.mutants.unexplained, [""; 0]);
-    assert_eq!(report.mutants.totals(), (292004, [1308, 168, 14450]));
+    assert_eq!(report.mutants.totals(), (292004, [1308, 168, 13394]));
     assert_eq!(report.totals(), [0, 1070, 0, 0]);
     for (script, ends, cases) in report.ends() {
         assert!(ends == cases || script == "soft hyphens", "{script}");

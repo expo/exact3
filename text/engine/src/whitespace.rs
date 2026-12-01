@@ -1,6 +1,5 @@
 use crate::items::*;
 use exact_layout::{TextStyle, WhiteSpace};
-use exact_text_tables::{east_asian_width, script, EastAsianWidth, Script};
 pub fn collapses(mode: WhiteSpace) -> bool {
     matches!(
         mode,
@@ -10,22 +9,55 @@ pub fn collapses(mode: WhiteSpace) -> bool {
 pub fn wraps(mode: WhiteSpace) -> bool {
     !matches!(mode, WhiteSpace::Pre | WhiteSpace::Nowrap)
 }
-fn wide(ch: char) -> bool {
-    matches!(
-        east_asian_width(ch),
-        EastAsianWidth::W | EastAsianWidth::F | EastAsianWidth::H
-    ) && script(ch) != Script::Hangul
-}
 pub fn phase_one(items: &Items, styles: &[TextStyle]) -> Flow {
-    collapsed(items, styles, true)
+    collapsed(items, styles, true, true)
 }
 /// `phase_one`, reading past out-of-flow places when `places` is set: a
 /// development paragraph can leave that out (`PlaceRule::Collapsing`).
-pub(crate) fn collapsed(items: &Items, styles: &[TextStyle], places: bool) -> Flow {
+pub(crate) fn collapsed(items: &Items, styles: &[TextStyle], places: bool, boxes: bool) -> Flow {
     let mut raw = vec![];
     let mut edges = vec![];
+    // The preceding text cell crosses box edges and out-of-flow places.
+    // If all the text of a leaf box collapses here, leave its empty paint
+    // position at that boundary, as for an authored empty inline.
+    let mut last_text = None;
+    let mut open = None;
+    let mut decorated_root = None;
     for item in items.items() {
         if item.bytes.is_empty() {
+            if let ItemKind::InlineBoxStart {
+                node, paint_only, ..
+            } = item.kind
+            {
+                if !paint_only {
+                    decorated_root.get_or_insert(node);
+                }
+                open = Some((raw.len(), last_text, decorated_root.is_some()));
+            } else if let Some((at, before, decorated)) = open.take() {
+                let blank = |c: &Cell| {
+                    collapses(styles[c.style].white_space)
+                        && (matches!(c.ch, ' ' | '\t')
+                            || c.ch == '\n' && styles[c.style].white_space != WhiteSpace::PreLine)
+                };
+                if boxes
+                    && at < raw.len()
+                    && before.is_none_or(|i: usize| {
+                        blank(&raw[i]) || raw[i].kind == ItemKind::ForcedBreak
+                    })
+                    && raw[at..].iter().all(blank)
+                {
+                    raw.truncate(at + 1);
+                    let cell = &mut raw[at];
+                    cell.ch = '\u{2060}';
+                    cell.kind = ItemKind::EmptyInline { decorated };
+                    cell.source.end = item.source.end;
+                    last_text = before;
+                }
+            }
+            if matches!(item.kind, ItemKind::InlineBoxEnd { node, .. } if Some(node) == decorated_root)
+            {
+                decorated_root = None;
+            }
             edges.push((raw.len(), item.clone()));
             continue;
         }
@@ -35,6 +67,14 @@ pub(crate) fn collapsed(items: &Items, styles: &[TextStyle], places: bool) -> Fl
             } else {
                 item.source.clone()
             };
+            if !(places && item.kind.place()
+                || matches!(
+                    item.kind,
+                    ItemKind::EmptyInline { .. } | ItemKind::BidiControl(_)
+                ))
+            {
+                last_text = Some(raw.len());
+            }
             raw.push(Cell {
                 byte: 0,
                 ch,
@@ -46,6 +86,7 @@ pub(crate) fn collapsed(items: &Items, styles: &[TextStyle], places: bool) -> Fl
     }
     let mut flow = Flow::default();
     let mut map = vec![0; raw.len() + 1];
+    let mut adjacent_space = false;
     let mut i = 0;
     while i < raw.len() {
         let start = i;
@@ -74,20 +115,19 @@ pub(crate) fn collapsed(items: &Items, styles: &[TextStyle], places: bool) -> Fl
                     c.source.end = v.source.end;
                     i += 1;
                 }
-                // The characters on each side, read past any out-of-flow
-                // place: a place is no character of the text.
-                let prev = flow
-                    .cells
-                    .iter()
-                    .rev()
-                    .find(|v| !(places && v.kind.place()));
-                let prev = prev.map(|v| v.ch);
-                let next = raw[i..].iter().find(|v| !(places && v.kind.place()));
-                let next = next.map(|v| v.ch);
-                emit = !(segment
-                    && (prev.is_some_and(wide) && next.is_some_and(wide)
-                        || prev == Some('\u{200b}')
-                        || next == Some('\u{200b}'))
+                // Empty paint positions and directional controls have no
+                // character in the segment-break transformation. The captured
+                // wide-letter pairs, like Latin letters, retain one space.
+                let character = |v: &&Cell| {
+                    !(places && v.kind.place()
+                        || matches!(
+                            v.kind,
+                            ItemKind::EmptyInline { .. } | ItemKind::BidiControl(_)
+                        ))
+                };
+                let prev = flow.cells.iter().rev().find(character).map(|v| v.ch);
+                let next = raw[i..].iter().find(character).map(|v| v.ch);
+                emit = !(segment && (prev == Some('\u{200b}') || next == Some('\u{200b}'))
                     || mode == WhiteSpace::PreLine
                         && (prev == Some('\n') || matches!(next, Some('\n' | '\r'))));
                 c.ch = ' ';
@@ -96,18 +136,7 @@ pub(crate) fn collapsed(items: &Items, styles: &[TextStyle], places: bool) -> Fl
                 // even across an empty inline's paint position, a bidi
                 // control or an out-of-flow box's place, which are not
                 // characters of the text (CSS Text 3 §4.1.1).
-                let previous = flow.cells.iter().rev().find(|v| {
-                    !matches!(
-                        v.kind,
-                        ItemKind::EmptyInline { .. } | ItemKind::BidiControl(_)
-                    ) && !(places && v.kind.place())
-                });
-                if previous.is_some_and(|v| {
-                    v.ch == ' '
-                        && v.kind == ItemKind::Text
-                        && collapses(styles[v.style].white_space)
-                }) && flow.cells.last().is_some_and(|v| v.ch != ' ')
-                {
+                if adjacent_space && flow.cells.last().is_some_and(|v| v.ch != ' ') {
                     emit = false;
                 }
             }
@@ -117,6 +146,15 @@ pub(crate) fn collapsed(items: &Items, styles: &[TextStyle], places: bool) -> Fl
         // kept space.
         map[start] = flow.text.len();
         if emit {
+            if matches!(c.kind, ItemKind::EmptyInline { .. }) && !c.source.is_empty() {
+                adjacent_space = true;
+            } else if !matches!(
+                c.kind,
+                ItemKind::EmptyInline { .. } | ItemKind::BidiControl(_)
+            ) && !(places && c.kind.place())
+            {
+                adjacent_space = c.ch == ' ' && collapses(mode);
+            }
             flow.push_cell(c)
         }
         map[start + 1..i].fill(flow.text.len());

@@ -12,6 +12,39 @@ authored decimal (`29%` as twenty-nine hundredths), not as a binary
 fraction; a row control compares `1%` and `29%` exactly with the browser's
 computed value and the engine's field.
 
+The paragraph draw uses 8,192 distinct inputs per seed. The development and confirmation seeds are 1186 and 1187. Its grammar joins
+letters, whitespace, discretionary hyphens, hard breaks, inline boxes with
+zero to three nested edges, positioned boxes and floats. Brackets delimit a
+plain inline, braces a bordered inline and parentheses a padded one. The atoms
+`~`, `!`, `@` and `%` represent a discretionary hyphen, a hard break, a
+positioned box and a float. A hard break is a preserved newline in the solver
+and a break element on the page. A text sibling remains anonymous on the page.
+
+`bun layout/corpus/src/draw-paragraphs.mjs --seed 1186 --count 8192`
+renders the draw. Each face glyph must measure 16 px and then 32 px when only
+the bundled face is doubled. A second rendering maps the letters to the
+face's blank space glyph with the same advance and isolates the pixels of a
+discretionary glyph. The page measures each source text's rectangles on each
+line, all inline pieces, frames, positions and scroll extents. A missing
+piece or an unreadable layout is a difference. `--reference` takes another
+revision's corpus reader built with the same observer. `--shrink` deletes
+atoms, subtrees and inline boundaries while retaining a disagreement. With two readers,
+`--losses` reduces each paragraph matched only by the reference reader.
+
+The compressed development capture holds the inputs and browser readings.
+`--replay layout/corpus/data/drawn-paragraphs.jsonl.gz` uses it offline.
+`--floor layout/corpus/data/drawn-paragraphs.floor` requires each recorded
+match, one bit per paragraph in draw order, low bit first. The confirmation
+capture and floor use the suffix `-confirmation`. The two draws retain 5,788
+and 5,683 matches. Together their compressed inputs and observations occupy
+758,495 bytes. `--live-every 32` replays the entire floor and checks every
+thirty-second observation in the pinned browser.
+
+The reductions have 12,547 variations in width, direction, text
+and inline ownership, plus 194 minimal witnesses outside those variations and the draws. Their capture uses the suffix `-reductions`, occupies
+99,225 compressed bytes and retains 9,598 matches. Pass the capture to
+`--cases` and `--replay` to read its recorded inputs and observations.
+
 The generator emits 500 documents per family in each set. The seed-range
 table in `src/ranges.rs` selects the sets. The original six families use
 0–2999 for development and 3000–5999 for held-out. Each added family
@@ -136,11 +169,14 @@ ledger refresh. The refresh holds a lock on the data directory from reading
 the stored ledgers on disk to its last write, and refuses to write if a match
 is lost in either set.
 
-The text of a box is read from its glyphs, with two additions where the
-browser draws text that has no glyph: a line the solver ends at a preserved
-newline with no glyph is a zero-width rectangle at the line's start edge,
-and a box whose own text is only untaken soft hyphens is a zero-width
-rectangle at its content edge in each piece.
+The text of a box is read from its glyphs and its published glyphless text
+ranges. A preserved newline has a zero-width range at its visual position,
+including on a line with a positioned box. A box whose own text is only
+untaken soft hyphens has a zero-width rectangle at its content edge in
+each piece. For ranges an older writer omitted, the reader uses the
+line edge for a forced newline, adjacent advances for an isolated tab, and
+coincident caret edges for a directional mark. Ambiguous gaps require the
+published intervals.
 
 The test font is Ahem from the pinned web-platform-tests checkout. Its
 face is ascent 800 and descent 200 of 1,000 units with no line gap; the
@@ -178,14 +214,37 @@ control that changes sides fails by name.
 control of its family. Its header counts the controls that match, the ones
 with places that stand beside a differing place-free baseline (every place
 where the browser puts it, every other box differing exactly as the
-baseline does) and the ones that differ, by cause; each differing control
-is a row with its name, its cause and its first differing field.
+baseline does), and the ones that differ. Each differing control has a
+row with its name, its cause and its first differing field. All 6,824
+controls match, including every place-free baseline.
 `data/block-seeds/` has one list for each rule a positioned box's place
 depends on: the controls that turn when a development build leaves the
 rule out, each with the edge that differs. A control that is unpublished
 or not read as frames under a seed fails the test, and a control that
 differs before the seed is not counted as turned.
 `EXACT_CONTROLS_REFRESH=1` rewrites a list from the current solver.
+
+The paragraph-line-edges controls contain no positioned boxes. The companion
+places-at-text-edges controls repeat the inline boundaries beside a place.
+Both pages use the pinned browser and their checked-in Flow Square face
+(1,000 units per em, ascent 800, descent 200, zero line gap, one em per
+printable glyph). The face includes the two Han and two Hebrew letters in
+the controls. It keeps fallback fonts out of the comparison. A contents
+node in the solver supplies a bare text sibling in the page. The frame
+rows bind the face, measuring page and document. The soft-hyphen-ranges
+rows also measure just U+00AD, distinguishing its zero-width source
+position from the rectangle of its visible hyphen. The replay compares the
+published glyph's position, baseline and advance with each nonempty range.
+At 64 px in normal whitespace, both `x ab&shy;<span> cd</span>` and
+`x ab&shy; <span>cd</span>` lay out on three lines with empty hyphen
+ink rectangles. Their speculative word fit includes the discretionary
+advance; the settled lines omit it.
+In pre-wrap at 32 or 40 px, the whole source text `ab&shy; ` before a new
+inline measures 64 px. The raster contains only the two letters. The
+complete text fragment carries its selection extension separately from the
+characters’ advances. The left-to-right scroll width is 48 px. Closing an
+inline after the positioned box in `XXX ` puts the place on the word's
+line; closing it before the box puts the place on the next line at 40 px.
 
 ## Writers
 

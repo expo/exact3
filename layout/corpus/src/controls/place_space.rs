@@ -311,58 +311,48 @@ fn differences(expected: &Frames, actual: &Frames) -> Vec<Field> {
     out
 }
 
-/// Why a control differs from the browser, read from its name. The first
-/// six are differences of the paragraph alone and are every cause of a
-/// control with no place; a control with places whose place-free baseline
-/// differs has its baseline's cause. The last four are the causes of a
-/// control with places whose baseline matches.
+/// The first six measurements apply to the place-free paragraph. The
+/// remaining four distinguish placements beside a matching paragraph.
 const CAUSES: [(&str, &str); 10] = [
     (
         "collapsed-space span",
-        "a span whose only text is a collapsed space is an empty box on its line in the browser, \
-         which a place after it leaves by, and no box in the solver",
+        "a span whose only space collapses has an empty inline rectangle",
     ),
     (
         "newline beside a span",
-        "a preserved newline beside a span boundary is a zero-width rectangle of the span in the \
-         browser",
+        "a preserved newline has a zero-width range on the line it ends",
     ),
     (
         "soft hyphen begins a span",
-        "an untaken soft hyphen that begins a span is no rectangle of it in the browser",
+        "an untaken soft hyphen belongs to its text run, and a taken hyphen adds its own piece",
     ),
     (
         "hanging tab",
-        "a tab that hangs at a line's end is inside the browser's line rectangle",
+        "the text range includes a hanging tab through its stop",
     ),
     (
         "right-to-left mark in a span",
-        "a right-to-left mark that ends a span's line is a zero-width rectangle in the browser",
+        "a directional mark has a zero-width range at its visual position",
     ),
     (
         "preserved spaces at an edge",
-        "preserved spaces at a line's or a span's edge: the browser splits the first that begins \
-         one from the rest, and under break-spaces leaves a right-to-left line's last at its \
-         resolved level",
+        "preserved spaces are split into pieces at shaping and bidi item boundaries",
     ),
     (
         "place beside a break-spaces line's last space",
-        "a place beside the last space of a right-to-left line under break-spaces, which the \
-         browser leaves at its resolved level",
+        "the place follows the visual level of the preserved space",
     ),
     (
         "break-spaces empty inline",
-        "under break-spaces a place after an empty inline between two spaces stays on the line \
-         the first space ends",
+        "a place after an empty inline between preserved spaces can stay with the first space",
     ),
     (
         "preserved spaces after a place",
-        "preserved spaces that begin a line after a place: the browser splits the first from the \
-         rest",
+        "a fitting run of spaces alone after a leading place splits at its first space",
     ),
     (
         "places after an overflowing word",
-        "two places around a hanging space end a paragraph whose last word overflows",
+        "the places wrap at the end of the word's bidi run or inline",
     ),
 ];
 
@@ -500,7 +490,7 @@ fn judged() -> String {
     let mut out = format!(
         "# family\tcontrols\tmatching\tstanding beside a differing baseline\tdiffering\n\
          # {FAMILY}\t{}\t{}\t{beside}\t{}\n\
-         # cause\tdiffering with no place\tdiffering with a place\twhat differs\n",
+         # cause\tdiffering with no place\tdiffering with a place\tbrowser geometry\n",
         cases.len(),
         cases.len() - beside - rows.len(),
         rows.len(),
@@ -537,10 +527,14 @@ fn space_before_a_positioned_box_matches_the_browser() {
 fn seeded_place_beside_a_differing_baseline_is_judged() {
     let cases = controls();
     let name = "drawn \"XXX XX\\tPXXX\" Ltr Pre 400px";
-    let (node, expected, actual) = read(&cases, name);
-    let (_, free_expected, free_actual) = read(&cases, &baseline(name).unwrap());
+    let (node, expected, mut actual) = read(&cases, name);
+    let (_, free_expected, mut free_actual) = read(&cases, &baseline(name).unwrap());
+    // Give both paragraphs the same seeded loss of one unit of tab width.
+    for frames in [&mut actual, &mut free_actual] {
+        frames[0].as_mut().unwrap().text.as_mut().unwrap()[0][2] -= 1;
+    }
     let free = differences(&free_expected, &free_actual);
-    assert!(!free.is_empty(), "the baseline no longer differs");
+    assert_eq!(free.len(), 1);
     let stands = |actual: &Frames| stands_beside(node, &differences(&expected, actual), &free);
     assert!(stands(&actual));
     for (moved, edge) in [(1, 0), (1, 1), (3, 1)] {
@@ -549,7 +543,7 @@ fn seeded_place_beside_a_differing_baseline_is_judged() {
         assert!(!stands(&seeded), "box {moved} moved and the control stands");
     }
     let mut seeded = actual.clone();
-    seeded[0].as_mut().unwrap().text.as_mut().unwrap()[0][2] += 1;
+    seeded[0].as_mut().unwrap().text.as_mut().unwrap()[0][2] -= 1;
     assert!(
         !stands(&seeded),
         "a line differs otherwise and the control stands"
@@ -581,6 +575,18 @@ fn seeded_block_rule_place_parts_turn_their_controls() {
     let cases = controls();
     for (rule, file) in [
         (R::Collapsing, "place-collapsing"),
+        (R::BreakSpacesLevel, "break-spaces-resolved-level"),
+        (R::OverflowingWord, "overflowing-word-before-places"),
+        (R::PlaceBetweenSpaces, "break-spaces-empty-inline"),
+        (R::SpaceAfterPlace, "spaces-after-leading-place"),
+        (R::LeadingSpaceRun, "leading-preserved-spaces"),
+        (R::HyphenBeforeSpace, "soft-hyphen-before-space"),
+        (R::DiscretionaryPiece, "discretionary-hyphen-piece"),
+        (R::DirectionalMark, "directional-mark-range"),
+        (R::TabRange, "tab-selection-range"),
+        (R::WrapBeforeNewline, "wrap-before-separate-newline"),
+        (R::SeparatedPlaces, "soft-break-through-places"),
+        (R::NewlineRange, "preserved-newline-range"),
         (R::LeadingTrim, "place-leading-trim"),
         (R::TrailingTrim, "place-trailing-trim"),
         (R::Reset, "place-reset"),
@@ -610,4 +616,43 @@ fn seeded_block_rule_space_before_place_trails_turns_its_controls() {
 fn seeded_block_rule_box_before_block_place_turns_its_controls() {
     let rule = exact_layout_block::BlockRule::BoxBeforeBlockPlace;
     super::seeds::turns_exactly(FAMILY, &controls(), rule, "box-before-block-place");
+}
+
+/// Omitting the collapsed box can remove its only published piece. Keep
+/// that absence as the measured field, including its box and rectangle.
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_block_rule_collapsed_box_turns_its_controls() {
+    use std::fmt::Write;
+    let capture = std::fs::read_to_string(crate::captures::data_path(&format!(
+        "controls-{FAMILY}.tsv"
+    )))
+    .unwrap();
+    let rule = exact_layout_block::BlockRule::Place(exact_text::items::PlaceRule::CollapsedBox);
+    let cases = controls();
+    assert_eq!(cases.len(), capture.lines().count());
+    let mut rows = String::new();
+    for ((name, node), row) in cases.iter().zip(capture.lines()) {
+        let mut fields = row.split('\t');
+        assert_eq!(fields.next(), Some(name.as_str()));
+        let harness = super::inline::harness();
+        assert_eq!(
+            fields.next().unwrap(),
+            crate::captures::document_digest(harness, node)
+        );
+        let expected = crate::captures::parse_frames(0, fields).unwrap();
+        let Ok(crate::engine::Reading::Frames(applied)) = crate::engine::read_for(harness, node)
+        else {
+            panic!("{name} is not read as frames");
+        };
+        if !differences(&expected, &applied).is_empty() {
+            continue;
+        }
+        let seeded = super::seeds::frames_omitting(node, rule);
+        if let Some((b, field, want, got)) = differences(&expected, &seeded).first() {
+            writeln!(rows, "{FAMILY}\t{name}\t{b} {field} {want} {got}").unwrap();
+        }
+    }
+    assert!(!rows.is_empty());
+    matches_kept("block-seeds/collapsed-space-box.tsv", &rows);
 }

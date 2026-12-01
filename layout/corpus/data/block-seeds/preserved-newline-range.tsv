@@ -1,0 +1,50 @@
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Ltr PreWrap 400px	2 line-x 7168 6144
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Ltr PreWrap 116px	2 line-x 7168 6144
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Ltr PreWrap 100px	1 x 0 3072
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Ltr PreWrap 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Ltr BreakSpaces 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Rtl PreWrap 100px	1 x 3840 768
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Rtl PreWrap 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Rtl BreakSpaces 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Ltr PreWrap 400px	2 line-x 7168 6144
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Ltr PreWrap 116px	2 line-x 7168 6144
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Ltr PreWrap 100px	1 y 1024 2048
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Ltr PreWrap 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Ltr BreakSpaces 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Rtl PreWrap 100px	1 y 1024 2048
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Rtl PreWrap 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Rtl BreakSpaces 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Ltr PreWrap 400px	2 line-x 7168 6144
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Ltr PreWrap 116px	2 line-x 7168 6144
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Ltr PreWrap 100px	1 x 0 3072
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Ltr PreWrap 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Ltr BreakSpaces 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Rtl PreWrap 100px	1 x 3840 768
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Rtl PreWrap 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Rtl BreakSpaces 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Ltr PreWrap 400px	3 line-x 7168 6144
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Ltr PreWrap 116px	3 line-x 7168 6144
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Ltr PreWrap 100px	1 x 0 3072
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Ltr PreWrap 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Ltr BreakSpaces 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Rtl PreWrap 100px	1 x 3840 768
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Rtl PreWrap 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Rtl BreakSpaces 40px	0 height 5568 4544
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr PreWrap 400px	4 line-x 8192 6144
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr PreWrap 116px	1 x 7168 0
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr PreWrap 100px	4 line-x 1024 0
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr PreWrap 40px	4 line-x 1024 0
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Rtl PreWrap 116px	1 x -2304 4864
+space-before-a-positioned-box	drawn "XXX XX ^\n XXX" Ltr PreWrap 400px	1 line-x 7168 6144
+space-before-a-positioned-box	drawn "XXX XX ^\n XXX" Ltr PreWrap 116px	1 line-x 7168 6144
+space-before-a-positioned-box	drawn "XXX XX ^\n XXX" Ltr PreWrap 100px	1 line-x 7168 6144
+space-before-a-positioned-box	drawn "XXX XX ^\n XXX" Ltr PreWrap 40px	1 line-x 3072 2048
+space-before-a-positioned-box	drawn "XXX XX ^\n XXX" Rtl PreWrap 100px	1 line-x -768 0
+space-before-a-positioned-box	drawn "XXX XX ^\n XXX" Rtl PreWrap 40px	1 line-x -512 0
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Ltr PreWrap 400px	2 line-x 8192 6144
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Ltr PreWrap 116px	2 line-x 8192 6144
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Ltr PreWrap 100px	2 line-x 8192 6144
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Ltr PreWrap 40px	2 line-x 4096 2048
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Rtl PreWrap 116px	2 line-x -768 0
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Rtl PreWrap 100px	2 line-x -1792 0
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Rtl PreWrap 40px	2 line-x -1536 0

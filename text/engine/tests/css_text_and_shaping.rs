@@ -52,8 +52,9 @@ fn space_modes_and_source_map() {
     assert_eq!(f.text, "a\nb");
     assert_eq!(f.cells[1].source, 4..5);
     let f = whitespace::phase_one(&Items::plain("界 \r\n 語  😀"), &[TextStyle::default()]);
-    assert_eq!(f.text, "界語 😀");
-    assert_eq!(f.cells[2].source.len(), 2);
+    assert_eq!(f.text, "界 語 😀");
+    assert_eq!(f.cells[1].source, 3..7);
+    assert_eq!(f.cells[3].source.len(), 2);
     let mut items = Items::plain("a😀");
     assert_eq!(items.utf16_offset(5), Some(3));
     assert_eq!(items.utf16_offset(3), None);
@@ -292,6 +293,19 @@ fn tabs_indent_and_bands() {
     assert_eq!(l[1].glyphs[1].inline, px(4.));
     let l = p.layout(&mut s, Some(&|_, _| vec![(px(1.), px(20.))]));
     assert_eq!(l[0].glyphs[1].inline, px(8.));
+
+    let mut settings = p.settings.clone();
+    settings.direction = Direction::Rtl;
+    let rtl = Prepared::new(&p.items, &p.styles, settings, &mut s).unwrap();
+    for (left, right, advance) in [(1., 20., 1.), (0., 19., 4.)] {
+        let lines = rtl.layout(&mut s, Some(&|_, _| vec![(px(left), px(right))]));
+        let tab = lines[0]
+            .text_ranges
+            .iter()
+            .find(|item| item.range.character == '\t')
+            .unwrap();
+        assert_eq!(tab.range.width, px(advance));
+    }
 }
 #[test]
 fn emergency_joining_and_cluster_assignment() {

@@ -1,5 +1,5 @@
 //! Immutable fragments. Each allocation, cache entry and accepted root owns a reference.
-use crate::{child_list::*, space::*, types::*, LineRecord};
+use crate::{child_list::*, space::*, types::*, LineRecord, LinesHash};
 use exact_layout_unit::*;
 use std::{
     cell::RefCell,
@@ -377,11 +377,17 @@ impl FragmentArena {
         self.store.borrow_mut().exclusions.release(id);
     }
     pub fn intern_lines(&self, records: Vec<LineRecord>) -> LinesId {
+        let hash = LinesHash::of(&records);
+        self.intern_hashed_lines(records, &hash)
+    }
+    /// Interns `records` under `hash`, which holds every one of them.
+    pub fn intern_hashed_lines(&self, records: Vec<LineRecord>, hash: &LinesHash) -> LinesId {
+        debug_assert_eq!(hash.finish(), LinesHash::of(&records).finish());
         let mut store = self.store.borrow_mut();
         let table = store
             .lines
             .get_or_insert_with(|| Box::<Interner<Vec<LineRecord>>>::default());
-        LinesId(table.insert(records))
+        LinesId(table.insert(records, hash.finish()))
     }
     pub fn lines(&self, id: LinesId) -> Rc<Vec<LineRecord>> {
         self.store

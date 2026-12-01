@@ -2515,6 +2515,7 @@ grow = [
     [31, "Validate request and reply order at the shaping boundary and carry authored-length errors through the solver frames."],
     [21, "A job-owned factory supplies grid options for each grid question in the geometry corpus."],
     [3, "Share ordered glyph validation with a resumable line reshape."],
+    [131, "Line records carry glyphless intervals and selection extents, and an interned value is keyed by the hash it was offered under, its lines hashed a glyph and a line at a time."],
 ]
 
 # Seeded refusals are kept as tests.
@@ -2527,6 +2528,7 @@ interface = "layout/block/src/lib.rs"
 ceiling = 2400
 grow = [
     [1, "Refuse non-finite aspect ratios and propagate ratio conversion failures."],
+    [55, "A block's pending lines are hashed as they are written, and line output places glyphless intervals and selection extents."],
 ]
 
 # Seeded refusals are kept as tests.
@@ -2592,6 +2594,8 @@ grow = [
     [50, "Share synchronous shape validation and retain the refusal on prepared text and line output."],
     [179, "Charge shaping preparation, reply validation and glyph projection within line paint polls."],
     [14, "Check that a virtual joining edge has the same line geometry with bounded local paint work."],
+    [7, "End a glyph's cluster at an authored directional mark a shaper sets no glyph for."],
+    [467, "Paint follows the drawn paragraphs' discretionary pieces, kept spaces and empty inlines, records the chosen soft hyphen and anchors glyphless intervals to the visual pen."],
 ]
 
 # Seeded refusals are kept as tests. The piece implements the line boundary
@@ -2921,7 +2925,9 @@ check = "cargo test --locked --release -p exact-layout-corpus -- --nocapture"
 seeded = "cargo test -p exact-layout-corpus seeded_"
 interface = "layout/corpus/README.md"
 ceiling = 4641
-grow = []
+grow = [
+    [1624, "The drawn paragraphs replay from their captures, and the paragraph edge controls compare discretionary ink and line records."],
+]
 
 [[piece]]
 path = "canvas-painter"
@@ -3988,7 +3994,11 @@ check = "cargo test -p exact-text-coretext"
 seeded = "cargo test -p exact-text-coretext seeded_"
 interface = "text/typeset/src/lib.rs"
 ceiling = 1518
-grow = [[11, "The paragraph adapter names computed styles its measurement cannot express."]]
+grow = [
+    [11, "The paragraph adapter names computed styles its measurement cannot express."],
+    [128, "The adapter shows the hyphen the record's law reads after spaces, at the end of its letter's run, and publishes each glyphless interval."],
+    [44, "The adapter decides its discretionary break by the engine's rule over the directions Core Text resolves, and anchors each interval to the visual pen."],
+]
 
 # Seeded refusals are kept as tests. The engine is the boundary's interim.
 
@@ -3998,7 +4008,10 @@ check = "cargo test -p exact-text-typeset"
 seeded = "cargo test -p exact-text-typeset seeded_"
 interface = "text/typeset/src/lib.rs"
 ceiling = 238
-grow = [[19, "The paragraph returns preparation refusals and resolves the computed indent at each new width."]]
+grow = [
+    [19, "The paragraph returns preparation refusals and resolves the computed indent at each new width."],
+    [95, "The law reads the writer's discretionary decision and every writer's anchored intervals, with their seeds."],
+]
 
 # Seeded refusals are kept as tests.
 

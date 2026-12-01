@@ -68,22 +68,13 @@ impl Paragraph {
         self.line_with_base(range, self.base)
     }
     pub fn line_with_base(&self, range: Range<usize>, base: u8) -> VisualLine {
-        self.line_with_hyphen(range, base, false)
-    }
-    pub(crate) fn line_with_hyphen(
-        &self,
-        range: Range<usize>,
-        base: u8,
-        visible_hyphen: bool,
-    ) -> VisualLine {
-        let mut job = VisualOrder::new(range, base, visible_hyphen);
+        let mut job = VisualOrder::new(range, base, None);
         while !job.step(self) {}
         job.result
     }
 }
 
 enum VisualPhase {
-    Hyphen,
     Reset,
     Gather,
     FindRun,
@@ -100,8 +91,9 @@ enum VisualPhase {
 pub(crate) struct VisualOrder {
     range: Range<usize>,
     base: u8,
-    hyphen: Option<u8>,
+    hyphen: Option<(usize, u8)>,
     reset: bool,
+    keep_spaces: bool,
     level: u8,
     lowest_odd: u8,
     phase: VisualPhase,
@@ -128,20 +120,17 @@ pub(crate) struct VisualOrder {
 }
 
 impl VisualOrder {
-    pub(crate) fn new(range: Range<usize>, base: u8, visible_hyphen: bool) -> Self {
+    pub(crate) fn new(range: Range<usize>, base: u8, hyphen: Option<(usize, u8)>) -> Self {
         let len = range.len();
         Self {
             range,
             base,
-            hyphen: None,
+            hyphen,
             reset: true,
+            keep_spaces: false,
             level: 0,
             lowest_odd: 126,
-            phase: if visible_hyphen {
-                VisualPhase::Hyphen
-            } else {
-                VisualPhase::Reset
-            },
+            phase: VisualPhase::Reset,
             cursor: len,
             paint_positions: false,
             beside_next: true,
@@ -171,29 +160,23 @@ impl VisualOrder {
         self
     }
 
+    /// A break inside a preserved text item keeps its spaces in visual order.
+    pub(crate) fn with_kept_spaces(mut self, keep: bool) -> Self {
+        self.keep_spaces = keep;
+        self
+    }
+
     /// Advances by one level visit or one exchange in visual order.
     pub(crate) fn step(&mut self, paragraph: &Paragraph) -> bool {
         use VisualPhase::*;
         let levels = &mut self.result.levels;
         let order = &mut self.result.order;
         match self.phase {
-            Hyphen => {
-                if self.cursor > 0 {
-                    self.cursor -= 1;
-                    self.hyphen = paragraph.levels[self.range.start + self.cursor];
-                    if self.hyphen.is_none() {
-                        return false;
-                    }
-                }
-                self.hyphen = self.hyphen.or(Some(self.base));
-                self.cursor = self.range.len();
-                self.phase = Reset;
-            }
             Reset if self.cursor > 0 => {
                 let i = self.range.start + self.cursor - 1;
                 let mut level = paragraph.levels[i];
-                if i + 1 == self.range.end {
-                    level = self.hyphen.or(level);
+                if let Some((_, resolved)) = self.hyphen.filter(|&(cell, _)| cell == i) {
+                    level = Some(resolved);
                 }
                 if level.is_none() && self.paint_positions {
                     // A character X9 removed (a word joiner holding an empty
@@ -238,7 +221,7 @@ impl VisualOrder {
                         self.reset = true;
                         level = Some(self.base);
                     } else if matches!(c, WS | FSI | RLI | LRI | PDI) {
-                        if self.reset {
+                        if self.reset && !(c == WS && self.keep_spaces) {
                             level = Some(self.base);
                         }
                     } else if i < self.places {
@@ -569,7 +552,7 @@ mod tests {
             assert_eq!(paragraph.levels.len(), n + 2);
             assert!(paragraph.levels[1..=n].iter().all(Option::is_none));
             let run = |whole: bool| {
-                let mut order = VisualOrder::new(0..n + 2, 0, false).with_paint_positions(false);
+                let mut order = VisualOrder::new(0..n + 2, 0, None).with_paint_positions(false);
                 order.whole_seek = whole;
                 let (mut steps, mut widest) = (0, 0);
                 loop {

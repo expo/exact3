@@ -1,9 +1,7 @@
 use super::*;
-#[cfg(test)]
-use crate::items::ItemKind;
 use crate::{
     grapheme,
-    items::Flow,
+    items::{Flow, ItemKind},
     whitespace::{self, wraps},
 };
 use exact_layout::{
@@ -64,9 +62,9 @@ pub(crate) fn for_flow(
     shaper: &mut dyn Shaper,
     clusters: &[usize],
     state: BreakState,
-    [places, end_stays]: [bool; 2],
+    [places, end_stays, newline, break_spaces, separated]: [bool; 5],
 ) -> (Vec<CssBreak>, Vec<Segmentation>) {
-    if !flow.has_empty_inline {
+    if !flow.has_paint_positions {
         return breaks_in_flow(flow, styles, shaper, clusters, state);
     }
 
@@ -75,7 +73,7 @@ pub(crate) fn for_flow(
         original,
         hanging,
         ..
-    } = project_break_input(flow, styles);
+    } = project_break_input(flow, styles, newline);
     let clusters = grapheme::boundaries(&visible.text);
     let (found, mut words) = breaks_in_flow(&visible, styles, shaper, &clusters, state);
     let map = |byte| original[visible.index(byte)];
@@ -87,7 +85,7 @@ pub(crate) fn for_flow(
         flow,
         styles,
         hanging,
-        [places, end_stays],
+        [places, end_stays, break_spaces, separated],
     )
     .breaks;
     for segmentation in &mut words {
@@ -127,7 +125,7 @@ fn restore_breaks(
     flow: &Flow,
     styles: &[TextStyle],
     hanging: &[usize],
-    [both, end_stays]: [bool; 2],
+    [both, end_stays, break_spaces, separated]: [bool; 4],
 ) -> Restored {
     let mut restored = Restored {
         breaks: Vec::with_capacity(found.len() + 1 + hanging.len()),
@@ -135,8 +133,25 @@ fn restore_breaks(
         cells_read: 0,
     };
     let mut hanging = hanging.iter().copied().peekable();
+    let mut visited = 0;
+    let mut follows_text = false;
     for mut b in found {
         let at = visible.index(b.byte);
+        for (cell, &byte) in visible.cells[visited..at]
+            .iter()
+            .zip(&original[visited..at])
+        {
+            if cell.kind == ItemKind::ForcedBreak {
+                follows_text = false;
+            } else if cell.ch != ' '
+                || break_spaces
+                    && !follows_text
+                    && flow.opening_decorations_at(byte).any(|decorated| decorated)
+            {
+                follows_text = true;
+            }
+        }
+        visited = at;
         // Where the cells left out before this break begin: the end of the
         // visible cell before it.
         let before = match at.checked_sub(1) {
@@ -166,11 +181,16 @@ fn restore_breaks(
             // An empty inline box before a place holds the opportunity
             // after itself: the place after it starts the next line.
             let (mut place, mut empty, mut after_empty) = (false, false, None);
+            let mut split_group = false;
             for c in places.unwrap_or_default() {
                 if !c.kind.place() {
                     empty = true;
-                } else if empty && !place {
+                } else if empty
+                    && after_empty.is_none()
+                    && (!place || separated && b.kind == BreakKind::Soft)
+                {
                     after_empty = Some(c.byte);
+                    split_group = place;
                 }
                 place |= c.kind.place();
             }
@@ -181,12 +201,27 @@ fn restore_breaks(
                 };
                 // The paragraph's last break stays its end: the opportunity
                 // after the empty inline is a break of its own before it.
+                // A place that starts an inline wraps with the following
+                // separator unless that separator resumes the outer text.
+                let between_spaces = break_spaces
+                    && follows_text
+                    && after_empty.is_none_or(|byte| {
+                        !flow.opens_inline_at(byte) || flow.resumes_outer_text_at(b.byte)
+                    })
+                    && visible.cells.get(at).is_some_and(|cell| cell.ch == ' ')
+                    && visible.cells[at - 1].ch == ' '
+                    && styles[visible.cells[at - 1].style].white_space == WhiteSpace::BreakSpaces;
                 match after_empty {
-                    Some(byte) if b.kind == BreakKind::Soft || !end_stays => b.byte = byte,
+                    Some(byte) if (b.kind == BreakKind::Soft || !end_stays) && !between_spaces => {
+                        if split_group {
+                            both_sides = Some(CssBreak { byte: before, ..b });
+                        }
+                        b.byte = byte;
+                    }
                     after_empty => {
                         both_sides = Some(CssBreak {
                             byte: after_empty
-                                .filter(|_| kind == BreakKind::Soft)
+                                .filter(|_| kind == BreakKind::Soft && !split_group)
                                 .unwrap_or(before),
                             kind,
                             ..b
@@ -223,7 +258,7 @@ struct BreakInput {
     cells_visited: usize,
 }
 
-fn project_break_input(flow: &Flow, styles: &[TextStyle]) -> BreakInput {
+fn project_break_input(flow: &Flow, styles: &[TextStyle], newline: bool) -> BreakInput {
     // Empty inline boxes and out-of-flow places need a paint position and
     // occupy no character in line breaking. Keep the original byte for each
     // retained scalar.
@@ -245,9 +280,13 @@ fn project_break_input(flow: &Flow, styles: &[TextStyle]) -> BreakInput {
         if !cell.kind.outside_line_breaking() {
             if let (Some(byte), Some(previous)) = (place.take(), input.visible.cells.last()) {
                 if space(previous)
-                    && space(cell)
-                    && whitespace::phase_two(styles[previous.style].white_space)
-                        == whitespace::Trailing::Hang
+                    && (space(cell) && styles[previous.style].white_space == WhiteSpace::PreWrap
+                        || newline
+                            && cell.kind == ItemKind::ForcedBreak
+                            && matches!(
+                                styles[previous.style].white_space,
+                                WhiteSpace::PreWrap | WhiteSpace::BreakSpaces
+                            ))
                 {
                     input.hanging.push(byte);
                 }
@@ -286,9 +325,9 @@ fn projecting_break_input_visits_each_cell_once() {
         }
         for seed in [false, true] {
             let start = Instant::now();
-            let input = project_break_input(&flow, &[TextStyle::default()]);
+            let input = project_break_input(&flow, &[TextStyle::default()], true);
             let repeated = if seed {
-                project_break_input(&flow, &[TextStyle::default()]).cells_visited
+                project_break_input(&flow, &[TextStyle::default()], true).cells_visited
             } else {
                 0
             };
@@ -341,7 +380,7 @@ fn restoring_breaks_reads_each_left_out_cell_once() {
         }
         let BreakInput {
             visible, original, ..
-        } = project_break_input(&flow, &[TextStyle::default()]);
+        } = project_break_input(&flow, &[TextStyle::default()], true);
         let state = BreakState::default();
         let found: Vec<_> = (2..visible.text.len())
             .step_by(2)
@@ -361,7 +400,7 @@ fn restoring_breaks_reads_each_left_out_cell_once() {
                 &flow,
                 &style,
                 &[],
-                [true; 2],
+                [true; 4],
             );
             let repeated = if seed {
                 restore_breaks(
@@ -371,7 +410,7 @@ fn restoring_breaks_reads_each_left_out_cell_once() {
                     &flow,
                     &style,
                     &[],
-                    [true; 2],
+                    [true; 4],
                 )
                 .cells_read
             } else {
@@ -504,7 +543,7 @@ fn tailored_from(
                 || config.white_space == WhiteSpace::BreakSpaces && matches!(before, ' ' | '\t')
             {
                 true
-            } else if matches!(after, ' ' | '\t') {
+            } else if matches!(after, ' ' | '\t') || before == '\u{ad}' && after == '\u{ad}' {
                 false
             } else if matches!(before, ' ' | '\t' | '\u{ad}') {
                 true

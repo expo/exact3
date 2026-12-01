@@ -1,0 +1,8 @@
+check = "bun layout/corpus/src/draw-paragraphs.mjs --seed 1186 --replay layout/corpus/data/drawn-paragraphs.jsonl.gz --floor layout/corpus/data/drawn-paragraphs.floor --live-every 32 && bun layout/corpus/src/draw-paragraphs.mjs --seed 1187 --replay layout/corpus/data/drawn-paragraphs-confirmation.jsonl.gz --floor layout/corpus/data/drawn-paragraphs-confirmation.floor --live-every 32 && bun layout/corpus/src/draw-paragraphs.mjs --cases layout/corpus/data/drawn-paragraphs-reductions.jsonl.gz --replay layout/corpus/data/drawn-paragraphs-reductions.jsonl.gz --floor layout/corpus/data/drawn-paragraphs-reductions.floor --live-every 32"
+requires = ["bun layout/parity/browser-page.mjs --probe"]
+gate = false
+platform = "linux"
+paths = ["layout/corpus", "layout/api", "layout/block", "text/engine"]
+exclusive = ["browser", "build-directory"]
+builds = "The draw builds the corpus reader once before rendering the sample."
+reason = "The draws and variations of their reductions retain every recorded match. The browser reproduces every thirty-second capture in each set."

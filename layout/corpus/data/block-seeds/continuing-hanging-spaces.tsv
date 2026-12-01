@@ -1,0 +1,25 @@
+places-at-text-edges	one inline text run Ltr PreWrap 40px	1 pieces 3 4
+places-at-text-edges	wrapped spaces empty true split false Ltr PreWrap 40px	3 pieces 3 2
+places-at-text-edges	wrapped spaces empty false split false Ltr PreWrap 40px	2 pieces 3 2
+places-at-text-edges	closing space Ltr PreWrap 40px	1 pieces 1 2
+places-at-text-edges	closing space before a span Ltr PreWrap 40px	1 pieces 1 2
+places-at-text-edges	wrapped spaces empty true split false Ltr PreWrap 48px	3 pieces 3 2
+places-at-text-edges	wrapped spaces empty false split false Ltr PreWrap 48px	2 pieces 3 2
+places-at-text-edges	leading place Ltr PreWrap 48px	1 pieces 3 4
+places-at-text-edges	empty before place Ltr PreWrap 48px	1 pieces 3 4
+places-at-text-edges	group at break Ltr PreWrap 48px	1 pieces 3 4
+places-at-text-edges	group between spaces Ltr PreWrap 48px	1 pieces 3 4
+places-at-text-edges	closing space Ltr PreWrap 64px	1 pieces 1 2
+places-at-text-edges	closing space before a span Ltr PreWrap 64px	1 pieces 1 2
+places-at-text-edges	leading place Ltr PreWrap 64px	1 pieces 3 4
+places-at-text-edges	empty before place Ltr PreWrap 64px	1 pieces 3 4
+places-at-text-edges	group at break Ltr PreWrap 64px	1 pieces 3 4
+places-at-text-edges	group between spaces Ltr PreWrap 64px	1 pieces 3 4
+places-at-text-edges	leading place Ltr PreWrap 116px	1 pieces 1 2
+places-at-text-edges	empty before place Ltr PreWrap 116px	1 pieces 1 2
+places-at-text-edges	group at break Ltr PreWrap 116px	1 pieces 1 2
+places-at-text-edges	group between spaces Ltr PreWrap 116px	1 pieces 1 2
+places-at-text-edges	wrapped spaces empty true split false Rtl PreWrap 40px	3 pieces 3 2
+places-at-text-edges	wrapped spaces empty false split false Rtl PreWrap 40px	2 pieces 3 2
+places-at-text-edges	wrapped spaces empty true split false Rtl PreWrap 48px	3 pieces 3 2
+places-at-text-edges	wrapped spaces empty false split false Rtl PreWrap 48px	2 pieces 3 2

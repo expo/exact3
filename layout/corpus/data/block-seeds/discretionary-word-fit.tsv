@@ -1,0 +1,44 @@
+paragraph-line-edges	hyphen same text Ltr Normal 32px	0 line-width 3072 2048
+paragraph-line-edges	hyphen same text Ltr Normal 40px	0 line-width 3072 2048
+paragraph-line-edges	hyphen same text Ltr Normal 48px	0 line-width 3072 2048
+paragraph-line-edges	hyphen same text Ltr Normal 64px	0 line-width 3072 2048
+paragraph-line-edges	hyphen same text Ltr PreWrap 32px	0 line-width 4096 3072
+paragraph-line-edges	hyphen following span Ltr PreWrap 32px	1 piece-x 3072 2048
+paragraph-line-edges	hyphen space span Ltr PreWrap 32px	1 piece-x 3072 2048
+paragraph-line-edges	hyphen after space Ltr PreWrap 32px	0 line-width 4096 3072
+paragraph-line-edges	hyphen same text Ltr PreWrap 40px	0 line-width 4096 3072
+paragraph-line-edges	hyphen following span Ltr PreWrap 40px	1 piece-x 3072 2048
+paragraph-line-edges	hyphen space span Ltr PreWrap 40px	1 piece-x 3072 2048
+paragraph-line-edges	hyphen after space Ltr PreWrap 40px	0 line-width 4096 3072
+paragraph-line-edges	hyphen same text Ltr PreWrap 48px	0 line-width 4096 3072
+paragraph-line-edges	hyphen same text Ltr PreWrap 64px	0 line-width 4096 3072
+paragraph-line-edges	hyphen before long word Ltr Normal 50px	0 line-width 3072 2048
+paragraph-line-edges	hyphen before long word Ltr PreWrap 50px	0 line-width 4096 3072
+paragraph-line-edges	hyphen before long word Ltr Normal 64px	0 line-width 3072 2048
+paragraph-line-edges	hyphen before long word Ltr PreWrap 64px	0 line-width 4096 3072
+paragraph-line-edges	max-content " " Ltr Normal 160px	1 height 1280 640
+paragraph-line-edges	max-content "\n" Ltr Normal 160px	1 height 1280 640
+paragraph-line-edges	max-content "" Ltr Normal 160px	1 height 1280 640
+paragraph-line-edges	hyphen same text Rtl Normal 32px	0 line-x -1024 0
+paragraph-line-edges	hyphen same text Rtl Normal 40px	0 line-x -512 512
+paragraph-line-edges	hyphen same text Rtl Normal 48px	0 line-x 0 1024
+paragraph-line-edges	hyphen same text Rtl Normal 64px	0 line-x 1024 2048
+paragraph-line-edges	hyphen same text Rtl PreWrap 32px	0 line-x -2048 -1024
+paragraph-line-edges	hyphen following span Rtl PreWrap 32px	1 piece-x -2048 -1024
+paragraph-line-edges	hyphen space span Rtl PreWrap 32px	1 piece-x -2048 -1024
+paragraph-line-edges	hyphen after space Rtl PreWrap 32px	0 line-x -2048 -1024
+paragraph-line-edges	hyphen same text Rtl PreWrap 40px	0 line-x -1536 -512
+paragraph-line-edges	hyphen following span Rtl PreWrap 40px	1 piece-x -1536 -512
+paragraph-line-edges	hyphen space span Rtl PreWrap 40px	1 piece-x -1536 -512
+paragraph-line-edges	hyphen after space Rtl PreWrap 40px	0 line-x -1536 -512
+paragraph-line-edges	hyphen same text Rtl PreWrap 48px	0 line-x -1024 0
+paragraph-line-edges	hyphen same text Rtl PreWrap 64px	0 line-x 0 1024
+paragraph-line-edges	hyphen following span Rtl BreakSpaces 32px	1 piece-x 1024 -1024
+paragraph-line-edges	hyphen following span Rtl BreakSpaces 40px	1 piece-x 1536 -512
+paragraph-line-edges	hyphen before long word Rtl Normal 50px	0 line-x 128 1152
+paragraph-line-edges	hyphen before long word Rtl PreWrap 50px	0 line-x -896 128
+paragraph-line-edges	hyphen before long word Rtl Normal 64px	0 line-x 1024 2048
+paragraph-line-edges	hyphen before long word Rtl PreWrap 64px	0 line-x 0 1024
+paragraph-line-edges	max-content " " Rtl Normal 160px	1 height 1280 640
+paragraph-line-edges	max-content "\n" Rtl Normal 160px	1 height 1280 640
+paragraph-line-edges	max-content "" Rtl Normal 160px	1 height 1280 640

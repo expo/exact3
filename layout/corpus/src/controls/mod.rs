@@ -38,6 +38,8 @@ mod cyclic_leaf;
 mod cyclic_minimum;
 #[cfg(test)]
 mod cyclic_preferred;
+#[cfg(test)]
+mod drawn;
 mod effect_controls;
 #[path = "../../../parity/tests/suite/effects.rs"]
 mod effects;
@@ -84,6 +86,8 @@ mod leading;
 #[cfg(test)]
 mod margins;
 mod overflow_projection;
+#[cfg(test)]
+mod paragraph_edges;
 #[cfg(test)]
 mod place_space;
 #[cfg(test)]

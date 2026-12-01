@@ -16,6 +16,8 @@ pub struct LineRecord {
     pub used: LayoutUnit,
     pub forced: bool,
     pub glyphs: Vec<LineGlyph>,
+    pub text_ranges: Vec<LineTextRange>,
+    pub selection_extension: Option<LineSelectionExtension>,
     /// Scrollable inline start and end in fragment coordinates.
     pub inline_extent: [LayoutUnit; 2],
     pub atomics: Vec<LineAtomic>,
@@ -30,6 +32,24 @@ impl LineRecord {
             height: self.height,
         }
     }
+}
+
+/// The end of a complete text fragment can extend past its last character's
+/// caret. The signed advance extends the fragment toward its visual edge.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LineSelectionExtension {
+    pub source: Range<usize>,
+    pub advance: LayoutUnit,
+}
+
+/// The selection interval of a source character with no painted glyph.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LineTextRange {
+    pub character: char,
+    pub source: Range<usize>,
+    /// Inline start and placed baseline.
+    pub position: LayoutPoint,
+    pub width: LayoutUnit,
 }
 
 #[derive(Clone, Debug)]
@@ -73,16 +93,79 @@ pub struct LineAtomic {
     pub bounds: LayoutRect,
 }
 
+/// The hash a block's lines are interned under: each record's glyphs, then
+/// its other fields, record by record, then their number. A producer adds
+/// a line's glyphs as it writes them and the rest once the line is
+/// complete, so publishing the block hashes no glyph or line again.
+#[derive(Clone, Default)]
+pub struct LinesHash {
+    hasher: std::collections::hash_map::DefaultHasher,
+    lines: usize,
+    /// The glyphs of the next record already added.
+    glyphs: usize,
+}
+impl LinesHash {
+    pub fn of(records: &[LineRecord]) -> Self {
+        let mut hash = Self::default();
+        records.iter().for_each(|record| hash.add(record));
+        hash
+    }
+    /// The glyphs of `record`, the next to be added, that are not yet:
+    /// written glyphs do not change.
+    pub fn add_glyphs(&mut self, record: &LineRecord) {
+        for glyph in &record.glyphs[self.glyphs..] {
+            glyph.hash(&mut self.hasher);
+        }
+        self.glyphs = record.glyphs.len();
+    }
+    /// The complete `record`.
+    pub fn add(&mut self, record: &LineRecord) {
+        self.add_glyphs(record);
+        let LineRecord {
+            bytes,
+            source,
+            origin,
+            height,
+            baseline,
+            used,
+            forced,
+            glyphs,
+            text_ranges,
+            selection_extension,
+            inline_extent,
+            atomics,
+        } = record;
+        let h = &mut self.hasher;
+        glyphs.len().hash(h);
+        (bytes, source, origin, height, baseline, used, forced).hash(h);
+        (text_ranges, selection_extension, inline_extent, atomics).hash(h);
+        self.lines += 1;
+        self.glyphs = 0;
+    }
+    /// The complete records added so far.
+    pub fn lines(&self) -> usize {
+        self.lines
+    }
+    pub fn is_empty(&self) -> bool {
+        self.lines == 0 && self.glyphs == 0
+    }
+    pub fn finish(&self) -> u64 {
+        let mut hasher = self.hasher.clone();
+        hasher.write_usize(self.lines);
+        hasher.finish()
+    }
+}
+
 /// An arena without an inline producer never constructs this table.
 pub(crate) trait LineTable {
-    fn insert(&mut self, records: Vec<LineRecord>) -> u32;
+    fn insert(&mut self, records: Vec<LineRecord>, hash: u64) -> u32;
     fn records(&self, id: u32) -> Option<std::rc::Rc<Vec<LineRecord>>>;
     fn retain(&mut self, id: u32);
     fn release(&mut self, id: u32);
 }
 impl LineTable for crate::space::Interner<Vec<LineRecord>> {
-    fn insert(&mut self, records: Vec<LineRecord>) -> u32 {
-        self.intern(records)
+    fn insert(&mut self, records: Vec<LineRecord>, hash: u64) -> u32 {
+        self.intern_hashed(records, hash)
     }
     fn records(&self, id: u32) -> Option<std::rc::Rc<Vec<LineRecord>>> {
         self.shared(id)

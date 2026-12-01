@@ -144,6 +144,77 @@ fn orders(c: char) -> bool {
 /// before it, in pixels.
 const PEN: f64 = 1. / 32.;
 
+fn check_ranges(line: &Line, cells: &[Cell], number: usize) -> Result<(), String> {
+    let intervals = &line.text_ranges;
+    let mut previous_glyphs = 0;
+    let mut pen = line.origin.to_f64();
+    for item in intervals {
+        let count = item.glyphs_before;
+        if count < previous_glyphs || count > line.glyphs.len() {
+            return Err(format!(
+                "line {number} has an interval outside its visual glyph order"
+            ));
+        }
+        if count > previous_glyphs {
+            let g = &line.glyphs[count - 1];
+            pen = g.inline.to_f64() + f64::from(g.glyph.advance);
+        }
+        let range = &item.range;
+        let left = pen + item.gap.to_f64();
+        if (range.position.x.to_f64() - left).abs() > PEN
+            || (range.width.to_f64() - item.advance.to_f64()).abs() > PEN
+        {
+            let kind = if range.character == '\t' {
+                "tab interval"
+            } else {
+                "text interval"
+            };
+            return Err(format!(
+                "line {number} has a {kind} outside its visual pen at byte {}",
+                item.byte
+            ));
+        }
+        previous_glyphs = count;
+        pen = (range.position.x + range.width).to_f64();
+    }
+    let required = cells
+        .iter()
+        .filter(|cell| !cell.source.is_empty() && cell.kind.glyphless_interval());
+    let mut ranges: Vec<_> = intervals.iter().collect();
+    ranges.sort_unstable_by_key(|item| item.byte);
+    let mut records = ranges.into_iter();
+    for cell in required {
+        let Some(item) = records.next() else {
+            return Err(format!(
+                "line {number} lacks the text range at byte {}",
+                cell.byte
+            ));
+        };
+        let range = &item.range;
+        if item.byte != cell.byte
+            || range.source != cell.source
+            || range.character != cell.ch
+            || range.width.raw() < 0
+            || cell.kind != ItemKind::Tab && range.width.raw() != 0
+            || !line.shifted_baselines
+                && !line.empty_inline_line
+                && range.position.y != line.baseline
+        {
+            return Err(format!(
+                "line {number} has an invalid text range for byte {}",
+                cell.byte
+            ));
+        }
+    }
+    if let Some(item) = records.next() {
+        let byte = item.byte;
+        return Err(format!(
+            "line {number} has an extra text range at byte {byte}"
+        ));
+    }
+    Ok(())
+}
+
 /// The record's law: what every reader may assume of the lines of `flow` in
 /// `styles`, whoever broke them. The first failure is named.
 /// - In order the lines hold the whole flow with no gap and no overlap. A
@@ -160,8 +231,14 @@ const PEN: f64 = 1. / 32.;
 ///   draw nothing. A space a style preserves is indentation, or hangs, and
 ///   has its glyph. Where the flow has inline boxes, a space that begins a
 ///   line may be either: a box's edge on it keeps it.
-/// - A soft hyphen has a glyph of its own, the hyphen, where its line ends
-///   at it and the paragraph does not, and nowhere else.
+/// - Paint records the source byte of the chosen discretionary glyph. Its
+///   cluster and complete source agree with that decision on a soft wrap.
+/// - Every writer publishes one interval for each preserved tab and hard
+///   break and each authored LRM, RLM or ALM, anchored to the visual pen
+///   before it. Its flow byte, source bytes, character and placed baseline
+///   belong to that cell. A tab spans the advance to its stop; the others
+///   have zero width at their visual position. Synthetic controls have
+///   empty source and no range.
 /// - The glyphs of one cluster follow one another by their advances.
 /// - Where the paragraph has no right-to-left character, the clusters stand
 ///   in visual order as in the source. Elsewhere they stand in runs, each
@@ -209,6 +286,23 @@ pub fn law(
                 "line {i} is forced: {forced}, and its hard breaks say otherwise"
             ));
         }
+        check_ranges(line, cells, i)?;
+        let discretionary = line.discretionary;
+        if let Some(byte) = discretionary {
+            if line.forced
+                || line.bytes.end == flow.text.len()
+                || !line.bytes.contains(&byte)
+                || !flow
+                    .cells
+                    .get(flow.index(byte))
+                    .is_some_and(|c| c.byte == byte && c.kind == ItemKind::SoftHyphen)
+            {
+                return Err(format!(
+                    "line {i} records a discretionary break outside a soft hyphen at byte {byte}"
+                ));
+            }
+        }
+        let mut has_hyphen = false;
         let mut clusters: Vec<Range<usize>> = vec![];
         let mut pen = None;
         for glyph in &line.glyphs {
@@ -246,12 +340,18 @@ pub fn law(
                      not begin where its cluster's cell does"
                 ));
             };
-            let shown = cluster == last.byte && line.bytes.end < flow.text.len();
-            if cell.kind == ItemKind::SoftHyphen && !shown {
-                return Err(format!(
-                    "line {i} shows a hyphen for the soft hyphen at byte {cluster}, where it \
-                     does not end"
-                ));
+            if cell.kind == ItemKind::SoftHyphen {
+                has_hyphen = true;
+                if discretionary != Some(cluster) {
+                    return Err(format!(
+                        "line {i} shows a hyphen for the soft hyphen at byte {cluster}, outside a discretionary break"
+                    ));
+                }
+                if glyph != &cell.source {
+                    return Err(format!(
+                        "line {i} extends a discretionary glyph beyond its source"
+                    ));
+                }
             }
             if clusters.last() != Some(glyph) {
                 clusters.push(glyph.clone());
@@ -260,6 +360,11 @@ pub fn law(
         if one_way && clusters.windows(2).any(|pair| pair[0].end > pair[1].start) {
             return Err(format!(
                 "line {i} has clusters out of visual order: {clusters:?}"
+            ));
+        }
+        if let Some(byte) = discretionary.filter(|_| !has_hyphen) {
+            return Err(format!(
+                "line {i} has no discretionary glyph at byte {byte}"
             ));
         }
         clusters.sort_by_key(|cluster| cluster.start);
@@ -284,18 +389,14 @@ pub fn law(
             if held.is_some_and(|c| c.end == cell.source.end) {
                 ended[holder] = true;
             }
-            let alone = matches!(cell.kind, ItemKind::Tab | ItemKind::ForcedBreak);
+            let alone = cell.kind.glyphless_interval();
             let trailing = n >= cells.len() - blank && phase_two(mode(cell)) == Trailing::Remove;
             let removed = cell.ch == ' ' && (n < leading || trailing);
             // An inline box's edge on a space that begins a line keeps the
             // space: where the flow has boxes, such a space may be either.
             let either = n < leading && !flow.edges.is_empty();
-            // The soft hyphen a line ends at shows its hyphen.
-            let taken = cell.kind == ItemKind::SoftHyphen
-                && n + 1 == cells.len()
-                && line.bytes.end < flow.text.len();
             let text = cell.kind == ItemKind::Text && !hidden(cell.ch) && !cell.ch.is_control();
-            let draws = text && !removed || taken;
+            let draws = text && !removed || discretionary == Some(cell.byte);
             if covered && (alone || removed && !either) {
                 return Err(format!(
                     "line {i} has a glyph whose source holds {:?} at {start}",

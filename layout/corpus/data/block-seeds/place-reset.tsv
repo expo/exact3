@@ -37,9 +37,11 @@ space-before-a-positioned-box	drawn "XXX XX~P PXXX" Rtl BreakSpaces 116px	1 x 74
 space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl PreWrap 40px	1 x 2560 1536
 space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl BreakSpaces 40px	2 piece-x 512 1536
 space-before-a-positioned-box	drawn "XXX XX EP XXX" Rtl PreWrap 116px	1 piece-x 256 7424
+space-before-a-positioned-box	drawn "XXX XX EP XXX" Rtl BreakSpaces 116px	1 piece-x 256 7424
 space-before-a-positioned-box	drawn "XXX XX PE XXX" Rtl PreWrap 116px	1 x 256 7424
 space-before-a-positioned-box	drawn "XXX XX PE XXX" Rtl BreakSpaces 116px	1 x 256 7424
 space-before-a-positioned-box	drawn "XXX XX ED XXX" Rtl PreWrap 116px	1 piece-x 256 7424
+space-before-a-positioned-box	drawn "XXX XX ED XXX" Rtl BreakSpaces 116px	1 piece-x 256 7424
 space-before-a-positioned-box	drawn "XXX XX DE XXX" Rtl PreWrap 116px	1 y 1024 0
 space-before-a-positioned-box	drawn "XXX XX DE XXX" Rtl BreakSpaces 116px	1 y 1024 0
 space-before-a-positioned-box	drawn "XXX XX DEXXX" Rtl PreWrap 116px	1 y 1024 0

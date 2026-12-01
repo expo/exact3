@@ -10,7 +10,7 @@ pub(super) enum Ends {
     Content { stepped: bool },
     /// Over the white space the line keeps and the places among it.
     Places,
-    /// Over the places after a soft hyphen the line may end at.
+    /// Over empty inlines and places after a soft hyphen at the line end.
     Hyphen { last: usize },
 }
 
@@ -21,7 +21,7 @@ impl PaintJob {
     /// its line: white space that would trail without it trails before it
     /// (CSS Text 3 §4.1.3). The place stays on the line only where that
     /// space fits, so the measure counts the space and the painted line
-    /// does not. A paragraph with no place reads no cell.
+    /// does not. A paragraph without empty or positioned inlines needs no backward walk.
     pub(super) fn find_ends(&mut self, p: &Prepared) -> bool {
         let cells = &p.flow.cells;
         let placed = p.flow.has_place;
@@ -81,18 +81,18 @@ impl PaintJob {
                     }
                 }
                 // A soft hyphen taken at the line's end shows its hyphen
-                // whatever places follow it on the line.
+                // past trailing paint positions, which have no text.
                 Some(Ends::Hyphen { last }) => {
                     let ends_paragraph = self.b.byte >= p.flow.text.len();
                     let read = !ends_paragraph
-                        && placed
+                        && p.flow.has_paint_positions
                         && p.settings.applies(PlaceRule::SoftHyphen)
                         && last > self.start;
                     #[cfg(test)]
                     {
                         self.end_reads[2] += usize::from(read);
                     }
-                    if read && cells[last - 1].kind.place() {
+                    if read && cells[last - 1].kind.outside_line_breaking() {
                         self.ends = Some(Ends::Hyphen { last: last - 1 });
                     } else {
                         if !ends_paragraph && last > self.start && cells[last - 1].ch == '\u{ad}' {
@@ -195,7 +195,7 @@ mod tests {
     /// worst line of each walk: places after one character; white space
     /// the line keeps with a place after each; places after a taken soft
     /// hyphen. Each walk reads a cell of its line at most once and the cell
-    /// that ends it twice at most, and a paragraph with no place reads
+    /// that ends it twice at most, and a paragraph without paint positions reads
     /// none. Seeded: each walk run to its end in one step, and a paragraph
     /// with no place walked as one that has one.
     #[test]
@@ -212,7 +212,7 @@ mod tests {
             out_of_flow: true,
         };
         // The line of a walk: its paragraph and the break that ends it.
-        let worst = |walk: usize, n: usize, places: bool| {
+        let worst = |walk: usize, n: usize, places: bool, empties: bool| {
             let mut items = Items::default();
             let mut at = 0;
             let text = |items: &mut Items, at: &mut usize, s: &str| {
@@ -224,7 +224,9 @@ mod tests {
                 if walk == 1 {
                     text(&mut items, &mut at, " ");
                 }
-                if places {
+                if empties {
+                    items.push(ItemKind::EmptyInline { decorated: false }, at..at, 0);
+                } else if places {
                     items.push(place(index as u32), at..at + 1, 0);
                     at += 1;
                 } else {
@@ -271,7 +273,7 @@ mod tests {
         };
         for n in [512usize, 4096] {
             for walk in 0..3 {
-                let (mut p, b) = worst(walk, n, true);
+                let (mut p, b) = worst(walk, n, true, false);
                 let cells = p.flow.index(b.byte);
                 let (reads, widest, steps) = run(&p, b, None);
                 assert!(
@@ -293,6 +295,7 @@ mod tests {
                 // Every cell read is a step: the same line read by no walk
                 // takes that many fewer.
                 p.flow.has_place = false;
+                p.flow.has_paint_positions = false;
                 let (none, _, unwalked) = run(&p, b, None);
                 assert_eq!(none, [0; 3]);
                 if walk == 0 {
@@ -302,12 +305,18 @@ mod tests {
                     "walk {walk}, {n} places: {reads:?} cells read, at most {widest} a call, \
                      {steps} steps; seeded {whole} in one call"
                 );
-                let (mut p, b) = worst(walk, n, false);
+                let (mut p, b) = worst(walk, n, false, false);
                 assert_eq!(run(&p, b, None).0, [0; 3]);
                 // Seed: a paragraph with no place walked as one that has one.
                 p.flow.has_place = true;
+                p.flow.has_paint_positions = true;
                 assert!(run(&p, b, None).0.iter().sum::<usize>() > 0);
             }
+            let (p, b) = worst(2, n, false, true);
+            assert!(!p.flow.has_place && p.flow.has_paint_positions);
+            let ([_, _, reads], widest, _) = run(&p, b, None);
+            assert_eq!(reads, n + 1);
+            assert!(widest <= STEPS_PER_CHARGE);
         }
     }
 }

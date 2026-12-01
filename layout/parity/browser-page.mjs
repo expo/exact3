@@ -12,12 +12,12 @@ const pin = "Google Chrome for Testing 156.0.8078.4";
 const chrome = paths.find(p => Bun.which(p) && Bun.spawnSync([p, "--version"]).stdout.toString().trim() === pin);
 if (!chrome) throw new Error("Set EXACT_CORPUS_CHROME to the pinned browser");
 
-export function readings(html) {
+export function readings(html, options = []) {
     const dir = mkdtempSync(join(tmpdir(), "layout-page-"));
     try {
         const page = join(dir, "page.html");
         writeFileSync(page, html);
-        const result = Bun.spawnSync([chrome, "--no-sandbox", "--disable-gpu", "--window-size=800,600", "--dump-dom", "--user-data-dir=" + dir, "file://" + page]);
+        const result = Bun.spawnSync([chrome, "--no-sandbox", "--disable-gpu", "--window-size=800,600", ...options, "--dump-dom", "--user-data-dir=" + dir, "file://" + page]);
         const readings = result.stdout.toString().match(/<pre id="readings">([^<]+)<\/pre>/);
         if (result.exitCode || !readings) throw new Error("The browser did not return page observations");
         return readings[1];

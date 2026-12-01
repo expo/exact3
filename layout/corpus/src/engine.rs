@@ -33,6 +33,12 @@ pub(crate) struct Seeds {
     /// Read as the added families are read: every scroll container's port,
     /// text lines, inline pieces and the host's scrollbar decisions.
     pub current: bool,
+    /// Glyphs of a requested id, in document coordinates, for source-range comparisons.
+    #[cfg(test)]
+    pub glyphs: Option<(u32, Rc<std::cell::RefCell<Vec<LineGlyph>>>)>,
+    /// Per-source line rectangles, including anonymous text after an element.
+    #[cfg(test)]
+    pub source_lines: Option<Rc<std::cell::RefCell<Vec<Option<Vec<[i32; 4]>>>>>>,
     /// Font metrics in place of the pinned face's.
     pub metrics: Option<fn(f32) -> FontMetrics>,
     /// A block solver that panics on its first step.
@@ -119,7 +125,15 @@ pub(crate) fn read_seeded(document: &Node, seeds: &Seeds) -> Result<Reading, Str
 /// exceeds the scrollport, posts its gutter and lays out again, until no bar
 /// changes; bars are only added, so the rounds end.
 fn read_in_host(document: &Node, seeds: &Seeds, pixels: [u16; 2]) -> Result<Reading, String> {
-    if let Some(reason) = crate::generate::probe_refusal(document) {
+    // A draw observes the solver even outside the recorded corpus's admission.
+    #[cfg(test)]
+    let admitted = seeds.source_lines.is_some();
+    #[cfg(not(test))]
+    let admitted = false;
+    if let Some(reason) = (!admitted)
+        .then(|| crate::generate::probe_refusal(document))
+        .flatten()
+    {
         return Ok(Reading::Refused(reason.into()));
     }
     let policies = crate::scroll_hosts::policies(document);
@@ -182,6 +196,10 @@ fn read_in_host(document: &Node, seeds: &Seeds, pixels: [u16; 2]) -> Result<Read
         }
         if let Some((node, line, dx)) = seeds.line_shift {
             text[node].as_mut().ok_or("no text to shift")?[line][0] += dx;
+        }
+        #[cfg(test)]
+        if let Some(output) = &seeds.source_lines {
+            output.replace(text.clone());
         }
         let inline = if seeds.current {
             info.inline
@@ -416,14 +434,7 @@ fn lay_out(
     };
     let paragraphs = crate::lines::paragraphs(job.tree(), &keys);
     let mut text = crate::lines::owners(document);
-    let emitted = collect(
-        &job,
-        accepted,
-        seeds.current,
-        &paragraphs,
-        &mut text,
-        document,
-    )?;
+    let emitted = collect(&job, accepted, seeds, &paragraphs, &mut text, document)?;
     Ok(Ok((
         emitted,
         Info {
@@ -823,7 +834,7 @@ fn rect_of(r: LayoutRect) -> [i32; 4] {
 fn collect(
     job: &LayoutJob,
     root: FragmentId,
-    current: bool,
+    seeds: &Seeds,
     paragraphs: &[Vec<crate::lines::Paragraph>],
     text: &mut [Option<Vec<[i32; 4]>>],
     document: &Node,
@@ -867,7 +878,20 @@ fn collect(
         }
         if let Some(lines) = f.lines {
             let records = job.arena().lines(lines);
-            if current {
+            #[cfg(test)]
+            if let Some((id, output)) = &seeds.glyphs {
+                for glyph in records
+                    .iter()
+                    .flat_map(|line| &line.glyphs)
+                    .filter(|g| g.glyph.id == *id)
+                {
+                    let mut glyph = glyph.clone();
+                    glyph.position.x = glyph.position.x + LayoutUnit::from_raw(x);
+                    glyph.position.y = glyph.position.y + LayoutUnit::from_raw(y);
+                    output.borrow_mut().push(glyph);
+                }
+            }
+            if seeds.current {
                 if let Some(owner) = (f.node.index as usize).checked_sub(1) {
                     crate::lines::attribute(&records, &paragraphs[owner], [x, y], text, &|size| {
                         let m = face_metrics(size);
@@ -911,7 +935,7 @@ fn collect(
             content,
             leftward,
             upward,
-            scroll: if current && tree.style(f.node).is_scroll_container() {
+            scroll: if seeds.current && tree.style(f.node).is_scroll_container() {
                 f.scroll
             } else {
                 None
@@ -1160,10 +1184,12 @@ fn shape(request: &ShapeRequest<'_>) -> Result<ShapedRun, String> {
     // The hyphen a taken soft hyphen draws is one em in the pinned face,
     // like every glyph the corpus draws (the soft-hyphen controls of the
     // space-before-a-positioned-box family measure it).
-    if !target.chars().all(|c| c.is_ascii() || c == '\u{2010}') {
-        return Err(format!(
-            "the corpus shapes only single-em ASCII glyphs, got {target:?}"
-        ));
+    // The paragraph-edge face also supplies square Han and Hebrew glyphs.
+    if !target
+        .chars()
+        .all(|c| c.is_ascii() || matches!(c, '\u{2010}' | '中' | '文' | 'א' | 'ב'))
+    {
+        return Err(format!("no captured single-em advance for {target:?}"));
     }
     Ok(DeterministicShaper {
         em: request.font.size(),

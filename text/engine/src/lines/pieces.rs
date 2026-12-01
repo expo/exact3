@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Leaf {
     Text(usize),
+    Hyphen,
     Tab(usize),
     Box(usize, usize),
     Atomic(NodeKey),
@@ -18,6 +19,7 @@ pub(super) enum Leaf {
 
 #[derive(Clone, Copy)]
 struct Run {
+    item: usize,
     leaf: Leaf,
     level: Option<u8>,
     left: f64,
@@ -80,7 +82,10 @@ impl Pieces {
         has_content: bool,
     ) {
         // White space the line removed: a space outside its painted cells.
-        let removed = !has_content && p.flow.cells[cell].ch == ' ';
+        let bx = &p.itemization.boxes[index];
+        // A space trimmed from a whole box leaves its empty rectangle.
+        let only_space = bx.cells.len() == 1 && p.settings.applies(PlaceRule::CollapsedBox);
+        let removed = !has_content && p.flow.cells[cell].ch == ' ' && !only_space;
         if let Some(&i) = self.indices.get(&index) {
             let piece = &mut self.members[i];
             piece.removed &= removed;
@@ -93,7 +98,6 @@ impl Pieces {
             }
             return;
         }
-        let bx = &p.itemization.boxes[index];
         let mut present = [
             bx.boundaries[0] && line.contains(&bx.cells.start),
             bx.boundaries[1] && line.contains(&bx.cells.end.saturating_sub(1)),
@@ -209,6 +213,7 @@ impl Pieces {
         &mut self,
         index: usize,
         leaf: Option<Leaf>,
+        item: usize,
         level: Option<u8>,
         content: [f64; 2],
         visual: usize,
@@ -225,11 +230,12 @@ impl Pieces {
             }
         }
         match piece.runs.last_mut() {
-            Some(run) if adjacent && run.leaf == leaf && run.level == level => {
+            Some(run) if adjacent && run.item == item && run.leaf == leaf && run.level == level => {
                 run.left = run.left.min(content[0]);
                 run.right = run.right.max(content[1]);
             }
             _ => piece.runs.push(Run {
+                item,
                 leaf,
                 level,
                 left: content[0],
@@ -268,18 +274,25 @@ impl Pieces {
     ) -> Option<PlacedInline> {
         let (i, run) = self.cursor;
         if run == 0 && i < self.members.len() {
-            // The browser lists a culled box's rectangles left to right.
+            // Visit source text and child boxes in order. Each contributes its
+            // own visual fragments from left to right.
             let left = |r: &Run, members: &[Piece], indices: &HashMap<usize, usize>| match r.leaf {
                 Leaf::Box(k, part) => members[indices[&k]].interval(part)[0],
                 _ => r.left,
             };
             let mut runs = std::mem::take(&mut self.members[i].runs);
             runs.sort_by(|a, b| {
-                left(a, &self.members, &self.indices).total_cmp(&left(
-                    b,
-                    &self.members,
-                    &self.indices,
-                ))
+                let item = |r: &Run| match r.leaf {
+                    Leaf::Box(k, _) => boxes[k].cells.start,
+                    _ => r.item,
+                };
+                item(a).cmp(&item(b)).then_with(|| {
+                    left(a, &self.members, &self.indices).total_cmp(&left(
+                        b,
+                        &self.members,
+                        &self.indices,
+                    ))
+                })
             });
             self.members[i].runs = runs;
         }
@@ -320,7 +333,7 @@ impl Pieces {
             }
         };
         Some(match r.leaf {
-            Leaf::Text(_) | Leaf::Tab(_) => PlacedInline {
+            Leaf::Text(_) | Leaf::Hyphen | Leaf::Tab(_) => PlacedInline {
                 baseline: piece.baseline,
                 ..text(boxes[piece.box_index].style)
             },

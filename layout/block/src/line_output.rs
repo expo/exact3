@@ -1,5 +1,5 @@
 use super::*;
-use exact_text::lines::{Line, PlacedInline, Prepared};
+use exact_text::lines::{Line, PlacedInline, PlacedTextRange, Prepared};
 use std::collections::HashMap;
 /// Installed by the first inline line. Block flow without inline content
 /// has no line allocator, interner or coordinate translation to link.
@@ -8,15 +8,39 @@ pub(super) trait PendingLines {
     fn publish(self: Box<Self>, arena: &FragmentArena) -> LinesId;
     fn shift_one(&mut self, line: &mut usize, coordinate: &mut usize, dy: U) -> bool;
 }
-impl PendingLines for Vec<LineRecord> {
+/// A block's lines and the hash of what is written of them. A line is
+/// written only while it is the last, and a glyph once written does not
+/// change: what was written is hashed when the lines are next asked for,
+/// so publishing hashes only the last step's. Shifted lines are hashed
+/// again.
+#[derive(Default)]
+pub(super) struct Pending {
+    records: Vec<LineRecord>,
+    hash: LinesHash,
+}
+impl PendingLines for Pending {
     fn records(&mut self) -> &mut Vec<LineRecord> {
-        self
+        let complete = self.records.len().saturating_sub(1);
+        for record in &self.records[self.hash.lines()..complete] {
+            self.hash.add(record);
+        }
+        if let Some(last) = self.records.last() {
+            self.hash.add_glyphs(last);
+        }
+        &mut self.records
     }
     fn publish(self: Box<Self>, arena: &FragmentArena) -> LinesId {
-        arena.intern_lines(*self)
+        let Pending { records, mut hash } = *self;
+        for record in &records[hash.lines()..] {
+            hash.add(record);
+        }
+        arena.intern_hashed_lines(records, &hash)
     }
     fn shift_one(&mut self, index: &mut usize, coordinate: &mut usize, dy: U) -> bool {
-        let Some(line) = self.get_mut(*index) else {
+        if !self.hash.is_empty() {
+            self.hash = LinesHash::default();
+        }
+        let Some(line) = self.records.get_mut(*index) else {
             return false;
         };
         let i = *coordinate;
@@ -24,12 +48,16 @@ impl PendingLines for Vec<LineRecord> {
             &mut line.origin.y
         } else if i <= line.glyphs.len() {
             &mut line.glyphs[i - 1].position.y
+        } else if i <= line.glyphs.len() + line.text_ranges.len() {
+            &mut line.text_ranges[i - line.glyphs.len() - 1].position.y
         } else {
-            &mut line.atomics[i - 1 - line.glyphs.len()].bounds.y
+            &mut line.atomics[i - line.glyphs.len() - line.text_ranges.len() - 1]
+                .bounds
+                .y
         };
         *y = *y + dy;
         *coordinate += 1;
-        if *coordinate == 1 + line.glyphs.len() + line.atomics.len() {
+        if *coordinate == 1 + line.glyphs.len() + line.atomics.len() + line.text_ranges.len() {
             *coordinate = 0;
             *index += 1;
         }
@@ -38,6 +66,7 @@ impl PendingLines for Vec<LineRecord> {
 }
 pub(super) struct LineOutput {
     line: Line,
+    ranges: Vec<PlacedTextRange>,
     offset: LayoutPoint,
     glyph: usize,
     atomic: usize,
@@ -142,6 +171,7 @@ impl LineOutput {
         placeholders: bool,
         direction: Direction,
     ) -> Self {
+        let ranges = std::mem::take(&mut line.text_ranges);
         let phantom = line.empty_inline_line || placeholders;
         if placeholders {
             line.height = Z;
@@ -173,7 +203,7 @@ impl LineOutput {
             );
         }
         f.lines
-            .get_or_insert_with(|| Box::<Vec<LineRecord>>::default())
+            .get_or_insert_with(|| Box::<Pending>::default())
             .records()
             .push(LineRecord {
                 bytes: line.bytes.clone(),
@@ -183,15 +213,28 @@ impl LineOutput {
                 baseline: line.baseline,
                 used: line.used,
                 forced: line.forced,
+                selection_extension: line
+                    .selection_extension
+                    .as_ref()
+                    .map(|(extent, _)| extent.clone()),
                 glyphs: Vec::with_capacity(line.glyphs.len()),
+                text_ranges: Vec::with_capacity(ranges.len()),
                 atomics: Vec::with_capacity(line.atomics.len()),
                 inline_extent: [Z; 2],
             });
 
         let left = offset.x + line.origin;
+        let scroll = line
+            .selection_extension
+            .as_ref()
+            .map_or(Z, |(_, advance)| *advance);
         Self {
+            ranges,
             block_extent: [U::MAX, U::MIN],
-            inline_extent: [left, left + line.scrollable_width],
+            inline_extent: [
+                left + scroll.min(Z),
+                left + line.scrollable_width + scroll.max(Z),
+            ],
             font_edges: None,
             cells: [usize::MAX; 2],
             cell_extent_cache: None,
@@ -388,6 +431,20 @@ impl LineOutput {
 
         self.glyph = end;
         if end < line.glyphs.len() {
+            return Ok(false);
+        }
+        let first_range = record.text_ranges.len();
+        let end_range = (first_range + 128).min(self.ranges.len());
+        for item in &self.ranges[first_range..end_range] {
+            let shift = shifts.cell(prepared, prepared.flow.index(item.byte));
+            let mut range = item.range.clone();
+            range.position = translate(
+                range.position,
+                point(offset.x + shift.x, offset.y + line.block + shift.y),
+            );
+            record.text_ranges.push(range);
+        }
+        if end_range < self.ranges.len() {
             return Ok(false);
         }
         if let Some(piece) = line.pieces.get(self.piece) {
@@ -666,6 +723,9 @@ pub fn cut_lines_with_baselines(
         line.origin.y = line.origin.y + dy;
         for glyph in &mut line.glyphs {
             glyph.position.y = glyph.position.y + dy;
+        }
+        for range in &mut line.text_ranges {
+            range.position.y = range.position.y + dy;
         }
         for atomic in &mut line.atomics {
             atomic.bounds.y = atomic.bounds.y + dy;

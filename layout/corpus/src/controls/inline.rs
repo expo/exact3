@@ -150,7 +150,15 @@ pub(super) fn compare(
     cases: &[(String, Node)],
     seed: impl Fn(&mut Frames),
 ) -> Vec<(String, Comparison)> {
-    compare_with_digest(family, cases, |node| document_digest(harness(), node), seed)
+    compare_with_digest(family, cases, |node| control_digest(family, node), seed)
+}
+
+pub(super) fn control_digest(family: &str, node: &Node) -> String {
+    use super::paragraph_edges;
+    match family {
+        paragraph_edges::FAMILY | paragraph_edges::PLACES => paragraph_edges::digest(node),
+        _ => document_digest(harness(), node),
+    }
 }
 
 pub(super) fn compare_with_digest(

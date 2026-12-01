@@ -1,6 +1,11 @@
 use crate::types::*;
 use exact_layout_unit::*;
-use std::{collections::HashMap, hash::Hash, rc::Rc};
+use std::{
+    borrow::Borrow,
+    collections::{hash_map::DefaultHasher, HashMap},
+    hash::{Hash, Hasher},
+    rc::Rc,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ConstraintSpace {
@@ -49,11 +54,79 @@ pub struct ExclusionSpace {
     pub rects: Box<[ExclusionRect]>,
 }
 
+/// Values by id and ids by value. A value is hashed once, when it is first
+/// offered: its table key carries that hash, so the table rehashes no value
+/// as it grows and a release finds its key without reading the value again.
 pub(crate) struct Interner<T> {
     next: u32,
-    by_value: HashMap<Rc<T>, u32>,
-    values: HashMap<u32, (Rc<T>, usize)>,
+    by_value: HashMap<Keyed<T>, u32>,
+    values: HashMap<u32, (Keyed<T>, usize)>,
 }
+/// A shared value and the hash of its contents.
+pub(crate) struct Keyed<T> {
+    hash: u64,
+    value: Rc<T>,
+}
+impl<T> Clone for Keyed<T> {
+    fn clone(&self) -> Self {
+        Self {
+            hash: self.hash,
+            value: self.value.clone(),
+        }
+    }
+}
+impl<T> Hash for Keyed<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash)
+    }
+}
+impl<T: Eq> PartialEq for Keyed<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.hash == other.hash
+            && (Rc::ptr_eq(&self.value, &other.value) || self.value == other.value)
+    }
+}
+impl<T: Eq> Eq for Keyed<T> {}
+/// What the table is searched by: a hash and the value it was taken of. A
+/// stored key and an offered value answer alike, so a value already
+/// interned is found without being shared first.
+trait Probe<T> {
+    fn hashed(&self) -> u64;
+    fn value(&self) -> &T;
+}
+impl<T> Probe<T> for Keyed<T> {
+    fn hashed(&self) -> u64 {
+        self.hash
+    }
+    fn value(&self) -> &T {
+        &self.value
+    }
+}
+impl<T> Probe<T> for (u64, &T) {
+    fn hashed(&self) -> u64 {
+        self.0
+    }
+    fn value(&self) -> &T {
+        self.1
+    }
+}
+impl<'a, T: 'a> Borrow<dyn Probe<T> + 'a> for Keyed<T> {
+    fn borrow(&self) -> &(dyn Probe<T> + 'a) {
+        self
+    }
+}
+impl<T> Hash for dyn Probe<T> + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hashed())
+    }
+}
+impl<T: Eq> PartialEq for dyn Probe<T> + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.hashed() == other.hashed()
+            && (std::ptr::eq(self.value(), other.value()) || self.value() == other.value())
+    }
+}
+impl<T: Eq> Eq for dyn Probe<T> + '_ {}
 impl<T> Default for Interner<T> {
     fn default() -> Self {
         Self {
@@ -65,22 +138,33 @@ impl<T> Default for Interner<T> {
 }
 impl<T: Eq + Hash> Interner<T> {
     pub fn intern(&mut self, value: T) -> u32 {
-        if let Some(&id) = self.by_value.get(&value) {
+        let mut hasher = DefaultHasher::new();
+        value.hash(&mut hasher);
+        self.intern_hashed(value, hasher.finish())
+    }
+    /// Interns `value` under `hash`, which every value equal to it is
+    /// offered under.
+    pub fn intern_hashed(&mut self, value: T, hash: u64) -> u32 {
+        let probe: &dyn Probe<T> = &(hash, &value);
+        if let Some(&id) = self.by_value.get(probe) {
             self.retain(id);
             return id;
         }
+        let key = Keyed {
+            hash,
+            value: Rc::new(value),
+        };
         let id = self.next;
         self.next = id.checked_add(1).expect("interner exhausted");
-        let value = Rc::new(value);
-        self.by_value.insert(value.clone(), id);
-        self.values.insert(id, (value, 1));
+        self.values.insert(id, (key.clone(), 1));
+        self.by_value.insert(key, id);
         id
     }
     pub fn shared(&self, id: u32) -> Option<Rc<T>> {
-        self.values.get(&id).map(|(value, _)| value.clone())
+        self.values.get(&id).map(|(key, _)| key.value.clone())
     }
     pub fn get(&self, id: u32) -> Option<&T> {
-        self.values.get(&id).map(|(v, _)| v.as_ref())
+        self.values.get(&id).map(|(key, _)| key.value.as_ref())
     }
     pub fn retain(&mut self, id: u32) {
         self.values.get_mut(&id).expect("unknown interned value").1 += 1
@@ -91,8 +175,8 @@ impl<T: Eq + Hash> Interner<T> {
         if *refs > 0 {
             return false;
         }
-        let (value, _) = self.values.remove(&id).unwrap();
-        self.by_value.remove(&value);
+        let (key, _) = self.values.remove(&id).unwrap();
+        self.by_value.remove(&key);
         true
     }
 }

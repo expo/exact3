@@ -151,7 +151,7 @@ impl Browser {
     }
 }
 
-fn frame(value: &Value) -> Result<Option<Frame>, String> {
+pub(crate) fn frame(value: &Value) -> Result<Option<Frame>, String> {
     if value.is_null() {
         return Ok(None);
     }

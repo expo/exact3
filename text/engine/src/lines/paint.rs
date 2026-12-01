@@ -9,6 +9,8 @@ use ends::Ends;
 
 #[derive(Default, Clone)]
 struct Slot {
+    /// First cell contributed by this text object on the line.
+    text_item: usize,
     advance: f64,
     visual_edges: [f64; 2],
     opening_box: Option<usize>,
@@ -20,6 +22,7 @@ struct Slot {
     align: VerticalAlign,
     attachment: Attachment,
     measured: bool,
+    fits_line: bool,
 }
 fn extents(m: FontMetrics, s: &TextStyle) -> Extent {
     let leading = s.used_line_height().map_or(f64::from(m.line_gap), |h| {
@@ -62,6 +65,7 @@ enum Phase {
         content: [f64; 2],
         visual: usize,
         up: Option<Option<Leaf>>,
+        piece_level: Option<u8>,
         /// The snapped end of a justified range that this cell closes.
         range_end: Option<f64>,
     },
@@ -104,6 +108,7 @@ pub(super) struct PaintJob {
     places: usize,
     /// The byte after the soft hyphen the line ends at, when it takes one.
     hyphen_end: Option<usize>,
+    selection_extension: Option<(LineSelectionExtension, LayoutUnit)>,
     cursor: usize,
     run: usize,
     run_start: usize,
@@ -120,6 +125,9 @@ pub(super) struct PaintJob {
     skipped_space: usize,
     share: f64,
     break_spaces_text: bool,
+    text_ends: Option<(usize, usize)>,
+    prefix_spaces: Range<usize>,
+    content_fits: bool,
     leading_end: usize,
     leading_width: f64,
     justification_edges: Option<[f64; 2]>,
@@ -136,11 +144,14 @@ pub(super) struct PaintJob {
     /// used width, not in its fit.
     fit_excess: f64,
     glyphs: Vec<PlacedGlyph>,
+    text_ranges: Vec<PlacedTextRange>,
+    pen_gap: f64,
     atomics: Vec<PlacedAtomic>,
     shape_failure: Option<ShapeFailure>,
     b: CssBreak,
     block: LayoutUnit,
     origin: f64,
+    pub(super) tab_offset: f64,
     #[cfg(test)]
     pub(super) steps: usize,
     #[cfg(test)]
@@ -218,6 +229,7 @@ impl PaintJob {
             fit_end,
             places: fit_end,
             hyphen_end: None,
+            selection_extension: None,
             ink_end: end,
             cursor: 0,
             run: p
@@ -237,6 +249,13 @@ impl PaintJob {
             skipped_space: 0,
             share: 0.,
             break_spaces_text: p.styles[0].white_space == WhiteSpace::BreakSpaces,
+            text_ends: None,
+            content_fits: false,
+            prefix_spaces: if start == 0 || p.flow.cells[start - 1].kind == ItemKind::ForcedBreak {
+                start..start
+            } else {
+                end..end
+            },
             leading_end: first,
             leading_width: 0.,
             justification_edges: None,
@@ -251,11 +270,14 @@ impl PaintJob {
             hanging: None,
             fit_excess: 0.,
             glyphs: Vec::new(),
+            text_ranges: Vec::new(),
+            pen_gap: 0.,
             atomics: Vec::new(),
             shape_failure: p.shape_failure,
             b,
             block,
             origin,
+            tab_offset: 0.,
             #[cfg(test)]
             steps: 0,
             #[cfg(test)]
@@ -328,12 +350,34 @@ impl PaintJob {
                 self.phase = Phase::Slots;
             }
             Phase::Slots if self.slots.len() < self.end - self.start => {
-                let cell = &p.flow.cells[self.start + self.slots.len()];
+                let i = self.start + self.slots.len();
+                let cell = &p.flow.cells[i];
                 if let ItemKind::EmptyInline { decorated } = cell.kind {
                     self.has_empty_inline = true;
                     self.has_line_content |= decorated;
                 }
-                self.slots.push(Slot::default());
+                let separate = |kind: &ItemKind| {
+                    matches!(
+                        kind,
+                        ItemKind::AtomicInline { .. } | ItemKind::EmptyInline { .. }
+                    )
+                };
+                let text_item = self
+                    .slots
+                    .last()
+                    .filter(|_| {
+                        let before = &p.flow.cells[i - 1];
+                        p.itemization.contexts[i].is_some()
+                            && p.itemization.contexts[i] == p.itemization.contexts[i - 1]
+                            && before.style == cell.style
+                            && !separate(&before.kind)
+                            && !separate(&cell.kind)
+                    })
+                    .map_or(i, |previous| previous.text_item);
+                self.slots.push(Slot {
+                    text_item,
+                    ..Default::default()
+                });
             }
             Phase::Slots => self.phase = Phase::Run,
             Phase::Run => self.start_run(p, shaper),
@@ -400,12 +444,14 @@ impl PaintJob {
                 }
             }
             Phase::ObserveBox { cell, index } => {
-                let has_content = (self.first..self.ink_end).contains(cell)
-                    && !matches!(
-                        p.flow.cells[*cell].kind,
-                        ItemKind::BidiControl(_) | ItemKind::ForcedBreak
-                    );
                 let bx = &p.itemization.boxes[*index];
+                let kind = &p.flow.cells[*cell].kind;
+                let has_content = if *kind == ItemKind::ForcedBreak {
+                    *cell + 1 == bx.cells.end && bx.edges[1].advance() != 0.
+                } else {
+                    (self.first..self.ink_end).contains(cell)
+                        && !matches!(kind, ItemKind::BidiControl(_))
+                };
                 if !bx.culled && bx.cells.start.max(self.start) == *cell {
                     self.slots[*cell - self.start].opening_box = Some(*index);
                 }
@@ -446,6 +492,7 @@ impl PaintJob {
                 content,
                 visual,
                 up,
+                piece_level,
                 range_end,
             } => {
                 let bx = &p.itemization.boxes[*index];
@@ -491,23 +538,40 @@ impl PaintJob {
                 }
                 if bx.culled && !empty {
                     let style = p.flow.cells[*cell].style;
-                    // A space hanging at a soft wrap is a rectangle of its
-                    // own, like a run at another bidi level.
-                    let hanging = matches!(self.b.kind, BreakKind::Soft | BreakKind::Emergency)
-                        && (self.fit_end..self.ink_end).contains(cell);
-                    // The leading spaces of justified break-spaces text are
-                    // their own shaping item, and so their own rectangle.
-                    let leading = self.justification_edges.is_some()
-                        && (self.first..self.leading_end).contains(cell);
-                    let level = if hanging {
-                        Some(u8::MAX)
-                    } else if leading {
-                        Some(u8::MAX - 1)
+                    let level = *piece_level;
+                    let item = self.slots[*cell - self.start].text_item;
+                    let discretionary = *kind == ItemKind::SoftHyphen
+                        && matches!(leaf, Some(Leaf::Text(_)))
+                        && p.settings.applies(PlaceRule::DiscretionaryPiece);
+                    if discretionary && self.hyphen_end == Some(p.flow.byte(*cell + 1)) {
+                        let level = self.order_levels[*cell - self.start];
+                        let rtl = level.is_some_and(|level| level % 2 != 0);
+                        let position = content[usize::from(rtl)];
+                        let mut parts = [(leaf, [position; 2]), (Some(Leaf::Hyphen), *content)];
+                        if rtl {
+                            parts.reverse();
+                        }
+                        for (leaf, interval) in parts {
+                            self.pieces.leaf(
+                                *index, leaf, item, level, interval, *visual, *baseline, style,
+                            );
+                        }
                     } else {
-                        p.bidi.levels.get(*cell).copied().flatten()
-                    };
-                    self.pieces
-                        .leaf(*index, leaf, level, *content, *visual, *baseline, style);
+                        // An untaken soft hyphen has a zero-width position in
+                        // its text fragment, including at a change of level.
+                        let spaced = discretionary
+                            && self.b.kind == BreakKind::Soft
+                            && hyphen::hidden_piece(p, *cell, self.start, self.end);
+                        let leaf = if spaced { None } else { leaf };
+                        let level = if discretionary {
+                            self.order_levels[*cell - self.start]
+                        } else {
+                            level
+                        };
+                        self.pieces.leaf(
+                            *index, leaf, item, level, *content, *visual, *baseline, style,
+                        );
+                    }
                 }
                 // Each owned fragment is also a rectangle of each culled
                 // box around it. An empty box has one rectangle of its own.
@@ -556,6 +620,8 @@ impl PaintJob {
                     });
                     *inline += advance;
                 } else {
+                    let last = self.glyphs.last().expect("emitted glyph");
+                    self.pen_gap = self.x - last.inline.to_f64() - f64::from(last.glyph.advance);
                     self.phase = Phase::Emit;
                 }
             }
@@ -607,6 +673,12 @@ impl PaintJob {
                     .is_some_and(|c| c.is_whitespace() || c == '\u{ad}')
                 && !p.flow.text[at..].starts_with(char::is_whitespace)
         };
+        // The text run can contain trailing paint positions after the break.
+        let range = range.start
+            ..self
+                .hyphen_end
+                .filter(|&end| range.start < end && end < range.end)
+                .unwrap_or(range.end);
         let edges = Edges {
             join_start: joining && joined(range.start),
             join_end: joining && joined(range.end),
@@ -634,6 +706,17 @@ impl PaintJob {
         let slot = &mut self.slots[i - self.start];
         if !slot.glyphs.is_empty() {
             slot.source_end = p.flow.cells[self.cluster_end - 1].source.end;
+        }
+        if !slot.glyphs.is_empty() || c.kind.glyphless_interval() && !c.source.is_empty() {
+            self.cluster_end = i;
+        } else if !c.source.is_empty()
+            && matches!(
+                c.kind,
+                ItemKind::BidiControl('\u{200e}' | '\u{200f}' | '\u{61c}')
+            )
+        {
+            // An authored mark is a glyphless interval of its own, though a
+            // shaper may set no glyph for it: it ends the cluster before it.
             self.cluster_end = i;
         }
         let style = &p.styles[c.style];
@@ -675,6 +758,59 @@ impl PaintJob {
         let slot = &mut self.slots[self.cursor];
         let i = self.start + self.cursor;
         let cell = &p.flow.cells[i];
+        if cell.kind == ItemKind::SoftHyphen
+            && self.hyphen_end == Some(p.flow.byte(i + 1))
+            && hyphen::decoration_displaces(
+                p,
+                i,
+                self.end,
+                self.x - self.origin + slot.advance,
+                self.available,
+            )
+        {
+            self.hyphen_end = None;
+            slot.glyphs.clear();
+            slot.advance = 0.;
+        }
+        if cell.kind == ItemKind::SoftHyphen && self.b.kind == BreakKind::Soft {
+            if let Some(h) = p
+                .spaced_hyphen(self.start, self.end)
+                .filter(|h| h.cell == i)
+            {
+                if h.end == self.end {
+                    self.selection_extension = h.selection_extension(
+                        p,
+                        slot.text_item,
+                        self.x - self.origin,
+                        self.available,
+                    );
+                }
+                let through_spaces = self.x - self.origin + (p.prefix[h.end] - p.prefix[i]);
+                if h.shows(through_spaces, self.available) {
+                    slot.glyphs.extend_from_slice(&h.glyphs.glyphs);
+                    slot.font = h.glyphs.font;
+                    slot.advance += h.width;
+                    slot.source_end = cell.source.end;
+                    self.hyphen_end = Some(p.flow.byte(i + 1));
+                }
+            }
+        }
+        if !cell.kind.outside_line_breaking() {
+            self.text_ends.get_or_insert((i, i)).1 = i;
+        }
+        if i == self.prefix_spaces.end && p.settings.applies(PlaceRule::LeadingSpaceRun) {
+            if self.prefix_spaces.is_empty() && cell.kind.outside_line_breaking() {
+                self.prefix_spaces = i + 1..i + 1;
+            } else if cell.ch == ' '
+                && matches!(
+                    p.styles[cell.style].white_space,
+                    WhiteSpace::PreWrap | WhiteSpace::BreakSpaces
+                )
+                && (self.prefix_spaces.is_empty() || p.flow.cells[i - 1].style == cell.style)
+            {
+                self.prefix_spaces.end += 1;
+            }
+        }
         // The two ranges are shaping items: the line's text may cross an
         // undecorated inline box's edge, which does not split shaping, but no
         // other shaping boundary than the one after the leading spaces.
@@ -686,11 +822,16 @@ impl PaintJob {
                 || run_of(p, i) == run_of(p, i - 1));
         if p.flow.cells[i].kind == ItemKind::Tab && (self.first..self.ink_end).contains(&i) {
             let t = p.tabs.binary_search_by_key(&i, |p| p.0).unwrap();
-            slot.advance = p.tabs[t].1.advance(self.x + p.edge_width[i].0);
+            slot.advance = p.tabs[t]
+                .1
+                .advance(self.x + self.tab_offset + p.edge_width[i].0);
         }
         slot.advance += p.edge_width[i].0 + p.edge_width[i].1;
         let advance = slot.advance;
         self.x += advance;
+        if i >= self.fit_end && !p.itemization.boxes.is_empty() {
+            slot.fits_line = fits(self.x - self.origin, self.available);
+        }
         if i < self.fit_end {
             self.used = self.x - self.origin;
             self.spaces += usize::from(self.justifiable_space(p, i));
@@ -715,6 +856,61 @@ impl PaintJob {
 
     fn start_visual(&mut self, p: &Prepared) {
         let base = p.bases[self.start];
+        let keep_spaces = self.text_ends.is_some_and(|(first, i)| {
+            let cell = &p.flow.cells[i];
+            if !matches!(self.b.kind, BreakKind::Soft | BreakKind::Emergency)
+                || cell.kind != ItemKind::Text
+                || cell.ch != ' '
+                || p.styles[cell.style].white_space != WhiteSpace::BreakSpaces
+                || !p.settings.applies(PlaceRule::BreakSpacesLevel)
+            {
+                return false;
+            }
+            // Keep the shaped run when breaking inside the first text item,
+            // or at a fitting prefix of a later item. Rewinding across an
+            // item boundary leaves trailing space at the paragraph level.
+            let at = p.break_space_items.partition_point(|item| item.end <= i);
+            let item = &p.break_space_items[at];
+            let through = self.used + (p.prefix[item.end] - p.prefix[i + 1]);
+            if item.end <= i + 1 || fits(through, self.available) {
+                return false;
+            }
+            if item.start <= first || fits(self.used, self.available) {
+                return true;
+            }
+            // Only a fitting preceding word can rewind the overflowing
+            // prefix to the paragraph level. Offer its discretionary glyph
+            // with the word even when the kept space itself paints none.
+            let before = self.used - (p.prefix[i + 1] - p.prefix[item.start]);
+            let hyphen = p
+                .spaced_hyphens
+                .binary_search_by_key(&(item.start - 1), |h| h.cell)
+                .map_or(0., |at| p.spaced_hyphens[at].width);
+            !fits(before + hyphen, self.available)
+        });
+        // A fitting soft continuation consisting entirely of hanging spaces
+        // exposes the first space separately if its text item continues.
+        if self.b.kind == BreakKind::Soft
+            && self.start > 0
+            && p.flow.cells[self.start - 1].kind != ItemKind::ForcedBreak
+            && p.settings.applies(PlaceRule::SpaceAfterPlace)
+            && fits(self.x - self.origin, self.available)
+        {
+            if let Some((first, last)) = self.text_ends {
+                if self.fit_end <= first
+                    && last < self.ink_end
+                    && p.flow.cells[first].ch == ' '
+                    && p.flow
+                        .cells
+                        .get(self.end)
+                        .is_some_and(|next| next.kind == ItemKind::Text)
+                    && p.flow.same_text_item(last, self.end)
+                {
+                    self.prefix_spaces = first..first + 1;
+                }
+            }
+        }
+        self.content_fits = fits(self.used, self.available);
         let hanging = (self.x - self.origin - self.used).max(0.);
         let retained = if matches!(self.b.kind, BreakKind::Forced | BreakKind::End) {
             hanging.min((self.available - self.used).max(0.))
@@ -746,6 +942,7 @@ impl PaintJob {
         } else {
             self.aligned
         };
+        self.pen_gap = self.x - self.aligned;
         if self.share > 0. && self.break_spaces_text {
             // Separate the leading spaces into their own shaping item. Snap
             // the sum of each item's advances, before moving to the next.
@@ -769,21 +966,29 @@ impl PaintJob {
             self.justification_edges = Some([self.x + first, self.x + first + last]);
         }
         self.phase = Phase::Visual(
-            bidi::VisualOrder::new(self.start..self.end, base, self.hyphen_end.is_some())
-                .with_paint_positions(p.settings.applies(PlaceRule::RemovedBesideNext))
-                // White space the line keeps before or among the places
-                // that end it is the line's trailing white space (UAX #9
-                // L1). Where the line removed it, a place stays beside the
-                // run it follows.
-                .with_trailing_places(
-                    if p.settings.applies(PlaceRule::Reset)
-                        && (self.places < self.fit_end || self.ink_end > self.fit_end)
-                    {
-                        self.places
-                    } else {
-                        self.end
-                    },
-                ),
+            bidi::VisualOrder::new(
+                self.start..self.end,
+                base,
+                self.hyphen_end.map(|end| {
+                    let run = p.runs.partition_point(|r| r.run.bytes.end < end);
+                    (p.flow.index(end) - 1, p.runs[run].run.level.0)
+                }),
+            )
+            .with_paint_positions(p.settings.applies(PlaceRule::RemovedBesideNext))
+            .with_kept_spaces(keep_spaces)
+            // White space the line keeps before or among the places
+            // that end it is the line's trailing white space (UAX #9
+            // L1). Where the line removed it, a place stays beside the
+            // run it follows.
+            .with_trailing_places(
+                if p.settings.applies(PlaceRule::Reset)
+                    && (self.places < self.fit_end || self.ink_end > self.fit_end)
+                {
+                    self.places
+                } else {
+                    self.end
+                },
+            ),
         );
     }
 
@@ -822,26 +1027,105 @@ impl PaintJob {
         let advance = slot.advance + expansion;
         let content = advance - p.edge_width[i].0 - p.edge_width[i].1;
         let end = range_end.unwrap_or(inline + content);
-        if (self.fit_end..self.ink_end).contains(&i) && cell.ch == ' ' {
+        if (self.fit_end..self.ink_end).contains(&i)
+            && (cell.ch == ' '
+                || cell.kind == ItemKind::Tab && p.settings.applies(PlaceRule::TabRange))
+        {
             let [a, b] = self.hanging.get_or_insert([inline, end]);
             *a = a.min(inline);
             *b = b.max(end);
         }
+        if !cell.source.is_empty()
+            && match cell.kind {
+                ItemKind::ForcedBreak => p.settings.applies(PlaceRule::NewlineRange),
+                ItemKind::Tab => p.settings.applies(PlaceRule::TabRange),
+                ItemKind::BidiControl('\u{200e}' | '\u{200f}' | '\u{61c}') => {
+                    p.settings.applies(PlaceRule::DirectionalMark)
+                }
+                _ => false,
+            }
+        {
+            let left = unit(inline, Rounding::Trunc);
+            self.text_ranges.push(PlacedTextRange {
+                byte: cell.byte,
+                glyphs_before: self.glyphs.len(),
+                gap: unit(self.pen_gap + slot.visual_edges[0], Rounding::NearestAway),
+                advance: unit(content, Rounding::NearestAway),
+                range: LineTextRange {
+                    character: cell.ch,
+                    source: cell.source.clone(),
+                    position: LayoutPoint {
+                        x: left,
+                        y: baseline,
+                    },
+                    width: unit(end, Rounding::Trunc) - left,
+                },
+            });
+            self.pen_gap = slot.visual_edges[1];
+        } else if slot.glyphs.is_empty() {
+            self.pen_gap += slot.visual_edges[0] + content + slot.visual_edges[1];
+        }
         self.x = end + slot.visual_edges[1];
         if let Some(index) = p.itemization.contexts[i] {
+            let extra = self
+                .selection_extension
+                .as_ref()
+                .filter(|(extent, _)| {
+                    cell.source.end == extent.source.end && cell.kind == ItemKind::Text
+                })
+                .map_or(0., |(extent, _)| extent.advance.to_f64());
+            let bounds = [inline + extra.min(0.), end + extra.max(0.)];
             self.phase = Phase::EmitBox {
                 cell: i,
                 index,
                 baseline,
-                interval: [inline, end],
+                interval: bounds,
                 inline,
-                content: [inline, end],
+                content: bounds,
                 visual: self.visual_cursor,
                 up: None,
+                piece_level: self.piece_level(p, i, p.itemization.boxes[index].cells.end),
                 range_end,
             };
         } else {
             self.emit_glyphs(p, i, baseline, inline, range_end);
+        }
+    }
+
+    /// Each culled ancestor exposes the text fragment of the innermost
+    /// inline that owns the character, including its hanging-space split.
+    fn piece_level(&self, p: &Prepared, cell: usize, owner_end: usize) -> Option<u8> {
+        let style = p.flow.cells[cell].style;
+        // A space hanging at a soft wrap is a rectangle of its
+        // own, like a run at another bidi level.
+        let continues = p.flow.cells[cell].ch == ' '
+            && owner_end > self.end
+            && p.flow.same_text_item(cell, self.end);
+        let hanging = matches!(self.b.kind, BreakKind::Soft | BreakKind::Emergency)
+            && (self.fit_end..self.ink_end).contains(&cell)
+            && (!p.settings.applies(PlaceRule::SpaceAfterPlace)
+                || continues
+                || self.content_fits
+                    && !self.slots[owner_end.min(self.end) - 1 - self.start].fits_line);
+        // Leading preserved spaces form a separate shaping item.
+        let leading = self.prefix_spaces.contains(&cell)
+            || self.justification_edges.is_some() && (self.first..self.leading_end).contains(&cell);
+        if leading {
+            Some(u8::MAX - 1)
+        } else if hanging && self.selection_extension.is_some() {
+            self.order_levels[cell - self.start]
+        } else if hanging {
+            Some(u8::MAX)
+        } else if p.flow.cells[cell].ch == ' '
+            && match p.styles[style].white_space {
+                WhiteSpace::BreakSpaces => p.settings.applies(PlaceRule::BreakSpacesLevel),
+                WhiteSpace::PreWrap => !continues && p.settings.applies(PlaceRule::SpaceAfterPlace),
+                _ => false,
+            }
+        {
+            self.order_levels[cell - self.start]
+        } else {
+            p.bidi.levels.get(cell).copied().flatten()
         }
     }
 
@@ -858,6 +1142,14 @@ impl PaintJob {
         self.phase = if slot.glyphs.is_empty() {
             Phase::Emit
         } else {
+            // The chosen hyphen owns its source even when it was invisible
+            // during shaping and the preceding cluster originally covered it.
+            if let Some(end) = self.hyphen_end {
+                let hyphen = &p.flow.cells[p.flow.index(end) - 1];
+                if p.flow.cells[i].byte < hyphen.byte {
+                    slot.source_end = slot.source_end.min(hyphen.source.start);
+                }
+            }
             Phase::EmitGlyphs {
                 glyphs: std::mem::take(&mut slot.glyphs).into_iter(),
                 source: p.flow.cells[i].source.start..slot.source_end,
@@ -923,7 +1215,10 @@ impl PaintJob {
                     unit(self.ascent, Rounding::Trunc)
                 },
                 used: typed,
+                available: unit(self.available, Rounding::NearestAway),
                 scrollable_width,
+                selection_extension: self.selection_extension.take(),
+                discretionary: self.hyphen_end.map(|end| end - '\u{ad}'.len_utf8()),
                 forced: self.b.kind == BreakKind::Forced,
                 empty_inline_line,
                 hanging: self
@@ -931,6 +1226,7 @@ impl PaintJob {
                     .map(|[a, b]| [unit(a, Rounding::Trunc), unit(b, Rounding::Trunc)]),
                 shifted_baselines: self.alignment.as_ref().is_some_and(|a| a.shifted),
                 glyphs: std::mem::take(&mut self.glyphs),
+                text_ranges: std::mem::take(&mut self.text_ranges),
                 atomics: std::mem::take(&mut self.atomics),
                 pieces: std::mem::take(&mut self.placed_pieces),
                 shape_failure: self.shape_failure,
@@ -941,268 +1237,7 @@ impl PaintJob {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn justified_text_snaps_at_most_two_ranges_per_candidate() {
-        for cells in [64usize, 512] {
-            for direction in [Direction::Ltr, Direction::Rtl] {
-                for justify in [false, true] {
-                    let text = " ".repeat(cells / 4) + "X" + &" ".repeat(3 * cells / 4 - 1) + "XXX";
-                    let mut items = Items::default();
-                    items.push_text(&text, 0, 0);
-                    let style = TextStyle {
-                        white_space: WhiteSpace::BreakSpaces,
-                        text_align: if justify {
-                            TextAlign::Justify
-                        } else {
-                            TextAlign::Start
-                        },
-                        ..TextStyle::default()
-                    };
-                    let mut shaper = DeterministicShaper { em: 1. };
-                    let p = Prepared::new(
-                        &items,
-                        &[style],
-                        Settings {
-                            direction,
-                            ..Settings::default()
-                        },
-                        &mut shaper,
-                    )
-                    .unwrap();
-                    let b = *p
-                        .breaks
-                        .iter()
-                        .find(|b| b.byte == cells && b.kind == BreakKind::Soft)
-                        .unwrap();
-                    for seed in [false, true] {
-                        let mut job =
-                            PaintJob::new(&p, 0, b, LayoutUnit::ZERO, 0., cells as f64 + 0.125);
-                        let began = std::time::Instant::now();
-                        loop {
-                            if seed && matches!(job.phase, Phase::Emit) {
-                                if let Some(&cell) = job.order.get(job.visual_cursor) {
-                                    job.visual_cursor += 1;
-                                    job.justification_corrections +=
-                                        usize::from(job.justification_end(cell).is_some());
-                                    job.visual_cursor -= 1;
-                                }
-                            }
-                            if job.step(&p, &mut shaper) {
-                                break;
-                            }
-                        }
-                        let corrections = job.justification_corrections;
-                        assert_eq!(
-                            corrections,
-                            if justify {
-                                2 * (1 + usize::from(seed))
-                            } else {
-                                0
-                            }
-                        );
-                        assert_eq!(corrections <= 2, !(justify && seed));
-                        println!("{cells} {direction:?} justify {justify}, seed {seed}: {corrections} range edges, {:?}", began.elapsed());
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn bidi_fragment_work_follows_the_painted_line() {
-        for count in [64usize, 526] {
-            for depth in [0, 2] {
-                let mut items = Items::default();
-                let direction = Direction::Rtl;
-                for index in 0..depth {
-                    items.push(
-                        ItemKind::InlineBoxStart {
-                            node: NodeKey {
-                                index,
-                                generation: 0,
-                            },
-                            direction,
-                            continuation: false,
-                            padding_start: LayoutUnit::ZERO,
-                            border_start: LayoutUnit::ZERO,
-                            margin_start: LayoutUnit::ZERO,
-                            vertical_align: VerticalAlign::Baseline,
-                            paint_only: false,
-                        },
-                        0..0,
-                        0,
-                    );
-                }
-                items.push_text(&("X".repeat(count) + " "), 0, 0);
-                for index in (0..depth).rev() {
-                    items.push(
-                        ItemKind::InlineBoxEnd {
-                            node: NodeKey {
-                                index,
-                                generation: 0,
-                            },
-                            padding_end: LayoutUnit::ZERO,
-                            border_end: LayoutUnit::ZERO,
-                            margin_end: LayoutUnit::ZERO,
-                        },
-                        count + 1..count + 1,
-                        0,
-                    );
-                }
-                items.push(
-                    ItemKind::AtomicInline {
-                        node: NodeKey {
-                            index: depth,
-                            generation: 0,
-                        },
-                        width: LayoutUnit::ZERO,
-                        height: LayoutUnit::ZERO,
-                        baseline: LayoutUnit::ZERO,
-                        vertical_align: VerticalAlign::Baseline,
-                        out_of_flow: false,
-                    },
-                    count + 1..count + 2,
-                    0,
-                );
-                let mut shaper = DeterministicShaper { em: 1. };
-                let p = Prepared::new(
-                    &items,
-                    &[TextStyle::default()],
-                    Settings {
-                        direction,
-                        ..Settings::default()
-                    },
-                    &mut shaper,
-                )
-                .unwrap();
-                let cells = count + 2;
-                let ancestry = (count + 1) * depth as usize;
-                let pieces = if depth == 0 { 0 } else { 3 };
-                let bound = cells + 2 * ancestry + depth as usize + pieces + 3;
-                for seed in [false, true] {
-                    let mut job =
-                        PaintJob::new(&p, 0, *p.breaks.last().unwrap(), LayoutUnit::ZERO, 0., 1e6);
-                    let started = std::time::Instant::now();
-                    loop {
-                        if seed {
-                            if let Phase::ObserveBox { cell, index } = job.phase {
-                                assert!(!job.step(&p, &mut shaper));
-                                job.phase = Phase::ObserveBox { cell, index };
-                            }
-                        }
-                        if job.step(&p, &mut shaper) {
-                            break;
-                        }
-                    }
-                    assert_eq!(job.placed_pieces.len(), pieces);
-                    assert_eq!(job.piece_steps <= bound, !seed || depth == 0);
-                    println!(
-                        "{cells} cells, {depth} boxes, seed {seed}: {} of {bound} steps in {:?}",
-                        job.piece_steps,
-                        started.elapsed()
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn inline_piece_work_counts_each_cell_ancestry_visit_and_piece() {
-        for (cells, depth) in [(64, 2), (512, 16)] {
-            let mut items = Items::default();
-            for index in 0..depth {
-                items.push(
-                    ItemKind::InlineBoxStart {
-                        node: NodeKey {
-                            index,
-                            generation: 0,
-                        },
-                        direction: Direction::Ltr,
-                        continuation: false,
-                        padding_start: LayoutUnit::ZERO,
-                        border_start: LayoutUnit::ZERO,
-                        margin_start: LayoutUnit::ZERO,
-                        vertical_align: VerticalAlign::Baseline,
-                        paint_only: true,
-                    },
-                    0..0,
-                    0,
-                );
-            }
-            items.push_text(&"x".repeat(cells), 0, 0);
-            for index in (0..depth).rev() {
-                items.push(
-                    ItemKind::InlineBoxEnd {
-                        node: NodeKey {
-                            index,
-                            generation: 0,
-                        },
-                        padding_end: LayoutUnit::ZERO,
-                        border_end: LayoutUnit::ZERO,
-                        margin_end: LayoutUnit::ZERO,
-                    },
-                    cells..cells,
-                    0,
-                );
-            }
-            let mut shaper = DeterministicShaper { em: 1. };
-            let p = Prepared::new(
-                &items,
-                &[TextStyle::default()],
-                Settings::default(),
-                &mut shaper,
-            )
-            .unwrap();
-            let limit = cells + 2 * cells * depth as usize + 2 * depth as usize + 3;
-            let mut paint = |duplicate_observation| {
-                let mut job =
-                    PaintJob::new(&p, 0, *p.breaks.last().unwrap(), LayoutUnit::ZERO, 0., 1e6);
-                job.lookup_every_cell = duplicate_observation;
-                let started = std::time::Instant::now();
-                if duplicate_observation {
-                    // Repeat the real observation at every ancestry link.
-                    while !matches!(job.phase, Phase::Attach) {
-                        if let Phase::ObserveBox { cell, index } = job.phase {
-                            assert!(!job.step(&p, &mut shaper));
-                            job.phase = Phase::ObserveBox { cell, index };
-                        }
-                        assert!(!job.step(&p, &mut shaper));
-                    }
-                }
-                loop {
-                    let before = job.steps;
-                    if let Poll::Ready((line, _)) = job.poll(&p, &mut shaper, &mut Budget::new(1)) {
-                        assert_eq!(line.pieces.len(), depth as usize);
-                        // One alignment lookup a piece; the seed looks up at
-                        // every cell of every box and is refused.
-                        let lookups = if duplicate_observation {
-                            cells * depth as usize
-                        } else {
-                            depth as usize
-                        };
-                        assert_eq!(job.alignment_lookups, lookups);
-                        assert_eq!(
-                            job.alignment_lookups <= depth as usize,
-                            !duplicate_observation
-                        );
-                        println!(
-                            "{cells} cells at depth {depth}: {} piece steps, {:?}",
-                            job.piece_steps,
-                            started.elapsed()
-                        );
-                        return (job.piece_steps, job.piece_steps <= limit);
-                    }
-                    assert_eq!(job.steps - before, STEPS_PER_CHARGE);
-                }
-            };
-            assert_eq!(paint(false), (limit, true));
-            assert_eq!(paint(true), (limit + cells * depth as usize, false));
-        }
-    }
-}
+mod tests;
 
 /// The shaping run that holds cell `i`.
 fn run_of(p: &Prepared, i: usize) -> usize {
