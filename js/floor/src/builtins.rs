@@ -913,20 +913,28 @@ unsafe fn iterator_next_value(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> R
         let v = vm.array_get(iterator, i);
         return Ok(if v == HOLE { UNDEF } else { v });
     }
-    let out = vm.call(*p.add(3), iterator, &[])?;
-    if !is_obj(out) {
-        return Err(vm.type_error("an iterator result that is not an object"));
-    }
-    let at = vm.scratch.len();
-    vm.scratch.push(out);
-    let done = vm.get(out, vm.done_atom);
-    let out = vm.scratch[at];
-    vm.scratch.truncate(at);
-    if vm.truthy(done?) {
+    // A step that throws, at `next`, `done` or `value`, leaves the record
+    // done: no `return` is called for it.
+    let stepped = (|| -> Run<V> {
+        let out = vm.call(*p.add(3), iterator, &[])?;
+        if !is_obj(out) {
+            return Err(vm.type_error("an iterator result that is not an object"));
+        }
+        let at = vm.scratch.len();
+        vm.scratch.push(out);
+        let done = vm.get(out, vm.done_atom);
+        let out = vm.scratch[at];
+        vm.scratch.truncate(at);
+        if vm.truthy(done?) {
+            *ptr(*args).add(4) = TRUE;
+            return Ok(UNDEF);
+        }
+        vm.get(out, vm.value_atom)
+    })();
+    if stepped.is_err() && vm.status == crate::heap::Status::Running {
         *ptr(*args).add(4) = TRUE;
-        return Ok(UNDEF);
     }
-    vm.get(out, vm.value_atom)
+    stepped
 }
 unsafe fn iterator_close(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let p = ptr(arg(args, argc, 0));
@@ -937,8 +945,13 @@ unsafe fn iterator_close(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V>
     *p.add(4) = TRUE;
     let name = vm.atom(b"return");
     let method = vm.get(iterator, name)?;
-    if method != UNDEF {
-        vm.call(method, *ptr(*args).add(2), &[])?;
+    if method != UNDEF && method != NULL {
+        // A `return` that answers no object is a TypeError; on a throw's
+        // path the compiled handler keeps the first throw.
+        let r = vm.call(method, *ptr(*args).add(2), &[])?;
+        if !is_obj(r) {
+            return Err(vm.type_error("an iterator's return answered no object"));
+        }
     }
     Ok(UNDEF)
 }
