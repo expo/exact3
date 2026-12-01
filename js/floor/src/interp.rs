@@ -24,6 +24,9 @@ pub const CLEAR: u32 = 8;
 pub const COUNT: u32 = 16;
 /// Fuel by the cost table, for the tail of a block whose charge failed.
 pub const STEP: u32 = 32;
+/// The table form with the assembler handlers of the machine's core in the
+/// table, where the build has such a core for the configuration.
+pub const ASM: u32 = 64;
 
 macro_rules! op {
     ($name:ident) => {
@@ -814,7 +817,29 @@ unsafe fn again<const C: u32>(vm: *mut Vm, was: *mut u64, now: *mut u64) -> *mut
     now
 }
 
-pub type Handler = unsafe fn(*mut u64, *mut V, *mut Frame, *mut Vm, i64);
+/// A handler takes its arguments as the C calling convention passes them, so
+/// that one written in assembler can stand in the table beside one compiled
+/// from the step. Where panics unwind, a fault a step raises as a panic
+/// unwinds through the handlers; where they abort, the convention is the
+/// one that cannot unwind, because a call that may unwind into a build that
+/// aborts is given a landing pad, and a call with a landing pad is no jump.
+#[cfg(panic = "unwind")]
+pub type Handler = unsafe extern "C-unwind" fn(*mut u64, *mut V, *mut Frame, *mut Vm, i64);
+#[cfg(not(panic = "unwind"))]
+pub type Handler = unsafe extern "C" fn(*mut u64, *mut V, *mut Frame, *mut Vm, i64);
+/// A function of the handler's calling convention.
+#[cfg(panic = "unwind")]
+macro_rules! handler {
+    ($(#[$m:meta])* $v:vis unsafe fn $($rest:tt)*) => {
+        $(#[$m])* $v unsafe extern "C-unwind" fn $($rest)*
+    };
+}
+#[cfg(not(panic = "unwind"))]
+macro_rules! handler {
+    ($(#[$m:meta])* $v:vis unsafe fn $($rest:tt)*) => {
+        $(#[$m])* $v unsafe extern "C" fn $($rest)*
+    };
+}
 
 /// A call in tail position between functions of the handler's signature.
 /// With the `tail` feature it is `become`: the caller's frame is gone before
@@ -833,35 +858,37 @@ macro_rules! tail {
     };
 }
 
-/// The table form: each instruction is a function that runs its step and
-/// ends by calling the next instruction's function, the program counter,
-/// register base, frame, realm and fuel passed as its five arguments, so
-/// they stay in the argument registers from handler to handler. The slow
-/// path is such a call too.
-pub unsafe fn threaded<const C: u32, const O: u16>(
-    pc: *mut u64,
-    regs: *mut V,
-    fp: *mut Frame,
-    vm: *mut Vm,
-    fuel: i64,
-) {
-    let (mut pc, mut regs, mut fp, mut fuel) = (pc, regs, fp, fuel);
-    match step::<C, true>(O, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
-        GO => {
-            let next = *Table::<C>::TABLE.as_ptr().add(*pc as u16 as usize);
-            tail!(next(pc, regs, fp, vm, fuel))
-        }
-        SLOW => tail!(leave::<C>(pc, regs, fp, vm, fuel)),
-        COLD => {
-            if Calls::<O>::SOME {
-                tail!(cold::<C, O>(pc, regs, fp, vm, fuel))
+handler! {
+    /// The table form: each instruction is a function that runs its step and
+    /// ends by calling the next instruction's function, the program counter,
+    /// register base, frame, realm and fuel passed as its five arguments, so
+    /// they stay in the argument registers from handler to handler. The slow
+    /// path is such a call too.
+    pub unsafe fn threaded<const C: u32, const O: u16>(
+        pc: *mut u64,
+        regs: *mut V,
+        fp: *mut Frame,
+        vm: *mut Vm,
+        fuel: i64,
+    ) {
+        let (mut pc, mut regs, mut fp, mut fuel) = (pc, regs, fp, fuel);
+        match step::<C, true>(O, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
+            GO => {
+                let next = *Table::<C>::TABLE.as_ptr().add(*pc as u16 as usize);
+                tail!(next(pc, regs, fp, vm, fuel))
             }
-        }
-        _ => {
-            if C & FUEL != 0 && (*vm).status == Status::Fuel {
-                (*vm).regs = regs;
-                (*vm).fp = fp;
-                (*vm).fuel = fuel;
+            SLOW => tail!(leave::<C>(pc, regs, fp, vm, fuel)),
+            COLD => {
+                if Calls::<O>::SOME {
+                    tail!(cold::<C, O>(pc, regs, fp, vm, fuel))
+                }
+            }
+            _ => {
+                if C & FUEL != 0 && (*vm).status == Status::Fuel {
+                    (*vm).regs = regs;
+                    (*vm).fp = fp;
+                    (*vm).fuel = fuel;
+                }
             }
         }
     }
@@ -872,57 +899,70 @@ pub unsafe fn threaded<const C: u32, const O: u16>(
 /// their bits do not settle.
 struct Calls<const O: u16>;
 impl<const O: u16> Calls<O> {
-    const SOME: bool = O == op!(Not)
-        || O == op!(StrictEq)
-        || O == op!(JumpIfFalse)
-        || O == op!(JumpIfTrue);
+    const SOME: bool =
+        O == op!(Not) || O == op!(StrictEq) || O == op!(JumpIfFalse) || O == op!(JumpIfTrue);
 }
 
-/// An instruction the hot handler gave up before changing anything, run
-/// from its start with the calls it needs. Only this handler keeps a frame.
-#[inline(never)]
-unsafe fn cold<const C: u32, const O: u16>(
-    pc: *mut u64,
-    regs: *mut V,
-    fp: *mut Frame,
-    vm: *mut Vm,
-    fuel: i64,
-) {
-    let (mut pc, mut regs, mut fp, mut fuel) = (pc, regs, fp, fuel);
-    match step::<C, false>(O, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
-        GO => {
-            let next = *Table::<C>::TABLE.as_ptr().add(*pc as u16 as usize);
-            tail!(next(pc, regs, fp, vm, fuel))
-        }
-        SLOW => tail!(leave::<C>(pc, regs, fp, vm, fuel)),
-        _ => {
-            if C & FUEL != 0 && (*vm).status == Status::Fuel {
-                (*vm).regs = regs;
-                (*vm).fp = fp;
-                (*vm).fuel = fuel;
+handler! {
+    /// An instruction the hot handler gave up before changing anything, run
+    /// from its start with the calls it needs. Only this handler keeps a frame.
+    #[inline(never)]
+    unsafe fn cold<const C: u32, const O: u16>(
+        pc: *mut u64,
+        regs: *mut V,
+        fp: *mut Frame,
+        vm: *mut Vm,
+        fuel: i64,
+    ) {
+        let (mut pc, mut regs, mut fp, mut fuel) = (pc, regs, fp, fuel);
+        match step::<C, false>(O, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
+            GO => {
+                let next = *Table::<C>::TABLE.as_ptr().add(*pc as u16 as usize);
+                tail!(next(pc, regs, fp, vm, fuel))
+            }
+            SLOW => tail!(leave::<C>(pc, regs, fp, vm, fuel)),
+            _ => {
+                if C & FUEL != 0 && (*vm).status == Status::Fuel {
+                    (*vm).regs = regs;
+                    (*vm).fp = fp;
+                    (*vm).fuel = fuel;
+                }
             }
         }
     }
 }
 
-#[inline(never)]
-unsafe fn leave<const C: u32>(pc: *mut u64, regs: *mut V, fp: *mut Frame, vm: *mut Vm, fuel: i64) {
-    (*vm).regs = regs;
-    (*vm).fp = fp;
-    (*vm).fuel = fuel;
-    let pc = again::<C>(vm, pc, crate::slow::slow(vm, pc));
-    if pc.is_null() {
-        return;
+handler! {
+    #[inline(never)]
+    unsafe fn leave<const C: u32>(
+        pc: *mut u64,
+        regs: *mut V,
+        fp: *mut Frame,
+        vm: *mut Vm,
+        fuel: i64,
+    ) {
+        (*vm).regs = regs;
+        (*vm).fp = fp;
+        (*vm).fuel = fuel;
+        let pc = again::<C>(vm, pc, crate::slow::slow(vm, pc));
+        if pc.is_null() {
+            return;
+        }
+        let next = *Table::<C>::TABLE.as_ptr().add(*pc as u16 as usize);
+        tail!(next(pc, (*vm).regs, (*vm).fp, vm, (*vm).fuel))
     }
-    let next = *Table::<C>::TABLE.as_ptr().add(*pc as u16 as usize);
-    tail!(next(pc, (*vm).regs, (*vm).fp, vm, (*vm).fuel))
 }
 
 pub struct Table<const C: u32>;
 macro_rules! table {
     ($($n:literal)*) => {
         impl<const C: u32> Table<C> {
-            pub const TABLE: [Handler; OPS] = [$(threaded::<C, $n>),*];
+            /// A Rust handler for every instruction.
+            pub const RUST: [Handler; OPS] = [$(threaded::<C, $n>),*];
+            /// The table the handlers dispatch through: the Rust handlers,
+            /// with the assembler core's in their places where the
+            /// configuration asks for it and the build has one.
+            pub const TABLE: [Handler; OPS] = core_table::<C>(Self::RUST);
         }
     };
 }
@@ -935,6 +975,19 @@ table!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27
     159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180
     181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202
     203 204 205 206 207 208 209 210 211 212);
+
+#[cfg(target_arch = "x86_64")]
+const fn core_table<const C: u32>(rust: [Handler; OPS]) -> [Handler; OPS] {
+    if C == crate::x64::CORE {
+        crate::x64::patched(rust)
+    } else {
+        rust
+    }
+}
+#[cfg(not(target_arch = "x86_64"))]
+const fn core_table<const C: u32>(rust: [Handler; OPS]) -> [Handler; OPS] {
+    rust
+}
 
 pub unsafe fn run_threaded<const C: u32>(vm: *mut Vm, start: *mut u64) {
     let first = Table::<C>::TABLE[*start as u16 as usize];
