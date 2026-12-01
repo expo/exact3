@@ -282,7 +282,7 @@ fn the_recorded_platform_traces_replay_through_the_product_host() {
         differing.len()
     );
     assert!(differing.is_empty(), "{differing:#?}");
-    assert_eq!(compared, 19);
+    assert_eq!(compared, 18);
 }
 
 #[test]

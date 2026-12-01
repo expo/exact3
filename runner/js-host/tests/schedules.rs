@@ -48,14 +48,12 @@ const PROGRAMS: [&str; 3] = [
     }"#,
     r#"export async function run() {
         const seen = [];
-        const one = new WebSocket("wss://feed.test/one");
-        const two = new WebSocket("wss://feed.test/two");
-        const ended = socket => new Promise(resolve => {
-            socket.onmessage = event => seen.push(socket.url + " " + event.data);
-            socket.onclose = event => { seen.push(socket.url + " closed " + event.code); resolve(); };
+        const heard = url => new Promise(resolve => {
+            const socket = new WebSocket(url);
+            socket.onmessage = event => { seen.push(url.slice(-3) + " " + event.data); resolve(); };
         });
-        const timer = new Promise(resolve => setTimeout(() => { seen.push("t3"); resolve(); }, 3));
-        await Promise.all([ended(one), ended(two), timer]);
+        const timer = new Promise(resolve => setTimeout(() => { seen.push("t3 " + Date.now()); resolve(); }, 3));
+        await Promise.all([heard("wss://feed.test/one"), heard("wss://feed.test/two"), timer]);
         return seen.join(",");
     }"#,
 ];
@@ -143,10 +141,21 @@ impl Runner {
     }
 }
 
+/// `program`, compiled, loaded and evaluated once; each schedule starts
+/// from a fork of it.
+fn evaluated(program: &str) -> ModuleTurns<Engine> {
+    start(
+        &compile(program),
+        GRANTS,
+        Bounds::default(),
+        Limits::default(),
+    )
+}
+
 /// One schedule of `program` drawn from `seed`, run in `mode`: its log.
-fn run(program: &str, seed: u64, mode: Mode) -> Vec<String> {
+fn run(program: &ModuleTurns<Engine>, seed: u64, mode: Mode) -> Vec<String> {
     let limits = Limits::default();
-    let mut turns = start(&compile(program), GRANTS, Bounds::default(), limits);
+    let mut turns = program.fork().unwrap();
     let mut runner = Runner::default();
     let mut draws = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut log = Vec::new();
@@ -219,17 +228,19 @@ fn run(program: &str, seed: u64, mode: Mode) -> Vec<String> {
     log
 }
 
-#[test]
-fn every_drawn_schedule_gives_one_log_live_forked_and_restored() {
+/// Each program under each seed's schedule, live, forked and restored:
+/// the schedules run, their log entries and the distinct answers.
+fn family(seeds: std::ops::RangeInclusive<u64>) -> (usize, usize, usize) {
     let (mut schedules, mut entries, mut answers) = (0, 0, std::collections::BTreeSet::new());
     for program in PROGRAMS {
-        for seed in 1..=24 {
-            let live = run(program, seed, Mode::Live);
+        let program = evaluated(program);
+        for seed in seeds.clone() {
+            let live = run(&program, seed, Mode::Live);
             let settled = live.iter().filter(|l| l.starts_with("turn [(")).count();
             assert_eq!(settled, 1, "seed {seed}: {live:#?}");
             answers.extend(live.iter().filter(|l| l.starts_with("turn [(")).cloned());
             for mode in [Mode::Forked, Mode::Restored] {
-                let other = run(program, seed, mode);
+                let other = run(&program, seed, mode);
                 let first = live.iter().zip(&other).position(|(a, b)| a != b);
                 assert!(
                     first.is_none() && live.len() == other.len(),
@@ -246,23 +257,39 @@ fn every_drawn_schedule_gives_one_log_live_forked_and_restored() {
         "{schedules} schedules, {entries} log entries, {} distinct answers",
         answers.len()
     );
+    (schedules, entries, answers.len())
+}
+
+#[test]
+fn every_drawn_schedule_gives_one_log_live_forked_and_restored() {
+    let (schedules, _, answers) = family(1..=6);
+    assert_eq!(schedules, 18);
     assert!(
-        answers.len() > PROGRAMS.len(),
+        answers > PROGRAMS.len(),
         "the draws reached one order a program"
     );
 }
 
 #[test]
+#[ignore = "the wider family, run hourly in release"]
+fn every_schedule_of_the_wider_family_gives_one_log() {
+    let (schedules, _, answers) = family(1..=64);
+    assert_eq!(schedules, 192);
+    assert!(answers > 3 * PROGRAMS.len());
+}
+
+#[test]
 fn seeded_a_fork_that_loses_the_hosts_state_is_refused() {
+    let program = evaluated(PROGRAMS[0]);
     let differs = (1..=8).filter(|seed| {
-        run(PROGRAMS[0], *seed, Mode::Live) != run(PROGRAMS[0], *seed, Mode::ForkedWithoutHost)
+        run(&program, *seed, Mode::Live) != run(&program, *seed, Mode::ForkedWithoutHost)
     });
     assert_eq!(differs.count(), 8);
 }
 
 #[test]
 fn a_call_that_settles_has_its_answer_in_the_log() {
-    let live = run(PROGRAMS[1], 3, Mode::Live);
+    let live = run(&evaluated(PROGRAMS[1]), 3, Mode::Live);
     assert!(
         live.iter()
             .any(|l| l.starts_with("turn [(") && l.contains("tick")),

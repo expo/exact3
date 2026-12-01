@@ -2,7 +2,8 @@
 //! H3 to H5).
 mod support;
 use exact_js_vm_api::{
-    platform::Operation, CallOutcome, Completion, Host, HostArg, JsRealm, Limits, RequestId, Shape,
+    platform::Operation, CallOutcome, Completion, Failure, Host, HostArg, JsRealm, LimitKind,
+    Limits, RequestId, Shape,
 };
 use exact_runner::{FailureKind, Outcome};
 use exact_runner_js_host::{answers, Bounds, ModuleHost, ModuleTurns, Work};
@@ -284,7 +285,12 @@ const ASKS: &str = r#"
 /// every token it held is cancelled, nothing is handed out, and an outcome
 /// for any of them is refused. With `driven` false the realm is stepped
 /// without the driver's retirement, the seed this check must refuse.
-fn retired_leaves_nothing(burn: &str, limits: Limits, driven: bool) -> Result<(), String> {
+fn retired_leaves_nothing(
+    burn: &str,
+    limits: Limits,
+    kind: LimitKind,
+    driven: bool,
+) -> Result<(), String> {
     let program = module(&ASKS.replace("BURN", burn));
     let mut turns = start(&compile(&program), &app_grants(), Bounds::default(), limits);
     let (answer, handed) = drive(&mut turns);
@@ -312,6 +318,9 @@ fn retired_leaves_nothing(burn: &str, limits: Limits, driven: bool) -> Result<()
     };
     if !turns.realm.is_retired() {
         return Err(format!("the realm survived: {turn:?}"));
+    }
+    if turn.failed != Some(Failure::Limit(kind)) {
+        return Err(format!("retired by {:?}, not {kind:?}", turn.failed));
     }
     let left = turns.host.outstanding();
     if !left.is_empty() {
@@ -345,14 +354,15 @@ fn a_retired_realm_leaves_no_request_socket_or_timer_with_the_runner() {
         call_fuel: 2_000_000,
         ..Limits::default()
     };
-    retired_leaves_nothing("for (;;) {}", fuel, true).unwrap();
+    retired_leaves_nothing("for (;;) {}", fuel, LimitKind::Fuel, true).unwrap();
     let heap = Limits {
         heap_bytes: 8 << 20,
         ..Limits::default()
     };
     retired_leaves_nothing(
-        "const all = []; for (;;) all.push(new Array(4096).fill(all.length));",
+        "const all = []; for (;;) all.push(new Uint8Array(1 << 20));",
         heap,
+        LimitKind::Heap,
         true,
     )
     .unwrap();
@@ -364,7 +374,7 @@ fn seeded_a_realm_retired_behind_the_drivers_back_is_refused() {
         call_fuel: 2_000_000,
         ..Limits::default()
     };
-    let error = retired_leaves_nothing("for (;;) {}", fuel, false).unwrap_err();
+    let error = retired_leaves_nothing("for (;;) {}", fuel, LimitKind::Fuel, false).unwrap_err();
     assert!(error.starts_with("still held"), "{error}");
 }
 
@@ -406,4 +416,28 @@ fn each_declared_operation_is_one_row_and_an_unknown_one_is_refused_by_number() 
         host.call_sync(Operation::Fetch as u32, vec![]),
         Err("host operation 257 is posted".into())
     );
+}
+
+#[test]
+fn seeded_a_wider_bound_copies_what_the_stated_one_refuses() {
+    let fetching =
+        module(r#"const r = await fetch("https://api.test/items"); return await r.text();"#);
+    let answer = |body: usize| {
+        let bounds = Bounds {
+            body,
+            ..Bounds::default()
+        };
+        let mut turns = start(&compile(&fetching), &app_grants(), bounds, Limits::default());
+        let (_, work) = drive(&mut turns);
+        let [Work::Run { token, .. }] = work[..] else {
+            panic!("{work:?}")
+        };
+        turns
+            .host
+            .arrived(0, token, response(200, &[], "123456789"))
+            .unwrap();
+        drive_on(&mut turns)
+    };
+    assert!(answer(8).starts_with("threw Refused"));
+    assert_eq!(answer(9), "123456789");
 }

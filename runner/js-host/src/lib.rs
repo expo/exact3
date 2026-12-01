@@ -9,6 +9,7 @@
 //! realm and its host a turn at a time. Only a product whose plan has a data
 //! module depends on this crate.
 
+mod arms;
 mod turns;
 pub use turns::ModuleTurns;
 
@@ -68,29 +69,14 @@ enum Call {
 
 /// Every operation the host answers: one row and one arm each (H3).
 const OPERATIONS: [(Operation, Call); 8] = [
-    (
-        Operation::ConsoleWrite,
-        Call::Sync(ModuleHost::unanswered_now),
-    ),
-    (Operation::Fetch, Call::Posted(ModuleHost::unanswered)),
-    (
-        Operation::TimerSchedule,
-        Call::Posted(ModuleHost::unanswered),
-    ),
-    (
-        Operation::TimerCancel,
-        Call::Sync(ModuleHost::unanswered_now),
-    ),
-    (Operation::SocketOpen, Call::Posted(ModuleHost::unanswered)),
-    (
-        Operation::SocketSend,
-        Call::Sync(ModuleHost::unanswered_now),
-    ),
-    (Operation::SocketClose, Call::Posted(ModuleHost::unanswered)),
-    (
-        Operation::SocketReceive,
-        Call::Posted(ModuleHost::unanswered),
-    ),
+    (Operation::ConsoleWrite, Call::Sync(ModuleHost::console)),
+    (Operation::Fetch, Call::Posted(ModuleHost::fetch)),
+    (Operation::TimerSchedule, Call::Posted(ModuleHost::schedule)),
+    (Operation::TimerCancel, Call::Sync(ModuleHost::cancel)),
+    (Operation::SocketOpen, Call::Posted(ModuleHost::open)),
+    (Operation::SocketSend, Call::Sync(ModuleHost::send)),
+    (Operation::SocketClose, Call::Posted(ModuleHost::close)),
+    (Operation::SocketReceive, Call::Posted(ModuleHost::receive)),
 ];
 
 /// Whether the host answers operation `op`, and whether it is posted.
@@ -99,16 +85,68 @@ pub fn answers(op: u32) -> Option<bool> {
     Some(matches!(row.1, Call::Posted(_)))
 }
 
+/// What the host holds with the runner, by token.
+#[derive(Clone, Debug, PartialEq)]
+enum Held {
+    /// A fetch, answered by its response.
+    Fetch(RequestId),
+    /// A timer's continuation: the timer, its request, its due time and the
+    /// order it was set in.
+    Timer {
+        id: u64,
+        request: RequestId,
+        due: i64,
+        order: u64,
+    },
+    /// A socket's stream, by the socket's identity.
+    Socket(u64),
+}
+
+/// A completion ready to deliver.
+#[derive(Clone, Debug, PartialEq)]
+struct Ready {
+    request: RequestId,
+    completion: Completion,
+    /// The timer it fires, which `clearTimeout` may still cancel.
+    timer: Option<u64>,
+}
+
+/// What a socket's stream brought that no receive has taken yet.
+#[derive(Clone, Debug, PartialEq)]
+enum Frame {
+    Text(String),
+    Refused(String),
+    End,
+}
+
+/// One socket: its stream's token, its requests waiting for the stream, and
+/// its frames.
+#[derive(Clone, Debug, PartialEq)]
+struct Socket {
+    token: u64,
+    open: Option<RequestId>,
+    close: Option<RequestId>,
+    receive: Option<RequestId>,
+    frames: VecDeque<Frame>,
+}
+
 /// The host of one data module's realm.
 #[derive(Clone, Debug)]
 pub struct ModuleHost {
     grants: String,
     bounds: Bounds,
     now: i64,
-    ready: BTreeMap<(i64, u64), (RequestId, Completion)>,
+    /// The order the host takes things in: posts and arrivals.
     taken: u64,
+    tokens: u64,
+    held: BTreeMap<u64, Held>,
+    /// Each timer held with the runner, by its identity: its token.
+    timers: BTreeMap<u64, u64>,
+    sockets: BTreeMap<u64, Socket>,
+    ready: BTreeMap<(i64, u64), Ready>,
     work: Vec<Work>,
     logs: VecDeque<String>,
+    retired: bool,
 }
 
 impl ModuleHost {
@@ -120,10 +158,15 @@ impl ModuleHost {
             grants: grants.into(),
             bounds,
             now: 0,
-            ready: BTreeMap::new(),
             taken: 0,
+            tokens: 0,
+            held: BTreeMap::new(),
+            timers: BTreeMap::new(),
+            sockets: BTreeMap::new(),
+            ready: BTreeMap::new(),
             work: Vec::new(),
             logs: VecDeque::new(),
+            retired: false,
         }
     }
 
@@ -145,44 +188,111 @@ impl ModuleHost {
         self.logs.drain(..).collect()
     }
 
-    /// What the runner brought back for `token`, at its clock's `now`.
+    /// What the runner brought back for `token`, at its clock's `now`. An
+    /// outcome for a token the host does not hold is refused, naming it.
     pub fn arrived(&mut self, now: i64, token: u64, outcome: Outcome) -> Result<(), String> {
-        let _ = (now, outcome, &self.grants, self.bounds);
-        Err(format!("no request {token} is held"))
+        if self.retired {
+            return Err(format!("request {token} was a retired realm's"));
+        }
+        match self.held.get(&token).cloned() {
+            None => Err(format!("no request {token} is held")),
+            Some(Held::Fetch(request)) => {
+                self.held.remove(&token);
+                let completion = self.reply(outcome);
+                self.complete(now, request, completion);
+                Ok(())
+            }
+            Some(Held::Timer {
+                id,
+                request,
+                due,
+                order,
+            }) => {
+                self.held.remove(&token);
+                self.timers.remove(&id);
+                let completion = match outcome {
+                    Outcome::Failed { kind, message } => failed(kind, message),
+                    _ => Completion::Ok(HostValue::Bool(true)),
+                };
+                let ready = Ready {
+                    request,
+                    completion,
+                    timer: Some(id),
+                };
+                self.ready.insert((due, order), ready);
+                Ok(())
+            }
+            Some(Held::Socket(id)) => {
+                self.streamed(now, id, outcome);
+                Ok(())
+            }
+        }
     }
 
     /// The next completion to deliver, with the time its turn reads: the
-    /// earliest by time, then by the order the host took it.
+    /// earliest by time (a timer's due time, a reply's arrival), then by the
+    /// order the host took it.
     pub fn next(&mut self) -> Option<(i64, RequestId, Completion)> {
-        let ((time, _), (request, completion)) = self.ready.pop_first()?;
-        Some((time, request, completion))
+        let ((time, _), ready) = self.ready.pop_first()?;
+        Some((time, ready.request, ready.completion))
     }
 
     /// The completion `next` would give, without taking it.
     pub fn peek(&self) -> Option<(i64, RequestId)> {
-        let ((time, _), (request, _)) = self.ready.first_key_value()?;
-        Some((*time, *request))
+        let ((time, _), ready) = self.ready.first_key_value()?;
+        Some((*time, ready.request))
     }
 
     /// The tokens the host holds with the runner.
     pub fn outstanding(&self) -> Vec<u64> {
-        Vec::new()
+        self.held.keys().copied().collect()
     }
 
-    /// The realm retired (H5).
-    pub fn retire(&mut self) {}
+    /// The realm retired (H5): every request, socket and timer held for it
+    /// is cancelled, what was not yet handed out is dropped, and nothing is
+    /// delivered to it again. Its `console` lines stay for the runner.
+    pub fn retire(&mut self) {
+        let unsent: Vec<u64> = (self.work.drain(..))
+            .filter_map(|work| match work {
+                Work::Run { token, .. } => Some(token),
+                _ => None,
+            })
+            .collect();
+        for token in std::mem::take(&mut self.held).into_keys() {
+            if !unsent.contains(&token) {
+                self.work.push(Work::Cancel { token });
+            }
+        }
+        self.timers.clear();
+        self.sockets.clear();
+        self.ready.clear();
+        self.retired = true;
+    }
 
+    /// A completion ready at `time`, after everything taken before it.
     fn complete(&mut self, time: i64, request: RequestId, completion: Completion) {
         self.taken += 1;
-        self.ready.insert((time, self.taken), (request, completion));
+        let ready = Ready {
+            request,
+            completion,
+            timer: None,
+        };
+        self.ready.insert((time, self.taken), ready);
     }
 
-    fn unanswered(&mut self, _: RequestId, _: &[HostArg]) -> Result<(), String> {
-        Err("not answered yet".into())
+    /// A new token for `held`.
+    fn hold(&mut self, held: Held) -> u64 {
+        self.tokens += 1;
+        self.held.insert(self.tokens, held);
+        self.tokens
     }
+}
 
-    fn unanswered_now(&mut self, _: &[HostArg]) -> Result<HostValue, String> {
-        Err("not answered yet".into())
+/// An executor's failure as a rejected completion: its kind, then its words.
+fn failed(kind: exact_runner::FailureKind, message: String) -> Completion {
+    Completion::Err {
+        code: format!("{kind:?}"),
+        message,
     }
 }
 
@@ -199,8 +309,8 @@ impl Host for ModuleHost {
             None => Err(unknown(op)),
         };
         if let Err(message) = answer {
-            let code = "Refused".into();
-            self.complete(self.now, request, Completion::Err { code, message });
+            let refused = failed(exact_runner::FailureKind::Refused, message);
+            self.complete(self.now, request, refused);
         }
     }
 
