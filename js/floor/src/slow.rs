@@ -43,7 +43,21 @@ fn number_text(f: f64) -> String {
 pub unsafe fn slow(vm: *mut Vm, pc: *mut u64) -> *mut u64 {
     let vm = &mut *vm;
     vm.pc = pc;
-    match exec(vm, pc) {
+    let mut out = exec(vm, pc);
+    if vm.unpaid != 0 && out.is_ok() {
+        // Allocation no reservation paid for: charged as the instruction
+        // ends.
+        let words = std::mem::take(&mut vm.unpaid) as u64;
+        if let Err(e) = vm.visit(words) {
+            out = Err(e);
+        }
+    }
+    vm.reserved = 0;
+    if vm.step_owed && out.is_ok() {
+        vm.step_owed = false;
+        vm.step_from = true;
+    }
+    match out {
         Ok(next) if vm.refused => {
             let _ = next;
             vm.status = Status::Heap;
@@ -265,6 +279,18 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
                     shape = vm.transition(shape, k, 0);
                 }
                 *pc.add(1) = header(shape, K_OBJ, 0, cap);
+            } else if *pc.add(1) >> 48 > crate::interp::INLINE_RECORD as u64 {
+                // A large literal record is made here, its words charged.
+                let h = *pc.add(1);
+                let n = 2 + (h >> 48) as usize;
+                vm.make_room(n)?;
+                let p = vm.alloc(n);
+                *p = h;
+                for i in 1..n {
+                    *p.add(i) = UNDEF;
+                }
+                *vm.regs.add(a) = obj(p);
+                return Ok(pc.add(2));
             } else {
                 vm.make_room(2 + (*pc.add(1) >> 48) as usize)?;
             }
@@ -465,6 +491,8 @@ impl Vm {
     pub unsafe fn to_text(&mut self, v: V) -> Run<Vec<u8>> {
         let v = self.primitive(v, true)?;
         Ok(if is_str(v) && kind_of(ptr(v)) == K_STR {
+            self.visit(*ptr(v).add(1))?;
+            self.counted(*ptr(v).add(1));
             self.bytes(v).to_vec()
         } else if is_int(v) {
             as_int(v).to_string().into_bytes()
@@ -516,9 +544,49 @@ impl Vm {
         Ok(self.strict_eq(x, y))
     }
     /// Collects, or refuses, when `words` more would pass the limit.
+    /// Charges `units` of fuel before the work they pay for. Under block
+    /// fuel the instruction's block was charged whole as it began; where
+    /// the fuel left does not cover the charge but would have under a unit
+    /// an instruction, the rest of the block comes back and the run goes
+    /// on by steps, so a budget stops where a unit an instruction stops.
+    #[inline]
+    pub unsafe fn charge(&mut self, units: u64) -> Run<()> {
+        let k = units as i64;
+        if self.fuel >= k {
+            self.fuel -= k;
+            return Ok(());
+        }
+        if self.block_fuel && !self.step_owed {
+            let at = self.pc.offset_from(self.code.as_ptr());
+            if at >= 0 && (at as usize) < self.suffix.len() {
+                let rest = self.suffix[at as usize] as i64;
+                if self.fuel + rest >= k {
+                    self.fuel += rest - k;
+                    self.step_owed = true;
+                    return Ok(());
+                }
+            }
+        }
+        self.fuel -= k;
+        self.status = Status::Fuel;
+        Err(HOLE)
+    }
+    /// Charges for `n` work items (words allocated, elements or code
+    /// units visited), a unit for each `PER_UNIT`, the remainder carried.
+    #[inline]
+    pub unsafe fn visit(&mut self, n: u64) -> Run<()> {
+        let total = self.work_carry + n;
+        self.work_carry = total % PER_UNIT;
+        if total >= PER_UNIT {
+            return self.charge(total / PER_UNIT);
+        }
+        Ok(())
+    }
     pub unsafe fn make_room(&mut self, words: usize) -> Run<()> {
+        self.visit(words as u64)?;
+        self.reserved += words;
         if self.mem_checked && self.top.add(words) > self.limit {
-            crate::gc::pressure(self, words);
+            crate::gc::pressure(self, words)?;
             if self.refused {
                 self.status = Status::Heap;
                 return Err(HOLE);
@@ -843,7 +911,7 @@ impl Vm {
             if kind_of(p) == K_MAP && atom == self.atom(b"size") {
                 return Ok(int(as_int(*p.add(3)) / 2));
             }
-            return match self.find(recv, atom) {
+            return match self.find_charged(recv, atom)? {
                 Some((holder, slot, attrs, index)) => {
                     if attrs & A_ACCESSOR != 0 {
                         let getter = *ptr(*slot).add(2);
@@ -917,7 +985,7 @@ impl Vm {
         self.misses += 1;
         if is_obj(recv) && !(kind_of(ptr(recv)) == K_ARR && atom == self.length_atom) {
             let shape = *ptr(recv) as u32;
-            match self.find(recv, atom) {
+            match self.find_charged(recv, atom)? {
                 Some((holder, slot, attrs, index)) if holder == recv && attrs & A_ACCESSOR == 0 => {
                     let code = self.slot_code(ptr(recv), index);
                     self.probes[probe(shape, atom)] = [shape, atom, code as u32, self.epoch];
@@ -949,12 +1017,17 @@ impl Vm {
             return Ok(int(as_int(*ptr(recv).add(3)) / 2));
         }
         if is_str(recv) && kind_of(ptr(recv)) == K_STR && atom == self.length_atom {
+            if ascii(recv) {
+                return Ok(int(*ptr(recv).add(1) as i32));
+            }
+            self.visit(*ptr(recv).add(1))?;
+            self.counted(*ptr(recv).add(1));
             let units: usize = String::from_utf8_lossy(self.bytes(recv))
                 .encode_utf16()
                 .count();
             return Ok(int(units as i32));
         }
-        match self.find(recv, atom) {
+        match self.find_charged(recv, atom)? {
             Some((_, slot, attrs, _)) if attrs & A_ACCESSOR != 0 => {
                 let getter = *ptr(*slot).add(2);
                 if getter == UNDEF {
@@ -1008,6 +1081,7 @@ impl Vm {
         }
         let mut o = self.proto_of(recv);
         while is_obj(o) {
+            self.visit(1)?;
             if let Some((slot, attrs, _)) = self.own(o, atom) {
                 if attrs & A_ACCESSOR != 0 {
                     let setter = *ptr(*slot).add(3);
@@ -1076,8 +1150,8 @@ impl Vm {
                     return Ok(UNDEF);
                 }
                 if is_str(o) && kind_of(ptr(o)) == K_STR {
-                    let b = self.bytes(o);
-                    if b.is_ascii() {
+                    if ascii(o) {
+                        let b = self.bytes(o);
                         return Ok(if i < b.len() {
                             let one = [b[i]];
                             self.new_string(&one)
@@ -1086,7 +1160,7 @@ impl Vm {
                         });
                     }
                     // Indices count UTF-16 code units.
-                    let units = self.units(o);
+                    let units = self.code_units(o)?;
                     return match units.get(i) {
                         Some(&u) => match String::from_utf16(&[u]) {
                             Ok(s) => Ok(self.new_string(s.as_bytes())),
@@ -1116,6 +1190,7 @@ impl Vm {
                     self.scratch.push(o);
                     self.scratch.push(v);
                     for _ in len..i {
+                        self.visit(1)?;
                         let o = self.scratch[self.scratch.len() - 2];
                         self.array_push(o, HOLE);
                     }
@@ -1168,6 +1243,7 @@ impl Vm {
         }
         let mut o = self.proto_of(v);
         while is_obj(o) {
+            self.visit(1)?;
             if o == proto {
                 return Ok(true);
             }

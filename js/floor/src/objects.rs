@@ -351,7 +351,7 @@ pub unsafe fn define_properties(vm: &mut Vm, _: V, args: *mut V, argc: usize) ->
     }
     let at = vm.scratch.len();
     vm.scratch.extend_from_slice(&[arg(args, argc, 0), props]);
-    let keys = vm.keys(*ptr(props) as u32);
+    let keys = vm.charged_keys(*ptr(props) as u32)?;
     let mut out = Ok(());
     for (k, attrs) in keys {
         if attrs & A_HIDDEN != 0 {
@@ -511,7 +511,7 @@ unsafe fn closed(vm: &mut Vm, args: *mut V, argc: usize, level: u8) -> Run<bool>
     if *ptr(o) & (F_NOEXT << 40) == 0 {
         return Ok(false);
     }
-    Ok(vm.keys(*ptr(o) as u32).iter().all(|&(_, a)| {
+    Ok(vm.charged_keys(*ptr(o) as u32)?.iter().all(|&(_, a)| {
         level == 0 || (a & A_FIXED != 0 && (level == 1 || a & (A_READONLY | A_ACCESSOR) != 0))
     }))
 }
@@ -535,7 +535,7 @@ pub unsafe fn own_names(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> 
     if is_kind(o, K_FUN) {
         return Err(vm.leaves_out("a function's own names are left out"));
     }
-    let keys = vm.keys(*ptr(o) as u32);
+    let keys = vm.charged_keys(*ptr(o) as u32)?;
     vm.make_room(16 + keys.len())?;
     let mut items = vec![];
     for (k, _) in keys {

@@ -91,15 +91,18 @@ pub unsafe fn for_in(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
             .encode_utf16()
             .count();
         for i in 0..n {
+            vm.visit(1)?;
             let k = vm.intern(i.to_string().as_bytes());
             keys.push(k);
         }
     } else if is_obj(source) {
         let mut o = source;
         while is_obj(o) {
+            vm.visit(1)?;
             let kind = kind_of(ptr(o));
             if kind == K_ARR {
                 for i in 0..vm.array_len(o) {
+                    vm.visit(1)?;
                     if vm.array_get(o, i) != HOLE {
                         let k = vm.intern(i.to_string().as_bytes());
                         if seen.insert(vm.atom_of(k)) {
@@ -110,7 +113,7 @@ pub unsafe fn for_in(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
             } else if !matches!(kind, K_OBJ | K_FUN | K_NATIVE | K_GEN | K_BOUND) {
                 return Err(vm.leaves_out("for-in over a record that is not plain is left out"));
             }
-            for (k, attrs) in vm.keys(*ptr(o) as u32) {
+            for (k, attrs) in vm.charged_keys(*ptr(o) as u32)? {
                 let name = vm.atom_values[k as usize];
                 if !(is_str(name) && kind_of(ptr(name)) == K_STR)
                     || vm.bytes(name).first() == Some(&0)
@@ -271,6 +274,7 @@ pub unsafe fn object_to_string(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run
                 let mut o = vm.proto_of(this);
                 let mut is_error = false;
                 while is_obj(o) {
+                    vm.visit(1)?;
                     is_error |= o == error;
                     o = vm.proto_of(o);
                 }

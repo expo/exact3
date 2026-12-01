@@ -28,6 +28,7 @@ unsafe fn collection_iterator(vm: &mut Vm, this: V, kind: i32) -> Run<V> {
     let mut items = vec![];
     let mut i = 0;
     while i < used {
+        vm.visit(1)?;
         let (k, v) = (*ptr(rows).add(2 + i), *ptr(rows).add(3 + i));
         items.push(match kind {
             1 => k,
@@ -64,6 +65,7 @@ pub unsafe fn iterate_all(vm: &mut Vm, from: V) -> Run<Vec<V>> {
         let text = String::from_utf8_lossy(vm.bytes(from)).into_owned();
         let mut out = vec![];
         for c in text.chars() {
+            vm.visit(1)?;
             let mut b = [0u8; 4];
             out.push(vm.intern(c.encode_utf8(&mut b).as_bytes()));
         }
@@ -115,6 +117,7 @@ pub unsafe fn append_iterable(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> R
     vm.scratch.truncate(at);
     made?;
     for v in items {
+        vm.visit(1)?;
         vm.array_push(*args, v);
     }
     Ok(*args)
@@ -126,7 +129,7 @@ unsafe fn own_pairs(vm: &mut Vm, args: *mut V, argc: usize, pairs: bool) -> Run<
     if !is_kind(o, K_OBJ) {
         return Err(vm.leaves_out("entries of a record that is not plain is left out"));
     }
-    let keys = vm.keys(*ptr(o) as u32);
+    let keys = vm.charged_keys(*ptr(o) as u32)?;
     vm.make_room(32 + 4 * keys.len())?;
     let o = arg(args, argc, 0);
     let mut out = vec![];
@@ -167,6 +170,7 @@ pub unsafe fn construct_array(
     vm.scratch.push(arg(args, argc, 0));
     vm.scratch.push(arg(args, argc, 1));
     for i in 0..vm.array_len(list) {
+        vm.visit(1)?;
         let v = vm.array_get(list, i);
         vm.scratch.push(if v == HOLE { UNDEF } else { v });
     }
@@ -183,7 +187,7 @@ pub unsafe fn own_keys(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     if !matches!(o, v if is_kind(v, K_OBJ)) {
         return Err(vm.leaves_out("ownKeys of a record that is not plain is left out"));
     }
-    let keys = vm.keys(*ptr(o) as u32);
+    let keys = vm.charged_keys(*ptr(o) as u32)?;
     vm.make_room(16 + keys.len())?;
     let (mut strings, mut symbols) = (vec![], vec![]);
     for (k, _) in keys {
@@ -270,7 +274,7 @@ pub unsafe fn delete(vm: &mut Vm, o: V, key: V) -> Run<V> {
         return Err(vm.type_error("deleting a property that is not configurable"));
     }
     let p = ptr(o);
-    let keys = vm.keys(*p as u32);
+    let keys = vm.charged_keys(*p as u32)?;
     let values: Vec<V> = (0..keys.len()).map(|i| *vm.slot(p, i as u32)).collect();
     let s = &vm.shapes[*p as u32 as usize];
     let (proto, kind, cap) = (s.proto, s.kind, s.cap as usize);
@@ -300,6 +304,7 @@ pub unsafe fn reflect_construct(vm: &mut Vm, _: V, args: *mut V, argc: usize) ->
     let new_target = if argc > 2 { arg(args, argc, 2) } else { target };
     let mut all = vec![target, new_target];
     for i in 0..vm.array_len(list) {
+        vm.visit(1)?;
         let v = vm.array_get(list, i);
         all.push(if v == HOLE { UNDEF } else { v });
     }
@@ -341,6 +346,7 @@ pub unsafe fn from_entries(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<
     vm.scratch.push(o);
     let out = made.and_then(|_| {
         for i in 0..items.len() {
+            vm.visit(1)?;
             let entry = vm.scratch[at + i];
             if !is_obj(entry) {
                 return Err(vm.type_error("an entry that is not an object"));
@@ -369,7 +375,7 @@ pub unsafe fn own_symbols(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V
     if !is_obj(o) || !matches!(kind_of(ptr(o)), K_OBJ | K_FUN | K_ARR) {
         return Err(vm.leaves_out("own symbols of a record that is not plain are left out"));
     }
-    let keys = vm.keys(*ptr(o) as u32);
+    let keys = vm.charged_keys(*ptr(o) as u32)?;
     vm.make_room(16 + keys.len())?;
     let mut out = vec![];
     for (k, _) in keys {
@@ -408,6 +414,7 @@ unsafe fn combinator(vm: &mut Vm, args: *mut V, argc: usize, kind: i32) -> Run<V
             return Ok(vm.scratch[base]);
         }
         for i in 0..items.len() {
+            vm.visit(1)?;
             let q = vm.promise_of(vm.scratch[at + i])?;
             vm.scratch.push(q);
             vm.make_room(64)?;
@@ -535,6 +542,7 @@ pub unsafe fn replace_for_json(vm: &mut Vm, value: V, replacer: V) -> Run<V> {
     let keep: Option<Vec<u32>> = if is_kind(replacer, K_ARR) {
         let mut out = vec![];
         for i in 0..vm.array_len(replacer) {
+            vm.visit(1)?;
             let k = vm.array_get(replacer, i);
             if is_num(k) || (is_str(k) && kind_of(ptr(k)) == K_STR) {
                 let t = vm.to_text(k)?;
@@ -594,6 +602,7 @@ unsafe fn walk(
             let a = vm.new_array(0);
             vm.scratch.push(a);
             for i in 0..vm.array_len(vm.scratch[base]) {
+                vm.visit(1)?;
                 let k = vm.intern(i.to_string().as_bytes());
                 let x = walk(vm, at, base, k, function, None)?;
                 vm.scratch.push(x);
@@ -643,7 +652,7 @@ pub unsafe fn own_descriptors(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> R
     if !is_kind(o, K_OBJ) && !is_kind(o, K_FUN) {
         return Err(vm.leaves_out("descriptors of a record that is not plain are left out"));
     }
-    let keys = vm.keys(*ptr(o) as u32);
+    let keys = vm.charged_keys(*ptr(o) as u32)?;
     let at = vm.scratch.len();
     vm.scratch.push(o);
     vm.make_room(16)?;

@@ -5,13 +5,14 @@
 //! What the two engines can be compared on today:
 //! - the answer or the refusal of every call, whole and at every fuel
 //!   budget up to one past the larger spend;
-//! - the fuel each call spends (the floor charges a unit an instruction;
-//!   `js/vm` also charges its call boundary and the work of allocations,
-//!   walks and text, so the whole-call fuel is a reading, not yet a law);
+//! - the fuel each call spends (the floor keeps its own schedule,
+//!   `SCHEDULE.md`, whose units are not `js/vm`'s, so the whole-call fuel
+//!   is a reading, not a law);
 //! - the least heap limit at which each call completes, found on each side
-//!   (`js/vm` charges its realm, the floor its arena words, so the two
+//!   (`js/vm` charges its realm, the floor its words in use, so the two
 //!   thresholds are readings), and the floor's answer at limits from its
-//!   own threshold up, where its collector runs, against `js/vm`'s answer.
+//!   own threshold up against `js/vm`'s answer: the floor's refusal is
+//!   monotone in the limit, so every one of them must complete.
 //!
 //! A limit retires a `js/vm` realm, so a cut is observable only as its
 //! refusal. The floor has no image reader: its restore is a fork, and a

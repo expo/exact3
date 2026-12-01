@@ -19,6 +19,13 @@ pub const K_CELL: u8 = 11;
 /// A BigInt: its value tagged as text, its bytes the provider's encoding.
 pub const K_BIG: u8 = 12;
 pub const K_FWD: u8 = 15;
+/// A string's header bit (in the capacity field, which text does not use):
+/// its bytes are ASCII, so a code unit is a byte.
+pub const S_ASCII: u64 = 1 << 48;
+#[inline(always)]
+pub unsafe fn ascii(v: V) -> bool {
+    *ptr(v) & S_ASCII != 0
+}
 
 /// Words between the two header words and the inline slots, by kind.
 pub const FIXED: [usize; 8] = [0, 2, 4, 3, 2, 6, 0, 2];
@@ -263,7 +270,28 @@ pub struct Vm {
     /// The session's random stream: its seed, and the draws taken.
     pub random_seed: [u8; 32],
     pub random_position: u64,
+    /// Work items below a unit's worth, carried to the next charge.
+    pub work_carry: u64,
+    /// Words a reservation paid for that no allocation has used yet.
+    pub reserved: usize,
+    /// Words allocated past their reservation: charged when the
+    /// instruction ends.
+    pub unpaid: usize,
+    /// The rest of a block given back to a charge: the run continues by
+    /// steps when the instruction ends.
+    pub step_owed: bool,
+    /// Where the collection schedule next collects: allocation alone
+    /// fixes it, never the limit.
+    pub gc_at: *mut u64,
+    /// The work done, counted where it is done (words allocated and
+    /// collected, elements and code units read, matcher steps), for the
+    /// check that fuel bounds it; and the most words in use.
+    pub work: std::cell::Cell<u64>,
+    pub peak_words: usize,
 }
+
+/// Work items a unit of fuel pays for, beyond its instruction.
+pub const PER_UNIT: u64 = 16;
 
 impl Drop for Vm {
     fn drop(&mut self) {
@@ -374,6 +402,13 @@ impl Vm {
         self.shapes[shape as usize].trans.push((atom, attrs, id));
         id
     }
+    /// The keys of a shape, oldest first, the walk charged first.
+    pub unsafe fn charged_keys(&mut self, shape: u32) -> Result<Vec<(u32, u8)>, V> {
+        let n = self.shapes[shape as usize].count as u64;
+        self.visit(n)?;
+        self.counted(n);
+        Ok(self.keys(shape))
+    }
     /// The keys of a shape, oldest first.
     pub fn keys(&self, shape: u32) -> Vec<(u32, u8)> {
         let mut out = vec![];
@@ -414,7 +449,7 @@ impl Vm {
         let p = self.perm_top;
         assert!(p.add(words) <= self.perm_end, "permanent area full");
         self.perm_top = p.add(words);
-        *p = header(atom + 1, K_STR, F_INTERNED, 0);
+        *p = header(atom + 1, K_STR, F_INTERNED, 0) | if bytes.is_ascii() { S_ASCII } else { 0 };
         *p.add(1) = bytes.len() as u64;
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(2) as *mut u8, bytes.len());
         strv(p)
@@ -449,6 +484,17 @@ impl Vm {
             self.refused = true;
         }
         self.top = end;
+        self.work.set(self.work.get() + words as u64);
+        let used = end.offset_from(self.arena.add(self.space)) as usize;
+        if used > self.peak_words {
+            self.peak_words = used;
+        }
+        if words > self.reserved {
+            self.unpaid += words - self.reserved;
+            self.reserved = 0;
+        } else {
+            self.reserved -= words;
+        }
         p
     }
     pub unsafe fn new_object(&mut self, shape: u32) -> V {
@@ -491,7 +537,7 @@ impl Vm {
     pub unsafe fn new_string(&mut self, bytes: &[u8]) -> V {
         let words = 2 + bytes.len().div_ceil(8);
         let p = self.alloc(words);
-        *p = header(0, K_STR, 0, 0);
+        *p = header(0, K_STR, 0, 0) | if bytes.is_ascii() { S_ASCII } else { 0 };
         *p.add(1) = bytes.len() as u64;
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(2) as *mut u8, bytes.len());
         strv(p)
@@ -505,7 +551,13 @@ impl Vm {
     pub unsafe fn array_len(&self, a: V) -> usize {
         *ptr(a).add(3) as usize
     }
+    /// Counts `n` items of work done, for the check that fuel bounds it.
+    #[inline(always)]
+    pub fn counted(&self, n: u64) {
+        self.work.set(self.work.get() + n);
+    }
     pub unsafe fn array_get(&self, a: V, i: usize) -> V {
+        self.work.set(self.work.get() + 1);
         *ptr(*ptr(a).add(2)).add(2 + i)
     }
     pub unsafe fn array_push(&mut self, a: V, v: V) {
@@ -662,6 +714,27 @@ impl Vm {
             o = self.shapes[*ptr(o) as u32 as usize].proto;
         }
         None
+    }
+    /// `find`, each record of the chain read charged.
+    pub unsafe fn find_charged(
+        &mut self,
+        recv: V,
+        atom: u32,
+    ) -> Result<Option<(V, *mut V, u8, u32)>, V> {
+        let mut o = if is_obj(recv) {
+            recv
+        } else {
+            self.proto_of(recv)
+        };
+        while is_obj(o) {
+            self.visit(1)?;
+            self.counted(1);
+            if let Some((slot, attrs, index)) = self.own(o, atom) {
+                return Ok(Some((o, slot, attrs, index)));
+            }
+            o = self.shapes[*ptr(o) as u32 as usize].proto;
+        }
+        Ok(None)
     }
     /// A refusal for what this interpreter leaves out: not an error of
     /// the program's, so no handler sees it.

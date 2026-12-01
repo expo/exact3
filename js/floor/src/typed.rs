@@ -392,6 +392,7 @@ pub unsafe fn fill(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     );
     let v = vm.view(this).unwrap();
     for i in b..e {
+        vm.visit(1)?;
         vm.view_set(v, i, x)?;
     }
     Ok(this)
@@ -411,6 +412,7 @@ pub unsafe fn index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V
     let v = this_view(vm, this, "indexOf")?;
     let x = arg(args, argc, 0);
     for i in 0..v.length {
+        vm.visit(1)?;
         let e = vm.view_get(v, i);
         if vm.strict_eq(e, x) || (is_num(x) && is_num(e) && to_f64(x) == to_f64(e)) {
             return Ok(int(i as i32));
@@ -430,6 +432,7 @@ pub unsafe fn join(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     };
     let mut out = vec![];
     for i in 0..v.length {
+        vm.visit(1)?;
         if i > 0 {
             out.extend_from_slice(&sep);
         }

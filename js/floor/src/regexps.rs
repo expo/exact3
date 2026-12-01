@@ -56,7 +56,13 @@ impl Vm {
             Failure::Refused(r) => self.leaves_out(&format!("{}: {}", r.code, r.message)),
         }
     }
+    /// A string's code units, the reading charged first.
+    pub unsafe fn code_units(&mut self, s: V) -> Run<Vec<u16>> {
+        self.visit(*ptr(s).add(1))?;
+        Ok(self.units(s))
+    }
     pub unsafe fn units(&self, s: V) -> Vec<u16> {
+        self.counted(*ptr(s).add(1));
         String::from_utf8_lossy(self.bytes(s))
             .encode_utf16()
             .collect()
@@ -288,7 +294,7 @@ pub unsafe fn exec(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let s = input_text(vm, arg(args, argc, 0));
     let out = s.and_then(|s| {
         vm.scratch.push(s);
-        let units = vm.units(s);
+        let units = vm.code_units(s)?;
         let found = vm.regexp_find(vm.scratch[at], &units)?;
         match found {
             None => Ok(NULL),
@@ -305,7 +311,7 @@ pub unsafe fn test(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     vm.scratch.push(this);
     let s = input_text(vm, arg(args, argc, 0));
     let out = s.and_then(|s| {
-        let units = vm.units(s);
+        let units = vm.code_units(s)?;
         Ok(boolean(vm.regexp_find(vm.scratch[at], &units)?.is_some()))
     });
     vm.scratch.truncate(at);
@@ -330,7 +336,7 @@ pub unsafe fn string_match(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> R
     let s = input_text(vm, this)?;
     vm.scratch.extend_from_slice(&[re, s]);
     *vm.field_slot(re, b"lastIndex").unwrap() = int(0);
-    let units = vm.units(vm.scratch[at + 1]);
+    let units = vm.code_units(vm.scratch[at + 1])?;
     let mut texts = vec![];
     loop {
         match vm.regexp_find(vm.scratch[at], &units) {
@@ -375,7 +381,7 @@ pub unsafe fn search(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> 
     }
     let program = as_int(*vm.field_slot(re, b"\0regexpProgram").unwrap()) as usize;
     let s = input_text(vm, this)?;
-    let units = vm.units(s);
+    let units = vm.code_units(s)?;
     let (flags, code) = (
         vm.regexps[program].0 & !(engine::GLOBAL | engine::STICKY),
         vm.regexps[program].1.clone(),
@@ -466,7 +472,7 @@ unsafe fn replace_with(vm: &mut Vm, this: V, args: *mut V, argc: usize, all: boo
     out
 }
 unsafe fn replace_rooted(vm: &mut Vm, at: usize, all: bool) -> Run<V> {
-    let units = vm.units(vm.scratch[at]);
+    let units = vm.code_units(vm.scratch[at])?;
     let pattern = vm.scratch[at + 1];
     let mut matches: Vec<Vec<Option<std::ops::Range<usize>>>> = vec![];
     if vm.is_regexp(pattern) {
@@ -569,7 +575,7 @@ pub unsafe fn split(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
         UNDEF => u32::MAX as usize,
         l => vm.to_number(l)? as u32 as usize,
     };
-    let units = vm.units(vm.scratch[at]);
+    let units = vm.code_units(vm.scratch[at])?;
     let sep = vm.scratch[at + 1];
     let mut pieces: Vec<Option<std::ops::Range<usize>>> = vec![];
     if sep == UNDEF {

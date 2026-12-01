@@ -276,6 +276,7 @@ pub unsafe fn frames(
                 0
             };
             for i in 0..count {
+                vm.visit(1)?;
                 let v = vm.array_get(list, i);
                 vm.scratch.push(if v == HOLE { UNDEF } else { v });
             }
@@ -349,6 +350,7 @@ pub(crate) unsafe fn construct(
                     // Another map's entries, or another set's members.
                     let used = as_int(*ptr(items).add(3)) as usize;
                     for i in (0..used).step_by(2) {
+                        vm.visit(1)?;
                         let rows = ptr(*ptr(arg(args, argc, 2)).add(2));
                         crate::builtins::map_put(vm, m, *rows.add(2 + i), *rows.add(3 + i));
                     }
@@ -358,6 +360,7 @@ pub(crate) unsafe fn construct(
                         return Err(vm.leaves_out(&format!("a map from {what} is left out")));
                     }
                     for i in 0..vm.array_len(items) {
+                        vm.visit(1)?;
                         let item = vm.array_get(items, i);
                         let (k, v) = if set {
                             (item, item)
@@ -416,6 +419,7 @@ pub(crate) unsafe fn construct(
                 vm.make_room(16 + 2 * length.unwrap_or(n))?;
                 let a = vm.new_array(length.unwrap_or(n));
                 for i in 0..length.unwrap_or(n) {
+                    vm.visit(1)?;
                     let v = if length.is_some() {
                         HOLE
                     } else {
@@ -754,6 +758,13 @@ impl Vm {
             stress_words: 0,
             random_seed: [0; 32],
             random_position: 0,
+            work_carry: 0,
+            reserved: 0,
+            unpaid: 0,
+            step_owed: false,
+            gc_at: std::ptr::null_mut(),
+            work: std::cell::Cell::new(0),
+            peak_words: 0,
             perm_base: perm,
         });
         // Each stub follows a zero word, the charge a return into it reads.
@@ -978,6 +989,10 @@ impl Vm {
         self.nested.clear();
         self.refused = false;
         self.step_from = false;
+        self.step_owed = false;
+        self.work_carry = 0;
+        self.reserved = 0;
+        self.unpaid = 0;
         self.status = Status::Running;
         self.runner = self.fast;
         self.block_fuel = self.block_fuel_configured;
@@ -1073,7 +1088,7 @@ pub unsafe fn spread_into(vm: &mut Vm, a: usize, y: usize) -> Run<()> {
     // Copies onto `a` the own enumerable properties of `y`.
     let from = r!(y);
     if is_obj(from) {
-        let keys = vm.keys(*ptr(from) as u32);
+        let keys = vm.charged_keys(*ptr(from) as u32)?;
         for (i, (k, attrs)) in keys.into_iter().enumerate() {
             if attrs & A_HIDDEN != 0 {
                 continue;

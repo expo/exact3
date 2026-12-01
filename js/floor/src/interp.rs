@@ -10,6 +10,10 @@ use crate::load::*;
 use crate::value::*;
 use exact_js_vm_api::bytecode::Op;
 
+/// The largest literal record an instruction makes within its own unit;
+/// a larger one is made, and its words charged, on the slow path.
+pub const INLINE_RECORD: usize = 16;
+
 /// Fuel: none, a unit an instruction, a block at a time, or a unit at each
 /// `CheckFuel` (a call's entry and a loop's back edge).
 pub const FUEL: u32 = 3;
@@ -455,6 +459,9 @@ pub unsafe fn step<const C: u32>(
             // the record's size, and is zero until the shape is made.
             let h = *(*pc).add(1);
             if h >> 48 == 0 {
+                slow!()
+            }
+            if h >> 48 > INLINE_RECORD as u64 {
                 slow!()
             }
             let n = 2 + (h >> 48) as usize;

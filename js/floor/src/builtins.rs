@@ -52,7 +52,7 @@ unsafe fn keys(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     if is_obj(o) {
         // Keys that are array indices come first, in ascending order.
         let mut indices = vec![];
-        for (k, attrs) in vm.keys(*ptr(o) as u32) {
+        for (k, attrs) in vm.charged_keys(*ptr(o) as u32)? {
             let key = vm.atom_values[k as usize];
             if attrs & A_HIDDEN == 0 && kind_of(ptr(key)) == K_STR {
                 let b = vm.bytes(key);
@@ -84,6 +84,7 @@ unsafe fn append_iterable(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V
     let n = vm.array_len(from);
     vm.make_room(16 + 2 * (n + vm.array_len(arg(args, argc, 0))))?;
     for i in 0..n {
+        vm.visit(1)?;
         let v = vm.array_get(*args.add(1), i);
         vm.array_push(*args, if v == HOLE { UNDEF } else { v });
     }
@@ -117,6 +118,7 @@ unsafe fn for_each(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     vm.scratch.push(this);
     let mut i = 0;
     while i < vm.array_len(vm.scratch[at]) {
+        vm.visit(1)?;
         let list = vm.scratch[at];
         let v = vm.array_get(list, i);
         if v != HOLE {
@@ -203,6 +205,8 @@ fn quote(text: &[u8], out: &mut Vec<u8>) {
 unsafe fn json(vm: &mut Vm, v: V, gap: &[u8], indent: &[u8], out: &mut Vec<u8>) -> Run<bool> {
     if !is_obj(v) {
         if is_str(v) && kind_of(ptr(v)) == K_STR {
+            vm.visit(*ptr(v).add(1))?;
+            vm.counted(*ptr(v).add(1));
             quote(vm.bytes(v), out);
         } else if is_num(v) {
             let text = if to_f64(v).is_finite() {
@@ -240,6 +244,7 @@ unsafe fn json(vm: &mut Vm, v: V, gap: &[u8], indent: &[u8], out: &mut Vec<u8>) 
     let mut parts: Vec<Vec<u8>> = vec![];
     if kind == K_ARR {
         for i in 0..vm.array_len(v) {
+            vm.visit(1)?;
             let mut part = vec![];
             if !json(vm, vm.array_get(v, i), gap, &inner, &mut part)? {
                 part.extend(b"null");
@@ -247,7 +252,7 @@ unsafe fn json(vm: &mut Vm, v: V, gap: &[u8], indent: &[u8], out: &mut Vec<u8>) 
             parts.push(part);
         }
     } else {
-        for (i, (k, attrs)) in vm.keys(*ptr(v) as u32).into_iter().enumerate() {
+        for (i, (k, attrs)) in vm.charged_keys(*ptr(v) as u32)?.into_iter().enumerate() {
             let key = vm.atom_values[k as usize];
             if attrs & A_HIDDEN != 0 || kind_of(ptr(key)) != K_STR {
                 continue;
@@ -256,6 +261,7 @@ unsafe fn json(vm: &mut Vm, v: V, gap: &[u8], indent: &[u8], out: &mut Vec<u8>) 
                 return Err(vm.leaves_out("JSON of an accessor is left out"));
             }
             let mut part = vec![];
+            vm.visit(*ptr(key).add(1))?;
             quote(vm.bytes(key), &mut part);
             part.push(b':');
             if !gap.is_empty() {
@@ -319,13 +325,15 @@ unsafe fn units(vm: &mut Vm, this: V) -> Run<Vec<u16>> {
     if !is_str(this) || kind_of(ptr(this)) != K_STR {
         return Err(vm.leaves_out("a string method on a value that is not a string is left out"));
     }
+    vm.visit(*ptr(this).add(1))?;
+    vm.counted(*ptr(this).add(1));
     Ok(String::from_utf8_lossy(vm.bytes(this))
         .encode_utf16()
         .collect())
 }
 unsafe fn char_code_at(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let at = number(arg(args, argc, 0)).unwrap_or(0.0);
-    if is_str(this) && kind_of(ptr(this)) == K_STR && vm.bytes(this).is_ascii() {
+    if is_str(this) && kind_of(ptr(this)) == K_STR && ascii(this) {
         // One byte a unit.
         let b = vm.bytes(this);
         return Ok(if at >= 0.0 && (at as usize) < b.len() {
@@ -390,6 +398,9 @@ unsafe fn refill(vm: &mut Vm, a: V, with: &[V]) {
     }
 }
 unsafe fn splice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    if is_kind(this, K_ARR) {
+        vm.visit(vm.array_len(this) as u64 + argc as u64)?;
+    }
     let a = array_with_room(vm, this, 2 * argc)?;
     let all = items(vm, a);
     let start = relative(arg(args, argc, 0), all.len(), 0);
@@ -406,6 +417,7 @@ unsafe fn splice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let removed = vm.array_from(&all[start..start + delete]);
     let mut kept = all[..start].to_vec();
     for i in 2..argc {
+        vm.visit(1)?;
         kept.push(*args.add(i));
     }
     kept.extend_from_slice(&all[start + delete..]);
@@ -438,6 +450,7 @@ unsafe fn unshift(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
 unsafe fn concat(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let mut words = 0;
     for i in 0..argc {
+        vm.visit(1)?;
         let v = *args.add(i);
         words += if is_kind(v, K_ARR) {
             vm.array_len(v)
@@ -448,6 +461,7 @@ unsafe fn concat(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let a = array_with_room(vm, this, words)?;
     let mut all = items(vm, a);
     for i in 0..argc {
+        vm.visit(1)?;
         let v = *args.add(i);
         if is_kind(v, K_ARR) {
             all.extend(items(vm, v));
@@ -585,6 +599,7 @@ unsafe fn map_for_each(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V
     vm.scratch.push(this);
     let mut i = 0;
     while i < as_int(*ptr(vm.scratch[at]).add(MAP_USED)) as usize {
+        vm.visit(1)?;
         let m = vm.scratch[at];
         let rows = ptr(*ptr(m).add(MAP_ROWS));
         let (k, v) = (*rows.add(2 + i), *rows.add(3 + i));
@@ -669,7 +684,7 @@ unsafe fn copy_data(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
         if kind_of(ptr(from)) != K_OBJ {
             return Err(vm.leaves_out("spreading a record that is not plain is left out"));
         }
-        let keys = vm.keys(*ptr(from) as u32);
+        let keys = vm.charged_keys(*ptr(from) as u32)?;
         vm.make_room(64 + 4 * keys.len())?;
         for (i, (k, attrs)) in keys.into_iter().enumerate() {
             if attrs & A_HIDDEN != 0 {
@@ -836,6 +851,7 @@ pub unsafe fn try_set_proto(vm: &mut Vm, o: V, proto: V) -> Run<bool> {
     }
     let mut p = proto;
     while is_obj(p) {
+        vm.visit(1)?;
         if p == o {
             return Ok(false);
         }
@@ -879,7 +895,7 @@ unsafe fn assign(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
         if kind_of(ptr(from)) != K_OBJ {
             return Err(vm.leaves_out("assigning from a record that is not plain is left out"));
         }
-        let keys = vm.keys(*ptr(from) as u32);
+        let keys = vm.charged_keys(*ptr(from) as u32)?;
         for (i, (k, attrs)) in keys.into_iter().enumerate() {
             if attrs & A_HIDDEN != 0 {
                 continue;

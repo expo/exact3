@@ -206,18 +206,37 @@ pub unsafe fn collect(vm: &mut Vm) {
     vm.live_words = c.top.offset_from(to) as usize;
     vm.copied += c.copied;
     vm.collections += 1;
-    // Fuel for the work: a unit for each 64 records copied.
-    vm.fuel -= (c.copied / 64) as i64;
+    vm.work
+        .set(vm.work.get() + vm.live_words as u64 + tables(vm) as u64);
     vm.epoch += 1;
     vm.rebuild_roots();
     set_limit(vm);
 }
 
-/// The next collection comes when the bump passes twice what the last one
-/// kept, or that and 256 KiB, and never past the budget.
+/// The words a collection reads besides the records it copies: the
+/// realm's tables, the permanent area and the registers in use.
+pub unsafe fn tables(vm: &Vm) -> usize {
+    vm.global_list.len()
+        + vm.shapes.len()
+        + vm.atom_values.len()
+        + vm.error_protos.len()
+        + vm.jobs.len()
+        + vm.export_fns.len()
+        + vm.scratch.len()
+        + vm.generators.len()
+        + vm.perm_top.offset_from(vm.perm_base) as usize
+        + vm.frame_top().offset_from(vm.stack).max(0) as usize
+}
+
+/// The collection schedule: the next collection comes when the bump passes
+/// twice what the last one kept, or that and 256 KiB. The schedule is a
+/// function of allocation alone, so the words in use at every point of a
+/// run are the same under every limit; the limit is where the run stops.
 pub unsafe fn set_limit(vm: &mut Vm) {
+    let base = vm.arena.add(vm.space);
     if vm.gc_mode == 0 {
-        vm.limit = vm.arena.add(vm.space + vm.budget_words);
+        vm.gc_at = base.add(vm.arena_words / 2);
+        vm.limit = base.add(vm.budget_words);
         return;
     }
     let threshold = if vm.stress_words != 0 {
@@ -225,25 +244,31 @@ pub unsafe fn set_limit(vm: &mut Vm) {
     } else {
         (2 * vm.live_words).max(vm.live_words + (256 << 10) / 8)
     };
-    vm.limit = vm.arena.add(vm.space + threshold.min(vm.budget_words));
+    vm.gc_at = base.add(threshold.min(vm.arena_words / 2 - SLACK));
+    vm.limit = vm.gc_at.min(base.add(vm.budget_words));
 }
 
-/// An allocation of `words` would pass the limit: collect, and refuse if
-/// what is live and the request pass the budget.
-pub unsafe fn pressure(vm: &mut Vm, words: usize) {
-    if vm.gc_mode == 0 {
-        vm.refused = true;
-        return;
+/// An allocation of `words` passed the limit: collect if the schedule
+/// says so, its reading charged first; then refuse if the words in use
+/// and the request pass the budget.
+pub unsafe fn pressure(vm: &mut Vm, words: usize) -> Result<(), V> {
+    if vm.gc_mode != 0 && vm.top.add(words) > vm.gc_at {
+        let base = vm.arena.add(vm.space);
+        let reading = vm.top.offset_from(base) as usize + tables(vm);
+        vm.visit(reading as u64)?;
+        collect(vm);
+        if vm.top.add(words) > vm.gc_at {
+            // A request past the schedule's room: the next point is past it.
+            vm.gc_at = vm.top.add(words);
+        }
     }
-    collect(vm);
-    if vm.live_words + words > vm.budget_words {
+    let base = vm.arena.add(vm.space);
+    if vm.top.add(words) > base.add(vm.budget_words) {
         vm.refused = true;
-    } else if vm.top.add(words) > vm.limit {
-        vm.limit = vm
-            .top
-            .add(words)
-            .min(vm.arena.add(vm.space + vm.budget_words));
+    } else {
+        vm.limit = vm.gc_at.min(base.add(vm.budget_words));
     }
+    Ok(())
 }
 
 /// Adds `delta` to every value in `[from, to)`'s records that names a

@@ -69,6 +69,10 @@ unsafe fn each(
     let len = vm.array_len(this);
     let mut out = Ok(None);
     for k in 0..len {
+        if let Err(e) = vm.visit(1) {
+            out = Err(e);
+            break;
+        }
         let i = if reverse { len - 1 - k } else { k };
         let list = vm.scratch[at];
         let v = if i < vm.array_len(list) {
@@ -174,7 +178,7 @@ unsafe fn gather(vm: &mut Vm, this: V, args: *mut V, argc: usize, keep: bool) ->
     let at = vm.scratch.len();
     vm.scratch.push(this);
     let made = vm.make_room(16 + vm.array_len(this));
-    let out = vm.new_array(0);
+    let out = vm.new_array(vm.array_len(this));
     vm.scratch.push(out);
     made?;
     let r = each(
@@ -288,7 +292,12 @@ pub unsafe fn join(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let mut out = Ok(());
     let len = vm.array_len(this);
     for i in 0..len {
+        if let Err(e) = vm.visit(1 + if i > 0 { sep.len() as u64 } else { 0 }) {
+            out = Err(e);
+            break;
+        }
         if i > 0 {
+            vm.counted(sep.len() as u64);
             text.extend_from_slice(&sep);
         }
         let list = vm.scratch[at];
@@ -339,6 +348,7 @@ pub unsafe fn last_index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> 
     let x = arg(args, argc, 0);
     let mut i = from;
     while i >= 0.0 {
+        vm.visit(1)?;
         let v = vm.array_get(this, i as usize);
         if v != HOLE && vm.strict_eq(v, x) {
             return Ok(int(i as i32));
@@ -350,6 +360,8 @@ pub unsafe fn last_index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> 
 pub unsafe fn reverse(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
     array(vm, this, "reverse")?;
     let len = vm.array_len(this);
+    vm.visit(len as u64)?;
+    vm.counted(len as u64);
     for i in 0..len / 2 {
         let (a, b) = (slot(vm, this, i), slot(vm, this, len - 1 - i));
         std::ptr::swap(a, b);
@@ -361,6 +373,8 @@ pub unsafe fn fill(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let len = vm.array_len(this);
     let start = relative(vm, arg(args, argc, 1), len, 0)?;
     let end = relative(vm, arg(args, argc, 2), len, len)?;
+    vm.visit(end.saturating_sub(start) as u64)?;
+    vm.counted(end.saturating_sub(start) as u64);
     for i in start..end.max(start) {
         *slot(vm, this, i) = arg(args, argc, 0);
     }
@@ -389,6 +403,10 @@ pub unsafe fn sort(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let at = vm.scratch.len();
     vm.scratch.push(this);
     let len = vm.array_len(this);
+    if let Err(e) = vm.visit(len as u64) {
+        vm.scratch.truncate(at);
+        return Err(e);
+    }
     let (mut values, mut undefs, mut holes) = (vec![], 0, 0);
     for i in 0..len {
         match vm.array_get(this, i) {
@@ -415,36 +433,69 @@ pub unsafe fn sort(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
         }
     }
     if failure.is_none() {
-        // Insertion into a sorted run keeps equal elements in order.
-        let mut sorted: Vec<usize> = vec![];
-        for &k in &order {
-            let (mut lo, mut hi) = (0, sorted.len());
-            while lo < hi {
-                let mid = (lo + hi) / 2;
-                let before = if cmp == UNDEF {
-                    texts[k] < texts[sorted[mid]]
-                } else {
-                    let (x, y) = (vm.scratch[base + k], vm.scratch[base + sorted[mid]]);
-                    match vm.call(*args, UNDEF, &[x, y]).and_then(|r| vm.to_number(r)) {
-                        Ok(n) => n < 0.0,
-                        Err(e) => {
-                            failure = Some(e);
-                            break;
-                        }
+        // A bottom-up merge: stable, each comparison and each move charged.
+        let n = order.len();
+        let mut from = order.clone();
+        let mut to = vec![0usize; n];
+        let mut width = 1;
+        'merge: while width < n {
+            let mut lo = 0;
+            while lo < n {
+                let mid = (lo + width).min(n);
+                let hi = (lo + 2 * width).min(n);
+                let (mut i, mut j) = (lo, mid);
+                for slot in to.iter_mut().take(hi).skip(lo) {
+                    let take_right = if i >= mid {
+                        true
+                    } else if j >= hi {
+                        false
+                    } else {
+                        let (a, b) = (from[i], from[j]);
+                        // The right one goes first only if it is strictly before.
+                        let before = if cmp == UNDEF {
+                            let (x, y) = (texts[b].as_ref().unwrap(), texts[a].as_ref().unwrap());
+                            let units = x.len().min(y.len()) as u64 + 1;
+                            if let Err(e) = vm.visit(units) {
+                                failure = Some(e);
+                                break 'merge;
+                            }
+                            vm.counted(units);
+                            x < y
+                        } else {
+                            if let Err(e) = vm.visit(1) {
+                                failure = Some(e);
+                                break 'merge;
+                            }
+                            let (x, y) = (vm.scratch[base + b], vm.scratch[base + a]);
+                            match vm.call(*args, UNDEF, &[x, y]).and_then(|r| vm.to_number(r)) {
+                                Ok(n) => n < 0.0,
+                                Err(e) => {
+                                    failure = Some(e);
+                                    break 'merge;
+                                }
+                            }
+                        };
+                        before
+                    };
+                    if take_right {
+                        *slot = from[j];
+                        j += 1;
+                    } else {
+                        *slot = from[i];
+                        i += 1;
                     }
-                };
-                if before {
-                    hi = mid;
-                } else {
-                    lo = mid + 1;
                 }
+                lo = hi;
             }
-            if failure.is_some() {
+            if let Err(e) = vm.visit(n as u64) {
+                failure = Some(e);
                 break;
             }
-            sorted.insert(lo, k);
+            vm.counted(n as u64);
+            std::mem::swap(&mut from, &mut to);
+            width *= 2;
         }
-        order = sorted;
+        order = from;
     }
     if let Some(e) = failure {
         vm.scratch.truncate(at);
@@ -516,7 +567,7 @@ pub unsafe fn construct_array(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> R
             return Err(vm.leaves_out("an array of more than 2^24 holes is left out"));
         }
         vm.make_room(16 + n as usize)?;
-        let a = vm.new_array(0);
+        let a = vm.new_array(n as usize);
         for _ in 0..n as usize {
             vm.array_push(a, HOLE);
         }

@@ -18,6 +18,7 @@ unsafe fn this_units(vm: &mut Vm, this: V, what: &str) -> Run<Vec<u16>> {
         return Err(vm.type_error(&format!("{what} of undefined or null")));
     }
     if is_str(this) && kind_of(ptr(this)) == K_STR {
+        vm.visit(*ptr(this).add(1))?;
         return Ok(vm.units(this));
     }
     let t = vm.to_text(this)?;
@@ -28,6 +29,8 @@ unsafe fn units_of(vm: &mut Vm, v: V) -> Run<Vec<u16>> {
     Ok(String::from_utf8_lossy(&t).encode_utf16().collect())
 }
 unsafe fn text(vm: &mut Vm, units: &[u16]) -> Run<V> {
+    vm.visit(units.len() as u64)?;
+    vm.counted(units.len() as u64);
     let Ok(s) = String::from_utf16(units) else {
         return Err(vm.leaves_out("a lone surrogate in a string is left out"));
     };
@@ -49,11 +52,20 @@ fn clamp(n: f64, len: usize) -> usize {
         n.min(len as f64) as usize
     }
 }
-fn find(hay: &[u16], needle: &[u16], from: usize) -> Option<usize> {
+/// The first place from `from` where `needle` is, each place tried
+/// charged by the needle's length.
+unsafe fn find(vm: &mut Vm, hay: &[u16], needle: &[u16], from: usize) -> Run<Option<usize>> {
     if needle.len() > hay.len() {
-        return None;
+        return Ok(None);
     }
-    (from..=hay.len() - needle.len()).find(|&i| hay[i..i + needle.len()] == needle[..])
+    for i in from..=hay.len() - needle.len() {
+        vm.visit(needle.len().max(1) as u64)?;
+        vm.counted(needle.len().max(1) as u64);
+        if hay[i..i + needle.len()] == needle[..] {
+            return Ok(Some(i));
+        }
+    }
+    Ok(None)
 }
 fn white(u: u16) -> bool {
     matches!(
@@ -117,7 +129,7 @@ pub unsafe fn index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V
     let u = this_units(vm, this, "indexOf")?;
     let n = units_of(vm, arg(args, argc, 0))?;
     let from = integer(vm, arg(args, argc, 1), 0.0)?.clamp(0.0, u.len() as f64) as usize;
-    Ok(int(find(&u, &n, from).map_or(-1, |i| i as i32)))
+    Ok(int(find(vm, &u, &n, from)?.map_or(-1, |i| i as i32)))
 }
 pub unsafe fn last_index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let u = this_units(vm, this, "lastIndexOf")?;
@@ -137,10 +149,14 @@ pub unsafe fn last_index_of(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> 
         return Ok(int(-1));
     }
     let start = pos.clamp(0.0, (u.len() - n.len()) as f64) as usize;
-    Ok(int((0..=start)
-        .rev()
-        .find(|&i| u[i..i + n.len()] == n[..])
-        .map_or(-1, |i| i as i32)))
+    for i in (0..=start).rev() {
+        vm.visit(n.len().max(1) as u64)?;
+        vm.counted(n.len().max(1) as u64);
+        if u[i..i + n.len()] == n[..] {
+            return Ok(int(i as i32));
+        }
+    }
+    Ok(int(-1))
 }
 pub unsafe fn includes(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     if vm.is_regexp(arg(args, argc, 0)) {
@@ -149,7 +165,7 @@ pub unsafe fn includes(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V
     let u = this_units(vm, this, "includes")?;
     let n = units_of(vm, arg(args, argc, 0))?;
     let from = integer(vm, arg(args, argc, 1), 0.0)?.clamp(0.0, u.len() as f64) as usize;
-    Ok(boolean(find(&u, &n, from).is_some()))
+    Ok(boolean(find(vm, &u, &n, from)?.is_some()))
 }
 pub unsafe fn starts_with(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     if vm.is_regexp(arg(args, argc, 0)) {
@@ -157,6 +173,7 @@ pub unsafe fn starts_with(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Ru
     }
     let u = this_units(vm, this, "startsWith")?;
     let n = units_of(vm, arg(args, argc, 0))?;
+    vm.visit(n.len() as u64)?;
     let at = integer(vm, arg(args, argc, 1), 0.0)?.clamp(0.0, u.len() as f64) as usize;
     Ok(boolean(u[at..].starts_with(&n)))
 }
@@ -166,6 +183,7 @@ pub unsafe fn ends_with(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<
     }
     let u = this_units(vm, this, "endsWith")?;
     let n = units_of(vm, arg(args, argc, 0))?;
+    vm.visit(n.len() as u64)?;
     let end = integer(vm, arg(args, argc, 1), u.len() as f64)?.clamp(0.0, u.len() as f64) as usize;
     Ok(boolean(u[..end].ends_with(&n)))
 }
@@ -208,6 +226,7 @@ unsafe fn pad(vm: &mut Vm, this: V, args: *mut V, argc: usize, start: bool) -> R
         return Err(vm.leaves_out("a string of more than 2^24 units is left out"));
     }
     let need = len as usize - u.len();
+    vm.visit(need as u64)?;
     let fill: Vec<u16> = filler.iter().copied().cycle().take(need).collect();
     let out = if start {
         [fill, u].concat()
@@ -231,10 +250,12 @@ pub unsafe fn repeat(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> 
     if n * u.len() as f64 > (1 << 24) as f64 {
         return Err(vm.leaves_out("a string of more than 2^24 units is left out"));
     }
+    vm.visit(n as u64 * u.len() as u64)?;
     text(vm, &u.repeat(n as usize))
 }
 unsafe fn cased(vm: &mut Vm, this: V, upper: bool) -> Run<V> {
     let u = this_units(vm, this, "case")?;
+    vm.visit(u.len() as u64)?;
     let Ok(s) = String::from_utf16(&u) else {
         return Err(vm.leaves_out("a lone surrogate in a string is left out"));
     };
@@ -261,6 +282,7 @@ pub unsafe fn to_string(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
 /// The URI functions, by the core built-ins' transform.
 unsafe fn uri(vm: &mut Vm, args: *mut V, argc: usize, encode: bool, component: bool) -> Run<V> {
     let u = units_of(vm, arg(args, argc, 0))?;
+    vm.visit(u.len() as u64 * 4)?;
     let mut out: Vec<u16> = vec![];
     let ok = exact_js_builtins_core::uri::transform::<()>(&u, encode, component, |e| {
         out.extend_from_slice(e);
