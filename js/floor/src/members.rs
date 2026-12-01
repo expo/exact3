@@ -418,7 +418,7 @@ impl Vm {
         self.add(o, gone, A_HIDDEN, TRUE);
         Ok(())
     }
-    unsafe fn is_builtin_record(&self, o: V) -> bool {
+    pub unsafe fn is_builtin_record(&self, o: V) -> bool {
         is_obj(o)
             && (kind_of(ptr(o)) == K_NATIVE
                 || *ptr(o) & (F_REALM << 40) != 0
@@ -555,8 +555,20 @@ impl Vm {
                     } else {
                         u32::MAX
                     };
-                    // A built-in keeps the members read of it as its own.
-                    [(named, recv), (FUNCTION, self.function_proto), object]
+                    // A built-in keeps the members read of it as its own; a
+                    // namespace (`Math`, `JSON`, `Reflect`) is no function.
+                    let namespace = is_str(name)
+                        && matches!(
+                            self.bytes(name),
+                            b"Math" | b"JSON" | b"Reflect" | b"Atomics"
+                        );
+                    if namespace {
+                        // Its members are the core's; one it lacks is absent.
+                        lacking = false;
+                        [(named, recv), object, (u32::MAX, UNDEF)]
+                    } else {
+                        [(named, recv), (FUNCTION, self.function_proto), object]
+                    }
                 }
                 K_FUN | K_BOUND => [(FUNCTION, self.function_proto), object, (u32::MAX, UNDEF)],
                 K_ARR => [(ARRAY, self.array_proto), object, (u32::MAX, UNDEF)],

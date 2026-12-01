@@ -1179,6 +1179,19 @@ impl Vm {
         if kind_of(ptr(recv)) == K_FUN && atom == self.prototype_atom {
             *ptr(recv).add(FUN_INSTANCES) = UNDEF;
         }
+        let (recv, v) = if self.own(recv, atom).is_none() && self.is_builtin_record(recv) {
+            // A built-in's member not yet made is made first, so the store
+            // meets its attributes (a constant is not writable).
+            let at = self.scratch.len();
+            self.scratch.extend_from_slice(&[recv, v]);
+            let made = self.lazy_own(recv, atom);
+            let (recv, v) = (self.scratch[at], self.scratch[at + 1]);
+            self.scratch.truncate(at);
+            made?;
+            (recv, v)
+        } else {
+            (recv, v)
+        };
         if let Some((slot, attrs, index)) = self.own(recv, atom) {
             if attrs & A_ACCESSOR != 0 {
                 // Strict code's store: an accessor with no setter throws.

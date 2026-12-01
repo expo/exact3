@@ -168,6 +168,8 @@ pub unsafe fn exec(
             }
             let atom = vm.atom_of(key);
             let mut own = vm.own(o, atom);
+            // A private method or accessor is the class's, not the record's.
+            let inherited = own.is_none();
             if own.is_none() && op != PrivateField {
                 // A private method or accessor is kept on the prototype or
                 // the class that defined it.
@@ -210,6 +212,9 @@ pub unsafe fn exec(
                     None => return Err(vm.type_error("a private member the object lacks")),
                 },
                 PrivateSet => match own {
+                    Some(_) if inherited => {
+                        return Err(vm.type_error("storing to a private method"));
+                    }
                     Some((slot, _, _)) => *slot = r!(c),
                     None => return Err(vm.type_error("a private member the object lacks")),
                 },
