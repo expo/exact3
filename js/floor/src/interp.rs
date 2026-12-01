@@ -681,7 +681,9 @@ pub unsafe fn step<const C: u32>(
             let w1 = *(*pc).add(1);
             if is_obj(f) && w1 & (1 << 31) != 0 {
                 let p = ptr(f);
-                if kind_of(p) == K_FUN {
+                // A function, not a class constructor (whose call throws on
+                // the slow path): kind and flag in one compare.
+                if (*p >> 32) as u16 & (0xff | (F_CLASS as u16) << 8) == K_FUN as u16 {
                     let body = *p.add(FUN_BODY) as *const Body;
                     let argc = 1 + ((w1 >> 16) & 0x7fff) as usize;
                     let window = (*regs).add(c!());

@@ -820,6 +820,9 @@ impl Vm {
         }
         let p = ptr(f);
         match kind_of(p) {
+            K_FUN if *p & (F_CLASS << 40) != 0 => {
+                Err(self.type_error("a class constructor called without new"))
+            }
             K_FUN => {
                 let body = *p.add(FUN_BODY) as *const Body;
                 let base = self.frame_top();
