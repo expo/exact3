@@ -1,5 +1,7 @@
 //! A second interpreter for the compiler's bytecode, written for speed alone.
 #![allow(clippy::missing_safety_doc)]
+#![cfg_attr(feature = "tail", feature(explicit_tail_calls))]
+#![cfg_attr(feature = "tail", allow(incomplete_features))]
 pub mod arrays;
 pub mod asyncgen;
 pub mod bigints;

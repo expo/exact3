@@ -805,10 +805,28 @@ unsafe fn again<const C: u32>(vm: *mut Vm, was: *mut u64, now: *mut u64) -> *mut
 
 pub type Handler = unsafe fn(*mut u64, *mut V, *mut Frame, *mut Vm, i64);
 
+/// A call in tail position between functions of the handler's signature.
+/// With the `tail` feature it is `become`: the caller's frame is gone before
+/// the callee runs in every build, so the chain of handlers uses no stack.
+/// Without it the call is a jump only where the optimizer makes it one.
+#[cfg(feature = "tail")]
+macro_rules! tail {
+    ($e:expr) => {
+        become $e
+    };
+}
+#[cfg(not(feature = "tail"))]
+macro_rules! tail {
+    ($e:expr) => {
+        $e
+    };
+}
+
 /// The table form: each instruction is a function that runs its step and
-/// ends by calling the next instruction's function, which the compiler
-/// makes a jump when the call is in tail position with the same signature.
-/// The slow path is such a call too, so a handler saves no register.
+/// ends by calling the next instruction's function, the program counter,
+/// register base, frame, realm and fuel passed as its five arguments, so
+/// they stay in the argument registers from handler to handler. The slow
+/// path is such a call too.
 pub unsafe fn threaded<const C: u32, const O: u16>(
     pc: *mut u64,
     regs: *mut V,
@@ -820,9 +838,9 @@ pub unsafe fn threaded<const C: u32, const O: u16>(
     match step::<C>(O, &mut pc, &mut regs, &mut fp, vm, &mut fuel) {
         GO => {
             let next = *Table::<C>::TABLE.as_ptr().add(*pc as u16 as usize);
-            next(pc, regs, fp, vm, fuel)
+            tail!(next(pc, regs, fp, vm, fuel))
         }
-        SLOW => leave::<C>(pc, regs, fp, vm, fuel),
+        SLOW => tail!(leave::<C>(pc, regs, fp, vm, fuel)),
         _ => {
             if C & FUEL != 0 && (*vm).status == Status::Fuel {
                 (*vm).regs = regs;
@@ -843,7 +861,7 @@ unsafe fn leave<const C: u32>(pc: *mut u64, regs: *mut V, fp: *mut Frame, vm: *m
         return;
     }
     let next = *Table::<C>::TABLE.as_ptr().add(*pc as u16 as usize);
-    next(pc, (*vm).regs, (*vm).fp, vm, (*vm).fuel)
+    tail!(next(pc, (*vm).regs, (*vm).fp, vm, (*vm).fuel))
 }
 
 pub struct Table<const C: u32>;

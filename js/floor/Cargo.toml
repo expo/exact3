@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# The table form's handlers end in guaranteed tail calls (`become`). The
+# feature is unstable: it needs a nightly compiler.
+tail = []
+
 [dependencies]
 exact-js-vm-api = { path = "../vm-api" }
 exact-js-compile = { path = "../compile" }
