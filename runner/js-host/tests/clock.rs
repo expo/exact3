@@ -2,8 +2,8 @@
 //! delivered in (LLP 1189 §5.12 H1, H2), whatever the order of arrivals
 //! and steps.
 mod support;
-use exact_js_vm_api::{CallOutcome, Failure, JsRealm, Limits, Shape};
-use exact_runner_js_host::{Bounds, ModuleTurns, Work};
+use exact_js_vm_api::{CallOutcome, Failure, JsRealm, Limits, SessionInput, Shape};
+use exact_runner_js_host::{Bounds, Clocked, ModuleTurns, Work};
 use support::*;
 
 const GRANTS: &str = "net.fetch https://api.test\nnet.websocket wss://feed.test";
@@ -58,4 +58,45 @@ fn a_refused_time_loses_no_reply() {
     );
     turns.host.clock(20);
     assert_eq!(settle(&mut turns), "A");
+}
+
+/// The record of a call whose two fetches' replies arrive at `times`.
+fn record(times: [i64; 2]) -> Vec<String> {
+    let (mut turns, tokens) = started(
+        r#"await fetch("https://api.test/a");
+        await fetch("https://api.test/b");
+        return String(Date.now());"#,
+    );
+    let mut tokens = tokens.into_iter().collect::<Vec<_>>();
+    for time in times {
+        let token = tokens.pop().unwrap();
+        turns
+            .host
+            .arrived(time, token, response(200, &[], ""))
+            .unwrap();
+        settle(&mut turns);
+        tokens.extend(turns.host.take_work().iter().map(|w| match w {
+            Work::Run { token, .. } => *token,
+            other => panic!("{other:?}"),
+        }));
+    }
+    (turns.record().iter()).map(|r| format!("{r:?}")).collect()
+}
+
+#[test]
+fn the_clock_record_carries_the_turn_each_time_belongs_to() {
+    let (early, late) = (record([0, 10]), record([10, 10]));
+    assert_ne!(early, late, "[0,0,10] and [0,10,10] record alike");
+    let clocked = |turn, ms| {
+        format!(
+            "{:?}",
+            Clocked {
+                turn,
+                input: SessionInput::ClockMs(ms)
+            }
+        )
+    };
+    // Turn 0 evaluates the module, turn 1 starts the call.
+    assert_eq!(early, [clocked(0, 0), clocked(3, 10)]);
+    assert_eq!(late, [clocked(0, 0), clocked(2, 10)]);
 }

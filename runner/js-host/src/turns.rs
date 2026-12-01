@@ -8,13 +8,25 @@ use exact_js_vm_api::{
     CallOutcome, Failure, JsRealm, Limits, Refusal, SessionInput, Shape, TurnOutcome, Value,
 };
 
+/// A clock input given to the realm, with the turn it was given before:
+/// one entry of the session's record of time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clocked {
+    /// The turn, counted from the first this driver ran.
+    pub turn: u64,
+    /// What the realm returned to record.
+    pub input: SessionInput,
+}
+
 /// A realm, its host and the clock inputs given to it, in order.
 pub struct ModuleTurns<R: JsRealm> {
     /// The module's realm.
     pub realm: R,
     /// Its host.
     pub host: ModuleHost,
-    record: Vec<SessionInput>,
+    record: Vec<Clocked>,
+    /// The turns run.
+    turn: u64,
 }
 
 impl<R: JsRealm> ModuleTurns<R> {
@@ -24,16 +36,18 @@ impl<R: JsRealm> ModuleTurns<R> {
             realm,
             host,
             record: Vec::new(),
+            turn: 0,
         }
     }
 
     /// Give the realm the time `now`, raised to the last time given, and
-    /// record it when it moved.
+    /// record it with the turn about to run when it moved.
     fn time(&mut self, now: i64) -> Result<(), Refusal> {
         let now = self.host.clock(now);
         let input = self.realm.set_clock_ms(now)?;
-        if self.record.last() != Some(&input) {
-            self.record.push(input);
+        if self.record.last().map(|c| &c.input) != Some(&input) {
+            let turn = self.turn;
+            self.record.push(Clocked { turn, input });
         }
         Ok(())
     }
@@ -53,6 +67,7 @@ impl<R: JsRealm> ModuleTurns<R> {
         let out = self
             .realm
             .start_call(export, args, shapes, answer, &mut self.host);
+        self.turn += 1;
         self.after_turn();
         out
     }
@@ -74,6 +89,7 @@ impl<R: JsRealm> ModuleTurns<R> {
         let out = self
             .realm
             .deliver(generation, request, completion, &mut self.host);
+        self.turn += 1;
         self.after_turn();
         Some(out)
     }
@@ -84,9 +100,15 @@ impl<R: JsRealm> ModuleTurns<R> {
         }
     }
 
-    /// The clock inputs given so far, for the session's record.
-    pub fn record(&self) -> &[SessionInput] {
+    /// The clock inputs given so far, each with its turn, for the
+    /// session's record.
+    pub fn record(&self) -> &[Clocked] {
         &self.record
+    }
+
+    /// The turns run so far.
+    pub fn turns(&self) -> u64 {
+        self.turn
     }
 
     /// A fork at this turn boundary: the realm with a fresh generation, and
@@ -97,6 +119,7 @@ impl<R: JsRealm> ModuleTurns<R> {
             realm: R::fork(&snapshot)?,
             host: self.host.clone(),
             record: self.record.clone(),
+            turn: self.turn,
         })
     }
 
@@ -108,6 +131,7 @@ impl<R: JsRealm> ModuleTurns<R> {
             realm: self.realm.restore_in_session(&image, limits, None)?,
             host: self.host.clone(),
             record: self.record.clone(),
+            turn: self.turn,
         })
     }
 }

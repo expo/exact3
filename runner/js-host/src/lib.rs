@@ -11,7 +11,7 @@
 
 mod arms;
 mod turns;
-pub use turns::ModuleTurns;
+pub use turns::{Clocked, ModuleTurns};
 
 use exact_js_vm_api::platform::Operation;
 use exact_js_vm_api::{Completion, Host, HostArg, HostValue, RequestId};

@@ -1,11 +1,11 @@
 //! A drawn family of schedules over the turn at which each reply, frame and
 //! timer arrives (LLP 1189 §5.12), each run live, forked at every turn
-//! boundary and restored from its image at every turn boundary: all three
-//! give one log, entry for entry.
+//! boundary, restored from its image at every turn boundary and replayed
+//! from the live run's own record: all four give one log, entry for entry.
 mod support;
-use exact_js_vm_api::{JsRealm, Limits, Shape};
+use exact_js_vm_api::{JsRealm, Limits, SessionInput, Shape};
 use exact_runner::{Outcome, SocketOp};
-use exact_runner_js_host::{Bounds, ModuleHost, ModuleTurns, Work};
+use exact_runner_js_host::{Bounds, Clocked, ModuleHost, ModuleTurns, Work};
 use std::collections::{BTreeMap, VecDeque};
 use support::*;
 
@@ -75,6 +75,8 @@ enum Mode {
     Live,
     Forked,
     Restored,
+    /// Replayed from the live run's own record.
+    Replayed,
     /// Seeded: forked with a fresh host, as if the host's state were lost.
     ForkedWithoutHost,
 }
@@ -152,17 +154,61 @@ fn evaluated(program: &str) -> ModuleTurns<Engine> {
     )
 }
 
-/// One schedule of `program` drawn from `seed`, run in `mode`: its log.
+/// What a schedule chose at one point: a turn, an outcome arriving on a
+/// token at a time, or the runner's clock reaching a time with the timers
+/// due by then.
+#[derive(Clone, Debug)]
+enum Choice {
+    Turn,
+    Arrived {
+        token: u64,
+        at: i64,
+        outcome: Outcome,
+    },
+    Timers {
+        at: i64,
+        tokens: Vec<u64>,
+    },
+}
+
+/// A run's own record: every choice, in order, and the clock inputs the
+/// realm was given, each with its turn.
+#[derive(Clone, Debug)]
+struct Recorded {
+    choices: Vec<Choice>,
+    clock: Vec<Clocked>,
+}
+
+/// Where a run's choices come from: drawn from a seed, or a record.
+enum Source<'a> {
+    Draws(Draws),
+    Record(std::slice::Iter<'a, Choice>, &'a [Clocked]),
+}
+
+/// One schedule of `program` drawn from `seed`, run in `mode`: its log and
+/// its record.
 fn run(program: &ModuleTurns<Engine>, seed: u64, mode: Mode) -> Vec<String> {
+    let draws = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    drive(program, Source::Draws(draws), mode).0
+}
+
+/// `recorded` replayed from its own record alone: each arrival at its time
+/// and turn, and each turn given its recorded time.
+fn replay(program: &ModuleTurns<Engine>, recorded: &Recorded) -> Vec<String> {
+    let source = Source::Record(recorded.choices.iter(), &recorded.clock);
+    drive(program, source, Mode::Live).0
+}
+
+fn drive(program: &ModuleTurns<Engine>, mut source: Source, mode: Mode) -> (Vec<String>, Recorded) {
     let limits = Limits::default();
     let mut turns = program.fork().unwrap();
     let mut runner = Runner::default();
-    let mut draws = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let mut choices = Vec::new();
     let mut log = Vec::new();
     let answer = turns.start_call(0, "run", &[], &[], &Shape::String);
     log.push(format!("call {answer:?}"));
     let boundary = |turns: ModuleTurns<Engine>| match mode {
-        Mode::Live => turns,
+        Mode::Live | Mode::Replayed => turns,
         Mode::Forked => turns.fork().unwrap(),
         Mode::Restored => turns.restore(limits).unwrap(),
         Mode::ForkedWithoutHost => {
@@ -178,46 +224,50 @@ fn run(program: &ModuleTurns<Engine>, seed: u64, mode: Mode) -> Vec<String> {
             runner.work(&work);
         }
         log.extend(turns.host.take_logs());
-        // What may happen next: a turn, an arrival on any token that has
-        // one waiting, or the clock reaching the earliest timer kept back.
-        let ready = turns.host.peek().is_some();
-        let tokens: Vec<u64> = (runner.waiting.iter())
-            .filter(|(_, q)| !q.is_empty())
-            .map(|(t, _)| *t)
-            .collect();
-        let timer = runner.held.iter().map(|(due, _)| *due).min();
-        let choices = usize::from(ready) + tokens.len() + usize::from(timer.is_some());
-        if choices == 0 {
-            break;
-        }
-        let mut pick = draws.below(choices);
-        if ready {
-            if pick == 0 {
+        let choice = match &mut source {
+            Source::Draws(draws) => match draw(&turns, &mut runner, draws) {
+                Some(choice) => choice,
+                None => break,
+            },
+            Source::Record(choices, _) => match choices.next() {
+                Some(choice) => choice.clone(),
+                None => break,
+            },
+        };
+        choices.push(choice.clone());
+        match choice {
+            Choice::Turn => {
+                if let Source::Record(_, clock) = &source {
+                    let at = clock.iter().find(|c| c.turn == turns.turns());
+                    if let Some(Clocked {
+                        input: SessionInput::ClockMs(ms),
+                        ..
+                    }) = at
+                    {
+                        turns.host.clock(*ms);
+                    }
+                }
                 let turn = turns.step().unwrap();
                 log.push(format!(
                     "turn {:?} {:?} {:?}",
                     turn.settled, turn.posted, turn.failed
                 ));
                 turns = boundary(turns);
-                continue;
             }
-            pick -= 1;
-        }
-        if let Some(token) = tokens.get(pick) {
-            let outcome = runner.waiting.get_mut(token).unwrap().pop_front().unwrap();
-            runner.now += draws.below(3) as i64;
-            let arrived = turns.host.arrived(runner.now, *token, outcome);
-            log.push(format!("arrived {token} at {} {arrived:?}", runner.now));
-            continue;
-        }
-        let due = timer.unwrap();
-        runner.now = runner.now.max(due);
-        let now = runner.now;
-        let (due, kept) = runner.held.drain(..).partition(|(d, _)| *d <= now);
-        runner.held = kept;
-        for (_, token) in due {
-            let arrived = turns.host.arrived(now, token, Outcome::Storage(Vec::new()));
-            log.push(format!("timer {token} at {now} {arrived:?}"));
+            Choice::Arrived { token, at, outcome } => {
+                runner.waiting.get_mut(&token).unwrap().pop_front();
+                runner.now = at;
+                let arrived = turns.host.arrived(at, token, outcome);
+                log.push(format!("arrived {token} at {at} {arrived:?}"));
+            }
+            Choice::Timers { at, tokens } => {
+                runner.now = at;
+                runner.held.retain(|(_, t)| !tokens.contains(t));
+                for token in tokens {
+                    let arrived = turns.host.arrived(at, token, Outcome::Storage(Vec::new()));
+                    log.push(format!("timer {token} at {at} {arrived:?}"));
+                }
+            }
         }
     }
     log.push(format!(
@@ -225,7 +275,42 @@ fn run(program: &ModuleTurns<Engine>, seed: u64, mode: Mode) -> Vec<String> {
         turns.realm.fuel_spent(),
         turns.record()
     ));
-    log
+    let clock = turns.record().to_vec();
+    (log, Recorded { choices, clock })
+}
+
+/// What may happen next, drawn: a turn, an arrival on any token that has
+/// one waiting, or the clock reaching the earliest timer kept back, with
+/// every timer due by then.
+fn draw(turns: &ModuleTurns<Engine>, runner: &mut Runner, draws: &mut Draws) -> Option<Choice> {
+    let ready = turns.host.peek().is_some();
+    let tokens: Vec<u64> = (runner.waiting.iter())
+        .filter(|(_, q)| !q.is_empty())
+        .map(|(t, _)| *t)
+        .collect();
+    let timer = runner.held.iter().map(|(due, _)| *due).min();
+    let choices = usize::from(ready) + tokens.len() + usize::from(timer.is_some());
+    if choices == 0 {
+        return None;
+    }
+    let mut pick = draws.below(choices);
+    if ready {
+        if pick == 0 {
+            return Some(Choice::Turn);
+        }
+        pick -= 1;
+    }
+    if let Some(&token) = tokens.get(pick) {
+        let outcome = runner.waiting[&token].front().unwrap().clone();
+        let at = runner.now + draws.below(3) as i64;
+        return Some(Choice::Arrived { token, at, outcome });
+    }
+    let at = runner.now.max(timer.unwrap());
+    let tokens = (runner.held.iter())
+        .filter(|(due, _)| *due <= at)
+        .map(|(_, token)| *token)
+        .collect();
+    Some(Choice::Timers { at, tokens })
 }
 
 /// Each program under each seed's schedule, live, forked and restored:
@@ -239,8 +324,13 @@ fn family(seeds: std::ops::RangeInclusive<u64>) -> (usize, usize, usize) {
             let settled = live.iter().filter(|l| l.starts_with("turn [(")).count();
             assert_eq!(settled, 1, "seed {seed}: {live:#?}");
             answers.extend(live.iter().filter(|l| l.starts_with("turn [(")).cloned());
-            for mode in [Mode::Forked, Mode::Restored] {
-                let other = run(&program, seed, mode);
+            let draws = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            let (_, recorded) = drive(&program, Source::Draws(draws), Mode::Live);
+            for mode in [Mode::Forked, Mode::Restored, Mode::Replayed] {
+                let other = match mode {
+                    Mode::Replayed => replay(&program, &recorded),
+                    mode => run(&program, seed, mode),
+                };
                 let first = live.iter().zip(&other).position(|(a, b)| a != b);
                 assert!(
                     first.is_none() && live.len() == other.len(),
@@ -261,7 +351,7 @@ fn family(seeds: std::ops::RangeInclusive<u64>) -> (usize, usize, usize) {
 }
 
 #[test]
-fn every_drawn_schedule_gives_one_log_live_forked_and_restored() {
+fn every_drawn_schedule_gives_one_log_live_forked_restored_and_replayed() {
     let (schedules, _, answers) = family(1..=6);
     assert_eq!(schedules, 18);
     assert!(
@@ -295,4 +385,22 @@ fn a_call_that_settles_has_its_answer_in_the_log() {
             .any(|l| l.starts_with("turn [(") && l.contains("tick")),
         "{live:#?}"
     );
+}
+
+#[test]
+fn seeded_a_record_without_its_turns_does_not_replay() {
+    let program = evaluated(PROGRAMS[0]);
+    let differs = (1..=8u64).filter(|&seed| {
+        let draws = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let (live, recorded) = drive(&program, Source::Draws(draws), Mode::Live);
+        // Without its turns, a record can only give its times to the
+        // turns in order, from the call's first delivered turn.
+        let mut unturned = recorded.clone();
+        let first = program.turns() + 1;
+        for (i, clocked) in unturned.clock.iter_mut().enumerate() {
+            clocked.turn = first + i as u64;
+        }
+        replay(&program, &unturned) != live
+    });
+    assert_eq!(differs.count(), 8);
 }
