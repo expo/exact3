@@ -58,15 +58,18 @@ impl<R: JsRealm> ModuleTurns<R> {
     }
 
     /// Deliver the host's next completion in a turn of its own, at the
-    /// completion's time; `None` when none is ready.
+    /// completion's time; `None` when none is ready. The time is given
+    /// before the completion is taken, so a time the realm refuses leaves
+    /// the completion with the host for a later step.
     pub fn step(&mut self) -> Option<TurnOutcome> {
-        let (time, request, completion) = self.host.next()?;
+        let (time, _) = self.host.peek()?;
         if let Err(refusal) = self.time(time) {
             return Some(TurnOutcome {
                 failed: Some(Failure::Refused(refusal)),
                 ..Default::default()
             });
         }
+        let (_, request, completion) = self.host.next()?;
         let generation = self.realm.generation();
         let out = self
             .realm
