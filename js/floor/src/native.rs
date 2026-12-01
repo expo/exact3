@@ -1128,7 +1128,9 @@ impl Vm {
     pub(crate) unsafe fn native_perm(&mut self, id: usize, name: u32) -> V {
         let shape = self.root_shape(self.function_proto, K_NATIVE, 0);
         let p = self.perm_top;
+        assert!(p.add(4) <= self.perm_end, "permanent area full");
         self.perm_top = p.add(4);
+        self.perm_pressure();
         *p = header(shape, K_NATIVE, 0, 0);
         *p.add(1) = UNDEF;
         *p.add(2) = int(id as i32);

@@ -280,3 +280,43 @@ fn verified_bytes_load_as_the_artifact_does() {
     assert!(r.load(program).is_err());
     assert!(FloorRealm::verify_bytecode(b"EXJS").is_err());
 }
+
+/// A program that makes more names than the permanent area holds stops at
+/// the heap limit (it aborted the process), and a record grown key by key
+/// is not quadratic in its keys (20,000 keys took 9.6 s).
+#[test]
+fn a_program_of_many_names_stops_at_the_heap_limit() {
+    let source =
+        "export function grow(n) { const o = {}; for (let i = 0; i < n; i++) o['key' + i] = i; \
+                  return Object.keys(o).length; }";
+    let limits = Limits {
+        call_fuel: 1 << 40,
+        heap_bytes: 1 << 30,
+        ..Limits::default()
+    };
+    let mut r = realm(source, limits);
+    let t = std::time::Instant::now();
+    assert_eq!(
+        call(
+            &mut r,
+            "grow",
+            &[Value::Number(100_000.0)],
+            &[Shape::Number],
+            &Shape::Number
+        ),
+        CallOutcome::Settled(Ok(Value::Number(100_000.0)))
+    );
+    assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+    let mut r = realm(source, limits);
+    assert_eq!(
+        call(
+            &mut r,
+            "grow",
+            &[Value::Number(1_500_000.0)],
+            &[Shape::Number],
+            &Shape::Number
+        ),
+        CallOutcome::Settled(Err(Failure::Limit(LimitKind::Heap)))
+    );
+    assert!(r.is_retired());
+}

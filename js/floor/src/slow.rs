@@ -667,6 +667,11 @@ impl Vm {
         Ok(())
     }
     pub unsafe fn make_room(&mut self, words: usize) -> Run<()> {
+        if self.refused {
+            // The permanent area passed its margin, or a request the limit.
+            self.status = Status::Heap;
+            return Err(HOLE);
+        }
         self.visit(words as u64)?;
         if words > self.arena_words / 2 {
             // More than a half could hold: the limit, before a pointer

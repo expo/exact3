@@ -360,14 +360,26 @@ impl Vm {
         let s = &self.shapes[shape as usize];
         if s.count > 8 {
             if s.table.is_none() {
-                let mut t = HashMap::new();
-                let mut at = shape;
-                while self.shapes[at as usize].count > 0 {
-                    let n = &self.shapes[at as usize];
-                    t.entry(n.key).or_insert((n.count - 1, n.attrs));
-                    at = n.parent;
-                }
-                self.shapes[shape as usize].table = Some(Box::new(t));
+                let (parent, key, count, attrs) = (s.parent, s.key, s.count, s.attrs);
+                let t = if self.shapes[parent as usize].table.is_some() {
+                    // A record growing key by key: the shape takes its
+                    // parent's table and adds its own key, so a record of n
+                    // keys builds its tables in O(n), not O(n²). The parent
+                    // builds its own again if a record of it reads.
+                    let mut t = self.shapes[parent as usize].table.take().unwrap();
+                    t.insert(key, (count - 1, attrs));
+                    t
+                } else {
+                    let mut t = HashMap::new();
+                    let mut at = shape;
+                    while self.shapes[at as usize].count > 0 {
+                        let n = &self.shapes[at as usize];
+                        t.entry(n.key).or_insert((n.count - 1, n.attrs));
+                        at = n.parent;
+                    }
+                    Box::new(t)
+                };
+                self.shapes[shape as usize].table = Some(t);
             }
             return self.shapes[shape as usize]
                 .table
@@ -479,10 +491,21 @@ impl Vm {
         let p = self.perm_top;
         assert!(p.add(words) <= self.perm_end, "permanent area full");
         self.perm_top = p.add(words);
+        self.perm_pressure();
         *p = header(atom + 1, K_STR, F_INTERNED, 0) | if bytes.is_ascii() { S_ASCII } else { 0 };
         *p.add(1) = bytes.len() as u64;
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(2) as *mut u8, bytes.len());
         strv(p)
+    }
+    /// Past seven eighths of the permanent area (the names a program has
+    /// made, the built-ins it has read), the run stops at the heap limit at
+    /// its next allocation; the last eighth is the margin until then.
+    pub unsafe fn perm_pressure(&mut self) {
+        let size = self.perm_end.offset_from(self.perm_base) as usize;
+        if self.perm_top > self.perm_end.sub(size / 8) {
+            self.refused = true;
+            self.limit = self.top;
+        }
     }
     pub fn intern(&mut self, name: &[u8]) -> V {
         let a = self.atom(name);
