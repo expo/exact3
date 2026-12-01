@@ -205,6 +205,12 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
             let v = $v;
             if v >> 48 == T_BOOL >> 48 {
                 v & 1 != 0
+            } else if is_int(v) {
+                as_int(v) != 0
+            } else if is_obj(v) {
+                true
+            } else if v == UNDEF || v == NULL {
+                false
             } else if HOT && C & (COUNT | STEP) == 0 && C & FUEL != FUEL_EACH {
                 return COLD;
             } else {
@@ -234,6 +240,10 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
     const O_SHL: u16 = op!(Shl);
     const O_SHR: u16 = op!(Shr);
     const O_NOT: u16 = op!(Not);
+    const O_NEG: u16 = op!(Neg);
+    const O_BIT_NOT: u16 = op!(BitNot);
+    const O_USHR: u16 = op!(UShr);
+    const O_EQ: u16 = op!(Eq);
     const O_STRICT_EQ: u16 = op!(StrictEq);
     const O_LT: u16 = op!(Lt);
     const O_LE: u16 = op!(Le);
@@ -339,15 +349,77 @@ pub unsafe fn step<const C: u32, const HOT: bool>(
         O_LE => compare!(<=),
         O_GT => compare!(>),
         O_GE => compare!(>=),
+        O_USHR => {
+            let (x, y) = (r!(b!()), r!(c!()));
+            if both_int(x, y) {
+                let s = (as_int(x) as u32) >> (as_int(y) as u32 & 31);
+                r!(a!()) = if s <= i32::MAX as u32 {
+                    int(s as i32)
+                } else {
+                    dbl(s as f64)
+                };
+                next!(1)
+            }
+            slow!()
+        }
+        O_BIT_NOT => {
+            let x = r!(b!());
+            if is_int(x) {
+                r!(a!()) = int(!as_int(x));
+                next!(1)
+            }
+            slow!()
+        }
+        O_NEG => {
+            // An integer stays one where its negation is one: zero's is
+            // minus zero and the least integer's is past the largest.
+            let x = r!(b!());
+            if is_int(x) && as_int(x) != 0 && as_int(x) != i32::MIN {
+                r!(a!()) = int(-as_int(x));
+                next!(1)
+            }
+            if is_num(x) {
+                r!(a!()) = dbl(-to_f64(x));
+                next!(1)
+            }
+            slow!()
+        }
+        O_EQ => {
+            // Two numbers, anything against undefined or null, and a record
+            // against itself need no conversion.
+            let (x, y) = (r!(b!()), r!(c!()));
+            let (nx, ny) = (x == UNDEF || x == NULL, y == UNDEF || y == NULL);
+            if both_int(x, y) {
+                r!(a!()) = boolean(x == y);
+                next!(1)
+            }
+            if nx || ny {
+                r!(a!()) = boolean(nx && ny);
+                next!(1)
+            }
+            if is_num(x) && is_num(y) {
+                r!(a!()) = boolean(to_f64(x) == to_f64(y));
+                next!(1)
+            }
+            if x == y && is_obj(x) {
+                r!(a!()) = TRUE;
+                next!(1)
+            }
+            slow!()
+        }
         O_NOT => {
             r!(a!()) = boolean(!truthy!(r!(b!())));
             next!(1)
         }
         O_STRICT_EQ => {
             let (x, y) = (r!(b!()), r!(c!()));
-            r!(a!()) = if x == y && !is_dbl(x) {
-                TRUE
-            } else if both_int(x, y) {
+            r!(a!()) = if x == y {
+                // The same bits are the same value, a NaN apart.
+                boolean(!is_dbl(x) || f64::from_bits(x) == f64::from_bits(x))
+            } else if is_num(x) && is_num(y) {
+                boolean(to_f64(x) == to_f64(y))
+            } else if !(is_str(x) && is_str(y)) {
+                // Only two numbers or two texts are equal under other bits.
                 FALSE
             } else if HOT && C & (COUNT | STEP) == 0 && C & FUEL != FUEL_EACH {
                 return COLD;
