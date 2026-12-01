@@ -1777,6 +1777,7 @@ dependencies = [
  "exact-js-bigint",
  "exact-js-builtins-core",
  "exact-js-compile",
+ "exact-js-floor",
  "exact-js-intl",
  "exact-js-normalize",
  "exact-js-platform",
@@ -1787,6 +1788,7 @@ dependencies = [
  "exact-js-value",
  "exact-js-vm",
  "exact-js-vm-api",
+ "serde_json",
 ]
 
 [[package]]
