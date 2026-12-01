@@ -88,6 +88,7 @@ dependencies = [
  "exact-motion",
  "exact-num",
  "exact-plan",
+ "exact-request-rule",
  "exact-route",
  "exact-svg-file",
  "icu_locale",
@@ -349,6 +350,10 @@ dependencies = [
  "sha2",
  "triomphe",
 ]
+
+[[package]]
+name = "exact-request-rule"
+version = "0.1.0"
 
 [[package]]
 name = "exact-route"
