@@ -149,6 +149,59 @@ fn carried(
     (answer, carry)
 }
 
+/// Bytes to the first call's answer through the engine interface, by each
+/// path: fresh (verify, translate, evaluate and call) and a launch image
+/// taken as evaluation ends (digest, verify, read with its code
+/// translated, call). Prints `launch,` then the fresh path's verify,
+/// load, first call and total, the image's bytes, and the image path's
+/// open, first call and total, in milliseconds.
+fn launched(a: &exact_js_vm_api::bytecode::BytecodeArtifact) {
+    use exact_js_floor::realm::FloorRealm;
+    let limits = Limits {
+        heap_bytes: 160 << 20,
+        call_fuel: 2_000_000_000,
+        task_fuel: 2_000_000_000,
+        snapshot_holder_bytes: 160 << 20,
+    };
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.;
+    let call = |r: &mut FloorRealm| match r.start_call("main", &[], &[], &Shape::Number, &mut Local)
+    {
+        CallOutcome::Settled(Ok(Value::Number(n))) => n,
+        e => panic!("{e:?}"),
+    };
+    let bytes = a.encode();
+    let t0 = Instant::now();
+    let program = FloorRealm::verify_bytecode(&bytes).unwrap();
+    let verified = ms(t0);
+    let t = Instant::now();
+    let mut fresh = FloorRealm::new(limits, Default::default());
+    fresh.load(program.clone()).unwrap();
+    let loaded = ms(t);
+    let t = Instant::now();
+    let answer = call(&mut fresh);
+    let first = ms(t);
+    let total = ms(t0);
+    // The launch image: a realm whose evaluation has just ended.
+    let mut built = FloorRealm::new(limits, Default::default());
+    built.load(program).unwrap();
+    match built.start_call("__init__", &[], &[], &Shape::Unit, &mut Local) {
+        CallOutcome::Settled(Ok(_)) => {}
+        e => panic!("__init__: {e:?}"),
+    }
+    let image = FloorRealm::encode_snapshot(&built.snapshot().unwrap());
+    let t0 = Instant::now();
+    let mut opened = FloorRealm::from_launch_snapshot(&image, limits, Default::default()).unwrap();
+    let open = ms(t0);
+    let t = Instant::now();
+    assert_eq!(call(&mut opened), answer);
+    let image_first = ms(t);
+    let image_total = ms(t0);
+    println!(
+        "launch,{verified:.6},{loaded:.6},{first:.6},{total:.6},{},{open:.6},{image_first:.6},{image_total:.6}",
+        image.bytes.len()
+    );
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let job = &args[1];
@@ -158,6 +211,7 @@ fn main() {
     let mut heap_mib = 2048usize;
     let mut oracle_only = false;
     let mut fork = false;
+    let mut launch = false;
     let mut carry = None;
     for flag in &args[3..] {
         match flag.split_once('=').unwrap_or((flag, "")) {
@@ -169,6 +223,7 @@ fn main() {
             ("limit", v) => fuel = v.parse().unwrap(),
             ("heap", v) => heap_mib = v.parse().unwrap(),
             ("fork", _) => fork = true,
+            ("launch", _) => launch = true,
             ("oracle", _) => oracle_only = true,
             ("carry", v) => carry = Some(v.parse().unwrap_or(1)),
             _ => panic!("unknown flag {flag}"),
@@ -179,6 +234,9 @@ fn main() {
     let a = exact_js_compile::compile_artifact(&m).unwrap();
     if oracle_only {
         return oracle(&a, warmups);
+    }
+    if launch {
+        return launched(&a);
     }
     // SAFETY: the realm is used on this thread alone.
     unsafe {

@@ -472,6 +472,15 @@ impl Vm {
                 return Ok(None);
             }
         }
+        // An index is no built-in's member: a record's missing elements
+        // are answered here, before any group is looked for.
+        let key = self.atom_values[atom as usize];
+        if is_str(key) && kind_of(ptr(key)) == K_STR {
+            let text = self.bytes(key);
+            if !text.is_empty() && text.len() < 10 && text.iter().all(u8::is_ascii_digit) {
+                return Ok(None);
+            }
+        }
         let mut groups: [(u32, V); 3] = [(u32::MAX, UNDEF); 3];
         let mut lacking = false;
         let object = (OBJECT, self.object_proto);
