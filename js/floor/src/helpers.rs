@@ -523,7 +523,12 @@ impl Vm {
         let mut o = self.proto_of(recv);
         while is_obj(o) {
             if *ptr(o) & (F_REALM << 40) != 0 {
-                return self.realm_group(o, true);
+                // %IteratorPrototype% is above the generators' and array
+                // iterators' own methods: it names no collection.
+                match self.realm_group(o, true) {
+                    Some(b"iterator") => {}
+                    g => return g,
+                }
             }
             o = self.proto_of(o);
         }

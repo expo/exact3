@@ -73,6 +73,7 @@ fn drawn_programs_live_forked_and_restored() {
     }
     print("drawn", &total);
     assert!(total.calls > 0);
+    assert!(agrees(&total), "{total:?}");
 }
 
 #[test]
