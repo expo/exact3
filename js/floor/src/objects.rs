@@ -372,6 +372,34 @@ pub unsafe fn define_properties(vm: &mut Vm, _: V, args: *mut V, argc: usize) ->
 /// `Object.getOwnPropertyDescriptor(o, key)`.
 pub unsafe fn own_descriptor(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let o = arg(args, argc, 0);
+    if is_kind(o, K_ARR) {
+        // An element or the length: data, the length not enumerable.
+        let k = arg(args, argc, 1);
+        let (v, enumerable) = match vm.key(k)? {
+            Ok(i) if i < vm.array_len(o) && vm.array_get(o, i) != HOLE => {
+                (vm.array_get(o, i), true)
+            }
+            Ok(_) => return Ok(UNDEF),
+            Err(a) if a == vm.length_atom => (int(vm.array_len(o) as i32), false),
+            Err(_) => {
+                return Err(vm.leaves_out("a named property of an array's descriptor is left out"))
+            }
+        };
+        vm.scratch.push(v);
+        vm.make_room(32)?;
+        let d = vm.plain();
+        let v = vm.scratch.pop().unwrap();
+        for (n, x) in [
+            (&b"value"[..], v),
+            (b"writable", TRUE),
+            (b"enumerable", boolean(enumerable)),
+            (b"configurable", boolean(enumerable)),
+        ] {
+            let a = vm.atom(n);
+            vm.add(d, a, 0, x);
+        }
+        return Ok(d);
+    }
     vm.shaped(o, "getOwnPropertyDescriptor")?;
     let atom = key_atom(vm, arg(args, argc, 1))?;
     if is_kind(o, K_FUN) && (atom == vm.name_atom || atom == vm.length_atom) {

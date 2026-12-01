@@ -309,7 +309,10 @@ pub(crate) unsafe fn construct(
         && *ptr(target).add(FUN_BODY) == vm.empty_body as u64
     {
         if vm.own(target, vm.init_atom).is_some() {
-            return Err(vm.leaves_out("fields on a class without a constructor are left out"));
+            // Its fields are defined once the parent has made the record:
+            // the construction runs nested, then each class's fields, the
+            // parent's first.
+            return derived_with_fields(vm, dst, args, argc, ret);
         }
         target = vm.proto_of(target);
     }
@@ -1073,4 +1076,45 @@ pub unsafe fn spread_into(vm: &mut Vm, a: usize, y: usize) -> Run<()> {
         }
     }
     Ok(())
+}
+
+/// Construction through classes with fields and no constructor of their
+/// own: the nearest class with one constructs, then the fields of each
+/// skipped class run on the record, the parent's first.
+unsafe fn derived_with_fields(
+    vm: &mut Vm,
+    dst: *mut V,
+    args: *mut V,
+    argc: usize,
+    ret: *mut u64,
+) -> Run<*mut u64> {
+    let at = vm.scratch.len();
+    let mut target = arg(args, argc, 0);
+    let mut inits = vec![];
+    while is_kind(target, K_FUN)
+        && *ptr(target) & (F_DERIVED << 40) != 0
+        && *ptr(target).add(FUN_BODY) == vm.empty_body as u64
+    {
+        if let Some((init, _, _)) = vm.own(target, vm.init_atom) {
+            inits.push(*init);
+        }
+        target = vm.proto_of(target);
+    }
+    vm.scratch.extend(inits.iter().rev());
+    let n = inits.len();
+    let mut all = vec![target, arg(args, argc, 1)];
+    all.extend((2..argc).map(|i| *args.add(i)));
+    let out = vm.construct_nested(&all).and_then(|o| {
+        vm.scratch.push(o);
+        for k in 0..n {
+            let (f, o) = (vm.scratch[at + k], vm.scratch[at + n]);
+            vm.call(f, o, &[])?;
+        }
+        Ok(vm.scratch[at + n])
+    });
+    vm.scratch.truncate(at);
+    *dst = out?;
+    let after = (*ret.sub(1) >> 32) as u32;
+    vm.block_charge(after);
+    Ok(ret)
 }

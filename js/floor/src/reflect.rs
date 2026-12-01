@@ -187,13 +187,13 @@ pub unsafe fn own_keys(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     vm.make_room(16 + keys.len())?;
     let (mut strings, mut symbols) = (vec![], vec![]);
     for (k, _) in keys {
+        if let Some(s) = vm.symbol_key(k) {
+            symbols.push(s);
+            continue;
+        }
         let v = vm.atom_values[k as usize];
-        if is_str(v) && kind_of(ptr(v)) == K_STR {
-            if vm.bytes(v).first() != Some(&0) {
-                strings.push(v);
-            }
-        } else {
-            symbols.push(v);
+        if is_str(v) && kind_of(ptr(v)) == K_STR && vm.bytes(v).first() != Some(&0) {
+            strings.push(v);
         }
     }
     strings.extend(symbols);
@@ -329,4 +329,201 @@ pub unsafe fn create(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
 /// `Function(...)` and `new Function(...)`: no code is made from text.
 pub unsafe fn function_call(vm: &mut Vm, _: V, _: *mut V, _: usize) -> Run<V> {
     Err(vm.type_error("EvalError: Dynamic code generation is disabled"))
+}
+
+/// `Object.fromEntries(iterable)`: each `[key, value]` defined.
+pub unsafe fn from_entries(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let items = iterate_all(vm, arg(args, argc, 0))?;
+    let at = vm.scratch.len();
+    vm.scratch.extend_from_slice(&items);
+    let made = vm.make_room(16);
+    let o = vm.plain();
+    vm.scratch.push(o);
+    let out = made.and_then(|_| {
+        for i in 0..items.len() {
+            let entry = vm.scratch[at + i];
+            if !is_obj(entry) {
+                return Err(vm.type_error("an entry that is not an object"));
+            }
+            let k = vm.get_elem(entry, int(0))?;
+            vm.scratch.push(k);
+            let v = vm.get_elem(vm.scratch[at + i], int(1));
+            let k = vm.scratch.pop().unwrap();
+            let v = v?;
+            let atom = crate::forms::key_atom(vm, k)?;
+            vm.scratch.push(v);
+            vm.make_room(64)?;
+            let v = vm.scratch.pop().unwrap();
+            let o = vm.scratch[at + items.len()];
+            vm.define(o, atom, 0, v);
+        }
+        Ok(())
+    });
+    let o = vm.scratch[at + items.len()];
+    vm.scratch.truncate(at);
+    out.map(|_| o)
+}
+/// `Object.getOwnPropertySymbols(o)`.
+pub unsafe fn own_symbols(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let o = arg(args, argc, 0);
+    if !is_obj(o) || !matches!(kind_of(ptr(o)), K_OBJ | K_FUN | K_ARR) {
+        return Err(vm.leaves_out("own symbols of a record that is not plain are left out"));
+    }
+    let keys = vm.keys(*ptr(o) as u32);
+    vm.make_room(16 + keys.len())?;
+    let mut out = vec![];
+    for (k, _) in keys {
+        if let Some(s) = vm.symbol_key(k) {
+            out.push(s);
+        }
+    }
+    Ok(vm.array_from(&out))
+}
+
+/// The state a combinator's element functions share: the results, the
+/// count still waiting, the promise answered, and the kind.
+unsafe fn combinator(vm: &mut Vm, args: *mut V, argc: usize, kind: i32) -> Run<V> {
+    let items = iterate_all(vm, arg(args, argc, 0))?;
+    let at = vm.scratch.len();
+    vm.scratch.extend_from_slice(&items);
+    let out = (|| -> Run<V> {
+        vm.make_room(64 + 8 * items.len())?;
+        let p = vm.new_promise();
+        vm.scratch.push(p);
+        let results = vm.array_from(&vec![UNDEF; items.len()]);
+        vm.scratch.push(results);
+        let state = vm.new_slots(4);
+        *ptr(state).add(2) = vm.scratch[at + items.len() + 1];
+        *ptr(state).add(3) = int(items.len() as i32);
+        *ptr(state).add(4) = vm.scratch[at + items.len()];
+        *ptr(state).add(5) = int(kind);
+        vm.scratch.push(state);
+        let base = at + items.len();
+        if items.is_empty() {
+            let (p, results) = (vm.scratch[base], vm.scratch[base + 1]);
+            if kind == 2 {
+                return Ok(p);
+            }
+            vm.resolve_promise(p, results)?;
+            return Ok(vm.scratch[base]);
+        }
+        for i in 0..items.len() {
+            let q = vm.promise_of(vm.scratch[at + i])?;
+            vm.scratch.push(q);
+            vm.make_room(64)?;
+            let mut fns = [UNDEF, UNDEF];
+            for (j, name) in [&b"\0combinatorOk"[..], b"\0combinatorErr"]
+                .into_iter()
+                .enumerate()
+            {
+                let id = crate::native::carried(name);
+                let a = vm.atom(name);
+                let f = vm.native_perm(id, a);
+                let cell = vm.new_slots(2);
+                *ptr(cell).add(2) = vm.scratch[base + 2];
+                *ptr(cell).add(3) = int(i as i32);
+                vm.scratch.push(cell);
+                let shape = vm.root_shape(vm.function_proto, K_BOUND, 0);
+                let b = vm.alloc(5);
+                *b = header(shape, K_BOUND, 0, 0);
+                *b.add(1) = UNDEF;
+                *b.add(2) = f;
+                *b.add(3) = vm.scratch.pop().unwrap();
+                *b.add(4) = UNDEF;
+                fns[j] = obj(b);
+                vm.scratch.push(fns[j]);
+            }
+            let (err, ok) = (vm.scratch.pop().unwrap(), vm.scratch.pop().unwrap());
+            let q = vm.scratch.pop().unwrap();
+            let (ok, err) = match kind {
+                // race: the promise's own resolvers.
+                2 => (UNDEF, UNDEF),
+                _ => (ok, err),
+            };
+            if kind == 2 {
+                vm.react(q, UNDEF, UNDEF, vm.scratch[base], UNDEF)?;
+            } else {
+                vm.react(q, ok, err, UNDEF, UNDEF)?;
+            }
+        }
+        Ok(vm.scratch[base])
+    })();
+    vm.scratch.truncate(at);
+    out
+}
+pub unsafe fn all(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    combinator(vm, args, argc, 0)
+}
+pub unsafe fn all_settled(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    combinator(vm, args, argc, 1)
+}
+pub unsafe fn race(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    combinator(vm, args, argc, 2)
+}
+/// An element settled: `this` is `[state, index]`.
+unsafe fn element(vm: &mut Vm, this: V, args: *mut V, argc: usize, ok: bool) -> Run<V> {
+    let state = *ptr(this).add(2);
+    let index = as_int(*ptr(this).add(3)) as usize;
+    let kind = as_int(*ptr(state).add(5));
+    let v = arg(args, argc, 0);
+    if kind == 0 && !ok {
+        let p = *ptr(state).add(4);
+        vm.settle(p, 2, v)?;
+        return Ok(UNDEF);
+    }
+    let at = vm.scratch.len();
+    vm.scratch.extend_from_slice(&[this, v]);
+    let out = (|| -> Run<()> {
+        let value = if kind == 1 {
+            vm.make_room(32)?;
+            let o = vm.plain();
+            vm.scratch.push(o);
+            let (s, val) = (
+                vm.atom(b"status"),
+                vm.atom(if ok { &b"value"[..] } else { b"reason" }),
+            );
+            let text = vm.intern(if ok { b"fulfilled" } else { b"rejected" });
+            let o = *vm.scratch.last().unwrap();
+            vm.add(o, s, 0, text);
+            vm.add(o, val, 0, vm.scratch[at + 1]);
+            vm.scratch.pop().unwrap()
+        } else {
+            vm.scratch[at + 1]
+        };
+        let state = *ptr(vm.scratch[at]).add(2);
+        let results = *ptr(state).add(2);
+        *ptr(*ptr(results).add(2)).add(2 + index) = value;
+        let left = as_int(*ptr(state).add(3)) - 1;
+        *ptr(state).add(3) = int(left);
+        if left == 0 {
+            let p = *ptr(state).add(4);
+            vm.resolve_promise(p, results)?;
+        }
+        Ok(())
+    })();
+    vm.scratch.truncate(at);
+    out.map(|_| UNDEF)
+}
+pub unsafe fn element_ok(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    element(vm, this, args, argc, true)
+}
+pub unsafe fn element_err(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    element(vm, this, args, argc, false)
+}
+
+impl Vm {
+    /// The symbol an atom names, a well-known one included: those are
+    /// keyed by the floor's own `\0Symbol.` atoms.
+    pub unsafe fn symbol_key(&mut self, k: u32) -> Option<V> {
+        let v = self.atom_values[k as usize];
+        if !is_str(v) {
+            return None;
+        }
+        if kind_of(ptr(v)) == K_SYM {
+            return Some(v);
+        }
+        let name = self.bytes(v).to_vec();
+        let name = name.strip_prefix(b"\0Symbol.")?;
+        self.well_known(name)
+    }
 }
