@@ -4083,7 +4083,10 @@ interface = "sync/transport/src/lib.rs"
 # One exchange of a request's bytes for a reply's, the development carriage, and a
 # sender that keeps one request out on its own thread (LLP 1203.000 §5.10).
 ceiling = 159
-grow = [[61, "A sender that makes one exchange at a time on a thread of its own, gives a second request back, and ends its thread when dropped"]]
+grow = [
+  [61, "A sender that makes one exchange at a time on a thread of its own, gives a second request back, and ends its thread when dropped"],
+  [57, "Header lines held to a token name before the colon, nonblocking writes of at most 64 KiB under one deadline, a request target held to origin form, and a Host without an IPv6 zone"],
+]
 
 [[piece]]
 path = "js/builtins/structured-clone"

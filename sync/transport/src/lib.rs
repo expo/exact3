@@ -17,14 +17,16 @@ pub use sender::Sender;
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpStream},
+    thread,
     time::{Duration, Instant},
 };
 
 const MAX_HEADERS: usize = 8 * 1024;
+const WRITE_CHUNK: usize = 64 * 1024;
 
 /// One exchange with a server: a request's bytes out, the reply's bytes back.
-/// An error means no reply arrived whole. The caller may ask its door for request
-/// bytes again later; nothing here retries.
+/// An error gives the caller no reply bytes and conveys no outcome at the server.
+/// The caller may ask its door for request bytes again later.
 pub trait Exchange {
     type Error;
 
@@ -61,18 +63,21 @@ impl Http {
             max_reply,
         }
     }
+
+    fn request_headers(&self, length: usize) -> String {
+        let host = SocketAddr::new(self.authority.ip(), self.authority.port());
+        format!(
+            "POST {} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n",
+            self.path
+        )
+    }
 }
 
 impl Exchange for Http {
     type Error = io::Error;
 
     fn exchange(&mut self, request: &[u8]) -> io::Result<Vec<u8>> {
-        if !self.path.starts_with('/')
-            || !self
-                .path
-                .bytes()
-                .all(|byte| byte.is_ascii_graphic() && byte != b'#')
-        {
+        if !origin_form(&self.path) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid HTTP path",
@@ -80,23 +85,29 @@ impl Exchange for Http {
         }
 
         let mut socket = TcpStream::connect_timeout(&self.authority, self.connect_timeout)?;
-        let headers = format!(
-            "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            self.path, self.authority, request.len()
-        );
+        let headers = self.request_headers(request.len());
+        socket.set_nonblocking(true)?;
         let write_started = Instant::now();
         for mut bytes in [headers.as_bytes(), request] {
             while !bytes.is_empty() {
-                socket.set_write_timeout(Some(time_left(write_started, self.write_timeout)?))?;
-                match socket.write(bytes) {
+                time_left(write_started, self.write_timeout)?;
+                let chunk = &bytes[..bytes.len().min(WRITE_CHUNK)];
+                match socket.write(chunk) {
                     Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
                     Ok(count) => bytes = &bytes[count..],
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(error) => return Err(socket_error(error)),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        // A blocked peer adds at most a 1 ms pause beyond the limit,
+                        // apart from scheduling and one bounded nonblocking write.
+                        let left = time_left(write_started, self.write_timeout)?;
+                        thread::sleep(left.min(Duration::from_millis(1)));
+                    }
+                    Err(error) => return Err(error),
                 }
             }
         }
         time_left(write_started, self.write_timeout)?;
+        socket.set_nonblocking(false)?;
 
         let mut reader = Reply {
             socket,
@@ -117,6 +128,26 @@ impl Exchange for Http {
         time_left(reader.started, reader.timeout)?;
         Ok(body)
     }
+}
+
+fn origin_form(path: &str) -> bool {
+    let Some(mut bytes) = path.as_bytes().strip_prefix(b"/") else {
+        return false;
+    };
+    while let Some((&byte, tail)) = bytes.split_first() {
+        bytes = match byte {
+            b'%' => match tail {
+                [high, low, rest @ ..] if high.is_ascii_hexdigit() && low.is_ascii_hexdigit() => {
+                    rest
+                }
+                _ => return false,
+            },
+            // The first '?' starts the query, which also allows '/' and '?'.
+            byte if byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?".contains(&byte) => tail,
+            _ => return false,
+        };
+    }
+    true
 }
 
 struct Reply {
@@ -175,6 +206,16 @@ fn reply_length(headers: &[u8]) -> io::Result<usize> {
         let (name, value) = line
             .split_once(':')
             .ok_or_else(|| invalid("unreadable reply header"))?;
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^`_|~".contains(&byte))
+            || value
+                .bytes()
+                .any(|byte| byte.is_ascii_control() && byte != b'\t')
+        {
+            return Err(invalid("unreadable reply header"));
+        }
         if name.eq_ignore_ascii_case("Transfer-Encoding") {
             return Err(invalid("reply uses Transfer-Encoding"));
         }
@@ -195,4 +236,27 @@ fn reply_length(headers: &[u8]) -> io::Result<usize> {
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Ipv6Addr, SocketAddrV6};
+
+    #[test]
+    fn host_omits_the_ipv6_zone() {
+        let scoped = SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 8080, 0, 7));
+        let http = Http::new(
+            scoped,
+            "/",
+            Duration::ZERO,
+            Duration::ZERO,
+            Duration::ZERO,
+            0,
+        );
+        assert_eq!(
+            http.request_headers(0).lines().nth(1),
+            Some("Host: [::1]:8080")
+        );
+    }
 }

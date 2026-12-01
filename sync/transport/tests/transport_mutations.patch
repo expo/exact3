@@ -5,22 +5,22 @@
 diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
 --- a/sync/transport/src/lib.rs
 +++ b/sync/transport/src/lib.rs
-@@ -81,7 +81,7 @@
-             self.path, self.authority, request.len()
-         );
+@@ -88,7 +88,7 @@
+         let headers = self.request_headers(request.len());
+         socket.set_nonblocking(true)?;
          let write_started = Instant::now();
 -        for mut bytes in [headers.as_bytes(), request] {
 +        for mut bytes in [headers.as_bytes(), &request[..request.len().min(4)]] {
              while !bytes.is_empty() {
-                 socket.set_write_timeout(Some(time_left(write_started, self.write_timeout)?))?;
-                 match socket.write(bytes) {
+                 time_left(write_started, self.write_timeout)?;
+                 let chunk = &bytes[..bytes.len().min(WRITE_CHUNK)];
 # END TruncatesOutgoingRequest
 
 # BEGIN AcceptsErrorStatus refuses_status_500
 diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
 --- a/sync/transport/src/lib.rs
 +++ b/sync/transport/src/lib.rs
-@@ -163,7 +163,7 @@
+@@ -198,7 +198,7 @@
          .map_err(|_| invalid("unreadable reply headers"))?;
      let mut lines = headers.split("\r\n");
      let mut status = lines.next().unwrap_or_default().splitn(3, ' ');
@@ -35,7 +35,7 @@ diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
 diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
 --- a/sync/transport/src/lib.rs
 +++ b/sync/transport/src/lib.rs
-@@ -101,9 +101,7 @@
+@@ -116,9 +116,7 @@
          };
          let headers = read_headers(&mut reader)?;
          let length = reply_length(&headers)?;
@@ -52,7 +52,7 @@ diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
 diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
 --- a/sync/transport/src/lib.rs
 +++ b/sync/transport/src/lib.rs
-@@ -107,9 +107,6 @@
+@@ -122,9 +122,6 @@
          let mut body = Vec::new();
          // With a bounded reader, allocation follows the bytes that actually arrive.
          (&mut reader).take(length as u64).read_to_end(&mut body)?;
@@ -68,16 +68,164 @@ diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
 diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
 --- a/sync/transport/src/lib.rs
 +++ b/sync/transport/src/lib.rs
-@@ -16,7 +16,7 @@
+@@ -21,7 +21,7 @@
      time::{Duration, Instant},
  };
 
 -const MAX_HEADERS: usize = 8 * 1024;
 +const MAX_HEADERS: usize = 16 * 1024;
+ const WRITE_CHUNK: usize = 64 * 1024;
 
  /// One exchange with a server: a request's bytes out, the reply's bytes back.
- /// An error means no reply arrived whole. The caller may ask its door for request
 # END AllowsOversizeHeaders
+
+# BEGIN AcceptsCreatedStatus refuses_other_success_statuses
+diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
+--- a/sync/transport/src/lib.rs
++++ b/sync/transport/src/lib.rs
+@@ -198,7 +198,7 @@
+         .map_err(|_| invalid("unreadable reply headers"))?;
+     let mut lines = headers.split("\r\n");
+     let mut status = lines.next().unwrap_or_default().splitn(3, ' ');
+-    if !matches!(status.next(), Some("HTTP/1.1" | "HTTP/1.0")) || status.next() != Some("200") {
++    if !matches!(status.next(), Some("HTTP/1.1" | "HTTP/1.0")) || !matches!(status.next(), Some("200" | "201")) {
+         return Err(invalid("expected HTTP status 200"));
+     }
+     let mut length = None;
+# END AcceptsCreatedStatus
+
+# BEGIN NarrowsReplyLength returns_seventy_thousand_reply_bytes
+diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
+--- a/sync/transport/src/lib.rs
++++ b/sync/transport/src/lib.rs
+@@ -119,6 +119,7 @@
+         if length > self.max_reply {
+             return Err(invalid("reply Content-Length exceeds the caller's limit"));
+         }
++        let length = usize::from(length as u16);
+         let mut body = Vec::new();
+         // With a bounded reader, allocation follows the bytes that actually arrive.
+         (&mut reader).take(length as u64).read_to_end(&mut body)?;
+# END NarrowsReplyLength
+
+# BEGIN RoundsDownOddRequest sends_odd_requests_whole
+diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
+--- a/sync/transport/src/lib.rs
++++ b/sync/transport/src/lib.rs
+@@ -77,6 +77,7 @@
+     type Error = io::Error;
+
+     fn exchange(&mut self, request: &[u8]) -> io::Result<Vec<u8>> {
++        let request = &request[..request.len() / 2 * 2];
+         if !origin_form(&self.path) {
+             return Err(io::Error::new(
+                 io::ErrorKind::InvalidInput,
+# END RoundsDownOddRequest
+
+# BEGIN StripsTrailingLineFeed preserves_reply_line_endings
+diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
+--- a/sync/transport/src/lib.rs
++++ b/sync/transport/src/lib.rs
+@@ -126,6 +126,9 @@
+             return Err(io::ErrorKind::UnexpectedEof.into());
+         }
+         time_left(reader.started, reader.timeout)?;
++        if body.last() == Some(&b'\n') {
++            body.pop();
++        }
+         Ok(body)
+     }
+ }
+# END StripsTrailingLineFeed
+
+# BEGIN AcceptsInvalidHeaderNames refuses_malformed_header_lines
+diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
+--- a/sync/transport/src/lib.rs
++++ b/sync/transport/src/lib.rs
+@@ -206,16 +206,6 @@
+         let (name, value) = line
+             .split_once(':')
+             .ok_or_else(|| invalid("unreadable reply header"))?;
+-        if name.is_empty()
+-            || !name
+-                .bytes()
+-                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^`_|~".contains(&byte))
+-            || value
+-                .bytes()
+-                .any(|byte| byte.is_ascii_control() && byte != b'\t')
+-        {
+-            return Err(invalid("unreadable reply header"));
+-        }
+         if name.eq_ignore_ascii_case("Transfer-Encoding") {
+             return Err(invalid("reply uses Transfer-Encoding"));
+         }
+# END AcceptsInvalidHeaderNames
+
+# BEGIN LetsWritesOutliveTheirBudget times_out_writing_to_a_slow_reader
+diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
+--- a/sync/transport/src/lib.rs
++++ b/sync/transport/src/lib.rs
+@@ -38,7 +38,7 @@
+     authority: SocketAddr,
+     path: String,
+     connect_timeout: Duration,
+-    write_timeout: Duration,
++    _write_timeout: Duration,
+     read_timeout: Duration,
+     max_reply: usize,
+ }
+@@ -58,7 +58,7 @@
+             authority,
+             path: path.into(),
+             connect_timeout,
+-            write_timeout,
++            _write_timeout: write_timeout,
+             read_timeout,
+             max_reply,
+         }
+@@ -87,10 +87,8 @@
+         let mut socket = TcpStream::connect_timeout(&self.authority, self.connect_timeout)?;
+         let headers = self.request_headers(request.len());
+         socket.set_nonblocking(true)?;
+-        let write_started = Instant::now();
+         for mut bytes in [headers.as_bytes(), request] {
+             while !bytes.is_empty() {
+-                time_left(write_started, self.write_timeout)?;
+                 let chunk = &bytes[..bytes.len().min(WRITE_CHUNK)];
+                 match socket.write(chunk) {
+                     Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+@@ -99,14 +97,12 @@
+                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                         // A blocked peer adds at most a 1 ms pause beyond the limit,
+                         // apart from scheduling and one bounded nonblocking write.
+-                        let left = time_left(write_started, self.write_timeout)?;
+-                        thread::sleep(left.min(Duration::from_millis(1)));
++                        thread::sleep(Duration::from_millis(1));
+                     }
+                     Err(error) => return Err(error),
+                 }
+             }
+         }
+-        time_left(write_started, self.write_timeout)?;
+         socket.set_nonblocking(false)?;
+
+         let mut reader = Reply {
+# END LetsWritesOutliveTheirBudget
+
+# BEGIN ReadsWithTheWriteBudget refuses_silent_server
+diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
+--- a/sync/transport/src/lib.rs
++++ b/sync/transport/src/lib.rs
+@@ -112,7 +112,7 @@
+         let mut reader = Reply {
+             socket,
+             started: Instant::now(),
+-            timeout: self.read_timeout,
++            timeout: self.write_timeout,
+         };
+         let headers = read_headers(&mut reader)?;
+         let length = reply_length(&headers)?;
+# END ReadsWithTheWriteBudget
 
 # Run cargo test --offline --locked -p exact-sync-transport --test sender <test> -- --exact.
 
