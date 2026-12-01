@@ -72,11 +72,11 @@ pub unsafe fn symbol_for(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V>
     let text = vm.to_text(arg(args, argc, 0))?;
     let key = vm.intern(&text);
     let atom = vm.atom_of(key);
-    if let Some(&Some(v)) = vm.members.get(&(u32::MAX - 2, atom)) {
+    if let Some(&Some(v)) = vm.members.get(&(crate::native::REGISTRY, atom)) {
         return Ok(v);
     }
     let s = vm.perm_symbol(key);
-    vm.members.insert((u32::MAX - 2, atom), Some(s));
+    vm.members.insert((crate::native::REGISTRY, atom), Some(s));
     Ok(s)
 }
 
@@ -537,6 +537,10 @@ impl Vm {
                 }
                 return Some(match &name[1..] {
                     b"Map" => b"map",
+                    b"Number" => b"number",
+                    b"Boolean" => b"boolean",
+                    b"BigInt" => b"bigint",
+                    b"Symbol" => b"symbol",
                     b"Set" => b"set",
                     b"WeakMap" => b"weakMap",
                     b"WeakSet" => b"weakSet",

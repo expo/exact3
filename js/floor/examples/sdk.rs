@@ -170,18 +170,28 @@ fn main() {
             let mut vm = Vm::new(2 * (64 << 17));
             config.install(&mut vm);
             vm.load(&artifact, config.options());
-            vm.fuel = 32_000_000;
+            vm.fuel = std::env::var("SDK_FUEL").ok().and_then(|f| f.parse().ok()).unwrap_or(32_000_000);
             match vm.run_export("ready", &[]) {
                 Err(e) => {
                     if std::env::var_os("SDK_SITE").is_some() {
                         let (f, i, _) = vm.stop_site();
                         let code = exact_js_floor::decode::decode(&artifact.functions[f as usize]);
-                        for inst in code.iter().skip((i as usize).saturating_sub(6)).take(8) {
+                        for inst in code.iter().skip((i as usize).saturating_sub(12)).take(16) {
                             eprintln!("{name} fn {f} {:?} {:?}", inst.op, inst.args);
+                        }
+                        for inst in code.iter().skip((i as usize).saturating_sub(12)).take(16) {
+                            for &x in &inst.args[..inst.op.operands().len()] {
+                                if let Some(k) = artifact.constants.get(x as usize) {
+                                    eprintln!("  arg {x}: {k:?}");
+                                }
+                            }
                         }
                         for k in &artifact.constants[..artifact.constants.len().min(0)] {
                             eprintln!("{k:?}");
                         }
+                    }
+                    if std::env::var_os("SDK_FUEL").is_some() {
+                        eprintln!("stop {:?}", vm.stop_site());
                     }
                     format!("ready\t{:?}: {} {}", e.0, e.1, message(&mut vm))
                 }

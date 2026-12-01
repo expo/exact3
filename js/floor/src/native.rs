@@ -9,6 +9,14 @@ use std::collections::HashMap;
 type Run<T> = Result<T, V>;
 
 pub const N_UNSUPPORTED: usize = 0;
+/// The keys of the realm's member table that are not a group's: the
+/// well-known symbols, the error constructors, the symbol registry, each
+/// built-in global by name and the getters of built-in accessors.
+pub const WELL_KNOWN: u32 = u32::MAX;
+pub const ERRORS: u32 = u32::MAX - 1;
+pub const REGISTRY: u32 = u32::MAX - 2;
+pub const GLOBALS: u32 = u32::MAX - 3;
+pub const GETTERS: u32 = u32::MAX - 4;
 pub const N_ARRAY_PUSH: usize = 1;
 pub const N_CONSTRUCT: usize = 2;
 pub const N_CLASS_DEFINITION: usize = 3;
@@ -772,6 +780,7 @@ impl Vm {
             peak_words: 0,
             vm_names: None,
             walked: 0,
+            prim_protos: [UNDEF; 4],
             host: None,
             pending: vec![],
             next_request: 1,
@@ -932,7 +941,7 @@ impl Vm {
         let mut key = b"\0Symbol.".to_vec();
         key.extend_from_slice(name);
         let atom = self.atom(&key);
-        if let Some(&Some(v)) = self.members.get(&(u32::MAX, atom)) {
+        if let Some(&Some(v)) = self.members.get(&(WELL_KNOWN, atom)) {
             return Some(v);
         }
         let description = self.intern(&key[1..]);
@@ -940,7 +949,7 @@ impl Vm {
         self.perm_top = p.add(2);
         *p = header(atom + 1, K_SYM, 0, 0);
         *p.add(1) = description;
-        self.members.insert((u32::MAX, atom), Some(strv(p)));
+        self.members.insert((WELL_KNOWN, atom), Some(strv(p)));
         Some(strv(p))
     }
     pub unsafe fn new_symbol(&mut self, description: V) -> V {
@@ -962,12 +971,12 @@ impl Vm {
         }
         // One record a name, wherever the program names it.
         let atom = self.atom(name);
-        if let Some(&Some(v)) = self.members.get(&(u32::MAX - 2, atom)) {
+        if let Some(&Some(v)) = self.members.get(&(GLOBALS, atom)) {
             return v;
         }
         let id = carried(name);
         let v = self.native_perm(if id != N_UNSUPPORTED { id } else { N_UNSUPPORTED }, atom);
-        self.members.insert((u32::MAX - 2, atom), Some(v));
+        self.members.insert((GLOBALS, atom), Some(v));
         v
     }
     /// Whether an array's iteration is the realm's own: nothing has

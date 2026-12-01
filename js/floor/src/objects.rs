@@ -297,11 +297,11 @@ impl Vm {
     /// The permanent constructor of an error class.
     pub unsafe fn error_ctor(&mut self, name: &[u8]) -> V {
         let atom = self.atom(name);
-        if let Some(&Some(v)) = self.members.get(&(u32::MAX - 1, atom)) {
+        if let Some(&Some(v)) = self.members.get(&(crate::native::ERRORS, atom)) {
             return v;
         }
         let v = self.native_perm(crate::native::N_ERROR, atom);
-        self.members.insert((u32::MAX - 1, atom), Some(v));
+        self.members.insert((crate::native::ERRORS, atom), Some(v));
         v
     }
     /// An error record of class `name` with `message`.
@@ -437,11 +437,11 @@ unsafe fn builtin_accessor(vm: &mut Vm, o: V, atom: u32) -> Option<V> {
     }
     let a = vm.atom(&full);
     // One getter a name, as each read of the descriptor gives the same one.
-    if let Some(&Some(g)) = vm.members.get(&(u32::MAX - 1, a)) {
+    if let Some(&Some(g)) = vm.members.get(&(crate::native::GETTERS, a)) {
         return Some(g);
     }
     let g = vm.native_perm(id, a);
-    vm.members.insert((u32::MAX - 1, a), Some(g));
+    vm.members.insert((crate::native::GETTERS, a), Some(g));
     Some(g)
 }
 

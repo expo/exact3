@@ -47,6 +47,15 @@ impl Vm {
                 b"String" => self.string_proto,
                 n @ (b"Map" | b"Set" | b"WeakMap" | b"WeakSet" | b"Promise" | b"RegExp"
                 | b"Date") => self.collection_proto(n),
+                n @ (b"Number" | b"Boolean" | b"BigInt" | b"Symbol") => {
+                    let p = self.collection_proto(n);
+                    let i = [&b"Number"[..], b"Boolean", b"BigInt", b"Symbol"]
+                        .iter()
+                        .position(|m| *m == n)
+                        .unwrap();
+                    self.prim_protos[i] = p;
+                    p
+                }
                 n if n == b"ArrayBuffer" || crate::typed::type_of(n).is_some() => {
                     self.collection_proto(n)
                 }
@@ -221,7 +230,9 @@ impl Vm {
             let key = self.atom_values[atom as usize];
             if is_str(key) && kind_of(ptr(key)) == K_STR {
                 let name = String::from_utf8_lossy(self.bytes(key)).into_owned();
-                if matches!(name.as_str(), "Reflect" | "Date" | "Proxy" | "BigInt") {
+                if matches!(name.as_str(), "Reflect" | "Date" | "Proxy" | "BigInt")
+                    || crate::typed::type_of(name.as_bytes()).is_some()
+                {
                     return Ok(Some(self.core_global(name.as_bytes())));
                 }
                 if vm_global(&name) {

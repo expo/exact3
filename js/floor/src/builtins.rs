@@ -869,6 +869,17 @@ pub unsafe fn try_set_proto(vm: &mut Vm, o: V, proto: V) -> Run<bool> {
     vm.set_proto(o, proto);
     Ok(true)
 }
+/// `Object.is(x, y)`: SameValue.
+unsafe fn object_is(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let (x, y) = (arg(args, argc, 0), arg(args, argc, 1));
+    if is_num(x) && is_num(y) {
+        let (a, b) = (to_f64(x), to_f64(y));
+        return Ok(boolean(
+            (a.is_nan() && b.is_nan()) || (a == b && a.is_sign_negative() == b.is_sign_negative()),
+        ));
+    }
+    Ok(boolean(vm.strict_eq(x, y)))
+}
 /// `Object.setPrototypeOf(o, proto)`.
 unsafe fn set_prototype_of(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let (o, proto) = (arg(args, argc, 0), arg(args, argc, 1));
@@ -963,6 +974,7 @@ pub const TABLE: &[(Native, &str)] = &[
     (crate::reflect::create, "Object.create"),
     (get_prototype_of, "Object.getPrototypeOf"),
     (set_prototype_of, "Object.setPrototypeOf"),
+    (object_is, "Object.is"),
     (reflect_set_prototype_of, "Reflect.setPrototypeOf"),
     (assign, "Object.assign"),
     (public_field, "\0publicField"),

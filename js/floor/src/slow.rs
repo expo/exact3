@@ -910,6 +910,7 @@ impl Vm {
     /// A named read that fills its site's cache.
     pub unsafe fn get_site(&mut self, pc: *mut u64, recv: V, atom: u32) -> Run<V> {
         self.misses += 1;
+        self.settle_own(recv);
         let was = std::mem::take(&mut self.was);
         if is_obj(recv) {
             let p = ptr(recv);
@@ -995,6 +996,7 @@ impl Vm {
     /// A read at a site of many shapes that the table did not answer.
     pub unsafe fn get_many(&mut self, recv: V, atom: u32) -> Run<V> {
         self.misses += 1;
+        self.settle_own(recv);
         if is_obj(recv) && !(kind_of(ptr(recv)) == K_ARR && atom == self.length_atom) {
             let shape = *ptr(recv) as u32;
             match self.find_charged(recv, atom)? {
@@ -1054,6 +1056,7 @@ impl Vm {
     }
     /// A named store that fills its site's cache.
     pub unsafe fn set_site(&mut self, pc: *mut u64, recv: V, atom: u32, v: V) -> Run<()> {
+        self.settle_own(recv);
         self.misses += 1;
         let was = std::mem::take(&mut self.was);
         if !is_obj(recv) {

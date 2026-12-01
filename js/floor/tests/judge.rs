@@ -111,3 +111,23 @@ fn a_restored_realm_continues_alike() {
         assert_eq!(t.calls, 3);
     }
 }
+
+/// A read site that has seen several shapes reads a fresh function's
+/// `length`: the function's own properties are made before the site
+/// records the shape it answers for, so a later bare function never
+/// matches an entry made for one with properties.
+#[test]
+fn a_site_of_many_shapes_reads_fresh_functions() {
+    let p = Program::new(
+        "function read(x){return x.length}\
+         export function main(){let s=read([1])+read('ab')+read({length:3})+read({a:1,length:4});\
+         for(let i=0;i<50;i++){const f=function(a,b){};s+=read(f)}return s}",
+    );
+    let case = Case {
+        calls: vec![("main", vec![]), ("main", vec![])],
+        boundary: (Boundary::Fork, 0),
+    };
+    let t = judge(&p, &case, None, 100);
+    print("fresh functions", &t);
+    assert!(agrees(&t), "{t:?}");
+}

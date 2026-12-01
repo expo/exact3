@@ -289,6 +289,9 @@ pub struct Vm {
     pub work: std::cell::Cell<u64>,
     pub peak_words: usize,
     pub walked: usize,
+    /// The prototypes of numbers, booleans, BigInts and symbols, made when
+    /// a program first names one.
+    pub prim_protos: [V; 4],
     /// The host of the run in progress, given by its caller.
     pub host: Option<*mut (dyn exact_js_vm_api::Host + 'static)>,
     /// Requests posted and not yet delivered, with the promise each
@@ -633,7 +636,38 @@ impl Vm {
         } else if is_str(v) && kind_of(ptr(v)) == K_STR {
             self.string_proto
         } else {
-            self.object_proto
+            // A number's, boolean's, BigInt's or symbol's prototype, once
+            // the program has named it.
+            let i = if is_num(v) {
+                0
+            } else if v >> 48 == T_BOOL >> 48 {
+                1
+            } else if is_str(v) && kind_of(ptr(v)) == K_BIG {
+                2
+            } else if is_str(v) {
+                3
+            } else {
+                return self.object_proto;
+            };
+            match self.prim_protos[i] {
+                UNDEF => self.object_proto,
+                p => p,
+            }
+        }
+    }
+    /// Makes a function's lazy own properties, so a shape read after this
+    /// is the one its lookups answer from.
+    #[inline]
+    pub unsafe fn settle_own(&mut self, o: V) {
+        if is_obj(o) {
+            let p = ptr(o);
+            if matches!(kind_of(p), K_FUN | K_NATIVE) && *p & (F_OWN << 40) == 0 {
+                if kind_of(p) == K_FUN {
+                    self.function_own(o);
+                } else {
+                    self.native_own(o);
+                }
+            }
         }
     }
     /// An own property's slot and attributes.

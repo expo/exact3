@@ -11,7 +11,7 @@ type Run<T> = Result<T, V>;
 /// The flag of a buffer or a view: never a proxy's.
 pub const F_TYPED: u64 = F_CTOR;
 
-const NAMES: [&[u8]; 9] = [
+const NAMES: [&[u8]; 11] = [
     b"Int8Array",
     b"Uint8Array",
     b"Uint8ClampedArray",
@@ -21,8 +21,45 @@ const NAMES: [&[u8]; 9] = [
     b"Uint32Array",
     b"Float32Array",
     b"Float64Array",
+    b"BigInt64Array",
+    b"BigUint64Array",
 ];
-const WIDTH: [usize; 9] = [1, 1, 1, 2, 2, 4, 4, 4, 8];
+const WIDTH: [usize; 11] = [1, 1, 1, 2, 2, 4, 4, 4, 8, 8, 8];
+/// The kinds whose elements are BigInts.
+pub const BIG_KINDS: usize = 9;
+
+/// A BigInt's low 64 bits, two's complement for a negative one.
+unsafe fn big_bits(vm: &Vm, v: V) -> u64 {
+    let b = vm.bytes(v);
+    let word = |i: usize| -> u64 {
+        b.get(4 + 4 * i..8 + 4 * i)
+            .map_or(0, |w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]) as u64)
+    };
+    let low = word(0) | word(1) << 32;
+    if b[0] == 1 {
+        low.wrapping_neg()
+    } else {
+        low
+    }
+}
+/// The BigInt of a 64-bit element: its sign word, then its limbs.
+unsafe fn big_of(vm: &mut Vm, bits: u64, signed: bool) -> V {
+    let negative = signed && (bits as i64) < 0;
+    let magnitude = if negative { bits.wrapping_neg() } else { bits };
+    let mut bytes = (negative as u32).to_le_bytes().to_vec();
+    if magnitude != 0 {
+        bytes.extend((magnitude as u32).to_le_bytes());
+        if magnitude >> 32 != 0 {
+            bytes.extend(((magnitude >> 32) as u32).to_le_bytes());
+        }
+    }
+    let words = 2 + bytes.len().div_ceil(8);
+    let p = vm.alloc(words);
+    *p = header(0, K_BIG, 0, 0);
+    *p.add(1) = bytes.len() as u64;
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(2) as *mut u8, bytes.len());
+    strv(p)
+}
 
 unsafe fn arg(args: *mut V, argc: usize, i: usize) -> V {
     if i < argc {
@@ -127,6 +164,8 @@ impl Vm {
         let mut b = [0u8; 8];
         std::ptr::copy_nonoverlapping(at, b.as_mut_ptr(), WIDTH[v.kind]);
         match v.kind {
+            9 => big_of(self, u64::from_le_bytes(b), true),
+            10 => big_of(self, u64::from_le_bytes(b), false),
             0 => int(b[0] as i8 as i32),
             1 | 2 => int(b[0] as i32),
             3 => int(i16::from_le_bytes([b[0], b[1]]) as i32),
@@ -138,6 +177,31 @@ impl Vm {
         }
     }
     pub unsafe fn view_set(&mut self, v: View, i: usize, x: V) -> Run<()> {
+        if v.kind >= BIG_KINDS {
+            // ToBigInt: a BigInt, a boolean, or text that parses as one.
+            let x = self.primitive(x, false)?;
+            let big = if crate::bigints::is_big(x) {
+                x
+            } else if x >> 48 == T_BOOL >> 48 {
+                self.big_from_number(if x == TRUE { 1.0 } else { 0.0 })?
+            } else if is_str(x) && kind_of(ptr(x)) == K_STR {
+                let text = self.bytes(x).to_vec();
+                match self.big_parse(&text)? {
+                    Some(b) => b,
+                    None => return Err(self.type_error("SyntaxError: a string that is not a BigInt")),
+                }
+            } else {
+                return Err(self.type_error("a BigInt typed array's element that is not a BigInt"));
+            };
+            if i >= v.length {
+                return Ok(());
+            }
+            let bits = big_bits(self, big);
+            let (base, _) = self.buffer_bytes(v.buffer).unwrap();
+            let at = base.add(v.offset + i * 8);
+            std::ptr::copy_nonoverlapping(bits.to_le_bytes().as_ptr(), at, 8);
+            return Ok(());
+        }
         let n = self.to_number(x)?;
         if i >= v.length {
             return Ok(());
