@@ -26,3 +26,7 @@ exact-js-floor = { path = ".", features = ["work"] }
 exact-js-value = { path = "../value" }
 exact-js-test262 = { path = "../test262" }
 exact-js-platform = { path = "../builtins/platform" }
+
+[[example]]
+name = "wasm"
+crate-type = ["cdylib"]

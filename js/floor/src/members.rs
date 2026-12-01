@@ -89,6 +89,32 @@ impl Vm {
                 return Ok(v);
             }
         }
+        if atom == self.constructor_atom {
+            // A class prototype's constructor is the class.
+            let class: &[u8] = match self.group_name(group).as_slice() {
+                b"object" => b"Object",
+                b"function" => b"Function",
+                b"array" => b"Array",
+                b"string" => b"String",
+                b"number" => b"Number",
+                b"boolean" => b"Boolean",
+                b"bigint" => b"BigInt",
+                b"map" => b"Map",
+                b"set" => b"Set",
+                b"weakMap" => b"WeakMap",
+                b"weakSet" => b"WeakSet",
+                b"promise" => b"Promise",
+                b"date" => b"Date",
+                b"regexp" => b"RegExp",
+                b"arrayBuffer" => b"ArrayBuffer",
+                _ => b"",
+            };
+            if !class.is_empty() {
+                let v = Some(self.core_global(class));
+                self.members.insert((group, atom), v);
+                return Ok(v);
+            }
+        }
         if group & NAMED != 0 && self.group_name(group) == b"asyncGenerator" {
             // An async generator is its own async iterator.
             let symbol = self.well_known(b"asyncIterator").unwrap();

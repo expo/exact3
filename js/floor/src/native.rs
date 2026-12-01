@@ -953,13 +953,15 @@ impl Vm {
         {
             return self.native_values[id];
         }
-        let id = carried(name);
-        if id != N_UNSUPPORTED {
-            let atom = self.atom(name);
-            return self.native_perm(id, atom);
-        }
+        // One record a name, wherever the program names it.
         let atom = self.atom(name);
-        self.native_perm(N_UNSUPPORTED, atom)
+        if let Some(&Some(v)) = self.members.get(&(u32::MAX - 2, atom)) {
+            return v;
+        }
+        let id = carried(name);
+        let v = self.native_perm(if id != N_UNSUPPORTED { id } else { N_UNSUPPORTED }, atom);
+        self.members.insert((u32::MAX - 2, atom), Some(v));
+        v
     }
     /// Whether an array's iteration is the realm's own: nothing has
     /// replaced the method on the array prototype.
