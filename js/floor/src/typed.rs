@@ -643,7 +643,7 @@ unsafe fn plain_species(vm: &mut Vm, this: V, kind: usize) -> Run<V> {
     let c = vm.get(this, vm.constructor_atom);
     let this = vm.scratch.pop().unwrap();
     let c = c?;
-    if c == UNDEF || c == vm.core_global(NAMES[kind]) {
+    if c == UNDEF || vm.is_builtin_named(c, NAMES[kind]) {
         Ok(this)
     } else {
         Err(vm.leaves_out("a typed array's species constructor is left out"))
@@ -866,7 +866,7 @@ pub unsafe fn buffer_slice(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> R
         // The floor makes a plain buffer: a species it would ignore is
         // refused.
         let c = vm.get(vm.scratch[at], vm.constructor_atom)?;
-        if c != UNDEF && c != vm.core_global(b"ArrayBuffer") {
+        if c != UNDEF && !vm.is_builtin_named(c, b"ArrayBuffer") {
             return Err(vm.leaves_out("an array buffer's species constructor is left out"));
         }
         let copy = vm.new_buffer(n)?;

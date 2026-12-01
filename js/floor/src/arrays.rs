@@ -253,7 +253,7 @@ pub(crate) unsafe fn plain_species(vm: &mut Vm, o: V) -> Run<V> {
     let c = vm.get(o, vm.constructor_atom);
     let o = vm.scratch.pop().unwrap();
     let c = c?;
-    if c == UNDEF || c == vm.core_global(b"Array") {
+    if c == UNDEF || vm.is_builtin_named(c, b"Array") {
         Ok(o)
     } else {
         Err(vm.leaves_out("an array's species constructor is left out"))

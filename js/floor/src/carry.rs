@@ -37,6 +37,24 @@ impl Adopt<'_> {
             Carried::Record(i) => self.made[i as usize],
         }
     }
+    /// Whether a carried map or set was a weak one: a method its prototype
+    /// holds is a weak collection's built-in.
+    fn weak(&self, r: &exact_js_vm::carry::CarriedRecord) -> bool {
+        let Carried::Record(p) = r.proto else {
+            return false;
+        };
+        self.c.records[p as usize]
+            .properties
+            .iter()
+            .any(|(_, v, _)| match v {
+                Carried::Record(q) => {
+                    let m = &self.c.records[*q as usize];
+                    matches!(m.kind, CK::Builtin)
+                        && (m.text.starts_with(b"weakMap.") || m.text.starts_with(b"weakSet."))
+                }
+                _ => false,
+            })
+    }
     /// Makes a record, its prototype first, with its slots empty.
     unsafe fn make(&mut self, vm: &mut Vm, i: usize) {
         if self.made[i] != HOLE {
@@ -111,6 +129,11 @@ impl Adopt<'_> {
                 *ptr(m).add(3) = int(0);
                 if matches!(r.kind, CK::Set) {
                     *ptr(m) |= crate::builtins::F_SET << 40;
+                }
+                // js/vm carries a weak collection as a map or a set; its
+                // prototype's methods say which it was.
+                if self.weak(r) {
+                    *ptr(m) |= crate::builtins::F_WEAK << 40;
                 }
                 m
             }

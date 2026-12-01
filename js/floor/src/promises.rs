@@ -365,7 +365,7 @@ unsafe fn promise_receiver(vm: &mut Vm, this: V) -> Run<()> {
     if !is_obj(this) {
         return Err(vm.type_error("Promise.resolve or reject of a receiver that is not an object"));
     }
-    if this != vm.core_global(b"Promise") {
+    if !vm.is_builtin_named(this, b"Promise") {
         return Err(vm.leaves_out("Promise.resolve or reject of another constructor is left out"));
     }
     Ok(())
