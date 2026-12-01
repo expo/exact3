@@ -817,6 +817,41 @@ unsafe fn assign(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     Ok(arg(args, argc, 0))
 }
 
+/// `String(v)`: the text of any value but a symbol, whose text is its
+/// description.
+unsafe fn string_call(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let v = arg(args, argc, 0);
+    if argc == 0 {
+        return Ok(vm.intern(b""));
+    }
+    if is_str(v) && kind_of(ptr(v)) == K_STR {
+        return Ok(v);
+    }
+    if is_str(v) {
+        let description = *ptr(v).add(1);
+        let mut text = b"Symbol(".to_vec();
+        if is_str(description) && kind_of(ptr(description)) == K_STR {
+            text.extend_from_slice(vm.bytes(description));
+        }
+        text.push(b')');
+        vm.make_room(4 + text.len() / 8)?;
+        return Ok(vm.new_string(&text));
+    }
+    let text = vm.to_text(v)?;
+    vm.make_room(4 + text.len() / 8)?;
+    Ok(vm.new_string(&text))
+}
+/// `Number(v)`.
+unsafe fn number_call(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    if argc == 0 {
+        return Ok(int(0));
+    }
+    Ok(num(vm.to_number(arg(args, argc, 0))?))
+}
+/// `Boolean(v)`.
+unsafe fn boolean_call(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    Ok(boolean(vm.truthy(arg(args, argc, 0))))
+}
 pub const TABLE: &[(Native, &str)] = &[
     (create, "Object.create"),
     (get_prototype_of, "Object.getPrototypeOf"),
@@ -883,4 +918,24 @@ pub const TABLE: &[(Native, &str)] = &[
     (is_integer, "Number.isInteger"),
     (is_safe_integer, "Number.isSafeInteger"),
     (keys, "Object.keys"),
+    (crate::objects::define_property, "Object.defineProperty"),
+    (crate::objects::define_properties, "Object.defineProperties"),
+    (
+        crate::objects::own_descriptor,
+        "Object.getOwnPropertyDescriptor",
+    ),
+    (crate::objects::freeze, "Object.freeze"),
+    (crate::objects::seal, "Object.seal"),
+    (
+        crate::objects::prevent_extensions,
+        "Object.preventExtensions",
+    ),
+    (crate::objects::is_frozen, "Object.isFrozen"),
+    (crate::objects::is_sealed, "Object.isSealed"),
+    (crate::objects::is_extensible, "Object.isExtensible"),
+    (crate::objects::own_names, "Object.getOwnPropertyNames"),
+    (crate::objects::accessor, "\0accessor"),
+    (string_call, "String"),
+    (number_call, "Number"),
+    (boolean_call, "Boolean"),
 ];

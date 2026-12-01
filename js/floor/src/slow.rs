@@ -346,9 +346,8 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
         }
         Construct | Suspend | ArgumentCount | LazyArrayLen | EnsureArray | IsForwardingThunk
         | StrConcat | DefineField | PrivateField | PrivateGet | PrivateSet | PrivateHas
-        | ObjectFromSpread | MaterializeIterator | TypedGlobal => {
-            return crate::forms::exec(vm, op, pc, a, b, c, y, z, d)
-        }
+        | ObjectFromSpread | MaterializeIterator | TypedGlobal | RegExpGlobal
+        | NewModuleNamespace => return crate::forms::exec(vm, op, pc, a, b, c, y, z, d),
         _ => return native::rare(vm, op, pc, a, y, z, d),
     })
 }

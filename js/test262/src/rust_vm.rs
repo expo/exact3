@@ -145,6 +145,14 @@ pub struct Unit {
 
 /// The harness and test compiled and verified once, for either interpreter.
 pub fn verified_program(program: &Program<'_>) -> Result<(BytecodeArtifact, VerifiedBytecode), Refused> {
+    verified_program_with_host(program, TEST_HOST)
+}
+
+/// The same, with another engine's host object text in place of this one's.
+pub fn verified_program_with_host(
+    program: &Program<'_>,
+    host: &str,
+) -> Result<(BytecodeArtifact, VerifiedBytecode), Refused> {
         let text = match program.kind {
             Kind::Script { strict: false } => {
                 return Err(Refused::Unsupported {
@@ -174,7 +182,7 @@ pub fn verified_program(program: &Program<'_>) -> Result<(BytecodeArtifact, Veri
         }
         // The host object is in every test realm, however a test spells its
         // access.
-        let host = TEST_HOST;
+        let host = host;
         let prefix = text.len() + host.len();
         let close = if program.kind == Kind::Module {
             "\n"

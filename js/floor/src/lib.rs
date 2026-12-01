@@ -11,6 +11,7 @@ pub mod interp;
 pub mod load;
 pub mod members;
 pub mod native;
+pub mod objects;
 pub mod slow;
 pub mod value;
 

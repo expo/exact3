@@ -228,6 +228,8 @@ pub struct Vm {
     pub scratch: Vec<V>,
     /// Built-in members found by name, or found absent.
     pub members: HashMap<(u32, u32), Option<V>>,
+    /// Each error class's prototype, by its name's atom.
+    pub error_protos: Vec<(u32, V)>,
     pub symbol_registry: Vec<(Vec<u8>, V)>,
     pub block_fuel: bool,
     pub block_fuel_configured: bool,
@@ -651,10 +653,15 @@ impl Vm {
         self.status = Status::LeftOut;
         HOLE
     }
+    /// An error record; a message that begins with an error class's name
+    /// is of that class, any other a `TypeError`.
     pub unsafe fn type_error(&mut self, text: &str) -> V {
         self.raised += 1;
-        let message = format!("TypeError: {text}");
-        self.new_string(message.as_bytes())
+        let (class, message) = match text.split_once(": ") {
+            Some((c, m)) if crate::objects::ERRORS.contains(&c) => (c, m),
+            _ => ("TypeError", text),
+        };
+        self.error_object(class.as_bytes(), message.as_bytes())
     }
     pub unsafe fn truthy(&self, v: V) -> bool {
         if v >> 48 == T_BOOL >> 48 {

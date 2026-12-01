@@ -8,7 +8,7 @@ use exact_js_floor::{
 use exact_js_test262::{
     cli,
     run::{self, End, Files, Run},
-    rust_vm::{verified_program, RustVm},
+    rust_vm::{verified_program_with_host, RustVm},
     suite::Dir,
     Engine, Program,
 };
@@ -39,6 +39,19 @@ unsafe fn outcome(vm: &Vm, result: Result<u64, (Stop, String)>) -> End {
         Err((_, why)) => End::RunRefused("floor".into(), why),
     }
 }
+/// The host object, as the suite's own engine gives it, except that what
+/// detaching a buffer needs is read when a test detaches one: the floor has
+/// no buffers, and a test that never detaches one runs as it does there.
+const HOST: &str = "
+globalThis.$262 = {
+  global: globalThis,
+  detachArrayBuffer(buffer) {
+    const transfer = ArrayBuffer.prototype.transferToFixedLength;
+    const detached = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'detached').get;
+    if (!detached.call(buffer)) transfer.call(buffer, 0);
+  }
+};
+";
 fn record(files: &Dir, path: &str) -> (String, bool) {
     let source = std::fs::read_to_string(files.0.join(path)).unwrap();
     let fixture = |from: &str, spec: &str| files.fixture(from, spec);
@@ -60,7 +73,7 @@ fn record(files: &Dir, path: &str) -> (String, bool) {
                 printed: None,
                 test_start,
             };
-            let (artifact, _) = match verified_program(&p) {
+            let (artifact, _) = match verified_program_with_host(&p, HOST) {
                 Ok(unit) => unit,
                 Err(err) => {
                     r.end = End::Refused(err);

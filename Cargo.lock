@@ -1779,6 +1779,7 @@ dependencies = [
  "exact-js-compile",
  "exact-js-intl",
  "exact-js-normalize",
+ "exact-js-platform",
  "exact-js-regexp",
  "exact-js-syntax",
  "exact-js-test262",

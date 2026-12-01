@@ -659,7 +659,7 @@ pub unsafe fn step<const C: u32>(
                 let w2 = *(*pc).add(2);
                 if h as u32 == (*(*pc).add(1) >> 32) as u32
                     && (w2 >> 32) as u32 == (*vm).epoch
-                    && h & (F_PROTO << 40) == 0
+                    && h & ((F_PROTO | F_NOEXT) << 40) == 0
                 {
                     *p.add(w2 as u32 as usize) = r!(b!());
                     *p = (h & !0xffff_ffff) | *(*pc).add(3);

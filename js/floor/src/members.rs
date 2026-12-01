@@ -37,7 +37,23 @@ impl Vm {
         }
     }
     /// The member `atom` of built-in `group`, made once.
-    unsafe fn member(&mut self, group: u32, atom: u32) -> Run<Option<V>> {
+    unsafe fn member(&mut self, group: u32, atom: u32, lacking: bool) -> Run<Option<V>> {
+        if group & NAMED != 0 && atom == self.prototype_atom {
+            // A constructor's prototype is the realm's own record for it.
+            let proto = match self.group_name(group).as_slice() {
+                b"Object" => self.object_proto,
+                b"Array" => self.array_proto,
+                b"Function" => self.function_proto,
+                b"String" => self.string_proto,
+                n if crate::objects::ERRORS.contains(&String::from_utf8_lossy(n).as_ref()) => {
+                    self.error_proto(n)
+                }
+                _ => UNDEF,
+            };
+            if proto != UNDEF {
+                return Ok(Some(proto));
+            }
+        }
         if let Some(&v) = self.members.get(&(group, atom)) {
             return Ok(v);
         }
@@ -89,6 +105,13 @@ impl Vm {
                 String::from_utf8_lossy(&full)
             );
             return Err(self.leaves_out(&text));
+        } else if lacking {
+            // A member of a global the floor has none of.
+            let text = format!(
+                "the built-in {} is left out",
+                String::from_utf8_lossy(&full)
+            );
+            return Err(self.leaves_out(&text));
         } else {
             None
         };
@@ -113,12 +136,41 @@ impl Vm {
     /// The built-in a read of `atom` on `recv` reaches when no record on
     /// its chain has it.
     pub unsafe fn builtin_member(&mut self, recv: V, atom: u32) -> Run<Option<V>> {
+        // The compiler keeps the global object in global slot 2.
+        if is_obj(recv) && recv == *self.globals.add(2) {
+            let key = self.atom_values[atom as usize];
+            if is_str(key) && kind_of(ptr(key)) == K_STR {
+                let name = String::from_utf8_lossy(self.bytes(key)).into_owned();
+                if vm_global(&name) {
+                    return Err(self.leaves_out(&format!("the global {name} is left out")));
+                }
+            }
+            return Ok(None);
+        }
+        if is_kind(recv, K_OBJ) {
+            let ns = self.atom(b"\0namespace");
+            if let Some((slot, _, _)) = self.own(recv, ns) {
+                // A module namespace: the export's live global.
+                let pairs = ptr(*slot);
+                let n = *pairs.add(1) as usize;
+                for i in (0..n).step_by(2) {
+                    let name = *pairs.add(2 + i);
+                    if is_str(name) && self.atom_of(name) == atom {
+                        let global = to_f64(*pairs.add(3 + i)) as usize;
+                        return Ok(Some(*self.globals.add(global)));
+                    }
+                }
+                return Ok(None);
+            }
+        }
         let mut groups: [(u32, V); 3] = [(u32::MAX, UNDEF); 3];
+        let mut lacking = false;
         let object = (OBJECT, self.object_proto);
         if is_obj(recv) {
             let p = ptr(recv);
             groups = match kind_of(p) {
                 K_NATIVE => {
+                    lacking = as_int(*p.add(2)) as usize == crate::native::N_UNSUPPORTED;
                     let name = *p.add(3);
                     let named = if is_str(name) {
                         self.atom_of(name) | NAMED
@@ -148,7 +200,24 @@ impl Vm {
             if is_obj(holder) && !self.on_chain(recv, holder) {
                 continue;
             }
-            if let Some(v) = self.member(group, atom)? {
+            if group == FUNCTION && (atom == self.name_atom || atom == self.length_atom) {
+                // A function's own name and length.
+                let p = ptr(recv);
+                return Ok(match kind_of(p) {
+                    K_FUN if atom == self.name_atom => {
+                        let n = *p.add(FUN_NAME);
+                        Some(if is_str(n) { n } else { self.intern(b"") })
+                    }
+                    K_FUN => Some(int(as_int(*p.add(FUN_INFO)) >> 1)),
+                    K_NATIVE if atom == self.name_atom => {
+                        let full = self.bytes(*p.add(3)).to_vec();
+                        let last = full.rsplit(|&c| c == b'.').next().unwrap_or(&[]).to_vec();
+                        Some(self.intern(&last))
+                    }
+                    _ => return Err(self.leaves_out("the length of a built-in is left out")),
+                });
+            }
+            if let Some(v) = self.member(group, atom, lacking && group & NAMED != 0)? {
                 if is_obj(holder) && self.own(holder, atom).is_none() {
                     self.make_room(64)?;
                     self.add(holder, atom, A_HIDDEN, v);
@@ -184,4 +253,70 @@ pub unsafe fn math(vm: &mut Vm, name: V, args: *mut V, argc: usize) -> Run<V> {
             Err(vm.leaves_out(&text))
         }
     }
+}
+
+/// Whether `js/vm`'s realm has a global of this name, with every unit.
+fn vm_global(name: &str) -> bool {
+    const OTHERS: &[&str] = &[
+        "Math",
+        "JSON",
+        "Reflect",
+        "Proxy",
+        "Intl",
+        "Atomics",
+        "RegExp",
+        "Function",
+        "Error",
+        "TypeError",
+        "RangeError",
+        "SyntaxError",
+        "ReferenceError",
+        "EvalError",
+        "URIError",
+        "AggregateError",
+        "ArrayBuffer",
+        "SharedArrayBuffer",
+        "DataView",
+        "Int8Array",
+        "Uint8Array",
+        "Uint8ClampedArray",
+        "Int16Array",
+        "Uint16Array",
+        "Int32Array",
+        "Uint32Array",
+        "Float16Array",
+        "Float32Array",
+        "Float64Array",
+        "BigInt64Array",
+        "BigUint64Array",
+        "WeakRef",
+        "FinalizationRegistry",
+        "globalThis",
+        "structuredClone",
+        "queueMicrotask",
+        "console",
+        "TextEncoder",
+        "TextDecoder",
+        "URL",
+        "URLSearchParams",
+        "setTimeout",
+        "clearTimeout",
+        "fetch",
+        "Headers",
+        "Request",
+        "Response",
+        "AbortController",
+        "AbortSignal",
+        "crypto",
+        "DisposableStack",
+        "AsyncDisposableStack",
+        "SuppressedError",
+        "escape",
+        "unescape",
+    ];
+    exact_js_builtins_core::FAMILIES
+        .iter()
+        .any(|f| f.constructor == name)
+        || exact_js_builtins_core::resolve("global", name.as_bytes()).is_some()
+        || OTHERS.contains(&name)
 }

@@ -75,8 +75,18 @@ unsafe fn class_definition(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<
 /// `(owner, key, function, kind, placement)`.
 unsafe fn class_method(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let (owner, key, f) = (arg(args, argc, 0), arg(args, argc, 1), arg(args, argc, 2));
-    if arg(args, argc, 3) != int(0) || arg(args, argc, 4) != int(0) {
-        return Err(vm.leaves_out("accessors and private members of a class are left out"));
+    if arg(args, argc, 4) != int(0) {
+        return Err(vm.leaves_out("private methods and accessors of a class are left out"));
+    }
+    let kind = arg(args, argc, 3);
+    if kind != int(0) {
+        let atom = crate::forms::key_atom(vm, key)?;
+        let at = vm.scratch.len();
+        vm.scratch.extend_from_slice(&[owner, f]);
+        let out = vm.define_accessor(at, atom, at + 1, kind == int(1), false);
+        let f = vm.scratch[at + 1];
+        vm.scratch.truncate(at);
+        return out.map(|_| f);
     }
     let atom = vm.atom_of(key);
     vm.define(owner, atom, A_HIDDEN, f);
@@ -94,6 +104,25 @@ unsafe fn define_global(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> 
 /// take the realm's generator prototype unless it has one of its own.
 unsafe fn generator_function(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     Ok(arg(args, argc, 0))
+}
+
+/// `(closure, name, length, source, constructable)`: the closure takes its
+/// name, length and whether it constructs, as `NewFunction` gives them.
+unsafe fn function_helper(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let f = arg(args, argc, 0);
+    if is_kind(f, K_FUN) {
+        let p = ptr(f);
+        let length = to_f64(arg(args, argc, 2)) as i32;
+        let constructs = arg(args, argc, 4) == TRUE;
+        *p.add(FUN_NAME) = arg(args, argc, 1);
+        *p.add(FUN_INFO) = int(2 * length + i32::from(constructs));
+        if constructs {
+            *p |= F_CTOR << 40;
+        } else {
+            *p &= !(F_CTOR << 40);
+        }
+    }
+    Ok(f)
 }
 
 const NATIVES: &[(Native, &str)] = &[
@@ -121,10 +150,14 @@ const NATIVES: &[(Native, &str)] = &[
     (derived_result, "\0derivedResult"),
     (initialize_instance, "\0initializeInstance"),
     (unsupported, "\0math"),
+    (function_helper, "\0function"),
+    // An async function is made as any function; its body's first
+    // instruction, `\0asyncStart`, is where the floor refuses it.
+    (generator_function, "\0asyncFunction"),
 ];
 pub const NATIVES_LEN: usize = NATIVES.len();
 /// A `Math` function the core built-ins compute.
-pub const N_MATH: usize = NATIVES.len() - 1;
+pub const N_MATH: usize = NATIVES.len() - 3;
 
 /// The built-in a carried record of this name takes.
 pub fn carried(name: &[u8]) -> usize {
@@ -435,8 +468,8 @@ pub unsafe fn rare(
     vm.make_room(64)?;
     match op {
         ErrorConstructor => {
-            let v = vm.native_object(N_ERROR, y as u32);
-            r!(a) = v;
+            let name = vm.bytes(vm.atom_values[y]).to_vec();
+            r!(a) = vm.error_ctor(&name);
         }
         NewClass => {
             // An error class: the constructor's record with a prototype
@@ -445,16 +478,13 @@ pub unsafe fn rare(
             if !is_kind(ctor, K_NATIVE) {
                 return Err(vm.leaves_out("a class made by NewClass is left out"));
             }
-            let above = if is_obj(base) {
-                vm.get(base, vm.prototype_atom)?
-            } else {
-                vm.object_proto
-            };
-            let shape = vm.root_shape(above, K_OBJ, 4);
-            let prototype = vm.new_object(shape);
-            let ctor = r!(y);
-            vm.define(ctor, vm.prototype_atom, A_HIDDEN, prototype);
-            r!(a) = ctor;
+            // The class is the permanent constructor; its prototype is the
+            // realm's for the name, under `Error.prototype`.
+            let _ = base;
+            let name = vm.bytes(*ptr(ctor).add(3)).to_vec();
+            vm.make_room(64)?;
+            vm.error_proto(&name);
+            r!(a) = vm.error_ctor(&name);
         }
         NewInstance => {
             let proto = vm.get(r!(y), vm.prototype_atom)?;
@@ -595,6 +625,7 @@ impl Vm {
             refused: false,
             left_out: String::new(),
             members: HashMap::new(),
+            error_protos: vec![],
             raised: 0,
             budget_words: arena_words / 2 - crate::gc::SLACK,
             gc_mode: 0,

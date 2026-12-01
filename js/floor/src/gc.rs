@@ -130,6 +130,9 @@ pub unsafe fn collect(vm: &mut Vm) {
     ] {
         c.slot(s);
     }
+    for i in 0..vm.error_protos.len() {
+        c.slot(&mut vm.error_protos[i].1);
+    }
     for i in 0..vm.shapes.len() {
         vm.shapes[i].proto = c.copy(vm.shapes[i].proto);
     }
@@ -338,6 +341,16 @@ impl Vm {
         f.array_proto = fix(self.array_proto);
         f.string_proto = fix(self.string_proto);
         f.generator_proto = fix(self.generator_proto);
+        f.error_protos = self
+            .error_protos
+            .iter()
+            .map(|&(a, v)| (a, fix(v)))
+            .collect();
+        f.members = self
+            .members
+            .iter()
+            .map(|(&k, &v)| (k, v.map(fix)))
+            .collect();
         f.array_shape = self.array_shape;
         // The symbols instructions know by name may be a carried realm's.
         f.iterator_atom = self.iterator_atom;

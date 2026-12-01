@@ -101,7 +101,7 @@ fn words(op: Op) -> usize {
         | CheckFuel | PushTry | PopTry | LoadClosure | Increment | Decrement | IsObject
         | ToNumeric | ToNumber | BitNot | ArgumentCount | LazyArrayLen | EnsureArray
         | IsForwardingThunk | StrConcat | DefineField | PrivateField | PrivateGet | PrivateSet
-        | PrivateHas => 1,
+        | PrivateHas | RegExpGlobal => 1,
         GetProp | SetProp | CallConstructor => 4,
         LoadConst | JumpIfFalse | JumpIfTrue | CheckBinding | NewObject | Call | CallMethod
         | CallExport | NewClosure | CoreGlobal | Construct | Suspend | TypedGlobal => 2,

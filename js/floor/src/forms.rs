@@ -216,6 +216,28 @@ pub unsafe fn exec(
             r!(a) = *pc.add(1);
             pc.add(2)
         }
+        NewModuleNamespace => {
+            // A record with no prototype whose one hidden field lists the
+            // exports' names and global slots; a read of an export misses
+            // and is answered from the slot, so the binding stays live.
+            let count = z;
+            vm.make_room(16 + count)?;
+            let pairs = vm.new_slots(count);
+            std::ptr::copy_nonoverlapping(vm.regs.add(y), ptr(pairs).add(2), count);
+            vm.scratch.push(pairs);
+            let shape = vm.root_shape(NULL, K_OBJ, 1);
+            let o = vm.new_object(shape);
+            let pairs = vm.scratch.pop().unwrap();
+            let atom = vm.atom(b"\0namespace");
+            vm.add(o, atom, A_HIDDEN, pairs);
+            *vm.regs.add(a) = o;
+            pc.add(3)
+        }
+        RegExpGlobal => {
+            // The constructor, refused where it is used.
+            r!(a) = vm.core_global(b"RegExp");
+            pc.add(1)
+        }
         _ => {
             let text = format!("the instruction {op:?} is left out");
             return Err(vm.leaves_out(&text));
