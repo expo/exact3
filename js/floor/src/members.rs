@@ -171,11 +171,6 @@ impl Vm {
         full.push(b'.');
         full.extend_from_slice(&name);
         let group_text = String::from_utf8_lossy(&group_name).into_owned();
-        if full == b"string.normalize" {
-            // js/vm has it (its census does not list it); its provider's
-            // interface is bound to js/vm's realm.
-            return Err(self.leaves_out("the built-in string.normalize is left out"));
-        }
         let mut id = crate::native::carried(&full);
         if id == crate::native::N_UNSUPPORTED && group == GENERATOR {
             // A generator inherits %IteratorPrototype%'s methods.

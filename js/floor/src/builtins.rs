@@ -1080,6 +1080,26 @@ unsafe fn set_prototype_of(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<
     }
     Ok(o)
 }
+/// `String.prototype.normalize(form)`: ASCII text is its own form under
+/// every form; other text is left out, as the normalizer's interface is
+/// bound to js/vm's realm.
+unsafe fn normalize(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    let text = vm.to_text(this)?;
+    let form = arg(args, argc, 0);
+    if form != UNDEF {
+        vm.scratch.push(this);
+        let f = vm.to_text(form);
+        vm.scratch.pop();
+        if !matches!(f?.as_slice(), b"NFC" | b"NFD" | b"NFKC" | b"NFKD") {
+            return Err(vm.type_error("RangeError: an unknown normalization form"));
+        }
+    }
+    if !text.is_ascii() {
+        return Err(vm.leaves_out("normalizing text that is not ASCII is left out"));
+    }
+    vm.make_room(4 + text.len() / 8)?;
+    Ok(vm.new_string(&text))
+}
 /// `Symbol.prototype.valueOf`: the symbol, or the one its wrapper holds.
 unsafe fn symbol_value_of(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
     let v = vm.unwrapped(this);
@@ -1498,6 +1518,7 @@ pub const TABLE: &[(Native, &str)] = &[
     (crate::objects::define_property, "Object.defineProperty"),
     (crate::objects::error_to_string, "error.toString"),
     (symbol_value_of, "symbol.valueOf"),
+    (normalize, "string.normalize"),
     (crate::iterhelp::map, "iterator.map"),
     (crate::iterhelp::filter, "iterator.filter"),
     (crate::iterhelp::take, "iterator.take"),

@@ -514,8 +514,15 @@ pub unsafe fn native_length(vm: &mut Vm, f: V) -> Option<i32> {
         }
         "iterator.map" | "iterator.filter" | "iterator.take" | "iterator.drop"
         | "iterator.flatMap" | "iterator.reduce" | "iterator.forEach" | "iterator.some"
-        | "iterator.every" | "iterator.find" | "Iterator.from" | "error.toString" => {
-            return Some(if full == "error.toString" { 0 } else { 1 })
+        | "iterator.every" | "iterator.find" | "Iterator.from" | "error.toString"
+        | "string.normalize" => {
+            return Some(
+                if matches!(full.as_str(), "error.toString" | "string.normalize") {
+                    0
+                } else {
+                    1
+                },
+            )
         }
         _ => {}
     }
