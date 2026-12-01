@@ -1,0 +1,10 @@
+# test: --test scenarios recording_replays_every_kill_across_rounds
+# test: --test bots on_target_bot_with_an_empty_rifle_holds_fire
+--- a/game/fixtures/arena-shooter/src/bots.rs
++++ b/game/fixtures/arena-shooter/src/bots.rs
+@@ -151,4 +151,3 @@
+         && dp.abs() < 0.08
+-        && b.plan != Plan::Cover
+-        && (weapon == Weapon::Knife || me.c.ammo() > 0);
++        && b.plan != Plan::Cover;
+     i.switch = if distance < 3.2 {

@@ -1,5 +1,7 @@
 #[path = "support/add_collisions.rs"]
 mod add_collisions;
+#[path = "support/packet_reader.rs"]
+mod packet_reader;
 mod support;
 
 use exact_sync_api::{CallError, Limits, NotInstalled, NotKept, NotSaved, Poll, Write};
@@ -172,6 +174,34 @@ fn add_saves_and_returns_the_key_given() {
             &[(key.to_vec(), row(b"title", b""))].into()
         );
     }
+}
+
+#[test]
+fn add_preserves_every_key_byte_for_later_writes() {
+    let key = b"A\0\xc3\xa9Z";
+    let mut store = Store::new(LIMITS);
+    let op = operation(0, key, Some(b"first"));
+    assert_eq!(
+        store.owner.act(&add_with_key(key, b"first"), &[]),
+        Ok((handle(1), Some(key.to_vec())))
+    );
+    assert_eq!(store.image().stored.pending[&1], op, "saved operation");
+    assert_eq!(
+        store.owner.request().unwrap(),
+        request(0, 0, 1, chain(&[&op]), &[&op])
+    );
+    assert_eq!(
+        store.owner.window().unwrap(),
+        [view(key, b"first", b"", true)]
+    );
+
+    store.save(replace(key, b"second"));
+    assert_eq!(
+        store.owner.window().unwrap(),
+        [view(key, b"second", b"", true)]
+    );
+    store.save(remove(key));
+    assert!(store.owner.window().unwrap().is_empty());
 }
 
 #[test]
@@ -645,6 +675,64 @@ fn fold_uses_pending_number_order_and_marks_only_byte_differences() {
 }
 
 #[test]
+fn fold_adds_a_key_removed_earlier_in_the_pending_run() {
+    let key = b"k";
+    for (title, pending) in [(b"B", true), (b"A", false)] {
+        let mut store = Store::new(LIMITS);
+        let first = operation(0, key, Some(b"A"));
+        store.save(add_with_key(key, b"A"));
+        store.install(
+            &Response {
+                images: &[(key, Some((b"A", b"")))],
+                outcomes: &[(1, None)],
+                ..Response::at(1, &[&first])
+            }
+            .packet(),
+            false,
+        );
+        assert_eq!(store.owner.window().unwrap(), [view(key, b"A", b"", false)]);
+
+        let removed = store.save(remove(key));
+        // The unmarked confirmed row is gone from the view and has no mark.
+        assert!(store.owner.window().unwrap().is_empty());
+        assert_eq!(store.owner.poll(removed), Ok(Poll::Pending));
+        let added = store.save(add_with_key(key, title));
+        // The row returns marked only if its bytes differ from the confirmed row.
+        assert_eq!(
+            store.owner.window().unwrap(),
+            [view(key, title, b"", pending)],
+            "folded row after the add"
+        );
+        assert_eq!(store.owner.poll(added), Ok(Poll::Pending));
+
+        let remove_op = operation(2, key, None);
+        let add_op = operation(0, key, Some(title));
+        let digest = chain(&[&first, &remove_op, &add_op]);
+        assert_eq!(
+            store.owner.request().unwrap(),
+            request(1, 1, 2, digest, &[&remove_op, &add_op])
+        );
+        store.install(
+            &Response {
+                base: 1,
+                acknowledged: 1,
+                images: &[(key, Some((title, b"")))],
+                outcomes: &[(2, None), (3, None)],
+                ..Response::at(2, &[&first, &remove_op, &add_op])
+            }
+            .packet(),
+            false,
+        );
+        // Both writes settled, so the row now matches the installed image.
+        assert_eq!(
+            store.owner.window().unwrap(),
+            [view(key, title, b"", false)]
+        );
+        assert!(store.writes().is_empty());
+    }
+}
+
+#[test]
 fn install_uses_the_first_matching_row_of_the_table() {
     use NotInstalled::*;
 
@@ -851,106 +939,6 @@ fn install_uses_the_first_matching_row_of_the_table() {
     assert_eq!(
         store.owner.install(&advances.packet()),
         Err(CallError::Refused(NothingNew))
-    );
-}
-
-#[test]
-fn packet_reader_requires_complete_bounded_ordered_fields() {
-    let mut store = Store::new(LIMITS);
-    let op = operation(2, b"a", None);
-    store.save(remove(b"a"));
-    let response = Response {
-        images: &[(b"b", Some((b"title", b"body")))],
-        outcomes: &[(1, Some(2))],
-        ..Response::at(2, &[&op])
-    };
-    let good = response.packet();
-    let mut rejects = |bytes: &[u8]| {
-        assert_eq!(
-            store.owner.install(bytes),
-            Err(CallError::Refused(NotInstalled::NotAReply))
-        );
-    };
-
-    for end in 0..good.len() {
-        rejects(&good[..end]);
-    }
-    for malformed in [&[1][..], &[3][..], &[3, 0], &[3, 6], &[3, 1, 0], &[4]] {
-        rejects(malformed);
-    }
-    let mut extra = good.clone();
-    extra.push(17);
-    rejects(&extra);
-    for (index, value) in [
-        (90, 255),  // image count
-        (92, 255),  // key length
-        (94, 255),  // key UTF-8
-        (95, 2),    // image presence
-        (97, 65),   // title length
-        (98, 255),  // title UTF-8
-        (103, 2),   // body length high byte
-        (105, 255), // body UTF-8
-        (109, 255), // outcome count
-    ] {
-        let mut malformed = good.clone();
-        malformed[index] = value;
-        rejects(&malformed);
-    }
-    for verdict in [0, 3] {
-        let mut malformed = Response {
-            outcomes: &[(1, None)],
-            ..response
-        }
-        .packet();
-        *malformed.last_mut().unwrap() = verdict;
-        rejects(&malformed);
-    }
-    let oversized_key = [b'k'; 129];
-    let oversized_title = [b't'; 65];
-    let oversized_body = [b'b'; 257];
-    for images in [
-        &[(b"".as_slice(), None)][..],
-        &[(oversized_key.as_slice(), None)],
-        &[(b"z".as_slice(), None), (b"a".as_slice(), None)],
-        &[(b"a".as_slice(), None), (b"a".as_slice(), None)],
-        &[
-            (b"a".as_slice(), None),
-            (b"b".as_slice(), None),
-            (b"c".as_slice(), None),
-        ],
-        &[(
-            b"a".as_slice(),
-            Some((oversized_title.as_slice(), b"".as_slice())),
-        )],
-        &[(
-            b"a".as_slice(),
-            Some((b"".as_slice(), oversized_body.as_slice())),
-        )],
-    ] {
-        rejects(&Response { images, ..response }.packet());
-    }
-    let too_many: Vec<_> = (0..=u64::from(LIMITS.kept))
-        .map(|number| (number, None))
-        .collect();
-    for outcomes in [
-        &[(1, None), (0, None)][..],
-        &[(1, None), (1, None)],
-        &too_many,
-    ] {
-        rejects(
-            &Response {
-                outcomes,
-                ..response
-            }
-            .packet(),
-        );
-    }
-    assert_eq!(store.owner.poll(handle(1)), Ok(Poll::Pending));
-    store.install(&good, true);
-    assert_eq!(store.owner.poll(handle(1)), Ok(Poll::Refused(2)));
-    assert_eq!(
-        store.owner.window().unwrap(),
-        [view(b"b", b"title", b"body", false)]
     );
 }
 

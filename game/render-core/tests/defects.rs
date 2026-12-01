@@ -166,7 +166,7 @@ fn a_sync_that_missed_a_present_is_refused_before_it_changes_anything() {
     let mut renderer = renderer(None);
     direct(&mut sim, 0, |a| (a.step, a.until) = (Vec3::X, u64::MAX));
     advance(&mut renderer, &mut sim, &mut [&mut view], 1);
-    let before = (renderer.counters(), renderer.report(&sim, &view, 0.5));
+    let before = renderer.counters();
     // Two presents, and the renderer reads neither until both have run.
     sim.advance(2, &Settings::default());
     let refusal = catch_unwind(AssertUnwindSafe(|| renderer.sync(&sim, &[&view])));
@@ -176,7 +176,7 @@ fn a_sync_that_missed_a_present_is_refused_before_it_changes_anything() {
         why.contains("`Renderer::advance`"),
         "the refusal names no fix: {why:?}"
     );
-    assert_eq!(renderer.counters(), before.0, "the refused sync did work");
+    assert_eq!(renderer.counters(), before, "the refused sync did work");
 }
 
 // The tick after a restore is interpolated.

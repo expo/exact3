@@ -1,0 +1,18 @@
+[package]
+name = "exact-game-arena-shooter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-input.workspace = true
+exact-game-physics-3d.workspace = true
+
+[dev-dependencies]
+exact-game-scenario.workspace = true
+exact-game-replay.workspace = true
+
+[[example]]
+name = "arena_pins_wasm"
+crate-type = ["cdylib"]

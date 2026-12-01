@@ -78,6 +78,27 @@ impl Registrar<'_> {
     }
 }
 
+/// The last two uploaded endpoints and their admitted poses for one frame reader.
+#[derive(Default)]
+pub struct FramePosePair {
+    ends: [Option<([u8; crate::poses::POSE_BYTES], Pose)>; 2],
+}
+
+impl FramePosePair {
+    fn read(&mut self, poses: &Poses, before: Pose, now: Pose) -> (Pose, Pose) {
+        let read = |pose, bits| {
+            let found = self.ends.iter().flatten().find(|end| end.0 == bits);
+            found.map_or_else(|| poses.admit(pose), |end| end.1)
+        };
+        let a = crate::poses::encode(&before);
+        let b = crate::poses::encode(&now);
+        let before = read(before, a);
+        let now = if a == b { before } else { read(now, b) };
+        self.ends = [Some((a, before)), Some((b, now))];
+        (before, now)
+    }
+}
+
 /// A producer's view-local writes and reads of its own records' pose generations.
 /// Records made with `Draw::told_pose` subscribe their owner without drawing it.
 pub struct FrameData<'a> {
@@ -89,6 +110,8 @@ pub struct FrameData<'a> {
     fresh: bool,
     moving: bool,
     now_only: bool,
+    #[cfg(debug_assertions)]
+    raw: bool,
 }
 impl FrameData<'_> {
     /// Record count for development excess-work seeds.
@@ -101,13 +124,30 @@ impl FrameData<'_> {
     pub fn fresh(&self) -> bool {
         self.fresh
     }
-    /// Reads both generations of an existing record in the world or an overlay.
+    /// Reads the two admitted endpoints of a record in the world or an overlay.
     /// An absent record returns `None`, including after its owner is removed.
     pub fn pair(&self, scope: Option<ViewId>, owner: &Owner, part: u32) -> Option<(Pose, Pose)> {
         let record = self.store.get(&(scope, owner.clone(), part))?;
-        let (before, now) = self.poses.pair(record.pose);
+        #[cfg(debug_assertions)]
+        if self.raw {
+            return Some(self.poses.pair(record.pose));
+        }
+        let (before, now) = self.poses.drawn_pair(record.pose);
         Some((if self.now_only { now } else { before }, now))
     }
+    /// Reads the admitted endpoints, reusing unchanged uploaded values across frames and views.
+    pub fn retained_pair(
+        &self,
+        scope: Option<ViewId>,
+        owner: &Owner,
+        part: u32,
+        cache: &mut FramePosePair,
+    ) -> Option<(Pose, Pose)> {
+        let record = self.store.get(&(scope, owner.clone(), part))?;
+        let (before, now) = self.poses.pair(record.pose);
+        Some(cache.read(self.poses, if self.now_only { now } else { before }, now))
+    }
+
     /// Writes an aligned range of a declared buffer. Refuses an unknown binding,
     /// an unaligned range or a range outside the declared size before writing.
     pub fn write(&mut self, binding: u32, offset: u64, bytes: &[u8]) {
@@ -148,6 +188,8 @@ fn step(r: &mut Renderer, w: Option<&mut Writer>, view: ViewId, phase: f32) -> b
     };
     let shared = r.fault(RenderFault::FrameBufferShared);
     let now_only = r.fault(RenderFault::FramePoseNowOnly);
+    #[cfg(debug_assertions)]
+    let raw = r.fault(RenderFault::FramePoseRaw);
     let ignored = r.fault(RenderFault::FrameMotionIgnored);
     let mut moving = false;
     for (i, slot) in r.slots.iter_mut().enumerate() {
@@ -213,6 +255,8 @@ fn step(r: &mut Renderer, w: Option<&mut Writer>, view: ViewId, phase: f32) -> b
             fresh,
             moving: false,
             now_only,
+            #[cfg(debug_assertions)]
+            raw,
         };
         slot.producer.frame(&at, &mut out);
         moving |= out.moving && !ignored;

@@ -9,6 +9,8 @@ const source = 'game/3d/src/animate.rs', draw = 'game/3d/src/animate_upload.rs';
 const state = name => ['animation_states', name, false];
 const law = ['animated', 'palette_work_follows_playing_instances_and_views_share_composition', true];
 const cases = [
+  ['socket-raw-endpoint', ['sockets', 'turning_parented_socket_uses_admitted_endpoints', false],
+    ['game/3d/src/socket_motion.rs', 'let pose = pose.admitted();', '']],
   ['socket-mirror-smoke-y', ['socket_mirrors', 'host_and_socket_mirror_one_axis', false],
     ['game/3d/src/lit.wgsl', '(s.y < 0.0)', 'false']],
   ['socket-mirror-y', ['socket_mirrors', 'host_and_socket_mirror_all_scale_signs', true],

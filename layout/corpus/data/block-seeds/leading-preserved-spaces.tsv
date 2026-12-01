@@ -1,0 +1,72 @@
+space-before-a-positioned-box	drawn "P XXX XX XXX" Ltr PreWrap 400px	2 pieces 2 1
+space-before-a-positioned-box	drawn "P XXX XX XXX" Ltr PreWrap 116px	2 pieces 4 3
+space-before-a-positioned-box	drawn "P XXX XX XXX" Ltr PreWrap 100px	2 pieces 4 3
+space-before-a-positioned-box	drawn "P XXX XX XXX" Ltr BreakSpaces 400px	2 pieces 2 1
+space-before-a-positioned-box	drawn "P XXX XX XXX" Ltr BreakSpaces 116px	2 pieces 3 2
+space-before-a-positioned-box	drawn "P XXX XX XXX" Ltr BreakSpaces 100px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Ltr PreWrap 400px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Ltr PreWrap 116px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Ltr PreWrap 100px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Ltr BreakSpaces 400px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Ltr BreakSpaces 116px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX P\n XXX" Ltr BreakSpaces 100px	2 pieces 3 2
+space-before-a-positioned-box	drawn "D XXX XX XXX" Ltr PreWrap 400px	2 pieces 2 1
+space-before-a-positioned-box	drawn "D XXX XX XXX" Ltr PreWrap 116px	2 pieces 4 3
+space-before-a-positioned-box	drawn "D XXX XX XXX" Ltr PreWrap 100px	2 pieces 4 3
+space-before-a-positioned-box	drawn "D XXX XX XXX" Ltr BreakSpaces 400px	2 pieces 2 1
+space-before-a-positioned-box	drawn "D XXX XX XXX" Ltr BreakSpaces 116px	2 pieces 3 2
+space-before-a-positioned-box	drawn "D XXX XX XXX" Ltr BreakSpaces 100px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Ltr PreWrap 400px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Ltr PreWrap 116px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Ltr PreWrap 100px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Ltr BreakSpaces 400px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Ltr BreakSpaces 116px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX D\n XXX" Ltr BreakSpaces 100px	2 pieces 3 2
+space-before-a-positioned-box	drawn "W XXX XX XXX" Ltr PreWrap 400px	2 pieces 2 1
+space-before-a-positioned-box	drawn "W XXX XX XXX" Ltr PreWrap 116px	2 pieces 4 3
+space-before-a-positioned-box	drawn "W XXX XX XXX" Ltr PreWrap 100px	2 pieces 4 3
+space-before-a-positioned-box	drawn "W XXX XX XXX" Ltr BreakSpaces 400px	2 pieces 2 1
+space-before-a-positioned-box	drawn "W XXX XX XXX" Ltr BreakSpaces 116px	2 pieces 3 2
+space-before-a-positioned-box	drawn "W XXX XX XXX" Ltr BreakSpaces 100px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Ltr PreWrap 400px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Ltr PreWrap 116px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Ltr PreWrap 100px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Ltr BreakSpaces 400px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Ltr BreakSpaces 116px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX W\n XXX" Ltr BreakSpaces 100px	2 pieces 3 2
+space-before-a-positioned-box	drawn "PP XXX XX XXX" Ltr PreWrap 400px	3 pieces 2 1
+space-before-a-positioned-box	drawn "PP XXX XX XXX" Ltr PreWrap 116px	3 pieces 4 3
+space-before-a-positioned-box	drawn "PP XXX XX XXX" Ltr PreWrap 100px	3 pieces 4 3
+space-before-a-positioned-box	drawn "PP XXX XX XXX" Ltr BreakSpaces 400px	3 pieces 2 1
+space-before-a-positioned-box	drawn "PP XXX XX XXX" Ltr BreakSpaces 116px	3 pieces 3 2
+space-before-a-positioned-box	drawn "PP XXX XX XXX" Ltr BreakSpaces 100px	3 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Ltr PreWrap 400px	3 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Ltr PreWrap 116px	3 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Ltr PreWrap 100px	3 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Ltr BreakSpaces 400px	3 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Ltr BreakSpaces 116px	3 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX PP\n XXX" Ltr BreakSpaces 100px	3 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr PreWrap 400px	4 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr PreWrap 116px	4 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr PreWrap 100px	4 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr BreakSpaces 400px	4 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr BreakSpaces 116px	4 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr BreakSpaces 100px	4 pieces 3 2
+space-before-a-positioned-box	drawn "^ XXX XX XXX" Ltr PreWrap 400px	1 pieces 2 1
+space-before-a-positioned-box	drawn "^ XXX XX XXX" Ltr PreWrap 116px	1 pieces 4 3
+space-before-a-positioned-box	drawn "^ XXX XX XXX" Ltr PreWrap 100px	1 pieces 4 3
+space-before-a-positioned-box	drawn "^ XXX XX XXX" Ltr BreakSpaces 400px	1 pieces 2 1
+space-before-a-positioned-box	drawn "^ XXX XX XXX" Ltr BreakSpaces 116px	1 pieces 3 2
+space-before-a-positioned-box	drawn "^ XXX XX XXX" Ltr BreakSpaces 100px	1 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX ^\n XXX" Ltr PreWrap 400px	1 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX ^\n XXX" Ltr PreWrap 116px	1 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX ^\n XXX" Ltr PreWrap 100px	1 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX ^\n XXX" Ltr BreakSpaces 400px	1 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX ^\n XXX" Ltr BreakSpaces 116px	1 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX ^\n XXX" Ltr BreakSpaces 100px	1 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Ltr PreWrap 400px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Ltr PreWrap 116px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Ltr PreWrap 100px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Ltr BreakSpaces 400px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Ltr BreakSpaces 116px	2 pieces 3 2
+space-before-a-positioned-box	drawn "XXX XX ^ ^\n XXX" Ltr BreakSpaces 100px	2 pieces 3 2

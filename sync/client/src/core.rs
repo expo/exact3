@@ -1,6 +1,6 @@
 use exact_sync_api::{
     Batch, Core, Edit, Handle, Head, Installation, Intent, Kept, Limits, NotInstalled, NotSaved,
-    Poll, RowChanges, Saved, Stored, ViewRow, Write, WrongPeer,
+    Poll, RowChanges, Saved, Start, Stored, ViewRow, Write, WrongPeer,
 };
 
 use crate::{
@@ -138,7 +138,7 @@ impl Core for ReferenceClient {
     fn window(stored: &Stored, limits: Limits) -> Vec<ViewRow> {
         let mut rows = stored.confirmed.clone();
         for operation in stored.pending.values() {
-            notes::lay(&mut rows, operation, limits.rows);
+            let Ok(()) = notes::lay(&mut rows, operation, limits.rows);
         }
         rows.into_iter()
             .map(|(key, row)| ViewRow {
@@ -147,6 +147,11 @@ impl Core for ReferenceClient {
                 row,
             })
             .collect()
+    }
+
+    fn read(stored: &Stored, start: Start<'_>, limit: usize, limits: Limits) -> Vec<ViewRow> {
+        let Ok(rows) = crate::read(&stored.confirmed, &stored.pending, start, limit, limits);
+        rows
     }
 
     fn request(stored: &Stored, limits: Limits) -> Vec<u8> {

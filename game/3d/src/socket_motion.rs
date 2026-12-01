@@ -161,6 +161,7 @@ impl<const ENABLED: bool> Sockets<ENABLED> {
             return;
         };
         let h = &mut self.hosts[at];
+        let pose = pose.admitted();
         if reset || h.revision == 0 || tick < h.tick {
             h.before = pose;
         } else if tick > h.tick {

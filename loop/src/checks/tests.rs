@@ -3,6 +3,7 @@ use crate::tests::Repo;
 
 mod apple_trace;
 mod conflicts;
+mod file_cache;
 mod format;
 mod hourly_timings;
 

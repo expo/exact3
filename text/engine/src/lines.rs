@@ -10,10 +10,13 @@ use exact_layout::*;
 use exact_text_tables::line_break_class;
 use std::{ops::Range, task::Poll};
 mod balance;
+mod hyphen;
+use hyphen::SpacedHyphen;
 mod paint;
 mod pieces;
 pub use balance::{BalancePolicy, BalanceSelector};
 pub use exact_layout::{fits, FIT_ALLOWANCE};
+pub use hyphen::{following, Following};
 pub type Exclusions<'a> = dyn Fn(LayoutUnit, LayoutUnit) -> Vec<(LayoutUnit, LayoutUnit)> + 'a;
 pub(crate) fn unit(px: f64, r: Rounding) -> LayoutUnit {
     LayoutUnit::saturating_from_f64(px, r).expect("defined layout length")
@@ -122,6 +125,18 @@ pub struct PlacedInline {
     /// top from the line box's top and its height.
     pub atomic: Option<[LayoutUnit; 2]>,
 }
+/// A selection interval anchored to the visual pen that precedes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedTextRange {
+    pub byte: usize,
+    pub range: LineTextRange,
+    /// Number of glyphs already painted at this point in visual order.
+    pub glyphs_before: usize,
+    /// Advance from the previous glyph or interval end, or from the line origin.
+    pub gap: LayoutUnit,
+    /// Advance assigned by the logical tab stop before visual reordering.
+    pub advance: LayoutUnit,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub bytes: Range<usize>,
@@ -131,8 +146,14 @@ pub struct Line {
     pub height: LayoutUnit,
     pub baseline: LayoutUnit,
     pub used: LayoutUnit,
+    /// Available inline advance after exclusions and indent.
+    pub available: LayoutUnit,
     /// Inline extent including the shaped ranges' outward snapping.
     pub scrollable_width: LayoutUnit,
+    /// Full-fragment selection and the signed scroll advance of its text run.
+    pub selection_extension: Option<(LineSelectionExtension, LayoutUnit)>,
+    /// Flow byte of the soft hyphen for which paint chose a glyph.
+    pub discretionary: Option<usize>,
     pub forced: bool,
     pub empty_inline_line: bool,
     /// The inline interval of the line's hanging white space (CSS Text 3
@@ -140,6 +161,8 @@ pub struct Line {
     pub hanging: Option<[LayoutUnit; 2]>,
     pub shifted_baselines: bool,
     pub glyphs: Vec<PlacedGlyph>,
+    /// Glyphless selection intervals and their flow bytes for relative positioning.
+    pub text_ranges: Vec<PlacedTextRange>,
     pub atomics: Vec<PlacedAtomic>,
     pub pieces: Vec<PlacedInline>,
     pub shape_failure: Option<ShapeFailure>,
@@ -159,6 +182,9 @@ pub struct Prepared {
     pub(crate) cluster_starts: Vec<usize>,
     bases: Vec<u8>,
     prefix: Vec<f64>,
+    /// Bidi text items whose spaces take part in line fitting.
+    break_space_items: Vec<Range<usize>>,
+    spaced_hyphens: Vec<SpacedHyphen>,
     tabs: Vec<(usize, TabStop)>,
     trim_end: Vec<usize>,
     trim_start: Vec<usize>,
@@ -215,7 +241,12 @@ impl Prepared {
         shaper: &mut dyn Shaper,
         seed: Option<(&bidi::Checkpoint, BreakState)>,
     ) -> Self {
-        let flow = whitespace::collapsed(items, styles, settings.applies(PlaceRule::Collapsing));
+        let flow = whitespace::collapsed(
+            items,
+            styles,
+            settings.applies(PlaceRule::Collapsing),
+            settings.applies(PlaceRule::CollapsedBox),
+        );
         let mut merged = bidi::resolve("", Some(u8::from(settings.direction == Direction::Rtl)));
         let mut bases = vec![];
         for part in flow.text.split_inclusive(|c| {
@@ -265,12 +296,20 @@ impl Prepared {
             shaper,
             &cluster_starts,
             seed.map(|s| s.1).unwrap_or_default(),
-            [PlaceRule::Wrap, PlaceRule::EndStays].map(|rule| settings.applies(rule)),
+            [
+                PlaceRule::Wrap,
+                PlaceRule::EndStays,
+                PlaceRule::NewlineRange,
+                PlaceRule::PlaceBetweenSpaces,
+                PlaceRule::SeparatedPlaces,
+            ]
+            .map(|rule| settings.applies(rule)),
         );
         let mut runs = vec![];
         let mut advances = vec![0.; flow.cells.len()];
         let mut metrics = vec![];
         let mut tabs = vec![];
+        let mut spaced_hyphens = Vec::new();
         let mut shape_failure = None;
         let mut accepted = |result: Result<ShapedRun, ShapeFailure>, font| {
             result.unwrap_or_else(|error| {
@@ -368,6 +407,7 @@ impl Prepared {
             }
         }
         let mut prefix = vec![0.];
+        let mut break_space_items: Vec<Range<usize>> = Vec::new();
         let mut edge_prefix = if itemization.edges.is_empty() {
             Vec::new()
         } else {
@@ -377,6 +417,38 @@ impl Prepared {
         let mut trim_end = vec![0];
         let mut trim_start = vec![0; flow.cells.len() + 1];
         for (i, c) in flow.cells.iter().enumerate() {
+            if c.kind == ItemKind::SoftHyphen
+                && settings.applies(PlaceRule::HyphenBeforeSpace)
+                && whitespace::wraps(styles[c.style].white_space)
+            {
+                if let Some((end, following)) = hyphen::following(&flow, styles, &merged.levels, i)
+                {
+                    let at = runs.partition_point(|r| r.run.bytes.end <= c.byte);
+                    let run = &runs[at].run;
+                    let glyphs = accepted(
+                        shaping::isolated(
+                            shaper,
+                            &flow.text,
+                            run,
+                            &styles[c.style],
+                            c.byte..flow.byte(i + 1),
+                            shaping::Edges {
+                                hyphen: true,
+                                ..Default::default()
+                            },
+                        ),
+                        run.font,
+                    );
+                    let width = glyphs.glyphs.iter().map(|g| f64::from(g.advance)).sum();
+                    spaced_hyphens.push(SpacedHyphen {
+                        cell: i,
+                        end,
+                        following,
+                        width,
+                        glyphs,
+                    });
+                }
+            }
             advances[i] += edge_width[i].0 + edge_width[i].1;
             if let Some(&previous) = edge_prefix.last() {
                 edge_prefix.push(previous + edge_width[i].0 + edge_width[i].1);
@@ -398,9 +470,33 @@ impl Prepared {
                 );
             }
             if matches!(c.kind, ItemKind::Text) {
+                if styles[c.style].white_space == WhiteSpace::BreakSpaces {
+                    match break_space_items.last_mut() {
+                        Some(run)
+                            if run.end == i
+                                && flow.cells[i - 1].kind == ItemKind::Text
+                                && flow.cells[i - 1].style == c.style
+                                && merged.levels[i - 1] == merged.levels[i] =>
+                        {
+                            run.end += 1
+                        }
+                        _ => break_space_items.push(i..i + 1),
+                    }
+                }
                 advances[i] += styles[c.style].letter_spacing.to_f64();
                 if c.ch == ' ' {
                     advances[i] += styles[c.style].word_spacing.to_f64()
+                }
+            }
+            // A forced ending in the same text item terminates that item.
+            // A separate forced ending leaves the space's soft break intact.
+            if c.kind == ItemKind::ForcedBreak
+                && i > 0
+                && flow.cells[i - 1].ch == ' '
+                && flow.same_text_item(i - 1, i)
+            {
+                if let Some(item) = break_space_items.last_mut().filter(|item| item.end == i) {
+                    item.end += 1;
                 }
             }
             prefix.push(prefix[i] + advances[i]);
@@ -408,8 +504,16 @@ impl Prepared {
             let space = matches!(c.ch, ' ' | '\t');
             // A preserved space hangs even when it carries a box's edge; the
             // edge is still measured after it (CSS Text 3 §4.1.3).
-            let trim = matches!(c.kind, ItemKind::EmptyInline { decorated: false })
-                || (space && trailing != whitespace::Trailing::Keep)
+            // The border around a blank leaf establishes line height, while
+            // the collapsed leaf still lets a preceding trailing space trim.
+            let trim = match c.kind {
+                ItemKind::EmptyInline { decorated } => {
+                    !decorated
+                        || !c.source.is_empty()
+                            && flow.opening_decorations_at(c.byte).last() == Some(false)
+                }
+                _ => false,
+            } || (space && trailing != whitespace::Trailing::Keep)
                 || (edge_width[i] == (0., 0.) && c.kind == ItemKind::ForcedBreak);
             trim_end.push(if trim { trim_end[i] } else { i + 1 });
         }
@@ -439,6 +543,8 @@ impl Prepared {
             settings,
             shape_failure,
             prefix,
+            break_space_items,
+            spaced_hyphens,
             tabs,
             trim_end,
             trim_start,
@@ -450,6 +556,12 @@ impl Prepared {
             bases,
             strut,
         }
+    }
+    fn spaced_hyphen(&self, start: usize, end: usize) -> Option<&SpacedHyphen> {
+        let at = self.spaced_hyphens.partition_point(|h| h.end < end);
+        self.spaced_hyphens.get(at).filter(|h| {
+            start <= h.cell && (h.cell + 1 < end || end == self.flow.cells.len() && h.end == end)
+        })
     }
     /// Where the content of a line ends that a forced break or the
     /// paragraph's end closes after out-of-flow places: a collapsible space
@@ -496,21 +608,31 @@ impl Prepared {
         i
     }
     /// A place that follows a hanging space and has white space after it:
-    /// a wrap opportunity only of a line that fits before the space. A line
-    /// whose content overflows keeps its white space whole, the place
-    /// inside it.
+    /// an overflowing word keeps the group together when the spaces are in
+    /// its bidi run. At a different level they can wrap before the place.
     fn after_hanging_space(&self, end: usize) -> bool {
         let cells = &self.flow.cells;
         let space = |c: &crate::items::Cell| matches!(c.ch, ' ' | '\t');
-        end > 0
-            && cells.get(end).is_some_and(|c| c.kind.place())
-            && space(&cells[end - 1])
-            && whitespace::phase_two(self.styles[cells[end - 1].style].white_space)
-                == whitespace::Trailing::Hang
-            && cells[end..]
-                .iter()
-                .find(|c| !c.kind.place())
-                .is_some_and(space)
+        let word = self.trim_end[end];
+        if end == 0
+            || !cells.get(end).is_some_and(|c| c.kind.place())
+            || !space(&cells[end - 1])
+            || whitespace::phase_two(self.styles[cells[end - 1].style].white_space)
+                != whitespace::Trailing::Hang
+        {
+            return false;
+        }
+        let Some(next) = cells[end..].iter().find(|c| !c.kind.place()) else {
+            return false;
+        };
+        let separate_level =
+            word > 0 && word < end && self.bidi.levels[word - 1] != self.bidi.levels[end - 1];
+        let owners = &self.itemization.contexts;
+        let separate_text = owners[end - 1] != owners[end]
+            || word > 0 && word < end && owners[word - 1] != owners[end - 1];
+        let separated = separate_level || space(next) && separate_text;
+        (next.kind == ItemKind::ForcedBreak || space(next))
+            && (!separated || !self.settings.applies(PlaceRule::OverflowingWord))
     }
     fn measured(&self, start: usize, end: usize, origin: f64) -> f64 {
         Measure::new(self, start, origin)
@@ -643,6 +765,27 @@ struct Measure {
     origin: f64,
 }
 
+/// A kept separator at a level change can be the only advance that
+/// overflows. Its soft opportunity survives a separate forced ending;
+/// when the ending belongs to its item they break together.
+fn wrap_before_newline(p: &Prepared, start: usize, end: usize, used: f64, width: f64) -> bool {
+    if end < start + 3 || !p.settings.applies(PlaceRule::WrapBeforeNewline) {
+        return false;
+    }
+    let newline = &p.flow.cells[end - 1];
+    let space = &p.flow.cells[end - 2];
+    newline.kind == ItemKind::ForcedBreak
+        && p.styles[newline.style].white_space == WhiteSpace::BreakSpaces
+        && p.flow.opens_inline_at(newline.byte)
+        && space.ch == ' '
+        && p.break_space_items
+            .binary_search_by_key(&(end - 1), |item| item.end)
+            .is_ok()
+        && p.styles[space.style].white_space == WhiteSpace::BreakSpaces
+        && p.bidi.levels[end - 2] != p.bidi.levels[end - 3]
+        && fits(used - (p.prefix[end - 1] - p.prefix[end - 2]), width)
+}
+
 /// The atomic item's own fit starts after the closing inline edge. If that
 /// edge overflows a separately shaped collapsible space, the break must rewind
 /// into the preceding text before the atomic item is considered.
@@ -715,7 +858,15 @@ impl Measure {
             } else {
                 0.
             };
-        Some(self.x + (p.prefix[fit_end] - p.prefix[self.settled]) + edges - self.origin)
+        let used = self.x + (p.prefix[fit_end] - p.prefix[self.settled]) + edges - self.origin;
+        // The breaker's word offer includes the possible discretionary ending.
+        // An earlier word can wrap on that offer even if the settled line
+        // removes the space and leaves its soft hyphen invisible.
+        Some(match p.spaced_hyphen(self.start, end) {
+            Some(h) => used
+                .max(self.x - self.origin + (p.prefix[h.cell] - p.prefix[self.settled]) + h.width),
+            None => used,
+        })
     }
 }
 #[derive(Default)]
@@ -799,6 +950,20 @@ impl LineJob {
             } else {
                 p.settings.indent.to_f64()
             };
+            // Tab stops count from the paragraph's inline start. The line's
+            // physical origin and its distance from that edge can differ
+            // when a float excludes one side of a right-to-left line.
+            let tab_origin = |left: LayoutUnit, right: LayoutUnit| {
+                let inset = if !p.tabs.is_empty()
+                    && p.bases[self.start] == 1
+                    && p.settings.applies(PlaceRule::TabRange)
+                {
+                    p.settings.width - right
+                } else {
+                    left
+                };
+                inset.to_f64() + indent
+            };
             let mut segment = (LayoutUnit::ZERO, p.settings.width);
             if let Some(bands) = bands {
                 let h = unit(height(p.strut, &p.styles[0]), Rounding::Ceil)
@@ -807,22 +972,65 @@ impl LineJob {
                 self.probe_height = h;
                 let available = bands(self.block, self.block.add(h));
                 let end = p.flow.index(p.breaks[next].byte);
-                if let Some(b) = available.into_iter().find(|&(left, right)| {
+                if let Some(b) = available.iter().copied().find(|&(left, right)| {
                     let width = right.to_f64() - left.to_f64();
                     width >= p.settings.width.to_f64()
                         || fits(
-                            p.measured(self.start, end, left.to_f64() + indent) + indent,
+                            p.measured(self.start, end, tab_origin(left, right)) + indent,
                             width,
                         )
                 }) {
                     segment = b
                 } else {
+                    // Empty inline positions can stand beside the exclusion
+                    // even when the first word must move below it.
+                    let prefix = p.flow.cells[self.start..end]
+                        .iter()
+                        .take_while(|c| matches!(c.kind, ItemKind::EmptyInline { .. }))
+                        .count();
+                    let boundary = self.start + prefix;
+                    let closed = prefix > 0 && {
+                        let mut owner = p.itemization.contexts[boundary - 1];
+                        while let Some(index) = owner {
+                            let bx = &p.itemization.boxes[index];
+                            if bx.cells.end > boundary {
+                                break;
+                            }
+                            owner = bx.parent;
+                        }
+                        owner.is_none()
+                    };
+                    if let Some(&(left, right)) = available.first().filter(|_| closed) {
+                        let width = (right - left).to_f64().max(0.) - indent;
+                        let origin = left.to_f64() + indent;
+                        let mut b = p.breaks[next];
+                        if whitespace::wraps(p.styles[p.flow.cells[self.start].style].white_space)
+                            && self.start + prefix < end
+                        {
+                            b.byte = p.flow.byte(self.start + prefix);
+                            b.kind = BreakKind::Soft;
+                        }
+                        let mut paint =
+                            paint::PaintJob::new(p, self.start, b, self.block, origin, width);
+                        paint.tab_offset = tab_origin(left, right) - origin;
+                        self.render = Some(Render {
+                            wrap_newline: false,
+                            tab_offset: paint.tab_offset,
+                            origin,
+                            width,
+                            choices: vec![next],
+                            earlier: vec![],
+                            attempt: Attempt::Last,
+                            paint: Some(paint),
+                        });
+                        return self.render(p, shaper, budget);
+                    }
                     self.block = self.block.add(h);
                     continue;
                 }
             }
             self.scan = Some(Scan {
-                measure: Measure::new(p, self.start, segment.0.to_f64() + indent),
+                measure: Measure::new(p, self.start, tab_origin(segment.0, segment.1)),
                 origin: segment.0.to_f64() + indent,
                 width: segment.1.to_f64() - segment.0.to_f64() - indent,
                 next,
@@ -833,7 +1041,7 @@ impl LineJob {
             });
         }
         let scan = self.scan.as_mut().unwrap();
-        loop {
+        let wrap_newline = loop {
             let b = &p.breaks[scan.next];
             let end = p.flow.index(b.byte);
             let i = scan.next;
@@ -872,7 +1080,7 @@ impl LineJob {
                 fits = !closing_edge_overflows_before_atomic(p, end, used, width);
             }
             if !fits && (!scan.regular.is_empty() || !scan.emergency.is_empty()) {
-                break;
+                break false;
             }
             if !fits && p.after_hanging_space(end) {
                 continue;
@@ -883,9 +1091,11 @@ impl LineJob {
                 scan.regular.push(i)
             }
             if !fits || matches!(b.kind, BreakKind::Forced | BreakKind::End) {
-                break;
+                break !fits
+                    && b.kind == BreakKind::Forced
+                    && wrap_before_newline(p, self.start, end, used, scan.width);
             }
-        }
+        };
         let scan = self.scan.take().unwrap();
         let (choices, mut earlier) = if scan.regular.is_empty() {
             (scan.emergency, Vec::new())
@@ -894,6 +1104,8 @@ impl LineJob {
         };
         earlier.truncate(earlier.partition_point(|&j| j < choices[0]));
         self.render = Some(Render {
+            wrap_newline,
+            tab_offset: scan.measure.origin - scan.origin,
             origin: scan.origin,
             width: scan.width,
             choices,
@@ -918,14 +1130,15 @@ impl LineJob {
                 Attempt::Best(index) => index,
             };
             let paint = render.paint.get_or_insert_with(|| {
-                paint::PaintJob::new(
-                    p,
-                    self.start,
-                    p.breaks[render.choices[index]],
-                    self.block,
-                    render.origin,
-                    render.width,
-                )
+                let mut b = p.breaks[render.choices[index]];
+                if render.wrap_newline {
+                    b.byte = p.flow.byte(p.flow.index(b.byte) - 1);
+                    b.kind = BreakKind::Soft;
+                }
+                let mut paint =
+                    paint::PaintJob::new(p, self.start, b, self.block, render.origin, render.width);
+                paint.tab_offset = render.tab_offset;
+                paint
             });
             #[cfg(test)]
             let before = paint.steps;
@@ -971,6 +1184,8 @@ enum Attempt {
 }
 
 struct Render {
+    wrap_newline: bool,
+    tab_offset: f64,
     origin: f64,
     width: f64,
     choices: Vec<usize>,

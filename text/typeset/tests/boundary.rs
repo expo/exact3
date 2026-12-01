@@ -217,6 +217,17 @@ fn seeded_a_tab_in_a_letters_source_is_refused() {
     let mut all = lines(&mut engine, &items, &styles, &settings(400.), None).unwrap();
     assert_eq!(lawful(&all, &items, &styles), Ok(()));
     assert!(all[0].forced && all[1].glyphs[0].source == (4..5));
+    for offset in [true, false] {
+        let mut shifted = all.clone();
+        let tab = &mut shifted[0].text_ranges[0].range;
+        if offset {
+            tab.position.x = tab.position.x + LayoutUnit::from_raw(64);
+        } else {
+            tab.width = tab.width - LayoutUnit::from_raw(64);
+        }
+        let refusal = lawful(&shifted, &items, &styles).unwrap_err();
+        assert!(refusal.contains("tab interval"), "{refusal}");
+    }
     assert_eq!(all[0].glyphs[0].source, 0..1);
     all[0].glyphs[0].source = 0..2;
     let tab = lawful(&all, &items, &styles).unwrap_err();
@@ -311,4 +322,248 @@ fn a_space_that_begins_a_line_is_removed_or_kept_by_its_style() {
     );
     let missing = lawful(&removed, &items, &kept).unwrap_err();
     assert!(missing.contains("has no glyph for ' ' at 0"), "{missing}");
+}
+
+#[test]
+fn the_discretionary_glyph_follows_the_broken_text_item() {
+    for mode in [
+        WhiteSpace::Normal,
+        WhiteSpace::PreWrap,
+        WhiteSpace::BreakSpaces,
+    ] {
+        let style = TextStyle {
+            white_space: mode,
+            ..Default::default()
+        };
+        let styles = [style.clone(), style];
+        for width in [32., 48., 96.] {
+            for (before, after) in [
+                ("ab\u{ad} cd", ""),
+                ("ab\u{ad}", " cd"),
+                ("ab\u{ad} ", "cd"),
+            ] {
+                let mut items = Items::plain(before);
+                items.push_text(after, before.len(), 1);
+                let mut writer = EngineTypesetter::new(DeterministicShaper { em: 16. });
+                let all = lines(&mut writer, &items, &styles, &settings(width), None).unwrap();
+                let expected = width < 80.
+                    && mode != WhiteSpace::BreakSpaces
+                    && (after.is_empty()
+                        || mode == WhiteSpace::PreWrap && after.starts_with(' ') && width < 48.);
+                let glyph = all[0].glyphs.iter().find(|g| g.source.start == 2);
+                assert_eq!(
+                    glyph.map(|g| (g.glyph.id, g.source.clone())),
+                    expected.then_some((0x2010, 2..4)),
+                    "{before:?} {after:?} {mode:?} at {width}"
+                );
+                assert_eq!(lawful(&all, &items, &styles), Ok(()));
+                if expected {
+                    let mut missing = all.clone();
+                    missing[0].glyphs.retain(|g| g.source.start != 2);
+                    assert!(lawful(&missing, &items, &styles).is_err());
+                    let mut overlap = all.clone();
+                    overlap[0]
+                        .glyphs
+                        .iter_mut()
+                        .find(|g| g.source.start == 1)
+                        .unwrap()
+                        .source
+                        .end = 4;
+                    assert!(lawful(&overlap, &items, &styles).is_err());
+                } else {
+                    let mut visible = all.clone();
+                    let mut extra = visible[0].glyphs[0].clone();
+                    extra.glyph.cluster = 2;
+                    extra.source = 2..4;
+                    visible[0].glyphs.push(extra);
+                    assert!(lawful(&visible, &items, &styles)
+                        .unwrap_err()
+                        .contains("outside a discretionary break"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn glyphless_source_ranges_are_complete_and_do_not_paint() {
+    let style = TextStyle {
+        white_space: WhiteSpace::Pre,
+        ..Default::default()
+    };
+    let text = "a\tb\r\n\u{200e}x\u{200f}\u{61c}";
+    let (all, flow) = broken(text, &style, 400., Direction::Ltr);
+    let check = |lines: &[Line]| law(lines, &flow, std::slice::from_ref(&style), Direction::Ltr);
+    assert_eq!(check(&all), Ok(()));
+    let mut ranges: Vec<_> = all
+        .iter()
+        .flat_map(|l| {
+            l.text_ranges
+                .iter()
+                .map(|item| &item.range)
+                .map(|r| (r.character, r.source.clone(), r.width.raw()))
+        })
+        .collect();
+    ranges.sort_by_key(|r| r.1.start);
+    assert_eq!(
+        ranges.iter().map(|(c, _, _)| *c).collect::<String>(),
+        "\t\n\u{200e}\u{200f}\u{61c}"
+    );
+    assert_eq!(ranges[1].1, 3..5);
+    assert_eq!(ranges[0].2, 112 * 64);
+    assert!(ranges[1..].iter().all(|r| r.2 == 0));
+    for n in 0..6 {
+        let mut bad = all.clone();
+        let ranges = &mut bad[0].text_ranges;
+        let at = ranges[0].byte;
+        match n {
+            0 => ranges.clear(),
+            1 => {
+                let twice = ranges[0].clone();
+                ranges.push(twice);
+            }
+            2 => ranges[0].byte = at + 1,
+            3 => ranges[0].range.source.end += 1,
+            4 => bad[1].text_ranges[0].range.width = LayoutUnit::from_raw(1),
+            _ => {
+                let item = bad[1].text_ranges[0].clone();
+                let (at, range) = (item.byte, item.range);
+                let mut painted = bad[1].glyphs[0].clone();
+                painted.glyph.cluster = at as u32;
+                painted.source = range.source;
+                bad[1].glyphs.insert(0, painted);
+            }
+        }
+        assert!(check(&bad).is_err(), "range mutation {n} passed");
+    }
+}
+
+fn inline_text(before: &str, inside: &str, after: &str, padding: i32) -> Items {
+    use exact_text::items::ItemKind;
+    let node = NodeKey::default();
+    let mut items = Items::plain(before);
+    let at = before.len();
+    items.push(
+        ItemKind::InlineBoxStart {
+            node,
+            direction: Direction::Ltr,
+            continuation: false,
+            padding_start: LayoutUnit::from_raw(padding * 64),
+            border_start: LayoutUnit::ZERO,
+            margin_start: LayoutUnit::ZERO,
+            vertical_align: VerticalAlign::Baseline,
+            paint_only: padding == 0,
+        },
+        at..at,
+        0,
+    );
+    items.push_text(inside, at, 0);
+    let end = at + inside.len();
+    items.push(
+        ItemKind::InlineBoxEnd {
+            node,
+            padding_end: LayoutUnit::ZERO,
+            border_end: LayoutUnit::ZERO,
+            margin_end: LayoutUnit::ZERO,
+        },
+        end..end,
+        0,
+    );
+    items.push_text(after, end, 0);
+    items
+}
+
+#[test]
+fn the_law_reads_the_discretionary_decision_at_empty_and_padded_edges() {
+    let style = TextStyle {
+        white_space: WhiteSpace::PreWrap,
+        ..Default::default()
+    };
+    for (items, width) in [
+        (inline_text("ab\u{ad}", "", "cd", 0), 32.),
+        (inline_text("ab\u{ad}", " cd", "", 5), 50.),
+    ] {
+        let styles = std::slice::from_ref(&style);
+        let mut writer = EngineTypesetter::new(DeterministicShaper { em: 16. });
+        let mut all = lines(&mut writer, &items, styles, &settings(width), None).unwrap();
+        assert_eq!(lawful(&all, &items, styles), Ok(()));
+        assert_eq!(all[0].discretionary, Some(2));
+        for byte in [None, Some(1), Some(3), Some(usize::MAX)] {
+            let mut bad = all.clone();
+            bad[0].discretionary = byte;
+            assert!(lawful(&bad, &items, styles).is_err());
+        }
+        all[0].glyphs.retain(|g| g.source.start != 2);
+        assert!(lawful(&all, &items, styles).is_err());
+    }
+}
+
+#[test]
+fn a_breaker_can_leave_the_discretionary_in_the_preceding_cluster() {
+    let style = TextStyle::default();
+    let (mut all, flow) = broken("ab\u{ad} WWW", &style, 50., Direction::Ltr);
+    let check = |lines: &[Line]| law(lines, &flow, std::slice::from_ref(&style), Direction::Ltr);
+    let line = &mut all[0];
+    assert_eq!(line.discretionary, Some(2));
+    let glyph = line.glyphs.pop().unwrap();
+    assert_eq!(glyph.source, 2..4);
+    let width =
+        LayoutUnit::from_f64(f64::from(glyph.glyph.advance), Rounding::NearestAway).unwrap();
+    line.glyphs.last_mut().unwrap().source.end = 4;
+    line.used = line.used - width;
+    line.scrollable_width = line.scrollable_width - width;
+    assert!(check(&all).unwrap_err().contains("no discretionary glyph"));
+    all[0].discretionary = None;
+    assert_eq!(check(&all), Ok(()));
+}
+
+#[test]
+fn the_interval_law_checks_the_visual_pen() {
+    let style = TextStyle {
+        white_space: WhiteSpace::Pre,
+        ..Default::default()
+    };
+    let styles = std::slice::from_ref(&style);
+    for (items, dir, mutation) in [
+        (Items::plain("ab\ncd"), Direction::Ltr, "newline"),
+        (Items::plain("a\t\tb"), Direction::Ltr, "overlap"),
+        (Items::plain("a\t\tb"), Direction::Ltr, "shared stop"),
+        (Items::plain("a\tb"), Direction::Rtl, "tab"),
+        (inline_text("a", "\tb", "", 5), Direction::Ltr, "decoration"),
+        (
+            inline_text("a", "b", "\tc", 5),
+            Direction::Rtl,
+            "decorated run",
+        ),
+        (Items::plain("ab\u{200e}c"), Direction::Ltr, "mark"),
+    ] {
+        let mut writer = EngineTypesetter::new(DeterministicShaper { em: 16. });
+        let settings = Settings {
+            direction: dir,
+            ..settings(400.)
+        };
+        let all = lines(&mut writer, &items, styles, &settings, None).unwrap();
+        let flow = whitespace::phase_one(&items, styles);
+        assert_eq!(law(&all, &flow, styles, dir), Ok(()), "{mutation}");
+        let mut bad = all.clone();
+        let ranges = &mut bad[0].text_ranges;
+        let px = LayoutUnit::from_raw(64);
+        match mutation {
+            "overlap" => {
+                ranges[1].range.position.x = ranges[0].range.position.x;
+                ranges[1].range.width = ranges[0].range.width;
+            }
+            "shared stop" => {
+                ranges[0].range.width = ranges[0].range.width - px;
+                ranges[1].range.width = ranges[1].range.width + px;
+                ranges[1].range.position.x = ranges[1].range.position.x - px;
+            }
+            "tab" => ranges[0].range.width = LayoutUnit::ZERO,
+            _ => ranges[0].range.position.x = ranges[0].range.position.x + px,
+        }
+        assert!(
+            law(&bad, &flow, styles, dir).is_err(),
+            "{mutation} accepted"
+        );
+    }
 }

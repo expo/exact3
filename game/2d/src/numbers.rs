@@ -108,7 +108,7 @@ impl Kind2d for NumbersState {
                 number.order,
                 number.layer,
                 pixel,
-                changes.pose(owner).translation.y,
+                changes.translation(owner).y,
             );
             for (i, &(glyph_idx, col)) in glyphs.iter().enumerate() {
                 let part = PART_NUMBER_BASE

@@ -1,0 +1,10 @@
+check = "cargo test --offline --manifest-path game/Cargo.toml -p exact-game-arena-shooter"
+measured_ms = 1323
+budget_ms = 2700
+readings_ms = [1323, 1165, 1157, 1150, 1182]
+
+gate = true
+
+paths = ["game/fixtures/arena-shooter", "game/physics"]
+
+reason = "Capsule motion, combat queries, round rules, bot decisions and pinned scenarios qualify changes to the arena and its rigid world."

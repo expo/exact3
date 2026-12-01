@@ -504,7 +504,13 @@ fn reference_rows() -> Vec<[u32; 10]> {
 /// set on x86-64, where the reference rows were taken, and clear on arm64.
 /// Every other word, a signed zero and an infinity included, stays as it is.
 fn one_nan(words: [u32; 10]) -> [u32; 10] {
-    words.map(|w| if f32::from_bits(w).is_nan() { f32::NAN.to_bits() } else { w })
+    words.map(|w| {
+        if f32::from_bits(w).is_nan() {
+            f32::NAN.to_bits()
+        } else {
+            w
+        }
+    })
 }
 
 fn check_root_doors<G: Game<Args = ()>>(_seed: Option<HierFault>) -> Result<(), String> {

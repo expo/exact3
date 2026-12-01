@@ -91,6 +91,9 @@ pub fn advance_origin(
 pub fn from_segment(p: Vec3, [a, b]: [Vec3; 2]) -> Vec3 {
     let d = Point::from(b) - Point::from(a);
     let r = Point::from(p) - Point::from(a);
+    // A quotient that is not a number reads 0: `max` then `min` returns the bound,
+    // where `clamp` would keep it.
+    #[allow(clippy::manual_clamp)]
     let t = if d == Point::ZERO {
         0.
     } else {

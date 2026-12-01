@@ -169,7 +169,7 @@ macro_rules! sync_layers {
                         base + i as u32,
                         sprite.as_ref(),
                         offset,
-                        $changes.pose(owner).translation.y,
+                        $changes.translation(owner).y,
                         0,
                     );
                     if let Some(payload) = payload {

@@ -172,6 +172,8 @@ pub enum RenderFault {
     FrameBufferShared,
     /// Frame pose pairs contain only the current pose.
     FramePoseNowOnly,
+    /// Frame readers use the uploaded rotations without admission.
+    FramePoseRaw,
     /// Producer motion does not keep the view awake.
     FrameMotionIgnored,
     /// A lit view's statement the renderer cannot keep is dropped, not refused.

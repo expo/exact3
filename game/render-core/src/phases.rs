@@ -17,9 +17,10 @@
 
 use crate::frame::Plan;
 use crate::gpu::{Writer, MAX_READS};
-use crate::poses::{mix, Scope, ViewKey};
+use crate::poses::{Scope, ViewKey};
 use crate::producer::{Fitted, FrameAt, Registered, Role};
 use crate::{PassTarget, RenderFault, Renderer, ScheduledPass};
+use exact_game_core::math::Lerp;
 use exact_game_core::{Sim, Tick, View};
 use exact_gpu_device::{Frame, PresentTarget};
 
@@ -289,7 +290,7 @@ impl Kept {
                 let slot = r.slots[plan.producer].store.watch(instance);
                 let (before, after) = r.poses.pair(slot);
                 moving |= before.translation != after.translation;
-                let p = mix(before, after, phase).translation;
+                let p = before.translation.lerp(after.translation, phase);
                 let row = |r: usize| {
                     matrix[r] * p.x + matrix[4 + r] * p.y + matrix[8 + r] * p.z + matrix[12 + r]
                 };
@@ -330,3 +331,7 @@ impl Kept {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/blended_depth.rs"]
+mod depth_tests;

@@ -209,30 +209,142 @@ space-before-a-positioned-box	drawn "XXX XX  PP  XXX" Rtl Nowrap 40px	1 x -512 -
 space-before-a-positioned-box	drawn "XXX XX  PP  XXX" Rtl PreLine 400px	1 x 22528 21504
 space-before-a-positioned-box	drawn "XXX XX  PP  XXX" Rtl PreLine 100px	0 height 2496 3520
 space-before-a-positioned-box	drawn "XXX XX  PP  XXX" Rtl PreLine 40px	1 x -512 2560
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Ltr Normal 400px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Ltr Normal 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Ltr Normal 40px	1 x 0 2048
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Ltr Nowrap 400px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Ltr Nowrap 116px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Ltr Nowrap 100px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Ltr Nowrap 40px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Ltr PreLine 400px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Ltr PreLine 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Ltr PreLine 40px	1 x 0 2048
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl Normal 400px	1 x 22528 21504
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl Normal 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl Normal 40px	1 x -512 2560
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl Nowrap 400px	1 x 22528 21504
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl Nowrap 116px	1 x 4352 3328
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl Nowrap 100px	1 x 3328 2304
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl Nowrap 40px	1 x -512 -1536
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl PreLine 400px	1 x 22528 21504
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl PreLine 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl PreLine 40px	1 x -512 2560
 space-before-a-positioned-box	drawn "XXX XXP P XXX" Ltr Normal 400px	4 piece-width 3072 4096
+space-before-a-positioned-box	drawn "XXX XXP P XXX" Ltr Normal 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XXP P XXX" Ltr Normal 40px	3 x 0 2048
 space-before-a-positioned-box	drawn "XXX XXP P XXX" Ltr Nowrap 400px	4 piece-width 3072 4096
 space-before-a-positioned-box	drawn "XXX XXP P XXX" Ltr Nowrap 116px	4 piece-width 3072 4096
 space-before-a-positioned-box	drawn "XXX XXP P XXX" Ltr Nowrap 100px	4 piece-width 3072 4096
 space-before-a-positioned-box	drawn "XXX XXP P XXX" Ltr Nowrap 40px	4 piece-width 3072 4096
 space-before-a-positioned-box	drawn "XXX XXP P XXX" Ltr PreLine 400px	4 piece-width 3072 4096
+space-before-a-positioned-box	drawn "XXX XXP P XXX" Ltr PreLine 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XXP P XXX" Ltr PreLine 40px	3 x 0 2048
 space-before-a-positioned-box	drawn "XXX XXP P XXX" Rtl Normal 400px	1 x 21504 20480
+space-before-a-positioned-box	drawn "XXX XXP P XXX" Rtl Normal 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XXP P XXX" Rtl Normal 40px	2 piece-x 512 2560
 space-before-a-positioned-box	drawn "XXX XXP P XXX" Rtl Nowrap 400px	1 x 21504 20480
 space-before-a-positioned-box	drawn "XXX XXP P XXX" Rtl Nowrap 116px	1 x 3328 2304
 space-before-a-positioned-box	drawn "XXX XXP P XXX" Rtl Nowrap 100px	1 x 2304 1280
 space-before-a-positioned-box	drawn "XXX XXP P XXX" Rtl Nowrap 40px	1 x -1536 -2560
 space-before-a-positioned-box	drawn "XXX XXP P XXX" Rtl PreLine 400px	1 x 21504 20480
+space-before-a-positioned-box	drawn "XXX XXP P XXX" Rtl PreLine 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XXP P XXX" Rtl PreLine 40px	2 piece-x 512 2560
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Ltr Normal 400px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Ltr Normal 116px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Ltr Normal 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Ltr Normal 40px	1 x 0 2048
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Ltr Nowrap 400px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Ltr Nowrap 116px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Ltr Nowrap 100px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Ltr Nowrap 40px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Ltr PreLine 400px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Ltr PreLine 116px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Ltr PreLine 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Ltr PreLine 40px	1 x 0 2048
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl Normal 400px	1 x 22528 20480
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl Normal 116px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl Normal 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl Normal 40px	1 x -512 2560
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl Nowrap 400px	1 x 22528 20480
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl Nowrap 116px	1 x 4352 2304
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl Nowrap 100px	1 x 3328 1280
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl Nowrap 40px	1 x -512 -2560
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl PreLine 400px	1 x 22528 20480
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl PreLine 116px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl PreLine 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl PreLine 40px	1 x -512 2560
+space-before-a-positioned-box	drawn "XXX XX XXX P P" Ltr Normal 40px	1 x 0 3072
+space-before-a-positioned-box	drawn "XXX XX XXX P P" Ltr PreLine 40px	1 x 0 3072
+space-before-a-positioned-box	drawn "XXX XX XXX P P" Rtl Normal 40px	1 x 0 -3072
+space-before-a-positioned-box	drawn "XXX XX XXX P P" Rtl PreLine 40px	1 x 0 -3072
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr Normal 400px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr Normal 116px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr Normal 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr Normal 40px	1 x 0 2048
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr Nowrap 400px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr Nowrap 116px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr Nowrap 100px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Ltr Nowrap 40px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Rtl Normal 400px	1 x 22528 20480
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Rtl Normal 116px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Rtl Normal 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Rtl Normal 40px	1 x -512 2560
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Rtl Nowrap 400px	1 x 22528 20480
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Rtl Nowrap 116px	1 x 4352 2304
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Rtl Nowrap 100px	1 x 3328 1280
+space-before-a-positioned-box	drawn "XXX XX P P\n XXX" Rtl Nowrap 40px	1 x -512 -2560
+space-before-a-positioned-box	drawn "XXX XX P PE" Ltr Normal 100px	0 height 1472 2496
+space-before-a-positioned-box	drawn "XXX XX P PE" Ltr Normal 40px	3 x 2048 0
+space-before-a-positioned-box	drawn "XXX XX P PE" Ltr PreLine 100px	0 height 1472 2496
+space-before-a-positioned-box	drawn "XXX XX P PE" Ltr PreLine 40px	3 x 2048 0
+space-before-a-positioned-box	drawn "XXX XX P PE" Rtl Normal 100px	0 height 1472 2496
+space-before-a-positioned-box	drawn "XXX XX P PE" Rtl Normal 40px	3 x -2048 0
+space-before-a-positioned-box	drawn "XXX XX P PE" Rtl PreLine 100px	0 height 1472 2496
+space-before-a-positioned-box	drawn "XXX XX P PE" Rtl PreLine 40px	3 x -2048 0
 space-before-a-positioned-box	drawn "XXX XX|P P XXX" Ltr Normal 400px	4 piece-width 3072 4096
+space-before-a-positioned-box	drawn "XXX XX|P P XXX" Ltr Normal 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX|P P XXX" Ltr Normal 40px	3 x 0 2048
 space-before-a-positioned-box	drawn "XXX XX|P P XXX" Ltr Nowrap 400px	4 piece-width 3072 4096
 space-before-a-positioned-box	drawn "XXX XX|P P XXX" Ltr Nowrap 116px	4 piece-width 3072 4096
 space-before-a-positioned-box	drawn "XXX XX|P P XXX" Ltr Nowrap 100px	4 piece-width 3072 4096
 space-before-a-positioned-box	drawn "XXX XX|P P XXX" Ltr Nowrap 40px	4 piece-width 3072 4096
 space-before-a-positioned-box	drawn "XXX XX|P P XXX" Ltr PreLine 400px	4 piece-width 3072 4096
+space-before-a-positioned-box	drawn "XXX XX|P P XXX" Ltr PreLine 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX|P P XXX" Ltr PreLine 40px	3 x 0 2048
 space-before-a-positioned-box	drawn "XXX XX|P P XXX" Rtl Normal 400px	4 pieces 1 2
+space-before-a-positioned-box	drawn "XXX XX|P P XXX" Rtl Normal 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX|P P XXX" Rtl Normal 40px	3 x 0 -2048
 space-before-a-positioned-box	drawn "XXX XX|P P XXX" Rtl Nowrap 400px	4 pieces 1 2
 space-before-a-positioned-box	drawn "XXX XX|P P XXX" Rtl Nowrap 116px	4 pieces 1 2
 space-before-a-positioned-box	drawn "XXX XX|P P XXX" Rtl Nowrap 100px	4 pieces 1 2
 space-before-a-positioned-box	drawn "XXX XX|P P XXX" Rtl Nowrap 40px	4 pieces 1 2
 space-before-a-positioned-box	drawn "XXX XX|P P XXX" Rtl PreLine 400px	4 pieces 1 2
+space-before-a-positioned-box	drawn "XXX XX|P P XXX" Rtl PreLine 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX|P P XXX" Rtl PreLine 40px	3 x 0 -2048
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Ltr Normal 400px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Ltr Normal 116px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Ltr Normal 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Ltr Normal 40px	1 x 0 2048
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Ltr Nowrap 400px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Ltr Nowrap 116px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Ltr Nowrap 100px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Ltr Nowrap 40px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Ltr PreLine 400px	2 piece-width 0 1024
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Ltr PreLine 116px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Ltr PreLine 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Ltr PreLine 40px	1 x 0 2048
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl Normal 400px	1 x 22528 20480
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl Normal 116px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl Normal 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl Normal 40px	1 x -512 2560
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl Nowrap 400px	1 x 22528 20480
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl Nowrap 116px	1 x 4352 2304
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl Nowrap 100px	1 x 3328 1280
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl Nowrap 40px	1 x -512 -2560
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl PreLine 400px	1 x 22528 20480
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl PreLine 116px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl PreLine 100px	0 height 2496 3520
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl PreLine 40px	1 x -512 2560
 space-before-a-positioned-box	drawn "XXX XX EP XXX" Ltr Normal 400px	3 piece-width 3072 4096
 space-before-a-positioned-box	drawn "XXX XX EP XXX" Ltr Normal 116px	2 x 0 6144
 space-before-a-positioned-box	drawn "XXX XX EP XXX" Ltr Normal 100px	0 height 2496 3520

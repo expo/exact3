@@ -1,7 +1,7 @@
 //! The core's shader text. Every producer's shader is this text followed by its own.
 
 /// Group 0, and the functions a producer's vertex stage draws with.
-const PRELUDE: [&str; 2] = [
+const PRELUDE: [&str; 4] = [
     r#"struct ExactGlobals {
     // The pass's camera: world to clip space.
     view_proj: mat4x4f,
@@ -12,8 +12,7 @@ const PRELUDE: [&str; 2] = [
     // The matrix each texture the pass reads was drawn through, in the order the
     // pass names them.
     reads: array<mat4x4f, "#,
-    exact_game_math::shader_text!(
-        r#">,
+    r#">,
 }
 struct ExactRecord {
     pose: u32,
@@ -38,6 +37,50 @@ fn exact_record(instance: u32) -> ExactRecord {
     return exact_records[exact_order[instance]];
 }
 
+const exact_min_square = "#,
+    r#"u;
+
+// A component's square in units of the least subnormal, capped at the first
+// normal. Split the significand in halves to round its 48-bit square once.
+fn exact_square_units(bits: u32) -> u32 {
+    let e = (bits >> 23u) & 255u;
+    if (e >= 64u) { return exact_min_square; }
+    if (e < 52u) { return 0u; }
+    let a = ((bits >> 12u) & 2047u) + 2048u;
+    let b = bits & 4095u;
+    let cross_term = 2u * a * b;
+    let low = b*b + ((cross_term & 4095u) << 12u);
+    let high = a*a + (cross_term >> 12u) + (low >> 24u);
+    let shift = 127u - 2u*e;
+    let whole = high >> shift;
+    let half = 1u << (shift - 1u);
+    let rest = high & (2u*half - 1u);
+    return whole + u32(rest > half || (rest == half && ((low & 0xffffffu) | (whole & 1u)) != 0u));
+}
+
+fn exact_unit(q: vec4f) -> vec4f {
+    let squared = dot(q, q);
+    if (abs(squared - 1.0) <= bitcast<f32>("#,
+    exact_game_math::shader_text!(
+        r#"u)) {
+        return q;
+    }
+    var direction = q;
+    if (squared < 0x1p-96f) {
+        direction = q * 0x1p63f;
+    }
+    if (squared < 4.0 * bitcast<f32>(exact_min_square)) {
+        let b = bitcast<vec4u>(q);
+        let units = exact_square_units(b.x) + exact_square_units(b.y)
+                  + exact_square_units(b.z) + exact_square_units(b.w);
+        if (units < exact_min_square) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    }
+    if (bitcast<u32>(squared) < 0x7f800000u) {
+        return normalize(direction);
+    }
+    return vec4f(0.0, 0.0, 0.0, 1.0);
+}
+
 // A slot's pose at the frame's phase between the last two ticks: translation and
 // scale by the number mix, rotation along the shorter arc.
 fn exact_pose(slot: u32) -> ExactPose {
@@ -49,10 +92,10 @@ fn exact_pose(slot: u32) -> ExactPose {
     let phase = exact_globals.phase;
     let t0 = vec3f(exact_pose_before[i], exact_pose_before[i + 1u], exact_pose_before[i + 2u]);
     let t1 = vec3f(exact_pose_now[i], exact_pose_now[i + 1u], exact_pose_now[i + 2u]);
-    let r0 = vec4f(exact_pose_before[i + 3u], exact_pose_before[i + 4u],
-        exact_pose_before[i + 5u], exact_pose_before[i + 6u]);
-    var r1 = vec4f(exact_pose_now[i + 3u], exact_pose_now[i + 4u],
-        exact_pose_now[i + 5u], exact_pose_now[i + 6u]);
+    let r0 = exact_unit(vec4f(exact_pose_before[i + 3u], exact_pose_before[i + 4u],
+        exact_pose_before[i + 5u], exact_pose_before[i + 6u]));
+    var r1 = exact_unit(vec4f(exact_pose_now[i + 3u], exact_pose_now[i + 4u],
+        exact_pose_now[i + 5u], exact_pose_now[i + 6u]));
     if (dot(r0, r1) < 0.0) {
         r1 = -r1;
     }
@@ -97,6 +140,12 @@ impl Shader {
         let mut source = String::from(PRELUDE[0]);
         source.push_str(&exact_game_core::data::decimal(crate::MAX_READS as u64));
         source.push_str(PRELUDE[1]);
+        let min = exact_game_math::Quat::MIN_UNIT_SQUARED.to_bits();
+        source.push_str(&exact_game_core::data::decimal(u64::from(min)));
+        source.push_str(PRELUDE[2]);
+        let band = exact_game_math::Quat::UNIT_BAND.to_bits();
+        source.push_str(&exact_game_core::data::decimal(u64::from(band)));
+        source.push_str(PRELUDE[3]);
         source.push('\n');
         source.push_str(text);
         Shader { name, text: source }
@@ -105,6 +154,11 @@ impl Shader {
     /// The line of a producer's own text that a line of the whole text is, from
     /// one; zero for a line of the core's. A diagnostic names the producer's line.
     pub fn line(&self, whole: usize) -> usize {
-        whole.saturating_sub(PRELUDE.iter().map(|part| part.lines().count()).sum())
+        let newlines = PRELUDE
+            .iter()
+            .flat_map(|part| part.bytes())
+            .filter(|b| *b == b'\n')
+            .count();
+        whole.saturating_sub(newlines + 1)
     }
 }

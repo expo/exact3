@@ -1,0 +1,8 @@
+# test: --test movement seeded_missing_jump_fails_the_landing
+--- a/game/fixtures/arena-shooter/src/fighter.rs
++++ b/game/fixtures/arena-shooter/src/fighter.rs
+@@ -32,3 +32,3 @@
+             pitch: y * 1.44 * dt,
+-            jump: p.pressed("jump"),
++            jump: p.pressed("jump") || p.released("jump"),
+             slide: p.pressed("slide"),

@@ -222,17 +222,24 @@ impl Quat {
         sqrt(self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w)
     }
 
+    /// Largest difference from one in squared length that a pose keeps.
+    pub const UNIT_BAND: f32 = 1e-5;
+
+    /// Smallest squared length admitted as a rotation. Smaller squares give the identity.
+    pub const MIN_UNIT_SQUARED: f32 = f32::MIN_POSITIVE;
+
     #[inline]
     fn keeps_length(squared: f32) -> bool {
-        (squared - 1.0).abs() <= 1e-5
+        (squared - 1.0).abs() <= Self::UNIT_BAND
     }
 
-    /// The rotation as a pose admits it: itself when its length is within 1e-5 of
-    /// one, at length one otherwise, and the identity when it has no length.
+    /// The rotation as a pose admits it: itself when its squared length is within
+    /// [`Self::UNIT_BAND`] of one, at length one otherwise, and the identity when it has no length.
     pub fn unit(self) -> Self {
         let squared = self.dot(self);
         match Self::keeps_length(squared) {
             true => self,
+            false if squared < Self::MIN_UNIT_SQUARED => Self::IDENTITY,
             false => self.normalize(),
         }
     }

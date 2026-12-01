@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::{
     CallError, Core, Edit, Handle, Inadmissible, Installation, Intent, Limits, NotInstalled,
-    NotKept, NotSaved, Owner, Poll, Port, ViewRow, Write, WrongPeer,
+    NotKept, NotSaved, Owner, Poll, Port, Start, ViewRow, Write, WrongPeer,
 };
 
 const WRONG_PEER_REASON: u8 = 2; // LLP 1203.000 §5.2 refusal packet.
@@ -110,6 +110,34 @@ pub enum Installed<E> {
     /// The store is certified again and its reads describe the installed state.
     Reopened,
     Unavailable(Availability<E>),
+}
+
+pub(crate) enum InstallEffect {
+    Progress,
+    Idle,
+    Retry,
+    Stop(Stopped),
+}
+
+impl<E> Installed<E> {
+    pub(crate) fn effect(&self) -> InstallEffect {
+        match self {
+            Self::Installed | Self::Reopened => InstallEffect::Progress,
+            Self::NothingNew => InstallEffect::Idle,
+            Self::WrongPeer | Self::RefusedByServer(WRONG_PEER_REASON) => {
+                InstallEffect::Stop(Stopped::WrongPeer)
+            }
+            Self::CopiedStore => InstallEffect::Stop(Stopped::CopiedStore),
+            Self::NotAReply
+            | Self::RefusedByServer(_)
+            | Self::TooLarge
+            | Self::Busy
+            | Self::InvalidBatch(_)
+            | Self::StoreFailed(_)
+            | Self::Unsettled
+            | Self::Unavailable(_) => InstallEffect::Retry,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -363,18 +391,25 @@ impl<C: Core, P: Port> Session<C, P> {
         }
     }
 
-    /// The confirmed rows folded with pending actions, from the loaded or certified image.
+    /// The whole folded view of the loaded or certified in-memory holding.
     pub fn window(&self) -> Option<Vec<ViewRow>> {
+        self.view_owner()
+            .map(|owner| ready_answer(owner.first_view()))
+    }
+
+    /// A slice of the loaded or certified view, available when no call is held.
+    pub fn read(&self, start: Start<'_>, limit: usize) -> Option<Vec<ViewRow>> {
+        self.view_owner()
+            .map(|owner| ready_answer(owner.read(start, limit)))
+    }
+
+    fn view_owner(&self) -> Option<&Owner<C, P>> {
         if self.pending.is_some() {
             return None;
         }
         match &self.store {
-            Some(Store::Opened(owner)) => Some(
-                owner
-                    .first_view()
-                    .unwrap_or_else(|_| unreachable!("an opened owner has authority")),
-            ),
-            _ => self.ready().map(|owner| ready_answer(owner.window())),
+            Some(Store::Opened(owner) | Store::Ready(owner)) => Some(owner),
+            _ => None,
         }
     }
 
@@ -427,6 +462,14 @@ impl<C: Core, P: Port> Session<C, P> {
     ///
     /// Without a certified owner, returns `Unavailable` without calling the port.
     pub fn install(&mut self, reply: &[u8]) -> Installed<P::Error> {
+        let installed = self.install_reply(reply);
+        if let InstallEffect::Stop(reason) = installed.effect() {
+            self.stop(reason);
+        }
+        installed
+    }
+
+    fn install_reply(&mut self, reply: &[u8]) -> Installed<P::Error> {
         let Some(owner) = self.begin_call() else {
             return Installed::Unavailable(self.availability());
         };
@@ -438,20 +481,9 @@ impl<C: Core, P: Port> Session<C, P> {
             Err(CallError::Refused(reason)) => match reason {
                 NotInstalled::NothingNew => Installed::NothingNew,
                 NotInstalled::NotAReply => Installed::NotAReply,
-                NotInstalled::WrongPeer => {
-                    self.stop(Stopped::WrongPeer);
-                    Installed::WrongPeer
-                }
-                NotInstalled::CopiedStore => {
-                    self.stop(Stopped::CopiedStore);
-                    Installed::CopiedStore
-                }
-                NotInstalled::RefusedByServer(reason) => {
-                    if reason == WRONG_PEER_REASON {
-                        self.stop(Stopped::WrongPeer);
-                    }
-                    Installed::RefusedByServer(reason)
-                }
+                NotInstalled::WrongPeer => Installed::WrongPeer,
+                NotInstalled::CopiedStore => Installed::CopiedStore,
+                NotInstalled::RefusedByServer(reason) => Installed::RefusedByServer(reason),
             },
             Err(CallError::TooLarge) => Installed::TooLarge,
             Err(CallError::Busy) => Installed::Busy,
@@ -655,5 +687,5 @@ impl<C: Core, P: Port> Session<C, P> {
 }
 
 fn ready_answer<T, E>(answer: Result<T, CallError<E>>) -> T {
-    answer.unwrap_or_else(|_| unreachable!("session holds only a certified owner with authority"))
+    answer.unwrap_or_else(|_| unreachable!("session holds only an owner with authority"))
 }

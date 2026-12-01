@@ -1,11 +1,13 @@
 //! The synced collection owner and its typed store boundary (LLP 1203.000 §3).
 
 mod owner;
+mod pace;
 mod records;
 mod session;
 mod stored;
 
 pub use owner::*;
+pub use pace::*;
 pub use records::*;
 pub use session::*;
 pub use stored::*;
@@ -52,6 +54,17 @@ pub struct ViewRow {
     /// The row in the collection's codec.
     pub row: Vec<u8>,
     pub pending: bool,
+}
+
+/// Where a read of the view starts, in key order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start<'a> {
+    /// The first row.
+    Low,
+    /// The first row whose key is these bytes or sorts after them.
+    At(&'a [u8]),
+    /// The first row whose key sorts after these bytes.
+    After(&'a [u8]),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

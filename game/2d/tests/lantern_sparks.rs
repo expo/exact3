@@ -11,11 +11,11 @@ fn bell_frames_are_pinned_with_sparks_in_the_air() {
         .map(|f| digest(&exact_gpu_device::encode(f)))
         .collect();
     eprintln!("bell frame pins: {pins:?}");
-    // The first pin includes the preserved kept-atlas sampling anchor in the compact shader.
+    // The first frame includes the producers' shader text.
     assert_eq!(
         pins,
         [
-            5379549744588505056,
+            12265999808739178553,
             17828836084953377937,
             8962439444910462418,
             1453650103102046083,

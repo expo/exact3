@@ -1106,9 +1106,14 @@ seeded = "cargo test -p exact-partition-writer seeded_"
 interface = "engine/partition-writer/src/lib.rs"
 # The one writer of a partition's directory (LLP 1172.026.006 §9 patch 4): the epoch a
 # launch takes, one posted edit at a time, idle maintenance and a reopen at the same epoch.
-# Under the 420 lines §9 plans for the native carrier.
+# §9 planned 420 lines for the whole native carrier; the writer and its thread are over
+# that plan, and each grow pair says what it holds.
 ceiling = 209
-grow = []
+grow = [
+  [351, "The writer on its own named thread (worker.rs, 231 lines): launched there, posted to without blocking through a queue of four, each answer reported once with one coalesced wake, owed slices run before it blocks, a drop that joins. In the writer (+120): a read or open runs before a posted edit that has not started, a busy edit runs the owed slices and once more, the path made absolute at launch, a read above 256 rows refused at post, and the seed arms of each new rule. 209 to 560 counted lines."],
+  [27, "One unit a step and a smaller worker: the writer's Step and its active edit, tended one slice a step with at most one read passing it, replace the owed and stalled flags and the in-step retry loop (lib.rs 329 to 347); one bounded inbox with closed admission until launch, its directory built on the thread from a factory, replaces the channel, its local queue and the probe entry point (worker.rs 231 to 240). 560 to 587 counted lines; about 90 of them are seed arms and test counters that stay beside the decisions they mutate."],
+  [27, "Three slots by kind replace the queues: in the writer (lib.rs 347 to 316) the posted deque, the ordering code, the seeded launch, five seed arms and the path adapter go; in the worker (worker.rs 240 to 298) the slots, a read replaced and answered under the lock that orders every report, the rest after sixteen owed idle slices, a guard that closes admission on every exit, waits that recover a poisoned lock and a drop that releases values after the lock come in. 587 to 614 counted lines."],
+]
 
 [[piece]]
 path = "loop"
@@ -2510,6 +2515,7 @@ grow = [
     [31, "Validate request and reply order at the shaping boundary and carry authored-length errors through the solver frames."],
     [21, "A job-owned factory supplies grid options for each grid question in the geometry corpus."],
     [3, "Share ordered glyph validation with a resumable line reshape."],
+    [131, "Line records carry glyphless intervals and selection extents, and an interned value is keyed by the hash it was offered under, its lines hashed a glyph and a line at a time."],
 ]
 
 # Seeded refusals are kept as tests.
@@ -2522,6 +2528,7 @@ interface = "layout/block/src/lib.rs"
 ceiling = 2400
 grow = [
     [1, "Refuse non-finite aspect ratios and propagate ratio conversion failures."],
+    [55, "A block's pending lines are hashed as they are written, and line output places glyphless intervals and selection extents."],
 ]
 
 # Seeded refusals are kept as tests.
@@ -2587,6 +2594,8 @@ grow = [
     [50, "Share synchronous shape validation and retain the refusal on prepared text and line output."],
     [179, "Charge shaping preparation, reply validation and glyph projection within line paint polls."],
     [14, "Check that a virtual joining edge has the same line geometry with bounded local paint work."],
+    [7, "End a glyph's cluster at an authored directional mark a shaper sets no glyph for."],
+    [467, "Paint follows the drawn paragraphs' discretionary pieces, kept spaces and empty inlines, records the chosen soft hyphen and anchors glyphless intervals to the visual pen."],
 ]
 
 # Seeded refusals are kept as tests. The piece implements the line boundary
@@ -2916,7 +2925,9 @@ check = "cargo test --locked --release -p exact-layout-corpus -- --nocapture"
 seeded = "cargo test -p exact-layout-corpus seeded_"
 interface = "layout/corpus/README.md"
 ceiling = 4641
-grow = []
+grow = [
+    [1624, "The drawn paragraphs replay from their captures, and the paragraph edge controls compare discretionary ink and line records."],
+]
 
 [[piece]]
 path = "canvas-painter"
@@ -3983,7 +3994,11 @@ check = "cargo test -p exact-text-coretext"
 seeded = "cargo test -p exact-text-coretext seeded_"
 interface = "text/typeset/src/lib.rs"
 ceiling = 1518
-grow = [[11, "The paragraph adapter names computed styles its measurement cannot express."]]
+grow = [
+    [11, "The paragraph adapter names computed styles its measurement cannot express."],
+    [128, "The adapter shows the hyphen the record's law reads after spaces, at the end of its letter's run, and publishes each glyphless interval."],
+    [44, "The adapter decides its discretionary break by the engine's rule over the directions Core Text resolves, and anchors each interval to the visual pen."],
+]
 
 # Seeded refusals are kept as tests. The engine is the boundary's interim.
 
@@ -3993,7 +4008,10 @@ check = "cargo test -p exact-text-typeset"
 seeded = "cargo test -p exact-text-typeset seeded_"
 interface = "text/typeset/src/lib.rs"
 ceiling = 238
-grow = [[19, "The paragraph returns preparation refusals and resolves the computed indent at each new width."]]
+grow = [
+    [19, "The paragraph returns preparation refusals and resolves the computed indent at each new width."],
+    [95, "The law reads the writer's discretionary decision and every writer's anchored intervals, with their seeds."],
+]
 
 # Seeded refusals are kept as tests.
 
@@ -4004,7 +4022,7 @@ seeded = "cargo test -p exact-sync-api seeded_"
 interface = "sync/api/src/lib.rs"
 # The owner's calls and the session of LLP 1203.000 §10: version 1's records, a port and a logic.
 ceiling = 1145
-grow = [[67, "A commit refused as busy is its own answer of the port, the owner and each session call, and recovery goes on with the owner that kept its authority"]]
+grow = [[67, "A commit refused as busy is its own answer of the port, the owner and each session call, and recovery goes on with the owner that kept its authority"], [32, "A read of the view from a place in key order, through the logic, the owner and the session"], [132, "When a host asks its server: ask, wait or hold from the host's events with no clock, an idle wait, a retry delay that doubles to a cap and holds through saves, and one reading of an install's answer shared with the session"]]
 
 [[piece]]
 path = "sync/client"
@@ -4013,7 +4031,7 @@ seeded = "cargo test -p exact-sync-search seeded_"
 interface = "sync/api/src/owner.rs"
 # The client logic of LLP 1203.000 §3.3. Its seeds are the search's changed clients.
 ceiling = 548
-grow = []
+grow = [[188, "A read's slice of the view over an interface to the confirmed rows, with the rule written once for both folds"]]
 
 [[piece]]
 path = "sync/search"
@@ -4022,7 +4040,7 @@ seeded = "cargo test -p exact-sync-search seeded_"
 interface = "sync/search/src/lib.rs"
 # The search of LLP 1203.000 §3.7: every small history of a client, a server and a store, judged by P1 to P11.
 ceiling = 5947
-grow = [[133, "A key given by the caller with its repeated-key menu and promise (95), and a busy fate on a menu of its own with what the judge holds through it (38)"]]
+grow = [[133, "A key given by the caller with its repeated-key menu and promise (95), and a busy fate on a menu of its own with what the judge holds through it (38)"], [17, "A seeded client that saves another title under the key given, and a remove in the repeated-key menu"]]
 
 [[piece]]
 path = "sync/device"
@@ -4042,7 +4060,7 @@ seeded = "cargo test -p exact-sync-writer"
 interface = "sync/writer/src/lib.rs"
 # A synced partition's one writer (LLP 1203.000 §6.1).
 ceiling = 535
-grow = [[34, "A bound on the slices one step runs after a busy commit, the refusal of an idle slice shown to the host, retirement that is only ever set, and answer types that admit later fields"], [41, "One unit a step: a call refused as busy kept active across steps, its slices bounded, and a definite answer when a slice costs the writer its store"]]
+grow = [[34, "A bound on the slices one step runs after a busy commit, the refusal of an idle slice shown to the host, retirement that is only ever set, and answer types that admit later fields"], [41, "One unit a step: a call refused as busy kept active across steps, its slices bounded, and a definite answer when a slice costs the writer its store"], [1, "Launch refuses a notes table not ordered by its key alone"]]
 
 [[piece]]
 path = "sync/door"
@@ -4053,7 +4071,19 @@ seeded = "cargo test -p exact-sync-door"
 interface = "sync/door/src/lib.rs"
 # The synced partition's side of the collection door (LLP 1203.000 §6.1).
 ceiling = 602
-grow = []
+grow = [[21, "A kept refusal dismissed through the door, with its answers at retirement (28), less the order check the writer now makes (7)"]]
+
+[[piece]]
+path = "sync/transport"
+check = "cargo test -p exact-sync-transport"
+# The changed versions are the sections of sync/transport/tests/transport_mutations.patch,
+# each named with the test that refuses it; no command applies them.
+seeded = "cargo test -p exact-sync-transport"
+interface = "sync/transport/src/lib.rs"
+# One exchange of a request's bytes for a reply's, the development carriage, and a
+# sender that keeps one request out on its own thread (LLP 1203.000 §5.10).
+ceiling = 159
+grow = [[61, "A sender that makes one exchange at a time on a thread of its own, gives a second request back, and ends its thread when dropped"]]
 
 [[piece]]
 path = "js/builtins/structured-clone"
@@ -4069,4 +4099,12 @@ check = "cargo test --manifest-path game/fixtures/lantern-isle/Cargo.toml"
 seeded = "cargo test --manifest-path game/fixtures/lantern-isle/Cargo.toml seeded_"
 interface = "game/fixtures/lantern-isle/src/lib.rs"
 ceiling = 441
+grow = []
+
+[[piece]]
+path = "game/fixtures/arena-shooter"
+check = "cargo test --manifest-path game/fixtures/arena-shooter/Cargo.toml"
+seeded = "cargo test --manifest-path game/fixtures/arena-shooter/Cargo.toml seeded_"
+interface = "game/fixtures/arena-shooter/src/lib.rs"
+ceiling = 1423
 grow = []

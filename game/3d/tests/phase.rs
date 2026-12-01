@@ -181,10 +181,12 @@ fn work(count: u32, moves: u8, render: &[RenderFault]) -> [u64; 5] {
     renderer.advance(&mut sim, &mut [&mut view], 2, &Settings::default());
     draw(&sim, &view, &mut renderer, 1.0);
     let before = renderer.blended_work();
+    let admissions = renderer.counters().drawn_pose_admissions;
     renderer.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
     draw(&sim, &view, &mut renderer, 0.5);
     draw(&sim, &view, &mut renderer, 1.0);
     let after = renderer.blended_work();
+    assert_eq!(renderer.counters().drawn_pose_admissions - admissions, 0);
     [0, 1, 3, 4, 5].map(|n| after[n] - before[n])
 }
 
@@ -332,4 +334,21 @@ fn seeded_view_kept_is_refused() {
     let kept = (solids.borrow().kept(), renderer.blended_work()[2]);
     eprintln!("seeded: after a hundred views, the fits and orders kept: {kept:?}");
     assert_eq!(kept, (100, 100));
+}
+
+#[test]
+fn deferred_rebuilds_admit_no_endpoints() {
+    for n in [8, 64] {
+        for moves in [CUBE_MOVES, PANE_MOVES, CAMERA_MOVES] {
+            let counts = work(n, moves, &[]);
+            assert_eq!(
+                counts[0],
+                if moves == CUBE_MOVES {
+                    0
+                } else {
+                    2 * u64::from(n)
+                }
+            );
+        }
+    }
 }

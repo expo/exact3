@@ -243,3 +243,37 @@ fn seeded_division_rewrites_are_refused() {
     });
     assert!(q_refused && v2_refused && v3_refused);
 }
+
+fn tiny_endpoints(admit: fn(Quat) -> Quat) -> Result<(), u32> {
+    let edge = f32::MIN_POSITIVE.sqrt().to_bits();
+    let half_turn = Quat {
+        x: 1.0,
+        ..Quat::default()
+    };
+    for (bits, expected) in [
+        (57 << 23, Quat::IDENTITY),
+        (edge - 1, Quat::IDENTITY),
+        (edge, half_turn),
+        (edge + 1, half_turn),
+    ] {
+        let q = Quat {
+            x: f32::from_bits(bits),
+            ..Quat::default()
+        };
+        if admit(q) != expected {
+            return Err(q.dot(q).to_bits());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn subnormal_squared_rotations_have_no_length() {
+    assert_eq!(tiny_endpoints(Quat::unit), Ok(()));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_normalizing_a_subnormal_square_is_refused() {
+    assert_eq!(tiny_endpoints(Quat::normalize), Err(0x200));
+}

@@ -225,12 +225,30 @@ impl LineRecord {
         self.height.encode(out);
         self.baseline.encode(out);
         self.used.encode(out);
-        self.forced.encode(out);
+        let ranges = !self.text_ranges.is_empty();
+        out.push(
+            u8::from(self.forced)
+                | (u8::from(ranges) << 1)
+                | (u8::from(self.selection_extension.is_some()) << 2),
+        );
         self.glyphs.encode(out);
         for edge in self.inline_extent {
             edge.encode(out);
         }
         self.atomics.encode(out);
+        if let Some(extent) = &self.selection_extension {
+            extent.source.encode(out);
+            extent.advance.encode(out);
+        }
+        if ranges {
+            (self.text_ranges.len() as u64).encode(out);
+            for range in &self.text_ranges {
+                u32::from(range.character).encode(out);
+                range.source.encode(out);
+                range.position.encode(out);
+                range.width.encode(out);
+            }
+        }
     }
 }
 impl Encode for std::rc::Rc<Vec<LineRecord>> {

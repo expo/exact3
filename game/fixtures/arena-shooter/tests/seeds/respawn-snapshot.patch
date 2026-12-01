@@ -1,0 +1,10 @@
+# test: --test rounds simultaneous_respawns_take_distinct_spawns
+--- a/game/fixtures/arena-shooter/src/round.rs
++++ b/game/fixtures/arena-shooter/src/round.rs
+@@ -103,4 +103,5 @@
+         .collect();
++    let spawn = due.first().map(|_| safest(w));
+     for e in due {
+-        place(w, e, safest(w));
++        place(w, e, spawn.unwrap());
+         w.require_mut::<Score>(e).respawn_at = 0;

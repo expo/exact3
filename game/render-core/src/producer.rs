@@ -870,6 +870,7 @@ pub(crate) struct RestartRead<'a> {
 ///
 /// It exposes only declared looks and scoped poses. An opted-in producer also
 /// receives its record owners' logical poses, retained per scope until consumed.
+/// An entity’s logical pose is its admitted root or its stored child composition.
 /// Buffer rotation never changes the value returned by `pose`.
 pub struct Changes<'a> {
     pub(crate) looks: &'a Looks,
@@ -921,10 +922,17 @@ impl<'a> Changes<'a> {
     /// Reads the current scoped pose lazily, including while creating the first
     /// subscribed record. Reading does not subscribe to notifications.
     pub fn pose(&self, owner: &Owner) -> Pose {
-        match self.pose {
-            Some(pose) => pose.get(owner),
-            None => crate::refusal::pose_access(),
-        }
+        self.pose_reader().get(owner)
+    }
+
+    /// The translation uploaded for this owner. Sorting by one coordinate reads
+    /// that coordinate independently, even when another axis is non-finite.
+    pub fn translation(&self, owner: &Owner) -> exact_game_core::math::Vec3 {
+        self.pose_reader().raw(owner).translation
+    }
+
+    fn pose_reader(&self) -> &PoseRead<'_> {
+        self.pose.unwrap_or_else(|| crate::refusal::pose_access())
     }
 
     /// Each changed row of the look `L`: its owner, and its value now, or `None`
@@ -984,6 +992,16 @@ pub(crate) struct PoseRead<'a> {
 }
 impl PoseRead<'_> {
     pub fn get(&self, owner: &Owner) -> Pose {
+        let pose = self.raw(owner);
+        match (owner, self.world) {
+            (Owner::Entity(e), Some(world)) => {
+                world.admit_world_pose(*e, &exact_game_core::WorldPose(pose))
+            }
+            _ => pose.admitted(),
+        }
+    }
+
+    fn raw(&self, owner: &Owner) -> Pose {
         match owner {
             Owner::Entity(e)
                 if !self.stale_owner && !self.world.is_some_and(|world| world.alive(*e)) =>

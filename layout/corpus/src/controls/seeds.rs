@@ -1,11 +1,11 @@
 //! Reading a control family with one block rule left out of every block
 //! frame: a seed that deletes the rule (LLP 1177.010 W1). Only a development
 //! build can leave a rule out.
-use super::inline::harness;
+use super::inline::{control_digest, harness};
 #[cfg(debug_assertions)]
 use crate::geometry::Comparison;
 use crate::{
-    captures::{data_path, document_digest, parse_frames},
+    captures::{data_path, parse_frames},
     document::Node,
     engine::{read_for, Reading},
     geometry::Frames,
@@ -20,7 +20,7 @@ pub(super) fn frames(family: &str, cases: &[(String, Node)], node: &Node) -> (Fr
         .find(|((_, case), _)| case == node)
         .unwrap();
     let mut fields = row.split('\t').skip(1);
-    assert_eq!(fields.next().unwrap(), document_digest(harness(), node));
+    assert_eq!(fields.next().unwrap(), control_digest(family, node));
     let expected = parse_frames(0, fields).unwrap();
     let Reading::Frames(actual) = read_for(harness(), node).unwrap() else {
         panic!("no frames");
@@ -76,7 +76,7 @@ fn omitting_and(
     for ((name, node), row) in cases.iter().zip(capture.lines()) {
         let mut fields = row.split('\t');
         assert_eq!(fields.next().unwrap(), name);
-        assert_eq!(fields.next().unwrap(), document_digest(harness(), node));
+        assert_eq!(fields.next().unwrap(), control_digest(family, node));
         let expected = parse_frames(0, fields).unwrap();
         let seeds = crate::engine::Seeds {
             omitted: Some(rule),

@@ -24,7 +24,7 @@ mod turning;
 #[path = "corpus/witness.rs"]
 mod witness;
 use harness::Hit;
-use matrix::{Launch, configure};
+use matrix::{configure, Launch};
 pub(crate) use scenes::assert_clamp_iterations;
 use witness::{Free, Part, Solid};
 

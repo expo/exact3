@@ -113,8 +113,10 @@ fn every_fault(f: SolidsFault) -> bool {
         }
 }
 
+const LAMP_SEED_COUNT: usize = 7;
+
 #[cfg(debug_assertions)]
-pub const LAMP_SEEDS: [ClusterFault; 6] = {
+pub const LAMP_SEEDS: [ClusterFault; LAMP_SEED_COUNT] = {
     use ClusterFault::*;
     [
         EveryFrame,
@@ -123,6 +125,7 @@ pub const LAMP_SEEDS: [ClusterFault; 6] = {
         NoFalloff,
         NoCone,
         IntensitySquared,
+        AdmitEveryFrame,
     ]
 };
 
@@ -131,7 +134,8 @@ pub const LAMP_SEEDS: [ClusterFault; 6] = {
 fn every_lamp_seed(f: ClusterFault) {
     use ClusterFault::*;
     match f {
-        EveryFrame | Instances | TickPose | NoFalloff | NoCone | IntensitySquared => (),
+        EveryFrame | Instances | TickPose | NoFalloff | NoCone | IntensitySquared
+        | AdmitEveryFrame => (),
     }
 }
 
@@ -208,7 +212,16 @@ fn assets(mask: usize) -> Option<ModelAssets> {
 /// animation (none, palettes, or palettes with sockets), the shadows' side, the
 /// fault and the lamp seed.
 fn axes() -> [usize; 8] {
-    [5, 2, 2, 1 + (1 << pools().len()), 3, 2, 1 + 45, 1 + 6]
+    [
+        5,
+        2,
+        2,
+        1 + (1 << pools().len()),
+        3,
+        2,
+        1 + 45,
+        1 + LAMP_SEED_COUNT,
+    ]
 }
 
 pub fn family(groups: &mut Groups) {

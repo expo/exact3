@@ -2388,6 +2388,7 @@ dependencies = [
  "exact-store-file-host",
  "exact-store-memory",
  "exact-store-sqlite",
+ "serde_json",
  "tempfile",
 ]
 
@@ -3642,6 +3643,10 @@ dependencies = [
  "exact-sync-reference",
  "sha2 0.10.9",
 ]
+
+[[package]]
+name = "exact-sync-transport"
+version = "0.1.0"
 
 [[package]]
 name = "exact-sync-writer"

@@ -89,7 +89,7 @@ pub use frame::{
     EffectReport, LookReport, ParameterReport, PassCamera, PassTarget, ScheduledPass, Totals,
     SCHEDULE,
 };
-pub use gpu::buffers::FrameData;
+pub use gpu::buffers::{FrameData, FramePosePair};
 pub use gpu::{HANDLE_BASE, LINEAR_FORMAT, MAX_READS, TARGET_FORMAT};
 #[cfg(not(target_arch = "wasm32"))]
 pub use keyed::PreparedKeys;

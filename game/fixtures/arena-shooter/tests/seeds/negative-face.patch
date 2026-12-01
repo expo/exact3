@@ -1,0 +1,9 @@
+# test: --test hitscan box_faces_interiors_edges_and_corners
+--- a/game/fixtures/arena-shooter/src/weapons.rs
++++ b/game/fixtures/arena-shooter/src/weapons.rs
+@@ -92,2 +92,5 @@
+         .expect("arena ray")?;
++    if h.distance > 0. && h.normal.y < -0.9999 && direction.y > 0. {
++        return None;
++    }
+     let body = h.body.to_entity();

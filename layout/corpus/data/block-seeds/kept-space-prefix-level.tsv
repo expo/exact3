@@ -1,0 +1,24 @@
+paragraph-line-edges	hyphen following span Rtl BreakSpaces 32px	1 piece-x 1024 -1024
+paragraph-line-edges	hyphen following span Rtl BreakSpaces 40px	1 piece-x 1536 -512
+paragraph-line-edges	hyphen following span Rtl BreakSpaces 48px	1 piece-x 2048 0
+paragraph-line-edges	hyphen following span Rtl BreakSpaces 64px	1 piece-x 3072 1024
+paragraph-line-edges	word before kept prefix a Rtl BreakSpaces 32px	1 piece-x 1024 0
+paragraph-line-edges	word before kept prefix abc Rtl BreakSpaces 32px	1 piece-x 1024 -2048
+paragraph-line-edges	word before kept prefix a Rtl BreakSpaces 40px	1 piece-x 1536 512
+paragraph-line-edges	word before kept prefix abc Rtl BreakSpaces 40px	1 piece-x 1536 -1536
+paragraph-line-edges	word before kept prefix a Rtl BreakSpaces 48px	1 piece-x 2048 1024
+paragraph-line-edges	word before kept prefix ab Rtl BreakSpaces 48px	1 piece-x 2048 0
+paragraph-line-edges	nested 2 space continues false Rtl BreakSpaces 30px	1 pieces 3 2
+paragraph-line-edges	nested 3 space continues false Rtl BreakSpaces 30px	1 pieces 3 2
+paragraph-line-edges	nested 2 space continues false Rtl BreakSpaces 40px	1 pieces 3 2
+paragraph-line-edges	nested 3 space continues false Rtl BreakSpaces 40px	1 pieces 3 2
+paragraph-line-edges	nested 2 space continues false Rtl BreakSpaces 50px	1 pieces 3 2
+paragraph-line-edges	nested 3 space continues false Rtl BreakSpaces 50px	1 pieces 3 2
+paragraph-line-edges	nested 2 space continues false Rtl BreakSpaces 80px	1 pieces 3 2
+paragraph-line-edges	nested 3 space continues false Rtl BreakSpaces 80px	1 pieces 3 2
+paragraph-line-edges	continuation empty true split true Rtl BreakSpaces 40px	2 piece-x 1536 512
+paragraph-line-edges	continuation empty true split false Rtl BreakSpaces 40px	2 piece-x 1536 512
+paragraph-line-edges	continuation empty false split true Rtl BreakSpaces 40px	1 piece-x 1536 512
+paragraph-line-edges	continuation empty false split false Rtl BreakSpaces 40px	1 piece-x 1536 512
+paragraph-line-edges	continuation empty true split false Rtl BreakSpaces 48px	1 piece-x 1024 2048
+paragraph-line-edges	continuation empty false split false Rtl BreakSpaces 48px	1 piece-x 1024 0

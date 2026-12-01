@@ -19,7 +19,7 @@ const PINS: &[(&str, usize, usize, usize)] = &[
     ("tight", 9, 72_281, 470_389),
     ("third", 9, 100_723, 642_325),
     ("third_wide", 9, 159_045, 1_016_033),
-    ("repeated_add_key", 10, 9_348, 79_457),
+    ("repeated_add_key", 10, 20_084, 163_773),
     ("small", 11, 19_666_864, 106_917_822),
 ];
 

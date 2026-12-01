@@ -135,8 +135,16 @@ fn shift_range(r: &mut Range<usize>, by: isize) {
 }
 fn place(l: &mut Line, source: isize, flat: isize, block: LayoutUnit) {
     shift_range(&mut l.source, source);
+    if let Some((extent, _)) = &mut l.selection_extension {
+        shift_range(&mut extent.source, source);
+    }
     shift_range(&mut l.bytes, flat);
     l.block = l.block.add(block);
+    l.discretionary = l.discretionary.map(|byte| shifted(byte, flat));
+    for item in &mut l.text_ranges {
+        item.byte = shifted(item.byte, flat);
+        shift_range(&mut item.range.source, source);
+    }
     for atom in &mut l.atomics {
         shift_range(&mut atom.source, source)
     }

@@ -1,6 +1,7 @@
 //! Revision-wide caps, privacy, and P15 (LLP 1177 §6).
 mod declared;
 mod exemptions;
+mod file_cache;
 mod format;
 mod substitutes;
 
@@ -42,7 +43,7 @@ pub struct CheckReport {
     pub generators_checked: usize,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckFinding {
     pub file: String,
     pub line: usize,
@@ -104,6 +105,21 @@ pub fn default_deny() -> Option<PathBuf> {
 }
 
 impl CheckReport {
+    fn include_file(&mut self, file: &Self) {
+        self.files_checked += file.files_checked;
+        self.source_files += file.source_files;
+        for (totals, counts) in [
+            (&mut self.by_category, &file.by_category),
+            (&mut self.by_directory, &file.by_directory),
+            (&mut self.binary_unchecked, &file.binary_unchecked),
+        ] {
+            for (key, count) in counts {
+                *totals.entry(key.clone()).or_default() += count;
+            }
+        }
+        self.findings.extend_from_slice(&file.findings);
+    }
+
     /// Adds undeclared Rust and build-script inputs found by unit discovery.
     pub(crate) fn declare(
         &mut self,
@@ -372,6 +388,23 @@ pub(crate) fn inspect(
     cache: Option<&Path>,
     identity: &str,
 ) -> Result<CheckReport, String> {
+    inspect_inner(
+        inputs,
+        deny,
+        cache,
+        identity,
+        #[cfg(test)]
+        None,
+    )
+}
+
+fn inspect_inner(
+    inputs: &Inputs,
+    deny: Option<&Path>,
+    cache: Option<&Path>,
+    identity: &str,
+    #[cfg(test)] publications: Option<&mut usize>,
+) -> Result<CheckReport, String> {
     let patterns = Patterns::load(deny)?;
     let table = table(inputs)?;
     let mut report =
@@ -384,45 +417,41 @@ pub(crate) fn inspect(
     }
     let table_key = inputs.get(REVISION_TABLE).map_or("absent", |i| i.fingerprint.as_str());
     let scope = inputs::digest([identity.as_bytes(), table_key.as_bytes()]);
-    let directory = cache.map(|c| c.join("file-checks").join(scope));
-    if let Some(path) = &directory {
-        fs::create_dir_all(path).map_err(|e| e.to_string())?;
-    }
+    let mut cache = cache
+        .map(|c| file_cache::FileCache::open(c.join("file-checks").join(scope)))
+        .transpose()?;
     inputs::prefetch(inputs.values().filter(|i| {
-        i.link.is_none()
-            && directory
-                .as_ref()
-                .is_none_or(|d| !d.join(format!("{}.json", i.fingerprint)).is_file())
+        i.link.is_none() && cache.as_ref().is_none_or(|c| !c.contains(&i.fingerprint))
     }))?;
     for (name, input) in inputs {
         if input.link.is_some() {
             continue;
         }
-        let saved = directory.as_ref().map(|d| d.join(format!("{}.json", input.fingerprint)));
-        let file = if let Some(file) =
-            saved.as_ref().map(|p| crate::read_json::<CheckReport>(p)).transpose()?.flatten()
-        {
+        let key = &input.fingerprint;
+        let packed = cache.as_ref().and_then(|c| c.packed(key));
+        let loose = cache
+            .as_ref()
+            .filter(|_| packed.is_none())
+            .map(|c| c.read_loose(key))
+            .transpose()?
+            .flatten();
+        if let Some(file) = packed.or(loose.as_ref()) {
             report.files_reused += 1;
-            file
+            report.include_file(file);
         } else {
             let file = inspect_file(name, input, &patterns, &table)?;
-            if let Some(path) = &saved {
-                crate::write_json(path, &file)?;
-            }
-            file
-        };
-        report.files_checked += file.files_checked;
-        report.source_files += file.source_files;
-        for (totals, counts) in [
-            (&mut report.by_category, file.by_category),
-            (&mut report.by_directory, file.by_directory),
-            (&mut report.binary_unchecked, file.binary_unchecked),
-        ] {
-            for (key, count) in counts {
-                *totals.entry(key).or_default() += count;
+            report.include_file(&file);
+            if let Some(cache) = &mut cache {
+                cache.record(key, file)?;
             }
         }
-        report.findings.extend(file.findings);
+    }
+    if let Some(cache) = &mut cache {
+        cache.flush()?;
+        #[cfg(test)]
+        if let Some(publications) = publications {
+            *publications = cache.publications;
+        }
     }
     inputs::prefetch(report.findings.iter().filter_map(|f| inputs.get(&f.file)))?;
     exemptions::apply(inputs, &mut report)?;

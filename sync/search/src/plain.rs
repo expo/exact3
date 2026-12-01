@@ -208,6 +208,11 @@ pub const SEEDED: &[(u32, &str, &str)] = &[
         "NEW_KEY",
         "an add saves under a derived key and returns the caller's key",
     ),
+    (
+        64,
+        "P1",
+        "an add saves a different title under the caller's key",
+    ),
 ];
 
 pub struct Plain<const BUG: u32>;
@@ -291,6 +296,12 @@ impl<const BUG: u32> Core for Plain<BUG> {
                     _ => given.clone(),
                 };
                 let operation = wire::encode_op(0, &chosen, Some(title));
+                let operation = if BUG == 64 && operation.is_some() {
+                    let other_title: &[u8] = if title.is_empty() { b"t" } else { b"" };
+                    wire::encode_op(0, &chosen, Some(other_title))
+                } else {
+                    operation
+                };
                 key = Some(if BUG == 63 { given.clone() } else { chosen });
                 operation
             }

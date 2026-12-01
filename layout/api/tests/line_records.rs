@@ -11,6 +11,8 @@ fn typed_lines_preserve_the_canonical_payload_and_refuse_changed_fields() {
         baseline: u(8),
         used: u(9),
         forced: true,
+        text_ranges: vec![],
+        selection_extension: None,
         glyphs: vec![LineGlyph {
             glyph: Glyph {
                 id: 11,
@@ -79,6 +81,34 @@ fn typed_lines_preserve_the_canonical_payload_and_refuse_changed_fields() {
         out
     };
     assert_eq!(encode(&record), bytes);
+    let mut extended = record.clone();
+    extended.selection_extension = Some(LineSelectionExtension {
+        source: 3..4,
+        advance: u(-32),
+    });
+    let mut extension_bytes = bytes.clone();
+    extension_bytes[52] |= 4;
+    extension_bytes.extend(3u64.to_le_bytes());
+    extension_bytes.extend(4u64.to_le_bytes());
+    extension_bytes.extend((-32i32).to_le_bytes());
+    assert_eq!(encode(&extended), extension_bytes);
+    let mut with_break = record.clone();
+    with_break.text_ranges.push(LineTextRange {
+        character: '\n',
+        source: 30..31,
+        position: LayoutPoint { x: u(32), y: u(33) },
+        width: u(0),
+    });
+    let mut extended = bytes.clone();
+    extended[52] |= 2;
+    extended.extend(1u64.to_le_bytes());
+    extended.extend(u32::from('\n').to_le_bytes());
+    extended.extend(30u64.to_le_bytes());
+    extended.extend(31u64.to_le_bytes());
+    for n in [32i32, 33, 0] {
+        extended.extend(n.to_le_bytes());
+    }
+    assert_eq!(encode(&with_break), extended);
     for change in [0, 1, 2] {
         let mut wrong = record.clone();
         match change {

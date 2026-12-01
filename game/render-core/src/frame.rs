@@ -971,7 +971,7 @@ impl Renderer {
             .pixel
             .as_ref()
             .and_then(|pixel| pixel.report_grid(id, &math));
-        let pair = |slot: u32| self.poses.pair(slot);
+        let pair = |slot: u32| self.poses.drawn_pair(slot);
         let all = self.fault(RenderFault::PassNamesIgnored);
         let mut report = LookReport {
             tick: sim.tick(),

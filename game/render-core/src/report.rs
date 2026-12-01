@@ -11,14 +11,15 @@ pub struct Posed<'a> {
     pub payload: &'a [u8],
     /// Its owner's pose.
     pub pose: Pose,
+    endpoints: (Pose, Pose),
     pub(crate) pair: &'a dyn Fn(u32) -> (Pose, Pose),
     pub(crate) phase: f32,
 }
 
 impl Posed<'_> {
-    /// Its owner's pose at the two ticks the frame lies between.
+    /// The admitted endpoints used to interpolate this record’s pose.
     pub fn pair(&self) -> (Pose, Pose) {
-        (self.pair)(self.record.pose)
+        self.endpoints
     }
 
     /// Slot `at` of the run of poses the record is drawn with, at the frame's
@@ -168,6 +169,7 @@ impl Reported<'_> {
                 record: *record,
                 payload: payload.unwrap_or(&[]),
                 pose: mix(before, now, self.phase),
+                endpoints: (before, now),
                 pair: self.pair,
                 phase: self.phase,
             };
@@ -199,6 +201,7 @@ impl Reported<'_> {
                 record: *record,
                 payload: payload.unwrap_or(&[]),
                 pose: mix(before, now, self.phase),
+                endpoints: (before, now),
                 pair: self.pair,
                 phase: self.phase,
             };

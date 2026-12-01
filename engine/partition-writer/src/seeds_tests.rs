@@ -9,9 +9,10 @@ use exact_collection_door::{
     OriginHead, Write,
 };
 use exact_engine_api::Verdict::Accepted;
-use exact_store_api::Refusal;
+use exact_store_api::{Refusal, StoreDirectory};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Mutex;
 
 type Check = Result<(), String>;
 
@@ -85,7 +86,7 @@ fn lost_reply<B: Backing>(fault: Fault) -> Check {
     let [work] = <[_; 1]>::try_from(launch.engine.take_collection_work()).unwrap();
     launch.writer.post(Posted::Origin(work)).unwrap();
     dir.arm(fault);
-    let Some(Answer::Origin { reply, .. }) = launch.writer.step() else {
+    let Some(Answer::Origin { reply, .. }) = answer(&mut launch.writer) else {
         panic!("the edit is answered");
     };
     assert!(matches!(
@@ -100,7 +101,7 @@ fn lost_reply<B: Backing>(fault: Fault) -> Check {
         "the committed row is not there once",
     )?;
     ensure(launch.seq() == Some(1), "the head does not count the edit")?;
-    ensure(launch.writer.step().is_none(), "work is outstanding")?;
+    ensure(answer(&mut launch.writer).is_none(), "work is outstanding")?;
     ensure(
         edit(&mut launch, Some("beta"), "add") == [Accepted, Accepted],
         "the next edit was refused",
@@ -241,7 +242,7 @@ fn superseded<B: Backing>(mutation: Mutation) -> Check {
     let Some(Answer::Origin {
         reply: CollectionReply::Opened(Ok(head)),
         ..
-    }) = first.step()
+    }) = answer(&mut first)
     else {
         panic!("the first writer opens");
     };
@@ -249,7 +250,7 @@ fn superseded<B: Backing>(mutation: Mutation) -> Check {
     first
         .post(work(add(shape, head, first.epoch(), "a")))
         .unwrap();
-    let reply = first.step().map(|Answer::Origin { reply, .. }| reply);
+    let reply = answer(&mut first).map(|Answer::Origin { reply, .. }| reply);
     assert!(matches!(
         reply,
         Some(CollectionReply::Edited(EditDelivery::Reconcile { .. }))
@@ -297,16 +298,23 @@ fn one_posted_edit_at_a_time() {
     let mut writer = Writer::launch(<Dir>::default(), &path, partition).unwrap();
     let edit = || work(add(shape, OriginHead::default(), 1, "a"));
     writer.post(edit()).unwrap();
-    let why = Refused::EditOutstanding;
+    let why = Refused::Full;
     assert_eq!(writer.post(edit()), Err(NotPosted { why, work: edit() }));
-    assert!(writer.step().is_some());
-    assert_eq!(writer.post(edit()), Ok(()));
+    assert!(answer(&mut writer).is_some());
+    assert_eq!(writer.post(edit()), Ok(None));
+}
+
+/// Run `check` on a thread with an 8 MiB stack: the engine's runner, unoptimized, takes
+/// within a few percent of the test harness's 2 MiB on this path.
+fn deep(check: impl FnOnce() -> Check + Send + 'static) -> Check {
+    let thread = std::thread::Builder::new().stack_size(8 << 20);
+    thread.spawn(check).unwrap().join().unwrap()
 }
 
 #[test]
 fn a_writer_takes_the_next_epoch_and_a_reopen_keeps_it() {
-    epochs::<Lite>(Mutation::None).unwrap();
-    epochs::<Native>(Mutation::None).unwrap();
+    deep(|| epochs::<Lite>(Mutation::None)).unwrap();
+    deep(|| epochs::<Native>(Mutation::None)).unwrap();
 }
 
 /// The mutation: an open at an epoch already opened opens at the next. SQLite's directory
@@ -315,25 +323,45 @@ fn a_writer_takes_the_next_epoch_and_a_reopen_keeps_it() {
 #[test]
 fn seeded_a_reopen_takes_the_next_epoch() {
     assert_eq!(
-        epochs::<Lite>(Mutation::OpenAdvances),
+        deep(|| epochs::<Lite>(Mutation::OpenAdvances)),
         Err("a reopen wrote to the directory".into())
     );
     assert_eq!(
-        epochs::<Native>(Mutation::OpenAdvances),
+        deep(|| epochs::<Native>(Mutation::OpenAdvances)),
         Err("a reopen advanced the epoch".into())
     );
 }
 
 /// A catalog that does not select the origin is refused before the directory is touched:
-/// nothing is created, and no epoch is taken.
-fn refused_partition(seed: Seed) -> Check {
+/// nothing is created, and no epoch is taken. The launch runs on the worker; `early` is
+/// the directory factory's seed, which takes the next epoch as it builds the directory.
+fn refused_partition(early: bool) -> Check {
     let (_root, path) = directory();
     let dir = <Dir>::default();
-    let other = Partition {
-        name: "other",
-        ..partition(&envelope(NOTES))
+    let (fresh, at) = (dir.fresh(), path.clone());
+    let directory = move || {
+        let built = fresh();
+        if early {
+            drop(built.open_next(&at));
+        }
+        built
     };
-    let refused = Writer::<_, ()>::seeded(dir.clone(), &path, other, seed).err();
+    let launch = crate::worker::Start {
+        directory,
+        path: path.clone(),
+        schema: descriptor(&envelope(NOTES)),
+        app_id: APP.into(),
+        name: "other".into(),
+    };
+    let (send, reports) = std::sync::mpsc::channel();
+    let send = Mutex::new(send);
+    let reply = move |report| drop(send.lock().unwrap().send(report));
+    let worker = Worker::<()>::start(launch, reply, || {}).map_err(|e| e.to_string())?;
+    let refused = match reports.recv_timeout(crate::session_tests::BOUND) {
+        Ok(crate::worker::Report::Launched(Err(why))) => Some(why),
+        _ => None,
+    };
+    drop(worker);
     let descriptor = Refused::Partition(exact_collection_door::OriginRefusal::Descriptor);
     ensure(refused == Some(descriptor), "the catalog was not refused")?;
     let Counts { opens, nexts, .. } = dir.counts();
@@ -346,13 +374,13 @@ fn refused_partition(seed: Seed) -> Check {
 
 #[test]
 fn a_refused_partition_opens_no_directory() {
-    refused_partition(Seed::None).unwrap();
+    refused_partition(false).unwrap();
 }
 
 #[test]
 fn seeded_a_launch_that_opens_before_it_admits() {
     assert_eq!(
-        refused_partition(Seed::Unchecked),
+        refused_partition(true),
         Err("the refused launch opened the directory".into())
     );
 }

@@ -43,7 +43,8 @@ export const places = {
   'trials/cells example:cells_digest': { cells: '' },
 };
 // Targets of game packages that build no game: schemas, digests, drives and probes.
-export const notGames = ['fixtures/belfry example:rollback', 'fixtures/belfry example:save_fixture',
+export const notGames = ['fixtures/arena-shooter example:arena_pins', 'fixtures/arena-shooter example:arena_pins_wasm',
+  'fixtures/belfry example:rollback', 'fixtures/belfry example:save_fixture',
   'fixtures/belfry example:schema', 'fixtures/belfry example:sounds',
   'fixtures/belfry example:wasm_drive', 'fixtures/bridge example:schema',
   'fixtures/drift example:hash', 'fixtures/easel example:description',

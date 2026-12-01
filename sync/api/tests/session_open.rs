@@ -2,8 +2,8 @@ use std::cell::Cell;
 
 use exact_sync_api::{
     Availability, Batch, CallError, Commit, Core, Edit, Failure, Handle, Head, Inadmissible,
-    Installation, Installed, Intent, Limits, NotInstalled, NotSaved, Poll, Port, Saved, Session,
-    Stopped, Stored, ViewRow, Write, Written, WrongPeer,
+    Installation, Installed, Intent, Limits, NotInstalled, NotSaved, Owner, Poll, Port, RowChanges,
+    Saved, Session, Start, Stopped, Stored, ViewRow, Write, Written, WrongPeer,
 };
 
 const INSTALLATION: Installation = [1; 16];
@@ -19,6 +19,7 @@ struct Store {
     image: Stored,
     bad_first_load: bool,
     failed_certifications: u8,
+    unknown_at: Option<u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -43,6 +44,14 @@ impl Port for Store {
             return Commit::Failed(Fault::Commit);
         }
         self.image.apply_in_place(batch);
+        if batch
+            .position
+            .is_some_and(|(_, next)| self.unknown_at == Some(next))
+        {
+            self.unknown_at = None;
+            self.bad_first_load = true;
+            return Commit::Unknown;
+        }
         Commit::Applied
     }
 }
@@ -112,15 +121,21 @@ impl Core for TestCore {
     }
 
     fn install(stored: &Stored, reply: &[u8], _: Limits) -> Result<Batch, NotInstalled> {
-        if reply != b"advance" {
-            return Err(NotInstalled::NotAReply);
-        }
+        let next = match reply {
+            b"advance" => 2,
+            b"again" => 3,
+            _ => return Err(NotInstalled::NotAReply),
+        };
         INSTALL_CALLS.set(INSTALL_CALLS.get() + 1);
-        if stored.position > 0 {
+        if stored.position >= next {
             return Err(NotInstalled::NothingNew);
         }
         Ok(Batch {
-            position: Some((0, 1)),
+            position: Some((stored.position, next)),
+            confirmed: RowChanges::Edit(vec![Edit {
+                key: b"b".to_vec(),
+                value: Some(vec![next as u8]),
+            }]),
             ..Batch::default()
         })
     }
@@ -133,8 +148,16 @@ impl Core for TestCore {
         vec![]
     }
 
-    fn window(_: &Stored, _: Limits) -> Vec<ViewRow> {
-        vec![]
+    fn window(stored: &Stored, _: Limits) -> Vec<ViewRow> {
+        stored
+            .confirmed
+            .iter()
+            .map(|(key, row)| ViewRow {
+                key: key.clone(),
+                row: row.clone(),
+                pending: false,
+            })
+            .collect()
     }
 
     fn request(_: &Stored, _: Limits) -> Vec<u8> {
@@ -148,6 +171,7 @@ fn failed_openings_hold_the_same_non_clone_port_until_certified() {
         image: Stored::default(),
         bad_first_load: true,
         failed_certifications: 1,
+        unknown_at: None,
     };
     let mut session = Session::<TestCore, _>::open(port, 1, INSTALLATION, LIMITS);
     assert_eq!(
@@ -178,6 +202,7 @@ fn write_refusals_and_invalid_batches_preserve_authority() {
         image: Stored::default(),
         bad_first_load: false,
         failed_certifications: 0,
+        unknown_at: None,
     };
     let mut session = Session::<TestCore, _>::open(port, 1, INSTALLATION, LIMITS);
     assert_eq!(session.certify(), Availability::Ready);
@@ -222,6 +247,7 @@ fn one_install_calls_core_once() {
         image: Stored::default(),
         bad_first_load: false,
         failed_certifications: 0,
+        unknown_at: None,
     };
     let mut host = Session::<TestCore, _>::open(port, 1, INSTALLATION, LIMITS);
     assert_eq!(host.certify(), Availability::Ready);
@@ -232,12 +258,11 @@ fn one_install_calls_core_once() {
 
 #[test]
 fn owner_reads_the_action_numbers_of_its_loaded_head() {
-    use exact_sync_api::Owner;
-
     let mut store = Store {
         image: Stored::default(),
         bad_first_load: false,
         failed_certifications: 0,
+        unknown_at: None,
     };
     let mut owner = Owner::<TestCore, _>::open(store, 1, INSTALLATION, LIMITS)
         .map_err(|(_, error)| error)
@@ -263,4 +288,126 @@ fn owner_reads_the_action_numbers_of_its_loaded_head() {
         (head.last_saved, head.frontier, head.strict_frontier),
         (3, 2, 1)
     );
+}
+
+const VIEW_LIMITS: Limits = Limits { rows: 3, ..LIMITS };
+
+fn view_store() -> Store {
+    Store {
+        image: Stored {
+            head: Some(Head {
+                incarnation: 1,
+                installation: INSTALLATION,
+                last_saved: 0,
+                frontier: 0,
+                strict_frontier: 0,
+                frontier_chain: [0; 32],
+            }),
+            confirmed: [(b"a".to_vec(), vec![0]), (b"c".to_vec(), vec![0])].into(),
+            position: 1,
+            ..Stored::default()
+        },
+        bad_first_load: false,
+        failed_certifications: 0,
+        unknown_at: Some(3),
+    }
+}
+
+fn assert_read(
+    stage: &str,
+    window: Option<Vec<ViewRow>>,
+    read: impl Fn(Start<'_>, usize) -> Option<Vec<ViewRow>>,
+) {
+    for start in [
+        Start::Low,
+        Start::At(b"b"),
+        Start::After(b"a"),
+        Start::After(b"b"),
+    ] {
+        for limit in [0, 1, usize::MAX] {
+            let expected = window.as_ref().map(|rows| {
+                rows.iter()
+                    .filter(|row| match start {
+                        Start::Low => true,
+                        Start::At(key) => row.key.as_slice() >= key,
+                        Start::After(key) => row.key.as_slice() > key,
+                    })
+                    .take(limit)
+                    .cloned()
+                    .collect()
+            });
+            assert_eq!(
+                read(start, limit),
+                expected,
+                "{stage}: {start:?}, limit {limit}"
+            );
+        }
+    }
+}
+
+#[test]
+fn owner_read_uses_the_loaded_and_certified_views_while_it_has_authority() {
+    let open = |port| {
+        Owner::<TestCore, _>::open(port, 1, INSTALLATION, VIEW_LIMITS)
+            .map_err(|(_, error)| error)
+            .unwrap()
+    };
+    let mut owner = open(view_store());
+    assert_eq!(owner.window(), Err(CallError::Uncertified));
+    assert_read(
+        "loaded",
+        Some(owner.first_view().unwrap()),
+        |start, limit| Some(owner.read(start, limit).unwrap()),
+    );
+    assert_eq!(owner.certify(), Ok(0));
+    assert_read(
+        "certified",
+        Some(owner.window().unwrap()),
+        |start, limit| Some(owner.read(start, limit).unwrap()),
+    );
+    assert_eq!(owner.install(b"advance"), Ok(()));
+    let installed = owner.window().unwrap();
+    assert_read("installed", Some(installed.clone()), |start, limit| {
+        Some(owner.read(start, limit).unwrap())
+    });
+
+    let mut owner = open(owner.into_port());
+    assert_eq!(owner.first_view(), Ok(installed.clone()));
+    assert_read("relaunched", Some(installed), |start, limit| {
+        Some(owner.read(start, limit).unwrap())
+    });
+    assert_eq!(owner.certify(), Ok(0));
+    assert_eq!(owner.read(Start::After(b"c"), 1), Ok(vec![]));
+    assert!(matches!(
+        owner.install(b"again"),
+        Err(CallError::Unknown { .. })
+    ));
+    assert_eq!(owner.window(), Err(CallError::LostAuthority));
+    assert_eq!(owner.read(Start::Low, 1), owner.window());
+    assert_eq!(
+        owner.read(Start::After(b"c"), 1),
+        Err(CallError::LostAuthority)
+    );
+    assert_eq!(owner.read(Start::At(b"b"), 0), owner.first_view());
+}
+
+#[test]
+fn session_read_follows_the_window_through_install_hold_and_recovery() {
+    let mut session = Session::<TestCore, _>::open(view_store(), 1, INSTALLATION, VIEW_LIMITS);
+    let check = |session: &Session<TestCore, Store>, stage| {
+        assert_read(stage, session.window(), |start, limit| {
+            session.read(start, limit)
+        });
+    };
+    check(&session, "loaded");
+    assert_eq!(session.certify(), Availability::Ready);
+    check(&session, "certified");
+    assert_eq!(session.install(b"advance"), Installed::Installed);
+    check(&session, "installed");
+    assert_eq!(session.install(b"again"), Installed::Unsettled);
+    assert_eq!(session.window(), None);
+    check(&session, "held");
+    assert_eq!(session.recover(), Availability::Ready);
+    assert_eq!(session.window().unwrap()[1].row, [3]);
+    check(&session, "reopened");
 }

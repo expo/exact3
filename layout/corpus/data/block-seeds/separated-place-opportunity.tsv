@@ -1,0 +1,12 @@
+places-at-text-edges	group at break Ltr PreWrap 48px	4 x 0 3072
+places-at-text-edges	group at break Ltr PreWrap 64px	4 x 0 3072
+places-at-text-edges	group at break Ltr PreWrap 116px	4 x 0 7168
+places-at-text-edges	group at break Ltr BreakSpaces 48px	4 x 0 3072
+places-at-text-edges	group at break Ltr BreakSpaces 64px	4 x 0 3072
+places-at-text-edges	group at break Ltr BreakSpaces 116px	4 x 0 7168
+places-at-text-edges	group at break Rtl PreWrap 48px	4 y 2048 1024
+places-at-text-edges	group at break Rtl PreWrap 64px	4 y 2048 1024
+places-at-text-edges	group at break Rtl PreWrap 116px	4 x 4352 256
+places-at-text-edges	group at break Rtl BreakSpaces 48px	4 y 2048 1024
+places-at-text-edges	group at break Rtl BreakSpaces 64px	4 y 2048 1024
+places-at-text-edges	group at break Rtl BreakSpaces 116px	4 x 4352 256

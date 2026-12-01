@@ -1,0 +1,8 @@
+places-at-text-edges	word closes before space Ltr PreWrap 40px	3 x 0 4096
+places-at-text-edges	space owns a box Ltr PreWrap 40px	2 x 0 4096
+places-at-text-edges	closing space Ltr PreWrap 40px	2 x 0 4096
+places-at-text-edges	closing space before a span Ltr PreWrap 40px	2 x 0 4096
+places-at-text-edges	word closes before space Rtl PreWrap 40px	3 x 512 -1536
+places-at-text-edges	space owns a box Rtl PreWrap 40px	2 x 512 -1536
+places-at-text-edges	closing space Rtl PreWrap 40px	2 x 512 -1536
+places-at-text-edges	closing space before a span Rtl PreWrap 40px	2 x 512 -1536

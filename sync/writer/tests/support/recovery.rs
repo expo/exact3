@@ -4,7 +4,7 @@ use exact_collection::Engine;
 use exact_collection_api::Value;
 use exact_store_api::{Refusal, StoreDirectory};
 use exact_sync_api::{
-    Availability, Dismissed, Edit, Edited, Handle, Installed, Poll, ViewRow, Write, Written,
+    Availability, Dismissed, Edit, Edited, Handle, Installed, Poll, Start, ViewRow, Write, Written,
 };
 use exact_sync_client::notes;
 use exact_sync_reference::{Limits, Server};
@@ -740,4 +740,68 @@ fn a_lost_certification_answers_at_once_and_recovery_certifies() {
         assert_eq!(writer.failure(), None);
         assert_eq!(writer.held(), None);
     }
+}
+
+#[test]
+fn writer_read_follows_the_window_through_hold_and_relaunch() {
+    let root = root();
+    let path = root.path().join("notes");
+    let observed = Rc::new(Observed::default());
+    let launch = |candidate| {
+        Writer::launch(observed.directory(native()), &path, partition(candidate)).unwrap()
+    };
+    let check = |writer: &Writer<'_, _, usize>, stage| {
+        let window = writer.window();
+        for start in [Start::Low, Start::At(b"remote"), Start::After(b"remote")] {
+            for limit in [0, 1, usize::MAX] {
+                let expected = window.as_ref().map(|rows| {
+                    rows.iter()
+                        .filter(|row| match start {
+                            Start::Low => true,
+                            Start::At(key) => row.key.as_slice() >= key,
+                            Start::After(key) => row.key.as_slice() > key,
+                        })
+                        .take(limit)
+                        .cloned()
+                        .collect()
+                });
+                assert_eq!(
+                    writer.read(start, limit),
+                    expected,
+                    "{stage}: {start:?}, limit {limit}"
+                );
+            }
+        }
+    };
+
+    let mut writer = launch(1);
+    assert_eq!(writer.availability(), Availability::Opened);
+    check(&writer, "loaded");
+    certify(&mut writer);
+    check(&writer, "certified");
+    let (work, _) = prepare(&mut writer, Kind::Install, true);
+    assert!(matches!(
+        step(&mut writer, 1, work),
+        Reply::Installed(Installed::Installed)
+    ));
+    assert_eq!(writer.window().as_ref().unwrap()[0].key, b"remote");
+    check(&writer, "installed");
+
+    observed.lose_commit.set(Some(LostCommit { applied: true }));
+    observed.fail_open.set(true);
+    post(&mut writer, 2, write(b"new", vec![]));
+    assert!(writer.step().is_none());
+    assert!(matches!(writer.held(), Some(Held::Write { .. })));
+    assert_eq!(writer.window(), None);
+    check(&writer, "held");
+    assert_eq!(writer.recover().unwrap().capability, 2);
+    let recovered = writer.window();
+    assert_eq!(recovered.as_ref().unwrap().len(), 2);
+    check(&writer, "recovered");
+    drop(writer);
+
+    let writer = launch(2);
+    assert_eq!(writer.availability(), Availability::Opened);
+    assert_eq!(writer.window(), recovered);
+    check(&writer, "relaunched");
 }

@@ -46,7 +46,9 @@ impl Game for Picture {
         });
         p.each::<Transform>(w, |_, _, out| {
             if out.resource::<Mode>(w).entity {
-                out.look(TileLayer::new(&w.resource::<Layer>()));
+                let mut look = TileLayer::new(&w.resource::<Layer>());
+                look.order = Order::Y;
+                out.look(look);
             }
         });
     }
@@ -109,6 +111,35 @@ fn setup(overlay: bool, entity: bool, _seed: bool) -> (Sim, Renderer, View, View
         ),
     )
 }
+fn order_tile_at(pose: math::Pose) {
+    let (mut sim, mut r, mut a, _) = setup(false, true, false);
+    sim.edit(|w| {
+        let entity = w.query::<&Transform>().iter().next().unwrap().0;
+        w.require_mut::<Transform>(entity).0 = pose;
+    });
+    r.advance(&mut sim, &mut [&mut a], 0, &Settings::default());
+    assert_eq!(r.counters().records_written, 1);
+}
+
+fn tile_pose() -> math::Pose {
+    math::Pose {
+        translation: math::Vec3::new(f32::NAN, 1.0, 0.0),
+        ..math::Pose::IDENTITY
+    }
+}
+
+#[test]
+fn tile_order_reads_uploaded_y() {
+    order_tile_at(tile_pose());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "finite")]
+fn seeded_tile_order_using_admitted_coordinates_is_refused() {
+    order_tile_at(tile_pose().admitted());
+}
+
 #[test]
 fn identical_tile_overlays_draw_in_both_views_and_beside_world_looks() {
     scope_check(false);
