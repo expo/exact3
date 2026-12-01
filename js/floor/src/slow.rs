@@ -116,6 +116,34 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
     let (y, z) = (*pc.add(1) as u32 as usize, (*pc.add(1) >> 32) as usize);
     let d = *pc.add(2) as u32 as usize;
     Ok(match op {
+        Add if is_str(r!(b))
+            && is_str(r!(c))
+            && kind_of(ptr(r!(b))) == K_STR
+            && kind_of(ptr(r!(c))) == K_STR
+            && ascii(r!(b))
+            && ascii(r!(c)) =>
+        {
+            // Two texts of ASCII bytes are joined into the new text
+            // directly, after the charges the general path makes: each
+            // operand's bytes as it is read, then the room.
+            let (lx, ly) = (*ptr(r!(b)).add(1), *ptr(r!(c)).add(1));
+            vm.visit(lx)?;
+            vm.counted(lx);
+            vm.visit(ly)?;
+            vm.counted(ly);
+            let total = (lx + ly) as usize;
+            vm.make_room(4 + total / 8)?;
+            // A collection may have moved both operands: they are read again.
+            let (x, y) = (*vm.regs.add(b), *vm.regs.add(c));
+            let p = vm.alloc(2 + total.div_ceil(8));
+            *p = header(0, K_STR, 0, 0) | S_ASCII;
+            *p.add(1) = total as u64;
+            let to = p.add(2) as *mut u8;
+            std::ptr::copy_nonoverlapping(ptr(x).add(2) as *const u8, to, lx as usize);
+            std::ptr::copy_nonoverlapping(ptr(y).add(2) as *const u8, to.add(lx as usize), ly as usize);
+            *vm.regs.add(a) = strv(p);
+            pc.add(1)
+        }
         Add => {
             // A record adds as its primitive; text is copied out before
             // the other operand's own conversion can move it.
