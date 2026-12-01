@@ -35,6 +35,8 @@ export function fail(m) { throw new TypeError(m); }
 export function later() { return Promise.resolve(7); }
 export function spin() { for (;;) {} }
 export function grow() { const a = []; for (;;) a.push([1, 2, 3, 4]); }
+const made = (x) => x + 1;
+export function source() { return made.toString(); }
 ";
 
 fn call(
@@ -231,6 +233,12 @@ fn an_image_restores_to_a_realm_that_answers_alike() {
             ),
             CallOutcome::Settled(Ok(Value::Number(6.0)))
         );
+    }
+    // A function made before the image keeps its source text.
+    let text = call(&mut r, "source", &[], &[], &Shape::String);
+    assert_eq!(text, CallOutcome::Settled(Ok(Value::from("(x) => x + 1"))));
+    for realm in [&mut restored, &mut checkpoint, &mut fork] {
+        assert_eq!(call(realm, "source", &[], &[], &Shape::String), text);
     }
     let restored_image = FloorRealm::encode_snapshot(&restored.snapshot().unwrap());
     let original_image = FloorRealm::encode_snapshot(&r.snapshot().unwrap());

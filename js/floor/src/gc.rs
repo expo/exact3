@@ -419,6 +419,12 @@ impl Vm {
         f.export_fns = self.export_fns.iter().map(|&v| fix(v)).collect();
         (*f.fp).closure = f.export_fns[0];
         f.load(artifact, options);
+        // Each function's source text, as the closures made so far set it.
+        for i in 0..self.bodies.len().min(f.bodies.len()) {
+            if is_str(self.bodies[i].source) {
+                f.bodies[i].source = fix(self.bodies[i].source);
+            }
+        }
         for (i, &v) in self.global_list.iter().enumerate() {
             *f.globals.add(i) = fix(v);
         }

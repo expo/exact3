@@ -240,6 +240,20 @@ impl Vm {
             w.bytes(f);
             w.word(*i as u64);
         }
+        // Each function's source text, once a closure of it has been made:
+        // an interned string, permanent.
+        let sources: Vec<(usize, V)> = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| is_str(b.source))
+            .map(|(i, b)| (i, b.source))
+            .collect();
+        w.word(sources.len() as u64);
+        for (i, v) in sources {
+            w.word(i as u64);
+            w.value(v);
+        }
         w.out
     }
     /// A realm read from `image`, the artifact's code loaded afresh.
@@ -322,6 +336,9 @@ impl Vm {
             let (s, fl) = (r.bytes(), r.bytes());
             regexp_index.insert((s, fl), r.word() as usize);
         }
+        let sources: Vec<(usize, V)> = (0..r.word())
+            .map(|_| (r.word() as usize, r.value()))
+            .collect();
         // The permanent area first, as the atoms' names live there.
         let mut heap = Reader {
             words: image,
@@ -370,6 +387,9 @@ impl Vm {
         f.regexp_index = regexp_index;
         (*f.fp).closure = f.export_fns[0];
         f.load(artifact, options);
+        for (i, v) in sources {
+            f.bodies[i].source = v;
+        }
         for (i, &v) in globals.iter().enumerate() {
             *f.globals.add(i) = v;
         }
