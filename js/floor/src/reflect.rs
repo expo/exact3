@@ -527,3 +527,144 @@ impl Vm {
         self.well_known(name)
     }
 }
+
+/// A value rebuilt through a JSON replacer: a function called on each
+/// holder and key, or an array naming the keys kept.
+pub unsafe fn replace_for_json(vm: &mut Vm, value: V, replacer: V) -> Run<V> {
+    let function = is_obj(replacer) && matches!(kind_of(ptr(replacer)), K_FUN | K_NATIVE | K_BOUND);
+    let keep: Option<Vec<u32>> = if is_kind(replacer, K_ARR) {
+        let mut out = vec![];
+        for i in 0..vm.array_len(replacer) {
+            let k = vm.array_get(replacer, i);
+            if is_num(k) || (is_str(k) && kind_of(ptr(k)) == K_STR) {
+                let t = vm.to_text(k)?;
+                out.push(vm.atom(&t));
+            }
+        }
+        Some(out)
+    } else {
+        None
+    };
+    if !function && keep.is_none() {
+        return Ok(value);
+    }
+    let at = vm.scratch.len();
+    vm.scratch.push(replacer);
+    vm.make_room(16)?;
+    let holder = vm.plain();
+    vm.scratch.push(holder);
+    let empty = vm.atom(b"");
+    vm.add(vm.scratch[at + 1], empty, 0, value);
+    let key = vm.intern(b"");
+    let out = walk(vm, at, at + 1, key, function, keep.as_deref());
+    vm.scratch.truncate(at);
+    out
+}
+/// One property of a holder (scratch `holder`) by key, rebuilt.
+unsafe fn walk(
+    vm: &mut Vm,
+    at: usize,
+    holder: usize,
+    key: V,
+    function: bool,
+    keep: Option<&[u32]>,
+) -> Run<V> {
+    let mut v = vm.get_elem(vm.scratch[holder], key)?;
+    if is_obj(v) {
+        let to_json = vm.atom(b"toJSON");
+        let f = vm.get(v, to_json)?;
+        if is_obj(f) && matches!(kind_of(ptr(f)), K_FUN | K_NATIVE | K_BOUND) {
+            v = vm.call(f, v, &[key])?;
+        }
+    }
+    if function {
+        vm.scratch.push(v);
+        let r = vm.call(vm.scratch[at], vm.scratch[holder], &[key, v]);
+        vm.scratch.pop();
+        v = r?;
+    }
+    if !is_obj(v) || !matches!(kind_of(ptr(v)), K_OBJ | K_ARR) {
+        return Ok(v);
+    }
+    let base = vm.scratch.len();
+    vm.scratch.push(v);
+    let out = (|| -> Run<V> {
+        vm.make_room(16)?;
+        if is_kind(vm.scratch[base], K_ARR) {
+            let a = vm.new_array(0);
+            vm.scratch.push(a);
+            for i in 0..vm.array_len(vm.scratch[base]) {
+                let k = vm.intern(i.to_string().as_bytes());
+                let x = walk(vm, at, base, k, function, None)?;
+                vm.scratch.push(x);
+                vm.make_room(16)?;
+                let x = vm.scratch.pop().unwrap();
+                vm.array_push(vm.scratch[base + 1], x);
+            }
+            return Ok(vm.scratch[base + 1]);
+        }
+        let o = vm.plain();
+        vm.scratch.push(o);
+        let keys: Vec<u32> = match keep {
+            Some(k) => k.to_vec(),
+            None => vm
+                .keys(*ptr(vm.scratch[base]) as u32)
+                .into_iter()
+                .filter(|&(k, a)| {
+                    let n = vm.atom_values[k as usize];
+                    a & A_HIDDEN == 0 && is_str(n) && kind_of(ptr(n)) == K_STR
+                })
+                .map(|(k, _)| k)
+                .collect(),
+        };
+        for k in keys {
+            if vm.find(vm.scratch[base], k).is_none() {
+                continue;
+            }
+            let name = vm.atom_values[k as usize];
+            let x = walk(vm, at, base, name, function, keep)?;
+            if x == UNDEF || (is_obj(x) && matches!(kind_of(ptr(x)), K_FUN | K_NATIVE | K_BOUND)) {
+                continue;
+            }
+            vm.scratch.push(x);
+            vm.make_room(64)?;
+            let x = vm.scratch.pop().unwrap();
+            vm.define(vm.scratch[base + 1], k, 0, x);
+        }
+        Ok(vm.scratch[base + 1])
+    })();
+    vm.scratch.truncate(base);
+    out
+}
+
+/// `Object.getOwnPropertyDescriptors(o)`.
+pub unsafe fn own_descriptors(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let o = arg(args, argc, 0);
+    if !is_kind(o, K_OBJ) && !is_kind(o, K_FUN) {
+        return Err(vm.leaves_out("descriptors of a record that is not plain are left out"));
+    }
+    let keys = vm.keys(*ptr(o) as u32);
+    let at = vm.scratch.len();
+    vm.scratch.push(o);
+    vm.make_room(16)?;
+    let out = vm.plain();
+    vm.scratch.push(out);
+    let result = (|| -> Run<V> {
+        for (k, _) in keys {
+            let name = vm.atom_values[k as usize];
+            if is_str(name) && kind_of(ptr(name)) == K_STR && vm.bytes(name).first() == Some(&0) {
+                continue;
+            }
+            let key = vm.symbol_key(k).unwrap_or(name);
+            let mut pair = [vm.scratch[at], key];
+            let d = crate::objects::own_descriptor(vm, UNDEF, pair.as_mut_ptr(), 2)?;
+            vm.scratch.push(d);
+            vm.make_room(64)?;
+            let d = vm.scratch.pop().unwrap();
+            vm.define(vm.scratch[at + 1], k, 0, d);
+        }
+        Ok(vm.scratch[at + 1])
+    })();
+    vm.scratch.truncate(at);
+    result
+}

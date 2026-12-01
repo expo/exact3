@@ -1061,15 +1061,29 @@ pub unsafe fn spread_into(vm: &mut Vm, a: usize, y: usize) -> Run<()> {
     if is_obj(from) {
         let keys = vm.keys(*ptr(from) as u32);
         for (i, (k, attrs)) in keys.into_iter().enumerate() {
-            if attrs & (A_HIDDEN | A_ACCESSOR) != 0 {
-                if attrs & A_HIDDEN != 0 {
-                    continue;
-                }
-                return Err(vm.leaves_out("spreading an accessor is left out"));
+            if attrs & A_HIDDEN != 0 {
+                continue;
             }
+            let v = if attrs & A_ACCESSOR != 0 {
+                // A getter is called, its answer copied.
+                let getter = *ptr(*vm.slot(ptr(r!(y)), i as u32)).add(2);
+                if getter == UNDEF {
+                    UNDEF
+                } else {
+                    let v = vm.call(getter, r!(y), &[])?;
+                    // The call may have collected: the registers moved.
+                    let regs = vm.regs;
+                    let _ = regs;
+                    v
+                }
+            } else {
+                *vm.slot(ptr(r!(y)), i as u32)
+            };
+            vm.scratch.push(v);
             vm.make_room(64)?;
-            let v = *vm.slot(ptr(r!(y)), i as u32);
-            vm.define(r!(a), k, 0, v);
+            let v = vm.scratch.pop().unwrap();
+            let regs = vm.regs;
+            vm.define(*regs.add(a), k, 0, v);
         }
         if kind_of(ptr(r!(y))) == K_ARR {
             return Err(vm.leaves_out("spreading an array into an object is left out"));

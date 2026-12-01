@@ -290,7 +290,15 @@ unsafe fn json(vm: &mut Vm, v: V, gap: &[u8], indent: &[u8], out: &mut Vec<u8>) 
 unsafe fn stringify(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let replacer = arg(args, argc, 1);
     if replacer != UNDEF && replacer != NULL {
-        return Err(vm.leaves_out("JSON.stringify with a replacer is left out"));
+        // The value is first rebuilt through the replacer, every part
+        // rooted, and the rebuilt value written as any other.
+        let replaced = crate::reflect::replace_for_json(vm, arg(args, argc, 0), replacer)?;
+        let at = vm.scratch.len();
+        vm.scratch.push(replaced);
+        let mut rest = [replaced, UNDEF, arg(args, argc, 2)];
+        let out = stringify(vm, UNDEF, rest.as_mut_ptr(), 3);
+        vm.scratch.truncate(at);
+        return out;
     }
     let gap = match arg(args, argc, 2) {
         g if is_num(g) => vec![b' '; to_f64(g).clamp(0.0, 10.0) as usize],
@@ -946,6 +954,13 @@ pub const TABLE: &[(Native, &str)] = &[
     (keys, "Object.keys"),
     (crate::helpers::bind, "function.bind"),
     (crate::bigints::bigint_call, "BigInt"),
+    (crate::strings::number_to_string, "number.toString"),
+    (crate::strings::number_to_fixed, "number.toFixed"),
+    (crate::strings::number_value_of, "number.valueOf"),
+    (
+        crate::reflect::own_descriptors,
+        "Object.getOwnPropertyDescriptors",
+    ),
     (crate::bigints::power, "\0power"),
     (crate::bigints::to_string, "bigint.toString"),
     (crate::bigints::value_of, "bigint.valueOf"),

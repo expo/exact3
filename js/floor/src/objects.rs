@@ -372,6 +372,18 @@ pub unsafe fn define_properties(vm: &mut Vm, _: V, args: *mut V, argc: usize) ->
 /// `Object.getOwnPropertyDescriptor(o, key)`.
 pub unsafe fn own_descriptor(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let o = arg(args, argc, 0);
+    if is_obj(o) && matches!(kind_of(ptr(o)), K_NATIVE | K_BOUND | K_MAP) {
+        // Their own properties, if any, are in their shapes; a built-in's
+        // members are refused below.
+        let atom = key_atom(vm, arg(args, argc, 1))?;
+        if vm.own(arg(args, argc, 0), atom).is_none() {
+            if vm.builtin_member(arg(args, argc, 0), atom)?.is_some() {
+                return Err(vm.leaves_out("a built-in's property descriptor is left out"));
+            }
+            return Ok(UNDEF);
+        }
+        return Err(vm.leaves_out("a built-in record's own property descriptor is left out"));
+    }
     if is_kind(o, K_ARR) {
         // An element or the length: data, the length not enumerable.
         let k = arg(args, argc, 1);
@@ -486,6 +498,10 @@ unsafe fn closed(vm: &mut Vm, args: *mut V, argc: usize, level: u8) -> Run<bool>
     let o = arg(args, argc, 0);
     if !is_obj(o) {
         return Ok(true);
+    }
+    if matches!(kind_of(ptr(o)), K_NATIVE | K_BOUND | K_MAP) {
+        // The floor never closes these.
+        return Ok(false);
     }
     if is_kind(o, K_ARR) && vm.array_len(o) > 0 && level > 0 {
         // The floor never closes an array's elements.

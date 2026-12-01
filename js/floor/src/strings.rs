@@ -305,3 +305,51 @@ pub unsafe fn parse_float(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V
         &String::from_utf8_lossy(&t),
     )))
 }
+
+/// `number.toString(radix)`, `toFixed(digits)` and `valueOf`, by the core
+/// built-ins' formatters.
+pub unsafe fn number_to_string(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    if !is_num(this) {
+        return Err(vm.type_error("Number.prototype.toString of a value that is not a number"));
+    }
+    let radix = match arg(args, argc, 0) {
+        UNDEF => 10,
+        r => vm.to_int32(r)?,
+    };
+    if !(2..=36).contains(&radix) {
+        return Err(vm.type_error("RangeError: a radix out of range"));
+    }
+    if radix == 10 {
+        let t = vm.to_text(this)?;
+        vm.make_room(4 + t.len() / 8)?;
+        return Ok(vm.new_string(&t));
+    }
+    let t = exact_js_builtins_core::radix_string(to_f64(this), radix as u32);
+    vm.make_room(4 + t.len() / 8)?;
+    Ok(vm.new_string(t.as_bytes()))
+}
+pub unsafe fn number_to_fixed(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
+    if !is_num(this) {
+        return Err(vm.type_error("Number.prototype.toFixed of a value that is not a number"));
+    }
+    let digits = vm.to_number(arg(args, argc, 0))?;
+    let digits = if digits.is_nan() { 0.0 } else { digits.trunc() };
+    if !(0.0..=100.0).contains(&digits) {
+        return Err(vm.type_error("RangeError: toFixed digits out of range"));
+    }
+    let x = to_f64(this);
+    if !x.is_finite() || x.abs() >= 1e21 {
+        let t = vm.to_text(this)?;
+        vm.make_room(4 + t.len() / 8)?;
+        return Ok(vm.new_string(&t));
+    }
+    let t = exact_js_builtins_core::fixed(x, digits as usize);
+    vm.make_room(4 + t.len() / 8)?;
+    Ok(vm.new_string(t.as_bytes()))
+}
+pub unsafe fn number_value_of(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    if !is_num(this) {
+        return Err(vm.type_error("Number.prototype.valueOf of a value that is not a number"));
+    }
+    Ok(this)
+}
