@@ -399,14 +399,15 @@ impl Vm {
     /// Whether `v` is the built-in constructor `name`: the realm's own, or
     /// the record a carried heap made for it.
     pub unsafe fn is_builtin_named(&mut self, v: V, name: &[u8]) -> bool {
-        if v == self.core_global(name) {
-            return true;
+        // The record's own name first: finding the global by name scans
+        // the natives' table.
+        if is_kind(v, K_NATIVE) && is_str(*ptr(v).add(3)) {
+            let own = self.bytes(*ptr(v).add(3));
+            if own == name || own.strip_prefix(b"global.") == Some(name) {
+                return true;
+            }
         }
-        if !is_kind(v, K_NATIVE) || !is_str(*ptr(v).add(3)) {
-            return false;
-        }
-        let own = self.bytes(*ptr(v).add(3));
-        own == name || own.strip_prefix(b"global.") == Some(name)
+        v == self.core_global(name)
     }
     /// The hidden key that marks `atom` deleted from a built-in record.
     fn gone(&mut self, atom: u32) -> u32 {
