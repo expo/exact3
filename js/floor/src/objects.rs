@@ -422,6 +422,7 @@ unsafe fn builtin_accessor(vm: &mut Vm, o: V, atom: u32) -> Option<V> {
         b"Map" => b"map",
         b"Set" => b"set",
         b"RegExp" => b"regexp",
+        b"DataView" => b"dataView",
         _ => return None,
     };
     let mut full = group.to_vec();

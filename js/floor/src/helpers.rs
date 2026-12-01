@@ -537,6 +537,7 @@ impl Vm {
                 }
                 return Some(match &name[1..] {
                     b"Map" => b"map",
+                    b"DataView" => b"dataView",
                     b"Number" => b"number",
                     b"Boolean" => b"boolean",
                     b"BigInt" => b"bigint",

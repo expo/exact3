@@ -377,7 +377,24 @@ pub unsafe fn string_match(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> R
 pub unsafe fn search(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> {
     let re = arg(args, argc, 0);
     if !vm.is_regexp(re) {
-        return Err(vm.leaves_out("search with a value that is not a regexp is left out"));
+        if is_obj(re) {
+            return Err(vm.leaves_out("search with a record that is not a regexp is left out"));
+        }
+        // A regexp made of the value, as `new RegExp(value)` makes it.
+        let at = vm.scratch.len();
+        vm.scratch.push(this);
+        vm.scratch.push(re);
+        let pattern = vm.scratch.as_mut_ptr().add(at + 1);
+        let made = construct_regexp(vm, pattern, 1);
+        let this = vm.scratch[at];
+        vm.scratch.truncate(at);
+        let re = made?;
+        vm.scratch.push(re);
+        let at = vm.scratch.len() - 1;
+        let made = vm.scratch.as_mut_ptr().add(at);
+        let out = search(vm, this, made, 1);
+        vm.scratch.truncate(at);
+        return out;
     }
     let program = as_int(*vm.field_slot(re, b"\0regexpProgram").unwrap()) as usize;
     let s = input_text(vm, this)?;

@@ -106,6 +106,9 @@ impl Vm {
         let offset = as_int(self.hidden_of(v, b"\0viewOffset")?) as usize;
         let length = as_int(self.hidden_of(v, b"\0viewLength")?) as usize;
         let kind = as_int(self.hidden_of(v, b"\0viewType")?) as usize;
+        if kind == crate::dataview::DATA_VIEW {
+            return None;
+        }
         Some(View {
             buffer,
             offset,
@@ -327,6 +330,14 @@ pub unsafe fn typed_member(vm: &mut Vm, o: V, atom: u32) -> Run<Option<V>> {
             b"byteOffset" => Some(int(v.offset as i32)),
             b"buffer" => Some(v.buffer),
             b"BYTES_PER_ELEMENT" => Some(int(WIDTH[v.kind] as i32)),
+            _ => None,
+        });
+    }
+    if let Some((buffer, offset, length)) = vm.data_view(o) {
+        return Ok(match name.as_slice() {
+            b"buffer" => Some(buffer),
+            b"byteLength" => Some(int(length as i32)),
+            b"byteOffset" => Some(int(offset as i32)),
             _ => None,
         });
     }

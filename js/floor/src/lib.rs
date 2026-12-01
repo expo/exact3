@@ -7,6 +7,7 @@ pub mod bigints;
 pub mod builtins;
 pub mod carry;
 pub mod census;
+pub mod dataview;
 pub mod dates;
 pub mod decode;
 pub mod forms;

@@ -585,6 +585,13 @@ unsafe fn map_delete(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> 
     *ptr(m).add(MAP_USED) = int(used as i32 - 2);
     Ok(TRUE)
 }
+/// `clear()`: no entries left.
+unsafe fn map_clear(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
+    let m = map_of(vm, this)?;
+    vm.visit(as_int(*ptr(m).add(MAP_USED)) as u64)?;
+    *ptr(m).add(MAP_USED) = int(0);
+    Ok(UNDEF)
+}
 unsafe fn map_size(vm: &mut Vm, this: V, _: *mut V, _: usize) -> Run<V> {
     let m = map_of(vm, this)?;
     Ok(int(as_int(*ptr(m).add(MAP_USED)) / 2))
@@ -1025,6 +1032,27 @@ pub const TABLE: &[(Native, &str)] = &[
     (map_set, "map.set"),
     (map_delete, "map.delete"),
     (map_size, "map.size"),
+    (map_clear, "map.clear"),
+    (map_clear, "set.clear"),
+    (crate::dataview::get_int8, "dataView.getInt8"),
+    (crate::dataview::set_int8, "dataView.setInt8"),
+    (crate::dataview::get_uint8, "dataView.getUint8"),
+    (crate::dataview::set_uint8, "dataView.setUint8"),
+    (crate::dataview::get_int16, "dataView.getInt16"),
+    (crate::dataview::set_int16, "dataView.setInt16"),
+    (crate::dataview::get_uint16, "dataView.getUint16"),
+    (crate::dataview::set_uint16, "dataView.setUint16"),
+    (crate::dataview::get_int32, "dataView.getInt32"),
+    (crate::dataview::set_int32, "dataView.setInt32"),
+    (crate::dataview::get_uint32, "dataView.getUint32"),
+    (crate::dataview::set_uint32, "dataView.setUint32"),
+    (crate::dataview::get_float32, "dataView.getFloat32"),
+    (crate::dataview::set_float32, "dataView.setFloat32"),
+    (crate::dataview::get_float64, "dataView.getFloat64"),
+    (crate::dataview::set_float64, "dataView.setFloat64"),
+    (crate::dataview::get_buffer, "dataView.get buffer"),
+    (crate::dataview::get_byte_length, "dataView.get byteLength"),
+    (crate::dataview::get_byte_offset, "dataView.get byteOffset"),
     (crate::typed::get_length, "typed-array.get length"),
     (crate::typed::get_byte_length, "typed-array.get byteLength"),
     (crate::typed::get_byte_offset, "typed-array.get byteOffset"),

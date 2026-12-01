@@ -352,7 +352,7 @@ pub(crate) unsafe fn construct(
                 // A map or a set, from nothing or from an array's items.
                 let proto = vm.get(arg(args, argc, 0), vm.prototype_atom)?;
                 let shape = vm.root_shape(proto, K_MAP, 0);
-                let m = vm.new_object(shape);
+                let mut m = vm.new_object(shape);
                 *ptr(m).add(3) = int(0);
                 let items = arg(args, argc, 2);
                 if is_kind(items, K_MAP) {
@@ -364,10 +364,30 @@ pub(crate) unsafe fn construct(
                         crate::builtins::map_put(vm, m, *rows.add(2 + i), *rows.add(3 + i));
                     }
                 } else if items != UNDEF && items != NULL {
-                    if !is_kind(items, K_ARR) {
-                        let what = vm.describe(items);
-                        return Err(vm.leaves_out(&format!("a map from {what} is left out")));
-                    }
+                    let items = if is_kind(items, K_ARR) {
+                        items
+                    } else {
+                        // Any iterable: its items read first, the map rooted
+                        // while the iteration runs.
+                        let at = vm.scratch.len();
+                        vm.scratch.push(m);
+                        let list = crate::reflect::iterate_all(vm, items);
+                        let list = match list {
+                            Ok(list) => list,
+                            Err(e) => {
+                                vm.scratch.truncate(at);
+                                return Err(e);
+                            }
+                        };
+                        vm.scratch.extend_from_slice(&list);
+                        let made = vm.make_room(16 + list.len());
+                        let list = vm.scratch[at + 1..].to_vec();
+                        let arr = vm.array_from(&list);
+                        m = vm.scratch[at];
+                        vm.scratch.truncate(at);
+                        made?;
+                        arr
+                    };
                     for i in 0..vm.array_len(items) {
                         vm.visit(1)?;
                         let item = vm.array_get(items, i);
@@ -395,6 +415,11 @@ pub(crate) unsafe fn construct(
             if let Some(kind) = crate::typed::type_of(name.as_bytes()) {
                 let n = argc.saturating_sub(2);
                 *dst = crate::typed::construct_view(vm, kind, args.add(2), n)?;
+                return Ok(ret);
+            }
+            if name == "DataView" {
+                let n = argc.saturating_sub(2);
+                *dst = crate::dataview::construct(vm, args.add(2), n)?;
                 return Ok(ret);
             }
             if name == "Object" {

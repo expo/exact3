@@ -124,6 +124,11 @@ pub fn floor(r: &mut Vm, name: &str, args: &[i32], limits: Limits) -> Reading {
     let args: Vec<_> = args.iter().map(|&i| int(i)).collect();
     r.fuel = i64::try_from(limits.call_fuel).unwrap();
     r.budget_words = (limits.heap_bytes / 8).min(r.arena_words / 2 - gc::SLACK);
+    // A heap-limited reading runs under a dense collection schedule, a
+    // collection every 256 words allocated: still fixed by allocation
+    // alone, so the limit stays monotone, and the collector runs often
+    // enough to meet what a short call holds.
+    r.stress_words = if limits.heap_bytes < 64 << 20 { 256 } else { 0 };
     unsafe {
         gc::set_limit(r);
         // A fault the floor raises as a panic is a reading like any other.

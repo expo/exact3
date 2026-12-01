@@ -46,7 +46,7 @@ impl Vm {
                 b"Function" => self.function_proto,
                 b"String" => self.string_proto,
                 n @ (b"Map" | b"Set" | b"WeakMap" | b"WeakSet" | b"Promise" | b"RegExp"
-                | b"Date") => self.collection_proto(n),
+                | b"Date" | b"DataView") => self.collection_proto(n),
                 n @ (b"Number" | b"Boolean" | b"BigInt" | b"Symbol") => {
                     let p = self.collection_proto(n);
                     let i = [&b"Number"[..], b"Boolean", b"BigInt", b"Symbol"]
@@ -116,6 +116,8 @@ impl Vm {
                 b"date" => b"Date",
                 b"regexp" => b"RegExp",
                 b"arrayBuffer" => b"ArrayBuffer",
+                b"dataView" => b"DataView",
+                b"typed-array" => b"TypedArray",
                 _ => b"",
             };
             if !class.is_empty() {
