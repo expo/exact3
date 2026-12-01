@@ -2878,7 +2878,7 @@ seeded = "cargo test -p exact-runner-js-host seeded_"
 interface = "js/vm-api/src/lib.rs"
 # The product's host for a data module (LLP 1189 §5.12): 662 lines.
 ceiling = 700
-grow = []
+grow = [[230, "Per-request generations the runner cancels by, bounds checked before allocation in both directions, timer order, the clock record's turns, frame times and socket closes, as the first readings found"]]
 
 [[piece]]
 path = "js/bench"
