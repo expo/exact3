@@ -362,6 +362,7 @@ pub const ERRORS: &[&str] = &[
     "SyntaxError",
     "EvalError",
     "URIError",
+    "AggregateError",
 ];
 
 /// `Object.defineProperty(o, key, descriptor)`.
