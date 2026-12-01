@@ -114,7 +114,8 @@ const PRODUCTS: [Product; 17] = [
 struct Family {
     path: &'static [&'static str],
     users: &'static [&'static str],
-    /// The most bytes any user may hold, where the family is bounded.
+    /// The most bytes any user may hold, where the family is bounded. A product's own
+    /// bound (`OWN`) replaces it for that product.
     bound: Option<u64>,
 }
 
@@ -252,9 +253,11 @@ const FAMILIES: &[Family] = &[
         bound: Some(16_000),
     },
     // One layout path (LLP 1190 C4): every product whose plan has a node holds the driver,
-    // the solvers' job and block flow without its inline phase. The bounds are the
-    // measured maxima on Linux, the grid product's (82,279 and 199,121 B in a product
-    // without a second solver). The driver makes a native button's captions boxes when
+    // the solvers' job and block flow without its inline phase. The driver's and block
+    // flow's bounds are the measured maxima on Linux, the grid product's (82,279 B of
+    // driver in a product without a second solver); the job is bounded product by
+    // product (`OWN`), and a product with no bound of its own is held to the largest,
+    // the flex product's. The driver makes a native button's captions boxes when
     // it goes, keeps their order, and restores a rolled-back turn's shared styles and
     // captions; the job gives back a revalidation's answers when it is refused part-way.
     // Of the job, 2,035 B in a product without a second solver are right-to-left block
@@ -271,17 +274,21 @@ const FAMILIES: &[Family] = &[
     Family {
         path: &["exact_layout"],
         users: ALL,
-        bound: Some(202_512),
+        bound: Some(222_188),
     },
     Family {
         path: &["exact_layout_block"],
         users: ALL,
         bound: Some(48_796),
     },
+    // Of the flex solver, 9,683 B over 57,500 are its resumed column (LLP 1186): the
+    // proof that each row's offer is independent of the others, the saved run it starts
+    // again from at the first changed row, and the rows after it shifted until their
+    // offsets agree.
     Family {
         path: &["exact_layout_flex"],
         users: &["flex"],
-        bound: Some(66_445),
+        bound: Some(67_183),
     },
     // No product links the solvers' inline phase or the text engine: every core text
     // reaches the solvers as a measured leaf, which asks the host. Of the unit crate a
@@ -390,6 +397,53 @@ const FAMILIES: &[Family] = &[
         bound: None,
     },
 ];
+
+/// A product's own bound on a family: its reading on Linux, with no margin, so that
+/// one more function of the family in that product is refused. Fifteen products hold
+/// the same solvers' interface; the flex product holds beside it what its resumed
+/// column saves and rebuilds, and the grid product its solver's instances. Of the
+/// 204,118 B, 9,502 are what two rules cost a product since it read 194,616 B:
+///
+/// - 719 B, the interner keyed by the hash a value is offered under (LLP 1186). A
+///   block's lines are hashed as they are written and interned under that hash, so
+///   publishing them hashes nothing again; the one table also interns the constraint
+///   spaces every product asks its questions in, which a product without a paragraph
+///   holds. The line record, its glyphless intervals, its soft hyphen and its hash
+///   are named only by the inline phase, and no product holds a byte of them.
+/// - 8,783 B, the job's part of a column that resumes at its first changed child
+///   (LLP 1186): the chain of accepted runs a boundary is checked against up to a
+///   live root, the answers a turn's isolated revalidations gave, and children that
+///   know their place in their parent. A product whose plan edits a box reaches
+///   them. The bookmarks a resuming solver keeps are a table made where one is kept:
+///   with the saved placements and the lists rebuilt from them they are 16,286 B of
+///   the flex product's 18,070 B over the others, and no other product holds them.
+const OWN: &[(&[&str], &str, u64)] = &[
+    (&["exact_layout"], "state", 204_118),
+    (&["exact_layout"], "calls", 204_118),
+    (&["exact_layout"], "style", 204_118),
+    (&["exact_layout"], "colour", 204_118),
+    (&["exact_layout"], "scroll", 204_118),
+    (&["exact_layout"], "link", 204_118),
+    (&["exact_layout"], "flex", 222_188),
+    (&["exact_layout"], "field", 204_118),
+    (&["exact_layout"], "source", 204_118),
+    (&["exact_layout"], "fetch", 204_118),
+    (&["exact_layout"], "branch", 204_118),
+    (&["exact_layout"], "keyed", 204_118),
+    (&["exact_layout"], "grid", 207_555),
+    (&["exact_layout"], "send", 204_118),
+    (&["exact_layout"], "queued", 204_118),
+    (&["exact_layout"], "textgrid", 204_118),
+    (&["exact_layout"], "carried", 204_118),
+];
+
+/// The bound a product is held to on a family: its own, or else the family's.
+fn bound(name: &str, family: &Family) -> Option<u64> {
+    let own = OWN
+        .iter()
+        .find(|(path, product, _)| *path == family.path && *product == name);
+    own.map(|&(_, _, bytes)| bytes).or(family.bound)
+}
 
 /// Bytes of one product, by crate (first path segment) and by kept section.
 #[derive(Default)]
@@ -731,12 +785,10 @@ fn refusals(name: &str, map: &Map) -> Vec<String> {
             ));
         } else if bytes == 0 && used {
             out.push(format!("{name} lacks {}", f.path.join("::")));
-        } else if f.bound.is_some_and(|b| bytes > b) {
+        } else if let Some(bound) = bound(name, f).filter(|&b| bytes > b) {
             out.push(format!(
-                "{name} holds {} B of {}, over its bound {} B",
-                bytes,
-                f.path.join("::"),
-                f.bound.unwrap()
+                "{name} holds {bytes} B of {}, over its bound {bound} B",
+                f.path.join("::")
             ));
         }
     }
@@ -922,6 +974,23 @@ fn the_conditional_product_with_kept_rows_is_refused() {
     );
 }
 
+/// The state product with one function of the solvers' interface its plan does not
+/// use, the hash of a block's lines. No family names it: the product's own bound on
+/// the interface refuses it, and nothing else does.
+#[test]
+#[ignore = "builds a release product; the hourly row runs it"]
+fn the_state_product_with_an_unused_layout_function_is_refused() {
+    let map = product("seed_state_lines", &plan(PRODUCTS[0].contract).encode());
+    report("seeded state", &map);
+    let refused = refusals("state", &map);
+    assert_eq!(refused.len(), 1, "{refused:#?}");
+    let bytes = map.family(&["exact_layout"]);
+    assert_eq!(
+        refused[0],
+        format!("state holds {bytes} B of exact_layout, over its bound 204118 B")
+    );
+}
+
 /// The state product with the scroll view's clip lowering linked in: the same
 /// check must refuse it by the family's name.
 #[test]
@@ -1036,7 +1105,10 @@ fn a_family_over_its_bound_is_refused() {
     };
     for (product, path, bytes) in [
         ("style", "exact_core_layout", 88_866),
-        ("style", "exact_layout", 202_512),
+        ("style", "exact_layout", 204_118),
+        ("flex", "exact_layout", 222_188),
+        ("grid", "exact_layout", 207_555),
+        ("flex", "exact_layout_flex", 67_183),
         ("style", "exact_layout_block", 48_796),
         ("source", "exact_core_data", 112_000),
         ("source", "exact_core_data::lower", 32_768),

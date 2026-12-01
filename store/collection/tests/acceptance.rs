@@ -41,6 +41,8 @@ mod consumer;
 mod fixture;
 #[path = "model/order.rs"]
 mod order;
+#[path = "model/page_stamps.rs"]
+mod page_stamps;
 #[path = "model/page_work.rs"]
 mod page_work;
 #[path = "model/pages.rs"]

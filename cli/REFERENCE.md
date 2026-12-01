@@ -3465,7 +3465,7 @@ Its result, when it passes:
 ```text
 exact verify: Check hostless app facts and print a receipt.
 
-Usage: exact verify [--depth <integer>] [--states <integer>] [--handle]
+Usage: exact verify [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
 
 Bounded walk checks errors, controls, reachability, URLs, and reply order.
 Exhaustive walks merge and cut no paths. Authored tests in app.test.contract
@@ -3477,6 +3477,7 @@ Target: none.
 Arguments:
   --depth <integer>  optional. Inputs after an open, at most (default 6).
   --states <integer>  optional. States visited, at most (default 400).
+  --merge <string>  optional. State merge: key (default), exact-state, or path.
 Flags:
   --handle  Return the walk's handle immediately; take its receipt with exact wait.
 Global flags: --json, --strict, --help.

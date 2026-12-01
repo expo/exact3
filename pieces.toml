@@ -2542,6 +2542,7 @@ grow = [
     [21, "A job-owned factory supplies grid options for each grid question in the geometry corpus."],
     [3, "Share ordered glyph validation with a resumable line reshape."],
     [131, "Line records carry glyphless intervals and selection extents, and an interned value is keyed by the hash it was offered under, its lines hashed a glyph and a line at a time."],
+    [63, "The job's bookmarks are a table made where a solver keeps a finished layout, so a product whose solvers keep none links none of it."],
 ]
 
 # Seeded refusals are kept as tests.
@@ -2949,6 +2950,7 @@ grow = [
     [462, "Select typed alternatives, ordered paint and metric operands in generated products."],
     [34, "Emit the style, column and property selections and exercise their product entries."],
     [7, "Emit the solver and physical-edge selections beside the driver and style entries."],
+    [8, "A seeded product links one function of the solvers' interface that the state plan does not use."],
 ]
 
 [[piece]]

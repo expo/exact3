@@ -1190,6 +1190,7 @@ dependencies = [
  "exact-core-layout",
  "exact-core-plan",
  "exact-kernel",
+ "exact-layout",
  "exact-plan",
  "exact-runner",
 ]

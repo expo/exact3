@@ -17,3 +17,5 @@ exact-plan = { path = "../../plan" }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
+# A seeded product names one function of the solvers' interface no plan's links reach.
+exact-layout = { path = "../../layout/api" }

@@ -353,7 +353,7 @@ pub(crate) struct JobState {
     /// For each node above a patched boundary, how many lie below it.
     pub(crate) patched_above: HashMap<NodeKey, u32>,
     pub(crate) txn: crate::incremental::TxnState,
-    pub(crate) bookmarks: HashMap<NodeKey, crate::incremental::Bookmark>,
+    pub(crate) bookmarks: crate::incremental::Bookmarks,
     pub(crate) pass_serial: u64,
     pub(crate) last_root_run_serial: u64,
     pub(crate) current: Option<Work>,

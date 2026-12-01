@@ -1221,8 +1221,8 @@ diff --git a/sync/writer/src/lib.rs b/sync/writer/src/lib.rs
 diff --git a/sync/writer/src/lib.rs b/sync/writer/src/lib.rs
 --- a/sync/writer/src/lib.rs
 +++ b/sync/writer/src/lib.rs
-@@ -508,7 +508,6 @@
-         if !fits_table(note_table, notes, &[Scalar::Text; 3])
+@@ -518,7 +518,6 @@
+                 .ne([1, 2, 3])
              || !fits_table(draft_table, drafts, &[Scalar::Bytes; 2])
              || note_table.prefix_len != 0
 -            || !matches!(note_table.order, [order] if !order.descending && note_table.primary == [order.field])
@@ -1230,6 +1230,24 @@ diff --git a/sync/writer/src/lib.rs b/sync/writer/src/lib.rs
              return Err(Refused::Binding);
          }
 # END M72_admit_unsupported_notes_order
+
+# BEGIN M73_admit_misnumbered_notes_fields native_notes_binding_requires_numbers_by_place
+diff --git a/sync/writer/src/lib.rs b/sync/writer/src/lib.rs
+--- a/sync/writer/src/lib.rs
++++ b/sync/writer/src/lib.rs
+@@ -511,11 +511,6 @@
+             .collection(drafts.collection)
+             .map_err(|_| Refused::Binding)?;
+         if !fits_table(note_table, notes, &[Scalar::Text; 3])
+-            || note_table
+-                .fields
+-                .iter()
+-                .map(|field| field.number)
+-                .ne([1, 2, 3])
+             || !fits_table(draft_table, drafts, &[Scalar::Bytes; 2])
+             || note_table.prefix_len != 0
+             || !matches!(note_table.order, [order] if !order.descending && note_table.primary == [order.field])
+# END M73_admit_misnumbered_notes_fields
 
 # BEGIN WriterReadIgnoresStart support::recovery::writer_read_follows_the_window_through_hold_and_relaunch
 # First failing assertion: after install, the exclusive read after remote must give an available empty slice.
