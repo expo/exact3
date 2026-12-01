@@ -192,3 +192,27 @@ fn seeded_a_loop_iteration_and_a_function_use_no_needless_temporaries() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn forwarding_a_live_parameter_keeps_the_method_window() {
+    let source = "class C { m(a) { this.n(a); return a; } n(x) { return x; } }
+        const c = new C(); export function main() { return c.m(4); }";
+    let module = exact_js_syntax::parse(source, Mode::Module, &Default::default()).unwrap();
+    let copied = |artifact| {
+        let mut realm = loaded(&artifact);
+        for _ in 0..2 {
+            realm.reset_counts();
+            assert_eq!(
+                realm.start_call("main", &[], &[], &Shape::Number, &mut Quiet),
+                CallOutcome::Settled(Ok(Value::Number(4.)))
+            );
+        }
+        realm.counts().copied_registers.get()
+    };
+    let previous = copied(crate::compile_artifact_for_schedule_11(&module).unwrap());
+    assert_eq!(
+        copied(crate::compile_artifact(&module).unwrap()),
+        previous,
+        "reading the live parameter after the method returns must preserve the outgoing window"
+    );
+}

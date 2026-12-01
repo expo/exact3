@@ -245,7 +245,7 @@ pub(super) fn simplify(
     graph.forward(schedule >= 12);
     graph.remove_dead(regs, schedule >= 12);
     graph.thread();
-    body.reg_count = graph.pack(body.reg_count, inputs);
+    body.reg_count = graph.pack(body.reg_count, inputs, schedule >= 12);
     graph.encode(body, positions);
 }
 

@@ -709,3 +709,26 @@ fn forwarding_an_argument_refuses_a_later_version_of_its_source() {
     assert_eq!(read(false), CallOutcome::Settled(Ok(Value::Number(3.))));
     assert_eq!(read(true), CallOutcome::Settled(Ok(Value::Number(9.))));
 }
+
+#[test]
+fn coalescing_keeps_an_independent_receiver_apart_from_the_argument() {
+    use super::{Body, Op};
+    let mut f = Body::new("caller", 6);
+    f.emit(Op::Move, &[4, 1]);
+    f.emit(Op::CallMethod, &[5, 2, 0, 4, 1]);
+    f.emit(Op::Return, &[1]);
+    let mut graph = Graph::decode(&f);
+    graph.remove_dead(6, true);
+    assert!(matches!(graph.sites[1], Site::Charged(i) if !i.lends_window()));
+}
+
+#[test]
+fn packing_keeps_an_independent_receiver_apart_from_the_argument() {
+    use super::{Body, Op};
+    let mut f = Body::new("caller", 5);
+    f.emit(Op::CallMethod, &[4, 4, 0, 3, 1]);
+    f.emit(Op::Return, &[3]);
+    let mut graph = Graph::decode(&f);
+    graph.pack(5, 1, true);
+    assert!(matches!(graph.sites[0], Site::Charged(i) if !i.lends_window()));
+}

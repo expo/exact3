@@ -3,7 +3,7 @@
 use super::{Graph, Operand, Site};
 
 impl Graph {
-    pub(super) fn pack(&mut self, regs: u32, inputs: u32) -> u32 {
+    pub(super) fn pack(&mut self, regs: u32, inputs: u32, latest: bool) -> u32 {
         // A caller can lend its register suffix to a callee. Moving that
         // boundary changes the growth of a recursive stack and the collector
         // work debited on it. Pack only an independently owned register file.
@@ -20,6 +20,10 @@ impl Graph {
         }
         for site in &self.sites {
             let Site::Charged(i) = site else { continue };
+            if latest && i.op == super::Op::CallMethod && i.args[2] + 1 < i.args[3] {
+                // Removing every intervening slot would turn this call into a lent window.
+                used[i.args[2] as usize + 1] = true;
+            }
             for (k, operand) in i.op.operands().iter().enumerate() {
                 let at = i.args[k] as usize;
                 match operand {

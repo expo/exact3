@@ -40,6 +40,7 @@ impl Block {
     }
 
     fn inputs(&self, i: &mut Inst, suspends: bool, read_arguments_in_place: bool) {
+        let original = *i;
         let window = i.lends_window()
             && (!read_arguments_in_place || {
                 let base = i.args[3];
@@ -48,9 +49,7 @@ impl Block {
             });
         for (k, operand) in i.op.operands().iter().enumerate() {
             if window && (k == 2 || k == 3) {
-                // Schedule 11 always reserves a contiguous receiver and arguments.
-                // Later callers may read a separate receiver and an existing
-                // argument span. The verifier decides whether to lend the frame.
+                // Keep the reserved outgoing window for schedule 11 and for literal arguments.
                 continue;
             }
             match operand {
@@ -68,6 +67,16 @@ impl Block {
                     }
                 }
                 _ => {}
+            }
+        }
+        if read_arguments_in_place && i.op == Op::CallMethod {
+            if i.lends_window() && i.args[2..4] != original.args[2..4] {
+                // A lower receiver could lend registers still live at return or in a handler.
+                i.args[2..4].copy_from_slice(&original.args[2..4]);
+            }
+            if !i.lends_window() && i.args[4] == 0 {
+                // An independent empty span has no first argument to place.
+                i.args[3] = 0;
             }
         }
     }

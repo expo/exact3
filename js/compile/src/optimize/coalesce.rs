@@ -16,6 +16,8 @@ struct Groups {
     ceiling: Vec<usize>,
     /// Written register by registers that must survive the write.
     conflicts: Vec<Vec<u64>>,
+    /// Receivers and nonempty spans that must keep an independent frame.
+    independent: Vec<(usize, usize)>,
 }
 
 impl Groups {
@@ -42,6 +44,21 @@ impl Groups {
         };
         let ceiling = self.ceiling[keep].min(self.ceiling[drop]);
         if keep >= ceiling {
+            return;
+        }
+        let renamed = |r: usize| {
+            let group = self.name[r];
+            if group == drop {
+                keep
+            } else {
+                group
+            }
+        };
+        if self
+            .independent
+            .iter()
+            .any(|&(receiver, first)| renamed(receiver) + 1 == renamed(first))
+        {
             return;
         }
         self.ceiling[keep] = ceiling;
@@ -83,6 +100,7 @@ impl Graph {
             fixed: (0..regs).map(|r| live[r / 64] & bit(r) != 0).collect(),
             conflicts: vec![vec![0; words]; regs],
             ceiling: vec![regs; regs],
+            independent: Vec::new(),
         };
         let mut after = vec![0; words];
         for h in &self.handlers {
@@ -99,6 +117,11 @@ impl Graph {
                     let start = i.args[k] as usize;
                     groups.fixed[start..start + i.args[k + 1] as usize].fill(true);
                 }
+            }
+            if single_arguments && i.op == Op::CallMethod && i.args[4] != 0 && !i.lends_window() {
+                groups
+                    .independent
+                    .push((i.args[2] as usize, i.args[3] as usize));
             }
             if i.lends_window() {
                 groups.fixed[i.args[2] as usize] = true;
@@ -142,6 +165,8 @@ impl Graph {
                 }
             }
         }
+        groups.independent.sort_unstable();
+        groups.independent.dedup();
         for site in &self.sites {
             if let Site::Charged(i) = site {
                 if i.op == Op::Move {

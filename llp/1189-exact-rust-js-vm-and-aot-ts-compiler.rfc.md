@@ -825,13 +825,25 @@ One call after two warmups of the schedule-11 compiler's J4 and J5 runs 5,800,05
 
 Schedule 12 selects existing words at compile time. The program header carries the compiler's schedule. An assembled program retains schedule 11 and an author module selects schedule 9. Two archived schedule-11 programs pin their first answer, fuel, charge and image digest, and eight normalization programs pin their answers and prices under their original words.
 
-A call reads its receiver and argument span from the registers that already hold them if their definitions still reach the call. A span forwards as a whole only when its sources are consecutive in argument order. A write invalidates a copied source. Scope exits, abrupt entries and resumed calls start with no copy facts. The verifier's existing liveness proof decides whether a contiguous receiver and arguments can lend their register suffix.
+A call reads its receiver and argument span from the registers that already hold them if their definitions still reach the call. A span forwards as a whole only when its sources are consecutive in argument order. A write invalidates a copied source. Scope exits, abrupt entries and resumed calls start with no copy facts. If forwarding would place the receiver immediately below the arguments at a different register, the call keeps its original receiver and span. An independent empty span starts at zero. Coalescing keeps an independent receiver and its first argument apart, and packing retains an intervening slot when the span is above the receiver. This prevents a live register at the new boundary from invalidating the verifier's window proof for every call in the function.
 
 A copy that ends a temporary's lifetime can give its producer the final destination even if those register names interfere elsewhere. Within the block the intervening scalar reads follow that definition. A window, a write or read of the destination, another continuation or a handler that needs either old value ends the search. Liveness is recomputed before assigning shared slots.
 
 A closure inherits the enclosing declarations whose initialization dominates its creation, including through a nested closure. A later assignment may change the captured value, but a fresh iteration allocates a different cell. A closure hoisted before a declaration, or created on an unproven case path, keeps its binding check.
 
 A forward intersection tracks registers holding undefined on every incoming normal path. Entry, including excess arguments, and catch handlers assume nothing. Definitions, iterator outputs, suspension destinations and a lent register suffix invalidate the affected facts. A redundant load disappears and equality of two known undefined words is true. A function past the analysis bound keeps its instructions.
+
+A pre-test loop enters through its test and branches back on truth after the update. A post-test loop enters through the body. Continue and iterator closing retain their original targets, and the initial test forgets proofs from the skipped body. The counted indexed sum keeps the forward test used by the verified byte-view reduction.
+
+A loop can load numeric, boolean, null and undefined literals and the increment's unit before its first test or iterator step. The bounded scan includes conditional statements and short-circuit operands. A literal boolean test branches directly in its known direction. These loads neither allocate nor call user code. The loop borrows each value for scalar operands and copies it for a writable expression result. The enclosing frame owns the register through the last test. Computed expressions, property reads and coercions stay at their original evaluation points.
+
+A single argument of a call or construct with an independent register file is a scalar for allocation. If its value already occupies an entry register, the allocator can keep that name. A borrowed receiver and argument retain their adjacency.
+
+When every formal is a name, binding parameters runs no user code between names. An unshared parameter can use its incoming register through the body. A pattern or default retains the dead zone of every later formal during its evaluation. The original arguments exposed to JavaScript are the frame's recorded arguments.
+
+The schedule-11 replay and matrix remain in `sdk-replay-11.tsv` and `ledger-11.tsv`. Under schedule 12, 390 replay rows spend different fuel and 440 image digests change with the encoded program and its registers. The answers and final charges in all 501 rows agree, including the eight archived snapshots running their original words. Fourteen matrix rows and the eight normalization programs change fuel. The decodeURIComponent case S15.1.3.2_A1.10_T1 now finishes within 20 million units. Both programs pass at 40 million, in a fresh realm and from an image.
+
+A receiver followed entirely by primitive literal arguments keeps its contiguous outgoing window. Each numeric argument is made directly in its slot even if an enclosing loop holds the same constant. Separating a single literal from the receiver would require copying both words on entry to the callee.
 
 ### Suspension points (fuel schedule 11)
 
@@ -877,15 +889,3 @@ Under fuel schedule 11 the compiler emits forms that make no object where none c
 | D2 | Symbols of a release binary: no parser or compiler; fuzzed bytecode refused by the verifier without a panic |
 | §6 | The pinned SDK matrix (`matrix.toml`), hourly |
 | §7 | Test262 per directory against both baselines, with frozen-intrinsic pass |
-
-A pre-test loop enters through its test and branches back on truth after the update. A post-test loop enters through the body. Continue and iterator closing retain their original targets, and the initial test forgets proofs from the skipped body. The counted indexed sum keeps the forward test used by the verified byte-view reduction.
-
-A loop can load numeric, boolean, null and undefined literals and the increment's unit before its first test or iterator step. The bounded scan includes conditional statements and short-circuit operands. A literal boolean test branches directly in its known direction. These loads neither allocate nor call user code. The loop borrows each value for scalar operands and copies it for a writable expression result. The enclosing frame owns the register through the last test. Computed expressions, property reads and coercions stay at their original evaluation points.
-
-A single argument of a call or construct with an independent register file is a scalar for allocation. If its value already occupies an entry register, the allocator can keep that name. A borrowed receiver and argument retain their adjacency.
-
-When every formal is a name, binding parameters runs no user code between names. An unshared parameter can use its incoming register through the body. A pattern or default retains the dead zone of every later formal during its evaluation. The original arguments exposed to JavaScript are the frame's recorded arguments.
-
-The schedule-11 replay and matrix remain in `sdk-replay-11.tsv` and `ledger-11.tsv`. Under schedule 12, 390 replay rows spend different fuel and 440 image digests change with the encoded program and its registers. The answers and final charges in all 501 rows agree, including the eight archived snapshots running their original words. Fourteen matrix rows and the eight normalization programs change fuel. The decodeURIComponent case S15.1.3.2_A1.10_T1 now finishes within 20 million units. Both programs pass at 40 million, in a fresh realm and from an image.
-
-A receiver followed entirely by primitive literal arguments keeps its contiguous outgoing window. Each numeric argument is made directly in its slot even if an enclosing loop holds the same constant. Separating a single literal from the receiver would require copying both words on entry to the callee.
