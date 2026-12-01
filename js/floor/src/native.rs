@@ -185,6 +185,7 @@ const NATIVES: &[(Native, &str)] = &[
     (unsupported, "\0callArray"),
     (unsupported, "apply"),
     (unsupported, "call"),
+    (crate::builtins::proto_literal, "\0protoLiteral"),
     (new_target, "\0newTarget"),
     (super_base, "\0superBase"),
     (bind_derived_this, "\0bindDerivedThis"),
@@ -368,6 +369,29 @@ pub(crate) unsafe fn construct(
             return Ok(ret);
         }
         let new_target = arg(args, argc, 1);
+        if is_kind(target, K_NATIVE) && vm.bytes(*ptr(target).add(3)) == b"Iterator" {
+            // The abstract %Iterator%: only a subclass constructs, an
+            // ordinary record under the new target's prototype.
+            if !is_obj(new_target) || new_target == target {
+                return Err(vm.type_error("Iterator is abstract and cannot be constructed"));
+            }
+            vm.scratch.push(new_target);
+            let proto = vm.get(new_target, vm.prototype_atom);
+            vm.scratch.pop();
+            let proto = proto?;
+            let proto = if is_obj(proto) {
+                proto
+            } else {
+                vm.collection_proto(b"Iterator")
+            };
+            vm.scratch.push(proto);
+            let room = vm.make_room(16);
+            let proto = vm.scratch.pop().unwrap();
+            room?;
+            let shape = vm.root_shape(proto, K_OBJ, 4);
+            *dst = vm.new_object(shape);
+            return Ok(ret);
+        }
         if is_kind(target, K_NATIVE) && is_obj(new_target) && new_target != target {
             // A subclass of a built-in, or a new target given: the built-in
             // makes its record, which then takes the new target's prototype.

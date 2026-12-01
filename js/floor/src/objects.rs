@@ -506,6 +506,16 @@ unsafe fn builtin_accessor(vm: &mut Vm, o: V, atom: u32) -> Option<V> {
 /// constructors.
 pub unsafe fn native_length(vm: &mut Vm, f: V) -> Option<i32> {
     let full = String::from_utf8_lossy(vm.bytes(*ptr(f).add(3))).into_owned();
+    // The floor's own built-ins the core's table does not list.
+    match full.as_str() {
+        "iterator.toArray" | "iteratorHelper.next" | "iteratorHelper.return" => return Some(0),
+        "iterator.map" | "iterator.filter" | "iterator.take" | "iterator.drop"
+        | "iterator.flatMap" | "iterator.reduce" | "iterator.forEach" | "iterator.some"
+        | "iterator.every" | "iterator.find" | "Iterator.from" | "error.toString" => {
+            return Some(if full == "error.toString" { 0 } else { 1 })
+        }
+        _ => {}
+    }
     match full.split_once('.') {
         Some((_, name)) if name.starts_with("get ") => Some(0),
         Some((group, name)) => exact_js_builtins_core::members(group)

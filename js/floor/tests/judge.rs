@@ -246,6 +246,14 @@ fn the_classes_that_differed_drawn() {
         "export function main(i){const o={[Symbol.toPrimitive](h){return h==='number'?i:h.length}};\
          let n=+o+(o+1)+`${o}`.length;n+=new String(String(i))==String(i)?100:0;\
          n+=[i]==i?1000:0;n+=new Number(i)==i?10000:0;return n}",
+        // Iterator helpers, lazy and eager, over a generator and a wrapped
+        // iterator; an object literal's `__proto__`.
+        "function* g(n){for(let k=0;k<n;k++)yield k}\
+         export function main(i){const base={b:i};const o={__proto__:base,c:1};\
+         let n=g(i+6).map(x=>x*2).filter(x=>x%3).drop(1).take(4).reduce((a,b)=>a+b,0);\
+         n+=g(i).flatMap(x=>[x,x]).toArray().length+(g(5).some(x=>x>i)?100:0);\
+         n+=Iterator.from({next(){return{done:true}}}).toArray().length+o.b+o.c;\
+         const h=g(3).map(x=>x);h.next();h.return();return n+(h.next().done?1000:0)}",
         // A typed array's iteration.
         "export function main(i){const u=new Uint8Array([i,i+1,i+2]);let s=0;for(const x of u)s+=x;\
          return s+[...u.keys()].length+[...u.entries()][1][1]}",

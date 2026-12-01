@@ -989,6 +989,16 @@ unsafe fn set_prototype_of(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<
     }
     Ok(o)
 }
+/// `\0protoLiteral(object, value)`: an object literal's `__proto__: value`
+/// sets the fresh literal's prototype when the value is an object or
+/// null, and is ignored otherwise.
+pub unsafe fn proto_literal(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    let (o, proto) = (arg(args, argc, 0), arg(args, argc, 1));
+    if is_obj(o) && (is_obj(proto) || proto == NULL) && !try_set_proto(vm, o, proto)? {
+        return Err(vm.type_error("the prototype cannot be set"));
+    }
+    Ok(UNDEF)
+}
 /// `Reflect.setPrototypeOf(o, proto)`.
 unsafe fn reflect_set_prototype_of(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let (o, proto) = (arg(args, argc, 0), arg(args, argc, 1));
@@ -1387,6 +1397,20 @@ pub const TABLE: &[(Native, &str)] = &[
     (crate::helpers::from_char_code, "String.fromCharCode"),
     (crate::objects::define_property, "Object.defineProperty"),
     (crate::objects::error_to_string, "error.toString"),
+    (crate::iterhelp::map, "iterator.map"),
+    (crate::iterhelp::filter, "iterator.filter"),
+    (crate::iterhelp::take, "iterator.take"),
+    (crate::iterhelp::drop, "iterator.drop"),
+    (crate::iterhelp::flat_map, "iterator.flatMap"),
+    (crate::iterhelp::reduce, "iterator.reduce"),
+    (crate::iterhelp::to_array, "iterator.toArray"),
+    (crate::iterhelp::for_each, "iterator.forEach"),
+    (crate::iterhelp::some, "iterator.some"),
+    (crate::iterhelp::every, "iterator.every"),
+    (crate::iterhelp::find, "iterator.find"),
+    (crate::iterhelp::from, "Iterator.from"),
+    (crate::iterhelp::helper_next, "iteratorHelper.next"),
+    (crate::iterhelp::helper_return, "iteratorHelper.return"),
     (crate::objects::define_properties, "Object.defineProperties"),
     (
         crate::objects::own_descriptor,

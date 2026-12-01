@@ -171,7 +171,13 @@ impl Vm {
         full.push(b'.');
         full.extend_from_slice(&name);
         let group_text = String::from_utf8_lossy(&group_name).into_owned();
-        let id = crate::native::carried(&full);
+        let mut id = crate::native::carried(&full);
+        if id == crate::native::N_UNSUPPORTED && group == GENERATOR {
+            // A generator inherits %IteratorPrototype%'s methods.
+            let mut above = b"iterator.".to_vec();
+            above.extend_from_slice(&name);
+            id = crate::native::carried(&above);
+        }
         let known = if group_text == "Symbol" {
             self.well_known(&name)
         } else {
@@ -524,6 +530,8 @@ impl Vm {
                     || o == self.string_proto
                     || o == self.function_proto
                     || o == self.generator_proto
+                    || (*ptr(o) & (F_REALM << 40) != 0
+                        && self.realm_group(o, false) == Some(&b"iterator"[..]))
                 {
                     return self.builtin_member(o, atom);
                 }
