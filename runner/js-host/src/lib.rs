@@ -235,6 +235,9 @@ pub struct ModuleHost {
     held: BTreeMap<u64, Held>,
     /// Each token's generation with the runner, until its request ends.
     runs: BTreeMap<u64, Run>,
+    /// The identity the module gave each timer and socket, by token, while
+    /// it is held or its work is the last taken.
+    named: BTreeMap<u64, u64>,
     /// Each timer held with the runner, by its identity: its token.
     timers: BTreeMap<u64, u64>,
     sockets: BTreeMap<u64, Socket>,
@@ -266,6 +269,7 @@ impl ModuleHost {
             tokens: 0,
             held: BTreeMap::new(),
             runs: BTreeMap::new(),
+            named: BTreeMap::new(),
             timers: BTreeMap::new(),
             sockets: BTreeMap::new(),
             ready: BTreeMap::new(),
@@ -287,7 +291,13 @@ impl ModuleHost {
         for socket in self.sockets.values_mut() {
             socket.staged = 0;
         }
-        std::mem::take(&mut self.work)
+        let work = std::mem::take(&mut self.work);
+        let taken = |token: &u64| {
+            (work.iter()).any(|w| matches!(w, Work::Run { token: t, .. } if t == token))
+        };
+        self.named
+            .retain(|token, _| self.held.contains_key(token) || taken(token));
+        work
     }
 
     /// The `console` lines written since the last take, each marked with
@@ -378,6 +388,12 @@ impl ModuleHost {
         (self.ready.iter())
             .find(|(key, ready)| ready.timer.is_none() || earliest.is_none_or(|e| e > **key))
             .map(|(key, _)| *key)
+    }
+
+    /// The identity the module gave the timer or socket whose request is
+    /// `token`, while the host holds it or its work is the last taken.
+    pub fn identity(&self, token: u64) -> Option<u64> {
+        self.named.get(&token).copied()
     }
 
     /// The tokens the host holds with the runner.

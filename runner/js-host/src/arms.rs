@@ -245,6 +245,7 @@ impl ModuleHost {
         })?;
         self.timers.insert(id, token);
         let out = Request::continuation(token).due(due.max(0) as u64);
+        self.named.insert(token, id);
         self.run(token, out);
         Ok(())
     }
@@ -295,6 +296,7 @@ impl ModuleHost {
             staged: 0,
         };
         self.sockets.insert(id, socket);
+        self.named.insert(token, id);
         self.run(token, out);
         Ok(())
     }

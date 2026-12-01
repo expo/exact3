@@ -108,7 +108,9 @@ impl Replay {
         }
     }
 
-    fn work(&mut self, work: Work, clock: bool) {
+    /// `work` as the runner would take it; `id` is the identity the module
+    /// gave the timer or socket it runs, as the host holds it.
+    fn work(&mut self, work: Work, clock: bool, id: Option<u64>) {
         match work {
             Work::Run { token, request } if request.continuation.is_some() => {
                 let due = request.due_ms.unwrap() as i64;
@@ -116,7 +118,7 @@ impl Replay {
                     self.held.push((due, token));
                     return;
                 }
-                let id = self.lines.front().map_or(Json::Null, |l| l["id"].clone());
+                let id = json!(id);
                 let sent = json!({"op": "timer.schedule", "id": id, "delay": due - self.now});
                 self.timers.insert(token, id);
                 if self.compare(sent)["fire"] == json!(true) {
@@ -124,10 +126,7 @@ impl Replay {
                 }
             }
             Work::Run { token, request } if request.socket => {
-                let socket = self
-                    .lines
-                    .front()
-                    .map_or(Json::Null, |l| l["socket"].clone());
+                let socket = json!(id);
                 self.sockets.insert(token, socket.clone());
                 let sent = json!({"op": "socket.open", "socket": socket, "url": request.url});
                 let reply = self.compare(sent);
@@ -211,7 +210,11 @@ fn replay(operation: &str, answer: &str, trace: Option<&str>) -> Reading {
     };
     loop {
         for work in turns.host.take_work() {
-            replay.work(work, clock);
+            let id = match &work {
+                Work::Run { token, .. } => turns.host.identity(*token),
+                _ => None,
+            };
+            replay.work(work, clock, id);
         }
         for line in turns.host.take_logs() {
             replay.log(&line);
@@ -304,57 +307,73 @@ fn node_timer_programs_answer_as_node_on_the_runners_clock() {
 }
 
 /// The observations LLP 1189 §5.12 H1 decides by, each with node 24's
-/// answer: all agree but the last, where node raises a delay under 1 ms to 1.
-const OBSERVED: [(&str, &str, bool); 7] = [
+/// answer and, where the host differs, the host's: all agree but the last,
+/// where node raises a delay under 1 ms to 1.
+const OBSERVED: [(&str, &str, Option<&str>); 7] = [
     (
         r#"setTimeout(log, 0, "t"); Promise.resolve().then(() => log("p")); queueMicrotask(() => log("q"));"#,
         "p,q,t",
-        true,
+        None,
     ),
     (
         r#"setTimeout(() => { log("a"); Promise.resolve().then(() => log("a.p")); }, 10); setTimeout(log, 10, "b");"#,
         "a,a.p,b",
-        true,
+        None,
     ),
     (
         r#"let b; setTimeout(() => { log("a"); clearTimeout(b); }, 10); b = setTimeout(log, 10, "b"); setTimeout(log, 10, "c");"#,
         "a,c",
-        true,
+        None,
     ),
     (
         r#"setTimeout(log, 0, "a"); setTimeout(log, 0, "b"); setTimeout(log, 0, "c");"#,
         "a,b,c",
-        true,
+        None,
     ),
     (
         r#"setTimeout(() => { log("a"); setTimeout(log, 0, "c"); }, 10); setTimeout(log, 10, "b");"#,
         "a,b,c",
-        true,
+        None,
     ),
     (
         r#"setTimeout(async () => { log("a"); await null; log("a.await"); }, 5); setTimeout(log, 5, "b");"#,
         "a,a.await,b",
-        true,
+        None,
     ),
     (
         r#"setTimeout(log, 1, "one"); setTimeout(log, 0, "zero");"#,
         "one,zero",
-        false,
+        Some("zero,one"),
     ),
 ];
 
+/// Whether `body` answers as node does, or, where `ours` names the host's
+/// answer, differs from node's in exactly that answer and nothing else.
+fn observed(body: &str, node: &str, ours: Option<&str>) -> Result<(), String> {
+    let program = format!("return await new Promise(resolve => {{ const seen = []; const log = x => seen.push(String(x)); setTimeout(() => resolve(seen.join()), 400); {body} }});");
+    let node = format!("{node:?}");
+    let reading = replay(&program, &node, None);
+    let expected: Vec<String> = (ours.into_iter())
+        .map(|ours| format!("answered Some({:?}), node {node}", format!("{ours:?}")))
+        .collect();
+    (reading.differing == expected)
+        .then_some(())
+        .ok_or_else(|| format!("{body}: {:?}, expected {expected:?}", reading.differing))
+}
+
 #[test]
 fn timer_observations_answer_as_node_but_for_the_sub_millisecond_raise() {
-    for (body, node, agrees) in OBSERVED {
-        let program = format!("return await new Promise(resolve => {{ const seen = []; const log = x => seen.push(String(x)); setTimeout(() => resolve(seen.join()), 400); {body} }});");
-        let reading = replay(&program, &format!("{node:?}"), None);
-        assert_eq!(
-            reading.differing.is_empty(),
-            agrees,
-            "{body}: {:?}",
-            reading.differing
-        );
+    for (body, node, ours) in OBSERVED {
+        observed(body, node, ours).unwrap();
     }
+}
+
+#[test]
+fn seeded_an_observation_that_loses_a_callback_is_refused() {
+    let (body, node, ours) = OBSERVED[6];
+    let lost = body.replace(r#" setTimeout(log, 0, "zero");"#, "");
+    assert_ne!(lost, body);
+    assert!(observed(&lost, node, ours).is_err());
 }
 
 #[test]
@@ -376,6 +395,16 @@ fn seeded_a_trace_changed_in_any_line_is_refused() {
             "socket-idle",
             "wss://fixture.invalid/updates",
             "wss://fixture.invalid/other",
+        ),
+        (
+            "timers-hostile",
+            "\"op\":\"timer.schedule\",\"id\":1,",
+            "\"op\":\"timer.schedule\",\"id\":99,",
+        ),
+        (
+            "socket",
+            "\"op\":\"socket.open\",\"socket\":1",
+            "\"op\":\"socket.open\",\"socket\":7",
         ),
     ] {
         let case = cases().into_iter().find(|c| c.name == name).unwrap();
