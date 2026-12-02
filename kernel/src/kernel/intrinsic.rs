@@ -100,8 +100,28 @@ impl Kernel {
             return Ok(());
         }
         self.arena.set_intrinsic(slot, size);
+        if definite_image_box(&self.arena, slot) {
+            if let Some(r) = &mut self.region {
+                r.intrinsic(slot);
+            }
+            return Ok(());
+        }
         self.intrinsic_changed(slot);
         Ok(())
+    }
+
+    /// Whether `view`'s layout node is currently marked dirty in Taffy.
+    pub fn layout_node_dirty(&self, view: ViewId) -> bool {
+        let Some(slot) = self.arena.slot_of(view) else {
+            return false;
+        };
+        let Some(node) = self.arena.taffy(slot) else {
+            return false;
+        };
+        self.layout
+            .as_deref()
+            .and_then(|l| l.tree_ref())
+            .is_some_and(|t| t.is_dirty(node))
     }
 
     /// A host reported `size` for `slot`. A mark with no size of its own yet
@@ -299,6 +319,108 @@ impl Kernel {
             }
             self.inline_image_resized(slot);
         }
+    }
+}
+
+/// Whether an image's layout box has definite width and height independent of its natural size.
+fn definite_image_box(arena: &NodeArena, slot: u32) -> bool {
+    use crate::style::Dimension;
+    use crate::{AlignItems, AlignSelf, Direction, Display, FlexDirection, NodeType, PositionType};
+    if arena.node_type(slot) != NodeType::Image
+        || arena.is_inline_image(slot)
+        || arena
+            .parent(slot)
+            .is_some_and(|p| arena.is_native_button(p))
+    {
+        return false;
+    }
+    let s = arena.style(slot);
+    if !matches!(s.height, Dimension::Points(_))
+        || matches!(s.position_type, PositionType::Absolute)
+    {
+        return false;
+    }
+    let simple = |d: &Dimension| {
+        matches!(
+            d,
+            Dimension::Auto | Dimension::Points(_) | Dimension::Percent(_)
+        )
+    };
+    if !simple(&s.min_width)
+        || !simple(&s.max_width)
+        || !matches!(s.min_height, Dimension::Auto | Dimension::Points(_))
+        || !matches!(s.max_height, Dimension::Auto | Dimension::Points(_))
+    {
+        return false;
+    }
+    let vertical_container = |ps: &crate::StyleProps| {
+        matches!(ps.display, Display::Block)
+            || (matches!(ps.display, Display::Flex)
+                && matches!(
+                    ps.flex_direction,
+                    FlexDirection::Column | FlexDirection::ColumnReverse
+                ))
+    };
+    match s.width {
+        Dimension::Points(_) => true,
+        Dimension::Percent(_) => {
+            let mut cur = arena.parent(slot);
+            while let Some(p) = cur {
+                let ps = arena.style(p);
+                if !vertical_container(ps) {
+                    return false;
+                }
+                match ps.width {
+                    Dimension::Points(_) => return true,
+                    Dimension::Percent(_) => {
+                        if matches!(ps.position_type, PositionType::Absolute) {
+                            return false;
+                        }
+                        cur = arena.parent(p);
+                    }
+                    Dimension::Auto => {
+                        if matches!(ps.position_type, PositionType::Absolute) {
+                            let [_, (_, right), _, (_, left)] = ps.inset_rows(|| Direction::Ltr);
+                            let definite_inset = |d: &Dimension| {
+                                matches!(d, Dimension::Points(_) | Dimension::Percent(_))
+                            };
+                            if !definite_inset(left) || !definite_inset(right) {
+                                return false;
+                            }
+                            cur = arena.parent(p);
+                            continue;
+                        }
+                        if arena.is_button(p) {
+                            return false;
+                        }
+                        let parent = arena.parent(p);
+                        if let Some(gp) = parent {
+                            let gps = arena.style(gp);
+                            if !vertical_container(gps) {
+                                return false;
+                            }
+                            if matches!(gps.display, Display::Flex) {
+                                let stretches = match ps.align_self {
+                                    AlignSelf::Auto => matches!(
+                                        gps.align_items,
+                                        AlignItems::Normal | AlignItems::Stretch
+                                    ),
+                                    AlignSelf::Stretch => true,
+                                    _ => false,
+                                };
+                                if !stretches {
+                                    return false;
+                                }
+                            }
+                        }
+                        cur = parent;
+                    }
+                    _ => return false,
+                }
+            }
+            true
+        }
+        _ => false,
     }
 }
 

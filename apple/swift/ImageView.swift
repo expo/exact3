@@ -18,6 +18,7 @@ final class SceneImageView: UIImageView {
   private var identity = UUID()
   private var source = "", kind: UInt32 = 0, fit: UInt32 = 0
   private var pixels = CGSize.zero, natural = CGSize.zero
+  var renewed = false
   #if ACCEPTANCE
     weak var mountProbe: AnyObject?
   #endif
@@ -45,9 +46,7 @@ final class SceneImageView: UIImageView {
   deinit { if let (url, ticket) = interest { loader?.cancel(url, ticket) } }
   func cancelImage() {
     cancelImageRequest()
-    image = nil
-    pixels = .zero
-    natural = .zero
+    (source, image, pixels, natural) = ("", nil, .zero, .zero)
   }
   #if BACK_GUARDS
     func retireImage(keepingDisplay: Bool) {
@@ -84,11 +83,12 @@ final class SceneImageView: UIImageView {
     #if !COLOUR_SCOPES
       tintColor = kind == 2 || image?.renderingMode == .alwaysTemplate ? tint : nil
     #endif
-    let changed = self.source != source || self.kind != kind
+    let (changed, wasRenewed) = (self.source != source || self.kind != kind, renewed)
+    renewed = false
     if changed {
       let previous = image
       let previousSize = natural
-      let retain = !source.isEmpty && self.kind != 2 && kind != 2
+      let retain = !wasRenewed && !source.isEmpty && self.kind != 2 && kind != 2
       cancelImage()
       self.source = source
       self.kind = kind

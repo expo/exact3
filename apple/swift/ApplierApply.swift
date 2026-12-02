@@ -127,15 +127,16 @@ extension SessionView {
       snapshot.parent($0) >= 0
     }
     geometry += movedRoots
+    let newRoots = Array(revision.children.prefix(Int(revision.header.roots)))
     #if CANVAS_DEVELOPMENT
       let oldRoots = snapshot.all.filter {
         canvasRootVisits += 1
         return snapshot.parent($0) < 0
       }
     #else
-      let oldRoots = snapshot.all.filter { snapshot.parent($0) < 0 }
+      let oldRoots = mountedRoots
     #endif
-    let rootsChanged = oldRoots != Array(revision.children.prefix(Int(revision.header.roots)))
+    let rootsChanged = oldRoots != newRoots
     #if NAVIGATION
       let removedEntries = Set(
         revision.removals.filter { $0.table == SceneTable.entry.rawValue }.map { $0.key }
@@ -168,33 +169,24 @@ extension SessionView {
         let relevantEntries = oldEntries.filter {
           oldStack == nil || $0.presented_stack != 0 || changedVisits.contains($0.visit)
         }
-        let entryRoots = relevantEntries.filter { e in
-          outlets.contains(e.outlet) || removedEntries.contains(e.visit)
-        }.map { $0.node }
-        let entryNodes = Set(relevantEntries.map { $0.node } + entryChanges.map { $0.node })
-        let coveredEntries = Set(entryNodes.filter { snapshot.inert($0) })
-        var containers =
-          switchesTab
-          ? Set<Int64>()
-          : Set(
-            (entryRoots + entryChanges.map { $0.node })
-              .filter { $0 != 0 }
-              .compactMap { placement($0)?.0 }
-              .map { $0 === self ? -1 : Int64($0.tag) }
-          )
       #else
-        let entryRoots = oldEntries.filter { e in
-          outlets.contains(e.outlet) || removedEntries.contains(e.visit)
-        }.map { $0.node }
-        let entryNodes = Set(oldEntries.map { $0.node } + entryChanges.map { $0.node })
-        let coveredEntries = Set(entryNodes.filter { snapshot.inert($0) })
-        var containers = Set(
+        let switchesTab = false
+        let relevantEntries = oldEntries
+      #endif
+      let entryRoots = relevantEntries.filter { e in
+        outlets.contains(e.outlet) || removedEntries.contains(e.visit)
+      }.map { $0.node }
+      let entryNodes = Set(relevantEntries.map { $0.node } + entryChanges.map { $0.node })
+      let coveredEntries = Set(entryNodes.filter { snapshot.inert($0) })
+      var containers =
+        switchesTab
+        ? Set<Int64>()
+        : Set(
           (entryRoots + entryChanges.map { $0.node })
             .filter { $0 != 0 }
             .compactMap { placement($0)?.0 }
             .map { $0 === self ? -1 : Int64($0.tag) }
         )
-      #endif
       #if ROUTED_PAINT
         let fillChanges =
           revision.paints.compactMap { paint -> UInt32? in
@@ -263,6 +255,7 @@ extension SessionView {
         try snapshot.apply(revision)
       #endif
     }
+    mountedRoots = newRoots
     #if NAVIGATION && BACK_GUARDS
       retainDepartingLayers(removedEntries, replacing: whole ? oldEntries : [], with: snapshot)
       defer { departingLayers.removeAll() }
@@ -310,7 +303,8 @@ extension SessionView {
     for id in Array(touched) {
       var at = snapshot.parent(id)
       while at >= 0 && ancestors.insert(UInt32(at)).inserted {
-        if snapshot.role(UInt32(at)) != .none, let v = views[UInt32(at)],
+        let role = snapshot.role(UInt32(at))
+        if role != .none && role != .list && role != .listitem, let v = views[UInt32(at)],
           v.accessibilityLabel != snapshot.name(UInt32(at))
         {
           touched.insert(UInt32(at))
@@ -325,6 +319,9 @@ extension SessionView {
         }
       #endif
     }
+    #if REPORTS
+      resetRenewedViews(touched)
+    #endif
     #if COLOUR_SCOPES
       var created: [UInt32] = []
       if appliesScopes {
@@ -343,26 +340,18 @@ extension SessionView {
       if seeded("tab-visits-all") { for id in snapshot.all { update(id) } }
     #endif
     #if NAVIGATION
+      var activeEntries = navChanged ? snapshot.entries : []
       #if NATIVE_HINTS
-        var activeEntries = navChanged ? snapshot.entries : []
         if activeEntries.contains(where: { $0.presented_stack != 0 }) {
           activeEntries.removeAll { $0.presented_stack == 0 }
         }
-        let entryGeometry =
-          navChanged
-          ? entryRoots
-            + activeEntries.filter { outlets.contains($0.outlet) || whole }.map { $0.node }
-          : []
-        geometry += entryGeometry
-        let entryScope = switchesTab ? [] : entryGeometry
-      #else
-        let entryScope =
-          navChanged
-          ? entryRoots
-            + snapshot.entries.filter { outlets.contains($0.outlet) || whole }.map { $0.node }
-          : []
-        geometry += entryScope
       #endif
+      let entryGeometry =
+        navChanged
+        ? entryRoots + activeEntries.filter { outlets.contains($0.outlet) || whole }.map { $0.node }
+        : []
+      geometry += entryGeometry
+      let entryScope = switchesTab ? [] : entryGeometry
     #else
       let entryScope: [UInt32] = []
     #endif
@@ -391,8 +380,8 @@ extension SessionView {
         }
       }
     }
-    let frameSet = Set(frames)
-    let orderSet = Set(ordered)
+    let (frameSet, orderSet) = (Set(frames), Set(ordered))
+    var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
     for id in mountOrder(ordered + frames) where frameSet.contains(id) || orderSet.contains(id) {
       if seeded("skips-descendants") && !touched.contains(id) { continue }
       #if SCROLL || NOTES
@@ -408,7 +397,9 @@ extension SessionView {
           parent.bringSubviewToFront(outlet)
         }
       #endif
-      mount(id, ordering: orderSet.contains(id), framing: frameSet.contains(id))
+      mount(
+        id, ordering: orderSet.contains(id), framing: frameSet.contains(id),
+        lastView: &lastView, lastLayer: &lastLayer)
       #if ACCESSIBILITY_HIDDEN
         worked("hidden-visit", id)
         projectHidden(id, nil)
@@ -420,37 +411,21 @@ extension SessionView {
     #if SCROLL || NOTES
       for id in scrolls { if let scroll = views[id] as? UIScrollView { refresh(scroll) } }
     #endif
+    var gateSubtrees = snapshot.subtree(reordered)
+    #if NAVIGATION
+      if navChanged {
+        gateSubtrees += snapshot.subtree(
+          entryNodes.filter {
+            snapshot.node($0) != nil && coveredEntries.contains($0) != snapshot.inert($0)
+          })
+      }
+    #endif
     #if ACCESSIBILITY_HIDDEN
       if !whole { projectUnmountedHidden() }
-      #if NAVIGATION
-        if navChanged {
-          gates.formUnion(
-            snapshot.subtree(
-              entryNodes.filter {
-                snapshot.node($0) != nil && coveredEntries.contains($0) != snapshot.inert($0)
-              }
-            )
-          )
-        }
-      #endif
-      gates.formUnion(snapshot.subtree(reordered))
+      gates.formUnion(gateSubtrees)
     #else
-      #if NAVIGATION
-        if navChanged {
-          gates.formUnion(
-            snapshot.subtree(
-              entryNodes.filter {
-                snapshot.node($0) != nil && coveredEntries.contains($0) != snapshot.inert($0)
-              }
-            ).filter { views[$0]?.accessibilityElementsHidden != snapshot.inert($0) }
-          )
-        }
-      #endif
       gates.formUnion(
-        snapshot.subtree(reordered).filter {
-          views[$0]?.accessibilityElementsHidden != snapshot.inert($0)
-        }
-      )
+        gateSubtrees.filter { views[$0]?.accessibilityElementsHidden != snapshot.inert($0) })
     #endif
     #if AUTHORED_INERT
       let (inertNodes, effectiveInert, inputInert) = inertGateProjection(snapshot, inertRoots)
@@ -590,19 +565,21 @@ extension SessionView {
   }
 
   func refresh(_ scroll: UIScrollView) {
-    if seeded("keeps-scroll-extent") { return }
-    guard let snapshot = snapshot else { return }
+    guard !seeded("keeps-scroll-extent"), let snapshot = snapshot else { return }
+    if !seeded("stops-scroll-at-view") {
+      let size = snapshot.scrollExtent(UInt32(scroll.tag))
+      if scroll.contentSize != size { scroll.contentSize = size }
+      return
+    }
     func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {
-      ids.compactMap { snapshot.node($0) }.reduce(CGSize.zero) { size, n in
-        let frame = n.frame.offsetBy(dx: at.x, dy: at.y)
-        let stop =
-          n.flags & SceneFlag.scrolls != 0
-          || (seeded("stops-scroll-at-view") && views[n.node] != nil)
-        let inner = stop ? .zero : extent(snapshot.children(n.node), frame.origin)
+      ids.compactMap(snapshot.node).reduce(.zero) { size, n in
+        let f = n.frame.offsetBy(dx: at.x, dy: at.y)
+        let inner =
+          n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil
+          ? .zero : extent(snapshot.children(n.node), f.origin)
         return CGSize(
-          width: max(size.width, frame.maxX, inner.width),
-          height: max(size.height, frame.maxY, inner.height)
-        )
+          width: max(size.width, f.maxX, inner.width),
+          height: max(size.height, f.maxY, inner.height))
       }
     }
     scroll.contentSize = extent(snapshot.children(UInt32(scroll.tag)), .zero)
@@ -651,11 +628,11 @@ extension SessionView {
   }
 
   func platformFont(_ id: UInt32) -> UIFont {
-    let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
-    return styledFont(
-      id,
-      headingFont(id) ?? body.withSize(CGFloat(snapshot?.font(id) ?? Float(body.pointSize)))
-    )
+    let body = bodyFont ?? .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+    bodyFont = body
+    if let heading = headingFont(id) { return styledFont(id, heading) }
+    let size = snapshot?.font(id) ?? Float(body.pointSize)
+    return styledFont(id, size == Float(body.pointSize) ? body : body.withSize(CGFloat(size)))
   }
 
   func update(_ id: UInt32) {
@@ -745,6 +722,8 @@ extension SessionView {
         #if APPEARANCE
           (view as? SceneScroll)?.host = self
           (view as? SceneBox)?.host = self
+          view.isOpaque = false
+          view.contentMode = .redraw
         #endif
         #if REPORTS || SNAP
           (view as? UIScrollView)?.delegate = self
@@ -753,31 +732,24 @@ extension SessionView {
           label.numberOfLines = 0
           label.textColor = .label
         }
-      }
-      if views[id] == nil {
         worked("created", id)
         if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
+        views[id] = view
+        view.tag = Int(id)
       }
-      views[id] = view
-      view.tag = Int(id)
       updateHover(view, n)
-      if let label = view as? UILabel {
-        label.font = platformFont(id)
-        label.text = snapshot.text(id)
-        styleText(label, id)
-      }
-      #if APPEARANCE
-        view.isOpaque = false
-        view.contentMode = .redraw
-      #endif
-      view.accessibilityLabel = snapshot.name(id)
-      view.accessibilityTraits = snapshot.role(id).traits.union(
-        n.flags & SceneFlag.disabled != 0 && !seeded("drops-disabled-trait") ? .notEnabled : []
-      )
-      view.isAccessibilityElement = snapshot.role(id) != .none
+      let role = snapshot.role(id)
+      let name = snapshot.name(id)
+      if view.accessibilityLabel != name { view.accessibilityLabel = name }
+      let traits = role.traits.union(
+        n.flags & SceneFlag.disabled != 0 && !seeded("drops-disabled-trait") ? .notEnabled : [])
+      if view.accessibilityTraits != traits { view.accessibilityTraits = traits }
+      let accessible = role != .none && role != .list && role != .listitem
+      if view.isAccessibilityElement != accessible { view.isAccessibilityElement = accessible }
       presentAccess(view, id)
     }
     style(id)
+    if let label = views[id] as? UILabel { applyLabel(label, id) }
     controlFace(id)
     vectorFace(id)
     hrefFace(id)
@@ -799,13 +771,15 @@ extension SessionView {
       }
     #endif
     #if NAVIGATION
-      if let entry = snapshot.entries.first(where: { $0.node == id }),
-        let c = controllers[entry.visit]
-      {
+      func entryPlacement(_ node: UInt32) {
+        guard let entry = snapshot.entries.first(where: { $0.node == node }),
+          let c = controllers[entry.visit]
+        else { return }
         parent = c.view
         frame.origin.x += entryContent(entry).minX
         frame.origin.y += seeded("under-bar") ? 0 : entryContent(entry).minY
       }
+      if parent == nil { entryPlacement(id) }
     #endif
     while parent == nil && at >= 0 {
       if let view = views[UInt32(at)], !seeded("skips-entry-view") {
@@ -816,13 +790,7 @@ extension SessionView {
           frame.origin.y += CGFloat(node.y)
         }
         #if NAVIGATION
-          if let entry = snapshot.entries.first(where: { $0.node == UInt32(at) }),
-            let c = controllers[entry.visit]
-          {
-            parent = c.view
-            frame.origin.x += entryContent(entry).minX
-            frame.origin.y += seeded("under-bar") ? 0 : entryContent(entry).minY
-          }
+          entryPlacement(UInt32(at))
         #endif
       }
       at = snapshot.parent(at)
@@ -830,19 +798,62 @@ extension SessionView {
     return (parent ?? self, frame)
   }
 
+  func placeLayer(_ layer: CALayer, below upper: CALayer, in parent: CALayer) {
+    guard
+      layer.superlayer !== parent
+        || parent.sublayers.flatMap({ s in
+          s.firstIndex(of: upper).map { $0 > 0 && s[$0 - 1] === layer }
+        }) != true
+    else { return }
+    parent.insertSublayer(layer, below: upper)
+  }
+
+  private func needsMove<T: AnyObject>(_ item: T, after prev: T?, in list: [T]?) -> Bool {
+    guard let prev, let list, let i = list.firstIndex(where: { $0 === item }),
+      let p = list.firstIndex(where: { $0 === prev })
+    else { return prev != nil }
+    return i <= p
+  }
+
   func mount(_ id: UInt32, ordering: Bool = true, framing: Bool = true) {
+    var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
+    mount(id, ordering: ordering, framing: framing, lastView: &lastView, lastLayer: &lastLayer)
+  }
+
+  private func mount(
+    _ id: UInt32, ordering: Bool, framing: Bool,
+    lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]
+  ) {
     guard let (target, frame) = placement(id) else { return }
+    let key = ObjectIdentifier(target)
     if let object = views[id] {
       #if ALERTS && FIELD
         if adoptedPromptFields.contains(id) { return }
       #endif
-      if (ordering && !seeded("skips-order")) || object.superview !== target {
+      if ordering && !seeded("skips-order") {
+        let prev = lastView[key]
+        let prevL = lastLayer[key]
+        if object.superview !== target || needsMove(object, after: prev, in: target.subviews)
+          || needsMove(object.layer, after: prevL, in: target.layer.sublayers)
+        {
+          worked("parented", id)
+          if let prev {
+            target.insertSubview(object, aboveSubview: prev)
+          } else if object.superview !== target {
+            target.insertSubview(object, at: 0)
+          }
+          if let prevL, prevL !== prev?.layer, prevL.superlayer === target.layer {
+            target.layer.insertSublayer(object.layer, above: prevL)
+          }
+        }
+        (lastView[key], lastLayer[key]) = (object, object.layer)
+      } else if object.superview !== target {
         worked("parented", id)
         target.addSubview(object)
       }
       if framing {
         worked("framed", id)
-        object.frame = frame
+        if object.frame != frame { object.frame = frame }
       }
       if object is UIScrollView { locateScrollInset(id, under: target) }
       #if BUTTON
@@ -854,11 +865,23 @@ extension SessionView {
     #if APPEARANCE
       if let layer = layers[id] {
         if let view = views[id] {
-          target.layer.insertSublayer(layer, below: view.layer)
-        } else if ordering || layer.superlayer !== target.layer {
+          placeLayer(layer, below: view.layer, in: target.layer)
+        } else if ordering {
+          let prevL = lastLayer[key]
+          if layer.superlayer !== target.layer
+            || needsMove(layer, after: prevL, in: target.layer.sublayers)
+          {
+            if let prevL, prevL.superlayer === target.layer {
+              target.layer.insertSublayer(layer, above: prevL)
+            } else {
+              target.layer.insertSublayer(layer, at: 0)
+            }
+          }
+          lastLayer[key] = layer
+        } else if layer.superlayer !== target.layer {
           target.layer.addSublayer(layer)
         }
-        layer.frame = frame
+        if layer.frame != frame { layer.frame = frame }
       }
     #endif
   }

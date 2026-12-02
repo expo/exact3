@@ -274,11 +274,13 @@ fn encode_ledger(
         presented,
         refusal,
         scrolls,
+        row_reuse,
+        renewed_epoch,
         #[cfg(debug_assertions)]
         scroll_work,
     } = at;
 
-    let _ = (files, refusal);
+    let _ = (files, refusal, row_reuse, renewed_epoch);
     #[cfg(debug_assertions)]
     let _ = (input_seed, scroll_work);
     #[cfg(test)]

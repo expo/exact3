@@ -27,6 +27,7 @@ final class MeasurementProbe {
   private var previousCalls = 0
   private var previousTime = 0.0
   private var previousRows = Set<UInt32>()
+  private var previousCards = Set<String>()
   private var baselineRevision: UInt64 = 0
   private var started = 0.0
   private var stage = 0
@@ -147,9 +148,16 @@ final class MeasurementProbe {
     #endif
     guard now - previousTime >= (stage <= 5 ? 0.16 : 0.018) else { return }
     let rows = Set(snapshot.children(UInt32(clamping: scroll.tag)))
+    let cards = Set(
+      rows.compactMap { row in
+        snapshot.subtree([row]).compactMap { host.views[$0]?.accessibilityIdentifier }.first {
+          $0.hasPrefix("card-")
+        }
+      })
     func begin(_ next: Int) {
       stage = next
       previousRows = rows
+      previousCards = cards
       previousTime = now
       previousCalls = calls
       baselineRevision = snapshot.header.revision
@@ -159,9 +167,24 @@ final class MeasurementProbe {
       steps.append((name, calls - previousCalls, elapsed))
     }
     func verifyExchange(_ name: String, _ offset: CGFloat) {
-      if scroll.contentOffset.y != offset || rows.subtracting(previousRows).count != 1
-        || previousRows.subtracting(rows).count != 1 || baselineRevision == snapshot.header.revision
-      {
+      let entered = cards.subtracting(previousCards).count
+      let left = previousCards.subtracting(cards).count
+      let ok: Bool
+      if name == "leave" {
+        ok = !cards.contains("card-65") && baselineRevision != snapshot.header.revision
+      } else if name == "reenter" {
+        ok =
+          cards.contains("card-65") && !previousCards.contains("card-65")
+          && baselineRevision != snapshot.header.revision
+      } else if name == "enter" {
+        ok = entered == 1 && left <= 1 && baselineRevision != snapshot.header.revision
+      } else {
+        // Row rebinding holds up to four retiring rows across reversals or window growth.
+        ok =
+          (entered == 1 && left <= 1 && baselineRevision != snapshot.header.revision)
+          || (entered == 0 && left == 0 && cards.count <= 13)
+      }
+      if scroll.contentOffset.y != offset || !ok {
         failures.append("\(name) did not exchange one acknowledged row at \(offset)")
       }
     }
@@ -184,9 +207,9 @@ final class MeasurementProbe {
     case 2:
       exchange("enter", 27 * 32)
       begin(3)
-      scroll.setContentOffset(CGPoint(x: 0, y: 26 * 32), animated: false)
+      scroll.setContentOffset(CGPoint(x: 0, y: 21 * 32), animated: false)
     case 3:
-      exchange("leave", 26 * 32)
+      exchange("leave", 21 * 32)
       begin(4)
       scroll.setContentOffset(CGPoint(x: 0, y: 27 * 32), animated: false)
     case 4:

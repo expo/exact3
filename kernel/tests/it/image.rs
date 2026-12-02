@@ -758,3 +758,114 @@ fn native_block_without_a_report_still_stretches_and_has_no_content_height() {
     kernel.set_intrinsic_size(id, Some((120.0, 40.0))).unwrap();
     assert_eq!(frame(&mut kernel, id), (390.0, 40.0));
 }
+
+#[test]
+fn definite_image_boxes_record_intrinsic_size_without_dirtying_layout() {
+    let mut fixed = StyleProps::default();
+    fixed.width = Dimension::Points(120.0);
+    fixed.mask.set(StyleId::Width);
+    fixed.height = Dimension::Points(80.0);
+    fixed.mask.set(StyleId::Height);
+    let (mut kernel, id) = tree_with(fixed, false);
+    assert_eq!(frame(&mut kernel, id), (120.0, 80.0));
+    assert!(!kernel.layout_node_dirty(id));
+    kernel.set_intrinsic_size(id, Some((640.0, 480.0))).unwrap();
+    assert!(!kernel.layout_node_dirty(id));
+    assert_eq!(frame(&mut kernel, id), (120.0, 80.0));
+
+    // A percent-width image with definite height inside stretching containers (including
+    // an absolute inset screen wrapper) has a box independent of its natural ratio.
+    let mut kernel = Kernel::with_monospace();
+    let mut abs = StyleProps::default();
+    abs.display = Display::Flex;
+    abs.mask.set(StyleId::Display);
+    abs.flex_direction = FlexDirection::Column;
+    abs.mask.set(StyleId::FlexDirection);
+    abs.position_type = exact_kernel::PositionType::Absolute;
+    abs.mask.set(StyleId::PositionType);
+    abs.left = Dimension::Points(0.0);
+    abs.mask.set(StyleId::Left);
+    abs.right = Dimension::Points(0.0);
+    abs.mask.set(StyleId::Right);
+    abs.top = Dimension::Points(0.0);
+    abs.mask.set(StyleId::Top);
+    abs.bottom = Dimension::Points(0.0);
+    abs.mask.set(StyleId::Bottom);
+
+    let mut wrapper = StyleProps::default();
+    wrapper.display = Display::Flex;
+    wrapper.mask.set(StyleId::Display);
+    wrapper.flex_direction = FlexDirection::Column;
+    wrapper.mask.set(StyleId::FlexDirection);
+
+    let mut banner = StyleProps::default();
+    banner.width = Dimension::Percent(100.0);
+    banner.mask.set(StyleId::Width);
+    banner.height = Dimension::Points(200.0);
+    banner.mask.set(StyleId::Height);
+
+    kernel
+        .apply(
+            0,
+            1,
+            &[
+                Op::CreateView {
+                    id: 1,
+                    node_type: NodeType::View,
+                },
+                Op::CreateView {
+                    id: 2,
+                    node_type: NodeType::View,
+                },
+                Op::SetStyle {
+                    id: 2,
+                    patch: Box::new(abs),
+                },
+                Op::CreateView {
+                    id: 3,
+                    node_type: NodeType::View,
+                },
+                Op::SetStyle {
+                    id: 3,
+                    patch: Box::new(wrapper),
+                },
+                Op::CreateView {
+                    id: 4,
+                    node_type: NodeType::Image,
+                },
+                Op::SetStyle {
+                    id: 4,
+                    patch: Box::new(banner),
+                },
+                Op::SetChildren {
+                    id: 1,
+                    children: vec![2],
+                },
+                Op::SetChildren {
+                    id: 2,
+                    children: vec![3],
+                },
+                Op::SetChildren {
+                    id: 3,
+                    children: vec![4],
+                },
+                Op::AttachRoot { id: 1 },
+            ],
+        )
+        .unwrap();
+    assert_eq!(frame(&mut kernel, 4), (390.0, 200.0));
+    assert!(!kernel.layout_node_dirty(4));
+    kernel.set_intrinsic_size(4, Some((1200.0, 400.0))).unwrap();
+    assert!(!kernel.layout_node_dirty(4));
+    assert_eq!(frame(&mut kernel, 4), (390.0, 200.0));
+
+    // Auto height still depends on natural aspect ratio and must dirty layout.
+    let mut auto_height = StyleProps::default();
+    auto_height.width = Dimension::Points(120.0);
+    auto_height.mask.set(StyleId::Width);
+    let (mut kernel, id) = tree_with(auto_height, false);
+    assert_eq!(frame(&mut kernel, id), (120.0, 0.0));
+    kernel.set_intrinsic_size(id, Some((240.0, 120.0))).unwrap();
+    assert!(kernel.layout_node_dirty(id));
+    assert_eq!(frame(&mut kernel, id), (120.0, 60.0));
+}

@@ -18,7 +18,6 @@ final class TextMeasurementResources {
     _ bytes: UnsafeBufferPointer<UInt8>, _ width: Float,
     _ resolveFont: (ExactSceneResolvedStyle) -> UIFont
   ) -> ExactSceneMetrics {
-    let content = NSMutableAttributedString(string: "")
     var baseline: CGFloat = 0
     var height: CGFloat? = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
     #if DEVELOPMENT
@@ -33,26 +32,30 @@ final class TextMeasurementResources {
     let settings = paragraphSettings(p.clamp, p.overflow, p.whitespace)
     label.numberOfLines = settings.0
     label.lineBreakMode = settings.1
-    for run in runs {
+    func buildRun(_ run: ExactSceneMeasureRun) -> NSAttributedString {
       let font = resolveFont(run.style)
       baseline = max(
         baseline, font.ascender + (height.map { ($0 - font.ascender + font.descender) / 2 } ?? 0))
       let style = Style(
         font: MeasurementFont(run.style), height: height, alignment: p.alignment,
         mode: settings.1, spacing: run.style.spacing, direction: p.direction)
-      let values: [NSAttributedString.Key: Any]
-      if let held = attributes[style] {
-        values = held
-      } else {
-        values = lineAttributes(
-          font, height, textAlignment(p.alignment), settings.1, CGFloat(run.style.spacing),
-          p.direction == SceneKernelDirection.rtl.rawValue ? .rightToLeft : .leftToRight)
-        if attributes.count == 64 { attributes.removeAll(keepingCapacity: true) }
-        attributes[style] = values
-      }
-      content.append(NSAttributedString(string: measurementText(run, bytes), attributes: values))
+      let values =
+        attributes[style]
+        ?? {
+          let built = lineAttributes(
+            font, height, textAlignment(p.alignment), settings.1, CGFloat(run.style.spacing),
+            p.direction == SceneKernelDirection.rtl.rawValue ? .rightToLeft : .leftToRight)
+          if attributes.count == 64 { attributes.removeAll(keepingCapacity: true) }
+          attributes[style] = built
+          return built
+        }()
       label.font = font
+      return NSAttributedString(string: measurementText(run, bytes), attributes: values)
     }
+    let content: NSAttributedString =
+      runs.count == 1
+      ? buildRun(runs[0])
+      : runs.reduce(into: NSMutableAttributedString()) { $0.append(buildRun($1)) }
     label.attributedText = paragraphText(content, p.whitespace)
     let measured = label.sizeThatFits(
       CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude), projection: measuring)

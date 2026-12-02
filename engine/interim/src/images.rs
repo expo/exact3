@@ -157,7 +157,13 @@ impl ImageScene {
         access: Option<scene::Access>,
     ) -> Result<Option<scene::Revision>, String> {
         #[cfg(any(feature = "reports", debug_assertions))]
-        let report = STAMP && self.settled.get_mut().is_some();
+        let prev_settled = self
+            .settled
+            .get_mut()
+            .as_ref()
+            .map(|s| (s.turn, s.viewport));
+        #[cfg(any(feature = "reports", debug_assertions))]
+        let report = STAMP && prev_settled.is_some();
         let access_changed = !same_access(self.access, access);
         let reader_changed = access_changed;
         #[cfg(debug_assertions)]
@@ -252,7 +258,24 @@ impl ImageScene {
         engine.field_publication_taken();
         #[cfg(any(feature = "reports", debug_assertions))]
         if revision.is_some() || access_changed {
-            *self.settled.get_mut() = None;
+            let (viewport, turn, scroll) = engine.scroll_publication_inputs();
+            let keep = prev_settled.is_some_and(|(prev_turn, prev_viewport)| {
+                turn > prev_turn
+                    && viewport.width == prev_viewport.width
+                    && viewport.height == prev_viewport.height
+                    && viewport.font == prev_viewport.font
+            }) && !access_changed
+                && STAMP
+                && revision.is_some()
+                && scroll
+                && access.is_none_or(|a| same_access(Some(a), Some(scene::access::read)));
+            *self.settled.get_mut() = if keep {
+                engine.image_read(|kernel, _, _| {
+                    Settled::capture(kernel, engine, access, &self.producer)
+                })
+            } else {
+                None
+            };
         }
         Ok(revision)
     }
@@ -668,17 +691,59 @@ impl ImageScene {
             value_count: value.len() as u32,
             ..Observation::default()
         };
-        engine.image_turn(Cause::Event(Event::Observed { record, value }), |kernel| {
-            for (node, dimensions) in changes {
-                if SEED == SEED_KEEP_CLEARED && dimensions.is_none() {
-                    continue;
+        #[cfg(any(feature = "reports", debug_assertions))]
+        let before = self.settled.borrow().as_ref().and_then(|settled| {
+            engine.image_read(|kernel, _, _| {
+                settled
+                    .matches(
+                        kernel,
+                        engine,
+                        self.access,
+                        &self.producer,
+                        #[cfg(debug_assertions)]
+                        self.seed_omit,
+                    )
+                    .then_some((
+                        kernel.layout_stamp(),
+                        kernel.publication_serial(),
+                        kernel.arena().allocation_stamp().1,
+                    ))
+            })?
+        });
+        let mut dirtied = false;
+        let verdict =
+            engine.image_turn(Cause::Event(Event::Observed { record, value }), |kernel| {
+                for (node, dimensions) in changes {
+                    if SEED == SEED_KEEP_CLEARED && dimensions.is_none() {
+                        continue;
+                    }
+                    if kernel.set_intrinsic_size(node, dimensions).is_err() {
+                        return Verdict::AppRefused;
+                    }
+                    dirtied |= kernel.layout_node_dirty(node);
                 }
-                if kernel.set_intrinsic_size(node, dimensions).is_err() {
-                    return Verdict::AppRefused;
+                Verdict::Accepted
+            });
+        #[cfg(any(feature = "reports", debug_assertions))]
+        if verdict == Verdict::Accepted && !dirtied {
+            if let Some(before) = before {
+                let unchanged = engine
+                    .image_read(|kernel, _, _| {
+                        (
+                            kernel.layout_stamp(),
+                            kernel.publication_serial(),
+                            kernel.arena().allocation_stamp().1,
+                        ) == before
+                    })
+                    .unwrap_or(false);
+                if unchanged {
+                    if let Some(settled) = self.settled.borrow_mut().as_mut() {
+                        settled.turn = engine.scroll_publication_inputs().1;
+                    }
                 }
             }
-            Verdict::Accepted
-        })
+        }
+        verdict
     }
 
     /// Add construction identity for a carrier that can return it with size reports.

@@ -123,4 +123,67 @@ impl Collection {
         });
         Ok(Some(self.edge_event(fill)?))
     }
+
+    /// Scroll offset interval along the main axis over which the currently mounted,
+    /// measured window keeps at least half a viewport of mounted buffer on both sides
+    /// and crosses no active edge threshold (LLP 1172.002 E1/E2).
+    pub(crate) fn quiet_interval(&self) -> Option<(f64, f64)> {
+        let g = self.geometry.as_ref()?;
+        if g.port_main <= 0.0
+            || g.focus_view.is_some()
+            || g.interaction_view.is_some()
+            || self.restored_at.is_some()
+            || self.at_end
+            || self.pending
+            || self.preview.is_some()
+            || self.incoming.is_some()
+            || self.hidden.is_some()
+            || self.correction.is_some()
+            || self.mounted.is_empty()
+        {
+            return None;
+        }
+        let first = self.mounted.first()?.position;
+        let last = self.mounted.last()?.position;
+        if self.mounted.len() != last.checked_sub(first)? + 1
+            || !self
+                .mounted
+                .iter()
+                .enumerate()
+                .all(|(i, row)| row.position == first + i)
+        {
+            return None;
+        }
+        if !self.index.range_measured(first..(last + 1)) {
+            return None;
+        }
+        let top_first = self.index.prefix(first)?;
+        let bottom_last = self.index.prefix(last + 1)?;
+        let guard = g.port_main * 0.5;
+        let mut lo = if first == 0 {
+            f64::NEG_INFINITY
+        } else {
+            top_first + guard
+        };
+        let mut hi = if last + 1 >= self.index.len() {
+            f64::INFINITY
+        } else {
+            bottom_last - g.port_main - guard
+        };
+        if self.edge_handlers[0] {
+            let band = self.reach.resolve(g.port_main)[0] + g.port_main * 2.0;
+            lo = lo.max(self.index.prefix(1).unwrap_or(0.0) + band + 1.0);
+        }
+        if self.edge_handlers[1] {
+            let band = self.reach.resolve(g.port_main)[1] + g.port_main * 2.0;
+            let last_top = self
+                .index
+                .prefix(self.index.len().saturating_sub(1))
+                .unwrap_or(0.0);
+            hi = hi.min(last_top - g.port_main - band - 1.0);
+        }
+        let lo = lo + g.padding[0];
+        let hi = hi + g.padding[0];
+        (lo < hi).then_some((lo, hi))
+    }
 }

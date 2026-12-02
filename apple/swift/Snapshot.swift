@@ -62,6 +62,12 @@ final class Snapshot {
     let p = exact_snapshot_order(raw, &n)
     return Array(UnsafeBufferPointer(start: p, count: n))
   }
+  var hasModal: Bool { exact_snapshot_has_modal(raw) }
+  func scrollExtent(_ id: UInt32) -> CGSize {
+    var (w, h): (Float, Float) = (0, 0)
+    exact_snapshot_scroll_extent(raw, id, &w, &h)
+    return CGSize(width: CGFloat(w), height: CGFloat(h))
+  }
   var all: [UInt32] {
     var n = 0
     let p = exact_snapshot_all(raw, &n)

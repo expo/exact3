@@ -57,7 +57,8 @@ extension SessionView {
       let revision = snapshot.header.revision
     #endif
     let initialSize =
-      view.superview == nil && !seeded("image-requests-before-frame") ? n.frame.size : nil
+      !seeded("image-requests-before-frame") && n.frame.width > 0 && n.frame.height > 0
+      ? n.frame.size : nil
     view.configure(
       source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,
       label: snapshot.name(id), loader: imageLoader, seed: imageSeed, initialSize: initialSize

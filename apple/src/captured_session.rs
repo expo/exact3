@@ -26,7 +26,8 @@ impl<S: Answering> Session<Calling<S>> {
     }
 
     #[doc(hidden)]
-    pub fn prepare(engine: Calling<S>, open: bool) -> Result<Self, String> {
+    pub fn prepare(mut engine: Calling<S>, open: bool) -> Result<Self, String> {
+        engine.set_row_reuse(true);
         let mut engine: SessionLoader<Calling<S>> =
             Loaded::with_turn_count(engine, Faults::default(), BODY_CEILING, |engine| {
                 engine.next_turn_index() as usize

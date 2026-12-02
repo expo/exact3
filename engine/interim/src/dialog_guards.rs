@@ -70,8 +70,40 @@ pub(super) fn project_image_guard<S: Answering>(
         .dialogs
         .as_deref()
         .expect("the image's Back reader was selected");
-    let reading = project_back_guard(runner, carrier, &engine.scene, &facts);
-    publish(Some(&|node, outlet| reading.enabled(node, outlet)));
+    let publication = carrier.publication();
+    let coverage = std::cell::OnceCell::new();
+    let enabled = |node, outlet| {
+        let kernel = runner.kernel();
+        let arena = kernel.arena();
+        let Some(outlet_slot) = arena.slot_of(outlet) else {
+            return false;
+        };
+        let Some(name) = arena
+            .props(outlet_slot)
+            .str(PropId::NavigationBack)
+            .filter(|name| !name.is_empty())
+        else {
+            return false;
+        };
+        #[cfg(debug_assertions)]
+        let seed_walk = publication.seed_walk;
+        #[cfg(not(debug_assertions))]
+        let seed_walk = false;
+        if !seed_walk && kernel.find_by_id(name).is_empty() {
+            return false;
+        }
+        let coverage = coverage.get_or_init(|| {
+            engine
+                .scene
+                .navigation_for_guards(0, kernel, &facts)
+                .map(|(_, coverage)| coverage)
+        });
+        coverage
+            .as_ref()
+            .and_then(|c| enabled_back_guard(runner, node, outlet, publication, c))
+            .is_some()
+    };
+    publish(Some(&enabled));
 }
 
 impl<S: Answering> Interim<S> {

@@ -103,6 +103,10 @@ impl RetainedReceipt {
         self.epoch
     }
 
+    pub(super) fn set_renewed(&mut self, keys: &[NodeKey]) {
+        self.renewed = Keys::new(keys);
+    }
+
     pub(super) fn receipt(&self) -> CommitReceipt {
         CommitReceipt {
             batch: self.batch,

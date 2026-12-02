@@ -113,6 +113,8 @@ final class SessionView: UIView {
   #endif
   var viewport = CGSize.zero
   var font = Float(UIFont.preferredFont(forTextStyle: .body).pointSize)
+  var bodyFont: UIFont?, typographyCache: AnyObject?
+  var inkCache: [UInt64: UIColor] = [:], mountedRoots: [UInt32] = []
   #if VIEWPORT
     var viewportInsets = UIEdgeInsets.zero
     var viewportUpdatePending = false
@@ -362,6 +364,7 @@ final class SessionView: UIView {
     init(frame: CGRect, holding: Snapshot) {
       identity = 1
       snapshot = holding
+      mountedRoots = holding.all.filter { holding.parent($0) < 0 }
       super.init(frame: frame)
     }
   #endif
@@ -387,6 +390,7 @@ final class SessionView: UIView {
 
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
+    (bodyFont, typographyCache, inkCache) = (nil, nil, [:])
     for (id, view) in views {
       if let label = view as? UILabel {
         label.font = platformFont(id)
@@ -598,6 +602,8 @@ final class SessionView: UIView {
     #endif
     views.values.forEach { $0.removeFromSuperview() }
     views.removeAll()
+    (bodyFont, typographyCache, inkCache) = (nil, nil, [:])
+    mountedRoots.removeAll()
     #if SCROLL && VIEWPORT
       scrollInsets = ViewportScrollInsets()
     #endif

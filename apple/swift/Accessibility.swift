@@ -294,7 +294,7 @@ import UIKit
       return element
     }
     func announceModal() {
-      guard let snapshot = snapshot else { return }
+      guard let snapshot = snapshot, openModal != nil || snapshot.hasModal else { return }
       let open = snapshot.order.last {
         snapshot.role($0).access?.modal == true && accessReachable($0, in: snapshot)
       }

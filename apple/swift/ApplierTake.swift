@@ -208,7 +208,7 @@ extension SessionView {
       nil,
       CFRunLoopActivity.beforeWaiting.rawValue,
       true,
-      CFIndex.max - 1
+      CFIndex.max - 2
     ) { [weak self] observer, _ in
       guard let self = self, let session = self.session, let snapshot = self.snapshot else {
         CFRunLoopObserverInvalidate(observer)
@@ -402,66 +402,55 @@ extension SessionView {
       guard let session else { return }
       var target = shown.target
       var queued = false
-      let accepted = exact_session_press(session, &target, shown.authority.raw, &queued)
-      if !accepted {
+      if !exact_session_press(session, &target, shown.authority.raw, &queued) {
         refuse(sessionError())
       }
       if queued { runPosted(shown: true) }
     }
+  #else
+    private typealias CapturedPress = Never
+  #endif
 
-    func runPosted(shown: Bool = false) {
-      #if FIELD
-        postedRuns += 1
-      #endif
+  func runPosted(shown: Bool = false) {
+    #if FIELD
+      postedRuns += 1
+    #endif
+    #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
       let observeClose = listPostsClose()
-      DispatchQueue.main.async { [weak self] in
-        guard let self = self, let session = self.session else { return }
-        var publish = true
-        #if CANVAS_FIELD_EVENTS
-          let accepted =
-            shown ? exact_canvas_run_native(session, &publish) : exact_session_run(session)
-        #else
-          let accepted =
-            shown ? exact_session_run_shown(session, &publish) : exact_session_run(session)
-        #endif
-        if !accepted { self.refuse(self.sessionError()) }
-        #if FIELD && DEVELOPMENT
-          self.worked("input-turn", 0)
-        #endif
+    #endif
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self, let session = self.session else { return }
+      var publish = true
+      #if CANVAS_FIELD_EVENTS
+        let accepted =
+          shown ? exact_canvas_run_native(session, &publish) : exact_session_run(session)
+      #elseif CAPTURED_SHOWN
+        let accepted =
+          shown ? exact_session_run_shown(session, &publish) : exact_session_run(session)
+      #else
+        let accepted = exact_session_run(session)
+      #endif
+      if !accepted { self.refuse(self.sessionError()) }
+      #if FIELD && DEVELOPMENT
+        self.worked("input-turn", 0)
+      #endif
+      #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
         self.fieldCompletionDidRun(session, reported: accepted && publish)
         if publish { self.take() }
         if accepted && publish && observeClose { self.recordListCloseWake() }
-        #if FIELD
-          self.postedRuns -= 1
+      #else
+        self.take()
+      #endif
+      #if FIELD
+        self.postedRuns -= 1
+        #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
           if !publish { self.settleFields() }
           self.fieldCompletionInputsDrained(self.postedRuns)
         #endif
-        #if DEVELOPMENT
-          if self.presentationIsSettled { self.afterPresentation?() }
-        #endif
-      }
-    }
-  #else
-    private typealias CapturedPress = Never
-
-    func runPosted() {
-      #if FIELD
-        postedRuns += 1
       #endif
-      DispatchQueue.main.async { [weak self] in
-        guard let self = self, let session = self.session else { return }
-        if !exact_session_run(session) { self.refuse(self.sessionError()) }
-        #if FIELD && DEVELOPMENT
-          self.worked("input-turn", 0)
-        #endif
-        self.take()
-        #if FIELD
-          self.postedRuns -= 1
-        #endif
-        #if DEVELOPMENT
-          if self.presentationIsSettled { self.afterPresentation?() }
-        #endif
-      }
+      #if DEVELOPMENT
+        if self.presentationIsSettled { self.afterPresentation?() }
+      #endif
     }
-  #endif
+  }
 }

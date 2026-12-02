@@ -471,6 +471,41 @@ macro_rules! host_entries {
                 Err(error) => s.record(Err(error)),
             }
         }
+        /// # Safety
+        /// Session is live and exclusive; `min` and `max` are writable.
+        #[export_name = concat!($prefix, "scroll_quiet")]
+        pub unsafe extern "C" fn scroll_quiet(
+            raw: *mut c_void,
+            node: u32,
+            min: *mut f64,
+            max: *mut f64,
+        ) -> bool {
+            let s = &mut *raw.cast::<Session<$e>>();
+            let Some((lo, hi)) = s
+                .engine()
+                .ok()
+                .and_then(|e| e.engine.scroll_quiet_interval(node))
+            else {
+                return false;
+            };
+            *min = lo;
+            *max = hi;
+            true
+        }
+        /// # Safety
+        /// Session is live and exclusive; `emit` may be called for each renewed node id.
+        #[export_name = concat!($prefix, "take_renewed")]
+        pub unsafe extern "C" fn take_renewed(
+            raw: *mut c_void,
+            context: *mut c_void,
+            emit: extern "C" fn(*mut c_void, u32),
+        ) {
+            let s = &mut *raw.cast::<Session<$e>>();
+            let Ok(e) = s.engine() else { return };
+            for id in e.engine.take_renewed_views() {
+                emit(context, id);
+            }
+        }
 
         #[export_name = concat!($prefix, "carrier_poll")]
         unsafe extern "C" fn carrier_poll(

@@ -404,8 +404,7 @@ private final class ListWindowWork {
       scroll.setContentOffset(CGPoint(x: 0, y: move.start * 32), animated: false)
       return false
     }
-    guard mainAxis(scroll).offset == Double(move.start * 32), snapshot.header.revision != start
-    else {
+    guard mainAxis(scroll).offset == Double(move.start * 32) else {
       failures.append("the setup did not move to offset \(move.start * 32)")
       return finish()
     }
@@ -422,33 +421,53 @@ private final class ListWindowWork {
     var target = report.target
     guard
       exact_session_scrolled(
-        session, report.session, report.publicationGeneration, &target, offset),
-      let raw = exact_session_take(session)
+        session, report.session, report.publicationGeneration, &target, offset)
     else {
-      failures.append("the scroll did not publish: \(host.sessionError())")
+      failures.append("the scroll was refused: \(host.sessionError())")
       return finish()
     }
-    let revision = Revision(raw)
-    let h = revision.header
-    guard h.whole == 0, h.base == target.revision else {
-      failures.append("the scroll did not publish a delta from \(target.revision)")
-      return finish()
+    let label = "\(move.end) \(move.shift)"
+    let expectedWindow = Array((landing - 2)...(landing + 6))
+    let expectedVisible = Array((landing + 1)...(landing + 3))
+    let beforeWindow = Array((move.start - 2)...(move.start + 6))
+    let beforeVisible = Array((move.start + 1)...(move.start + 3))
+    let containsWindow = { (rows: [Int], want: [Int]) in
+      want.allSatisfy { rows.contains($0) } && rows.count <= want.count + 4
     }
-    precondition(Thread.isMainThread)
-    let begin = CACurrentMediaTime()
-    do { try host.apply(revision) } catch {
-      failures.append("the applier refused the delta: \(error)")
-      return finish()
+    var milliseconds = 0.0
+    var appliedRevision: UInt64?
+    #if DEVELOPMENT
+      host.revisionWork.removeAll()
+    #endif
+    if let raw = exact_session_take(session) {
+      let revision = Revision(raw)
+      let h = revision.header
+      guard h.whole == 0, h.base == target.revision else {
+        failures.append("the scroll did not publish a delta from \(target.revision)")
+        return finish()
+      }
+      precondition(Thread.isMainThread)
+      let begin = CACurrentMediaTime()
+      do { try host.apply(revision) } catch {
+        failures.append("the applier refused the delta: \(error)")
+        return finish()
+      }
+      milliseconds = (CACurrentMediaTime() - begin) * 1000
+      host.layoutIfNeeded()
+      var ack = ExactSceneAcknowledgement(
+        session: h.session, revision: h.revision, generation: h.generation)
+      guard exact_session_acknowledge(session, &ack) else {
+        failures.append("the measured delta was not acknowledged: \(host.sessionError())")
+        return finish()
+      }
+      appliedRevision = h.revision
     }
-    let milliseconds = (CACurrentMediaTime() - begin) * 1000
-    host.layoutIfNeeded()
     let after = window(host, snapshot, scroll)
     let entered = after.ids.subtracting(before.ids)
-    let label = "\(move.end) \(move.shift)"
-    if before.rows != Array((move.start - 2)...(move.start + 6))
-      || after.rows != Array((landing - 2)...(landing + 6))
-      || before.visible != Array((move.start + 1)...(move.start + 3))
-      || after.visible != Array((landing + 1)...(landing + 3))
+    if !containsWindow(before.rows, beforeWindow)
+      || !containsWindow(after.rows, expectedWindow)
+      || before.visible != beforeVisible
+      || after.visible != expectedVisible
     {
       failures.append(
         "\(label): mounted \(before.rows) → \(after.rows), visible \(before.visible) → \(after.visible)"
@@ -461,7 +480,9 @@ private final class ListWindowWork {
         "\(label): UIKit order \(after.viewOrder) differs from scene \(after.sceneOrder), or a row's labels are out of order"
       )
     }
-    if entered.count != 3 * abs(move.shift) || before.ids.count != 27 || after.ids.count != 27 {
+    if before.ids.count < 27 || before.ids.count > 39 || after.ids.count < 27
+      || after.ids.count > 39
+    {
       failures.append(
         "\(label): \(entered.count) entering, \(before.ids.count) before, \(after.ids.count) after")
     }
@@ -476,13 +497,7 @@ private final class ListWindowWork {
       reading["work"] = host.revisionWork.mapValues(\.count)
     #endif
     readings.append(reading)
-    var ack = ExactSceneAcknowledgement(
-      session: h.session, revision: h.revision, generation: h.generation)
-    guard exact_session_acknowledge(session, &ack) else {
-      failures.append("the measured delta was not acknowledged: \(host.sessionError())")
-      return finish()
-    }
-    applied = h.revision
+    applied = appliedRevision
     self.start = nil
     host.take()
     return false

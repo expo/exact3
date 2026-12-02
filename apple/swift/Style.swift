@@ -143,38 +143,38 @@ extension SessionView {
     view.layer.mask = mask
   }
   func style(_ id: UInt32) {
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    defer { CATransaction.commit() }
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
-    let rank: ExactScenePaintOrder? = snapshot.row(id, .paintorder)
+    let z = CGFloat((snapshot.row(id, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
     if let view = views[id] {
-      view.layer.zPosition = CGFloat(rank?.rank ?? 0)
+      if view.layer.zPosition != z { view.layer.zPosition = z }
       clip(id, view)
-      let slop: ExactSceneSlop? = snapshot.row(id, .slop)
-      (view as? SceneControl)?.slop =
-        seeded("drops-slop")
-        ? .zero
-        : slop.map {
-          UIEdgeInsets(
-            top: -CGFloat($0.top), left: -CGFloat($0.left), bottom: -CGFloat($0.bottom),
-            right: -CGFloat($0.right))
-        } ?? .zero
-      #if !COLOUR_SCOPES
-        if let label = view as? UILabel {
-          let c: ExactSceneTextColour? = snapshot.row(id, .textcolour)
-          if !seeded("ignores-ink-row") {
-            label.textColor = c.map { packedColour($0.light, $0.dark) } ?? .label
-          }
-        }
-      #endif
-    }
-    #if COLOUR_SCOPES
-      if let label = views[id] as? UILabel, !seeded("ignores-ink-row") {
-        let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
-        label.textColor = ink.map { packedControlColour($0.light, $0.dark) } ?? .label
+      if let control = view as? SceneControl {
+        control.slop =
+          seeded("drops-slop")
+          ? .zero
+          : (snapshot.row(id, .slop) as ExactSceneSlop?).map {
+            UIEdgeInsets(
+              top: -CGFloat($0.top), left: -CGFloat($0.left), bottom: -CGFloat($0.bottom),
+              right: -CGFloat($0.right))
+          } ?? .zero
       }
-    #endif
+      if let label = view as? UILabel, !seeded("ignores-ink-row") {
+        let color: UIColor =
+          snapshot.row(id, .textcolour).map { (ink: ExactSceneTextColour) in
+            let key = (UInt64(ink.light) << 32) | UInt64(ink.dark)
+            if let held = inkCache[key] { return held }
+            #if COLOUR_SCOPES
+              let built = packedControlColour(ink.light, ink.dark)
+            #else
+              let built = packedColour(ink.light, ink.dark)
+            #endif
+            if inkCache.count == 64 { inkCache.removeAll(keepingCapacity: true) }
+            inkCache[key] = built
+            return built
+          } ?? .label
+        if label.textColor != color { label.textColor = color }
+      }
+    }
     guard let p: ExactScenePaint = snapshot.row(id, .paint) else {
       layers.removeValue(forKey: id)?.removeFromSuperlayer()
       return
@@ -186,16 +186,19 @@ extension SessionView {
       let layer = layers[id] ?? CALayer()
     #endif
     layers[id] = layer
-    layer.frame = views[id]?.frame ?? placement(id)?.1 ?? n.frame
-    layer.contentsScale = window?.screen.scale ?? UIScreen.main.scale
-    layer.zPosition = CGFloat(rank?.rank ?? 0)
-    if let view = views[id] { view.layer.superlayer?.insertSublayer(layer, below: view.layer) }
+    let frame = views[id]?.frame ?? placement(id)?.1 ?? n.frame
+    if layer.frame != frame { layer.frame = frame }
+    let scale = window?.screen.scale ?? UIScreen.main.scale
+    if layer.contentsScale != scale { layer.contentsScale = scale }
+    if layer.zPosition != z { layer.zPosition = z }
+    if let view = views[id], let parent = view.layer.superlayer {
+      placeLayer(layer, below: view.layer, in: parent)
+    }
     paint(p, n.frame.size, on: layer)
   }
   func mountOrder(_ roots: [UInt32]) -> [UInt32] {
     guard let snapshot = snapshot else { return [] }
-    var seen = Set<UInt32>()
-    var result: [UInt32] = []
+    var (seen, result) = (Set<UInt32>(), [UInt32]())
     let scope = Set(roots)
     var stack = Array(
       roots.filter { snapshot.parent($0) < 0 || !scope.contains(UInt32(snapshot.parent($0))) }
@@ -213,7 +216,12 @@ extension SessionView {
     }
     return result
   }
-  func refreshAppearance() { for id in Set(views.keys).union(layers.keys) { style(id) } }
+  func refreshAppearance() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    for id in Set(views.keys).union(layers.keys) { style(id) }
+  }
   func paint(_ p: ExactScenePaint, _ size: CGSize, on layer: CALayer) {
     #if COLOUR_SCOPES
       let scoped = layer as? ScopedPaintLayer
@@ -225,28 +233,24 @@ extension SessionView {
     #else
       let colour = packedColour
     #endif
-    let w = size.width
-    let h = size.height
+    let (w, h) = (size.width, size.height)
     let widths = [p.top, p.right, p.bottom, p.left].map { CGFloat(max(0, $0)) }
+    let (t, r, b, l) = (widths[0], widths[1], widths[2], widths[3])
     let radii = [
       (p.top_left_x, p.top_left_y), (p.top_right_x, p.top_right_y),
       (p.bottom_right_x, p.bottom_right_y), (p.bottom_left_x, p.bottom_left_y),
     ].map { (CGFloat(max(0, $0.0)), CGFloat(max(0, $0.1))) }
+    let colours = [
+      (p.top_light, p.top_dark), (p.right_light, p.right_dark), (p.bottom_light, p.bottom_dark),
+      (p.left_light, p.left_dark),
+    ]
     #if BOX_PAINT
-      let t = widths[0]
-      let r = widths[1]
-      let b = widths[2]
-      let l = widths[3]
       let halfShortest = min(w, h) / 2
       let scale = { (r: [(CGFloat, CGFloat)], w: CGFloat, h: CGFloat) in
         min(
           1, w / max(0.001, r[0].0 + r[1].0, r[3].0 + r[2].0),
           h / max(0.001, r[0].1 + r[3].1, r[1].1 + r[2].1))
       }
-      let colours = [
-        (p.top_light, p.top_dark), (p.right_light, p.right_dark), (p.bottom_light, p.bottom_dark),
-        (p.left_light, p.left_dark),
-      ]
       let sides = widths.indices.filter { widths[$0] > 0 }
       let first = sides.first ?? 0
       let radius = radii.map { $0.0 }.max()!
@@ -314,55 +318,42 @@ extension SessionView {
         h / max(0.001, max(r[0].1 + r[3].1, r[1].1 + r[2].1)))
       let r = r.map { ($0.0 * s, $0.1 * s) }
       let b = UIBezierPath()
-      let k: CGFloat = 0.552284749831
+      let m: CGFloat = 1 - 0.552284749831
       b.move(to: CGPoint(x: x + r[0].0, y: y))
       b.addLine(to: CGPoint(x: x + w - r[1].0, y: y))
       b.addCurve(
-        to: CGPoint(x: x + w, y: y + r[1].1),
-        controlPoint1: CGPoint(x: x + w - r[1].0 * (1 - k), y: y),
-        controlPoint2: CGPoint(x: x + w, y: y + r[1].1 * (1 - k)))
+        to: CGPoint(x: x + w, y: y + r[1].1), controlPoint1: CGPoint(x: x + w - r[1].0 * m, y: y),
+        controlPoint2: CGPoint(x: x + w, y: y + r[1].1 * m))
       b.addLine(to: CGPoint(x: x + w, y: y + h - r[2].1))
       b.addCurve(
         to: CGPoint(x: x + w - r[2].0, y: y + h),
-        controlPoint1: CGPoint(x: x + w, y: y + h - r[2].1 * (1 - k)),
-        controlPoint2: CGPoint(x: x + w - r[2].0 * (1 - k), y: y + h))
+        controlPoint1: CGPoint(x: x + w, y: y + h - r[2].1 * m),
+        controlPoint2: CGPoint(x: x + w - r[2].0 * m, y: y + h))
       b.addLine(to: CGPoint(x: x + r[3].0, y: y + h))
       b.addCurve(
-        to: CGPoint(x: x, y: y + h - r[3].1),
-        controlPoint1: CGPoint(x: x + r[3].0 * (1 - k), y: y + h),
-        controlPoint2: CGPoint(x: x, y: y + h - r[3].1 * (1 - k)))
+        to: CGPoint(x: x, y: y + h - r[3].1), controlPoint1: CGPoint(x: x + r[3].0 * m, y: y + h),
+        controlPoint2: CGPoint(x: x, y: y + h - r[3].1 * m))
       b.addLine(to: CGPoint(x: x, y: y + r[0].1))
       b.addCurve(
-        to: CGPoint(x: x + r[0].0, y: y), controlPoint1: CGPoint(x: x, y: y + r[0].1 * (1 - k)),
-        controlPoint2: CGPoint(x: x + r[0].0 * (1 - k), y: y))
+        to: CGPoint(x: x + r[0].0, y: y), controlPoint1: CGPoint(x: x, y: y + r[0].1 * m),
+        controlPoint2: CGPoint(x: x + r[0].0 * m, y: y))
       b.close()
       return b.cgPath
     }
     #if BOX_PAINT
-      if !native {
-        let outer = path(0, 0, w, h, radii)
-        let mask = CAShapeLayer()
-        mask.frame = layer.bounds
-        mask.contentsScale = layer.contentsScale
-        mask.path = outer
-        layer.mask = mask
-        layer.backgroundColor = colour(p.background_light, p.background_dark).cgColor
-        layer.sublayers?.forEach { $0.removeFromSuperlayer() }
-      }
+      let useMask = !native
     #else
-      let outer = path(0, 0, w, h, radii)
+      let useMask = true
+    #endif
+    if useMask {
       let mask = CAShapeLayer()
       mask.frame = layer.bounds
       mask.contentsScale = layer.contentsScale
-      mask.path = outer
+      mask.path = path(0, 0, w, h, radii)
       layer.mask = mask
       layer.backgroundColor = colour(p.background_light, p.background_dark).cgColor
       layer.sublayers?.forEach { $0.removeFromSuperlayer() }
-      let t = widths[0]
-      let r = widths[1]
-      let b = widths[2]
-      let l = widths[3]
-    #endif
+    }
     let innerRadii = [
       (max(0, radii[0].0 - l), max(0, radii[0].1 - t)),
       (max(0, radii[1].0 - r), max(0, radii[1].1 - t)),
@@ -370,15 +361,11 @@ extension SessionView {
       (max(0, radii[3].0 - l), max(0, radii[3].1 - b)),
     ]
     let ring = CGMutablePath()
-    #if BOX_PAINT
-      if native {
-        ring.addPath(path(0, 0, w, h, radii))
-      } else {
-        ring.addRect(CGRect(origin: .zero, size: size))
-      }
-    #else
+    if useMask {
       ring.addRect(CGRect(origin: .zero, size: size))
-    #endif
+    } else {
+      ring.addPath(path(0, 0, w, h, radii))
+    }
     if w > l + r && h > t + b { ring.addPath(path(l, t, w - l - r, h - t - b, innerRadii)) }
     #if BOX_PAINT
       if native {
@@ -426,12 +413,6 @@ extension SessionView {
         : [CGPoint(x: 0, y: h), CGPoint.zero, CGPoint(x: l * h / down, y: t * h / down)],
     ]
     let quads = seeded("cuts-curved-border") ? oldQuads : wedges
-    #if !BOX_PAINT
-      let colours = [
-        (p.top_light, p.top_dark), (p.right_light, p.right_dark), (p.bottom_light, p.bottom_dark),
-        (p.left_light, p.left_dark),
-      ]
-    #endif
     // A wedge reaches past the box's middle when it is wider than tall; each side stops at the opposite band.
     let own =
       seeded("overlaps-opposite-border")
@@ -443,22 +424,16 @@ extension SessionView {
         CGRect(x: 0, y: 0, width: max(0, w - r), height: h),
       ]
     for i in 0..<4 where widths[i] > 0 {
-      let edge = CAShapeLayer()
-      let cut = CAShapeLayer()
-      let polygon = CGMutablePath()
+      let (edge, cut, polygon) = (CAShapeLayer(), CAShapeLayer(), CGMutablePath())
       polygon.addLines(between: quads[i])
       polygon.closeSubpath()
       for part in [edge, cut] {
-        part.frame = own[i]
-        part.bounds = own[i]
-        part.contentsScale = layer.contentsScale
+        (part.frame, part.bounds, part.contentsScale) = (own[i], own[i], layer.contentsScale)
       }
-      edge.masksToBounds = true
-      edge.path = ring
-      edge.fillRule = .evenOdd
+      (edge.masksToBounds, edge.path, edge.fillRule, cut.path, edge.mask) = (
+        true, ring, .evenOdd, polygon, cut
+      )
       edge.fillColor = colour(colours[i].0, colours[i].1).cgColor
-      cut.path = polygon
-      edge.mask = cut
       layer.addSublayer(edge)
     }
   }
