@@ -593,6 +593,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-beechwood"
+version = "0.1.0"
+dependencies = [
+ "exact-game-atmosphere",
+ "exact-game-core",
+ "exact-game-derive",
+ "exact-game-native",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "pollster",
+]
+
+[[package]]
 name = "exact-game-belfry"
 version = "0.1.0"
 dependencies = [

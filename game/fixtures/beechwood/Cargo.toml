@@ -1,0 +1,22 @@
+[package]
+name = "exact-game-beechwood"
+description = "Beechwood: a fifteen-second walk through a procedural autumn beech wood at sunrise, with light shafts through mist, drawn by the game engine's renderer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+exact-game-atmosphere = { workspace = true }
+exact-game-core = { workspace = true }
+exact-game-derive = { workspace = true }
+exact-game-post = { workspace = true }
+exact-game-render-core = { workspace = true }
+exact-gpu-device = { workspace = true }
+
+[dev-dependencies]
+exact-game-native = { workspace = true }
+exact-gpu-wgpu = { workspace = true }
+pollster = { workspace = true }
