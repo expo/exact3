@@ -108,7 +108,7 @@ pub fn harbor_fog(sea_blend: f32) -> AtmosphericFog {
         ],
         shafts: [mix(0.28, 0.14), 0.92, 0.72, 0.88],
         scatter: [mix(0.32, 0.12), 0.0, mix(0.85, 0.55), 0.52],
-        time_of_day: 0.55,
+        clock: [0.55, 0.0, 0.0, 0.0],
     }
 }
 

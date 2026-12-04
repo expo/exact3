@@ -51,6 +51,12 @@ pub enum SurfaceEffect {
     Gold = 2,
     /// Crackling electric cyan-white arcs.
     Shocked = 3,
+    /// Falling water: white streaks that run down the surface in world space, at
+    /// speeds that differ lane to lane, over a glassy green-blue sheet.
+    Cascade = 4,
+    /// Dressed stone: courses a quarter metre high with staggered joints, mortar
+    /// lines and a tone of its own for each block, laid in world space.
+    Masonry = 5,
 }
 
 /// GPU-evaluated smooth scale ramp evaluated from the renderer's displayed tick

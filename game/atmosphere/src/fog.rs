@@ -34,7 +34,12 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
 }
 
 /// Depth-coupled procedural Rayleigh/Mie sky, exponential height fog with aerial
-/// perspective, and 32-tap jittered volumetric sun shafts for linear HDR views.
+/// perspective, an optional lit cumulus layer, and 32-tap jittered volumetric sun
+/// shafts for linear HDR views.
+///
+/// The sky is laid under what the lit pass left uncovered: a view posting this
+/// effect leaves its sky open (`Solids::leave_sky`), so that panes, particles
+/// and soft edges drawn against the sky keep their cover over the painted sky.
 ///
 /// All parameters pack cleanly into the 8 `vec4f` `Effect` payload slots so
 /// transitions across ticks and time-of-day presets blend smoothly.
@@ -54,8 +59,11 @@ pub struct AtmosphericFog {
     pub shafts: [f32; 4],
     /// `[sunset_warmth, star_intensity, aerial_scale, horizon_power]`.
     pub scatter: [f32; 4],
-    /// Continuous time-of-day parameter (`0.0..=1.0`, or phase for subtle star twinkle).
-    pub time_of_day: f32,
+    /// `[time_of_day, cloud_cover, cloud_scale, cloud_drift]`. Time of day is
+    /// `0.0..=1.0` (or a phase for star twinkle). The clouds are a lit cumulus layer
+    /// (§2): cover `0` draws none, scale is how many cells span a sightline one unit
+    /// above the horizon, and drift slides the layer downwind, advanced by the caller.
+    pub clock: [f32; 4],
 }
 
 impl Default for AtmosphericFog {
@@ -76,7 +84,7 @@ impl AtmosphericFog {
             ground_fog: [0.08, 0.06, 0.05, 0.085],
             shafts: [0.65, 0.93, 0.78, 0.92],
             scatter: [1.15, 0.0, 1.1, 0.52],
-            time_of_day: 0.78,
+            clock: [0.78, 0.0, 0.0, 0.0],
         }
     }
 
@@ -91,7 +99,7 @@ impl AtmosphericFog {
             ground_fog: [0.006, 0.008, 0.016, 0.09],
             shafts: [0.0, 0.92, 0.65, 0.88],
             scatter: [0.0, 1.0, 0.35, 0.55],
-            time_of_day: 0.05,
+            clock: [0.05, 0.0, 0.0, 0.0],
         }
     }
 
@@ -106,7 +114,7 @@ impl AtmosphericFog {
             ground_fog: [0.10, 0.09, 0.09, 0.075],
             shafts: [0.52, 0.93, 0.76, 0.90],
             scatter: [0.85, 0.0, 0.95, 0.48],
-            time_of_day: 0.25,
+            clock: [0.25, 0.0, 0.0, 0.0],
         }
     }
 
@@ -121,7 +129,7 @@ impl AtmosphericFog {
             ground_fog: [0.16, 0.18, 0.20, 0.04],
             shafts: [0.30, 0.92, 0.74, 0.85],
             scatter: [0.12, 0.0, 0.85, 0.46],
-            time_of_day: 0.52,
+            clock: [0.52, 0.0, 0.0, 0.0],
         }
     }
 
@@ -136,7 +144,7 @@ impl AtmosphericFog {
             ground_fog: [0.06, 0.07, 0.08, 0.055],
             shafts: [0.18, 0.90, 0.60, 0.94],
             scatter: [0.05, 0.0, 0.50, 0.65],
-            time_of_day: 0.62,
+            clock: [0.62, 0.0, 0.0, 0.0],
         }
     }
 
@@ -196,7 +204,7 @@ impl AtmosphericFog {
             ground_fog: [ground[0], ground[1], ground[2], fog_falloff],
             shafts: [shaft_intensity, 0.93, 0.78, 0.92],
             scatter: [warmth, night, 0.9 + 0.2 * dusk, 0.5],
-            time_of_day: tod,
+            clock: [tod, 0.0, 0.0, 0.0],
         }
     }
 
@@ -247,7 +255,19 @@ impl AtmosphericFog {
     }
 
     pub fn with_time_of_day(mut self, time_of_day: f32) -> Self {
-        self.time_of_day = time_of_day;
+        self.clock[0] = time_of_day;
+        self
+    }
+
+    pub fn time_of_day(&self) -> f32 {
+        self.clock[0]
+    }
+
+    /// A cumulus layer of `cover` (`0..=1`) and `scale`, slid `drift` downwind.
+    pub fn with_clouds(mut self, cover: f32, scale: f32, drift: f32) -> Self {
+        self.clock[1] = clamp_f32(cover, 0.0, 1.0);
+        self.clock[2] = scale.max(0.05);
+        self.clock[3] = drift;
         self
     }
 
@@ -341,7 +361,7 @@ impl Effect for AtmosphericFog {
             blend: ParameterKind::Blend,
         },
         SnippetField {
-            name: "time_of_day",
+            name: "clock",
             blend: ParameterKind::Blend,
         },
     ];
@@ -354,6 +374,6 @@ impl Effect for AtmosphericFog {
         out.vec4(self.ground_fog);
         out.vec4(self.shafts);
         out.vec4(self.scatter);
-        out.f32(self.time_of_day);
+        out.vec4(self.clock);
     }
 }

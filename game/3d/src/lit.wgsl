@@ -282,6 +282,10 @@ fn lit_sky_vertex(@location(0) at: vec2f) -> LitSky {
 
 @fragment
 fn lit_sky_fragment(in: LitSky) -> @location(0) vec4f {
+    // Left clear for a post effect that paints the sky under what is drawn here.
+    if (lit_payloads[LIT_LIGHTS].v[7].y > 0.5) {
+        return vec4f(0.0);
+    }
     let size = exact_globals.viewport;
     let x = in.position.x / size.x * 2.0 - 1.0;
     let y = 1.0 - in.position.y / size.y * 2.0;

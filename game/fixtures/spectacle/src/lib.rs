@@ -1,21 +1,24 @@
-//! Exact3 Spectacle (LLP 1208): four interactive 3D showstopper scenes showcasing
+//! Exact3 Spectacle (LLP 1208): five interactive 3D showstopper scenes showcasing
 //! pay-for-what-you-use atmosphere & Radiance Cascades GI, stylized physical ocean
 //! water & buoyancy, deterministic pre-fractured destruction & 6-way blast plumes,
-//! and paged XPBD cloth, ropes & volume-preserving soft bodies.
+//! paged XPBD cloth, ropes & volume-preserving soft bodies, and a cliff citadel
+//! under a lit cumulus sky.
 
 #![forbid(unsafe_code)]
 // Avoid `f32::clamp` in production code so WASM builds pull zero float-formatting panic paths.
 #![allow(clippy::manual_clamp)]
 
 pub mod camera;
+pub mod citadel_mesh;
 pub mod hud;
 pub mod scene_blast;
+pub mod scene_citadel;
 pub mod scene_dusk;
 pub mod scene_harbor;
 pub mod scene_soft;
 pub mod shapes;
 
-use camera::{intersect_plane_y, ray_hits_sphere, OrbitCamera, FOV_Y, NEAR_PLANE};
+use camera::{intersect_plane_y, look_pose, ray_hits_sphere, OrbitCamera, FOV_Y, NEAR_PLANE};
 use exact_game_3d::Particles3D;
 use exact_game_atmosphere::{AgxToneMap, AtmosphericFog, RadianceCascades};
 use exact_game_core::data;
@@ -33,6 +36,7 @@ use exact_game_soft::{register as register_soft, SoftRenderer, SoftWorld};
 use exact_game_water::WaterRenderer;
 use hud::{encode_hud_json, parse_command, Command, HudSnapshot, HUD_JSON, SAY};
 use scene_blast::YardPiece;
+use scene_citadel::CitadelFires;
 use scene_dusk::SkyLantern;
 use scene_harbor::{HarborProp, SplashBurst};
 use scene_soft::PavilionSoft;
@@ -46,13 +50,16 @@ pub const SEED: u64 = 1208;
 const DT: f32 = 1.0 / 60.0;
 const DRAG_THRESHOLD_PX: f32 = 6.0;
 
-/// Startup arguments allowing direct launch into any scene (`0..=3`).
+/// The last scene's index.
+pub const LAST_SCENE: u8 = 4;
+
+/// Startup arguments allowing direct launch into any scene (`0..=LAST_SCENE`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Data)]
 pub struct Args {
     pub scene: u8,
 }
 
-/// Complete saved interactive state across all four Spectacle scenes.
+/// Complete saved interactive state across all five Spectacle scenes.
 #[derive(Clone, Copy, Debug, PartialEq, Data)]
 pub struct State {
     pub scene: u8,
@@ -69,6 +76,9 @@ pub struct State {
     pub blast_detonations: u32,
     pub gust_ticks: u16,
     pub jellies: u32,
+    /// The citadel's camera follows its flight until a pointer takes over.
+    pub flying: bool,
+    pub flight_ticks: u32,
     pub serial: u32,
     pub note_code: u8,
     pub note_ttl: u16,
@@ -77,7 +87,7 @@ pub struct State {
     pub pointer_last: [f32; 2],
     pub pointer_travel: f32,
     // Action edge latches (so held keys fire once per press)
-    pub prev_scene_keys: [bool; 4],
+    pub prev_scene_keys: [bool; 5],
     pub prev_act: bool,
     pub prev_secondary: bool,
     pub prev_reset: bool,
@@ -92,7 +102,7 @@ impl Default for State {
 
 impl State {
     pub fn new(scene: u8) -> Self {
-        let s = scene.min(3);
+        let s = scene.min(LAST_SCENE);
         Self {
             scene: s,
             total_ticks: 0,
@@ -108,13 +118,15 @@ impl State {
             blast_detonations: 0,
             gust_ticks: 0,
             jellies: 2,
+            flying: s == LAST_SCENE,
+            flight_ticks: 0,
             serial: 1,
             note_code: 0,
             note_ttl: 0,
             pointer_down: false,
             pointer_last: [0.0, 0.0],
             pointer_travel: 0.0,
-            prev_scene_keys: [false; 4],
+            prev_scene_keys: [false; 5],
             prev_act: false,
             prev_secondary: false,
             prev_reset: false,
@@ -134,6 +146,7 @@ impl State {
             blast_detonations: self.blast_detonations,
             gusting: self.gust_ticks > 0,
             jellies: self.jellies,
+            flying: self.flying,
             note_code: if self.note_ttl > 0 { self.note_code } else { 0 },
         }
     }
@@ -146,7 +159,7 @@ impl State {
 
 components! {
     saved: [SkyLantern, HarborProp, SplashBurst, YardPiece],
-    resources: [State, PavilionSoft],
+    resources: [State, PavilionSoft, CitadelFires],
 }
 
 fn clear_scene_world(w: &mut World) {
@@ -163,10 +176,11 @@ fn clear_scene_world(w: &mut World) {
     w.insert_resource(DestructionState::with_max_debris(96));
     w.insert_resource(SoftWorld::new());
     w.insert_resource(PavilionSoft::default());
+    w.insert_resource(CitadelFires::default());
 }
 
 fn load_scene(w: &mut World, scene: u8, note_code: u8) {
-    let target_scene = scene.min(3);
+    let target_scene = scene.min(LAST_SCENE);
     clear_scene_world(w);
     {
         let mut st = w.resource_mut::<State>();
@@ -176,6 +190,8 @@ fn load_scene(w: &mut World, scene: u8, note_code: u8) {
         st.blast_intact = true;
         st.gust_ticks = 0;
         st.jellies = 2;
+        st.flying = target_scene == LAST_SCENE;
+        st.flight_ticks = 0;
         st.pointer_down = false;
         st.pointer_travel = 0.0;
         if note_code != 0 {
@@ -189,7 +205,11 @@ fn load_scene(w: &mut World, scene: u8, note_code: u8) {
         0 => scene_dusk::setup(w),
         1 => scene_harbor::setup(w),
         2 => scene_blast::setup(w),
-        _ => scene_soft::setup(w),
+        3 => scene_soft::setup(w),
+        _ => {
+            let tick = w.resource::<State>().total_ticks;
+            scene_citadel::setup(w, tick);
+        }
     }
 }
 
@@ -219,11 +239,15 @@ fn handle_primary_act(w: &mut World) {
             st.camera.add_trauma(0.85);
             st.set_note(10);
         }
-        _ => {
+        3 => {
             scene_soft::trigger_wind_gust(w, total_ticks);
             let mut st = w.resource_mut::<State>();
             st.gust_ticks = 90;
             st.set_note(12);
+        }
+        _ => {
+            scene_citadel::kindle_next(w, serial, total_ticks);
+            w.resource_mut::<State>().set_note(16);
         }
     }
 }
@@ -248,14 +272,32 @@ fn handle_secondary_act(w: &mut World) {
         2 => {
             load_scene(w, 2, 11);
         }
-        _ => {
+        3 => {
             let ox = ((serial % 3) as f32 - 1.0) * 0.45;
             scene_soft::drop_new_jelly(w, Vec3::new(ox, 4.0, 0.3), serial);
             let mut st = w.resource_mut::<State>();
             st.jellies = (st.jellies + 1).min(6);
             st.set_note(14);
         }
+        _ => {
+            let mut st = w.resource_mut::<State>();
+            if st.flying {
+                land_flight(&mut st);
+                st.set_note(18);
+            } else {
+                st.flying = true;
+                st.flight_ticks = 0;
+                st.set_note(17);
+            }
+        }
     }
+}
+
+/// Hands the camera from the flight to an orbit about where it was looking.
+fn land_flight(st: &mut State) {
+    let (eye, target) = scene_citadel::flight(st.flight_ticks as f32 * DT);
+    st.camera = OrbitCamera::looking(eye, target, st.camera.far);
+    st.flying = false;
 }
 
 fn handle_tap_ray(w: &mut World, px: f32, py: f32, viewport: [f32; 2]) {
@@ -307,6 +349,11 @@ fn handle_tap_ray(w: &mut World, px: f32, py: f32, viewport: [f32; 2]) {
             st.blast_detonations = st.blast_detonations.saturating_add(1);
             st.camera.add_trauma(0.68);
             st.set_note(9);
+        }
+        4 => {
+            if scene_citadel::kindle_at_ray(w, origin, dir, total_ticks) {
+                w.resource_mut::<State>().set_note(16);
+            }
         }
         _ => {
             // Check upper banner/rope plane first (y = 3.2 m); if a banner/rope is plucked, ripple it!
@@ -376,7 +423,7 @@ pub fn hud_json_from_sim(sim: &Sim) -> String {
     encode_hud_json(&st.snapshot())
 }
 
-/// Registers all GPU producers for the 4-scene Spectacle showcase (all opt-in by the app).
+/// Registers all GPU producers for the 5-scene Spectacle showcase (all opt-in by the app).
 pub fn producers(r: &mut Renderer) {
     r.msaa(exact_game_render_core::SampleCount::Four);
     let (solids, _) = shapes::build_solids();
@@ -407,6 +454,7 @@ pub fn bindings() -> Bindings {
     let _ = b.bind_action(Player(0), "scene1", "Digit2");
     let _ = b.bind_action(Player(0), "scene2", "Digit3");
     let _ = b.bind_action(Player(0), "scene3", "Digit4");
+    let _ = b.bind_action(Player(0), "scene4", "Digit5");
     let _ = b.bind_action(Player(0), "act", "Space");
     let _ = b.bind_action(Player(0), "secondary", "KeyE");
     let _ = b.bind_action(Player(0), "reset", "KeyR");
@@ -434,7 +482,7 @@ pub fn hosted_spec() -> exact_game_hosted::HostSpec {
     spec
 }
 
-/// The 4-scene interactive Spectacle showcase game.
+/// The 5-scene interactive Spectacle showcase game.
 pub struct SpectacleGame;
 
 impl Game for SpectacleGame {
@@ -460,7 +508,7 @@ impl Game for SpectacleGame {
     }
 
     fn setup(w: &mut World, args: &Args) {
-        let initial = args.scene.min(3);
+        let initial = args.scene.min(LAST_SCENE);
         w.insert_resource(State::new(initial));
         load_scene(w, initial, 0);
     }
@@ -492,6 +540,7 @@ impl Game for SpectacleGame {
             p0.pressed("scene1"),
             p0.pressed("scene2"),
             p0.pressed("scene3"),
+            p0.pressed("scene4"),
         ];
         let key_act = p0.pressed("act");
         let key_sec = p0.pressed("secondary");
@@ -514,7 +563,7 @@ impl Game for SpectacleGame {
             st.prev_hud = key_hud;
             prev
         };
-        for i in 0..4 {
+        for i in 0..keys_scene.len() {
             if keys_scene[i] && !prev_scenes[i] {
                 apply_command(w, Command::Scene(i as u8));
             }
@@ -543,6 +592,10 @@ impl Game for SpectacleGame {
             let mut st = w.resource_mut::<State>();
             match ptr.phase {
                 PointerPhase::Down => {
+                    // A finger takes the camera from the flight where it is.
+                    if st.flying {
+                        land_flight(&mut st);
+                    }
                     st.pointer_down = true;
                     st.pointer_last = at;
                     st.pointer_travel = 0.0;
@@ -606,11 +659,17 @@ impl Game for SpectacleGame {
                     w.resource_mut::<State>().camera.add_trauma(trauma);
                 }
             }
-            _ => {
+            3 => {
                 scene_soft::tick(w, scene_ticks, DT);
                 if scene_ticks == 30 {
                     let mut st = w.resource_mut::<State>();
                     st.jellies = (st.jellies + 1).min(6);
+                }
+            }
+            _ => {
+                let mut st = w.resource_mut::<State>();
+                if st.flying {
+                    st.flight_ticks = st.flight_ticks.wrapping_add(1);
                 }
             }
         }
@@ -626,7 +685,8 @@ impl Game for SpectacleGame {
                 0 => scene_dusk::present_global(out, st.tod_preset, st.total_ticks),
                 1 => scene_harbor::present_global(out, st.sea_blend, st.total_ticks),
                 2 => scene_blast::present_global(read, out, st.total_ticks),
-                _ => scene_soft::present_global(read, out),
+                3 => scene_soft::present_global(read, out),
+                _ => scene_citadel::present_global(read, out, st.total_ticks),
             }
         });
         scene_dusk::present_entities(read, p);
@@ -636,15 +696,19 @@ impl Game for SpectacleGame {
 
     fn view(read: &Read, v: &mut ViewTick) {
         let st = *read.resource::<State>();
-        v.camera(Camera::new(
-            st.camera.pose(st.total_ticks),
-            Lens::perspective(FOV_Y, NEAR_PLANE),
-        ));
+        let pose = if st.scene == LAST_SCENE && st.flying {
+            let (eye, target) = scene_citadel::flight(st.flight_ticks as f32 * DT);
+            look_pose(eye, target)
+        } else {
+            st.camera.pose(st.total_ticks)
+        };
+        v.camera(Camera::new(pose, Lens::perspective(FOV_Y, NEAR_PLANE)));
         match st.scene {
             0 => scene_dusk::post(v, st.tod_preset, st.gi_on, st.rays_on, st.total_ticks),
             1 => scene_harbor::post(v, st.sea_blend),
             2 => scene_blast::post(read, v, st.total_ticks),
-            _ => scene_soft::post(v),
+            3 => scene_soft::post(v),
+            _ => scene_citadel::post(v, st.total_ticks),
         }
     }
 }

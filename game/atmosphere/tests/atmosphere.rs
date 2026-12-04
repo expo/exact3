@@ -316,6 +316,9 @@ impl Game for TestGame {
                     0 => AtmosphericFog::golden_dusk().with_sun_dir([0.0, 0.22, -0.97]),
                     1 => AtmosphericFog::starry_night(),
                     2 => AtmosphericFog::from_sun_elevation(-0.25, 0.0),
+                    4 => AtmosphericFog::golden_dusk()
+                        .with_sun_dir([0.0, 0.22, -0.97])
+                        .with_clouds(0.52, 1.2, 0.0),
                     _ => AtmosphericFog::from_sun_elevation(0.70, 0.0),
                 };
                 v.post(fog);
@@ -376,6 +379,19 @@ impl Game for TestGame {
 
 fn build_solids() -> Solids {
     let mut solids = Solids::new();
+    build_into(&mut solids);
+    solids
+}
+
+/// The same solids, leaving the sky open for the fog to paint.
+fn build_solids_open_sky() -> Solids {
+    let mut solids = Solids::new();
+    solids.leave_sky();
+    build_into(&mut solids);
+    solids
+}
+
+fn build_into(solids: &mut Solids) {
     // 0: floor plane
     solids.shape(Shape::plane(8.0, 8.0));
     // 1: neutral back wall
@@ -421,7 +437,6 @@ fn build_solids() -> Solids {
             .roughness(0.95)
             .emissive([0.01, 0.01, 0.01]),
     );
-    solids
 }
 
 fn render_scene(kind: SceneKind, size: [u32; 2]) -> Option<Vec<[u8; 4]>> {
@@ -438,7 +453,7 @@ fn render_scene(kind: SceneKind, size: [u32; 2]) -> Option<Vec<[u8; 4]>> {
     )
     .lit();
     let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
-    renderer.add(build_solids());
+    renderer.add(build_solids_open_sky());
     renderer.add(
         Post::new()
             .lit()
@@ -630,13 +645,41 @@ fn registrations_and_presets_are_valid_and_distinct() {
             fog.scatter[1],
             fog.scatter[2],
             fog.scatter[3],
-            fog.time_of_day,
+            fog.clock[0],
+            fog.clock[1],
+            fog.clock[2],
+            fog.clock[3],
         ];
         assert!(floats.iter().all(|v| v.is_finite()));
         let len =
             (fog.sun[0] * fog.sun[0] + fog.sun[1] * fog.sun[1] + fog.sun[2] * fog.sun[2]).sqrt();
         assert!((len - 1.0).abs() < 1e-3, "sun_dir not normalized: {len}");
     }
+}
+
+#[test]
+fn clouds_draw_a_layer_of_cells_only_when_asked() {
+    let Some(clear) = render_scene(SceneKind::SkyOnly(0), [64, 64]) else {
+        return;
+    };
+    let cloudy = render_scene(SceneKind::SkyOnly(4), [64, 64]).unwrap();
+    let luma = |p: [u8; 4]| u32::from(p[0]) * 3 + u32::from(p[1]) * 6 + u32::from(p[2]);
+    // The sky well above the horizon, where the layer is not faded into haze.
+    let changed = (0..64 * 16)
+        .filter(|&i| luma(cloudy[i]).abs_diff(luma(clear[i])) > 60)
+        .count();
+    assert!(
+        changed > 64 * 16 / 8,
+        "a cover of 0.52 left the sky almost unchanged ({changed} pixels)"
+    );
+    // Cells, not a wash: some of the sky stays open between them.
+    let open = (0..64 * 16)
+        .filter(|&i| luma(cloudy[i]).abs_diff(luma(clear[i])) < 20)
+        .count();
+    assert!(
+        open > 64 * 16 * 3 / 10,
+        "the cloud layer covers the sky as a wash: {open} pixels left open"
+    );
 }
 
 #[test]
@@ -972,7 +1015,7 @@ fn individual_fog_registration_renders_and_blends_smoothly() {
     )
     .lit();
     let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
-    renderer.add(build_solids());
+    renderer.add(build_solids_open_sky());
     renderer.add(Post::new().lit().effect::<AtmosphericFog>());
     renderer.advance(&mut sim, &mut [&mut view], 2, &Settings::default());
     let clear = read_frame(&mut device, renderer.frame(&sim, &view, 1.0, target()))[24 * 48 + 24];
@@ -986,4 +1029,106 @@ fn individual_fog_registration_renders_and_blends_smoothly() {
         foggy[0] > mid[0] + 15 && mid[0] > clear[0] + 30 && foggy[1] > mid[1] + 10,
         "height fog did not blend smoothly over distance/phase: clear={clear:?}, mid={mid:?}, foggy={foggy:?}"
     );
+}
+
+#[test]
+fn a_pane_against_the_sky_survives_the_fog_painting_the_sky() {
+    mod pane_sky {
+        use super::*;
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
+        pub struct Pane(pub u32);
+        components! { resources: [Pane], }
+        pub struct PaneGame;
+        impl Game for PaneGame {
+            type Args = Pane;
+            fn registration() -> Registration {
+                Registration::new()
+                    .list(list())
+                    .list(exact_game_3d::list())
+                    .list(atmosphere_fog_list())
+            }
+            fn setup(w: &mut World, pane: &Pane) {
+                w.insert_resource(*pane);
+            }
+            fn tick(_: &mut World, _: &Input, _: &Pane) {}
+            fn present(w: &Read, out: &mut Present, _: &Settings) {
+                out.global(|g| {
+                    let pane = *g.resource::<Pane>(w);
+                    g.instance("sun")
+                        .look(Sun::new(Vec3::new(0.0, -0.4, -0.9), 2.0));
+                    g.instance("sky").look(Environment {
+                        zenith: [0.1, 0.2, 0.4],
+                        horizon: [0.5, 0.5, 0.5],
+                        ground: [0.1, 0.1, 0.1],
+                        sun_disc: 0.0,
+                        ambient: 1.0,
+                        fog: exact_game_3d::Fog::default(),
+                    });
+                    if pane.0 > 0 {
+                        g.instance("pane")
+                            .look(Place(Pose {
+                                translation: Vec3::new(0.0, 1.2, -4.0),
+                                ..Pose::IDENTITY
+                            }))
+                            .look(Solid::new(ShapeId(0), MaterialId(pane.0 - 1)));
+                    }
+                });
+            }
+            fn view(_: &Read, v: &mut ViewTick) {
+                v.camera(Camera::new(Pose::IDENTITY, Lens::perspective(0.9, 0.1)));
+                v.post(AtmosphericFog::golden_dusk().with_shafts(0.0, 0.93));
+            }
+        }
+    }
+
+    // Pane 0 is none, 1 is translucent and 2 opaque.
+    let render = |pane: u32| {
+        let mut device = open_device("pane against the sky", [48, 48])?;
+        let mut sim =
+            Sim::new::<pane_sky::PaneGame>(pane_sky::Pane(pane), 1, Identity::default()).unwrap();
+        let mut view = View::new(
+            ViewId(0),
+            Size {
+                width: 48.0,
+                height: 48.0,
+            },
+            1.0,
+        )
+        .lit();
+        let mut solids = Solids::new();
+        solids.panes();
+        solids.leave_sky();
+        solids.shape(Shape::cuboid(Vec3::new(1.2, 1.2, 0.02)));
+        let mut red = Material::new([0.9, 0.05, 0.02])
+            .emissive([3.0, 0.1, 0.05])
+            .alpha(exact_game_3d::AlphaMode::Blended);
+        let mut opaque = red;
+        red.base[3] = 0.6;
+        solids.material(red);
+        opaque.base[3] = 1.0;
+        solids.material(opaque);
+        let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
+        renderer.add(solids);
+        renderer.add(Post::new().lit().effect::<AtmosphericFog>());
+        renderer.advance(&mut sim, &mut [&mut view], 2, &Settings::default());
+        Some(read_frame(
+            &mut device,
+            renderer.frame(&sim, &view, 1.0, target()),
+        ))
+    };
+    let Some(open) = render(0) else {
+        return;
+    };
+    // The pane stands in the upper middle of the view, against the sky.
+    let at = 12 * 48 + 24;
+    let sky = open[at];
+    let redness = |p: [u8; 4]| i32::from(p[0]) - i32::from(p[2]);
+    for (pane, kind) in [(1, "translucent"), (2, "opaque")] {
+        let seen = render(pane).unwrap()[at];
+        assert!(
+            redness(seen) > redness(sky) + 40,
+            "the {kind} red pane against the sky was painted over: sky {sky:?}, with it {seen:?}"
+        );
+        assert_eq!(seen[3], 255, "the composited sky is opaque");
+    }
 }

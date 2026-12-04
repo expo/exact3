@@ -1,6 +1,6 @@
 // Opt-in GPU effects for Solids & Models (`Solids::effects()`):
 // GPU smooth growth tracks, procedural wind sway, animated surface effects
-// (Rainbow, Gold, Shocked), dithered opacity & distance range fading,
+// (Rainbow, Gold, Shocked, Cascade, Masonry), dithered opacity & distance range fading,
 // procedural world-space grid, clearcoat, Fresnel rim, linear fog, and
 // warm sunrise/dusk horizon glow.
 
@@ -221,6 +221,40 @@ fn fx_eval_surface(
             let electric = vec3f(0.28, 0.82, 1.0);
             s.base = mix(s.base, electric, clamp(0.48 * strength, 0.0, 1.0));
             s.emissive += mix(electric, vec3f(0.85, 0.96, 1.0), arc) * ((0.35 + 1.15 * arc) * em_scale * strength);
+        } else if (mode == 4u) {
+            // Cascade: lanes across the sheet, each with its own whiteness and fall
+            // speed; breaks travel down each lane, so the water reads as falling.
+            let across = (world.x * 0.79 + world.z * 0.61) * 6.5;
+            let lane_i = floor(across);
+            let lane_f = smoothstep(0.0, 1.0, fract(across));
+            let h0 = fract(sin(lane_i * 12.9898) * 43758.5453);
+            let h1 = fract(sin((lane_i + 1.0) * 12.9898) * 43758.5453);
+            let lane = mix(h0, h1, lane_f);
+            let fall = world.y * 1.7 + t * (2.4 + 2.2 * lane) + lane * 11.0;
+            let breaks = 0.5 + 0.5 * sin(fall * 3.1) * sin(fall * 1.37 + lane * 5.0);
+            let foam = clamp((0.35 + 0.65 * lane) * (0.45 + 0.55 * breaks), 0.0, 1.0);
+            let sheet = vec3f(0.30, 0.44, 0.46);
+            s.base = mix(sheet, vec3f(0.94, 0.97, 1.0), clamp(foam * strength, 0.0, 1.0));
+            s.roughness = mix(0.12, 0.55, foam);
+            s.metallic = 0.0;
+            s.emissive += vec3f(0.80, 0.88, 0.95) * (foam * foam * 0.22 * em_scale * strength);
+        } else if (mode == 5u) {
+            // Masonry: courses along y; along a course, joints at a block's
+            // length, every other course shifted half a block. A wall running
+            // along x or along z both cross joints, as x + z runs along either.
+            let course_h = 0.24;
+            let row = floor(world.y / course_h);
+            let along = (world.x + world.z) / 0.52 + row * 0.5;
+            let block = floor(along);
+            let fy = fract(world.y / course_h);
+            let fx = fract(along);
+            let mortar_w = 0.07;
+            let joint = min(min(fy, 1.0 - fy) * course_h, min(fx, 1.0 - fx) * 0.52);
+            let mortar = 1.0 - smoothstep(0.0, mortar_w * course_h, joint);
+            let tone = fract(sin(block * 12.9898 + row * 78.233) * 43758.5453);
+            let face = 0.86 + 0.22 * tone;
+            s.base = s.base * mix(face, 0.55, mortar * strength);
+            s.roughness = min(1.0, s.roughness + 0.08 * mortar);
         }
     }
     return s;

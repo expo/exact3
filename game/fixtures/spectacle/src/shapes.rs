@@ -1,5 +1,5 @@
 //! Art-directed procedural architectural and prop meshes with vertex-baked AO
-//! and PBR materials for all four Spectacle scenes (LLP 1208, zero texture bytes).
+//! and PBR materials for all five Spectacle scenes (LLP 1208, zero texture bytes).
 
 use exact_game_3d::{Material, MaterialId, Shape, ShapeId, Solids, Vertex};
 use exact_game_core::math::{sin_cos, sqrt, Vec3};
@@ -701,6 +701,14 @@ pub struct Kit {
     pub cypress: ShapeId,
     pub boulder: ShapeId,
     pub sphere: ShapeId,
+    pub cit_stone: ShapeId,
+    pub cit_roofs: ShapeId,
+    pub cit_rock: ShapeId,
+    pub cit_land: ShapeId,
+    pub cit_peaks: ShapeId,
+    pub cit_pines: ShapeId,
+    pub cit_falls: ShapeId,
+    pub cit_glow: ShapeId,
 
     pub sandstone: MaterialId,
     pub travertine: MaterialId,
@@ -722,6 +730,13 @@ pub struct Kit {
     pub lantern_sky: MaterialId,
     pub beacon_glow: MaterialId,
     pub fuse_glow: MaterialId,
+    pub cit_masonry: MaterialId,
+    pub cit_slate: MaterialId,
+    pub cit_rock_mat: MaterialId,
+    pub cit_far: MaterialId,
+    pub cit_needles: MaterialId,
+    pub cit_water: MaterialId,
+    pub cit_lit: MaterialId,
 }
 
 /// Builds the shared `Solids` producer and returns both producer and static [`Kit`] IDs.
@@ -731,10 +746,12 @@ pub fn build_solids() -> (Solids, Kit) {
         exact_game_3d::Shadows::new()
             .cascades(2)
             .size(1024)
-            .distance(44.0),
+            .distance(56.0),
     );
     s.lamps();
     s.effects();
+    // Every scene's `AtmosphericFog` paints the sky, under smoke and spray.
+    s.leave_sky();
 
     let block = s.shape(make_beveled_unit_cube());
     let column = s.shape(make_fluted_column());
@@ -749,6 +766,15 @@ pub fn build_solids() -> (Solids, Kit) {
     let cypress = s.shape(make_cypress_tree());
     let boulder = s.shape(make_boulder());
     let sphere = s.shape(Shape::sphere(0.5, 16));
+    let (cit, _) = crate::citadel_mesh::build();
+    let cit_stone = s.shape(cit.stone.shape());
+    let cit_roofs = s.shape(cit.roofs.shape());
+    let cit_rock = s.shape(cit.rock.shape());
+    let cit_land = s.shape(cit.land.shape());
+    let cit_peaks = s.shape(cit.peaks.shape());
+    let cit_pines = s.shape(cit.pines.shape());
+    let cit_falls = s.shape(cit.falls.shape());
+    let cit_glow = s.shape(cit.glow.shape());
 
     let sandstone = s.material(Material::new([0.78, 0.65, 0.49]).roughness(0.78));
     let travertine = s.material(Material::new([0.84, 0.80, 0.74]).roughness(0.70));
@@ -828,6 +854,33 @@ pub fn build_solids() -> (Solids, Kit) {
             .casts(false),
     );
 
+    let cit_masonry = s.material(
+        Material::new([1.0, 1.0, 1.0])
+            .roughness(0.84)
+            .surface_fx(exact_game_3d::SurfaceEffect::Masonry),
+    );
+    let cit_slate = s.material(
+        Material::new([1.0, 1.0, 1.0])
+            .roughness(0.46)
+            .clearcoat(0.18)
+            .surface_fx(exact_game_3d::SurfaceEffect::Masonry),
+    );
+    let cit_rock_mat = s.material(Material::new([1.0, 1.0, 1.0]).roughness(0.92));
+    let cit_far = s.material(Material::new([1.0, 1.0, 1.0]).roughness(0.9).casts(false));
+    let cit_needles = s.material(Material::new([1.0, 1.0, 1.0]).roughness(0.86).sway(0.025));
+    let cit_water = s.material(
+        Material::new([0.6, 0.7, 0.75])
+            .surface_fx(exact_game_3d::SurfaceEffect::Cascade)
+            .double_sided(true)
+            .casts(false),
+    );
+    let cit_lit = s.material(
+        Material::new([1.0, 0.72, 0.4])
+            .roughness(0.4)
+            .emissive([6.0, 3.0, 0.9])
+            .casts(false),
+    );
+
     let kit = Kit {
         block,
         column,
@@ -842,6 +895,14 @@ pub fn build_solids() -> (Solids, Kit) {
         cypress,
         boulder,
         sphere,
+        cit_stone,
+        cit_roofs,
+        cit_rock,
+        cit_land,
+        cit_peaks,
+        cit_pines,
+        cit_falls,
+        cit_glow,
         sandstone,
         travertine,
         wet_slate,
@@ -862,6 +923,13 @@ pub fn build_solids() -> (Solids, Kit) {
         lantern_sky,
         beacon_glow,
         fuse_glow,
+        cit_masonry,
+        cit_slate,
+        cit_rock_mat,
+        cit_far,
+        cit_needles,
+        cit_water,
+        cit_lit,
     };
     (s, kit)
 }
@@ -882,6 +950,14 @@ pub const fn kit_ids() -> Kit {
         cypress: ShapeId(10),
         boulder: ShapeId(11),
         sphere: ShapeId(12),
+        cit_stone: ShapeId(13),
+        cit_roofs: ShapeId(14),
+        cit_rock: ShapeId(15),
+        cit_land: ShapeId(16),
+        cit_peaks: ShapeId(17),
+        cit_pines: ShapeId(18),
+        cit_falls: ShapeId(19),
+        cit_glow: ShapeId(20),
 
         sandstone: MaterialId(0),
         travertine: MaterialId(1),
@@ -903,5 +979,12 @@ pub const fn kit_ids() -> Kit {
         lantern_sky: MaterialId(17),
         beacon_glow: MaterialId(18),
         fuse_glow: MaterialId(19),
+        cit_masonry: MaterialId(20),
+        cit_slate: MaterialId(21),
+        cit_rock_mat: MaterialId(22),
+        cit_far: MaterialId(23),
+        cit_needles: MaterialId(24),
+        cit_water: MaterialId(25),
+        cit_lit: MaterialId(26),
     }
 }

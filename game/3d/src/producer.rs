@@ -273,6 +273,8 @@ pub struct Solids<M: models::Mode = ()> {
     shadows: Option<(Shadows, &'static Parts<M>)>,
     /// What draws panes, once told it draws them.
     panes: Option<&'static Panes<M>>,
+    /// Sky pixels are left clear for a post effect to paint ([`Solids::leave_sky`]).
+    leave_sky: bool,
     fits: Vec<Fit>,
     fitted: u64,
     faults: u64,
@@ -304,6 +306,7 @@ impl Solids {
             environment: None,
             shadows: None,
             panes: None,
+            leave_sky: false,
             fits: Vec::new(),
             fitted: 0,
             faults: 0,
@@ -366,6 +369,13 @@ impl $($generic)* Solids<$mode> {
     pub fn effects(&mut self) {
         self.unregistered("effects", 0);
         self.effects = Some(crate::effects::Effects::default());
+    }
+
+    /// Leaves the sky's pixels transparent black, for a post effect that paints
+    /// the sky (`AtmosphericFog`) to lay its sky under what the view drew over
+    /// them: panes and particles against the sky, and the soft edges of solids.
+    pub fn leave_sky(&mut self) {
+        self.leave_sky = true;
     }
 
     /// The cascades, and what draws them, when given.
@@ -769,6 +779,7 @@ impl $($generic)* Solids<$mode> {
             }
             slots[28] = env.fog.base;
         }
+        slots[29] = f32::from(u8::from(self.leave_sky));
         bytes(&slots)
     }
 

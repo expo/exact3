@@ -31,7 +31,7 @@ pub fn parse_command(raw: &str) -> Option<Command> {
     let cmd = match head {
         "scene" => {
             let idx = parts.next()?.parse::<u8>().ok()?;
-            if idx > 3 {
+            if idx > crate::LAST_SCENE {
                 return None;
             }
             Command::Scene(idx)
@@ -68,6 +68,7 @@ pub struct HudSnapshot {
     pub blast_detonations: u32,
     pub gusting: bool,
     pub jellies: u32,
+    pub flying: bool,
     pub note_code: u8,
 }
 
@@ -76,7 +77,8 @@ pub fn scene_title(scene: u8) -> &'static str {
         0 => "Lantern Dusk Valley",
         1 => "Storm Harbor",
         2 => "Demolition Yard",
-        _ => "Wind Pavilion",
+        3 => "Wind Pavilion",
+        _ => "Cliff Citadel",
     }
 }
 
@@ -85,7 +87,8 @@ pub fn scene_hint(scene: u8) -> &'static str {
         0 => "Tap to launch · Drag to orbit",
         1 => "Tap water · Drag to orbit",
         2 => "Tap to blast · Drag to orbit",
-        _ => "Tap banner · Drag to orbit",
+        3 => "Tap banner · Drag to orbit",
+        _ => "Tap roofs to kindle · Drag to look",
     }
 }
 
@@ -123,6 +126,9 @@ pub fn note_text(code: u8) -> &'static str {
         13 => "Silk banner plucked",
         14 => "Soft jelly dropped onto pedestals",
         15 => "Scene reset",
+        16 => "Fire takes the rooftops",
+        17 => "Cinematic flight",
+        18 => "Free look: drag to orbit",
         _ => "",
     }
 }
@@ -192,6 +198,8 @@ pub fn encode_hud_json(s: &HudSnapshot) -> String {
     push_bool(&mut out, s.gusting);
     out.push_str(",\"jellies\":");
     push_u32(&mut out, s.jellies);
+    out.push_str(",\"flying\":");
+    push_bool(&mut out, s.flying);
     out.push('}');
     out
 }

@@ -686,6 +686,7 @@ impl Solids {
             fitted,
             faults,
             visits,
+            leave_sky,
         } = self;
         assert!(models.is_none(), "M-pool: attach one model catalogue");
         let mut solids = Solids::<M> {
@@ -703,6 +704,7 @@ impl Solids {
             environment,
             shadows: shadows.map(|(s, _)| (s, &Parts::<M>::VALUE)),
             panes: panes.map(|_| &Panes::<M>::VALUE),
+            leave_sky,
             fits,
             fitted,
             faults,

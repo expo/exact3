@@ -33,10 +33,12 @@ pub struct OrbitCamera {
     pub pitch: f32,
     pub dist: f32,
     pub trauma: f32,
+    /// How far out a zoom may pull.
+    pub far: f32,
 }
 
 impl OrbitCamera {
-    /// Curated framing for each of the four showstopper scenes.
+    /// Curated framing for each of the five showstopper scenes.
     pub fn for_scene(scene: u8) -> Self {
         match scene {
             // Scene 0: Lantern Dusk Valley — balanced view showing both glowing alcoves, wet basin & pierced colonnade into low dusk sun.
@@ -46,6 +48,7 @@ impl OrbitCamera {
                 pitch: 0.07,
                 dist: 14.8,
                 trauma: 0.0,
+                far: MAX_DIST,
             },
             // Scene 1: Storm Harbor — diagonal coastal vista framing full lighthouse cupola, pier, turquoise shoal & buoyant props.
             1 => Self {
@@ -54,6 +57,7 @@ impl OrbitCamera {
                 pitch: 0.28,
                 dist: 19.6,
                 trauma: 0.0,
+                far: MAX_DIST,
             },
             // Scene 2: Demolition Yard — dramatic hero angle framing 3-story watchtower, arch bridge, and barrels.
             2 => Self {
@@ -62,6 +66,7 @@ impl OrbitCamera {
                 pitch: 0.27,
                 dist: 17.8,
                 trauma: 0.0,
+                far: MAX_DIST,
             },
             // Scene 3: Wind Pavilion — lower profile angle showcasing all 4 streaming silk banners, rope lanterns, and jelly pedestals.
             _ => Self {
@@ -70,6 +75,7 @@ impl OrbitCamera {
                 pitch: 0.20,
                 dist: 12.6,
                 trauma: 0.0,
+                far: MAX_DIST,
             },
         }
     }
@@ -80,7 +86,7 @@ impl OrbitCamera {
     }
 
     pub fn zoom(&mut self, delta: f32) {
-        self.dist = clamp_f32(self.dist + delta * 1.25, MIN_DIST, MAX_DIST);
+        self.dist = clamp_f32(self.dist + delta * 1.25, MIN_DIST, self.far);
     }
 
     pub fn add_trauma(&mut self, amount: f32) {
@@ -115,17 +121,41 @@ impl OrbitCamera {
     /// Camera world pose (`-Z` forward, `+Y` up) matching `exact-game-core::Camera`.
     pub fn pose(&self, tick: u64) -> Pose {
         let (eye, _right, _up, fwd) = self.basis(tick);
-        let horiz = sqrt(fwd.x * fwd.x + fwd.z * fwd.z).max(1e-6);
-        let yaw = atan2(-fwd.x, -fwd.z);
-        let pitch = atan2(fwd.y, horiz);
-        let rot = Quat::from_axis_angle(Vec3::Y, yaw) * Quat::from_axis_angle(Vec3::X, pitch);
-        Pose {
-            translation: eye,
-            rotation: rot,
-            scale: Vec3::ONE,
-        }
+        look_pose(eye, eye + fwd)
     }
 
+    /// An orbit about `target` that puts the eye at `eye`: where a flight hands
+    /// over to the pointer.
+    pub fn looking(eye: Vec3, target: Vec3, far: f32) -> Self {
+        let off = eye - target;
+        let dist = sqrt(off.dot(off)).max(MIN_DIST);
+        let flat = sqrt(off.x * off.x + off.z * off.z);
+        Self {
+            target,
+            yaw: atan2(off.x, off.z),
+            pitch: clamp_f32(atan2(off.y, flat), MIN_PITCH, MAX_PITCH),
+            dist,
+            trauma: 0.0,
+            far: far.max(dist),
+        }
+    }
+}
+
+/// The pose of an eye at `eye` looking at `target`, upright.
+pub fn look_pose(eye: Vec3, target: Vec3) -> Pose {
+    let fwd = norm3(target - eye);
+    let horiz = sqrt(fwd.x * fwd.x + fwd.z * fwd.z).max(1e-6);
+    let yaw = atan2(-fwd.x, -fwd.z);
+    let pitch = atan2(fwd.y, horiz);
+    let rot = Quat::from_axis_angle(Vec3::Y, yaw) * Quat::from_axis_angle(Vec3::X, pitch);
+    Pose {
+        translation: eye,
+        rotation: rot,
+        scale: Vec3::ONE,
+    }
+}
+
+impl OrbitCamera {
     /// Screen-space ray in world space from pointer position `(px, py)` over `viewport`.
     pub fn screen_ray(&self, px: f32, py: f32, viewport: [f32; 2], tick: u64) -> (Vec3, Vec3) {
         let w = viewport[0].max(1.0);

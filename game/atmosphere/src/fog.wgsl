@@ -58,6 +58,119 @@ fn fog_stars(dir: vec3f, star_strength: f32, sun_y: f32, tod: f32) -> vec3f {
     return tint * disc * twinkle * star_strength * vis * 1.8;
 }
 
+fn fog_cloud_hash(p: vec2f) -> f32 {
+    let q = fract(p * vec2f(0.1031, 0.1030));
+    let r = q + dot(q, q.yx + 33.33);
+    return fract((r.x + r.y) * r.x);
+}
+
+fn fog_cloud_noise(p: vec2f) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let a = fog_cloud_hash(i);
+    let b = fog_cloud_hash(i + vec2f(1.0, 0.0));
+    let c = fog_cloud_hash(i + vec2f(0.0, 1.0));
+    let d = fog_cloud_hash(i + vec2f(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Billowed octaves: each folds its noise about one half, so edges round into
+// heaped cells instead of dissolving into haze.
+fn fog_cloud_fbm(p: vec2f, octaves: i32) -> f32 {
+    var sum = 0.0;
+    var amp = 0.5;
+    var q = p;
+    for (var i = 0; i < octaves; i++) {
+        let n = fog_cloud_noise(q);
+        sum += amp * mix(n, 1.0 - abs(2.0 * n - 1.0), 0.55);
+        q = vec2f(q.x * 1.6 - q.y * 1.2, q.x * 1.2 + q.y * 1.6) + vec2f(1.7, 9.2);
+        amp *= 0.5;
+    }
+    return sum;
+}
+
+fn fog_cloud_density(uv: vec2f, cover: f32, octaves: i32) -> f32 {
+    let warp = vec2f(
+        fog_cloud_noise(uv * 0.35 + vec2f(3.1, 7.7)),
+        fog_cloud_noise(uv * 0.35 + vec2f(8.3, 2.9)),
+    );
+    // Banks: a slow field raises and lowers the cover so cells gather in ranks
+    // with clear sky between them.
+    let bank = fog_cloud_noise(uv * 0.16 + vec2f(5.0, 1.3));
+    let local = clamp(cover + (bank - 0.5) * 0.55, 0.0, 1.0);
+    let n = fog_cloud_fbm(uv + (warp - 0.5) * 1.3, octaves);
+    let edge = 1.0 - local;
+    return smoothstep(edge * 0.82, edge * 0.82 + 0.26, n);
+}
+
+// A cumulus slab above the eye, marched from its base to its top: a cell's
+// coverage is how high its column reaches, so seen near the horizon the heaps
+// stand up instead of smearing flat. Each step is lit by the sun through the
+// columns toward it, brighter toward the crowns. Returns colour and cover.
+fn fog_clouds(
+    dir: vec3f,
+    sun_dir: vec3f,
+    sun_col: vec3f,
+    sun_int: f32,
+    zenith: vec3f,
+    horizon: vec3f,
+    mie_g: f32,
+    clouds: vec3f,
+) -> vec4f {
+    let cover = clouds.x;
+    if (cover <= 1e-3 || dir.y <= 0.0) {
+        return vec4f(0.0);
+    }
+    let scale = max(clouds.y, 0.05);
+    let drift = vec2f(clouds.z, clouds.z * 0.37);
+    // Lifted so far cells near the horizon do not crush into thin bands.
+    let lift = dir.y + 0.14;
+    let sun_flat = sun_dir.xz;
+    let sun_len = length(sun_flat);
+    let toward = select(vec2f(0.0, -1.0), sun_flat / max(sun_len, 1e-4), sun_len > 1e-3);
+    let day = smoothstep(-0.12, 0.10, sun_dir.y);
+    let sun_dot = clamp(dot(dir, sun_dir), -1.0, 1.0);
+    let forward = fog_hg(sun_dot, clamp(mie_g, 0.0, 0.8));
+    let base_sky = mix(horizon, zenith, 0.4);
+    let shade = base_sky * 0.5 + vec3f(0.012, 0.016, 0.026);
+    let sunlight = sun_col * sun_int * day;
+
+    var rgb = vec3f(0.0);
+    var alpha = 0.0;
+    let steps = 8;
+    // The march starts at a fraction of a step that wanders smoothly across
+    // the sky, so the slab's layers blend instead of banding, without grain.
+    let jitter = fog_cloud_noise(dir.xz / lift * scale * 9.0 + vec2f(dir.y * 40.0, 0.0));
+    for (var i = 0; i < steps; i++) {
+        let h = (f32(i) + jitter) / f32(steps);
+        // The slab spans 1.0 to 2.2 of its base height.
+        let uv = dir.xz / lift * (1.0 + 1.2 * h) * scale + drift;
+        let column = fog_cloud_density(uv, cover, 5);
+        let occupied = smoothstep(0.1 + h * 0.75, 0.24 + h * 0.75, column);
+        if (occupied <= 1e-3) {
+            continue;
+        }
+        let ahead = fog_cloud_density(uv + toward * (0.14 + 0.1 * h), cover, 3);
+        let through = exp(-max(ahead - h * 0.7, 0.0) * 3.2);
+        let crown = pow(h, 0.6);
+        let edge = 1.0 - smoothstep(0.0, 0.35, column - 0.1 - h * 0.75);
+        let lit = sunlight * (0.62 * through * (0.2 + 0.8 * crown * crown) + 0.24 * forward * edge * through);
+        let c = shade * (0.55 + 0.45 * crown) + lit;
+        let a = occupied * 0.5;
+        rgb += (1.0 - alpha) * a * c;
+        alpha += (1.0 - alpha) * a;
+    }
+    if (alpha <= 1e-4) {
+        return vec4f(0.0);
+    }
+    rgb = rgb / alpha;
+    // Far cells sink into the horizon's haze.
+    let haze = exp(-dir.y * 7.0);
+    rgb = mix(rgb, horizon, haze * 0.55);
+    return vec4f(rgb, alpha * smoothstep(0.0, 0.06, dir.y));
+}
+
 fn fog_sky(
     dir: vec3f,
     sun_dir: vec3f,
@@ -72,6 +185,7 @@ fn fog_sky(
     stars: f32,
     h_pow: f32,
     tod: f32,
+    clouds: vec3f,
 ) -> vec3f {
     let up_t = pow(clamp(dir.y, 0.0, 1.0), clamp(h_pow, 0.2, 2.0));
     let down_t = pow(clamp(-dir.y, 0.0, 1.0), 0.55);
@@ -97,6 +211,8 @@ fn fog_sky(
     sky += sun_col * sun_int * 2.8 * disc * above;
 
     sky += fog_stars(dir, stars, sun_dir.y, tod);
+    let cloud = fog_clouds(dir, sun_dir, sun_col, sun_int, zenith, horizon, mie_g, clouds);
+    sky = mix(sky, cloud.rgb, cloud.a);
     return sky;
 }
 
@@ -124,6 +240,7 @@ fn effect(colour: vec4f, depth: vec4f, size: vec2f, point: vec2f, p: array<vec4f
     let aerial = max(p[6].z, 0.0);
     let h_pow = max(p[6].w, 0.2);
     let tod = p[7].x;
+    let clouds = p[7].yzw;
 
     let m = transpose(exact_globals.view_proj);
     let ndc = vec2f(point.x * 2.0 - 1.0, 1.0 - point.y * 2.0);
@@ -149,15 +266,24 @@ fn effect(colour: vec4f, depth: vec4f, size: vec2f, point: vec2f, p: array<vec4f
 
     var out_rgb = colour.rgb;
     let is_sky = depth.x <= 1e-5;
+    // How much of the pixel the view drew. A view that leaves the sky clear
+    // (`Solids::leave_sky`) has drawn panes, particles and edges premultiplied over
+    // nothing, and the sky is laid under them; one that does not is opaque.
+    let cover = clamp(colour.a, 0.0, 1.0);
+    let open = 1.0 - cover;
     var surface_dist = 0.0;
     if (!is_sky) {
         surface_dist = distance(fog_world(m, point, depth.x), eye_pos);
     }
-    if (is_sky) {
-        out_rgb = fog_sky(
+    var sky = vec3f(0.0);
+    if (is_sky || open > 1e-3) {
+        sky = fog_sky(
             ray_dir, sun_dir, sun_col, sun_int, disc_rad,
-            zenith, horizon, ground, mie_g, warmth, stars, h_pow, tod,
+            zenith, horizon, ground, mie_g, warmth, stars, h_pow, tod, clouds,
         );
+    }
+    if (is_sky) {
+        out_rgb = colour.rgb + open * sky;
     } else if (density > 1e-6 && max_opacity > 1e-5) {
         let world_pos = fog_world(m, point, depth.x);
         let dist = distance(world_pos, eye_pos);
@@ -173,7 +299,10 @@ fn effect(colour: vec4f, depth: vec4f, size: vec2f, point: vec2f, p: array<vec4f
         let day_vis = smoothstep(-0.14, 0.14, sun_dir.y);
         let inscatter = horizon
             + sun_col * sun_int * (hg * 0.12 * aerial * day_vis + warmth * 0.18 * pow(max(sun_dot, 0.0), 3.0));
-        out_rgb = mix(out_rgb, inscatter, fog_amt);
+        out_rgb = mix(out_rgb, inscatter * cover, fog_amt);
+    }
+    if (!is_sky && open > 1e-3) {
+        out_rgb += open * sky;
     }
 
     let facing = max(dot(view_fwd, sun_dir), 0.0);
@@ -222,5 +351,5 @@ fn effect(colour: vec4f, depth: vec4f, size: vec2f, point: vec2f, p: array<vec4f
         }
     }
 
-    return vec4f(min(max(out_rgb, vec3f(0.0)), vec3f(FOG_MAX)), colour.a);
+    return vec4f(min(max(out_rgb, vec3f(0.0)), vec3f(FOG_MAX)), select(colour.a, 1.0, open > 1e-3));
 }

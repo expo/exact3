@@ -111,7 +111,8 @@ fn mean_abs_diff(a: &[u8], b: &[u8]) -> f32 {
 fn hud_commands_and_json_roundtrip_without_format_floats() {
     assert_eq!(hud::parse_command("scene 0"), Some(hud::Command::Scene(0)));
     assert_eq!(hud::parse_command("scene 3"), Some(hud::Command::Scene(3)));
-    assert_eq!(hud::parse_command("scene 4"), None);
+    assert_eq!(hud::parse_command("scene 4"), Some(hud::Command::Scene(4)));
+    assert_eq!(hud::parse_command("scene 5"), None);
     assert_eq!(hud::parse_command("act"), Some(hud::Command::Act));
     assert_eq!(
         hud::parse_command("secondary"),
@@ -128,13 +129,17 @@ fn hud_commands_and_json_roundtrip_without_format_floats() {
     assert!(json.contains("\"scene\":2"));
     assert!(json.contains("\"title\":\"Demolition Yard\""));
     assert!(json.contains("\"intact\":true"));
+    assert!(json.contains("\"flying\":false"));
+    let citadel = hud::encode_hud_json(&State::new(4).snapshot());
+    assert!(citadel.contains("\"title\":\"Cliff Citadel\""));
+    assert!(citadel.contains("\"flying\":true"));
 }
 
 #[test]
 fn determinism_and_save_load_across_scene_switches_and_actions() {
     let run = |with_save_reload: bool| -> u64 {
         let mut sim = Sim::new::<SpectacleGame>(Args::default(), SEED, IDENTITY).unwrap();
-        for t in 0..180u64 {
+        for t in 0..230u64 {
             match t {
                 5 => say(&mut sim, "act"),         // launch lantern in Scene 0
                 20 => say(&mut sim, "scene 1"),    // switch to Harbor
@@ -144,6 +149,9 @@ fn determinism_and_save_load_across_scene_switches_and_actions() {
                 120 => say(&mut sim, "scene 3"),   // switch to Wind Pavilion
                 135 => say(&mut sim, "act"),       // trigger crosswind gust
                 145 => say(&mut sim, "secondary"), // drop jelly
+                170 => say(&mut sim, "scene 4"),   // switch to Cliff Citadel, in flight
+                185 => say(&mut sim, "act"),       // kindle another roof
+                200 => say(&mut sim, "secondary"), // land the flight
                 _ => {}
             }
             sim.step(1);
@@ -160,6 +168,69 @@ fn determinism_and_save_load_across_scene_switches_and_actions() {
     assert_eq!(
         h_fresh, h_reloaded,
         "spectacle save/load mid-chain-detonation must remain bit-exact"
+    );
+}
+
+#[test]
+fn citadel_save_and_load_mid_flight_among_fires_stays_bit_exact() {
+    let run = |with_save_reload: bool| -> u64 {
+        let mut sim = Sim::new::<SpectacleGame>(Args { scene: 4 }, SEED, IDENTITY).unwrap();
+        for t in 0..160u64 {
+            match t {
+                20 => say(&mut sim, "act"),
+                70 => say(&mut sim, "secondary"),
+                110 => say(&mut sim, "secondary"),
+                _ => {}
+            }
+            sim.step(1);
+            if with_save_reload && (t == 40 || t == 90) {
+                let saved = sim.save();
+                sim = Sim::load::<SpectacleGame>(&saved).expect("load spectacle save");
+            }
+        }
+        sim.hash()
+    };
+    assert_eq!(
+        run(false),
+        run(true),
+        "the citadel's flight and fires survive save and load"
+    );
+}
+
+#[test]
+fn citadel_flies_its_path_kindles_roofs_and_lands_into_an_orbit() {
+    let mut sim = Sim::new::<SpectacleGame>(Args { scene: 4 }, SEED, IDENTITY).unwrap();
+    let fires = |sim: &Sim| {
+        sim.world()
+            .resource::<exact_game_spectacle::scene_citadel::CitadelFires>()
+            .count
+    };
+    assert!(
+        sim.world().resource::<State>().flying,
+        "the citadel opens in flight"
+    );
+    assert_eq!(fires(&sim), 4, "the citadel opens with its quarter burning");
+    let (eye0, _) = exact_game_spectacle::scene_citadel::flight(0.0);
+    let (eye1, _) = exact_game_spectacle::scene_citadel::flight(10.0);
+    assert!(
+        (eye1 - eye0).length() > 10.0,
+        "the flight carries the eye across the scene"
+    );
+
+    say(&mut sim, "act");
+    sim.step(2);
+    assert_eq!(fires(&sim), 5, "Kindle sets another roof alight");
+
+    sim.step(120);
+    say(&mut sim, "secondary");
+    sim.step(2);
+    let st = sim.world().resource::<State>();
+    assert!(!st.flying, "Free Look lands the flight");
+    let (eye, _) = exact_game_spectacle::scene_citadel::flight(st.flight_ticks as f32 / 60.0);
+    let orbit = st.camera.pose(st.total_ticks).translation;
+    assert!(
+        (orbit - eye).length() < 0.5,
+        "landing hands the camera over where the flight was: {orbit:?} vs {eye:?}"
     );
 }
 
@@ -252,7 +323,7 @@ fn pointer_orbit_and_tap_interaction_work_across_scenes() {
 }
 
 #[test]
-fn headless_gpu_renders_all_four_showstopper_scenes_cleanly() {
+fn headless_gpu_renders_all_five_showstopper_scenes_cleanly() {
     let mut gpu =
         pollster::block_on(WgpuDevice::new(Capabilities::default())).expect("headless wgpu device");
     let mut sim = Sim::new::<SpectacleGame>(Args::default(), SEED, IDENTITY).unwrap();
@@ -363,6 +434,22 @@ fn headless_gpu_renders_all_four_showstopper_scenes_cleanly() {
     assert!(
         mean_abs_diff(&blast_px, &soft_px) > 12.0,
         "Scene 3 must render visually distinct from Scene 2"
+    );
+
+    // 5. Scene 4 — Cliff Citadel (town, cliffs, falls, fires and smoke under a cloud deck)
+    say(&mut sim, "scene 4");
+    renderer.advance(&mut sim, &mut [&mut view], 30, &settings);
+    let citadel_px = render_scene(&sim, &view, &mut renderer, &mut gpu, tex, &mut sub_id);
+    dump_ppm("scene4_citadel", WIDTH, HEIGHT, &citadel_px);
+    let (cit_mean, cit_max, cit_lit) = image_stats(&citadel_px);
+    eprintln!("Scene 4 Citadel: mean={cit_mean:.3} max={cit_max:.3} lit={cit_lit}");
+    assert!(
+        cit_mean > 0.10 && cit_max > 0.55 && cit_lit > (WIDTH * HEIGHT / 2) as usize,
+        "Scene 4 (Cliff Citadel) rendered too dark: mean={cit_mean} max={cit_max} lit={cit_lit}"
+    );
+    assert!(
+        mean_abs_diff(&soft_px, &citadel_px) > 12.0,
+        "Scene 4 must render visually distinct from Scene 3"
     );
 
     // Verify clean round-trip switch back to Scene 0 with zero GPU errors

@@ -27,6 +27,10 @@ struct FxArgs {
     rainbow: bool,
     particles: bool,
     msaa_and_ao: bool,
+    cascade: bool,
+    masonry: bool,
+    /// Two stops darker, so a pale surface's detail is not lost to white.
+    dim: bool,
 }
 
 components! { resources: [FxArgs], }
@@ -88,14 +92,20 @@ impl Game for Scene {
                 .look(Place(Pose::IDENTITY))
                 .look(Solid::new(
                     exact_game_3d::ShapeId(0),
-                    exact_game_3d::MaterialId(0),
+                    exact_game_3d::MaterialId(if args.masonry { 5 } else { 0 }),
                 ));
 
             out.instance("cone")
                 .look(at(-1.1, 0.6, 0.0))
                 .look(Solid::new(
                     exact_game_3d::ShapeId(1),
-                    exact_game_3d::MaterialId(if args.rainbow { 2 } else { 1 }),
+                    exact_game_3d::MaterialId(if args.cascade {
+                        4
+                    } else if args.rainbow {
+                        2
+                    } else {
+                        1
+                    }),
                 ));
 
             out.instance("ring")
@@ -160,7 +170,7 @@ impl Game for Scene {
         }
         v.post(Bloom::default());
         v.post(Grade {
-            exposure: -13.0,
+            exposure: if args.dim { -15.0 } else { -13.0 },
             ..Grade::default()
         });
         v.post(ToneMap {
@@ -209,6 +219,13 @@ fn render(args: FxArgs, ticks: u64) -> Option<Vec<[u8; 4]>> {
             .metallic(0.8)
             .roughness(0.25)
             .surface_fx(SurfaceEffect::Gold),
+    );
+    solids.material(Material::new([0.6, 0.7, 0.75]).surface_fx(SurfaceEffect::Cascade));
+    solids.material(
+        Material::new([0.28, 0.22, 0.16])
+            .roughness(0.85)
+            .grid(2.0, 0.08, 0.35)
+            .surface_fx(SurfaceEffect::Masonry),
     );
     renderer.add(solids);
     renderer.add(Particles3D::new());
@@ -284,6 +301,9 @@ fn full_pipeline_msaa_ssao_bloom_effects_and_particles_renders() {
             rainbow: false,
             particles: false,
             msaa_and_ao: true,
+            cascade: false,
+            masonry: false,
+            dim: false,
         },
         10,
     ) else {
@@ -294,6 +314,9 @@ fn full_pipeline_msaa_ssao_bloom_effects_and_particles_renders() {
             rainbow: true,
             particles: true,
             msaa_and_ao: true,
+            cascade: false,
+            masonry: false,
+            dim: false,
         },
         15,
     )
@@ -302,5 +325,60 @@ fn full_pipeline_msaa_ssao_bloom_effects_and_particles_renders() {
     assert!(
         diff >= 100,
         "expected rainbow FX and 3D particles to visibly change pixels, diff={diff}"
+    );
+}
+
+#[test]
+fn cascade_surface_falls_over_time() {
+    let args = |cascade| FxArgs {
+        rainbow: false,
+        particles: false,
+        msaa_and_ao: false,
+        cascade,
+        masonry: false,
+        dim: true,
+    };
+    let Some(still_a) = render(args(false), 10) else {
+        return;
+    };
+    let still_b = render(args(false), 31).unwrap();
+    let fall_a = render(args(true), 10).unwrap();
+    let fall_b = render(args(true), 31).unwrap();
+    let moved = |a: &[[u8; 4]], b: &[[u8; 4]]| {
+        a.iter()
+            .zip(b)
+            .filter(|(p, q)| (0..3).any(|c| p[c].abs_diff(q[c]) > 6))
+            .count()
+    };
+    let still = moved(&still_a, &still_b);
+    let fall = moved(&fall_a, &fall_b);
+    assert!(
+        fall > still + 40,
+        "a cascade surface should change as time passes: {fall} pixels moved, {still} without it"
+    );
+}
+
+#[test]
+fn masonry_lays_courses_on_a_surface() {
+    let args = |masonry| FxArgs {
+        rainbow: false,
+        particles: false,
+        msaa_and_ao: false,
+        cascade: false,
+        masonry,
+        dim: false,
+    };
+    let Some(plain) = render(args(false), 10) else {
+        return;
+    };
+    let laid = render(args(true), 10).unwrap();
+    let changed = plain
+        .iter()
+        .zip(&laid)
+        .filter(|(p, q)| (0..3).any(|c| p[c].abs_diff(q[c]) > 6))
+        .count();
+    assert!(
+        changed > 300,
+        "a masonry floor should differ from the same floor bare: {changed} pixels changed"
     );
 }

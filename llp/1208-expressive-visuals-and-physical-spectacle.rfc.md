@@ -1,10 +1,10 @@
 # LLP 1208: Expressive visuals and physical spectacle in the exact3 game engine, linked strictly by use
 
 **Type:** RFC
-**Status:** Implemented (2026-12-04). Implementer: `game/` visual and physics lane. Shipping consumer: `exact-game-spectacle` (4-scene Web + iOS interactive showcase) and adopting in-tree games (`plant-life`, `wharf`, `lantern-isle`, `arena-shooter`).
+**Status:** Implemented (2026-12-04). Implementer: `game/` visual and physics lane. Shipping consumer: `exact-game-spectacle` (5-scene Web + iOS interactive showcase) and adopting in-tree games (`plant-life`, `wharf`, `lantern-isle`, `arena-shooter`).
 **Governs:** `game/atmosphere/`, `game/water/`, `game/destruction/`, `game/soft/`, `game/fixtures/spectacle/`, `apps/spectacle/`, `apple/world/`, `apple/tool/src/build/world.rs`
 **Systems:** `game/render-core`, `game/post`, `game/3d`, `game/fx`, `game/physics`, `game/atmosphere`, `game/water`, `game/water/physics`, `game/destruction`, `game/soft`, `game/fixtures/spectacle`, `apple/world`, `apple/tool`, `apps/spectacle`
-**Related:** LLP 1172 (P1, P9, P11, P12, P13, P15, P16), LLP 1177.010 (W1–W9), LLP 1183 (game engine), LLP 1183.000 (capabilities), LLP 1183.007 (lit 3D), LLP 1183.008.020 (soft bodies), LLP 1183.010 (particles and trails), LLP 1187 (direct native GPU backends), LLP 1187.000 (Apple Metal mount), LLP 1187.001 (Vulkan Android surface), LLP 1188 (deterministic rigid-body physics), LLP 1206 (values), LLP 1207 (D9), LLP 1208.000–LLP 1208.008
+**Related:** LLP 1172 (P1, P9, P11, P12, P13, P15, P16), LLP 1177.010 (W1–W9), LLP 1183 (game engine), LLP 1183.000 (capabilities), LLP 1183.007 (lit 3D), LLP 1183.008.020 (soft bodies), LLP 1183.010 (particles and trails), LLP 1187 (direct native GPU backends), LLP 1187.000 (Apple Metal mount), LLP 1187.001 (Vulkan Android surface), LLP 1188 (deterministic rigid-body physics), LLP 1206 (values), LLP 1207 (D9), LLP 1208.000–LLP 1208.009
 
 ## Properties
 
@@ -14,7 +14,7 @@
 | `1208/tier-a-determinism` | Every Tier A simulation capability (buoyancy, fracture/blast impulses, XPBD soft bodies and cloth) produces bit-identical world digests across `arm64`, `x86-64`, and `wasm32` and across save/load/rollback (§1). | `cargo test --manifest-path game/fixtures/spectacle/Cargo.toml` | holds |
 | `1208/compute-free-portability` | Every Showstopper capability executes exclusively over `gpu/device` render passes (vertex/fragment pipelines, storage/uniform buffers, linear HDR targets, and depth reads) so WebGPU, Metal, and Vulkan run one shader path without compute-pass divergence (§3). | `cargo test --manifest-path game/fixtures/spectacle/Cargo.toml` | holds |
 | `1208/forbid-unsafe` | Every new crate introduced under this family enforces `#![forbid(unsafe_code)]` and passes `bun game/scripts/unsafe.mjs` (§2). | `bun game/scripts/unsafe.mjs` | holds |
-| `1208/four-scene-showcase` | `exact-game-spectacle` exercises all four Showstoppers with instant scene switching and builds cleanly for both Web (Wasm + WebGPU) and native iOS (Metal via `apple/world`) (§6). | `cargo test --manifest-path game/fixtures/spectacle/Cargo.toml` | holds |
+| `1208/four-scene-showcase` | `exact-game-spectacle` exercises all four Showstoppers, and a fifth scene drawing on them together (LLP 1208.009), with instant scene switching and builds cleanly for both Web (Wasm + WebGPU) and native iOS (Metal via `apple/world`) (§6). | `cargo test --manifest-path game/fixtures/spectacle/Cargo.toml` | holds |
 
 ## Summary
 
@@ -81,6 +81,7 @@ No feature in LLP 1208 may enter `exact-game-core`, `exact-game-store`, or any d
 - **LLP 1208.006** — *Showstopper II: Stylized physical water with Gerstner waves, depth foam, caustics, and deterministic buoyancy.*
 - **LLP 1208.007** — *Showstopper III: Explosions, pre-fractured rigid-body destruction, 6-way lit smoke, shockwaves, and scorch decals.*
 - **LLP 1208.008** — *Showstopper IV: Deterministic XPBD cloth, ropes, and squishy soft bodies.*
+- **LLP 1208.009** — *Showcase Scene 5: Cliff Citadel, a gothic town on a cliff built from the engine's lit solids, particles and post chain.*
 
 ## 5. Budgets and Performance Bars
 
@@ -93,14 +94,15 @@ No feature in LLP 1208 may enter `exact-game-core`, `exact-game-store`, or any d
 
 All new crates obey W1–W9 (LLP 1177.010): every claimed behaviour has a test and a seeded failure that the test refuses; every source file stays at or under 1,500 formatted lines.
 
-## 6. The Four-Scene Showcase Game (`exact-game-spectacle`)
+## 6. The Five-Scene Showcase Game (`exact-game-spectacle`)
 
 To force real integration and give immediate visual proof on Web and iOS (LLP 1207 D9), `game/fixtures/spectacle` (and its app wrapper `apps/spectacle`) links all four Showstopper crates into one art-directed interactive showcase sharing cascaded shadows, SSAO, `AtmosphericFog`, `Bloom`, and `AgxToneMap` across every scene:
-- **Instant scene switching & unified controls:** Keys `1`–`4`, Prev/Next, and a non-occluding glass HUD (`>92%` viewport canvas, compact iPhone-portrait-safe `[ 1 Dusk ] [ 2 Harbor ] [ 3 Blast ] [ 4 Soft ]` pills, contextual toy buttons, `[ Reset ]`, `[ Hide HUD ]`) switch cleanly in one tick. Drag-to-orbit + tap-to-raycast-interact works identically across Desktop Web and iPhone touch, and every scene opens with an automatic first-2-seconds hero micro-event.
+- **Instant scene switching & unified controls:** Keys `1`–`5`, Prev/Next, and a non-occluding glass HUD (`>92%` viewport canvas, compact iPhone-portrait-safe `[ 1 Dusk ] [ 2 Harbor ] [ 3 Blast ] [ 4 Soft ] [ 5 Citadel ]` tabs, each Liquid Glass on iOS 26 (`backgroundMaterial="glass"`, merged by the row's `glassGroup`, the current scene's glass tinted with its colour; the web draws a blur), contextual toy buttons, `[ Reset ]`, `[ Hide HUD ]`) switch cleanly in one tick. Drag-to-orbit + tap-to-raycast-interact works identically across Desktop Web and iPhone touch, and every scene opens with an automatic first-2-seconds hero micro-event.
 - **Scene 1 — Lantern Dusk Valley (Showstopper I):** Pierced sandstone colonnade, fluted octagonal columns, concave pale travertine alcoves, shallow wet reflecting basin, ribbed paper lanterns, and drifting sky lanterns under a golden-hour 10° sun with volumetric god rays, height fog, Radiance Cascades colored bounce light, and AgX tone mapping (tap to launch lanterns, scrub time of day, toggle GI/rays).
 - **Scene 2 — Storm Harbor (Showstopper II):** Curved timber pier, breakwater jetty, sweeping headland lighthouse, and terraced golden-sand shoal dropping into a cobalt trench under a radial infinite-horizon Gerstner ocean with depth absorption, shoreline foam, caustics, Fresnel reflections, and buoyant crates, banded barrels, bell buoys, and a lantern raft (tap water to drop splashing cargo, switch Calm/Swell/Storm).
 - **Scene 3 — Demolition Yard (Showstopper III):** 3-story fortified stone watchtower, twin flying arch bridge, and hazard-red explosive drums ready to blast apart on tap/click or trigger, unleashing pre-fractured rigid-body rubble, chain-reaction barrel fuses, clustered blast flashes, 6-way lit billowing fireballs & smoke plumes, ember sparks, an expanding shockwave ring, camera trauma shake, and persistent ground scorch decals (tap anywhere to detonate, hero collapse, instant rebuild).
 - **Scene 4 — Wind Pavilion (Showstopper IV):** Tiered stone/timber pagoda pavilion with swallowtail gold-trimmed silk pennants rippling with backlit translucency, swinging XPBD lantern ropes carrying dynamic `Lamp`s, and rounded glossy translucent cyan/amber/coral jelly cushions bouncing and squashing down stepped stone pedestals (tap to pluck cloth or drop jellies, trigger wind gusts).
+- **Scene 5 — Cliff Citadel (LLP 1208.009):** A gothic cathedral town on a cliff plateau at golden hour: a walled town with lit windows, a spur town over an arched bridge, four waterfalls into a misty chasm, forest, snowy far peaks and a cumulus deck, and a burning quarter under rising smoke. The camera flies through the gate toward the cathedral until a pointer takes over (tap roofs to kindle, Kindle, Fly / Free Look).
 
 ## 7. Delivery Sequence
 

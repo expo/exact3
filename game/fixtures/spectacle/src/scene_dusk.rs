@@ -146,7 +146,7 @@ pub fn fog_for(tod_preset: u8, rays_on: bool, ticks: u64) -> AtmosphericFog {
         // 1: Starry Night — deep indigo sky with crisp stars & rich colored lantern GI bounce!
         1 => {
             let mut f = AtmosphericFog::starry_night();
-            f.time_of_day = 0.05 + (ticks as f32) * 0.00025;
+            f.clock[0] = 0.05 + (ticks as f32) * 0.00025;
             f.zenith_fog[3] = 0.008;
             f
         }
