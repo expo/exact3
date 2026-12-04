@@ -1,16 +1,28 @@
-# PaintJob allocates one heap vector per glyph instead of packing glyphs into 4,096-entry
-# flat chunks, so dropping a cancelled long word frees one block per character in one call.
-# Refused at 262,144 characters.
+# PaintJob allocates one heap vector per glyph instead of keeping single glyphs inline
+# and packing overflow glyphs into 4,096-entry flat chunks, so dropping a cancelled long
+# word frees one block per character in one call. Refused at 262,144 characters.
 # run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_cancelled_long_word_releases_its_paint_storage_under_the_bound_at_1_048_576_characters
 # expect: peaked at 262144 characters:
---- a/text/engine/src/lines/paint.rs
-+++ b/text/engine/src/lines/paint.rs
-@@ -8,7 +8,7 @@ use alignment::{Alignment, Attachment, Extent};
- use ends::Ends;
+--- a/text/engine/src/lines/paint/slots.rs
++++ b/text/engine/src/lines/paint/slots.rs
+@@ -2,7 +2,7 @@ use super::alignment::{Attachment, Extent};
+ use exact_layout::{FontId, Glyph, VerticalAlign};
  
- const NO_GLYPH: u32 = u32::MAX;
+ pub(super) const NO_GLYPH: u32 = u32::MAX;
 -const GLYPH_CHUNK_SHIFT: u32 = 12;
 +const GLYPH_CHUNK_SHIFT: u32 = 0;
  const GLYPH_CHUNK_LEN: usize = 1 << GLYPH_CHUNK_SHIFT;
  const GLYPH_CHUNK_MASK: usize = GLYPH_CHUNK_LEN - 1;
  
+@@ -106,9 +106,8 @@ impl Slot {
+     #[inline]
+     pub(super) fn push_glyph(&mut self, overflow: &mut SlotGlyphs, glyph: Glyph) {
+         if self.first_glyph.is_none() {
+             self.first_glyph = Some(glyph);
+-        } else {
+-            overflow.push(&mut self.extra_glyphs, glyph);
+         }
++        overflow.push(&mut self.extra_glyphs, glyph);
+     }
+ 
+     #[inline]

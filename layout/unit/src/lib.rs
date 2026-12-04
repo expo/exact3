@@ -58,7 +58,7 @@ impl LayoutUnit {
             Rounding::Ceil => raw.ceil(),
             Rounding::NearestAway => raw.round(),
         };
-        Ok(narrow(rounded as i128))
+        Ok(narrow_i64(rounded as i64))
     }
     pub fn to_f64(self) -> f64 {
         f64::from(self.0) / f64::from(SCALE)
@@ -93,7 +93,7 @@ impl LayoutSum {
         Self(self.0.saturating_sub(i64::from(v.0)))
     }
     pub fn saturate_to_unit(self) -> LayoutUnit {
-        narrow(i128::from(self.0)).0
+        narrow_i64(self.0).0
     }
 }
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -153,6 +153,14 @@ pub enum UnitDiagnostic {
     NeedsIntrinsicSize,
 }
 
+#[inline]
+fn narrow_i64(v: i64) -> (LayoutUnit, Option<UnitDiagnostic>) {
+    let raw = v.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+    (
+        LayoutUnit(raw as i32),
+        (raw != v).then_some(UnitDiagnostic::Saturated),
+    )
+}
 fn narrow(v: i128) -> (LayoutUnit, Option<UnitDiagnostic>) {
     let raw = v.clamp(i32::MIN.into(), i32::MAX.into());
     (

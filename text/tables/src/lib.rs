@@ -44,16 +44,16 @@ struct Packed {
 
 impl Packed {
     #[inline]
-    fn get(&self, index: usize) -> usize {
+    const fn get(&self, index: usize) -> usize {
         let bit = index * self.bits;
         let byte = bit >> 3;
         let offset = bit & 7;
-        let mut value = u32::from(self.data[byte]);
+        let mut value = self.data[byte] as u32;
         if offset + self.bits > 8 {
-            value |= u32::from(self.data[byte + 1]) << 8;
+            value |= (self.data[byte + 1] as u32) << 8;
         }
         if offset + self.bits > 16 {
-            value |= u32::from(self.data[byte + 2]) << 16;
+            value |= (self.data[byte + 2] as u32) << 16;
         }
         ((value >> offset) & ((1 << self.bits) - 1)) as usize
     }
@@ -72,8 +72,7 @@ struct Trie {
 
 impl Trie {
     #[inline]
-    fn get(&self, ch: char) -> usize {
-        let cp = ch as usize;
+    const fn get_u32(&self, cp: usize) -> usize {
         let block = cp >> self.leaf_shift;
         let page = self.top.get(block >> self.page_shift);
         let page_mask = (1 << self.page_shift) - 1;
@@ -91,6 +90,11 @@ impl Trie {
         self.leaves.get(index)
     }
 
+    #[inline]
+    fn get(&self, ch: char) -> usize {
+        self.get_u32(ch as usize)
+    }
+
     fn bytes(&self) -> usize {
         size_of_val(self.top.data)
             + size_of_val(self.middle.data)
@@ -99,56 +103,135 @@ impl Trie {
     }
 }
 
+const fn ascii_u8(trie: &Trie) -> [u8; 128] {
+    let mut out = [0u8; 128];
+    let mut i = 0;
+    while i < 128 {
+        out[i] = trie.get_u32(i) as u8;
+        i += 1;
+    }
+    out
+}
+
+const fn ascii_u16(trie: &Trie) -> [u16; 128] {
+    let mut out = [0u16; 128];
+    let mut i = 0;
+    while i < 128 {
+        out[i] = trie.get_u32(i) as u16;
+        i += 1;
+    }
+    out
+}
+
+static ASCII_LINE_BREAK: [u8; 128] = ascii_u8(&gen_lb::LINE_BREAK);
+static ASCII_WIDTH: [u8; 128] = ascii_u8(&gen_lb::WIDTH);
+static ASCII_GRAPHEME: [u8; 128] = ascii_u8(&gen_grapheme::GRAPHEME);
+static ASCII_PICTOGRAPHIC: [u8; 128] = ascii_u8(&gen_grapheme::PICTOGRAPHIC);
+static ASCII_BIDI: [u8; 128] = ascii_u8(&gen_bidi::BIDI);
+static ASCII_BIDI_GLYPH: [u16; 128] = ascii_u16(&gen_bidi::BIDI_GLYPH);
+static ASCII_SCRIPT: [u8; 128] = ascii_u8(&gen_script::SCRIPT);
+static ASCII_SCRIPT_EXT: [u16; 128] = ascii_u16(&gen_script::SCRIPT_EXTENSIONS);
+
+#[inline]
+fn grapheme_raw(ch: char) -> usize {
+    let cp = ch as usize;
+    if cp < 128 {
+        ASCII_GRAPHEME[cp] as usize
+    } else {
+        gen_grapheme::GRAPHEME.get(ch)
+    }
+}
+
 /// The UAX #14 line break class before rule LB1 resolution.
+#[inline]
 pub fn line_break_class(ch: char) -> LineBreakClass {
-    gen_lb::LINE_BREAK_VALUES[gen_lb::LINE_BREAK.get(ch)]
+    let cp = ch as usize;
+    let idx = if cp < 128 {
+        ASCII_LINE_BREAK[cp] as usize
+    } else {
+        gen_lb::LINE_BREAK.get(ch)
+    };
+    gen_lb::LINE_BREAK_VALUES[idx]
 }
 
 /// The UCD East Asian Width value.
+#[inline]
 pub fn east_asian_width(ch: char) -> EastAsianWidth {
-    gen_lb::WIDTH_VALUES[gen_lb::WIDTH.get(ch)]
+    let cp = ch as usize;
+    let idx = if cp < 128 {
+        ASCII_WIDTH[cp] as usize
+    } else {
+        gen_lb::WIDTH.get(ch)
+    };
+    gen_lb::WIDTH_VALUES[idx]
 }
 
 /// Whether the UCD marks this code point as Extended_Pictographic.
+#[inline]
 pub fn is_extended_pictographic(ch: char) -> bool {
-    gen_grapheme::PICTOGRAPHIC.get(ch) != 0
+    let cp = ch as usize;
+    if cp < 128 {
+        ASCII_PICTOGRAPHIC[cp] != 0
+    } else {
+        gen_grapheme::PICTOGRAPHIC.get(ch) != 0
+    }
 }
 
 /// Whether the general category is unassigned (Cn).
+#[inline]
 pub fn is_unassigned_cn(ch: char) -> bool {
-    gen_grapheme::GRAPHEME.get(ch) >> 6 == 1
+    grapheme_raw(ch) >> 6 == 1
 }
 
 /// Whether the general category is initial or final punctuation (Pi or Pf).
+#[inline]
 pub fn is_pi_or_pf(ch: char) -> bool {
-    gen_grapheme::GRAPHEME.get(ch) >> 6 == 2
+    grapheme_raw(ch) >> 6 == 2
 }
 
 /// Whether the general category is a nonspacing or spacing mark (Mn or Mc).
+#[inline]
 pub fn is_mn_or_mc(ch: char) -> bool {
-    gen_grapheme::GRAPHEME.get(ch) >> 6 == 3
+    grapheme_raw(ch) >> 6 == 3
 }
 
 /// The UCD Indic Conjunct Break value.
+#[inline]
 pub fn indic_conjunct_break(ch: char) -> IndicConjunctBreak {
-    gen_grapheme::INCB_VALUES[(gen_grapheme::GRAPHEME.get(ch) >> 4) & 0b11]
+    gen_grapheme::INCB_VALUES[(grapheme_raw(ch) >> 4) & 0b11]
 }
 
 /// The UCD bidirectional class.
+#[inline]
 pub fn bidi_class(ch: char) -> BidiClass {
-    gen_bidi::BIDI_VALUES[gen_bidi::BIDI.get(ch)]
+    let cp = ch as usize;
+    let idx = if cp < 128 {
+        ASCII_BIDI[cp] as usize
+    } else {
+        gen_bidi::BIDI.get(ch)
+    };
+    gen_bidi::BIDI_VALUES[idx]
 }
 
+#[inline]
 fn bidi_mapping(ch: char) -> Option<i32> {
-    let index = gen_bidi::BIDI_GLYPH.get(ch).checked_sub(1)?;
+    let cp = ch as usize;
+    let raw = if cp < 128 {
+        ASCII_BIDI_GLYPH[cp] as usize
+    } else {
+        gen_bidi::BIDI_GLYPH.get(ch)
+    };
+    let index = raw.checked_sub(1)?;
     Some(gen_bidi::GLYPH_DELTAS[index])
 }
 
+#[inline]
 fn mapped_glyph(ch: char, entry: i32) -> char {
     char::from_u32((ch as i32 + (entry >> 2)) as u32).expect("UCD mirroring glyph is a scalar")
 }
 
 /// The partner and type of a UAX #9 paired bracket.
+#[inline]
 pub fn bidi_bracket(ch: char) -> Option<(char, BidiBracketType)> {
     let entry = bidi_mapping(ch)?;
     let kind = match entry & 0b11 {
@@ -160,25 +243,44 @@ pub fn bidi_bracket(ch: char) -> Option<(char, BidiBracketType)> {
 }
 
 /// The character used as this code point's bidirectional mirroring glyph.
+#[inline]
 pub fn bidi_mirroring_glyph(ch: char) -> Option<char> {
     Some(mapped_glyph(ch, bidi_mapping(ch)?))
 }
 
 /// The UCD Grapheme Cluster Break value.
+#[inline]
 pub fn grapheme_break_class(ch: char) -> GraphemeBreakClass {
-    gen_grapheme::GRAPHEME_VALUES[gen_grapheme::GRAPHEME.get(ch) & 0b1111]
+    gen_grapheme::GRAPHEME_VALUES[grapheme_raw(ch) & 0b1111]
 }
 
 /// The UCD Script value.
+#[inline]
 pub fn script(ch: char) -> Script {
-    gen_script::SCRIPT_VALUES[gen_script::SCRIPT.get(ch)]
+    let cp = ch as usize;
+    let idx = if cp < 128 {
+        ASCII_SCRIPT[cp] as usize
+    } else {
+        gen_script::SCRIPT.get(ch)
+    };
+    gen_script::SCRIPT_VALUES[idx]
 }
 
 /// Script_Extensions, including the implicit singleton for a Script value.
+#[inline]
 pub fn script_extensions(ch: char) -> &'static [Script] {
-    let index = gen_script::SCRIPT_EXTENSIONS.get(ch);
+    let cp = ch as usize;
+    let index = if cp < 128 {
+        ASCII_SCRIPT_EXT[cp] as usize
+    } else {
+        gen_script::SCRIPT_EXTENSIONS.get(ch)
+    };
     if index == 0 {
-        let script = gen_script::SCRIPT.get(ch);
+        let script = if cp < 128 {
+            ASCII_SCRIPT[cp] as usize
+        } else {
+            gen_script::SCRIPT.get(ch)
+        };
         return &gen_script::SCRIPT_VALUES[script..=script];
     }
     let start = usize::from(gen_script::SCRIPT_EXT_OFFSETS[index - 1]);
@@ -279,6 +381,39 @@ mod tests {
         );
         assert_eq!(script_extensions('a'), [Script::Latin]);
         assert_eq!(script_extensions('\u{0378}'), [Script::Unknown]);
+    }
+
+    #[test]
+    fn ascii_tables_match_tries_for_every_code_point() {
+        for cp in 0u8..128 {
+            let ch = cp as char;
+            assert_eq!(
+                ASCII_LINE_BREAK[cp as usize] as usize,
+                gen_lb::LINE_BREAK.get(ch)
+            );
+            assert_eq!(ASCII_WIDTH[cp as usize] as usize, gen_lb::WIDTH.get(ch));
+            assert_eq!(
+                ASCII_GRAPHEME[cp as usize] as usize,
+                gen_grapheme::GRAPHEME.get(ch)
+            );
+            assert_eq!(
+                ASCII_PICTOGRAPHIC[cp as usize] as usize,
+                gen_grapheme::PICTOGRAPHIC.get(ch)
+            );
+            assert_eq!(ASCII_BIDI[cp as usize] as usize, gen_bidi::BIDI.get(ch));
+            assert_eq!(
+                ASCII_BIDI_GLYPH[cp as usize] as usize,
+                gen_bidi::BIDI_GLYPH.get(ch)
+            );
+            assert_eq!(
+                ASCII_SCRIPT[cp as usize] as usize,
+                gen_script::SCRIPT.get(ch)
+            );
+            assert_eq!(
+                ASCII_SCRIPT_EXT[cp as usize] as usize,
+                gen_script::SCRIPT_EXTENSIONS.get(ch)
+            );
+        }
     }
 
     #[test]

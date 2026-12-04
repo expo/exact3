@@ -13,7 +13,7 @@ const CAPACITY: usize = 256;
 /// at most `CAPACITY` entries whatever its keys, so no choice of keys makes a search
 /// longer than 256 comparisons, and a seed would only decide at which reply a table
 /// is rebuilt: a call's instructions are then its inputs' and no run's own.
-type Unseeded = std::hash::BuildHasherDefault<std::collections::hash_map::DefaultHasher>;
+type Unseeded = std::hash::BuildHasherDefault<crate::lines::FastHasher>;
 
 #[derive(Default)]
 pub(crate) struct ShapeTables {

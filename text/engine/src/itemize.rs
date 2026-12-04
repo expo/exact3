@@ -95,17 +95,45 @@ impl Open {
 async fn scripts(flow: &Flow, work: &mut crate::work::Work) -> (Vec<Script>, usize) {
     let mut out = crate::work::filled(work, Script::Common, flow.cells.len()).await;
     let mut open = Open::default();
-    let mut choices: Vec<Script> = vec![];
+    let mut choices: Vec<Script> = Vec::new();
+    let mut allowed: Vec<Script> = Vec::new();
+    let mut joint: Vec<Script> = Vec::new();
     let mut start = 0;
     let mut committed = 0;
     for (i, c) in flow.cells.iter().enumerate() {
         charge!(work);
-        let mut allowed = script_extensions(c.ch)
-            .iter()
-            .copied()
-            .filter(|s| specific(*s))
-            .collect::<Vec<_>>();
-        if let Some((partner, kind)) = bidi_bracket(c.ch) {
+        let exts = script_extensions(c.ch);
+        let bracket = bidi_bracket(c.ch);
+        if exts.len() == 1 && bracket.is_none() {
+            let s = exts[0];
+            if !specific(s) {
+                continue;
+            }
+            if choices.is_empty() {
+                choices.push(s);
+            } else if choices.len() == 1 && choices[0] == s {
+                // Unchanged single-script run.
+            } else if choices.contains(&s) {
+                choices.clear();
+                choices.push(s);
+            } else {
+                out[start..i].fill(choices[0]);
+                start = i;
+                choices.clear();
+                choices.push(s);
+            }
+            if specific(script(c.ch)) {
+                committed = flow.byte(i + 1);
+            }
+            continue;
+        }
+        allowed.clear();
+        for &s in exts {
+            if specific(s) {
+                allowed.push(s);
+            }
+        }
+        if let Some((partner, kind)) = bracket {
             match kind {
                 BidiBracketType::Open => open.push(partner, i),
                 BidiBracketType::Close => {
@@ -118,7 +146,8 @@ async fn scripts(flow: &Flow, work: &mut crate::work::Work) -> (Vec<Script>, usi
                             open.pop();
                         }
                         if k < start && specific(out[k]) {
-                            allowed = vec![out[k]]
+                            allowed.clear();
+                            allowed.push(out[k]);
                         }
                     }
                 }
@@ -128,19 +157,20 @@ async fn scripts(flow: &Flow, work: &mut crate::work::Work) -> (Vec<Script>, usi
             continue;
         }
         if choices.is_empty() {
-            choices = allowed
+            std::mem::swap(&mut choices, &mut allowed);
         } else {
-            let joint: Vec<_> = choices
-                .iter()
-                .copied()
-                .filter(|s| allowed.contains(s))
-                .collect();
+            joint.clear();
+            for &s in &choices {
+                if allowed.contains(&s) {
+                    joint.push(s);
+                }
+            }
             if joint.is_empty() {
                 out[start..i].fill(choices[0]);
                 start = i;
-                choices = allowed
+                std::mem::swap(&mut choices, &mut allowed);
             } else {
-                choices = joint
+                std::mem::swap(&mut choices, &mut joint);
             }
         }
         if specific(script(c.ch)) {

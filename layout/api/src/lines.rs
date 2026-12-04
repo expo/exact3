@@ -80,10 +80,18 @@ impl PartialEq for LineGlyph {
 }
 impl Eq for LineGlyph {}
 impl Hash for LineGlyph {
+    #[inline]
     fn hash<H: Hasher>(&self, hasher: &mut H) {
-        self.words().hash(hasher);
-        self.source.hash(hasher);
-        self.position.hash(hasher);
+        let w = self.words();
+        hasher.write_u64(u64::from(w[0]) | (u64::from(w[1]) << 32));
+        hasher.write_u64(u64::from(w[2]) | (u64::from(w[3]) << 32));
+        hasher.write_u64(u64::from(w[4]) | (u64::from(w[5]) << 32));
+        hasher.write_usize(self.source.start);
+        hasher.write_usize(self.source.end);
+        hasher.write_u64(
+            u64::from(self.position.x.raw() as u32)
+                | (u64::from(self.position.y.raw() as u32) << 32),
+        );
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -93,6 +101,68 @@ pub struct LineAtomic {
     pub bounds: LayoutRect,
 }
 
+/// Fast deterministic 64-bit multiply-rotate hasher for bounded internal tables and line
+/// interning where exact equality is checked on every bucket hit.
+#[derive(Clone, Default)]
+pub(crate) struct FastHasher(u64);
+impl FastHasher {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    #[inline]
+    fn mix(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::K);
+    }
+}
+impl Hasher for FastHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        while bytes.len() >= 8 {
+            let (head, tail) = bytes.split_at(8);
+            self.mix(u64::from_ne_bytes(head.try_into().unwrap()));
+            bytes = tail;
+        }
+        if bytes.len() >= 4 {
+            let (head, tail) = bytes.split_at(4);
+            self.mix(u64::from(u32::from_ne_bytes(head.try_into().unwrap())));
+            bytes = tail;
+        }
+        for &b in bytes {
+            self.mix(u64::from(b));
+        }
+    }
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.mix(u64::from(i));
+    }
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.mix(u64::from(i));
+    }
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.mix(u64::from(i));
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.mix(i);
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.mix(i as u64);
+    }
+    #[inline]
+    fn write_i32(&mut self, i: i32) {
+        self.mix(i as u32 as u64);
+    }
+    #[inline]
+    fn write_i64(&mut self, i: i64) {
+        self.mix(i as u64);
+    }
+}
+
 /// The hash a block's lines are interned under: each record's glyphs, then
 /// its other fields, record by record, then their number. A producer adds
 /// a line's glyphs as it writes them and the rest once the line is
@@ -100,7 +170,7 @@ pub struct LineAtomic {
 /// record whole, and publishing a block hashes only what its last calls left.
 #[derive(Clone, Default)]
 pub struct LinesHash {
-    hasher: std::collections::hash_map::DefaultHasher,
+    hasher: FastHasher,
     lines: usize,
     /// The glyphs of the next record already added.
     glyphs: usize,
@@ -291,6 +361,28 @@ impl LineIntern {
             let range_end = glyph_end + text_ranges.len();
             let last = range_end + atomics.len();
             let i = self.field;
+            if i >= 1 && i <= glyph_end {
+                let start = i - 1;
+                let avail = glyph_end - start;
+                let take = avail.min(*left);
+                let mut matched = 0;
+                while matched < take {
+                    if glyphs[start + matched] != b.glyphs[start + matched] {
+                        *left -= matched + 1;
+                        return Some(false);
+                    }
+                    matched += 1;
+                }
+                *left -= take;
+                let next_i = i + take - 1;
+                if next_i == last {
+                    self.line += 1;
+                    self.field = 0;
+                } else {
+                    self.field = next_i + 1;
+                }
+                continue;
+            }
             let same = if i == 0 {
                 bytes == &b.bytes
                     && source == &b.source
@@ -304,8 +396,6 @@ impl LineIntern {
                     && glyphs.len() == b.glyphs.len()
                     && text_ranges.len() == b.text_ranges.len()
                     && atomics.len() == b.atomics.len()
-            } else if i <= glyph_end {
-                glyphs[i - 1] == b.glyphs[i - 1]
             } else if i <= range_end {
                 let idx = i - glyph_end - 1;
                 text_ranges[idx] == b.text_ranges[idx]

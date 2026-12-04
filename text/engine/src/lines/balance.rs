@@ -116,6 +116,7 @@ impl BalancedLines {
                 )
             });
             let paint = &mut self.paint;
+            let caps = shaper.capabilities();
             let chosen = search.poll(budget, &mut |i, j, budget| {
                 if forced[i] != forced[j - 1] {
                     return Poll::Ready(f64::INFINITY);
@@ -125,13 +126,19 @@ impl BalancedLines {
                 } else {
                     0.
                 };
+                let start = if i == 0 {
+                    0
+                } else {
+                    p.flow.index(candidates[i - 1].byte)
+                };
+                let b = candidates[j - 1];
+                if paint.is_none() {
+                    if let Some(used) = fast_measure(p, caps, start, b) {
+                        return Poll::Ready(indent + used);
+                    }
+                }
                 let job = paint.get_or_insert_with(|| {
-                    let start = if i == 0 {
-                        0
-                    } else {
-                        p.flow.index(candidates[i - 1].byte)
-                    };
-                    PaintJob::new(p, start, candidates[j - 1], LayoutUnit::ZERO, indent, 0.)
+                    PaintJob::new(p, start, b, LayoutUnit::ZERO, indent, 0.)
                 });
                 let Poll::Ready((_, used)) = job.poll(p, shaper, budget) else {
                     return Poll::Pending;
@@ -195,4 +202,64 @@ impl Prepared {
             }
         }
     }
+}
+
+/// Exact O(1) candidate-line width when no tabs, hyphens, edges, paint positions, or
+/// boundary reshapes can alter the cached prefix sum.
+fn fast_measure(p: &Prepared, caps: ShaperCapabilities, start: usize, b: CssBreak) -> Option<f64> {
+    if !p.tabs.is_empty()
+        || !p.spaced_hyphens.is_empty()
+        || p.flow.has_paint_positions
+        || !p.itemization.edges.is_empty()
+    {
+        return None;
+    }
+    let end = p.flow.index(b.byte);
+    let first = p.trim_start[start].min(end);
+    let fit_end = p.trim_end[end].max(first);
+    if b.byte < p.flow.text.len() && end > start && p.flow.cells[end - 1].ch == '\u{ad}' {
+        return None;
+    }
+    if first == fit_end {
+        return Some(0.);
+    }
+    if end - fit_end > 4 {
+        return None;
+    }
+    let mut ink_end = end;
+    while ink_end > fit_end {
+        let c = &p.flow.cells[ink_end - 1];
+        if c.kind == ItemKind::ForcedBreak
+            || whitespace::phase_two(p.styles[c.style].white_space) != whitespace::Trailing::Hang
+        {
+            ink_end -= 1;
+        } else {
+            break;
+        }
+    }
+    let first_byte = p.flow.byte(first);
+    let last_byte = p.flow.byte(ink_end);
+    if first_byte < last_byte {
+        let r0 = p.runs.partition_point(|r| r.run.bytes.end <= first_byte);
+        let run0 = p.runs.get(r0)?;
+        if first_byte > run0.run.bytes.start
+            && (shaping::joining_run(&run0.run)
+                || !(caps.unsafe_to_break && caps.unsafe_to_concat && run0.safe_at(first_byte)))
+        {
+            return None;
+        }
+        let r1 = if last_byte <= run0.run.bytes.end {
+            r0
+        } else {
+            p.runs.partition_point(|r| r.run.bytes.end < last_byte)
+        };
+        let run1 = p.runs.get(r1)?;
+        if last_byte < run1.run.bytes.end
+            && (shaping::joining_run(&run1.run)
+                || !(caps.unsafe_to_break && caps.unsafe_to_concat && run1.safe_at(last_byte)))
+        {
+            return None;
+        }
+    }
+    Some(p.prefix[fit_end] - p.prefix[first])
 }

@@ -89,6 +89,7 @@ pub struct BreakState {
     ri_odd: bool,
 }
 impl BreakState {
+    #[inline]
     fn push(&mut self, t: Token) {
         let c = t.class;
         if c != SP {
@@ -104,9 +105,13 @@ impl BreakState {
         self.before = self.last;
         self.last = Some(t);
     }
+    #[inline]
     fn allows(self, right: Token, next: Option<Token>, after_next: Option<Token>) -> bool {
         let Some(left) = self.last else { return false };
         let (a, b) = (left.class, right.class);
+        if a == AL && b == AL {
+            return false;
+        }
         let prev = self.before.map(|t| t.class);
         let n = next.map(|t| t.class);
         if a == CR && b == LF {

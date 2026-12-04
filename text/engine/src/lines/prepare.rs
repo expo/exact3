@@ -161,8 +161,10 @@ impl Prepared {
         let mut parts = Vec::new();
         for (i, ch) in flow.text.char_indices() {
             charge!(work);
-            if crate::linebreak::mandatory(line_break_class(ch))
-                || exact_text_tables::bidi_class(ch) == exact_text_tables::BidiClass::B
+            let code = ch as u32;
+            if (code < 0x20 || code >= 0x80)
+                && (crate::linebreak::mandatory(line_break_class(ch))
+                    || exact_text_tables::bidi_class(ch) == exact_text_tables::BidiClass::B)
             {
                 parts.push(i + ch.len_utf8());
             }
@@ -429,13 +431,15 @@ impl Prepared {
         } else {
             (started(0., cells), started(0., cells))
         };
+        let has_edges = !itemization.edges.is_empty();
         let mut trim_end = started(0, cells);
         let mut trim_start = crate::work::filled(work, 0, cells + 1).await;
         for (i, c) in flow.cells.iter().enumerate() {
             charge!(work);
+            let style = &styles[c.style];
             if c.kind == ItemKind::SoftHyphen
                 && settings.applies(PlaceRule::HyphenBeforeSpace)
-                && whitespace::wraps(styles[c.style].white_space)
+                && whitespace::wraps(style.white_space)
             {
                 if let Some((end, following)) = hyphen::following(&flow, styles, &merged.levels, i)
                 {
@@ -446,7 +450,7 @@ impl Prepared {
                             shaper,
                             &flow.text,
                             run,
-                            &styles[c.style],
+                            style,
                             c.byte..flow.byte(i + 1),
                             shaping::Edges {
                                 hyphen: true,
@@ -467,28 +471,27 @@ impl Prepared {
                     });
                 }
             }
-            advances[i] += edge_width[i].0 + edge_width[i].1;
-            if let Some(&previous) = edge_prefix.last() {
-                edge_prefix.push(previous + edge_width[i].0 + edge_width[i].1);
-                // At a soft wrap, the edges on a collapsible space the line
-                // removes take no part in its fit: a box closed after such a
-                // space may overflow (the pinned browser's closing-edge
-                // controls). At a forced break or the paragraph's end they do.
-                let removed = c.ch == ' '
-                    && whitespace::phase_two(styles[c.style].white_space)
-                        == whitespace::Trailing::Remove;
-                let previous = removed_edge_prefix.last().copied().unwrap_or_default();
-                removed_edge_prefix.push(
-                    previous
-                        + if removed {
-                            edge_width[i].0 + edge_width[i].1
-                        } else {
-                            0.
-                        },
-                );
-            }
+            let ew = if has_edges {
+                let ew = edge_width[i];
+                let sum = ew.0 + ew.1;
+                advances[i] += sum;
+                if let Some(&previous) = edge_prefix.last() {
+                    edge_prefix.push(previous + sum);
+                    // At a soft wrap, the edges on a collapsible space the line
+                    // removes take no part in its fit: a box closed after such a
+                    // space may overflow (the pinned browser's closing-edge
+                    // controls). At a forced break or the paragraph's end they do.
+                    let removed = c.ch == ' '
+                        && whitespace::phase_two(style.white_space) == whitespace::Trailing::Remove;
+                    let previous = removed_edge_prefix.last().copied().unwrap_or_default();
+                    removed_edge_prefix.push(previous + if removed { sum } else { 0. });
+                }
+                ew
+            } else {
+                (0., 0.)
+            };
             if matches!(c.kind, ItemKind::Text) {
-                if styles[c.style].white_space == WhiteSpace::BreakSpaces {
+                if style.white_space == WhiteSpace::BreakSpaces {
                     match break_space_items.last_mut() {
                         Some(run)
                             if run.end == i
@@ -501,9 +504,11 @@ impl Prepared {
                         _ => break_space_items.push(i..i + 1),
                     }
                 }
-                advances[i] += styles[c.style].letter_spacing.to_f64();
-                if c.ch == ' ' {
-                    advances[i] += styles[c.style].word_spacing.to_f64()
+                if style.letter_spacing != LayoutUnit::ZERO {
+                    advances[i] += style.letter_spacing.to_f64();
+                }
+                if c.ch == ' ' && style.word_spacing != LayoutUnit::ZERO {
+                    advances[i] += style.word_spacing.to_f64();
                 }
             }
             // A forced ending in the same text item terminates that item.
@@ -518,7 +523,7 @@ impl Prepared {
                 }
             }
             prefix.push(prefix[i] + advances[i]);
-            let trailing = whitespace::phase_two(styles[c.style].white_space);
+            let trailing = whitespace::phase_two(style.white_space);
             let space = matches!(c.ch, ' ' | '\t');
             // A preserved space hangs even when it carries a box's edge; the
             // edge is still measured after it (CSS Text 3 §4.1.3).
@@ -532,18 +537,19 @@ impl Prepared {
                 }
                 _ => false,
             } || (space && trailing != whitespace::Trailing::Keep)
-                || (edge_width[i] == (0., 0.) && c.kind == ItemKind::ForcedBreak);
+                || (ew == (0., 0.) && c.kind == ItemKind::ForcedBreak);
             trim_end.push(if trim { trim_end[i] } else { i + 1 });
         }
         trim_start[flow.cells.len()] = flow.cells.len();
         // A line's leading collapsible spaces are removed past any
         // out-of-flow place before or among them: the place is no content
         // of the line, and its own style is not read.
+        let leading_trim = settings.applies(PlaceRule::LeadingTrim);
         for (i, c) in flow.cells.iter().enumerate().rev() {
             charge!(work);
             let space = c.ch == ' ' && whitespace::collapses(styles[c.style].white_space);
-            let place = c.kind.place() && settings.applies(PlaceRule::LeadingTrim);
-            trim_start[i] = if (space || place) && edge_width[i] == (0., 0.) {
+            let place = leading_trim && c.kind.place();
+            trim_start[i] = if (space || place) && (!has_edges || edge_width[i] == (0., 0.)) {
                 trim_start[i + 1]
             } else {
                 i

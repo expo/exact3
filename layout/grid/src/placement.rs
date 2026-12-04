@@ -298,14 +298,31 @@ impl Placement {
             }
             Phase::Mark(mut candidate) => {
                 let item = &mut self.items[self.queue[self.group][self.index]];
+                let mut cached: Option<([i64; 2], u64)> = None;
+                let mut finished = false;
                 for _ in 0..CELLS_PER_CHARGE {
                     let (key, bit) = occupancy_location(candidate.cell);
-                    *self.occupied.entry(key).or_default() |= bit;
+                    match &mut cached {
+                        Some((k, bits)) if *k == key => *bits |= bit,
+                        other => {
+                            if let Some((prev_key, prev_bits)) = other.take() {
+                                *self.occupied.entry(prev_key).or_default() |= prev_bits;
+                            }
+                            *other = Some((key, bit));
+                        }
+                    }
                     if candidate.advance(item.span) {
                         item.start = candidate.start;
-                        self.phase = Phase::Placed;
-                        return Ok(false);
+                        finished = true;
+                        break;
                     }
+                }
+                if let Some((key, bits)) = cached {
+                    *self.occupied.entry(key).or_default() |= bits;
+                }
+                if finished {
+                    self.phase = Phase::Placed;
+                    return Ok(false);
                 }
                 self.phase = Phase::Mark(candidate);
             }
@@ -366,6 +383,54 @@ impl Placement {
     fn probe(&self, mut candidate: Candidate, item: Item) -> Result<Phase, LayoutRefusal> {
         let minor = self.minor;
         let major = 1 - minor;
+        let mut cached: Option<([i64; 2], u64)> = None;
+        if item.span == [1, 1] && minor == 0 && !(self.group == 2 && item.definite[0].is_some()) {
+            let mut col = candidate.start[0];
+            let mut row = candidate.start[1];
+            let first_col = self.first[0];
+            let end_col = self.end[0];
+            let first_row = self.first[1];
+            let end_row = self.end[1];
+            let mut budget = CELLS_PER_CHARGE;
+            while budget > 0 {
+                if self.group == 2 && col + 1 > end_col {
+                    row += 1;
+                    col = first_col;
+                }
+                if col < first_col || col + 1 > end_col {
+                    extent_after(first_col, end_col, col, 1)?;
+                }
+                if row < first_row || row + 1 > end_row {
+                    extent_after(first_row, end_row, row, 1)?;
+                }
+                let word = col.div_euclid(64);
+                let bit_idx = col.rem_euclid(64) as u32;
+                let key = [row, word];
+                let bits = match cached {
+                    Some((k, b)) if k == key => b,
+                    _ => {
+                        let b = self.occupied.get(&key).copied().unwrap_or(0);
+                        cached = Some((key, b));
+                        b
+                    }
+                };
+                let shifted = bits >> bit_idx;
+                if shifted & 1 == 0 {
+                    return Ok(Phase::Mark(Candidate::new([col, row])));
+                }
+                let ones = shifted.trailing_ones() as i64;
+                let to_word_end = 64 - i64::from(bit_idx);
+                let mut skip = ones.min(to_word_end).min(budget as i64);
+                if self.group == 2 {
+                    skip = skip.min(end_col - col);
+                } else if col < first_col || col + skip > end_col {
+                    skip = 1;
+                }
+                col += skip;
+                budget -= skip as usize;
+            }
+            return Ok(Phase::Probe(Candidate::new([col, row])));
+        }
         for _ in 0..CELLS_PER_CHARGE {
             if self.group == 2 && candidate.start[minor] + item.span[minor] > self.end[minor] {
                 candidate.start[major] += 1;
@@ -374,16 +439,28 @@ impl Placement {
             }
             if candidate.cell == candidate.start {
                 for axis in 0..2 {
-                    extent_after(
-                        self.first[axis],
-                        self.end[axis],
-                        candidate.start[axis],
-                        item.span[axis],
-                    )?;
+                    if candidate.start[axis] < self.first[axis]
+                        || candidate.start[axis] + item.span[axis] > self.end[axis]
+                    {
+                        extent_after(
+                            self.first[axis],
+                            self.end[axis],
+                            candidate.start[axis],
+                            item.span[axis],
+                        )?;
+                    }
                 }
             }
             let (key, bit) = occupancy_location(candidate.cell);
-            if self.occupied.get(&key).is_some_and(|bits| bits & bit != 0) {
+            let bits = match cached {
+                Some((k, b)) if k == key => b,
+                _ => {
+                    let b = self.occupied.get(&key).copied().unwrap_or(0);
+                    cached = Some((key, b));
+                    b
+                }
+            };
+            if bits & bit != 0 {
                 if self.group == 2 && item.definite[minor].is_some() {
                     candidate.start[major] += 1;
                 } else {

@@ -166,6 +166,97 @@ impl VisualOrder {
         self
     }
 
+    /// Advances up to `max_steps` steps, batching `Reset` and `Gather` loops.
+    /// Returns `(steps_taken, done)`.
+    pub(crate) fn step_batch(&mut self, paragraph: &Paragraph, max_steps: usize) -> (usize, bool) {
+        use VisualPhase::*;
+        let mut taken = 0;
+        while taken < max_steps {
+            match self.phase {
+                Reset if self.cursor > 0 => {
+                    let levels = &mut self.result.levels;
+                    let avail = self.cursor.min(max_steps - taken);
+                    let mut fast = 0;
+                    while fast < avail {
+                        let i = self.range.start + self.cursor - 1;
+                        let mut level = paragraph.levels[i];
+                        if let Some((_, resolved)) = self.hyphen.filter(|&(cell, _)| cell == i) {
+                            level = Some(resolved);
+                        }
+                        if level.is_none() {
+                            break;
+                        }
+                        let c = paragraph.original[i];
+                        if matches!(c, B | S) {
+                            self.reset = true;
+                            level = Some(self.base);
+                        } else if matches!(c, WS | FSI | RLI | LRI | PDI) {
+                            if self.reset && !(c == WS && self.keep_spaces) {
+                                level = Some(self.base);
+                            }
+                        } else if i < self.places {
+                            self.reset = false;
+                        }
+                        self.cursor -= 1;
+                        levels.push(level);
+                        fast += 1;
+                    }
+                    if fast > 0 {
+                        taken += fast;
+                        continue;
+                    }
+                    taken += 1;
+                    if self.step(paragraph) {
+                        return (taken, true);
+                    }
+                }
+                Reset => {
+                    self.phase = Gather;
+                    taken += 1;
+                }
+                Gather if self.cursor < self.range.len() => {
+                    let levels = &mut self.result.levels;
+                    let order = &mut self.result.order;
+                    let avail = (self.range.len() - self.cursor).min(max_steps - taken);
+                    let levels_len = levels.len();
+                    for _ in 0..avail {
+                        let i = self.cursor;
+                        let j = levels_len - 1 - i;
+                        if i < j {
+                            levels.swap(i, j);
+                        }
+                        if let Some(level) = levels[i] {
+                            order.push(self.range.start + i);
+                            if level > self.level {
+                                self.level = level;
+                            }
+                            if level & 1 == 1 && level < self.lowest_odd {
+                                self.lowest_odd = level;
+                            }
+                        }
+                        self.cursor += 1;
+                    }
+                    taken += avail;
+                }
+                Gather => {
+                    taken += 1;
+                    if self.level < self.lowest_odd {
+                        return (taken, true);
+                    }
+                    self.phase = FindRun;
+                    self.cursor = 0;
+                }
+                _ => {
+                    taken += 1;
+                    if self.step(paragraph) {
+                        return (taken, true);
+                    }
+                }
+            }
+        }
+        (taken, false)
+    }
+
     /// Advances by one level visit or one exchange in visual order.
     pub(crate) fn step(&mut self, paragraph: &Paragraph) -> bool {
         use VisualPhase::*;
@@ -327,15 +418,49 @@ pub(crate) async fn resolve_steps(
     let restart = seed.map(|c| c.strong);
     let mut chars = Vec::with_capacity(text.len());
     let mut original = Vec::with_capacity(text.len());
+    let fast_eligible = requested.unwrap_or(0) == 0 && restart.is_none();
+    let keep_fast_cp = fast_eligible && requested.is_some();
+    let mut simple = fast_eligible;
+    let mut fast_cp = Vec::with_capacity(if keep_fast_cp { text.len() } else { 0 });
+    let mut fast_byte = 0;
     for ch in text.chars() {
         charge!(work);
+        let c = bidi_class(ch);
         chars.push(ch);
-        original.push(bidi_class(ch));
+        original.push(c);
+        if simple {
+            if matches!(c, L | WS | ON) && bidi_bracket(ch).is_none() {
+                fast_byte += ch.len_utf8();
+                if keep_fast_cp && c == L {
+                    fast_cp.push(Checkpoint {
+                        byte: fast_byte,
+                        base: 0,
+                        strong: L,
+                        level: 0,
+                        resolved: L,
+                    });
+                }
+            } else {
+                simple = false;
+                fast_cp = Vec::new();
+            }
+        }
+    }
+    let n = chars.len();
+    if simple {
+        let levels = crate::work::filled(work, Some(0), n).await;
+        let classes = crate::work::filled(work, L, n).await;
+        return Paragraph {
+            base: 0,
+            levels,
+            classes,
+            original,
+            checkpoints: fast_cp,
+        };
     }
     // A table as long as the paragraph takes its room once and is filled or copied a
     // bounded part a charge (`work::filled`, `work::copied`), so no poll grows with it.
     let mut types = crate::work::copied(work, &original).await;
-    let n = chars.len();
     let mut mate = crate::work::filled(work, None, n).await;
     let mut inner: Vec<usize> = vec![];
     let mut fsi = crate::work::filled(work, None, n).await;

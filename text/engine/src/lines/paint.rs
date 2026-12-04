@@ -3,104 +3,13 @@ use super::*;
 use crate::shaping::{Edges, IsolatedShape, LineSource};
 use std::ops::Range;
 mod alignment;
+mod emit;
 mod ends;
-use alignment::{Alignment, Attachment, Extent};
+mod slots;
+use alignment::{Alignment, Extent};
+use emit::is_placed_text_range;
 use ends::Ends;
-
-const NO_GLYPH: u32 = u32::MAX;
-const GLYPH_CHUNK_SHIFT: u32 = 12;
-const GLYPH_CHUNK_LEN: usize = 1 << GLYPH_CHUNK_SHIFT;
-const GLYPH_CHUNK_MASK: usize = GLYPH_CHUNK_LEN - 1;
-
-#[derive(Clone, Copy)]
-struct SlotGlyphList {
-    head: u32,
-    tail: u32,
-}
-impl Default for SlotGlyphList {
-    fn default() -> Self {
-        Self {
-            head: NO_GLYPH,
-            tail: NO_GLYPH,
-        }
-    }
-}
-impl SlotGlyphList {
-    #[inline]
-    fn is_empty(self) -> bool {
-        self.head == NO_GLYPH
-    }
-    #[inline]
-    fn clear(&mut self) {
-        self.head = NO_GLYPH;
-        self.tail = NO_GLYPH;
-    }
-}
-
-#[derive(Default)]
-struct SlotGlyphs {
-    chunks: Vec<Vec<(Glyph, u32)>>,
-}
-impl SlotGlyphs {
-    #[inline]
-    fn push(&mut self, list: &mut SlotGlyphList, glyph: Glyph) {
-        let id = match self.chunks.last_mut() {
-            Some(chunk) if chunk.len() < GLYPH_CHUNK_LEN => {
-                let slot = chunk.len();
-                chunk.push((glyph, NO_GLYPH));
-                (((self.chunks.len() - 1) << GLYPH_CHUNK_SHIFT) | slot) as u32
-            }
-            None => {
-                let mut first = Vec::with_capacity(64);
-                first.push((glyph, NO_GLYPH));
-                self.chunks.push(first);
-                0
-            }
-            Some(_) => {
-                let mut chunk = Vec::with_capacity(GLYPH_CHUNK_LEN);
-                chunk.push((glyph, NO_GLYPH));
-                self.chunks.push(chunk);
-                ((self.chunks.len() - 1) << GLYPH_CHUNK_SHIFT) as u32
-            }
-        };
-        if list.head == NO_GLYPH {
-            list.head = id;
-        } else {
-            let tail = list.tail;
-            self.chunks[(tail >> GLYPH_CHUNK_SHIFT) as usize][(tail as usize) & GLYPH_CHUNK_MASK]
-                .1 = id;
-        }
-        list.tail = id;
-    }
-    #[inline]
-    fn get(&self, id: u32) -> &(Glyph, u32) {
-        &self.chunks[(id >> GLYPH_CHUNK_SHIFT) as usize][(id as usize) & GLYPH_CHUNK_MASK]
-    }
-    #[inline]
-    fn len(&self) -> usize {
-        self.chunks.last().map_or(0, |last| {
-            (self.chunks.len() - 1) * GLYPH_CHUNK_LEN + last.len()
-        })
-    }
-}
-
-#[derive(Default, Clone)]
-struct Slot {
-    /// First cell contributed by this text object on the line.
-    text_item: usize,
-    advance: f64,
-    visual_edges: [f64; 2],
-    opening_box: Option<usize>,
-    glyphs: SlotGlyphList,
-    font: FontId,
-    source_end: usize,
-    extent: Extent,
-    line_height: f64,
-    align: VerticalAlign,
-    attachment: Attachment,
-    measured: bool,
-    fits_line: bool,
-}
+use slots::{Slot, SlotGlyphs, NO_GLYPH};
 fn extents(m: FontMetrics, s: &TextStyle) -> Extent {
     let leading = s.used_line_height().map_or(f64::from(m.line_gap), |h| {
         h.to_f64() - f64::from(m.ascent + m.descent)
@@ -117,12 +26,12 @@ enum Phase {
     Trim,
     Slots,
     Run,
-    Shape(IsolatedShape),
+    Shape(Box<IsolatedShape>),
     Glyphs(Glyphs, usize),
     Metrics,
     Align,
     Width,
-    Visual(bidi::VisualOrder),
+    Visual(Box<bidi::VisualOrder>),
     Observe,
     ObserveBox {
         cell: usize,
@@ -149,6 +58,7 @@ enum Phase {
     EmitPieces,
     Cleanup,
     EmitGlyphs {
+        first: Option<Glyph>,
         next_glyph: u32,
         source: Range<usize>,
         baseline: LayoutUnit,
@@ -192,6 +102,7 @@ pub(super) struct PaintJob {
     cluster_end: usize,
     slots: Vec<Slot>,
     slot_glyphs: SlotGlyphs,
+    glyph_count: usize,
     alignment: Option<Alignment>,
     needs_alignment: bool,
     ascent: f64,
@@ -322,6 +233,7 @@ impl PaintJob {
             cluster_end: 0,
             slots: Vec::with_capacity(end - start),
             slot_glyphs: SlotGlyphs::default(),
+            glyph_count: 0,
             alignment: None,
             needs_alignment: !p.itemization.boxes.is_empty(),
             ascent: root.above,
@@ -390,16 +302,250 @@ impl PaintJob {
         budget: &mut Budget,
     ) -> Poll<(Line, f64)> {
         while budget.charge(1) {
-            for _ in 0..STEPS_PER_CHARGE {
-                #[cfg(test)]
-                {
-                    self.steps += 1;
-                }
-                if self.find_ends(p) {
+            let mut rem = STEPS_PER_CHARGE;
+            while rem > 0 {
+                if self.ends.is_some() {
+                    #[cfg(test)]
+                    {
+                        self.steps += 1;
+                    }
+                    rem -= 1;
+                    if self.find_ends(p) {
+                        continue;
+                    }
+                    if self.step(p, shaper) {
+                        return Poll::Ready(self.finish(p));
+                    }
                     continue;
                 }
-                if self.step(p, shaper) {
-                    return Poll::Ready(self.finish(p));
+                match &mut self.phase {
+                    Phase::Slots if p.itemization.boxes.is_empty() => {
+                        let target = self.end - self.start;
+                        let avail = target - self.slots.len();
+                        let take = avail.min(rem);
+                        if take > 0 {
+                            let base = self.start + self.slots.len();
+                            for k in 0..take {
+                                let i = base + k;
+                                if let ItemKind::EmptyInline { decorated } = p.flow.cells[i].kind {
+                                    self.has_empty_inline = true;
+                                    self.has_line_content |= decorated;
+                                }
+                                self.slots.push(Slot {
+                                    text_item: i,
+                                    ..Default::default()
+                                });
+                            }
+                            #[cfg(test)]
+                            {
+                                self.steps += take;
+                            }
+                            rem -= take;
+                            continue;
+                        }
+                        #[cfg(test)]
+                        {
+                            self.steps += 1;
+                        }
+                        rem -= 1;
+                        self.phase = Phase::Run;
+                    }
+                    Phase::Glyphs(source, offset) => {
+                        let (font, glyphs) = source.parts(&p.runs[self.run]);
+                        let avail = glyphs.len().saturating_sub(*offset);
+                        let take = avail.min(rem);
+                        if take > 0 {
+                            let start_off = *offset;
+                            for glyph in &glyphs[start_off..start_off + take] {
+                                let i = p.flow.index(glyph.cluster as usize);
+                                let slot = &mut self.slots[i - self.start];
+                                slot.advance += f64::from(glyph.advance);
+                                slot.font = font;
+                                slot.push_glyph(&mut self.slot_glyphs, *glyph);
+                            }
+                            self.glyph_count += take;
+                            *offset = start_off + take;
+                            #[cfg(test)]
+                            {
+                                self.steps += take;
+                            }
+                            rem -= take;
+                            continue;
+                        }
+                        #[cfg(test)]
+                        {
+                            self.steps += 1;
+                        }
+                        rem -= 1;
+                        self.phase = Phase::Metrics;
+                    }
+                    Phase::Metrics => {
+                        let avail = self.cursor - self.run_start;
+                        let take = avail.min(rem);
+                        if take > 0 {
+                            let fm = p.metrics[self.run];
+                            let mut cached_style = usize::MAX;
+                            let mut cached_extent = Extent::default();
+                            let mut cached_lh = 0.;
+                            let mut cached_align = VerticalAlign::Baseline;
+                            let mut cached_ls = 0.;
+                            let mut cached_ws = 0.;
+                            for _ in 0..take {
+                                self.cursor -= 1;
+                                let i = self.cursor;
+                                let c = &p.flow.cells[i];
+                                if c.kind == ItemKind::Text {
+                                    self.has_line_content = true;
+                                    let slot = &mut self.slots[i - self.start];
+                                    if slot.has_glyphs() {
+                                        slot.source_end =
+                                            p.flow.cells[self.cluster_end - 1].source.end;
+                                        self.cluster_end = i;
+                                    }
+                                    if c.style != cached_style {
+                                        cached_style = c.style;
+                                        let style = &p.styles[c.style];
+                                        cached_extent = extents(fm, style);
+                                        cached_lh = height(fm, style);
+                                        cached_align = style.vertical_align;
+                                        cached_ls = style.letter_spacing.to_f64();
+                                        cached_ws = style.word_spacing.to_f64();
+                                    }
+                                    slot.extent = cached_extent;
+                                    slot.line_height = cached_lh;
+                                    slot.align = cached_align;
+                                    slot.measured = true;
+                                    self.needs_alignment |= cached_align != VerticalAlign::Baseline;
+                                    self.ascent = self.ascent.max(cached_extent.above);
+                                    self.descent = self.descent.max(cached_extent.below);
+                                    if cached_ls != 0. {
+                                        slot.advance += cached_ls;
+                                    }
+                                    if c.ch == ' ' && cached_ws != 0. {
+                                        slot.advance += cached_ws;
+                                    }
+                                } else {
+                                    self.place_metrics(p);
+                                }
+                            }
+                            #[cfg(test)]
+                            {
+                                self.steps += take;
+                            }
+                            rem -= take;
+                            continue;
+                        }
+                        #[cfg(test)]
+                        {
+                            self.steps += 1;
+                        }
+                        rem -= 1;
+                        self.run += 1;
+                        self.phase = Phase::Run;
+                    }
+                    Phase::Width => {
+                        let avail = self.slots.len() - self.cursor;
+                        let take = avail.min(rem);
+                        if take > 0 {
+                            let plain = p.itemization.edges.is_empty()
+                                && p.itemization.boxes.is_empty()
+                                && !self.break_spaces_text;
+                            for _ in 0..take {
+                                let i = self.start + self.cursor;
+                                if plain
+                                    && i < self.fit_end
+                                    && i != self.prefix_spaces.end
+                                    && p.flow.cells[i].kind == ItemKind::Text
+                                {
+                                    self.text_ends.get_or_insert((i, i)).1 = i;
+                                    let advance = self.slots[self.cursor].advance;
+                                    self.x += advance;
+                                    self.used = self.x - self.origin;
+                                    if i >= self.first
+                                        && i != self.skipped_space
+                                        && p.flow.cells[i].ch == ' '
+                                    {
+                                        self.spaces += 1;
+                                    }
+                                    self.cursor += 1;
+                                } else {
+                                    self.place_width(p);
+                                }
+                            }
+                            #[cfg(test)]
+                            {
+                                self.steps += take;
+                            }
+                            rem -= take;
+                            continue;
+                        }
+                        #[cfg(test)]
+                        {
+                            self.steps += 1;
+                        }
+                        rem -= 1;
+                        self.start_visual(p);
+                    }
+                    Phase::Visual(order) => {
+                        let (taken, done) = order.step_batch(&p.bidi, rem);
+                        #[cfg(test)]
+                        {
+                            self.steps += taken;
+                        }
+                        rem -= taken;
+                        if done {
+                            self.order = std::mem::take(&mut order.result.order);
+                            self.phase = if p.itemization.boxes.is_empty() {
+                                Phase::Emit
+                            } else {
+                                self.order_levels = std::mem::take(&mut order.result.levels);
+                                Phase::Observe
+                            };
+                        }
+                        continue;
+                    }
+                    Phase::Emit if p.itemization.boxes.is_empty() && rem >= 3 => {
+                        let mut steps = 0;
+                        while rem - steps >= 3 {
+                            let Some(&i) = self.order.get(self.visual_cursor) else {
+                                self.visual_cursor = 0;
+                                self.phase = Phase::EmitPieces;
+                                steps += 1;
+                                break;
+                            };
+                            if !self.slots[i - self.start].extra_glyphs.is_empty() {
+                                break;
+                            }
+                            self.visual_cursor += 1;
+                            steps += self.emit_plain_cell(p, i);
+                        }
+                        if steps > 0 {
+                            #[cfg(test)]
+                            {
+                                self.steps += steps;
+                            }
+                            rem -= steps;
+                            continue;
+                        }
+                        #[cfg(test)]
+                        {
+                            self.steps += 1;
+                        }
+                        rem -= 1;
+                        if self.step(p, shaper) {
+                            return Poll::Ready(self.finish(p));
+                        }
+                    }
+                    _ => {
+                        #[cfg(test)]
+                        {
+                            self.steps += 1;
+                        }
+                        rem -= 1;
+                        if self.step(p, shaper) {
+                            return Poll::Ready(self.finish(p));
+                        }
+                    }
                 }
             }
         }
@@ -482,7 +628,8 @@ impl PaintJob {
                     let slot = &mut self.slots[i - self.start];
                     slot.advance += f64::from(glyph.advance);
                     slot.font = font;
-                    self.slot_glyphs.push(&mut slot.glyphs, glyph.clone());
+                    slot.push_glyph(&mut self.slot_glyphs, *glyph);
+                    self.glyph_count += 1;
                     *offset += 1;
                 } else {
                     self.phase = Phase::Metrics;
@@ -684,6 +831,7 @@ impl PaintJob {
                 return true;
             }
             Phase::EmitGlyphs {
+                first,
                 next_glyph,
                 source,
                 baseline,
@@ -692,15 +840,21 @@ impl PaintJob {
                 expansion,
                 range_end,
             } => {
-                if *next_glyph != NO_GLYPH {
+                let next = if let Some(glyph) = first.take() {
+                    Some((glyph, *next_glyph == NO_GLYPH))
+                } else if *next_glyph != NO_GLYPH {
                     let (g, after) = self.slot_glyphs.get(*next_glyph);
-                    let mut glyph = g.clone();
                     let after = *after;
                     *next_glyph = after;
+                    Some((*g, after == NO_GLYPH))
+                } else {
+                    None
+                };
+                if let Some((mut glyph, is_last)) = next {
                     let advance = f64::from(glyph.advance);
                     let origin = unit(*inline, Rounding::Trunc);
                     let end = *inline + advance + *expansion;
-                    if after == NO_GLYPH && (*expansion != 0. || range_end.is_some()) {
+                    if is_last && (*expansion != 0. || range_end.is_some()) {
                         let end = range_end.unwrap_or(end);
                         glyph.advance = (unit(end, Rounding::Trunc) - origin).to_f64() as f32;
                     }
@@ -785,7 +939,7 @@ impl PaintJob {
             shaper.capabilities(),
         ) {
             LineSource::Cached(indices) => Phase::Glyphs(Glyphs::Cached(indices), 0),
-            LineSource::Shape(shape) => Phase::Shape(shape),
+            LineSource::Shape(shape) => Phase::Shape(Box::new(shape)),
         };
     }
 
@@ -797,10 +951,10 @@ impl PaintJob {
             _ => self.has_line_content = true,
         }
         let slot = &mut self.slots[i - self.start];
-        if !slot.glyphs.is_empty() {
+        if slot.has_glyphs() {
             slot.source_end = p.flow.cells[self.cluster_end - 1].source.end;
         }
-        if !slot.glyphs.is_empty() || c.kind.glyphless_interval() && !c.source.is_empty() {
+        if slot.has_glyphs() || c.kind.glyphless_interval() && !c.source.is_empty() {
             self.cluster_end = i;
         } else if !c.source.is_empty()
             && matches!(
@@ -862,7 +1016,7 @@ impl PaintJob {
             )
         {
             self.hyphen_end = None;
-            slot.glyphs.clear();
+            slot.clear_glyphs();
             slot.advance = 0.;
         }
         if cell.kind == ItemKind::SoftHyphen && self.b.kind == BreakKind::Soft {
@@ -881,8 +1035,9 @@ impl PaintJob {
                 let through_spaces = self.x - self.origin + (p.prefix[h.end] - p.prefix[i]);
                 if h.shows(through_spaces, self.available) {
                     for g in &h.glyphs.glyphs {
-                        self.slot_glyphs.push(&mut slot.glyphs, g.clone());
+                        slot.push_glyph(&mut self.slot_glyphs, *g);
                     }
+                    self.glyph_count += h.glyphs.glyphs.len();
                     slot.font = h.glyphs.font;
                     slot.advance += h.width;
                     slot.source_end = cell.source.end;
@@ -956,7 +1111,7 @@ impl PaintJob {
     }
 
     fn start_visual(&mut self, p: &Prepared) {
-        self.glyphs.reserve_exact(self.slot_glyphs.len());
+        self.glyphs.reserve_exact(self.glyph_count);
         self.text_ranges.reserve_exact(self.text_range_count);
         self.atomics.reserve_exact(self.atomic_count);
         let base = p.bases[self.start];
@@ -1069,7 +1224,7 @@ impl PaintJob {
             let [first, last] = widths.map(|v| unit(v, Rounding::Ceil).to_f64());
             self.justification_edges = Some([self.x + first, self.x + first + last]);
         }
-        self.phase = Phase::Visual(
+        self.phase = Phase::Visual(Box::new(
             bidi::VisualOrder::new(
                 self.start..self.end,
                 base,
@@ -1093,243 +1248,7 @@ impl PaintJob {
                     self.end
                 },
             ),
-        );
-    }
-
-    fn start_emit(&mut self, p: &Prepared, i: usize) {
-        let expansion = self.expansion(p, i);
-        let range_end = self.justification_end(i);
-        #[cfg(test)]
-        {
-            self.justification_corrections += usize::from(range_end.is_some());
-        }
-        let slot = &mut self.slots[i - self.start];
-        let offset = self.ascent
-            + self
-                .alignment
-                .as_ref()
-                .map_or(0., |a| a.offset(slot.attachment));
-        let baseline = unit(offset, Rounding::Trunc);
-        let inline = self.x + slot.visual_edges[0];
-        let cell = &p.flow.cells[i];
-        if let ItemKind::AtomicInline {
-            node,
-            width,
-            height,
-            baseline: atom_base,
-            ..
-        } = cell.kind
-        {
-            self.atomics.push(PlacedAtomic {
-                node,
-                source: cell.source.clone(),
-                inline: unit(inline, Rounding::Trunc),
-                top: baseline.sub(atom_base),
-                size: LayoutSize { width, height },
-            });
-        }
-        let advance = slot.advance + expansion;
-        let content = advance - p.edge_width[i].0 - p.edge_width[i].1;
-        let end = range_end.unwrap_or(inline + content);
-        if (self.fit_end..self.ink_end).contains(&i)
-            && (cell.ch == ' '
-                || cell.kind == ItemKind::Tab && p.settings.applies(PlaceRule::TabRange))
-        {
-            let [a, b] = self.hanging.get_or_insert([inline, end]);
-            *a = a.min(inline);
-            *b = b.max(end);
-        }
-        if is_placed_text_range(cell, &p.settings) {
-            let left = unit(inline, Rounding::Trunc);
-            self.text_ranges.push(PlacedTextRange {
-                byte: cell.byte,
-                glyphs_before: self.glyphs.len(),
-                gap: unit(self.pen_gap + slot.visual_edges[0], Rounding::NearestAway),
-                advance: unit(content, Rounding::NearestAway),
-                range: LineTextRange {
-                    character: cell.ch,
-                    source: cell.source.clone(),
-                    position: LayoutPoint {
-                        x: left,
-                        y: baseline,
-                    },
-                    width: unit(end, Rounding::Trunc) - left,
-                },
-            });
-            self.pen_gap = slot.visual_edges[1];
-        } else if slot.glyphs.is_empty() {
-            self.pen_gap += slot.visual_edges[0] + content + slot.visual_edges[1];
-        }
-        self.x = end + slot.visual_edges[1];
-        if let Some(index) = p.itemization.contexts[i] {
-            let extra = self
-                .selection_extension
-                .as_ref()
-                .filter(|(extent, _)| {
-                    cell.source.end == extent.source.end && cell.kind == ItemKind::Text
-                })
-                .map_or(0., |(extent, _)| extent.advance.to_f64());
-            let bounds = [inline + extra.min(0.), end + extra.max(0.)];
-            self.phase = Phase::EmitBox {
-                cell: i,
-                index,
-                baseline,
-                interval: bounds,
-                inline,
-                content: bounds,
-                visual: self.visual_cursor,
-                up: None,
-                piece_level: self.piece_level(p, i, p.itemization.boxes[index].cells.end),
-                range_end,
-            };
-        } else {
-            self.emit_glyphs(p, i, baseline, inline, range_end);
-        }
-    }
-
-    /// Each culled ancestor exposes the text fragment of the innermost
-    /// inline that owns the character, including its hanging-space split.
-    fn piece_level(&self, p: &Prepared, cell: usize, owner_end: usize) -> Option<u8> {
-        let style = p.flow.cells[cell].style;
-        // A space hanging at a soft wrap is a rectangle of its
-        // own, like a run at another bidi level.
-        let continues = p.flow.cells[cell].ch == ' '
-            && owner_end > self.end
-            && p.flow.same_text_item(cell, self.end);
-        let hanging = matches!(self.b.kind, BreakKind::Soft | BreakKind::Emergency)
-            && (self.fit_end..self.ink_end).contains(&cell)
-            && (!p.settings.applies(PlaceRule::SpaceAfterPlace)
-                || continues
-                || self.content_fits
-                    && !self.slots[owner_end.min(self.end) - 1 - self.start].fits_line);
-        // Leading preserved spaces form a separate shaping item.
-        let leading = self.prefix_spaces.contains(&cell)
-            || self.justification_edges.is_some() && (self.first..self.leading_end).contains(&cell);
-        if leading {
-            Some(u8::MAX - 1)
-        } else if hanging && self.selection_extension.is_some() {
-            self.order_levels[cell - self.start]
-        } else if hanging {
-            Some(u8::MAX)
-        } else if p.flow.cells[cell].ch == ' '
-            && match p.styles[style].white_space {
-                WhiteSpace::BreakSpaces => p.settings.applies(PlaceRule::BreakSpacesLevel),
-                WhiteSpace::PreWrap => !continues && p.settings.applies(PlaceRule::SpaceAfterPlace),
-                _ => false,
-            }
-        {
-            self.order_levels[cell - self.start]
-        } else {
-            p.bidi.levels.get(cell).copied().flatten()
-        }
-    }
-
-    fn emit_glyphs(
-        &mut self,
-        p: &Prepared,
-        i: usize,
-        baseline: LayoutUnit,
-        inline: f64,
-        range_end: Option<f64>,
-    ) {
-        let expansion = self.expansion(p, i);
-        let slot = &mut self.slots[i - self.start];
-        self.phase = if slot.glyphs.is_empty() {
-            Phase::Emit
-        } else {
-            // The chosen hyphen owns its source even when it was invisible
-            // during shaping and the preceding cluster originally covered it.
-            if let Some(end) = self.hyphen_end {
-                let hyphen = &p.flow.cells[p.flow.index(end) - 1];
-                if p.flow.cells[i].byte < hyphen.byte {
-                    slot.source_end = slot.source_end.min(hyphen.source.start);
-                }
-            }
-            let next_glyph = slot.glyphs.head;
-            slot.glyphs.clear();
-            Phase::EmitGlyphs {
-                next_glyph,
-                source: p.flow.cells[i].source.start..slot.source_end,
-                baseline,
-                inline,
-                font: slot.font,
-                expansion,
-                range_end,
-            }
-        };
-    }
-
-    fn expansion(&self, p: &Prepared, i: usize) -> f64 {
-        if self.justifiable_space(p, i) {
-            self.share
-        } else {
-            0.
-        }
-    }
-
-    fn justifiable_space(&self, p: &Prepared, i: usize) -> bool {
-        (self.first..self.fit_end).contains(&i)
-            && i != self.skipped_space
-            && p.flow.cells[i].ch == ' '
-    }
-
-    fn justification_end(&self, cell: usize) -> Option<f64> {
-        let edges = self.justification_edges?;
-        match self.order.get(self.visual_cursor) {
-            None => Some(edges[1]),
-            Some(&next) if (cell < self.leading_end) != (next < self.leading_end) => Some(edges[0]),
-            _ => None,
-        }
-    }
-
-    fn finish(&mut self, p: &Prepared) -> (Line, f64) {
-        // A forced break ends a line box with its strut, whatever it holds
-        // (CSS Text 3 §4.1.2: a preserved segment break is a forced break).
-        let empty_inline_line =
-            self.has_empty_inline && !self.has_line_content && self.b.kind != BreakKind::Forced;
-        let mut typed = unit(self.used, Rounding::Ceil);
-        if fits(self.used, self.available) {
-            typed = typed.min(unit(self.available.max(0.), Rounding::Trunc));
-        }
-        let scrollable_width = self
-            .justification_edges
-            .map_or(typed, |[_, end]| unit(end - self.aligned, Rounding::Trunc));
-        (
-            Line {
-                bytes: p.flow.byte(self.start)..self.b.byte,
-                source: p.flow.cells[self.start].source.start
-                    ..p.flow.cells[self.end - 1].source.end,
-                block: self.block,
-                origin: unit(self.aligned, Rounding::Trunc),
-                height: if empty_inline_line {
-                    LayoutUnit::ZERO
-                } else {
-                    unit(self.ascent + self.descent, Rounding::Ceil)
-                },
-                baseline: if empty_inline_line {
-                    LayoutUnit::ZERO
-                } else {
-                    unit(self.ascent, Rounding::Trunc)
-                },
-                used: typed,
-                available: unit(self.available, Rounding::NearestAway),
-                scrollable_width,
-                selection_extension: self.selection_extension.take(),
-                discretionary: self.hyphen_end.map(|end| end - '\u{ad}'.len_utf8()),
-                forced: self.b.kind == BreakKind::Forced,
-                empty_inline_line,
-                hanging: self
-                    .hanging
-                    .map(|[a, b]| [unit(a, Rounding::Trunc), unit(b, Rounding::Trunc)]),
-                shifted_baselines: self.alignment.as_ref().is_some_and(|a| a.shifted),
-                glyphs: std::mem::take(&mut self.glyphs),
-                text_ranges: std::mem::take(&mut self.text_ranges),
-                atomics: std::mem::take(&mut self.atomics),
-                pieces: std::mem::take(&mut self.placed_pieces),
-                shape_failure: self.shape_failure,
-            },
-            self.used - self.fit_excess,
-        )
+        ));
     }
 }
 
@@ -1340,17 +1259,4 @@ mod tests;
 fn run_of(p: &Prepared, i: usize) -> usize {
     let byte = p.flow.byte(i);
     p.runs.partition_point(|r| r.run.bytes.end <= byte)
-}
-
-#[inline]
-fn is_placed_text_range(cell: &Cell, settings: &Settings) -> bool {
-    !cell.source.is_empty()
-        && match cell.kind {
-            ItemKind::ForcedBreak => settings.applies(PlaceRule::NewlineRange),
-            ItemKind::Tab => settings.applies(PlaceRule::TabRange),
-            ItemKind::BidiControl('\u{200e}' | '\u{200f}' | '\u{61c}') => {
-                settings.applies(PlaceRule::DirectionalMark)
-            }
-            _ => false,
-        }
 }

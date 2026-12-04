@@ -498,7 +498,12 @@ async fn breaks_in_flow(
         }
         start = end;
     }
-    let config = |byte| CssLineBreakConfig::from(&styles[flow.cells[flow.index(byte)].style]);
+    let single_style = (styles.len() == 1).then(|| CssLineBreakConfig::from(&styles[0]));
+    let config = |byte| {
+        single_style.unwrap_or_else(|| {
+            CssLineBreakConfig::from(&styles[flow.cells[flow.index(byte)].style])
+        })
+    };
     (
         tailored_from(&flow.text, config, clusters, &words, state, work).await,
         recorded,
@@ -528,6 +533,7 @@ async fn tailored_from(
         work,
     )
     .await;
+    let bytes = text.as_bytes();
     let mut out = crate::work::Parts::default();
     let mut i = 0;
     for byte in clusters.iter().copied().filter(|&b| b != 0) {
@@ -537,8 +543,14 @@ async fn tailored_from(
             state.push(tokens[i].1);
             i += 1
         }
-        let before = text[..byte].chars().next_back().unwrap();
-        let config = at(byte - before.len_utf8());
+        let prev_b = bytes[byte - 1];
+        let (before, before_len) = if prev_b < 0x80 {
+            (prev_b as char, 1)
+        } else {
+            let ch = text[..byte].chars().next_back().unwrap();
+            (ch, ch.len_utf8())
+        };
+        let config = at(byte - before_len);
         let a = line_break_class(before);
         let kind = if mandatory(a) {
             BreakKind::Forced
@@ -547,41 +559,14 @@ async fn tailored_from(
         } else if !wraps(config.white_space) {
             continue;
         } else {
-            let after = text[byte..].chars().next().unwrap();
-            let b = line_break_class(after);
-            let uax = tokens.get(i).is_some_and(|&(pos, t)| {
-                pos == byte
-                    && state.allows(
-                        t,
-                        tokens.get(i + 1).map(|p| p.1),
-                        tokens.get(i + 2).map(|p| p.1),
-                    )
-            });
-            let word = |c| matches!(c, AL | AI | HL | NU | ID | CJ | JL | JV | JT | H2 | H3 | SA);
-            let cjk = matches!(
-                exact_text_tables::script(before),
-                exact_text_tables::Script::Han
-                    | exact_text_tables::Script::Hiragana
-                    | exact_text_tables::Script::Katakana
-            );
-            let loose = config.line_break == LineBreak::Loose;
-            let specific = match after {
-                '〜' | '゠' => Some(cjk && !matches!(config.line_break, LineBreak::Strict)),
-                '‐' | '–' => {
-                    Some(loose && (a == ID || config.word_break == WordBreak::BreakAll && word(a)))
-                }
-                '々' | '〻' | 'ゝ' | 'ゞ' | 'ヽ' | 'ヾ' => Some(loose),
-                '・' | '：' | '；' | '･' | '‼' | '⁇' | '⁈' | '⁉' | '！' | '？' => {
-                    Some(loose && cjk)
-                }
-                _ if a == IN && b == IN => Some(loose),
-                _ if b == PO
-                    && matches!(east_asian_width(after), Width::A | Width::W | Width::F) =>
-                {
-                    Some(loose && cjk)
-                }
-                _ => None,
+            let next_b = bytes[byte];
+            let after = if next_b < 0x80 {
+                next_b as char
+            } else {
+                text[byte..].chars().next().unwrap()
             };
+            let b = line_break_class(after);
+            let word = |c| matches!(c, AL | AI | HL | NU | ID | CJ | JL | JV | JT | H2 | H3 | SA);
             let soft = if mandatory(b) {
                 false
             } else if config.line_break == LineBreak::Anywhere
@@ -604,19 +589,62 @@ async fn tailored_from(
                 && word(b)
             {
                 true
-            } else if config.line_break != LineBreak::Auto && specific.is_some() {
-                specific.unwrap_or(false)
-            } else if before == '/' && after.is_ascii_alphanumeric()
-                || before.is_ascii_punctuation() && after == '>'
-            {
-                false
-            } else if before == '-' && after.is_ascii_digit() {
-                text[..byte - 1]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_ascii_alphanumeric())
             } else {
-                uax
+                let specific = if config.line_break != LineBreak::Auto {
+                    let cjk = matches!(
+                        exact_text_tables::script(before),
+                        exact_text_tables::Script::Han
+                            | exact_text_tables::Script::Hiragana
+                            | exact_text_tables::Script::Katakana
+                    );
+                    let loose = config.line_break == LineBreak::Loose;
+                    match after {
+                        '〜' | '゠' => {
+                            Some(cjk && !matches!(config.line_break, LineBreak::Strict))
+                        }
+                        '‐' | '–' => Some(
+                            loose
+                                && (a == ID || config.word_break == WordBreak::BreakAll && word(a)),
+                        ),
+                        '々' | '〻' | 'ゝ' | 'ゞ' | 'ヽ' | 'ヾ' => Some(loose),
+                        '・' | '：' | '；' | '･' | '‼' | '⁇' | '⁈' | '⁉' | '！' | '？' => {
+                            Some(loose && cjk)
+                        }
+                        _ if a == IN && b == IN => Some(loose),
+                        _ if b == PO
+                            && matches!(
+                                east_asian_width(after),
+                                Width::A | Width::W | Width::F
+                            ) =>
+                        {
+                            Some(loose && cjk)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if let Some(allow) = specific {
+                    allow
+                } else if before == '/' && after.is_ascii_alphanumeric()
+                    || before.is_ascii_punctuation() && after == '>'
+                {
+                    false
+                } else if before == '-' && after.is_ascii_digit() {
+                    text[..byte - 1]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_ascii_alphanumeric())
+                } else {
+                    tokens.get(i).is_some_and(|&(pos, t)| {
+                        pos == byte
+                            && state.allows(
+                                t,
+                                tokens.get(i + 1).map(|p| p.1),
+                                tokens.get(i + 2).map(|p| p.1),
+                            )
+                    })
+                }
             };
             if soft {
                 BreakKind::Soft

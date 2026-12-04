@@ -1,6 +1,6 @@
 use exact_layout::{Direction, LayoutUnit, NodeKey, TextStyle, UnicodeBidi, VerticalAlign};
 use std::{cell::OnceCell, ops::Range};
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum ItemKind {
     Text,
     InlineBoxStart {
@@ -39,6 +39,86 @@ pub enum ItemKind {
     Tab,
     SoftHyphen,
     BidiControl(char),
+}
+impl PartialEq for ItemKind {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        if std::mem::discriminant(self) != std::mem::discriminant(other) {
+            return false;
+        }
+        match (self, other) {
+            (Self::Text, Self::Text)
+            | (Self::ForcedBreak, Self::ForcedBreak)
+            | (Self::Tab, Self::Tab)
+            | (Self::SoftHyphen, Self::SoftHyphen) => true,
+            (Self::BidiControl(a), Self::BidiControl(b)) => a == b,
+            (Self::EmptyInline { decorated: a }, Self::EmptyInline { decorated: b }) => a == b,
+            (
+                Self::InlineBoxStart {
+                    node: n1,
+                    direction: d1,
+                    continuation: c1,
+                    padding_start: p1,
+                    border_start: b1,
+                    margin_start: m1,
+                    vertical_align: v1,
+                    paint_only: po1,
+                },
+                Self::InlineBoxStart {
+                    node: n2,
+                    direction: d2,
+                    continuation: c2,
+                    padding_start: p2,
+                    border_start: b2,
+                    margin_start: m2,
+                    vertical_align: v2,
+                    paint_only: po2,
+                },
+            ) => {
+                n1 == n2
+                    && d1 == d2
+                    && c1 == c2
+                    && p1 == p2
+                    && b1 == b2
+                    && m1 == m2
+                    && v1 == v2
+                    && po1 == po2
+            }
+            (
+                Self::InlineBoxEnd {
+                    node: n1,
+                    padding_end: p1,
+                    border_end: b1,
+                    margin_end: m1,
+                },
+                Self::InlineBoxEnd {
+                    node: n2,
+                    padding_end: p2,
+                    border_end: b2,
+                    margin_end: m2,
+                },
+            ) => n1 == n2 && p1 == p2 && b1 == b2 && m1 == m2,
+            (
+                Self::AtomicInline {
+                    node: n1,
+                    width: w1,
+                    height: h1,
+                    baseline: b1,
+                    vertical_align: v1,
+                    out_of_flow: o1,
+                },
+                Self::AtomicInline {
+                    node: n2,
+                    width: w2,
+                    height: h2,
+                    baseline: b2,
+                    vertical_align: v2,
+                    out_of_flow: o2,
+                },
+            ) => n1 == n2 && w1 == w2 && h1 == h2 && b1 == b2 && v1 == v2 && o1 == o2,
+            _ => false,
+        }
+    }
 }
 /// The parts of the place rule (LLP 1186). A development paragraph can leave
 /// one out, so that a captured control family shows which of its controls
@@ -342,8 +422,12 @@ impl Flow {
         c.byte = self.text.len();
         let i = u32::try_from(self.cells.len()).expect("paragraph exceeds cluster index range");
         self.indices.push(i);
-        self.indices
-            .extend(std::iter::repeat_n(i + 1, c.ch.len_utf8() - 1));
+        let extra = c.ch.len_utf8() - 1;
+        if extra != 0 {
+            for _ in 0..extra {
+                self.indices.push(i + 1);
+            }
+        }
         self.text.push(c.ch);
         if matches!(c.kind, ItemKind::Tab | ItemKind::SoftHyphen) {
             self.space_or_hyphen_shapes.push(self.cells.len());

@@ -64,6 +64,7 @@ impl ShapeParagraph {
             hash: 0,
         }))
     }
+    #[inline]
     pub fn push(&mut self, ch: char) {
         let bytes = std::rc::Rc::make_mut(&mut self.0);
         bytes.text.push(ch);

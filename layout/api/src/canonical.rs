@@ -1,6 +1,11 @@
 //! A postorder serialization. References are indices into content tables in first-use order.
 use crate::*;
-use std::{collections::HashMap, hash::Hash};
+use std::{
+    collections::HashMap,
+    hash::{BuildHasherDefault, Hash},
+};
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<crate::FastHasher>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CanonicalTree {
@@ -12,13 +17,13 @@ pub struct CanonicalTree {
     pub breaks: Vec<Vec<u8>>,
 }
 struct Table<T> {
-    ids: HashMap<T, u32>,
+    ids: FastMap<T, u32>,
     values: Vec<T>,
 }
 impl<T> Default for Table<T> {
     fn default() -> Self {
         Self {
-            ids: HashMap::new(),
+            ids: FastMap::default(),
             values: vec![],
         }
     }
@@ -44,7 +49,7 @@ pub fn canonicalize_fragment_tree(arena: &FragmentArena, root: FragmentId) -> Ca
     let mut exclusions = Table::default();
     let mut lines = Table::default();
     let mut breaks = Table::default();
-    let mut mapped = HashMap::new();
+    let mut mapped = FastMap::default();
     let mut stack = vec![(root, 0)];
     while let Some((id, next)) = stack.last_mut() {
         let f = arena.get(*id);

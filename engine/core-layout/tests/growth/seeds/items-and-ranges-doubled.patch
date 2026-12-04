@@ -4,10 +4,10 @@
 # expect: a line of marks at 262144 characters:
 --- a/text/engine/src/lines/paint.rs
 +++ b/text/engine/src/lines/paint.rs
-@@ -957,7 +957,6 @@ impl PaintJob {
+@@ -1111,7 +1111,6 @@ impl PaintJob {
  
      fn start_visual(&mut self, p: &Prepared) {
-         self.glyphs.reserve_exact(self.slot_glyphs.len());
+         self.glyphs.reserve_exact(self.glyph_count);
 -        self.text_ranges.reserve_exact(self.text_range_count);
          self.atomics.reserve_exact(self.atomic_count);
          let base = p.bases[self.start];

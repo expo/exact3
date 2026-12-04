@@ -2,10 +2,12 @@ use crate::types::*;
 use exact_layout_unit::*;
 use std::{
     borrow::Borrow,
-    collections::{hash_map::DefaultHasher, HashMap},
-    hash::{Hash, Hasher},
+    collections::HashMap,
+    hash::{BuildHasherDefault, Hash, Hasher},
     rc::Rc,
 };
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<crate::FastHasher>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ConstraintSpace {
@@ -59,8 +61,8 @@ pub struct ExclusionSpace {
 /// as it grows and a release finds its key without reading the value again.
 pub(crate) struct Interner<T> {
     next: u32,
-    by_value: HashMap<Keyed<T>, u32>,
-    values: HashMap<u32, (Keyed<T>, usize)>,
+    by_value: FastMap<Keyed<T>, u32>,
+    values: FastMap<u32, (Keyed<T>, usize)>,
 }
 /// A shared value and the hash of its contents.
 pub(crate) struct Keyed<T> {
@@ -131,14 +133,14 @@ impl<T> Default for Interner<T> {
     fn default() -> Self {
         Self {
             next: 0,
-            by_value: HashMap::new(),
-            values: HashMap::new(),
+            by_value: FastMap::default(),
+            values: FastMap::default(),
         }
     }
 }
 impl<T: Eq + Hash> Interner<T> {
     pub fn intern(&mut self, value: T) -> u32 {
-        let mut hasher = DefaultHasher::new();
+        let mut hasher = crate::FastHasher::default();
         value.hash(&mut hasher);
         self.intern_hashed(value, hasher.finish())
     }
