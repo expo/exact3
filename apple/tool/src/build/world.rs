@@ -9,6 +9,19 @@ pub(super) fn swift_source(root: &Path) -> PathBuf {
     root.join("apple/world/swift/WorldView.swift")
 }
 
+pub(super) fn write_manifest(
+    bundle: &Path,
+    worlds: &std::collections::BTreeMap<String, String>,
+) -> Result<()> {
+    if worlds.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&String> = worlds.keys().collect();
+    let json = serde_json::to_string(&names).map_err(|e| e.to_string())?;
+    fs::write(bundle.join("worlds.json"), json).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Builds `libexact_apple_world.a` for the requested Apple target triple into an
 /// isolated target directory under `out_dir` (never touching shared `target/`).
 pub(super) fn build_archive(root: &Path, target: &str, out_dir: &Path) -> Result<PathBuf> {

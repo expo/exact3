@@ -20,11 +20,11 @@ private final class WorldWake {
   }
 }
 
-/// UIKit canvas host backed directly by a `CAMetalLayer` for mounted 3D game
-/// worlds. Binds directly to `exact_world.h`, delivers monotonic-timestamp
-/// touches and hardware keyboard presses to the world frame thread, and wakes
-/// the main thread via a coalescing `DispatchSource` when a newer
-/// `exactSurface` JSON record is ready.
+/// UIKit canvas host backed directly by a `CAMetalLayer` for mounted game
+/// worlds. Binds to `exact_world.h`, forwards coalesced touches with each
+/// touch's own monotonic timestamp, physical hardware key codes, scene
+/// lifecycle, memory/thermal pressure, and wakes the main thread via a
+/// coalescing `DispatchSource` when a newer `exactSurface` JSON record arrives.
 @MainActor
 final class WorldView: UIView {
   override class var layerClass: AnyClass { CAMetalLayer.self }
@@ -38,6 +38,8 @@ final class WorldView: UIView {
   private var recordBuffer = [UInt8](repeating: 0, count: 65_536)
   private var lastDrawableSize: CGSize = .zero
   private var lastScale: CGFloat = 0
+  private var memoryPressure: UInt8 = 0
+  private var observers: [NSObjectProtocol] = []
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -45,6 +47,7 @@ final class WorldView: UIView {
     isOpaque = true
     metalLayer.pixelFormat = .bgra8Unorm
     metalLayer.framebufferOnly = true
+    installObservers()
   }
 
   @available(*, unavailable)
@@ -53,9 +56,105 @@ final class WorldView: UIView {
   }
 
   deinit {
+    for token in observers {
+      NotificationCenter.default.removeObserver(token)
+    }
     if let h = handle {
+      // Non-blocking unmount (LLP 1187.000 A1 / P2): signals the frame thread
+      // and returns immediately without waiting on main.
       exact_world_close(h)
     }
+  }
+
+  private func installObservers() {
+    let center = NotificationCenter.default
+    observers.append(
+      center.addObserver(
+        forName: UIScene.willDeactivateNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, let h = self.handle else { return }
+          exact_world_focus(h, false, CACurrentMediaTime())
+        }
+      }
+    )
+    observers.append(
+      center.addObserver(
+        forName: UIScene.didEnterBackgroundNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, let h = self.handle else { return }
+          exact_world_set_suspended(h, true)
+        }
+      }
+    )
+    observers.append(
+      center.addObserver(
+        forName: UIScene.willEnterForegroundNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, let h = self.handle else { return }
+          self.memoryPressure = 0
+          exact_world_set_suspended(h, false)
+          self.publishPressure()
+        }
+      }
+    )
+    observers.append(
+      center.addObserver(
+        forName: UIScene.didActivateNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, let h = self.handle else { return }
+          exact_world_focus(h, true, CACurrentMediaTime())
+        }
+      }
+    )
+    observers.append(
+      center.addObserver(
+        forName: UIApplication.didReceiveMemoryWarningNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          self.memoryPressure = 2
+          self.publishPressure()
+        }
+      }
+    )
+    observers.append(
+      center.addObserver(
+        forName: ProcessInfo.thermalStateDidChangeNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.publishPressure()
+        }
+      }
+    )
+  }
+
+  private func publishPressure() {
+    guard let handle else { return }
+    let thermal: UInt8
+    switch ProcessInfo.processInfo.thermalState {
+    case .nominal: thermal = 0
+    case .fair: thermal = 1
+    case .serious: thermal = 2
+    case .critical: thermal = 3
+    @unknown default: thermal = 2
+    }
+    exact_world_pressure(handle, memoryPressure, thermal)
   }
 
   /// Mounts the underlying Rust world frame thread onto this view's `CAMetalLayer`.
@@ -88,6 +187,7 @@ final class WorldView: UIView {
     }
     if let mounted {
       handle = mounted
+      publishPressure()
       drainSurfaceRecord()
     }
   }
@@ -143,68 +243,110 @@ final class WorldView: UIView {
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-    forwardTouches(touches, phase: 0, timestamp: event?.timestamp ?? 0)
+    forwardTouches(touches, phase: 0, event: event)
   }
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-    forwardTouches(touches, phase: 1, timestamp: event?.timestamp ?? 0)
+    forwardTouches(touches, phase: 1, event: event)
   }
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-    forwardTouches(touches, phase: 2, timestamp: event?.timestamp ?? 0)
+    forwardTouches(touches, phase: 2, event: event)
   }
 
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-    forwardTouches(touches, phase: 3, timestamp: event?.timestamp ?? 0)
+    forwardTouches(touches, phase: 3, event: event)
   }
 
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    if !forwardPresses(presses, down: true, timestamp: event?.timestamp ?? 0) {
+    if !forwardPresses(presses, down: true, fallbackTimestamp: event?.timestamp ?? 0) {
       super.pressesBegan(presses, with: event)
     }
   }
 
   override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    if !forwardPresses(presses, down: false, timestamp: event?.timestamp ?? 0) {
+    if !forwardPresses(presses, down: false, fallbackTimestamp: event?.timestamp ?? 0) {
       super.pressesEnded(presses, with: event)
     }
   }
 
   override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    if !forwardPresses(presses, down: false, timestamp: event?.timestamp ?? 0) {
+    if !forwardPresses(presses, down: false, fallbackTimestamp: event?.timestamp ?? 0) {
       super.pressesCancelled(presses, with: event)
     }
   }
 
-  private func forwardTouches(_ touches: Set<UITouch>, phase: UInt8, timestamp: TimeInterval) {
+  private func forwardTouches(_ touches: Set<UITouch>, phase: UInt8, event: UIEvent?) {
     guard let handle else { return }
     for touch in touches {
-      let pt = touch.location(in: self)
-      exact_world_pointer(
-        handle,
-        phase,
-        Double(pt.x),
-        Double(pt.y),
-        timestamp > 0 ? timestamp : touch.timestamp
-      )
+      // Deliver coalesced touches oldest-first with each touch's own monotonic timestamp (A5).
+      let samples: [UITouch]
+      if phase == 1, let coalesced = event?.coalescedTouches(for: touch), !coalesced.isEmpty {
+        samples = coalesced
+      } else {
+        samples = [touch]
+      }
+      for sample in samples {
+        let pt = sample.location(in: self)
+        let ts = sample.timestamp > 0 ? sample.timestamp : (event?.timestamp ?? 0)
+        exact_world_pointer(handle, phase, Double(pt.x), Double(pt.y), ts)
+      }
     }
   }
 
-  private func forwardPresses(_ presses: Set<UIPress>, down: Bool, timestamp: TimeInterval) -> Bool
-  {
+  private func forwardPresses(
+    _ presses: Set<UIPress>,
+    down: Bool,
+    fallbackTimestamp: TimeInterval
+  ) -> Bool {
     guard let handle else { return false }
     var handled = false
     for press in presses {
       guard let key = press.key else { continue }
-      let chars = key.charactersIgnoringModifiers
-      if !chars.isEmpty {
-        let bytes = Array(chars.utf8)
-        bytes.withUnsafeBufferPointer { buf in
-          exact_world_key(handle, buf.baseAddress, buf.count, down, timestamp)
-        }
-        handled = true
+      guard let code = physicalKeyCode(key.keyCode) else { continue }
+      let ts = press.timestamp > 0 ? press.timestamp : fallbackTimestamp
+      let bytes = Array(code.utf8)
+      bytes.withUnsafeBufferPointer { buf in
+        exact_world_key(handle, buf.baseAddress, buf.count, down, ts)
       }
+      handled = true
     }
     return handled
+  }
+
+  private func physicalKeyCode(_ usage: UIKeyboardHIDUsage) -> String? {
+    let raw = usage.rawValue
+    if raw >= UIKeyboardHIDUsage.keyboardA.rawValue
+      && raw <= UIKeyboardHIDUsage.keyboardZ.rawValue
+    {
+      let scalar = UnicodeScalar(
+        Int(UInt8(ascii: "A")) + (raw - UIKeyboardHIDUsage.keyboardA.rawValue))!
+      return "Key\(Character(scalar))"
+    }
+    if raw >= UIKeyboardHIDUsage.keyboard1.rawValue
+      && raw <= UIKeyboardHIDUsage.keyboard9.rawValue
+    {
+      let digit = 1 + (raw - UIKeyboardHIDUsage.keyboard1.rawValue)
+      return "Digit\(digit)"
+    }
+    switch usage {
+    case .keyboard0: return "Digit0"
+    case .keyboardSpacebar: return "Space"
+    case .keyboardReturnOrEnter: return "Enter"
+    case .keyboardEscape: return "Escape"
+    case .keyboardTab: return "Tab"
+    case .keyboardDeleteOrBackspace: return "Backspace"
+    case .keyboardUpArrow: return "ArrowUp"
+    case .keyboardDownArrow: return "ArrowDown"
+    case .keyboardLeftArrow: return "ArrowLeft"
+    case .keyboardRightArrow: return "ArrowRight"
+    case .keyboardLeftShift: return "ShiftLeft"
+    case .keyboardRightShift: return "ShiftRight"
+    case .keyboardLeftControl: return "ControlLeft"
+    case .keyboardRightControl: return "ControlRight"
+    case .keyboardLeftAlt: return "AltLeft"
+    case .keyboardRightAlt: return "AltRight"
+    default: return nil
+    }
   }
 }

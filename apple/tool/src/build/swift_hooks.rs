@@ -35,6 +35,7 @@ pub(super) struct SwiftHooks {
     pub captured_clock: bool,
     pub canvas: bool,
     pub worlds: bool,
+    pub world_surfaces: Vec<String>,
     pub canvas_field_events: bool,
     pub resident: bool,
     pub development: bool,
@@ -216,6 +217,23 @@ impl SwiftHooks {
             out,
             "  @inline(__always) func canvasViewType() -> UIView.Type? {{ {canvas_type} }}"
         );
+        if self.worlds && self.canvas && !self.world_surfaces.is_empty() {
+            let names = self
+                .world_surfaces
+                .iter()
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(
+                out,
+                "  @inline(__always) func canvasViewType(forSurface name: String) -> UIView.Type? {{ [{names}].contains(name) ? WorldView.self : SceneCanvas.self }}"
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "  @inline(__always) func canvasViewType(forSurface _: String) -> UIView.Type? {{ {canvas_type} }}"
+            );
+        }
         if !self.heading {
             out.push_str("  @inline(__always) func headingFont(_ id: UInt32) -> UIFont? { nil }\n");
         }

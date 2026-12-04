@@ -5,13 +5,32 @@ name = "exact-apple-world"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "iOS UIKit World Host link unit (LLP 1187.000): frame-thread game bridge over CAMetalLayer"
+description = "iOS UIKit World Host link unit (LLP 1187.000): frame-thread game mount over CAMetalLayer and MetalFrameExecutor"
 publish = false
 
 [lib]
 crate-type = ["rlib", "staticlib"]
 
 [dependencies]
+exact-game-2d = { path = "../../game/2d" }
+exact-game-3d = { path = "../../game/3d" }
 exact-game-core = { path = "../../game/core" }
 exact-game-data = { path = "../../game/data" }
+exact-game-drift = { path = "../../game/fixtures/drift" }
+exact-game-host = { path = "../../game/host" }
+exact-game-hosted = { path = "../../game/hosted" }
 exact-game-input = { path = "../../game/input" }
+exact-game-mesh = { path = "../../game/mesh" }
+exact-game-mount = { path = "../../game/mount" }
+exact-game-plant-life = { path = "../../game/fixtures/plant-life" }
+exact-game-post = { path = "../../game/post" }
+exact-game-render-core = { path = "../../game/render-core" }
+exact-game-session = { path = "../../game/session" }
+exact-game-wharf = { path = "../../game/fixtures/wharf" }
+exact-gpu-device = { path = "../../gpu/device" }
+exact-gpu-metal = { path = "../../gpu/metal" }
+libc = "0.2"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2 = "0.6.5"
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CAMetalLayer", "CALayer"] }

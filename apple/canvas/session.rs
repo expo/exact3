@@ -241,6 +241,11 @@ pub unsafe fn create<D: exact_engine_carrier::DrawingSource>(
         let drawers: Vec<String> =
             serde_json::from_slice(&roster).map_err(|error| error.to_string())?;
         let drawers: Vec<_> = drawers.iter().map(String::as_str).collect();
+        let worlds: Vec<String> = std::fs::read(bundle.join("worlds.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+            .unwrap_or_default();
+        let worlds: Vec<_> = worlds.iter().map(String::as_str).collect();
         let plan = exact_plan::Plan::decode(bytes).map_err(|error| error.to_string())?;
         for canvas in plan
             .nodes
@@ -251,8 +256,13 @@ pub unsafe fn create<D: exact_engine_carrier::DrawingSource>(
                 .surface
                 .map(|surface| plan.str(plan.surface(surface).name))
                 .unwrap_or("");
-            if !drawers.contains(&name) && (!has_undrawn || name.is_empty()) {
-                return Err(format!("UIKit cannot present Canvas surface `{name}`; register its 2D drawer and rebuild"));
+            if !drawers.contains(&name)
+                && !worlds.contains(&name)
+                && (!has_undrawn || name.is_empty())
+            {
+                return Err(format!(
+                    "UIKit cannot present Canvas surface `{name}`; register its 2D drawer and rebuild"
+                ));
             }
         }
         let core = exact_engine_interim::Calling::from_styled_plan_selected::<true>(

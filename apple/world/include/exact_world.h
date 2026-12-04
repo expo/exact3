@@ -44,6 +44,16 @@ void exact_world_key(
     bool down,
     double timestamp_s);
 
+void exact_world_focus(
+    ExactWorldHandle *handle,
+    bool focused,
+    double timestamp_s);
+
+void exact_world_pressure(
+    ExactWorldHandle *handle,
+    uint8_t memory_level,
+    uint8_t thermal_level);
+
 bool exact_world_post_message(
     ExactWorldHandle *handle,
     const uint8_t *text,

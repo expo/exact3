@@ -10,6 +10,9 @@
 
 #[allow(unsafe_code)]
 pub mod ffi;
+#[cfg(target_vendor = "apple")]
+#[allow(unsafe_code)]
+mod metal_mount;
 
 use exact_game_core::{
     data, Game, Identity, Inbound, InputEvent, InputKind, Player, Pointer, PointerPhase, Sim,

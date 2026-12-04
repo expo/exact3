@@ -37,8 +37,22 @@ impl Drop for WakeCallback {
 
 /// Opaque handle returned by [`exact_world_mount`] and freed by [`exact_world_close`].
 pub struct ExactWorldHandle {
-    session: WorldSession,
-    _metal_layer: usize,
+    inner: HandleInner,
+}
+
+enum HandleInner {
+    #[cfg(target_vendor = "apple")]
+    Metal(crate::metal_mount::MetalWorldMount),
+    Hostless(WorldSession),
+}
+
+fn level_from_u8(v: u8) -> exact_game_host::Level {
+    match v {
+        0 => exact_game_host::Level::Nominal,
+        1 => exact_game_host::Level::Fair,
+        2 => exact_game_host::Level::Serious,
+        _ => exact_game_host::Level::Critical,
+    }
 }
 
 // Built-in minimal deterministic world used when no external game crate is linked
@@ -159,6 +173,28 @@ pub unsafe extern "C" fn exact_world_mount(
         return std::ptr::null_mut();
     };
     let wake_fn: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake.fire());
+    #[cfg(target_vendor = "apple")]
+    if !metal_layer.is_null() {
+        if let Some(main) = objc2::MainThreadMarker::new() {
+            // SAFETY: UIKit main thread passes a valid retained/live `CAMetalLayer *`.
+            let layer = unsafe { &*(metal_layer as *const objc2_quartz_core::CAMetalLayer) };
+            match crate::metal_mount::MetalWorldMount::start(
+                name,
+                layer,
+                main,
+                [width_px.max(1), height_px.max(1)],
+                scale.max(1.0),
+                wake_fn.clone(),
+            ) {
+                Ok(mount) => {
+                    return Box::into_raw(Box::new(ExactWorldHandle {
+                        inner: HandleInner::Metal(mount),
+                    }));
+                }
+                Err(_) => return std::ptr::null_mut(),
+            }
+        }
+    }
     let Ok(session) = WorldSession::start::<BridgeWorld, _>(
         name,
         [width_px.max(1), height_px.max(1)],
@@ -171,8 +207,7 @@ pub unsafe extern "C" fn exact_world_mount(
     };
     session.resize([width_px.max(1), height_px.max(1)], scale.max(1.0));
     let handle = Box::new(ExactWorldHandle {
-        session,
-        _metal_layer: metal_layer as usize,
+        inner: HandleInner::Hostless(session),
     });
     Box::into_raw(handle)
 }
@@ -191,8 +226,15 @@ pub unsafe extern "C" fn exact_world_resize(
     let Some(h) = (unsafe { handle.as_ref() }) else {
         return;
     };
-    h.session
-        .resize([width_px.max(1), height_px.max(1)], scale.max(1.0));
+    let pixels = [width_px.max(1), height_px.max(1)];
+    let scale = scale.max(1.0);
+    match &h.inner {
+        #[cfg(target_vendor = "apple")]
+        HandleInner::Metal(m) => m.resize(pixels, scale),
+        HandleInner::Hostless(s) => {
+            let _ = s.resize(pixels, scale);
+        }
+    }
 }
 
 /// Forwards a monotonic-timestamp touch/pointer event to the world thread.
@@ -216,7 +258,13 @@ pub unsafe extern "C" fn exact_world_pointer(
         2 => PointerPhase::Up,
         _ => PointerPhase::Cancel,
     };
-    h.session.pointer(phase, [x, y], timestamp_s);
+    match &h.inner {
+        #[cfg(target_vendor = "apple")]
+        HandleInner::Metal(m) => m.pointer(phase, [x, y], timestamp_s),
+        HandleInner::Hostless(s) => {
+            let _ = s.pointer(phase, [x, y], timestamp_s);
+        }
+    }
 }
 
 /// Forwards a hardware key press/release to the world thread.
@@ -237,7 +285,61 @@ pub unsafe extern "C" fn exact_world_key(
     let Some(name) = decode_utf8(code, code_len) else {
         return;
     };
-    h.session.action(name, down, timestamp_s);
+    match &h.inner {
+        #[cfg(target_vendor = "apple")]
+        HandleInner::Metal(m) => m.key(name, down, timestamp_s),
+        HandleInner::Hostless(s) => {
+            let _ = s.action(name, down, timestamp_s);
+        }
+    }
+}
+
+/// Forwards window/scene focus changes to the world thread.
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by [`exact_world_mount`].
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_focus(
+    handle: *mut ExactWorldHandle,
+    focused: bool,
+    timestamp_s: f64,
+) {
+    let Some(h) = (unsafe { handle.as_ref() }) else {
+        return;
+    };
+    match &h.inner {
+        #[cfg(target_vendor = "apple")]
+        HandleInner::Metal(m) => m.focus(focused, timestamp_s),
+        HandleInner::Hostless(s) => {
+            if !focused {
+                s.set_suspended(true);
+            } else {
+                s.set_suspended(false);
+            }
+        }
+    }
+}
+
+/// Forwards current memory and thermal pressure levels (`0..=3`) to the world thread.
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by [`exact_world_mount`].
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_pressure(
+    handle: *mut ExactWorldHandle,
+    memory_level: u8,
+    thermal_level: u8,
+) {
+    let Some(h) = (unsafe { handle.as_ref() }) else {
+        return;
+    };
+    match &h.inner {
+        #[cfg(target_vendor = "apple")]
+        HandleInner::Metal(m) => {
+            m.pressure(level_from_u8(memory_level), level_from_u8(thermal_level))
+        }
+        HandleInner::Hostless(_) => {}
+    }
 }
 
 /// Releases a Contract `postMessage(text, surface)` command to the world thread.
@@ -256,7 +358,11 @@ pub unsafe extern "C" fn exact_world_post_message(
     let Some(msg) = decode_utf8(text, text_len) else {
         return false;
     };
-    h.session.post_message(msg).is_ok()
+    match &h.inner {
+        #[cfg(target_vendor = "apple")]
+        HandleInner::Metal(m) => m.post_message(msg),
+        HandleInner::Hostless(s) => s.post_message(msg).is_ok(),
+    }
 }
 
 /// Copies the newest coalesced `exactSurface` JSON record into `out_buf` and
@@ -277,7 +383,12 @@ pub unsafe extern "C" fn exact_world_take_record(
     if out_buf.is_null() || out_cap == 0 {
         return 0;
     }
-    let Some(json) = h.session.take_record() else {
+    let json = match &h.inner {
+        #[cfg(target_vendor = "apple")]
+        HandleInner::Metal(m) => m.take_record(),
+        HandleInner::Hostless(s) => s.take_record(),
+    };
+    let Some(json) = json else {
         return 0;
     };
     let bytes = json.as_bytes();
@@ -298,7 +409,13 @@ pub unsafe extern "C" fn exact_world_take_record(
 #[no_mangle]
 pub unsafe extern "C" fn exact_world_set_visible(handle: *mut ExactWorldHandle, visible: bool) {
     if let Some(h) = unsafe { handle.as_ref() } {
-        h.session.set_visible(visible);
+        match &h.inner {
+            #[cfg(target_vendor = "apple")]
+            HandleInner::Metal(m) => m.set_visible(visible),
+            HandleInner::Hostless(s) => {
+                let _ = s.set_visible(visible);
+            }
+        }
     }
 }
 
@@ -309,7 +426,13 @@ pub unsafe extern "C" fn exact_world_set_visible(handle: *mut ExactWorldHandle, 
 #[no_mangle]
 pub unsafe extern "C" fn exact_world_set_suspended(handle: *mut ExactWorldHandle, suspended: bool) {
     if let Some(h) = unsafe { handle.as_ref() } {
-        h.session.set_suspended(suspended);
+        match &h.inner {
+            #[cfg(target_vendor = "apple")]
+            HandleInner::Metal(m) => m.set_suspended(suspended),
+            HandleInner::Hostless(s) => {
+                let _ = s.set_suspended(suspended);
+            }
+        }
     }
 }
 
@@ -325,7 +448,11 @@ pub unsafe extern "C" fn exact_world_close(handle: *mut ExactWorldHandle) {
     }
     // SAFETY: Ownership transfers back from the host to Rust exactly once.
     let boxed = unsafe { Box::from_raw(handle) };
-    boxed.session.close();
+    match boxed.inner {
+        #[cfg(target_vendor = "apple")]
+        HandleInner::Metal(m) => m.close_nonblocking(),
+        HandleInner::Hostless(s) => s.close(),
+    }
 }
 
 #[cfg(test)]

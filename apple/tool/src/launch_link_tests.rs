@@ -113,7 +113,11 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
     let world_hooks = emit(swift_hooks::SwiftHooks {
         canvas: true,
         worlds: true,
+        world_surfaces: vec!["world".to_string()],
         ..swift_hooks::SwiftHooks::default()
     });
     assert!(world_hooks.contains("func canvasViewType() -> UIView.Type? { WorldView.self }"));
+    assert!(world_hooks.contains(
+        r#"func canvasViewType(forSurface name: String) -> UIView.Type? { ["world"].contains(name) ? WorldView.self : SceneCanvas.self }"#
+    ));
 }

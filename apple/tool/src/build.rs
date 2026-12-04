@@ -824,6 +824,7 @@ fn build_at(
                 || selected_inputs.is_some_and(|s| s.clock),
             canvas,
             worlds: !app_worlds.is_empty(),
+            world_surfaces: app_worlds.keys().cloned().collect(),
             canvas_field_events,
             resident: resident.is_some(),
             development,
@@ -1426,6 +1427,7 @@ fn build_at(
     run("xcrun", &["strip".into(), executable.display().to_string()])?;
     let plist = own.named(plist_for_world(&identifier, images, !app_worlds.is_empty()));
     fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
+    world::write_manifest(&bundle, &app_worlds)?;
     if simulator {
         run(
             "/usr/bin/codesign",
