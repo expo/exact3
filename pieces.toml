@@ -4316,8 +4316,8 @@ grow = []
 
 [[piece]]
 path = "android"
-check = "cargo test -p exact-android-shell"
-seeded = "cargo test -p exact-android-shell --test shell_laws seeded_java_table_mismatch_is_refused"
+check = "cargo test --manifest-path android/shell/Cargo.toml"
+seeded = "cargo test --manifest-path android/shell/Cargo.toml --test shell_laws seeded_java_table_mismatch_is_refused"
 interface = "android/shell/src/table.rs"
 ceiling = 3000
 grow = []

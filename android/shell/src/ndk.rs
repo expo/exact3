@@ -1,6 +1,5 @@
 //! Android NDK FFI bindings confined to this module (LLP 1183.014 N4, N5, N6, N8, N11).
 #![cfg(target_os = "android")]
-#![allow(unsafe_code)]
 
 use crate::crossing::{Crossing, PressureLevel};
 use crate::input::{KeyAction, PointerPhase, PointerSample};

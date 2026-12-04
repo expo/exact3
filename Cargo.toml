@@ -1,6 +1,5 @@
 [workspace]
 members = [
-    "android/shell",
     "apple",
     "apple/images",
     "apple/images-shown",

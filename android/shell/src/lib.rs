@@ -8,8 +8,10 @@ pub mod crossing;
 pub mod facts;
 pub mod input;
 #[cfg(target_os = "android")]
+#[allow(unsafe_code)]
 pub mod jni;
 #[cfg(target_os = "android")]
+#[allow(unsafe_code)]
 pub mod ndk;
 pub mod table;
 

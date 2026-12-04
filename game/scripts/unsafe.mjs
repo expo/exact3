@@ -44,6 +44,10 @@ export const rules = {
       'android/src/lib.rs: #[cfg(target_os = "android")] #[no_mangle] #[allow(unsafe_code)] pub unsafe extern "C" fn JNI_OnLoad(vm: *mut std::ffi::c_void, _reserved: *mut std::ffi::c_void,) -> i32',
       'android/src/host.rs: #[allow(unsafe_code)] fn attach_android_window(device: &mut VulkanDevice, surface_id: SurfaceId, size: Size, window: NativeWindow,) -> Result<(), String>',
     ],
+    'exact-android-shell': [
+      '../android/shell/src/lib.rs: #[cfg(target_os = "android")] #[allow(unsafe_code)] pub mod jni',
+      '../android/shell/src/lib.rs: #[cfg(target_os = "android")] #[allow(unsafe_code)] pub mod ndk',
+    ],
   },
   // Macros whose expansion may hold `unsafe` or an unsafe attribute: the web exports,
   // which every game page expands, the sound's, which a page that sounds expands, a

@@ -1,6 +1,5 @@
 //! Minimal JNI bridge registering the boundary table and forwarding into `Crossing` (LLP 1183.014 N3, N5).
 #![cfg(target_os = "android")]
-#![allow(unsafe_code)]
 
 use crate::crossing::{
     Crossing, EndWaitResult, LaunchInfo, LifecycleKind, PressureLevel, WallClock, WindowId,
