@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Draft, 2026-11-25
 **Systems:** `engine/api/`, `engine/wire/`, `data/actor-api/`, `store/`, `loader/`, `data/`, `js/admit/`, `web/`, `apple/`, `explore/`
-**Governs:** `engine/wire/tables/call.toml`, `engine/wire/src/budget.rs`, `data/actor-api/`, `js/admit/`, `loader/src/lib.rs`, `data/src/lib.rs`
+**Governs:** `engine/wire/tables/actor_v2.toml`, `engine/wire/src/budget.rs`, `data/actor-api/`, `js/admit/`, `loader/src/lib.rs`, `data/src/lib.rs`
 **Related:** LLP 1172 (P1, P2, P3, P5, P9, P11, P12, P13, P14, P16), LLP 1172.000, LLP 1172.003, LLP 1172.005, LLP 1172.006, LLP 1172.008, LLP 1172.009, LLP 1172.016, LLP 1172.017, LLP 1172.024, LLP 1172.026, LLP 1172.026.004, LLP 1172.026.004.000, LLP 1172.026.004.001, LLP 1177, LLP 1177.010, LLP 1177.023, LLP 1185, LLP 1185.000, LLP 1185.002, LLP 1191, LLP 1193, LLP 1194, LLP 1203, LLP 1203.000, LLP 1207
 
 ## Properties

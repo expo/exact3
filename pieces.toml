@@ -465,6 +465,7 @@ check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -
 seeded = "cargo test -p exact-text -- --exact bracket_stack_overflow_discards_preceding_pairs harness_rejects_seeded_rule_failures law_refuses_a_full_preparation_window direct_preparation_refuses_a_cluster_at_paragraph_end direct_paragraph_input_resolves_indent_and_refuses_unmapped_source_text lines::tests::paint_progress_refuses_a_deferred_traversal"
 interface = "text/engine/src/lib.rs"
 ceiling = 13250
+grow = [[100, "Extract whitespace collapse from retiring textflow into text/engine (LLP 1210.000 D1)."]]
 
 [[piece]]
 path = "engine/core"

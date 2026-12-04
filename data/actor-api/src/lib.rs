@@ -1,10 +1,12 @@
 //! Unified §5.1 Stateful Data-Actor Contract (LLP 1192 D1, LLP 1191 S0).
 #![forbid(unsafe_code)]
 
-pub use exact_engine_wire::{BudgetError, DecodeBudget};
+pub use exact_engine_wire::{
+    Ack, BudgetError, DecodeBudget, Envelope, GrantCredit, Message as WireMessage, OwnerLife,
+    Prepare, RetireCarrier, StatelessCall, StatelessReply, WireError, VERSION as WIRE_VERSION_V2,
+};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-pub const WIRE_VERSION_V2: u16 = 2;
 pub const DEFAULT_MAX_ORDERING_CURSORS: usize = 4_096;
 
 impl From<BudgetError> for ActorError {
@@ -15,19 +17,6 @@ impl From<BudgetError> for ActorError {
             limit: err.limit,
         }
     }
-}
-
-/// All five component/owner lifetimes from LLP 1172.005 E11 & LLP 1191 S0.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OwnerLife {
-    Active,
-    HiddenKept,
-    /// Holds queued completions unconsumed at the carrier for delivery on resume.
-    HiddenPaused,
-    /// Cancels live UI-owned completions at transition; owner may reactivate for fresh work.
-    Inactive,
-    /// Irreversible end of the mount incarnation.
-    Retired,
 }
 
 pub use exact_model::InstanceKey;
@@ -229,18 +218,8 @@ pub struct PassthroughGrant {
     pub stream_id: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StreamDelta {
-    pub version: u16,
-    pub correlation: u64,
-    pub grant_id: u64,
-    pub stream_id: u64,
-    pub seq: u64,
-    pub ordering_key: String,
-    pub shape_id: u32,
-    pub account_partition_epoch: u64,
-    pub payload: Vec<u8>,
-}
+/// Wire v2 stream delta envelope, generated directly from `engine/wire/tables/actor_v2.toml` (P15).
+pub type StreamDelta = Envelope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResumeOutcome {

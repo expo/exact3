@@ -7,8 +7,10 @@ publish = false
 
 [dependencies]
 contract = { path = "../../contract/cli" }
+exact-data-actor-api = { path = "../../data/actor-api" }
 exact-engine-api = { path = "../api" }
 exact-engine-carrier = { path = "../carrier" }
+exact-engine-wire = { path = "../wire" }
 exact-js-api = { path = "../../js/api" }
 exact-js-ibex = { path = "../../js/ibex" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }

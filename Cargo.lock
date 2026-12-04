@@ -1509,8 +1509,10 @@ name = "exact-engine-js-carrier"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-data-actor-api",
  "exact-engine-api",
  "exact-engine-carrier",
+ "exact-engine-wire",
  "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -1574,16 +1576,7 @@ dependencies = [
 name = "exact-engine-wire"
 version = "0.1.0"
 dependencies = [
- "contract",
- "exact-engine-api",
- "exact-engine-calls",
- "exact-engine-carrier",
- "exact-engine-interim",
- "exact-plan",
- "exact-runner",
- "quote",
  "serde_json",
- "syn 2.0.119",
  "toml 0.8.23",
 ]
 
