@@ -40,7 +40,10 @@ fn sw_wave_offset(geom: vec4f, params: vec4f, point: vec2f, aspect: f32) -> vec3
 
     let width = max(params.y, 0.015);
     let x = (dist - ring_r) / width;
-    let wave = -x * exp(-0.5 * x * x) * 1.64872127;
+    // Until the ring is wider than its own profile the profile would reach the
+    // centre, where every direction meets: it grows in as the ring opens.
+    let opened = smoothstep(0.5 * width, 2.0 * width, ring_r);
+    let wave = -x * exp(-0.5 * x * x) * 1.64872127 * opened;
     let dir_a = delta_a / dist;
     let disp = vec2f(dir_a.x / aspect, dir_a.y) * (wave * amp);
     return vec3f(disp.x, disp.y, abs(wave) * amp * params.z);

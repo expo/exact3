@@ -41,9 +41,9 @@ impl OrbitCamera {
         match scene {
             // Scene 0: Lantern Dusk Valley — balanced view showing both glowing alcoves, wet basin & pierced colonnade into low dusk sun.
             0 => Self {
-                target: Vec3::new(0.0, 2.4, -1.6),
+                target: Vec3::new(0.0, 2.6, -1.6),
                 yaw: 0.08,
-                pitch: 0.18,
+                pitch: 0.07,
                 dist: 14.8,
                 trauma: 0.0,
             },

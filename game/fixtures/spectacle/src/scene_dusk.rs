@@ -128,13 +128,18 @@ pub fn fog_for(tod_preset: u8, rays_on: bool, ticks: u64) -> AtmosphericFog {
         // 0: Golden Dusk — deep cobalt zenith to tangerine horizon behind colonnade arches for dramatic god rays!
         0 => {
             let mut f = AtmosphericFog::golden_dusk();
-            let d = norm3(Vec3::new(-0.14, 0.145, -0.979));
+            // Four degrees up and aimed through the arch left of centre, so the
+            // shafts stream through the colonnade toward the camera.
+            let d = norm3(Vec3::new(-0.15, 0.07, -0.986));
             f.sun = [d.x, d.y, d.z, 2.8];
             f.sun_colour = [1.0, 0.54, 0.18, 0.024];
-            f.zenith_fog = [0.028, 0.055, 0.20, 0.0085];
-            f.horizon_fog = [0.82, 0.30, 0.11, 1.4];
-            f.ground_fog = [0.05, 0.035, 0.03, 0.09];
-            f.shafts = [0.85, 0.94, 0.80, 0.90];
+            // Valley mist: dense at the flagstones, thin by the cornice. The
+            // in-scatter toward a low sun is several times brighter than the
+            // colonnade's shaded faces, so fog at eye height would flatten them.
+            f.zenith_fog = [0.028, 0.055, 0.20, 0.008];
+            f.horizon_fog = [0.82, 0.30, 0.11, 0.0];
+            f.ground_fog = [0.05, 0.035, 0.03, 0.35];
+            f.shafts = [1.6, 0.95, 0.80, 0.90];
             f.scatter = [1.25, 0.0, 1.0, 0.44];
             f
         }
@@ -150,7 +155,10 @@ pub fn fog_for(tod_preset: u8, rays_on: bool, ticks: u64) -> AtmosphericFog {
             let mut f = AtmosphericFog::crisp_dawn();
             let d = norm3(Vec3::new(0.26, 0.155, -0.953));
             f.sun = [d.x, d.y, d.z, 2.7];
-            f.shafts = [0.72, 0.93, 0.78, 0.90];
+            f.shafts = [1.2, 0.95, 0.78, 0.90];
+            f.zenith_fog[3] = 0.006;
+            f.horizon_fog[3] = 0.0;
+            f.ground_fog[3] = 0.35;
             f
         }
         // 3: Bright Afternoon — vivid azure sky & sunlit travertine.
@@ -206,7 +214,7 @@ pub fn present_global(out: &mut GlobalOut<'_>, tod_preset: u8, ticks: u64) {
             fog.horizon_fog[2] * 0.42,
         ],
         ground: [fog.ground_fog[0], fog.ground_fog[1], fog.ground_fog[2]],
-        ambient: if is_night { 0.38 } else { 0.62 },
+        ambient: if is_night { 0.38 } else { 0.36 },
         sun_disc: 0.0,
         fog: Fog {
             density: 0.0,

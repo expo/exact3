@@ -79,13 +79,18 @@ fn rc_depth_uv(uv: vec2f, full_size: vec2f) -> f32 {
     return textureLoad(post_depth, px, 0);
 }
 
+// The normal from depth differences across `RC_NORMAL_SPAN` pixels each way.
+// Adjacent pixels sit millimetres apart, the same order as the unprojection's
+// float error, and their normals scattered enough to break the GI into dashes.
+const RC_NORMAL_SPAN: i32 = 6;
+
 fn rc_normal(m: mat4x4f, px: vec2i, center_d: f32, center_pos: vec3f, full_size: vec2f) -> vec3f {
     let limit = vec2i(full_size) - vec2i(1);
     let inv = vec2f(1.0) / max(full_size, vec2f(1.0));
-    let px_l = clamp(px - vec2i(1, 0), vec2i(0), limit);
-    let px_r = clamp(px + vec2i(1, 0), vec2i(0), limit);
-    let px_u = clamp(px - vec2i(0, 1), vec2i(0), limit);
-    let px_d = clamp(px + vec2i(0, 1), vec2i(0), limit);
+    let px_l = clamp(px - vec2i(RC_NORMAL_SPAN, 0), vec2i(0), limit);
+    let px_r = clamp(px + vec2i(RC_NORMAL_SPAN, 0), vec2i(0), limit);
+    let px_u = clamp(px - vec2i(0, RC_NORMAL_SPAN), vec2i(0), limit);
+    let px_d = clamp(px + vec2i(0, RC_NORMAL_SPAN), vec2i(0), limit);
     let dl = textureLoad(post_depth, px_l, 0);
     let dr = textureLoad(post_depth, px_r, 0);
     let du = textureLoad(post_depth, px_u, 0);
@@ -124,6 +129,14 @@ fn rc_dir_vec(dir: vec2i, dirs: i32) -> vec2f {
     let idx = rc_angle_index(dir, dirs);
     let total = f32(dirs * dirs);
     let angle = (f32(idx) + 0.5) * (RC_TAU / total);
+    return vec2f(cos(angle), sin(angle));
+}
+
+// The k-th of `rays` directions spread evenly across a direction texel's bin.
+fn rc_bin_ray(dir: vec2i, dirs: i32, k: i32, rays: i32) -> vec2f {
+    let idx = rc_angle_index(dir, dirs);
+    let bin = RC_TAU / f32(dirs * dirs);
+    let angle = (f32(idx) + (f32(k) + 0.5) / f32(rays)) * bin;
     return vec2f(cos(angle), sin(angle));
 }
 
@@ -188,28 +201,69 @@ fn rc_trace_interval(
         if (abs(dz) > corridor) {
             continue;
         }
-        let ray3 = to_tap / d3;
-        let horizon_cos = dot(probe_normal, ray3);
+        // A tap on the probe's own surface (within its tangent plane) neither
+        // lights nor blocks it: counted, an obliquely seen wall blocked and lit
+        // itself. Light from above the plane arrives at `lambert` incidence, so
+        // an emitter seen along a wall lights it far less than one in front.
+        let lift = dot(probe_normal, to_tap);
+        if (lift < 0.02 + 0.06 * d3) {
+            continue;
+        }
+        let lambert = lift / d3;
         let tap_hdr = rc_read_scene(tap_px, flags);
         let peak = max(max(tap_hdr.r, tap_hdr.g), tap_hdr.b);
         let is_emitter = peak > 0.9;
 
-        if (is_emitter && horizon_cos > -0.08) {
+        if (is_emitter) {
             let atten = 1.0 / (1.0 + pow(d3 * 0.45, falloff));
             let emit = rc_compress_emit(tap_hdr * emissive_boost);
-            rad += vis * emit * atten;
+            rad += vis * emit * (atten * lambert);
             vis *= 0.05;
             if (vis < 0.02) {
                 break;
             }
-        } else if (horizon_cos > 0.08 || dz < -0.10 * max(1.0, d3)) {
+        } else {
             let atten = 1.0 / (1.0 + pow(d3 * 0.45, falloff));
-            rad += vis * rc_compress_emit(tap_hdr) * (0.45 * atten);
+            rad += vis * rc_compress_emit(tap_hdr) * (0.45 * atten * lambert);
             vis = 0.0;
             break;
         }
     }
     return vec4f(rad, vis);
+}
+
+// A direction texel stands for its whole angular bin, so it averages `rays`
+// rays across the bin. With one ray the gaps between neighbouring bins grow to
+// many probe spacings by the interval's end, and an emitter reaches the probes
+// as displaced copies of its own silhouette.
+fn rc_trace_bin(
+    m: mat4x4f,
+    eye_pos: vec3f,
+    probe_uv: vec2f,
+    probe_pos: vec3f,
+    probe_normal: vec3f,
+    probe_cam_d: f32,
+    dir: vec2i,
+    dirs: i32,
+    rays: i32,
+    t_start: f32,
+    t_end: f32,
+    steps: i32,
+    full_size: vec2f,
+    emissive_boost: f32,
+    sky_bounce: f32,
+    falloff: f32,
+    flags: vec4u,
+) -> vec4f {
+    var sum = vec4f(0.0);
+    for (var k = 0; k < rays; k++) {
+        sum += rc_trace_interval(
+            m, eye_pos, probe_uv, probe_pos, probe_normal, probe_cam_d,
+            rc_bin_ray(dir, dirs, k, rays), t_start, t_end, steps, full_size,
+            emissive_boost, sky_bounce, falloff, flags,
+        );
+    }
+    return sum / f32(rays);
 }
 
 fn rc_sample_tile(tile_coord: vec2i, dirs: i32, uv: vec2f) -> vec4f {
@@ -251,6 +305,7 @@ fn rc_trace_cascade(
     t_frac_0: f32,
     t_frac_1: f32,
     steps: i32,
+    rays: i32,
 ) -> rc_probe_hit {
     let full_size = vec2f(textureDimensions(post_colour));
     let tile_sz = max(target_dims / dirs, vec2i(1));
@@ -279,9 +334,8 @@ fn rc_trace_cascade(
     let falloff = max(rc_param(id, 4u), 0.2);
     let flags = post_payloads[id].stepped;
 
-    let dir_px = rc_dir_vec(dir_coord, dirs);
-    let local = rc_trace_interval(
-        m, eye_pos, probe_uv, probe_pos, probe_n, probe_cam_d, dir_px,
+    let local = rc_trace_bin(
+        m, eye_pos, probe_uv, probe_pos, probe_n, probe_cam_d, dir_coord, dirs, rays,
         radius * t_frac_0, radius * t_frac_1, steps, full_size,
         emissive_boost, sky_bounce, falloff, flags,
     );
@@ -302,18 +356,18 @@ fn rc_merge_upper(hit: rc_probe_hit, dirs: i32) -> vec4f {
 
 @fragment fn rc_cascade_2(v: rc_vertex_out) -> @location(0) vec4f {
     let target_dims = vec2i(textureDimensions(post_colour) >> vec2u(1u));
-    return rc_trace_cascade(v.payload, v.position.xy, target_dims, 8, 0.50, 1.00, 6).value;
+    return rc_trace_cascade(v.payload, v.position.xy, target_dims, 8, 0.50, 1.00, 6, 2).value;
 }
 
 @fragment fn rc_cascade_1(v: rc_vertex_out) -> @location(0) vec4f {
     let target_dims = vec2i(textureDimensions(rc_cascade_in));
-    let hit = rc_trace_cascade(v.payload, v.position.xy, target_dims, 4, 0.22, 0.50, 5);
+    let hit = rc_trace_cascade(v.payload, v.position.xy, target_dims, 4, 0.22, 0.50, 5, 4);
     return rc_merge_upper(hit, 4);
 }
 
 @fragment fn rc_cascade_0(v: rc_vertex_out) -> @location(0) vec4f {
     let target_dims = vec2i(textureDimensions(rc_cascade_in));
-    let hit = rc_trace_cascade(v.payload, v.position.xy, target_dims, 2, 0.06, 0.22, 4);
+    let hit = rc_trace_cascade(v.payload, v.position.xy, target_dims, 2, 0.06, 0.22, 4, 8);
     return rc_merge_upper(hit, 2);
 }
 
@@ -393,8 +447,8 @@ fn rc_merge_upper(hit: rc_probe_hit, dirs: i32) -> vec4f {
             let dc = vec2i(dx, dy);
             let origin = dc * tile0;
             let dir_px = rc_dir_vec(dc, 2);
-            let near_hit = rc_trace_interval(
-                m, eye_pos, uv, pos, normal, cam_dist, dir_px,
+            let near_hit = rc_trace_bin(
+                m, eye_pos, uv, pos, normal, cam_dist, dc, 2, 2,
                 1.5, max(2.5, radius * 0.06), 4, full_size,
                 emissive_boost, sky_bounce, falloff, flags,
             );

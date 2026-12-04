@@ -50,9 +50,12 @@ impl ShockwaveDistort {
             let age_fade = (1.0 - u) * (1.0 - u);
             let expand = 1.0 - exp(-age_s * 7.0);
             let radius_m = blast.radius.max(0.25) * (0.18 + 1.45 * expand);
-            let strength = clamp_f32(0.024 + blast.power * 0.00022, 0.02, 0.055);
-            let ring_width = 0.075;
-            let chromatic = 0.35;
+            // A refraction ring of about a hundredth of the screen reads as a pressure
+            // front; more reads as a lens fault. A split that small keeps the HDR
+            // fireball behind it from breaking into rainbow bands.
+            let strength = clamp_f32(0.008 + blast.power * 0.00008, 0.006, 0.02);
+            let ring_width = 0.06;
+            let chromatic = 0.06;
 
             let geom = [blast.origin.x, blast.origin.y, blast.origin.z, radius_m];
             let params = [strength, ring_width, chromatic, age_fade];

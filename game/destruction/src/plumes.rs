@@ -285,7 +285,7 @@ fn expand_plume(
     // 2. Rising turbulent mushroom smoke column.
     let smoke_expand = 1.0 - exp(-age_s * 2.1);
     let smoke_in = clamp_f32((u - 0.02) / 0.14, 0.0, 1.0);
-    let smoke_out = clamp_f32((1.0 - u) / 0.36, 0.0, 1.0);
+    let smoke_out = clamp_f32((1.0 - u) / 0.55, 0.0, 1.0);
     let smoke_alpha = smoke_in * smoke_out;
     if smoke_alpha > 0.005 {
         for i in 0..n_smoke {
@@ -311,7 +311,9 @@ fn expand_plume(
             let temp = clamp_f32((0.68 - u * 1.6) * (1.0 - layer * 0.55), 0.0, 0.85);
             let rot = hash_unit(h, idx, 4) * core::f32::consts::TAU
                 + age_s * (hash_unit(h, idx, 5) - 0.5) * 0.9;
-            let opacity = smoke_alpha * (0.68 + 0.25 * hash_unit(h, idx, 6));
+            // Smoke thins as it spreads: the same soot over a growing volume.
+            let thinning = 1.0 / (1.0 + 1.1 * smoke_expand);
+            let opacity = smoke_alpha * thinning * (0.68 + 0.25 * hash_unit(h, idx, 6));
             push_puff(
                 out,
                 pos,

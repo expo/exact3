@@ -34,7 +34,7 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
 }
 
 /// Depth-coupled procedural Rayleigh/Mie sky, exponential height fog with aerial
-/// perspective, and 16-tap jittered volumetric sun shafts for linear HDR views.
+/// perspective, and 32-tap jittered volumetric sun shafts for linear HDR views.
 ///
 /// All parameters pack cleanly into the 8 `vec4f` `Effect` payload slots so
 /// transitions across ticks and time-of-day presets blend smoothly.

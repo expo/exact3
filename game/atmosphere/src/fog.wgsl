@@ -149,6 +149,10 @@ fn effect(colour: vec4f, depth: vec4f, size: vec2f, point: vec2f, p: array<vec4f
 
     var out_rgb = colour.rgb;
     let is_sky = depth.x <= 1e-5;
+    var surface_dist = 0.0;
+    if (!is_sky) {
+        surface_dist = distance(fog_world(m, point, depth.x), eye_pos);
+    }
     if (is_sky) {
         out_rgb = fog_sky(
             ray_dir, sun_dir, sun_col, sun_int, disc_rad,
@@ -182,7 +186,7 @@ fn effect(colour: vec4f, depth: vec4f, size: vec2f, point: vec2f, p: array<vec4f
             let delta = sun_uv - point;
             let uv_len = length(delta);
             let march = delta * (min(uv_len, 0.85) / max(uv_len, 1e-5));
-            let step_uv = march / 16.0;
+            let step_uv = march / 32.0;
             let limit = vec2i(size) - vec2i(1);
             let px = clamp(vec2i(point * size), vec2i(0), limit);
             let ign = fract(52.9829189 * fract(dot(vec2f(px), vec2f(0.06711056, 0.00583715))));
@@ -190,7 +194,7 @@ fn effect(colour: vec4f, depth: vec4f, size: vec2f, point: vec2f, p: array<vec4f
             var decay = 1.0;
             var shaft_sum = 0.0;
             var weight_sum = 0.0;
-            for (var i = 0; i < 16; i++) {
+            for (var i = 0; i < 32; i++) {
                 if (tap_uv.x >= 0.0 && tap_uv.x <= 1.0 && tap_uv.y >= 0.0 && tap_uv.y <= 1.0) {
                     let tap_px = clamp(vec2i(tap_uv * size), vec2i(0), limit);
                     let tap_d = textureLoad(post_depth, tap_px, 0);
@@ -202,10 +206,16 @@ fn effect(colour: vec4f, depth: vec4f, size: vec2f, point: vec2f, p: array<vec4f
                 tap_uv += step_uv;
             }
             if (weight_sum > 1e-4) {
-                let shaft = shaft_sum / weight_sum;
+                // Squared, so the light reads as beams between the occluders'
+                // shadows rather than as a wash over everything open to the sun.
+                let open_frac = shaft_sum / weight_sum;
+                let shaft = open_frac * open_frac;
                 let radial = 1.0 / (1.0 + uv_len * uv_len * 2.5);
                 let elev_vis = smoothstep(-0.06, 0.08, sun_dir.y);
-                let surface_scale = select(0.38, 0.12, is_sky);
+                // Shafts are light scattered by the air in front of what the pixel
+                // shows: a near wall has little, the sky a whole sightline.
+                let air = 1.0 - exp(-surface_dist * 0.045);
+                let surface_scale = select(0.38 * air, 0.12, is_sky);
                 let shaft_light = sun_col * sun_int * shaft_int * forward_fade * radial * elev_vis * surface_scale * shaft;
                 out_rgb += shaft_light;
             }

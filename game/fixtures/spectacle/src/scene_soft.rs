@@ -56,9 +56,10 @@ pub fn pavilion_fog() -> AtmosphericFog {
     let d = norm3(Vec3::new(-0.48, 0.36, -0.80));
     f.sun = [d.x, d.y, d.z, 2.6];
     f.sun_colour = [1.0, 0.78, 0.56, 0.020];
-    f.zenith_fog = [0.055, 0.14, 0.44, 0.0036];
+    f.zenith_fog = [0.055, 0.14, 0.44, 0.014];
     f.horizon_fog = [0.74, 0.44, 0.32, 1.0];
-    f.ground_fog = [0.10, 0.08, 0.07, 0.07];
+    // Mist thick on the plaza far off and thin at the pavilion.
+    f.ground_fog = [0.10, 0.08, 0.07, 0.2];
     f.shafts = [0.36, 0.93, 0.74, 0.84];
     f
 }
@@ -70,15 +71,19 @@ pub fn setup(w: &mut World) {
     soft.add_box(Vec3::new(-2.2, 0.0, -1.9), Vec3::new(2.2, 0.60, 2.5));
     soft.add_box(Vec3::new(-1.35, 0.60, -1.05), Vec3::new(1.35, 1.04, 1.65));
     soft.add_box(Vec3::new(-0.68, 1.04, -0.38), Vec3::new(0.68, 1.44, 0.98));
-    // Lively steady coastal breeze so banners stream gracefully from tick 0!
-    soft.set_wind(norm3(Vec3::new(1.0, 0.08, 0.28)), 4.6);
+    // A breeze the banners ripple in rather than stand out flat on; a gust
+    // still streams them.
+    soft.set_wind(norm3(Vec3::new(1.0, 0.08, 0.28)), 2.4);
 
-    // 4 swallowtail silk pennants with woven gold trim hanging from the pagoda eaves
+    // 4 swallowtail silk pennants with woven gold trim hanging from the pagoda
+    // eaves: three along the back, where the breeze runs along them, and one
+    // off the downwind side, where it streams clear of the pavilion. The cloth
+    // does not collide with the columns, so none hangs upwind of them.
     let banner_specs = [
         BannerSpec {
-            top_left: Vec3::new(-2.45, 4.75, -1.6),
-            top_right: Vec3::new(-2.45, 4.75, -0.25),
-            height: 2.85,
+            top_left: Vec3::new(-2.0, 4.75, -2.55),
+            top_right: Vec3::new(-0.85, 4.75, -2.55),
+            height: 2.70,
             color: [0.82, 0.12, 0.18, 1.0], // Royal crimson
             trim_color: [0.95, 0.76, 0.28, 1.0],
             ..BannerSpec::default()
@@ -92,16 +97,16 @@ pub fn setup(w: &mut World) {
             ..BannerSpec::default()
         },
         BannerSpec {
-            top_left: Vec3::new(-1.85, 4.75, -2.55),
-            top_right: Vec3::new(-0.50, 4.75, -2.55),
+            top_left: Vec3::new(-0.575, 4.75, -2.55),
+            top_right: Vec3::new(0.575, 4.75, -2.55),
             height: 2.70,
             color: [0.10, 0.58, 0.44, 1.0], // Jade emerald
             trim_color: [0.95, 0.80, 0.34, 1.0],
             ..BannerSpec::default()
         },
         BannerSpec {
-            top_left: Vec3::new(0.50, 4.75, -2.55),
-            top_right: Vec3::new(1.85, 4.75, -2.55),
+            top_left: Vec3::new(0.85, 4.75, -2.55),
+            top_right: Vec3::new(2.0, 4.75, -2.55),
             height: 2.70,
             color: [0.92, 0.56, 0.12, 1.0], // Saffron gold
             trim_color: [0.98, 0.88, 0.46, 1.0],
@@ -251,7 +256,7 @@ pub fn present_global(read: &Read, out: &mut GlobalOut<'_>) {
         zenith,
         horizon: [horizon[0] * 0.52, horizon[1] * 0.52, horizon[2] * 0.52],
         ground,
-        ambient: 0.68,
+        ambient: 0.42,
         sun_disc: 0.0,
         fog: Fog {
             density: 0.0,
@@ -271,16 +276,16 @@ pub fn present_global(read: &Read, out: &mut GlobalOut<'_>) {
                 zenith,
                 [horizon[0] * 0.52, horizon[1] * 0.52, horizon[2] * 0.52],
                 ground,
-                0.72,
+                0.48,
             )
             .fog(0.0, 0.0, 0.0),
     );
 
-    // Stone courtyard plaza
+    // Stone courtyard plaza, running out to where the mist takes it.
     out.instance("pav_plaza")
         .look(Place(pose_box(
             Vec3::new(0.0, -0.35, 0.0),
-            Vec3::new(28.0, 0.7, 28.0),
+            Vec3::new(240.0, 0.7, 240.0),
         )))
         .look(Solid::new(kit.block, kit.courtyard_stone));
 

@@ -188,19 +188,21 @@ fn plume_fragment(in: PlumeOut) -> @location(0) vec4f {
     let sr = sin(rot);
     let ruv = vec2f(in.uv.x * cr - in.uv.y * sr, in.uv.x * sr + in.uv.y * cr);
     let seed_off = vec2f(seed * 17.3, seed * 29.1);
-    let p_base = ruv * 2.15 + seed_off + vec2f(0.0, -age_u * 1.35);
+    let p_base = ruv * 3.1 + seed_off + vec2f(0.0, -age_u * 1.35);
 
-    // 1-tap domain-warped FBM with analytical 2D gradient.
+    // Three octaves of domain-warped noise with analytical gradients: billows a
+    // few to a puff, and curls on them.
     let n1 = plm_noise_grad(p_base);
     let p_warp = p_base * 2.08 + n1.yz * 0.42 + vec2f(age_u * 0.65, -age_u * 1.15);
     let n2 = plm_noise_grad(p_warp);
-    let fbm = clamp(n1.x * 0.62 + n2.x * 0.38, 0.0, 1.0);
-    let grad_rot = n1.yz * 0.55 + n2.yz * 0.45;
+    let n3 = plm_noise_grad(p_warp * 2.31 + n2.yz * 0.3 + vec2f(-age_u * 0.9, age_u * 0.4));
+    let fbm = clamp(n1.x * 0.52 + n2.x * 0.31 + n3.x * 0.17, 0.0, 1.0);
+    let grad_rot = n1.yz * 0.45 + n2.yz * 0.35 + n3.yz * 0.2;
     let grad = vec2f(grad_rot.x * cr + grad_rot.y * sr, -grad_rot.x * sr + grad_rot.y * cr);
 
     // Billowy cloud silhouette mask.
     let edge = 1.0 - smoothstep(0.16, 1.0, r2 + (0.48 - fbm) * 0.44);
-    let alpha = clamp(edge * opacity * density_gain * depth_fade, 0.0, 0.96);
+    let alpha = clamp(edge * opacity * density_gain * depth_fade, 0.0, 0.9);
     if (alpha <= 0.035) {
         discard;
     }
@@ -236,15 +238,17 @@ fn plume_fragment(in: PlumeOut) -> @location(0) vec4f {
         * (0.52 + 0.48 * (1.0 - thickness));
 
     // Dark curling soot for smoke column vs warm ochre dust for ground shock ring.
-    let soot_albedo = select(vec3f(0.065, 0.06, 0.055), vec3f(0.24, 0.19, 0.14), kind == 2u);
+    let soot_albedo = select(vec3f(0.16, 0.148, 0.135), vec3f(0.26, 0.21, 0.155), kind == 2u);
     let lit_smoke = soot_albedo * (sun_scatter + hemi) + internal_fire * 0.48;
 
     // Blackbody emissive fireball core: 45,000 cd/m^2 white-yellow -> fiery orange -> crimson.
-    let eff_t = clamp(temp * (0.62 + 0.78 * fbm) * (0.48 + 0.52 * sphere_z), 0.0, 1.35);
-    let warm = mix(vec3f(0.88, 0.14, 0.015), vec3f(1.0, 0.60, 0.14), smoothstep(0.18, 0.72, eff_t));
-    let bb_col = mix(warm, vec3f(1.0, 0.96, 0.80), smoothstep(0.72, 1.12, eff_t));
+    // The billows set the temperature as much as the puff does, so the fireball
+    // is orange with dark-red crevices and white only at its hottest knots.
+    let eff_t = clamp(temp * (0.38 + 1.05 * fbm * fbm) * (0.48 + 0.52 * sphere_z), 0.0, 1.35);
+    let warm = mix(vec3f(0.88, 0.14, 0.015), vec3f(1.0, 0.52, 0.10), smoothstep(0.2, 0.8, eff_t));
+    let bb_col = mix(warm, vec3f(1.0, 0.92, 0.72), smoothstep(0.9, 1.25, eff_t));
     let bb_mask = smoothstep(0.06, 0.24, eff_t);
-    let fire_emissive = bb_col * light.sun_col_fire.w * intensity_scale * (eff_t * eff_t * 1.05) * bb_mask;
+    let fire_emissive = bb_col * light.sun_col_fire.w * intensity_scale * (eff_t * eff_t * 0.6) * bb_mask;
 
     let final_rgb = min(lit_smoke + fire_emissive, vec3f(60000.0));
     return vec4f(final_rgb, alpha);

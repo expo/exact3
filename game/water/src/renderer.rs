@@ -51,10 +51,10 @@ impl Producer for WaterRenderer {
         r.shader(WGSL);
 
         let (vertices, indices) = build_radial_grid();
-        self.grid = Some(r.geometry(&[VertexFormat::Float32x2], vertices, Some(indices)));
+        self.grid = Some(r.geometry(&[VertexFormat::Float32x3], vertices, Some(indices)));
         self.pipeline = Some(
             r.pipeline(
-                Pipeline::new(Role::Color, "water_vertex", &[VertexFormat::Float32x2])
+                Pipeline::new(Role::Color, "water_vertex", &[VertexFormat::Float32x3])
                     .fragment("water_fragment")
                     .linear()
                     .single_sample()
@@ -150,16 +150,29 @@ pub fn map_radial_point(u: f32, v: f32) -> [f32; 2] {
     [dx * scale, dz * scale]
 }
 
+/// Each vertex is its rest position and the widest gap to its grid neighbours: the
+/// shader leaves out of the mesh any wave too short for that spacing to carry, so a
+/// coarse ring never point-samples a wave at a random phase (the per-pixel normals
+/// still draw it).
 fn build_radial_grid() -> (Vec<u8>, Vec<u32>) {
-    let mut vertices = Vec::with_capacity(GRID_VERTS * GRID_VERTS * 8);
     let half = (GRID_DIVS / 2) as f32;
+    let at = |i: usize, j: usize| map_radial_point(i as f32 / half - 1.0, j as f32 / half - 1.0);
+    let mut vertices = Vec::with_capacity(GRID_VERTS * GRID_VERTS * 12);
     for j in 0..GRID_VERTS {
-        let v = j as f32 / half - 1.0;
         for i in 0..GRID_VERTS {
-            let u = i as f32 / half - 1.0;
-            let [x, z] = map_radial_point(u, v);
+            let [x, z] = at(i, j);
+            let mut spacing = 0.0f32;
+            for (di, dj) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                let (ni, nj) = (i as i32 + di, j as i32 + dj);
+                if ni < 0 || nj < 0 || ni >= GRID_VERTS as i32 || nj >= GRID_VERTS as i32 {
+                    continue;
+                }
+                let [nx, nz] = at(ni as usize, nj as usize);
+                spacing = spacing.max(sqrt((nx - x) * (nx - x) + (nz - z) * (nz - z)));
+            }
             vertices.extend_from_slice(&x.to_le_bytes());
             vertices.extend_from_slice(&z.to_le_bytes());
+            vertices.extend_from_slice(&spacing.to_le_bytes());
         }
     }
     let mut indices = Vec::with_capacity(GRID_DIVS * GRID_DIVS * 6);

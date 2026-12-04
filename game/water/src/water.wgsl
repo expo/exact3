@@ -1,9 +1,11 @@
 // Stylized physical ocean water shader (LLP 1208.006):
-// 4-wave Gerstner displacement + analytic normal + Jacobian crest factor,
+// 4-wave Gerstner displacement band-limited to each vertex's spacing, per-pixel
+// Gerstner + detail-spectrum normals band-limited to each pixel's footprint (the
+// slope variance a pixel cannot resolve widens the sun lobe instead of aliasing),
 // manual bilinear screen-space refraction with foreground depth guard,
 // Beer-Lambert depth absorption, dual-layer Voronoi caustics, animated
 // shoreline/crest foam, Schlick Fresnel reflections, backlit crest glow,
-// and 2-octave micro-ripple GGX sun glitter in linear HDR cd/m^2.
+// and GGX sun glitter in linear HDR cd/m^2.
 
 const WATER_PI: f32 = 3.14159265;
 const WATER_TAU: f32 = 6.2831855;
@@ -20,11 +22,17 @@ struct WaterPayload {
 struct WaterOut {
     @builtin(position) position: vec4f,
     @location(0) world: vec3f,
-    @location(1) normal: vec3f,
+    @location(1) rest_xz: vec2f,
     @location(2) local_xz: vec2f,
     @location(3) foam_crest: f32,
     @location(4) crest_height: f32,
     @location(5) @interpolate(flat) payload: u32,
+}
+
+// How much of a wave of `wavelength` a sampling interval of `spacing` carries:
+// all of it below a quarter wavelength, none from half a wavelength (Nyquist).
+fn water_band(spacing: f32, wavelength: f32) -> f32 {
+    return 1.0 - smoothstep(0.25, 0.5, spacing / max(wavelength, 1e-3));
 }
 
 fn water_time_s(tick_hz: f32) -> f32 {
@@ -34,7 +42,9 @@ fn water_time_s(tick_hz: f32) -> f32 {
 }
 
 @vertex
-fn water_vertex(@location(0) local_xz: vec2f, @builtin(instance_index) instance: u32) -> WaterOut {
+fn water_vertex(@location(0) grid: vec3f, @builtin(instance_index) instance: u32) -> WaterOut {
+    let local_xz = grid.xy;
+    let spacing = grid.z;
     let record = exact_record(instance);
     let pose = exact_pose(record.pose);
     let p = water_payloads[record.payload].v;
@@ -66,7 +76,7 @@ fn water_vertex(@location(0) local_xz: vec2f, @builtin(instance_index) instance:
         let steepness = max(p[12u][i], 0.0);
         let speed = p[13u][i];
 
-        let amp = max(w.z, 0.0) * sea_state * wave_atten;
+        let amp = max(w.z, 0.0) * sea_state * wave_atten * water_band(spacing, w.w);
         let k = WATER_TAU / max(w.w, 0.05);
         let h = min(steepness / k, amp);
         let omega = k * speed;
@@ -88,16 +98,13 @@ fn water_vertex(@location(0) local_xz: vec2f, @builtin(instance_index) instance:
         d_yz += ka_c * w.y;
     }
 
-    let tx = vec3f(jxx, d_yx, jxz);
-    let tz = vec3f(jxz, d_yz, jzz);
-    let normal = normalize(cross(tz, tx));
     let jacobian = jxx * jzz - jxz * jxz;
     let world = vec3f(x0 + dx, base_height + dy, z0 + dz);
 
     var out: WaterOut;
     out.position = exact_clip(world);
     out.world = world;
-    out.normal = normal;
+    out.rest_xz = vec2f(x0, z0);
     out.local_xz = local_xz;
     out.foam_crest = clamp((0.62 - jacobian) * 2.4, 0.0, 1.0) * smoothstep(0.05, 0.35, dy);
     out.crest_height = max(dy, 0.0);
@@ -199,16 +206,77 @@ fn water_foam_noise(xz: vec2f, t: f32) -> f32 {
     return clamp((v1 * 0.65 + v2 * 0.35) * 1.25, 0.0, 1.0);
 }
 
-fn water_micro_grad(xz: vec2f, t: f32) -> vec2f {
-    let d0 = vec2f(0.81, 0.59);
-    let d1 = vec2f(-0.56, 0.83);
-    let d2 = vec2f(0.37, -0.93);
-    let d3 = vec2f(-0.91, -0.41);
-    let g0 = d0 * (cos(dot(d0, xz) * 7.5 - t * 2.4) * 0.50);
-    let g1 = d1 * (cos(dot(d1, xz) * 10.5 - t * 3.1) * 0.42);
-    let g2 = d2 * (cos(dot(d2, xz) * 18.0 - t * 4.3) * 0.32);
-    let g3 = d3 * (cos(dot(d3, xz) * 26.0 - t * 5.2) * 0.24);
-    return g0 + g1 + g2 + g3;
+struct WaterNormal {
+    n: vec3f,
+    // Slope variance the pixel averages away: the waves its footprint left out.
+    variance: f32,
+}
+
+const WATER_DETAIL: u32 = 16u;
+
+// The surface normal at rest position `xz`: the four Gerstner waves (their full
+// Jacobian, as the vertex stage displaces them) and a detail spectrum of sixteen
+// waves that only bend the normal. The detail waves spread up to ±75° about the
+// first wave's direction, shorten by an irrational ratio from 6.5 m to 0.23 m and
+// move by deep-water dispersion, so no two share a period and they never line up
+// into a lattice. Each wave fades by the pixel's footprint; what it loses is
+// returned as variance.
+fn water_surface_normal(p: array<vec4f, 14>, xz: vec2f, footprint: f32, sea_state: f32, wave_atten: f32, t: f32) -> WaterNormal {
+    var jxx = 1.0;
+    var jxz = 0.0;
+    var jzz = 1.0;
+    var d_yx = 0.0;
+    var d_yz = 0.0;
+    var variance = 0.0;
+    for (var i = 0u; i < 4u; i++) {
+        let w = p[8u + i];
+        let steepness = max(p[12u][i], 0.0);
+        let speed = p[13u][i];
+        let band = water_band(footprint, w.w);
+        let amp_full = max(w.z, 0.0) * sea_state * wave_atten;
+        let amp = amp_full * band;
+        let k = WATER_TAU / max(w.w, 0.05);
+        let h = min(steepness / k, amp);
+        let theta = k * (w.x * xz.x + w.y * xz.y) - k * speed * t;
+        let s = sin(theta);
+        let c = cos(theta);
+        let kh_s = k * h * s;
+        jxx -= kh_s * w.x * w.x;
+        jzz -= kh_s * w.y * w.y;
+        jxz -= kh_s * w.x * w.y;
+        d_yx += k * amp * c * w.x;
+        d_yz += k * amp * c * w.y;
+        let lost = k * amp_full * (1.0 - band);
+        variance += 0.5 * lost * lost;
+    }
+    let tx = vec3f(jxx, d_yx, jxz);
+    let tz = vec3f(jxz, d_yz, jzz);
+    let g = normalize(cross(tz, tx));
+    var slope = vec2f(-g.x, -g.z) / max(g.y, 0.05);
+
+    let wind = normalize(p[8u].xy + vec2f(1e-4, 0.0));
+    let across = vec2f(-wind.y, wind.x);
+    let steep = 0.075 * clamp(sea_state, 0.25, 2.0);
+    var wavelength = 6.5;
+    for (var j = 0u; j < WATER_DETAIL; j++) {
+        let fj = f32(j);
+        // Golden-angle spread folded into ±75°, phase from the same sequence.
+        let spread = (fract(fj * 0.618034 + 0.31) * 2.0 - 1.0) * 1.31;
+        let dir = wind * cos(spread) + across * sin(spread);
+        let k = WATER_TAU / wavelength;
+        let omega = sqrt(9.81 * k);
+        let phase = fract(fj * 0.754878 + 0.17) * WATER_TAU;
+        let band = water_band(footprint, wavelength);
+        let theta = k * dot(dir, xz) - omega * t + phase;
+        slope += dir * (steep * band * cos(theta));
+        let lost = steep * (1.0 - band);
+        variance += 0.5 * lost * lost;
+        wavelength *= 0.8;
+    }
+    var out: WaterNormal;
+    out.n = normalize(vec3f(-slope.x, 1.0, -slope.y));
+    out.variance = variance;
+    return out;
 }
 
 @fragment
@@ -234,11 +302,12 @@ fn water_fragment(in: WaterOut) -> @location(0) vec4f {
     let cam_dist = length(to_eye);
     let v = to_eye / max(cam_dist, 1e-4);
 
-    // 2-octave micro-ripples attenuated cleanly by camera distance.
-    let ripple_atten = 1.0 / (1.0 + cam_dist * 0.045);
-    let ripple_amp = (0.055 + 0.065 * min(sea_state, 2.0)) * ripple_atten;
-    let grad = water_micro_grad(in.world.xz, t);
-    let n = normalize(in.normal + vec3f(-grad.x * ripple_amp, 0.0, -grad.y * ripple_amp));
+    // The pixel's footprint on the rest plane: its longer axis, so a grazing
+    // pixel never keeps a wave it smears along the view.
+    let footprint = max(length(dpdx(in.rest_xz)), length(dpdy(in.rest_xz)));
+    let wave_atten = 1.0 - 0.72 * smoothstep(110.0, 290.0, length(in.local_xz));
+    let surface = water_surface_normal(p, in.rest_xz, footprint, sea_state, wave_atten, t);
+    let n = surface.n;
 
     let size = max(exact_globals.viewport, vec2f(1.0));
     let limit = vec2i(size) - vec2i(1);
@@ -313,8 +382,8 @@ fn water_fragment(in: WaterOut) -> @location(0) vec4f {
         let h = normalize(sun_dir + v);
         let nh = max(dot(n, h), 0.0);
         let vh = max(dot(v, h), 0.0);
-        let a2_glint = 0.002025;
-        let a2_sheen = 0.0256;
+        let a2_glint = min(0.002025 + 2.0 * surface.variance, 1.0);
+        let a2_sheen = min(0.0256 + 2.0 * surface.variance, 1.0);
         let d_glint = a2_glint / (WATER_PI * pow(nh * nh * (a2_glint - 1.0) + 1.0, 2.0));
         let d_sheen = a2_sheen / (WATER_PI * pow(nh * nh * (a2_sheen - 1.0) + 1.0, 2.0));
         let vis = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2_glint) + a2_glint)

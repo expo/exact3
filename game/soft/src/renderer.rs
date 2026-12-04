@@ -2,7 +2,7 @@
 
 use crate::cuts::{clamp_f32, safe_normalize, SoftKind, SoftTopology};
 use crate::world::{SoftBodyEntry, SoftBodyHeader, SoftBodyId, SoftParticle, SoftWorld};
-use exact_game_core::math::Vec3;
+use exact_game_core::math::{sqrt, Vec3};
 use exact_game_core::{Owner, Tick, ViewId};
 use exact_game_render_core::{
     Batch, Blend, Changes, Draw, FrameAt, FrameData, GeometryId, Pass, PassTarget, PayloadId,
@@ -16,6 +16,9 @@ const WGSL: &str = include_str!("soft.wgsl");
 /// Maximum dynamic vertices buffered per view (`32,768 * 64 B = 2 MiB`).
 pub const MAX_VERTICES: usize = 32_768;
 const VERTEX_BYTES: usize = 64;
+/// Cells along each edge of a jelly's drawn cube-sphere.
+const JELLY_DIVS: usize = 8;
+const JELLY_VERTS: u32 = (6 * JELLY_DIVS * JELLY_DIVS * 6) as u32;
 const PAYLOAD_BYTES: usize = 128;
 
 /// Snapshot look linking [`SoftWorld`] simulation state to [`SoftRenderer`].
@@ -230,6 +233,7 @@ impl SoftRenderer {
                 }
                 let topo = &world.state.cuts[entry.cut_idx as usize];
                 let raw_verts = match header.kind {
+                    SoftKind::Jelly if topo.rest_positions.len() == 27 => JELLY_VERTS,
                     SoftKind::Cloth | SoftKind::Jelly => (topo.triangles.len() * 3) as u32,
                     SoftKind::Rope => (topo.rope_segments.len() * 6) as u32,
                 };
@@ -470,6 +474,9 @@ impl Producer for SoftRenderer {
 
             self.bytes_scratch.clear();
             match h.kind {
+                SoftKind::Jelly if self.pos_scratch.len() == 27 => {
+                    encode_jelly_body(h, topo, &self.pos_scratch, &mut self.bytes_scratch);
+                }
                 SoftKind::Cloth | SoftKind::Jelly => {
                     encode_mesh_body(
                         h,
@@ -680,6 +687,124 @@ fn encode_mesh_body(
                     meta,
                 },
             );
+        }
+    }
+}
+
+/// Quadratic Lagrange weights at lattice coordinates -1, 0 and 1.
+#[inline]
+fn lagrange3(u: f32) -> [f32; 3] {
+    [0.5 * u * (u - 1.0), 1.0 - u * u, 0.5 * u * (u + 1.0)]
+}
+
+/// The point at lattice coordinates `u` of a 3x3x3 jelly, interpolated
+/// tri-quadratically through its particles, and the same blend of `border`.
+fn jelly_point(positions: &[Vec3], border: &[f32], u: Vec3) -> (Vec3, f32) {
+    let (wx, wy, wz) = (lagrange3(u.x), lagrange3(u.y), lagrange3(u.z));
+    let mut p = Vec3::ZERO;
+    let mut b = 0.0;
+    for iz in 0..3 {
+        for iy in 0..3 {
+            let wyz = wy[iy] * wz[iz];
+            for ix in 0..3 {
+                let w = wx[ix] * wyz;
+                let i = iz * 9 + iy * 3 + ix;
+                p += positions[i] * w;
+                b += border[i] * w;
+            }
+        }
+    }
+    (p, b)
+}
+
+/// Lattice coordinates of the rounded cushion's surface in the direction of
+/// the cube point `c`: a superellipsoid of exponent 4, so faces stay broad and
+/// the edges round off.
+fn jelly_rest(c: Vec3) -> Vec3 {
+    let q = Vec3::new(c.x * c.x, c.y * c.y, c.z * c.z);
+    let n4 = sqrt(sqrt(q.x * q.x + q.y * q.y + q.z * q.z));
+    if n4 > 1.0e-12 {
+        c / n4
+    } else {
+        Vec3::ZERO
+    }
+}
+
+fn jelly_face_point(face: usize, a: f32, b: f32) -> Vec3 {
+    let s = if face & 1 == 0 { 1.0 } else { -1.0 };
+    match face >> 1 {
+        0 => Vec3::new(s, a, b),
+        1 => Vec3::new(b, s, a),
+        _ => Vec3::new(a, b, s),
+    }
+}
+
+/// A jelly drawn as a smooth cube-sphere carried by its 27 particles.
+///
+/// The particles are a coarse lattice for the solver; drawn as its own 48
+/// triangles the cushion is a cut gem. The surface interpolates the lattice
+/// tri-quadratically, so it squashes and wobbles with the solver while staying
+/// round, and its normals come from that surface rather than its facets.
+fn encode_jelly_body(
+    header: &SoftBodyHeader,
+    topo: &SoftTopology,
+    positions: &[Vec3],
+    out: &mut Vec<u8>,
+) {
+    const N: usize = JELLY_DIVS;
+    const E: f32 = 0.5 / N as f32;
+    let centre = positions[13];
+    let surf = |face: usize, a: f32, b: f32| {
+        jelly_point(positions, &topo.border, jelly_rest(jelly_face_point(face, a, b)))
+    };
+    let mut grid = [(Vec3::ZERO, Vec3::ZERO, 0.0f32); (N + 1) * (N + 1)];
+    out.reserve(JELLY_VERTS as usize * VERTEX_BYTES);
+    for face in 0..6 {
+        for j in 0..=N {
+            for i in 0..=N {
+                let a = -1.0 + 2.0 * i as f32 / N as f32;
+                let b = -1.0 + 2.0 * j as f32 / N as f32;
+                let (p, border) = surf(face, a, b);
+                let da = surf(face, a + E, b).0 - surf(face, a - E, b).0;
+                let db = surf(face, a, b + E).0 - surf(face, a, b - E).0;
+                let mut n = safe_normalize(da.cross(db));
+                if n.dot(p - centre) < 0.0 {
+                    n = -n;
+                }
+                grid[j * (N + 1) + i] = (p, n, border);
+            }
+        }
+        for j in 0..N {
+            for i in 0..N {
+                let k = j * (N + 1) + i;
+                let quad = [k, k + 1, k + N + 2, k + N + 1];
+                let (p0, p1, p2) = (grid[quad[0]].0, grid[quad[1]].0, grid[quad[2]].0);
+                let outward = (p1 - p0).cross(p2 - p0).dot(grid[quad[0]].1) >= 0.0;
+                let tris = if outward {
+                    [quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]]
+                } else {
+                    [quad[0], quad[2], quad[1], quad[0], quad[3], quad[2]]
+                };
+                for g in tris {
+                    let (pos, normal, border) = grid[g];
+                    push_vertex(
+                        out,
+                        VertexSpec {
+                            pos,
+                            normal,
+                            uv: [0.5, 0.5],
+                            color: header.color,
+                            trim_color: header.trim_color,
+                            meta: pack_meta(
+                                border,
+                                header.translucency,
+                                header.roughness,
+                                header.kind,
+                            ),
+                        },
+                    );
+                }
+            }
         }
     }
 }
