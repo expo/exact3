@@ -424,3 +424,26 @@ mod edit_tier {
         }
     }
 }
+#[test]
+fn physics_initialised_again_in_place_saves_as_its_load_does() {
+    // A game that clears its bodies and initialises its physics resources again
+    // (a scene switch) has accepted no step. Until it steps, its save must load
+    // into a world that saves the same bytes, as a load rebuilds its index.
+    let mut sim = scene();
+    let (floor, boxes) = sim.edit(|w| stack(w, 2, 6, false));
+    sim.step(20);
+    sim.edit(|w| {
+        for e in boxes.iter().chain([&floor]) {
+            let _ = w.despawn(*e);
+        }
+        initialize(w, Some(limits()));
+    });
+    let saved = sim.save();
+    let loaded = Sim::load::<Scene>(&saved).unwrap();
+    assert_eq!(
+        loaded.save(),
+        saved,
+        "a world whose physics was initialised again saves what its load saves"
+    );
+    assert_eq!(loaded.hash(), sim.hash());
+}

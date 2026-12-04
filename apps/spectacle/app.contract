@@ -96,8 +96,9 @@ component SpectacleHud
                 text (hud.flying ? "Free Look" : "Fly") font-size=12 font-weight=600 color="#e5edf7"
 
           // Row 2: Instant 5-scene switcher (keys 1-5 or tap). Each tab is
-          // Liquid Glass on iOS 26, merged into one glass by the group; the
-          // current scene's colour is painted under its glass.
+          // glass, merged into one by the group, with the current scene's
+          // colour painted under its glass. The web draws it; the UIKit host
+          // does not present glass yet and shows the colours alone.
           row glassGroup=8 gap=6 align-items="center" pointer-events="auto" testId="scene-switcher"
             button press=selectScene(0) backgroundMaterial="glass" background-color=(hud.scene == 0 ? "rgba(200,121,40,0.8)" : "rgba(11,17,26,0.25)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-0"
               text "1 Dusk" font-size=12 font-weight=700 color=(hud.scene == 0 ? "#ffffff" : "#dbe4ef")

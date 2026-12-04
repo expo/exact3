@@ -24,6 +24,8 @@ pub struct Physics2D {
     owed: Owed,
     reopened: bool,
     initialised: bool,
+    /// Whether the world had accepted a step at the last boundary.
+    accepted: bool,
     /// Whether the registration holds the rolling resistance column.
     rolling: bool,
 }
@@ -64,6 +66,7 @@ impl Physics2D {
             owed: Owed::default(),
             reopened: false,
             initialised: false,
+            accepted: false,
             rolling,
         }
     }

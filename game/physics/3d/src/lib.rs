@@ -24,6 +24,8 @@ pub struct Physics3D {
     owed: Owed,
     reopened: bool,
     initialised: bool,
+    /// Whether the world had accepted a step at the last boundary.
+    accepted: bool,
     /// Whether the registration holds the rolling resistance column.
     rolling: bool,
     kernel: fn(&mut World) -> Result<StepReport, StepError>,
@@ -65,6 +67,7 @@ impl Physics3D {
             owed: Owed::default(),
             reopened: false,
             initialised: false,
+            accepted: false,
             rolling,
             kernel: step::ordinary,
         }

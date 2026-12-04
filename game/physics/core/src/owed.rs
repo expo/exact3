@@ -156,14 +156,23 @@ macro_rules! tier_capability {
                 }
                 let mut owed = std::mem::take(&mut tier.owed);
                 // A record owing a fresh rebuild, or a world that has accepted no
-                // step, is left for the next step to rebuild.
-                let accepted = || w.resource::<$crate::SolverDiagnostics>().accepted_settings;
+                // step, is left for the next step to rebuild. A world whose
+                // physics resources were initialised again in place has
+                // accepted no step either: it drops its index and owes what a
+                // load of it owes.
+                let accepted = w
+                    .resource::<$crate::SolverDiagnostics>()
+                    .accepted_settings
+                    .is_some();
+                let reset = std::mem::replace(&mut tier.accepted, accepted) && !accepted;
                 if std::mem::take(&mut tier.reopened) {
-                    if owed.fresh || accepted().is_none() {
+                    if owed.fresh || !accepted {
                         tier.invalidate();
                     } else {
                         $crate::Tier::reopen(tier, w, std::mem::take(&mut owed));
                     }
+                } else if reset {
+                    tier.invalidate();
                 }
                 $crate::Tier::owe(tier, w, &mut owed);
                 tier.owed = owed;

@@ -155,7 +155,7 @@ fn determinism_and_save_load_across_scene_switches_and_actions() {
                 _ => {}
             }
             sim.step(1);
-            if with_save_reload && t == 95 {
+            if with_save_reload && (t == 95 || t == 125 || t == 192) {
                 let saved = sim.save();
                 sim = Sim::load::<SpectacleGame>(&saved).expect("load spectacle save");
             }
