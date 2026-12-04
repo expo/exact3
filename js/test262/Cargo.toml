@@ -1,31 +1,30 @@
 [package]
 name = "exact-js-test262"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
 publish = false
 
-# Test262 over any engine behind the realm interface (LLP 1189 §7). Test-only:
-# no product depends on this crate.
+# Standalone workspace so js/test262 builds independently of the retiring js/vm workspace
+# (LLP 1210.003 D3/D4). Test-only: no product depends on this crate.
+[workspace]
+
 [lib]
 doctest = false
 test = false
 
 [[bin]]
-name = "test262-rust-vm"
+name = "test262-ibex"
 test = false
 
 [dependencies]
-exact-plan = { path = "../../plan" }
-exact-js-value = { path = "../value" }
-exact-js-vm-api = { path = "../vm-api" }
-exact-js-vm = { path = "../vm" }
-exact-js-compile = { path = "../compile" }
-exact-js-syntax = { path = "../syntax" }
-exact-js-typed-arrays = { path = "../builtins/typed-arrays" }
+ibex-bc = { path = "../../vendor/ibex3/crates/ibex-bc" }
+ibex-compile = { path = "../../vendor/ibex3/crates/ibex-compile" }
+ibex-heap = { path = "../../vendor/ibex3/crates/ibex-heap" }
+ibex-value = { path = "../../vendor/ibex3/crates/ibex-value" }
+ibex-vm = { path = "../../vendor/ibex3/crates/ibex-vm" }
+oxc_allocator = "0.158"
+oxc_parser = "0.158"
+oxc_semantic = "0.158"
+oxc_span = "0.158"
 sha2 = "0.10"
-exact-js-regexp = { path = "../builtins/regexp" }
-exact-js-bigint = { path = "../builtins/bigint" }
-exact-js-normalize = { path = "../builtins/normalize" }
-exact-js-structured-clone = { path = "../builtins/structured-clone" }
-exact-js-intl = { path = "../builtins/intl" }

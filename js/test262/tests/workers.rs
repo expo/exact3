@@ -2,8 +2,8 @@
 //! The worker pool: a crash or a timeout ends that test in its own state and
 //! the worker is replaced; the real worker agrees with the in-process run.
 use exact_js_test262::cli::{one, run_workers, TIMEOUT};
+use exact_js_test262::ibex::IbexEngine;
 use exact_js_test262::run::{judge, State};
-use exact_js_test262::rust_vm::RustVm;
 use exact_js_test262::suite::{self, Dir};
 use std::path::Path;
 use std::time::Duration;
@@ -70,12 +70,12 @@ fn the_real_worker_agrees_with_the_in_process_run() {
         .into_iter()
         .step_by(24)
         .collect();
-    let exe = Path::new(env!("CARGO_BIN_EXE_test262-rust-vm"));
+    let exe = Path::new(env!("CARGO_BIN_EXE_test262-ibex"));
     let states = run_workers(exe, &root, &tests, 2, TIMEOUT).unwrap();
     let files = Dir(root.clone());
     let local: Vec<State> = tests
         .iter()
-        .map(|t| one(&RustVm, &files, t, judge))
+        .map(|t| one(&IbexEngine, &files, t, judge))
         .collect();
     assert_eq!(states, local);
     assert!(states.iter().any(|s| !s.passed()) && states.iter().any(State::passed));

@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
-//! The suite's rules through the Rust VM over constructed suite trees: what
-//! the harness or the wrapper raises is never the test's, and a file the
-//! suite wants run in both modes is at best `passed-strict`.
+//! The suite's rules through `ibex3` over constructed suite trees: what
+//! the harness raises is never the test's, scripts are parsed as real scripts,
+//! hardened-profile exclusions (`Temporal`, `eval`, `Function`, sloppy mode)
+//! classify as unsupported, and a file the suite wants run in both modes is at
+//! best `passed-strict`.
 use exact_js_test262::cli::one;
+use exact_js_test262::ibex::IbexEngine;
 use exact_js_test262::run::{judge, State};
-use exact_js_test262::rust_vm::RustVm;
 use exact_js_test262::suite::Dir;
 use std::path::PathBuf;
 
@@ -18,14 +20,18 @@ fn tree(tag: &str, assert: &str, tests: &[(&str, &str)]) -> PathBuf {
     std::fs::write(root.join("harness/assert.js"), assert).unwrap();
     std::fs::write(root.join("harness/sta.js"), "").unwrap();
     for (name, text) in tests {
-        std::fs::write(root.join("test").join(name), text).unwrap();
+        let p = root.join("test").join(name);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(p, text).unwrap();
     }
     root
 }
 
 fn state(root: &std::path::Path, name: &str) -> State {
     one(
-        &RustVm,
+        &IbexEngine,
         &Dir(root.to_path_buf()),
         &format!("test/{name}"),
         judge,
@@ -33,37 +39,46 @@ fn state(root: &std::path::Path, name: &str) -> State {
 }
 
 #[test]
-fn seeded_normalization_preserves_canonical_order_and_utf16() {
-    let source = r#"/*---
-flags: [onlyStrict]
----*/
-function check(input, form, expected) {
-    if (input.normalize(form) !== expected) throw Error('normalization');
-}
-for (const n of [8, 64]) {
-    const marks = '\u0315'.repeat(n) + '\u0300'.repeat(n);
-    check('q' + marks, 'NFD', 'q' + '\u0300'.repeat(n) + '\u0315'.repeat(n));
-}
-check('\u00e9', 'NFD', 'e\u0301');
-check('e\u0301', undefined, '\u00e9');
-check('\u1100\u1161\u11a8', 'NFC', '\uac01');
-check('\ufb03\u00a0', 'NFKC', 'ffi ');
-check('\ud800e\u0301\udc00', 'NFC', '\ud800\u00e9\udc00');
-"#;
-    let seed = source.replace(
-        "'q' + '\\u0300'.repeat(n) + '\\u0315'.repeat(n)",
-        "'q' + marks",
-    );
-    assert_ne!(source, seed);
+fn hardened_profile_classifies_temporal_eval_function_and_locks_down_intrinsics() {
+    let temporal = "/*---\nfeatures: [Temporal]\n---*/\nTemporal.Now.instant();\n";
+    let eval_runtime = "/*---\nflags: [onlyStrict]\n---*/\neval('1 + 1');\n";
+    let eval_negative_type = "/*---\nflags: [onlyStrict]\nnegative:\n  phase: runtime\n  type: TypeError\n---*/\neval('1 + 1');\n";
+    let fn_ctor = "/*---\nflags: [onlyStrict]\n---*/\nnew Function('return 1')();\n";
+    let lockdown = "/*---\nflags: [onlyStrict]\n---*/\nlet refused = false;\ntry { Object.prototype.polluted = 1; } catch (e) { refused = e instanceof TypeError; }\nif (!refused) throw new Error('lockdown');\n";
     let root = tree(
-        "normalization",
+        "hardened",
         "",
-        &[("pass.js", source), ("seed.js", &seed)],
+        &[
+            ("temporal.js", temporal),
+            ("eval_rt.js", eval_runtime),
+            ("eval_neg.js", eval_negative_type),
+            ("fn_ctor.js", fn_ctor),
+            ("lockdown.js", lockdown),
+            ("language/eval-code/direct/a.js", "/*---\n---*/\n1;\n"),
+        ],
     );
-    assert_eq!(state(&root, "pass.js"), State::Passed);
-    assert!(
-        matches!(state(&root, "seed.js"), State::Failed(reason) if reason.contains("normalization"))
+    assert_eq!(
+        state(&root, "temporal.js"),
+        State::Unsupported("Temporal".into())
     );
+    assert_eq!(
+        state(&root, "eval_rt.js"),
+        State::Unsupported("eval-disabled".into())
+    );
+    // Disabled eval must be Unsupported, never falsely passing a negative TypeError test.
+    assert_eq!(
+        state(&root, "eval_neg.js"),
+        State::Unsupported("eval-disabled".into())
+    );
+    assert_eq!(
+        state(&root, "fn_ctor.js"),
+        State::Unsupported("Function-disabled".into())
+    );
+    assert_eq!(
+        state(&root, "language/eval-code/direct/a.js"),
+        State::Unsupported("eval-disabled".into())
+    );
+    assert_eq!(state(&root, "lockdown.js"), State::Passed);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -103,19 +118,14 @@ fn an_error_of_the_expected_type_from_the_harness_is_a_failure() {
 }
 
 #[test]
-fn a_script_is_judged_as_a_script_and_not_as_its_wrapper() {
-    // A top-level `return` is a script's early error; inside the wrapper's
-    // function it would be legal.
+fn a_script_is_judged_as_a_script_and_not_as_a_module() {
+    // A top-level `return` is a script's early error.
     let ret = format!("{PARSE}return;\n");
-    // `await` names a binding in a script; only the module wrapper refuses it.
-    let wait = format!("{PARSE}var await = 1;\n");
-    let root = tree("script-goal", "", &[("ret.js", &ret), ("wait.js", &wait)]);
+    // `await` is a valid identifier in a strict script (unlike in a module).
+    let wait = "/*---\nflags: [onlyStrict]\n---*/\nvar await = 1;\nif (await !== 1) throw new Error('await');\n";
+    let root = tree("script-goal", "", &[("ret.js", &ret), ("wait.js", wait)]);
     assert_eq!(state(&root, "ret.js"), State::Passed);
-    assert!(
-        matches!(state(&root, "wait.js"), State::Refused(code, _) if code == "wrapper.syntax"),
-        "{:?}",
-        state(&root, "wait.js")
-    );
+    assert_eq!(state(&root, "wait.js"), State::Passed);
     std::fs::remove_dir_all(root).unwrap();
 }
 

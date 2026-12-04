@@ -1,12 +1,12 @@
 #![forbid(unsafe_code)]
 //! The checked-in sample (one selected test in 128, in path order from the
 //! first, and every test whose negative phase is runtime or resolution, at
-//! the pinned commit) run over the Rust VM, so the runner is gated without
-//! the checkout.
+//! the pinned commit) run over `ibex3`, so the runner is gated without
+//! the external checkout.
 use exact_js_test262::cli::execute_one;
+use exact_js_test262::ibex::IbexEngine;
 use exact_js_test262::meta::Meta;
 use exact_js_test262::run::{judge, verdict, End, Judge, Run, Runs, State};
-use exact_js_test262::rust_vm::RustVm;
 use exact_js_test262::suite::{self, flagged, Dir, SAMPLE_EVERY};
 use exact_js_test262::totals::Totals;
 use exact_js_test262::Refused;
@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 const SAMPLED: usize = 482;
-const LEDGER: &str = include_str!("sample/ledger-rust-vm.txt");
+const LEDGER: &str = include_str!("sample/ledger-ibex.txt");
 
 /// Every run of every sample test, made once for both judges.
 fn sample_runs() -> &'static [(String, Runs)] {
@@ -35,7 +35,7 @@ fn sample_runs() -> &'static [(String, Runs)] {
         tests
             .into_iter()
             .map(|path| {
-                let runs = execute_one(&RustVm, &files, &path);
+                let runs = execute_one(&IbexEngine, &files, &path);
                 (path, runs)
             })
             .collect()
@@ -61,9 +61,9 @@ fn sample_states_match_the_sample_ledger() {
     let diffs = totals.compare(LEDGER);
     assert!(
         diffs.is_empty(),
-        "the sample differs from tests/sample/ledger-rust-vm.txt:\n{}\n\nThe run's ledger:\n{}",
+        "the sample differs from tests/sample/ledger-ibex.txt:\n{}\n\nThe run's ledger:\n{}",
         diffs.join("\n"),
-        totals.ledger("rust-vm")
+        totals.ledger("ibex")
     );
 }
 

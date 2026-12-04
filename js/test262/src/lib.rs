@@ -1,18 +1,25 @@
 #![forbid(unsafe_code)]
-//! Test262, pinned to one revision, run over any engine behind the realm
-//! interface (LLP 1189 §7).
+//! Test262, pinned to one revision, run over any engine implementing [`Engine`]
+//! (LLP 1208 D5 Bar 2, LLP 1210.003 D3).
 //!
 //! The suite's rules live here once: the metadata block, the harness files a
 //! test includes, the strict and sloppy runs, the asynchronous protocol and
 //! the phase and type of a negative test. An engine supplies only [`Engine`].
 pub mod cli;
+pub mod ibex;
 pub mod meta;
 pub mod run;
-pub mod rust_vm;
 pub mod suite;
 pub mod totals;
 
-pub use exact_js_vm_api::{Failure, JsRealm, Limits};
+/// Execution bounds given to a single test run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub heap_bytes: usize,
+    pub call_fuel: u64,
+    pub task_fuel: u64,
+    pub snapshot_holder_bytes: usize,
+}
 
 /// How a program text is to be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,29 +84,21 @@ pub struct Profile {
     pub can_block: bool,
     /// `features` entries the engine declares unsupported.
     pub unsupported: &'static [&'static str],
+    /// Suite path prefixes mapped to an unsupported reason (e.g. Stage-3 Temporal
+    /// or disabled `eval`/`Function` under Exact 3's hardened profile).
+    pub unsupported_prefixes: &'static [(&'static str, &'static str)],
 }
 
 /// An engine under test.
-///
-/// The unit `compile` returns, once instantiated, exports two functions the
-/// runner calls through [`JsRealm::start_call`] with no arguments: `run`,
-/// which evaluates the program and answers unit; and `printed`, which answers
-/// a string of every value the program passed to a global `print` function,
-/// each followed by a newline. The engine defines `print`.
 pub trait Engine: Sync {
-    type Realm: JsRealm;
     type Unit;
     /// The engine's name in ledgers and reports.
     fn name(&self) -> &'static str;
     fn profile(&self) -> Profile;
     fn compile(&self, program: &Program<'_>) -> Result<Self::Unit, Refused>;
-    /// A fresh realm under `limits` with `unit` loaded.
-    fn instantiate(&self, unit: Self::Unit, limits: Limits) -> Result<Self::Realm, Failure>;
-    /// A thrown value's constructor name, when the engine reports it, and
-    /// its message, from the thrown value or text at the door.
-    fn thrown(
-        &self,
-        thrown: &exact_js_vm_api::Thrown,
-        realm: Option<&mut Self::Realm>,
-    ) -> (Option<String>, String);
+    /// Instantiate a fresh realm under `limits`, execute `unit`, drain microtasks,
+    /// and return how the run ended together with everything passed to `print`.
+    /// When `images` is true, also verify a snapshot round-trip at turn boundaries.
+    fn execute(&self, unit: Self::Unit, limits: Limits, images: bool)
+        -> (run::End, Option<String>);
 }

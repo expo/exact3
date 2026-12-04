@@ -20,7 +20,6 @@ members = [
     "bridge/build",
     "conformance",
     "bench",
-    "test262",
 ]
 exclude = [
     "admit",
@@ -34,6 +33,7 @@ exclude = [
     "intl-pack",
     "prelude",
     "runtime",
+    "test262",
     "value",
 ]
 resolver = "2"

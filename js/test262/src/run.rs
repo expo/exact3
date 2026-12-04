@@ -1,9 +1,7 @@
 //! One test file, run by the suite's rules over one engine, ending in exactly
 //! one [`State`].
 use crate::meta::{self, Meta};
-use crate::{Engine, Failure, JsRealm, Kind, Limits, Phase, Program, Refused};
-use exact_js_value::Shape;
-use exact_js_vm_api::{CallOutcome, Host, HostArg, HostValue, LimitKind, RequestId};
+use crate::{Engine, Kind, Limits, Phase, Program, Refused};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// The line the runner prints between the harness and the test, so a failure
@@ -25,7 +23,7 @@ pub enum State {
     /// A limit, a panic or a crash ended a run.
     Trapped(String),
     TimedOut,
-    /// A `features` entry, or sloppy mode, the engine declares unsupported.
+    /// A `features` entry, path profile exclusion, or sloppy mode the engine declares unsupported.
     Unsupported(String),
 }
 
@@ -75,10 +73,13 @@ pub enum End {
     Trapped(String),
     /// A refusal from the realm at load or call time.
     RunRefused(String, String),
+    /// The test attempted a feature explicitly disabled by the engine's hardened profile
+    /// (for example `eval` or `Function` under capability-safe lockdown; LLP 1208 D5 Bar 2).
+    Unsupported(String),
 }
 
 /// What one run produced: how it ended, what it printed when the realm
-/// could still answer `printed`, and where the test's own text begins in the
+/// could still capture output, and where the test's own text begins in the
 /// program text (after the harness prelude).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
@@ -162,6 +163,13 @@ pub fn execute<E: Engine>(engine: &E, files: &dyn Files, path: &str, source: &st
         .find(|f| profile.unsupported.contains(&f.as_str()))
     {
         return Err(State::Unsupported(f.clone()));
+    }
+    if let Some((_, reason)) = profile
+        .unsupported_prefixes
+        .iter()
+        .find(|(prefix, _)| path.starts_with(prefix))
+    {
+        return Err(State::Unsupported((*reason).into()));
     }
     let other = if profile.can_block {
         "CanBlockIsFalse"
@@ -276,11 +284,10 @@ fn run_program_with_prelude<E: Engine>(
         path,
         fixture: &fixture,
     };
-    let mut printed = None;
-    let end = catch_unwind(AssertUnwindSafe(|| {
+    let (end, printed) = catch_unwind(AssertUnwindSafe(|| {
         let unit = match engine.compile(&program) {
             Ok(u) => u,
-            Err(r) => return End::Refused(r),
+            Err(r) => return (End::Refused(r), None),
         };
         let images = std::env::var_os(IMAGES).is_some();
         // A realm whose images are taken may hold one as large as its heap.
@@ -292,43 +299,7 @@ fn run_program_with_prelude<E: Engine>(
         } else {
             LIMITS
         };
-        let mut realm = match engine.instantiate(unit, limits) {
-            Ok(r) => r,
-            Err(f) => return failure(engine, None, f),
-        };
-        let mut host = Refusing;
-        let end = match realm.start_call("run", &[], &[], &Shape::Unit, &mut host) {
-            CallOutcome::Settled(Ok(_)) => End::Completed,
-            CallOutcome::Settled(Err(f)) => failure(engine, Some(&mut realm), f),
-            CallOutcome::Pending(_) => End::Trapped("run left pending".into()),
-        };
-        if matches!(end, End::Trapped(_)) || realm.is_retired() {
-            return end;
-        }
-        if images {
-            if let Err(e) = round_trip(&realm, limits) {
-                return End::Trapped(format!("image after the run: {e}"));
-            }
-        }
-        let turn = realm.step_task(&mut host);
-        if images && !realm.is_retired() {
-            if let Err(e) = round_trip(&realm, limits) {
-                return End::Trapped(format!("image after the task: {e}"));
-            }
-        }
-        // The log is read before a task's failure is returned, so the
-        // failure is attributed to the harness or the test by its marker.
-        if !realm.is_retired() {
-            if let CallOutcome::Settled(Ok(v)) =
-                realm.start_call("printed", &[], &[], &Shape::String, &mut host)
-            {
-                printed = Some(v.as_str().unwrap_or_default().to_string());
-            }
-        }
-        match turn.failed {
-            Some(f) if end == End::Completed => failure(engine, Some(&mut realm), f),
-            _ => end,
-        }
+        engine.execute(unit, limits, images)
     }))
     .unwrap_or_else(|p| {
         let text = p
@@ -336,7 +307,7 @@ fn run_program_with_prelude<E: Engine>(
             .cloned()
             .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
             .unwrap_or_default();
-        End::Trapped(format!("panic: {text}"))
+        (End::Trapped(format!("panic: {text}")), None)
     });
     Run {
         end,
@@ -346,54 +317,9 @@ fn run_program_with_prelude<E: Engine>(
 }
 
 /// With this variable set, every turn boundary a host could checkpoint (after
-/// the run and after its task: a generator or iterator helper between pulls,
-/// an awaited promise, a suspended module) encodes the realm, restores it and
-/// encodes it again; a refusal or a different image traps the test, naming
-/// the record that refused.
+/// the run and after its task) encodes the realm, restores it and encodes it
+/// again; a refusal or a different image traps the test.
 pub const IMAGES: &str = "EXACT_TEST262_IMAGES";
-
-fn round_trip<R: JsRealm>(realm: &R, limits: Limits) -> Result<(), String> {
-    let refusal =
-        |step: &str, r: exact_js_vm_api::Refusal| format!("{step} {}: {}", r.code, r.message);
-    let snapshot = realm.snapshot().map_err(|r| refusal("snapshot", r))?;
-    let image = R::encode_snapshot(&snapshot);
-    drop(snapshot);
-    let restored = realm
-        .restore_in_session(&image, limits, None)
-        .map_err(|r| refusal("restore", r))?;
-    let again = restored.snapshot().map_err(|r| refusal("re-snapshot", r))?;
-    if R::encode_snapshot(&again).bytes != image.bytes {
-        return Err("the restored realm encodes a different image".into());
-    }
-    Ok(())
-}
-
-fn failure<E: Engine>(engine: &E, mut realm: Option<&mut E::Realm>, f: Failure) -> End {
-    match f {
-        Failure::Thrown(thrown) => {
-            let (name, message) = engine.thrown(&thrown, realm.as_deref_mut());
-            if let (Some(realm), Some(handle)) = (realm, &thrown.handle) {
-                let _ = realm.release_thrown(handle);
-            }
-            End::Threw { name, message }
-        }
-        Failure::Limit(LimitKind::Heap) => End::Trapped("heap limit".into()),
-        Failure::Limit(LimitKind::Fuel) => End::Trapped("fuel limit".into()),
-        Failure::Limit(LimitKind::WallBackstop) => End::Trapped("wall limit".into()),
-        Failure::Refused(r) => End::RunRefused(r.code, r.message),
-    }
-}
-
-/// The host double: no test posts a host operation, so one is refused.
-struct Refusing;
-impl Host for Refusing {
-    fn post(&mut self, _: RequestId, op: u32, _: Vec<HostArg>) {
-        panic!("test posted host operation {op}")
-    }
-    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
-        Err(format!("test called host operation {op}"))
-    }
-}
 
 /// The suite's rule for one run.
 ///
@@ -410,6 +336,7 @@ pub fn judge(meta: &Meta, run: &Run) -> State {
             .as_ref()
             .is_some_and(|p| p.lines().any(|l| l == HARNESS_LOADED));
     match &run.end {
+        End::Unsupported(why) => State::Unsupported(why.clone()),
         End::Refused(Refused::Unsupported { code, detail, .. }) => {
             State::Refused(code.clone(), detail.clone())
         }

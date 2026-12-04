@@ -30,6 +30,13 @@ pub fn ledger_path(engine: &str) -> PathBuf {
         .join(format!("{engine}.txt"))
 }
 
+/// The checked-in sample ledger of `engine`.
+pub fn sample_ledger_path(engine: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/sample")
+        .join(format!("ledger-{engine}.txt"))
+}
+
 pub fn main_for<E: Engine>(engine: &E) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
@@ -44,10 +51,11 @@ pub fn main_for<E: Engine>(engine: &E) {
             Ok(())
         }),
         Some("run") => run(engine, &args[1..]),
+        Some("run-sample") => run_sample(engine, &args[1..]),
         Some("worker") => worker(engine, Path::new(&args[1])),
         Some("sample") => sample(Path::new(args.get(1).map_or("", String::as_str))),
         _ => Err(
-            "usage: verify | run [--jobs N] [--records FILE] [--write-ledger] | sample OUT".into(),
+            "usage: verify | run [--jobs N] [--records FILE] [--write-ledger] | run-sample [--jobs N] [--records FILE] [--write-ledger] | sample OUT".into(),
         ),
     };
     if let Err(e) = result {
@@ -259,6 +267,41 @@ fn drive(
 }
 
 fn run<E: Engine>(engine: &E, args: &[String]) -> Result<(), String> {
+    let root = suite::root()?;
+    let tests = suite::verify(&root)?;
+    let label = format!("test262 {}", suite::manifest().commit);
+    run_suite(
+        engine,
+        &root,
+        &tests,
+        &label,
+        &ledger_path(engine.name()),
+        args,
+    )
+}
+
+fn run_sample<E: Engine>(engine: &E, args: &[String]) -> Result<(), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sample");
+    let tests = suite::tests_in(&root)?;
+    let label = format!("test262 sample ({})", suite::manifest().commit);
+    run_suite(
+        engine,
+        &root,
+        &tests,
+        &label,
+        &sample_ledger_path(engine.name()),
+        args,
+    )
+}
+
+fn run_suite<E: Engine>(
+    engine: &E,
+    root: &Path,
+    tests: &[String],
+    label: &str,
+    ledger: &Path,
+    args: &[String],
+) -> Result<(), String> {
     let value = |name: &str| {
         args.iter()
             .position(|a| a == name)
@@ -267,11 +310,9 @@ fn run<E: Engine>(engine: &E, args: &[String]) -> Result<(), String> {
     let jobs = value("--jobs")
         .and_then(|j| j.parse().ok())
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2)));
-    let root = suite::root()?;
-    let tests = suite::verify(&root)?;
     let started = Instant::now();
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let states = run_workers(&exe, &root, &tests, jobs, TIMEOUT)?;
+    let states = run_workers(&exe, root, tests, jobs, TIMEOUT)?;
     let elapsed = started.elapsed();
     let mut totals = Totals::default();
     let mut features: BTreeMap<String, [usize; 3]> = BTreeMap::new();
@@ -288,9 +329,8 @@ fn run<E: Engine>(engine: &E, args: &[String]) -> Result<(), String> {
         std::fs::write(file, records).map_err(|e| format!("{file}: {e}"))?;
     }
     println!(
-        "{} on test262 {}: {} tests in {:.1} s with {jobs} workers\n",
+        "{} on {label}: {} tests in {:.1} s with {jobs} workers\n",
         engine.name(),
-        suite::manifest().commit,
         tests.len(),
         elapsed.as_secs_f64()
     );
@@ -316,12 +356,10 @@ fn run<E: Engine>(engine: &E, args: &[String]) -> Result<(), String> {
             tests.len()
         ));
     }
-    let ledger = ledger_path(engine.name());
     if args.iter().any(|a| a == "--write-ledger") {
-        return std::fs::write(&ledger, totals.ledger(engine.name())).map_err(|e| e.to_string());
+        return std::fs::write(ledger, totals.ledger(engine.name())).map_err(|e| e.to_string());
     }
-    let want =
-        std::fs::read_to_string(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
+    let want = std::fs::read_to_string(ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
     let diffs = totals.compare(&want);
     if diffs.is_empty() {
         return Ok(());
