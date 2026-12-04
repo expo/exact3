@@ -118,7 +118,8 @@ impl Layout {
         let s = ctx.tree.style(node);
         let c = Container::new(s, &space, ctx.tree.calc_table())?;
         let admission = Admission::new(node, s, &c, &space, ctx.tree.calc_table());
-        let empty = ctx.tree.children(node).is_empty() && !rendered_text(ctx.tree, node);
+        let own_text = rendered_text_bounded(ctx.tree, node);
+        let empty = ctx.tree.children(node).is_empty() && own_text == Some(false);
         let intrinsic_ratio = s.aspect_ratio.is_some()
             && c.inner[1].is_none()
             && !space.ignore_own_size[0]
@@ -178,7 +179,7 @@ impl Layout {
             independent: enable_fast
                 && ctx.prior.is_some()
                 && crate::resume::column(&c, s)
-                && !rendered_text(ctx.tree, node),
+                && own_text == Some(false),
             resume: None,
         })
     }

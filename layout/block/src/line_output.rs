@@ -406,7 +406,7 @@ impl LineOutput {
         &mut self,
         prepared: &Prepared,
         box_edges: &HashMap<usize, Vec<(usize, [U; 2])>>,
-        fragments: &HashMap<NodeKey, FragmentId>,
+        fragments: &SlabMap<FragmentId>,
         shaper: &mut impl Shaper,
     ) -> Result<bool, UnitDiagnostic> {
         let flow = &prepared.flow;
@@ -423,7 +423,7 @@ impl LineOutput {
             self.boxed |= matches!(cell.kind, K::EmptyInline { .. });
             // An atomic with no fragment of its own is a positioned box.
             if let K::AtomicInline { node, .. } = cell.kind {
-                if !fragments.contains_key(&node) {
+                if !fragments.contains_key(node.slot() as u64) {
                     let level = prepared.bidi.levels.get(start + i).copied().flatten();
                     let level = u32::from(level.unwrap_or(prepared.bidi.base));
                     let boxed = if self.boxed { BOXED } else { 0 };
@@ -485,8 +485,8 @@ impl LineOutput {
         &mut self,
         f: &mut BlockFrame,
         ctx: &StepContext<'_>,
-        fragments: &HashMap<NodeKey, FragmentId>,
-        piece_indices: &mut HashMap<NodeKey, u32>,
+        fragments: &SlabMap<FragmentId>,
+        piece_indices: &mut SlabMap<u32>,
         prepared: &Prepared,
         box_edges: &HashMap<usize, Vec<(usize, [U; 2])>>,
         shifts: &Shifts,
@@ -592,7 +592,7 @@ impl LineOutput {
                 });
 
             let pos = translate(offset, point(a.inline, line.block + a.top));
-            if let Some(&id) = fragments.get(&a.node) {
+            if let Some(&id) = fragments.get(a.node.slot() as u64) {
                 let style = ctx.tree.style(a.node);
                 let calc = ctx.tree.calc_table();
                 let m = sides(style.margin, f.metrics.inner(0), calc)?;
@@ -682,7 +682,7 @@ impl LineOutput {
 
     /// The places of the line's positioned boxes, in visual order: one read
     /// of the line's atomics, for a line that holds a positioned box.
-    fn read_line_places(&mut self, f: &mut BlockFrame, fragments: &HashMap<NodeKey, FragmentId>) {
+    fn read_line_places(&mut self, f: &mut BlockFrame, fragments: &SlabMap<FragmentId>) {
         if self.places_read {
             return;
         }
@@ -693,7 +693,7 @@ impl LineOutput {
         }
         let _ = &f;
         for a in &self.line.atomics {
-            if a.size.width == Z && !fragments.contains_key(&a.node) {
+            if a.size.width == Z && !fragments.contains_key(a.node.slot() as u64) {
                 self.places.push(a.inline.raw());
             }
         }
@@ -705,8 +705,8 @@ impl LineOutput {
         ctx: &StepContext<'_>,
         piece: &PlacedInline,
         extent: [U; 2],
-        indices: &mut HashMap<NodeKey, u32>,
-        fragments: &HashMap<NodeKey, FragmentId>,
+        indices: &mut SlabMap<u32>,
+        fragments: &SlabMap<FragmentId>,
         shift: LayoutPoint,
     ) -> Result<Option<U>, UnitDiagnostic> {
         // A positioned box's place on the line is no content of the culled
@@ -739,7 +739,7 @@ impl LineOutput {
             (Z, Z)
         } else if let (Some([top, _]), Some(&id)) = (
             piece.atomic,
-            piece.extent_of.and_then(|n| fragments.get(&n)),
+            piece.extent_of.and_then(|n| fragments.get(n.slot() as u64)),
         ) {
             let m = sides(style.margin, f.metrics.inner(0), calc)?;
             let size = ctx.arena.get(id).size;
@@ -777,7 +777,7 @@ impl LineOutput {
                 overflow.width = overflow.width - overlap;
             }
         }
-        let index = indices.entry(piece.node).or_default();
+        let index = indices.entry_or_default(piece.node.slot() as u64);
         let id = ctx.arena.insert(Fragment {
             node: piece.node,
             index: *index,

@@ -218,11 +218,13 @@ pub fn itemize(
     bidi: &Paragraph,
     shaper: &mut dyn Shaper,
 ) -> Itemization {
+    let cluster_starts = crate::grapheme::boundaries(&flow.text);
     crate::work::finish(itemize_steps(
         flow,
         styles,
         bidi,
         shaper,
+        &cluster_starts,
         &mut Default::default(),
     ))
 }
@@ -231,6 +233,7 @@ pub(crate) async fn itemize_steps(
     styles: &[TextStyle],
     bidi: &Paragraph,
     shaper: &mut dyn Shaper,
+    cluster_starts: &[usize],
     work: &mut crate::work::Work,
 ) -> Itemization {
     let (scripts, committed_through) = scripts(flow, work).await;
@@ -304,7 +307,7 @@ pub(crate) async fn itemize_steps(
     }
     crate::work::grow(work, &mut contexts, active, flow.cells.len()).await;
     let boxes = boxes.gather(work).await;
-    let mut runs = crate::work::Parts::default();
+    let mut runs = crate::work::Parts::<Run>::default();
     // Removed format characters belong to the surrounding shaping run. In
     // particular, a discretionary hyphen inside a joining word stays invisible.
     let mut preceding = bidi.base;
@@ -339,36 +342,61 @@ pub(crate) async fn itemize_steps(
             i += 1;
         }
         let bytes = c.byte..flow.byte(i);
-        let s = &flow.text[bytes.clone()];
-        let fonts = shaper.fallback(s, &style.font, style.lang);
-        let clusters = if fonts.len() > 1 {
-            Some(crate::grapheme::boundary_steps(s, i - start, work).await)
-        } else {
-            None
-        };
-        let mut consumed = 0;
-        for (range, font) in fonts {
+        let mut g = cluster_starts.partition_point(|&b| b <= bytes.start);
+        let mut cursor = bytes.start;
+        while cursor < bytes.end {
             charge!(work);
-            assert!(
-                range.start == consumed && range.start < range.end && s.is_char_boundary(range.end),
-                "invalid fallback range"
-            );
-            assert!(
-                clusters
-                    .as_ref()
-                    .is_none_or(|bounds| bounds.binary_search(&range.end).is_ok()),
-                "fallback split a grapheme"
-            );
-            consumed = range.end;
-            runs.push(Run {
-                bytes: bytes.start + range.start..bytes.start + range.end,
-                level,
-                font,
-                script: scripts[start],
-                style: c.style,
-            });
+            let step_g = (g + 256).min(cluster_starts.len());
+            let (chunk_end, next_g) = if step_g > g
+                && step_g < cluster_starts.len()
+                && cluster_starts[step_g - 1] < bytes.end
+            {
+                (cluster_starts[step_g - 1], step_g)
+            } else {
+                (bytes.end, step_g)
+            };
+            let s = &flow.text[cursor..chunk_end];
+            let fonts = shaper.fallback(s, &style.font, style.lang);
+            let check_clusters = fonts.len() > 1;
+            let mut consumed = 0;
+            for (range, font) in fonts {
+                charge!(work);
+                assert!(
+                    range.start == consumed
+                        && range.start < range.end
+                        && s.is_char_boundary(range.end),
+                    "invalid fallback range"
+                );
+                assert!(
+                    !check_clusters
+                        || range.end == s.len()
+                        || cluster_starts.binary_search(&(cursor + range.end)).is_ok(),
+                    "fallback split a grapheme"
+                );
+                consumed = range.end;
+                let run_start = cursor + range.start;
+                let run_end = cursor + range.end;
+                match runs.last_mut() {
+                    Some(prev)
+                        if run_start > bytes.start
+                            && prev.bytes.end == run_start
+                            && prev.font == font =>
+                    {
+                        prev.bytes.end = run_end;
+                    }
+                    _ => runs.push(Run {
+                        bytes: run_start..run_end,
+                        level,
+                        font,
+                        script: scripts[start],
+                        style: c.style,
+                    }),
+                }
+            }
+            assert_eq!(consumed, s.len(), "font fallback left text uncovered");
+            cursor = chunk_end;
+            g = next_g;
         }
-        assert_eq!(consumed, s.len(), "font fallback left text uncovered");
     }
     Itemization {
         runs: runs.gather(work).await,

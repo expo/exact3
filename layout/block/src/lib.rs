@@ -159,6 +159,7 @@ pub(crate) trait InlinePhase {
         ctx: &StepContext<'_>,
         budget: &mut Budget,
     ) -> InlineStep;
+    fn retire(&mut self, arena: &FragmentArena);
 }
 
 /// Starts the inline phase of a run at the frame's cursor and leaves the
@@ -257,6 +258,8 @@ pub struct BlockFrame {
     has_content: bool,
     preceding_block: bool,
     own_text: bool,
+    text_scan: usize,
+    contents_text: Option<(NodeKey, usize)>,
     width: U,
     height: U,
     float_bottom: U,
@@ -359,6 +362,8 @@ impl BlockFrame {
             has_content: false,
             preceding_block: false,
             own_text: false,
+            text_scan: 0,
+            contents_text: None,
             width: Z,
             height: Z,
             float_bottom: Z,
@@ -645,6 +650,9 @@ impl BlockFrame {
         }
     }
     fn init(&mut self, ctx: &StepContext<'_>) -> FrameStep {
+        let Some(own_text) = poll_rendered_text(ctx.tree, ctx.node, &mut self.text_scan) else {
+            return FrameStep::Continue;
+        };
         self.arena = Some(ctx.arena.clone());
         // Block flow lays out anonymous column contents unbroken, at the
         // column width; the columns crate cuts the columns from it.
@@ -695,7 +703,7 @@ impl BlockFrame {
         }
         // White space alone that collapses starts no anonymous block: at a
         // paragraph's start it is removed (CSS Text 3 §4.1.1).
-        self.own_text = rendered_text(ctx.tree, ctx.node);
+        self.own_text = own_text;
         if !column_content {
             self.scroll_content = s.is_scroll_container().then(ScrollContent::default);
             self.alignment = content_alignment::Alignment::new(s);
@@ -776,15 +784,29 @@ impl BlockFrame {
     /// Visit at most one contents edge per frame step. Its anonymous text
     /// precedes its element children in the parent's flow (CSS Display 3 §2.5).
     fn peek(&mut self, ctx: &StepContext<'_>) -> FlowChild {
+        if let Some((n, mut cur)) = self.contents_text.take() {
+            return match poll_rendered_text(ctx.tree, n, &mut cur) {
+                None => {
+                    self.contents_text = Some((n, cur));
+                    FlowChild::Advanced
+                }
+                Some(true) => FlowChild::Text(n),
+                Some(false) => FlowChild::Advanced,
+            };
+        }
         let (parent, i) = *self.walk.last().unwrap_or(&(ctx.node, self.index));
         match ctx.tree.children(parent).get(i).copied() {
             Some(n) if ctx.tree.style(n).display == Display::Contents => {
                 self.bump();
                 self.walk.push((n, 0));
-                if !rendered_text(ctx.tree, n) {
-                    FlowChild::Advanced
-                } else {
-                    FlowChild::Text(n)
+                let mut cur = 0;
+                match poll_rendered_text(ctx.tree, n, &mut cur) {
+                    None => {
+                        self.contents_text = Some((n, cur));
+                        FlowChild::Advanced
+                    }
+                    Some(true) => FlowChild::Text(n),
+                    Some(false) => FlowChild::Advanced,
                 }
             }
             Some(n) => FlowChild::Box(n),
@@ -1106,7 +1128,10 @@ impl BlockFrame {
             Phase::Inline => {
                 let mut p = self.paragraph.take().unwrap();
                 match p.step(self, ctx, budget) {
-                    InlineStep::Done => self.phase = Phase::Children,
+                    InlineStep::Done => {
+                        p.retire(ctx.arena);
+                        self.phase = Phase::Children;
+                    }
                     InlineStep::Work(step) => {
                         self.paragraph = Some(p);
                         return step;
@@ -1211,6 +1236,9 @@ impl Drop for BlockFrame {
             }
             if let Some(lines) = &mut self.lines {
                 lines.retire(arena)
+            }
+            if let Some(paragraph) = &mut self.paragraph {
+                paragraph.retire(arena)
             }
             if let Some(e) = self.owned_exclusions.take() {
                 arena.release_exclusions(e)

@@ -1,20 +1,24 @@
 //! A text, field or native button as the solvers' measured leaf: the host is asked
 //! through the session's text source, and each answer is kept until the leaf is replaced.
-use exact_core::layout_seam::{native_button_size, FontSize, LayoutKind, Measurement, TextSource};
+use exact_core::layout_seam::{
+    native_button_size, FontSize, LayoutKind, Measurement, MonospaceScan, TextSource,
+};
 use exact_layout::*;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    task::Poll,
 };
 
 pub(crate) struct CoreLeaf {
     kind: LayoutKind,
-    text: String,
+    text: Rc<str>,
     font: FontSize,
     measurer: Rc<RefCell<TextSource>>,
     asked: Rc<Cell<u64>>,
-    at_width: Cell<Option<(i32, Measurement)>>,
-    intrinsic: Cell<Option<(Measurement, Measurement)>>,
+    at_width: Cell<Option<(i32, Result<Measurement, LeafFailure>)>>,
+    intrinsic: Cell<Option<Result<(Measurement, Measurement), LeafFailure>>>,
+    scan: Cell<Option<(Option<i32>, MonospaceScan)>>,
     /// The first line's baseline from the content top as the host last measured it,
     /// which the box's own baseline (held inside its height) does not state.
     pub(crate) first_line: Rc<Cell<i32>>,
@@ -23,7 +27,7 @@ pub(crate) struct CoreLeaf {
 impl CoreLeaf {
     pub(crate) fn new(
         kind: LayoutKind,
-        text: String,
+        text: Rc<str>,
         font: FontSize,
         measurer: Rc<RefCell<TextSource>>,
         asked: Rc<Cell<u64>>,
@@ -36,6 +40,7 @@ impl CoreLeaf {
             asked,
             at_width: Cell::new(None),
             intrinsic: Cell::new(None),
+            scan: Cell::new(None),
             first_line: Rc::default(),
         }
     }
@@ -44,6 +49,74 @@ impl CoreLeaf {
 impl MeasureLeaf for CoreLeaf {
     fn natural_block_is_final(&self) -> bool {
         true
+    }
+    fn prepare_measure(&self, known: [Option<LayoutUnit>; 2]) -> bool {
+        if !matches!(self.kind, LayoutKind::Text | LayoutKind::AbsentText) {
+            return true;
+        }
+        if !self.measurer.borrow().is_monospace() {
+            return true;
+        }
+        let target = known[0].map(LayoutUnit::raw);
+        match target {
+            Some(w) if self.at_width.get().is_some_and(|(cw, _)| cw == w) => return true,
+            None if self.intrinsic.get().is_some() => return true,
+            _ => {}
+        }
+        let mut scan = match self.scan.get() {
+            Some((cur, s)) if cur == target => s,
+            _ => MonospaceScan::new(),
+        };
+        let offer = target.map(|w| w.saturating_add(1));
+        match scan.step(&self.text, self.font.units, offer) {
+            Poll::Pending => {
+                self.scan.set(Some((target, scan)));
+                false
+            }
+            Poll::Ready(res) => {
+                self.scan.set(None);
+                match target {
+                    Some(w) => {
+                        self.asked.set(self.asked.get() + 1);
+                        let checked =
+                            res.map_err(|_| LeafFailure::InvalidReply)
+                                .and_then(|(m, _)| {
+                                    if m.width < 0
+                                        || m.height < 0
+                                        || m.baseline < 0
+                                        || m.baseline > m.height
+                                    {
+                                        Err(LeafFailure::InvalidReply)
+                                    } else {
+                                        Ok(m)
+                                    }
+                                });
+                        self.at_width.set(Some((w, checked)));
+                    }
+                    None => {
+                        self.asked.set(self.asked.get() + 2);
+                        let checked =
+                            res.map_err(|_| LeafFailure::InvalidReply)
+                                .and_then(|(nat, min)| {
+                                    let min = min.unwrap();
+                                    if nat.width < 0
+                                        || nat.height < 0
+                                        || nat.baseline < 0
+                                        || nat.baseline > nat.height
+                                        || min.width < 0
+                                        || min.height < 0
+                                    {
+                                        Err(LeafFailure::InvalidReply)
+                                    } else {
+                                        Ok((nat, min))
+                                    }
+                                });
+                        self.intrinsic.set(Some(checked));
+                    }
+                }
+                true
+            }
+        }
     }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let u = LayoutUnit::from_raw;
@@ -88,12 +161,12 @@ impl MeasureLeaf for CoreLeaf {
                 let multiline = self.kind == LayoutKind::TextArea;
                 let w = known[0].map_or(i32::MAX, LayoutUnit::raw);
                 let kept = match known[0] {
-                    None => self.intrinsic.get().map(|(m, _)| m),
+                    None => self.intrinsic.get().and_then(|r| r.ok()).map(|(m, _)| m),
                     Some(_) => self
                         .at_width
                         .get()
                         .filter(|(at, _)| *at == w)
-                        .map(|(_, m)| m),
+                        .and_then(|(_, r)| r.ok()),
                 };
                 let nat = if let Some(m) = kept {
                     m
@@ -108,8 +181,8 @@ impl MeasureLeaf for CoreLeaf {
                         return Err(LeafFailure::InvalidReply);
                     }
                     match known[0] {
-                        None => self.intrinsic.set(Some((m, m))),
-                        Some(_) => self.at_width.set(Some((w, m))),
+                        None => self.intrinsic.set(Some(Ok((m, m)))),
+                        Some(_) => self.at_width.set(Some((w, Ok(m)))),
                     }
                     m
                 };
@@ -137,7 +210,7 @@ impl MeasureLeaf for CoreLeaf {
         if let Some(w) = known[0] {
             let m = if let Some((_, cached)) = self.at_width.get().filter(|(cw, _)| *cw == w.raw())
             {
-                cached
+                cached?
             } else {
                 self.asked.set(self.asked.get() + 1);
                 let measurer = self.measurer.borrow();
@@ -151,7 +224,7 @@ impl MeasureLeaf for CoreLeaf {
                 if m.width < 0 || m.height < 0 || m.baseline < 0 || m.baseline > m.height {
                     return Err(LeafFailure::InvalidReply);
                 }
-                self.at_width.set(Some((w.raw(), m)));
+                self.at_width.set(Some((w.raw(), Ok(m))));
                 m
             };
             let size = [w, known[1].unwrap_or(u(m.height))];
@@ -171,7 +244,7 @@ impl MeasureLeaf for CoreLeaf {
 
         // Unconstrained / intrinsic query: measure unwrapped + min_content once and cache.
         let (nat, min) = if let Some(pair) = self.intrinsic.get() {
-            pair
+            pair?
         } else {
             self.asked.set(self.asked.get() + 2);
             let measurer = self.measurer.borrow();
@@ -198,7 +271,7 @@ impl MeasureLeaf for CoreLeaf {
             {
                 return Err(LeafFailure::InvalidReply);
             }
-            self.intrinsic.set(Some((nat, min)));
+            self.intrinsic.set(Some(Ok((nat, min))));
             (nat, min)
         };
         let min_w = min.width.min(nat.width);

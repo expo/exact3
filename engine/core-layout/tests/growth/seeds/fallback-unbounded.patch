@@ -1,0 +1,15 @@
+# Font fallback passes the whole script/style slice to `shaper.fallback` instead of
+# chunking at 256 graphemes per call. Refused at 65,536 fallback runs.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::fallback_runs_are_chunked_at_65_536_runs
+# expect: plain at 65536 runs:
+--- a/text/engine/src/itemize.rs
++++ b/text/engine/src/itemize.rs
+@@ -346,7 +346,7 @@ pub async fn itemize_steps(
+         let mut cursor = bytes.start;
+         while cursor < bytes.end {
+             charge!(work);
+-            let step_g = (g + 256).min(cluster_starts.len());
++            let step_g = cluster_starts.len();
+             let (chunk_end, next_g) = if step_g > g
+                 && step_g < cluster_starts.len()
+                 && cluster_starts[step_g - 1] < bytes.end

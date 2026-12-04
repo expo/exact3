@@ -15,7 +15,7 @@ pub use job_tree::TreeMutations;
 pub mod leaf;
 mod lines;
 mod pages;
-pub use pages::{NodeMarks, PageKey, Pages};
+pub use pages::{NodeMarks, PageKey, Pages, SlabMap};
 mod retirement;
 pub use lines::*;
 pub use retirement::{LayoutReleases, LayoutSession, LiveJob};

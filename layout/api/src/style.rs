@@ -9,7 +9,10 @@ use exact_layout_unit::*;
 mod order;
 mod state;
 mod undo;
+mod walk;
 pub(crate) use undo::{NodeFieldsSnapshot, RemovedNode};
+use walk::renders_text;
+pub use walk::{poll_rendered_text, rendered_text, rendered_text_bounded, BoxChildren};
 
 macro_rules! keywords {
     ($($name:ident { $first:ident $(, $rest:ident)* });+ $(;)?) => {
@@ -667,61 +670,13 @@ pub trait LayoutTree {
     fn deps(&self, node: NodeKey) -> &SubtreeDeps;
     fn calc_table(&self) -> &CalcTable;
 }
-/// Source-order principal box children for flex and grid item discovery.
-/// A node's own text comes before its children: the container's own text and
-/// a `display: contents` wrapper's text each yield the owner's anonymous text
-/// key (`NodeKey::anonymous_text`), unless the text is collapsible white
-/// space only.
-pub struct BoxChildren(Vec<(NodeKey, usize)>);
-impl BoxChildren {
-    pub fn new(node: NodeKey) -> Self {
-        Self(vec![(node, 0)])
-    }
-    /// Advance over at most one tree edge, including display:contents ancestors.
-    pub fn step(&mut self, tree: &dyn LayoutTree) -> Option<Option<NodeKey>> {
-        let (parent, i) = self.0.last_mut()?;
-        let parent = *parent;
-        if *i == 0 {
-            *i = 1;
-            return Some(rendered_text(tree, parent).then(|| parent.anonymous_text()));
-        }
-        let Some(&child) = tree.children(parent).get(*i - 1) else {
-            self.0.pop();
-            return Some(None);
-        };
-        *i += 1;
-        match tree.style(child).display {
-            Display::None => Some(None),
-            Display::Contents => {
-                self.0.push((child, 0));
-                Some(None)
-            }
-            _ => Some(Some(child)),
-        }
-    }
-}
-
-/// Whether a node's own text generates a box: text that is not only white
-/// space the node's `white-space` collapses away (CSS Text 3 §4.1.1).
-pub fn rendered_text(tree: &dyn LayoutTree, node: NodeKey) -> bool {
-    renders_text(tree.text(node), tree.text_style(node).white_space)
-}
-fn renders_text(text: &str, white_space: WhiteSpace) -> bool {
-    let collapses = matches!(
-        white_space,
-        WhiteSpace::Normal | WhiteSpace::Nowrap | WhiteSpace::PreLine
-    );
-    let blank = |c: char| {
-        matches!(c, ' ' | '\t' | '\u{c}' | '\r')
-            || (c == '\n' && white_space != WhiteSpace::PreLine)
-    };
-    !text.is_empty() && !(collapses && text.chars().all(blank))
-}
 
 struct TreeNode {
     parent: Option<NodeKey>,
     children: Vec<NodeKey>,
+    /// Direct child index when `order` is `None`; leaf id in parent's `order` otherwise.
     ordinal: u32,
+    order: Option<Box<order::ChildOrder>>,
     /// Shared by every node handed the same style: the rows of a list hold one.
     style: std::rc::Rc<BoxStyle>,
     /// Shared with every node that never set one: the tree's default.
@@ -901,6 +856,7 @@ impl SimpleTree {
             keyword_children: KeywordUses::default(),
             children: vec![],
             ordinal: parent.map_or(0, |p| self.children(p).len() as u32),
+            order: None,
             anonymous: std::cell::OnceCell::new(),
             style,
             text_style: self.plain_text.clone(),
@@ -921,7 +877,7 @@ impl SimpleTree {
             generation: slot.0,
         };
         if let Some(p) = parent {
-            self.node_mut(p).children.push(key);
+            self.push_child(p, key);
             self.adjust_unsupported(Some(p), 0, unsupported_boxes);
             self.adjust_keywords(
                 Some(p),
@@ -959,6 +915,7 @@ impl SimpleTree {
         let new_visible = self.unsupported_boxes(k);
         self.adjust_keywords(self.parent(k), keywords, self.node(k).keyword_uses());
         if visible != new_visible {
+            self.note_child_unsupported(k, visible, new_visible);
             self.adjust_unsupported(self.parent(k), visible, new_visible);
             let mut a = self.parent(k);
             while let Some(anc) = a {
@@ -1099,11 +1056,19 @@ impl SimpleTree {
             {
                 return Some(reason);
             }
-            key = *self
-                .children(key)
-                .iter()
-                .find(|&&child| self.unsupported_boxes(child) != 0)
-                .expect("a counted refusal belongs to a participating box");
+            key = self.first_unsupported_child(key);
+        }
+    }
+    pub(super) fn note_child_unsupported(&mut self, child: NodeKey, old: u32, new: u32) {
+        if (old != 0) == (new != 0) {
+            return;
+        }
+        let Some(parent) = self.node(child).parent else {
+            return;
+        };
+        let leaf = self.node(child).ordinal;
+        if let Some(order) = &mut self.node_mut(parent).order {
+            order.adjust_unsupported(leaf, new != 0);
         }
     }
     fn adjust_unsupported(&mut self, mut parent: Option<NodeKey>, old: u32, new: u32) {
@@ -1115,12 +1080,15 @@ impl SimpleTree {
             {
                 self.vertical_visits += 1;
             }
+            let before = self.unsupported_boxes(key);
             let n = self.node_mut(key);
             n.unsupported_boxes = n.unsupported_boxes - old + new;
             if n.style.display == Display::None {
                 break;
             }
-            parent = n.parent;
+            let after = n.unsupported_boxes;
+            self.note_child_unsupported(key, before, after);
+            parent = self.node(key).parent;
         }
     }
 }
@@ -1139,6 +1107,7 @@ impl SimpleTree {
             parent,
             children: vec![],
             ordinal: parent.map_or(0, |p| self.children(p).len() as u32),
+            order: None,
             anonymous: std::cell::OnceCell::new(),
             style,
             text_style: self.plain_text.clone(),
@@ -1159,7 +1128,7 @@ impl SimpleTree {
             generation: slot.0,
         };
         if let Some(p) = parent {
-            self.node_mut(p).children.push(key);
+            self.push_child(p, key);
             self.adjust_unsupported(Some(p), 0, unsupported_boxes);
             self.adjust_keywords(
                 Some(p),
@@ -1183,6 +1152,7 @@ impl SimpleTree {
             + unsupported_box(&style, &node.text, &node.text_style);
         node.anonymous = std::cell::OnceCell::new();
         node.style = style;
+        self.note_child_unsupported(k, visible, self.unsupported_boxes(k));
         self.adjust_unsupported(self.parent(k), visible, self.unsupported_boxes(k));
         self.adjust_keywords(self.parent(k), keywords, self.node(k).keyword_uses());
         self.adjust(Some(k), old, new);

@@ -1,0 +1,15 @@
+# The core driver copies a text into a fresh allocation when building a measured leaf in
+# `set_text` instead of sharing the node's `Rc<str>`. Refused at 1,048,576 directional marks.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::the_core_driver_measures_and_shares_long_text_a_bounded_part_a_poll_at_1_048_576_characters
+# expect: core-driver, chars:directional-marks at 1048576 characters:
+--- a/engine/core-layout/src/lib.rs
++++ b/engine/core-layout/src/lib.rs
+@@ -1092,7 +1092,7 @@ impl LayoutDriver for CoreLayoutDriver {
+         self.save_meta(id);
+         self.nodes.find_mut(&slot_key(id)).unwrap().text = text.clone();
+         if Self::is_measured_leaf(kind) {
+-            let (leaf, cell) = self.make_leaf(kind, &style, text);
++            let (leaf, cell) = self.make_leaf(kind, &style, Rc::from(text.as_ref().to_owned()));
+             self.job.txn_set_leaf(key, Some(leaf));
+             self.nodes.find_mut(&slot_key(id)).unwrap().first_line = Some(cell);
+             self.releafed.push(id);

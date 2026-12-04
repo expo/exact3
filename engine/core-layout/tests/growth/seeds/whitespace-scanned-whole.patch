@@ -1,0 +1,15 @@
+# Collapsible white-space scanning reads a box's entire own text in one poll instead of
+# checkpointing every 4,096 bytes. Refused at 262,144 characters.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::only_whitespace_text_is_scanned_a_bounded_part_a_poll_at_1_048_576_characters
+# expect: plain at 262144 characters:
+--- a/layout/api/src/style/walk.rs
++++ b/layout/api/src/style/walk.rs
+@@ -46,7 +46,7 @@ impl BoxChildren {
+ }
+ 
+ /// The bytes of a node's own text checked per checkpoint for collapsible white space.
+-const BLANK_SCAN_STEP: usize = 4_096;
++const BLANK_SCAN_STEP: usize = usize::MAX;
+ 
+ /// Advances a collapsible white-space scan of `node`'s own text by at most
+ /// `BLANK_SCAN_STEP` bytes: returns `None` while more bytes remain, or `Some(renders)`

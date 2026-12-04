@@ -7,6 +7,83 @@ mod ends;
 use alignment::{Alignment, Attachment, Extent};
 use ends::Ends;
 
+const NO_GLYPH: u32 = u32::MAX;
+const GLYPH_CHUNK_SHIFT: u32 = 12;
+const GLYPH_CHUNK_LEN: usize = 1 << GLYPH_CHUNK_SHIFT;
+const GLYPH_CHUNK_MASK: usize = GLYPH_CHUNK_LEN - 1;
+
+#[derive(Clone, Copy)]
+struct SlotGlyphList {
+    head: u32,
+    tail: u32,
+}
+impl Default for SlotGlyphList {
+    fn default() -> Self {
+        Self {
+            head: NO_GLYPH,
+            tail: NO_GLYPH,
+        }
+    }
+}
+impl SlotGlyphList {
+    #[inline]
+    fn is_empty(self) -> bool {
+        self.head == NO_GLYPH
+    }
+    #[inline]
+    fn clear(&mut self) {
+        self.head = NO_GLYPH;
+        self.tail = NO_GLYPH;
+    }
+}
+
+#[derive(Default)]
+struct SlotGlyphs {
+    chunks: Vec<Vec<(Glyph, u32)>>,
+}
+impl SlotGlyphs {
+    #[inline]
+    fn push(&mut self, list: &mut SlotGlyphList, glyph: Glyph) {
+        let id = match self.chunks.last_mut() {
+            Some(chunk) if chunk.len() < GLYPH_CHUNK_LEN => {
+                let slot = chunk.len();
+                chunk.push((glyph, NO_GLYPH));
+                (((self.chunks.len() - 1) << GLYPH_CHUNK_SHIFT) | slot) as u32
+            }
+            None => {
+                let mut first = Vec::with_capacity(64);
+                first.push((glyph, NO_GLYPH));
+                self.chunks.push(first);
+                0
+            }
+            Some(_) => {
+                let mut chunk = Vec::with_capacity(GLYPH_CHUNK_LEN);
+                chunk.push((glyph, NO_GLYPH));
+                self.chunks.push(chunk);
+                ((self.chunks.len() - 1) << GLYPH_CHUNK_SHIFT) as u32
+            }
+        };
+        if list.head == NO_GLYPH {
+            list.head = id;
+        } else {
+            let tail = list.tail;
+            self.chunks[(tail >> GLYPH_CHUNK_SHIFT) as usize][(tail as usize) & GLYPH_CHUNK_MASK]
+                .1 = id;
+        }
+        list.tail = id;
+    }
+    #[inline]
+    fn get(&self, id: u32) -> &(Glyph, u32) {
+        &self.chunks[(id >> GLYPH_CHUNK_SHIFT) as usize][(id as usize) & GLYPH_CHUNK_MASK]
+    }
+    #[inline]
+    fn len(&self) -> usize {
+        self.chunks.last().map_or(0, |last| {
+            (self.chunks.len() - 1) * GLYPH_CHUNK_LEN + last.len()
+        })
+    }
+}
+
 #[derive(Default, Clone)]
 struct Slot {
     /// First cell contributed by this text object on the line.
@@ -14,7 +91,7 @@ struct Slot {
     advance: f64,
     visual_edges: [f64; 2],
     opening_box: Option<usize>,
-    glyphs: Vec<Glyph>,
+    glyphs: SlotGlyphList,
     font: FontId,
     source_end: usize,
     extent: Extent,
@@ -72,7 +149,7 @@ enum Phase {
     EmitPieces,
     Cleanup,
     EmitGlyphs {
-        glyphs: std::vec::IntoIter<Glyph>,
+        next_glyph: u32,
         source: Range<usize>,
         baseline: LayoutUnit,
         inline: f64,
@@ -114,6 +191,7 @@ pub(super) struct PaintJob {
     run_start: usize,
     cluster_end: usize,
     slots: Vec<Slot>,
+    slot_glyphs: SlotGlyphs,
     alignment: Option<Alignment>,
     needs_alignment: bool,
     ascent: f64,
@@ -145,8 +223,10 @@ pub(super) struct PaintJob {
     fit_excess: f64,
     glyphs: Vec<PlacedGlyph>,
     text_ranges: Vec<PlacedTextRange>,
+    text_range_count: usize,
     pen_gap: f64,
     atomics: Vec<PlacedAtomic>,
+    atomic_count: usize,
     shape_failure: Option<ShapeFailure>,
     b: CssBreak,
     block: LayoutUnit,
@@ -198,6 +278,9 @@ impl Prepared {
 }
 
 impl PaintJob {
+    pub(super) fn retire(&mut self, arena: &FragmentArena) {
+        self.pieces.retire(arena);
+    }
     pub(super) fn new(
         p: &Prepared,
         start: usize,
@@ -238,6 +321,7 @@ impl PaintJob {
             run_start: 0,
             cluster_end: 0,
             slots: Vec::with_capacity(end - start),
+            slot_glyphs: SlotGlyphs::default(),
             alignment: None,
             needs_alignment: !p.itemization.boxes.is_empty(),
             ascent: root.above,
@@ -269,10 +353,12 @@ impl PaintJob {
             has_line_content: false,
             hanging: None,
             fit_excess: 0.,
-            glyphs: Vec::with_capacity(end - start),
+            glyphs: Vec::new(),
             text_ranges: Vec::new(),
+            text_range_count: 0,
             pen_gap: 0.,
             atomics: Vec::new(),
+            atomic_count: 0,
             shape_failure: p.shape_failure,
             b,
             block,
@@ -396,7 +482,7 @@ impl PaintJob {
                     let slot = &mut self.slots[i - self.start];
                     slot.advance += f64::from(glyph.advance);
                     slot.font = font;
-                    slot.glyphs.push(glyph.clone());
+                    self.slot_glyphs.push(&mut slot.glyphs, glyph.clone());
                     *offset += 1;
                 } else {
                     self.phase = Phase::Metrics;
@@ -593,9 +679,12 @@ impl PaintJob {
                     self.phase = Phase::Cleanup;
                 }
             }
-            Phase::Cleanup => return self.slots.pop().is_none(),
+            Phase::Cleanup => {
+                self.slots.clear();
+                return true;
+            }
             Phase::EmitGlyphs {
-                glyphs,
+                next_glyph,
                 source,
                 baseline,
                 inline,
@@ -603,11 +692,15 @@ impl PaintJob {
                 expansion,
                 range_end,
             } => {
-                if let Some(mut glyph) = glyphs.next() {
+                if *next_glyph != NO_GLYPH {
+                    let (g, after) = self.slot_glyphs.get(*next_glyph);
+                    let mut glyph = g.clone();
+                    let after = *after;
+                    *next_glyph = after;
                     let advance = f64::from(glyph.advance);
                     let origin = unit(*inline, Rounding::Trunc);
                     let end = *inline + advance + *expansion;
-                    if glyphs.len() == 0 && (*expansion != 0. || range_end.is_some()) {
+                    if after == NO_GLYPH && (*expansion != 0. || range_end.is_some()) {
                         let end = range_end.unwrap_or(end);
                         glyph.advance = (unit(end, Rounding::Trunc) - origin).to_f64() as f32;
                     }
@@ -787,7 +880,9 @@ impl PaintJob {
                 }
                 let through_spaces = self.x - self.origin + (p.prefix[h.end] - p.prefix[i]);
                 if h.shows(through_spaces, self.available) {
-                    slot.glyphs.extend_from_slice(&h.glyphs.glyphs);
+                    for g in &h.glyphs.glyphs {
+                        self.slot_glyphs.push(&mut slot.glyphs, g.clone());
+                    }
                     slot.font = h.glyphs.font;
                     slot.advance += h.width;
                     slot.source_end = cell.source.end;
@@ -851,10 +946,19 @@ impl PaintJob {
                 self.fit_excess += edges;
             }
         }
+        if matches!(cell.kind, ItemKind::AtomicInline { .. }) {
+            self.atomic_count += 1;
+        }
+        if is_placed_text_range(cell, &p.settings) {
+            self.text_range_count += 1;
+        }
         self.cursor += 1;
     }
 
     fn start_visual(&mut self, p: &Prepared) {
+        self.glyphs.reserve_exact(self.slot_glyphs.len());
+        self.text_ranges.reserve_exact(self.text_range_count);
+        self.atomics.reserve_exact(self.atomic_count);
         let base = p.bases[self.start];
         let keep_spaces = self.text_ends.is_some_and(|(first, i)| {
             let cell = &p.flow.cells[i];
@@ -1035,16 +1139,7 @@ impl PaintJob {
             *a = a.min(inline);
             *b = b.max(end);
         }
-        if !cell.source.is_empty()
-            && match cell.kind {
-                ItemKind::ForcedBreak => p.settings.applies(PlaceRule::NewlineRange),
-                ItemKind::Tab => p.settings.applies(PlaceRule::TabRange),
-                ItemKind::BidiControl('\u{200e}' | '\u{200f}' | '\u{61c}') => {
-                    p.settings.applies(PlaceRule::DirectionalMark)
-                }
-                _ => false,
-            }
-        {
+        if is_placed_text_range(cell, &p.settings) {
             let left = unit(inline, Rounding::Trunc);
             self.text_ranges.push(PlacedTextRange {
                 byte: cell.byte,
@@ -1150,8 +1245,10 @@ impl PaintJob {
                     slot.source_end = slot.source_end.min(hyphen.source.start);
                 }
             }
+            let next_glyph = slot.glyphs.head;
+            slot.glyphs.clear();
             Phase::EmitGlyphs {
-                glyphs: std::mem::take(&mut slot.glyphs).into_iter(),
+                next_glyph,
                 source: p.flow.cells[i].source.start..slot.source_end,
                 baseline,
                 inline,
@@ -1243,4 +1340,17 @@ mod tests;
 fn run_of(p: &Prepared, i: usize) -> usize {
     let byte = p.flow.byte(i);
     p.runs.partition_point(|r| r.run.bytes.end <= byte)
+}
+
+#[inline]
+fn is_placed_text_range(cell: &Cell, settings: &Settings) -> bool {
+    !cell.source.is_empty()
+        && match cell.kind {
+            ItemKind::ForcedBreak => settings.applies(PlaceRule::NewlineRange),
+            ItemKind::Tab => settings.applies(PlaceRule::TabRange),
+            ItemKind::BidiControl('\u{200e}' | '\u{200f}' | '\u{61c}') => {
+                settings.applies(PlaceRule::DirectionalMark)
+            }
+            _ => false,
+        }
 }

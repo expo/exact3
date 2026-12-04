@@ -1,0 +1,15 @@
+# After a failed shaping reply, provisional shaping shapes the whole run in one poll
+# instead of stepping in 1,024-byte chunks. Refused at 16,384 lines.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_step_after_a_failed_shaping_reply_shapes_a_bounded_part_a_call
+# expect: failed, lines at 16384 lines:
+--- a/layout/block/src/shaper.rs
++++ b/layout/block/src/shaper.rs
+@@ -51,7 +51,7 @@
+ /// The glyphs of a reply copied out of the store in one call of `poll_shape`.
+ const GLYPHS_A_POLL: usize = 4096;
+ /// The bytes of a failed reply shaped provisionally in one call of `poll_shape`.
+-const PROVISIONAL_BYTES: usize = 1024;
++const PROVISIONAL_BYTES: usize = usize::MAX;
+ 
+ /// A failed reply shaped provisionally a chunk a poll: each chunk shapes at most
+ /// `PROVISIONAL_BYTES` bytes through `DeterministicShaper`, then gathers into one

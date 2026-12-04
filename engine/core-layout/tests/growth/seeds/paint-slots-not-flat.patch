@@ -1,0 +1,16 @@
+# PaintJob allocates one heap vector per glyph instead of packing glyphs into 4,096-entry
+# flat chunks, so dropping a cancelled long word frees one block per character in one call.
+# Refused at 262,144 characters.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_cancelled_long_word_releases_its_paint_storage_under_the_bound_at_1_048_576_characters
+# expect: peaked at 262144 characters:
+--- a/text/engine/src/lines/paint.rs
++++ b/text/engine/src/lines/paint.rs
+@@ -8,7 +8,7 @@ use alignment::{Alignment, Attachment, Extent};
+ use ends::Ends;
+ 
+ const NO_GLYPH: u32 = u32::MAX;
+-const GLYPH_CHUNK_SHIFT: u32 = 12;
++const GLYPH_CHUNK_SHIFT: u32 = 0;
+ const GLYPH_CHUNK_LEN: usize = 1 << GLYPH_CHUNK_SHIFT;
+ const GLYPH_CHUNK_MASK: usize = GLYPH_CHUNK_LEN - 1;
+ 

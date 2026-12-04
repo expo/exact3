@@ -42,6 +42,7 @@ impl SimpleTree {
         let new_own_deps = self.own_deps(k);
         self.adjust(Some(k), cur_own_deps, new_own_deps);
         let new_vert = self.unsupported_boxes(k);
+        self.note_child_unsupported(k, old_vert, new_vert);
         self.adjust_unsupported(parent, old_vert, new_vert);
     }
     /// Undo a reparent of a box that had no parent: take it out of the parent the
@@ -146,7 +147,8 @@ impl SimpleTree {
         let children = &removed.node.children[from..];
         let children = &children[..children.len().min(64)];
         for &c in children {
-            removed.child_epochs.push((c, self.epoch(c)));
+            let ordinal = self.node(c).ordinal;
+            removed.child_epochs.push((c, self.epoch(c), ordinal));
             self.node_mut(c).parent = None;
             self.touch_local(c);
         }
@@ -156,11 +158,11 @@ impl SimpleTree {
     /// before the box itself is restored; whether more remain.
     pub(crate) fn restore_children(&mut self, removed: &mut RemovedNode) -> bool {
         for _ in 0..64 {
-            let Some((c, epoch)) = removed.child_epochs.pop() else {
+            let Some((c, epoch, ordinal)) = removed.child_epochs.pop() else {
                 return false;
             };
             let child = self.node_mut(c);
-            child.ordinal = removed.child_epochs.len() as u32;
+            child.ordinal = ordinal;
             child.parent = Some(removed.key);
             child.epoch = epoch;
         }
@@ -220,6 +222,6 @@ pub(crate) struct RemovedNode {
     parent_epoch: Option<Epoch>,
     pub(crate) index: Option<usize>,
     node: Box<TreeNode>,
-    pub(crate) child_epochs: Vec<(NodeKey, Epoch)>,
+    pub(crate) child_epochs: Vec<(NodeKey, Epoch, u32)>,
     has_leaf: bool,
 }

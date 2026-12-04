@@ -34,6 +34,12 @@ pub struct BalancedLines {
 }
 
 impl BalancedLines {
+    pub fn retire(&mut self, arena: &FragmentArena) {
+        self.greedy_job.retire(arena);
+        if let Some(paint) = &mut self.paint {
+            paint.retire(arena);
+        }
+    }
     pub fn next(
         &mut self,
         p: &Prepared,

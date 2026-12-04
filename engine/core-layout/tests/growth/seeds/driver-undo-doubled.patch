@@ -1,0 +1,15 @@
+# The core driver's undo log doubles in one chunk instead of growing in 64-entry chunks.
+# Refused by mount at 65,536 sparse boxes.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_turn_over_sparse_keys_bounds_its_marks_and_driver_undo_at_65_536_boxes
+# expect: core-driver at 65536 boxes:
+--- a/engine/core-layout/src/lib.rs
++++ b/engine/core-layout/src/lib.rs
+@@ -254,7 +254,7 @@ enum DriverUndo {
+     Keyed(NodeKey),
+ }
+ 
+-const UNDO_CHUNK: usize = 64;
++const UNDO_CHUNK: usize = usize::MAX;
+ 
+ #[derive(Default)]
+ struct UndoLog {

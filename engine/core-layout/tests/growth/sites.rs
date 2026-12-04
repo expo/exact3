@@ -336,7 +336,7 @@ fn a_paragraph_cancelled_with_its_brackets_open_is_released_under_the_bound() {
     let size = envelopes::limit("chars:closing-brackets", envelopes::PRODUCT).unwrap() as usize;
     let build = || worlds::open_brackets(size);
     let freed = |polls| scripts::cancelled(build(), polls, PART, &mut Trace::unread());
-    let coarse: Vec<_> = (66_560..71_500)
+    let coarse: Vec<_> = (70_500..77_000)
         .step_by(512)
         .map(|polls| (freed(polls), polls))
         .collect();
@@ -523,5 +523,160 @@ fn a_flex_container_writes_its_children_as_it_places_them_at_65_536_children() {
             under(&format!("{kind:?}"), size, rows, &calls);
         }
         under("the driver's flushes", size, rows, &flushes(rows, size));
+    }
+}
+
+/// `text/engine/src/items.rs`, `text/engine/src/lines/paint.rs` and
+/// `layout/block/src/inline.rs`: a paragraph's items are stored in chunks, its line's
+/// `text_ranges` and `atomics` reserve their exact counts before emission, and its
+/// atomic-fragment and piece-index maps use a chunked slab B-tree that never doubles.
+/// Both worlds now hold at the edge of the envelope: 1,048,576 directional marks and
+/// 65,536 atomic inline boxes on one line. Seeded by
+/// `seeds/items-and-ranges-doubled.patch` and `seeds/atomic-fragments-doubled.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_line_of_marks_and_a_line_of_atomic_boxes_hold_at_the_edge_of_the_envelope() {
+    let (_, chars) = edge("chars:directional-marks");
+    for size in [chars / 4, chars] {
+        let expected =
+            |lines: &[LineRecord]| lines.len() == 1 && lines[0].text_ranges.len() == size;
+        let build = || worlds::marks(size);
+        laid_out("a line of marks", size, "characters", &build, &expected);
+    }
+    let (_, boxes) = edge("children:first");
+    for size in [boxes / 4, boxes] {
+        let expected = |lines: &[LineRecord]| lines.len() == 1 && lines[0].atomics.len() == size;
+        let build = || worlds::atomics(size);
+        laid_out("a line of atomic boxes", size, "boxes", &build, &expected);
+    }
+}
+
+/// `layout/api/src/pages.rs` and `engine/core-layout/src/lib.rs`: a turn's marks over
+/// boxes whose keys share no page (`NodeMarks`), a page table's sparse generations
+/// (`Pages<V>`), and the core driver's undo log (`UndoLog`) all grow in bounded chunks
+/// without doubling or shifting entries. Every call of a kept job's turns and of the
+/// core driver's turns holds at 16,384 and at the envelope's 65,536 sparse boxes.
+/// Seeded by `seeds/marks-table-doubled.patch` and `seeds/driver-undo-doubled.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_turn_over_sparse_keys_bounds_its_marks_and_driver_undo_at_65_536_boxes() {
+    let (axis, cap) = edge("sparse-keys");
+    for size in [cap / 4, cap] {
+        for kind in [scripts::Kind::SetLeaf, scripts::Kind::SetStyle] {
+            let calls = thrice(|t| scripts::kept((axis.build)(size), kind, t));
+            under(&format!("{kind:?}"), size, axis, &calls);
+        }
+        let calls = thrice(|t| driver::driven((axis.build)(size), t));
+        under("core-driver", size, axis, &calls);
+    }
+}
+
+/// `layout/block/src/shaper.rs`: after a failed shaping reply, provisional shaping
+/// steps in 1,024-byte chunks and gathers 4,096 glyphs a poll instead of shaping a
+/// whole run in one poll. Every call of a failed-shaping run holds at 16,384 and
+/// 65,536 lines and at 262,144 and 1,048,576 characters. Seeded by
+/// `seeds/provisional-shaped-whole.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_step_after_a_failed_shaping_reply_shapes_a_bounded_part_a_call() {
+    for name in ["lines", "chars:long-word"] {
+        let (axis, cap) = edge(name);
+        for size in [cap / 4, cap] {
+            let calls = thrice(|t| scripts::failed((axis.build)(size), t));
+            under(&format!("failed, {name}"), size, axis, &calls);
+        }
+    }
+}
+
+/// `layout/api/src/style.rs` and `layout/api/src/style/order.rs`: a wide parent keeps
+/// a lazy order-statistic B-tree (`ChildOrder`) of its children's ordinals and
+/// unsupported-subtree counts, so removing, reparenting, rolling back, or finding an
+/// unsupported box at the end of a wide level runs in O(log n) without scanning or
+/// renumbering sibling children. Holds at 16,384 and 65,536 children. Seeded by
+/// `seeds/refusal-scanned-whole.patch` and `seeds/children-renumbered-whole.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_wide_level_edits_and_refuses_without_scanning_its_children_at_65_536_children() {
+    let (refusal, cap) = edge("refusal:end-of-a-wide-level");
+    for size in [cap / 4, cap] {
+        let calls = thrice(|t| scripts::plain((refusal.build)(size), t));
+        under("plain refusal", size, refusal, &calls);
+        for kind in [scripts::Kind::SetStyle, scripts::Kind::Remove] {
+            let calls = thrice(|t| scripts::kept((refusal.build)(size), kind, t));
+            under(&format!("refusal {kind:?}"), size, refusal, &calls);
+        }
+    }
+    let (children, cap) = edge("children:first");
+    for size in [cap / 4, cap] {
+        for kind in [scripts::Kind::Remove, scripts::Kind::Reparent] {
+            let calls = thrice(|t| scripts::kept((children.build)(size), kind, t));
+            under(&format!("children {kind:?}"), size, children, &calls);
+        }
+        let calls = thrice(|t| driver::driven((children.build)(size), t));
+        under("children core-driver", size, children, &calls);
+    }
+}
+
+/// `text/engine/src/itemize.rs`: font fallback calls are chunked to at most 256
+/// graphemes per call with adjacent same-font runs merged, so fallback runs stay under
+/// the bound at 16,384 and 65,536 runs. Seeded by `seeds/fallback-unbounded.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn fallback_runs_are_chunked_at_65_536_runs() {
+    let (axis, cap) = edge("fallback-runs");
+    for size in [cap / 4, cap] {
+        let calls = thrice(|t| scripts::plain((axis.build)(size), t));
+        under("plain", size, axis, &calls);
+        published(axis, size);
+    }
+}
+
+/// `text/engine/src/lines/paint.rs` and `layout/api/src/job.rs`: a paint job stores
+/// per-slot glyphs in flat chunked pools rather than a heap `Vec` per slot and retires
+/// its tables incrementally on drop, so cancelling a long word at its peak releases
+/// under the bound at 262,144 and 1,048,576 characters. Seeded by
+/// `seeds/paint-slots-not-flat.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_cancelled_long_word_releases_its_paint_storage_under_the_bound_at_1_048_576_characters() {
+    let (axis, cap) = edge("chars:long-word");
+    for size in [cap / 4, cap] {
+        let build = || (axis.build)(size);
+        let peak = std::cell::Cell::new(None);
+        let calls = thrice(|t| scripts::peaked(build(), &build, &peak, t));
+        under("peaked", size, axis, &calls);
+    }
+}
+
+/// `layout/api/src/style.rs`, `layout/block/src/lib.rs`, `layout/block/src/lookahead.rs`
+/// and `layout/flex/src/`: whitespace-only text detection checkpoints every 4,096 bytes
+/// instead of scanning a whole paragraph in one poll. Holds at 262,144 and 1,048,576
+/// characters. Seeded by `seeds/whitespace-scanned-whole.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn only_whitespace_text_is_scanned_a_bounded_part_a_poll_at_1_048_576_characters() {
+    let (axis, cap) = edge("chars:only-whitespace");
+    for size in [cap / 4, cap] {
+        let calls = thrice(|t| scripts::plain((axis.build)(size), t));
+        under("plain", size, axis, &calls);
+        published(axis, size);
+    }
+}
+
+/// `engine/core/src/layout_seam.rs` and `engine/core-layout/src/lib.rs`: the core
+/// driver shares text storage via `Rc<str>` across `mount`, `set_text` and `set_kind`
+/// and checkpoints `Monospace` measurement every 1,024 bytes. Every call of the
+/// driver's turns holds at 262,144 and 1,048,576 three-byte directional marks and
+/// closing brackets. Seeded by `seeds/monospace-scanned-whole.patch` and
+/// `seeds/driver-text-copied.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn the_core_driver_measures_and_shares_long_text_a_bounded_part_a_poll_at_1_048_576_characters() {
+    for name in ["chars:directional-marks", "chars:closing-brackets"] {
+        let (axis, cap) = edge(name);
+        for size in [cap / 4, cap] {
+            let calls = thrice(|t| driver::driven((axis.build)(size), t));
+            under(&format!("core-driver, {name}"), size, axis, &calls);
+        }
     }
 }

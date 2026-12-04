@@ -6,6 +6,10 @@ use exact_text::{
 };
 use std::{collections::HashMap, task::Poll as Ready};
 
+const STYLE_CHUNK_SHIFT: usize = 8;
+const STYLE_CHUNK_LEN: usize = 1 << STYLE_CHUNK_SHIFT;
+const STYLE_CHUNK_MASK: usize = STYLE_CHUNK_LEN - 1;
+
 struct Span {
     node: NodeKey,
     next: usize,
@@ -14,14 +18,16 @@ struct Span {
 pub(crate) struct Paragraph {
     items: Items,
     minimum_items: Option<Items>,
+    style_chunks: Vec<Vec<TextStyle>>,
+    style_gather: usize,
     styles: std::rc::Rc<Vec<TextStyle>>,
     stack: Vec<Span>,
     atomic: Option<(NodeKey, usize)>,
     shrink: Option<(NodeKey, usize)>,
     float: Option<Child>,
     text_cursor: Option<(NodeKey, usize, usize)>,
-    fragments: HashMap<NodeKey, FragmentId>,
-    piece_indices: HashMap<NodeKey, u32>,
+    fragments: SlabMap<FragmentId>,
+    piece_indices: SlabMap<u32>,
     prepared: Option<Prepared>,
     preparing: Option<(
         Preparation<BatchShaper>,
@@ -114,6 +120,9 @@ impl InlinePhase for ClampedParagraph {
         }
         paragraph.step(frame, ctx, budget)
     }
+    fn retire(&mut self, arena: &FragmentArena) {
+        self.0.retire(arena);
+    }
 }
 
 impl InlinePhase for Paragraph {
@@ -124,6 +133,19 @@ impl InlinePhase for Paragraph {
         budget: &mut Budget,
     ) -> InlineStep {
         Paragraph::step(self, f, ctx, budget)
+    }
+    fn retire(&mut self, arena: &FragmentArena) {
+        self.job.retire(arena);
+        if let Some(balanced) = &mut self.balanced {
+            balanced.retire(arena);
+        }
+        self.prepared = None;
+        self.preparing = None;
+        arena.retire_values(std::mem::take(&mut self.box_edges));
+        arena.retire_values(std::mem::take(&mut self.style_chunks));
+        if let Some(styles) = std::rc::Rc::get_mut(&mut self.styles) {
+            arena.retire_values(std::mem::take(styles));
+        }
     }
 }
 impl Paragraph {
@@ -136,14 +158,16 @@ impl Paragraph {
         let mut p = Self {
             items: Items::default(),
             minimum_items: intrinsic.then(Items::default),
-            styles: std::rc::Rc::new(vec![baseline(ctx.tree.text_style(ctx.node))]),
+            style_chunks: vec![vec![baseline(ctx.tree.text_style(ctx.node))]],
+            style_gather: 0,
+            styles: std::rc::Rc::default(),
             stack: vec![],
             atomic: None,
             shrink: None,
             float: None,
             text_cursor: None,
-            fragments: HashMap::new(),
-            piece_indices: HashMap::new(),
+            fragments: SlabMap::default(),
+            piece_indices: SlabMap::default(),
             prepared: None,
             preparing: None,
             job: LineJob::default(),
@@ -174,6 +198,51 @@ impl Paragraph {
         }
         p
     }
+    fn style(&self, index: usize) -> &TextStyle {
+        if !self.style_chunks.is_empty() {
+            &self.style_chunks[index >> STYLE_CHUNK_SHIFT][index & STYLE_CHUNK_MASK]
+        } else {
+            &self.styles[index]
+        }
+    }
+    fn push_style(&mut self, style: TextStyle) -> usize {
+        match self.style_chunks.last_mut() {
+            Some(last) if last.len() < STYLE_CHUNK_LEN => {
+                let slot = last.len();
+                last.push(style);
+                ((self.style_chunks.len() - 1) << STYLE_CHUNK_SHIFT) | slot
+            }
+            _ => {
+                let mut chunk = Vec::with_capacity(STYLE_CHUNK_LEN);
+                chunk.push(style);
+                self.style_chunks.push(chunk);
+                (self.style_chunks.len() - 1) << STYLE_CHUNK_SHIFT
+            }
+        }
+    }
+    fn gather_styles(&mut self) -> bool {
+        if self.style_chunks.is_empty() {
+            return true;
+        }
+        if self.style_chunks.len() == 1 {
+            self.styles = std::rc::Rc::new(self.style_chunks.pop().unwrap());
+            return true;
+        }
+        if self.style_gather == 0 {
+            let total = (self.style_chunks.len() - 1) * STYLE_CHUNK_LEN
+                + self.style_chunks.last().unwrap().len();
+            self.styles = std::rc::Rc::new(Vec::with_capacity(total));
+        }
+        let chunk = std::mem::take(&mut self.style_chunks[self.style_gather]);
+        std::rc::Rc::make_mut(&mut self.styles).extend(chunk);
+        self.style_gather += 1;
+        if self.style_gather < self.style_chunks.len() {
+            return false;
+        }
+        self.style_chunks.clear();
+        self.style_gather = 0;
+        true
+    }
     fn text(&mut self, s: &str, style: usize) {
         self.items.push_text(s, self.source, style);
         if let Some(m) = &mut self.minimum_items {
@@ -188,7 +257,7 @@ impl Paragraph {
         }
     }
     fn bidi(&mut self, ctx: &StepContext<'_>, n: NodeKey, style: usize, opening: bool) {
-        let mode = self.styles[style].unicode_bidi;
+        let mode = self.style(style).unicode_bidi;
         let dir = ctx.tree.style(n).writing.direction;
         self.items
             .push_bidi_edge(mode, dir, opening, self.source, style);
@@ -197,12 +266,15 @@ impl Paragraph {
         }
     }
     fn anonymous_text(&mut self, ctx: &StepContext<'_>, node: NodeKey) {
+        let len = ctx.tree.text(node).len();
+        self.items.reserve_text(len);
+        if let Some(m) = &mut self.minimum_items {
+            m.reserve_text(len);
+        }
         let style = if node == ctx.node {
             0
         } else {
-            let style = self.styles.len();
-            std::rc::Rc::make_mut(&mut self.styles).push(baseline(ctx.tree.text_style(node)));
-            style
+            self.push_style(baseline(ctx.tree.text_style(node)))
         };
         self.text_cursor = Some((node, 0, style));
     }
@@ -306,7 +378,7 @@ impl Paragraph {
                 FrameAnswer::Layout(id) => {
                     let a = ctx.arena.get(id);
                     f.hold(ctx, id);
-                    self.fragments.insert(n, id);
+                    self.fragments.insert(n.slot() as u64, id);
                     let h = a.size.height + m.top + m.bottom;
                     let baseline = super::alignment_baseline(s.display, a.baselines);
                     let base = if s.overflow == [Overflow::Visible; 2] {
@@ -318,12 +390,13 @@ impl Paragraph {
                 }
                 FrameAnswer::Intrinsic(s) => (s.max_content, Z, Z, s.min_content),
             };
+            let vertical_align = self.style(style).vertical_align;
             let kind = |width| ItemKind::AtomicInline {
                 node: n,
                 width: width + m.left + m.right,
                 height: h,
                 baseline: base,
-                vertical_align: self.styles[style].vertical_align,
+                vertical_align,
                 out_of_flow: false,
             };
             self.items
@@ -362,7 +435,6 @@ impl Paragraph {
                 });
                 return Ok(Some(FrameStep::Continue));
             }
-            let style = self.styles.len();
             let mut text_style = ctx.tree.text_style(n).clone();
             if let VerticalAlign::Length(LengthValue::Calc(id)) = text_style.vertical_align {
                 // The text engine resolves one linear entry against the line
@@ -376,7 +448,7 @@ impl Paragraph {
                 self.vertical_calc.push(*ctx.tree.calc_table().get(id));
                 text_style.vertical_align = VerticalAlign::Length(LengthValue::Calc(at));
             }
-            std::rc::Rc::make_mut(&mut self.styles).push(text_style);
+            let style = self.push_style(text_style);
             if positioned(s) {
                 if !f.intrinsic() {
                     if let Err(refusal) = f.place_alignment(ctx, n) {
@@ -437,17 +509,16 @@ impl Paragraph {
                     padding_start: start(p),
                     border_start: start(s.border),
                     margin_start: start(m),
-                    vertical_align: self.styles[style].vertical_align,
+                    vertical_align: self.style(style).vertical_align,
                     paint_only: culled(ctx, n, p, m)?,
                 },
                 style,
             );
             // vertical-align is not inherited: the box shifts its text.
             let mut text = style;
-            if self.styles[style].vertical_align != VerticalAlign::Baseline {
-                text = self.styles.len();
-                let inherited = baseline(&self.styles[style]);
-                std::rc::Rc::make_mut(&mut self.styles).push(inherited);
+            if self.style(style).vertical_align != VerticalAlign::Baseline {
+                let inherited = baseline(self.style(style));
+                text = self.push_style(inherited);
             }
             // An inline box's border box extends its content area by its
             // block-axis padding and border (CSS Inline 3 §5, CSS Overflow 3
@@ -562,6 +633,9 @@ impl Paragraph {
                 Ok(None) => (),
             }
         }
+        if !self.gather_styles() {
+            return InlineStep::Work(FrameStep::Continue);
+        }
         if self.configured < self.styles.len() {
             if self.configured == 0 {
                 self.shaper.services = f.font_services.take();
@@ -654,12 +728,6 @@ impl Paragraph {
             };
             self.shaper = shaper;
             self.shaper.preparation = None;
-            self.piece_indices.reserve(
-                p.itemization
-                    .boxes
-                    .len()
-                    .saturating_sub(self.piece_indices.len()),
-            );
             self.prepared = Some(p);
         }
         let p = self.prepared.as_ref().unwrap();
@@ -779,7 +847,7 @@ impl Paragraph {
                             && line
                                 .atomics
                                 .iter()
-                                .all(|a| !self.fragments.contains_key(&a.node))
+                                .all(|a| !self.fragments.contains_key(a.node.slot() as u64))
                             && line.pieces.iter().all(|piece| piece.atomic.is_some());
                         let direction = p.line_direction(&line);
                         self.emit = Some(crate::line_output::LineOutput::new(

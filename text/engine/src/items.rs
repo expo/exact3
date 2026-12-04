@@ -129,10 +129,40 @@ pub struct Item {
     pub source: Range<usize>,
     pub style: usize,
 }
+const ITEM_CHUNK: usize = 1024;
+
+#[derive(Clone, Debug, Default)]
+struct ItemChunks {
+    chunks: Vec<Vec<Item>>,
+}
+impl ItemChunks {
+    fn push(&mut self, item: Item) {
+        match self.chunks.last_mut() {
+            Some(chunk) if chunk.len() < ITEM_CHUNK => chunk.push(item),
+            None => {
+                let mut first = Vec::with_capacity(8);
+                first.push(item);
+                self.chunks.push(first);
+            }
+            Some(_) => {
+                let mut chunk = Vec::with_capacity(ITEM_CHUNK);
+                chunk.push(item);
+                self.chunks.push(chunk);
+            }
+        }
+    }
+    fn last(&self) -> Option<&Item> {
+        self.chunks.last().and_then(|c| c.last())
+    }
+    fn iter(&self) -> impl Iterator<Item = &Item> {
+        self.chunks.iter().flat_map(|c| c.iter())
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Items {
     text: String,
-    items: Vec<Item>,
+    items: ItemChunks,
     utf16: OnceCell<Vec<(usize, usize)>>,
     /// The open inline boxes and whether each, or a box around it, has an
     /// edge: an empty box's paint position is derived here, so every path
@@ -142,14 +172,18 @@ pub struct Items {
 impl Items {
     pub fn plain(text: &str) -> Self {
         let mut items = Self::default();
+        items.reserve_text(text.len());
         items.push_text(text, 0, 0);
         items
+    }
+    pub fn reserve_text(&mut self, additional: usize) {
+        self.text.reserve(additional);
     }
     pub fn text(&self) -> &str {
         &self.text
     }
-    pub fn items(&self) -> &[Item] {
-        &self.items
+    pub fn items(&self) -> impl Iterator<Item = &Item> {
+        self.items.iter()
     }
     pub fn utf16_offset(&self, byte: usize) -> Option<usize> {
         let map = self.utf16.get_or_init(|| {

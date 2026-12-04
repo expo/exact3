@@ -1,0 +1,14 @@
+# A line's text_ranges vector doubles during emission instead of reserving its exact
+# count once before visual ordering. Refused at 262,144 directional marks.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_line_of_marks_and_a_line_of_atomic_boxes_hold_at_the_edge_of_the_envelope
+# expect: a line of marks at 262144 characters:
+--- a/text/engine/src/lines/paint.rs
++++ b/text/engine/src/lines/paint.rs
+@@ -957,7 +957,6 @@ impl PaintJob {
+ 
+     fn start_visual(&mut self, p: &Prepared) {
+         self.glyphs.reserve_exact(self.slot_glyphs.len());
+-        self.text_ranges.reserve_exact(self.text_range_count);
+         self.atomics.reserve_exact(self.atomic_count);
+         let base = p.bases[self.start];
+         let keep_spaces = self.text_ends.is_some_and(|(first, i)| {

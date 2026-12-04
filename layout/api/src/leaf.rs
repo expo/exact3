@@ -57,6 +57,11 @@ pub trait MeasureLeaf {
     fn natural_block_is_final(&self) -> bool {
         false
     }
+    /// Advances any resumable measurement work before `measure(known)` is called.
+    /// Returns `true` once `measure(known)` can answer in bounded work.
+    fn prepare_measure(&self, _known: [Option<U>; 2]) -> bool {
+        true
+    }
     fn measure(&self, known: [Option<U>; 2]) -> Result<LeafMetrics, LeafFailure>;
 }
 
@@ -352,6 +357,16 @@ pub(crate) fn frame(kind: &QuestionKind, source: Option<Source>) -> Box<dyn Solv
 }
 
 impl LeafFrame {
+    fn ready(&self, ctx: &StepContext<'_>, known: [Option<U>; 2]) -> bool {
+        matches!(
+            ctx.tree.style(ctx.node).leaf_sizing,
+            LeafSizing::Block { .. }
+        ) || self
+            .source
+            .as_ref()
+            .is_none_or(|s| s.prepare_measure(known))
+    }
+
     fn read(
         &self,
         ctx: &StepContext<'_>,
@@ -381,7 +396,7 @@ impl LeafFrame {
         &self,
         ctx: &StepContext<'_>,
         _budget: &mut Budget,
-    ) -> Result<FrameAnswer, LayoutRefusal> {
+    ) -> Result<Option<FrameAnswer>, LayoutRefusal> {
         if !ctx.tree.children(ctx.node).is_empty() || !ctx.tree.text(ctx.node).is_empty() {
             return Err(LayoutRefusal::Leaf(LeafFailure::HasChildren));
         }
@@ -459,6 +474,9 @@ impl LeafFrame {
             && !self.intrinsic
         {
             known[0] = available_inline.map(|v| clamp(0, v));
+        }
+        if !self.ready(ctx, known) {
+            return Ok(None);
         }
         let mut answer = self.read(ctx, known)?;
         let authored = AspectRatio::preferred(style.aspect_ratio)?;
@@ -543,10 +561,10 @@ impl LeafFrame {
             } else {
                 size_for(intrinsic.min_content, answer.size[1])?[0]
             };
-            return Ok(FrameAnswer::Intrinsic(MinMaxSizes {
+            return Ok(Some(FrameAnswer::Intrinsic(MinMaxSizes {
                 min_content,
                 max_content: size_for(intrinsic.max_content, answer.size[1])?[0],
-            }));
+            })));
         }
         let offered = |metrics: &LeafMetrics| {
             [0, 1].map(|a| match space.available[a] {
@@ -569,6 +587,9 @@ impl LeafFrame {
             if let Some(axis) = (0..2).find(|&a| used[a] != measured_at[a]) {
                 let mut constrained = [None; 2];
                 constrained[axis] = Some(used[axis]);
+                if !self.ready(ctx, constrained) {
+                    return Ok(None);
+                }
                 measured = self.read(ctx, constrained)?;
                 let mut revised = offered(&measured);
                 revised[axis] = used[axis];
@@ -590,11 +611,14 @@ impl LeafFrame {
         let baseline = if final_known.map(Option::unwrap) == measured.size {
             measured.baseline
         } else {
+            if !self.ready(ctx, final_known) {
+                return Ok(None);
+            }
             self.read(ctx, final_known)?.baseline
         };
         let baseline = baseline.map(|b| b + top + border.top);
         let [width, height] = size;
-        Ok(FrameAnswer::Layout(ctx.arena.insert(Fragment {
+        Ok(Some(FrameAnswer::Layout(ctx.arena.insert(Fragment {
             node: ctx.node,
             key: ctx.key.unwrap(),
             size: LayoutSize { width, height },
@@ -634,14 +658,15 @@ impl LeafFrame {
                 HeightProof::Measured
             },
             ..Default::default()
-        })))
+        }))))
     }
 }
 
 impl SolverFrame for LeafFrame {
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
         match self.answer(ctx, budget) {
-            Ok(answer) => FrameStep::Finish(answer),
+            Ok(Some(answer)) => FrameStep::Finish(answer),
+            Ok(None) => FrameStep::Continue,
             Err(error) => FrameStep::Refuse(error),
         }
     }

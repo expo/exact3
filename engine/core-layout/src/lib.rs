@@ -169,7 +169,7 @@ struct NodeMeta {
     kind: LayoutKind,
     /// Shared with every box styled alike (`CoreLayoutDriver::styled`).
     style: Rc<ComputedStyle>,
-    text: Box<str>,
+    text: Rc<str>,
     /// Held only by a root or a box told its space: most boxes are neither.
     root: Option<Box<RootMeta>>,
     is_caption: bool,
@@ -254,6 +254,64 @@ enum DriverUndo {
     Keyed(NodeKey),
 }
 
+const UNDO_CHUNK: usize = 64;
+
+#[derive(Default)]
+struct UndoLog {
+    chunks: Vec<Vec<DriverUndo>>,
+    len: usize,
+}
+
+impl UndoLog {
+    fn push(&mut self, item: DriverUndo) {
+        match self.chunks.last_mut() {
+            Some(chunk) if chunk.len() < UNDO_CHUNK => chunk.push(item),
+            None => {
+                let mut first = Vec::with_capacity(8);
+                first.push(item);
+                self.chunks.push(first);
+            }
+            Some(_) => {
+                let mut chunk = Vec::with_capacity(UNDO_CHUNK);
+                chunk.push(item);
+                self.chunks.push(chunk);
+            }
+        }
+        self.len += 1;
+    }
+    fn pop(&mut self) -> Option<DriverUndo> {
+        loop {
+            let chunk = self.chunks.last_mut()?;
+            if let Some(item) = chunk.pop() {
+                self.len -= 1;
+                if chunk.is_empty() && self.chunks.len() > 1 {
+                    self.chunks.pop();
+                }
+                return Some(item);
+            }
+            self.chunks.pop();
+        }
+    }
+    fn len(&self) -> usize {
+        self.len
+    }
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    fn clear(&mut self) {
+        self.len = 0;
+        if self.chunks.len() > 1 {
+            self.chunks.truncate(1);
+        }
+        if let Some(first) = self.chunks.first_mut() {
+            first.clear();
+        }
+    }
+    fn retire(self, arena: &FragmentArena) {
+        arena.retire_values(self.chunks.into_iter().flatten());
+    }
+}
+
 struct DriverJob(Option<LayoutSession>);
 impl std::ops::Deref for DriverJob {
     type Target = LayoutSession;
@@ -283,7 +341,7 @@ pub struct CoreLayoutDriver {
     /// Leaves replaced since the last flush, published again whatever the receipts
     /// name: a first line can move while its box does not.
     releafed: Vec<SlotId>,
-    undo: Vec<DriverUndo>,
+    undo: UndoLog,
     meta_saved: NodeMarks,
     /// The styles of the boxes most recently styled, most recent last.
     styled: Vec<(LayoutKind, Rc<ComputedStyle>, Rc<BoxStyle>)>,
@@ -320,7 +378,7 @@ impl CoreLayoutDriver {
         let arena = job.arena();
         std::mem::take(&mut self.nodes).retire(arena);
         std::mem::take(&mut self.key_to_slot).retire(arena);
-        arena.retire_values(std::mem::take(&mut self.undo));
+        std::mem::take(&mut self.undo).retire(arena);
         arena.retire_values(std::mem::take(&mut self.abs_nodes));
         Some(job.retire())
     }
@@ -337,7 +395,11 @@ impl CoreLayoutDriver {
             if !budget.charge(1) {
                 return false;
             }
-            self.undo.truncate(self.undo.len().saturating_sub(32));
+            for _ in 0..32 {
+                if self.undo.pop().is_none() {
+                    break;
+                }
+            }
         }
         self.txn_active = false;
         self.styled_before = None;
@@ -458,10 +520,7 @@ impl CoreLayoutDriver {
     /// A bulk turn's undo log gives back what the turn grew it to; a small turn's is
     /// kept for the next.
     fn release_scratch(&mut self) {
-        const KEPT: usize = 64;
-        if self.undo.capacity() > KEPT {
-            self.undo = Vec::new();
-        }
+        self.undo.clear();
     }
 
     fn new(registry: SolverRegistry, buttons: Option<ButtonMap>) -> Self {
@@ -482,7 +541,7 @@ impl CoreLayoutDriver {
             txn_active: false,
             rollback_count: None,
             releafed: Vec::new(),
-            undo: Vec::new(),
+            undo: UndoLog::default(),
             meta_saved: NodeMarks::default(),
             styled: Vec::new(),
             styled_before: None,
@@ -516,7 +575,7 @@ impl CoreLayoutDriver {
         &mut self,
         kind: LayoutKind,
         style: &ComputedStyle,
-        text: &str,
+        text: Rc<str>,
         parent: Option<NodeKey>,
         space: Constraints,
     ) -> Result<NewBox, CoreFault> {
@@ -554,7 +613,7 @@ impl CoreLayoutDriver {
         let space = meta.root_space().unwrap_or_default();
         self.save_meta(slot);
         let (key, viewport, shared, first_line) =
-            self.new_box(kind, &style, &text, parent, space)?;
+            self.new_box(kind, &style, text, parent, space)?;
         self.key_to_slot.insert(key, slot);
         if self.txn_active {
             self.undo.push(DriverUndo::Keyed(key));
@@ -640,11 +699,11 @@ impl CoreLayoutDriver {
         &self,
         kind: LayoutKind,
         style: &ComputedStyle,
-        text: &str,
+        text: Rc<str>,
     ) -> (Rc<dyn MeasureLeaf>, Rc<Cell<i32>>) {
         let leaf = CoreLeaf::new(
             kind,
-            text.to_owned(),
+            text,
             font_size(kind, style),
             self.measurer.clone(),
             self.asked.clone(),
@@ -832,6 +891,7 @@ impl LayoutDriver for CoreLayoutDriver {
         root_space: Option<Constraints>,
     ) -> Result<(), CoreFault> {
         unmounted!(self, "mount");
+        let text: Rc<str> = Rc::from(text);
         let is_caption = parent
             .and_then(|p| self.nodes.find(&slot_key(p)))
             .is_some_and(|p| p.kind == LayoutKind::Button || p.is_caption);
@@ -841,7 +901,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 parent,
                 kind,
                 style: Rc::new(style.clone()),
-                text: text.into(),
+                text,
                 root: NodeMeta::root(root_space, None),
                 is_caption: true,
                 placed_parent: None,
@@ -874,7 +934,7 @@ impl LayoutDriver for CoreLayoutDriver {
             .transpose()?;
         let space = root_space.unwrap_or_default();
         let (key, viewport, shared, first_line) =
-            self.new_box(kind, style, text, parent_key, space)?;
+            self.new_box(kind, style, text.clone(), parent_key, space)?;
         let was_root = parent.is_none();
         if was_root {
             self.roots.push(id);
@@ -887,7 +947,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 parent,
                 kind,
                 style: shared,
-                text: text.into(),
+                text,
                 root: NodeMeta::root(root_space, viewport),
                 is_caption: false,
                 placed_parent: None,
@@ -1004,7 +1064,7 @@ impl LayoutDriver for CoreLayoutDriver {
             }
         }
         if let Some(text) = text_copy {
-            let (leaf, cell) = self.make_leaf(kind, style, &text);
+            let (leaf, cell) = self.make_leaf(kind, style, text);
             self.job.txn_set_leaf(key, Some(leaf));
             self.nodes.find_mut(&slot_key(id)).unwrap().first_line = Some(cell);
             self.releafed.push(id);
@@ -1020,16 +1080,17 @@ impl LayoutDriver for CoreLayoutDriver {
         if &*meta.text == text {
             return Ok(());
         }
+        let text: Rc<str> = Rc::from(text);
         if meta.is_caption {
             self.save_meta(id);
-            self.nodes.find_mut(&slot_key(id)).unwrap().text = text.into();
+            self.nodes.find_mut(&slot_key(id)).unwrap().text = text;
             return Ok(());
         }
         let key = meta.key.ok_or(CoreFault::StaleSlot)?;
         let kind = meta.kind;
         let style = meta.style.clone();
         self.save_meta(id);
-        self.nodes.find_mut(&slot_key(id)).unwrap().text = text.into();
+        self.nodes.find_mut(&slot_key(id)).unwrap().text = text.clone();
         if Self::is_measured_leaf(kind) {
             let (leaf, cell) = self.make_leaf(kind, &style, text);
             self.job.txn_set_leaf(key, Some(leaf));
@@ -1061,7 +1122,7 @@ impl LayoutDriver for CoreLayoutDriver {
         self.update_button_registration(key, kind, &box_style);
         self.job.txn_set_shared_style(key, box_style);
         let first_line = if Self::is_measured_leaf(kind) {
-            let (leaf, cell) = self.make_leaf(kind, &style, &text);
+            let (leaf, cell) = self.make_leaf(kind, &style, text);
             self.job.txn_set_leaf(key, Some(leaf));
             Some(cell)
         } else {

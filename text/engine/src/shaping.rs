@@ -238,9 +238,7 @@ impl IsolatedShape {
         shaper: &mut dyn Shaper,
         text: &ShapeParagraph,
     ) -> Poll<Result<ShapedRun, ShapeFailure>> {
-        self.advance(text, Some(text), |request| {
-            Poll::Ready(shaper.shape(request))
-        })
+        self.advance(text, Some(text), |request| shaper.poll_shape(request))
     }
 
     fn advance(

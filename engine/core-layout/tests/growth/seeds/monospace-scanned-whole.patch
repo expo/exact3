@@ -1,0 +1,15 @@
+# Monospace measurement scans a leaf's entire text in one poll instead of checkpointing
+# every 1,024 bytes. Refused at 262,144 directional marks.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::the_core_driver_measures_and_shares_long_text_a_bounded_part_a_poll_at_1_048_576_characters
+# expect: core-driver, chars:directional-marks at 262144 characters:
+--- a/engine/core/src/layout_seam.rs
++++ b/engine/core/src/layout_seam.rs
+@@ -199,7 +199,7 @@ pub const MONOSPACE: Grid<Monospace> = Grid(Monospace);
+ pub struct Monospace;
+ 
+ /// Bytes processed per checkpoint of a resumable [`Monospace`] scan.
+-const MONOSPACE_STEP_BYTES: usize = 1_024;
++const MONOSPACE_STEP_BYTES: usize = usize::MAX;
+ 
+ /// Resumable state for measuring a text under [`Monospace`] a bounded chunk per poll.
+ #[derive(Clone, Copy, Debug)]

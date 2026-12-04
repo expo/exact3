@@ -1,0 +1,15 @@
+# Wide levels never build their lazy ChildOrder B-tree, so removal, reparenting and
+# rollback renumber every following sibling linearly. Refused at 65,536 children.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_wide_level_edits_and_refuses_without_scanning_its_children_at_65_536_children
+# expect: children Remove at 65536 children:
+--- a/layout/api/src/style/order.rs
++++ b/layout/api/src/style/order.rs
+@@ -5,7 +5,7 @@
+ //! never scan or renumber all following siblings.
+ use super::*;
+ 
+-const ORDER_THRESHOLD: usize = 64;
++const ORDER_THRESHOLD: usize = usize::MAX;
+ const LEAF_CAP: usize = 64;
+ const LEAF_HALF: usize = LEAF_CAP / 2;
+ const INNER_CAP: usize = 32;

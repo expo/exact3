@@ -11,6 +11,13 @@ enum HostText {
 #[derive(Default, Clone)]
 pub struct TextSource(Option<Rc<HostText>>);
 
+impl TextSource {
+    /// Whether this source uses the built-in hostless [`Monospace`] measurer.
+    pub fn is_monospace(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
 impl core::ops::Deref for TextSource {
     type Target = dyn TextMeasurer;
 

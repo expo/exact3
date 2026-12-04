@@ -73,6 +73,9 @@ pub(super) struct Pieces {
 }
 
 impl Pieces {
+    pub(super) fn retire(&mut self, arena: &FragmentArena) {
+        arena.retire_values(std::mem::take(&mut self.members));
+    }
     pub(super) fn observe(
         &mut self,
         p: &Prepared,

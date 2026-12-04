@@ -197,24 +197,113 @@ impl<M: GridMeasure> TextMeasurer for Grid<M> {
 /// The grid measurer hostless fixtures link as their text measurer.
 pub const MONOSPACE: Grid<Monospace> = Grid(Monospace);
 pub struct Monospace;
-impl GridMeasure for Monospace {
-    fn measure(&self, text: &str, font_size: i32, width: i32) -> Result<Measurement, CoreFault> {
-        let advance = (font_size / 2).max(1);
-        let wrap = (width / advance).max(1) as usize;
-        let mut widest = 0;
-        let mut lines = 0usize;
-        for line in text.split('\n') {
-            let n = line.chars().count();
-            widest = widest.max(n.min(wrap));
-            lines = lines
-                .checked_add(n.max(1).div_ceil(wrap))
+
+/// Bytes processed per checkpoint of a resumable [`Monospace`] scan.
+const MONOSPACE_STEP_BYTES: usize = 1_024;
+
+/// Resumable state for measuring a text under [`Monospace`] a bounded chunk per poll.
+#[derive(Clone, Copy, Debug)]
+pub struct MonospaceScan {
+    offset: usize,
+    cur_line: usize,
+    widest_a: usize,
+    lines_a: usize,
+    widest_b: usize,
+    lines_b: usize,
+}
+
+impl MonospaceScan {
+    pub const fn new() -> Self {
+        Self {
+            offset: 0,
+            cur_line: 0,
+            widest_a: 0,
+            lines_a: 0,
+            widest_b: 0,
+            lines_b: 0,
+        }
+    }
+
+    fn flush_line(&mut self, wrap_a: usize, wrap_b: Option<usize>) -> Result<(), CoreFault> {
+        let n = self.cur_line;
+        self.cur_line = 0;
+        self.widest_a = self.widest_a.max(n.min(wrap_a));
+        self.lines_a = self
+            .lines_a
+            .checked_add(n.max(1).div_ceil(wrap_a))
+            .ok_or(CoreFault::IntegerOverflow)?;
+        if let Some(wb) = wrap_b {
+            self.widest_b = self.widest_b.max(n.min(wb));
+            self.lines_b = self
+                .lines_b
+                .checked_add(n.max(1).div_ceil(wb))
                 .ok_or(CoreFault::IntegerOverflow)?;
         }
-        Ok(Measurement {
-            width: mul(usize_i32(widest)?, advance)?.min(width),
-            height: mul(usize_i32(lines)?, font_size)?,
-            baseline: font_size - font_size / 4,
-        })
+        Ok(())
+    }
+
+    /// Advances the scan by at most `MONOSPACE_STEP_BYTES`. When `width` is `Some(w)`,
+    /// computes the measurement at width `w` (`(m, None)`); when `None`, computes both
+    /// unwrapped (`i32::MAX`) and min-content (`0`) in a single pass.
+    pub fn step(
+        &mut self,
+        text: &str,
+        font_size: i32,
+        width: Option<i32>,
+    ) -> core::task::Poll<Result<(Measurement, Option<Measurement>), CoreFault>> {
+        let advance = (font_size / 2).max(1);
+        let width_a = width.unwrap_or(i32::MAX);
+        let wrap_a = (width_a / advance).max(1) as usize;
+        let wrap_b = width.is_none().then_some(1usize);
+        let bytes = text.as_bytes();
+        let end = (self.offset + MONOSPACE_STEP_BYTES).min(bytes.len());
+        for &b in &bytes[self.offset..end] {
+            if b == b'\n' {
+                if let Err(e) = self.flush_line(wrap_a, wrap_b) {
+                    return core::task::Poll::Ready(Err(e));
+                }
+            } else if (b & 0xC0) != 0x80 {
+                self.cur_line += 1;
+            }
+        }
+        self.offset = end;
+        if self.offset < bytes.len() {
+            return core::task::Poll::Pending;
+        }
+        if let Err(e) = self.flush_line(wrap_a, wrap_b) {
+            return core::task::Poll::Ready(Err(e));
+        }
+        let finish = |widest: usize, lines: usize, cap: i32| -> Result<Measurement, CoreFault> {
+            Ok(Measurement {
+                width: mul(usize_i32(widest)?, advance)?.min(cap),
+                height: mul(usize_i32(lines)?, font_size)?,
+                baseline: font_size - font_size / 4,
+            })
+        };
+        let a = match finish(self.widest_a, self.lines_a, width_a) {
+            Ok(m) => m,
+            Err(e) => return core::task::Poll::Ready(Err(e)),
+        };
+        let b = if wrap_b.is_some() {
+            match finish(self.widest_b, self.lines_b, 0) {
+                Ok(m) => Some(m),
+                Err(e) => return core::task::Poll::Ready(Err(e)),
+            }
+        } else {
+            None
+        };
+        core::task::Poll::Ready(Ok((a, b)))
+    }
+}
+
+impl GridMeasure for Monospace {
+    fn measure(&self, text: &str, font_size: i32, width: i32) -> Result<Measurement, CoreFault> {
+        let mut scan = MonospaceScan::new();
+        loop {
+            if let core::task::Poll::Ready(res) = scan.step(text, font_size, Some(width)) {
+                return res.map(|(m, _)| m);
+            }
+        }
     }
 }
 fn usize_i32(n: usize) -> Result<i32, CoreFault> {

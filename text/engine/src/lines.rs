@@ -851,6 +851,14 @@ impl LineJob {
         self.render(p, shaper, budget)
     }
 
+    pub fn retire(&mut self, arena: &FragmentArena) {
+        if let Some(render) = &mut self.render {
+            if let Some(paint) = &mut render.paint {
+                paint.retire(arena);
+            }
+        }
+    }
+
     fn render(
         &mut self,
         p: &Prepared,

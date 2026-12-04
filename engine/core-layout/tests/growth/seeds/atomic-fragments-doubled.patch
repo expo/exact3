@@ -1,0 +1,15 @@
+# A paragraph's list of text styles doubles in one chunk instead of growing in 256-entry
+# chunks. Refused by the step that moves 32,768 styles at 65,536 atomic boxes.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_line_of_marks_and_a_line_of_atomic_boxes_hold_at_the_edge_of_the_envelope
+# expect: a line of atomic boxes at 65536 boxes:
+--- a/layout/block/src/inline.rs
++++ b/layout/block/src/inline.rs
+@@ -6,7 +6,7 @@
+ };
+ use std::{collections::HashMap, task::Poll as Ready};
+ 
+-const STYLE_CHUNK_SHIFT: usize = 8;
++const STYLE_CHUNK_SHIFT: usize = 20;
+ const STYLE_CHUNK_LEN: usize = 1 << STYLE_CHUNK_SHIFT;
+ const STYLE_CHUNK_MASK: usize = STYLE_CHUNK_LEN - 1;
+ 

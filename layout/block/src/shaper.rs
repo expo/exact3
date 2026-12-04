@@ -50,6 +50,123 @@ impl Drop for PreparationReply {
 
 /// The glyphs of a reply copied out of the store in one call of `poll_shape`.
 const GLYPHS_A_POLL: usize = 4096;
+/// The bytes of a failed reply shaped provisionally in one call of `poll_shape`.
+const PROVISIONAL_BYTES: usize = 1024;
+
+/// A failed reply shaped provisionally a chunk a poll: each chunk shapes at most
+/// `PROVISIONAL_BYTES` bytes through `DeterministicShaper`, then gathers into one
+/// `ShapedRun` `GLYPHS_A_POLL` glyphs a poll.
+struct Provisional {
+    input: ShapeInput,
+    cursor: usize,
+    rtl: bool,
+    chunks: Vec<Box<[Glyph]>>,
+    total: usize,
+    glyphs: Option<Vec<Glyph>>,
+    safe_break: Vec<bool>,
+    safe_concat: Vec<bool>,
+    gather_chunk: usize,
+    gather_offset: usize,
+}
+impl Provisional {
+    fn new(input: ShapeInput, rtl: bool) -> Self {
+        let cursor = if rtl {
+            input.target.end
+        } else {
+            input.target.start
+        };
+        Self {
+            input,
+            cursor,
+            rtl,
+            chunks: Vec::new(),
+            total: 0,
+            glyphs: None,
+            safe_break: Vec::new(),
+            safe_concat: Vec::new(),
+            gather_chunk: 0,
+            gather_offset: 0,
+        }
+    }
+    fn next_slice(&mut self, paragraph: &str) -> Option<Range<usize>> {
+        if self.rtl {
+            if self.cursor <= self.input.target.start {
+                return None;
+            }
+            let raw = self
+                .cursor
+                .saturating_sub(PROVISIONAL_BYTES)
+                .max(self.input.target.start);
+            let start = if raw == self.input.target.start {
+                raw
+            } else {
+                let mut s = paragraph.floor_char_boundary(raw);
+                if s < self.input.target.start {
+                    s = self.input.target.start;
+                }
+                if s == self.cursor {
+                    s = paragraph.floor_char_boundary(self.cursor - 1);
+                }
+                s
+            };
+            let range = start..self.cursor;
+            self.cursor = start;
+            Some(range)
+        } else {
+            if self.cursor >= self.input.target.end {
+                return None;
+            }
+            let raw = (self.cursor + PROVISIONAL_BYTES).min(self.input.target.end);
+            let end = if raw == self.input.target.end {
+                raw
+            } else {
+                let mut e = paragraph.floor_char_boundary(raw);
+                if e <= self.cursor {
+                    e = paragraph.ceil_char_boundary(self.cursor + 1);
+                }
+                e.min(self.input.target.end)
+            };
+            let range = self.cursor..end;
+            self.cursor = end;
+            Some(range)
+        }
+    }
+    fn step_gather(&mut self, font: FontId) -> Option<ShapedRun> {
+        let glyphs = self
+            .glyphs
+            .get_or_insert_with(|| Vec::with_capacity(self.total));
+        if self.safe_break.capacity() < self.total {
+            self.safe_break.reserve(self.total - self.safe_break.len());
+            self.safe_concat
+                .reserve(self.total - self.safe_concat.len());
+        }
+        let mut budget = GLYPHS_A_POLL;
+        while budget > 0 && self.gather_chunk < self.chunks.len() {
+            let chunk = &self.chunks[self.gather_chunk];
+            let avail = chunk.len() - self.gather_offset;
+            let take = avail.min(budget);
+            glyphs.extend_from_slice(&chunk[self.gather_offset..self.gather_offset + take]);
+            self.safe_break.extend(std::iter::repeat_n(false, take));
+            self.safe_concat.extend(std::iter::repeat_n(false, take));
+            self.gather_offset += take;
+            budget -= take;
+            if self.gather_offset == chunk.len() {
+                self.chunks[self.gather_chunk] = Box::default();
+                self.gather_chunk += 1;
+                self.gather_offset = 0;
+            }
+        }
+        if self.gather_chunk < self.chunks.len() {
+            return None;
+        }
+        Some(ShapedRun {
+            font,
+            glyphs: self.glyphs.take().unwrap().into_boxed_slice(),
+            unsafe_to_break: Some(std::mem::take(&mut self.safe_break)),
+            unsafe_to_concat: Some(std::mem::take(&mut self.safe_concat)),
+        })
+    }
+}
 
 /// A reply as long as its run, on its way out of the store a part a poll: the paragraph
 /// takes its run by value, and the store keeps the one the host delivered.
@@ -103,6 +220,8 @@ pub(crate) struct BatchShaper {
     text: Option<ShapeParagraph>,
     compared: usize,
     copying: Option<Box<Copying>>,
+    provisional: Option<Box<Provisional>>,
+    provisional_bypass: bool,
     pub pending: VecDeque<ShapeInput>,
     pub preparation: Option<Rc<PreparationReply>>,
     ready: BTreeMap<ShapeInput, Option<ShapeResult>>,
@@ -181,6 +300,9 @@ impl Drop for BatchShaper {
         if let Some(arena) = &self.releases {
             arena.retire_values(std::mem::take(&mut self.ready));
             arena.retire_values(std::mem::take(&mut self.pending));
+            if let Some(p) = self.provisional.take() {
+                arena.retire_values(p.chunks);
+            }
         }
     }
 }
@@ -244,19 +366,32 @@ impl Shaper for BatchShaper {
         Poll::Ready(None)
     }
     fn poll_shape(&mut self, r: &ShapeRequest<'_>) -> Poll<ShapedRun> {
-        if !self.pending.is_empty() && self.poll_batch().is_pending() {
+        if !self.pending.is_empty() && self.preparation.is_some() && self.poll_batch().is_pending()
+        {
             return Poll::Pending;
         }
         let input = self.input(r);
         if self.copying.as_ref().is_some_and(|c| c.input != input) {
             self.copying = None;
         }
-        if self.copying.is_none() {
-            if let Some(Some(Ok(run))) = self.ready.get(&input) {
-                if run.glyphs.len() > GLYPHS_A_POLL {
+        if self.provisional.as_ref().is_some_and(|p| p.input != input) {
+            if let (Some(arena), Some(old)) = (&self.releases, self.provisional.take()) {
+                arena.retire_values(old.chunks);
+            } else {
+                self.provisional = None;
+            }
+        }
+        if self.copying.is_none() && self.provisional.is_none() {
+            match self.ready.get(&input) {
+                Some(Some(Ok(run))) if run.glyphs.len() > GLYPHS_A_POLL => {
                     self.copying = Some(Box::new(Copying::new(input, run.clone())));
                     return Poll::Pending;
                 }
+                Some(Some(Err(_))) if r.target.len() > PROVISIONAL_BYTES => {
+                    self.provisional = Some(Box::new(Provisional::new(input, r.level.0 % 2 == 1)));
+                    return Poll::Pending;
+                }
+                _ => {}
             }
         }
         if let Some(copying) = &mut self.copying {
@@ -266,28 +401,53 @@ impl Shaper for BatchShaper {
             self.copying = None;
             return Poll::Ready(run);
         }
+        if let Some(mut prov) = self.provisional.take() {
+            if let Some(slice) = prov.next_slice(r.paragraph) {
+                let sub = ShapeRequest {
+                    target: slice,
+                    context: r.context.clone(),
+                    ..*r
+                };
+                self.provisional_bypass = true;
+                let part = self.shape(&sub);
+                self.provisional_bypass = false;
+                prov.total += part.glyphs.len();
+                prov.chunks.push(part.glyphs);
+                self.provisional = Some(prov);
+                return Poll::Pending;
+            }
+            if let Some(run) = prov.step_gather(r.font) {
+                return Poll::Ready(run);
+            }
+            self.provisional = Some(prov);
+            return Poll::Pending;
+        }
         let run = self.shape(r);
         if self.pending.is_empty() {
             Poll::Ready(run)
         } else {
-            self.preparation.as_ref().unwrap().posted.set(true);
+            if let Some(preparation) = &self.preparation {
+                preparation.posted.set(true);
+            }
             Poll::Pending
         }
     }
 
     fn shape(&mut self, r: &ShapeRequest<'_>) -> ShapedRun {
-        let input = self.input(r);
-        match self.ready.get(&input) {
-            Some(Some(Ok(run))) => return (**run).clone(),
-            Some(Some(Err(_))) => {}
-            _ => {
-                self.queue(input);
-                return ShapedRun {
-                    font: r.font,
-                    glyphs: Box::default(),
-                    unsafe_to_break: None,
-                    unsafe_to_concat: None,
-                };
+        if !self.provisional_bypass {
+            let input = self.input(r);
+            match self.ready.get(&input) {
+                Some(Some(Ok(run))) => return (**run).clone(),
+                Some(Some(Err(_))) => {}
+                _ => {
+                    self.queue(input);
+                    return ShapedRun {
+                        font: r.font,
+                        glyphs: Box::default(),
+                        unsafe_to_break: None,
+                        unsafe_to_concat: None,
+                    };
+                }
             }
         }
         DeterministicShaper {

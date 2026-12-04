@@ -214,8 +214,9 @@ impl Prepared {
             }
         }
         merged.base = bases.first().copied().unwrap_or(merged.base);
-        let mut itemization = itemize::itemize_steps(&flow, styles, &merged, shaper, work).await;
         let cluster_starts = crate::grapheme::boundary_steps(&flow.text, cells, work).await;
+        let mut itemization =
+            itemize::itemize_steps(&flow, styles, &merged, shaper, &cluster_starts, work).await;
         let (breaks, word_segmentations) = for_flow(
             &flow,
             styles,

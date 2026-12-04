@@ -132,7 +132,9 @@ impl<T> Parts<T> {
         self.full.len() * PART + self.last.len()
     }
     pub(crate) fn last_mut(&mut self) -> Option<&mut T> {
-        self.last.last_mut()
+        self.last
+            .last_mut()
+            .or_else(|| self.full.last_mut().and_then(|part| part.last_mut()))
     }
     pub(crate) fn get_mut(&mut self, at: usize) -> &mut T {
         match self.full.get_mut(at / PART) {

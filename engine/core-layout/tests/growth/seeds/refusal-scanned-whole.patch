@@ -1,0 +1,19 @@
+# Finding a refused box at the end of a wide level scans every child linearly instead of
+# descending the parent's ChildOrder tree. Refused at 65,536 children.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_wide_level_edits_and_refuses_without_scanning_its_children_at_65_536_children
+# expect: plain refusal at 65536 children:
+--- a/layout/api/src/style.rs
++++ b/layout/api/src/style.rs
+@@ -1056,7 +1056,11 @@ impl SimpleTree {
+             {
+                 return Some(reason);
+             }
+-            key = self.first_unsupported_child(key);
++            key = *self
++                .children(key)
++                .iter()
++                .find(|&&child| self.unsupported_boxes(child) > 0)
++                .expect("counted unsupported child");
+         }
+     }
+     pub(super) fn note_child_unsupported(&mut self, child: NodeKey, old: u32, new: u32) {

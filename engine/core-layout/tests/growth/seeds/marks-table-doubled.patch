@@ -1,0 +1,33 @@
+# A turn's marks over boxes whose keys share no word double in a flat HashMap instead of
+# growing in a chunked slab B-tree. Refused at 16,384 sparse boxes.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_turn_over_sparse_keys_bounds_its_marks_and_driver_undo_at_65_536_boxes
+# expect: SetLeaf at 16384 boxes:
+--- a/layout/api/src/pages.rs
++++ b/layout/api/src/pages.rs
+@@ -561,15 +561,15 @@ impl<V: Copy + Default> SlabMap<V> {
+ /// clearing a turn gives back its directory after a bulk edit.
+ #[derive(Default)]
+ pub struct NodeMarks {
+-    words: SlabMap<u64>,
++    words: std::collections::HashMap<u64, u64>,
+     count: usize,
+ }
+ 
+ impl NodeMarks {
+     pub fn insert(&mut self, key: NodeKey) -> bool {
+         let slot = key.slot() as u64;
+         let bit = 1 << (slot % 64);
+-        let word = self.words.entry_or_default(slot / 64);
++        let word = self.words.entry(slot / 64).or_default();
+         if *word & bit != 0 {
+             return false;
+         }
+@@ -581,7 +581,7 @@ impl NodeMarks {
+     pub fn contains(&self, key: &NodeKey) -> bool {
+         let slot = key.slot() as u64;
+         self.words
+-            .get(slot / 64)
++            .get(&(slot / 64))
+             .is_some_and(|w| w & (1 << (slot % 64)) != 0)
+     }
+ 
