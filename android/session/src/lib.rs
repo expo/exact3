@@ -3,6 +3,9 @@
 
 use exact_plan::Plan;
 mod boot;
+pub mod modules;
+#[cfg(test)]
+mod modules_tests;
 mod ranges;
 pub use ranges::{BorrowedRange, RevisionView};
 use std::path::{Path, PathBuf};

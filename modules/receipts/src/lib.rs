@@ -268,3 +268,135 @@ fn is_hex64(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
+
+/// Host-side verification mechanism recorded in wave verification receipts (LLP 1210.005 D4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HostVerificationKind {
+    WebEsmRuntime,
+    WebDeclaredRefusal,
+    IosSimulatorSwift6Symbol,
+    AndroidJavacBytecodeSymbol,
+}
+
+/// Honest physical-device hardware qualification status separate from host compiler/simulator checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PhysicalDeviceStatus {
+    HostWebRuntime,
+    NotApplicableDeclaredRefusal,
+    PendingUsbHardware,
+    VerifiedOnHardware,
+}
+
+/// One per-slice, per-target Wave verification receipt entry (LLP 1210.005 D4).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaveHostVerificationEntry {
+    pub package_id: String,
+    pub provider: String,
+    pub slice: String,
+    pub target: Target,
+    pub link_symbol: String,
+    pub host_file: String,
+    pub target_schema_digest: String,
+    pub host_file_sha256: String,
+    pub host_verification: HostVerificationKind,
+    pub host_verified: bool,
+    pub physical_device_status: PhysicalDeviceStatus,
+    pub notes: String,
+}
+
+/// Structured Wave verification ledger stored under `modules/receipts/` (LLP 1210.005 D4).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaveVerificationLedger {
+    pub schema_version: u32,
+    pub wave: String,
+    pub entries: Vec<WaveHostVerificationEntry>,
+}
+
+/// Validates a `WaveVerificationLedger` against the pure source-derived `HostSupportTable`.
+pub fn validate_wave_ledger(
+    support_table: &HostSupportTable,
+    ledger: &WaveVerificationLedger,
+) -> Result<(), Vec<String>> {
+    let mut errors = Vec::new();
+    if ledger.schema_version != 1 {
+        errors.push(format!(
+            "unsupported wave ledger schema_version {}",
+            ledger.schema_version
+        ));
+    }
+    if ledger.entries.is_empty() {
+        errors.push("wave verification ledger must contain at least one entry".into());
+    }
+    let mut seen = BTreeSet::new();
+    for entry in &ledger.entries {
+        let cell_id = format!(
+            "{}:{}:{}:{}",
+            entry.package_id,
+            entry.provider,
+            entry.slice,
+            entry.target.as_str()
+        );
+        if !seen.insert(cell_id.clone()) {
+            errors.push(format!("{cell_id}: duplicate wave receipt entry"));
+            continue;
+        }
+        if !is_hex64(&entry.target_schema_digest) {
+            errors.push(format!("{cell_id}: invalid target_schema_digest"));
+        }
+        if !is_hex64(&entry.host_file_sha256) {
+            errors.push(format!("{cell_id}: invalid host_file_sha256"));
+        }
+        if entry.link_symbol.trim().is_empty() || entry.host_file.trim().is_empty() {
+            errors.push(format!("{cell_id}: link_symbol and host_file are required"));
+        }
+        let Some(row) = support_table.lookup(
+            &entry.package_id,
+            &entry.provider,
+            &entry.slice,
+            entry.target,
+        ) else {
+            errors.push(format!("{cell_id}: missing from HostSupportTable"));
+            continue;
+        };
+        if row.target_schema_digest != entry.target_schema_digest {
+            errors.push(format!(
+                "{cell_id}: target_schema_digest drift (ledger={}, table={})",
+                entry.target_schema_digest, row.target_schema_digest
+            ));
+        }
+        match &row.status {
+            DeclaredSupportStatus::DeclaredRefusal { .. } => {
+                if entry.physical_device_status
+                    != PhysicalDeviceStatus::NotApplicableDeclaredRefusal
+                {
+                    errors.push(format!(
+                        "{cell_id}: declared refusal must record not-applicable-declared-refusal"
+                    ));
+                }
+            }
+            DeclaredSupportStatus::Supported { .. } => {
+                if !entry.host_verified {
+                    errors.push(format!("{cell_id}: supported cell is not host_verified"));
+                }
+                if matches!(entry.target, Target::Ios | Target::Android)
+                    && matches!(
+                        entry.physical_device_status,
+                        PhysicalDeviceStatus::HostWebRuntime
+                            | PhysicalDeviceStatus::NotApplicableDeclaredRefusal
+                    )
+                {
+                    errors.push(format!(
+                        "{cell_id}: mobile target cannot use web or declared-refusal device status"
+                    ));
+                }
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}

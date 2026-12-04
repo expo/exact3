@@ -209,3 +209,57 @@ fn seeded_release_link_map_scanner_rejects_doubles_fixtures_agent_types_and_fixt
     assert!(kinds.contains("fixture-adapter"));
     assert!(kinds.contains("fixture-media"));
 }
+
+#[test]
+fn seeded_wave_ledger_rejects_digest_drift_and_dishonest_device_status() {
+    let schema = sample_schema();
+    let table = HostSupportTable::generate(&[&schema]).unwrap();
+    let ios_digest = target_schema_digest(&schema, "default", "core", Target::Ios).unwrap();
+    let web_digest = target_schema_digest(&schema, "default", "core", Target::Web).unwrap();
+
+    let valid = WaveVerificationLedger {
+        schema_version: 1,
+        wave: "wave-a".into(),
+        entries: vec![
+            WaveHostVerificationEntry {
+                package_id: "@exact/demo".into(),
+                provider: "default".into(),
+                slice: "core".into(),
+                target: Target::Ios,
+                link_symbol: "demo_core".into(),
+                host_file: "modules/packages/demo/ios/DemoModule.swift".into(),
+                target_schema_digest: ios_digest.clone(),
+                host_file_sha256: "a".repeat(64),
+                host_verification: HostVerificationKind::IosSimulatorSwift6Symbol,
+                host_verified: true,
+                physical_device_status: PhysicalDeviceStatus::PendingUsbHardware,
+                notes: "Compiled with swiftc -swift-version 6 against iPhoneSimulator SDK.".into(),
+            },
+            WaveHostVerificationEntry {
+                package_id: "@exact/demo".into(),
+                provider: "default".into(),
+                slice: "core".into(),
+                target: Target::Web,
+                link_symbol: "demo_core".into(),
+                host_file: "modules/packages/demo/web/index.mjs".into(),
+                target_schema_digest: web_digest,
+                host_file_sha256: "b".repeat(64),
+                host_verification: HostVerificationKind::WebDeclaredRefusal,
+                host_verified: true,
+                physical_device_status: PhysicalDeviceStatus::NotApplicableDeclaredRefusal,
+                notes: "Declared refusal verified.".into(),
+            },
+        ],
+    };
+    validate_wave_ledger(&table, &valid).unwrap();
+
+    // Seed 1: schema digest drift fails closed.
+    let mut drifted = valid.clone();
+    drifted.entries[0].target_schema_digest = "f".repeat(64);
+    assert!(validate_wave_ledger(&table, &drifted).is_err());
+
+    // Seed 2: mobile target claiming host-web-runtime fails closed.
+    let mut dishonest = valid;
+    dishonest.entries[0].physical_device_status = PhysicalDeviceStatus::HostWebRuntime;
+    assert!(validate_wave_ledger(&table, &dishonest).is_err());
+}

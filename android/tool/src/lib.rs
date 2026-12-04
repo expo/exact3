@@ -3,8 +3,11 @@ use std::path::Path;
 mod activity;
 mod build;
 mod ledger;
+pub mod modules;
 mod sdk;
 mod verify;
+
+pub use activity::{render_main_activity, render_manifest};
 
 const MIN_SDK: u32 = 31;
 const TARGET_SDK: u32 = 36;
@@ -97,6 +100,8 @@ impl Sizes {
     }
 }
 
+#[cfg(test)]
+mod modules_tests;
 #[cfg(test)]
 mod sdk_tests;
 #[cfg(test)]
