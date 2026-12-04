@@ -237,9 +237,20 @@ fn a_catalogue_of_any_pools_records_one_selection_and_text() {
 
 /// The axes: cascades, lamps, panes, models (with or without a catalogue),
 /// animation (none, palettes, or palettes with sockets), the shadows' side, the
-/// fault, the lamp seed, and glows.
-fn axes() -> [usize; 9] {
-    [5, 2, 2, 2, 3, 2, 1 + FAULTS.len(), 1 + LAMP_SEED_COUNT, 2]
+/// fault, the lamp seed, glows, and effects.
+fn axes() -> [usize; 10] {
+    [
+        5,
+        2,
+        2,
+        2,
+        3,
+        2,
+        1 + FAULTS.len(),
+        1 + LAMP_SEED_COUNT,
+        2,
+        2,
+    ]
 }
 
 pub fn family(groups: &mut Groups) {
@@ -263,6 +274,9 @@ pub fn family(groups: &mut Groups) {
             }
             if p[8] == 1 {
                 s.glows();
+            }
+            if p[9] == 1 {
+                s.effects();
             }
             #[cfg(debug_assertions)]
             if p[6] > 0 {

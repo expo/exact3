@@ -92,6 +92,7 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
             ("shadows", "probed"),
             ("panes", "swept"),
             ("glows", "swept"),
+            ("effects", "swept"),
             ("models", "swept"),
             // The selections family sweeps animation with and without sockets.
             ("animated_models", "swept"),
