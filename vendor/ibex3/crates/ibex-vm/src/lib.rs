@@ -27,6 +27,7 @@ pub mod inspect_hooks;
 #[cfg(feature = "intl")]
 pub mod intl_bridge;
 pub mod intrinsics;
+mod intrinsics_tail;
 pub mod iter_ops;
 pub mod json;
 pub mod json_stringify;
@@ -49,6 +50,7 @@ pub mod stack_trace;
 pub mod string;
 pub mod string_ops;
 pub mod typed_array;
+pub mod typed_array_methods;
 pub mod vm;
 pub mod weakref;
 

@@ -175,8 +175,8 @@ reason = "Contains copied pieces whose oracles are recorded in copied/."
 
 [[piece]]
 path = "js"
-check = "cargo test -p exact-js-admit -p exact-js-hermes -p exact-js-runtime"
-seeded = "cargo test -p exact-js-admit -p exact-js-hermes seeded_"
+check = "cargo test -p exact-js-admit -p exact-js-ibex -p exact-js-runtime"
+seeded = "cargo test -p exact-js-admit -p exact-js-ibex seeded_"
 interface = "js/api/src/lib.rs"
 ceiling = 13500
 
@@ -307,8 +307,15 @@ reason = "Changed in place against its oracle (copied/kernel.toml)."
 
 [[piece]]
 path = "tools"
+check = "cargo test -p exact-governs --test pieces"
+seeded = "cargo test -p exact-governs --test pieces seeded_"
+interface = "tools/browser/paths.mjs"
+ceiling = 400
+
+[[piece]]
+path = "tools/browser"
 exception = "copied"
-reason = "Contains copied pieces whose oracles are recorded in copied/."
+reason = "Changed in place against its oracle (copied/web.toml)."
 
 [[piece]]
 path = "trials"
@@ -367,6 +374,9 @@ seeded = "cargo test -p exact-store-conformance seeded_"
 interface = "store/api/src/lib.rs"
 interim = "store/collection-host/tests"
 ceiling = 30500
+grow = [
+  [250, "Wire unified IBSL v1 TypedSlab viewport projection and tests into store/collection-host per LLP 1208 D6."],
+]
 
 [[piece]]
 path = "gpu"
@@ -587,13 +597,6 @@ check = "cargo test -p exact-sync-conformance"
 seeded = "cargo test -p exact-sync-conformance seeded_"
 interface = "sync/reference/src/lib.rs"
 ceiling = 14500
-
-[[piece]]
-path = "tools/hermes-thin"
-check = "cargo test -p exact-hermes-thin"
-seeded = "cargo test -p exact-hermes-thin seeded_"
-interface = "tools/hermes-thin/build.sh"
-ceiling = 400
 
 [[piece]]
 path = "android"

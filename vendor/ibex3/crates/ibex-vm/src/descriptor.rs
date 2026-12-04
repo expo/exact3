@@ -15,8 +15,9 @@ use crate::string::{AtomTable, value_to_bool};
 use crate::typed_array::typed_array_get;
 use crate::vm::Vm;
 use ibex_heap::{
-    ArrayCell, CellHeader, CellKind, ClosureCell, ElementsKind, FLAG_FROZEN, NativeFnCell,
-    ObjectCell, OutOfMemory, SmallValueArrayCell, sv_array_size,
+    ArrayCell, CellHeader, CellKind, ClosureCell, ElementsKind, FLAG_FN_LENGTH_DELETED,
+    FLAG_FN_NAME_DELETED, FLAG_FROZEN, NativeFnCell, ObjectCell, OutOfMemory, SmallValueArrayCell,
+    sv_array_size,
 };
 use ibex_value::{HeapPtr32, SmallValue, Value};
 
@@ -558,7 +559,34 @@ pub fn builtin_define_property(
                 vm.pop_roots(saved);
                 return Err(vm.make_type_error("Cannot define property, object is not extensible"));
             }
-            p
+            if matches!(
+                live_hdr.kind(),
+                Some(CellKind::Closure | CellKind::NativeFn)
+            ) && (atom == vm.wk.name || atom == vm.wk.length)
+            {
+                let sh = unsafe { (*(vm.heap.ptr_to_raw(p) as *const ObjectCell)).header.extra };
+                if vm.shapes.lookup(sh, atom).is_none()
+                    && let Some(iv) = fn_implicit_prop(vm, live_ptr, live_hdr.kind().unwrap(), atom)
+                {
+                    let r_p = vm.push_root(Value::from_object(p));
+                    add_own_prop_with_attrs(vm, r_p, atom, PROP_CONFIGURABLE, iv)?;
+                    let p_live = vm.root_at(r_p).as_ptr().unwrap();
+                    vm.pop_roots(r_p);
+                    p_live
+                } else {
+                    let del = if atom == vm.wk.name {
+                        FLAG_FN_NAME_DELETED
+                    } else {
+                        FLAG_FN_LENGTH_DELETED
+                    };
+                    unsafe {
+                        (*(vm.heap.ptr_to_raw(live_ptr) as *mut CellHeader)).meta &= !del;
+                    }
+                    p
+                }
+            } else {
+                p
+            }
         }
         _ => {
             if hdr.is_frozen_cell() {

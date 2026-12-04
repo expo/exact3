@@ -373,6 +373,34 @@ pub enum BuiltinId {
     BooleanToString = 460,
     FunctionToString = 461,
     GetNewTarget = 462,
+    TypedArrayAt = 463,
+    TypedArrayIndexOf = 464,
+    TypedArrayLastIndexOf = 465,
+    TypedArrayIncludes = 466,
+    TypedArrayJoin = 467,
+    TypedArrayCopyWithin = 468,
+    TypedArrayReverse = 469,
+    TypedArraySort = 470,
+    TypedArrayForEach = 471,
+    TypedArrayMap = 472,
+    TypedArrayFilter = 473,
+    TypedArrayEvery = 474,
+    TypedArraySome = 475,
+    TypedArrayFind = 476,
+    TypedArrayFindIndex = 477,
+    TypedArrayFindLast = 478,
+    TypedArrayFindLastIndex = 479,
+    TypedArrayReduce = 480,
+    TypedArrayReduceRight = 481,
+    BigInt64ArrayCtor = 482,
+    BigUint64ArrayCtor = 483,
+    ArrayLastIndexOf = 484,
+    SymbolToPrimitiveFn = 485,
+    TypedArrayToStringTag = 486,
+    RegExpSymbolMatch = 487,
+    RegExpSymbolSplit = 488,
+    RegExpFlagsGetter = 489,
+    ReturnThisSpecies = 490,
 }
 
 impl BuiltinId {
@@ -725,7 +753,90 @@ impl BuiltinId {
             460 => Self::BooleanToString,
             461 => Self::FunctionToString,
             462 => Self::GetNewTarget,
+            463 => Self::TypedArrayAt,
+            464 => Self::TypedArrayIndexOf,
+            465 => Self::TypedArrayLastIndexOf,
+            466 => Self::TypedArrayIncludes,
+            467 => Self::TypedArrayJoin,
+            468 => Self::TypedArrayCopyWithin,
+            469 => Self::TypedArrayReverse,
+            470 => Self::TypedArraySort,
+            471 => Self::TypedArrayForEach,
+            472 => Self::TypedArrayMap,
+            473 => Self::TypedArrayFilter,
+            474 => Self::TypedArrayEvery,
+            475 => Self::TypedArraySome,
+            476 => Self::TypedArrayFind,
+            477 => Self::TypedArrayFindIndex,
+            478 => Self::TypedArrayFindLast,
+            479 => Self::TypedArrayFindLastIndex,
+            480 => Self::TypedArrayReduce,
+            481 => Self::TypedArrayReduceRight,
+            482 => Self::BigInt64ArrayCtor,
+            483 => Self::BigUint64ArrayCtor,
+            484 => Self::ArrayLastIndexOf,
+            485 => Self::SymbolToPrimitiveFn,
+            486 => Self::TypedArrayToStringTag,
+            487 => Self::RegExpSymbolMatch,
+            488 => Self::RegExpSymbolSplit,
+            489 => Self::RegExpFlagsGetter,
+            490 => Self::ReturnThisSpecies,
             _ => Self::Noop,
+        }
+    }
+
+    /// ECMAScript spec `.length` for built-in functions.
+    #[inline]
+    pub fn spec_length(self) -> u8 {
+        match self {
+            Self::ObjectCtor
+            | Self::ArrayCtor
+            | Self::StringCtor
+            | Self::NumberCtor
+            | Self::BooleanCtor
+            | Self::ErrorCtor
+            | Self::TypeErrorCtor
+            | Self::RangeErrorCtor
+            | Self::ReferenceErrorCtor
+            | Self::SyntaxErrorCtor
+            | Self::EvalErrorCtor
+            | Self::URIErrorCtor
+            | Self::FunctionCtor
+            | Self::ArrayBufferCtor
+            | Self::DataViewCtor
+            | Self::RegExpSymbolMatch
+            | Self::ReflectGetProto
+            | Self::ReflectOwnKeys
+            | Self::ArrayLastIndexOf
+            | Self::SetDelete
+            | Self::SetAdd
+            | Self::SetHas
+            | Self::MapGet
+            | Self::MapHas
+            | Self::MapDelete
+            | Self::SymbolToPrimitiveFn => 1,
+            Self::ProxyCtor
+            | Self::ProxyRevocable
+            | Self::RegExpCtor
+            | Self::RegExpSymbolSplit
+            | Self::ReflectGet
+            | Self::ReflectHas
+            | Self::ReflectDelete
+            | Self::MapSet => 2,
+            Self::Uint8ArrayCtor
+            | Self::Int32ArrayCtor
+            | Self::Float64ArrayCtor
+            | Self::Int8ArrayCtor
+            | Self::Uint8ClampedArrayCtor
+            | Self::Int16ArrayCtor
+            | Self::Uint16ArrayCtor
+            | Self::Uint32ArrayCtor
+            | Self::Float32ArrayCtor
+            | Self::BigInt64ArrayCtor
+            | Self::BigUint64ArrayCtor
+            | Self::ReflectSet
+            | Self::ReflectApply => 3,
+            _ => 0,
         }
     }
 
@@ -757,6 +868,8 @@ impl BuiltinId {
             | Self::Uint16ArrayCtor
             | Self::Uint32ArrayCtor
             | Self::Float32ArrayCtor
+            | Self::BigInt64ArrayCtor
+            | Self::BigUint64ArrayCtor
             | Self::RegExpCtor
             | Self::PromiseCtor
             | Self::MapCtor

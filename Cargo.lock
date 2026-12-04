@@ -1095,6 +1095,8 @@ version = "0.1.0"
 dependencies = [
  "exact-collection",
  "exact-collection-api",
+ "exact-js-value",
+ "exact-plan",
  "exact-store-api",
  "exact-store-files",
  "exact-store-memory",
@@ -1733,20 +1735,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-hermes-sys"
-version = "0.1.0"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "exact-hermes-thin"
-version = "0.1.0"
-dependencies = [
- "cc",
-]
-
-[[package]]
 name = "exact-image-api"
 version = "0.1.0"
 dependencies = [
@@ -1765,24 +1753,6 @@ dependencies = [
  "exact-engine-api",
  "exact-js-value",
  "exact-plan",
-]
-
-[[package]]
-name = "exact-js-hermes"
-version = "0.1.0"
-dependencies = [
- "contract",
- "exact-data",
- "exact-engine-api",
- "exact-hermes-sys",
- "exact-js-api",
- "exact-js-prelude",
- "exact-js-ts-build",
- "exact-js-value",
- "exact-plan",
- "serde_json",
- "tempfile",
- "url",
 ]
 
 [[package]]

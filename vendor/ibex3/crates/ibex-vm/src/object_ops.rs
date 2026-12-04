@@ -246,7 +246,11 @@ pub fn put_prop_with_ic(
                     if (desc.attrs & PROP_WRITABLE) == 0 {
                         return Err(vm.make_type_error("cannot assign to read-only property"));
                     }
+                } else if crate::descriptor::fn_implicit_is_present(vm, ptr, atom) {
+                    return Err(vm.make_type_error("cannot assign to read-only property"));
                 }
+            } else if crate::descriptor::fn_implicit_is_present(vm, ptr, atom) {
+                return Err(vm.make_type_error("cannot assign to read-only property"));
             }
             if atom == vm.wk.proto_key {
                 if val.is_null() {
@@ -279,7 +283,11 @@ pub fn put_prop_with_ic(
                     if (desc.attrs & PROP_WRITABLE) == 0 {
                         return Err(vm.make_type_error("cannot assign to read-only property"));
                     }
+                } else if crate::descriptor::fn_implicit_is_present(vm, ptr, atom) {
+                    return Err(vm.make_type_error("cannot assign to read-only property"));
                 }
+            } else if crate::descriptor::fn_implicit_is_present(vm, ptr, atom) {
+                return Err(vm.make_type_error("cannot assign to read-only property"));
             }
             if atom == vm.wk.proto_key {
                 if val.is_null() {
@@ -348,28 +356,20 @@ pub fn has_prop_by_atom(vm: &Vm, receiver: Value, atom: u32) -> bool {
                 }
                 cur = arr.proto;
             }
-            Some(CellKind::Closure) => {
-                let cl = unsafe { &*(raw as *const ClosureCell) };
-                if !cl.props.is_null() {
-                    let ps = unsafe {
-                        (*(vm.heap.ptr_to_raw(cl.props) as *const ObjectCell))
-                            .header
-                            .extra
-                    };
-                    if vm.shapes.lookup(ps, atom).is_some() {
-                        return true;
-                    }
-                }
-                cur = cl.proto;
-            }
-            Some(CellKind::NativeFn) => {
-                if atom == vm.wk.name {
+            Some(CellKind::Closure | CellKind::NativeFn) => {
+                if crate::descriptor::fn_implicit_is_present(vm, cur, atom) {
                     return true;
                 }
-                let nf = unsafe { &*(raw as *const NativeFnCell) };
-                if !nf.props.is_null() {
+                let (props, next) = if hdr.kind() == Some(CellKind::Closure) {
+                    let c = unsafe { &*(raw as *const ClosureCell) };
+                    (c.props, c.proto)
+                } else {
+                    let c = unsafe { &*(raw as *const NativeFnCell) };
+                    (c.props, c.proto)
+                };
+                if !props.is_null() {
                     let ps = unsafe {
-                        (*(vm.heap.ptr_to_raw(nf.props) as *const ObjectCell))
+                        (*(vm.heap.ptr_to_raw(props) as *const ObjectCell))
                             .header
                             .extra
                     };
@@ -377,7 +377,7 @@ pub fn has_prop_by_atom(vm: &Vm, receiver: Value, atom: u32) -> bool {
                         return true;
                     }
                 }
-                cur = nf.proto;
+                cur = next;
             }
             _ => return false,
         }
@@ -413,16 +413,23 @@ pub fn delete_prop_by_atom(vm: &mut Vm, receiver: Value, atom: u32) -> bool {
             }
             props
         }
-        Some(CellKind::Closure) => {
-            let props = unsafe { (*(raw as *const ClosureCell)).props };
+        Some(CellKind::Closure | CellKind::NativeFn) => {
+            let props = if hdr.kind() == Some(CellKind::Closure) {
+                unsafe { (*(raw as *const ClosureCell)).props }
+            } else {
+                unsafe { (*(raw as *const NativeFnCell)).props }
+            };
             if props.is_null() {
+                crate::descriptor::fn_mark_implicit_deleted(vm, ptr, atom);
                 return true;
             }
-            props
-        }
-        Some(CellKind::NativeFn) => {
-            let props = unsafe { (*(raw as *const NativeFnCell)).props };
-            if props.is_null() {
+            let sh = unsafe {
+                (*(vm.heap.ptr_to_raw(props) as *const ObjectCell))
+                    .header
+                    .extra
+            };
+            if vm.shapes.lookup(sh, atom).is_none() {
+                crate::descriptor::fn_mark_implicit_deleted(vm, ptr, atom);
                 return true;
             }
             props
@@ -468,6 +475,9 @@ pub fn delete_prop_by_atom(vm: &mut Vm, receiver: Value, atom: u32) -> bool {
             .extra = dict_id;
     }
     let _ = write_own_slot(vm, obj_ptr, desc.slot, Value::EMPTY);
+    if matches!(hdr.kind(), Some(CellKind::Closure | CellKind::NativeFn)) {
+        crate::descriptor::fn_mark_implicit_deleted(vm, ptr, atom);
+    }
     if is_proto {
         vm.shapes.bump_proto_epoch();
         vm.sync_epoch_and_caches();

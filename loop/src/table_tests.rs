@@ -350,7 +350,7 @@ fn generated_turn_inputs_select_the_short_campaign() {
         "kernel/tables/schema.json",
         "gpu/metal/Cargo.toml",
         "tools/browser/cargo.rs",
-        "js/hermes-sys/Cargo.toml",
+        "js/ibex/Cargo.toml",
         "data/storage.d.ts",
     ]);
     // Workspace resolution opens the other local manifests even in a warm, package-only build.

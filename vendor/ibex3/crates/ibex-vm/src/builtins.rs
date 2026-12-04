@@ -873,12 +873,15 @@ pub fn call_builtin(
                 }
                 _ => (vm.roots.intrinsics.error_proto, "Error"),
             };
+            let r_proto = vm.push_root(Value::from_object(proto));
             let msg = if arg0.is_undefined() {
                 String::new()
             } else {
-                vm.format_value(arg0)
+                crate::coerce::to_string_val(vm, arg0).inspect_err(|_| vm.pop_roots(r_proto))?
             };
-            Ok(vm.make_error_with_proto(proto, name, &msg))
+            let proto_live = vm.root_at(r_proto).as_ptr().unwrap();
+            vm.pop_roots(r_proto);
+            Ok(vm.make_error_with_proto(proto_live, name, &msg))
         }
         BuiltinId::ErrorCaptureStackTrace => {
             crate::stack_trace::builtin_error_capture_stack_trace(vm, args)
@@ -945,6 +948,27 @@ pub fn call_builtin(
                 .unwrap_or(TypedArrayKind::Uint8);
             crate::typed_array::builtin_typed_array_of(vm, kind, args)
         }
+        BuiltinId::TypedArrayAt
+        | BuiltinId::TypedArrayIndexOf
+        | BuiltinId::TypedArrayLastIndexOf
+        | BuiltinId::TypedArrayIncludes
+        | BuiltinId::TypedArrayJoin
+        | BuiltinId::TypedArrayCopyWithin
+        | BuiltinId::TypedArrayReverse
+        | BuiltinId::TypedArraySort
+        | BuiltinId::TypedArrayForEach
+        | BuiltinId::TypedArrayMap
+        | BuiltinId::TypedArrayFilter
+        | BuiltinId::TypedArrayEvery
+        | BuiltinId::TypedArraySome
+        | BuiltinId::TypedArrayFind
+        | BuiltinId::TypedArrayFindIndex
+        | BuiltinId::TypedArrayFindLast
+        | BuiltinId::TypedArrayFindLastIndex
+        | BuiltinId::TypedArrayReduce
+        | BuiltinId::TypedArrayReduceRight => {
+            crate::typed_array_methods::dispatch(vm, id, this_val, args)
+        }
         BuiltinId::BoundCallback => {
             if let Some(res) = crate::promise::try_invoke_promise_finally_cb(vm, bound_cap, args) {
                 res
@@ -964,7 +988,17 @@ pub fn call_builtin(
                 crate::regexp_js::string_match_all_regexp(vm, this_val, arg0)
             }
         }
-        BuiltinId::StringSearch => crate::regexp_js::string_search_regexp(vm, this_val, arg0),
+        BuiltinId::ArrayLastIndexOf => {
+            crate::array_generic::array_last_index_of(vm, this_val, args)
+        }
+        BuiltinId::StringSearch => {
+            if this_val.is_null() || this_val.is_undefined() {
+                return Err(
+                    vm.make_type_error("String.prototype.search called on null or undefined")
+                );
+            }
+            crate::regexp_js::string_search_regexp(vm, this_val, arg0)
+        }
         BuiltinId::BigIntCtor => crate::bigint::builtin_bigint_ctor(vm, args),
         BuiltinId::BigIntToString => {
             if !this_val.is_bigint() {
@@ -995,7 +1029,9 @@ pub fn call_builtin(
         BuiltinId::PromiseRace => crate::promise::builtin_promise_combinator(vm, 1, args),
         BuiltinId::PromiseAllSettled => crate::promise::builtin_promise_combinator(vm, 2, args),
         BuiltinId::PromiseAny => crate::promise::builtin_promise_combinator(vm, 3, args),
-        BuiltinId::PromiseWithResolvers => crate::promise::builtin_promise_with_resolvers(vm),
+        BuiltinId::PromiseWithResolvers => {
+            crate::promise::builtin_promise_with_resolvers(vm, this_val)
+        }
         BuiltinId::PromiseThen => crate::promise::builtin_promise_then(vm, this_val, args),
         BuiltinId::PromiseCatch => crate::promise::builtin_promise_catch(vm, this_val, args),
         BuiltinId::PromiseFinally => {

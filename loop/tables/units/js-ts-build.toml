@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-js-ts-build"
 
-paths = ["apps/web-fixture/data", "js/hermes/src/lower.rs"]
+paths = ["apps/web-fixture/data"]
 
 reason = "The native TypeScript check, bundle, and origin-aware admission crate runs its seeded W1/W10 and corpus tests."

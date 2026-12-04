@@ -1,9 +1,0 @@
-[package]
-name = "exact-hermes-thin"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-publish = false
-
-[dev-dependencies]
-cc = "1"

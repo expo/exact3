@@ -316,7 +316,6 @@ rust = [
     "js/conformance/tests/schedule_helpers.rs#record",
     "js/conformance/tests/sdk_matrix.rs#every_operation_in_platform_units_charges_work",
     "js/conformance/tests/sdk_matrix.rs#pinned_sdk_operations",
-    "js/hermes/tests/bundle_hbc.rs#warm_call_median",
     "js/syntax/tests/bundles.rs#pinned_sdk_admission",
     "js/syntax/tests/bundles.rs#pinned_sdk_intl_references",
     "layout/block/tests/features/line_clamp.rs#a_million_clamped_lines_are_searched_within_each_poll",

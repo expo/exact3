@@ -537,14 +537,6 @@ path = "js/api"
 owner = "runner"
 
 [[owner]]
-path = "js/hermes"
-owner = "runner"
-
-[[owner]]
-path = "js/hermes-sys"
-owner = "runner"
-
-[[owner]]
 path = "js/intl"
 owner = "runner"
 

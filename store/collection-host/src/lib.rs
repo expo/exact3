@@ -1,4 +1,5 @@
 pub mod queue;
+pub mod slab;
 
 #[cfg(any(test, target_arch = "wasm32"))]
 mod schema;
