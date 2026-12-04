@@ -9,24 +9,17 @@ description = "iOS UIKit World Host link unit (LLP 1187.000): frame-thread game 
 publish = false
 
 [lib]
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib"]
 
 [dependencies]
-exact-game-2d = { path = "../../game/2d" }
-exact-game-3d = { path = "../../game/3d" }
 exact-game-core = { path = "../../game/core" }
 exact-game-data = { path = "../../game/data" }
-exact-game-drift = { path = "../../game/fixtures/drift" }
 exact-game-host = { path = "../../game/host" }
 exact-game-hosted = { path = "../../game/hosted" }
 exact-game-input = { path = "../../game/input" }
-exact-game-mesh = { path = "../../game/mesh" }
 exact-game-mount = { path = "../../game/mount" }
-exact-game-plant-life = { path = "../../game/fixtures/plant-life" }
-exact-game-post = { path = "../../game/post" }
 exact-game-render-core = { path = "../../game/render-core" }
 exact-game-session = { path = "../../game/session" }
-exact-game-wharf = { path = "../../game/fixtures/wharf" }
 exact-gpu-device = { path = "../../gpu/device" }
 exact-gpu-metal = { path = "../../gpu/metal" }
 libc = "0.2"

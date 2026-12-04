@@ -147,13 +147,18 @@ fn decode_utf8<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
     std::str::from_utf8(bytes).ok()
 }
 
-/// Mounts a world surface onto `metal_layer` and returns its owned handle.
+/// Per-app factory resolving a surface name to its [`exact_game_hosted::HostSpec`].
+pub type SpecFactory = fn(&str) -> Option<exact_game_hosted::HostSpec>;
+
+/// Mounts a world surface onto `metal_layer` using the app-specific `factory`
+/// and returns its owned handle (P9: links only the game(s) the app declares).
 ///
 /// # Safety
 /// `surface_name` must point to `surface_name_len` valid UTF-8 bytes.
 /// `wake_signal` and `wake_release`, if non-null, must be thread-safe C callbacks.
-#[no_mangle]
-pub unsafe extern "C" fn exact_world_mount(
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn mount_world_with_factory(
+    factory: SpecFactory,
     surface_name: *const u8,
     surface_name_len: usize,
     metal_layer: *mut c_void,
@@ -173,12 +178,15 @@ pub unsafe extern "C" fn exact_world_mount(
         return std::ptr::null_mut();
     };
     let wake_fn: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake.fire());
+    #[cfg(not(target_vendor = "apple"))]
+    let _ = factory;
     #[cfg(target_vendor = "apple")]
     if !metal_layer.is_null() {
         if let Some(main) = objc2::MainThreadMarker::new() {
             // SAFETY: UIKit main thread passes a valid retained/live `CAMetalLayer *`.
             let layer = unsafe { &*(metal_layer as *const objc2_quartz_core::CAMetalLayer) };
             match crate::metal_mount::MetalWorldMount::start(
+                factory,
                 name,
                 layer,
                 main,
@@ -485,7 +493,8 @@ mod tests {
         let ctx = (&*counters as *const Counters) as usize;
         let name = b"world";
         let handle = unsafe {
-            exact_world_mount(
+            mount_world_with_factory(
+                |_| None,
                 name.as_ptr(),
                 name.len(),
                 std::ptr::null_mut(),

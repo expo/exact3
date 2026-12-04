@@ -100,9 +100,9 @@ pub use keys::text_key;
 pub use keys::{text_digest, Row, Selection, ShaderKeys, TableBuilder, PIXEL_CLEAR};
 pub use looks::{list, Place};
 pub use producer::{
-    Batch, Blend, Changes, Draw, Fitted, FrameAt, GeometryId, OrderedChange, Pass, PayloadId,
-    Pipeline, PipelineId, PixelView, Placed, PoseRange, Posed, Producer, Records, Registrar,
-    Rejected, Reported, Role, Sampled, Seen, StepPipeline, StepPipelines, INPUT_GROUP,
+    Batch, Blend, Changes, Draw, Fitted, FrameAt, GeometryId, OrderedChange, OverlaySlot, Pass,
+    PayloadId, Pipeline, PipelineId, PixelView, Placed, PoseRange, Posed, Producer, Records,
+    Registrar, Rejected, Reported, Role, Sampled, Seen, StepPipeline, StepPipelines, INPUT_GROUP,
     PRODUCER_GROUP,
 };
 pub use records::Record;

@@ -18,7 +18,7 @@
 use crate::frame::Plan;
 use crate::gpu::{Writer, MAX_READS};
 use crate::poses::{Scope, ViewKey};
-use crate::producer::{Fitted, FrameAt, Registered, Role};
+use crate::producer::{Fitted, FrameAt, OverlaySlot, Registered, Role};
 use crate::{PassTarget, RenderFault, Renderer, ScheduledPass};
 use exact_game_core::math::Lerp;
 use exact_game_core::{Sim, Tick, View};
@@ -28,6 +28,19 @@ pub(crate) type Admit = fn(&mut Renderer, &Registered);
 pub(crate) type Draw =
     fn(&mut Renderer, &Sim, &View, f32, PresentTarget, &[ScheduledPass]) -> Frame;
 
+fn run_merged(
+    r: &mut Renderer,
+    sim: &Sim,
+    view: &View,
+    phase: f32,
+    target: PresentTarget,
+    passes: &[ScheduledPass],
+) -> Frame {
+    let merged = merge(r, view, phase, passes);
+    let passes = merged.as_deref().unwrap_or(passes);
+    (r.post.expect("a post producer").1.draw)(r, sim, view, phase, target, passes)
+}
+
 /// Installed by the producer that declares depth passes: its slot, and a post
 /// producer's frame through its schedule with the depth passes merged.
 pub(crate) fn admit_depth(r: &mut Renderer, _: &Registered) {
@@ -36,11 +49,19 @@ pub(crate) fn admit_depth(r: &mut Renderer, _: &Registered) {
         "one producer of a renderer declares depth passes"
     );
     r.depth = Some(r.slots.len());
-    r.merged = Some(|r, sim, view, phase, target, passes| {
-        let merged = merge(r, view, phase, passes);
-        let passes = merged.as_deref().unwrap_or(passes);
-        (r.post.expect("a post producer").1.draw)(r, sim, view, phase, target, passes)
-    });
+    r.merged = Some(run_merged);
+}
+
+/// Installed by a producer declaring post-opaque overlay passes (LLP 1208).
+pub(crate) fn admit_overlay(r: &mut Renderer, registered: &Registered) {
+    r.overlays |= registered.overlays;
+    if registered.overlays
+        & ((1u8 << (OverlaySlot::Water as u8)) | (1u8 << (OverlaySlot::Plumes as u8)))
+        != 0
+    {
+        r.gpu.copyable_named = true;
+    }
+    r.merged = Some(run_merged);
 }
 
 /// Installed by a producer that declares the blended phase.
@@ -59,49 +80,130 @@ pub(crate) fn admit_blended(r: &mut Renderer, _: &Registered) {
 /// passes ahead of its scene pass, each from the camera its producer fitted to
 /// the view's camera at `phase`, and read by the scene pass. `None` when the
 /// view has no float scene or the producer fitted no pass.
+struct FittedDepth {
+    names: &'static [&'static str],
+    size: [u32; 2],
+    cameras: [Option<[f32; 16]>; MAX_READS],
+}
+
 fn merge(
     r: &mut Renderer,
     view: &View,
     phase: f32,
     passes: &[ScheduledPass],
 ) -> Option<Vec<ScheduledPass>> {
-    let slot = r.depth?;
     let linear =
         |p: &ScheduledPass| p.role == Role::Color && matches!(p.target, PassTarget::Linear(..));
     let scene = passes.iter().position(linear)?;
     let id = r.id(view);
     let seat = r.seats.get(ViewKey(id))?;
-    let camera = crate::view::camera_at(&seat.camera?, seat.before.as_ref(), phase);
-    let at = FrameAt {
-        view: id,
-        camera,
-        pixels: seat.pixels,
-        tick: r.tick,
-        phase,
-    };
-    let (names, size) = r.slots[slot]
-        .registered
-        .depth
-        .expect("declared depth passes");
-    let mut cameras = [None; MAX_READS];
-    let cameras = &mut cameras[..names.len()];
-    r.slots[slot].producer.fit(&at, &mut Fitted { cameras });
-    if cameras.iter().all(Option::is_none) {
+    let pixels = seat.pixels;
+    let has_overlays = r.overlays != 0;
+    let mut fitted_depth: Option<FittedDepth> = None;
+    if let Some(slot) = r.depth {
+        let camera = crate::view::camera_at(&seat.camera?, seat.before.as_ref(), phase);
+        let at = FrameAt {
+            view: id,
+            camera,
+            pixels,
+            tick: r.tick,
+            phase,
+        };
+        let (names, size) = r.slots[slot]
+            .registered
+            .depth
+            .expect("declared depth passes");
+        let mut cameras = [None; MAX_READS];
+        r.slots[slot].producer.fit(
+            &at,
+            &mut Fitted {
+                cameras: &mut cameras[..names.len()],
+            },
+        );
+        if !cameras[..names.len()].iter().all(Option::is_none) {
+            assert!(
+                cameras[..names.len()].iter().all(Option::is_some)
+                    && passes[scene].reads.is_empty(),
+                "a producer fits every depth pass it declared or none, and a scene pass with depth passes reads no other"
+            );
+            fitted_depth = Some(FittedDepth {
+                names,
+                size,
+                cameras,
+            });
+        }
+    }
+    if fitted_depth.is_none() && !has_overlays {
         return None;
     }
-    assert!(
-        cameras.iter().all(Option::is_some) && passes[scene].reads.is_empty(),
-        "a producer fits every depth pass it declared or none, and a scene pass with depth passes reads no other"
-    );
-    let mut merged = passes[..scene].to_vec();
-    for (name, camera) in names.iter().zip(cameras.iter()) {
-        let pass = ScheduledPass::depth_only().named(name);
+    let mut merged = Vec::with_capacity(passes.len() + 7);
+    let has_post_depth = passes[..scene]
+        .iter()
+        .any(|p| matches!(p.target, PassTarget::Depth("post.depth", _)));
+    merged.extend_from_slice(&passes[..scene]);
+    if has_overlays && !has_post_depth {
         merged.push(
-            pass.target(PassTarget::Depth(name, size))
-                .camera(camera.unwrap()),
+            ScheduledPass::depth_only()
+                .named("post.depth")
+                .target(PassTarget::Depth("post.depth", pixels)),
         );
     }
-    merged.push(passes[scene].reads(names));
+    if let Some(FittedDepth {
+        names,
+        size,
+        cameras,
+    }) = fitted_depth
+    {
+        for (name, camera) in names.iter().zip(cameras.iter()) {
+            let pass = ScheduledPass::depth_only().named(name);
+            merged.push(
+                pass.target(PassTarget::Depth(name, size))
+                    .camera(camera.unwrap()),
+            );
+        }
+        merged.push(passes[scene].reads(names));
+    } else {
+        merged.push(passes[scene]);
+    }
+    if r.overlays & (1u8 << (OverlaySlot::Decals as u8)) != 0 {
+        merged.push(
+            ScheduledPass::color()
+                .named("post.decals")
+                .named_only()
+                .color_only()
+                .target(PassTarget::Linear("post.scene", pixels))
+                .clear(None, false)
+                .reads(&["post.depth"]),
+        );
+    }
+    if r.overlays & (1u8 << (OverlaySlot::Water as u8)) != 0 {
+        merged.push(
+            ScheduledPass::color()
+                .named("post.water")
+                .named_only()
+                .target(PassTarget::Linear("post.scene", pixels))
+                .clear(None, false)
+                .depth_from(PassTarget::Depth("post.depth", pixels))
+                .copy_before(
+                    "post.scene",
+                    PassTarget::Linear("post.opaque_color", pixels),
+                )
+                .copy_before("post.depth", PassTarget::Depth("post.opaque_depth", pixels))
+                .reads(&["post.opaque_color", "post.opaque_depth"]),
+        );
+    }
+    if r.overlays & (1u8 << (OverlaySlot::Plumes as u8)) != 0 {
+        merged.push(
+            ScheduledPass::color()
+                .named("post.plumes")
+                .named_only()
+                .target(PassTarget::Linear("post.scene", pixels))
+                .clear(None, false)
+                .depth_from(PassTarget::Depth("post.depth", pixels))
+                .copy_before("post.depth", PassTarget::Depth("post.opaque_depth", pixels))
+                .reads(&["post.opaque_depth"]),
+        );
+    }
     merged.extend_from_slice(&passes[scene + 1..]);
     Some(merged)
 }

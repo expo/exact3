@@ -128,6 +128,7 @@ impl Publication {
     }
 }
 
+#[cfg(test)]
 pub(super) fn plist(identifier: &str, images: bool) -> String {
     plist_for_world(identifier, images, false)
 }

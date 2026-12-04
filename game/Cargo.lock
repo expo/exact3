@@ -552,6 +552,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-atmosphere"
+version = "0.1.0"
+dependencies = [
+ "exact-game-2d",
+ "exact-game-3d",
+ "exact-game-core",
+ "exact-game-data",
+ "exact-game-derive",
+ "exact-game-math",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "pollster",
+]
+
+[[package]]
 name = "exact-game-audio"
 version = "0.1.0"
 dependencies = [
@@ -733,6 +750,23 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "exact-game-destruction"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-core",
+ "exact-game-data",
+ "exact-game-derive",
+ "exact-game-math",
+ "exact-game-physics-3d",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "pollster",
 ]
 
 [[package]]
@@ -1260,6 +1294,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-soft"
+version = "0.1.0"
+dependencies = [
+ "exact-game-core",
+ "exact-game-derive",
+ "exact-game-math",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-game-store",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "pollster",
+]
+
+[[package]]
 name = "exact-game-sound"
 version = "0.1.0"
 dependencies = [
@@ -1275,6 +1324,33 @@ dependencies = [
  "exact-game-core",
  "exact-game-data",
  "exact-game-math",
+]
+
+[[package]]
+name = "exact-game-spectacle"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-atmosphere",
+ "exact-game-core",
+ "exact-game-data",
+ "exact-game-derive",
+ "exact-game-destruction",
+ "exact-game-host",
+ "exact-game-hosted",
+ "exact-game-input",
+ "exact-game-math",
+ "exact-game-physics-3d",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-game-session",
+ "exact-game-soft",
+ "exact-game-water",
+ "exact-game-water-physics",
+ "exact-game-web",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "pollster",
 ]
 
 [[package]]
@@ -1321,6 +1397,32 @@ dependencies = [
  "exact-gpu-device",
  "exact-gpu-wgpu",
  "pollster",
+]
+
+[[package]]
+name = "exact-game-water"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-core",
+ "exact-game-derive",
+ "exact-game-math",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "naga",
+ "pollster",
+]
+
+[[package]]
+name = "exact-game-water-physics"
+version = "0.1.0"
+dependencies = [
+ "exact-game-core",
+ "exact-game-derive",
+ "exact-game-physics-3d",
+ "exact-game-water",
 ]
 
 [[package]]

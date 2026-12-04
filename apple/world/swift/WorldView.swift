@@ -40,6 +40,7 @@ final class WorldView: UIView {
   private var lastScale: CGFloat = 0
   private var memoryPressure: UInt8 = 0
   private var observers: [NSObjectProtocol] = []
+  private weak var activeTouch: UITouch?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -88,6 +89,7 @@ final class WorldView: UIView {
       ) { [weak self] _ in
         MainActor.assumeIsolated {
           guard let self, let h = self.handle else { return }
+          self.cancelActiveTouch(handle: h)
           exact_world_set_suspended(h, true)
         }
       }
@@ -238,6 +240,7 @@ final class WorldView: UIView {
       }
       setNeedsLayout()
     } else if let handle {
+      cancelActiveTouch(handle: handle)
       exact_world_set_visible(handle, false)
     }
   }
@@ -276,21 +279,46 @@ final class WorldView: UIView {
     }
   }
 
+  private func cancelActiveTouch(handle: OpaquePointer) {
+    guard let touch = activeTouch else { return }
+    activeTouch = nil
+    let pt = touch.location(in: self)
+    exact_world_pointer(handle, 3, Double(pt.x), Double(pt.y), CACurrentMediaTime())
+  }
+
   private func forwardTouches(_ touches: Set<UITouch>, phase: UInt8, event: UIEvent?) {
     guard let handle else { return }
-    for touch in touches {
-      // Deliver coalesced touches oldest-first with each touch's own monotonic timestamp (A5).
-      let samples: [UITouch]
-      if phase == 1, let coalesced = event?.coalescedTouches(for: touch), !coalesced.isEmpty {
-        samples = coalesced
+    let tracked: UITouch?
+    switch phase {
+    case 0:
+      if activeTouch == nil, let first = touches.first {
+        activeTouch = first
+        tracked = first
       } else {
-        samples = [touch]
+        tracked = nil
       }
-      for sample in samples {
-        let pt = sample.location(in: self)
-        let ts = sample.timestamp > 0 ? sample.timestamp : (event?.timestamp ?? 0)
-        exact_world_pointer(handle, phase, Double(pt.x), Double(pt.y), ts)
+    case 1:
+      tracked = activeTouch.flatMap { touches.contains($0) ? $0 : nil }
+    default:
+      if let current = activeTouch, touches.contains(current) {
+        tracked = current
+        activeTouch = nil
+      } else {
+        tracked = nil
       }
+    }
+    guard let touch = tracked else { return }
+    // Deliver coalesced touches oldest-first with each touch's own monotonic timestamp (A5).
+    let samples: [UITouch]
+    if phase == 1, let coalesced = event?.coalescedTouches(for: touch), !coalesced.isEmpty {
+      samples = coalesced
+    } else {
+      samples = [touch]
+    }
+    for sample in samples {
+      let pt = sample.location(in: self)
+      let ts = sample.timestamp > 0 ? sample.timestamp : (event?.timestamp ?? 0)
+      exact_world_pointer(handle, phase, Double(pt.x), Double(pt.y), ts)
     }
   }
 

@@ -1,0 +1,19 @@
+[package]
+name = "exact-game-soft"
+description = "Deterministic XPBD cloth, ropes, and volume-preserving soft bodies with paged CoW storage and vertex-pulled rendering."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-derive.workspace = true
+exact-game-math.workspace = true
+exact-game-render-core.workspace = true
+exact-game-store.workspace = true
+exact-gpu-device.workspace = true
+
+[dev-dependencies]
+exact-game-post.workspace = true
+exact-gpu-wgpu.workspace = true
+pollster.workspace = true

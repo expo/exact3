@@ -1,0 +1,12 @@
+[package]
+name = "exact-game-water-physics"
+description = "Deterministic rigid-body buoyancy coupling between exact-game-water and exact-game-physics-3d."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-water.workspace = true
+exact-game-physics-3d.workspace = true
+exact-game-core.workspace = true
+exact-game-derive.workspace = true

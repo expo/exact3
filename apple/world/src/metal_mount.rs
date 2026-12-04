@@ -1,24 +1,18 @@
 //! Real Metal frame-thread mount for Apple hosts (LLP 1187.000 U1, A1-A15).
 //!
 //! Drives [`exact_game_mount::Mount`] over [`exact_gpu_metal::MetalFrameExecutor`],
-//! [`exact_gpu_metal::HostLayer`], and [`exact_game_hosted::HostedWorld`] for
-//! real in-tree games (`drift`, `wharf`, `plant-life`).
+//! [`exact_gpu_metal::HostLayer`], and [`exact_game_hosted::HostedWorld`] using
+//! the per-app [`SpecFactory`] supplied by the generated world link wrapper (P9).
 //!
 //! Zero process-global mutable state: every clock anchor, channel handle, and
 //! Metal layer ownership hangs directly off [`MetalWorldMount`].
 
-use exact_game_core::{
-    data, Game, Identity, Outbound, PointerPhase, Present, Read, Settings, Sim, Transform, ViewTick,
-};
-use exact_game_drift::{
-    Args as DriftArgs, Body as DriftBody, Drift, PROPS as DRIFT_PROPS, SEED as DRIFT_SEED,
-};
+use exact_game_core::PointerPhase;
 use exact_game_host::{Format, HostTime, Level, Made, Refusal, ViewFacts, WallTime};
 use exact_game_hosted::{At, DeviceEvent, HostSpec, HostedWorld, VIEW_ID};
 use exact_game_mount::{
     channel_with_wake, Closure, FrameHost, Handle, Launch, Mount, Output, Posted, WindowId,
 };
-use exact_game_session::{Entry, Origin as GameOrigin, Unread};
 use exact_gpu_device::{Capabilities, SurfaceId};
 use exact_gpu_metal::{HostLayer, MetalDevice, MetalFrameExecutor, MetalInterrupt};
 use objc2::MainThreadMarker;
@@ -26,6 +20,10 @@ use objc2_quartz_core::CAMetalLayer;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Per-app factory resolving a surface name to its [`HostSpec`] (P9: links only
+/// the game crate(s) declared in the app's `app.json` `"worlds"` map).
+pub type SpecFactory = fn(&str) -> Option<HostSpec>;
 
 const SURFACE_ID: SurfaceId = SurfaceId(1);
 
@@ -70,140 +68,15 @@ impl WallClock {
     }
 }
 
-/// Drawn Drift wrapper matching `exact_game_drift::drawn` via `Game::setup`.
-struct DrawnDrift;
-
-impl Game for DrawnDrift {
-    type Args = DriftArgs;
-
-    fn registration() -> exact_game_core::Registration {
-        Drift::registration()
-    }
-
-    fn setup(w: &mut exact_game_core::World, args: &DriftArgs) {
-        Drift::setup(w, args);
-        let mut bodies = Vec::new();
-        w.query::<&DriftBody>()
-            .for_each_entity(|e, b| bodies.push((e, b.position)));
-        for (entity, position) in bodies {
-            w.insert(
-                entity,
-                Transform(exact_game_core::math::Pose {
-                    translation: exact_game_core::math::Vec3::new(position.x, position.y, 0.0),
-                    ..exact_game_core::math::Pose::IDENTITY
-                }),
-            );
-        }
-        let (places, behind) = DRIFT_PROPS;
-        for [x, y] in places {
-            w.spawn(Transform(exact_game_core::math::Pose {
-                translation: exact_game_core::math::Vec3::new(x, y, behind),
-                ..exact_game_core::math::Pose::IDENTITY
-            }));
-        }
-    }
-
-    fn tick(w: &mut exact_game_core::World, input: &exact_game_core::Input, args: &DriftArgs) {
-        Drift::tick(w, input, args);
-    }
-
-    fn present(w: &Read, p: &mut Present, settings: &Settings) {
-        Drift::present(w, p, settings);
-    }
-
-    fn view(w: &Read, v: &mut ViewTick) {
-        Drift::view(w, v);
-    }
-}
-
-fn drift_producers(r: &mut exact_game_render_core::Renderer) {
-    r.add(exact_game_drift::sprites());
-    r.add(exact_game_drift::meshes());
-}
-
-fn wharf_producers(r: &mut exact_game_render_core::Renderer) {
-    exact_game_wharf::producers(r);
-}
-
-fn plant_life_producers(r: &mut exact_game_render_core::Renderer) {
-    exact_game_plant_life::host::producers(r);
-}
-
-fn wharf_bindings() -> exact_game_hosted::Bindings {
-    let mut b = exact_game_hosted::Bindings::new();
-    let _ = b.bind_action(exact_game_core::Player(0), "drop", "Space");
-    let _ = b.bind_action(exact_game_core::Player(0), "left", "ArrowLeft");
-    let _ = b.bind_action(exact_game_core::Player(0), "right", "ArrowRight");
-    b
-}
-
 fn make_world_for_name(
+    factory: SpecFactory,
     surface_name: &str,
     arguments: &str,
     kept: Option<&[u8]>,
     now: WallTime,
 ) -> Result<Made<DeviceEvent>, Refusal> {
-    let spec = match surface_name {
-        "drift" => HostSpec::standalone(
-            |_| {
-                Ok(GameOrigin::of::<DrawnDrift>(
-                    Identity::default(),
-                    data::encode(&DriftArgs::default()),
-                    DRIFT_SEED,
-                    drift_producers,
-                ))
-            },
-            exact_game_drift::bindings(),
-        ),
-        "wharf" => HostSpec::standalone(
-            |_| {
-                Ok(GameOrigin::of::<exact_game_wharf::WharfGame>(
-                    exact_game_wharf::IDENTITY,
-                    data::encode(&exact_game_wharf::Args::default()),
-                    1,
-                    wharf_producers,
-                ))
-            },
-            wharf_bindings(),
-        ),
-        _ => {
-            // Default & "world" / "plant-life": Plant Life with Contract HUD bridge.
-            let mut last_note = String::new();
-            let mut spec = HostSpec::standalone(
-                |_| {
-                    Ok(GameOrigin::of::<
-                        exact_game_plant_life::contract_hud::ContractWindowed,
-                    >(
-                        exact_game_plant_life::IDENTITY,
-                        data::encode(&exact_game_plant_life::Args::default()),
-                        exact_game_plant_life::SEED,
-                        plant_life_producers,
-                    ))
-                },
-                exact_game_plant_life::drawn::bindings(),
-            );
-            spec.post_topic = Some(exact_game_plant_life::contract_hud::SAY);
-            spec.record = Some(Box::new(move |sim: &Sim, unread: Unread<'_>| {
-                for entry in unread.entries {
-                    let cue = match entry {
-                        Entry::Out {
-                            out: Outbound::Cue(c) | Outbound::Replayed(c),
-                            ..
-                        } => c,
-                        _ => continue,
-                    };
-                    if cue.key.kind == exact_game_plant_life::NOTE.id {
-                        if let Ok(note) = cue.value::<exact_game_plant_life::Note>() {
-                            last_note = exact_game_plant_life::contract_hud::describe_note(&note);
-                        }
-                    }
-                }
-                let json = exact_game_plant_life::contract_hud::hud_json_from_sim(sim, &last_note);
-                Ok((json, Vec::new()))
-            }));
-            spec
-        }
-    };
+    let spec = factory(surface_name)
+        .ok_or_else(|| Refusal(format!("unknown Apple world surface: {surface_name}")))?;
     HostedWorld::open(spec, arguments, kept, now)
 }
 
@@ -303,6 +176,7 @@ pub(crate) struct MetalWorldMount {
 impl MetalWorldMount {
     /// Mounts a real Metal-backed game world onto `layer` on the main thread.
     pub(crate) fn start(
+        factory: SpecFactory,
         surface_name: &str,
         layer: &CAMetalLayer,
         main: MainThreadMarker,
@@ -350,7 +224,7 @@ impl MetalWorldMount {
                     };
                     let launch = Launch {
                         make: move |args: &str, kept: Option<&[u8]>, at: WallTime| {
-                            make_world_for_name(&surface_owned, args, kept, at)
+                            make_world_for_name(factory, &surface_owned, args, kept, at)
                         },
                         at: launch_wall,
                         args: "{}",

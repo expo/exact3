@@ -1,0 +1,21 @@
+[package]
+name = "exact-game-destruction"
+description = "Deterministic pre-fractured rigid-body destruction, 6-way lit blast plumes, shockwave distortion, and projected scorch decals."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-data.workspace = true
+exact-game-derive.workspace = true
+exact-game-math.workspace = true
+exact-game-physics-3d.workspace = true
+exact-game-post.workspace = true
+exact-game-render-core.workspace = true
+exact-gpu-device.workspace = true
+
+[dev-dependencies]
+exact-game-3d.workspace = true
+exact-gpu-wgpu.workspace = true
+pollster.workspace = true

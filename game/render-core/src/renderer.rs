@@ -214,6 +214,7 @@ pub struct Renderer {
     /// The producer that declared depth passes, and the post producer's frame
     /// with them merged.
     pub(crate) depth: Option<usize>,
+    pub(crate) overlays: u8,
     pub(crate) frame_step: Option<crate::gpu::buffers::Step>,
     pub(crate) merged: Option<crate::phases::Draw>,
     /// What draws a pass with its blended phase, and the phase, once a
@@ -295,6 +296,7 @@ impl Renderer {
             #[cfg(debug_assertions)]
             arrival_work: [0; 3],
             depth: None,
+            overlays: 0,
             frame_step: None,
             merged: None,
             blended: None,

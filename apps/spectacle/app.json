@@ -1,0 +1,9 @@
+{
+  "app": {
+    "id": "org.exact3.spectacle",
+    "name": "Exact3 Spectacle"
+  },
+  "worlds": {
+    "world": "exact-game-spectacle"
+  }
+}

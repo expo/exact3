@@ -1,0 +1,34 @@
+[package]
+name = "exact-game-spectacle"
+description = "Exact3 Spectacle: four interactive 3D showstopper scenes (atmosphere & GI, stylized ocean water & buoyancy, deterministic destruction & plumes, XPBD cloth, ropes & soft bodies)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+exact-game-3d = { workspace = true }
+exact-game-atmosphere = { workspace = true }
+exact-game-core = { workspace = true }
+exact-game-data = { workspace = true }
+exact-game-derive = { workspace = true }
+exact-game-destruction = { workspace = true }
+exact-game-host = { workspace = true }
+exact-game-hosted = { workspace = true }
+exact-game-input = { workspace = true }
+exact-game-math = { workspace = true }
+exact-game-physics-3d = { workspace = true }
+exact-game-post = { workspace = true }
+exact-game-render-core = { workspace = true }
+exact-game-session = { workspace = true }
+exact-game-soft = { workspace = true }
+exact-game-water = { workspace = true }
+exact-game-water-physics = { workspace = true }
+exact-game-web = { workspace = true }
+
+[dev-dependencies]
+exact-gpu-device = { workspace = true }
+exact-gpu-wgpu = { workspace = true }
+pollster = { workspace = true }

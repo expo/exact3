@@ -1,0 +1,26 @@
+[package]
+name = "exact-game-atmosphere"
+description = "Opt-in atmospheric sky, volumetric sun shafts, Radiance Cascades GI, and AgX tone mapping."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+autotests = false
+
+[[test]]
+name = "atmosphere"
+path = "tests/atmosphere.rs"
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-data.workspace = true
+exact-game-derive.workspace = true
+exact-game-math.workspace = true
+exact-game-post.workspace = true
+exact-game-render-core.workspace = true
+
+[dev-dependencies]
+exact-game-2d.workspace = true
+exact-game-3d.workspace = true
+exact-gpu-device.workspace = true
+exact-gpu-wgpu.workspace = true
+pollster.workspace = true

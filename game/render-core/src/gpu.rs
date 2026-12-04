@@ -182,6 +182,7 @@ pub(crate) struct Gpu {
     pub(crate) samples: SampleCount,
     pub(crate) transient: bool,
     pub(crate) has_lit_post: bool,
+    pub(crate) copyable_named: bool,
     /// Multisample attachments keyed by `(size, format)`.
     msaa: Vec<MsaaTarget>,
     #[cfg(debug_assertions)]
@@ -234,6 +235,7 @@ impl Gpu {
             samples: SampleCount::One,
             transient,
             has_lit_post: false,
+            copyable_named: false,
             msaa: Vec::new(),
             #[cfg(debug_assertions)]
             named_made: 0,
@@ -865,6 +867,7 @@ impl Gpu {
         };
         let samples = if self.samples == SampleCount::One
             || pipeline.role == Role::DepthOnly
+            || pipeline.single_sample
             || is_post
             || (self.has_lit_post && !pipeline.linear)
         {
@@ -882,11 +885,13 @@ impl Gpu {
                 .map(|entry| w.arena(entry.as_bytes())),
             vertices,
             targets,
-            depth: (!(MULTI && color_only)).then_some(depth),
+            depth: (!((MULTI && color_only) || pipeline.color_only)).then_some(depth),
             topology: Topology::TriangleList,
             strip_index: None,
             samples,
-            cull: if pipeline.cull_back {
+            cull: if pipeline.cull_front {
+                Cull::Front
+            } else if pipeline.cull_back {
                 Cull::Back
             } else {
                 Cull::None
@@ -1021,7 +1026,7 @@ impl Gpu {
             *key == (view_id, name)
                 && named.size == size
                 && named.format == format
-                && (!MULTI || depth || named.attachment.is_none() == color_only)
+                && (!MULTI || depth || color_only || named.attachment.is_some())
         }) {
             return (n.view, n.attachment.map_or(n.view, |p| p.1));
         }
@@ -1033,12 +1038,11 @@ impl Gpu {
             let (_, old) = self.named.swap_remove(pos);
             self.retire_named(w, old, false);
         }
-        let (texture, view) = self.make_texture(
-            w,
-            size,
-            format,
-            TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING,
-        );
+        let mut usage = TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING;
+        if self.copyable_named {
+            usage = usage | TextureUsage::COPY_SRC | TextureUsage::COPY_DST;
+        }
+        let (texture, view) = self.make_texture(w, size, format, usage);
         let attachment = if depth || MULTI && color_only {
             None
         } else if shared {

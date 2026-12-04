@@ -9,7 +9,7 @@ use crate::view::ViewMath;
 use exact_game_core::{Camera, Sim, Tick, View, ViewId};
 use exact_gpu_device::{
     ColorAttachment, ColorLoad, Command, DepthAttachment, DepthLoad, Format, Frame, PassDesc,
-    PresentTarget, SampleCount, Scalar, Store as Keep,
+    PresentTarget, Rect, SampleCount, Scalar, Store as Keep,
 };
 
 /// The camera a pass is drawn from.
@@ -93,6 +93,10 @@ pub struct ScheduledPass {
     /// Draws encoded producers after the chain, excluding producers whose
     /// linear variant already drew the scene.
     pub encoded_only: bool,
+    /// Draws only producers that explicitly listed this pass name (`Registrar::passes`).
+    pub named_only: bool,
+    /// Whole-texture copies emitted immediately before this pass executes.
+    pub(crate) copies: [Option<(&'static str, PassTarget)>; 2],
 }
 
 impl ScheduledPass {
@@ -111,6 +115,8 @@ impl ScheduledPass {
             post: None,
             depth_from: None,
             encoded_only: false,
+            named_only: false,
+            copies: [None, None],
         }
     }
 
@@ -157,6 +163,23 @@ impl ScheduledPass {
     /// Draws the encoded producers left after the linear scene and its effects.
     pub const fn encoded_only(mut self) -> Self {
         self.encoded_only = true;
+        self
+    }
+
+    /// Restricts this pass to producers that explicitly named it via `Registrar::passes`.
+    pub const fn named_only(mut self) -> Self {
+        self.named_only = true;
+        self
+    }
+
+    /// Copies `source` into `target` immediately before this pass runs (at most 2 per pass).
+    pub(crate) const fn copy_before(mut self, source: &'static str, target: PassTarget) -> Self {
+        if self.copies[0].is_none() {
+            self.copies[0] = Some((source, target));
+        } else {
+            assert!(self.copies[1].is_none(), "at most two copies per pass");
+            self.copies[1] = Some((source, target));
+        }
         self
     }
 
@@ -441,6 +464,29 @@ impl Renderer {
             if pass.reads.len() > MAX_READS {
                 crate::refusal::pass_too_many_reads(name, MAX_READS);
             }
+            for copy in pass.copies.iter().flatten() {
+                let (src, dst) = *copy;
+                if !drawn.contains(&src) {
+                    crate::refusal::pass_reads_missing(name, src);
+                }
+                let (dst_name, dst_kind, dst_size) = match dst {
+                    PassTarget::Depth(t, s) => (t, 0u8, s),
+                    PassTarget::Color(t, s) => (t, 1u8, s),
+                    PassTarget::Linear(t, s) => (t, 2u8, s),
+                    PassTarget::View => crate::refusal::pass_role_target(name, "view"),
+                };
+                if !dst_size.into_iter().all(|n| n > 0) {
+                    crate::refusal::pass_target_empty(name, dst_name);
+                }
+                if let Some((_, v)) = targets.iter_mut().find(|(k, _)| *k == dst_name) {
+                    *v = (dst_kind, dst_size);
+                } else {
+                    targets.push((dst_name, (dst_kind, dst_size)));
+                }
+                if !drawn.contains(&dst_name) {
+                    drawn.push(dst_name);
+                }
+            }
             for read in pass.reads {
                 if own == Some(*read) {
                     crate::refusal::pass_reads_own(name, read);
@@ -486,11 +532,15 @@ impl Renderer {
                 }
                 for batch in &batches {
                     let pipeline = &slot.registered.pipelines[batch.pipeline as usize];
-                    if MULTI
-                        && crate::StepPipelines::get(slot.producer.step_pipelines(), batch.pipeline)
-                            .color_only
-                            != pass.color_only
-                    {
+                    let pipe_color_only = (MULTI
+                        && crate::StepPipelines::get(
+                            slot.producer.step_pipelines(),
+                            batch.pipeline,
+                        )
+                        .color_only)
+                        || pipeline.color_only;
+                    let pass_color_only = (MULTI || pass.named_only) && pass.color_only;
+                    if pipe_color_only != pass_color_only {
                         crate::refusal::pipeline_target(slot.registered.name);
                     }
                     for (_, texture, kind) in &pipeline.samples {
@@ -666,6 +716,44 @@ impl Renderer {
         // Each texture a pass of this frame drew, and the matrix it drew through.
         let mut drawn: Vec<(&'static str, [f32; 16])> = Vec::new();
         for (n, pass) in passes.iter().enumerate() {
+            for copy in pass.copies.iter().flatten() {
+                let (src_name, dst_target) = *copy;
+                let src_tex = self
+                    .gpu
+                    .texture(id.0, src_name)
+                    .expect("copy source texture");
+                let src_matrix = drawn
+                    .iter()
+                    .find(|(made, _)| *made == src_name)
+                    .expect("copy source matrix")
+                    .1;
+                let (dst_name, dst_size, dst_format) = match dst_target {
+                    PassTarget::Depth(n, s) => (n, s, Format::Depth32Float),
+                    PassTarget::Linear(n, s) => (n, s, crate::LINEAR_FORMAT),
+                    PassTarget::Color(n, s) => (n, s, crate::TARGET_FORMAT),
+                    PassTarget::View => unreachable!("copy target is named"),
+                };
+                self.gpu
+                    .named::<true>(&mut w, id.0, dst_name, dst_size, dst_format, true);
+                let dst_tex = self.gpu.texture(id.0, dst_name).expect("copy dst texture");
+                w.push(Command::CopyTexture {
+                    source: src_tex,
+                    region: Rect {
+                        x: 0,
+                        y: 0,
+                        width: dst_size[0],
+                        height: dst_size[1],
+                    },
+                    target: dst_tex,
+                    x: 0,
+                    y: 0,
+                });
+                if let Some((_, m)) = drawn.iter_mut().find(|(made, _)| *made == dst_name) {
+                    *m = src_matrix;
+                } else {
+                    drawn.push((dst_name, src_matrix));
+                }
+            }
             let matrix = match pass.camera {
                 PassCamera::Matrix(matrix) if !self.fault(RenderFault::PassFromViewCamera) => {
                     matrix
@@ -884,7 +972,7 @@ impl Renderer {
                         && !self.fault(RenderFault::SharedDepth);
                     let next = passes[n + 1..].iter().find(same);
                     let kept = self.fault(RenderFault::SharedDepth)
-                        || matches!(pass.target, PassTarget::Depth(..))
+                        || matches!(attachment, PassTarget::Depth(..))
                         || next.is_some_and(|next| !next.clear_depth);
                     DepthAttachment {
                         view: depth,
@@ -902,7 +990,7 @@ impl Renderer {
             };
             w.push(Command::BeginRenderPass(PassDesc {
                 colors,
-                depth: (!(MULTI && pass.color_only)).then_some(depth),
+                depth: (!((MULTI || pass.named_only) && pass.color_only)).then_some(depth),
                 reads,
                 pass: n as u32,
             }));

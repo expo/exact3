@@ -62,6 +62,6 @@ fn scratch_only_declaration_is_refused_at_registration() {
 }
 
 #[test]
-fn depth_reading_steps_are_refused_at_registration() {
-    refused::<DepthSteps>("single-pass");
+fn depth_reading_steps_are_accepted_at_registration() {
+    let _ = Post::new().lit().effect::<DepthSteps>();
 }

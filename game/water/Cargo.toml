@@ -1,0 +1,20 @@
+[package]
+name = "exact-game-water"
+description = "Stylized physical ocean water with deterministic 4-wave Gerstner surface and HDR post-opaque shading."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-math.workspace = true
+exact-game-render-core.workspace = true
+exact-game-derive.workspace = true
+
+[dev-dependencies]
+exact-game-3d.workspace = true
+exact-game-post.workspace = true
+exact-gpu-device.workspace = true
+exact-gpu-wgpu.workspace = true
+naga.workspace = true
+pollster.workspace = true

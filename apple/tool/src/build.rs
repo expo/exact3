@@ -73,7 +73,9 @@ pub use publication::build_app_with_launch_audit;
 mod swift_hooks;
 pub use paths::build_scroll_only_automation_seed;
 pub use publication::outcome;
-use publication::{directory_bytes, launch_link, plist, plist_for_world, worlds};
+#[cfg(test)]
+use publication::plist;
+use publication::{directory_bytes, launch_link, plist_for_world, worlds};
 pub mod resident;
 mod vectors;
 fn app_product(options: Options, app: &str, transport: bool, unused: bool) -> Result<Product> {
@@ -1305,7 +1307,7 @@ fn build_at(
         } else {
             "aarch64-apple-ios"
         };
-        let world_archive = world::build_archive(&root(), rust_target, &out)?;
+        let world_archive = world::build_archive(&root(), rust_target, &out, &app_worlds)?;
         args.push(world_archive.display().to_string());
         args.extend(strings(&["-framework", "Metal"]));
     }

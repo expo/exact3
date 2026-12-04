@@ -73,6 +73,10 @@ impl Parameters {
         self.push(value.map(|v| v as f32 / 255.0));
     }
 
+    pub fn vec4(&mut self, value: [f32; 4]) {
+        self.push(value);
+    }
+
     pub fn step(&mut self, value: u32) {
         self.push([value as f32, 0.0, 0.0, 0.0]);
     }
@@ -645,11 +649,6 @@ impl Post {
             E::NAME
         );
         if E::STEPS.is_some() {
-            assert!(
-                !E::DEPTH,
-                "effect `{}` reads depth: use a single-pass effect or declare colour-only steps",
-                E::NAME
-            );
             self.multi.get_or_insert_with(Default::default);
         }
         self.entries.push(Entry::new::<E>());

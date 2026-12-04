@@ -59,20 +59,34 @@ impl RegisteredSteps {
         }
     }
 
-    fn register(&mut self, r: &mut Registrar<'_>, table: &mut StepPipelines) -> [PipelineId; 6] {
+    fn register(
+        &mut self,
+        r: &mut Registrar<'_>,
+        table: &mut StepPipelines,
+        depth: bool,
+    ) -> [PipelineId; 6] {
         let d = self.declaration;
         self.pipelines.clear();
         self.pipelines.reserve_exact(d.steps.len());
         for step in d.steps {
             self.pipelines.push(variants(r, table, d.vertex, step));
         }
+        let reads: [&[&str]; 3] = if depth {
+            [
+                &["post.scene", "post.depth"],
+                &["post.a", "post.depth"],
+                &["post.b", "post.depth"],
+            ]
+        } else {
+            [&["post.scene"], &["post.a"], &["post.b"]]
+        };
         variants(
             r,
             table,
             d.vertex,
             &EffectStep {
                 fragment: d.single,
-                reads: [&["post.scene"], &["post.a"], &["post.b"]],
+                reads,
                 target: None,
                 level: 0,
                 filtered: false,
@@ -101,13 +115,20 @@ fn variants(
             .fragment(step.fragment)
             .depth_write(false)
             .blend(step.blend);
-        for (binding, &texture) in [0, 2, 3, 4].iter().zip(reads) {
-            p = p.samples(*binding, texture, Sampled::Color);
-        }
         assert!(
             reads.len() <= 4,
             "an effect step reads at most four textures"
         );
+        let mut color_slot = 0usize;
+        const COLOR_BINDINGS: [u32; 4] = [0, 2, 3, 4];
+        for &texture in reads {
+            if texture == "post.depth" {
+                p = p.samples(1, texture, Sampled::Depth);
+            } else {
+                p = p.samples(COLOR_BINDINGS[color_slot], texture, Sampled::Color);
+                color_slot += 1;
+            }
+        }
         if scratch || n % 2 == 1 {
             p = p.linear();
         }
@@ -135,7 +156,7 @@ pub(super) fn register(
     for entry in entries {
         if let Some(steps) = &mut entry.steps {
             source.push_str(entry.snippet.source());
-            entry.pipelines = Some(steps.register(r, table));
+            entry.pipelines = Some(steps.register(r, table, entry.depth));
         }
     }
 }

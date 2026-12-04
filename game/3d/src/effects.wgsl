@@ -141,7 +141,8 @@ fn fx_grid_factor(world: vec3f, m: array<vec4f, 8>) -> f32 {
     let width = m[6].y;
     let strength = m[6].z;
     let coord = world.xz / cell;
-    let fw = max(fwidth(coord), vec2f(1e-4));
+    let cam_dist = length(world - lit_origin(lit_eye(), world));
+    let fw = vec2f(max(cam_dist / max(exact_globals.viewport.y * 0.72, 1.0), 1e-4) / cell);
     let half_w = 0.5 * (width / cell);
     let g = abs(fract(coord - 0.5) - 0.5);
     let line_xy = vec2f(1.0) - smoothstep(max(half_w - fw, vec2f(0.0)), half_w + fw, g);

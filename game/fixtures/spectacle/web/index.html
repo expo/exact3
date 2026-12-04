@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Exact3 Spectacle</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #080c12; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  </style>
+</head>
+<body>
+  <canvas aria-label="Exact3 Spectacle 3D Showcase"></canvas>
+  <script type="module">
+    import { open } from './host.mjs';
+    window.game = open(document.querySelector('canvas'), { keyTarget: window });
+  </script>
+</body>
+</html>

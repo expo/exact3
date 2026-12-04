@@ -1,0 +1,100 @@
+// Exact3 Spectacle HUD in Exact Contract (LLP 1208).
+// Minimal translucent glass overlay over the full-bleed 3D Metal / WebGPU surface.
+// Reads plain JSON state from `exactSurface("world")` and dispatches commands
+// through `postMessage(cmd, "world")`.
+
+shape Hud
+  scene: number
+  title: string
+  hint: string
+  note: string
+  hudHidden: bool
+  timeLabel: string
+  giOn: bool
+  raysOn: bool
+  seaState: number
+  seaLabel: string
+  intact: bool
+  detonations: number
+  gusting: bool
+  jellies: number
+
+component SpectacleHud
+  resource hud = exactSurface("world") as shape Hud
+
+  action say(cmd: string)
+    postMessage(cmd, "world")
+
+  action selectScene(index: number)
+    postMessage(`scene ${index}`, "world")
+
+  view
+    canvas surface=world() width="100%" height="100%" position="relative" testId="world-canvas"
+      // Minimal restore pill when HUD is hidden (H key or Hide button)
+      if hud.hudHidden
+        row position="absolute" top=0 right=0 padding-top="calc(env(safe-area-inset-top) + 10px)" padding-right=12 pointer-events="none"
+          button press=say("toggle_hud") background-color="#0b111ab8" border="1px solid #ffffff29" border-radius=16 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 pointer-events="auto" testId="btn-show-hud"
+            text "HUD" font-size=12 font-weight=600 color="#e8eef7"
+
+      // Active minimal glass overlay (>92% unobstructed 3D canvas)
+      if not hud.hudHidden
+        // Top bar: scene title + whisper hint on left; reset + hide on right
+        row position="absolute" top=0 left=0 right=0 padding-top="calc(env(safe-area-inset-top) + 10px)" padding-left=12 padding-right=12 justify-content="space-between" align-items="flex-start" gap=8 pointer-events="none"
+          column background-color="#0b111acc" border="1px solid #ffffff22" border-radius=14 padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 gap=2 pointer-events="none" testId="scene-badge"
+            text hud.title font-size=13 font-weight=700 color="#f4f7fb" testId="scene-title"
+            text hud.hint font-size=11 font-weight=500 color="#a8b8cc" testId="scene-hint"
+
+          row gap=6 align-items="center" pointer-events="auto"
+            button press=say("reset") background-color="#0b111acc" border="1px solid #ffffff24" border-radius=14 padding-top=7 padding-bottom=7 padding-left=11 padding-right=11 testId="btn-reset"
+              text "↺" font-size=13 font-weight=700 color="#eef3fa"
+            button press=say("toggle_hud") background-color="#0b111acc" border="1px solid #ffffff24" border-radius=14 padding-top=7 padding-bottom=7 padding-left=11 padding-right=11 testId="btn-hide-hud"
+              text "Hide" font-size=12 font-weight=600 color="#cbd6e4"
+
+        // Ephemeral feedback toast
+        if hud.note != ""
+          row position="absolute" top=0 left=0 right=0 padding-top="calc(env(safe-area-inset-top) + 64px)" justify-content="center" pointer-events="none"
+            row background-color="#0f1722dc" border="1px solid #f5c26b66" border-radius=12 padding-top=5 padding-bottom=5 padding-left=12 padding-right=12 testId="toast"
+              text hud.note font-size=11 font-weight=600 color="#fae2b0"
+
+        // Bottom safe-area thumb dock: contextual toys + 4-scene quick switcher
+        column position="absolute" bottom=0 left=0 right=0 padding-bottom="calc(env(safe-area-inset-bottom) + 12px)" padding-left=10 padding-right=10 align-items="center" gap=8 pointer-events="none"
+          // Row 1: Scene-specific tactile controls
+          row background-color="#0b111acc" border="1px solid #ffffff22" border-radius=16 padding-top=5 padding-bottom=5 padding-left=6 padding-right=6 gap=6 align-items="center" pointer-events="auto" testId="toy-bar"
+            if hud.scene == 0
+              button press=say("act") background-color="#b4691ee0" border="1px solid #f7c77788" border-radius=11 padding-top=6 padding-bottom=6 padding-left=11 padding-right=11 testId="btn-lantern"
+                text "+ Lantern" font-size=12 font-weight=700 color="#fff9ee"
+              button press=say("time") background-color="#192536e0" border="1px solid #ffffff24" border-radius=11 padding-top=6 padding-bottom=6 padding-left=10 padding-right=10 testId="btn-time"
+                text hud.timeLabel font-size=12 font-weight=600 color="#e6eef9"
+              button press=say("toggle_gi") background-color=(hud.giOn ? "#215a4de0" : "#151d29e0") border=(hud.giOn ? "1px solid #5eead477" : "1px solid #ffffff1c") border-radius=11 padding-top=6 padding-bottom=6 padding-left=9 padding-right=9 testId="btn-gi"
+                text (hud.giOn ? "GI On" : "GI Off") font-size=11 font-weight=600 color="#e8fbf6"
+              button press=say("toggle_rays") background-color=(hud.raysOn ? "#6c4b1be0" : "#151d29e0") border=(hud.raysOn ? "1px solid #fbbf2477" : "1px solid #ffffff1c") border-radius=11 padding-top=6 padding-bottom=6 padding-left=9 padding-right=9 testId="btn-rays"
+                text (hud.raysOn ? "Rays" : "No Rays") font-size=11 font-weight=600 color="#fef3d0"
+
+            if hud.scene == 1
+              button press=say("act") background-color="#1b6a7ce0" border="1px solid #67e8f977" border-radius=11 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 testId="btn-drop-crate"
+                text "Drop Crate" font-size=12 font-weight=700 color="#ecfeff"
+              button press=say("sea") background-color=(hud.seaState == 2 ? "#3b4a7de0" : "#192536e0") border="1px solid #7dd3fc55" border-radius=11 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 testId="btn-sea"
+                text `Sea: ${hud.seaLabel}` font-size=12 font-weight=600 color="#e0f2fe"
+
+            if hud.scene == 2
+              button press=say("act") background-color="#b93822e6" border="1px solid #fb923c88" border-radius=11 padding-top=6 padding-bottom=6 padding-left=14 padding-right=14 testId="btn-detonate"
+                text "Detonate" font-size=12 font-weight=700 color="#fff5f0"
+              button press=say("reset") background-color="#1d2838e0" border="1px solid #ffffff29" border-radius=11 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 testId="btn-rebuild"
+                text "Rebuild" font-size=12 font-weight=600 color="#e5edf7"
+
+            if hud.scene == 3
+              button press=say("act") background-color=(hud.gusting ? "#a33349e6" : "#8f2c40e0") border="1px solid #fda4af77" border-radius=11 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 testId="btn-gust"
+                text "Gust Wind" font-size=12 font-weight=700 color="#fff1f2"
+              button press=say("secondary") background-color="#165d6fe0" border="1px solid #67e8f977" border-radius=11 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 testId="btn-jelly"
+                text "Drop Jelly" font-size=12 font-weight=700 color="#ecfeff"
+
+          // Row 2: Instant 4-scene switcher (keys 1-4 or tap)
+          row background-color="#090e16d9" border="1px solid #ffffff24" border-radius=18 padding-top=4 padding-bottom=4 padding-left=5 padding-right=5 gap=5 align-items="center" pointer-events="auto" testId="scene-switcher"
+            button press=selectScene(0) background-color=(hud.scene == 0 ? "#c87928e6" : "#151d2a99") border=(hud.scene == 0 ? "1px solid #fde68a99" : "1px solid #ffffff14") border-radius=13 padding-top=7 padding-bottom=7 padding-left=10 padding-right=10 testId="tab-scene-0"
+              text "1 Dusk" font-size=12 font-weight=700 color=(hud.scene == 0 ? "#ffffff" : "#b8c5d6")
+            button press=selectScene(1) background-color=(hud.scene == 1 ? "#0f7490e6" : "#151d2a99") border=(hud.scene == 1 ? "1px solid #67e8f999" : "1px solid #ffffff14") border-radius=13 padding-top=7 padding-bottom=7 padding-left=10 padding-right=10 testId="tab-scene-1"
+              text "2 Harbor" font-size=12 font-weight=700 color=(hud.scene == 1 ? "#ffffff" : "#b8c5d6")
+            button press=selectScene(2) background-color=(hud.scene == 2 ? "#b93822e6" : "#151d2a99") border=(hud.scene == 2 ? "1px solid #fdba7499" : "1px solid #ffffff14") border-radius=13 padding-top=7 padding-bottom=7 padding-left=10 padding-right=10 testId="tab-scene-2"
+              text "3 Blast" font-size=12 font-weight=700 color=(hud.scene == 2 ? "#ffffff" : "#b8c5d6")
+            button press=selectScene(3) background-color=(hud.scene == 3 ? "#9f2b4ce6" : "#151d2a99") border=(hud.scene == 3 ? "1px solid #fda4af99" : "1px solid #ffffff14") border-radius=13 padding-top=7 padding-bottom=7 padding-left=10 padding-right=10 testId="tab-scene-3"
+              text "4 Soft" font-size=12 font-weight=700 color=(hud.scene == 3 ? "#ffffff" : "#b8c5d6")
