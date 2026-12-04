@@ -2010,6 +2010,8 @@ grow = [
   [117, "Answer what the bound state allows once for a run of draws, forget it at each bind that changes it, count the entries an answer stood for, and keep the check of every draw for tests to hold each frame to."],
   [10, "The portable check of every draw is an entry of its own, for the tests that link the library as a product does."],
   [122, "State the frame thread's pacing interface here, where every executor implements it: the wait and its four answers, the wake, and the reading of a presentation's outcome from every reply form."],
+  [3, "Detach every surface of a device, for a recovery that returns it with none attached."],
+  [5, "Compare two wakes by identity, so an executor that knows its frame thread's wake refuses another."],
 ]
 
 # The native and browser WebGPU executor for device commands.
@@ -2953,6 +2955,7 @@ ceiling = 2200
 grow = [
   [199, "Count the moved attachment, reflection and direct-draw preflight in the executor with the fixture digest loader."],
   [12, "A test build holds each frame the device checks to the check of every draw, on preflight state that one function makes for each."],
+  [1295, "Implement the frame thread's pacing interface with the display link in the frame thread's own run loop: one pure machine that decides everything the frame source decides (481 lines), the glue that tells it each event and carries out what it answers (474), the run loop's wake source, its interrupt and the link on it (187), and where the delegate, the completion handlers, the surface and the device meet them (153)."],
 ]
 
 [[piece]]

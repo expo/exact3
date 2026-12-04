@@ -54,6 +54,11 @@ impl ResourceTable {
     pub fn detach(&mut self, surface: SurfaceId) {
         self.surfaces.remove(&surface);
     }
+    /// Removes every host attachment: a device recovered for a frame thread
+    /// has no surface until its host attaches one.
+    pub fn detach_all(&mut self) {
+        self.surfaces.clear();
+    }
     /// Commits only the validated frame's changes. Apply before validating the next frame.
     pub fn commit(&mut self, changes: ResourceChanges) {
         assert_eq!(

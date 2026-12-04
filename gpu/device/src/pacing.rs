@@ -181,6 +181,12 @@ pub struct NoticeWake {
     shared: Arc<Signal>,
     observed: u64,
 }
+/// Copies of one wake are equal, however each is armed.
+impl PartialEq for NoticeWake {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+}
 impl NoticeWake {
     /// Whether a signal came since this copy was armed.
     pub fn interrupted(&self) -> bool {

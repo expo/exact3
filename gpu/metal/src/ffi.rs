@@ -3,6 +3,8 @@
 use super::*;
 
 pub(super) fn native<T>(operation: &str, run: impl FnOnce() -> T) -> Result<T, String> {
+    #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
+    let run = frames::tests::raising(operation, run);
     autoreleasepool(|_| {
         objc2::exception::catch(AssertUnwindSafe(run)).map_err(|_| {
             format!(
@@ -12,8 +14,27 @@ pub(super) fn native<T>(operation: &str, run: impl FnOnce() -> T) -> Result<T, S
     })
 }
 
+/// Runs the whole body of a callback another thread's owner calls, inside both
+/// boundaries: neither an Objective-C exception nor a panic leaves it. What
+/// failed is told to `failed`, inside the same two boundaries.
+pub(super) fn bounded(
+    operation: &str,
+    body: impl FnOnce() -> Result<(), String>,
+    failed: impl FnOnce(String),
+) {
+    let whole = std::panic::catch_unwind(AssertUnwindSafe(|| native(operation, body)));
+    let why = match whole {
+        Ok(Ok(Ok(()))) => return,
+        Ok(Ok(Err(why)) | Err(why)) => why,
+        Err(_) => format!("Metal {operation} panicked"),
+    };
+    let _ = std::panic::catch_unwind(AssertUnwindSafe(|| native(operation, || failed(why))));
+}
+
+mod frame;
 mod link;
-pub(super) use link::{LinkThread, SendDrawable};
+pub(super) use frame::{FrameLink, Interrupt, end_run};
+pub(super) use link::{LinkThread, SendDrawable, Updates};
 
 #[derive(Clone)]
 struct SendLayer(Retained<CAMetalLayer>);
@@ -753,18 +774,23 @@ pub(super) fn on_presented(
         drawable,
         objc2::sel!(addPresentedHandler:),
     ) {
-        let block = presenting_completion(flag);
-        // SAFETY: D2 keeps executor tables on the GPU thread. Metal copies the live block
-        // before the buffer commits; its only capture is the owned, thread-safe flag.
-        unsafe { cmd.addCompletedHandler(block2::RcBlock::as_ptr(&block)) };
+        add_completed(cmd, &presenting_completion(flag));
         return;
     }
     let block = block2::RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLDrawable>>| {
-        flag.store(true, std::sync::atomic::Ordering::Release);
+        let shown = || {
+            flag.store(true, std::sync::atomic::Ordering::Release);
+            Ok(())
+        };
+        bounded("first picture presented", shown, drop);
     });
-    // SAFETY: D2 keeps executor tables on the GPU thread. Metal copies the live block,
-    // whose only capture is an owned, thread-safe first-picture flag.
-    unsafe { drawable.addPresentedHandler(block2::RcBlock::as_ptr(&block)) }
+    add_presented(drawable, &block);
+}
+/// Adds `handler` to a drawable that has not been presented.
+fn add_presented(drawable: &ProtocolObject<dyn MTLDrawable>, handler: &PresentedHandler) {
+    // SAFETY: D2 keeps executor tables on the GPU thread. Metal copies the live block;
+    // what it captures is owned and thread-safe.
+    unsafe { drawable.addPresentedHandler(block2::RcBlock::as_ptr(handler)) }
 }
 /// Read the drawable once it leaves the screen queue.
 pub(super) fn record_presented(
@@ -783,8 +809,7 @@ pub(super) fn record_presented(
         #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
         false,
     );
-    // SAFETY: Metal copies the live block. Its owned callback and captures are thread-safe.
-    unsafe { drawable.addPresentedHandler(block2::RcBlock::as_ptr(&block)) }
+    add_presented(drawable, &block);
 }
 pub(super) type PresentedHandler =
     block2::RcBlock<dyn Fn(NonNull<ProtocolObject<dyn MTLDrawable>>)>;
@@ -808,12 +833,37 @@ pub(super) fn presented_handler(
             })
         }));
         let shown = read.unwrap_or_else(|_| Err("Metal presented handler panicked".into()));
-        finish(shown);
+        // What is told the answer may post to a wake of its maker's.
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            native("tell the presented drawable", || finish(shown))
+        }));
     })
 }
 /// A command buffer's completed handler.
 pub(super) type CompletedHandler =
     block2::RcBlock<dyn Fn(NonNull<ProtocolObject<dyn MTLCommandBuffer>>)>;
+/// A completed handler that reads its buffer's status, on a thread of Metal's.
+/// The handler has its own boundary there, as a presented handler has: an
+/// exception in the read is a status of none, and neither an exception nor a
+/// panic of what reads the status leaves it.
+fn at_completion(
+    read: impl Fn(Option<MTLCommandBufferStatus>) + Send + Sync + 'static,
+) -> CompletedHandler {
+    block2::RcBlock::new(move |cmd: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+        // SAFETY: Metal calls the handler with the live command buffer it was added to.
+        let cmd = unsafe { cmd.as_ref() };
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let status = native("read command buffer status", || cmd.status()).ok();
+            native("command buffer completed", || read(status))
+        }));
+    })
+}
+/// Adds `handler` to a command buffer that has not committed.
+fn add_completed(cmd: &ProtocolObject<dyn MTLCommandBuffer>, handler: &CompletedHandler) {
+    // SAFETY: D2 keeps executor tables on the GPU thread. Metal copies the live block
+    // before the buffer commits; what it captures is owned and thread-safe.
+    unsafe { cmd.addCompletedHandler(block2::RcBlock::as_ptr(handler)) };
+}
 /// The completed handler of the command buffer that presents a drawable without a
 /// presented handler. It sets `flag` only when that buffer's status is completed, so
 /// there the flag means the presenting command buffer completed without error;
@@ -821,12 +871,23 @@ pub(super) type CompletedHandler =
 pub(super) fn presenting_completion(
     flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> CompletedHandler {
-    block2::RcBlock::new(move |cmd: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-        // SAFETY: Metal calls the handler with the live command buffer it was added to.
-        if unsafe { cmd.as_ref() }.status() == MTLCommandBufferStatus::Completed {
+    at_completion(move |status| {
+        if status == Some(MTLCommandBufferStatus::Completed) {
             flag.store(true, std::sync::atomic::Ordering::Release);
         }
     })
+}
+/// Calls `completed` with the status of `cmd` when it completes, none where
+/// the status could not be read. Added before the commit.
+pub(super) fn on_completed(
+    cmd: &ProtocolObject<dyn MTLCommandBuffer>,
+    completed: impl Fn(Option<MTLCommandBufferStatus>) + Send + Sync + 'static,
+) {
+    add_completed(cmd, &at_completion(completed));
+}
+/// The display's clock, the one update targets and presented times are on, in seconds.
+pub(super) fn media_time() -> f64 {
+    objc2_quartz_core::CACurrentMediaTime()
 }
 pub(super) fn copy_image(
     blit: &ProtocolObject<dyn MTLBlitCommandEncoder>,

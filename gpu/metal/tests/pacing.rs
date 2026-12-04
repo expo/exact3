@@ -1,7 +1,8 @@
 //! Frame pacing of a Metal layer in a real window, on the layer's `nextDrawable`
 //! and on `CAMetalDisplayLink` (LLP 1187 D4.2, D7). The main thread owns the
 //! window and is the session's GPU thread; the link runs on the executor's own
-//! thread. Like an ignored test, this runs only under `--ignored` or
+//! thread. The frame executor's case (`--only frames`) has a frame thread, whose
+//! run loop holds the link. Like an ignored test, this runs only under `--ignored` or
 //! `--include-ignored`, and it refuses by name without a window server session.
 #[cfg(not(target_os = "macos"))]
 fn main() {}
@@ -20,6 +21,7 @@ mod window {
     use super::support::replay;
     use exact_gpu_device::*;
     mod cycles;
+    mod frames;
     mod host;
     #[path = "../../src/ffi/host_tests.rs"]
     mod observed;
@@ -88,6 +90,10 @@ mod window {
         }
     }
 
+    /// Attaches the window's layer, which the check before this one may have
+    /// left to a stopped link: a dropped device waits 50 ms for its link and
+    /// then leaves the layer's claim to the pacing thread. Its refusal says to
+    /// retry once the link has let go, so this does, for at most five seconds.
     fn attach(d: &mut MetalDevice, layer: &CAMetalLayer, timeout: bool) {
         let config = MetalSurfaceConfig {
             width: SIDE,
@@ -95,8 +101,16 @@ mod window {
             format: Format::Bgra8Unorm,
             allows_next_drawable_timeout: timeout,
         };
-        d.attach_metal_layer(SURFACE, layer.retain(), config)
-            .unwrap();
+        let limit = Instant::now() + Duration::from_secs(5);
+        loop {
+            match d.attach_metal_layer(SURFACE, layer.retain(), config) {
+                Err(held) if held.contains("has not let go") && Instant::now() < limit => {
+                    pump();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                attached => break attached.unwrap(),
+            }
+        }
         setup_texture(d);
     }
 
@@ -215,11 +229,12 @@ mod window {
                 .count();
             (missed, doubled, late)
         }
-        fn report(&self, label: &str) {
+        /// Prints the counts, and `more` at their end.
+        fn report(&self, label: &str, more: &str) {
             let (missed, doubled, late) = self.counts();
             let span = self.frames.last().unwrap().0 - self.frames[0].0;
             println!(
-                "pacing {label}: {} frames over {span:.3} s, period {:.2} ms: missed {missed}, doubled {doubled}, late {late}",
+                "pacing {label}: {} frames over {span:.3} s, period {:.2} ms: missed {missed}, doubled {doubled}, late {late}{more}",
                 self.frames.len(),
                 self.period * 1e3
             );
@@ -401,9 +416,9 @@ mod window {
 
     fn instrument(w: &Window, rate: f64, cadence: Cadence) -> Result<(), String> {
         let label = format!("{cadence:?} cadence of a {rate} Hz display");
-        fallback(w, rate, cadence)?.report(&format!("fallback at the {label}"));
+        fallback(w, rate, cadence)?.report(&format!("fallback at the {label}"), "");
         let (reading, presented, expected) = linked(w, rate, cadence)?;
-        reading.report(&format!("display link at the {label}"));
+        reading.report(&format!("display link at the {label}"), "");
         for (seed, records) in seeded(&presented) {
             match shown(&records, FRAMES, Some(&expected)) {
                 Err(errors) => println!("pacing seed {seed} at the {label}: refused: {errors:?}"),
@@ -446,14 +461,17 @@ mod window {
         Ok(())
     }
 
+    /// What failed, and what the machine's load did not let be judged.
+    type Verdicts = (Vec<String>, Vec<String>);
+
     /// Runs the checks whose names contain `only` (all without it).
-    fn run(mtm: MainThreadMarker, only: Option<&str>) -> Vec<String> {
+    fn run(mtm: MainThreadMarker, only: Option<&str>) -> Verdicts {
         let w = open(mtm);
         let screen = w.window.screen().map(|s| s.maximumFramesPerSecond());
         println!("window on a screen of {screen:?} frames a second");
         let rate = screen.unwrap_or(60) as f64;
         let selected = |name: &str| only.is_none_or(|only| name.contains(only));
-        let mut failures = vec![];
+        let (mut failures, mut unjudged) = (vec![], vec![]);
         let mut check = |name: &str, errors: Vec<String>| {
             for e in errors {
                 println!("FAIL {name}: {e}");
@@ -470,6 +488,11 @@ mod window {
         if selected("pacing") {
             check("pacing", one(instrument(&w, rate, Cadence::Full)));
             check("pacing", one(instrument(&w, rate, Cadence::Half)));
+        }
+        if selected("frames") {
+            let (errors, unread) = frames::executor(&w, mtm, rate);
+            unjudged = unread;
+            check("frames", errors);
         }
         if selected("power") {
             check("power", one(power(&w)));
@@ -490,16 +513,27 @@ mod window {
             check("missed", cycles::missed_update(&w));
         }
         w.window.orderOut(None);
-        failures
+        (failures, unjudged)
     }
 
-    /// The exit of a run on a machine whose screen cannot be seen (the row's
-    /// `unavailable_exit`).
+    /// The exit of a run on a machine whose screen cannot be seen, or too
+    /// loaded for what it showed to be judged (the row's `unavailable_exit`).
     const UNSEEN: i32 = 77;
+
+    /// The exit of a run: a failure is one whatever could not be judged beside it.
+    fn status(failures: usize, unjudged: usize) -> i32 {
+        match (failures, unjudged) {
+            (0, 0) => 0,
+            (0, _) => UNSEEN,
+            _ => 1,
+        }
+    }
 
     pub fn main() {
         host::lifecycle(MainThreadMarker::new().expect("the test's main thread"));
         println!("host layer lifecycle: passed");
+        frames::verdict();
+        println!("frame executor verdict: seeds refused");
         let args: Vec<String> = std::env::args().collect();
         if !args
             .iter()
@@ -528,8 +562,15 @@ mod window {
             .position(|a| a == "--only")
             .and_then(|i| args.get(i + 1));
         let mtm = MainThreadMarker::new().expect("the test's main thread");
-        let failures = run(mtm, only.map(String::as_str));
-        println!("pacing: {} failures", failures.len());
-        std::process::exit(i32::from(!failures.is_empty()));
+        let (failures, unjudged) = run(mtm, only.map(String::as_str));
+        for why in &unjudged {
+            println!("NOT RUN here: {why}");
+        }
+        println!(
+            "pacing: {} failures, {} not judged",
+            failures.len(),
+            unjudged.len()
+        );
+        std::process::exit(status(failures.len(), unjudged.len()));
     }
 }

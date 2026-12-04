@@ -1,22 +1,27 @@
 //! A drawable can answer before commit, out of order, or after its slot was retired.
 use super::*;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Three command buffers in flight and one late drawable.
 pub(super) const LIMIT: usize = 4;
-const HANDLER_WAIT: Duration = Duration::from_secs(2);
+/// How long a presented handler is waited for, in nanoseconds.
+const HANDLER_WAIT: u64 = 2_000_000_000;
 
 struct Entry {
     key: u64,
     submission: Option<(SubmissionId, u32)>,
-    since: Instant,
+    /// When a poll answers for a handler that has not run, on the display's clock.
+    expires: u64,
     answer: Option<Presentation>,
 }
 struct Slots {
     next: u64,
     entries: VecDeque<Entry>,
     evictions: u64,
+    /// The frame executor's interrupt, whose wake a presented handler tells of
+    /// its answer.
+    ready: Option<Arc<ffi::Interrupt>>,
 }
 impl Default for Slots {
     fn default() -> Self {
@@ -24,8 +29,21 @@ impl Default for Slots {
             next: 0,
             entries: VecDeque::with_capacity(LIMIT + 1),
             evictions: 0,
+            ready: None,
         }
     }
+}
+
+/// The display's clock now, in nanoseconds: the one update targets and
+/// presented times are read on (`CACurrentMediaTime`).
+pub(super) fn now() -> u64 {
+    nanos(ffi::media_time()).unwrap_or(0)
+}
+/// Seconds on the display's clock as its nanoseconds; none for a time that is
+/// negative or no number.
+pub(super) fn nanos(seconds: f64) -> Option<u64> {
+    let time = Duration::try_from_secs_f64(seconds).ok()?;
+    u64::try_from(time.as_nanos()).ok()
 }
 type Shared = Arc<Mutex<Slots>>;
 
@@ -53,16 +71,21 @@ impl Ticket {
                 return;
             };
             let mut entry = slots.entries.remove(index).unwrap();
-            let at = seconds
-                .and_then(|s| Duration::try_from_secs_f64(s).ok())
-                .and_then(|d| u64::try_from(d.as_nanos()).ok());
-            entry.answer = Some(match at {
+            entry.answer = Some(match seconds.and_then(nanos) {
                 Some(at) if at > 0 => Presentation::Presented { at },
                 _ if seconds.is_none() => Presentation::NotReported,
                 _ => Presentation::PresentSkipped,
             });
+            // A picture answered before its commit is the commit's own reply:
+            // only one committed is a poll's, of its submission's generation.
+            let committed = entry.submission;
             // Ready entries follow callback order. Unanswered entries retain submission order.
             slots.entries.push_back(entry);
+            let ready = slots.ready.clone();
+            drop(slots);
+            if let (Some(ready), Some((_, generation))) = (ready, committed) {
+                ready.replied(generation);
+            }
         }
     }
 }
@@ -89,7 +112,7 @@ impl Feedback {
         slots.entries.push_back(Entry {
             key,
             submission: None,
-            since: Instant::now(),
+            expires: now().saturating_add(HANDLER_WAIT),
             answer: None,
         });
         drop(slots);
@@ -124,6 +147,22 @@ impl Feedback {
                 .collect(replies, closing);
         }
     }
+    /// Has each presented handler say that a poll has its answer.
+    pub fn announce(&mut self, ready: Arc<ffi::Interrupt>) {
+        let shared = self.0.get_or_insert_default();
+        shared.lock().unwrap_or_else(|e| e.into_inner()).ready = Some(ready);
+    }
+    /// When a poll answers the presentation of `id` whatever its handler
+    /// does, on the display's clock: the one instant `collect` reads too.
+    /// None once its answer is queued or was given.
+    pub fn expires(&self, id: SubmissionId) -> Option<u64> {
+        let slots = self.0.as_ref()?.lock().unwrap_or_else(|e| e.into_inner());
+        slots
+            .entries
+            .iter()
+            .find(|p| p.answer.is_none() && p.submission.is_some_and(|(of, _)| of == id))
+            .map(|p| p.expires)
+    }
     pub fn evicted(&self) -> u64 {
         self.0
             .as_ref()
@@ -150,7 +189,7 @@ impl Slots {
         });
         while let Some(p) = self.entries.front() {
             let full = self.entries.len() > LIMIT;
-            if !closing && !full && p.since.elapsed() < HANDLER_WAIT {
+            if !closing && !full && now() < p.expires {
                 break;
             }
             let (submission, generation) = p.submission.expect("committed picture");

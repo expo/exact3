@@ -1,4 +1,5 @@
-//! Presentation paced by `CAMetalDisplayLink` on a thread the executor owns (LLP 1187 D4.2, D7).
+//! Presentation paced by `CAMetalDisplayLink` on a pacing thread the executor
+//! owns, for a layer no frame executor follows (LLP 1187 D4.2, D7).
 use super::*;
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -48,6 +49,9 @@ pub enum Pacing {
     /// A link that could not be detached: the layer acquires no drawable
     /// until the host replaces it.
     Undetached,
+    /// A frame executor follows the surface: its wait takes the link's
+    /// updates, and no call here paces it.
+    FrameExecutor,
 }
 
 pub(super) struct Pending {
@@ -317,6 +321,9 @@ pub(super) enum Paced {
     Stopping(Pacer, &'static str),
     /// A link that could not be detached, and why.
     Undetached(String),
+    /// A frame executor follows the surface, with its link in the frame
+    /// thread's own run loop (LLP 1187 D7). One path paces a surface.
+    Frames(frames::Followed),
 }
 
 impl Paced {
@@ -330,6 +337,7 @@ impl Paced {
                 None => Pacing::Stopping(reason),
             },
             Paced::Undetached(_) => Pacing::Undetached,
+            Paced::Frames(_) => Pacing::FrameExecutor,
         }
     }
     /// Whether no link holds the layer, so its `nextDrawable` may be called.
@@ -337,13 +345,21 @@ impl Paced {
         match self {
             Paced::Off(_) => true,
             Paced::Stopping(pacer, _) => matches!(pacer.shared.slot().detached, Some(Ok(()))),
-            Paced::Link(_) | Paced::Undetached(_) => false,
+            Paced::Link(_) | Paced::Undetached(_) | Paced::Frames(_) => false,
         }
     }
     pub fn pacer(&self) -> Option<&Pacer> {
         match self {
             Paced::Link(pacer) | Paced::Stopping(pacer, _) => Some(pacer),
             _ => None,
+        }
+    }
+    /// Refuses a call that paces or acquires for a surface a frame executor
+    /// follows, before it touches anything.
+    pub fn unfollowed(&self, surface: SurfaceId) -> Result<(), String> {
+        match self {
+            Paced::Frames(followed) => followed.older(surface),
+            _ => Ok(()),
         }
     }
 }
@@ -363,6 +379,7 @@ impl MetalDevice {
             .layers
             .get_mut(&surface)
             .ok_or("Metal layer is not attached")?;
+        s.pacing.unfollowed(surface)?;
         s.stop_link("CAMetalDisplayLink was replaced")?;
         match &s.pacing {
             Paced::Stopping(..) => {
@@ -429,7 +446,10 @@ impl MetalDevice {
             .pacing
         {
             Paced::Link(pacer) => Ok(pacer),
-            _ => Err("Metal layer is not paced; fix: call pace_metal_layer".into()),
+            other => {
+                other.unfollowed(surface)?;
+                Err("Metal layer is not paced; fix: call pace_metal_layer".into())
+            }
         }
     }
     /// Waits on the GPU thread for the paced layer's next update and hands its

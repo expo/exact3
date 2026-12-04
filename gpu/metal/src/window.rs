@@ -223,6 +223,7 @@ impl MetalDevice {
         let pacing = self
             .metal_pacing(surface)
             .ok_or("Metal layer is not attached")?;
+        self.layers[&surface].pacing.unfollowed(surface)?;
         self.layers[&surface].check_size()?;
         if !self.layers[&surface].visible() {
             return Ok(false);
@@ -250,7 +251,7 @@ impl MetalDevice {
                 self.supply_next_drawable(surface, drawable)?;
                 Ok(held)
             }
-            Pacing::Stopping(_) | Pacing::Undetached => Ok(false),
+            Pacing::Stopping(_) | Pacing::Undetached | Pacing::FrameExecutor => Ok(false),
         }
     }
 
@@ -271,7 +272,7 @@ impl MetalDevice {
             matches!(
                 s.source,
                 surface::NextDrawable::DisplayLink(Some(_)) | surface::NextDrawable::Paced(_)
-            )
+            ) || matches!(&s.pacing, pacing::Paced::Frames(followed) if followed.holds())
         })
     }
 

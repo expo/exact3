@@ -90,7 +90,9 @@ fn a_stopped_link_settles(seed: Seed) -> Result<(), String> {
     };
     d.seed = seed;
     let shared = d.pacer(SURFACE)?.shared.clone();
-    shared.hold.held();
+    if pacing_tests::first_update(&shared)?.is_none() {
+        return Ok(());
+    }
     if d.next_display_update(SURFACE, Duration::from_millis(20))?
         .is_some()
     {
@@ -205,7 +207,8 @@ fn an_acquire_after_a_stopped_link_let_go_takes_next_drawable() {
 
 #[test]
 fn seeded_an_acquire_that_leaves_the_state_stopping_is_refused() {
-    if !pacing::link_class_available() {
+    // The check it seeds does not run where no display link runs: nor does this.
+    if !pacing_tests::runs_here() {
         return;
     }
     let refusal = a_stopped_link_settles(Seed::LeavesStopping).unwrap_err();

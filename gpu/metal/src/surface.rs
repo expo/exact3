@@ -51,6 +51,10 @@ type SurfaceDrawable = (Obj<dyn CAMetalDrawable>, Obj<dyn MTLTexture>);
 impl MetalSurface {
     /// The layer's own `nextDrawable` is called only when no link holds the layer.
     fn next_drawable(&self) -> Option<Obj<dyn CAMetalDrawable>> {
+        if let pacing::Paced::Frames(followed) = &self.pacing {
+            // The update its frame's wait took, and no other drawable.
+            return followed.take([self.config.width, self.config.height]);
+        }
         match &self.source {
             NextDrawable::NextFromLayer if self.pacing.layer_free() => self.layer.next_drawable(),
             NextDrawable::NextFromLayer => None,
@@ -62,12 +66,26 @@ impl MetalSurface {
         self.visible && self.config.width.min(self.config.height) != 0
     }
     pub(super) fn drawable_known_missing(&self) -> bool {
+        if let pacing::Paced::Frames(followed) = &self.pacing {
+            return !self.visible() || !followed.holds();
+        }
         !self.visible()
             || match self.source {
                 NextDrawable::NextFromLayer => !self.pacing.layer_free(),
                 NextDrawable::DisplayLink(ref update) => update.is_none(),
                 NextDrawable::Paced(_) => false,
             }
+    }
+    /// What another path than a follow has of this surface: a frame executor's
+    /// source, a link, or a drawable acquired for its next present.
+    pub(super) fn older(&self) -> Option<frames::Older> {
+        use NextDrawable::{DisplayLink, NextFromLayer};
+        match (&self.pacing, &self.source) {
+            (pacing::Paced::Frames(_), _) => Some(frames::Older::Followed),
+            (pacing::Paced::Off(_), NextFromLayer | DisplayLink(None)) => None,
+            (pacing::Paced::Off(_), _) => Some(frames::Older::Holding),
+            _ => Some(frames::Older::Paced),
+        }
     }
     pub(super) fn check_size(&self) -> Result<(), String> {
         if let Some(request) = &self.window_size {
@@ -183,13 +201,13 @@ impl MetalSurface {
                     pacer.shared.put_back(pending, true);
                 }
                 self.mismatches = self.mismatches.saturating_add(1);
-                // Allow the three-drawable pool and one handoff to catch up.
-                if self.mismatches > 4 {
+                if self.mismatches > STALE_EXTENTS {
                     self.submitted();
-                    return Err(format!(
-                        "the layer's drawables are {width}×{height} and the frame is {}×{}; fix: call HostLayer::set_pixel_size on the main thread with the pixels you send, and turn off a view's automatic drawable resizing",
-                        self.config.width, self.config.height
-                    ));
+                    let refusal = frames::Refusal::Unfit {
+                        extent: [width, height],
+                        frame: [self.config.width, self.config.height],
+                    };
+                    return Err(refusal.to_string());
                 }
             }
             return Ok(None);
@@ -233,6 +251,10 @@ impl MetalSurface {
         cmd.presentDrawable(drawable);
     }
 }
+/// Drawables in a row of an extent other than the frame's that are no fault:
+/// the three-drawable pool and one handoff catch up with a resize.
+pub(super) const STALE_EXTENTS: u8 = 4;
+
 /// How long a stop waits for the link to report that it let go of the layer.
 /// A link still waiting for its first update finishes its bounded grace period asynchronously.
 const STOP_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
@@ -249,6 +271,9 @@ impl Drop for MetalSurface {
         };
         let free = match &self.pacing {
             pacing::Paced::Off(_) => Some(claim),
+            // The executor's link is invalidated in this call, on this thread:
+            // the layer is free once it returns, and stays claimed if it fails.
+            pacing::Paced::Frames(followed) => followed.end().ok().map(|()| claim),
             pacing::Paced::Stopping(pacer, _) => match pacer.orphan(claim) {
                 Some((claim, true)) => Some(claim),
                 _ => None,
@@ -511,6 +536,9 @@ impl MetalDevice {
         if let Some(pacer) = s.pacing.pacer() {
             pacer.shared.retire(hosted_extent)?;
         }
+        if let pacing::Paced::Frames(followed) = &s.pacing {
+            followed.resized();
+        }
         if s.window_size.is_some() {
             s.window_size = Some(window::WindowSize::request(&s.layer, [width, height])?);
         }
@@ -544,6 +572,7 @@ impl MetalDevice {
             .layers
             .get_mut(&surface)
             .ok_or("Metal layer is not attached")?;
+        s.pacing.unfollowed(surface)?;
         if !matches!(s.pacing, pacing::Paced::Off(_)) {
             return Err("Metal layer is paced by the executor's display link; fix: present the drawable next_display_update hands the frame".into());
         }

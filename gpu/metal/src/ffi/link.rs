@@ -1,10 +1,11 @@
-//! The display link's delegate, thread and run loop (LLP 1187 D4.2, D7).
+//! The display link's delegate, and the pacing thread and its run loop for a
+//! layer no frame executor follows (LLP 1187 D4.2, D7).
 use super::native;
 use crate::pacing::{DisplayUpdate, Shared};
 use crate::*;
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send, runtime::NSObject};
 use objc2_core_foundation::{CFRetained, CFRunLoop, kCFRunLoopDefaultMode};
-use objc2_foundation::{NSDefaultRunLoopMode, NSObjectProtocol, NSRunLoop};
+use objc2_foundation::{NSDefaultRunLoopMode, NSObjectProtocol, NSRunLoop, NSString};
 use objc2_quartz_core::{
     CACurrentMediaTime, CAFrameRateRange, CAMetalDisplayLink, CAMetalDisplayLinkDelegate,
     CAMetalDisplayLinkUpdate, CAMetalDrawable, CAMetalLayer,
@@ -38,60 +39,68 @@ enum Job {
     Stop,
 }
 
+/// What a link's delegate hands each update to, on the thread whose run loop
+/// the link was added to.
+pub(crate) type Updates = Box<dyn Fn(&CAMetalDisplayLink, &CAMetalDisplayLinkUpdate)>;
+
 define_class!(
     // SAFETY: NSObject subclass with no Drop of its own; its one method has the
-    // protocol's SDK signature. Only the pacing thread's run loop calls it.
+    // protocol's SDK signature. Only the run loop its link was added to calls it.
     #[unsafe(super = NSObject)]
-    #[ivars = Arc<Shared>]
-    struct LinkDelegate;
+    #[ivars = Updates]
+    pub(super) struct LinkDelegate;
 
     unsafe impl NSObjectProtocol for LinkDelegate {}
 
     unsafe impl CAMetalDisplayLinkDelegate for LinkDelegate {
         #[unsafe(method(metalDisplayLink:needsUpdate:))]
         fn needs_update(&self, link: &CAMetalDisplayLink, update: &CAMetalDisplayLinkUpdate) {
-            let shared = self.ivars();
-            // A callback that began before a resize is retired by it.
-            let generation = shared.begin_update();
-            #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
-            if shared.seed.throws_outside_the_update() {
-                CAMetalLayer::new().setMaximumDrawableCount(1);
-            }
-            let delivered = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                native("display link update", || {
-                    #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
-                    if shared.seed == crate::pacing_tests::PacingSeed::ThrowInUpdate {
-                        CAMetalLayer::new().setMaximumDrawableCount(1);
-                    }
-                    let drawable = update.drawable();
-                    let timing = DisplayUpdate {
-                        serial: 0,
-                        arrived: CACurrentMediaTime(),
-                        target: update.targetTimestamp(),
-                        target_presentation: update.targetPresentationTimestamp(),
-                        drawable_id: drawable.drawableID(),
-                    };
-                    #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
-                    shared.hold.wait(shared.seed, timing.drawable_id);
-                    if shared.deliver(SendDrawable(drawable), timing, generation) {
-                        link.setPaused(true);
-                    }
-                })
-            }));
-            match delivered {
-                Ok(Ok(())) => {}
-                Ok(Err(reason)) => shared.fault(reason),
-                Err(_) => shared.fault("Metal display link update panicked".into()),
-            }
-            if shared.slot().fault.is_some() {
-                // A faulted link delivers nothing more; the GPU thread stops it.
-                let _ = native("pause faulted display link", || link.setPaused(true));
-            }
+            (self.ivars())(link, update)
         }
     }
 );
 
-fn frame_rate(rate: Option<f32>) -> CAFrameRateRange {
+/// An update of a link on a pacing thread, which goes to its slot.
+fn slot_update(shared: &Shared, link: &CAMetalDisplayLink, update: &CAMetalDisplayLinkUpdate) {
+    // A callback that began before a resize is retired by it.
+    let generation = shared.begin_update();
+    #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
+    if shared.seed.throws_outside_the_update() {
+        CAMetalLayer::new().setMaximumDrawableCount(1);
+    }
+    let delivered = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        native("display link update", || {
+            #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
+            if shared.seed == crate::pacing_tests::PacingSeed::ThrowInUpdate {
+                CAMetalLayer::new().setMaximumDrawableCount(1);
+            }
+            let drawable = update.drawable();
+            let timing = DisplayUpdate {
+                serial: 0,
+                arrived: CACurrentMediaTime(),
+                target: update.targetTimestamp(),
+                target_presentation: update.targetPresentationTimestamp(),
+                drawable_id: drawable.drawableID(),
+            };
+            #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
+            shared.hold.wait(shared.seed, timing.drawable_id);
+            if shared.deliver(SendDrawable(drawable), timing, generation) {
+                link.setPaused(true);
+            }
+        })
+    }));
+    match delivered {
+        Ok(Ok(())) => {}
+        Ok(Err(reason)) => shared.fault(reason),
+        Err(_) => shared.fault("Metal display link update panicked".into()),
+    }
+    if shared.slot().fault.is_some() {
+        // A faulted link delivers nothing more; the GPU thread stops it.
+        let _ = native("pause faulted display link", || link.setPaused(true));
+    }
+}
+
+pub(super) fn frame_rate(rate: Option<f32>) -> CAFrameRateRange {
     let rate = rate.unwrap_or(0.0);
     CAFrameRateRange {
         minimum: rate,
@@ -135,42 +144,70 @@ fn run_once(shared: &Shared, seconds: f64) {
     }
 }
 
-/// Makes the link on the pacing thread, configures and schedules it there.
-fn schedule(
+/// Makes a link for `layer` on the calling thread, whose updates go to
+/// `updates`, and adds it to that thread's own run loop: in `mode`, or with
+/// none in its default mode. `prepare` sees the link before it is scheduled.
+/// An error says whether the link may hold the layer, its own end refused.
+pub(super) fn schedule(
     layer: &CAMetalLayer,
-    shared: &Arc<Shared>,
+    updates: Updates,
     rate: Option<f32>,
-) -> Result<(Retained<CAMetalDisplayLink>, Retained<LinkDelegate>), String> {
+    mode: Option<&NSString>,
+    prepare: impl FnOnce(&CAMetalDisplayLink),
+) -> Result<(Retained<CAMetalDisplayLink>, Retained<LinkDelegate>), (String, bool)> {
     let link = native("create display link", || {
-        #[cfg(debug_assertions)]
-        let _ = shared.link_created_on.set(std::thread::current().id());
         CAMetalDisplayLink::initWithMetalLayer(CAMetalDisplayLink::alloc(), layer)
-    })?;
+    })
+    .map_err(|reason| (reason, false))?;
     let scheduled = native("schedule display link", || {
-        #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
-        if shared.seed == crate::pacing_tests::PacingSeed::ThrowOnStart {
-            CAMetalLayer::new().setMaximumDrawableCount(1);
-        }
-        let delegate = LinkDelegate::alloc().set_ivars(shared.clone());
+        let delegate = LinkDelegate::alloc().set_ivars(updates);
         // SAFETY: NSObject's initializer for the allocated subclass.
         let delegate: Retained<LinkDelegate> = unsafe { msg_send![super(delegate), init] };
         link.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         link.setPreferredFrameRateRange(frame_rate(rate));
-        #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
-        if shared.seed == crate::pacing_tests::PacingSeed::HoldBetweenRuns {
-            link.setPaused(true);
-        }
-        // SAFETY: the run loop is this thread's own, in its default mode.
-        unsafe { link.addToRunLoop_forMode(&NSRunLoop::currentRunLoop(), NSDefaultRunLoopMode) };
+        prepare(&link);
+        // SAFETY: the run loop is the calling thread's own, and the mode is a
+        // live string or the process-lifetime default.
+        unsafe {
+            link.addToRunLoop_forMode(
+                &NSRunLoop::currentRunLoop(),
+                mode.unwrap_or(NSDefaultRunLoopMode),
+            )
+        };
         delegate
     });
     match scheduled {
         Ok(delegate) => Ok((link, delegate)),
-        Err(reason) => match native("invalidate display link", || link.invalidate()) {
-            Ok(()) => Err(reason),
-            Err(invalidate) => Err(format!("{reason}; {invalidate}; fix: replace the layer")),
-        },
+        Err(reason) => Err(
+            match native("invalidate display link", || link.invalidate()) {
+                Ok(()) => (reason, false),
+                Err(end) => (format!("{reason}; {end}; fix: replace the layer"), true),
+            },
+        ),
     }
+}
+
+/// Makes the link on the pacing thread, configures and schedules it there.
+fn schedule_paced(
+    layer: &CAMetalLayer,
+    shared: &Arc<Shared>,
+    rate: Option<f32>,
+) -> Result<(Retained<CAMetalDisplayLink>, Retained<LinkDelegate>), String> {
+    #[cfg(debug_assertions)]
+    let _ = shared.link_created_on.set(std::thread::current().id());
+    let slot = shared.clone();
+    let updates: Updates = Box::new(move |link, update| slot_update(&slot, link, update));
+    schedule(layer, updates, rate, None, |_link| {
+        #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
+        if shared.seed == crate::pacing_tests::PacingSeed::ThrowOnStart {
+            CAMetalLayer::new().setMaximumDrawableCount(1);
+        }
+        #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
+        if shared.seed == crate::pacing_tests::PacingSeed::HoldBetweenRuns {
+            _link.setPaused(true);
+        }
+    })
+    .map_err(|(reason, _)| reason)
 }
 
 /// The pacing thread: it makes the link, runs it until asked to stop, then
@@ -184,7 +221,7 @@ fn pacing_thread(
 ) {
     let made = native("pacing thread run loop", CFRunLoop::current)
         .and_then(|r| r.ok_or_else(|| "no run loop for the pacing thread".to_string()))
-        .and_then(|run_loop| Ok((run_loop, schedule(layer.native(), &shared, rate)?)));
+        .and_then(|run_loop| Ok((run_loop, schedule_paced(layer.native(), &shared, rate)?)));
     let (link, delegate) = match made {
         Ok((run_loop, (link, delegate))) => {
             let report = Started {

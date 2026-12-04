@@ -41,6 +41,7 @@ pub(super) enum PacingSeed {
 /// each callback, which records whether it was still alive.
 #[derive(Default)]
 pub(super) struct Hold {
+    /// The held drawable, and whether the test opened the hold.
     state: std::sync::Mutex<(Option<usize>, bool)>,
     changed: std::sync::Condvar,
     watch: std::sync::Mutex<(Option<ffi::WatchDrawable>, Option<bool>)>,
@@ -82,17 +83,167 @@ impl Hold {
             }
         }
     }
-    pub(super) fn held(&self) -> usize {
+    /// The drawable of the callback the seed holds, waited for at most
+    /// `within`; none when no callback came.
+    pub(super) fn held(&self, within: Duration) -> Option<usize> {
+        let limit = Instant::now().checked_add(within);
         let mut state = self.state.lock().unwrap();
         while state.0.is_none() {
-            state = self.changed.wait(state).unwrap();
+            let left = match limit {
+                Some(limit) => limit.saturating_duration_since(Instant::now()),
+                None => Duration::MAX,
+            };
+            if left.is_zero() {
+                return None;
+            }
+            state = self.changed.wait_timeout(state, left).unwrap().0;
         }
-        state.0.unwrap()
+        state.0
     }
     pub(super) fn open(&self) {
         self.state.lock().unwrap().1 = true;
         self.changed.notify_all();
     }
+}
+
+/// How long a check waits for a link's first callback.
+pub(super) const FIRST_UPDATE: Duration = Duration::from_secs(5);
+
+/// The drawable of the first callback the seed holds. A link that delivers
+/// none within five seconds is a failure where the process is in a window
+/// server session; in no session it is none, with the reason printed, and
+/// the check that asked does not run. A session that cannot be read is a
+/// failure.
+pub(super) fn first_update(shared: &pacing::Shared) -> Result<Option<usize>, String> {
+    judged(shared.hold.held(FIRST_UPDATE), session()?)
+}
+
+fn judged(held: Option<usize>, session: bool) -> Result<Option<usize>, String> {
+    match (held, session) {
+        (Some(drawable), _) => Ok(Some(drawable)),
+        (None, true) => Err(format!(
+            "the display link delivered no update in {FIRST_UPDATE:?} in a window server session; fix: run where a display link runs"
+        )),
+        (None, false) => {
+            eprintln!("NOT RUN here: {NO_SESSION}");
+            Ok(None)
+        }
+    }
+}
+
+const NO_SESSION: &str = "no window server session, and the display link delivers no update";
+
+/// Whether this process is in a window server session: in the Simulator
+/// always, on a Mac as its session says.
+fn session() -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    return Session::now().map(|session| session.present);
+    #[cfg(not(target_os = "macos"))]
+    Ok(true)
+}
+
+/// Why a check on a real display link does not run here, or none where it
+/// does: the link's class is absent, or the process is in no window server
+/// session, where a link delivers no update. A session that cannot be read is
+/// a failure, not an absence.
+fn unqualified(class: bool, session: Result<bool, String>) -> Result<Option<&'static str>, String> {
+    match (class, session) {
+        (false, _) => Ok(Some(pacing::LINK_ABSENT)),
+        (true, Ok(true)) => Ok(None),
+        (true, Ok(false)) => Ok(Some(NO_SESSION)),
+        (true, Err(why)) => Err(format!(
+            "the window server session could not be read ({why}); fix: run the check from a login session"
+        )),
+    }
+}
+
+/// Whether a check on a real display link runs here, with the reason printed
+/// where it does not. Every such check asks first, a seeded wrong form as the
+/// right one, so a place that does not qualify is a stated skip in both.
+pub(super) fn runs_here() -> bool {
+    match unqualified(pacing::link_class_available(), session()).unwrap() {
+        None => true,
+        Some(why) => {
+            eprintln!("NOT RUN here: {why}");
+            false
+        }
+    }
+}
+
+type Qualifies = fn(bool, Result<bool, String>) -> Result<Option<&'static str>, String>;
+
+/// A place qualifies with the class and a session, is a stated skip without
+/// either, and fails where its session cannot be read.
+fn a_place_is_qualified_skipped_or_failed(judge: Qualifies) -> Result<(), String> {
+    let stated =
+        |skip: Result<Option<&str>, String>| matches!(skip, Ok(Some(why)) if !why.is_empty());
+    if judge(true, Ok(true)) != Ok(None) {
+        return Err("a place with the class and a session does not qualify".into());
+    }
+    if !stated(judge(false, Ok(true))) || !stated(judge(true, Ok(false))) {
+        return Err("a place without the class or a session is no stated skip".into());
+    }
+    match judge(true, Err("seeded".into())) {
+        Err(why) if why.contains("could not be read") && why.contains("fix:") => Ok(()),
+        other => Err(format!("a session that could not be read is {other:?}")),
+    }
+}
+
+#[test]
+fn a_place_with_no_display_link_is_a_stated_skip() {
+    a_place_is_qualified_skipped_or_failed(unqualified).unwrap();
+}
+
+/// The wrong judge: one that takes a session it could not read for none.
+#[test]
+fn seeded_an_unread_session_taken_as_absent_is_refused() {
+    let seeded: Qualifies = |class, session| unqualified(class, Ok(session.unwrap_or(false)));
+    let refusal = a_place_is_qualified_skipped_or_failed(seeded).unwrap_err();
+    assert!(
+        refusal.contains("could not be read is Ok(Some("),
+        "{refusal}"
+    );
+}
+
+/// A check that needs a link's first callback ends where none is delivered:
+/// its wait has a deadline, and what it found is a failure in a session and
+/// no run outside one.
+#[test]
+fn a_check_ends_where_the_link_delivers_no_update() {
+    let shared = pacing::Shared::default();
+    let began = Instant::now();
+    assert_eq!(shared.hold.held(Duration::from_millis(40)), None);
+    assert!(
+        began.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(judged(Some(7), true), Ok(Some(7)));
+    assert_eq!(judged(None, false), Ok(None));
+    let refused = judged(None, true).unwrap_err();
+    assert!(
+        refused.contains("no update") && refused.contains("fix:"),
+        "{refused}"
+    );
+}
+
+/// The wrong wait: one with no deadline, which a link that delivers nothing
+/// leaves waiting until the test stands in for the callback.
+#[test]
+fn seeded_a_wait_for_the_first_update_with_no_deadline_does_not_end() {
+    let shared = std::sync::Arc::new(pacing::Shared::default());
+    let (waits, ended) = (shared.clone(), std::sync::mpsc::channel());
+    let waiter = std::thread::spawn(move || {
+        let _ = ended.0.send(waits.hold.held(Duration::MAX));
+    });
+    assert!(
+        ended.1.recv_timeout(Duration::from_millis(300)).is_err(),
+        "a wait with no deadline ended with no callback"
+    );
+    shared.hold.state.lock().unwrap().0 = Some(7);
+    shared.hold.changed.notify_all();
+    assert_eq!(ended.1.recv_timeout(Duration::from_secs(5)), Ok(Some(7)));
+    waiter.join().unwrap();
 }
 
 impl PacingSeed {
@@ -389,7 +540,9 @@ fn a_callback_begun_before_a_resize_away_and_back_is_retired() {
         return;
     };
     let shared = d.pacer(SURFACE).unwrap().shared.clone();
-    let held = shared.hold.held();
+    let Some(held) = first_update(&shared).unwrap() else {
+        return;
+    };
     d.resize_metal_layer(SURFACE, 16, 16).unwrap();
     d.resize_metal_layer(SURFACE, 32, 32).unwrap();
     shared.hold.open();
@@ -453,7 +606,7 @@ fn a_job_sent_between_runs_of_the_pacing_loop_is_taken_at_once() {
         return;
     };
     let shared = d.pacer(SURFACE).unwrap().shared.clone();
-    shared.hold.held();
+    assert!(shared.hold.held(FIRST_UPDATE).is_some());
     d.pacer(SURFACE).unwrap().link.resume().unwrap();
     shared.hold.open();
     let begun = Instant::now();
@@ -465,4 +618,52 @@ fn a_job_sent_between_runs_of_the_pacing_loop_is_taken_at_once() {
         "the resume was not taken within {:?}",
         begun.elapsed()
     );
+}
+
+/// A device dropped while its link has not let go leaves the layer claimed:
+/// another device's attach is refused, naming the retry, and a retry takes the
+/// layer once the link has let go. A check that attaches one layer to a
+/// device after another retries so.
+#[test]
+fn a_layer_is_attached_again_once_its_dropped_devices_link_lets_go() {
+    if !pacing::link_class_available() {
+        return;
+    }
+    let layer = CAMetalLayer::new();
+    let config = MetalSurfaceConfig {
+        width: 32,
+        height: 32,
+        format: Format::Bgra8Unorm,
+        allows_next_drawable_timeout: true,
+    };
+    let mut d = MetalDevice::new(Capabilities::default()).unwrap();
+    d.pacing_seed = PacingSeed::HoldUpdate;
+    d.attach_metal_layer(SURFACE, layer.clone(), config)
+        .unwrap();
+    d.pace_metal_layer(SURFACE, Some(60.0)).unwrap();
+    // The link's first update is held in its callback, so its stop cannot finish.
+    let shared = d.pacer(SURFACE).unwrap().shared.clone();
+    if first_update(&shared).unwrap().is_none() {
+        return;
+    }
+    drop(d);
+    let mut next = MetalDevice::new(Capabilities::default()).unwrap();
+    let refused = next
+        .attach_metal_layer(SURFACE, layer.clone(), config)
+        .unwrap_err();
+    assert!(
+        refused.contains("has not let go") && refused.contains("retry after the link stops"),
+        "{refused}"
+    );
+    shared.hold.open();
+    let limit = Instant::now() + Duration::from_secs(5);
+    loop {
+        match next.attach_metal_layer(SURFACE, layer.clone(), config) {
+            Err(held) if held.contains("has not let go") && Instant::now() < limit => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            attached => break attached.unwrap(),
+        }
+    }
+    presents_through_next_drawable(&mut next);
 }

@@ -232,7 +232,7 @@ fn a_link_without_updates_releases_its_claim_on_detach_loss_and_drop() {
             .clone();
         let probe = d.pacing_probe(SURFACE).unwrap();
         let shared = d.pacer(SURFACE).unwrap().shared.clone();
-        shared.hold.held();
+        assert!(shared.hold.held(pacing_tests::FIRST_UPDATE).is_some());
         assert!(!shared.updated());
         shared.hold.open();
         drop(shared);

@@ -5,7 +5,9 @@
 mod archive;
 mod feedback;
 mod ffi;
+mod frames;
 mod host;
+pub use frames::{MetalBinding, MetalFrameExecutor, MetalInterrupt};
 pub use host::HostLayer;
 #[cfg(debug_assertions)]
 mod memory;
@@ -153,6 +155,15 @@ pub struct MetalDevice {
     /// The submission being encoded, which a presented handler records.
     submitting: SubmissionId,
     feedback: feedback::Feedback,
+    /// The frame executor's interrupt, whose wake a completed command buffer
+    /// with a reply for a poll tells of it.
+    frames: Option<std::sync::Arc<ffi::Interrupt>>,
+    /// The serial of the newest command buffer committed with no handler of
+    /// that interrupt's.
+    unannounced: u64,
+    /// When this device was last polled, on the display's clock, since a frame
+    /// executor had its completions announced; zero before such a poll.
+    polled: u64,
     serial: u64,
     flight: VecDeque<InFlight>,
     // Drop all command buffers before posting the retains of detached layers to main.
@@ -274,6 +285,9 @@ impl MetalDevice {
                 conversion: None,
                 submitting: SubmissionId(0),
                 feedback: Default::default(),
+                frames: None,
+                unannounced: 0,
+                polled: 0,
                 serial: 0,
                 flight: VecDeque::new(),
                 detached_layers: VecDeque::new(),
@@ -786,6 +800,15 @@ impl MetalDevice {
                 .map_err(fail)?;
             cmd.encodeSignalEvent_value(ProtocolObject::from_ref(&*self.event), serial);
             self.count.events_signaled(1);
+            match self.frames.clone() {
+                Some(frames) => {
+                    let (reads, generation) = (!transfers.reads.is_empty(), self.generation());
+                    ffi::on_completed(&cmd, move |status| {
+                        frames::completed(&frames, generation, reads, status)
+                    });
+                }
+                None => self.unannounced = serial,
+            }
             cmd.commit();
             ticket = transfers.ticket.take();
             self.count.command_buffers_committed(1);
@@ -1005,6 +1028,9 @@ impl Device for MetalDevice {
         }
     }
     fn poll(&mut self) -> Vec<Reply> {
+        if self.frames.is_some() {
+            self.polled = feedback::now();
+        }
         let mut inspection = None;
         if let Err(reason) = ffi::native("poll", || self.reap(&mut inspection)).and_then(|r| r) {
             self.fault(inspection.unwrap_or(SubmissionId(0)), reason);

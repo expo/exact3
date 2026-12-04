@@ -4,7 +4,7 @@
 test-only crate, depended on by nothing, that reads `game/` sources and runs the game
 workspace's fixtures under that workspace's lock (into `game/target` and a temporary
 directory). It takes no game crate as a dependency and writes nothing else under `game/`.
-`device` holds plain commands, the codec, validation, the surface lifecycle and the interface a frame thread drives an executor's clock through (`FrameExecutor`, `gpu/device/src/pacing.rs`).
+`device` holds plain commands, the codec, validation, the surface lifecycle and the interface a frame thread drives an executor's clock through (`FrameExecutor`, `gpu/device/src/pacing.rs`), which `metal` implements.
 `wgpu` executes those commands on wgpu; presentation uses attached browser canvases or native offscreen textures.
 The design is LLP 1183 D0 to D2. LLP 1177.010 governs fresh code.
 
@@ -23,3 +23,4 @@ Keep mutations as seeded tests through the same acceptance checks.
 Validation reads zero entries for an empty frame and one for one buffer write.
 A run of draws in a pass reads its bound state's entries once; `validate_whole` and `validate_native_whole` check every draw, and tests hold each frame to them. That comparison cannot see two checks of one command exchanged: `device/tests/order.rs` holds each order by the refusal's whole text.
 The upload belt allocates no chunk after warmup for completed steady 64 KiB frames.
+What the Metal frame source decides is `metal/src/frames/machine.rs`, a pure machine: change a rule there with its walk and model (`metal/src/frames/machine/tests/`, `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-metal --lib frames::machine`), and keep `metal/src/frames.rs` to telling events and carrying out decisions. The frame thread is its pacing thread (LLP 1187 D7): the link is in that thread's own run loop, so add no thread and no lock there.

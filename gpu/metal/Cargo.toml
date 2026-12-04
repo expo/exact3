@@ -21,7 +21,7 @@ objc2-metal = { version = "0.3.2", default-features = false, features = [
     "MTLBinaryArchive", "MTLLibrary", "MTLEvent", "MTLPixelFormat", "MTLTypes", "MTLArgument",
 ] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CABase", "CALayer", "CATransaction", "CAMetalLayer", "CAMetalDisplayLink", "CAFrameRateRange", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal"] }
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFCGTypes", "CFRunLoop", "CFDate", "block2"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFCGTypes", "CFRunLoop", "CFDate", "CFString", "block2"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGColorSpace"] }
 dispatch2 = "0.3.1"
 block2 = "0.6.2"
