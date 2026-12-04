@@ -1,6 +1,5 @@
 //! Session storage shared by the selected UIKit entries and image companion.
 use super::*;
-use exact_engine_interim::{Answering, Calling};
 
 #[path = "captured_drive.rs"]
 mod drive;
@@ -20,14 +19,14 @@ pub struct Session<E: Engine> {
     turns: TurnRetention,
 }
 
-impl<S: Answering> Session<Calling<S>> {
-    pub fn prepared<const OPEN: bool>(engine: Calling<S>) -> Result<Self, String> {
+impl<E: Engine> Session<E> {
+    pub fn prepared<const OPEN: bool>(engine: E) -> Result<Self, String> {
         Self::prepare(engine, OPEN)
     }
 
     #[doc(hidden)]
-    pub fn prepare(engine: Calling<S>, open: bool) -> Result<Self, String> {
-        let mut engine: SessionLoader<Calling<S>> =
+    pub fn prepare(engine: E, open: bool) -> Result<Self, String> {
+        let mut engine: SessionLoader<E> =
             Loaded::with_turn_count(engine, Faults::default(), BODY_CEILING, |engine| {
                 engine.next_turn_index() as usize
             });
@@ -321,7 +320,18 @@ macro_rules! core_entries {
 #[cfg(exact_native)]
 pub use native::native_input;
 
+#[cfg(not(exact_core_product))]
 impl<S: exact_engine_interim::Answering> Session<exact_engine_interim::Calling<S>> {
+    #[doc(hidden)]
+    pub fn field_edit_queued(&self, target: Target) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(|loaded| loaded.engine.field_edit_queued(target))
+    }
+}
+
+#[cfg(exact_core_product)]
+impl Session<crate::CoreEngine> {
     #[doc(hidden)]
     pub fn field_edit_queued(&self, target: Target) -> bool {
         self.engine

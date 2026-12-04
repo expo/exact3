@@ -34,7 +34,9 @@ mod refusal;
 pub use refusal::ActionRefusal;
 mod routing;
 pub use routing::checked as session_routes;
-#[cfg(exact_native)]
+#[cfg(not(exact_core_no_std))]
+mod sites;
+#[cfg(not(exact_core_no_std))]
 mod submit;
 
 use alloc::collections::VecDeque;
@@ -83,7 +85,7 @@ struct QueuedInput {
     arrival_ms: Option<f64>,
     event: Event,
     secure: bool,
-    #[cfg(exact_native)]
+    #[cfg(not(exact_core_no_std))]
     captured: bool,
 }
 
@@ -117,8 +119,10 @@ pub struct CoreEngine<
     closed: Option<LayoutRetirement>,
     url: String,
     queue: VecDeque<QueuedInput>,
-    #[cfg(exact_native)]
+    #[cfg(not(exact_core_no_std))]
     receiver: submit::Receiver,
+    #[cfg(not(exact_core_no_std))]
+    development_sites: Option<sites::DevelopmentSites>,
     /// The turns kept, oldest first; `forgotten` turns before them are dropped.
     turns: Vec<Turn>,
     forgotten: u64,
@@ -345,7 +349,7 @@ fn layout_refusal(key: LayoutRefusalKey) -> Refusal {
 
 impl CoreEngine {
     /// A delivered plan gets its evaluator and launch roots from the dynamic reader.
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(all(not(exact_core_no_std), not(exact_core_product)))]
     pub fn new(plan: impl IntoPlan, id: u64, host: HostInputs) -> Result<Self, String> {
         let links = exact_core_link::dynamic(host.column);
         Self::selected(plan, id, host, links)
@@ -433,8 +437,10 @@ where
             .ok_or("use a representable viewport and body font")?;
         Ok(Self {
             plan: shared.clone(),
-            #[cfg(exact_native)]
+            #[cfg(not(exact_core_no_std))]
             receiver: submit::Receiver::new(epoch.clone()),
+            #[cfg(not(exact_core_no_std))]
+            development_sites: None,
             reply_epoch: (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch),
             viewport_points: (DATA && used.contains_key("resource.exactViewport"))
                 .then_some([host.viewport.width, host.viewport.height]),
@@ -519,7 +525,7 @@ where
             arrival_ms,
             event,
             secure,
-            #[cfg(exact_native)]
+            #[cfg(not(exact_core_no_std))]
             captured: _captured,
         });
         Verdict::Queued
@@ -550,6 +556,66 @@ where
             refusal::Reason::Action(action) => Some(action),
             refusal::Reason::Named(_) => None,
         }
+    }
+
+    /// Install the delivered plan's development site table; release products omit this call.
+    #[cfg(not(exact_core_no_std))]
+    pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let table = sites::DevelopmentSites::read(bytes, &self.plan.encode())?;
+        self.development_sites = Some(table);
+        Ok(())
+    }
+
+    /// Visit each live node's `(slot, host_id, test_id)` when the session or epoch moved past
+    /// `since`, returning the new `(session_id, epoch)`.
+    #[cfg(not(exact_core_no_std))]
+    pub fn test_identifiers(
+        &self,
+        since: Option<(u64, u64)>,
+        mut f: impl FnMut(u32, u32, &str),
+    ) -> Option<(u64, u64)> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        let state = (self.scene.session(), reader.epoch());
+        if since == Some(state) {
+            return None;
+        }
+        session.for_each_test_identifier(|id, name| {
+            if let Some(number) = reader.number(id) {
+                f(id.slot, number, name);
+            }
+        });
+        Some(state)
+    }
+
+    /// Whether a text edit for this displayed field target is waiting in the input queue.
+    #[cfg(not(exact_core_no_std))]
+    pub fn field_edit_queued(&self, target: Target) -> bool {
+        let live_matches = || {
+            self.session.as_ref().is_none_or(|session| {
+                self.numbers
+                    .resolve(&session.reader(), target.node)
+                    .is_none_or(|id| id.generation == target.generation)
+            })
+        };
+        self.queue.iter().any(|item| match &item.event {
+            Event::Shown {
+                generation, input, ..
+            } => matches!(
+                input.as_ref(),
+                Event::Text { node, .. } if *node == target.node && *generation == target.generation
+            ),
+            Event::Text { node, .. } => *node == target.node && live_matches(),
+            Event::Observed { record, .. } => {
+                record.node == target.node
+                    && record.node_generation == target.generation
+                    && matches!(
+                        exact_scene::Observed::of(record.kind),
+                        Some(exact_scene::Observed::Value | exact_scene::Observed::Composition)
+                    )
+            }
+            _ => false,
+        })
     }
 
     /// The index the next recorded turn takes.
@@ -598,9 +664,14 @@ where
     }
 
     fn post(&mut self, event: Event) -> Verdict {
-        #[cfg(exact_native)]
-        if self.receiver.captured && matches!(&event, Event::Shown { .. } | Event::Native { .. }) {
-            return Verdict::WrongSession;
+        #[cfg(not(exact_core_no_std))]
+        {
+            let is_shown = matches!(&event, Event::Shown { .. });
+            #[cfg(exact_native)]
+            let is_shown = is_shown || matches!(&event, Event::Native { .. });
+            if self.receiver.captured && is_shown {
+                return Verdict::WrongSession;
+            }
         }
         #[cfg(exact_native)]
         if self.sites.submit {
@@ -622,12 +693,12 @@ where
         let Some(queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };
-        #[cfg(exact_native)]
+        #[cfg(not(exact_core_no_std))]
         let mut event = match self.admit_shown_input(queued.event, queued.captured) {
             Ok(event) => event,
             Err(verdict) => return verdict,
         };
-        #[cfg(not(exact_native))]
+        #[cfg(exact_core_no_std)]
         let mut event = queued.event;
         if self.session.is_none() && matches!(event, Event::Clock { .. }) {
             return Verdict::Ended;
@@ -683,8 +754,33 @@ where
                 .transpose()
                 .map(Answered::Node),
             Question::Text { node } => self.texts(node).map(Answered::Texts),
+            #[cfg(not(exact_core_no_std))]
+            Question::Sources => Ok(Answered::Texts(
+                self.development_sites
+                    .as_ref()
+                    .map_or_else(Vec::new, sites::DevelopmentSites::sources),
+            )),
+            #[cfg(exact_core_no_std)]
             Question::Sources => Ok(Answered::Texts(Vec::new())),
-            Question::Site { .. } | Question::SetToken { .. } => Err(Verdict::AppRefused),
+            #[cfg(not(exact_core_no_std))]
+            Question::Site { node } => {
+                let id = self
+                    .numbers
+                    .resolve(&session.reader(), node)
+                    .ok_or(Verdict::AppRefused)?;
+                let (_, site) = self
+                    .sites
+                    .site(session.core(), id)
+                    .ok_or(Verdict::AppRefused)?;
+                self.development_sites
+                    .as_mut()
+                    .and_then(|sites| sites.node_site(site.declaration))
+                    .map(Answered::Site)
+                    .ok_or(Verdict::AppRefused)
+            }
+            #[cfg(exact_core_no_std)]
+            Question::Site { .. } => Err(Verdict::AppRefused),
+            Question::SetToken { .. } => Err(Verdict::AppRefused),
         }
     }
 

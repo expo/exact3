@@ -18,10 +18,12 @@ captured-carrier = []
 [dependencies]
 exact-apple-session = { path = "..", features = ["captured-archive"] }
 exact-engine-api = { path = "../../engine/api" }
-exact-engine-interim = { path = "../../engine/interim" }
 exact-loader = { path = "../../loader" }
 exact-scene = { path = "../../scene" }
 serde_json = "1"
+
+[target.'cfg(not(exact_core_product))'.dependencies]
+exact-engine-interim = { path = "../../engine/interim" }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
@@ -34,4 +36,4 @@ libc = "0.2"
 name = "scroll_window_cost"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_apple_canvas)', 'cfg(exact_app_calls)', 'cfg(exact_canvas_seek)', 'cfg(exact_canvas_field_events)', 'cfg(feature, values("shown-archive"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_product)', 'cfg(exact_native)', 'cfg(exact_apple_canvas)', 'cfg(exact_app_calls)', 'cfg(exact_canvas_seek)', 'cfg(exact_canvas_field_events)', 'cfg(feature, values("shown-archive"))'] }

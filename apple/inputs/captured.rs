@@ -1,37 +1,42 @@
 //! Direct UIKit publications borrow a construction token from their selected engine.
 use exact_apple_session::captured_session::{read, Session};
-#[cfg(not(exact_apple_canvas))]
+#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 use exact_apple_session::links::Registry;
 use exact_apple_session::SessionLoader;
 #[cfg(not(exact_apple_canvas))]
 use exact_apple_session::{Measure, PlatformMeasure, PlatformStyledMeasure, StyledMeasure};
 use exact_engine_api::*;
-#[cfg(not(exact_apple_canvas))]
+#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 use exact_engine_interim::SelectedLinks;
+#[cfg(not(exact_core_product))]
 use exact_engine_interim::{Answering, Calling};
 use exact_loader::Exchange;
 use exact_scene::Target;
 use serde_json::json;
 use std::{ffi::c_void, ptr, slice};
 
-#[cfg(not(exact_app_calls))]
+#[cfg(all(not(exact_core_product), not(exact_app_calls)))]
 pub type SelectedSource<const CLOCK: bool, const SHOWN: bool> =
     exact_engine_interim::CapturedInputs<CLOCK, SHOWN>;
-#[cfg(exact_app_calls)]
+#[cfg(all(not(exact_core_product), exact_app_calls))]
 pub type SelectedSource<const CLOCK: bool, const SHOWN: bool> =
     exact_engine_interim::CapturedAppSources<CLOCK, SHOWN>;
+#[cfg(not(exact_core_product))]
 pub type Selected<const CLOCK: bool, const SHOWN: bool> = Calling<SelectedSource<CLOCK, SHOWN>>;
+#[cfg(exact_core_product)]
+pub type Selected<const CLOCK: bool, const SHOWN: bool> = exact_apple_session::CoreEngine;
 pub type Now = unsafe extern "C" fn() -> f64;
 
+#[cfg(not(exact_core_product))]
 type Source = SelectedSource<{ !cfg!(feature = "shown-archive") }, true>;
-#[cfg(not(exact_apple_canvas))]
+#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 pub type ArchiveRegistry = Registry<Source>;
-#[cfg(exact_apple_canvas)]
+#[cfg(all(exact_apple_canvas, not(exact_core_product)))]
 pub type ArchiveRegistry = exact_apple_session::links::FixedRegistry;
 
 /// # Safety
 /// Transfer the returned registry once to the captured constructor.
-#[cfg(not(exact_apple_canvas))]
+#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_links_create() -> *mut c_void {
     ArchiveRegistry::core().into_raw()
@@ -39,7 +44,7 @@ pub unsafe extern "C" fn exact_links_create() -> *mut c_void {
 
 /// # Safety
 /// Transfer the returned registry once to the session constructor and open its URL.
-#[cfg(not(exact_apple_canvas))]
+#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_links_create_deferred() -> *mut c_void {
     let mut links = ArchiveRegistry::core();
@@ -49,7 +54,7 @@ pub unsafe extern "C" fn exact_links_create_deferred() -> *mut c_void {
 
 /// # Safety
 /// Selection belongs to this captured archive and is live and exclusive.
-#[cfg(not(exact_apple_canvas))]
+#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_links_lists(raw: *mut c_void) {
     (*raw.cast::<ArchiveRegistry>()).select_lists();
@@ -57,21 +62,21 @@ pub unsafe extern "C" fn exact_links_lists(raw: *mut c_void) {
 
 /// # Safety
 /// Selection belongs to this captured archive and is live and exclusive.
-#[cfg(not(exact_apple_canvas))]
+#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_links_list_seek(raw: *mut c_void) {
     (*raw.cast::<ArchiveRegistry>()).select_seek();
 }
 
 #[cfg(not(exact_apple_canvas))]
-fn create<S: Answering>(engine: Result<Calling<S>, String>, open: bool) -> *mut c_void {
+fn create<E: Engine>(engine: Result<E, String>, open: bool) -> *mut c_void {
     let session = engine
         .and_then(|engine| Session::prepare(engine, open))
         .unwrap_or_else(Session::failed);
     Box::into_raw(Box::new(session)).cast()
 }
 
-#[cfg(not(exact_apple_canvas))]
+#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 unsafe fn engine_from_plan<S: Answering, E>(
     (bytes, len): (*const u8, usize),
     links: *mut c_void,
@@ -87,7 +92,7 @@ unsafe fn engine_from_plan<S: Answering, E>(
 
 /// # Safety
 /// Plan bytes and callback are live. Links transfers exactly once.
-#[cfg(not(exact_apple_canvas))]
+#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 pub unsafe fn unstyled_engine<S: Answering, const SCROLL: bool>(
     plan: (*const u8, usize),
     id: u64,
@@ -109,7 +114,7 @@ pub unsafe fn unstyled_engine<S: Answering, const SCROLL: bool>(
 
 /// # Safety
 /// Plan bytes and callback are live. Links transfers exactly once.
-#[cfg(not(exact_apple_canvas))]
+#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 pub unsafe fn styled_engine<S: Answering, const SCROLL: bool>(
     plan: (*const u8, usize),
     id: u64,
@@ -126,6 +131,47 @@ pub unsafe fn styled_engine<S: Answering, const SCROLL: bool>(
             links,
         )
     })
+}
+
+/// # Safety
+/// Plan bytes and callback are live.
+#[cfg(exact_core_product)]
+unsafe fn core_unstyled_engine(
+    (bytes, len): (*const u8, usize),
+    id: u64,
+    viewport: Viewport,
+    measure: Option<Measure>,
+) -> Result<exact_apple_session::CoreEngine, String> {
+    if bytes.is_null() || len == 0 {
+        return Err("empty plan; embed a compiled plan".into());
+    }
+    let measure = measure.ok_or("missing text measurer; supply the platform callback")?;
+    exact_apple_session::core_engine(
+        slice::from_raw_parts(bytes, len),
+        id,
+        Box::new(PlatformMeasure(measure)),
+        viewport,
+    )
+}
+
+/// # Safety
+/// Plan bytes and callback are live.
+#[cfg(exact_core_product)]
+unsafe fn core_styled_engine(
+    (bytes, len): (*const u8, usize),
+    id: u64,
+    viewport: Viewport,
+    measure: StyledMeasure,
+) -> Result<exact_apple_session::CoreEngine, String> {
+    if bytes.is_null() || len == 0 {
+        return Err("empty plan; embed a compiled plan".into());
+    }
+    exact_apple_session::core_styled_engine(
+        slice::from_raw_parts(bytes, len),
+        id,
+        Box::new(PlatformStyledMeasure(measure)),
+        viewport,
+    )
 }
 
 pub fn capture_shown<E: ShownInputs>(session: &mut Session<E>) -> *mut ShownIdentity {
@@ -189,18 +235,18 @@ pub fn deadline<E: Deadlines>(
     Box::into_raw(Box::new(arm))
 }
 
-pub fn run_captured<S: Answering>(
-    session: &mut Session<Calling<S>>,
-    run: impl FnOnce(&mut SessionLoader<Calling<S>>) -> Verdict,
+pub fn run_captured<E: Engine>(
+    session: &mut Session<E>,
+    run: impl FnOnce(&mut SessionLoader<E>) -> Verdict,
 ) -> Result<(Verdict, bool), String> {
     let settle = session.settler();
     Ok(run_recorded(session.engine()?, settle, run))
 }
 
-pub fn run_recorded<S: Answering>(
-    loaded: &mut SessionLoader<Calling<S>>,
-    settle: impl FnOnce(&mut SessionLoader<Calling<S>>),
-    run: impl FnOnce(&mut SessionLoader<Calling<S>>) -> Verdict,
+pub fn run_recorded<E: Engine>(
+    loaded: &mut SessionLoader<E>,
+    settle: impl FnOnce(&mut SessionLoader<E>),
+    run: impl FnOnce(&mut SessionLoader<E>) -> Verdict,
 ) -> (Verdict, bool) {
     let before = loaded.engine.next_turn_index();
     let verdict = run(loaded);
@@ -212,10 +258,7 @@ pub fn run_recorded<S: Answering>(
 }
 
 /// Handle one queued clock or shown input at a time, leaving settlement to the session.
-pub fn drain<S: Answering>(
-    session: &mut Session<Calling<S>>,
-    ran: &mut bool,
-) -> Result<(), String> {
+pub fn drain<E: Engine>(session: &mut Session<E>, ran: &mut bool) -> Result<(), String> {
     loop {
         let (verdict, recorded) = run_captured(session, Engine::run)?;
         *ran |= recorded;
@@ -231,15 +274,12 @@ pub fn drain<S: Answering>(
     }
 }
 
-pub fn run_wake<S: Answering>(
-    session: &mut Session<Calling<S>>,
+pub fn run_wake<E: Engine + Deadlines>(
+    session: &mut Session<E>,
     arm: ArmedDeadline,
     now: f64,
     ran: &mut bool,
-) -> bool
-where
-    Calling<S>: Deadlines,
-{
+) -> bool {
     let result = (|| {
         let verdict = session.engine()?.engine.post_deadline(arm, now);
         let verdict = if verdict == Verdict::Queued {
@@ -303,7 +343,7 @@ pub unsafe extern "C" fn exact_shown_identity_same(
     *first == *second
 }
 
-#[cfg(exact_native)]
+#[cfg(all(exact_native, not(exact_core_product)))]
 pub fn live_alert_target<S: Answering>(engine: &Calling<S>, target: Target) -> bool {
     engine
         .image_read(|kernel, _, _| {
@@ -314,7 +354,7 @@ pub fn live_alert_target<S: Answering>(engine: &Calling<S>, target: Target) -> b
         .unwrap_or(false)
 }
 
-#[cfg(not(exact_apple_canvas))]
+#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 macro_rules! constructors {
     ($prefix:literal, $($name:ident: $suffix:literal, $factory:ident, $measure:ty, $scroll:literal $(, $select:path)?);+ $(;)?) => {
         $(
@@ -342,9 +382,34 @@ macro_rules! constructors {
     };
 }
 
+#[cfg(exact_core_product)]
+macro_rules! core_constructors {
+    ($prefix:literal, $($name:ident: $suffix:literal, $factory:ident, $measure:ty);+ $(;)?) => {
+        $(
+            /// # Safety
+            /// Nonempty plan bytes must be readable for `len` bytes during this call, and a supplied
+            /// measurement callback must remain callable on the session thread until the session is freed.
+            #[export_name = concat!($prefix, $suffix)]
+            pub unsafe extern "C" fn $name(
+                bytes: *const u8,
+                len: usize,
+                id: u64,
+                width: f32,
+                height: f32,
+                font: f32,
+                measure: $measure,
+                links: *mut c_void,
+            ) -> *mut c_void {
+                let open = links.is_null();
+                create($factory((bytes, len), id, Viewport { width, height, font }, measure), open)
+            }
+        )+
+    };
+}
+
 macro_rules! shown_entries {
     ($prefix:literal, $e:ty) => {
-        #[cfg(exact_native)]
+        #[cfg(all(exact_native, not(exact_core_product)))]
         #[export_name = concat!($prefix, "alert_target")]
         unsafe extern "C" fn alert_target(raw: *mut c_void, target: *const Target) -> bool {
             (&mut *raw.cast::<Session<$e>>()).engine().is_ok_and(|e| live_alert_target(&e.engine, *target))
@@ -508,20 +573,28 @@ macro_rules! host {
     ($module:ident, $prefix:literal, $clock:literal, $shown:literal; $($extra:ident $(($flag:literal))?),*) => {
         pub mod $module {
             use super::*;
+            #[cfg(not(exact_core_product))]
             pub type Source = SelectedSource<$clock, $shown>;
-            pub type E = Calling<Source>;
+            pub type E = Selected<$clock, $shown>;
             exact_apple_session::core_entries!($prefix, E);
             host_entries!($prefix, E);
             exact_apple_session::drive_entries!($prefix, E);
-            #[cfg(exact_native)]
+            #[cfg(all(exact_native, not(exact_core_product)))]
             exact_apple_session::viewport_entries!($prefix, E);
             $(enable!($extra, $prefix $(, $flag)?);)*
-            #[cfg(not(exact_apple_canvas))]
+            #[cfg(not(any(exact_apple_canvas, exact_core_product)))]
             constructors!($prefix,
                 plain: "create", unstyled_engine, Option<Measure>, false;
                 styled: "create_styled", styled_engine, StyledMeasure, false;
                 plain_scroll: "create_inputs", unstyled_engine, Option<Measure>, true;
                 styled_scroll: "create_styled_inputs", styled_engine, StyledMeasure, true;
+            );
+            #[cfg(exact_core_product)]
+            core_constructors!($prefix,
+                plain: "create", core_unstyled_engine, Option<Measure>;
+                styled: "create_styled", core_styled_engine, StyledMeasure;
+                plain_scroll: "create_inputs", core_unstyled_engine, Option<Measure>;
+                styled_scroll: "create_styled_inputs", core_styled_engine, StyledMeasure;
             );
         }
     }
@@ -530,9 +603,9 @@ macro_rules! host {
 macro_rules! enable {
     (shown, $prefix:literal) => {
         shown_entries!($prefix, E);
-        #[cfg(exact_native)]
+        #[cfg(all(exact_native, not(exact_core_product)))]
         exact_apple_session::native_entries!($prefix, E);
-        #[cfg(exact_native)]
+        #[cfg(all(exact_native, not(exact_core_product)))]
         exact_apple_session::native_input_installers!(
             $prefix,
             Session<E>,
@@ -582,14 +655,14 @@ unsafe extern "C" fn exact_clock_shown_submit(
     )
 }
 
-#[cfg(exact_native)]
+#[cfg(all(exact_native, not(exact_core_product)))]
 exact_apple_session::native_input_installers!(
     "exact_clock_shown_",
     FieldSession,
     install_field_submit,
 );
 
-#[cfg(exact_native)]
+#[cfg(all(exact_native, not(exact_core_product)))]
 pub fn deliver_dialog_commands(
     commands: Vec<DialogCommand>,
     context: *mut c_void,
@@ -615,13 +688,13 @@ pub fn deliver_dialog_commands(
     Ok(())
 }
 
-#[cfg(exact_native)]
+#[cfg(all(exact_native, not(exact_core_product)))]
 pub fn select_dialog_carrier<S: Answering>(mut engine: Calling<S>) -> Result<Calling<S>, String> {
     engine.select_dialog_commands()?;
     Ok(engine)
 }
 
-#[cfg(exact_native)]
+#[cfg(all(exact_native, not(exact_core_product)))]
 pub(crate) mod dialogs {
     use super::*;
 
@@ -719,6 +792,7 @@ pub(crate) mod dialogs {
     }
 }
 
+#[cfg(not(exact_core_product))]
 pub fn select_back_guard_carrier<S: Answering>(
     mut engine: Calling<S>,
 ) -> Result<Calling<S>, String> {
@@ -726,7 +800,7 @@ pub fn select_back_guard_carrier<S: Answering>(
     Ok(engine)
 }
 
-#[cfg(not(exact_apple_canvas))]
+#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
 mod back_guards {
     use super::*;
     type Source = SelectedSource<{ !cfg!(feature = "shown-archive") }, true>;
@@ -771,7 +845,7 @@ pub unsafe extern "C" fn exact_clock_shown_text_with_capture(
 /// The session must be live and exclusive and must have issued a shown identity.
 /// The target and identity must be readable, the arena must contain `len` readable
 /// bytes with the settled value at `offset`, and `queued` must be writable.
-#[cfg(exact_native)]
+#[cfg(all(exact_native, not(exact_core_product)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_clock_shown_field_completed(
     raw: *mut c_void,
@@ -835,7 +909,7 @@ pub unsafe extern "C" fn exact_clock_shown_field_completed(
 /// # Safety
 /// The pointers have the same requirements as a field completion post. The
 /// writable cursor names the first possible turn of the queued interaction.
-#[cfg(all(exact_native, not(feature = "shown-archive")))]
+#[cfg(all(exact_native, not(feature = "shown-archive"), not(exact_core_product)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_clock_shown_field_completed_with_cursor(
     raw: *mut c_void,
@@ -877,7 +951,7 @@ pub unsafe extern "C" fn exact_clock_shown_field_completed_with_cursor(
 /// The session must be live and exclusive. The writable cursor starts at the
 /// value returned by the post for this interaction. The outcome is written only
 /// when that interaction has run.
-#[cfg(all(exact_native, not(feature = "shown-archive")))]
+#[cfg(all(exact_native, not(feature = "shown-archive"), not(exact_core_product)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_clock_shown_field_verdict(
     raw: *mut c_void,

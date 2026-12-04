@@ -83,7 +83,7 @@ impl KeyedRow {
         }
     }
 }
-fn named(core: &CoreSession, parent: SlotId) -> impl Iterator<Item = (SlotId, &str, bool)> {
+pub fn named(core: &CoreSession, parent: SlotId) -> impl Iterator<Item = (SlotId, &str, bool)> {
     let mut stack: Vec<_> = core
         .collection(parent)
         .map(|c| (c, c.iter()))

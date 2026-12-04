@@ -13,12 +13,12 @@ use alloc::{
 };
 #[cfg(exact_core_no_std)]
 mod no_std_rt;
-#[cfg(not(exact_core_product))]
+#[cfg(not(exact_core_no_std))]
 use alloc::collections::BTreeMap;
 use core::{ffi::c_void, ptr, slice};
 use exact_engine_api::*;
 use exact_engine_selected::Interim;
-#[cfg(not(exact_core_product))]
+#[cfg(not(exact_core_no_std))]
 use exact_loader::Exchange;
 use exact_loader::{faults::Faults, Loaded};
 use exact_scene::{Array, Header, Metrics, Revision, Target};
@@ -58,7 +58,7 @@ mod drive;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod identifiers;
-#[cfg(not(exact_core_no_std))]
+#[cfg(not(exact_core_product))]
 #[doc(hidden)]
 pub mod links;
 mod revision;
@@ -104,7 +104,7 @@ pub struct Session {
     engine: Option<SessionLoader<Interim>>,
     error: String,
     // What a driver step holds of an exchange until a later step answers it.
-    #[cfg(not(exact_core_product))]
+    #[cfg(not(exact_core_no_std))]
     carried: BTreeMap<String, Exchange>,
     output: String,
     settle: fn(&mut SessionLoader<Interim>),
@@ -119,7 +119,7 @@ impl Session {
         self.output.as_bytes()
     }
 
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(not(exact_core_product))]
     pub fn boot<const OPEN: bool>(
         bytes: &[u8],
         id: u64,
@@ -131,7 +131,7 @@ impl Session {
     ) -> Result<Self, String> {
         Self::boot_inputs::<OPEN, true>(bytes, id, width, height, font, measure, links)
     }
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(not(exact_core_product))]
     pub fn boot_inputs<const OPEN: bool, const INPUTS: bool>(
         bytes: &[u8],
         id: u64,
@@ -146,12 +146,7 @@ impl Session {
             let _ = (bytes, id, width, height, font, measure, links);
             Err("create this product with its selected canvas constructor".into())
         }
-        #[cfg(exact_core_product)]
-        {
-            let _ = (bytes, id, width, height, font, measure, links);
-            Err("create this product with its selected core constructor".into())
-        }
-        #[cfg(not(any(exact_apple_canvas, exact_core_product)))]
+        #[cfg(not(exact_apple_canvas))]
         Self::prepared::<OPEN>(Interim::from_plan_inputs::<INPUTS>(
             bytes,
             id,
@@ -179,6 +174,20 @@ impl Session {
     ) -> Result<Self, String> {
         let column = exact_engine_selected::COLUMN;
         let engine = exact_engine_selected::engine(bytes, id, measure, viewport, column)?;
+        Self::prepare(engine, open)
+    }
+
+    #[cfg(all(exact_core_product, not(exact_core_no_std)))]
+    #[doc(hidden)]
+    pub fn boot_core_styled(
+        bytes: &[u8],
+        id: u64,
+        viewport: Viewport,
+        measure: Box<dyn StyledPlatform>,
+        open: bool,
+    ) -> Result<Self, String> {
+        let column = exact_engine_selected::COLUMN;
+        let engine = exact_engine_selected::engine_styled(bytes, id, measure, viewport, column)?;
         Self::prepare(engine, open)
     }
 
@@ -213,7 +222,7 @@ impl Session {
         Ok(Self {
             engine: Some(engine),
             error: String::new(),
-            #[cfg(not(exact_core_product))]
+            #[cfg(not(exact_core_no_std))]
             carried: BTreeMap::new(),
             output: String::new(),
             settle: |_| {},
@@ -329,7 +338,7 @@ pub unsafe fn create<const INPUTS: bool>(
     Box::into_raw(Box::new(result.unwrap_or_else(|error| Session {
         engine: None,
         error,
-        #[cfg(not(exact_core_product))]
+        #[cfg(not(exact_core_no_std))]
         carried: BTreeMap::new(),
         output: String::new(),
         settle: |_| {},
@@ -490,7 +499,7 @@ pub unsafe extern "C" fn exact_session_refuse(
     s.record(r)
 }
 
-#[cfg(not(exact_core_product))]
+#[cfg(not(exact_core_no_std))]
 mod observation;
 #[cfg(not(exact_core_product))]
 mod surface;
@@ -548,11 +557,43 @@ mod canvas_commands;
 #[cfg(exact_apple_canvas)]
 use canvas as exact_engine_selected;
 
+#[cfg(exact_core_product)]
+#[doc(hidden)]
+pub type CoreEngine = exact_engine_selected::Interim;
+
+#[cfg(all(exact_core_product, not(exact_core_no_std)))]
+#[doc(hidden)]
+pub fn core_engine(
+    bytes: &[u8],
+    id: u64,
+    measure: Box<dyn Platform>,
+    viewport: Viewport,
+) -> Result<CoreEngine, String> {
+    exact_engine_selected::engine(bytes, id, measure, viewport, exact_engine_selected::COLUMN)
+}
+
+#[cfg(all(exact_core_product, not(exact_core_no_std)))]
+#[doc(hidden)]
+pub fn core_styled_engine(
+    bytes: &[u8],
+    id: u64,
+    measure: Box<dyn StyledPlatform>,
+    viewport: Viewport,
+) -> Result<CoreEngine, String> {
+    exact_engine_selected::engine_styled(
+        bytes,
+        id,
+        measure,
+        viewport,
+        exact_engine_selected::COLUMN,
+    )
+}
+
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod captured_session;
 
-#[cfg(not(exact_core_product))]
+#[cfg(not(exact_core_no_std))]
 impl Session {
     /// The selected field adapter asks without running another turn.
     #[inline]

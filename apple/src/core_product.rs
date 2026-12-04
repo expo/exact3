@@ -63,3 +63,21 @@ pub(super) fn engine(
     };
     Interim::product(plan, id, host, LINKS)
 }
+
+/// The core for a styled session: passes the platform's styled measurer directly.
+#[cfg(not(exact_core_no_std))]
+pub(super) fn engine_styled(
+    bytes: &[u8],
+    id: u64,
+    platform: Box<dyn StyledPlatform>,
+    viewport: Viewport,
+    column: Column,
+) -> Result<Interim, String> {
+    let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
+    let host = HostInputs {
+        viewport,
+        platform,
+        column,
+    };
+    Interim::product(plan, id, host, LINKS)
+}

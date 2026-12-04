@@ -1,9 +1,6 @@
 //! Development commands carry fixtures in process through the same loader as a transport.
 use super::*;
-#[cfg(not(exact_core_product))]
 use serde_json::{json, Value};
-// A core product has no development flavor, so its archive exports no development driver.
-#[cfg(not(exact_core_product))]
 impl Session {
     fn drive(&mut self, step: &Value) -> Result<Value, String> {
         if step["inspect"] == true {
@@ -85,8 +82,12 @@ impl Session {
         }
         let mut cancelled = Vec::new();
         for token in self.engine()?.take_cancelled() {
-            let name = self.carried.iter().find(|(_, held)| held.info().ticket == token)
-                .map(|(name, _)| name.clone()).ok_or("cancellation has no issued identity; retain the exchange label")?;
+            let name = self
+                .carried
+                .iter()
+                .find(|(_, held)| held.info().ticket == token)
+                .map(|(name, _)| name.clone())
+                .ok_or("cancellation has no issued identity; retain the exchange label")?;
             cancelled.push(name);
         }
         cancelled.sort();
@@ -108,7 +109,6 @@ impl Session {
 }
 /// # Safety
 /// Session is exclusive and bytes readable; output is borrowed until the next drive.
-#[cfg(not(exact_core_product))]
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_drive(
     raw: *mut c_void,
@@ -138,7 +138,6 @@ pub unsafe extern "C" fn exact_session_url(raw: *mut c_void, len: *mut usize) ->
 }
 /// # Safety
 /// Session is exclusive and bytes readable for len. Install fixtures before carrying work.
-#[cfg(not(exact_core_product))]
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_fixtures(
     raw: *mut c_void,
@@ -186,7 +185,6 @@ pub unsafe extern "C" fn exact_session_fixtures(
 
 /// # Safety
 /// Session is exclusive and the development table is readable for len.
-#[cfg(not(exact_core_product))]
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_development_sites(
     raw: *mut c_void,
