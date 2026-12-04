@@ -1347,6 +1347,7 @@ version = "0.1.0"
 dependencies = [
  "exact-game-3d",
  "exact-game-atmosphere",
+ "exact-game-beechwood",
  "exact-game-core",
  "exact-game-data",
  "exact-game-derive",

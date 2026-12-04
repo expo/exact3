@@ -57,7 +57,7 @@ component SpectacleHud
             row background-color="#0f1722dc" border="1px solid #f5c26b66" border-radius=12 padding-top=5 padding-bottom=5 padding-left=12 padding-right=12 testId="toast"
               text hud.note font-size=11 font-weight=600 color="#fae2b0"
 
-        // Bottom safe-area thumb dock: contextual toys + 5-scene quick switcher
+        // Bottom safe-area thumb dock: contextual toys + 6-scene quick switcher
         column position="absolute" bottom=0 left=0 right=0 padding-bottom="calc(env(safe-area-inset-bottom) + 12px)" padding-left=10 padding-right=10 align-items="center" gap=8 pointer-events="none"
           // Row 1: Scene-specific tactile controls
           row backgroundMaterial="glass" background-color="rgba(11,17,26,0.4)" border="1px solid #ffffff22" border-radius=16 padding-top=5 padding-bottom=5 padding-left=6 padding-right=6 gap=6 align-items="center" pointer-events="auto" testId="toy-bar"
@@ -95,7 +95,13 @@ component SpectacleHud
               button press=say("secondary") background-color=(hud.flying ? "#1d2838e0" : "#2c4a6ee0") border="1px solid #93c5fd66" border-radius=11 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 testId="btn-fly"
                 text (hud.flying ? "Free Look" : "Fly") font-size=12 font-weight=600 color="#e5edf7"
 
-          // Row 2: Instant 5-scene switcher (keys 1-5 or tap). Each tab is
+            if hud.scene == 5
+              button press=say("act") background-color="#9a5a1ee6" border="1px solid #fcd34d88" border-radius=11 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 testId="btn-gust-wood"
+                text "Gust" font-size=12 font-weight=700 color="#fffbeb"
+              button press=say("secondary") background-color=(hud.flying ? "#1d2838e0" : "#3f5a2ee0") border="1px solid #bef26466" border-radius=11 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 testId="btn-walk"
+                text (hud.flying ? "Stop" : "Walk") font-size=12 font-weight=600 color="#ecfccb"
+
+          // Row 2: Instant 6-scene switcher (keys 1-6 or tap). Each tab is
           // glass, merged into one by the group, with the current scene's
           // colour painted under its glass. The web draws it; the UIKit host
           // does not present glass yet and shows the colours alone.
@@ -110,3 +116,5 @@ component SpectacleHud
               text "4 Soft" font-size=12 font-weight=700 color=(hud.scene == 3 ? "#ffffff" : "#dbe4ef")
             button press=selectScene(4) backgroundMaterial="glass" background-color=(hud.scene == 4 ? "rgba(180,99,42,0.8)" : "rgba(11,17,26,0.25)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-4"
               text "5 Citadel" font-size=12 font-weight=700 color=(hud.scene == 4 ? "#ffffff" : "#dbe4ef")
+            button press=selectScene(5) backgroundMaterial="glass" background-color=(hud.scene == 5 ? "rgba(122,138,40,0.8)" : "rgba(11,17,26,0.25)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-5"
+              text "6 Wood" font-size=12 font-weight=700 color=(hud.scene == 5 ? "#ffffff" : "#dbe4ef")

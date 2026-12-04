@@ -11,16 +11,18 @@ struct BarkOut {
     @location(4) @interpolate(flat) eye: vec3f,
 }
 
-fn bark_moved(at: vec3f, info: u32) -> vec3f {
+fn bark_moved(at: vec3f, info: u32, instance: u32) -> vec3f {
     let flex = byte_of(info, 0u);
-    return at + wind(at, flex, seconds(), dot(at, vec3f(0.13, 0.05, 0.07)));
+    let t = seconds();
+    let g = gust_of(exact_record(instance).word0, t);
+    return at + wind(at, flex, t, dot(at, vec3f(0.13, 0.05, 0.07)), g);
 }
 
 @vertex
 fn bark_vertex(@location(0) at: vec3f, @location(1) normal: u32, @location(2) uv: vec2f,
-    @location(3) info: u32) -> BarkOut {
+    @location(3) info: u32, @builtin(instance_index) instance: u32) -> BarkOut {
     var out: BarkOut;
-    out.world = bark_moved(at, info);
+    out.world = bark_moved(at, info, instance);
     out.position = exact_clip(out.world);
     out.normal = oct_decode(normal);
     out.uv = uv;
@@ -31,8 +33,8 @@ fn bark_vertex(@location(0) at: vec3f, @location(1) normal: u32, @location(2) uv
 
 @vertex
 fn bark_depth_vertex(@location(0) at: vec3f, @location(1) normal: u32, @location(2) uv: vec2f,
-    @location(3) info: u32) -> @builtin(position) vec4f {
-    return exact_clip(bark_moved(at, info));
+    @location(3) info: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4f {
+    return exact_clip(bark_moved(at, info, instance));
 }
 
 @fragment

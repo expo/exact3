@@ -159,7 +159,20 @@ fn byte_of(word: u32, k: u32) -> f32 {
 
 // How far a point that bends by `flex` moves at time `t`: a slow sway, gusts
 // that roll across the wood, and a quick tremble at the tips.
-fn wind(p: vec3f, flex: f32, t: f32, phase: f32) -> vec3f {
+// How hard a gust blows at `t`, from the tick it began (none at zero): it rises
+// in half a second and dies away over the next five.
+fn gust_of(began: u32, t: f32) -> f32 {
+    if (began == 0u) {
+        return 0.0;
+    }
+    let since = t - f32(began) / 60.0;
+    return smoothstep(0.0, 0.5, since) * (1.0 - smoothstep(1.5, 7.0, since));
+}
+
+// Which way a gust blows, along the ground.
+const GUST_WAY: vec3f = vec3f(0.915, 0.0, -0.402);
+
+fn wind(p: vec3f, flex: f32, t: f32, phase: f32, g: f32) -> vec3f {
     let gust_wave = sin(dot(p.xz, vec2f(0.05, -0.035)) - t * 0.75 + 0.6 * sin(t * 0.21));
     let gust = 0.35 + 0.65 * smoothstep(-0.2, 1.0, gust_wave);
     let sway = vec3f(
@@ -169,7 +182,10 @@ fn wind(p: vec3f, flex: f32, t: f32, phase: f32) -> vec3f {
     );
     let tremble = vec3f(sin(t * 6.1 + phase * 7.0), sin(t * 7.3 + phase * 5.0) * 0.6, sin(t * 5.3 + phase * 3.0));
     let f2 = flex * flex;
-    return sway * (0.05 + 0.1 * gust) * f2 + tremble * 0.012 * gust * f2 * flex;
+    let shove = GUST_WAY * (0.6 + 0.4 * sin(t * 2.3 + phase * 1.7));
+    return sway * (0.05 + 0.1 * gust) * f2 * (1.0 + 2.5 * g)
+        + tremble * 0.012 * gust * f2 * flex * (1.0 + 5.0 * g)
+        + shove * 0.3 * g * f2;
 }
 
 // ---- the sun's cascades ----

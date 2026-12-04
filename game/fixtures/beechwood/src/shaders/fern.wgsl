@@ -49,7 +49,8 @@ fn frond_place(vid: u32, instance: u32) -> FrondPlaced {
     let side = normalize(side1 * cos(twist) + cross(tangent, side1) * sin(twist));
     let w = len * 0.2 * (0.6 + 0.4 * width) * pow(sin(PI * clamp(s * 1.04, 0.0, 1.0)), 0.55) * (1.0 - 0.3 * s);
     let t = seconds();
-    let sway = wind(spine, 0.35 + 0.65 * s, t, dot(base, vec3f(0.3, 0.0, 0.2)) + f32(it.b.z & 63u) * 0.1);
+    let phase = dot(base, vec3f(0.3, 0.0, 0.2)) + f32(it.b.z & 63u) * 0.1;
+    let sway = wind(spine, 0.35 + 0.65 * s, t, phase, gust_of(record.word0, t));
     var out: FrondPlaced;
     out.world = spine + side * (q * w) + sway * 1.6;
     out.uv = vec2f(q, s);

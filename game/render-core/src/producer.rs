@@ -642,9 +642,11 @@ impl Registrar<'_> {
     /// Declares depth-only passes the producer is drawn in, each a target of
     /// `size` under its name, run ahead of a lit view's scene pass at each frame
     /// from the camera [`Producer::fit`] gives it. The scene pass reads them, in
-    /// this order, so at most [`crate::MAX_READS`]. One producer of a renderer
-    /// declares depth passes; any producer with a depth-only pipeline that names
-    /// no passes is drawn in them too.
+    /// this order, so at most [`crate::MAX_READS`]. Several producers of a
+    /// renderer may declare depth passes, each under its own names; at a frame
+    /// at most one of them fits its passes ([`Producer::fit`]), and those are
+    /// the passes drawn and read. Any producer with a depth-only pipeline that
+    /// names no passes is drawn in them too.
     pub fn depth_passes(&mut self, names: &'static [&'static str], size: [u32; 2]) {
         assert!(
             names.len() <= crate::MAX_READS && !size.contains(&0),

@@ -1,8 +1,8 @@
-//! Exact3 Spectacle (LLP 1208): five interactive 3D showstopper scenes showcasing
+//! Exact3 Spectacle (LLP 1208): six interactive 3D showstopper scenes showcasing
 //! pay-for-what-you-use atmosphere & Radiance Cascades GI, stylized physical ocean
 //! water & buoyancy, deterministic pre-fractured destruction & 6-way blast plumes,
-//! paged XPBD cloth, ropes & volume-preserving soft bodies, and a cliff citadel
-//! under a lit cumulus sky.
+//! paged XPBD cloth, ropes & volume-preserving soft bodies, a cliff citadel
+//! under a lit cumulus sky, and a walk through a beech wood in lit mist.
 
 #![forbid(unsafe_code)]
 // Avoid `f32::clamp` in production code so WASM builds pull zero float-formatting panic paths.
@@ -16,11 +16,14 @@ pub mod scene_citadel;
 pub mod scene_dusk;
 pub mod scene_harbor;
 pub mod scene_soft;
+pub mod scene_woods;
 pub mod shapes;
 
 use camera::{intersect_plane_y, look_pose, ray_hits_sphere, OrbitCamera, FOV_Y, NEAR_PLANE};
 use exact_game_3d::Particles3D;
 use exact_game_atmosphere::{AgxToneMap, AtmosphericFog, RadianceCascades};
+use exact_game_beechwood::finish::{Film, Lens as WoodsLens};
+use exact_game_beechwood::grove::Grove;
 use exact_game_core::data;
 use exact_game_core::math::Vec3;
 use exact_game_core::*;
@@ -50,8 +53,16 @@ pub const SEED: u64 = 1208;
 const DT: f32 = 1.0 / 60.0;
 const DRAG_THRESHOLD_PX: f32 = 6.0;
 
-/// The last scene's index.
-pub const LAST_SCENE: u8 = 4;
+/// The citadel's and the wood's indices, and the last scene's.
+pub const CITADEL: u8 = 4;
+pub const WOODS: u8 = 5;
+pub const LAST_SCENE: u8 = WOODS;
+
+/// Whether a scene's camera starts on its own path: the citadel's flight and
+/// the wood's walk.
+fn travels(scene: u8) -> bool {
+    scene == CITADEL || scene == WOODS
+}
 
 /// Startup arguments allowing direct launch into any scene (`0..=LAST_SCENE`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Data)]
@@ -59,7 +70,7 @@ pub struct Args {
     pub scene: u8,
 }
 
-/// Complete saved interactive state across all five Spectacle scenes.
+/// Complete saved interactive state across all six Spectacle scenes.
 #[derive(Clone, Copy, Debug, PartialEq, Data)]
 pub struct State {
     pub scene: u8,
@@ -76,9 +87,16 @@ pub struct State {
     pub blast_detonations: u32,
     pub gust_ticks: u16,
     pub jellies: u32,
-    /// The citadel's camera follows its flight until a pointer takes over.
+    /// The citadel's camera follows its flight until a pointer takes over; the
+    /// wood's eye walks the lane until it is stopped.
     pub flying: bool,
     pub flight_ticks: u32,
+    /// How the wood's look is turned from the walk's heading: yaw, tilt.
+    pub look: [f32; 2],
+    /// The tick the wood's last gust began (zero for none), and where along
+    /// the lane the eye stood.
+    pub gust: u32,
+    pub gust_at: f32,
     pub serial: u32,
     pub note_code: u8,
     pub note_ttl: u16,
@@ -87,7 +105,7 @@ pub struct State {
     pub pointer_last: [f32; 2],
     pub pointer_travel: f32,
     // Action edge latches (so held keys fire once per press)
-    pub prev_scene_keys: [bool; 5],
+    pub prev_scene_keys: [bool; 6],
     pub prev_act: bool,
     pub prev_secondary: bool,
     pub prev_reset: bool,
@@ -118,15 +136,18 @@ impl State {
             blast_detonations: 0,
             gust_ticks: 0,
             jellies: 2,
-            flying: s == LAST_SCENE,
+            flying: travels(s),
             flight_ticks: 0,
+            look: [0.0; 2],
+            gust: 0,
+            gust_at: 0.0,
             serial: 1,
             note_code: 0,
             note_ttl: 0,
             pointer_down: false,
             pointer_last: [0.0, 0.0],
             pointer_travel: 0.0,
-            prev_scene_keys: [false; 5],
+            prev_scene_keys: [false; 6],
             prev_act: false,
             prev_secondary: false,
             prev_reset: false,
@@ -190,8 +211,10 @@ fn load_scene(w: &mut World, scene: u8, note_code: u8) {
         st.blast_intact = true;
         st.gust_ticks = 0;
         st.jellies = 2;
-        st.flying = target_scene == LAST_SCENE;
+        st.flying = travels(target_scene);
         st.flight_ticks = 0;
+        st.look = [0.0; 2];
+        st.gust = 0;
         st.pointer_down = false;
         st.pointer_travel = 0.0;
         if note_code != 0 {
@@ -206,11 +229,22 @@ fn load_scene(w: &mut World, scene: u8, note_code: u8) {
         1 => scene_harbor::setup(w),
         2 => scene_blast::setup(w),
         3 => scene_soft::setup(w),
-        _ => {
+        CITADEL => {
             let tick = w.resource::<State>().total_ticks;
             scene_citadel::setup(w, tick);
         }
+        // The wood is a look alone: nothing in the world to set up.
+        _ => {}
     }
+}
+
+/// Sends a gust through the wood's crowns from where the eye stands.
+fn gust(w: &mut World) {
+    let mut st = w.resource_mut::<State>();
+    let (eye, _) = scene_woods::eye_and_target(st.flight_ticks, st.look);
+    st.gust = (st.total_ticks as u32).max(1);
+    st.gust_at = eye.z;
+    st.set_note(19);
 }
 
 fn handle_primary_act(w: &mut World) {
@@ -245,10 +279,11 @@ fn handle_primary_act(w: &mut World) {
             st.gust_ticks = 90;
             st.set_note(12);
         }
-        _ => {
+        CITADEL => {
             scene_citadel::kindle_next(w, serial, total_ticks);
             w.resource_mut::<State>().set_note(16);
         }
+        _ => gust(w),
     }
 }
 
@@ -279,7 +314,7 @@ fn handle_secondary_act(w: &mut World) {
             st.jellies = (st.jellies + 1).min(6);
             st.set_note(14);
         }
-        _ => {
+        CITADEL => {
             let mut st = w.resource_mut::<State>();
             if st.flying {
                 land_flight(&mut st);
@@ -289,6 +324,13 @@ fn handle_secondary_act(w: &mut World) {
                 st.flight_ticks = 0;
                 st.set_note(17);
             }
+        }
+        _ => {
+            // The walk stops and goes on from where it stood.
+            let mut st = w.resource_mut::<State>();
+            st.flying = !st.flying;
+            let code = if st.flying { 21 } else { 20 };
+            st.set_note(code);
         }
     }
 }
@@ -350,11 +392,12 @@ fn handle_tap_ray(w: &mut World, px: f32, py: f32, viewport: [f32; 2]) {
             st.camera.add_trauma(0.68);
             st.set_note(9);
         }
-        4 => {
+        CITADEL => {
             if scene_citadel::kindle_at_ray(w, origin, dir, total_ticks) {
                 w.resource_mut::<State>().set_note(16);
             }
         }
+        WOODS => gust(w),
         _ => {
             // Check upper banner/rope plane first (y = 3.2 m); if a banner/rope is plucked, ripple it!
             let upper =
@@ -433,6 +476,8 @@ pub fn producers(r: &mut Renderer) {
     r.add(BlastPlumeRenderer::new());
     r.add(ScorchDecalRenderer::new());
     r.add(SoftRenderer::new());
+    // The wood: its own sun cascades, fitted only while it is shown.
+    r.add(Grove::new());
     r.add(
         Post::new()
             .lit()
@@ -441,7 +486,9 @@ pub fn producers(r: &mut Renderer) {
             .effect::<AtmosphericFog>()
             .effect::<RadianceCascades>()
             .effect::<ShockwaveDistort>()
-            .effect::<AgxToneMap>(),
+            .effect::<WoodsLens>()
+            .effect::<AgxToneMap>()
+            .effect::<Film>(),
     );
     // Both Web and Apple Metal hosts attach the main 3D canvas as ViewId(0).
     r.light(ViewId(0));
@@ -455,6 +502,7 @@ pub fn bindings() -> Bindings {
     let _ = b.bind_action(Player(0), "scene2", "Digit3");
     let _ = b.bind_action(Player(0), "scene3", "Digit4");
     let _ = b.bind_action(Player(0), "scene4", "Digit5");
+    let _ = b.bind_action(Player(0), "scene5", "Digit6");
     let _ = b.bind_action(Player(0), "act", "Space");
     let _ = b.bind_action(Player(0), "secondary", "KeyE");
     let _ = b.bind_action(Player(0), "reset", "KeyR");
@@ -482,7 +530,7 @@ pub fn hosted_spec() -> exact_game_hosted::HostSpec {
     spec
 }
 
-/// The 5-scene interactive Spectacle showcase game.
+/// The 6-scene interactive Spectacle showcase game.
 pub struct SpectacleGame;
 
 impl Game for SpectacleGame {
@@ -502,7 +550,9 @@ impl Game for SpectacleGame {
             .list(exact_game_atmosphere::list())
             .list(exact_game_water::list())
             .list(exact_game_water_physics::list())
-            .list(exact_game_destruction::list());
+            .list(exact_game_destruction::list())
+            .list(exact_game_beechwood::grove::list())
+            .list(exact_game_beechwood::finish::list());
         let reg = register_physics(reg);
         register_soft(reg)
     }
@@ -541,6 +591,7 @@ impl Game for SpectacleGame {
             p0.pressed("scene2"),
             p0.pressed("scene3"),
             p0.pressed("scene4"),
+            p0.pressed("scene5"),
         ];
         let key_act = p0.pressed("act");
         let key_sec = p0.pressed("secondary");
@@ -592,8 +643,9 @@ impl Game for SpectacleGame {
             let mut st = w.resource_mut::<State>();
             match ptr.phase {
                 PointerPhase::Down => {
-                    // A finger takes the camera from the flight where it is.
-                    if st.flying {
+                    // A finger takes the camera from the flight where it is;
+                    // the wood's walk goes on under it.
+                    if st.flying && st.scene == CITADEL {
                         land_flight(&mut st);
                     }
                     st.pointer_down = true;
@@ -607,7 +659,11 @@ impl Game for SpectacleGame {
                         st.pointer_last = at;
                         st.pointer_travel += exact_game_core::math::sqrt(dx * dx + dy * dy);
                         if st.pointer_travel >= DRAG_THRESHOLD_PX {
-                            st.camera.orbit(dx, dy);
+                            if st.scene == WOODS {
+                                scene_woods::drag(&mut st.look, dx, dy);
+                            } else {
+                                st.camera.orbit(dx, dy);
+                            }
                         }
                     }
                 }
@@ -686,7 +742,8 @@ impl Game for SpectacleGame {
                 1 => scene_harbor::present_global(out, st.sea_blend, st.total_ticks),
                 2 => scene_blast::present_global(read, out, st.total_ticks),
                 3 => scene_soft::present_global(read, out),
-                _ => scene_citadel::present_global(read, out, st.total_ticks),
+                CITADEL => scene_citadel::present_global(read, out, st.total_ticks),
+                _ => scene_woods::present_global(out, st.gust, st.gust_at),
             }
         });
         scene_dusk::present_entities(read, p);
@@ -696,19 +753,24 @@ impl Game for SpectacleGame {
 
     fn view(read: &Read, v: &mut ViewTick) {
         let st = *read.resource::<State>();
-        let pose = if st.scene == LAST_SCENE && st.flying {
+        let (pose, lens) = if st.scene == WOODS {
+            let pose = scene_woods::pose(st.flight_ticks, st.look);
+            (pose, scene_woods::lens())
+        } else if st.scene == CITADEL && st.flying {
             let (eye, target) = scene_citadel::flight(st.flight_ticks as f32 * DT);
-            look_pose(eye, target)
+            (look_pose(eye, target), Lens::perspective(FOV_Y, NEAR_PLANE))
         } else {
-            st.camera.pose(st.total_ticks)
+            let pose = st.camera.pose(st.total_ticks);
+            (pose, Lens::perspective(FOV_Y, NEAR_PLANE))
         };
-        v.camera(Camera::new(pose, Lens::perspective(FOV_Y, NEAR_PLANE)));
+        v.camera(Camera::new(pose, lens));
         match st.scene {
             0 => scene_dusk::post(v, st.tod_preset, st.gi_on, st.rays_on, st.total_ticks),
             1 => scene_harbor::post(v, st.sea_blend),
             2 => scene_blast::post(read, v, st.total_ticks),
             3 => scene_soft::post(v),
-            _ => scene_citadel::post(v, st.total_ticks),
+            CITADEL => scene_citadel::post(v, st.total_ticks),
+            _ => scene_woods::post(v, st.total_ticks),
         }
     }
 }

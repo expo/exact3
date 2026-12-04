@@ -78,7 +78,8 @@ pub fn scene_title(scene: u8) -> &'static str {
         1 => "Storm Harbor",
         2 => "Demolition Yard",
         3 => "Wind Pavilion",
-        _ => "Cliff Citadel",
+        4 => "Cliff Citadel",
+        _ => "Beechwood",
     }
 }
 
@@ -88,7 +89,8 @@ pub fn scene_hint(scene: u8) -> &'static str {
         1 => "Tap water · Drag to orbit",
         2 => "Tap to blast · Drag to orbit",
         3 => "Tap banner · Drag to orbit",
-        _ => "Tap roofs to kindle · Drag to look",
+        4 => "Tap roofs to kindle · Drag to look",
+        _ => "Tap for a gust · Drag to look",
     }
 }
 
@@ -129,6 +131,9 @@ pub fn note_text(code: u8) -> &'static str {
         16 => "Fire takes the rooftops",
         17 => "Cinematic flight",
         18 => "Free look: drag to orbit",
+        19 => "A gust through the crowns",
+        20 => "Standing still: drag to look",
+        21 => "Walking on",
         _ => "",
     }
 }

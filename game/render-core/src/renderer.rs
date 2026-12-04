@@ -211,9 +211,9 @@ pub struct Renderer {
     pub(crate) last_picture_writer: Option<u32>,
     #[cfg(debug_assertions)]
     pub(crate) arrival_work: [u64; 3],
-    /// The producer that declared depth passes, and the post producer's frame
-    /// with them merged.
-    pub(crate) depth: Option<usize>,
+    /// The producers that declared depth passes, in the order they were added,
+    /// and the post producer's frame with them merged.
+    pub(crate) depth: Vec<usize>,
     pub(crate) overlays: u8,
     pub(crate) frame_step: Option<crate::gpu::buffers::Step>,
     pub(crate) merged: Option<crate::phases::Draw>,
@@ -295,7 +295,7 @@ impl Renderer {
             last_picture_writer: None,
             #[cfg(debug_assertions)]
             arrival_work: [0; 3],
-            depth: None,
+            depth: Vec::new(),
             overlays: 0,
             frame_step: None,
             merged: None,

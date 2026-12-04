@@ -44,6 +44,8 @@ mod animation_ticks;
 mod cascades;
 #[path = "cluster_bounds.rs"]
 mod cluster_bounds;
+#[path = "depth_declarers.rs"]
+mod depth_declarers;
 #[path = "cluster_measure.rs"]
 mod cluster_measure;
 #[path = "cluster_pixels.rs"]

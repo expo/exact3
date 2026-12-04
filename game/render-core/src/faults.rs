@@ -189,4 +189,6 @@ pub enum RenderFault {
     BlendedStorageTie,
     /// A crossing record covers its destination cell alone.
     CullCurrentCellOnly,
+    /// Only the first producer that declared depth passes is asked to fit them.
+    DepthFirstDeclarerOnly,
 }

@@ -1,6 +1,6 @@
 [package]
 name = "exact-game-spectacle"
-description = "Exact3 Spectacle: four interactive 3D showstopper scenes (atmosphere & GI, stylized ocean water & buoyancy, deterministic destruction & plumes, XPBD cloth, ropes & soft bodies)."
+description = "Exact3 Spectacle: six interactive 3D showstopper scenes (atmosphere & GI, stylized ocean water & buoyancy, deterministic destruction & plumes, XPBD cloth, ropes & soft bodies, a cliff citadel, and a beech wood in lit mist)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,7 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 exact-game-3d = { workspace = true }
 exact-game-atmosphere = { workspace = true }
+exact-game-beechwood = { workspace = true }
 exact-game-core = { workspace = true }
 exact-game-data = { workspace = true }
 exact-game-derive = { workspace = true }

@@ -1,7 +1,7 @@
 //! Bakes Exact3 Spectacle's native Metal shader bundle (`ShaderKeys` + `MetalManifest`)
 //! for `ios` (device `air64-apple-ios16.0`), `ios-sim` (`air64-apple-ios16.0-simulator`),
 //! or `macos` (`macosx13.0`), capturing every shader module and vertex layout across all
-//! five showstopper scenes and post-processing configurations.
+//! six showstopper scenes and post-processing configurations.
 //!
 //! Usage:
 //!   cargo run --offline --manifest-path game/Cargo.toml -p exact-game-spectacle \
@@ -133,6 +133,12 @@ fn main() {
     capture(&mut renderer, &mut sim, &mut view, 10);
     sim.send(SAY, "secondary".to_string()).unwrap();
     capture(&mut renderer, &mut sim, &mut view, 4);
+
+    // Scene 5: Beechwood (the wood under its own cascades, lit mist, and a gust's flurry)
+    sim.send(SAY, "scene 5".to_string()).unwrap();
+    capture(&mut renderer, &mut sim, &mut view, 4);
+    sim.send(SAY, "act".to_string()).unwrap();
+    capture(&mut renderer, &mut sim, &mut view, 30);
 
     let table = renderer
         .shader_table(|text| shader_key(text).expect("shader key"))

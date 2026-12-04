@@ -7,15 +7,34 @@ use crate::path;
 use exact_game_core::{Camera, Lens, Tick, ViewId};
 use exact_game_derive::Data;
 use exact_game_render_core::{
-    Batch, Blend, Changes, Draw, FrameAt, Fitted, GeometryId, Pass, PassTarget, Pipeline,
-    PipelineId, Producer, Records, Registrar, Reported, Role, Sampled, VertexFormat, ViewMath,
+    Batch, Blend, Changes, Draw, Fitted, FrameAt, GeometryId, Pass, PassTarget, PayloadId,
+    Pipeline, PipelineId, Producer, Records, Registrar, Reported, Role, Sampled, VertexFormat,
+    ViewMath,
 };
 use exact_gpu_device::Filter;
 
-/// The wood's one look: published once, in the world's scope.
+/// The wood's one look, in the world's scope. While it is published the wood is
+/// drawn; withdrawn, it is not, and its cascades are not fitted.
 #[derive(Clone, Copy, Debug, PartialEq, Data)]
 pub struct Woods {
     pub version: u32,
+    /// The tick the last gust began, or zero for none: the crowns sway hard and
+    /// a flurry of leaves tears loose.
+    pub gust: u32,
+    /// How far along the lane (`z`) the eye stood when the gust began: the
+    /// flurry falls about it.
+    pub gust_at: f32,
+}
+
+exact_game_core::components! { looks: [Woods], }
+
+impl Woods {
+    /// The wood with no gust.
+    pub const CALM: Woods = Woods {
+        version: 1,
+        gust: 0,
+        gust_at: 0.0,
+    };
 }
 
 /// The shaders, in one text.
@@ -47,6 +66,8 @@ const REACH: f32 = 220.0;
 pub const SLICES: u32 = 128;
 pub const MOTES: u32 = 24_000;
 pub const FALLING: u32 = 360;
+/// Leaves a gust tears loose.
+pub const FLURRY: u32 = 2400;
 
 /// Record keys, one draw each.
 const STATIC: u64 = 0;
@@ -56,6 +77,8 @@ const FALLING_KEY: u64 = 3;
 const SKY: u64 = 4;
 const MIST: u64 = 5;
 const DUST: u64 = 6;
+const FLURRY_KEY: u64 = 7;
+const PARTS: u32 = 8;
 
 #[derive(Clone, Copy)]
 struct Pipes {
@@ -69,9 +92,23 @@ struct Pipes {
     frond: PipelineId,
     frond_depth: PipelineId,
     falling: PipelineId,
+    flurry: PipelineId,
     sky: PipelineId,
     mist: PipelineId,
     dust: PipelineId,
+}
+
+/// A behaviour of the producer broken on purpose, for a check to refuse
+/// (LLP 1177.010 W1).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroveFault {
+    /// The wood is drawn the first time it is shown and never again.
+    ForgetsTheWood,
+    /// The cascades are fitted while the wood is withdrawn.
+    FitsWhileHidden,
+    /// A gust leaves the records as they were.
+    GustUnwritten,
 }
 
 /// Draws the wood.
@@ -81,8 +118,14 @@ pub struct Grove {
     bark: Option<GeometryId>,
     ground: Option<GeometryId>,
     dummy: Option<GeometryId>,
+    /// The sprays' and fronds' payload runs, written once at the first look
+    /// and kept for the next.
+    runs: Option<[PayloadId; 2]>,
     counts: [u32; 2],
+    /// The gust the records carry, as their two words.
+    gust: [u32; 2],
     live: bool,
+    fault: Option<GroveFault>,
 }
 
 impl Default for Grove {
@@ -100,8 +143,20 @@ impl Grove {
             bark: None,
             ground: None,
             dummy: None,
+            runs: None,
             counts: [0; 2],
+            gust: [0; 2],
             live: false,
+            fault: None,
+        }
+    }
+
+    /// The producer with a behaviour broken on purpose.
+    #[doc(hidden)]
+    pub fn seeded(fault: GroveFault) -> Grove {
+        Grove {
+            fault: Some(fault),
+            ..Grove::new()
         }
     }
 }
@@ -123,6 +178,8 @@ impl Producer for Grove {
         r.depth_passes(&CASCADES, [SHADOW_SIZE; 2]);
         r.comparison_sampler(1, Filter::Linear);
         r.shader(WGSL);
+        // One text, whatever the wood: a baked bundle finds it by this part.
+        r.shader_part(0, &[1]);
         let forest = self.forest.as_mut().expect("the wood, grown");
         let bark = core::mem::take(&mut forest.bark);
         let ground = core::mem::take(&mut forest.ground);
@@ -130,7 +187,10 @@ impl Producer for Grove {
         self.ground = Some(r.geometry(&LAYOUT, ground.vertices, Some(ground.indices)));
         self.dummy = Some(r.geometry(&[VertexFormat::Float32], vec![0; 4], None));
         let colour = |vs: &'static str, fs: &'static str| {
-            Pipeline::new(Role::Color, vs, &[]).procedural().fragment(fs).linear()
+            Pipeline::new(Role::Color, vs, &[])
+                .procedural()
+                .fragment(fs)
+                .linear()
         };
         let depth = |vs: &'static str, fs: &'static str| {
             Pipeline::new(Role::DepthOnly, vs, &[])
@@ -169,6 +229,7 @@ impl Producer for Grove {
             frond: r.pipeline(shadowed(colour("frond_vertex", "frond_fragment"))),
             frond_depth: r.pipeline(depth("frond_depth_vertex", "frond_depth_fragment")),
             falling: r.pipeline(shadowed(colour("falling_vertex", "falling_fragment"))),
+            flurry: r.pipeline(shadowed(colour("flurry_vertex", "falling_fragment"))),
             sky: r.pipeline(colour("sky_vertex", "sky_fragment").depth_write(false)),
             mist: r.pipeline(shadowed(
                 colour("mist_vertex", "mist_fragment")
@@ -190,32 +251,57 @@ impl Producer for Grove {
 
     fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
         for (owner, value) in changes.of::<Woods>() {
-            if value.is_none() {
-                for part in 0..7 {
+            let Some(woods) = value else {
+                for part in 0..PARTS {
                     out.remove(owner, part);
                 }
                 self.live = false;
                 continue;
-            }
-            if self.live {
-                continue;
-            }
-            let Some(forest) = self.forest.take() else {
-                continue;
             };
-            let sprays = out.payloads(forest.sprays.len() as u32);
-            for (i, item) in forest.sprays.iter().enumerate() {
-                out.payload_at(sprays, i as u32, &item.bytes());
+            let gust = [woods.gust, woods.gust_at.to_bits()];
+            let unwritten = self.fault == Some(GroveFault::GustUnwritten);
+            if self.live && (gust == self.gust || unwritten) {
+                continue;
             }
-            let fronds = out.payloads(forest.fronds.len() as u32);
-            for (i, item) in forest.fronds.iter().enumerate() {
-                out.payload_at(fronds, i as u32, &item.bytes());
-            }
-            self.counts = [forest.sprays.len() as u32, forest.fronds.len() as u32];
-            out.set(owner, STATIC as u32, Draw::new(STATIC));
-            out.set(owner, SPRAYS as u32, Draw::new(SPRAYS).payload(sprays).count(self.counts[0]));
-            out.set(owner, FRONDS as u32, Draw::new(FRONDS).payload(fronds).count(self.counts[1]));
-            out.set(owner, FALLING_KEY as u32, Draw::new(FALLING_KEY).count(FALLING));
+            self.gust = gust;
+            let forgets = self.fault == Some(GroveFault::ForgetsTheWood);
+            let [sprays, fronds] = match (self.runs, self.forest.take()) {
+                (Some(_), _) if forgets => continue,
+                (Some(runs), _) => runs,
+                (None, Some(forest)) => {
+                    let sprays = out.payloads(forest.sprays.len() as u32);
+                    for (i, item) in forest.sprays.iter().enumerate() {
+                        out.payload_at(sprays, i as u32, &item.bytes());
+                    }
+                    let fronds = out.payloads(forest.fronds.len() as u32);
+                    for (i, item) in forest.fronds.iter().enumerate() {
+                        out.payload_at(fronds, i as u32, &item.bytes());
+                    }
+                    self.counts = [forest.sprays.len() as u32, forest.fronds.len() as u32];
+                    self.runs = Some([sprays, fronds]);
+                    [sprays, fronds]
+                }
+                (None, None) => continue,
+            };
+            // Whatever the wind moves reads the gust from its record's words.
+            let gusty = |key: u64| Draw::new(key).words(gust);
+            out.set(owner, STATIC as u32, gusty(STATIC));
+            out.set(
+                owner,
+                SPRAYS as u32,
+                gusty(SPRAYS).payload(sprays).count(self.counts[0]),
+            );
+            out.set(
+                owner,
+                FRONDS as u32,
+                gusty(FRONDS).payload(fronds).count(self.counts[1]),
+            );
+            out.set(
+                owner,
+                FALLING_KEY as u32,
+                Draw::new(FALLING_KEY).count(FALLING),
+            );
+            out.set(owner, FLURRY_KEY as u32, gusty(FLURRY_KEY).count(FLURRY));
             out.set(owner, SKY as u32, Draw::new(SKY).count(1));
             out.set(owner, MIST as u32, Draw::new(MIST).count(SLICES));
             out.set(owner, DUST as u32, Draw::new(DUST).count(MOTES));
@@ -224,6 +310,9 @@ impl Producer for Grove {
     }
 
     fn fit(&mut self, at: &FrameAt, out: &mut Fitted<'_>) {
+        if !self.live && self.fault != Some(GroveFault::FitsWhileHidden) {
+            return;
+        }
         let aspect = at.pixels[0] as f32 / at.pixels[1].max(1) as f32;
         for (n, matrix) in cascades(&at.camera, aspect).into_iter().enumerate() {
             out.camera(n, matrix);
@@ -263,7 +352,11 @@ impl Producer for Grove {
                 }
                 pass.draw(Batch::new(p.ground, ground).keys(one(STATIC)));
                 pass.draw(Batch::new(p.bark, bark).keys(one(STATIC)));
-                pass.draw(Batch::new(p.base, dummy).counted(p.spray, SPRAY_VERTICES).keys(one(SPRAYS)));
+                pass.draw(
+                    Batch::new(p.base, dummy)
+                        .counted(p.spray, SPRAY_VERTICES)
+                        .keys(one(SPRAYS)),
+                );
                 pass.draw(
                     Batch::new(p.base, dummy)
                         .counted(p.frond, FROND_VERTICES)
@@ -273,6 +366,11 @@ impl Producer for Grove {
                     Batch::new(p.base, dummy)
                         .counted(p.falling, 6)
                         .keys(one(FALLING_KEY)),
+                );
+                pass.draw(
+                    Batch::new(p.base, dummy)
+                        .counted(p.flurry, 6)
+                        .keys(one(FLURRY_KEY)),
                 );
                 pass.draw(Batch::new(p.base, dummy).counted(p.sky, 3).keys(one(SKY)));
                 pass.draw(Batch::new(p.base, dummy).counted(p.mist, 6).keys(one(MIST)));

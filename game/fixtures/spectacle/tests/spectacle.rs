@@ -1,5 +1,5 @@
 //! End-to-end simulation, determinism, interaction, and headless real-GPU
-//! rendering tests across all four Exact3 Spectacle showstopper scenes (LLP 1208).
+//! rendering tests across all six Exact3 Spectacle showstopper scenes (LLP 1208).
 
 use exact_game_core::{
     InputEvent, InputKind, Player, Pointer, PointerPhase, Settings, Sim, Size, View, ViewId,
@@ -112,7 +112,8 @@ fn hud_commands_and_json_roundtrip_without_format_floats() {
     assert_eq!(hud::parse_command("scene 0"), Some(hud::Command::Scene(0)));
     assert_eq!(hud::parse_command("scene 3"), Some(hud::Command::Scene(3)));
     assert_eq!(hud::parse_command("scene 4"), Some(hud::Command::Scene(4)));
-    assert_eq!(hud::parse_command("scene 5"), None);
+    assert_eq!(hud::parse_command("scene 5"), Some(hud::Command::Scene(5)));
+    assert_eq!(hud::parse_command("scene 6"), None);
     assert_eq!(hud::parse_command("act"), Some(hud::Command::Act));
     assert_eq!(
         hud::parse_command("secondary"),
@@ -133,6 +134,9 @@ fn hud_commands_and_json_roundtrip_without_format_floats() {
     let citadel = hud::encode_hud_json(&State::new(4).snapshot());
     assert!(citadel.contains("\"title\":\"Cliff Citadel\""));
     assert!(citadel.contains("\"flying\":true"));
+    let woods = hud::encode_hud_json(&State::new(5).snapshot());
+    assert!(woods.contains("\"title\":\"Beechwood\""));
+    assert!(woods.contains("\"flying\":true"));
 }
 
 #[test]
@@ -168,6 +172,43 @@ fn determinism_and_save_load_across_scene_switches_and_actions() {
     assert_eq!(
         h_fresh, h_reloaded,
         "spectacle save/load mid-chain-detonation must remain bit-exact"
+    );
+}
+
+/// The wood's walk, its look and its gust are session state: a save and load
+/// mid-walk, after a gust and a stop, is bit-exact, and the view it draws is the
+/// same.
+#[test]
+fn woods_save_and_load_mid_walk_after_a_gust_stays_bit_exact() {
+    let run = |with_save_reload: bool| -> (u64, State) {
+        let mut sim = Sim::new::<SpectacleGame>(Args { scene: 5 }, SEED, IDENTITY).unwrap();
+        for t in 0..160u64 {
+            match t {
+                20 => say(&mut sim, "act"),
+                70 => say(&mut sim, "secondary"),
+                110 => say(&mut sim, "secondary"),
+                _ => {}
+            }
+            sim.step(1);
+            if with_save_reload && (t == 40 || t == 90) {
+                let saved = sim.save();
+                sim = Sim::load::<SpectacleGame>(&saved).expect("load spectacle save");
+            }
+        }
+        let st = *sim.world().resource::<State>();
+        (sim.hash(), st)
+    };
+    let ((fresh, st), (reloaded, _)) = (run(false), run(true));
+    assert_eq!(
+        fresh, reloaded,
+        "the wood's walk and gust survive save and load"
+    );
+    // It walked for all but the forty ticks it stood still, and the gust began at
+    // the tick its command was read, after twenty.
+    assert_eq!(
+        (st.flight_ticks, st.gust, st.flying),
+        (120, 20, true),
+        "the walk stops and goes on, and the gust is kept"
     );
 }
 
@@ -323,7 +364,7 @@ fn pointer_orbit_and_tap_interaction_work_across_scenes() {
 }
 
 #[test]
-fn headless_gpu_renders_all_five_showstopper_scenes_cleanly() {
+fn headless_gpu_renders_all_six_showstopper_scenes_cleanly() {
     let mut gpu =
         pollster::block_on(WgpuDevice::new(Capabilities::default())).expect("headless wgpu device");
     let mut sim = Sim::new::<SpectacleGame>(Args::default(), SEED, IDENTITY).unwrap();
@@ -452,17 +493,52 @@ fn headless_gpu_renders_all_five_showstopper_scenes_cleanly() {
         "Scene 4 must render visually distinct from Scene 3"
     );
 
+    // 6. Scene 5 — Beechwood (a walk through lit mist, under the wood's own cascades)
+    say(&mut sim, "scene 5");
+    renderer.advance(&mut sim, &mut [&mut view], 60, &settings);
+    let woods_px = render_scene(&sim, &view, &mut renderer, &mut gpu, tex, &mut sub_id);
+    dump_ppm("scene5_woods", WIDTH, HEIGHT, &woods_px);
+    let woods_lit = |px: &[u8], when: &str| {
+        let (mean, max, lit) = image_stats(px);
+        eprintln!("Scene 5 Woods {when}: mean={mean:.3} max={max:.3} lit={lit}");
+        assert!(
+            mean > 0.10 && max > 0.55 && lit > (WIDTH * HEIGHT / 2) as usize,
+            "Scene 5 (Beechwood) {when} rendered too dark: mean={mean} max={max} lit={lit}"
+        );
+    };
+    woods_lit(&woods_px, "first");
+    assert!(
+        mean_abs_diff(&citadel_px, &woods_px) > 12.0,
+        "Scene 5 must render visually distinct from Scene 4"
+    );
+
     // Verify clean round-trip switch back to Scene 0 with zero GPU errors
     say(&mut sim, "scene 0");
     renderer.advance(&mut sim, &mut [&mut view], 4, &settings);
     let back_px = render_scene(&sim, &view, &mut renderer, &mut gpu, tex, &mut sub_id);
     let (back_mean, _, _) = image_stats(&back_px);
     assert!(back_mean > 0.08, "return to Scene 0 must render cleanly");
+
+    // The wood is drawn again when it is shown again.
+    say(&mut sim, "scene 5");
+    renderer.advance(&mut sim, &mut [&mut view], 60, &settings);
+    let again_px = render_scene(&sim, &view, &mut renderer, &mut gpu, tex, &mut sub_id);
+    dump_ppm("scene5_woods_again", WIDTH, HEIGHT, &again_px);
+    woods_lit(&again_px, "again");
+    let (same, other) = (
+        mean_abs_diff(&woods_px, &again_px),
+        mean_abs_diff(&back_px, &again_px),
+    );
+    eprintln!("Scene 5 again: diff from the first walk={same:.3}, from Scene 0={other:.3}");
+    assert!(
+        same * 2.0 < other,
+        "Scene 5 shown again must draw the wood: diff from the first walk {same}, from Scene 0 {other}"
+    );
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-fn direct_metal_device_renders_all_five_scenes_with_baked_shaders() {
+fn direct_metal_device_renders_all_six_scenes_with_baked_shaders() {
     use exact_game_render_core::ShaderKeys;
     use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, ShaderRequest};
     use exact_gpu_device::{SurfaceId, VertexLayout};
@@ -470,7 +546,7 @@ fn direct_metal_device_renders_all_five_scenes_with_baked_shaders() {
     use exact_gpu_metal::MetalDevice;
     use std::collections::BTreeMap;
 
-    // 1. Capture every shader module & vertex layout across all 5 scenes + toggles
+    // 1. Capture every shader module & vertex layout across all 6 scenes + toggles
     let mut rec = Renderer::new(Capabilities::default(), 1, IDENTITY.logic);
     rec.record_selections().expect("record_selections");
     producers(&mut rec);
@@ -534,6 +610,10 @@ fn direct_metal_device_renders_all_five_scenes_with_baked_shaders() {
     capture(&mut rec_sim, 18);
     say(&mut rec_sim, "act");
     capture(&mut rec_sim, 10);
+    say(&mut rec_sim, "scene 5");
+    capture(&mut rec_sim, 4);
+    say(&mut rec_sim, "act");
+    capture(&mut rec_sim, 30);
 
     let table = rec
         .shader_table(|text| shader_key(text).expect("shader key"))
@@ -642,7 +722,7 @@ fn direct_metal_device_renders_all_five_scenes_with_baked_shaders() {
     )
     .lit();
 
-    // Render all 5 scenes + GI toggle + Detonation + Kindle on real Direct Metal!
+    // Render all 6 scenes + GI toggle + Detonation + Kindle + Gust on real Direct Metal!
     renderer.advance(&mut sim, &mut [&mut view], 8, &settings);
     let px0 = render_metal(&sim, &view, &mut renderer);
     let (m0, _, lit0) = image_stats(&px0);
@@ -702,6 +782,22 @@ fn direct_metal_device_renders_all_five_scenes_with_baked_shaders() {
     assert!(
         mean_abs_diff(&px3, &px4) > 12.0,
         "Metal Scene 4 must render visually distinct from Scene 3"
+    );
+
+    say(&mut sim, "scene 5");
+    renderer.advance(&mut sim, &mut [&mut view], 30, &settings);
+    say(&mut sim, "act");
+    renderer.advance(&mut sim, &mut [&mut view], 30, &settings);
+    let px5 = render_metal(&sim, &view, &mut renderer);
+    dump_ppm("metal_scene5_woods", WIDTH, HEIGHT, &px5);
+    let (m5, _, lit5) = image_stats(&px5);
+    assert!(
+        m5 > 0.10 && lit5 > (WIDTH * HEIGHT / 2) as usize,
+        "Metal Scene 5 (Beechwood) dark: {m5}"
+    );
+    assert!(
+        mean_abs_diff(&px4, &px5) > 12.0,
+        "Metal Scene 5 must render visually distinct from Scene 4"
     );
 
     // 3. Also verify the exact native Apple HostedWorld lifecycle end to end

@@ -44,7 +44,6 @@ pub struct Walk {
 
 components! {
     resources: [Walk],
-    looks: [Woods],
 }
 
 /// The game: a clock, the wood's one look, and the eye on the walk.
@@ -57,6 +56,7 @@ impl Game for Beechwood {
         Registration::new()
             .hz(path::HZ)
             .list(list())
+            .list(grove::list())
             .list(finish::list())
             .list(exact_game_post::list())
             .list(exact_game_post::bloom_list())
@@ -74,7 +74,7 @@ impl Game for Beechwood {
 
     fn present(_: &Read, p: &mut Present, _: &Settings) {
         p.global(|out| {
-            out.instance("woods").look(Woods { version: 1 });
+            out.instance("woods").look(Woods::CALM);
         });
     }
 

@@ -127,14 +127,14 @@ fn spray_place(vid: u32, instance: u32) -> Placed {
     let flex = byte_of(it.b.w, 0u);
     let t = seconds();
     let phase = dot(origin, vec3f(0.13, 0.05, 0.07));
-    let sway = wind(origin, flex, t, phase);
+    let sway = wind(origin, flex, t, phase, gust_of(record.word0, t));
     let axis0 = normalize(oct_decode(it.b.x) + sway * (0.5 / max(size, 0.2)));
     let up0 = oct_decode(it.b.y);
     var n = normalize(up0 - axis0 * dot(up0, axis0));
-    let flutter = (sin(t * (2.6 + 2.4 * rnd(seed, 9u)) + rnd(seed, 13u) * 40.0) * 0.16
+    let quiver = (sin(t * (2.6 + 2.4 * rnd(seed, 9u)) + rnd(seed, 13u) * 40.0) * 0.16
         + 0.07 * sin(t * 7.7 + rnd(seed, 14u) * 13.0)) * (0.3 + flex);
     let side0 = normalize(cross(axis0, n));
-    let side = normalize(side0 * cos(flutter) + n * sin(flutter));
+    let side = normalize(side0 * cos(quiver) + n * sin(quiver));
     n = normalize(cross(side, axis0));
     let corner = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u)[vid % 6u];
     let quad = (vid % 24u) / 6u;
@@ -289,14 +289,46 @@ fn falling_vertex(@builtin(vertex_index) vid: u32) -> FallOut {
     let around = t * spin + rnd(seed, 6u) * 6.283;
     let radius = mix(0.15, 0.6, rnd(seed, 7u));
     let centre = vec3f(x0 + radius * sin(around) + 0.4 * sin(t * 0.3 + f32(i)), y, z0 + radius * cos(around));
-    // Tumbling: the leaf's plane turns about two axes at their own rates.
+    let shown = smoothstep(0.0, 0.05, fall) * (1.0 - smoothstep(0.93, 1.0, fall));
+    return tumbling(vid, seed, centre, t, shown);
+}
+
+// A gust's flurry: leaves torn from the crowns about where the eye stood when it
+// began (the record's second word), letting go over its first second and a half,
+// blown along the gust's way as they fall.
+@vertex
+fn flurry_vertex(@builtin(vertex_index) vid: u32, @builtin(instance_index) instance: u32) -> FallOut {
+    let record = exact_record(instance);
+    let i = vid / 6u;
+    let seed = hash_u(i * 7919u + record.word0 * 31u + 5u);
+    let t = seconds();
+    let since = t - f32(record.word0) / 60.0;
+    let s = max(since - rnd(seed, 1u) * 1.5, 0.0);
+    let zc = bitcast<f32>(record.word1);
+    let z0 = zc + mix(-24.0, 5.0, rnd(seed, 2u));
+    let x0 = lane_x(z0) + mix(-9.0, 10.0, rnd(seed, 3u));
+    let y0 = mix(7.0, 17.0, rnd(seed, 4u));
+    let height = y0 - mix(0.55, 1.1, rnd(seed, 5u)) * s;
+    let blown = (1.0 - exp(-s * 0.45)) / 0.45 * mix(1.4, 3.2, rnd(seed, 6u));
+    let around = t * mix(1.2, 2.6, rnd(seed, 7u)) + rnd(seed, 8u) * 6.283;
+    let radius = mix(0.15, 0.6, rnd(seed, 9u));
+    let centre = vec3f(x0 + radius * sin(around), max(height, 0.0), z0 + radius * cos(around))
+        + GUST_WAY * blown;
+    let let_go = select(0.0, 1.0, record.word0 != 0u && s > 0.0);
+    let shown = let_go * smoothstep(0.0, 0.3, s) * smoothstep(0.0, 0.8, height);
+    return tumbling(vid, seed, centre, t, shown);
+}
+
+// A leaf `shown` of its size about `centre`, tumbling: its plane turns about two
+// axes at their own rates.
+fn tumbling(vid: u32, seed: u32, centre: vec3f, t: f32, shown: f32) -> FallOut {
     let a = t * mix(1.5, 3.5, rnd(seed, 8u)) + rnd(seed, 9u) * 6.283;
     let b = t * mix(0.7, 1.9, rnd(seed, 10u)) + rnd(seed, 11u) * 6.283;
     let along = normalize(vec3f(cos(a), 0.35 * sin(b), sin(a)));
     let flat_n = normalize(vec3f(-sin(a) * sin(b), cos(b), cos(a) * sin(b)));
     let across = normalize(cross(flat_n, along));
     let normal = normalize(cross(along, across));
-    let size = mix(0.075, 0.105, rnd(seed, 12u)) * smoothstep(0.0, 0.05, fall) * (1.0 - smoothstep(0.93, 1.0, fall));
+    let size = mix(0.075, 0.105, rnd(seed, 12u)) * shown;
     let corner = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u)[vid % 6u];
     let cu = select(-0.36, 0.36, corner == 1u || corner == 2u);
     let cv = select(-0.04, 1.02, corner >= 2u);

@@ -41,14 +41,10 @@ fn run_merged(
     (r.post.expect("a post producer").1.draw)(r, sim, view, phase, target, passes)
 }
 
-/// Installed by the producer that declares depth passes: its slot, and a post
+/// Installed by each producer that declares depth passes: its slot, and a post
 /// producer's frame through its schedule with the depth passes merged.
 pub(crate) fn admit_depth(r: &mut Renderer, _: &Registered) {
-    assert!(
-        r.depth.is_none(),
-        "one producer of a renderer declares depth passes"
-    );
-    r.depth = Some(r.slots.len());
+    r.depth.push(r.slots.len());
     r.merged = Some(run_merged);
 }
 
@@ -100,7 +96,16 @@ fn merge(
     let pixels = seat.pixels;
     let has_overlays = r.overlays != 0;
     let mut fitted_depth: Option<FittedDepth> = None;
-    if let Some(slot) = r.depth {
+    // Each declaring producer is asked; the scene pass reads the passes of the
+    // one that fitted. Two fitted at one frame would put one's matrices where
+    // the other's shaders read theirs, so that is refused.
+    let declared = if r.fault(crate::RenderFault::DepthFirstDeclarerOnly) {
+        r.depth.len().min(1)
+    } else {
+        r.depth.len()
+    };
+    for n in 0..declared {
+        let slot = r.depth[n];
         let camera = crate::view::camera_at(&seat.camera?, seat.before.as_ref(), phase);
         let at = FrameAt {
             view: id,
@@ -125,6 +130,10 @@ fn merge(
                 cameras[..names.len()].iter().all(Option::is_some)
                     && passes[scene].reads.is_empty(),
                 "a producer fits every depth pass it declared or none, and a scene pass with depth passes reads no other"
+            );
+            assert!(
+                fitted_depth.is_none(),
+                "at most one producer fits its depth passes at a frame"
             );
             fitted_depth = Some(FittedDepth {
                 names,
