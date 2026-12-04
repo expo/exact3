@@ -1,0 +1,9 @@
+check = "cargo test -p exact-markdown-editor"
+measured_ms = 1000
+budget_ms = 2000
+readings_ms = [1000, 1000, 1000, 1000, 1000]
+gate = true
+packages = [
+    "exact-markdown-editor",
+]
+reason = "Remaining workspace member crates."

@@ -1,9 +1,0 @@
-check = "cargo test -p exact-toolchain-api"
-
-gate = false
-
-package = "exact-toolchain-api"
-
-paths = ["toolchain/api"]
-
-reason = "The interface is exercised by the blocking toolchain acceptance suite."

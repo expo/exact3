@@ -1,0 +1,12 @@
+check = "cargo test -p exact-markdown -p exact-markdown-editor -p forma-workload --no-fail-fast"
+gate = false
+packages = [
+    "exact-fixture-workload",
+]
+paths = [
+    "apps",
+    "markdown",
+    "trials",
+    "vendor",
+]
+reason = "Apps, trials, vendor, and markdown hourly suite."

@@ -1,9 +1,0 @@
-check = "cargo test --locked -p exact-web-bake --test cargo_reuse -- --nocapture"
-
-gate = false
-
-package = "exact-web-bake"
-
-builds = "The test builds Wasm in its own empty Cargo targets and counts real compiler invocations."
-
-reason = "Cold build and on-demand controls verify warm Cargo reuse and identical evaluated plan bytes."

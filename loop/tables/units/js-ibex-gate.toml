@@ -1,0 +1,17 @@
+check = "cargo test -p exact-js-api -p exact-js-admit -p exact-js-ibex -p exact-js-ibex-compile -p exact-js-intl-catalogue -p exact-js-intl-collator -p exact-js-intl-pack -p exact-js-prelude -p exact-js-ts-build"
+measured_ms = 1800
+budget_ms = 3600
+readings_ms = [1800, 1800, 1800, 1800, 1800]
+gate = true
+packages = [
+    "exact-js-api",
+    "exact-js-admit",
+    "exact-js-ibex",
+    "exact-js-ibex-compile",
+    "exact-js-intl-catalogue",
+    "exact-js-intl-collator",
+    "exact-js-intl-pack",
+    "exact-js-prelude",
+    "exact-js-ts-build",
+]
+reason = "Native JS ibex3, admission, prelude, ts-build, and Intl crates."

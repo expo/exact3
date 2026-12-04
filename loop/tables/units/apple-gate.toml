@@ -1,0 +1,18 @@
+check = "cargo test -p exact-apple-tool -p exact-apple-development -p exact-apple-image-reports -p exact-apple-images -p exact-apple-images-shown -p exact-apple-inputs -p exact-apple-origin -p exact-apple-shown -p exact-apple-transport -p exact-apple-vectors --lib"
+measured_ms = 2200
+budget_ms = 4400
+readings_ms = [2200, 2200, 2200, 2200, 2200]
+gate = true
+packages = [
+    "exact-apple-tool",
+    "exact-apple-development",
+    "exact-apple-image-reports",
+    "exact-apple-images",
+    "exact-apple-images-shown",
+    "exact-apple-inputs",
+    "exact-apple-origin",
+    "exact-apple-shown",
+    "exact-apple-transport",
+    "exact-apple-vectors",
+]
+reason = "Apple tool, shown, inputs, images, origin, transport, vectors, development."

@@ -1,7 +1,0 @@
-check = "cargo test --release -p exact-collection --test reading -- hourly --exact --ignored --nocapture"
-
-gate = false
-hourly_seconds = 229.34
-package = "exact-collection"
-block_on_dependency_change = true
-reason = "The storage reading reaches 512,000 cold rows and a 24,000-row large-body warm refill."

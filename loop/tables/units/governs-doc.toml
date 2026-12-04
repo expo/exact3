@@ -1,7 +1,0 @@
-check = "cargo test -p exact-governs --doc"
-
-gate = false
-
-package = "exact-governs"
-
-reason = "Documentation compilation stays hourly while the complete optimized library and integration checks block every tree change."

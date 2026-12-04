@@ -1,0 +1,9 @@
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-core --lib"
+measured_ms = 3000
+budget_ms = 6000
+readings_ms = [3000, 3000, 3000, 3000, 3000]
+gate = true
+builds = "Coarse game workspace gate unit (independent of app lane; LLP 1210.008 D1)."
+exclusive = ["build-directory"]
+paths = ["game"]
+reason = "Coarse game workspace gate unit (independent of app lane; LLP 1210.008 D1)."

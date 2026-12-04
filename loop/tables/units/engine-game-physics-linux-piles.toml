@@ -1,5 +1,0 @@
-check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test benchmark benchmark -- --ignored --nocapture --test-threads=1"
-gate = false
-platform = "linux"
-paths = ["game/physics"]
-reason = "Record checkpoint, idle and active p50 and p95 on Linux. Both piles check density, peak work per tick and the relative cost of a twice-stepped input."

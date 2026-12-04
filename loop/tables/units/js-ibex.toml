@@ -1,9 +1,0 @@
-check = "cargo test -p exact-js-ibex"
-measured_ms = 200
-budget_ms = 2000
-gate = true
-
-package = "exact-js-ibex"
-paths = ["js", "vendor/ibex3"]
-
-reason = "Verifies the native ibex3 JsEngine carrier: Pair C RealmTemplate bursts, init-cap fallback, ordinary [[Get]] seam parity, detached buffers, and OOM/timeout containment."

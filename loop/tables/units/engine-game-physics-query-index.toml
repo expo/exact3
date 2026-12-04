@@ -1,7 +1,0 @@
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --lib query_api:: -- --ignored && cargo test --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --lib query_api:: -- --ignored"
-
-gate = false
-
-paths = ["game/physics"]
-
-reason = "Generated worlds compare retained query answers with a full rebuilt scan and with an independent binary64 reference, a world that asks agrees with a twin that does not over generated sequences, and narrow work is counted in development."

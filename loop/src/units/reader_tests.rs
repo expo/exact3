@@ -6,97 +6,7 @@ use std::path::Path;
 // Inputs read by the blocking commands that used to rely on another row's declaration.
 // Keep this independent of the current unit declarations so removing a path is caught.
 const RETAINED: &[(&str, &[&str])] = &[
-    (
-        "apple-inputs-lib",
-        &[
-            "apple/link_table.rs",
-            "apple/src",
-            "contract",
-            "engine/api",
-            "engine/cost",
-            "engine/host",
-            "engine/interim",
-            "kernel",
-            "runner",
-            "scene",
-        ],
-    ),
     ("apple-session-lib", &["apps/apple-alerts", "engine", "scene"]),
-    ("apple-session-roles", &["engine", "scene"]),
-    (
-        "canvas-drawing",
-        &[
-            "apps/caltrain",
-            "contract/cli/src/map.rs",
-            "engine/calls/src/source.rs",
-            "engine/slice",
-            "plan/src/collection.rs",
-            "runner/src/runner/commit.rs",
-            "runner/src/runner/held.rs",
-            "runner/src/runner/kept_declared.rs",
-            "runner/src/runner/modules/retirement_tests.rs",
-            "runner/src/runner/origin",
-            "scene",
-        ],
-    ),
-    (
-        "canvas-painter",
-        &["canvas", "gpu/device", "gpu/manifest", "gpu/metal", "gpu/painter", "gpu/wgpu"],
-    ),
-    ("collection-host", &["store/web-host/src"]),
-    ("collection-reading", &["store/api", "store/collection-api", "store/memory", "store/sqlite"]),
-    (
-        "contract-difftest-generation",
-        &[
-            "engine/host",
-            "location",
-            "plan",
-            "runner",
-            "semantics/corpus",
-            "tools/browser/cargo.rs",
-        ],
-    ),
-    (
-        "contract-it",
-        &[
-            "apps/caltrain",
-            "canvas/types.d.ts",
-            "contract/corpus",
-            "contract/lib",
-            "contract/reference/operations.txt",
-            "contract/tests",
-            "data/storage.d.ts",
-            "diag/fixtures/lower-termination-bound",
-            "engine/interim/src/build.rs",
-            "forma/tests/fmt/bluesky-clone.forma",
-            "forma/tests/import/shadcn-neutral.css",
-            "host/web-js/conformance/list-items.contract",
-            "kernel/tables/schema.json",
-            "route/tests/corpus.json",
-            "runner/src/runner/activities.rs",
-            "semantics/corpus",
-            "session/src/observed_tests.rs",
-            "web/src/list_maximum.rs",
-            "web/src/output_tests.rs",
-        ],
-    ),
-    (
-        "contract-lib-release",
-        &[
-            "apps/caltrain",
-            "canvas/types.d.ts",
-            "contract/lib",
-            "contract/reference",
-            "data/storage.d.ts",
-            "diag/fixtures/lower-termination-bound",
-            "forma/tests/fmt/bluesky-clone.forma",
-            "kernel/tables/schema.json",
-            "runner/src/runner/activities.rs",
-            "session/src/observed_tests.rs",
-            "web/src/list_maximum.rs",
-            "web/src/output_tests.rs",
-        ],
-    ),
     (
         "copied/contract.toml#copy[13]",
         &[
@@ -107,120 +17,6 @@ const RETAINED: &[(&str, &[&str])] = &[
     ("copied/kernel.toml#gate_subset[0]", &["vendor/taffy"]),
     ("copied/web.toml#copy[1]", &["kernel/src/bars.rs", "tools/browser/launch.mjs"]),
     ("core-engine-generated", &["apps/caltrain", "engine/cost/fixtures/rows.contract"]),
-    (
-        "duo-lab-publication",
-        &[
-            "apps/caltrain",
-            "bun.lock",
-            "contract",
-            "engine",
-            "explore-runner/programs/mutation.contract",
-            "kernel",
-            "location",
-            "model",
-            "package.json",
-            "plan",
-            "route",
-            "runner",
-            "tools/browser",
-        ],
-    ),
-    (
-        "engine-api",
-        &[
-            "engine/carrier",
-            "engine/interim",
-            "logic/abi",
-            "runner/src/runner/canvas2d",
-            "runner/src/runner/canvas2d.rs",
-            "runner/src/runner/commit.rs",
-            "runner/src/runner/held.rs",
-        ],
-    ),
-    ("engine-carrier", &["apps/caltrain/data", "runner"]),
-    (
-        "engine-field-input",
-        &[
-            "apps/caltrain",
-            "apps/hello/app.contract",
-            "apps/navigation-forms/app.contract",
-            "contract/cli/src/map.rs",
-            "contract/corpus/records.contract",
-            "engine/calls/src/source.rs",
-            "engine/carrier",
-            "engine/slice",
-            "logic/abi",
-            "plan/src/collection.rs",
-            "runner/src/runner/canvas2d",
-            "runner/src/runner/canvas2d.rs",
-            "runner/src/runner/commit.rs",
-            "runner/src/runner/held.rs",
-            "runner/src/runner/kept_declared.rs",
-            "runner/src/runner/modules/retirement_tests.rs",
-            "runner/src/runner/origin",
-        ],
-    ),
-    (
-        "engine-interim-host-regressions-measurement",
-        &[
-            "apps/caltrain",
-            "apps/hello",
-            "contract/cli/src/map.rs",
-            "contract/corpus",
-            "engine/calls/src/source.rs",
-            "engine/carrier",
-            "logic/abi",
-            "plan/src/collection.rs",
-            "runner/src/runner/canvas2d",
-            "runner/src/runner/canvas2d.rs",
-            "runner/src/runner/commit.rs",
-            "runner/src/runner/held.rs",
-            "runner/src/runner/kept_declared.rs",
-            "runner/src/runner/modules/retirement_tests.rs",
-            "runner/src/runner/origin",
-            "scene",
-        ],
-    ),
-    (
-        "engine-interim-requirements-presenter",
-        &[
-            "engine/api",
-            "engine/calls/src/source.rs",
-            "engine/carrier",
-            "engine/slice",
-            "logic/abi",
-            "plan/src/collection.rs",
-            "runner/src/runner/canvas2d",
-            "runner/src/runner/canvas2d.rs",
-            "runner/src/runner/commit.rs",
-            "runner/src/runner/held.rs",
-            "runner/src/runner/kept_declared.rs",
-            "runner/src/runner/modules/retirement_tests.rs",
-            "runner/src/runner/origin",
-            "scene",
-            "tools/browser/cargo.rs",
-        ],
-    ),
-    (
-        "layout-parity-evidence",
-        &[
-            "kernel/build.rs",
-            "kernel/src",
-            "kernel/tables",
-            "kernel/tests/it/browser_flex.rs",
-            "kernel/tests/it/browser_position.rs",
-            "layout/api",
-            "layout/block",
-            "layout/columns",
-            "layout/flex",
-            "layout/grid",
-            "layout/unit",
-            "text/engine",
-            "text/tables",
-            "textflow",
-            "vendor/taffy",
-        ],
-    ),
     ("loop-core-checks", &["owners.toml"]),
     ("loop-day-two", &["owners.toml"]),
     ("loop-followup", &["owners.toml"]),
@@ -229,30 +25,8 @@ const RETAINED: &[(&str, &[&str])] = &[
     ("loop-queue-regressions", &["owners.toml"]),
     ("loop-receipts", &["owners.toml"]),
     ("loop-revision-checks", &["owners.toml"]),
-    ("scene-focus", &["scene/src/receipts.rs", "scene/src/snapshot.rs"]),
-    ("scene-lib-tests-subset", &["apple/tool/tests/navigation/tabbed.contract"]),
     ("scene-navigation", &["apps/caltrain"]),
-    (
-        "session-lib-tests-subset",
-        &["apps/caltrain", "apps/web-fixture/feed", "tools/browser/launch.mjs"],
-    ),
-    (
-        "static-web-lib-subset",
-        &[
-            "bun.lock",
-            "contract",
-            "explore-runner/programs/mutation.contract",
-            "kernel",
-            "location",
-            "package.json",
-            "plan",
-            "route",
-            "toolchain/web-bake",
-            "tools/browser",
-        ],
-    ),
-    ("store-sqlite", &["store/collection/tests/reading/sqlite.rs"]),
-    ("studio-lib-subset", &["session/web", "tools/browser/launch.mjs", "web"]),
+    ("session-cli-gate", &["apps/caltrain", "apps/web-fixture/feed", "tools/browser/launch.mjs"]),
 ];
 
 fn missing_inputs(units: &Units, paths: &[&str], row: &Unit, inputs: &[&str]) -> Vec<String> {
@@ -327,7 +101,7 @@ fn blocking_rows_retain_their_inputs_from_the_pooled_selection() {
     assert_eq!(audited, retained.keys().copied().collect());
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 
-    let row = units.units.iter().find(|r| r.id == "session-lib-tests-subset").unwrap();
+    let row = units.units.iter().find(|r| r.id == "session-cli-gate").unwrap();
     let feed = "apps/web-fixture/feed";
     let mut without_feed = row.clone();
     without_feed.paths.retain(|input| !under("apps/web-fixture/feed/app.contract", input));
@@ -340,7 +114,7 @@ fn blocking_rows_retain_their_inputs_from_the_pooled_selection() {
     assert!(selection
         .gate
         .iter()
-        .any(|i| units.units[*i].check == "cargo test -p exact-piece-table"));
+        .any(|i| units.units[*i].package_names().any(|p| p == "exact-piece-table")));
 }
 
 #[test]

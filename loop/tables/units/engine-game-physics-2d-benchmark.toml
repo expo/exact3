@@ -1,8 +1,0 @@
-check = "cargo test --release --manifest-path game/physics/2d/Cargo.toml --test benchmark benchmark -- --include-ignored --nocapture --test-threads=1"
-
-gate = false
-platform = "macos"
-
-paths = ["game/physics/2d", "game/physics/core"]
-
-reason = "Record checkpoint, idle and active p50 and p95. Check pile density and constraint rows per tick, including the twice-stepped work and relative timing control."

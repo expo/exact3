@@ -1,7 +1,0 @@
-check = "cargo test --release -p exact-scene-focus --test publication random_structural_focus_publications_agree -- --ignored --nocapture"
-
-gate = false
-package = "exact-scene-focus"
-paths = ["scene/focus"]
-
-reason = "The widened random run compares settled focus offers and damaged deliveries across 1,280 seeds."

@@ -1,9 +1,0 @@
-check = "cargo test -p exact-static-web --test saves saves_hourly_ -- --ignored --nocapture"
-
-gate = false
-
-package = "exact-static-web"
-
-paths = ["web", "apps/web-fixture/saves", "explore-runner/programs/mutation.contract", "engine", "model", "runner"]
-
-reason = "Every distinct saves history compares emitted hostless pages with the runner; the complete candidate census proves the removed coordinates are aliases."

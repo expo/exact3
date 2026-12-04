@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/physics/3d/Cargo.toml --lib geometry_corpus::turning -- --ignored --nocapture"
-
-gate = false
-
-paths = ["game/physics/core", "game/physics/3d"]
-
-reason = "Generated spatial turning pairs certify no interval in which the authored geometry overlaps, and separating pairs turn."

@@ -1,8 +1,0 @@
-# The workspace includes the SVG expansion wall bounds.
-check = "cargo build --workspace --bins --tests"
-
-gate = false
-
-paths = ["loop", "."]
-
-warm = true

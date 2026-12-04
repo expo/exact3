@@ -11,8 +11,8 @@ pub(crate) mod history;
 
 // Bump when a passing receipt could mean something different under the new
 // input projection or execution rules. Revision checks use their own cache.
-const GATE_VERSION: &str = "unit-inputs-v16";
-// Receipt compatibility unit-inputs-v16 fe6d40985e95c6337a518c1f9b56588479f708c59a4dc96668a2e04bc8a4ef5e
+const GATE_VERSION: &str = "unit-inputs-v17";
+// Receipt compatibility unit-inputs-v17 779bdee903ccbf29fc5fd2da6c6f030a88a1c3d243631e0554784436578c5fb6
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key {
@@ -462,7 +462,7 @@ impl Units {
     }
 
     pub(crate) fn command_packages<'a>(&'a self, unit: &'a Unit) -> BTreeSet<&'a str> {
-        let mut packages: BTreeSet<_> = unit.package.as_deref().into_iter().collect();
+        let mut packages: BTreeSet<_> = unit.package_names().collect();
         for command in [
             Some(unit.check.as_str()),
             unit.prepare.as_deref(),

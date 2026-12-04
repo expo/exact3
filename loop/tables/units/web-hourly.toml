@@ -1,0 +1,32 @@
+check = "cargo test -p exact-static-web -p exact-web-routes-check -p exact-location -p exact-route -p exact-web -p exact-web-capabilities -p exact-web-js -p exact-svg-file -p exact-svg-filter --no-fail-fast"
+gate = false
+packages = [
+    "exact-location",
+    "exact-static-web",
+    "exact-web",
+    "exact-web-routes-check",
+]
+paths = [
+    "apple/tool/tests/simulator/notes.rs",
+    "apps",
+    "bun.lock",
+    "cli/src/static_web.rs",
+    "contract",
+    "engine",
+    "explore-runner/programs/mutation.contract",
+    "host",
+    "kernel",
+    "llp/1177.006-the-location-value-trial.research.md",
+    "location",
+    "model",
+    "package.json",
+    "plan",
+    "route",
+    "runner",
+    "svg-filter",
+    "toolchain/web-bake",
+    "tools/browser",
+    "trials/app-census",
+    "web",
+]
+reason = "Web runtime, routes, and host full hourly suite."

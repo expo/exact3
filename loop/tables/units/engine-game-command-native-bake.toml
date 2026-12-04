@@ -1,6 +1,0 @@
-check = "env CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 bun game/fixtures/plant-life/tests/native-delivery.mjs"
-builds = "The acceptance builds its native or wasm artifacts and restores each source mutation before returning."
-exclusive = ["build-directory"]
-gate = false
-paths = ["game/core", "game/scene-text", "game/fixtures/plant-life"]
-reason = "A native delivery starts with its own finalized bake and links no command validator; profile and validation mutations are refused."

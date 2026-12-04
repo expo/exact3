@@ -1,7 +1,0 @@
-check = "cargo test --manifest-path game/physics/hulls/Cargo.toml --test world_sources && cargo test --release --manifest-path game/physics/hulls/Cargo.toml --test world_sources"
-
-gate = false
-
-paths = ["game/physics", "game/tiles", "game/collide"]
-
-reason = "A tile layer and a moving obstacle answer through the real collision source interface, the same live and after a load; the rigid step that would take them is an awaited interface."

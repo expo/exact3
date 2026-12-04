@@ -1,9 +1,0 @@
-check = "cargo test -p exact-loop --test queue_receipts -- --skip blocking_queue_"
-
-gate = false
-
-package = "exact-loop"
-
-paths = ["loop"]
-
-reason = "The remaining queue receipts cover changed inputs and tools, main movement, saved verdicts and provenance failures."

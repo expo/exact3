@@ -1,0 +1,28 @@
+check = "cargo test -p exact-engine-host -p exact-canvas-fixture -p exact-collection-door -p exact-engine-calls -p exact-engine-carrier -p exact-engine-cost -p exact-engine-images -p exact-engine-interim -p exact-engine-js-carrier -p exact-engine-origin -p exact-engine-origin-development -p exact-engine-slice -p exact-engine-wire -p exact-engine-worker -p exact-image-api -p exact-origin-start -p exact-partition-writer -p exact-stdlib -p exact-style -p exact-style-api --lib"
+measured_ms = 2000
+budget_ms = 4000
+readings_ms = [2000, 2000, 2000, 2000, 2000]
+gate = true
+packages = [
+    "exact-engine-host",
+    "exact-canvas-fixture",
+    "exact-collection-door",
+    "exact-engine-calls",
+    "exact-engine-carrier",
+    "exact-engine-cost",
+    "exact-engine-images",
+    "exact-engine-interim",
+    "exact-engine-js-carrier",
+    "exact-engine-origin",
+    "exact-engine-origin-development",
+    "exact-engine-slice",
+    "exact-engine-wire",
+    "exact-engine-worker",
+    "exact-image-api",
+    "exact-origin-start",
+    "exact-partition-writer",
+    "exact-stdlib",
+    "exact-style",
+    "exact-style-api",
+]
+reason = "Engine host, carrier, wire, style, images, origin, and interim support crates."

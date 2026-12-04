@@ -1,0 +1,13 @@
+check = "cargo test -p exact-android-session -p exact-android-tool -p exact-android-shell --no-fail-fast"
+gate = false
+packages = [
+    "exact-android-session",
+    "exact-android-tool",
+]
+paths = [
+    "android",
+    "apps/hello",
+    "pieces.toml",
+    "rust-toolchain.toml",
+]
+reason = "Android full hourly test suite."

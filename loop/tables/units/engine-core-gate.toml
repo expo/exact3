@@ -1,0 +1,21 @@
+check = "cargo test -p exact-core -p exact-core-cost -p exact-core-data -p exact-core-difftest -p exact-core-eval -p exact-core-fetch -p exact-core-http -p exact-core-layout -p exact-core-link -p exact-core-plan -p exact-core-regions -p exact-core-route -p exact-engine-api --lib"
+measured_ms = 2000
+budget_ms = 4000
+readings_ms = [2000, 2000, 2000, 2000, 2000]
+gate = true
+packages = [
+    "exact-core",
+    "exact-core-cost",
+    "exact-core-data",
+    "exact-core-difftest",
+    "exact-core-eval",
+    "exact-core-fetch",
+    "exact-core-http",
+    "exact-core-layout",
+    "exact-core-link",
+    "exact-core-plan",
+    "exact-core-regions",
+    "exact-core-route",
+    "exact-engine-api",
+]
+reason = "Core engine, plan, link, layout, data, fetch, and HTTP crates."

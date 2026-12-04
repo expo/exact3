@@ -1,9 +1,0 @@
-check = "cargo test -p exact-apple-images-shown"
-
-gate = false
-
-package = "exact-apple-images-shown"
-
-paths = ["apple/images", "apple/src/observation.rs", "apple/src/revision.rs", "apple/src/snapshot.rs"]
-
-reason = "The shown-only image archive generates its exports from the shared Apple readers."

@@ -1,5 +1,0 @@
-check = "cargo test -p exact-core-fetch"
-gate = false
-package = "exact-core-fetch"
-paths = ["engine/core", "engine/core-data", "engine/core-fetch", "engine/core-http", "js/value", "plan"]
-reason = "Check the selective reply reader's byte law and its seed, and hostile replies under a counting allocator on a small stack."

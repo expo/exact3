@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/physics/2d/Cargo.toml --lib restore_contract -- --ignored --nocapture"
-
-gate = false
-
-paths = ["game/physics/core", "game/physics/2d"]
-
-reason = "The restore law checks replaced pages, idle timing and the full-index negative control."

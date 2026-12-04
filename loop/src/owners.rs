@@ -115,15 +115,22 @@ impl Owners {
                     }
                 };
                 let Some(owners) = owners.filter(|_| !unit.check.is_empty()) else { continue };
-                let path = match unit.package {
-                    Some(name) => package(&name, revision == "main").ok_or_else(|| {
-                        format!("ownership: {file}: package {name} does not resolve in {revision}; correct its package or manifest")
-                    }),
-                    None => unit.paths.into_iter().next().ok_or_else(|| {
+                let names: Vec<String> = unit.package_names().map(str::to_string).collect();
+                if !names.is_empty() {
+                    for name in names {
+                        let path = package(&name, revision == "main").ok_or_else(|| {
+                            format!("ownership: {file}: package {name} does not resolve in {revision}; correct its package or manifest")
+                        });
+                        rows.push(
+                            path.map(|path| owners.permission(file, path.trim_end_matches('/'))),
+                        );
+                    }
+                } else {
+                    let path = unit.paths.into_iter().next().ok_or_else(|| {
                         format!("ownership: {file}: declare a package or a first path")
-                    }),
-                };
-                rows.push(path.map(|path| owners.permission(file, path.trim_end_matches('/'))));
+                    });
+                    rows.push(path.map(|path| owners.permission(file, path.trim_end_matches('/'))));
+                }
             }
             rows.dedup();
             return rows;

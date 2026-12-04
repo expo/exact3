@@ -1,9 +1,0 @@
-check = "cargo test -p exact-session-verify-api --tests"
-measured_ms = 50
-budget_ms = 100
-
-gate = true
-
-package = "exact-session-verify-api"
-
-reason = "The receipt's construction rules and their seeds."

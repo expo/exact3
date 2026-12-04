@@ -1,7 +1,0 @@
-check = "cargo test -p exact-loop --lib hourly::receipt_audit"
-
-gate = false
-
-package = "exact-loop"
-
-reason = "Hourly execution without receipt reuse is audited outside the blocking receipt reuse and refusal partition."

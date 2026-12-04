@@ -1,7 +1,0 @@
-check = "cargo test --locked -p exact-engine-interim --test shop_slice -- --nocapture"
-
-gate = false
-hourly_seconds = 5
-paths = ["apps/shop", "engine/interim/tests/shop_slice.rs", "engine/slice", "engine/interim"]
-
-reason = "The shop walk checks declared requests and shown text on the shipping engine, including a changed Home reply."

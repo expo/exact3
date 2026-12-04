@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/physics/3d/Cargo.toml --lib every_swept_response_has_a_distinct_publication_trace -- --ignored --nocapture"
-
-gate = false
-
-paths = ["game/physics/core", "game/physics/3d"]
-
-reason = "With every swept response published as the earlier rule did, the swept, prism and point-hull traces give their pins over the present motion."

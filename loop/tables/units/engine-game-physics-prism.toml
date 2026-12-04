@@ -1,7 +1,0 @@
-check = "cargo test --manifest-path game/physics/3d/Cargo.toml --test prism && cargo test --release --manifest-path game/physics/3d/Cargo.toml --test prism"
-
-gate = false
-
-paths = ["game/physics"]
-
-reason = "Upright and lying prisms settle with the hull mass path, keep exact poses after reload, answer a fast sweep, stop on a side on slopes to 3 degrees and roll from 4, and a nearest query at eight and 64 retained prisms is counted in development."

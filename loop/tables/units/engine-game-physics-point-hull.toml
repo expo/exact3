@@ -1,7 +1,0 @@
-check = "cargo test --manifest-path game/physics/3d/Cargo.toml --test point_hull && cargo test --release --manifest-path game/physics/3d/Cargo.toml --test point_hull && cargo test --release --manifest-path game/physics/hulls/Cargo.toml --lib -- --include-ignored"
-
-gate = false
-
-paths = ["game/physics"]
-
-reason = "Point permutation and interior samples preserve the sealed bytes, 140 generated clouds seal planar convex faces in every order or are refused by name, a point hull with derived mass continues from a saved contact, and the builder's classification work is counted at eight and 64 points."

@@ -1,0 +1,12 @@
+check = "cargo test -p exact-js-api -p exact-js-admit -p exact-js-ibex -p exact-js-ibex-compile -p exact-js-ts-build -p exact-js-intl -p exact-js-value --no-fail-fast"
+gate = false
+packages = [
+    "exact-js-ibex",
+    "exact-js-ts-build",
+]
+paths = [
+    "apps/web-fixture/data",
+    "js",
+    "vendor/ibex3",
+]
+reason = "JS ibex3 and admission full hourly suite."

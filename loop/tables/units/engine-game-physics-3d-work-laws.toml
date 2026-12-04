@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/physics/3d/Cargo.toml --lib work_laws -- --ignored --nocapture"
-
-gate = false
-
-paths = ["game/physics/core", "game/physics/3d"]
-
-reason = "Phase work follows pile contacts, one waking body and replaced bodies at sizes eightfold apart."

@@ -1,7 +1,0 @@
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test save_layout --test durable_save && cargo test --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test save_layout --test durable_save"
-
-gate = false
-
-paths = ["game/physics"]
-
-reason = "Both tiers pin saved layouts, defaults and codes, and refuse a changed or unknown layout. Live and reloaded worlds follow 120 pinned saves and placements. The stored prism and point-hull save follows the free-rotation trace, which first differs from the original at tick 2. Exchanging the two dampings changes the loaded placements."

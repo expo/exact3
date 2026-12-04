@@ -1,0 +1,20 @@
+check = "cargo test -p exact-toolchain -p exact-toolchain-api -p exact-trust -p exact-loop -p exact-governs -p exact-piece-table --no-fail-fast"
+gate = false
+packages = [
+    "exact-loop",
+    "exact-toolchain",
+    "exact-toolchain-api",
+    "exact-web-bake",
+]
+paths = [
+    "Cargo.lock",
+    "apps/web-fixture/data",
+    "llp",
+    "loop",
+    "owners.toml",
+    "piece-table",
+    "toolchain",
+    "tools",
+    "trust",
+]
+reason = "Toolchain, trust, loop, and governs full hourly suite."

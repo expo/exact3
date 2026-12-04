@@ -1,0 +1,18 @@
+check = "cargo test -p exact-layout-block -p exact-layout -p exact-layout-columns -p exact-layout-corpus -p exact-layout-flex -p exact-layout-grid -p exact-layout-parity -p exact-layout-shapes -p exact-layout-unit -p exact-layout-wpt"
+measured_ms = 1500
+budget_ms = 3000
+readings_ms = [1500, 1500, 1500, 1500, 1500]
+gate = true
+packages = [
+    "exact-layout-block",
+    "exact-layout",
+    "exact-layout-columns",
+    "exact-layout-corpus",
+    "exact-layout-flex",
+    "exact-layout-grid",
+    "exact-layout-parity",
+    "exact-layout-shapes",
+    "exact-layout-unit",
+    "exact-layout-wpt",
+]
+reason = "Layout unit, API, block, flex, grid, columns, shapes, and parity crates."

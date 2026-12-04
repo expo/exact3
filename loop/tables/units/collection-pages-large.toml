@@ -1,4 +1,0 @@
-check = "cargo test -p exact-collection --test acceptance page_work:: -- --ignored --nocapture"
-gate = false
-package = "exact-collection"
-reason = "The replacement and light-pricing work laws run up to 512,000 retained rows."

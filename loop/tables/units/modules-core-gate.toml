@@ -1,0 +1,17 @@
+check = "cargo test -p exact-module-registry -p exact-builtins-parity -p exact-documents-parity -p exact-module-door -p exact-module-doubles -p exact-module-receipts -p exact-module-schema -p exact-module-vertical-slice -p exact-subtle-crypto"
+measured_ms = 1500
+budget_ms = 3000
+readings_ms = [1500, 1500, 1500, 1500, 1500]
+gate = true
+packages = [
+    "exact-module-registry",
+    "exact-builtins-parity",
+    "exact-documents-parity",
+    "exact-module-door",
+    "exact-module-doubles",
+    "exact-module-receipts",
+    "exact-module-schema",
+    "exact-module-vertical-slice",
+    "exact-subtle-crypto",
+]
+reason = "Module schema, door, doubles, registry, and parity checks."

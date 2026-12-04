@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --no-fail-fast --lib support_tests:: -- --include-ignored --nocapture --test-threads=1 --skip support_tests::loads::"
-
-gate = false
-
-paths = ["game/physics"]
-
-reason = "Plate drops, seam crossings, stack spacing and rolling are compared with their surface and travel bounds, including the open cases. Cleared resting pairs publish no impact. Six hundred ticks bound energy, settled height, sleep and support-relative drift."

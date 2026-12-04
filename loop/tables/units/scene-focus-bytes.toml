@@ -1,7 +1,0 @@
-check = "cargo test -p exact-scene-focus --test product_bytes -- --ignored --nocapture"
-
-gate = false
-
-paths = ["scene/focus", "apps/hello/app.contract", "tools/browser/cargo.rs"]
-
-reason = "Stripped hostless products built from compiled plans compare sections and publication records across publisher selection."

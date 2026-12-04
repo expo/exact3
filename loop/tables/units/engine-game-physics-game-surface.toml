@@ -1,7 +1,0 @@
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test authoring --test kinematic --test queries --test play --test earlier_rows && cargo test --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test authoring --test kinematic --test queries --test play --test earlier_rows"
-
-gate = false
-
-paths = ["game/physics"]
-
-reason = "The game-facing authoring and kinematic operations, generated shape-pair witnesses and complete game continuations, and raw worlds an earlier tree admitted stepped as that tree stepped them, run in development and release."

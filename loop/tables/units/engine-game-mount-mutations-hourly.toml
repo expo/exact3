@@ -1,7 +1,0 @@
-check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-mount --test mutations -- --ignored"
-
-gate = false
-
-paths = ["game/mount", "game/host", "gpu/device"]
-
-reason = "Each mutation builds a private copy of the frame loop and runs the same acceptance case as the unmodified source."

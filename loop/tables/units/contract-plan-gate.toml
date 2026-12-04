@@ -1,0 +1,11 @@
+check = "cargo test -p contract-certify -p contract-certify-validator -p contract-validate"
+measured_ms = 1800
+budget_ms = 3600
+readings_ms = [1800, 1800, 1800, 1800, 1800]
+gate = true
+packages = [
+    "contract-certify",
+    "contract-certify-validator",
+    "contract-validate",
+]
+reason = "Contract syntax/types/analyze/lower/certify/validate, stdlib, logic-abi."

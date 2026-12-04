@@ -1,7 +1,0 @@
-check = "python3 engine/core/tests/seeds/check.py"
-builds = "Each mutation builds its named integration test in the temporary source tree."
-exclusive = ["build-directory"]
-gate = false
-platform = "linux"
-paths = ["."]
-reason = "Run the clean witnesses, apply every core and layout mutation, and require its named assertion or allocator abort in a child process."

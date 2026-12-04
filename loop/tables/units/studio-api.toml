@@ -1,9 +1,0 @@
-check = "cargo test -p exact-studio-api"
-measured_ms = 116
-budget_ms = 300
-
-gate = true
-
-package = "exact-studio-api"
-
-reason = "The board's interface compiles alone; the board's check exercises it."

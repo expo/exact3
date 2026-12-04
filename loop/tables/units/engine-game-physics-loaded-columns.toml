@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --no-fail-fast --lib support_tests::loads:: -- --include-ignored --nocapture --test-threads=1"
-
-gate = false
-
-paths = ["game/physics"]
-
-reason = "Each guided column compares the production normal against the control through sixty ticks. The checks measure isolated and coupled travel, press holds and the effect of changing a single cell."

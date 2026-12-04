@@ -1,9 +1,0 @@
-check = "CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR:-target/plant-life-contract}\" cargo test --manifest-path apps/plant-life/Cargo.toml"
-
-gate = false
-hourly_seconds = 15
-paths = ["apps/plant-life"]
-
-reason = "Plant Life Contract UI compiles app.contract, runs exactSurface/postMessage round-trips against ContractWindowed, and checks panel layout geometry."
-builds = "Compiles the standalone apps/plant-life Contract UI host into an isolated target directory."
-exclusive = ["build-directory"]

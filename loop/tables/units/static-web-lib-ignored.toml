@@ -1,9 +1,0 @@
-check = "cargo test -p exact-static-web --lib route_tests::route_shell_builds_one_document_per_pattern -- --ignored --exact --nocapture"
-
-gate = false
-
-package = "exact-static-web"
-
-paths = ["web", "location", "route", "engine", "apps/web-fixture/routes"]
-
-reason = "Chrome cold entries and emitted URL seeds retain full comparison hourly; the blocking unit compares every generated URL row without browser process startup."

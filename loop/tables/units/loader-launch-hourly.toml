@@ -1,8 +1,0 @@
-check = "cargo test -p exact-loader --test launch -- --ignored --nocapture"
-
-gate = false
-hourly_seconds = 4.72
-
-package = "exact-loader"
-
-reason = "Every app under apps/ and the web's route-request fixtures, each compiled once and opened at the root and every route with each query string, equal the launch set its plan derives: no wrong early request, no row derived where Open refuses the query, every miss a row refused by name, over at least 35 apps and 251 launch URLs, 120 of them with a query; and the branch-argument seed is refused on web-fixture/pages. The blocking loader suite walks the fixtures alone. hourly_seconds is a Linux reading of the check with its build done."

@@ -1,9 +1,0 @@
-check = "env RUSTFLAGS='--cfg exact_native' cargo test -p exact-kernel --test it -- content_region::judge content_region::proposed"
-
-gate = false
-
-package = "exact-kernel"
-
-paths = ["kernel/src/txn.rs", "kernel/src/txn", "kernel/src/kernel/block.rs", "kernel/src/style/top_layer.rs", "kernel/src/shared_style.rs", "kernel/tests/it/content_region"]
-
-reason = "The tree a batch proposes is the tree its write publishes: 200,000 drawn batches over the whole operation alphabet, each read before it is written, inside a staged commit and once published, and the native check asked of every batch that leaves a target under a root refused, with the check asked of named nodes only and a batch read as the tree before it refused."

@@ -1,9 +1,0 @@
-check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-mount"
-measured_ms = 174
-budget_ms = 400
-readings_ms = [174, 172, 168, 167, 174]
-gate = true
-
-paths = ["game/mount", "game/host", "gpu/device"]
-
-reason = "The mount drives the registered world on a recording device and checks scheduling, surface release and presentation feedback."

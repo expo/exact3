@@ -41,9 +41,11 @@ impl<'a> Walk<'a> {
         if crate::hourly::timings::is_data(path) {
             return unit.paths.iter().any(|input| input == path);
         }
-        let mut packages: BTreeSet<_> = unit.package.as_deref().into_iter().collect();
-        if let Some(name) = unit.package.as_deref().filter(|_| unit.block_on_dependency_change) {
-            packages.extend(self.dependencies(name));
+        let mut packages: BTreeSet<_> = unit.package_names().collect();
+        if unit.block_on_dependency_change {
+            for name in unit.package_names() {
+                packages.extend(self.dependencies(name));
+            }
         }
         unit.paths
             .iter()
@@ -70,9 +72,9 @@ impl<'a> Walk<'a> {
             || partial(path)
             || super::file_unit(path).is_some()
             || matches!(path, "pieces.toml" | "owners.toml")
-            || self
-                .owner(path)
-                .is_some_and(|name| self.0.units.iter().any(|u| u.package.as_deref() == Some(name)))
+            || self.owner(path).is_some_and(|name| {
+                self.0.units.iter().any(|u| u.package_names().any(|n| n == name))
+            })
             || self.0.units.iter().any(|u| {
                 u.source.as_deref() == Some(path)
                     || u.paths.iter().any(|p| p != "." && under(path, p))
@@ -113,14 +115,14 @@ impl<'a> Walk<'a> {
                 selection.hourly.push((i, "declared gate = false".into()));
             } else if unit.gate() && (hit || selection.widened.is_some()) {
                 selection.gate.push(i);
-            } else if let Some(name) = unit.package.as_deref() {
+            } else if let Some(owner) = unit.package_names().find_map(|name| {
                 let dependencies = self.dependencies(name);
-                if let Some(owner) = owners.iter().find(|owner| dependencies.contains(*owner)) {
-                    selection.hourly.push((
-                        i,
-                        format!("depends on changed package {owner}; it does not block on that"),
-                    ));
-                }
+                owners.iter().find(|owner| dependencies.contains(*owner)).copied()
+            }) {
+                selection.hourly.push((
+                    i,
+                    format!("depends on changed package {owner}; it does not block on that"),
+                ));
             }
         }
         selection

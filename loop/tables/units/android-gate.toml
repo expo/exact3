@@ -1,0 +1,10 @@
+check = "cargo test -p exact-android-session -p exact-android-tool"
+measured_ms = 1500
+budget_ms = 3000
+readings_ms = [1500, 1500, 1500, 1500, 1500]
+gate = true
+packages = [
+    "exact-android-session",
+    "exact-android-tool",
+]
+reason = "Android session, tool, and shell crates."

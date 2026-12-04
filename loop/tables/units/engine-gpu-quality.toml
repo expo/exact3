@@ -1,9 +1,0 @@
-check = "cargo clippy -j 4 --manifest-path gpu/Cargo.toml --all-targets -- -D warnings"
-
-builds = "Cargo lints every target of the standalone GPU workspace's packages in the development profile: it checks them, compiles their build scripts and procedural macros and links no test, in the standalone GPU workspace target."
-exclusive = ["build-directory"]
-gate = false
-
-paths = ["gpu"]
-
-reason = "The complete GPU workspace lint runs hourly; its development tests block separately."

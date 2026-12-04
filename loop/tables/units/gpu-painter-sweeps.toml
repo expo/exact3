@@ -1,7 +1,0 @@
-check = "cargo test -j 4 --manifest-path gpu/Cargo.toml -p exact-gpu-painter --lib -- --ignored"
-builds = "Cargo compiles the painter's unit tests, the same executable the blocking shader unit runs."
-gate = false
-
-paths = ["gpu/painter", "gpu/device"]
-
-reason = "The painter's work laws at 64 and 512 pixels a side (per-pixel shading, floored source-over, destination copies, blend-constant sets), a thousand blurs past their charge, a curve flattened from 1e30 and thousands of one-pixel destination draws against the copy budget, with their seeds; their small cases block in gpu-shader-tests."

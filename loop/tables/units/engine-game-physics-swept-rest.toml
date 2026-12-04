@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --no-fail-fast --test swept_rest -- --include-ignored --nocapture"
-
-gate = false
-
-paths = ["game/physics"]
-
-reason = "Swept bodies of every convex kind slide, rest and stop on a slab, a ramp and a hull or polygon from rest to 240 units a second, against closed forms in binary64; rest on slopes with friction tick by tick; meet a convex body a joint swings them into past their first bounds; and a pivoting capsule lands within the slop on a box, a hull and a mesh; the pinned slides and crease crossing trace their first loss of support, the unswept runs pass the same judges, and a held, sunk, slipping, crossed and deep body is refused."

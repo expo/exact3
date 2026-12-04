@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/physics/2d/Cargo.toml --lib every_swept_response_has_a_distinct_publication_trace -- --ignored --nocapture"
-
-gate = false
-
-paths = ["game/physics"]
-
-reason = "With every swept response published as the earlier rule did, the planar swept trace gives its pin over the present motion."

@@ -1,7 +1,0 @@
-check = "cargo test -p exact-loop --lib hourly::artifact_tests::dispatcher_law_counts_commands_and_artifacts_at_eightfold_sizes -- --exact --nocapture"
-
-gate = false
-
-paths = ["loop", "tools/browser/cargo.rs"]
-
-reason = "Four full dispatches count work at eightfold sizes with and without helper builds. Under contention they can exceed the gate's 120 s unit wall bound."

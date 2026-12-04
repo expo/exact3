@@ -1,9 +1,0 @@
-check = "cargo test -p exact-static-web --test feed feed_hourly_hostless_product -- --ignored --nocapture"
-
-gate = false
-
-package = "exact-static-web"
-
-paths = ["web", "apps/web-fixture/feed", "engine", "model", "runner"]
-
-reason = "Every feed word through four events and every feed program case compares the emitted hostless page with the engine; only Chrome is sampled."

@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/physics/2d/Cargo.toml --lib -- --ignored closed_form sequence_tests --nocapture"
-
-gate = false
-
-paths = ["game/physics/core", "game/physics/2d"]
-
-reason = "Generated planar compounds match closed-form mass, and the edit matrix and cursor comparison refuse dropped marks and history-dependent cold walks."

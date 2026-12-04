@@ -1,9 +1,0 @@
-check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-host"
-measured_ms = 156
-budget_ms = 400
-readings_ms = [156, 144, 133, 129, 149]
-gate = true
-
-paths = ["game/host", "gpu/device"]
-
-reason = "The hostless drive checks the frame thread's world contract and stamped input placement against the device commands it consumes."

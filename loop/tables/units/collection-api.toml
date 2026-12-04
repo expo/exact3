@@ -1,7 +1,0 @@
-check = "cargo test -p exact-collection-api"
-measured_ms = 174
-budget_ms = 400
-readings_ms = [174, 146, 163, 149, 150]
-gate = true
-package = "exact-collection-api"
-reason = "The collection interface checks its binary records and ordered keys."

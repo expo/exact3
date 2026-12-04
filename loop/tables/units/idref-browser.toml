@@ -1,8 +1,0 @@
-check = "bun test web/tests/idref-browser.test.mjs"
-builds = "The suite builds the publisher and publishes generated apps in both modes."
-exclusive = ["build-directory", "browser"]
-gate = false
-platform = "linux"
-paths = ["web", "apps/duo-lab", "tools/browser/launch.mjs", "kernel/tables/schema.json"]
-requires = ["command -v bun"]
-reason = "Chromium checks generated DOM and accessibility relations, cold and live identity, destructive ink, and reference writes."

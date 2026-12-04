@@ -1,9 +1,0 @@
-check = "cargo fmt --manifest-path gpu/Cargo.toml --all -- --check"
-
-builds = "The formatter reads the sources of the standalone GPU workspace's packages and of the game packages they depend on by path, and compiles nothing; an opaque command keeps shared build-directory ownership."
-exclusive = ["build-directory"]
-gate = false
-
-paths = ["gpu"]
-
-reason = "The complete GPU workspace format check runs hourly."

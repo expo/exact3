@@ -1,4 +1,0 @@
-check = "cargo test -p exact-collection --test acceptance point_work::large_point_work -- --exact --ignored --nocapture"
-gate = false
-package = "exact-collection"
-reason = "The counted point-edit law also runs at 64,000 and 512,000 retained rows."

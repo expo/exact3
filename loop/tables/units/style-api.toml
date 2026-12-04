@@ -1,9 +1,0 @@
-check = "cargo test -p exact-style-api"
-
-gate = false
-
-package = "exact-style-api"
-
-paths = ["engine/style/api"]
-
-reason = "Origin field shapes and serialized records block in exact-session's style_origins tests. This package-only compile check declares the development interface package explicitly."

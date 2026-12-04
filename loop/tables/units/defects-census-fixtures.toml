@@ -1,5 +1,0 @@
-check = "cargo test --release -p exact-loop --test defects_census -- --exact --skip defects_census"
-gate = false
-platform = "linux"
-paths = ["loop"]
-reason = "Run the census regression fixtures separately from the timed repository inventory."

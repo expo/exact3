@@ -1,0 +1,13 @@
+check = "cargo test -p exact-text -p exact-text-balance -p exact-text-coretext -p exact-text-tables -p exact-text-typeset"
+measured_ms = 1200
+budget_ms = 2400
+readings_ms = [1200, 1200, 1200, 1200, 1200]
+gate = true
+packages = [
+    "exact-text",
+    "exact-text-balance",
+    "exact-text-coretext",
+    "exact-text-tables",
+    "exact-text-typeset",
+]
+reason = "Text engine, tables, typeset, coretext, and textflow crates."

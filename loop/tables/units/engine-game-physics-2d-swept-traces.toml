@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/physics/2d/Cargo.toml --test sweep the_pinned_swept_trace -- --ignored --nocapture"
-
-gate = false
-
-paths = ["game/physics"]
-
-reason = "The pinned planar swept trace shows each of its events and one digest under both delivery orders."

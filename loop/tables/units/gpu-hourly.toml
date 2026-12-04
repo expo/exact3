@@ -1,0 +1,8 @@
+check = "cargo test --manifest-path gpu/Cargo.toml --workspace --no-fail-fast"
+gate = false
+builds = "GPU workspace full hourly suite (independent lane; LLP 1210.008 D1)."
+exclusive = ["build-directory"]
+paths = [
+    "gpu",
+]
+reason = "GPU workspace full hourly suite (independent lane; LLP 1210.008 D1)."

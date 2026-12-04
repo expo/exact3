@@ -1,0 +1,34 @@
+check = "cargo test -p contract -p contract-syntax -p contract-types -p contract-analyze -p contract-lower -p exact-plan -p exact-logic-abi --no-fail-fast"
+gate = false
+packages = [
+    "contract",
+    "contract-difftest",
+]
+paths = [
+    "apps/caltrain",
+    "apps/duo-lab",
+    "apps/hello",
+    "apps/notes",
+    "apps/web-fixture/article.contract",
+    "canvas/types.d.ts",
+    "contract",
+    "data/storage.d.ts",
+    "diag/fixtures/lower-termination-bound",
+    "engine/host",
+    "engine/interim/src/build.rs",
+    "forma/tests/fmt/bluesky-clone.forma",
+    "forma/tests/import/shadcn-neutral.css",
+    "host/web-js/conformance/list-items.contract",
+    "kernel/tables/schema.json",
+    "location",
+    "logic",
+    "plan",
+    "route/tests/corpus.json",
+    "runner",
+    "semantics",
+    "session/src/observed_tests.rs",
+    "tools/browser/cargo.rs",
+    "web/src/list_maximum.rs",
+    "web/src/output_tests.rs",
+]
+reason = "Contract compiler, plan, and semantics full hourly suite."

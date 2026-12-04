@@ -1,4 +1,0 @@
-check = "cargo test --release -p exact-collection --test acceptance window_candidate::window_work_large -- --exact --ignored --nocapture"
-gate = false
-package = "exact-collection"
-reason = "The map and exclusive SQLite count window motion at four sizes with sequential and scattered primary keys."

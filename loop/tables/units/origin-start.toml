@@ -1,9 +1,0 @@
-check = "cargo test -p exact-origin-start"
-measured_ms = 429
-budget_ms = 900
-readings_ms = [422, 429, 414, 425, 415]
-
-gate = true
-package = "exact-origin-start"
-paths = ["session/tests/fixtures/origin-notes"]
-reason = "One start for an origin collection app over the native store on the Notes fixture: no file or store work on the caller's thread, wakes from any thread coalesced into one pump a burst, a drop of a start or a started collection that never joins on the caller and frees the path, every refusal's message and retry, an end that counts an edit committed as it stops, and the store calls of the development session's start at 4 and 32 rows, each with its seed."

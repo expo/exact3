@@ -1,6 +1,0 @@
-check = "cargo test -p exact-scene-focus --test publication awaited_presentation_excludes_tabs_outside_the_selected_root -- --ignored"
-
-gate = false
-package = "exact-scene-focus"
-paths = ["scene/focus"]
-awaited = { reason = "The scoped kernel order offers a sibling of the selected entry root.", until = "Scoped focus order keeps arrow offers inside the selected presentation.", diagnostic = "scoped focus order offers a tab outside the selected presentation" }

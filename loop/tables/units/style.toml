@@ -1,9 +1,0 @@
-check = "cargo test -p exact-style"
-
-gate = false
-
-package = "exact-style"
-
-paths = ["engine/style/src", "engine/style/Cargo.toml"]
-
-reason = "The origin acceptance and its seeds block in exact-session's style_origins tests. This package-only compile check declares the selected reader's package explicitly."

@@ -1,5 +1,0 @@
-check = "cargo test --release -p exact-collection --test acceptance window_candidate::schedules:: -- --ignored --nocapture"
-gate = false
-package = "exact-collection"
-paths = ["store/collection", "store/collection-api", "store/api", "store/memory", "store/sqlite"]
-reason = "Generated lease schedules compare applied receipts and retained runs with the logical reference and cold opens."

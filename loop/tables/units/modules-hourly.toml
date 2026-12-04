@@ -1,0 +1,19 @@
+check = "cargo test -p exact-module-schema -p exact-module-door -p exact-module-doubles -p exact-module-registry --no-fail-fast"
+gate = false
+packages = [
+    "exact-documents-parity",
+    "exact-module-door",
+    "exact-module-doubles",
+    "exact-module-receipts",
+    "exact-module-registry",
+    "exact-module-schema",
+    "exact-module-vertical-slice",
+    "exact-pkg-auth-session",
+    "exact-subtle-crypto",
+]
+paths = [
+    "engine/api",
+    "grants",
+    "modules",
+]
+reason = "Native module schema, door, doubles, and registry hourly suite."

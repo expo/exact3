@@ -1,8 +1,0 @@
-check = "cargo test --release -p exact-store-file-host --features observe --lib --test files --no-fail-fast -- native::fill_tests:: fill_checks fill_cells_keep_the_acknowledged_prefix --include-ignored --nocapture"
-
-gate = false
-platform = "linux"
-hourly_seconds = 120
-
-paths = ["store/file-host/src/lib.rs", "store/file-host/src/native", "store/file-host/tests/native", "store/faults/src/native.rs", "store/reader/src/native.rs", "store/web/src/native"]
-reason = "Linux exercises the native log's written room, counts fill work across commits and clean reopens, and judges the acknowledged prefix on fill cuts, including stale sectors and a second cut during recovery."

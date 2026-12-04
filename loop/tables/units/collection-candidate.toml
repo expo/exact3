@@ -1,8 +1,0 @@
-check = "cargo test -p exact-collection --test acceptance window_matches_candidate -- --exact --nocapture"
-measured_ms = 331
-budget_ms = 700
-readings_ms = [297, 320, 323, 331, 324]
-gate = true
-package = "exact-collection"
-block_on_dependency_change = true
-reason = "The generated point edits compare the engine with the logical reference on the map and on exclusive SQLite, through reopen."

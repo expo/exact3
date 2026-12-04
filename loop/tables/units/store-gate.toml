@@ -1,0 +1,23 @@
+check = "cargo test -p exact-store-files -p exact-collection -p exact-collection-api -p exact-collection-host -p exact-operation -p exact-operation-web -p exact-store-api -p exact-store-conformance -p exact-store-faults -p exact-store-file-host -p exact-store-memory -p exact-store-reader -p exact-store-sqlite -p exact-store-web -p exact-store-web-host --lib"
+measured_ms = 2200
+budget_ms = 4400
+readings_ms = [2200, 2200, 2200, 2200, 2200]
+gate = true
+packages = [
+    "exact-store-files",
+    "exact-collection",
+    "exact-collection-api",
+    "exact-collection-host",
+    "exact-operation",
+    "exact-operation-web",
+    "exact-store-api",
+    "exact-store-conformance",
+    "exact-store-faults",
+    "exact-store-file-host",
+    "exact-store-memory",
+    "exact-store-reader",
+    "exact-store-sqlite",
+    "exact-store-web",
+    "exact-store-web-host",
+]
+reason = "Store API, files, file-host, faults, reader, sqlite, web, and collection crates."

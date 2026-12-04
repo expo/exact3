@@ -1,9 +1,0 @@
-check = "cargo test -p exact-image-api -p exact-engine-images -p exact-scene-images -p exact-apple-images --lib"
-
-gate = false
-
-package = "exact-engine-images"
-
-paths = ["apple", "scene", "engine/api", "engine/images", "engine/interim"]
-
-reason = "The standalone optional package harnesses run hourly. Their source, ABI, export-anchor seeds and natural-size turns run in the existing blocking Apple, scene and interim checks."

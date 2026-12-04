@@ -1,7 +1,0 @@
-check = "bun game/3d/tests/animation-mutations.mjs"
-
-gate = false
-
-paths = ["game/3d", "game/render-core", "game/clips", "game/asset"]
-
-reason = "Retained source mutations must fail animation and socket acceptance assertions, including excess discovery and retained hosts."

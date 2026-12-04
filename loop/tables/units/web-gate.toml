@@ -1,0 +1,11 @@
+check = "cargo test -p exact-static-web -p exact-location -p exact-web-routes-check --lib"
+measured_ms = 1800
+budget_ms = 3600
+readings_ms = [1800, 1800, 1800, 1800, 1800]
+gate = true
+packages = [
+    "exact-static-web",
+    "exact-location",
+    "exact-web-routes-check",
+]
+reason = "Static web emitter, routes, location, route, host/web*, svg-filter."

@@ -1,9 +1,0 @@
-prepare = "bun install --frozen-lockfile"
-check = "CARGO_INCREMENTAL=0 EXACT_ROUTE_REQUESTS_EARLY=1 bun web/tests/route-requests.mjs requests/release launch"
-builds = "The lab fixtures publish the selected and ordinary documents through Cargo."
-exclusive = ["build-directory", "browser", "bun-install"]
-gate = false
-platform = "linux"
-package = "exact-static-web"
-paths = ["web", "apps/web-fixture/bar.toml", "tools/browser/launch.mjs", "package.json", "bun.lock"]
-reason = "Five paired mobile lab launches compare first paint and the frame with both responses against an ordinary publication of the same fixture."

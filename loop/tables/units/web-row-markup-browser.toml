@@ -1,9 +1,0 @@
-build_prepare = "bun install --frozen-lockfile && CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli -p exact-web-bake --bin exact --bin exact-web-bake"
-check = "bun test --timeout 120000 web/tests/row-markup-browser.test.mjs"
-builds = "Preparation supplies the publisher used for each generated reader."
-exclusive = ["browser", "build-directory"]
-gate = false
-package = "exact-static-web"
-paths = ["web", "apps/hello", "tools/browser/launch.mjs", "tools/browser/paths.mjs", "package.json", "bun.lock"]
-requires = ["command -v bun"]
-reason = "Real browser publication checks baked Markdown rows, delivered fields, navigation and unchanged DOM identities."

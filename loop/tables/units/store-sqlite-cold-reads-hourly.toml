@@ -1,9 +1,0 @@
-check = "cargo test -p exact-store-sqlite --release --test schema_cost law:: -- --ignored --nocapture --test-threads=1 --skip timing:: --skip small_commit_elapsed"
-
-gate = false
-
-paths = ["store/collection/tests/reading/sqlite.rs"]
-
-package = "exact-store-sqlite"
-
-reason = "Production cold reads stay within the page budgets and refuse discarded overflow and unnecessary body seeks. Small writes match format 1 page counts. The three timing comparisons in the same file are run by a person when store/sqlite changes: a ratio of two timings does not hold on a shared machine."

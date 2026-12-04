@@ -1,7 +1,0 @@
-check = "cargo test -p exact-loop --lib queue::merge_cases"
-
-gate = false
-
-paths = [".gitattributes", "loop"]
-
-reason = "Configured commit identity and unit-file merge composition run hourly. Queue authorization, the ref update and its preceding record stay blocking."

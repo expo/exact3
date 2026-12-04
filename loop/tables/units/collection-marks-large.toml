@@ -1,6 +1,0 @@
-check = "cargo test --release -p exact-collection --test acceptance mark_work::large_marks_and_reclaim -- --exact --ignored --nocapture"
-gate = false
-hourly_seconds = 3.1
-package = "exact-collection"
-block_on_dependency_change = true
-reason = "Counted coverage, reclaim and allowance progress run at 64,000 and 512,000 retained rows."

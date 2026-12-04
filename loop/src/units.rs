@@ -79,6 +79,8 @@ pub struct Unit {
     pub awaited: Option<Awaited>,
     pub package: Option<String>,
     #[serde(default)]
+    pub packages: Vec<String>,
+    #[serde(default)]
     pub block_on_dependency_change: bool,
     /// The file that declares the unit, if any.
     #[serde(skip)]
@@ -119,6 +121,10 @@ impl Platform {
 }
 
 impl Unit {
+    pub(crate) fn package_names(&self) -> impl Iterator<Item = &str> {
+        self.package.as_deref().into_iter().chain(self.packages.iter().map(String::as_str))
+    }
+
     pub(crate) fn hourly_host(&self) -> Platform {
         self.platform.unwrap_or_default()
     }
@@ -429,7 +435,8 @@ impl Units {
             }
         }
         validate_product_resources(&units, simulator_limit)?;
-        let named: BTreeSet<_> = units.iter().filter_map(|u| u.package.clone()).collect();
+        let named: BTreeSet<_> =
+            units.iter().flat_map(|u| u.package_names().map(str::to_owned)).collect();
         for (name, _) in packages.iter().filter(|(n, p)| p.member && !named.contains(*n)) {
             units.push(Unit {
                 id: format!("default:{name}"),
@@ -491,11 +498,11 @@ impl Units {
                     unit.id
                 ));
             }
-            if let Some(package) = &unit.package {
+            for package in unit.package_names() {
                 if !packages.contains_key(package) {
                     return Err(format!("{}: {package:?} is not a local Cargo package", unit.id));
                 }
-                inputs.entry(package.clone()).or_default().extend(unit.paths.iter().cloned());
+                inputs.entry(package.to_string()).or_default().extend(unit.paths.iter().cloned());
             }
         }
         let owner_by_directory =
@@ -563,7 +570,7 @@ impl Units {
         &'a self,
         unit: &'a Unit,
     ) -> impl Iterator<Item = &'a str> {
-        unit.package.as_deref().into_iter().flat_map(|package| {
+        unit.package_names().flat_map(|package| {
             std::iter::once(package).chain(
                 unit.block_on_dependency_change
                     .then(|| self.closure(package))
@@ -581,7 +588,7 @@ impl Units {
             && !["pieces.toml", "owners.toml"].contains(&path)
             && !self
                 .owner(path)
-                .is_some_and(|p| self.units.iter().any(|u| u.package.as_deref() == Some(p)))
+                .is_some_and(|p| self.units.iter().any(|u| u.package_names().any(|n| n == p)))
             && !self.units.iter().any(|u| {
                 u.source.as_deref() == Some(path)
                     || u.paths.iter().any(|p| p != "." && under(path, p))
@@ -627,17 +634,16 @@ impl Units {
                 selection.gate.push(index);
             } else if hit || all {
                 selection.hourly.push((index, "declared gate = false".into()));
-            } else if let Some(package) = &unit.package {
+            } else if let Some(changed) = unit.package_names().find_map(|package| {
                 let closure = self.closure(package);
-                if let Some(changed) = owners
+                owners
                     .values()
                     .flatten()
                     .find(|o| closure.binary_search_by(|name| name.as_str().cmp(o)).is_ok())
-                {
-                    let reason =
-                        format!("depends on changed package {changed}; it does not block on that");
-                    selection.hourly.push((index, reason));
-                }
+            }) {
+                let reason =
+                    format!("depends on changed package {changed}; it does not block on that");
+                selection.hourly.push((index, reason));
             }
         }
         selection
@@ -843,8 +849,10 @@ fn unit(
         (None, _) => {
             Some("has check and no gate; add gate = true (blocks) or gate = false (hourly)")
         }
-        (_, None) if unit.paths.is_empty() => Some("a unit needs paths or package"),
-        (_, None) if unit.block_on_dependency_change => {
+        (_, None) if unit.packages.is_empty() && unit.paths.is_empty() => {
+            Some("a unit needs paths or package")
+        }
+        (_, None) if unit.packages.is_empty() && unit.block_on_dependency_change => {
             Some("block_on_dependency_change needs package")
         }
         _ => None,

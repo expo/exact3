@@ -1,0 +1,25 @@
+check = "cargo test -p exact-data-actor-api -p exact-data-host -p exact-diag -p exact-fs -p exact-loader -p exact-model -p exact-process -p exact-secrets -p exact-sync-api -p exact-sync-client -p exact-sync-conformance -p exact-sync-device -p exact-sync-door -p exact-sync-reference -p exact-sync-search -p exact-sync-transport -p exact-sync-writer"
+measured_ms = 1800
+budget_ms = 3600
+readings_ms = [1800, 1800, 1800, 1800, 1800]
+gate = true
+packages = [
+    "exact-data-actor-api",
+    "exact-data-host",
+    "exact-diag",
+    "exact-fs",
+    "exact-loader",
+    "exact-model",
+    "exact-process",
+    "exact-secrets",
+    "exact-sync-api",
+    "exact-sync-client",
+    "exact-sync-conformance",
+    "exact-sync-device",
+    "exact-sync-door",
+    "exact-sync-reference",
+    "exact-sync-search",
+    "exact-sync-transport",
+    "exact-sync-writer",
+]
+reason = "Data, sync, grants, fs, process, secrets, loader, model, diag crates."

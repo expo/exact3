@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/physics/3d/Cargo.toml --lib geometry_corpus -- --include-ignored --skip turning:: --nocapture"
-
-gate = false
-
-paths = ["game/physics/core", "game/physics/3d"]
-
-reason = "Every ordered pair of spatial shape kinds under seven motions and eight seeds, the authored swept scenes and the work laws, judged from authored geometry, with a seeded wrong step refused for each witness."

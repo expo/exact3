@@ -1,0 +1,14 @@
+check = "cargo test -p exact-canvas-painter -p exact-canvas-painter-dash -p exact-painted -p exact-scene-focus -p exact-scene-images -p exact-vector"
+measured_ms = 1800
+budget_ms = 3600
+readings_ms = [1800, 1800, 1800, 1800, 1800]
+gate = true
+packages = [
+    "exact-canvas-painter",
+    "exact-canvas-painter-dash",
+    "exact-painted",
+    "exact-scene-focus",
+    "exact-scene-images",
+    "exact-vector",
+]
+reason = "Scene, focus, images, painted, vector, canvas-painter, motion, forma, num."

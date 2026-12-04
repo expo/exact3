@@ -1,7 +1,0 @@
-check = "RUSTFLAGS='--cfg physics_lanes_check' cargo test --release --manifest-path game/physics/3d/Cargo.toml --test continuation"
-
-gate = false
-
-paths = ["game/physics/core", "game/physics/3d"]
-
-reason = "The spatial save and edit sequence matrix compares each batched solve with its scalar rows."

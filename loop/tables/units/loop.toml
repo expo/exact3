@@ -1,9 +1,0 @@
-check = "cargo test -p exact-loop"
-
-gate = false
-
-package = "exact-loop"
-
-paths = ["loop", "Cargo.lock", "owners.toml"]
-
-reason = "The complete suite runs hourly, including dispatcher regressions, scheduling replay and signal subprocess cleanup."

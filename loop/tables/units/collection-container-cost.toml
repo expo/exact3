@@ -1,5 +1,0 @@
-check = "cargo test --release -p exact-collection --test container_cost allocation_bounds -- --ignored --nocapture --test-threads=1"
-gate = false
-hourly_seconds = 45
-package = "exact-collection"
-reason = "One-row applies and settled refills have allocation bounds at two retained sizes on the map store and SQLite."

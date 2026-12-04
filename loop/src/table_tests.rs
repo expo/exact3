@@ -41,7 +41,7 @@ mod budget_work {
             .units
             .iter()
             .filter(|u| u.gate() && u.block_on_dependency_change)
-            .filter_map(|u| u.package.as_deref())
+            .flat_map(|u| u.package_names())
             .collect::<BTreeSet<_>>()
             .len() as u64;
         // Replicas have no cross-replica dependency edges.
@@ -111,6 +111,7 @@ mod budget_work {
                     unit.source = unit.source.as_deref().map(&path);
                 }
                 unit.package = unit.package.as_deref().map(namespace);
+                unit.packages = unit.packages.iter().map(|p| namespace(p)).collect();
                 unit.check = command(&unit.check);
                 unit.prepare = unit.prepare.as_deref().map(command);
                 unit.paths = unit.paths.iter().map(|p| path(p)).collect();
@@ -372,7 +373,10 @@ fn real_table_policy_uses_one_discovery() {
     tool_paths::audit(root, &units);
     {
         // sqlite selects only its crate and hourly rows have inputs.
-        assert!(units.units.iter().all(|u| u.package.is_some() || !u.paths.is_empty()));
+        assert!(units
+            .units
+            .iter()
+            .all(|u| u.package_names().next().is_some() || !u.paths.is_empty()));
         let unsafe_rows = independent_writers(&units.units);
         assert!(
             unsafe_rows.is_empty(),

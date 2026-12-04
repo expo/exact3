@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/physics/2d/Cargo.toml --lib a_touching_turning_bar_keeps_turning -- --ignored --nocapture"
-
-gate = false
-
-paths = ["game/physics/core", "game/physics/2d"]
-
-reason = "A touching turning body keeps turning under swept contact."

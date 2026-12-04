@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/physics/3d/Cargo.toml --test retained_allocation -- --nocapture"
-
-gate = false
-
-paths = ["game/physics/core", "game/physics/3d"]
-
-reason = "An ordinary optimized tick retains no additional allocation after warm-up, including the store and spatial helpers."

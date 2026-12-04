@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/physics/3d/Cargo.toml --lib cold_rebuild_visits_follow_quota -- --ignored --nocapture"
-
-gate = false
-
-paths = ["game/physics"]
-
-reason = "The cold rebuild work law counts actual collider visits at two sizes eightfold apart."

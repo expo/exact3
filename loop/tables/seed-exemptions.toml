@@ -34,3 +34,32 @@ reason = "Rustdoc compiles its one compile-fail example rather than running a Ru
 file = "loop/tables/units/markdown-doc.toml"
 check = "cargo test -p exact-markdown --doc --no-fail-fast"
 reason = "Rustdoc compiles examples rather than a Rust test harness; explicit_doctest_rows_refuse_executable_and_compile_fail_mutations seeds both refusal paths through the gate."
+
+[[exemption]]
+file = "loop/tables/units/core-engine-generated.toml"
+check = """
+python3 - <<'TEST'
+import json
+import subprocess
+
+with open('target/core-engine-generated.jsonl') as build:
+    (test,) = [r['executable'] for r in map(json.loads, build)
+               if r.get('executable') and r['target']['name'] == 'exact_core_engine']
+names = ['fuzz_tests::checks::a_short_generated_pass_on_every_plan',
+         'initial_tests::the_written_initial_values_are_the_kernels']
+run = subprocess.run([test, '--exact', *names], text=True, stdout=subprocess.PIPE)
+print(run.stdout, end='')
+if run.returncode or any(f'test {name} ... ok' not in run.stdout for name in names):
+    raise SystemExit('The short turn campaign and the written initial values must run and pass')
+TEST"""
+reason = "Runs the prepared exact-core-engine host-dev binary through a python driver; seeded failures live inside exact-core-engine."
+
+[[exemption]]
+file = "loop/tables/units/game-gate.toml"
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-core --lib"
+reason = "Runs inside the separate game/Cargo.toml workspace outside root cargo metadata; seeded tests live inside exact-game-core."
+
+[[exemption]]
+file = "loop/tables/units/gpu-gate.toml"
+check = "cargo test -j 4 --manifest-path gpu/Cargo.toml -p exact-gpu-api --lib"
+reason = "Runs inside the separate gpu/Cargo.toml workspace outside root cargo metadata; seeded tests live inside exact-gpu-api."

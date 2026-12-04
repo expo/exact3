@@ -1,9 +1,0 @@
-check = "cargo test -p exact-apple-session"
-
-gate = false
-
-package = "exact-apple-session"
-
-paths = ["apps/web-fixture/routes"]
-
-reason = "Whole suite: 2.076, 10.775 and 2.106 s warm beside an unrelated build; median 2.106 s. The complete library blocks and all targets remain hourly."

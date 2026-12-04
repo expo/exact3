@@ -1,8 +1,0 @@
-check = "cargo test --release -p exact-store-file-host --features observe --test native_collection mark_maintenance::hole_mark_after_page -- --exact --ignored --nocapture && cargo test --release -p exact-collection --test acceptance maintenance::sqlite::sqlite_hole_mark_after_page -- --exact --ignored --nocapture"
-gate = false
-package = "exact-store-file-host"
-hourly_seconds = 240.0
-paths = ["store/collection", "store/collection-api", "store/file-host", "store/sqlite", "store/web", "store/api", "store/files"]
-builds = "Builds the collection acceptance binary and the observed native collection tests."
-exclusive = ["build-directory"]
-reason = "At 64,000 and 512,000 rows a hole mark after a page replace pays only its own commit, on native format 2 and SQLite."

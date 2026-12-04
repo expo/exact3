@@ -1,0 +1,11 @@
+check = "cargo test -p caltrain-data -p duo-lab-data -p exact-fixture-workload"
+measured_ms = 1000
+budget_ms = 2000
+readings_ms = [1000, 1000, 1000, 1000, 1000]
+gate = true
+packages = [
+    "caltrain-data",
+    "duo-lab-data",
+    "exact-fixture-workload",
+]
+reason = "Workspace app support crates."

@@ -1,7 +1,0 @@
-check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-render-core --test suite shelf_ready::model::every_shelf_word_through_six_events_has_the_same_arrived_frame -- --exact --ignored --nocapture"
-
-gate = false
-
-paths = ["game/render-core", "game/2d", "game/asset"]
-
-reason = "Every word of six arrival events on two real renderers, with the state invariant read after each, takes minutes; the blocking unit runs the same law through two events."

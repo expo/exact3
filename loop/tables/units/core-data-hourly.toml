@@ -1,5 +1,0 @@
-check = "cargo test -p exact-core-data"
-gate = false
-package = "exact-core-data"
-paths = ["engine/core", "engine/core-data", "plan"]
-reason = "Check that a failed mutation reads only its declared refresh targets, with a seeded retained-state scan."

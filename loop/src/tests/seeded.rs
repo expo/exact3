@@ -103,9 +103,10 @@ pub(crate) fn omissions(units: &Units, table: &str) -> Result<Vec<String>, Strin
         .iter()
         .filter(|u| u.gate())
         .filter(|u| {
-            u.package.is_some() || u.check.split("&&").any(|s| s.trim().starts_with("cargo "))
+            u.package_names().next().is_some()
+                || u.check.split("&&").any(|s| s.trim().starts_with("cargo "))
         })
-        .filter(|u| seed_site(units, &u.check, u.package.as_deref()).is_none())
+        .filter(|u| seed_site(units, &u.check, u.package_names().next()).is_none())
         .map(|u| u.id.clone())
         .collect();
     if !exempt.is_subset(&unseeded) {

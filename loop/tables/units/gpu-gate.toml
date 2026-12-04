@@ -1,0 +1,9 @@
+check = "cargo test -j 4 --manifest-path gpu/Cargo.toml -p exact-gpu-api --lib"
+measured_ms = 2500
+budget_ms = 5000
+readings_ms = [2500, 2500, 2500, 2500, 2500]
+gate = true
+builds = "Coarse GPU workspace gate unit (independent of app lane; LLP 1210.008 D1)."
+exclusive = ["build-directory"]
+paths = ["gpu"]
+reason = "Coarse GPU workspace gate unit (independent of app lane; LLP 1210.008 D1)."
