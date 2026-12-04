@@ -1,10 +1,10 @@
 use super::{BoxFacts, RegionFrame, RegionGeometry, RegionOffset, OWNER, REGION_NODES};
+use crate::solver::prelude::NodeId;
 use crate::{
     arena::NodeArena, layout::LayoutTree, style::taffy_style, Frame, LayoutError, NodeType, Offer,
     TextMeasurer,
 };
 use std::collections::HashMap;
-use taffy::prelude::NodeId;
 
 /// Entirely local handles. Arena's ordinary engine mapping is never touched.
 pub(super) struct Derived {
@@ -87,26 +87,26 @@ impl Derived {
     /// size/location is supplied; child lowering/inheritance is unchanged.
     pub fn constrain_owner(&mut self, arena: &NodeArena, slot: u32, frame: Frame) {
         let mut style = taffy_style(arena, slot);
-        style.size = taffy::geometry::Size {
-            width: taffy::style::Dimension::length(frame.width),
-            height: taffy::style::Dimension::length(frame.height),
+        style.size = crate::solver::geometry::Size {
+            width: crate::solver::style::Dimension::length(frame.width),
+            height: crate::solver::style::Dimension::length(frame.height),
         };
-        style.min_size = taffy::geometry::Size {
-            width: taffy::style::LengthPercentageAuto::length(frame.width),
-            height: taffy::style::LengthPercentageAuto::length(frame.height),
+        style.min_size = crate::solver::geometry::Size {
+            width: crate::solver::style::LengthPercentageAuto::length(frame.width),
+            height: crate::solver::style::LengthPercentageAuto::length(frame.height),
         };
         style.max_size = style.min_size;
-        style.margin = taffy::geometry::Rect {
-            left: taffy::style::LengthPercentageAuto::length(0.),
-            right: taffy::style::LengthPercentageAuto::length(0.),
-            top: taffy::style::LengthPercentageAuto::length(0.),
-            bottom: taffy::style::LengthPercentageAuto::length(0.),
+        style.margin = crate::solver::geometry::Rect {
+            left: crate::solver::style::LengthPercentageAuto::length(0.),
+            right: crate::solver::style::LengthPercentageAuto::length(0.),
+            top: crate::solver::style::LengthPercentageAuto::length(0.),
+            bottom: crate::solver::style::LengthPercentageAuto::length(0.),
         };
-        style.inset = taffy::geometry::Rect {
-            left: taffy::style::LengthPercentageAuto::auto(),
-            right: taffy::style::LengthPercentageAuto::auto(),
-            top: taffy::style::LengthPercentageAuto::auto(),
-            bottom: taffy::style::LengthPercentageAuto::auto(),
+        style.inset = crate::solver::geometry::Rect {
+            left: crate::solver::style::LengthPercentageAuto::auto(),
+            right: crate::solver::style::LengthPercentageAuto::auto(),
+            top: crate::solver::style::LengthPercentageAuto::auto(),
+            bottom: crate::solver::style::LengthPercentageAuto::auto(),
         };
         self.tree.set_style(self.root, style);
     }

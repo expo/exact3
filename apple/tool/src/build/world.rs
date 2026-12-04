@@ -27,7 +27,7 @@ pub(super) fn write_manifest(
 pub(super) fn build_archive(root: &Path, target: &str, out_dir: &Path) -> Result<PathBuf> {
     let manifest = root.join("apple/world/Cargo.toml");
     let cargo_target = out_dir.join("world-target");
-    let status = Command::new("cargo")
+    let output = Command::new("cargo")
         .args([
             "build",
             "--manifest-path",
@@ -35,16 +35,18 @@ pub(super) fn build_archive(root: &Path, target: &str, out_dir: &Path) -> Result
             "--release",
             "--target",
             target,
+            "--message-format=json",
         ])
         .env("CARGO_TARGET_DIR", &cargo_target)
-        .status()
+        .output()
         .map_err(|e| format!("failed to spawn cargo for exact-apple-world: {e}"))?;
-    if !status.success() {
-        return Err(format!("exact-apple-world build failed for target {target}").into());
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("exact-apple-world build failed for target {target}: {stderr}").into());
     }
-    let archive = cargo_target
-        .join(target)
-        .join("release/libexact_apple_world.a");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let archive = core_product::artifact_archive(&stdout, "exact_apple_world")
+        .ok_or_else(|| format!("Cargo reported no world archive for target {target}"))?;
     if !archive.is_file() {
         return Err(format!("missing compiled world archive at {}", archive.display()).into());
     }

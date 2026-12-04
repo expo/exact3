@@ -1244,3 +1244,4 @@
 {"command":"bun test apps/plant-life/web/world-bridge.test.mjs","seconds":2.5,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR:-target/plant-life-contract}\" cargo test --manifest-path game/native-ui/Cargo.toml","seconds":10.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-android-shell","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"target/debug/exact-loop locks","seconds":1.4844278750000086,"build_seconds":0.06508108299999549}

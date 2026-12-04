@@ -212,10 +212,13 @@ fn source(lib: &str) -> Result<String, String> {
 }
 
 /// The tree's `[patch.crates-io]` section, its paths made absolute, so that the carrier
-/// compiles the crates the session did.
+/// compiles the crates the session did. Empty when the root manifest has no patch section.
 pub fn patches(manifest: &str, tree: &Path) -> Result<String, String> {
     let header = "[patch.crates-io]";
     let found = manifest.matches(header).count();
+    if found == 0 {
+        return Ok(String::new());
+    }
     if found != 1 {
         return Err(format!(
             "the tree's Cargo.toml has {found} `{header}` sections, not one"
@@ -835,13 +838,14 @@ mod tests {
     #[test]
     fn patches_are_the_one_section_made_absolute() {
         let manifest =
-            "[a]\n[patch.crates-io]\ntaffy = { path = \"vendor/taffy\" }\n\n[profile.release]\n";
+            "[a]\n[patch.crates-io]\nexample = { path = \"local/example\" }\n\n[profile.release]\n";
         let made = patches(manifest, Path::new("/t")).unwrap();
         assert_eq!(
             made,
-            "[patch.crates-io]\ntaffy = { path = \"/t/vendor/taffy\" }\n\n"
+            "[patch.crates-io]\nexample = { path = \"/t/local/example\" }\n\n"
         );
-        assert!(patches("[a]\n", Path::new("/t")).is_err());
+        assert_eq!(patches("[a]\n", Path::new("/t")).unwrap(), "");
+        assert!(patches("[patch.crates-io]\n[patch.crates-io]\n", Path::new("/t")).is_err());
     }
 
     #[cfg(unix)]

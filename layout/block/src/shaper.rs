@@ -152,8 +152,8 @@ impl Provisional {
             let avail = chunk.len() - self.gather_offset;
             let take = avail.min(budget);
             glyphs.extend_from_slice(&chunk[self.gather_offset..self.gather_offset + take]);
-            self.safe_break.extend(std::iter::repeat_n(false, take));
-            self.safe_concat.extend(std::iter::repeat_n(false, take));
+            self.safe_break.extend(core::iter::repeat_n(false, take));
+            self.safe_concat.extend(core::iter::repeat_n(false, take));
             self.gather_offset += take;
             budget -= take;
             if self.gather_offset == chunk.len() {
@@ -168,8 +168,8 @@ impl Provisional {
         Some(ShapedRun {
             font,
             glyphs: self.glyphs.take().unwrap().into_boxed_slice(),
-            unsafe_to_break: Some(std::mem::take(&mut self.safe_break)),
-            unsafe_to_concat: Some(std::mem::take(&mut self.safe_concat)),
+            unsafe_to_break: Some(core::mem::take(&mut self.safe_break)),
+            unsafe_to_concat: Some(core::mem::take(&mut self.safe_concat)),
         })
     }
 }

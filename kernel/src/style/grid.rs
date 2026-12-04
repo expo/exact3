@@ -5,20 +5,20 @@
 //! subset explicit. The same parser serves literals, runtime writes and wire
 //! decode; the web only excludes the few valid forms Taffy cannot run.
 
-use cssparser::{serialize_identifier, Parser, ParserInput, Token};
 #[cfg(not(target_arch = "wasm32"))]
-use taffy::prelude::{
+use crate::solver::prelude::{
     auto, fit_content, fr, length, line, max_content, min_content, minmax, percent, span,
 };
-use taffy::style::{
-    ExpandedMaxTrackSizingFunction as TaffyMax, ExpandedMinTrackSizingFunction as TaffyMin,
+use crate::solver::style::{
     GridPlacement as TaffyPlacement, GridTemplateComponent as TaffyComponent,
-    GridTemplateTracks as TaffyTracks, RepetitionCount as TaffyRepeatCount, TrackSizingFunction,
+    RepetitionCount as TaffyRepeatCount,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use taffy::style::{
+use crate::solver::style::{
     GridTemplateRepetition as TaffyRepeat, MaxTrackSizingFunction, MinTrackSizingFunction,
+    TrackSizingFunction,
 };
+use cssparser::{serialize_identifier, Parser, ParserInput, Token};
 
 mod parse;
 
@@ -438,70 +438,6 @@ fn component_to_taffy(value: &GridTrackComponent, env: &Env) -> TaffyComponent<S
             line_names: repeat.line_names.clone(),
         }),
     }
-}
-
-#[derive(Clone)]
-enum GridTrackMaxExpanded {
-    Track(GridTrackMax),
-    FitContentPoints(f32),
-    FitContentPercent(f32),
-}
-
-fn track_from_taffy(value: TrackSizingFunction) -> Option<GridTrack> {
-    let min = min_from_taffy(value.min_sizing_function().expand())?;
-    let max = max_from_taffy(value.max_sizing_function().expand())?;
-    Some(match (min, max) {
-        (_, GridTrackMaxExpanded::FitContentPoints(v)) => {
-            GridTrack::FitContent(GridFitContent::Points(v))
-        }
-        (_, GridTrackMaxExpanded::FitContentPercent(v)) => {
-            GridTrack::FitContent(GridFitContent::Percent(v))
-        }
-        (GridTrackMin::Auto, GridTrackMaxExpanded::Track(GridTrackMax::Fr(v))) => GridTrack::Fr(v),
-        (GridTrackMin::Auto, GridTrackMaxExpanded::Track(GridTrackMax::Auto)) => GridTrack::Auto,
-        (GridTrackMin::MinContent, GridTrackMaxExpanded::Track(GridTrackMax::MinContent)) => {
-            GridTrack::MinContent
-        }
-        (GridTrackMin::MaxContent, GridTrackMaxExpanded::Track(GridTrackMax::MaxContent)) => {
-            GridTrack::MaxContent
-        }
-        (GridTrackMin::Points(a), GridTrackMaxExpanded::Track(GridTrackMax::Points(b)))
-            if a == b =>
-        {
-            GridTrack::Points(a)
-        }
-        (GridTrackMin::Percent(a), GridTrackMaxExpanded::Track(GridTrackMax::Percent(b)))
-            if a == b =>
-        {
-            GridTrack::Percent(a)
-        }
-        (min, GridTrackMaxExpanded::Track(max)) => GridTrack::MinMax(min, max),
-    })
-}
-
-fn min_from_taffy(value: TaffyMin) -> Option<GridTrackMin> {
-    Some(match value {
-        TaffyMin::Length(v) => GridTrackMin::Points(v),
-        TaffyMin::Percent(v) => GridTrackMin::Percent(v * 100.0),
-        TaffyMin::Auto => GridTrackMin::Auto,
-        TaffyMin::MinContent => GridTrackMin::MinContent,
-        TaffyMin::MaxContent => GridTrackMin::MaxContent,
-        TaffyMin::Calc(_) => return None,
-    })
-}
-
-fn max_from_taffy(value: TaffyMax) -> Option<GridTrackMaxExpanded> {
-    Some(match value {
-        TaffyMax::Fr(v) => GridTrackMaxExpanded::Track(GridTrackMax::Fr(v)),
-        TaffyMax::Length(v) => GridTrackMaxExpanded::Track(GridTrackMax::Points(v)),
-        TaffyMax::Percent(v) => GridTrackMaxExpanded::Track(GridTrackMax::Percent(v * 100.0)),
-        TaffyMax::Auto => GridTrackMaxExpanded::Track(GridTrackMax::Auto),
-        TaffyMax::MinContent => GridTrackMaxExpanded::Track(GridTrackMax::MinContent),
-        TaffyMax::MaxContent => GridTrackMaxExpanded::Track(GridTrackMax::MaxContent),
-        TaffyMax::FitContentPx(v) => GridTrackMaxExpanded::FitContentPoints(v),
-        TaffyMax::FitContentPercent(v) => GridTrackMaxExpanded::FitContentPercent(v * 100.0),
-        TaffyMax::Calc(_) => return None,
-    })
 }
 
 fn component_finite(value: &GridTrackComponent) -> bool {
@@ -930,14 +866,14 @@ impl GridPlacement {
         }
     }
 
-    pub(crate) fn taffy(&self) -> taffy::geometry::Line<TaffyPlacement<String>> {
+    pub(crate) fn taffy(&self) -> crate::solver::geometry::Line<TaffyPlacement<String>> {
         #[cfg(target_arch = "wasm32")]
-        return taffy::geometry::Line {
+        return crate::solver::geometry::Line {
             start: TaffyPlacement::Auto,
             end: TaffyPlacement::Auto,
         };
         #[cfg(not(target_arch = "wasm32"))]
-        taffy::geometry::Line {
+        crate::solver::geometry::Line {
             start: grid_line(&self.start),
             end: grid_line(&self.end),
         }

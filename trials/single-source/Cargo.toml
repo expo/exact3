@@ -13,6 +13,3 @@ serde_json = "1.0"
 
 [lints.rust]
 unsafe_code = "forbid"
-
-[patch.crates-io]
-taffy = { path = "../../vendor/taffy" }

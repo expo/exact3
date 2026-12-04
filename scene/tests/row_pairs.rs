@@ -736,10 +736,10 @@ fn off_digest(run: &Run) -> u64 {
 
 /// The digests `main` printed for these runs, before pairs existed.
 const MAINS: [(&str, &str, u64); 4] = [
-    ("plain", PLAIN, 0x38ad_4c1d_1943_9118),
-    ("images", IMAGES, 0x129b_ec98_8a00_d194),
-    ("arms", ARMS, 0xd37c_5c72_19fb_ec1c),
-    ("refused", REFUSED, 0xf351_ec9b_fab3_0fe3),
+    ("plain", PLAIN, 0xad38_1021_a388_01e2),
+    ("images", IMAGES, 0x4497_bced_4515_527c),
+    ("arms", ARMS, 0x106f_8165_f769_2690),
+    ("refused", REFUSED, 0xfd7f_c886_3e6a_4e8d),
 ];
 
 fn off_is_mains(on: bool) {

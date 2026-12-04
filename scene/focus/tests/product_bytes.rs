@@ -72,10 +72,6 @@ impl Scratch {
         for (name, path) in deps {
             manifest += &format!("{name} = {{ path = {:?} }}\n", self.root.join(path));
         }
-        manifest += &format!(
-            "[patch.crates-io]\ntaffy = {{ path = {:?} }}\n",
-            self.root.join("vendor/taffy")
-        );
         manifest
     }
 

@@ -662,8 +662,12 @@ fn inset_inside(arena: &NodeArena, scroll: u32) -> bool {
 }
 
 /// The host's physical card insets, applied after unsaid sheet sides mirror.
-pub(crate) fn apply_card_margins(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
-    use taffy::style::LengthPercentageAuto as Lpa;
+pub(crate) fn apply_card_margins(
+    arena: &NodeArena,
+    slot: u32,
+    s: &mut crate::solver::style::Style,
+) {
+    use crate::solver::style::LengthPercentageAuto as Lpa;
     if !arena.has_grouped_margins() {
         return;
     }
@@ -680,9 +684,9 @@ pub(crate) fn apply_card_margins(arena: &NodeArena, slot: u32, s: &mut taffy::st
 /// its swipe spanning the card. A native button row is the platform's control:
 /// its left margin and its widest (the card less its insets) move, and it keeps
 /// its own padding. An end the author wrote stays the author's.
-pub(crate) fn apply_margins(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
-    use taffy::style::{LengthPercentage as Lp, LengthPercentageAuto as Lpa};
-    use taffy::util::MaybeResolve;
+pub(crate) fn apply_margins(arena: &NodeArena, slot: u32, s: &mut crate::solver::style::Style) {
+    use crate::solver::style::{LengthPercentage as Lp, LengthPercentageAuto as Lpa};
+    use crate::solver::util::MaybeResolve;
     if !arena.has_grouped_margins() || group_margins(arena, slot).is_some() {
         return;
     }

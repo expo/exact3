@@ -97,7 +97,7 @@ fn products_with_no_origin_collection_match_main() {
         "--config",
         "profile.release.strip=false",
     ];
-    let levels = ["exact-kernel", "exact-runner", "taffy"]
+    let levels = ["exact-kernel", "exact-runner"]
         .map(|package| format!("profile.release.package.{package}.opt-level=3"));
     for level in &levels {
         args.extend(["--config", level.as_str()]);

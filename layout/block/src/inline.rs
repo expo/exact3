@@ -145,10 +145,10 @@ impl InlinePhase for Paragraph {
         }
         self.prepared = None;
         self.preparing = None;
-        arena.retire_values(std::mem::take(&mut self.box_edges));
-        arena.retire_values(std::mem::take(&mut self.style_chunks));
-        if let Some(styles) = std::rc::Rc::get_mut(&mut self.styles) {
-            arena.retire_values(std::mem::take(styles));
+        arena.retire_values(core::mem::take(&mut self.box_edges));
+        arena.retire_values(core::mem::take(&mut self.style_chunks));
+        if let Some(styles) = alloc::rc::Rc::get_mut(&mut self.styles) {
+            arena.retire_values(core::mem::take(styles));
         }
     }
 }
@@ -229,16 +229,16 @@ impl Paragraph {
             return true;
         }
         if self.style_chunks.len() == 1 {
-            self.styles = std::rc::Rc::new(self.style_chunks.pop().unwrap());
+            self.styles = alloc::rc::Rc::new(self.style_chunks.pop().unwrap());
             return true;
         }
         if self.style_gather == 0 {
             let total = (self.style_chunks.len() - 1) * STYLE_CHUNK_LEN
                 + self.style_chunks.last().unwrap().len();
-            self.styles = std::rc::Rc::new(Vec::with_capacity(total));
+            self.styles = alloc::rc::Rc::new(Vec::with_capacity(total));
         }
-        let chunk = std::mem::take(&mut self.style_chunks[self.style_gather]);
-        std::rc::Rc::make_mut(&mut self.styles).extend(chunk);
+        let chunk = core::mem::take(&mut self.style_chunks[self.style_gather]);
+        alloc::rc::Rc::make_mut(&mut self.styles).extend(chunk);
         self.style_gather += 1;
         if self.style_gather < self.style_chunks.len() {
             return false;

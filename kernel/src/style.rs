@@ -2,8 +2,8 @@
 //! Generated `StyleProps` holds rows; `to_taffy` converts authored to engine style.
 //! Percentages use points (0–100) on the wire/in storage, becoming fractions here.
 
+use crate::solver::prelude::{auto, length, percent};
 use std::borrow::Cow;
-use taffy::prelude::{auto, length, percent};
 
 use crate::generated::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, Direction, Display, FlexDirection, FlexWrap,
@@ -33,7 +33,7 @@ pub use stroke::link as link_text_stroke;
 pub use symbols::link as link_symbol_palette;
 pub mod calc;
 mod floor;
-mod handles;
+pub(crate) mod handles;
 mod intern;
 pub use calc::Comparison;
 use handles::calc_handle;
@@ -205,14 +205,16 @@ impl Dimension {
         }
     }
 
-    fn to_lpa(&self, env: &Env) -> taffy::style::LengthPercentageAuto {
+    fn to_lpa(&self, env: &Env) -> crate::solver::style::LengthPercentageAuto {
         match self.resolve(env) {
             Dimension::Auto => auto(),
             Dimension::Points(v) => length(v),
             Dimension::Percent(v) => percent(v / 100.0),
-            Dimension::Calc(p, v) => taffy::style::LengthPercentageAuto::calc(calc_handle(p, v)),
+            Dimension::Calc(p, v) => {
+                crate::solver::style::LengthPercentageAuto::calc(calc_handle(p, v))
+            }
             Dimension::Compare(c) => {
-                taffy::style::LengthPercentageAuto::calc(tree_handle(c, false, 0.0))
+                crate::solver::style::LengthPercentageAuto::calc(tree_handle(c, false, 0.0))
             }
             _ => unreachable!("resolved above"),
         }
@@ -986,20 +988,20 @@ pub struct Vec2 {
     pub y: f32,
 }
 
-fn flex_direction(v: FlexDirection) -> taffy::style::FlexDirection {
+fn flex_direction(v: FlexDirection) -> crate::solver::style::FlexDirection {
     match v {
-        FlexDirection::Row => taffy::style::FlexDirection::Row,
-        FlexDirection::Column => taffy::style::FlexDirection::Column,
-        FlexDirection::RowReverse => taffy::style::FlexDirection::RowReverse,
-        FlexDirection::ColumnReverse => taffy::style::FlexDirection::ColumnReverse,
+        FlexDirection::Row => crate::solver::style::FlexDirection::Row,
+        FlexDirection::Column => crate::solver::style::FlexDirection::Column,
+        FlexDirection::RowReverse => crate::solver::style::FlexDirection::RowReverse,
+        FlexDirection::ColumnReverse => crate::solver::style::FlexDirection::ColumnReverse,
     }
 }
 
-fn flex_wrap(v: FlexWrap) -> taffy::style::FlexWrap {
+fn flex_wrap(v: FlexWrap) -> crate::solver::style::FlexWrap {
     match v {
-        FlexWrap::Nowrap => taffy::style::FlexWrap::NoWrap,
-        FlexWrap::Wrap => taffy::style::FlexWrap::Wrap,
-        FlexWrap::WrapReverse => taffy::style::FlexWrap::WrapReverse,
+        FlexWrap::Nowrap => crate::solver::style::FlexWrap::NoWrap,
+        FlexWrap::Wrap => crate::solver::style::FlexWrap::Wrap,
+        FlexWrap::WrapReverse => crate::solver::style::FlexWrap::WrapReverse,
     }
 }
 
@@ -1012,37 +1014,37 @@ fn flex_wrap(v: FlexWrap) -> taffy::style::FlexWrap {
 // starts). Block: `align-content` is `start` without establishing an
 // independent formatting context, which every other value does.
 
-fn justify_content(v: JustifyContent) -> Option<taffy::style::JustifyContent> {
+fn justify_content(v: JustifyContent) -> Option<crate::solver::style::JustifyContent> {
     Some(match v {
         JustifyContent::Normal => return None,
-        JustifyContent::Start => taffy::style::JustifyContent::START,
-        JustifyContent::End => taffy::style::JustifyContent::END,
-        JustifyContent::FlexStart => taffy::style::JustifyContent::FLEX_START,
-        JustifyContent::FlexEnd => taffy::style::JustifyContent::FLEX_END,
-        JustifyContent::Center => taffy::style::JustifyContent::CENTER,
-        JustifyContent::SpaceBetween => taffy::style::JustifyContent::SPACE_BETWEEN,
-        JustifyContent::SpaceAround => taffy::style::JustifyContent::SPACE_AROUND,
-        JustifyContent::SpaceEvenly => taffy::style::JustifyContent::SPACE_EVENLY,
+        JustifyContent::Start => crate::solver::style::JustifyContent::START,
+        JustifyContent::End => crate::solver::style::JustifyContent::END,
+        JustifyContent::FlexStart => crate::solver::style::JustifyContent::FLEX_START,
+        JustifyContent::FlexEnd => crate::solver::style::JustifyContent::FLEX_END,
+        JustifyContent::Center => crate::solver::style::JustifyContent::CENTER,
+        JustifyContent::SpaceBetween => crate::solver::style::JustifyContent::SPACE_BETWEEN,
+        JustifyContent::SpaceAround => crate::solver::style::JustifyContent::SPACE_AROUND,
+        JustifyContent::SpaceEvenly => crate::solver::style::JustifyContent::SPACE_EVENLY,
     })
 }
 
-fn align_items(v: AlignItems) -> Option<taffy::style::AlignItems> {
+fn align_items(v: AlignItems) -> Option<crate::solver::style::AlignItems> {
     Some(match v {
         AlignItems::Normal => return None,
-        AlignItems::Start => taffy::style::AlignItems::START,
-        AlignItems::End => taffy::style::AlignItems::END,
-        AlignItems::SelfStart => taffy::style::AlignItems::SELF_START,
-        AlignItems::SelfEnd => taffy::style::AlignItems::SELF_END,
-        AlignItems::FlexStart => taffy::style::AlignItems::FLEX_START,
-        AlignItems::FlexEnd => taffy::style::AlignItems::FLEX_END,
-        AlignItems::Center => taffy::style::AlignItems::CENTER,
-        AlignItems::Baseline => taffy::style::AlignItems::BASELINE,
-        AlignItems::Stretch => taffy::style::AlignItems::STRETCH,
+        AlignItems::Start => crate::solver::style::AlignItems::START,
+        AlignItems::End => crate::solver::style::AlignItems::END,
+        AlignItems::SelfStart => crate::solver::style::AlignItems::SELF_START,
+        AlignItems::SelfEnd => crate::solver::style::AlignItems::SELF_END,
+        AlignItems::FlexStart => crate::solver::style::AlignItems::FLEX_START,
+        AlignItems::FlexEnd => crate::solver::style::AlignItems::FLEX_END,
+        AlignItems::Center => crate::solver::style::AlignItems::CENTER,
+        AlignItems::Baseline => crate::solver::style::AlignItems::BASELINE,
+        AlignItems::Stretch => crate::solver::style::AlignItems::STRETCH,
     })
 }
 
-fn justify_items(v: JustifyItems) -> Option<taffy::style::AlignItems> {
-    use taffy::style::AlignItems as T;
+fn justify_items(v: JustifyItems) -> Option<crate::solver::style::AlignItems> {
+    use crate::solver::style::AlignItems as T;
     Some(match v {
         JustifyItems::Normal => return None,
         JustifyItems::Stretch => T::STRETCH,
@@ -1068,33 +1070,33 @@ fn justify_items(v: JustifyItems) -> Option<taffy::style::AlignItems> {
     })
 }
 
-fn align_self(v: AlignSelf) -> Option<taffy::style::AlignSelf> {
+fn align_self(v: AlignSelf) -> Option<crate::solver::style::AlignSelf> {
     match v {
         AlignSelf::Auto => None,
-        AlignSelf::Start => Some(taffy::style::AlignSelf::START),
-        AlignSelf::End => Some(taffy::style::AlignSelf::END),
-        AlignSelf::SelfStart => Some(taffy::style::AlignSelf::SELF_START),
-        AlignSelf::SelfEnd => Some(taffy::style::AlignSelf::SELF_END),
-        AlignSelf::FlexStart => Some(taffy::style::AlignSelf::FLEX_START),
-        AlignSelf::FlexEnd => Some(taffy::style::AlignSelf::FLEX_END),
-        AlignSelf::Center => Some(taffy::style::AlignSelf::CENTER),
-        AlignSelf::Baseline => Some(taffy::style::AlignSelf::BASELINE),
-        AlignSelf::Stretch => Some(taffy::style::AlignSelf::STRETCH),
+        AlignSelf::Start => Some(crate::solver::style::AlignSelf::START),
+        AlignSelf::End => Some(crate::solver::style::AlignSelf::END),
+        AlignSelf::SelfStart => Some(crate::solver::style::AlignSelf::SELF_START),
+        AlignSelf::SelfEnd => Some(crate::solver::style::AlignSelf::SELF_END),
+        AlignSelf::FlexStart => Some(crate::solver::style::AlignSelf::FLEX_START),
+        AlignSelf::FlexEnd => Some(crate::solver::style::AlignSelf::FLEX_END),
+        AlignSelf::Center => Some(crate::solver::style::AlignSelf::CENTER),
+        AlignSelf::Baseline => Some(crate::solver::style::AlignSelf::BASELINE),
+        AlignSelf::Stretch => Some(crate::solver::style::AlignSelf::STRETCH),
     }
 }
 
-fn align_content(v: AlignContent) -> Option<taffy::style::AlignContent> {
+fn align_content(v: AlignContent) -> Option<crate::solver::style::AlignContent> {
     Some(match v {
         AlignContent::Normal => return None,
-        AlignContent::Start => taffy::style::AlignContent::START,
-        AlignContent::End => taffy::style::AlignContent::END,
-        AlignContent::FlexStart => taffy::style::AlignContent::FLEX_START,
-        AlignContent::FlexEnd => taffy::style::AlignContent::FLEX_END,
-        AlignContent::Center => taffy::style::AlignContent::CENTER,
-        AlignContent::Stretch => taffy::style::AlignContent::STRETCH,
-        AlignContent::SpaceBetween => taffy::style::AlignContent::SPACE_BETWEEN,
-        AlignContent::SpaceAround => taffy::style::AlignContent::SPACE_AROUND,
-        AlignContent::SpaceEvenly => taffy::style::AlignContent::SPACE_EVENLY,
+        AlignContent::Start => crate::solver::style::AlignContent::START,
+        AlignContent::End => crate::solver::style::AlignContent::END,
+        AlignContent::FlexStart => crate::solver::style::AlignContent::FLEX_START,
+        AlignContent::FlexEnd => crate::solver::style::AlignContent::FLEX_END,
+        AlignContent::Center => crate::solver::style::AlignContent::CENTER,
+        AlignContent::Stretch => crate::solver::style::AlignContent::STRETCH,
+        AlignContent::SpaceBetween => crate::solver::style::AlignContent::SPACE_BETWEEN,
+        AlignContent::SpaceAround => crate::solver::style::AlignContent::SPACE_AROUND,
+        AlignContent::SpaceEvenly => crate::solver::style::AlignContent::SPACE_EVENLY,
     })
 }
 
@@ -1154,13 +1156,26 @@ impl StyleProps {
         }) && self.border_widths().into_iter().all(|w| w.to_bits() == 0)
     }
 
+    /// Computed horizontal and vertical overflow after applying default scrolling
+    /// and CSS Overflow axis pairing.
+    pub fn resolved_overflow(&self, node_type: NodeType) -> [Overflow; 2] {
+        let y = if !self.mask.has(StyleId::OverflowY) && node_type.scrolls_by_default() {
+            Overflow::Auto
+        } else {
+            self.overflow_y
+        };
+        let x = self.overflow_x;
+        [x.computed(y), y.computed(x)]
+    }
+
     /// Lower to engine style. `node_type` supplies the per-tag defaults the
     /// table does not carry: scroll containers scroll on their block axis
     /// unless the producer set `overflow_y`.
     /// `env` resolves the `env()` lengths (LLP 1001 §2: the kernel's
     /// environment, set by the host with the viewport).
     #[allow(clippy::field_reassign_with_default)]
-    pub fn to_taffy(&self, node_type: NodeType, env: &Env) -> taffy::style::Style {
+    #[allow(dead_code)]
+    pub(crate) fn to_taffy(&self, node_type: NodeType, env: &Env) -> crate::solver::style::Style {
         // A segment length the environment does not define is invalid at
         // computed-value time (CSS-ENV-1 §2.3): the row takes its initial
         // value, which is the table's default (LLP 1078 D3).
@@ -1217,21 +1232,26 @@ impl StyleProps {
     }
 
     #[allow(clippy::field_reassign_with_default)]
-    fn lower(&self, node_type: NodeType, env: &Env, direction: Direction) -> taffy::style::Style {
-        let mut s = taffy::style::Style::default();
+    fn lower(
+        &self,
+        node_type: NodeType,
+        env: &Env,
+        direction: Direction,
+    ) -> crate::solver::style::Style {
+        let mut s = crate::solver::style::Style::default();
         s.display = match self.display {
             // A document's metadata takes no space (LLP 1048.003 D1).
-            _ if node_type.is_metadata() => taffy::style::Display::None,
-            Display::Block => taffy::style::Display::Block,
-            Display::Flex => taffy::style::Display::Flex,
-            Display::None => taffy::style::Display::None,
-            Display::Grid => taffy::style::Display::Grid,
+            _ if node_type.is_metadata() => crate::solver::style::Display::None,
+            Display::Block => crate::solver::style::Display::Block,
+            Display::Flex => crate::solver::style::Display::Flex,
+            Display::None => crate::solver::style::Display::None,
+            Display::Grid => crate::solver::style::Display::Grid,
         };
         // Replaced pixels have ink overflow, never scrollable overflow (CSS
         // Overflow §2.1). This also identifies images for grid intrinsic sizing.
         s.direction = match direction {
-            Direction::Ltr => taffy::style::Direction::Ltr,
-            Direction::Rtl => taffy::style::Direction::Rtl,
+            Direction::Ltr => crate::solver::style::Direction::Ltr,
+            Direction::Rtl => crate::solver::style::Direction::Rtl,
         };
         s.item_is_replaced = node_type.is_replaced();
         // A form control in a block container keeps its preferred width,
@@ -1243,17 +1263,17 @@ impl StyleProps {
         // table's exemption (nothing else follows from that marker).
         s.item_is_table = matches!(node_type, NodeType::TextInput | NodeType::Control);
         s.box_sizing = match self.box_sizing {
-            BoxSizing::ContentBox => taffy::style::BoxSizing::ContentBox,
-            BoxSizing::BorderBox => taffy::style::BoxSizing::BorderBox,
+            BoxSizing::ContentBox => crate::solver::style::BoxSizing::ContentBox,
+            BoxSizing::BorderBox => crate::solver::style::BoxSizing::BorderBox,
         };
         s.position = match self.position_type {
-            PositionType::Static => taffy::style::Position::Static,
-            PositionType::Relative => taffy::style::Position::Relative,
-            PositionType::Absolute => taffy::style::Position::Absolute,
+            PositionType::Static => crate::solver::style::Position::Static,
+            PositionType::Relative => crate::solver::style::Position::Relative,
+            PositionType::Absolute => crate::solver::style::Position::Absolute,
             // @ref LLP 1083 D1 — a sticky box lays out as a relative one
             // whose insets are not offsets: the host moves it as its
             // scroller scrolls (`sticky.rs`).
-            PositionType::Sticky => taffy::style::Position::Relative,
+            PositionType::Sticky => crate::solver::style::Position::Relative,
         };
         let y = if !self.mask.has(StyleId::OverflowY) && node_type.scrolls_by_default() {
             Overflow::Auto
@@ -1261,21 +1281,21 @@ impl StyleProps {
             self.overflow_y
         };
         let x = self.overflow_x;
-        s.overflow = taffy::geometry::Point {
+        s.overflow = crate::solver::geometry::Point {
             x: engine::overflow(x.computed(y)),
             y: engine::overflow(y.computed(x)),
         };
         s.scrollbar_width = 0.0;
 
-        s.size = taffy::geometry::Size {
+        s.size = crate::solver::geometry::Size {
             width: self.width.floor_taffy(env),
             height: self.height.floor_taffy(env),
         };
-        s.min_size = taffy::geometry::Size {
+        s.min_size = crate::solver::geometry::Size {
             width: self.min_width.floor_lpa(env),
             height: self.min_height.floor_lpa(env),
         };
-        s.max_size = taffy::geometry::Size {
+        s.max_size = crate::solver::geometry::Size {
             width: self.max_width.floor_lpa(env),
             height: self.max_height.floor_lpa(env),
         };
@@ -1283,8 +1303,8 @@ impl StyleProps {
         s.aspect_ratio_content_box = self.rare.aspect_ratio.content_box();
 
         s.inset = if self.position_type == PositionType::Sticky {
-            let auto = taffy::style::LengthPercentageAuto::auto();
-            taffy::geometry::Rect {
+            let auto = crate::solver::style::LengthPercentageAuto::auto();
+            crate::solver::geometry::Rect {
                 top: auto,
                 right: auto,
                 bottom: auto,
@@ -1295,20 +1315,20 @@ impl StyleProps {
         };
         // Under a terminal's space rule, each in whole cells on its axis.
         let (down, across) = (cells::ROW, cells::COLUMN);
-        s.margin = taffy::geometry::Rect {
+        s.margin = crate::solver::geometry::Rect {
             top: self.margin_top.spaced(env, down).to_lpa(env),
             right: self.margin_right.spaced(env, across).to_lpa(env),
             bottom: self.margin_bottom.spaced(env, down).to_lpa(env),
             left: self.margin_left.spaced(env, across).to_lpa(env),
         };
-        s.padding = taffy::geometry::Rect {
+        s.padding = crate::solver::geometry::Rect {
             top: self.padding_top.spaced(env, down).floor_lp(env, 0.0),
             right: self.padding_right.spaced(env, across).floor_lp(env, 0.0),
             bottom: self.padding_bottom.spaced(env, down).floor_lp(env, 0.0),
             left: self.padding_left.spaced(env, across).floor_lp(env, 0.0),
         };
         let [top, right, bottom, left] = self.border_widths_in(env);
-        s.border = taffy::geometry::Rect {
+        s.border = crate::solver::geometry::Rect {
             top: length(top),
             right: length(right),
             bottom: length(bottom),
@@ -1325,7 +1345,7 @@ impl StyleProps {
         s.align_self = align_self(self.align_self);
         s.align_content = align_content(self.align_content);
         s.justify_items = justify_items(self.justify_items);
-        s.gap = taffy::geometry::Size {
+        s.gap = crate::solver::geometry::Size {
             width: length(cells::gap(env, self.column_gap, across)),
             height: length(cells::gap(env, self.row_gap, down)),
         };
@@ -1338,7 +1358,7 @@ impl StyleProps {
 
 /// The engine style for a live slot, its `env()` lengths resolved against
 /// the arena's environment.
-pub fn taffy_style(arena: &NodeArena, slot: u32) -> taffy::style::Style {
+pub fn taffy_style(arena: &NodeArena, slot: u32) -> crate::solver::style::Style {
     let lowering = handles::Lowering::new();
     let style = arena.effective_style(slot);
     let env = crate::kernel::owner::env_for(arena, slot, &style);
@@ -1355,8 +1375,8 @@ pub fn taffy_style(arena: &NodeArena, slot: u32) -> taffy::style::Style {
     // grid button lays out as any flex or grid container.
     if arena.is_button(slot) {
         s.item_is_table = true;
-        if s.display == taffy::Display::Block {
-            s.align_content = Some(taffy::style::AlignContent::SAFE_CENTER);
+        if s.display == crate::solver::Display::Block {
+            s.align_content = Some(crate::solver::style::AlignContent::SAFE_CENTER);
         }
     }
     if let Some(height) = arena.neutral_tab_min_height(slot) {
@@ -1371,9 +1391,9 @@ pub fn taffy_style(arena: &NodeArena, slot: u32) -> taffy::style::Style {
     // content-box semantics.
     match crate::ControlKind::of(arena.node_type(slot), arena.props(slot)) {
         Some(crate::ControlKind::Checkbox | crate::ControlKind::Switch) => {
-            s.box_sizing = taffy::style::BoxSizing::BorderBox;
+            s.box_sizing = crate::solver::style::BoxSizing::BorderBox;
             if arena.style(slot).appearance == crate::Appearance::Auto {
-                s.padding = taffy::geometry::Rect {
+                s.padding = crate::solver::geometry::Rect {
                     top: length(0.0),
                     right: length(0.0),
                     bottom: length(0.0),
@@ -1389,7 +1409,7 @@ pub fn taffy_style(arena: &NodeArena, slot: u32) -> taffy::style::Style {
         ) if arena.style(slot).appearance == crate::Appearance::Auto
             && !arena.style(slot).mask.has(StyleId::BoxSizing) =>
         {
-            s.box_sizing = taffy::style::BoxSizing::BorderBox;
+            s.box_sizing = crate::solver::style::BoxSizing::BorderBox;
         }
         // A determinate `progress` is a block of intrinsic size `10em` by
         // `1em` (LLP 1116 D8; LLP 1115.000 D10.2).
@@ -1448,8 +1468,8 @@ pub fn taffy_style(arena: &NodeArena, slot: u32) -> taffy::style::Style {
     // @ref LLP 1074 T1 — a root is the containing block of every absolutely
     // positioned box no positioned ancestor holds, on every host: a static
     // root is `relative` (its insets apply, as on the web's root element).
-    if arena.is_root(slot) && s.position == taffy::style::Position::Static {
-        s.position = taffy::style::Position::Relative;
+    if arena.is_root(slot) && s.position == crate::solver::style::Position::Static {
+        s.position = crate::solver::style::Position::Relative;
     }
     lowering.finish(&mut s);
     s

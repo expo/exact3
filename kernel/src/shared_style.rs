@@ -496,11 +496,11 @@ impl SharedStyles {
 }
 
 /// A hash of the rows most styles differ in; equality decides the rest.
-pub(crate) fn engine_hash(s: &taffy::Style) -> u64 {
+pub(crate) fn engine_hash(s: &crate::solver::Style) -> u64 {
+    use crate::solver::style::GridPlacement;
     use std::hash::Hash;
-    use taffy::style::GridPlacement;
     let mut h = crate::id::IdHasher::default();
-    let mut len = |l: taffy::CompactLength| {
+    let mut len = |l: crate::solver::CompactLength| {
         // A calc length is a handle whose low three bits are its tag (0):
         // `tag()` and `value()` would read only its bits 0–7 and 32–63, and
         // the handles that differ only in bits 8–31 would share a bucket.
@@ -539,7 +539,7 @@ pub(crate) fn engine_hash(s: &taffy::Style) -> u64 {
         std::mem::discriminant(placement).hash(&mut h);
         match placement {
             GridPlacement::Auto => {}
-            GridPlacement::Line(line) => line.as_i16().hash(&mut h),
+            GridPlacement::Line(line) => line.hash(&mut h),
             GridPlacement::Span(span) => span.hash(&mut h),
             GridPlacement::NamedLine(name, line) => {
                 name.hash(&mut h);
@@ -567,7 +567,7 @@ mod tests {
     use crate::style::Dimension;
     use crate::{StyleId, StyleMask, StyleValue};
 
-    fn engine_comparisons(styles: impl IntoIterator<Item = taffy::Style>) -> usize {
+    fn engine_comparisons(styles: impl IntoIterator<Item = crate::solver::Style>) -> usize {
         let mut table = Interner::default();
         let mut comparisons = 0;
         // Keep every style live across the interner's sweeps, as mounted nodes do.
@@ -598,8 +598,8 @@ mod tests {
 
     #[test]
     fn engine_length_lookups_take_linear_comparisons() {
-        use taffy::prelude::length;
-        type Change = fn(&mut taffy::Style, f32);
+        use crate::solver::prelude::length;
+        type Change = fn(&mut crate::solver::Style, f32);
         let cases: &[(&str, Change)] = &[
             ("width", |s, v| s.size.width = length(v)),
             ("left", |s, v| s.inset.left = length(v)),
@@ -618,7 +618,7 @@ mod tests {
         for &(name, change) in cases {
             for n in [128, 256] {
                 let comparisons = engine_comparisons((1..=n).map(|i| {
-                    let mut style = taffy::Style::DEFAULT;
+                    let mut style = crate::solver::Style::DEFAULT;
                     change(&mut style, i as f32);
                     style
                 }));
@@ -656,7 +656,7 @@ mod tests {
 
     #[test]
     fn engine_grid_lookups_take_linear_comparisons() {
-        use taffy::prelude::{line, span, GridPlacement};
+        use crate::solver::prelude::{line, span, GridPlacement};
         let mut failures = Vec::new();
         for position in ["row-start", "row-end", "column-start", "column-end"] {
             for kind in [
@@ -669,7 +669,7 @@ mod tests {
             ] {
                 for n in [128, 256] {
                     let comparisons = engine_comparisons((1..=n).map(|i| {
-                        let mut style = taffy::Style::DEFAULT;
+                        let mut style = crate::solver::Style::DEFAULT;
                         let placement = match kind {
                             "line" => line(i as i16),
                             "negative-line" => line(-(i as i16)),

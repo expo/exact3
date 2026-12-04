@@ -1126,6 +1126,12 @@ version = "0.1.0"
 dependencies = [
  "cssparser",
  "exact-color",
+ "exact-layout",
+ "exact-layout-block",
+ "exact-layout-columns",
+ "exact-layout-flex",
+ "exact-layout-grid",
+ "exact-layout-unit",
  "exact-motion",
  "exact-num",
  "exact-stdlib",
@@ -1136,7 +1142,57 @@ dependencies = [
  "serde_json",
  "sha2",
  "smol_str",
- "taffy",
+]
+
+[[package]]
+name = "exact-layout"
+version = "0.1.0"
+dependencies = [
+ "exact-layout-unit",
+ "hashbrown 0.15.5",
+ "libm",
+]
+
+[[package]]
+name = "exact-layout-block"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+ "exact-text",
+]
+
+[[package]]
+name = "exact-layout-columns"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-block",
+]
+
+[[package]]
+name = "exact-layout-flex"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-block",
+ "exact-layout-unit",
+ "libm",
+]
+
+[[package]]
+name = "exact-layout-grid"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-unit"
+version = "0.1.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
@@ -1235,6 +1291,20 @@ name = "exact-svg-filter"
 version = "0.1.0"
 
 [[package]]
+name = "exact-text"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+ "exact-text-tables",
+ "libm",
+]
+
+[[package]]
+name = "exact-text-tables"
+version = "0.1.0"
+
+[[package]]
 name = "exact-textflow"
 version = "0.1.0"
 dependencies = [
@@ -1253,6 +1323,12 @@ name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
+
+[[package]]
+name = "foldhash"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
 name = "foldhash"
@@ -1381,13 +1457,22 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
+version = "0.15.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
+dependencies = [
+ "foldhash 0.1.5",
+]
+
+[[package]]
+name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
 dependencies = [
  "allocator-api2",
  "equivalent",
- "foldhash",
+ "foldhash 0.2.0",
 ]
 
 [[package]]
@@ -1397,7 +1482,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "allocator-api2",
- "foldhash",
+ "foldhash 0.2.0",
 ]
 
 [[package]]
@@ -1678,17 +1763,6 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "layout-protocol-grid-engine"
-version = "0.14.0"
-dependencies = [
- "arrayvec",
- "cssparser",
- "serde",
- "slotmap",
- "smallvec",
 ]
 
 [[package]]
@@ -3018,15 +3092,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
-name = "slotmap"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038"
-dependencies = [
- "version_check",
-]
-
-[[package]]
 name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3133,18 +3198,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "taffy"
-version = "0.14.0"
-dependencies = [
- "arrayvec",
- "cssparser",
- "layout-protocol-grid-engine",
- "serde",
- "slotmap",
- "smallvec",
 ]
 
 [[package]]

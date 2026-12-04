@@ -82,18 +82,18 @@ fn refused(view: &str, hint: &str, mapped: bool) {
 
 // Plans emitted by the legacy spellings in their matching SVG contexts.
 const SVG_DIGESTS: &[&str] = &[
-    "4bec5360f602fe8f211bdc157ee68355ad1659d3251c8dce4081af8edaa7ffdf",
-    "2f9bc4c1e7198a324b9f7d46aeb31abd055f34c9113a20543167cb6a18f97772",
-    "faabbeeb3ad56415d894608c4db295111391b5333f7ee56307fd259fb403d859",
-    "6dce6bd168c8f0b969d04d573a26aca71fecd4842b2216d225ed81b4c1e26f35",
-    "fa0a8e3eb274baaf68c7fc2f2c9204d7e8b7c754a0338eea08a1b884e07ff041",
-    "93b1ca2cb950597b4861deecbf3f48dbadc610a431703f70ef31bef77e60e33e",
-    "e61aff4f03223b4ac47b48b173ac770ed6f349f27dc267487a07258c271233c9",
-    "60ba57f5973b07772fe4443e9fe45077fa76c309deff95f2e9c563e7d98e8faf",
-    "6ac0da888f61afe1c1a0e271cf0cbea47c644e72a905849c7ddd3090f5542e66",
-    "08a0565bebf13357f779a9894d7b2aba3d9c428aa6b6fec738b72bc6a8d4ff97",
-    "cf5f240ba9ba92e2ff6cae610d121e31cab8648456eea4019184ab1392a21927",
-    "b7fb4333c97eeab45b186d96c587e008402d138a36190742a11652d2805c16e9",
+    "4a69476a5abf3c4e2194b9141c2a56b9fc7c6626d53903576b75ca8b82f21f65",
+    "45b4d09354749d9cdfea7cf9e445f71c3314f71cd7a0134f79dbbda90bfd57e3",
+    "2df8019c1ad61a6e2621ed590c18aa54861b64288b754bc60ced86eac5ea4e8a",
+    "e1c28d0de86773a39803c4cbc3a1170810cd2eb52b203b2cedd4ee40e0de3cd5",
+    "ec52c811b750f8baf35c24400a33d9931e60920beddfe514398fc803f4f741b1",
+    "61dc5a4f34ec526d17873d8d5d40b45407b5ff158cc8dfa1bddb61e854de7690",
+    "0c4c9b93be67578335b39a9b61129c45d08ca4b06381013fb85c08eb2b9022d7",
+    "ef6f9025e7cfa9c7af96af1ea06e184c4c141efbe2b61de4c043d7f48fc42ad4",
+    "3e4f98cebe8c0cfb6e5f8a7bc513f555503e8718a0ecee5cd75786257d231ec0",
+    "bb7b3c6a3b0f41fbd91f792095744e84cf172041a1b9ce0c6607ec0bce16fb32",
+    "ea6199aa7f863470f80dbcc429e466766da15308c8adf39c177c29cc693a55ab",
+    "20f6b4290e038e74c50c93451b183f29e325547a8f4a1ae4294673962e9fb1ba",
 ];
 
 #[test]
@@ -126,7 +126,7 @@ component App
         let (plan, sites) = compile_with_sites(source, mapped).unwrap();
         assert_eq!(
             sha(&plan),
-            "b2a645dac0dfea5f47abc773a778f8d48c6d8740c3cef78c7fc31302ca18c5b5",
+            "ae3113dce779943ac375aa48ef0a7e257637358866a612bfe648be61139ddb59",
         );
         if mapped {
             let sites = sites.unwrap();

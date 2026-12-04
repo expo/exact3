@@ -3,7 +3,7 @@ name = "exact-kernel"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Exact kernel: a copied-in, borrow-parsed binary command stream with transactional apply, Taffy layout, and columnar binary exports"
+description = "Exact kernel: a borrow-parsed binary command stream with transactional apply, CSS layout, and columnar binary exports"
 publish = false
 build = "build.rs"
 
@@ -14,6 +14,12 @@ crate-type = ["rlib"]
 [dependencies]
 cssparser = { version = "0.37.0", default-features = false }
 exact-color = { path = "../color" }
+exact-layout = { path = "../layout/api" }
+exact-layout-block = { path = "../layout/block" }
+exact-layout-columns = { path = "../layout/columns" }
+exact-layout-flex = { path = "../layout/flex" }
+exact-layout-grid = { path = "../layout/grid" }
+exact-layout-unit = { path = "../layout/unit" }
 exact-motion = { path = "../motion" }
 exact-num = { path = "../num" }
 exact-stdlib = { path = "../engine/stdlib" }
@@ -21,7 +27,6 @@ exact-svg-filter = { path = "../svg-filter" }
 exact-textflow = { path = "../textflow" }
 icu_properties = "2.3.0"
 smol_str = "0.2.2"
-taffy = { version = "0.14", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size", "calc", "parse"] }
 
 [build-dependencies]
 serde = { version = "1.0", features = ["derive"] }

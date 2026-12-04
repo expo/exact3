@@ -120,9 +120,9 @@ impl StyleProps {
         &self,
         direction: super::Direction,
         env: &super::Env,
-    ) -> taffy::geometry::Rect<taffy::style::LengthPercentageAuto> {
+    ) -> crate::solver::geometry::Rect<crate::solver::style::LengthPercentageAuto> {
         let [top, right, bottom, left] = self.inset_rows(|| direction).map(|(_, v)| v.to_lpa(env));
-        taffy::geometry::Rect {
+        crate::solver::geometry::Rect {
             top,
             right,
             bottom,
@@ -210,7 +210,7 @@ pub fn elliptical(text: &str) -> bool {
 /// stays where it was written. A side that names an edge (a safe area's, a
 /// layout region's) stays on it. The web writes the same sides as CSS's
 /// logical properties (`exact_web::css`).
-pub(crate) fn mirror_unsaid(style: &StyleProps, s: &mut taffy::style::Style) {
+pub(crate) fn mirror_unsaid(style: &StyleProps, s: &mut crate::solver::style::Style) {
     let mirrors = |left: StyleId, right: StyleId, sides: [&Dimension; 2]| {
         !style.written.has(left)
             && !style.written.has(right)

@@ -2,5 +2,5 @@ check = "cargo test -p exact-kernel --lib layout::size_cache::row_edit_tests::bu
 
 gate = false
 package = "exact-kernel"
-paths = ["kernel", "vendor/taffy"]
+paths = ["kernel"]
 awaited = { reason = "The page frame changes before a host block can refuse layout.", until = "The page and its host blocks publish their layout atomically.", diagnostic = "page frame after the refused block" }

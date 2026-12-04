@@ -500,15 +500,53 @@ impl FragmentArena {
     fn later(&self, work: Release) {
         self.store.borrow_mut().pending.push_back(work);
     }
+    #[inline]
+    pub(crate) fn fragment_proof(&self, id: FragmentId) -> HeightProof {
+        self.store
+            .borrow()
+            .fragments
+            .get(&id)
+            .expect("unknown fragment")
+            .0
+            .proof
+    }
+    #[inline]
+    pub(crate) fn fragment_key_and_provisional(
+        &self,
+        id: FragmentId,
+    ) -> ((SpaceId, Epoch), Option<EstimateRevision>) {
+        let s = self.store.borrow();
+        let f = &s.fragments.get(&id).expect("unknown fragment").0;
+        (f.key, f.provisional)
+    }
     /// Public for tests.
     pub fn release_queue(&self) -> ReleaseQueue {
         ReleaseQueue(self.clone())
+    }
+    #[inline]
+    pub(crate) fn has_pending_releases(&self) -> bool {
+        !self.store.borrow().pending.is_empty()
     }
     /// Public for tests.
     pub fn intern_space(&self, v: &ConstraintSpace, deps: &SubtreeDeps) -> SpaceId {
         let mut s = self.store.borrow_mut();
         let id = s.spaces.intern(v, deps);
-        s.retain_space_edges(id);
+        if v.exclusions.is_some() || v.incoming_break.is_some() {
+            s.retain_space_edges(id);
+        }
+        id
+    }
+    pub(crate) fn intern_space_in_place(
+        &self,
+        v: &mut ConstraintSpace,
+        deps: &SubtreeDeps,
+    ) -> SpaceId {
+        v.normalize_in_place(deps);
+        let mut s = self.store.borrow_mut();
+        let id = s.spaces.intern_normalized(v);
+        if v.exclusions.is_some() || v.incoming_break.is_some() {
+            s.retain_space_edges(id);
+        }
         id
     }
     pub fn space(&self, id: SpaceId) -> ConstraintSpace {

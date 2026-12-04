@@ -42,8 +42,6 @@ edition = "2021"
 version = "0.1.0"
 license = "MIT"
 
-[patch.crates-io]
-taffy = { path = "../vendor/taffy" }
 
 # The profiles are the root's, so the engine builds here as it built there.
 [profile.release]

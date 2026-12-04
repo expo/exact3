@@ -216,7 +216,7 @@ fn seeded_512_trees_match_fresh_frames_content_and_baselines() {
             for slot in a.iter_live() {
                 let x = incremental.layout(a.taffy(slot).unwrap());
                 let y = fresh.layout(b.taffy(slot).unwrap());
-                let bits = |v: taffy::tree::Layout| {
+                let bits = |v: crate::solver::tree::Layout| {
                     [
                         v.location.x,
                         v.location.y,
@@ -242,18 +242,17 @@ fn seeded_512_trees_match_fresh_frames_content_and_baselines() {
 
 #[test]
 fn unpublished_layout_writes_are_bounded_by_live_nodes() {
-    use taffy::prelude::TaffyMaxContent;
     let mut tree = LayoutTree::new();
-    let node = tree.new_leaf(taffy::Style::default(), 0, false);
+    let node = tree.new_leaf(crate::solver::Style::default(), 0, false);
     for width in 1..=100 {
-        let mut style = taffy::Style::default();
-        style.size.width = taffy::Dimension::length(width as f32);
+        let mut style = crate::solver::Style::default();
+        style.size.width = crate::solver::Dimension::length(width as f32);
         tree.set_style(node, style);
         tree.taffy.compute_layout(node, Size::MAX_CONTENT).unwrap();
     }
     assert_eq!(tree.taffy.take_layout_changes(), vec![node]);
     assert!(tree.taffy.take_layout_changes().is_empty());
-    tree.set_style(node, taffy::Style::default());
+    tree.set_style(node, crate::solver::Style::default());
     tree.taffy.compute_layout(node, Size::MAX_CONTENT).unwrap();
     tree.remove(node);
     assert!(tree.taffy.take_layout_changes().is_empty());
@@ -392,13 +391,13 @@ fn alert_prefix_is_the_same_first_child_in_fresh_trial_and_adopted_trees() {
     assert_eq!(trial.taffy.children(trial_root).unwrap()[0], trial_prefix);
     assert_eq!(trial.node_count(), arena.live_count() + 1);
 
-    let holder = trial.new_leaf(taffy::Style::default(), root, false);
+    let holder = trial.new_leaf(crate::solver::Style::default(), root, false);
     trial.adopt(&arena, root, holder, &nodes);
     assert_eq!(trial.taffy.children(holder).unwrap()[0], trial_prefix);
     assert_eq!(trial.node_count(), arena.live_count() + 2);
 }
 
-fn flow_proof_across_offers(display: &str, width: taffy::Dimension) {
+fn flow_proof_across_offers(display: &str, width: crate::solver::Dimension) {
     let measurer = MonospaceMeasurer {
         advance_em: 1.,
         line_height_em: 2.,
@@ -420,6 +419,7 @@ fn flow_proof_across_offers(display: &str, width: taffy::Dimension) {
                 (StyleId::Display, t(display)),
                 (StyleId::Height, n(200.)),
                 (StyleId::AlignContent, t("start")),
+                (StyleId::AlignItems, t("start")),
                 (StyleId::PositionType, t("relative")),
             ],
         ),
@@ -493,25 +493,25 @@ fn flow_proof_across_offers(display: &str, width: taffy::Dimension) {
 
 #[test]
 fn flow_proof_survives_changed_offers_in_fit_content_block() {
-    flow_proof_across_offers("block", taffy::Dimension::fit_content());
+    flow_proof_across_offers("block", crate::solver::Dimension::fit_content());
 }
 
 #[test]
 fn flow_proof_survives_changed_offers_in_min_content_block() {
-    flow_proof_across_offers("block", taffy::Dimension::min_content());
+    flow_proof_across_offers("block", crate::solver::Dimension::min_content());
 }
 
 #[test]
 fn flow_proof_survives_changed_offers_in_max_content_block() {
-    flow_proof_across_offers("block", taffy::Dimension::max_content());
+    flow_proof_across_offers("block", crate::solver::Dimension::max_content());
 }
 
 #[test]
 fn flow_proof_survives_changed_offers_in_flex() {
-    flow_proof_across_offers("flex", taffy::Dimension::auto());
+    flow_proof_across_offers("flex", crate::solver::Dimension::auto());
 }
 
 #[test]
 fn flow_proof_survives_changed_offers_in_grid() {
-    flow_proof_across_offers("grid", taffy::Dimension::auto());
+    flow_proof_across_offers("grid", crate::solver::Dimension::auto());
 }

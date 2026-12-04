@@ -101,7 +101,7 @@ fn size_build(build: &mut Command) {
         "--config",
         "profile.release.strip=false",
     ]);
-    for package in ["exact-kernel", "exact-runner", "taffy"] {
+    for package in ["exact-kernel", "exact-runner"] {
         build.args([
             "--config",
             &format!("profile.release.package.{package}.opt-level=3"),

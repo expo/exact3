@@ -210,7 +210,7 @@ pub fn release_examples(package: &str, products: &[&str]) -> (PathBuf, BTreeMap<
         "--config",
         "profile.release.strip=false",
     ]);
-    for package in ["exact-kernel", "exact-runner", "taffy"] {
+    for package in ["exact-kernel", "exact-runner"] {
         build.args([
             "--config",
             &format!("profile.release.package.{package}.opt-level=3"),

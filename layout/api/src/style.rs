@@ -1096,52 +1096,13 @@ impl SimpleTree {
     }
 }
 
+mod prepared;
+pub use prepared::PreparedBoxStyle;
+
 impl SimpleTree {
     pub fn insert(&mut self, parent: Option<NodeKey>, style: BoxStyle) -> NodeKey {
-        if let Some(p) = parent {
-            self.node(p);
-        }
-        let style = computed(style);
-        let deps = style.dependencies(&self.calc);
-        let unsupported_boxes = unsupported_box(&style, "", &self.plain_text);
-        let n = TreeNode {
-            unsupported_boxes,
-            keyword_children: KeywordUses::default(),
-            parent,
-            children: vec![],
-            ordinal: parent.map_or(0, |p| self.children(p).len() as u32),
-            order: None,
-            anonymous: core::cell::OnceCell::new(),
-            style,
-            text_style: self.plain_text.clone(),
-            text: String::new(),
-            paragraph_limit: None,
-            epoch: self.turn,
-            deps,
-        };
-        let index = self.free.pop().unwrap_or_else(|| {
-            let i = self.slots.len().try_into().expect("node table exhausted");
-            self.slots.push((0, None));
-            i
-        });
-        let slot = &mut self.slots[index as usize];
-        slot.1 = Some(Box::new(n));
-        let key = NodeKey {
-            index,
-            generation: slot.0,
-        };
-        if let Some(p) = parent {
-            self.push_child(p, key);
-            self.adjust_unsupported(Some(p), 0, unsupported_boxes);
-            self.adjust_keywords(
-                Some(p),
-                KeywordUses::default(),
-                self.node(key).keyword_uses(),
-            );
-            self.adjust(Some(p), SubtreeDeps::default(), deps);
-            self.touch(p);
-        }
-        key
+        let prepared = self.prepare_style(style);
+        self.insert_prepared(parent, &prepared)
     }
     pub fn set_style(&mut self, k: NodeKey, style: BoxStyle) {
         let style = computed(style);

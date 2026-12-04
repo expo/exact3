@@ -37,10 +37,6 @@ path = "textflow"
 owner = "kernel"
 
 [[owner]]
-path = "vendor/taffy"
-owner = "kernel"
-
-[[owner]]
 path = "kernel"
 owner = "kernel"
 

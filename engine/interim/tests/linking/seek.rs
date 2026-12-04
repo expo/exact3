@@ -77,7 +77,7 @@ fn list_products_link_the_seek_driver_only_by_use() {
         "--config",
         "profile.release.strip=false",
     ]);
-    for package in ["exact-kernel", "exact-runner", "taffy"] {
+    for package in ["exact-kernel", "exact-runner"] {
         build.args([
             "--config",
             &format!("profile.release.package.{package}.opt-level=3"),
@@ -197,7 +197,7 @@ fn seek_link_check_refuses_a_direct_cleanup_phase() {
         "--example",
         "list-without-seek",
     ]);
-    for package in ["exact-kernel", "exact-runner", "taffy"] {
+    for package in ["exact-kernel", "exact-runner"] {
         build.args([
             "--config",
             &format!("profile.release.package.{package}.opt-level=3"),

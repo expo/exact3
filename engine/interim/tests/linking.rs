@@ -277,7 +277,7 @@ fn presence_links_only_when_a_backend_is_installed() {
         "--config",
         "profile.release.strip=false",
     ]);
-    for package in ["exact-kernel", "exact-runner", "taffy"] {
+    for package in ["exact-kernel", "exact-runner"] {
         cargo.args([
             "--config",
             &format!("profile.release.package.{package}.opt-level=3"),
@@ -450,7 +450,7 @@ fn core_links_ship_no_optional_capability_or_development_symbols_and_all_seed_is
         "--config",
         "profile.release.strip=false",
     ]);
-    for p in ["exact-kernel", "exact-runner", "taffy"] {
+    for p in ["exact-kernel", "exact-runner"] {
         build.args([
             "--config",
             &format!("profile.release.package.{p}.opt-level=3"),
@@ -703,7 +703,7 @@ fn opaque_core_leaves_binding_maintenance_to_the_selected_router() {
             "--example",
             "opaque-core",
         ]);
-        for package in ["exact-kernel", "exact-runner", "taffy"] {
+        for package in ["exact-kernel", "exact-runner"] {
             build.args([
                 "--config",
                 &format!("profile.release.package.{package}.opt-level=3"),
@@ -945,7 +945,7 @@ fn unselected_routed_products_have_no_matching_dialog_symbols() {
         for example in examples {
             cargo.args(["--example", example]);
         }
-        for package in ["exact-kernel", "exact-runner", "taffy"] {
+        for package in ["exact-kernel", "exact-runner"] {
             cargo.args([
                 "--config",
                 &format!("profile.release.package.{package}.opt-level=3"),
@@ -1321,7 +1321,7 @@ fn guard_only_routed_products_leave_dialog_commands_unlinked() {
         for example in ROUTED_PRODUCTS {
             cargo.args(["--example", example]);
         }
-        for package in ["exact-kernel", "exact-runner", "taffy"] {
+        for package in ["exact-kernel", "exact-runner"] {
             cargo.args([
                 "--config",
                 &format!("profile.release.package.{package}.opt-level=3"),

@@ -68,7 +68,7 @@ impl BlockTactic {
             .then_some(Self(sides))
     }
 
-    pub(crate) fn apply(self, style: &mut taffy::style::Style) {
+    pub(crate) fn apply(self, style: &mut crate::solver::style::Style) {
         let m = style.margin;
         let margins = [m.top, m.right, m.bottom, m.left];
         [

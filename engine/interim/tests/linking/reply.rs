@@ -241,7 +241,7 @@ fn reply_products_link_fulfilment_only_by_use() {
         "--example",
         "clock-host",
     ]);
-    for package in ["exact-kernel", "exact-runner", "taffy"] {
+    for package in ["exact-kernel", "exact-runner"] {
         build.args([
             "--config",
             &format!("profile.release.package.{package}.opt-level=3"),

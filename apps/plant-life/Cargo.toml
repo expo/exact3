@@ -15,8 +15,6 @@ exact-game-plant-life = { path = "../../game/fixtures/plant-life" }
 exact-game-ui = { path = "../../game/native-ui" }
 exact-kernel = { path = "../../kernel" }
 
-[patch.crates-io]
-taffy = { path = "../../vendor/taffy" }
 
 [profile.release]
 opt-level = 3

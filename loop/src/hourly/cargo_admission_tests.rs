@@ -97,10 +97,6 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     repo.write("target/toolchain-seeds/src/.keep", "");
     repo.write("target/linking-control/.keep", "");
     repo.write("trials/vectors/.keep", "");
-    repo.write(
-        "trials/layout-protocol/.cargo/config.toml",
-        "[build]\ntarget-dir = '../../target/layout-protocol'\n",
-    );
     let cases: &[(&[&str], &str, i32)] = &[
         (
             &["apple-tool-publish-device", "apple-tool-publish-simulator", "apple-tool-catalogue-inputs-ignored", "apple-tool-compile-products-ignored-subset"],
@@ -273,11 +269,6 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
             0,
         ),
         (
-            &["copied/kernel.toml#copy[6]", "copied/kernel.toml#gate_subset[1]"],
-            "cargo test --help --manifest-path vendor/taffy/Cargo.toml --target-dir target/taffy",
-            0,
-        ),
-        (
             &["copied/runner.toml#copy[5].verification[1]", "copied/semantics.toml#copy[0]", "copied/semantics.toml#check[1]"],
             r#"CARGO_TARGET_DIR="$PWD/target/vm-extract.fixture/target" cargo build --help"#,
             0,
@@ -295,11 +286,6 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
         (
             &["vectors-trial", "cd-trials-vectors-bun-simulator-mjs"],
             r#"cd trials/vectors && CARGO_TARGET_DIR="$PWD/target" cargo build --help --manifest-path "$PWD/Cargo.toml" --target-dir "$PWD/target""#,
-            0,
-        ),
-        (
-            &["layout-protocol-trial", "layout-protocol-trial-browser", "layout-protocol-author-trial"],
-            "cd trials/layout-protocol && cargo test --help --locked",
             0,
         ),
     ];

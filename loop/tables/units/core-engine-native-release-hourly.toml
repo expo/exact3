@@ -53,6 +53,5 @@ paths = [
     "text/tables",
     "textflow",
     "tools/browser/cargo.rs",
-    "vendor/taffy",
 ]
 reason = "Compare optimized mounted native input, Hello on both engines with its typography rows, and the applied field, route and navigation chrome rows, and verify the image-enabled census, image edits and host ledger."

@@ -46,6 +46,7 @@ impl LayoutJob {
             accepted,
             cancellations: _,
             shaping,
+            skip_receipt: _,
         } = state;
         let mut out = format!("session {session} generation {generation}\n");
         tree.state_text(&mut out);

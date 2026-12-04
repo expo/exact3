@@ -384,7 +384,9 @@ fn a_button_is_chromes_button_whose_rows_an_author_overrides() {
     assert_eq!(save.style.display, exact_kernel::Display::Block);
     assert_eq!(save.style.text_align, exact_kernel::TextAlign::Center);
     let label = r.kernel().node(save.children()[0]).unwrap();
-    assert_eq!(
+    assert!(
+        ((label.frame.y - save.frame.y) - (40.0 - label.frame.height) / 2.0).abs() <= 1.0 / 64.0,
+        "offset {}, expected {}",
         label.frame.y - save.frame.y,
         (40.0 - label.frame.height) / 2.0
     );

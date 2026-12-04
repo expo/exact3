@@ -57,6 +57,8 @@ pub mod rows;
 pub mod segmented;
 pub mod selector;
 mod shared_style;
+#[allow(missing_docs)]
+pub(crate) mod solver;
 pub mod sorted;
 pub mod style;
 pub mod svg;
@@ -89,6 +91,7 @@ pub use kernel::{
     credited_edges, BlockAxis, BlockMeasure, CanonicalKernel, CanonicalKernelOptions, HostBlock,
     HostCover, Kernel, NodeRef, PresentedHeight, StickyConstraint,
 };
+pub use layout::size_cache::{SizeCacheCounts, SizeCachePolicy};
 pub use layout::LayoutReceipt;
 pub use motion::{motion_node, MotionSync};
 pub use node::NodeFacts;

@@ -65,7 +65,37 @@ pub trait MeasureLeaf {
     fn prepare_measure(&self, _known: [Option<U>; 2]) -> bool {
         true
     }
+    /// Variant of [`Self::prepare_measure`] that also receives the containing-block
+    /// percentage basis, whether the question is a final layout pass, and whether
+    /// `contributions[0].min_content` is read by the caller.
+    fn prepare_measure_with_basis(
+        &self,
+        known: [Option<U>; 2],
+        _percent_basis: [Option<U>; 2],
+        _is_layout: bool,
+        _needs_min: bool,
+    ) -> bool {
+        self.prepare_measure(known)
+    }
+    /// When `true`, a `false` return from [`Self::prepare_measure_with_basis`]
+    /// yields the current step immediately so the caller can supply host
+    /// measurements without spending the remaining step budget spinning.
+    fn yield_on_not_ready(&self) -> bool {
+        false
+    }
     fn measure(&self, known: [Option<U>; 2]) -> Result<LeafMetrics, LeafFailure>;
+    /// Variant of [`Self::measure`] that also receives the containing-block
+    /// percentage basis, whether the question is a final layout pass, and whether
+    /// `contributions[0].min_content` is read by the caller.
+    fn measure_with_basis(
+        &self,
+        known: [Option<U>; 2],
+        _percent_basis: [Option<U>; 2],
+        _is_layout: bool,
+        _needs_min: bool,
+    ) -> Result<LeafMetrics, LeafFailure> {
+        self.measure(known)
+    }
 }
 
 impl LeafMetrics {
@@ -299,6 +329,7 @@ struct LeafFrame {
     source: Option<Source>,
     space: ConstraintSpace,
     intrinsic: bool,
+    is_layout: bool,
 }
 
 /// Project the formatting parent's offer into the question before cache lookup.
@@ -339,41 +370,98 @@ pub(crate) fn apply_block_offer(
     Ok(())
 }
 
+/// Synchronous host leaf measurement callback passed to [`LayoutJob::step_with_leaf`].
+pub type LeafCallback<'a> = dyn FnMut(NodeKey, [Option<U>; 2], [Option<U>; 2], bool, bool) -> Result<LeafMetrics, LeafFailure>
+    + 'a;
+
 pub(crate) fn frame(kind: &QuestionKind, source: Option<Source>) -> Box<dyn SolverFrame> {
-    let space = match kind {
-        QuestionKind::Intrinsic(i) => ConstraintSpace {
-            writing: i.writing,
-            env: i.env,
-            percent_basis: i.percent_basis,
-            fixed: [None, i.definite_block.map(|v| (v, Definite(true)))],
-            ignore_own_size: [i.ignore_preferred_inline_size, false],
-            ignore_own_bounds: [i.ignore_inline_bounds, false],
-            ..Default::default()
-        },
-        QuestionKind::Measure(s) | QuestionKind::Layout(s) => s.clone(),
-    };
-    Box::new(LeafFrame {
-        source,
-        space,
-        intrinsic: matches!(kind, QuestionKind::Intrinsic(_)),
-    })
+    Box::new(LeafFrame::new(kind, source))
+}
+
+pub(crate) fn answer_direct(
+    kind: QuestionKind,
+    source: Option<Source>,
+    ctx: &mut StepContext<'_>,
+    budget: &mut Budget,
+    cb: &mut LeafCallback<'_>,
+) -> FrameStep {
+    let leaf = LeafFrame::from_owned(kind, source);
+    match leaf.answer(ctx, budget, Some(cb)) {
+        Ok(Some(answer)) => FrameStep::Finish(answer),
+        Ok(None) => FrameStep::Continue,
+        Err(error) => FrameStep::Refuse(error),
+    }
 }
 
 impl LeafFrame {
+    fn from_owned(kind: QuestionKind, source: Option<Source>) -> Self {
+        let intrinsic = matches!(kind, QuestionKind::Intrinsic(_));
+        let is_layout = matches!(kind, QuestionKind::Layout(_));
+        let space = match kind {
+            QuestionKind::Intrinsic(i) => ConstraintSpace {
+                writing: i.writing,
+                env: i.env,
+                percent_basis: i.percent_basis,
+                fixed: [None, i.definite_block.map(|v| (v, Definite(true)))],
+                ignore_own_size: [i.ignore_preferred_inline_size, false],
+                ignore_own_bounds: [i.ignore_inline_bounds, false],
+                ..Default::default()
+            },
+            QuestionKind::Measure(s) | QuestionKind::Layout(s) => s,
+        };
+        Self {
+            source,
+            space,
+            intrinsic,
+            is_layout,
+        }
+    }
+
+    fn new(kind: &QuestionKind, source: Option<Source>) -> Self {
+        let space = match kind {
+            QuestionKind::Intrinsic(i) => ConstraintSpace {
+                writing: i.writing,
+                env: i.env,
+                percent_basis: i.percent_basis,
+                fixed: [None, i.definite_block.map(|v| (v, Definite(true)))],
+                ignore_own_size: [i.ignore_preferred_inline_size, false],
+                ignore_own_bounds: [i.ignore_inline_bounds, false],
+                ..Default::default()
+            },
+            QuestionKind::Measure(s) | QuestionKind::Layout(s) => s.clone(),
+        };
+        Self {
+            source,
+            space,
+            intrinsic: matches!(kind, QuestionKind::Intrinsic(_)),
+            is_layout: matches!(kind, QuestionKind::Layout(_)),
+        }
+    }
+
+    #[inline]
+    fn needs_min(&self) -> bool {
+        self.intrinsic || self.space.available[0] == Available::MinContent
+    }
+
     fn ready(&self, ctx: &StepContext<'_>, known: [Option<U>; 2]) -> bool {
         matches!(
             ctx.tree.style(ctx.node).leaf_sizing,
             LeafSizing::Block { .. }
-        ) || self
-            .source
-            .as_ref()
-            .is_none_or(|s| s.prepare_measure(known))
+        ) || self.source.as_ref().is_none_or(|s| {
+            s.prepare_measure_with_basis(
+                known,
+                self.space.percent_basis,
+                self.is_layout,
+                self.needs_min(),
+            )
+        })
     }
 
     fn read(
         &self,
         ctx: &StepContext<'_>,
         known: [Option<U>; 2],
+        cb: &mut Option<&mut LeafCallback<'_>>,
     ) -> Result<LeafMetrics, LayoutRefusal> {
         if let LeafSizing::Block { em } = ctx.tree.style(ctx.node).leaf_sizing {
             let font = f64::from(ctx.tree.text_style(ctx.node).font.size);
@@ -384,11 +472,29 @@ impl LeafFrame {
             }
             return Ok(answer);
         }
-        let source = self.source.as_ref();
-        let answer = source
-            .ok_or(LeafFailure::Unavailable)
-            .and_then(|source| source.measure(known))
-            .map_err(LayoutRefusal::Leaf)?;
+        let answer = if let Some(callback) = cb.as_deref_mut() {
+            callback(
+                ctx.node,
+                known,
+                self.space.percent_basis,
+                self.is_layout,
+                self.needs_min(),
+            )
+            .map_err(LayoutRefusal::Leaf)?
+        } else {
+            let source = self.source.as_ref();
+            source
+                .ok_or(LeafFailure::Unavailable)
+                .and_then(|source| {
+                    source.measure_with_basis(
+                        known,
+                        self.space.percent_basis,
+                        self.is_layout,
+                        self.needs_min(),
+                    )
+                })
+                .map_err(LayoutRefusal::Leaf)?
+        };
         if !answer.valid(known) {
             return Err(LayoutRefusal::Leaf(LeafFailure::InvalidReply));
         }
@@ -399,6 +505,7 @@ impl LeafFrame {
         &self,
         ctx: &StepContext<'_>,
         _budget: &mut Budget,
+        mut cb: Option<&mut LeafCallback<'_>>,
     ) -> Result<Option<FrameAnswer>, LayoutRefusal> {
         if !ctx.tree.children(ctx.node).is_empty() || !ctx.tree.text(ctx.node).is_empty() {
             return Err(LayoutRefusal::Leaf(LeafFailure::HasChildren));
@@ -427,7 +534,10 @@ impl LeafFrame {
             left + right + border.left + border.right,
             top + bottom + border.top + border.bottom,
         ];
-        let content = |values| -> Result<_, UnitDiagnostic> {
+        let content = |values: [LengthValue; 2]| -> Result<[Option<U>; 2], UnitDiagnostic> {
+            if values == [LengthValue::Auto; 2] {
+                return Ok([None, None]);
+            }
             let values = resolve_lengths(values, space.percent_basis, calc)?;
             Ok([0, 1].map(|a| {
                 values[a].map(|v| match style.box_sizing {
@@ -478,10 +588,10 @@ impl LeafFrame {
         {
             known[0] = available_inline.map(|v| clamp(0, v));
         }
-        if !self.ready(ctx, known) {
+        if cb.is_none() && !self.ready(ctx, known) {
             return Ok(None);
         }
-        let mut answer = self.read(ctx, known)?;
+        let mut answer = self.read(ctx, known, &mut cb)?;
         let authored = AspectRatio::preferred(style.aspect_ratio)?;
         let natural_ratio = matches!(
             style.leaf_sizing,
@@ -590,10 +700,10 @@ impl LeafFrame {
             if let Some(axis) = (0..2).find(|&a| used[a] != measured_at[a]) {
                 let mut constrained = [None; 2];
                 constrained[axis] = Some(used[axis]);
-                if !self.ready(ctx, constrained) {
+                if cb.is_none() && !self.ready(ctx, constrained) {
                     return Ok(None);
                 }
-                measured = self.read(ctx, constrained)?;
+                measured = self.read(ctx, constrained, &mut cb)?;
                 let mut revised = offered(&measured);
                 revised[axis] = used[axis];
                 size = size_for(revised[0], revised[1])?;
@@ -614,10 +724,10 @@ impl LeafFrame {
         let baseline = if final_known.map(Option::unwrap) == measured.size {
             measured.baseline
         } else {
-            if !self.ready(ctx, final_known) {
+            if cb.is_none() && !self.ready(ctx, final_known) {
                 return Ok(None);
             }
-            self.read(ctx, final_known)?.baseline
+            self.read(ctx, final_known, &mut cb)?.baseline
         };
         let baseline = baseline.map(|b| b + top + border.top);
         let [width, height] = size;
@@ -667,9 +777,14 @@ impl LeafFrame {
 
 impl SolverFrame for LeafFrame {
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
-        match self.answer(ctx, budget) {
+        match self.answer(ctx, budget, None) {
             Ok(Some(answer)) => FrameStep::Finish(answer),
-            Ok(None) => FrameStep::Continue,
+            Ok(None) => {
+                if self.source.as_ref().is_some_and(|s| s.yield_on_not_ready()) {
+                    budget.charge(budget.remaining);
+                }
+                FrameStep::Continue
+            }
             Err(error) => FrameStep::Refuse(error),
         }
     }

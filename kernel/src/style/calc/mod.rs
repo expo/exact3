@@ -228,6 +228,88 @@ impl Node {
     }
 }
 
+fn node_to_layout_calc(node: &Node, env: &Env) -> Option<exact_layout::CalcValue> {
+    use exact_layout::{AuthoredPercentage, CalcExpression, CalcFunction, CalcOperator, CalcValue};
+    let px_val = |px: f64| {
+        CalcValue::Linear(CalcExpression {
+            px,
+            fraction: 0.0,
+            percent: AuthoredPercentage::default(),
+        })
+    };
+    match node {
+        Node::Value(v, Unit::Number) => Some(CalcValue::Number(*v)),
+        Node::Value(v, Unit::Px) => Some(px_val(*v)),
+        Node::Value(v, Unit::Percent) => Some(CalcValue::Linear(CalcExpression {
+            px: 0.0,
+            fraction: *v / 100.0,
+            percent: AuthoredPercentage::default(),
+        })),
+        Node::Value(v, Unit::Viewport(u)) => Some(px_val(f64::from(u.basis(env)) * *v / 100.0)),
+        Node::Value(v, Unit::Rem) => Some(px_val(f64::from(env.root_font_size) * *v)),
+        Node::Env(term) => Some(px_val(term.value(env)?)),
+        Node::Sum(children) => {
+            let mut it = children.iter();
+            let mut acc = node_to_layout_calc(it.next()?, env)?;
+            for child in it {
+                let rhs = node_to_layout_calc(child, env)?;
+                acc = CalcValue::binary(CalcOperator::Add, acc, rhs).ok()?;
+            }
+            Some(acc)
+        }
+        Node::Product(children) => {
+            let mut it = children.iter();
+            let mut acc = node_to_layout_calc(it.next()?, env)?;
+            for child in it {
+                let rhs = node_to_layout_calc(child, env)?;
+                acc = CalcValue::binary(CalcOperator::Multiply, acc, rhs).ok()?;
+            }
+            Some(acc)
+        }
+        Node::Negate(inner) => {
+            let v = node_to_layout_calc(inner, env)?;
+            CalcValue::binary(CalcOperator::Multiply, CalcValue::Number(-1.0), v).ok()
+        }
+        Node::Invert(inner) => {
+            let v = node_to_layout_calc(inner, env)?;
+            CalcValue::binary(CalcOperator::Divide, CalcValue::Number(1.0), v).ok()
+        }
+        Node::Min(children) => {
+            let args: Option<Vec<_>> = children
+                .iter()
+                .map(|c| node_to_layout_calc(c, env))
+                .collect();
+            CalcValue::compare(CalcFunction::Min, args?).ok()
+        }
+        Node::Max(children) => {
+            let args: Option<Vec<_>> = children
+                .iter()
+                .map(|c| node_to_layout_calc(c, env))
+                .collect();
+            CalcValue::compare(CalcFunction::Max, args?).ok()
+        }
+        Node::Clamp(children) => {
+            let val = node_to_layout_calc(children[1].as_ref()?, env)?;
+            match (&children[0], &children[2]) {
+                (Some(lo), Some(hi)) => {
+                    let lo = node_to_layout_calc(lo, env)?;
+                    let hi = node_to_layout_calc(hi, env)?;
+                    CalcValue::compare(CalcFunction::Clamp, vec![lo, val, hi]).ok()
+                }
+                (Some(lo), None) => {
+                    let lo = node_to_layout_calc(lo, env)?;
+                    CalcValue::compare(CalcFunction::Max, vec![lo, val]).ok()
+                }
+                (None, Some(hi)) => {
+                    let hi = node_to_layout_calc(hi, env)?;
+                    CalcValue::compare(CalcFunction::Min, vec![val, hi]).ok()
+                }
+                (None, None) => Some(val),
+            }
+        }
+    }
+}
+
 /// The smaller or (when `max`) the larger of two numbers, as §10.9.2 has
 /// it: a NaN on either side is NaN, and `-0` is less than `0`.
 fn pick(a: f64, b: f64, max: bool) -> f64 {
@@ -466,6 +548,40 @@ impl Comparison {
             Entry::Tree(t) => text::math_function(t, out),
             Entry::Text { text, .. } => out.push_str(text),
         });
+    }
+
+    /// Convert this calculation tree under `env` into `exact_layout::CalcValue`.
+    pub(crate) fn to_layout_calc(&self, env: &Env) -> Option<exact_layout::CalcValue> {
+        self.tree(|t| node_to_layout_calc(t, env))
+            .flatten()
+            .or_else(|| match self.substituted(env) {
+                Some(Dimension::Points(px)) => Some(
+                    exact_layout::CalcExpression {
+                        px: f64::from(px),
+                        fraction: 0.0,
+                        percent: exact_layout::AuthoredPercentage::default(),
+                    }
+                    .into(),
+                ),
+                Some(Dimension::Percent(p)) => Some(
+                    exact_layout::CalcExpression {
+                        px: 0.0,
+                        fraction: f64::from(p) / 100.0,
+                        percent: exact_layout::AuthoredPercentage::default(),
+                    }
+                    .into(),
+                ),
+                Some(Dimension::Calc(p, px)) => Some(
+                    exact_layout::CalcExpression {
+                        px: f64::from(px),
+                        fraction: f64::from(p) / 100.0,
+                        percent: exact_layout::AuthoredPercentage::default(),
+                    }
+                    .into(),
+                ),
+                Some(Dimension::Compare(c)) => c.to_layout_calc(env),
+                _ => None,
+            })
     }
 
     /// Whether it reads the safe-area inset at `edge` under `env`, or the

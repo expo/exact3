@@ -557,8 +557,8 @@ fn patched_layout_source_changes_the_host_key() {
     let control = key().unwrap();
     let changed = key_with(|path| {
         let mut bytes = fs::read(path)?;
-        if path.ends_with("vendor/taffy/src/lib.rs") {
-            bytes.extend_from_slice(b"\n// patched dependency seed\n");
+        if path.ends_with("layout/api/src/lib.rs") {
+            bytes.extend_from_slice(b"\n// layout dependency seed\n");
         }
         Ok(bytes)
     })

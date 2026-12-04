@@ -72,7 +72,6 @@ paths = [
     "text/tables",
     "textflow",
     "tools/browser/cargo.rs",
-    "vendor/taffy",
     # Workspace resolution opens these manifests without compiling their source.
     "apple/Cargo.toml",
     "apple/development/Cargo.toml",
@@ -273,7 +272,6 @@ paths = [
     "toolchain/api/Cargo.toml",
     "toolchain/web-bake/Cargo.toml",
     "tools/hermes-thin/Cargo.toml",
-    "trials/layout-protocol/grid-engine/Cargo.toml",
     "trust/Cargo.toml",
     "vector/Cargo.toml",
     "web/Cargo.toml",

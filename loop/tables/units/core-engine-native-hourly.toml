@@ -53,6 +53,5 @@ paths = [
     "text/tables",
     "textflow",
     "tools/browser/cargo.rs",
-    "vendor/taffy",
 ]
 reason = "Compare native input and applied scene rows, check the native and field-event catalogues' census and host ledger and the three placement families on the field-event catalogue, then exercise captured field delivery and its reference dispatch in both profiles."

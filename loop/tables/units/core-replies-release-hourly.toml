@@ -50,6 +50,5 @@ paths = [
     "text/tables",
     "textflow",
     "tools/browser/cargo.rs",
-    "vendor/taffy",
 ]
 reason = "Compare the same reply schedules through optimized engine products."

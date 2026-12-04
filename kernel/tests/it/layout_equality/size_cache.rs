@@ -1,6 +1,6 @@
 //! Cache-policy comparisons share the generators' authored trees.
 use super::*;
-use taffy::tree::SizeCachePolicy::{All, Nine, Off};
+use exact_kernel::SizeCachePolicy::{All, Nine, Off};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Comparison {

@@ -35,7 +35,7 @@ impl Lowering {
         LOWERING.with(|stack| stack.borrow_mut().push(Vec::new()));
         Self
     }
-    pub(super) fn finish(self, style: &mut taffy::Style) {
+    pub(super) fn finish(self, style: &mut crate::solver::Style) {
         LOWERING.with(|stack| {
             for owner in stack.borrow_mut().last_mut().unwrap().drain(..) {
                 style.rare.keep_calc(owner);
@@ -145,13 +145,66 @@ pub(crate) fn resolve_calc(handle: *const (), basis: f32) -> f32 {
     )
 }
 
+/// Lower a live calculation handle into `exact_layout::CalcValue` under the active layout env.
+pub(crate) fn layout_calc_value(handle: *const ()) -> exact_layout::CalcValue {
+    use exact_layout::{AuthoredPercentage, CalcExpression, CalcFunction, CalcOperator, CalcValue};
+    let zero = CalcValue::Linear(CalcExpression {
+        px: 0.0,
+        fraction: 0.0,
+        percent: AuthoredPercentage::default(),
+    });
+    let Some(calc) = HANDLES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(handle as usize >> 3)
+    else {
+        return zero;
+    };
+    let (mut val, floor, added) = match calc.key {
+        Key::Tree { floor, added, .. } => {
+            let v = LAYOUT_ENV
+                .with(|e| calc.value.as_ref().unwrap().to_layout_calc(&e.borrow()))
+                .unwrap_or_else(|| zero.clone());
+            (v, floor, f64::from(f32::from_bits(added)))
+        }
+        Key::Pair {
+            percent,
+            points,
+            floor,
+            added,
+        } => (
+            CalcValue::Linear(CalcExpression {
+                px: f64::from(f32::from_bits(points)),
+                fraction: f64::from(f32::from_bits(percent)) / 100.0,
+                percent: AuthoredPercentage::default(),
+            }),
+            floor,
+            f64::from(f32::from_bits(added)),
+        ),
+    };
+    if floor {
+        val =
+            CalcValue::compare(CalcFunction::Max, vec![zero.clone(), val]).unwrap_or(zero.clone());
+    }
+    if added != 0.0 {
+        let add_val = CalcValue::Linear(CalcExpression {
+            px: added,
+            fraction: 0.0,
+            percent: AuthoredPercentage::default(),
+        });
+        val = CalcValue::binary(CalcOperator::Add, val, add_val).unwrap_or(zero);
+    }
+    val
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Dimension;
 
-    fn left_handle(style: &taffy::Style) -> *const () {
-        let taffy::style::ExpandedLengthPercentageAuto::Calc(handle) = style.inset.left.expand()
+    fn left_handle(style: &crate::solver::Style) -> *const () {
+        let crate::solver::style::ExpandedLengthPercentageAuto::Calc(handle) =
+            style.inset.left.expand()
         else {
             panic!("expected calculation");
         };
@@ -207,12 +260,13 @@ mod tests {
         style.rare.grid_template_columns =
             crate::style::GridTracks::parse("min(31px, 50%)").unwrap();
         let lowered = style.to_taffy(crate::NodeType::View, &Env::default());
-        let taffy::style::GridTemplateComponent::Single(track) =
+        let crate::solver::style::GridTemplateComponent::Single(track) =
             lowered.rare.grid_template_columns[0]
         else {
             panic!("single track")
         };
-        let taffy::style::ExpandedMinTrackSizingFunction::Calc(handle) = track.min.expand() else {
+        let crate::solver::style::ExpandedMinTrackSizingFunction::Calc(handle) = track.min.expand()
+        else {
             panic!("calculation track")
         };
         drop(style);

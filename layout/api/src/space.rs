@@ -33,19 +33,23 @@ pub struct ConstraintSpace {
     pub env: EnvRevision,
 }
 impl ConstraintSpace {
-    pub fn normalize(&self, deps: &SubtreeDeps) -> Self {
-        let mut key = self.clone();
+    #[inline]
+    pub fn normalize_in_place(&mut self, deps: &SubtreeDeps) {
         for axis in 0..2 {
             if deps.percentage[axis] == 0 && deps.calc[axis] == 0 {
-                key.percent_basis[axis] = None
+                self.percent_basis[axis] = None
             }
         }
         if deps.available_block == 0 {
-            key.available[1] = Available::MaxContent
+            self.available[1] = Available::MaxContent
         }
-        if key.exclusions.is_none() && key.clearance_floor.is_none() && deps.clearance == 0 {
-            key.bfc_offset = None
+        if self.exclusions.is_none() && self.clearance_floor.is_none() && deps.clearance == 0 {
+            self.bfc_offset = None
         }
+    }
+    pub fn normalize(&self, deps: &SubtreeDeps) -> Self {
+        let mut key = self.clone();
+        key.normalize_in_place(deps);
         key
     }
 }
@@ -63,9 +67,9 @@ pub struct ExclusionSpace {
 /// offered: its table key carries that hash, so the table rehashes no value
 /// as it grows and a release finds its key without reading the value again.
 pub(crate) struct Interner<T> {
-    next: u32,
     by_value: FastMap<Keyed<T>, u32>,
-    values: FastMap<u32, (Keyed<T>, usize)>,
+    values: Vec<Option<(Keyed<T>, usize)>>,
+    free: Vec<u32>,
 }
 /// A shared value and the hash of its contents.
 pub(crate) struct Keyed<T> {
@@ -135,13 +139,28 @@ impl<T: Eq> Eq for dyn Probe<T> + '_ {}
 impl<T> Default for Interner<T> {
     fn default() -> Self {
         Self {
-            next: 0,
             by_value: FastMap::default(),
-            values: FastMap::default(),
+            values: Vec::new(),
+            free: Vec::new(),
         }
     }
 }
 impl<T: Eq + Hash> Interner<T> {
+    /// Interns `value` by reference, cloning only on a miss.
+    pub fn intern_ref(&mut self, value: &T) -> u32
+    where
+        T: Clone,
+    {
+        let mut hasher = crate::FastHasher::default();
+        value.hash(&mut hasher);
+        let hash = hasher.finish();
+        let probe: &dyn Probe<T> = &(hash, value);
+        if let Some(&id) = self.by_value.get(probe) {
+            self.retain(id);
+            return id;
+        }
+        self.intern_hashed(value.clone(), hash)
+    }
     pub fn intern(&mut self, value: T) -> u32 {
         let mut hasher = crate::FastHasher::default();
         value.hash(&mut hasher);
@@ -159,26 +178,45 @@ impl<T: Eq + Hash> Interner<T> {
             hash,
             value: Rc::new(value),
         };
-        let id = self.next;
-        self.next = id.checked_add(1).expect("interner exhausted");
-        self.values.insert(id, (key.clone(), 1));
+        let id = if let Some(id) = self.free.pop() {
+            self.values[id as usize] = Some((key.clone(), 1));
+            id
+        } else {
+            let id = u32::try_from(self.values.len()).expect("interner exhausted");
+            self.values.push(Some((key.clone(), 1)));
+            id
+        };
         self.by_value.insert(key, id);
         id
     }
+    #[inline]
     pub fn get(&self, id: u32) -> Option<&T> {
-        self.values.get(&id).map(|(key, _)| key.value.as_ref())
+        self.values
+            .get(id as usize)
+            .and_then(|slot| slot.as_ref().map(|(key, _)| key.value.as_ref()))
     }
+    #[inline]
     pub fn retain(&mut self, id: u32) {
-        self.values.get_mut(&id).expect("unknown interned value").1 += 1
+        self.values
+            .get_mut(id as usize)
+            .and_then(Option::as_mut)
+            .expect("unknown interned value")
+            .1 += 1;
     }
+    #[inline]
     pub fn release(&mut self, id: u32) -> bool {
-        let (_, refs) = self.values.get_mut(&id).expect("unknown interned value");
+        let slot = self
+            .values
+            .get_mut(id as usize)
+            .expect("unknown interned value");
+        let (_, refs) = slot.as_mut().expect("unknown interned value");
         *refs -= 1;
         if *refs > 0 {
             return false;
         }
-        let (key, _) = self.values.remove(&id).unwrap();
+        let (key, _) = slot.take().unwrap();
         self.by_value.remove(&key);
+        self.free.push(id);
         true
     }
 }
@@ -187,6 +225,9 @@ pub struct SpaceInterner(Interner<ConstraintSpace>);
 impl SpaceInterner {
     pub fn intern(&mut self, value: &ConstraintSpace, deps: &SubtreeDeps) -> SpaceId {
         SpaceId(self.0.intern(value.normalize(deps)))
+    }
+    pub fn intern_normalized(&mut self, value: &ConstraintSpace) -> SpaceId {
+        SpaceId(self.0.intern_ref(value))
     }
     pub fn get(&self, id: SpaceId) -> Option<&ConstraintSpace> {
         self.0.get(id.0)

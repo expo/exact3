@@ -52,7 +52,7 @@ reason = "A flex factor is clamped to its domain and becomes an integer multiple
 ["layout/api/src/percentage.rs"]
 class = "conversion"
 reason = "An authored decimal percentage of a typed basis: raw_units is exact to the remainder of one integer division, sum_against multiplies by a count before that division and returns the whole units with the fraction left, and fraction is the nearest binary fraction, for bounds that need no exact units."
-"fraction" = "named 3, arithmetic 1, cast 1, call 1, constant 1"
+"fraction" = "named 4, local 1, arithmetic 1, cast 1, call 1, constant 1"
 "raw_units" = "named 7, arithmetic 3, cast 5, call 2, constant 3"
 "sum_against" = "named 3, arithmetic 1, cast 2, constant 2"
 
@@ -185,7 +185,7 @@ reason = "Each operand of a share is formed as the pinned browser forms it (LLP 
 "factor" = "named 4, local 1, comparison 1, call 2, constant 3"
 "fmt" = "field 2"
 "new" = "constant 4"
-"next" = "named 3, local 3, arithmetic 2, comparison 1, cast 2, call 1, constant 1"
+"next" = "named 4, local 3, arithmetic 2, comparison 1, cast 2, call 1, constant 1"
 "round" = "constant 2, field 2"
 "step" = "named 2, local 1, arithmetic 4, comparison 2, cast 2, call 3, constant 2, field 12"
 

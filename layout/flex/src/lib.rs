@@ -32,8 +32,8 @@ pub use fast_path::{diagnose_fast_path_exit, FastPathExitReason};
 
 enum State {
     Initial(QuestionKind),
-    Layout(Box<layout::Layout>),
-    Intrinsic(Box<intrinsic::Intrinsic>),
+    Layout(layout::Layout),
+    Intrinsic(intrinsic::Intrinsic),
 }
 
 pub struct FlexFrame {
@@ -97,18 +97,16 @@ impl SolverFrame for FlexFrame {
                 }
                 let initialized = match kind {
                     QuestionKind::Layout(space) | QuestionKind::Measure(space) => {
-                        layout::Layout::new(ctx.node, space.clone(), ctx, self.enable_fast).map(
-                            |mut frame| {
+                        layout::Layout::new(ctx.node, core::mem::take(space), ctx, self.enable_fast)
+                            .map(|mut frame| {
                                 if let Some(resume) = self.resume.take() {
                                     frame.resume(resume);
                                 }
-                                State::Layout(Box::new(frame))
-                            },
-                        )
+                                State::Layout(frame)
+                            })
                     }
                     QuestionKind::Intrinsic(input) => {
-                        intrinsic::Intrinsic::new(ctx.node, *input, ctx)
-                            .map(|frame| State::Intrinsic(Box::new(frame)))
+                        intrinsic::Intrinsic::new(ctx.node, *input, ctx).map(State::Intrinsic)
                     }
                 };
                 match initialized {

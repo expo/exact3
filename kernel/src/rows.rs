@@ -35,9 +35,9 @@ fn authored<'a>(kernel: &'a Kernel, row: &NodeRef<'a>) -> Option<NodeRef<'a>> {
 pub(crate) fn apply_margins(
     arena: &crate::arena::NodeArena,
     slot: u32,
-    s: &mut taffy::style::Style,
+    s: &mut crate::solver::style::Style,
 ) {
-    use taffy::style::LengthPercentage as Lp;
+    use crate::solver::style::LengthPercentage as Lp;
     let Some(m) = row_inset(arena, slot) else {
         return;
     };
@@ -49,7 +49,7 @@ pub(crate) fn apply_margins(
         s.padding.right = Lp::length(m[1]);
     }
     if !written.has(StyleId::BoxSizing) {
-        s.box_sizing = taffy::style::BoxSizing::BorderBox;
+        s.box_sizing = crate::solver::style::BoxSizing::BorderBox;
     }
 }
 

@@ -53,6 +53,5 @@ paths = [
     "text/tables",
     "textflow",
     "tools/browser/cargo.rs",
-    "vendor/taffy",
 ]
 reason = "Compare every role and alias with the numbering used by an image-capable host, and every admission catalogue table."

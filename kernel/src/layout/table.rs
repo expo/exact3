@@ -19,10 +19,10 @@ use crate::arena::NodeArena;
 use crate::generated::{Display, PropId};
 use crate::id::{IdMap, IdSet};
 use crate::props::PropValue;
-use crate::style::table::{context, grid_spacing, table_of, Context, Part};
-use taffy::prelude::{
+use crate::solver::prelude::{
     auto, length, line, span, GridPlacement, GridTemplateComponent, Line, NodeId,
 };
+use crate::style::table::{context, grid_spacing, table_of, Context, Part};
 
 /// Where a part stands in its table's grid, from 0: its first row and
 /// column and how many of each it covers; `columns` 0 is every column.
@@ -50,14 +50,14 @@ struct Placed {
 struct Formed {
     columns: u32,
     context: Option<Context>,
-    direction: Option<taffy::style::Direction>,
+    direction: Option<crate::solver::style::Direction>,
     spacing: Option<(f32, f32)>,
     /// Its parts in grid order: captions, then each group and its rows, each
     /// row followed by its cells.
     parts: Vec<u32>,
     /// The table's engine padding, which its captions' margins follow; none
     /// for a table that is another box.
-    padding: Option<taffy::geometry::Rect<taffy::style::LengthPercentage>>,
+    padding: Option<crate::solver::geometry::Rect<crate::solver::style::LengthPercentage>>,
     /// The anonymous tables inside a block table or blockified table part.
     anon: Vec<Anonymous>,
     /// A block owner's shown children that are not its parts: each ends a
@@ -84,20 +84,20 @@ const LINES: u16 = i16::MAX as u16;
 /// spaces a table's cells, or as the table's `border-spacing` does.
 fn anonymous(
     columns: u32,
-    direction: taffy::style::Direction,
+    direction: crate::solver::style::Direction,
     (across, down): (f32, f32),
-) -> taffy::style::Style {
-    let mut s = taffy::style::Style {
-        display: taffy::style::Display::Grid,
+) -> crate::solver::style::Style {
+    let mut s = crate::solver::style::Style {
+        display: crate::solver::style::Display::Grid,
         item_is_table: true,
         direction,
-        padding: taffy::geometry::Rect {
+        padding: crate::solver::geometry::Rect {
             left: length(across),
             right: length(across),
             top: length(down),
             bottom: length(down),
         },
-        gap: taffy::geometry::Size {
+        gap: crate::solver::geometry::Size {
             width: length(across),
             height: length(down),
         },
@@ -184,7 +184,12 @@ impl Tables {
     /// columns. A change that moves the grid (a span, a part shown or
     /// hidden, a table's or a part's `display`, a box shown or hidden
     /// between a block's parts) marks the table to be made again.
-    pub(super) fn style(&mut self, arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
+    pub(super) fn style(
+        &mut self,
+        arena: &NodeArena,
+        slot: u32,
+        s: &mut crate::solver::style::Style,
+    ) {
         if let Some(parent) = arena.parent(slot) {
             let owner = self.formed.get(&parent);
             if let Some(f) = owner.filter(|f| f.context == Some(Context::Block)) {
@@ -346,7 +351,7 @@ fn spans(arena: &NodeArena, slot: u32, part: Part) -> (u32, u32) {
     )
 }
 
-fn place(area: Area, s: &mut taffy::style::Style) {
+fn place(area: Area, s: &mut crate::solver::style::Style) {
     let at = |n: u32| line::<GridPlacement>(i16::try_from(n + 1).unwrap_or(i16::MAX));
     let cover = |n: u32| span::<GridPlacement>(u16::try_from(n.max(1)).unwrap_or(u16::MAX));
     s.rare.grid_row = Line {
@@ -366,7 +371,7 @@ fn place(area: Area, s: &mut taffy::style::Style) {
     };
     // A row group with no shown row has no area.
     if area.rows == 0 {
-        s.display = taffy::style::Display::None;
+        s.display = crate::solver::style::Display::None;
     }
 }
 

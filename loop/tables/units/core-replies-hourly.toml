@@ -50,6 +50,5 @@ paths = [
     "text/tables",
     "textflow",
     "tools/browser/cargo.rs",
-    "vendor/taffy",
 ]
 reason = "Compare current engine and incremental core work, cancellations, verdicts, journals and applied scenes on generated reply schedules."

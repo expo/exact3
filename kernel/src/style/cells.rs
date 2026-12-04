@@ -197,7 +197,7 @@ mod tests {
         let env = crate::Env::default();
         let plain = s.to_taffy(crate::NodeType::View, &env);
         let celled = s.to_taffy(crate::NodeType::View, &env.with_cell_spaces(true));
-        use taffy::style::{LengthPercentage as Lp, LengthPercentageAuto as Lpa};
+        use crate::solver::style::{LengthPercentage as Lp, LengthPercentageAuto as Lpa};
         assert_eq!(plain.padding.top, Lp::length(8.0));
         assert_eq!(celled.padding.top, Lp::length(0.0));
         assert_eq!(celled.padding.left, Lp::length(8.0));

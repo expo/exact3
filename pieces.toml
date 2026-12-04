@@ -1552,16 +1552,6 @@ exception = "trial"
 reason = "LLP 1172.011 step 2a compares the fresh emitter with a runtime cut to three entries; W1 to W3 are waived inside the trial."
 
 [[piece]]
-path = "vendor"
-exception = "vendored"
-reason = "Third-party sources retain their licences and project tests."
-
-[[piece]]
-path = "vendor/taffy"
-exception = "copied"
-reason = "Changed in place against its oracle (copied/kernel.toml)."
-
-[[piece]]
 path = "loader"
 check = "cargo test -p exact-loader --no-fail-fast"
 seeded = "cargo test -p exact-loader seeded_"

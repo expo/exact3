@@ -1,6 +1,4 @@
-const CODEC_PATHS: [&str; 12] = [
-    "../vendor/taffy/src/style/grid.rs",
-    "../vendor/taffy/src/style/grid/tracks.rs",
+const CODEC_PATHS: [&str; 10] = [
     "build.rs",
     "build/codec.rs",
     "src/style/calc/wire.rs",
@@ -20,7 +18,12 @@ fn emit_style_capabilities(w: &mut String, schema: &Schema) {
     w.push_str("    pub fn capability(self) -> Option<&'static str> {\n        match self {\n");
     for row in &schema.styles {
         if let Some(name) = &row.capability {
-            writeln!(w, "            StyleId::{} => Some({name:?}),", pascal(&row.field)).unwrap();
+            writeln!(
+                w,
+                "            StyleId::{} => Some({name:?}),",
+                pascal(&row.field)
+            )
+            .unwrap();
         }
     }
     w.push_str("            _ => None,\n        }\n    }\n");
@@ -68,8 +71,12 @@ fn emit_style_encoding(w: &mut String, schema: &Schema) {
         // Keep grid's optional wasm codec behind its existing linked seam.
         let encode = if matches!(
             id.as_str(),
-            "GridAutoFlow" | "GridTemplateColumns" | "GridTemplateRows"
-                | "GridColumn" | "GridRow" | "JustifyItems"
+            "GridAutoFlow"
+                | "GridTemplateColumns"
+                | "GridTemplateRows"
+                | "GridColumn"
+                | "GridRow"
+                | "JustifyItems"
         ) {
             "crate::style::encode_grid_rows(source, StyleMask::of(id), w);".into()
         } else {
@@ -632,7 +639,11 @@ pub fn write_text_styles(w: &mut String, bodies: &[f32], styles: &[TextStyleRow]
     ));
     w.push_str("/// Every text style, by id.\npub const TEXT_STYLES: &[TextStyle] = &[\n");
     for (name, alias, ios, macos, weights, sizes, leadings) in styles {
-        assert_eq!(sizes.len(), bodies.len(), "schema: text style {name} has a size per body");
+        assert_eq!(
+            sizes.len(),
+            bodies.len(),
+            "schema: text style {name} has a size per body"
+        );
         w.push_str(&format!(
             "TextStyle {{ name: {name:?}, alias: {alias:?}, ios: {ios:?}, macos: {macos:?}, weights: {weights:?}, sizes: &{sizes:?}, leadings: {leadings:?} }},\n"
         ));
@@ -643,8 +654,10 @@ pub fn write_text_styles(w: &mut String, bodies: &[f32], styles: &[TextStyleRow]
 /// `-exact-<name>`. What one resolves to is `style/relative.rs`'s.
 pub fn write_lengths(w: &mut String, lengths: &[String]) {
     assert!(
-        lengths.iter().all(|name| !name.is_empty()
-            && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')),
+        lengths
+            .iter()
+            .all(|name| !name.is_empty()
+                && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')),
         "schema: a named length is kebab-case"
     );
     w.push_str(&format!(
@@ -654,14 +667,26 @@ pub fn write_lengths(w: &mut String, lengths: &[String]) {
 /// `lengthRamps` (LLP 1137): each a length at every body size of
 /// `textStyleBodies`, written `-exact-<name>`. What one resolves to is
 /// `style/relative.rs`'s.
-pub fn write_length_ramps(w: &mut String, bodies: &[f32], ramps: &[(String, Vec<f32>)], lengths: &[String]) {
+pub fn write_length_ramps(
+    w: &mut String,
+    bodies: &[f32],
+    ramps: &[(String, Vec<f32>)],
+    lengths: &[String],
+) {
     for (name, sizes) in ramps {
         assert!(
             !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'),
             "schema: a length ramp is kebab-case"
         );
-        assert!(!lengths.contains(name), "schema: {name} is a named length and a ramp");
-        assert_eq!(sizes.len(), bodies.len(), "schema: length ramp {name} has a length per body");
+        assert!(
+            !lengths.contains(name),
+            "schema: {name} is a named length and a ramp"
+        );
+        assert_eq!(
+            sizes.len(),
+            bodies.len(),
+            "schema: length ramp {name} has a length per body"
+        );
     }
     w.push_str("/// Every length ramp, without `-exact-`, and its length at each\n/// [`TEXT_STYLE_BODIES`] body size (LLP 1137).\npub const LENGTH_RAMPS: &[(&str, &[f32])] = &[\n");
     for (name, sizes) in ramps {
@@ -795,7 +820,9 @@ fn write_metrics(w: &mut String, metrics: &[MetricRow], taken: &[&str]) {
     w.push_str("/// Every metric, in the schema's order.\npub const METRICS: &[Metric] = &[\n");
     w.push_str(&rows);
     w.push_str("];\n");
-    w.push_str("/// Where each metric that code reads is in [`METRICS`], by its name.\npub mod metric {\n");
+    w.push_str(
+        "/// Where each metric that code reads is in [`METRICS`], by its name.\npub mod metric {\n",
+    );
     w.push_str(&ids);
     w.push_str("}\n");
 }
@@ -810,8 +837,18 @@ fn names_no_length(name: &str) -> bool {
         || name.contains("-ground")
         || name == "grouped-separator"
         || [
-            "-style", "-color", "-position", "-tint", "-font", "-weight", "-align", "-appearance",
-            "-box-sizing", "-grow", "-wrap", "-shape",
+            "-style",
+            "-color",
+            "-position",
+            "-tint",
+            "-font",
+            "-weight",
+            "-align",
+            "-appearance",
+            "-box-sizing",
+            "-grow",
+            "-wrap",
+            "-shape",
         ]
         .iter()
         .any(|e| name.ends_with(e))
@@ -932,13 +969,21 @@ fn calc_length(text: &str) -> bool {
             if matches!(self.s.get(self.i), Some(b'+' | b'-')) {
                 self.i += 1;
             }
-            while self.s.get(self.i).is_some_and(|c| c.is_ascii_digit() || *c == b'.') {
+            while self
+                .s
+                .get(self.i)
+                .is_some_and(|c| c.is_ascii_digit() || *c == b'.')
+            {
                 self.i += 1;
             }
             let number = std::str::from_utf8(&self.s[start..self.i]).ok()?;
             number.parse::<f64>().ok().filter(|n| n.is_finite())?;
             let unit_start = self.i;
-            while self.s.get(self.i).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'%') {
+            while self
+                .s
+                .get(self.i)
+                .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'%')
+            {
                 self.i += 1;
             }
             match &self.s[unit_start..self.i] {
@@ -951,7 +996,10 @@ fn calc_length(text: &str) -> bool {
     let Some(inner) = text.strip_prefix("calc(").and_then(|t| t.strip_suffix(')')) else {
         return false;
     };
-    let mut p = P { s: inner.as_bytes(), i: 0 };
+    let mut p = P {
+        s: inner.as_bytes(),
+        i: 0,
+    };
     p.space();
     let t = p.sum();
     p.space();
@@ -1000,9 +1048,13 @@ fn write_controls(w: &mut String, rows: &[[String; 9]]) {
         "    /// Per host, in `CONTROL_HOSTS`' order.\n    pub hosts: [(Fidelity, &'static str); 7],\n",
         "}\n",
     ));
-    w.push_str("/// The control-role table (LLP 1121 D9).\npub const CONTROLS: &[ControlRow] = &[\n");
+    w.push_str(
+        "/// The control-role table (LLP 1121 D9).\npub const CONTROLS: &[ControlRow] = &[\n",
+    );
     for [control, parameter, hosts @ ..] in rows {
-        let (name, state) = control.split_once(':').map_or((control.as_str(), None), |(n, s)| (n, Some(s)));
+        let (name, state) = control
+            .split_once(':')
+            .map_or((control.as_str(), None), |(n, s)| (n, Some(s)));
         let cells: Vec<String> = hosts
             .iter()
             .map(|cell| {

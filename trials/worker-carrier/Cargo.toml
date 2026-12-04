@@ -34,8 +34,6 @@ serde_json = { version = "1", optional = true }
 syn = { version = "2", features = ["full", "printing", "parsing"], default-features = false }
 quote = "1"
 
-[patch.crates-io]
-taffy = { path = "../../vendor/taffy" }
 
 [profile.release]
 opt-level = "z"

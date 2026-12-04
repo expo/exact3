@@ -250,7 +250,6 @@ members = [
 ]
 # The js/ entries are the custom engine's workspace (js/Cargo.toml).
 exclude = [
-    "vendor",
     "gpu",
     "game",
     "canvas-painter/checks",
@@ -271,11 +270,6 @@ resolver = "2"
 edition = "2021"
 version = "0.1.0"
 license = "MIT"
-
-# Taffy 0.14.0 with this repository's patches, listed in
-# vendor/taffy/EXACT-PATCHES.md.
-[patch.crates-io]
-taffy = { path = "vendor/taffy" }
 
 [profile.release]
 opt-level = 3
