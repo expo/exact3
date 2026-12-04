@@ -41,7 +41,7 @@ export const rules = {
       'fixtures/lantern-field/src/lib.rs: #[cfg(all(target_arch = "wasm32", exact_architecture))] #[no_mangle] #[allow(unsafe_code)] pub unsafe extern "C" fn exact_scenario_drive_free_words(ptr: u32, len: u32)',
     ],
     'exact-game-android': [
-      'android/src/lib.rs: #[cfg(target_os = "android")] #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn JNI_OnLoad(vm: *mut std::ffi::c_void, _reserved: *mut std::ffi::c_void) -> i32',
+      'android/src/lib.rs: #[cfg(target_os = "android")] #[no_mangle] #[allow(unsafe_code)] pub unsafe extern "C" fn JNI_OnLoad(vm: *mut std::ffi::c_void, _reserved: *mut std::ffi::c_void,) -> i32',
       'android/src/host.rs: #[allow(unsafe_code)] fn attach_android_window(device: &mut VulkanDevice, surface_id: SurfaceId, size: Size, window: NativeWindow,) -> Result<(), String>',
     ],
   },

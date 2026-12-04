@@ -504,7 +504,6 @@ dependencies = [
 name = "exact-game-android"
 version = "0.1.0"
 dependencies = [
- "ash",
  "exact-android-shell",
  "exact-game-core",
  "exact-game-drift",

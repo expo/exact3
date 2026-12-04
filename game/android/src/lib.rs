@@ -11,10 +11,14 @@ pub mod keys;
 pub mod pump;
 pub mod saves;
 
+/// # Safety
+/// Invoked by ART with the process `JavaVM*` during `System.loadLibrary`.
 #[cfg(target_os = "android")]
 #[no_mangle]
 #[allow(unsafe_code)]
-pub extern "C" fn JNI_OnLoad(vm: *mut std::ffi::c_void, _reserved: *mut std::ffi::c_void) -> i32 {
-    // SAFETY: Invoked by ART with the process `JavaVM*` during `System.loadLibrary`.
+pub unsafe extern "C" fn JNI_OnLoad(
+    vm: *mut std::ffi::c_void,
+    _reserved: *mut std::ffi::c_void,
+) -> i32 {
     unsafe { exact_android_shell::jni::on_load(vm, host::frame_main) }
 }

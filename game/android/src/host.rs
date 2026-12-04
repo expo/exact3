@@ -1,35 +1,32 @@
-//! Android Vulkan frame-thread host (LLP 1183.014 S1, S2, N4, N9, N10, N11).
+//! Android Vulkan frame-thread host (LLP 1183.014 S1, S2, R1; LLP 1187.001 V3-V5).
+//!
+//! Drives [`exact_game_mount::Mount`] over [`exact_gpu_vulkan::VulkanFrameExecutor`]
+//! (ALooper + AChoreographer + ANativeWindow_setFrameRate + VK_GOOGLE_display_timing
+//! + pre-rotation), [`exact_game_hosted::HostedWorld`], and [`exact_android_shell::Crossing`].
 #![cfg(target_os = "android")]
 
 use crate::games::{open_game_world, resolve_game_name, vulkan_bundle_asset_path};
 use crate::pump::{to_view_facts, CrossingPump};
 use crate::saves::SaveStore;
-use ash::vk;
 use exact_android_shell::ndk::{self, AssetStore, NativeWindow};
 use exact_android_shell::{Crossing, WallClock};
 use exact_game_host::{Format, HostTime, Refusal, WallTime};
 use exact_game_hosted::DeviceEvent;
-use exact_game_mount::{
-    channel_with_wake, Closure, FrameExecutor, FrameHost, Launch, Mount, NoticeWake, Output,
-    TargetKind, Turn, Wait,
-};
-use exact_gpu_device::{Capabilities, Size, SubmissionId, SurfaceId};
-use exact_gpu_vulkan::{SurfacePlatform, VulkanDevice};
-use std::num::NonZeroU32;
+use exact_game_mount::{channel_with_wake, Closure, FrameHost, Launch, Mount, Output, Turn};
+use exact_gpu_device::{Capabilities, Size, SurfaceId};
+use exact_gpu_vulkan::{SurfacePlatform, VulkanDevice, VulkanFrameExecutor, VulkanInterrupt};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 const SURFACE_ID: SurfaceId = SurfaceId(1);
-/// Nominal 60 Hz bring-up forecast period (16.666 ms) used until VulkanFrameExecutor V3 lands.
-const FORECAST_PERIOD_NS: u64 = 16_666_667;
 
-/// Level-triggered condition variable shared between Crossing, NoticeWake, and the bring-up wait.
-struct WaitSignal {
+/// Lightweight startup wait used only before the first `ANativeWindow` arrives.
+struct LaunchWake {
     pair: (Mutex<bool>, Condvar),
 }
 
-impl WaitSignal {
+impl LaunchWake {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             pair: (Mutex::new(false), Condvar::new()),
@@ -42,133 +39,20 @@ impl WaitSignal {
         cv.notify_all();
     }
 
-    fn wait_timeout(&self, duration: Option<Duration>) {
+    fn wait_timeout(&self, duration: Duration) {
         let (lock, cv) = &self.pair;
         let mut g = lock.lock().unwrap();
         if *g {
             *g = false;
             return;
         }
-        match duration {
-            Some(d) => {
-                let (mut g2, _) = cv.wait_timeout(g, d).unwrap();
-                *g2 = false;
-            }
-            None => {
-                let mut g2 = cv.wait(g).unwrap();
-                *g2 = false;
-            }
-        }
+        let (mut g2, _) = cv.wait_timeout(g, duration).unwrap();
+        *g2 = false;
     }
 }
 
-/// Bring-up forecast executor for Android S2 (LLP 1183.014 §4 S2).
-///
-/// Explicitly returns `TargetKind::Forecast` so pacing readings are never mistaken
-/// for Choreographer / VK_GOOGLE_display_timing measurements; replaced by
-/// `VulkanFrameExecutor` once LLP 1187.001 V3-V5 lands.
-struct AndroidForecastExecutor {
-    signal: Arc<WaitSignal>,
-    asking: bool,
-    minimum_ns: u64,
-    capabilities: Capabilities,
-}
-
-impl AndroidForecastExecutor {
-    fn new(signal: Arc<WaitSignal>, capabilities: Capabilities) -> Self {
-        Self {
-            signal,
-            asking: false,
-            minimum_ns: 0,
-            capabilities,
-        }
-    }
-}
-
-impl FrameExecutor<VulkanDevice> for AndroidForecastExecutor {
-    type Binding = ();
-
-    fn wait(
-        &mut self,
-        wake: &NoticeWake,
-        deadline: Option<u64>,
-        bound_ns: u64,
-    ) -> Result<Wait<()>, String> {
-        let start = ndk::boot_time_ns();
-        let period = FORECAST_PERIOD_NS.max(self.minimum_ns);
-        let update = self
-            .asking
-            .then(|| start.saturating_add(period.min(bound_ns)));
-        let due = update.into_iter().chain(deadline).min();
-        loop {
-            if wake.interrupted() {
-                return Ok(Wait::Wake);
-            }
-            let now = ndk::boot_time_ns();
-            if deadline.is_some_and(|d| d <= now) {
-                return Ok(Wait::Deadline);
-            }
-            if update.is_some_and(|d| d <= now) {
-                return Ok(if period <= bound_ns {
-                    Wait::Update {
-                        target: update.unwrap(),
-                        period,
-                        kind: TargetKind::Forecast,
-                        binding: (),
-                    }
-                } else {
-                    Wait::Rest
-                });
-            }
-            self.signal
-                .wait_timeout(due.map(|d| Duration::from_nanos(d.saturating_sub(now))));
-        }
-    }
-
-    fn updates(&mut self, enabled: bool) -> Result<(), String> {
-        self.asking = enabled;
-        Ok(())
-    }
-
-    fn visible(&mut self, _device: &mut VulkanDevice, visible: bool) -> Result<(), String> {
-        if !visible {
-            self.asking = false;
-        }
-        Ok(())
-    }
-
-    fn rate(&mut self, _device: &mut VulkanDevice, hz: NonZeroU32) -> Result<(), String> {
-        self.minimum_ns = 1_000_000_000u64.div_ceil(u64::from(hz.get()));
-        Ok(())
-    }
-
-    fn poll_by(&self, _device: &VulkanDevice) -> Option<u64> {
-        None
-    }
-
-    fn expires(&self, _device: &VulkanDevice, _id: SubmissionId, began: u64) -> u64 {
-        began.saturating_add(2_000_000_000)
-    }
-
-    fn register(&mut self, device: &mut VulkanDevice, bundle: &[u8]) -> Result<(), String> {
-        device.register_manifest(bundle)
-    }
-
-    fn recover(
-        &mut self,
-        old: Option<VulkanDevice>,
-        _generation: u32,
-    ) -> Result<VulkanDevice, String> {
-        drop(old);
-        VulkanDevice::with_surfaces(
-            self.capabilities,
-            cfg!(debug_assertions),
-            SurfacePlatform::Android,
-        )
-    }
-}
-
-/// Unsafe confinement: attach an owned `NativeWindow` to a `VulkanDevice` via `VK_KHR_android_surface`.
+/// Unsafe confinement: attach an owned `NativeWindow` to a `VulkanDevice` via
+/// `VulkanDevice::attach_android_surface` (`VK_KHR_android_surface` + `ANativeWindow_setFrameRate`).
 #[allow(unsafe_code)]
 fn attach_android_window(
     device: &mut VulkanDevice,
@@ -176,25 +60,22 @@ fn attach_android_window(
     size: Size,
     window: NativeWindow,
 ) -> Result<(), String> {
-    // SAFETY: `window` holds an acquired `ANativeWindow` reference retained by
-    // `VulkanDevice` until `detach_surface` or device drop.
+    let raw_ptr = window.as_ptr();
+    // SAFETY: `window` holds an acquired `ANativeWindow` reference whose raw pointer
+    // remains valid for the lifetime of `owner` retained by `VulkanDevice`.
     unsafe {
-        device.attach_native_surface(
+        device.attach_android_surface(
             surface_id,
             size,
             exact_gpu_device::Format::Rgba8Unorm,
+            raw_ptr,
             window,
-            |entry, instance, win| {
-                let loader = ash::khr::android_surface::Instance::new(entry, instance);
-                let info = vk::AndroidSurfaceCreateInfoKHR::default().window(win.as_ptr());
-                loader.create_android_surface(&info, None)
-            },
         )
     }
 }
 
 struct AndroidFrameHost {
-    executor: AndroidForecastExecutor,
+    executor: VulkanFrameExecutor,
     wall_clock: WallClock,
     saves: SaveStore,
     attached: bool,
@@ -202,7 +83,7 @@ struct AndroidFrameHost {
 }
 
 impl FrameHost<VulkanDevice> for AndroidFrameHost {
-    type Executor = AndroidForecastExecutor;
+    type Executor = VulkanFrameExecutor;
     type Window = NativeWindow;
 
     fn executor(&mut self) -> &mut Self::Executor {
@@ -215,7 +96,7 @@ impl FrameHost<VulkanDevice> for AndroidFrameHost {
     }
 
     fn monotonic(&self) -> HostTime {
-        HostTime(ndk::boot_time_ns())
+        HostTime(VulkanFrameExecutor::now())
     }
 
     fn wall(&self) -> WallTime {
@@ -234,6 +115,7 @@ impl FrameHost<VulkanDevice> for AndroidFrameHost {
         };
         let owned = window.acquire_clone();
         attach_android_window(device, SURFACE_ID, size, owned).map_err(Refusal)?;
+        self.executor.follow(device, SURFACE_ID).map_err(Refusal)?;
         self.attached = true;
         self.pixels = [size.width, size.height];
         Ok(SURFACE_ID)
@@ -323,9 +205,9 @@ pub fn frame_main(crossing: Arc<Crossing<NativeWindow>>, assets: Option<Arc<Asse
         }
     }
 
-    let signal = WaitSignal::new();
-    let signal_cb = Arc::clone(&signal);
-    crossing.register_wake(Arc::new(move || signal_cb.signal()));
+    let launch_wake = LaunchWake::new();
+    let launch_cb = Arc::clone(&launch_wake);
+    crossing.register_wake(Arc::new(move || launch_cb.signal()));
 
     // Wait for the first ANativeWindow hand-over or Activity Destroy (cancelled launch).
     let first_window = loop {
@@ -339,16 +221,31 @@ pub fn frame_main(crossing: Arc<Crossing<NativeWindow>>, assets: Option<Arc<Asse
         if let Some(win) = batch.new_window {
             break win;
         }
-        signal.wait_timeout(Some(Duration::from_millis(50)));
+        launch_wake.wait_timeout(Duration::from_millis(50));
     };
 
     let capabilities = Capabilities::default();
-    let device = match VulkanDevice::with_surfaces(
+    let validation = cfg!(debug_assertions);
+    let device =
+        match VulkanDevice::with_surfaces(capabilities, validation, SurfacePlatform::Android) {
+            Ok(d) => d,
+            Err(why) => {
+                ndk::log_error(&why);
+                crossing.set_startup_error(why);
+                crossing.complete_window_end(first_window.id);
+                return;
+            }
+        };
+
+    // Real V3 VulkanFrameExecutor on ALooper + AChoreographer + eventfd wake (LLP 1187.001 B4).
+    let interrupt = VulkanInterrupt::new();
+    let executor = match VulkanFrameExecutor::configured(
         capabilities,
-        cfg!(debug_assertions),
-        SurfacePlatform::Android,
+        validation,
+        Some(SurfacePlatform::Android),
+        &interrupt,
     ) {
-        Ok(d) => d,
+        Ok(exec) => exec,
         Err(why) => {
             ndk::log_error(&why);
             crossing.set_startup_error(why);
@@ -357,10 +254,8 @@ pub fn frame_main(crossing: Arc<Crossing<NativeWindow>>, assets: Option<Arc<Asse
         }
     };
 
-    let signal_mount = Arc::clone(&signal);
-    let (mut handle, notices) = channel_with_wake::<DeviceEvent, NativeWindow>(move || {
-        signal_mount.signal();
-    });
+    let (mut handle, notices) = channel_with_wake::<DeviceEvent, NativeWindow>(interrupt.signal());
+    crossing.register_wake(Arc::new(interrupt.signal()));
 
     let initial_shell_id = first_window.id;
     let initial_facts = to_view_facts(first_window.facts);
@@ -368,7 +263,7 @@ pub fn frame_main(crossing: Arc<Crossing<NativeWindow>>, assets: Option<Arc<Asse
     let initial_wall = WallTime(first_window.wall_time_ns);
 
     let host = AndroidFrameHost {
-        executor: AndroidForecastExecutor::new(Arc::clone(&signal), capabilities),
+        executor,
         wall_clock: launch_info.wall_clock,
         saves,
         attached: false,
@@ -402,7 +297,9 @@ pub fn frame_main(crossing: Arc<Crossing<NativeWindow>>, assets: Option<Arc<Asse
     };
 
     let mut pump = CrossingPump::new(initial_shell_id, initial_scale);
-    ndk::log_info(&format!("mounted `{game_name}` on Android Vulkan surface"));
+    ndk::log_info(&format!(
+        "mounted `{game_name}` on Android VulkanFrameExecutor (V3-V5)"
+    ));
 
     loop {
         let now_wall = WallTime(launch_info.wall_clock.wall_at(ndk::boot_time_ns()));

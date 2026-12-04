@@ -25,5 +25,4 @@ exact-game-wharf = { path = "../fixtures/wharf" }
 exact-gpu-device.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-ash = "0.38"
 exact-gpu-vulkan = { path = "../../gpu/vulkan" }
