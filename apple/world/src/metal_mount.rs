@@ -211,10 +211,11 @@ impl MetalWorldMount {
                 let opened = (|| -> Result<Option<Mount<DeviceEvent, MetalDevice, AppleFrameHost>>, String> {
                     let executor = MetalFrameExecutor::for_host(
                         &thread_layer,
-                        Capabilities::default(),
+                        Capabilities::BASE_INSTANCE,
                         &interrupt,
                     )?;
-                    let device = MetalDevice::for_host(&thread_layer, Capabilities::default())?;
+                    let device =
+                        MetalDevice::for_host(&thread_layer, Capabilities::BASE_INSTANCE)?;
                     let host = AppleFrameHost {
                         executor,
                         wall,
@@ -237,7 +238,9 @@ impl MetalWorldMount {
                 match opened {
                     Ok(Some(mut mount)) => {
                         let _ = boot_tx.send(Ok(()));
-                        let _ = mount.run(std::time::Duration::from_secs(1));
+                        if let Err(err) = mount.run(std::time::Duration::from_secs(1)) {
+                            eprintln!("exact_world frame loop ended: {err:?}");
+                        }
                     }
                     Ok(None) => {
                         let _ = boot_tx.send(Ok(()));

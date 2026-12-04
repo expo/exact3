@@ -1310,7 +1310,12 @@ fn build_at(
         };
         let world_archive = world::build_archive(&root(), rust_target, &out, &app_worlds)?;
         args.push(world_archive.display().to_string());
-        args.extend(strings(&["-framework", "Metal"]));
+        args.extend(strings(&[
+            "-framework",
+            "Metal",
+            "-framework",
+            "MetalPerformanceShaders",
+        ]));
     }
     args.push("-liconv".into());
     native_libs.append_swiftc_args(&mut args);

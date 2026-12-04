@@ -47,7 +47,7 @@ final class WorldView: UIView {
     isMultipleTouchEnabled = true
     isOpaque = true
     metalLayer.pixelFormat = .bgra8Unorm
-    metalLayer.framebufferOnly = true
+    metalLayer.framebufferOnly = false
     installObservers()
   }
 
@@ -161,10 +161,15 @@ final class WorldView: UIView {
 
   /// Mounts the underlying Rust world frame thread onto this view's `CAMetalLayer`.
   func mountIfNeeded() {
-    guard handle == nil else { return }
+    guard handle == nil, window != nil, bounds.width >= 1, bounds.height >= 1 else { return }
     let scale = max(window?.screen.scale ?? traitCollection.displayScale, 1.0)
     let widthPx = max(UInt32((bounds.width * scale).rounded()), 1)
     let heightPx = max(UInt32((bounds.height * scale).rounded()), 1)
+    let size = CGSize(width: CGFloat(widthPx), height: CGFloat(heightPx))
+    lastDrawableSize = size
+    lastScale = scale
+    metalLayer.contentsScale = scale
+    metalLayer.drawableSize = size
     let wake = Unmanaged.passRetained(WorldWake(self)).toOpaque()
     let layerPtr = Unmanaged.passUnretained(metalLayer).toOpaque()
     let nameBytes = Array(surfaceName.utf8)
@@ -216,6 +221,11 @@ final class WorldView: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    guard bounds.width >= 1, bounds.height >= 1 else { return }
+    if handle == nil {
+      mountIfNeeded()
+      return
+    }
     let scale = max(window?.screen.scale ?? traitCollection.displayScale, 1.0)
     let widthPx = max(UInt32((bounds.width * scale).rounded()), 1)
     let heightPx = max(UInt32((bounds.height * scale).rounded()), 1)

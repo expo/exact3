@@ -40,7 +40,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
-    let url = options.urlContexts.first?.url.absoluteString
+    let url = options.urlContexts.first.map { normalizedLaunchURL($0.url.absoluteString) }
     #if OBSERVATION
       logEvent(["event": "entry", "via": "willConnectTo", "url": url ?? ""])
     #endif
@@ -69,7 +69,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         "connected": window != nil,
       ])
     #endif
-    (window?.rootViewController as? ScreenController)?.open(url.absoluteString)
+    (window?.rootViewController as? ScreenController)?.open(
+      normalizedLaunchURL(url.absoluteString))
   }
   #if DEVELOPMENT
     // The system routes an app's open of its own URL to scene(_:openURLContexts:) without the
@@ -99,6 +100,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
   #endif
 }
+@inline(__always)
+private func normalizedLaunchURL(_ raw: String) -> String {
+  if raw == "exact3://" { return "exact3:///" }
+  if raw.hasPrefix("exact3://?") || raw.hasPrefix("exact3://#") {
+    return "exact3:///" + raw.dropFirst("exact3://".count)
+  }
+  return raw
+}
+
 func argument(_ name: String) -> String? {
   guard let index = CommandLine.arguments.firstIndex(of: name),
     index + 1 < CommandLine.arguments.count

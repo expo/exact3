@@ -199,7 +199,10 @@ pub unsafe fn mount_world_with_factory(
                         inner: HandleInner::Metal(mount),
                     }));
                 }
-                Err(_) => return std::ptr::null_mut(),
+                Err(err) => {
+                    eprintln!("exact_world_mount({name}) refused: {err}");
+                    return std::ptr::null_mut();
+                }
             }
         }
     }

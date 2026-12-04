@@ -132,6 +132,7 @@ impl MetalDevice {
                 host.adapter, self.adapter
             ));
         }
+        self.convert_presents()?;
         self.attach_layer(
             surface,
             host.layer.clone(),

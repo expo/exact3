@@ -31,14 +31,78 @@ fn crate_rel_path(crate_name: &str) -> Result<&'static str> {
     }
 }
 
-fn spec_call(crate_name: &str) -> Result<&'static str> {
+fn spec_call(crate_name: &str, baked_shaders: &BTreeSet<&str>) -> Result<&'static str> {
     match crate_name {
         "exact-game-plant-life" => Ok("plant_life_spec()"),
-        "exact-game-spectacle" => Ok("exact_game_spectacle::hosted_spec()"),
+        "exact-game-spectacle" => {
+            if baked_shaders.contains("exact-game-spectacle") {
+                Ok("spectacle_spec()")
+            } else {
+                Ok("exact_game_spectacle::hosted_spec()")
+            }
+        }
         "exact-game-drift" => Ok("drift_spec()"),
         "exact-game-wharf" => Ok("wharf_spec()"),
         other => Err(format!("unsupported Apple world crate: {other}").into()),
     }
+}
+
+fn metal_shader_target(target: &str) -> Result<&'static str> {
+    match target {
+        "aarch64-apple-ios" => Ok("ios"),
+        "aarch64-apple-ios-sim" | "x86_64-apple-ios" => Ok("ios-sim"),
+        other => Err(format!("unsupported Apple Metal shader target: {other}").into()),
+    }
+}
+
+fn bake_world_shaders(
+    root: &Path,
+    target: &str,
+    out_dir: &Path,
+    wrapper_dir: &Path,
+    crates: &BTreeSet<&str>,
+) -> Result<BTreeSet<&'static str>> {
+    let mut baked = BTreeSet::new();
+    if crates.contains("exact-game-spectacle") {
+        let metal_target = metal_shader_target(target)?;
+        let bundle = wrapper_dir.join("spectacle.shaders");
+        let game_manifest = root.join("game/Cargo.toml");
+        let game_target = root.join("game/target");
+        let bake_target = if game_target.is_dir() {
+            game_target
+        } else {
+            out_dir.join("world-bake-target")
+        };
+        let output = Command::new("cargo")
+            .args([
+                "run",
+                "--offline",
+                "--manifest-path",
+                &game_manifest.display().to_string(),
+                "-p",
+                "exact-game-spectacle",
+                "--example",
+                "bake_shaders",
+                "--",
+                metal_target,
+                &bundle.display().to_string(),
+            ])
+            .env("CARGO_TARGET_DIR", &bake_target)
+            .output()
+            .map_err(|e| format!("failed to spawn spectacle shader baker: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "spectacle Metal shader baking failed for {metal_target}: {stderr}"
+            )
+            .into());
+        }
+        if !bundle.is_file() {
+            return Err(format!("missing baked shader bundle at {}", bundle.display()).into());
+        }
+        baked.insert("exact-game-spectacle");
+    }
+    Ok(baked)
 }
 
 fn generate_wrapper_manifest(root: &Path, crates: &BTreeSet<&str>) -> Result<String> {
@@ -91,6 +155,7 @@ fn generate_wrapper_manifest(root: &Path, crates: &BTreeSet<&str>) -> Result<Str
 fn generate_wrapper_source(
     worlds: &BTreeMap<String, String>,
     crates: &BTreeSet<&str>,
+    baked_shaders: &BTreeSet<&str>,
 ) -> Result<String> {
     let mut out = String::new();
     out.push_str("use std::ffi::c_void;\n");
@@ -260,10 +325,24 @@ fn wharf_spec() -> exact_game_hosted::HostSpec {
         );
     }
 
+    if baked_shaders.contains("exact-game-spectacle") {
+        out.push_str(
+            r#"const SPECTACLE_SHADERS: &[u8] = include_bytes!("../spectacle.shaders");
+
+fn spectacle_spec() -> exact_game_hosted::HostSpec {
+    exact_game_spectacle::hosted_spec()
+        .with_shader_bundle(SPECTACLE_SHADERS)
+        .expect("baked spectacle Metal shaders")
+}
+
+"#,
+        );
+    }
+
     out.push_str("fn spec_for_surface(surface: &str) -> Option<exact_game_hosted::HostSpec> {\n");
     out.push_str("    match surface {\n");
     for (surface, crate_name) in worlds {
-        let call = spec_call(crate_name)?;
+        let call = spec_call(crate_name, baked_shaders)?;
         let _ = writeln!(out, "        {surface:?} => Some({call}),");
     }
     out.push_str("        _ => None,\n");
@@ -312,8 +391,9 @@ pub(super) fn build_archive(
     let wrapper_dir = out_dir.join("world-wrapper");
     let src_dir = wrapper_dir.join("src");
     fs::create_dir_all(&src_dir).map_err(|e| e.to_string())?;
+    let baked_shaders = bake_world_shaders(root, target, out_dir, &wrapper_dir, &crates)?;
     let manifest_text = generate_wrapper_manifest(root, &crates)?;
-    let source_text = generate_wrapper_source(worlds, &crates)?;
+    let source_text = generate_wrapper_source(worlds, &crates, &baked_shaders)?;
     let manifest = wrapper_dir.join("Cargo.toml");
     fs::write(&manifest, manifest_text).map_err(|e| e.to_string())?;
     fs::write(src_dir.join("lib.rs"), source_text).map_err(|e| e.to_string())?;
@@ -363,23 +443,34 @@ mod tests {
         let mut plant = BTreeMap::new();
         plant.insert("world".into(), "exact-game-plant-life".into());
         let plant_crates: BTreeSet<&str> = plant.values().map(String::as_str).collect();
+        let empty_baked = BTreeSet::new();
         let manifest = generate_wrapper_manifest(root, &plant_crates).expect("plant manifest");
-        let source = generate_wrapper_source(&plant, &plant_crates).expect("plant source");
+        let source =
+            generate_wrapper_source(&plant, &plant_crates, &empty_baked).expect("plant source");
         assert!(manifest.contains("exact-game-plant-life"));
         assert!(!manifest.contains("exact-game-spectacle"));
         assert!(!manifest.contains("exact-game-drift"));
         assert!(!manifest.contains("exact-game-wharf"));
         assert!(source.contains("plant_life_spec()"));
         assert!(!source.contains("exact_game_spectacle"));
+        assert!(!source.contains("SPECTACLE_SHADERS"));
 
         let mut spec = BTreeMap::new();
         spec.insert("world".into(), "exact-game-spectacle".into());
         let spec_crates: BTreeSet<&str> = spec.values().map(String::as_str).collect();
         let manifest = generate_wrapper_manifest(root, &spec_crates).expect("spectacle manifest");
-        let source = generate_wrapper_source(&spec, &spec_crates).expect("spectacle source");
+        let source =
+            generate_wrapper_source(&spec, &spec_crates, &empty_baked).expect("spectacle source");
         assert!(manifest.contains("exact-game-spectacle"));
         assert!(!manifest.contains("exact-game-plant-life"));
         assert!(!manifest.contains("exact-game-drift"));
         assert!(source.contains("exact_game_spectacle::hosted_spec()"));
+
+        let baked = BTreeSet::from(["exact-game-spectacle"]);
+        let baked_source =
+            generate_wrapper_source(&spec, &spec_crates, &baked).expect("baked spectacle source");
+        assert!(baked_source.contains("const SPECTACLE_SHADERS"));
+        assert!(baked_source.contains("with_shader_bundle(SPECTACLE_SHADERS)"));
+        assert!(baked_source.contains("Some(spectacle_spec())"));
     }
 }

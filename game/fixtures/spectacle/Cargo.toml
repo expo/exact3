@@ -32,3 +32,8 @@ exact-game-web = { workspace = true }
 exact-gpu-device = { workspace = true }
 exact-gpu-wgpu = { workspace = true }
 pollster = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+exact-gpu-bake = { path = "../../../gpu/bake" }
+exact-gpu-manifest = { workspace = true }
+exact-gpu-metal = { path = "../../../gpu/metal" }

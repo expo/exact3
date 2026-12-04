@@ -372,3 +372,325 @@ fn headless_gpu_renders_all_four_showstopper_scenes_cleanly() {
     let (back_mean, _, _) = image_stats(&back_px);
     assert!(back_mean > 0.08, "return to Scene 0 must render cleanly");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn direct_metal_device_renders_all_four_scenes_with_baked_shaders() {
+    use exact_game_render_core::ShaderKeys;
+    use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, ShaderRequest};
+    use exact_gpu_device::{SurfaceId, VertexLayout};
+    use exact_gpu_manifest::{decode_metal_manifest, sha256, MetalMathMode, MetalTarget};
+    use exact_gpu_metal::MetalDevice;
+    use std::collections::BTreeMap;
+
+    // 1. Capture every shader module & vertex layout across all 4 scenes + toggles
+    let mut rec = Renderer::new(Capabilities::default(), 1, IDENTITY.logic);
+    rec.record_selections().expect("record_selections");
+    producers(&mut rec);
+    let mut rec_sim = Sim::new::<SpectacleGame>(Args::default(), SEED, IDENTITY).unwrap();
+    let mut rec_view = View::new(
+        ViewId(0),
+        Size {
+            width: WIDTH as f32,
+            height: HEIGHT as f32,
+        },
+        1.0,
+    )
+    .lit();
+    let settings = Settings::default();
+    let mut modules: Vec<(String, Vec<Vec<VertexLayout>>)> = Vec::new();
+    let mut handles: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut capture = |sim: &mut Sim, ticks: u64| {
+        rec.advance(sim, &mut [&mut rec_view], ticks, &settings);
+        let frame = rec.frame(
+            sim,
+            &rec_view,
+            0.5,
+            PresentTarget::Surface {
+                surface: SurfaceId(0),
+                texture: Handle::new(0, 1),
+            },
+        );
+        for cmd in &frame.commands {
+            match cmd {
+                Command::CreateShaderModule(handle, code, _) => {
+                    let bytes = &frame.bytes[code.offset as usize..][..code.length as usize];
+                    let text = String::from_utf8(bytes.to_vec()).expect("utf8 wgsl");
+                    handles.insert(handle.index, modules.len());
+                    modules.push((text, Vec::new()));
+                }
+                Command::CreateRenderPipeline(_, desc) => {
+                    if let Some(&idx) = handles.get(&desc.shader.index) {
+                        let layouts = &mut modules[idx].1;
+                        if !layouts.contains(&desc.vertices) {
+                            layouts.push(desc.vertices.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    capture(&mut rec_sim, 6);
+    say(&mut rec_sim, "toggle_gi");
+    capture(&mut rec_sim, 2);
+    say(&mut rec_sim, "toggle_gi");
+    say(&mut rec_sim, "scene 1");
+    capture(&mut rec_sim, 30);
+    say(&mut rec_sim, "scene 2");
+    capture(&mut rec_sim, 2);
+    say(&mut rec_sim, "act");
+    capture(&mut rec_sim, 14);
+    say(&mut rec_sim, "scene 3");
+    capture(&mut rec_sim, 36);
+
+    let table = rec
+        .shader_table(|text| shader_key(text).expect("shader key"))
+        .expect("shader table");
+    let mut ledger = Vec::new();
+    for (text, layouts) in &modules {
+        for vertices in layouts {
+            ledger.push(ShaderRequest {
+                source_sha256: sha256(text.as_bytes()),
+                wgsl: text,
+                vertices,
+            });
+        }
+    }
+    let game_ledger: GameShaderLedger<'_> = [("spectacle", ledger)].into();
+    let manifest = bake_game(
+        &game_ledger,
+        "spectacle",
+        &GameTarget::Metal(MetalTarget::MacOs, MetalMathMode::DefaultFast),
+    )
+    .expect("bake Metal manifest");
+    let mut bundle = table.encode();
+    bundle.extend_from_slice(&manifest);
+
+    // 2. Boot real exact-gpu-metal MetalDevice (no runtime WGSL translator!)
+    let (decoded_keys, decoded_manifest) = ShaderKeys::decode(&bundle).expect("decode bundle");
+    let metal_entries = decode_metal_manifest(decoded_manifest).expect("decode metal manifest");
+    let mut metal = MetalDevice::new(Capabilities::BASE_INSTANCE).expect("MetalDevice");
+    metal
+        .register_shaders(metal_entries)
+        .expect("register Metal shaders");
+
+    let mut renderer = Renderer::new(Capabilities::default(), metal.generation(), IDENTITY.logic);
+    renderer.record_selections().expect("record_selections");
+    producers(&mut renderer);
+    renderer
+        .install_shader_keys(decoded_keys)
+        .expect("install shader keys");
+
+    let tex = Handle::new(0, metal.generation());
+    let init = Frame {
+        commands: vec![Command::CreateTexture(
+            tex,
+            TextureDesc {
+                size: GpuSize {
+                    width: WIDTH,
+                    height: HEIGHT,
+                },
+                format: TARGET_FORMAT,
+                usage: TextureUsage::RENDER_ATTACHMENT
+                    | TextureUsage::TEXTURE_BINDING
+                    | TextureUsage::COPY_SRC,
+                samples: SampleCount::One,
+                layers: 0,
+            },
+        )],
+        bytes: Vec::new(),
+    };
+    let mut sub_id = 1u64;
+    metal.submit(SubmissionId(sub_id), &init);
+    for reply in metal.poll() {
+        match reply.body {
+            ReplyBody::Fault { reason, .. } => panic!("Metal init fault: {reason}"),
+            ReplyBody::Refused(r) => panic!("Metal init refused: {r:?}"),
+            _ => {}
+        }
+    }
+
+    let mut render_metal = |sim: &Sim, view: &View, renderer: &mut Renderer| -> Vec<u8> {
+        sub_id += 1;
+        let mut frame = renderer.frame(sim, view, 0.5, PresentTarget::SharedTexture(tex));
+        frame.commands.insert(
+            frame.commands.len().saturating_sub(1),
+            Command::ReadTexture {
+                texture: tex,
+                into: 1,
+            },
+        );
+        metal.submit(SubmissionId(sub_id), &frame);
+        let watchdog = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            for reply in metal.poll() {
+                match reply.body {
+                    ReplyBody::Readback { bytes, .. } => return bytes,
+                    ReplyBody::Fault { reason, .. } => panic!("Metal GPU fault: {reason}"),
+                    ReplyBody::Refused(r) => panic!("Metal GPU refused: {r:?}"),
+                    _ => {}
+                }
+            }
+            assert!(
+                std::time::Instant::now() < watchdog,
+                "Metal readback timeout"
+            );
+            std::thread::yield_now();
+        }
+    };
+
+    let mut sim = Sim::new::<SpectacleGame>(Args::default(), SEED, IDENTITY).unwrap();
+    let mut view = View::new(
+        ViewId(0),
+        Size {
+            width: WIDTH as f32,
+            height: HEIGHT as f32,
+        },
+        1.0,
+    )
+    .lit();
+
+    // Render all 4 scenes + GI toggle + Detonation on real Direct Metal!
+    renderer.advance(&mut sim, &mut [&mut view], 8, &settings);
+    let px0 = render_metal(&sim, &view, &mut renderer);
+    let (m0, _, lit0) = image_stats(&px0);
+    assert!(
+        m0 > 0.08 && lit0 > (WIDTH * HEIGHT / 2) as usize,
+        "Metal Scene 0 dark: {m0}"
+    );
+
+    say(&mut sim, "toggle_gi");
+    renderer.advance(&mut sim, &mut [&mut view], 2, &settings);
+    let px0_nogi = render_metal(&sim, &view, &mut renderer);
+    assert!(
+        mean_abs_diff(&px0, &px0_nogi) > 0.5,
+        "Metal GI toggle must visibly differ"
+    );
+
+    say(&mut sim, "scene 1");
+    renderer.advance(&mut sim, &mut [&mut view], 35, &settings);
+    let px1 = render_metal(&sim, &view, &mut renderer);
+    let (m1, _, lit1) = image_stats(&px1);
+    assert!(
+        m1 > 0.10 && lit1 > (WIDTH * HEIGHT / 2) as usize,
+        "Metal Scene 1 dark: {m1}"
+    );
+
+    say(&mut sim, "scene 2");
+    renderer.advance(&mut sim, &mut [&mut view], 2, &settings);
+    let _ = render_metal(&sim, &view, &mut renderer);
+    say(&mut sim, "act");
+    renderer.advance(&mut sim, &mut [&mut view], 16, &settings);
+    let px2 = render_metal(&sim, &view, &mut renderer);
+    let (m2, _, lit2) = image_stats(&px2);
+    assert!(
+        m2 > 0.10 && lit2 > (WIDTH * HEIGHT / 2) as usize,
+        "Metal Scene 2 dark: {m2}"
+    );
+
+    say(&mut sim, "scene 3");
+    renderer.advance(&mut sim, &mut [&mut view], 42, &settings);
+    let px3 = render_metal(&sim, &view, &mut renderer);
+    let (m3, _, lit3) = image_stats(&px3);
+    assert!(
+        m3 > 0.10 && lit3 > (WIDTH * HEIGHT / 2) as usize,
+        "Metal Scene 3 dark: {m3}"
+    );
+
+    // 3. Also verify the exact native Apple HostedWorld lifecycle end to end
+    //    (HostedWorld::open -> shaders -> view -> frame -> MetalDevice + record + postMessage).
+    use exact_game_hosted::{FrameClock, HostTime, HostedWorld, Input, Made, ViewFacts, WallTime};
+    let mut hosted_metal =
+        MetalDevice::new(Capabilities::BASE_INSTANCE).expect("HostedWorld MetalDevice");
+    let spec = exact_game_spectacle::hosted_spec()
+        .with_shader_bundle(&bundle)
+        .expect("attach baked shader bundle");
+    let Made::Ready { mut world, .. } =
+        HostedWorld::open(spec, "{}", None, WallTime(1_000_000)).expect("HostedWorld::open")
+    else {
+        panic!("expected Made::Ready");
+    };
+    world
+        .shaders(
+            TARGET_FORMAT,
+            hosted_metal.generation(),
+            &mut |manifest_bytes| {
+                let variants = decode_metal_manifest(manifest_bytes)?;
+                hosted_metal.register_shaders(variants)
+            },
+        )
+        .expect("HostedWorld::shaders");
+    let px = world
+        .view(ViewFacts {
+            points: [WIDTH as f32, HEIGHT as f32],
+            scale: 1.0,
+            safe: [0.0; 4],
+        })
+        .expect("HostedWorld::view");
+    assert_eq!(px, [WIDTH, HEIGHT]);
+
+    let mut frame = Frame {
+        commands: Vec::new(),
+        bytes: Vec::new(),
+    };
+    let clock = FrameClock {
+        began: HostTime(16_666_667),
+        target: HostTime(33_333_334),
+        period: 16_666_667,
+    };
+    let ans = world.frame(clock, &mut frame).expect("HostedWorld frame 0");
+    assert!(
+        ans.picture.is_some(),
+        "HostedWorld must produce a picture handle"
+    );
+    hosted_metal.submit(SubmissionId(1), &frame);
+    for reply in hosted_metal.poll() {
+        match reply.body {
+            ReplyBody::Fault { reason, .. } => panic!("HostedWorld Metal fault: {reason}"),
+            ReplyBody::Refused(r) => panic!("HostedWorld Metal refused: {r:?}"),
+            _ => {}
+        }
+    }
+    let mut hud = String::new();
+    world.record(&mut hud).expect("HostedWorld record 0");
+    assert!(
+        hud.contains("Lantern Dusk Valley"),
+        "expected Scene 0 title in HostedWorld HUD JSON, got: {hud}"
+    );
+
+    // Post scene switch ("scene 2") and confirm HUD + Metal frame execute with zero refusals.
+    world
+        .admit(Input::Post {
+            at: HostTime(20_000_000),
+            text: "scene 2",
+        })
+        .expect("admit scene 2 post");
+    let mut frame2 = Frame {
+        commands: Vec::new(),
+        bytes: Vec::new(),
+    };
+    let clock2 = FrameClock {
+        began: HostTime(33_333_334),
+        target: HostTime(50_000_000),
+        period: 16_666_667,
+    };
+    let ans2 = world
+        .frame(clock2, &mut frame2)
+        .expect("HostedWorld frame 1");
+    assert!(ans2.picture.is_some());
+    hosted_metal.submit(SubmissionId(2), &frame2);
+    for reply in hosted_metal.poll() {
+        match reply.body {
+            ReplyBody::Fault { reason, .. } => panic!("HostedWorld Metal fault 2: {reason}"),
+            ReplyBody::Refused(r) => panic!("HostedWorld Metal refused 2: {r:?}"),
+            _ => {}
+        }
+    }
+    hud.clear();
+    world.record(&mut hud).expect("HostedWorld record 1");
+    assert!(
+        hud.contains("Demolition Yard"),
+        "expected Scene 2 title after postMessage, got: {hud}"
+    );
+}

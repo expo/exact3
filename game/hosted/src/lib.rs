@@ -88,6 +88,16 @@ impl HostSpec {
             observer: None,
         }
     }
+
+    /// Decodes a baked native shader bundle (`ShaderKeys::encode` + platform manifest)
+    /// and attaches both the shader key table and platform manifest to this spec.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_shader_bundle(mut self, bundle: &[u8]) -> Result<Self, String> {
+        let (keys, manifest) = ShaderKeys::decode(bundle)?;
+        self.shader_keys = Some(keys);
+        self.bundles.push(manifest.to_vec());
+        Ok(self)
+    }
 }
 
 /// Engine world implementing [`exact_game_host::World<DeviceEvent>`].
@@ -132,6 +142,10 @@ impl HostedWorld {
     ) -> Result<Made<DeviceEvent>, Refusal> {
         let origin_val = (spec.origin)(arguments)?;
         let mut session = Session::new(1, 1);
+        #[cfg(not(target_arch = "wasm32"))]
+        if spec.shader_keys.is_some() {
+            session.record_shader_selections().map_err(Refusal)?;
+        }
         session
             .make(|| Ok(origin_val))
             .map_err(|e| Refusal(e.to_string()))?;

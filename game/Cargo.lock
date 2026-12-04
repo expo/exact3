@@ -1348,7 +1348,10 @@ dependencies = [
  "exact-game-water",
  "exact-game-water-physics",
  "exact-game-web",
+ "exact-gpu-bake",
  "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-metal",
  "exact-gpu-wgpu",
  "pollster",
 ]
