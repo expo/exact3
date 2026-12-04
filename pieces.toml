@@ -401,6 +401,7 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-physics-core -
 seeded = "cargo test --manifest-path game/physics/3d/Cargo.toml --lib --test source_ground seeded_"
 interface = "game/physics/core/src/lib.rs"
 ceiling = 27500
+grow = [[100, "3D CCD sweep cache, direct 3-vector arithmetic, and geometry fast paths"]]
 
 [[piece]]
 path = "game/net"

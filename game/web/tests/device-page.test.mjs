@@ -177,8 +177,8 @@ async function unlockedScripts(change = s => s) {
   const {readPage} = await import('../pages.mjs');
   const {createHash} = await import('node:crypto');
   for (const [game, expected] of [
-    [await readPage('game/web/fixture'), ['b4a249e68206be07459f0783c5c408d3f0ac7962d5358e7c0e6e977710a39181','8a2016f50e0fd001aad426677b8c25e2d4513cd7ff9fafe98242805934a47591']],
-    [{devices:true,startText:'{}'}, ['8fac69e42f8ed1947d3c3b6e0a8354b59b1ec46b6d8d6db35fada7a29a87be85','d1b8de9fc9c225aa8b2cd8b7c2f15e83088c7be64e1eec6c2dd168ad95c4782b']]
+    [await readPage('game/web/fixture'), ['9b091267940940aa5b4f67a8513713889b012cd35529a17120a80f64f200958d','87e1d8007fb5fdfe9eaf9ec33d5a503a2ead9a2f48cc2efe66f2c5162f91100d']],
+    [{devices:true,startText:'{}'}, ['57cf9bd1bf78cf6d80b51990b26b4c11652f7cb2832361c4034dc51855342b44','6693e9fb538086b0f505e4ea4e8513e8271a6a2d9116402e30839f280c382b9e']]
   ]) {
     const emitted = {'./host.mjs':sources.host,'./worker.mjs':sources.worker};
     pageSeams(emitted,game);

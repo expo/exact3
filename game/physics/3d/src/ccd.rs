@@ -115,7 +115,7 @@ fn search(
     (b, flight): (&[Body], &[Flight]),
     &(key, ids, restitution, approach, support): &Sweep,
     (d, ground): (&Derived, &impl ground::Ground),
-    (clock, remain, config, last): (f32, f32, PhysicsConfig, bool),
+    (clock, remain, limit, config, last): (f32, f32, f32, PhysicsConfig, bool),
     budget: u32,
     scratch: &mut GeoScratch,
     #[cfg(test)] fault: crate::support_tests::SupportFault,
@@ -135,6 +135,9 @@ fn search(
             config.dt / config.substeps as f32,
             part.parts.solid_radius(),
         )?;
+    }
+    if limit == 0. {
+        return Ok(None);
     }
     #[cfg(test)]
     {
@@ -187,6 +190,9 @@ fn search(
     // core that does not turn still turns in the other body's frame.
     let turns = [low.core_reach, high.core_reach];
     for advances in 0..=budget {
+        if time >= limit {
+            return Ok(None);
+        }
         #[cfg(test)]
         {
             counts[2] += 1;
@@ -347,8 +353,8 @@ fn search(
         // still pass through it.
         let error = |n| {
             snap(n)
-                + paths::drift_error(a, va, rates[0].length(), ra, n, config.dt)
-                + paths::drift_error(z, vz, rates[1].length(), rz, n, config.dt)
+                + paths::drift_error(&a, va, rates[0].length(), ra, n, config.dt)
+                + paths::drift_error(&z, vz, rates[1].length(), rz, n, config.dt)
         };
         if !face
             && prescribed_roots
@@ -387,8 +393,8 @@ fn search(
         // room to travel.
         let reserve = |n: V, rest: f32| {
             let slide =
-                |r: Body, v: V| paths::drift_error(r, v - n * v.dot(n), 0., 0., n, config.dt);
-            let rounds = slide(a, va) + slide(z, vz);
+                |r: &Body, v: V| paths::drift_error(r, v - n * v.dot(n), 0., 0., n, config.dt);
+            let rounds = slide(&a, va) + slide(&z, vz);
             if prescribed || rounds > rest {
                 0.
             } else {
@@ -651,8 +657,8 @@ fn search(
                     }
                     let dt = plane_time(gap, closing(n, false), clock + time, left, |h| {
                         snap(n)
-                            + paths::drift_error(a, va, rates[0].length(), ra, n, h)
-                            + paths::drift_error(z, vz, rates[1].length(), rz, n, h)
+                            + paths::drift_error(&a, va, rates[0].length(), ra, n, h)
+                            + paths::drift_error(&z, vz, rates[1].length(), rz, n, h)
                     });
                     if dt == f32::INFINITY {
                         return Ok(None);
@@ -941,6 +947,7 @@ impl Drift {
         let mut shortest_recheck = f64::from(h);
         #[cfg(test)]
         let dynamic = b.iter().filter(|body| body.dynamic()).count() as u64;
+        let mut cache = trajectory::SweepCache::new();
         // Hits that fall exactly at the substep's end are drained too, in key
         // order; a clamp there has no remainder to hold.
         while clock <= h {
@@ -958,12 +965,16 @@ impl Drift {
                 );
             }
             let mut first: Option<(f32, Event, &mut Sweep, u32)> = None;
-            for sweep in &mut self.sweeps {
+            for (si, sweep) in self.sweeps.iter_mut().enumerate() {
                 #[cfg(test)]
                 {
                     self.phase_sweep += 1;
                 }
                 let ids = sweep.1;
+                let tag = cache.tag(si, ids, flight);
+                if cache.is_clear(si, tag) {
+                    continue;
+                }
                 let writable = ids
                     .into_iter()
                     .any(|i| b[i].dynamic() && !flight[i].clamped);
@@ -982,11 +993,12 @@ impl Drift {
                     continue;
                 }
                 let cap = l.max_ccd_advances - flight[ids[0]].advances.max(flight[ids[1]].advances);
+                let limit = first.as_ref().map_or(f32::INFINITY, |&(best, ..)| best);
                 let found = search(
                     (b, flight),
                     sweep,
                     (d, ground),
-                    (clock, remaining, c, sub + 1 == c.substeps),
+                    (clock, remaining, limit, c, sub + 1 == c.substeps),
                     cap,
                     &mut self.geometry,
                     #[cfg(test)]
@@ -1000,6 +1012,9 @@ impl Drift {
                 );
                 self.geometry.side = None;
                 let Some((mut t, hit, count)) = found? else {
+                    if limit == f32::INFINITY {
+                        cache.mark_clear(si, tag);
+                    }
                     continue;
                 };
                 if let Event::Clamp(n) = hit {
@@ -1025,6 +1040,7 @@ impl Drift {
                         self.geometry.side = None;
                         if let Some(end) = certified {
                             if end == h {
+                                cache.mark_clear(si, tag);
                                 continue;
                             }
                             t = end - clock;
@@ -1087,6 +1103,7 @@ impl Drift {
                     if b[i].dynamic() && !flight[i].clamped {
                         flight[i].advances += count;
                     }
+                    cache.touch(i);
                 }
                 continue;
             }
@@ -1124,10 +1141,12 @@ impl Drift {
                     return paths::refuse(b, flight, ids);
                 };
                 paths::release_cluster(flight, i, next);
+                cache.invalidate_all();
             }
             clock = (clock + dt).min(h);
             let remaining = h - clock;
             for i in ids {
+                cache.touch(i);
                 if b[i].dynamic() && !flight[i].clamped {
                     let state = &mut flight[i];
                     if clock > state.at {
@@ -1162,6 +1181,7 @@ impl Drift {
                     let response =
                         paths::contact_response(d, b, flight, ids, n, clock, &mut coupled)?;
                     for (k, velocity) in coupled {
+                        cache.touch(k);
                         let state = &mut flight[k];
                         if clock > state.at {
                             b[k].drift_along(clock - state.at, state.turn)?;
@@ -1450,42 +1470,5 @@ impl Drift {
     }
 }
 
-/// The time the sweep certifies for two bodies from the start of a substep
-/// of length `remain`, and whether it ends at an impact: none where the whole
-/// substep is clear.
 #[cfg(test)]
-pub(crate) fn certify(
-    d: &Derived,
-    bodies: [Body; 2],
-    (a, b): (Entity, Entity),
-    remain: f32,
-) -> Result<Option<(f32, bool)>, StepError> {
-    let (low, high) = (EntityKey::from_entity(a), EntityKey::from_entity(b));
-    let (key, ids) = match low < high {
-        true => (Pair { low, high }, [0, 1]),
-        false => (
-            Pair {
-                low: high,
-                high: low,
-            },
-            [1, 0],
-        ),
-    };
-    let sweep: Sweep = (boundary::key(key, 0, 0), ids, 0., V::ZERO, Support::Open);
-    let flight = bodies.map(|b| Flight {
-        turn: tumble::Turn::new(&b, remain),
-        ..Default::default()
-    });
-    let mut scratch = GeoScratch::default();
-    let found = search(
-        (&bodies, &flight),
-        &sweep,
-        (d, &()),
-        (0., remain, PhysicsConfig::default(), false),
-        Limits::default().max_ccd_advances,
-        &mut scratch,
-        Default::default(),
-        (&mut 0, false, &mut [0; 5]),
-    )?;
-    Ok(found.map(|f| (f.0, matches!(f.1, Event::Impact(_)))))
-}
+pub(crate) use trajectory::certify;

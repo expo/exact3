@@ -202,6 +202,8 @@ pub struct Pipeline {
     /// Whether its batches are drawn in a pass's blended phase
     /// ([`Pipeline::back_to_front`]).
     pub(crate) back_to_front: bool,
+    /// Whether the device creates this pipeline on its first drawn batch.
+    pub(crate) lazy: bool,
 }
 
 impl Pipeline {
@@ -225,6 +227,7 @@ impl Pipeline {
             cull_back: false,
             bias: (0, 0),
             back_to_front: false,
+            lazy: false,
         }
     }
 
@@ -242,6 +245,12 @@ impl Pipeline {
     /// a frame not of a schedule draws its batches in their order.
     pub fn back_to_front(mut self) -> Pipeline {
         self.back_to_front = true;
+        self
+    }
+
+    /// Defers device creation until a frame actually draws a batch on this pipeline.
+    pub fn lazy(mut self) -> Pipeline {
+        self.lazy = true;
         self
     }
 

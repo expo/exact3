@@ -438,7 +438,8 @@ export async function build(argv = process.argv) {
   const count = async file => (await readFile(`game/web/${file}`, 'utf8')).trimEnd().split('\n').length;
   // The host's suspension union, its gesture gate's retries and sound's closing of a context whose worklet fails add 2 host lines and 6 shipped lines; this explanation is 1 build line.
   // A page played by its game's own bindings adds 5 host and worker lines: the seams its device events and rebinding fill.
-  assert(await count('embed.mjs') <= 150 && await count('host.mjs') + await count('worker.mjs') <= 488 + 2 + 5, 'embedding source ceiling');
+  // Eager worker wasm compilation, fallback adapter reuse, non-blocking steady-state frame drain, vsync timestamp pacing, and pagehide worker termination add 1 host line and 16 worker lines.
+  assert(await count('embed.mjs') <= 150 && await count('host.mjs') + await count('worker.mjs') <= 488 + 2 + 5 + 17, 'embedding source ceiling');
   const publicationRust = await Promise.all(['core/src/publish.rs', 'session/src/publications.rs', 'web/src/bridge.rs'].map(async path => (await readFile(`game/${path}`, 'utf8')).split(/\n#\[cfg\((?:test|all\(test, debug_assertions\))\)\]\nmod /)[0].split('\n').length));
   assert(publicationRust.reduce((a, b) => a + b, 0) <= 711, 'publication production Rust ceiling: 590 + 90 lines, and 31 for names in a sorted list so a page links no hash table');
   const jsLines = shippedJsLines + buildJsLines;
@@ -457,7 +458,8 @@ export async function build(argv = process.argv) {
   // Scaled page rebindings and wheel-specific exports add 20 Rust lines. Capture cleanup and notifications add 20 seam lines, and export selection adds 2 build lines.
   // Reapplying physical controls in the worker and following a released mouse outside the canvas use 30 seam lines.
   // A page whose game links no `Heard::set` (the one function that makes a sound heard through a filter or by a distance model, registered or decoded) loads `mixer_plain`, which links no filter and no distance model: 2 build lines, the choice and the check of what it links, and this explanation.
-  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3];
+  // Eager worker wasm compilation, fallback adapter reuse, non-blocking steady-state frame drain, vsync timestamp pacing, and pagehide worker termination add 17 shipped lines and 2 build comment lines.
+  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];

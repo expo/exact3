@@ -3,7 +3,10 @@ import { parseAst } from 'rolldown/parseAst';
 export function instrument(host, worker, seed, html = '') {
   host = host.replace('// Test control seam.', "sound: () => sound && sound.then(s => s.ready), rollback: value => request('rollback', { value }), stall: n => request('stall', { n }), ran: () => request('ran'), input: kind => request('input', { kind }), armResume: () => request('armResume'), firstResumed: async () => { for (;;) { const s = await request('stats'); if (s.firstResumed) return s.firstResumed; await new Promise(r => setTimeout(r, 5)); } }, stats: () => request('stats'), lose: () => request('lose'), measure: () => request('measure'), rate: () => request('rate'), wakeTick: () => request('wakeTick'), growNext: () => request('growNext'), resizeTest: (width, height, ratio) => request('resize', { facts: { width, height, ratio } }), rawInput: bytes => request('rawInput', { bytes }),");
   if (html) html = html.replace('allowFallback: query.has(\'allow-fallback\'),', 'wasm: query.get(\'wasm\') ?? \'\', table: query.get(\'table\') ?? \'\', rawArgs: query.get(\'raw-args\') ?? \'\', allowFallback: query.has(\'allow-fallback\'),');
-  worker = worker.replaceAll("'./ring/", "'../ring/").replace("'./fixture.wasm'", "options.wasm ? './' + options.wasm : '../fixture.wasm'");
+  worker = worker.replaceAll("'./ring/", "'../ring/")
+    .replace("let asked = ask(false), compiled = WebAssembly.compileStreaming(fetch(new URL('./fixture.wasm', import.meta.url), { signal: lifetime.signal }));", "let asked = ask(false), compiled;")
+    .replace('asked.catch(() => {}); compiled.catch(() => {});', 'asked.catch(() => {});')
+    .replace('const module = await wait(earlyWasm)', "const module = await wait(WebAssembly.compileStreaming(fetch(new URL(options.wasm ? './' + options.wasm : '../fixture.wasm', import.meta.url), { signal: lifetime.signal })))");
   const args = /const args = (encode\(\{.*?\}, argumentsShape\));/;
   if (!args.test(worker)) throw Error('the worker\'s arguments seam is missing');
   worker = worker.replace(args, "const args = options.rawArgs ? Uint8Array.from(options.rawArgs.split(','), Number) : $1;");

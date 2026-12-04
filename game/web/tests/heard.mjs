@@ -18,7 +18,7 @@ const prelude = `
   const until = async (read, test, ms = 5000) => { const end = performance.now() + ms; for (;;) { const v = await read(); if (test(v)) return v; if (performance.now() > end) throw Error('timed out: ' + JSON.stringify(v, (k, x) => typeof x === 'bigint' ? String(x) : x)); await sleep(10); } };
 `;
 // The host's listeners by type, which closing leaves none of (`change` is the pixel ratio's media query).
-const HOST = new Set(['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture', 'keydown', 'keyup', 'blur', 'visibilitychange', 'devicechange', 'change']);
+const HOST = new Set(['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture', 'keydown', 'keyup', 'blur', 'pagehide', 'visibilitychange', 'devicechange', 'change']);
 /** Records, from before the page's scripts run, the listeners its own scripts add and have not removed or aborted. */
 async function listening(page) {
   await page.addInitScript(() => {

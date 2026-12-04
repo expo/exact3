@@ -6,6 +6,7 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 pub struct Point(pub [f64; 3]);
 
 impl From<Vec3> for Point {
+    #[inline(always)]
     fn from(v: Vec3) -> Self {
         Self([v.x.into(), v.y.into(), v.z.into()])
     }
@@ -14,55 +15,76 @@ impl From<Vec3> for Point {
 impl Add for Point {
     type Output = Self;
 
+    #[inline(always)]
     fn add(self, other: Self) -> Self {
-        Self(std::array::from_fn(|i| self.0[i] + other.0[i]))
+        Self([
+            self.0[0] + other.0[0],
+            self.0[1] + other.0[1],
+            self.0[2] + other.0[2],
+        ])
     }
 }
 
 impl Sub for Point {
     type Output = Self;
 
+    #[inline(always)]
     fn sub(self, other: Self) -> Self {
-        Self(std::array::from_fn(|i| self.0[i] - other.0[i]))
+        Self([
+            self.0[0] - other.0[0],
+            self.0[1] - other.0[1],
+            self.0[2] - other.0[2],
+        ])
     }
 }
 
 impl Neg for Point {
     type Output = Self;
 
+    #[inline(always)]
     fn neg(self) -> Self {
-        Self(self.0.map(|x| -x))
+        Self([-self.0[0], -self.0[1], -self.0[2]])
     }
 }
 
 impl Mul<f64> for Point {
     type Output = Self;
 
+    #[inline(always)]
     fn mul(self, scalar: f64) -> Self {
-        Self(self.0.map(|x| x * scalar))
+        Self([self.0[0] * scalar, self.0[1] * scalar, self.0[2] * scalar])
     }
 }
 
 impl Div<f64> for Point {
     type Output = Self;
 
+    #[inline(always)]
     fn div(self, scalar: f64) -> Self {
-        Self(self.0.map(|x| x / scalar))
+        Self([self.0[0] / scalar, self.0[1] / scalar, self.0[2] / scalar])
     }
 }
 
 /// A binary32 rotation applied in binary64, so that a translation added
 /// afterwards loses nothing of the turned point.
+#[inline]
 pub fn turn(q: Quat, v: Point) -> Point {
-    let u = Point([q.x, q.y, q.z].map(f64::from));
+    if q == Quat::IDENTITY {
+        return Point([v.0[0] + 0., v.0[1] + 0., v.0[2] + 0.]);
+    }
+    let u = Point([f64::from(q.x), f64::from(q.y), f64::from(q.z)]);
     let t = u.cross(v) * 2.;
     v + t * f64::from(q.w) + u.cross(t)
 }
 
 // Rotate by the unit representative of the stored quaternion. Applying R and
 // its transpose in succession must not stretch a thin body's momentum.
+#[inline]
 pub fn rotate_unit(q: Quat, v: Point) -> Point {
-    let u = Point([q.x, q.y, q.z].map(f64::from));
+    if q == Quat::IDENTITY {
+        return Point([v.0[0] + 0., v.0[1] + 0., v.0[2] + 0.]);
+    }
+    let u = Point([f64::from(q.x), f64::from(q.y), f64::from(q.z)]);
     let s = f64::from(q.w);
     let t = u.cross(v);
     v + (t * s + u.cross(t)) * (2. / (s * s + u.dot(u)))
@@ -112,6 +134,7 @@ pub struct SupportAxis {
 }
 
 impl SupportAxis {
+    #[inline]
     pub fn new(pose: exact_game_math::Pose, origin: Vec3, normal: impl Into<Point>) -> Self {
         let n = normal.into();
         Self {
@@ -121,6 +144,7 @@ impl SupportAxis {
         }
     }
     /// Express a root-local plane in the collider's authored frame.
+    #[inline]
     pub fn through(mut self, local: exact_game_math::Pose) -> Self {
         self.offset += self.direction.dot(local.translation.into());
         self.direction = rotate_unit(local.rotation.inverse(), self.direction);
@@ -238,26 +262,31 @@ impl Anchor {
 impl Point {
     pub const ZERO: Self = Self([0.; 3]);
 
+    #[inline(always)]
     pub fn dot(self, other: Self) -> f64 {
         let [x, y, z] = self.0;
         let [a, b, c] = other.0;
         x * a + y * b + z * c
     }
 
+    #[inline(always)]
     pub fn cross(self, other: Self) -> Self {
         let [x, y, z] = self.0;
         let [a, b, c] = other.0;
         Self([y * c - z * b, z * a - x * c, x * b - y * a])
     }
 
+    #[inline(always)]
     pub fn length_squared(self) -> f64 {
         self.dot(self)
     }
 
+    #[inline(always)]
     pub fn length(self) -> f64 {
         self.length_squared().sqrt()
     }
 
+    #[inline(always)]
     pub fn unit(self) -> Self {
         let length = self.length();
         if length == 0. {
@@ -267,8 +296,13 @@ impl Point {
         }
     }
 
+    #[inline(always)]
     pub fn to_vec(self) -> Vec3 {
-        let [x, y, z] = self.0.map(|x| crate::norm_zero(x as f32));
-        Vec3::new(x, y, z)
+        let [x, y, z] = self.0;
+        Vec3::new(
+            crate::norm_zero(x as f32),
+            crate::norm_zero(y as f32),
+            crate::norm_zero(z as f32),
+        )
     }
 }

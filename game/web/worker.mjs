@@ -32,14 +32,15 @@ const publish = () => {
 };
 const levels = BRIDGE && new Set();
 let chain = Promise.resolve();
-const ask = async allowFallback => {
+const ask = async (allowFallback, foundAdapter) => {
   current();
   if (!navigator.gpu) throw Error('WebGPU unavailable; fix: enable WebGPU in a secure browser');
-  const adapter = await navigator.gpu.requestAdapter(); current();
-  if (!adapter || (adapter.info.isFallbackAdapter && !allowFallback)) throw Error('hardware adapter required; fix: enable hardware WebGPU or explicitly allow fallback');
+  const adapter = foundAdapter ?? await navigator.gpu.requestAdapter(); current();
+  if (!adapter || (adapter.info.isFallbackAdapter && !allowFallback)) throw Object.assign(Error('hardware adapter required; fix: enable hardware WebGPU or explicitly allow fallback'), { adapter });
   const found = await adapter.requestDevice(); if (stopped) found.destroy(); current(); raw = found; return found;
 };
-let asked = ask(false); asked.catch(() => {});
+let asked = ask(false), compiled = WebAssembly.compileStreaming(fetch(new URL('./fixture.wasm', import.meta.url), { signal: lifetime.signal }));
+asked.catch(() => {}); compiled.catch(() => {});
 const output = () => new Uint8Array(wasm.memory.buffer, wasm.output(pointer), wasm.output_len(pointer));
 // The refusal table is fetched at the first refusal that needs it, once while it is
 // held; a fetch that fails, or a table that is not an object, is fetched at the next.
@@ -88,20 +89,37 @@ const reconcile = BRIDGE && (() => {
   for (const event of world) { const kind = event.kind; if (event.player === 0) { if (kind.name === 'Pressed') saved.add(kind[0]); if (kind.name === 'Released') saved.delete(kind[0]); } if (kind.name === 'Message') { inputCount++; inputBytes += kind[0].payload.length; inputThrough.at = event.at > inputThrough.at ? event.at : inputThrough.at; } }
   for (const name of new Set([...saved, ...levels])) if (saved.has(name) !== levels.has(name)) { put(encode({ at: wasm.next_tick(pointer), player: 0, kind: { name: levels.has(name) ? 'Pressed' : 'Released', 0: name } }, input)); invoke('input'); }
 });
-const stopCallback = () => { if (callback !== undefined) cancelAnimationFrame(callback); callback = undefined; };
+let lastNow, pacedNow = 0, locked;
+const pace = now => {
+  if (typeof tickRate !== 'number') return now;
+  const step = 1000 / tickRate;
+  if (lastNow !== undefined && Math.abs(now - lastNow - step) <= 2 && Math.abs(pacedNow + step - now) <= 2) {
+    pacedNow += step + (locked ? 0 : 0.001); locked = true;
+  } else { pacedNow = now; locked = false; }
+  return lastNow = now, pacedNow;
+};
+const stopCallback = () => { lastNow = undefined; locked = false; if (callback !== undefined) cancelAnimationFrame(callback); callback = undefined; };
 const fail = async error => {
   if (failed || stopped) return; failed = true; stopCallback();
   if (!stopped && pointer && wasm?.panicked(pointer)) error = poisoned();
   error = await describe(error); if (stopped) return; console.error(error); postMessage(record('failure', { error: String(error) }));
 };
 const enqueue = fn => { chain = chain.then(fn).catch(fail); };
-const drain = async () => {
+let fullDrain = true, watching = false;
+const pollReplies = () => {
+  current();
+  const replies = decodeReplies(device.poll());
+  if (replies.some(r => r.body.name === 'DeviceLost')) { recovering = true; return null; }
+  for (const r of replies) if (['Refused', 'Fault'].includes(r.body.name)) throw Error(r.body.reason ?? r.body.refusal.reason);
+  return replies;
+};
+const drain = async (full = fullDrain) => {
+  fullDrain = true;
   while (device.pending()) {
-    current();
-    const replies = decodeReplies(device.poll());
-    if (replies.some(r => r.body.name === 'DeviceLost')) { recovering = true; return false; }
-    for (const r of replies) {
-      if (['Refused', 'Fault'].includes(r.body.name)) throw Error(r.body.reason ?? r.body.refusal.reason);
+    const replies = pollReplies(); if (!replies) return false;
+    if (!full && replies.some(r => r.body.name === 'Committed')) {
+      if (device.pending() && !watching) { watching = true; device.settled().then(() => { watching = false; if (!stopped && !failed && !recovering && device.pending()) try { pollReplies(); } catch (error) { fail(error); } }, () => { watching = false; }); }
+      return true;
     }
     if (device.pending()) await wait(device.settled());
   }
@@ -125,9 +143,7 @@ const tellAway = () => {
   }
   waking = false;
 };
-function usable() {
-  current(); tellAway(); attend();
-}
+const usable = () => { current(); tellAway(); attend(); };
 const advance = n => { invoke('advance', BigInt(n)); ran(n); };
 const turn = () => { const o = output(), v = new DataView(o.buffer, o.byteOffset, o.byteLength); return { draw: o[0] & 1, rest: o[0] & 2, phase: v.getFloat32(1, true), ticks: v.getUint32(5, true) }; };
 async function draw(phase, inspect = true) {
@@ -138,7 +154,7 @@ async function draw(phase, inspect = true) {
   try { submitFrame(++submission, 0, phase); }
   catch (error) { if (/device lost/.test(error.message)) { recovering = true; return; } throw error; }
   const digest = inspect ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', recordedFrame(output(), wasm.output_arena_len(pointer))))].map(b => b.toString(16).padStart(2, '0')).join('') : null;
-  current(); if (!await drain()) return;
+  fullDrain = inspect; current(); if (!await drain()) return;
   current(); repaint = false; losses = 0;
   BRIDGE && publish();
   if (!inspect) return true;
@@ -147,7 +163,7 @@ async function draw(phase, inspect = true) {
 }
 const schedule = () => {
   if ((away || !held || repaint) && !suspended && !failed && !stopped && !recovering && callback === undefined) callback = requestAnimationFrame(now => {
-    callback = undefined; enqueue(() => live(now));
+    callback = undefined; now = pace(now); enqueue(() => live(now));
   });
 };
 async function live(now) {
@@ -164,7 +180,7 @@ async function live(now) {
   else if (BRIDGE) publish();
   if (away || !turned.rest) schedule();
 }
-const wake = () => { invoke('clock', 2); schedule(); };
+const wake = () => { lastNow = undefined; locked = false; invoke('clock', 2); schedule(); };
 const retry = () => { if (++losses >= 5) throw Error('the device was lost five times with no frame shown between; fix: reload the page'); };
 async function arrive(attach, show) {
   for (;;) {
@@ -210,11 +226,11 @@ async function dispatch(data) {
       MARKS && performance.mark('start.start');
       // Only a failed acquisition returns to the recovery queue.
       const request = () => ask(options.allowFallback).catch(error => { error.retry = true; throw error; });
-      const first = asked?.catch(error => options.allowFallback ? ask(true) : Promise.reject(error));
-      asked = null; first?.catch(() => {});
+      const first = asked?.catch(error => options.allowFallback ? ask(true, error.adapter) : Promise.reject(error));
+      const earlyWasm = compiled; asked = compiled = null; first?.catch(() => {});
       let binding, answered;
       try {
-        const module = await wait(WebAssembly.compileStreaming(fetch(new URL('./fixture.wasm', import.meta.url), { signal: lifetime.signal })))
+        const module = await wait(earlyWasm)
           .catch(error => { throw Error(`the game's module did not compile (${error.message}); fix: serve the game's wasm beside its worker, as application/wasm`); });
         MARKS && performance.mark('start.compiled');
         answered = await wait(first ?? ask(options.allowFallback));

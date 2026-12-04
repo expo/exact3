@@ -1343,7 +1343,7 @@ impl Sprites {
             [
                 r.pipeline(base().depth_write(true)),
                 r.pipeline(base().depth_write(false)),
-                r.pipeline(base().blend(CoreBlend::Add).depth_write(false)),
+                r.pipeline(base().blend(CoreBlend::Add).depth_write(false).lazy()),
             ],
             quad,
         ));

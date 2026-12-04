@@ -127,6 +127,7 @@ export async function open(canvas, options = {}) {
     media?.removeEventListener('change', ratioChanged); media = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
     media.addEventListener('change', ratioChanged); resized();
   }; ratioChanged(); EMBED && (mountClose.ready = true);
+  listen(window, 'pagehide', e => { if (!e.persisted) { abort.abort(); worker.postMessage(record('stop', { id: 0 })); } });
   listen(document, 'visibilitychange', () => { if (document.hidden) release(); request('suspend', { value: resting() }).catch(failure); });
   if (document.hidden || workerOptions.hidden) await request('suspend', { value: document.hidden });
   const action = BRIDGE && ((name, down) => {

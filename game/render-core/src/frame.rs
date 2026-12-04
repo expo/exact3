@@ -754,6 +754,10 @@ impl Renderer {
                 let registered = &self.slots[i].registered;
                 let mut pipelines = Vec::new();
                 for batch in &plan.batches {
+                    if !batch.spans.is_empty() {
+                        self.gpu
+                            .ensure_pipeline::<MULTI>(&mut w, i, batch.pipeline, registered);
+                    }
                     if !registered.pipelines[batch.pipeline as usize]
                         .samples
                         .is_empty()
