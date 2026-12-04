@@ -1279,10 +1279,12 @@ pub fn verify(request: &Request) -> Outcome {
         let depth = request.integer("depth").map(|d| d as u32);
         let states = request.integer("states").map(|n| n as u64);
         let merge = request.string("merge").map(String::from);
+        let sim_backend = request.string("sim-backend").map(str::to_owned);
         let op = Op::StartVerify {
             depth,
             states,
             merge,
+            sim_backend,
         };
         let info = ask(client, op, pick!(Answer::Handle, h => h))?;
         let at_once = request.flags.get("handle").copied().unwrap_or(false);

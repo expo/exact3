@@ -56,6 +56,7 @@ mod catalogue;
 mod core_product;
 pub use core_product::{build_core, build_core_seed, build_observed_pair};
 mod images;
+mod native_libraries;
 mod origin;
 mod origin_product;
 pub use origin_product::{build as build_origin_product, build_probe as build_origin_probe};
@@ -422,6 +423,7 @@ fn build_at(
         )
         .map_err(|error| error.to_string())?;
     }
+    let native_libs = native_libraries::prepare(reference, app_dir, &bundle, triple)?;
     let mut sources = vec![root().join("apple/swift/App.swift")];
     let mut launch_marks = false;
     let audit_launch = match action {
@@ -849,6 +851,7 @@ fn build_at(
             dialog_access_fixture,
             nav_pop_acceptance,
             native_callback_acceptance,
+            native_lifecycle: native_libs.requires_lifecycle(),
         };
         has_acceptance = hooks.has_acceptance();
         hooks.emit(&mut registry);
@@ -1307,6 +1310,7 @@ fn build_at(
         args.extend(strings(&["-framework", "Metal"]));
     }
     args.push("-liconv".into());
+    native_libs.append_swiftc_args(&mut args);
     // LLP 1177.013: re-read on a new OS/device; withdraw below 15 ms paired saving,
     // above 5% unexplained first-commit image growth, or on changed byte/memory cost.
     // Other Apple platforms get no argument: the reading is an iPhone's.
@@ -1429,6 +1433,7 @@ fn build_at(
     fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
     world::write_manifest(&bundle, &app_worlds)?;
     if simulator {
+        native_libs.codesign_simulator()?;
         run(
             "/usr/bin/codesign",
             &[

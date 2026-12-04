@@ -16,7 +16,7 @@ const RUNS_ON: Duration = Duration::from_millis(500);
 fn a_client_waiting_on_a_handle_is_answered_before_the_end() {
     let (go, release) = mpsc::channel::<()>();
     let release = Mutex::new(release);
-    let verifier: crate::Verifier = Arc::new(move |_: &Path, _, _, _| {
+    let verifier: crate::Verifier = Arc::new(move |_: &Path, _, _, _, _| {
         let _ = release.lock().unwrap().recv();
         api::OpenVerdict {
             result: serde_json::json!({}),
@@ -33,6 +33,7 @@ fn a_client_waiting_on_a_handle_is_answered_before_the_end() {
         depth: None,
         states: None,
         merge: None,
+        sim_backend: None,
     };
     let Ok(Answer::Handle(handle)) = session.client.call(verify) else {
         panic!("the verify starts");

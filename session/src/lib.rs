@@ -51,8 +51,11 @@ pub use hosts::Hosts;
 /// states, the receipt as a handle's verdict. It
 /// is given nothing of the session's own state, so a walk cannot move its checkpoint.
 /// `exact-session` links the walk; a session started without one refuses `verify` by name.
-pub type Verifier =
-    Arc<dyn Fn(&Path, Option<u32>, Option<u64>, Option<String>) -> api::OpenVerdict + Send + Sync>;
+pub type Verifier = Arc<
+    dyn Fn(&Path, Option<u32>, Option<u64>, Option<String>, Option<String>) -> api::OpenVerdict
+        + Send
+        + Sync,
+>;
 
 /// A carrier bound to one app; `Hosts::carrier` uses the shared host launch type.
 pub type Launch = Box<dyn Fn(&Path) -> Result<Box<dyn exact_session_host::Host>, String> + Send>;
@@ -1004,6 +1007,7 @@ fn serve<E: Carries + Resolved + Provenance>(
                     depth,
                     states,
                     merge,
+                    sim_backend,
                 }),
                 tell,
             )) => {
@@ -1014,6 +1018,7 @@ fn serve<E: Carries + Resolved + Provenance>(
                     depth,
                     states,
                     merge,
+                    sim_backend,
                 };
                 let result = handles.verify(verifier.as_ref(), verify, hosts.owner());
                 let _ = tell.send(reply(

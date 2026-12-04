@@ -84,6 +84,8 @@ pub enum Op {
         states: Option<u64>,
         #[serde(default)]
         merge: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sim_backend: Option<String>,
     },
     Url,
     Turns(u64),

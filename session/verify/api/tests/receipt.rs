@@ -76,6 +76,208 @@ fn a_receipt_with_a_false_claim_is_not_verified() {
     assert!(r.to_string().contains("controls: false, tested ("));
 }
 
+fn all_exhaustive_claims() -> Vec<Claim> {
+    Fact::ALL
+        .into_iter()
+        .map(|fact| {
+            Claim::held(fact, Evidence::of(walked(0, Merge::Path)), "checked".into(), vec![])
+        })
+        .collect()
+}
+
+fn base_provenance() -> Provenance {
+    Provenance {
+        ui_engine: UiEngineKind::Core { version: "1".into() },
+        rust_verified_on: RustArtifactKind::NativeAudited,
+        rust_shipped_targets: vec![RustTarget::Native],
+        js_verified_on: JsEngineKind::ShippedNative {
+            name: "shipped-native".into(),
+            deterministic_envelope: true,
+        },
+        js_shipped_targets: vec![JsTarget::NativeShipped],
+        storage_model: StorageModelKind::DurabilityHonestDouble,
+        geometry_oracle: GeometryOracle::InterimMonospace,
+        actors: vec![ActorProvenance {
+            name: "notes".into(),
+            tier: EffectTier::DeterministicActor,
+            language: ActorLanguage::Rust,
+            qualified_determinism: true,
+            assumed_protocols: vec![],
+        }],
+        external_sim: None,
+        sampled_parity_held: false,
+        all_paths_replayed_on_targets: false,
+    }
+}
+
+#[test]
+fn matched_qualified_provenance_preserves_exhaustive_and_complete() {
+    let r = Receipt::with_provenance(
+        "notes".into(),
+        vec!["hostless".into()],
+        all_exhaustive_claims(),
+        vec![],
+        base_provenance(),
+    )
+    .unwrap();
+    assert_eq!(r.execution(), ExecutionOutcome::ZeroDefects);
+    assert_eq!(r.coverage(), CoverageOutcome::Complete);
+    assert!(r.exit_ok());
+    assert!(r.verdict().starts_with("verified (hostless):"));
+    assert!(r.incomplete_reasons().is_empty());
+    assert!(matches!(
+        r.claim(Fact::NoRuntimeError).outcome(),
+        Outcome::Held { evidence: Evidence::Exhaustive(_) }
+    ));
+}
+
+#[test]
+fn seeded_exact_js_with_sampled_parity_cannot_claim_exhaustive_or_complete_for_shipped_js() {
+    for target in [JsTarget::NativeShipped, JsTarget::WebBrowser] {
+        let mut prov = base_provenance();
+        prov.js_verified_on = JsEngineKind::ExactJsSim { ledger_digest: "abc".into() };
+        prov.js_shipped_targets = vec![target];
+        prov.sampled_parity_held = true;
+        let r = Receipt::with_provenance(
+            "app".into(),
+            vec!["hostless".into()],
+            all_exhaustive_claims(),
+            vec![],
+            prov,
+        )
+        .unwrap();
+        assert_eq!(r.coverage(), CoverageOutcome::Incomplete);
+        assert!(!r.exit_ok());
+        assert!(r.verdict().starts_with("incomplete (hostless):"));
+        assert!(!r.verdict().contains("verified"));
+        assert!(matches!(
+            r.claim(Fact::NoRuntimeError).outcome(),
+            Outcome::Held { evidence: Evidence::Tested(_) }
+        ));
+    }
+}
+
+#[test]
+fn seeded_wasmi_stand_in_cannot_claim_exhaustive_or_complete_for_native_rust() {
+    let mut prov = base_provenance();
+    prov.rust_verified_on = RustArtifactKind::WasmiStandIn;
+    prov.rust_shipped_targets = vec![RustTarget::Native];
+    prov.sampled_parity_held = true;
+    let r = Receipt::with_provenance(
+        "caltrain".into(),
+        vec!["hostless".into()],
+        all_exhaustive_claims(),
+        vec![],
+        prov,
+    )
+    .unwrap();
+    assert_eq!(r.coverage(), CoverageOutcome::Incomplete);
+    assert!(!r.exit_ok());
+    assert!(r.incomplete_reasons().iter().any(|s| s.contains("wasmi stand-in")));
+    assert!(matches!(
+        r.claim(Fact::Controls).outcome(),
+        Outcome::Held { evidence: Evidence::Tested(_) }
+    ));
+}
+
+#[test]
+fn seeded_unqualified_memory_or_missing_js_envelope_forces_incomplete_and_tested() {
+    let mut no_env = base_provenance();
+    no_env.js_verified_on = JsEngineKind::ShippedNative {
+        name: "shipped-native".into(),
+        deterministic_envelope: false,
+    };
+    let r1 =
+        Receipt::with_provenance("app".into(), vec![], all_exhaustive_claims(), vec![], no_env)
+            .unwrap();
+    assert_eq!(r1.coverage(), CoverageOutcome::Incomplete);
+    assert!(!r1.exit_ok());
+    assert!(matches!(
+        r1.claim(Fact::NoRuntimeError).outcome(),
+        Outcome::Held { evidence: Evidence::Tested(_) }
+    ));
+
+    let mut bad_store = base_provenance();
+    bad_store.storage_model = StorageModelKind::UnqualifiedMemory;
+    bad_store.all_paths_replayed_on_targets = true;
+    let r2 =
+        Receipt::with_provenance("app".into(), vec![], all_exhaustive_claims(), vec![], bad_store)
+            .unwrap();
+    assert_eq!(r2.coverage(), CoverageOutcome::Incomplete);
+    assert!(!r2.exit_ok());
+    assert!(r2.incomplete_reasons().iter().any(|s| s.contains("Durability")));
+    assert!(matches!(
+        r2.claim(Fact::NoRuntimeError).outcome(),
+        Outcome::Held { evidence: Evidence::Tested(_) }
+    ));
+}
+
+#[test]
+fn seeded_unfrozen_or_unnamed_external_sim_forces_incomplete_and_tested() {
+    let mut frozen = base_provenance();
+    frozen.external_sim = Some(ExternalSimProvenance {
+        name: "fixture-sim".into(),
+        version: "1.0.0".into(),
+        capabilities: vec!["sync-v1".into()],
+        frozen_clock: true,
+        assumed_protocols: vec!["http-wire-v1".into()],
+    });
+    let ok = Receipt::with_provenance(
+        "app".into(),
+        vec!["hostless".into()],
+        all_exhaustive_claims(),
+        vec![],
+        frozen,
+    )
+    .unwrap();
+    assert_eq!(ok.coverage(), CoverageOutcome::Complete);
+    assert!(ok.exit_ok());
+
+    let mut unfrozen = base_provenance();
+    unfrozen.external_sim = Some(ExternalSimProvenance {
+        name: "fixture-sim".into(),
+        version: "1.0.0".into(),
+        capabilities: vec![],
+        frozen_clock: false,
+        assumed_protocols: vec![],
+    });
+    let r1 = Receipt::with_provenance(
+        "app".into(),
+        vec!["hostless".into()],
+        all_exhaustive_claims(),
+        vec![],
+        unfrozen,
+    )
+    .unwrap();
+    assert_eq!(r1.coverage(), CoverageOutcome::Incomplete);
+    assert!(!r1.exit_ok());
+    assert!(r1.incomplete_reasons().iter().any(|s| s.contains("frozen virtual clock")));
+    assert!(matches!(
+        r1.claim(Fact::NoRuntimeError).outcome(),
+        Outcome::Held { evidence: Evidence::Tested(_) }
+    ));
+
+    let mut unnamed = base_provenance();
+    unnamed.external_sim = Some(ExternalSimProvenance {
+        name: "   ".into(),
+        version: "1.0.0".into(),
+        capabilities: vec![],
+        frozen_clock: true,
+        assumed_protocols: vec![],
+    });
+    let r2 = Receipt::with_provenance(
+        "app".into(),
+        vec!["hostless".into()],
+        all_exhaustive_claims(),
+        vec![],
+        unnamed,
+    )
+    .unwrap();
+    assert_eq!(r2.coverage(), CoverageOutcome::Incomplete);
+    assert!(!r2.exit_ok());
+    assert!(r2.incomplete_reasons().iter().any(|s| s.contains("missing a name")));
+}
+
 #[test]
 fn seeded_all_four_execution_coverage_combinations_are_honest() {
     let ev = Evidence::of(walked(0, Merge::Path));

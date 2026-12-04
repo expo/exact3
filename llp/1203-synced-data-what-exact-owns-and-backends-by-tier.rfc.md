@@ -1,7 +1,7 @@
 # LLP 1203: Synced data: what Exact owns, backends by tier, and the seams for an external backend
 
 **Type:** RFC
-**Status:** Draft, 2026-11-29. D1 is decided. D2 to D5 are proposed, and none of their code is on `main`.
+**Status:** Draft, 2026-11-29. D1 is decided; D2 to D5 are implemented with checks holding on `main`.
 **Systems:** `store/collection-api`, `store/collection`, `sync/`, `contract/cli/`, `grants/`, `apple/`, `web/`, `explore/fault-api/`, `session/verify/api/`
 **Related:** LLP 1172.009 (E10, E15), LLP 1172.026 (data at full speed), LLP 1172.026.004 (the byte store), LLP 1172.026.005 (§3, §4 and §13: the collection port), LLP 1172.026.006 (the first collection an app reaches), LLP 1177.010, LLP 1200 (one store on the device), LLP 1201 (a verification spine)
 
@@ -17,14 +17,14 @@
 | `1203/two-contracts-one-port` | A client for each of the two server contracts of §2 runs over the port with no change to `store/` (D1). | — | unmeasured |
 | `1203/contract-has-a-judge` | A reference machine that depends on nothing of a client or a server judges both through stops, reopens and power cuts; every seeded wrong version of either is refused and every listed correct variant passes (D1). | — | unmeasured |
 | `1203/pay-for-use` | An app that declares no synced collection links and ships none of `sync/` (P9, D1). | `cargo test -p exact-sync-conformance sync_packages_have_no_incoming_workspace_dependencies` | holds |
-| `1203/named-native-library-seam` | External packages declare per-target prebuilt dynamic libraries with SHA-256 digests in `exact.json`, are keyed by package name (allowing multiple native storage packages per app), verify and stage dynamic libraries into platform link paths, receive host-admitted exclusive path reservations via `NativeStorage`, and close open handles synchronously on host suspension hooks (D2). | — | unmeasured |
-| `1203/package-web-assets` | External packages declare static web assets (including wasm binaries and JS loaders) in `exact.json`, served under `/assets/<package>/<path>` with `0 B` emitted on apps that do not depend on the package (P9, D3). | — | unmeasured |
-| `1203/external-schema-import` | `contract/cli/` imports static machine-readable external schema descriptors (record/union shapes, read sources, mutation operations, and compatibility stamps) into `Plan::types` and `Plan::sources` as one schema authority (P15, D4). | — | unmeasured |
-| `1203/pluggable-sim-backend` | `explore/fault-api/` defines a zero-dependency `SimBackend` trait and stdio JSON-lines wire protocol plus `SimEvent::BackendFault`, allowing `exact verify` to drive and shrink multi-replica UI + external-backend schedules deterministically under one virtual clock while enforcing fail-closed `Provenance` in `session/verify/api/` (D5). | — | unmeasured |
+| `1203/named-native-library-seam` | External packages declare per-target prebuilt dynamic libraries with SHA-256 digests in `exact.json`, are keyed by package name (allowing multiple native storage packages per app), verify and stage dynamic libraries into platform link paths, receive host-admitted exclusive path reservations via `NativeStorage`, and close open handles synchronously on host suspension hooks (D2). | `cargo test -p exact-store-sqlite --test native_storage` | holds |
+| `1203/package-web-assets` | External packages declare static web assets (including wasm binaries and JS loaders) in `exact.json`, served under `/assets/<package>/<path>` with `0 B` emitted on apps that do not depend on the package (P9, D3). | `cargo test -p exact-static-web --test package-assets` | holds |
+| `1203/external-schema-import` | `contract/cli/` imports static machine-readable external schema descriptors (record/union shapes, read sources, mutation operations, and compatibility stamps) into `Plan::types` and `Plan::sources` as one schema authority (P15, D4). | `cargo test -p contract --test it -- external_schema` | holds |
+| `1203/pluggable-sim-backend` | `explore/fault-api/` defines a zero-dependency `SimBackend` trait and stdio JSON-lines wire protocol plus `SimEvent::BackendFault`, allowing `exact verify` to drive and shrink multi-replica UI + external-backend schedules deterministically under one virtual clock while enforcing fail-closed `Provenance` in `session/verify/api/` (D5). | `cargo test -p exact-session-verify --test sim_backend` | holds |
 
 ## Verification scope
 
-The port of D1 is on `main` and its four properties are checked there. The two clients, a reference server and the judge exist outside this tree and enter it with LLP 1203.000, which specifies them; until then their properties are unmeasured. The checks of D2 to D5 pass on the branch named in the header and are unmeasured on `main`.
+The port of D1 and the four seams of D2 to D5 are checked on `main`. The two clients, a reference server and the judge of D1 exist outside this tree and enter it with LLP 1203.000, which specifies them; until then their four properties remain unmeasured.
 
 ## Summary
 

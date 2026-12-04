@@ -196,6 +196,24 @@ pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
                 .ok_or_else(|| format!("the Contract test found no control {target:?}"))?;
             Event::Press { node }
         }
+        Step::Type {
+            target,
+            text,
+            append,
+            ..
+        } => {
+            let node = find(client, target)?
+                .ok_or_else(|| format!("the Contract test found no field {target:?}"))?;
+            let value = if *append {
+                match call(client, Op::Sync(Question::Text { node }))? {
+                    Answer::Answered(Answered::Texts(parts)) => format!("{}{text}", parts.join("")),
+                    _ => return Err(format!("could not read field text for {target:?}")),
+                }
+            } else {
+                text.clone()
+            };
+            Event::Text { node, text: value }
+        }
         Step::Back { .. } => Event::Back,
         Step::Clock { arg, .. } if arg == "settle" => return settle(client),
         Step::Clock { arg, .. } => {

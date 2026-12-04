@@ -22,9 +22,10 @@ pub fn served(
     depth: Option<u32>,
     states: Option<u64>,
     merge: Option<String>,
+    sim_backend: Option<String>,
 ) -> OpenVerdict {
     if cfg!(panic = "abort") && std::env::var_os(crate::child::JOURNAL).is_none() {
-        return match crate::child::served(app, depth, states, merge) {
+        return match crate::child::served(app, depth, states, merge, sim_backend) {
             Ok(verdict) => verdict,
             Err(why) => receipt(Err(Refusal::Failed(why))),
         };
@@ -45,6 +46,7 @@ pub fn served(
         depth: depth.unwrap_or(DEPTH),
         budget: states.unwrap_or(BUDGET),
         merge,
+        sim_backend,
         strict_lowering,
         seed: seeded(),
         ..Options::default()
@@ -124,7 +126,7 @@ pub fn receipt(made: Result<crate::api::Receipt, Refusal>) -> OpenVerdict {
         })
         .collect();
     if !receipt.exit_ok() && receipt.coverage() == crate::api::CoverageOutcome::Incomplete {
-        let open: Vec<String> = ["claims", "properties"]
+        let mut open: Vec<String> = ["claims", "properties"]
             .into_iter()
             .flat_map(all_claims)
             .filter(|c| c["verdict"] == "unknown")
@@ -134,6 +136,7 @@ pub fn receipt(made: Result<crate::api::Receipt, Refusal>) -> OpenVerdict {
                 format!("{fact}: {ob}")
             })
             .collect();
+        open.extend(receipt.incomplete_reasons().iter().cloned());
         findings.push(
             explained(
                 ids::VERIFY_INCOMPLETE,

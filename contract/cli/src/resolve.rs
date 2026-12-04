@@ -192,16 +192,23 @@ pub(crate) fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// A `.contract` file, or a package's module declaration, its `exact.json`
-/// (LLP 1133.001 D1): an app's own files are Contract only.
+/// A `.contract` file, a `.exact.json` external schema descriptor (LLP 1203
+/// D4), or a package's module declaration, its `exact.json` (LLP 1133.001 D1).
 fn contract_file(spec: &str, key: &Path, in_package: bool) -> Result<(), Refusal> {
+    let schema = key
+        .file_name()
+        .and_then(|f| f.to_str())
+        .is_some_and(|name| name.ends_with(".exact.json"));
     let declaration = in_package && key.file_name().is_some_and(|f| f == "exact.json");
-    if declaration || key.extension().and_then(|extension| extension.to_str()) == Some("contract") {
+    if schema
+        || declaration
+        || key.extension().and_then(|extension| extension.to_str()) == Some("contract")
+    {
         Ok(())
     } else {
         Err((
             "contract-use-path",
-            format!("`{spec}` resolves to a file that is not `.contract`"),
+            format!("`{spec}` resolves to a file that is not `.contract` or `.exact.json`"),
         ))
     }
 }

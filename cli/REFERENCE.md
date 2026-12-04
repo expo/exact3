@@ -3474,7 +3474,7 @@ Its result, when it passes:
 ```text
 exact verify: Check hostless app facts and print a receipt.
 
-Usage: exact verify [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
+Usage: exact verify [--depth <integer>] [--states <integer>] [--merge <string>] [--sim-backend <string>] [--handle]
 
 Bounded walk checks errors, controls, reachability, URLs, and reply order.
 Exhaustive walks merge and cut no paths. Authored tests in app.test.contract
@@ -3487,6 +3487,7 @@ Arguments:
   --depth <integer>  optional. Inputs after an open, at most (default 6).
   --states <integer>  optional. States visited, at most (default 400).
   --merge <string>  optional. State merge: key (default), exact-state, or path.
+  --sim-backend <string>  optional. External simulator command over stdio JSON lines.
 Flags:
   --handle  Return the walk's handle immediately; take its receipt with exact wait.
 Global flags: --json, --strict, --help.
@@ -3690,11 +3691,20 @@ Its result, when it passes:
     "handle": {
       "type": "object"
     },
+    "incomplete_reasons": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "properties": {
       "items": {
         "$ref": "#/$defs/property"
       },
       "type": "array"
+    },
+    "provenance": {
+      "type": "object"
     },
     "scope": {
       "enum": [

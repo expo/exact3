@@ -32,6 +32,16 @@ ceiling = 1534
 grow = []
 
 [[piece]]
+path = "explore/fault-api"
+check = "cargo test -p exact-explore-fault-api"
+seeded = "cargo test -p exact-explore-fault-api seeded_"
+interface = "explore/fault-api/src/lib.rs"
+ceiling = 450
+grow = [
+  [429, "Add BackendFaultKind, SimBackend trait, stdio JSON-lines wire protocol, and ProcessSimBackend (LLP 1203 D5)."],
+]
+
+[[piece]]
 path = "explore-runner"
 check = "cargo test -p exact-explore-runner"
 seeded = "cargo test -p exact-explore-runner --test conformance catalogue_rows_reproduce_under_their_named_host_and_are_single_deletion_minimal"
@@ -919,6 +929,8 @@ grow = [
   [3, "Forward captured clock replay through the verifier's interim adapter."],
   [1, "Forward the journal admission through the verifier's seed engine."],
   [7, "Count spent failures and compare replies independently of commit acceptance."],
+  [377, "Add symmetric Rust, JS, storage, and geometry Provenance and universal min(walk, transfer) fail-closed receipt checks (LLP 1201 D5)."],
+  [23, "Add ExternalSimProvenance with fail-closed frozen virtual clock enforcement (LLP 1203 D5)."],
 ]
 
 [[piece]]
@@ -1810,7 +1822,9 @@ check = "cargo test -p exact-store-conformance --test answers reference_named_an
 seeded = "cargo test -p exact-store-conformance seeded_"
 interface = "store/api/src/lib.rs"
 ceiling = 200
-grow = []
+grow = [
+  [115, "Track live, durable, pending relaxed batches, crash prefix recovery, and indeterminate host failure poisoning (LLP 1201 D3)."],
+]
 
 [[piece]]
 path = "store/sqlite"

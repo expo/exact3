@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-grants = { path = "../../grants" }
 exact-store-api = { path = "../api" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

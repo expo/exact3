@@ -58,6 +58,7 @@ pub(super) struct SwiftHooks {
     pub dialog_access_fixture: bool,
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
+    pub native_lifecycle: bool,
 }
 
 /// The Swift function a host calls to create its session. A session keeps its turn
@@ -571,6 +572,26 @@ impl SwiftHooks {
             }
         }
         out.push_str("}\n");
+        out.push_str("extension SceneDelegate {\n");
+        if self.native_lifecycle {
+            out.push_str(
+                "  func handleNativeLifecycleConnect(isActivePrewarm: @autoclosure () -> Bool) {\n",
+            );
+            out.push_str("    if isActivePrewarm() { return }\n");
+            out.push_str("    nativeLifecycleOnConnect()\n");
+            out.push_str("  }\n");
+            out.push_str("  func sceneDidEnterBackground(_ scene: UIScene) {\n");
+            out.push_str("    ProcessInfo.processInfo.performExpiringActivity(withReason: \"exact.native.suspend\") { expired in\n");
+            out.push_str("      if !expired { nativeLifecycleOnSuspend() }\n");
+            out.push_str("    }\n");
+            out.push_str("  }\n");
+            out.push_str("  func sceneWillEnterForeground(_ scene: UIScene) {\n");
+            out.push_str("    nativeLifecycleOnResume()\n");
+            out.push_str("  }\n");
+        } else {
+            out.push_str("  @inline(__always) func handleNativeLifecycleConnect(isActivePrewarm: @autoclosure () -> Bool) {}\n");
+        }
+        out.push_str("}\n");
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");
             if self.scene_admission_acceptance || self.canvas_acceptance {
@@ -870,6 +891,34 @@ mod tests {
             list_acceptance: true,
             ..default()
         }));
+    }
+
+    #[test]
+    fn native_lifecycle_is_zero_cost_when_unselected() {
+        let mut out = String::new();
+        SwiftHooks::default().emit_host_hooks(&mut out);
+        assert!(out.contains(
+            "@inline(__always) func handleNativeLifecycleConnect(isActivePrewarm: @autoclosure () -> Bool) {}"
+        ));
+        assert!(!out.contains("sceneDidEnterBackground"));
+        assert!(!out.contains("sceneWillEnterForeground"));
+        assert!(!out.contains("performExpiringActivity"));
+    }
+
+    #[test]
+    fn native_lifecycle_emits_prewarm_and_suspension_hooks_when_selected() {
+        let mut out = String::new();
+        SwiftHooks {
+            native_lifecycle: true,
+            ..SwiftHooks::default()
+        }
+        .emit_host_hooks(&mut out);
+        assert!(out.contains("if isActivePrewarm() { return }"));
+        assert!(out.contains("sceneDidEnterBackground"));
+        assert!(out.contains("performExpiringActivity"));
+        assert!(out.contains("nativeLifecycleOnSuspend()"));
+        assert!(out.contains("sceneWillEnterForeground"));
+        assert!(out.contains("nativeLifecycleOnResume()"));
     }
 
     #[test]

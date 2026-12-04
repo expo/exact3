@@ -24,6 +24,7 @@ exact-engine-api = { path = "../../engine/api" }
 exact-engine-calls = { path = "../../engine/calls" }
 exact-engine-carrier = { path = "../../engine/carrier" }
 exact-engine-interim = { path = "../../engine/interim" }
+exact-explore-fault-api = { path = "../../explore/fault-api" }
 exact-kernel = { path = "../../kernel" }
 exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }

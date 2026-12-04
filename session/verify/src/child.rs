@@ -98,6 +98,7 @@ pub fn served(
     depth: Option<u32>,
     states: Option<u64>,
     merge: Option<String>,
+    sim_backend: Option<String>,
 ) -> Result<OpenVerdict, String> {
     let exe = std::env::current_exe().map_err(|e| format!("this process's binary: {e}"))?;
     let dir = crate::replay::Dir(crate::replay::fresh()?);
@@ -122,7 +123,7 @@ pub fn served(
         let stdout = child.stdout.take().ok_or("the child's output")?;
         let _ = BufReader::new(stdout).read_line(&mut ready);
         let answered = match ready.trim() {
-            "ready" => walked(&session, depth, states, merge.clone()),
+            "ready" => walked(&session, depth, states, merge.clone(), sim_backend.clone()),
             other => Err(format!("the child session said `{other}`")),
         };
         if let Ok(verdict) = answered {
@@ -147,9 +148,10 @@ fn walked(
     depth: Option<u32>,
     states: Option<u64>,
     merge: Option<String>,
+    sim_backend: Option<String>,
 ) -> Result<OpenVerdict, String> {
     let client = Client::connect(session).map_err(|e| e.to_string())?;
-    let handle = match client.call(Op::StartVerify { depth, states, merge }) {
+    let handle = match client.call(Op::StartVerify { depth, states, merge, sim_backend }) {
         Ok(Answer::Handle(h)) => h.handle,
         other => return Err(format!("the child answered the walk with {other:?}")),
     };

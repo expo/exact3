@@ -137,6 +137,8 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
             reach(plan, TypesId(i as u32), &mut named)?;
         }
     }
+    let mut app_sources = Vec::new();
+    let mut seen_methods = BTreeMap::new();
     for row in &plan.sources {
         let name = plan.str(row.name);
         if exact_plan::runner_owned_source(name)
@@ -149,12 +151,30 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
         for param in row.params.iter() {
             reach(plan, plan.source_params[param.0 as usize].ty, &mut named)?;
         }
+        let method = field_name(name);
+        if let Some(previous) = seen_methods.insert(method.clone(), name) {
+            if previous != name {
+                return Err(format!(
+                    "sources `{previous}` and `{name}` both become Rust `{method}`"
+                ));
+            }
+            continue;
+        }
+        app_sources.push((name, method, row));
     }
     if let Some(ty) = named.get("ContractValue") {
         let name = plan.str(plan.types[ty.0 as usize].name);
         return Err(format!(
             "shape `{name}` takes the name of the generated trait `ContractValue`; rename the shape"
         ));
+    }
+    if !app_sources.is_empty() {
+        if let Some(ty) = named.get("Sources") {
+            let name = plan.str(plan.types[ty.0 as usize].name);
+            return Err(format!(
+                "shape `{name}` takes the name of the generated trait `Sources`; rename the shape"
+            ));
+        }
     }
     let ty = |i: TypesId| -> Result<String, String> { rust_type(plan, i) };
     // A shape may be named `Option`, `String`, `From` or `f64`, and its
@@ -275,7 +295,86 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
         )
         .unwrap();
     }
+    if !app_sources.is_empty() {
+        emit_sources(plan, &app_sources, &mut out)?;
+    }
     Ok(out)
+}
+
+fn emit_sources(
+    plan: &Plan,
+    app_sources: &[(&str, String, &exact_plan::SourcesRow)],
+    out: &mut String,
+) -> Result<(), String> {
+    out.push_str(
+        "\n/// Typed Contract data-source seam (LLP 1201 D1).\n\
+         pub trait Sources {\n",
+    );
+    for (name, method, row) in app_sources {
+        write!(
+            out,
+            "    /// Contract source `{name}`.\n    fn {method}(&mut self"
+        )
+        .unwrap();
+        for (index, param) in row.params.iter().enumerate() {
+            let param_ty = rust_type(plan, plan.source_params[param.0 as usize].ty)?;
+            write!(out, ", arg{index}: {param_ty}").unwrap();
+        }
+        let ret_ty = rust_type(plan, row.ty)?;
+        writeln!(
+            out,
+            ") -> ::core::result::Result<{ret_ty}, ::exact_runner::DataError>;"
+        )
+        .unwrap();
+    }
+    out.push_str(
+        "}\n\n\
+         /// Dispatches `DataSource::query` onto a typed [`Sources`] implementation (LLP 1201 D1).\n\
+         pub fn dispatch_source<S: Sources + ?::core::marker::Sized>(\n    \
+             sources: &mut S,\n    \
+             source: &::core::primitive::str,\n    \
+             args: &[::exact_runner::Value],\n\
+         ) -> ::core::result::Result<::exact_runner::Value, ::exact_runner::DataError> {\n    \
+             match source {\n",
+    );
+    for (name, method, row) in app_sources {
+        let count = row.params.len as usize;
+        writeln!(out, "        {name:?} => {{").unwrap();
+        writeln!(
+            out,
+            "            if args.len() != {count} {{\n                \
+                 return ::core::result::Result::Err(::exact_runner::DataError::BadArguments(\n                    \
+                     ::std::format!(\"source `{name}` expects {count} arguments, got {{}}\", args.len()),\n                \
+                 ));\n            \
+             }}"
+        )
+        .unwrap();
+        for index in 0..count {
+            writeln!(
+                out,
+                "            let arg{index} = ContractValue::from_value(&args[{index}]).ok_or_else(|| {{\n                \
+                     ::exact_runner::DataError::BadArguments(::std::string::ToString::to_string(\"source `{name}` argument {index}\"))\n            \
+                 }})?;"
+            )
+            .unwrap();
+        }
+        write!(out, "            sources.{method}(").unwrap();
+        for index in 0..count {
+            if index != 0 {
+                out.push_str(", ");
+            }
+            write!(out, "arg{index}").unwrap();
+        }
+        out.push_str(").map(|value| ContractValue::to_value(&value))\n        }\n");
+    }
+    out.push_str(
+        "        other => ::core::result::Result::Err(::exact_runner::DataError::UnknownSource(\n            \
+             ::std::string::ToString::to_string(other),\n        \
+         )),\n    \
+         }\n\
+         }\n",
+    );
+    Ok(())
 }
 
 /// Every record `ty` holds, by its Rust name.

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+pub mod canonical;
 pub mod codec;
 pub mod demand;
 mod directory;
@@ -249,6 +250,19 @@ impl CoreSession {
     }
     pub fn reader(&self) -> ReaderProjection {
         self.scene.reader.clone()
+    }
+    /// Closed exhaustive canonical state projection (LLP 1201 D3, S3).
+    /// Returns `None` in release builds so shipped binaries pay `0 B` (P9).
+    #[inline]
+    pub fn canonical_state(&self) -> Option<canonical::CanonicalCoreState> {
+        #[cfg(debug_assertions)]
+        {
+            Some(canonical::project(self))
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            None
+        }
     }
     /// The border paint and scroll bounds the reader's record of a node carries, where it
     /// has either.

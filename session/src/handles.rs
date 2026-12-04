@@ -21,6 +21,7 @@ pub(crate) struct Verify<'a> {
     pub depth: Option<u32>,
     pub states: Option<u64>,
     pub merge: Option<String>,
+    pub sim_backend: Option<String>,
 }
 struct Work {
     info: WorkHandle,
@@ -173,6 +174,7 @@ impl Handles {
             depth,
             states,
             merge,
+            sim_backend,
         }: Verify,
         calls: Sender<Msg>,
     ) -> Result<WorkHandle, Refused> {
@@ -207,7 +209,7 @@ impl Handles {
         self.work.insert(handle.clone(), work);
         let app = app.to_path_buf();
         let worker = std::thread::spawn(move || {
-            let done = verifier(&app, depth, states, merge);
+            let done = verifier(&app, depth, states, merge, sim_backend);
             let _ = calls.send(Msg::Verified(handle, done, Instant::now()));
         });
         self.workers.push(worker);

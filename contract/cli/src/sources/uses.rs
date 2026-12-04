@@ -760,14 +760,12 @@ impl Loader<'_> {
         to: usize,
         u: &contract_syntax::UseDecl,
     ) -> bool {
-        [from, to].iter().all(|&i| {
-            self.sources.paths[i]
-                .file_name()
-                .is_some_and(|f| f == "exact.json")
-        }) && u
-            .names
+        [from, to]
             .iter()
-            .all(|n| self.units[to].file.shapes.iter().any(|s| s.name == n.name))
+            .all(|&i| crate::declaration::is_declaration_path(&self.sources.paths[i]))
+            && u.names
+                .iter()
+                .all(|n| self.units[to].file.shapes.iter().any(|s| s.name == n.name))
     }
 }
 

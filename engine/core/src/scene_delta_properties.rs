@@ -116,7 +116,7 @@ impl Properties {
             })
         })
     }
-    pub(super) fn encode(&self, bytes: &mut Vec<u8>) {
+    pub(crate) fn encode(&self, bytes: &mut Vec<u8>) {
         if let Some(record) = &self.0 {
             record.read(|f| {
                 let parts = f.parts();

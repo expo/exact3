@@ -202,3 +202,57 @@ fn both_rust_printers_use_camel_case_for_scoped_shape_names() {
         "{error}"
     );
 }
+
+#[test]
+fn typed_sources_trait_and_dispatch_are_generated_from_plan_signatures() {
+    let rust = contract::rust(&contract::compile(CONTRACT).unwrap(), &Default::default()).unwrap();
+    assert!(rust.contains("pub trait Sources {"), "{rust}");
+    assert!(
+        rust.contains("fn feed(&mut self) -> ::core::result::Result<::std::vec::Vec<Post>, ::exact_runner::DataError>;"),
+        "{rust}"
+    );
+    assert!(
+        rust.contains("pub fn dispatch_source<S: Sources + ?::core::marker::Sized>("),
+        "{rust}"
+    );
+    assert!(rust.contains("\"feed\" => {"), "{rust}");
+    assert!(rust.contains("DataError::UnknownSource("), "{rust}");
+
+    // Real apps: Caltrain (multi-arg record/number sources) and web-fixture (TS source parity).
+    let caltrain =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/caltrain/app.contract");
+    let (caltrain_plan, call_records) = contract::compile_path_for_rust(&caltrain).unwrap();
+    let caltrain_rust = contract::rust(&caltrain_plan, &call_records).unwrap();
+    assert!(
+        caltrain_rust.contains("fn stations(&mut self, arg0: Location) -> ::core::result::Result<::std::vec::Vec<Station>, ::exact_runner::DataError>;"),
+        "{caltrain_rust}"
+    );
+    assert!(
+        caltrain_rust.contains("fn nearest(&mut self, arg0: Location, arg1: ::core::primitive::f64) -> ::core::result::Result<::std::vec::Vec<Station>, ::exact_runner::DataError>;"),
+        "{caltrain_rust}"
+    );
+
+    let web_fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/web-fixture/data/app.contract");
+    let (wf_plan, wf_calls) = contract::compile_path_for_rust(&web_fixture).unwrap();
+    let wf_rust = contract::rust(&wf_plan, &wf_calls).unwrap();
+    let wf_ts = contract::typescript(&wf_plan).unwrap();
+    assert!(
+        wf_rust.contains("fn count_letters(&mut self, arg0: ::std::string::String) -> ::core::result::Result<::core::primitive::f64, ::exact_runner::DataError>;"),
+        "{wf_rust}"
+    );
+    assert!(wf_ts.contains("\"countLetters\":"), "{wf_ts}");
+}
+
+#[test]
+fn seeded_colliding_source_names_or_reserved_sources_shape_are_refused() {
+    let colliding = "component App\n  resource a = foo-bar() as shape number\n  resource b = foo_bar() as shape number\n  view\n    text `${a}${b}`\n";
+    let err =
+        contract::rust(&contract::compile(colliding).unwrap(), &Default::default()).unwrap_err();
+    assert!(err.contains("foo-bar") && err.contains("foo_bar"), "{err}");
+
+    let reserved = "shape Sources\n  x: number\ncomponent App\n  resource s = load() as shape Sources\n  view\n    text `${s.x}`\n";
+    let err =
+        contract::rust(&contract::compile(reserved).unwrap(), &Default::default()).unwrap_err();
+    assert!(err.contains("Sources") && err.contains("rename"), "{err}");
+}

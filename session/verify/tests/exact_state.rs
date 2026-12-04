@@ -504,13 +504,13 @@ fn seeded_wide_color_and_nested_list_state_distinguished() {
 #[test]
 fn served_cli_merge_exact_state_earns_exhaustive_and_rejects_unknown_mode() {
     let hello = tree().join("apps/hello");
-    let v = exact_session_verify::served(&hello, None, None, Some("exact-state".into()));
+    let v = exact_session_verify::served(&hello, None, None, Some("exact-state".into()), None);
     assert!(v.findings.is_empty(), "hello exact-state should pass: {:?}", v.findings);
     let claims = v.result["claims"].as_array().expect("claims array");
     let controls = claims.iter().find(|c| c["fact"] == "controls").expect("controls claim");
     assert_eq!(controls["evidence"]["kind"], "exhaustive", "{controls}");
     assert_eq!(controls["evidence"]["walk"]["merge"], "exact-state", "{controls}");
 
-    let bad = exact_session_verify::served(&hello, None, None, Some("bogus".into()));
+    let bad = exact_session_verify::served(&hello, None, None, Some("bogus".into()), None);
     assert!(!bad.findings.is_empty(), "unknown --merge value must produce refusal finding");
 }

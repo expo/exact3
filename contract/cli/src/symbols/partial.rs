@@ -162,7 +162,7 @@ pub(super) fn file_by_file(
     for (id, (path, text)) in sources.paths().iter().zip(&sources.texts).enumerate() {
         // A file two lines named, each read anew; a package's module
         // declaration is JSON.
-        if !read.insert(path) || path.file_name().is_some_and(|f| f == "exact.json") {
+        if !read.insert(path) || crate::declaration::is_declaration_path(path) {
             continue;
         }
         let (mut file, hidden) = match parse_source_partial(text, id as u32) {

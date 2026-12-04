@@ -10,6 +10,9 @@
 //! compiler is, for one frame, a host.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+/// Type-directed boundary fuzzers and admission predicates derived from
+/// compiled plan tables (LLP 1201 D1).
+pub mod boundary;
 mod build_advice;
 mod collection;
 pub use build_advice::{compile_path_advised, resource_clock_warnings, surface_findings, Advised};

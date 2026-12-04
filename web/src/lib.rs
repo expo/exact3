@@ -658,7 +658,7 @@ fn prepare_inner(
                 .map_err(|why| refusal(INPUT, why, "Choose a cookie-safe app base path"))?,
         });
     }
-    let collected = assets::collect(
+    let mut collected = assets::collect(
         &plan,
         &app,
         census.asset_cache.as_deref(),
@@ -669,6 +669,20 @@ fn prepare_inner(
             INPUT,
             why,
             "Restore the referenced asset inside the app directory",
+        )
+    })?;
+    assets::collect_app_packages(
+        &app,
+        &graph.packages,
+        census.asset_cache.as_deref(),
+        !census.edit_only,
+        &mut collected,
+    )
+    .map_err(|why| {
+        refusal(
+            INPUT,
+            why,
+            "Declare valid relative paths in each package's exact.json web.assets and keep those files inside the package directory",
         )
     })?;
     #[cfg(test)]

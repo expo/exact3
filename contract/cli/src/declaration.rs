@@ -11,11 +11,19 @@ use contract_syntax::{
 use serde_json::{Map, Value};
 use std::path::Path;
 
+mod external_schema;
 mod implementation;
 mod json;
 mod permissions;
 
 use json::{is_json, json_holds};
+
+/// Whether `path` names a JSON declaration file (`exact.json` or `*.exact.json`).
+pub(crate) fn is_declaration_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|f| f.to_str())
+        .is_some_and(|name| name == "exact.json" || name.ends_with(".exact.json"))
+}
 
 /// A refusal: its id and message; the caller adds the `use`'s span.
 type Refusal = (&'static str, String);
@@ -37,10 +45,10 @@ pub(crate) fn read(
     };
     let json: Value = serde_json::from_str(text).map_err(|e| refuse(format!("not JSON: {e}")))?;
     let kind = json["kind"].as_str().unwrap_or_default();
-    let mut file = File {
-        shapes: shapes(&json, span).map_err(refuse)?,
-        ..File::default()
-    };
+    let mut file = File::default();
+    if kind != "schema" {
+        file.shapes = shapes(&json, span).map_err(refuse)?;
+    }
     match kind {
         "interface" => {
             let package = json["name"]
@@ -103,9 +111,12 @@ pub(crate) fn read(
             implementation::read(path, &json, origin, consulted, span, &mut file)
                 .map_err(refuse)?;
         }
+        "schema" => {
+            external_schema::read(&json, span, &mut file).map_err(refuse)?;
+        }
         other => {
             return Err(refuse(format!(
-                "`kind` is `{other}`; a declaration `use` reads is an `interface` or an `implementation`"
+                "`kind` is `{other}`; a declaration `use` reads is an `interface`, an `implementation` or a `schema`"
             )))
         }
     }

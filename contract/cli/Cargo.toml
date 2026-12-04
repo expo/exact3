@@ -41,5 +41,6 @@ serde = { version = "1.0", features = ["derive"] }
 toml = "1"
 # A Rust source's crypto, baked (LLP 1069.005 D5).
 exact-data = { path = "../../data" }
+exact-js-value = { path = "../../js/value" }
 exact-motion = { path = "../../motion" }
 exact-runner = { path = "../../runner", features = ["dev-authority"] }

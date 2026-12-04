@@ -1,0 +1,7 @@
+check = "cargo test -p exact-explore-fault-api"
+measured_ms = 166
+budget_ms = 400
+readings_ms = [166, 110, 110, 121, 108]
+gate = true
+package = "exact-explore-fault-api"
+reason = "Shared schedule, fault, and simulation trace vocabulary and deterministic shrinking seeds (LLP 1201 D4)."

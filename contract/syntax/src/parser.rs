@@ -691,17 +691,20 @@ impl Parser<'_> {
                 )
             }
         };
-        // A relative path names a `.contract` file; `exact:name` and a
-        // package name are resolved by the driver (LLP 1091 D8/D9). Any other
-        // file — TypeScript, JavaScript, JSON — is never Contract's to load.
+        // A relative path names a `.contract` file or a `.exact.json` schema
+        // descriptor (LLP 1203 D4); `exact:name` and a package name are
+        // resolved by the driver (LLP 1091 D8/D9). Any other file — TypeScript,
+        // JavaScript, JSON — is never Contract's to load.
         let relative = path.starts_with("./") || path.starts_with("../");
-        let other = [".ts", ".tsx", ".js", ".mjs", ".cjs", ".json"]
-            .iter()
-            .any(|ext| path.ends_with(ext));
-        if (relative && !path.ends_with(".contract")) || other {
+        let schema = path.ends_with(".exact.json");
+        let other = !schema
+            && [".ts", ".tsx", ".js", ".mjs", ".cjs", ".json"]
+                .iter()
+                .any(|ext| path.ends_with(ext));
+        if (relative && !path.ends_with(".contract") && !schema) || other {
             return Err(SyntaxError {
                 id: "contract-no-imports",
-                message: format!("`use … from \"{path}\"` is not admitted: only a `.contract` file may be used — data comes from the app's Rust data source and formatting from the stdlib roster (LLP 1004 D4)"),
+                message: format!("`use … from \"{path}\"` is not admitted: only a `.contract` or `.exact.json` file may be used — data comes from the app's Rust data source and formatting from the stdlib roster (LLP 1004 D4, LLP 1203 D4)"),
                 span,
             });
         }

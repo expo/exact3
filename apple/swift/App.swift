@@ -59,6 +59,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     window.rootViewController = controller
     self.window = window
     window.makeKeyAndVisible()
+    didConnectWindow()
   }
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
     guard let url = contexts.first?.url else { return }
@@ -236,6 +237,18 @@ final class ScreenController: LaunchScreen {
   }
 }
 #if !REFERENCE
+  extension SceneDelegate {
+    // ActivePrewarm=1 is set during iOS prewarmed launches (LLP 1203 D2).
+    // Background/foreground lifecycle delegates enter through generated Links.swift
+    // only when an app selects a native package, keeping unused apps at zero bytes (P9).
+    var isActivePrewarm: Bool {
+      ProcessInfo.processInfo.environment["ActivePrewarm"] == "1"
+    }
+    @inline(__always)
+    func didConnectWindow() {
+      handleNativeLifecycleConnect(isActivePrewarm: isActivePrewarm)
+    }
+  }
   extension SessionView {
     @inline(__always)
     func rootAccessibility(_ content: () -> [Any]) -> [Any] {
@@ -288,6 +301,11 @@ final class ScreenController: LaunchScreen {
         }
       }
     #endif
+  }
+#else
+  extension SceneDelegate {
+    @inline(__always)
+    func didConnectWindow() {}
   }
 #endif
 #if NAVIGATION || ALERTS

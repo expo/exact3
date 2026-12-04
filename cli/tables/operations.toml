@@ -92,7 +92,8 @@ verbs = 43 # Add undo of an accepted source edit (LLP 1172.020 E7) and the `dev`
 # +314 names the held selection, expectation and their refusals in set-style.
 # +910 adds the undo help page and its list entry.
 # +1398 buys `dev` (LLP 1199 D1): its page, flags, arguments, refusals and list entry.
-help_bytes = 33528
+# +69 buys `--sim-backend` on `verify` (LLP 1203 D5).
+help_bytes = 33597
 
 [[flag]]
 name = "json"
@@ -1786,6 +1787,7 @@ args = [
     { name = "depth", type = "integer", required = false, min = 0, max = 32, help = "Inputs after an open, at most (default 6)." },
     { name = "states", type = "integer", required = false, min = 1, max = 100000, help = "States visited, at most (default 400)." },
     { name = "merge", type = "string", required = false, help = "State merge: key (default), exact-state, or path." },
+    { name = "sim-backend", type = "string", required = false, help = "External simulator command over stdio JSON lines." },
 ]
 side_effects = ["writes-files", "spawns"]
 progress = "none"
@@ -1808,7 +1810,9 @@ output = '''
     "verdict": { "type": "string", "description": "`verified (hostless)` only when execution is zero-defects and coverage is complete; otherwise `incomplete` or `not verified`, with the counts." },
     "world": { "type": "array", "items": { "type": "string" } },
     "claims": { "type": "array", "items": { "$ref": "#/$defs/claim" } },
-    "properties": { "type": "array", "items": { "$ref": "#/$defs/property" } }
+    "properties": { "type": "array", "items": { "$ref": "#/$defs/property" } },
+    "provenance": { "type": "object" },
+    "incomplete_reasons": { "type": "array", "items": { "type": "string" } }
   },
   "$defs": {
     "evidence": {

@@ -313,6 +313,7 @@ dependencies = [
  "contract-types",
  "exact-data",
  "exact-forma",
+ "exact-js-value",
  "exact-kernel",
  "exact-motion",
  "exact-plan",
@@ -1610,6 +1611,20 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "toml 0.8.23",
+]
+
+[[package]]
+name = "exact-explore-fault-api"
+version = "0.1.0"
+dependencies = [
+ "exact-collection",
+ "exact-collection-api",
+ "exact-core",
+ "exact-session-verify-api",
+ "exact-store-api",
+ "exact-store-memory",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3261,6 +3276,7 @@ dependencies = [
  "exact-engine-calls",
  "exact-engine-carrier",
  "exact-engine-interim",
+ "exact-explore-fault-api",
  "exact-kernel",
  "exact-module-door",
  "exact-module-doubles",
@@ -3416,6 +3432,7 @@ dependencies = [
 name = "exact-store-sqlite"
 version = "0.1.0"
 dependencies = [
+ "exact-grants",
  "exact-store-api",
  "exact-store-conformance",
  "exact-store-file-host",

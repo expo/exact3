@@ -1,6 +1,7 @@
 import { grantWords, trimGrant } from '../web/grant-admission.js';
 import { asyncContext, bundleOptions } from './bundle-context.mjs';
 import { packageConfig, webImplementations } from './module-packages.mjs';
+import { copyPackageWebAssets } from './package-assets.mjs';
 import { buildPageFiles, writeCrawlerFiles } from '../web/crawl.mjs';
 import { hatchWords, injectedProfiles, moduleDirectory, webAppManifest, webToolchainEnv } from '../../tools/browser/app.mjs';
 import { webIconLinks, webThemeColors } from '../../tools/browser/app-icons.mjs';
@@ -720,6 +721,7 @@ if (pageModules) {
 // Launch modules' web services, which marks.js imports after startup.
 for (const m of launchWeb) cpSync(m.web, resolve(out, 'launch', m.name, 'service.js'));
 copyStaticTreeIfPresent(resolve(appDir, 'assets'), resolve(out, 'assets'));
+copyPackageWebAssets(appDir, out);
 copyStaticTreeIfPresent(resolve(appDir, 'deck'), resolve(out, 'deck'));
 if (devReload) writeFileSync(resolve(out, '.exact-dev-logic.json'), JSON.stringify({ version: 1, modules: devLogic.sort(([a], [b]) => a.localeCompare(b)) }) + '\n');
 // The web host's own picker and storage adapters beside the page, fetched on

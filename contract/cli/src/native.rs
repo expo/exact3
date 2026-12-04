@@ -15,11 +15,19 @@ use crate::package_views::PackageView;
 use contract_syntax::{File, Span};
 use std::path::Path;
 
+mod library;
 mod packages;
 mod slot;
+pub use library::{
+    library_filename, native_lifecycle_required, stage_native_libraries, StagedNativeLibraries,
+    StagedNativeLibrary,
+};
 pub(crate) use packages::implementation_imports;
 pub use packages::{bound, plan_packages, rust_packages, write_desktop_packages, Bound};
-pub use slot::{native_slot, NativeSelection, NativeSlot};
+pub use slot::{
+    native_slot, native_slots, validate_library_for_target, verify_library_sha256, LibraryArtifact,
+    NativeLibrarySpec, NativeSelection, NativeSlot, NativeSlotsSelection,
+};
 
 /// The roster in `manifest`, each name checked against the tag grammar.
 pub fn roster(manifest: &Manifest) -> Result<Vec<String>, String> {

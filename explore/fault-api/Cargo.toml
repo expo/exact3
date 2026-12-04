@@ -1,0 +1,19 @@
+[package]
+name = "exact-explore-fault-api"
+description = "Shared schedule, fault, and simulation trace vocabulary for LLP 1201 D4."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+exact-collection = { path = "../../store/collection" }
+exact-collection-api = { path = "../../store/collection-api" }
+exact-core = { path = "../../engine/core" }
+exact-session-verify-api = { path = "../../session/verify/api" }
+exact-store-api = { path = "../../store/api" }
+exact-store-memory = { path = "../../store/memory" }

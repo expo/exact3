@@ -15,6 +15,12 @@
 //! let _ = Evidence::Proved(Proof { _never: todo!() });
 //! ```
 #![forbid(unsafe_code)]
+mod provenance;
+pub use provenance::{
+    ActorLanguage, ActorProvenance, EffectTier, ExternalSimProvenance, GeometryOracle,
+    JsEngineKind, JsTarget, Provenance, RustArtifactKind, RustTarget, StorageModelKind,
+    TransferAssessment, TransferEvidence, UiEngineKind,
+};
 use serde::Serialize;
 use std::fmt::{self, Display, Formatter};
 
@@ -170,6 +176,17 @@ impl Evidence {
             Evidence::Checked(_) => "checked",
             Evidence::Exhaustive(_) => "exhaustive",
             Evidence::Tested(_) => "tested",
+        }
+    }
+
+    /// Universal target-transfer law (LLP 1201 D5): `target_evidence = min(walk, transfer)`.
+    /// Stand-in or sampled-parity transfer caps `Exhaustive` down to `Tested`.
+    pub fn apply_transfer(self, transfer: TransferEvidence) -> Evidence {
+        match (self, transfer) {
+            (Evidence::Exhaustive(w), TransferEvidence::SampledParity | TransferEvidence::None) => {
+                Evidence::Tested(w)
+            }
+            (other, _) => other,
         }
     }
 }
@@ -350,6 +367,10 @@ pub struct Receipt {
     claims: Vec<Claim>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     properties: Vec<Claim<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provenance: Option<Provenance>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    incomplete_reasons: Vec<String>,
 }
 
 impl Receipt {
@@ -401,6 +422,77 @@ impl Receipt {
             world,
             claims,
             properties,
+            provenance: None,
+            incomplete_reasons: vec![],
+        })
+    }
+
+    /// Builds a provenance-qualified receipt enforcing LLP 1201 S5's fail-closed transfer law:
+    /// every walked claim is capped by `min(walk_evidence, transfer_evidence)`, and any unmet
+    /// target-transfer, determinism, or `Unknown` obligation forces `CoverageOutcome::Incomplete`.
+    pub fn with_provenance(
+        app: String,
+        world: Vec<String>,
+        mut claims: Vec<Claim>,
+        mut properties: Vec<Claim<String>>,
+        provenance: Provenance,
+    ) -> Result<Receipt, String> {
+        claims.sort_by_key(|c| c.fact);
+        for fact in Fact::ALL {
+            let n = claims.iter().filter(|c| c.fact == fact).count();
+            if n != 1 {
+                return Err(format!("the receipt has {n} claims of `{}`; a receipt states every fact once, unknown where it is not checked", fact.name()));
+            }
+        }
+        let assessment = provenance.transfer_assessment();
+        let downgrade = |outcome: &mut Outcome| match outcome {
+            Outcome::Held { evidence } | Outcome::False { evidence, .. } => {
+                let capped = evidence.clone().apply_transfer(assessment.evidence);
+                *evidence = capped;
+            }
+            Outcome::Unknown { .. } => {}
+        };
+        for claim in &mut claims {
+            downgrade(&mut claim.outcome);
+        }
+        for prop in &mut properties {
+            downgrade(&mut prop.outcome);
+        }
+        let count = |v| {
+            claims
+                .iter()
+                .map(Claim::verdict)
+                .chain(properties.iter().map(Claim::verdict))
+                .filter(|w| *w == v)
+                .count()
+        };
+        let (held, falsified, unknown) = (count("held"), count("false"), count("unknown"));
+        let execution =
+            if falsified == 0 { ExecutionOutcome::ZeroDefects } else { ExecutionOutcome::Failed };
+        let coverage = if unknown == 0 && assessment.gaps.is_empty() {
+            CoverageOutcome::Complete
+        } else {
+            CoverageOutcome::Incomplete
+        };
+        let prefix = match (execution, coverage) {
+            (ExecutionOutcome::ZeroDefects, CoverageOutcome::Complete) => "verified",
+            (ExecutionOutcome::ZeroDefects, CoverageOutcome::Incomplete) => "incomplete",
+            (ExecutionOutcome::Failed, CoverageOutcome::Complete) => "not verified",
+            (ExecutionOutcome::Failed, CoverageOutcome::Incomplete) => "not verified, incomplete",
+        };
+        let verdict =
+            format!("{prefix} (hostless): {held} held, {falsified} false, {unknown} unknown");
+        Ok(Receipt {
+            app,
+            scope: Scope::Hostless,
+            execution,
+            coverage,
+            verdict,
+            world,
+            claims,
+            properties,
+            provenance: Some(provenance),
+            incomplete_reasons: assessment.gaps,
         })
     }
 
@@ -429,6 +521,14 @@ impl Receipt {
 
     pub fn verdict(&self) -> &str {
         &self.verdict
+    }
+
+    pub fn provenance(&self) -> Option<&Provenance> {
+        self.provenance.as_ref()
+    }
+
+    pub fn incomplete_reasons(&self) -> &[String] {
+        &self.incomplete_reasons
     }
 
     pub fn world(&self) -> &[String] {

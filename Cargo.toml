@@ -65,6 +65,7 @@ members = [
     "engine/worker",
     "engine/wire",
     "explore",
+    "explore/fault-api",
     "explore-engine",
     "explore-runner",
     "filesystem",

@@ -44,9 +44,9 @@ impl Loader<'_> {
         self.sources.digests.push(digest(&used_src));
         self.sources.texts.push(used_src.as_str().into());
         self.active.push(key.clone());
-        if key.file_name().is_some_and(|f| f == "exact.json") {
-            // A package's module declaration (LLP 1133.001), whose
-            // `use`s name its implementations' files.
+        if crate::declaration::is_declaration_path(&key) {
+            // A package's module declaration (LLP 1133.001) or external schema
+            // descriptor (LLP 1203 D4).
             let file = crate::declaration::read(
                 &key,
                 &used_src,

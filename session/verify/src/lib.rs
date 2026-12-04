@@ -23,6 +23,7 @@ mod results;
 pub mod scene_checks;
 mod seed;
 mod served;
+mod sim_backend;
 pub mod symmetry;
 #[cfg(test)]
 mod termination_tests;
@@ -53,6 +54,8 @@ pub struct Options {
     pub merge: Merge,
     /// The engine each fork builds.
     pub built: Built,
+    /// Optional command launching a deterministic external backend simulator over stdio JSON lines (LLP 1203 D5).
+    pub sim_backend: Option<String>,
     /// When true, Stage 2 VM lowering validation fails closed (`Outcome::Unknown`) on any body
     /// outside the validated fragment (`LLP 1196` D5a). Real mismatches always fail closed.
     pub strict_lowering: bool,
@@ -70,6 +73,7 @@ impl Default for Options {
             budget: BUDGET,
             merge: Merge::Key,
             built: Built::Development,
+            sim_backend: None,
             strict_lowering: false,
             modeled_protocols: BTreeMap::new(),
             seed: None,
@@ -232,15 +236,25 @@ fn walked(
     let roots = roots.iter().enumerate().filter(|(i, u)| !roots[..*i].contains(u));
     let roots: Vec<String> = roots.map(|(_, u)| u.clone()).collect();
     let url_projection = urls::Projection::new(plan)?;
-    let calls = !Interim::app_sources(&plan.encode())?.is_empty();
+    let app_sources = Interim::app_sources(&plan.encode())?;
+    let calls = !app_sources.is_empty();
     if calls && matches!(options.built, Built::Host(_)) {
         return Err("a host's build of an engine with app calls is not walked: walk it as the session builds it".into());
     }
     let journal = child::Journal::from_env()?;
+    let external_sim = match options.sim_backend.as_deref() {
+        Some(cmd) => Some(sim_backend::SimBackendSession::spawn(cmd)?),
+        None => None,
+    };
+    let external_sim_provenance =
+        external_sim.as_ref().map(sim_backend::SimBackendSession::provenance);
     let mut world = match (calls, answers) {
         (false, _) => World::new(None),
         (true, Some(answers)) => World::new(Some(answers)),
-        (true, None) => World::new(Some(Box::new(Process::start(carrying(app)?())?))),
+        (true, None) => match external_sim.as_ref() {
+            Some(sim) => World::new(Some(Box::new(sim.answers()))),
+            None => World::new(Some(Box::new(Process::start(carrying(app)?())?))),
+        },
     };
     let program = contract::load_program(&app.join("app.contract")).ok();
     let sym_ctx = program.as_ref().map(|(file, _)| {
@@ -286,6 +300,12 @@ fn walked(
     claims.push(facts::termination(termination, app, options.seed));
     let mut props: Vec<Claim<String>> =
         tests.iter().map(|t| authored::check(t, app, compiled, options, calls, &journal)).collect();
+    if let Some(sim) = external_sim.as_ref() {
+        if sim.provenance().frozen_clock {
+            let schema_ops = sim_backend::extract_schema_operations(plan);
+            props.push(sim.run_fault_probe(&app_sources, &schema_ops)?);
+        }
+    }
     let sidecar_props = properties::read_sidecar(app)?;
     let engine = match options.built {
         Built::Development => "the session's own engine, with no host, at a 390 x 844 viewport, text measured monospace",
@@ -414,7 +434,28 @@ fn walked(
 
     let name = app.canonicalize().map_err(|e| e.to_string())?;
     let name = name.file_name().map(|n| n.to_string_lossy().to_string());
-    Receipt::with_properties(name.unwrap_or_default(), world, claims, props)
+    if let Some(ext) = external_sim_provenance {
+        world.push(format!(
+            "external simulator: {} {} (frozen_clock={})",
+            ext.name, ext.version, ext.frozen_clock
+        ));
+        let provenance = api::Provenance {
+            ui_engine: api::UiEngineKind::Interim,
+            rust_verified_on: api::RustArtifactKind::None,
+            rust_shipped_targets: vec![],
+            js_verified_on: api::JsEngineKind::None,
+            js_shipped_targets: vec![],
+            storage_model: api::StorageModelKind::DurabilityHonestDouble,
+            geometry_oracle: api::GeometryOracle::InterimMonospace,
+            actors: vec![],
+            external_sim: Some(ext),
+            sampled_parity_held: false,
+            all_paths_replayed_on_targets: false,
+        };
+        Receipt::with_provenance(name.unwrap_or_default(), world, claims, props, provenance)
+    } else {
+        Receipt::with_properties(name.unwrap_or_default(), world, claims, props)
+    }
 }
 
 fn collect_id_slots(file: &contract_syntax::File) -> BTreeMap<String, String> {

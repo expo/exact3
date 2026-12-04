@@ -215,3 +215,36 @@ fn a_spent_reply_uses_up_the_fault_arm_when_its_commit_is_refused() {
     )
     .unwrap();
 }
+
+#[test]
+fn hostless_test_executes_type_step_and_observes_updated_text() {
+    let dir = Dir::fresh().unwrap();
+    let app = r#"
+component App
+  state draft = ""
+  state submitted = ""
+  action edit(value: string)
+    draft = value
+  action send
+    submitted = draft
+  view
+    column
+      input value=draft input=edit aria-label="Composer" testId="composer"
+      button press=send testId="send"
+        text "Send"
+      text submitted testId="out"
+
+test "type and submit updates output"
+  type "composer" "hello world"
+  tap "send"
+  expect text "out" == "hello world"
+"#;
+    std::fs::write(dir.0.join("app.contract"), app).unwrap();
+    let tests = parse(&dir.0, app).unwrap();
+    run(&dir.0, crate::built_carrier(), &tests[0], |_, result| {
+        assert!(result.failures.is_empty(), "{result:?}");
+        assert!(result.assertions.is_empty(), "{result:?}");
+        Ok(())
+    })
+    .unwrap();
+}

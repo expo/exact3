@@ -14,4 +14,11 @@ compile_error!("exact-store-sqlite requires a native target");
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
+mod native_storage;
+#[cfg(not(target_arch = "wasm32"))]
 pub use native::{Sqlite, SqliteDirectory};
+#[cfg(not(target_arch = "wasm32"))]
+pub use native_storage::{
+    LifecycleFailure, NativeLifecycle, NativeLifecycleCoordinator, NativeStorage,
+    NativeStorageError, ReservationRegistry, ReservedSqliteDirectory, SqliteReservation,
+};
