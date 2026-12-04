@@ -90,11 +90,14 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
         serde_json::from_str(include_str!("../../app.schema.json")).unwrap();
     assert_eq!(schema["properties"]["worlds"]["type"], "object");
 
-    // Info.plist emits CADisableMinimumFrameDurationOnPhone ONLY when high_refresh is true.
+    // Info.plist emits CADisableMinimumFrameDurationOnPhone and MinimumOSVersion 17.0
+    // (required by CAMetalDisplayLink) ONLY when high_refresh is true.
     let hello_plist = plist_for_world("org.exact.hello", false, false);
     assert!(!hello_plist.contains("CADisableMinimumFrameDurationOnPhone"));
+    assert!(hello_plist.contains("<key>MinimumOSVersion</key><string>16.0</string>"));
     let world_plist = plist_for_world("org.exact.plant-life", false, true);
     assert!(world_plist.contains("<key>CADisableMinimumFrameDurationOnPhone</key><true/>"));
+    assert!(world_plist.contains("<key>MinimumOSVersion</key><string>17.0</string>"));
 
     // SwiftHooks emits inline nil for hello (zero codegen), SceneCanvas for 2D canvas,
     // and WorldView for world apps.

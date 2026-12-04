@@ -462,7 +462,7 @@ fn headless_gpu_renders_all_five_showstopper_scenes_cleanly() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn direct_metal_device_renders_all_four_scenes_with_baked_shaders() {
+fn direct_metal_device_renders_all_five_scenes_with_baked_shaders() {
     use exact_game_render_core::ShaderKeys;
     use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, ShaderRequest};
     use exact_gpu_device::{SurfaceId, VertexLayout};
@@ -470,7 +470,7 @@ fn direct_metal_device_renders_all_four_scenes_with_baked_shaders() {
     use exact_gpu_metal::MetalDevice;
     use std::collections::BTreeMap;
 
-    // 1. Capture every shader module & vertex layout across all 4 scenes + toggles
+    // 1. Capture every shader module & vertex layout across all 5 scenes + toggles
     let mut rec = Renderer::new(Capabilities::default(), 1, IDENTITY.logic);
     rec.record_selections().expect("record_selections");
     producers(&mut rec);
@@ -530,6 +530,10 @@ fn direct_metal_device_renders_all_four_scenes_with_baked_shaders() {
     capture(&mut rec_sim, 14);
     say(&mut rec_sim, "scene 3");
     capture(&mut rec_sim, 36);
+    say(&mut rec_sim, "scene 4");
+    capture(&mut rec_sim, 18);
+    say(&mut rec_sim, "act");
+    capture(&mut rec_sim, 10);
 
     let table = rec
         .shader_table(|text| shader_key(text).expect("shader key"))
@@ -638,7 +642,7 @@ fn direct_metal_device_renders_all_four_scenes_with_baked_shaders() {
     )
     .lit();
 
-    // Render all 4 scenes + GI toggle + Detonation on real Direct Metal!
+    // Render all 5 scenes + GI toggle + Detonation + Kindle on real Direct Metal!
     renderer.advance(&mut sim, &mut [&mut view], 8, &settings);
     let px0 = render_metal(&sim, &view, &mut renderer);
     let (m0, _, lit0) = image_stats(&px0);
@@ -683,6 +687,21 @@ fn direct_metal_device_renders_all_four_scenes_with_baked_shaders() {
     assert!(
         m3 > 0.10 && lit3 > (WIDTH * HEIGHT / 2) as usize,
         "Metal Scene 3 dark: {m3}"
+    );
+
+    say(&mut sim, "scene 4");
+    renderer.advance(&mut sim, &mut [&mut view], 18, &settings);
+    say(&mut sim, "act");
+    renderer.advance(&mut sim, &mut [&mut view], 10, &settings);
+    let px4 = render_metal(&sim, &view, &mut renderer);
+    let (m4, _, lit4) = image_stats(&px4);
+    assert!(
+        m4 > 0.08 && lit4 > (WIDTH * HEIGHT / 2) as usize,
+        "Metal Scene 4 (Cliff Citadel) dark: {m4}"
+    );
+    assert!(
+        mean_abs_diff(&px3, &px4) > 12.0,
+        "Metal Scene 4 must render visually distinct from Scene 3"
     );
 
     // 3. Also verify the exact native Apple HostedWorld lifecycle end to end
@@ -779,5 +798,40 @@ fn direct_metal_device_renders_all_four_scenes_with_baked_shaders() {
     assert!(
         hud.contains("Demolition Yard"),
         "expected Scene 2 title after postMessage, got: {hud}"
+    );
+
+    // Also switch to Scene 4 (Cliff Citadel) through HostedWorld and verify HUD + Metal frame.
+    world
+        .admit(Input::Post {
+            at: HostTime(36_000_000),
+            text: "scene 4",
+        })
+        .expect("admit scene 4 post");
+    let mut frame3 = Frame {
+        commands: Vec::new(),
+        bytes: Vec::new(),
+    };
+    let clock3 = FrameClock {
+        began: HostTime(50_000_000),
+        target: HostTime(66_666_667),
+        period: 16_666_667,
+    };
+    let ans3 = world
+        .frame(clock3, &mut frame3)
+        .expect("HostedWorld frame 2");
+    assert!(ans3.picture.is_some());
+    hosted_metal.submit(SubmissionId(3), &frame3);
+    for reply in hosted_metal.poll() {
+        match reply.body {
+            ReplyBody::Fault { reason, .. } => panic!("HostedWorld Metal fault 3: {reason}"),
+            ReplyBody::Refused(r) => panic!("HostedWorld Metal refused 3: {r:?}"),
+            _ => {}
+        }
+    }
+    hud.clear();
+    world.record(&mut hud).expect("HostedWorld record 2");
+    assert!(
+        hud.contains("Cliff Citadel"),
+        "expected Scene 4 title after postMessage, got: {hud}"
     );
 }

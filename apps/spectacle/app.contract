@@ -30,7 +30,7 @@ component SpectacleHud
     postMessage(`scene ${index}`, "world")
 
   view
-    canvas surface=world() width="100%" height="100%" position="relative" testId="world-canvas"
+    canvas surface=world() viewport-fit="cover" width="100%" height="100%" position="relative" testId="world-canvas"
       // Minimal restore pill when HUD is hidden (H key or Hide button)
       if hud.hudHidden
         row position="absolute" top=0 right=0 padding-top="calc(env(safe-area-inset-top) + 10px)" padding-right=12 pointer-events="none"

@@ -1,7 +1,7 @@
 //! Bakes Exact3 Spectacle's native Metal shader bundle (`ShaderKeys` + `MetalManifest`)
 //! for `ios` (device `air64-apple-ios16.0`), `ios-sim` (`air64-apple-ios16.0-simulator`),
 //! or `macos` (`macosx13.0`), capturing every shader module and vertex layout across all
-//! four showstopper scenes and post-processing configurations.
+//! five showstopper scenes and post-processing configurations.
 //!
 //! Usage:
 //!   cargo run --offline --manifest-path game/Cargo.toml -p exact-game-spectacle \
@@ -125,6 +125,14 @@ fn main() {
     capture(&mut renderer, &mut sim, &mut view, 6);
     sim.send(SAY, "secondary".to_string()).unwrap();
     capture(&mut renderer, &mut sim, &mut view, 6);
+
+    // Scene 4: Cliff Citadel (gothic town, falls Cascade + Masonry effects, cloud deck, fires/smoke)
+    sim.send(SAY, "scene 4".to_string()).unwrap();
+    capture(&mut renderer, &mut sim, &mut view, 18);
+    sim.send(SAY, "act".to_string()).unwrap();
+    capture(&mut renderer, &mut sim, &mut view, 10);
+    sim.send(SAY, "secondary".to_string()).unwrap();
+    capture(&mut renderer, &mut sim, &mut view, 4);
 
     let table = renderer
         .shader_table(|text| shader_key(text).expect("shader key"))

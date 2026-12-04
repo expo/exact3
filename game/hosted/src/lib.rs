@@ -22,6 +22,7 @@ pub use exact_game_session::{
 pub use observer::{ReadingObserver, TickSample};
 
 use exact_game_core::{data, Inbound, InputEvent, InputKind, Player, Sim, ViewId};
+#[cfg(not(target_arch = "wasm32"))]
 use exact_game_render_core::ShaderKeys;
 use exact_game_session::{Origin as GameOrigin, CAP};
 use exact_gpu_device::{

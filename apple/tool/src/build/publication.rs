@@ -184,6 +184,7 @@ pub(super) fn plist_with_network(
     } else {
         ""
     };
+    let min_os = if high_refresh { "17.0" } else { "16.0" };
     let name = name
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -196,7 +197,7 @@ pub(super) fn plist_with_network(
 <key>CFBundleExecutable</key><string>Hello</string>
 <key>CFBundleName</key><string>{name}</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>1.0</string>
-<key>MinimumOSVersion</key><string>16.0</string><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+<key>MinimumOSVersion</key><string>{min_os}</string><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 <key>UILaunchScreen</key><dict/><key>UIStatusBarHidden</key><true/><key>UIViewControllerBasedStatusBarAppearance</key><false/>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>exact3</string></array></dict></array>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/>
