@@ -1,0 +1,29 @@
+[package]
+name = "exact-game-android"
+description = "Android game host library: mounts an in-tree game on Vulkan via android/shell and game/mount (LLP 1183.014)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "exact_game_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+exact-android-shell = { path = "../../android/shell" }
+exact-game-core.workspace = true
+exact-game-drift.workspace = true
+exact-game-greybox = { path = "../fixtures/greybox" }
+exact-game-host.workspace = true
+exact-game-hosted.workspace = true
+exact-game-input.workspace = true
+exact-game-mount.workspace = true
+exact-game-plant-life = { path = "../fixtures/plant-life" }
+exact-game-render-core.workspace = true
+exact-game-session.workspace = true
+exact-game-wharf = { path = "../fixtures/wharf" }
+exact-gpu-device.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+ash = "0.38"
+exact-gpu-vulkan = { path = "../../gpu/vulkan" }

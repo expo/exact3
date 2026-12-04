@@ -462,6 +462,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-android-shell"
+version = "0.1.0"
+
+[[package]]
 name = "exact-game-2d"
 version = "0.1.0"
 dependencies = [
@@ -494,6 +498,27 @@ dependencies = [
  "exact-gpu-device",
  "exact-gpu-wgpu",
  "pollster",
+]
+
+[[package]]
+name = "exact-game-android"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "exact-android-shell",
+ "exact-game-core",
+ "exact-game-drift",
+ "exact-game-greybox",
+ "exact-game-host",
+ "exact-game-hosted",
+ "exact-game-input",
+ "exact-game-mount",
+ "exact-game-plant-life",
+ "exact-game-render-core",
+ "exact-game-session",
+ "exact-game-wharf",
+ "exact-gpu-device",
+ "exact-gpu-vulkan",
 ]
 
 [[package]]

@@ -766,6 +766,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-android-shell"
+version = "0.1.0"
+
+[[package]]
 name = "exact-apple-development"
 version = "0.1.0"
 dependencies = [

@@ -4312,3 +4312,11 @@ seeded = "cargo test -p exact-engine-js-carrier --test hostless_hermes seeded_"
 interface = "engine/carrier/src/lib.rs"
 ceiling = 420
 grow = []
+
+[[piece]]
+path = "android"
+check = "cargo test -p exact-android-shell"
+seeded = "cargo test -p exact-android-shell --test shell_laws seeded_java_table_mismatch_is_refused"
+interface = "android/shell/src/table.rs"
+ceiling = 3000
+grow = []

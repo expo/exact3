@@ -1,0 +1,9 @@
+[package]
+name = "exact-android-shell"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+name = "exact_android_shell"
+path = "src/lib.rs"

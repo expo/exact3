@@ -254,6 +254,10 @@ path = "game"
 owner = "game"
 
 [[owner]]
+path = "android/shell"
+owner = "game"
+
+[[owner]]
 path = "update"
 owner = "web"
 
