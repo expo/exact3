@@ -13,6 +13,9 @@ exact-num = { path = "../num" }
 exact-plan = { path = "../plan" }
 exact-route = { path = "../route" }
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)'] }
+
 [dev-dependencies]
 toml = "0.8"
 exact-engine-slice = { path = "../engine/slice" }

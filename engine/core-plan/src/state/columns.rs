@@ -1,6 +1,9 @@
 //! The carried columns in a plan session: the entry a check seeds a defective link
 //! through, and the work a bound column costs.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 
 impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
     /// Replace the carried columns' link, for a check that seeds a defective one.
@@ -164,7 +167,7 @@ mod tests {
                 assert_ne!(bytes[0] & 0x80, 0);
                 assert!(bytes.ends_with(b"after"));
                 assert!(matches!(
-                    crate::carried_kind(exact_kernel::PropId::AccessibilityKeyShortcuts as u16),
+                    crate::carried_kind(crate::vocab::PropId::AccessibilityKeyShortcuts as u16),
                     Some(Kind::Str)
                 ));
                 // A refused turn leaves the column and publishes nothing.

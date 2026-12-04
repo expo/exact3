@@ -1,12 +1,15 @@
 //! Closed style alternatives are parsed before mount. Settlement selects the retained
 //! declaration by its evaluated number or string and never parses CSS.
-use crate::code::closed_values;
+use crate::code::guarded_values;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
+use alloc::collections::BTreeMap;
 use exact_core::{
     style_ir::{StyleOperand, StyleValue},
     CoreFault, SlotId, Turn,
 };
 use exact_plan::{BindingsRow, Plan, Value};
-use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Declaration {
@@ -73,7 +76,20 @@ pub trait BoundStyle {
 // A product selecting both ordinary and physical-edge bindings keeps each link root.
 #[inline(never)]
 pub fn bind_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Box<dyn BoundStyle>> {
-    Some(Box::new(alternatives(p, b, parse)?))
+    Some(Box::new(alternatives::<0>(p, b, parse)?))
+}
+
+/// [`bind_style`] for a product whose plan has a guard that makes a call of the admission
+/// table's `guards` block ([`crate::guard_calls`]).
+#[inline(never)]
+pub fn bind_guarded_style(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+) -> Option<Box<dyn BoundStyle>> {
+    Some(Box::new(alternatives::<{ crate::GUARD_CALLS }>(
+        p, b, parse,
+    )?))
 }
 
 #[derive(Default)]
@@ -91,7 +107,8 @@ pub fn bind_painted_style(
 ) -> Option<Box<dyn BoundStyle>> {
     let property = crate::support::lookup(&crate::binding_name(b))?.style()?;
     if property.border_width_side().is_none() && property.border_style_side().is_none() {
-        return bind_style(p, b, parse);
+        // A session that can load any plan holds the table's `guards` block.
+        return bind_guarded_style(p, b, parse);
     }
     bind_border(p, b, parse)
 }
@@ -99,7 +116,10 @@ pub fn bind_painted_style(
 /// The product selected a bound physical edge by its schema ordinal.
 #[inline(never)]
 pub fn bind_border(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Box<dyn BoundStyle>> {
-    Some(Box::new(BorderBinding(b.id, alternatives(p, b, parse)?)))
+    Some(Box::new(BorderBinding(
+        b.id,
+        alternatives::<0>(p, b, parse)?,
+    )))
 }
 
 struct BorderBinding(u16, Alternatives);
@@ -177,9 +197,13 @@ impl Declaration {
     }
 }
 
-pub(crate) fn alternatives(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Alternatives> {
+pub(crate) fn alternatives<const SELECT: u16>(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+) -> Option<Alternatives> {
     let mut out = Alternatives::default();
-    closed_values(p, b, |v: Value| {
+    guarded_values::<SELECT>(p, b, |v: Value| {
         let d = parse(p, b, &v)?;
         // A repeated tree may allocate intervening view identities.
         if matches!(d, Declaration::Invalid(_)) && !p.regions.is_empty() {
@@ -197,7 +221,7 @@ pub(crate) fn alternatives(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Optio
 /// Whether a closed alternative of a computed style binding is a named text style: what
 /// the generated links ask of each binding, and no product does.
 pub(crate) fn names_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> bool {
-    alternatives(p, b, parse).is_some_and(|a| {
+    alternatives::<0>(p, b, parse).is_some_and(|a| {
         let mut all = a.numbers.values().chain(a.strings.values());
         all.any(|d| matches!(d, Declaration::Set(StyleValue::NamedFont(_))))
     })
@@ -206,7 +230,16 @@ pub(crate) fn names_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> bool {
 /// Each closed alternative of a computed style binding and its parsed declaration, in
 /// the order the generated link lists them; `None` when the domain is open.
 pub fn forms(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Vec<(Value, Declaration)>> {
-    let a = alternatives(p, b, parse)?;
+    guarded_forms::<0>(p, b, parse)
+}
+
+/// [`forms`], where a guard may make the calls `SELECT` holds [`crate::GUARD_CALLS`] for.
+pub fn guarded_forms<const SELECT: u16>(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+) -> Option<Vec<(Value, Declaration)>> {
+    let a = alternatives::<SELECT>(p, b, parse)?;
     let numbers = a
         .numbers
         .into_iter()
@@ -222,23 +255,23 @@ pub fn forms(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Vec<(Value, 
 /// alternative of a computed one. `None` where a binding's domain is open, so that any
 /// keyword may arrive and a product links every solver. A measured leaf's display names
 /// no solver: a text, field or native button is laid out as a leaf whatever it says.
-pub fn display_forms(p: &Plan) -> Option<std::collections::BTreeSet<String>> {
-    let mut forms = std::collections::BTreeSet::new();
-    each_display(p, |word| {
+pub fn display_forms(p: &Plan) -> Option<alloc::collections::BTreeSet<String>> {
+    let mut forms = alloc::collections::BTreeSet::new();
+    each_display::<{ crate::GUARD_CALLS }>(p, |word| {
         forms.insert(word.to_owned());
     })?;
     Some(forms)
 }
 
 /// Flex and grid roots used by a generated layout driver and required at admission.
-pub fn solvers(p: &Plan) -> (bool, bool) {
-    let (flex, grid) = declared_solvers(p);
+pub fn solvers<const SELECT: u16>(p: &Plan) -> (bool, bool) {
+    let (flex, grid) = declared_solvers::<SELECT>(p);
     (flex || crate::lists::uses_window(p), grid)
 }
 
-pub(super) fn declared_solvers(p: &Plan) -> (bool, bool) {
+pub(super) fn declared_solvers<const SELECT: u16>(p: &Plan) -> (bool, bool) {
     let (mut flex, mut grid) = (false, false);
-    let known = each_display(p, |word| match word {
+    let known = each_display::<SELECT>(p, |word| match word {
         "grid" => grid = true,
         _ => flex |= flexes(word),
     });
@@ -255,7 +288,7 @@ pub(super) fn declared_solvers(p: &Plan) -> (bool, bool) {
 /// rows. No direction is a row.
 pub fn flex_columns(p: &Plan) -> bool {
     let row = |v: &Value| matches!(v.as_str(), Some("row" | "row-reverse"));
-    let direction = exact_kernel::StyleId::FlexDirection as u16;
+    let direction = crate::vocab::StyleId::FlexDirection as u16;
     let kind = exact_plan::BindingKind::Style;
     crate::lists::uses_window(p)
         || p.nodes.iter().any(|node| {
@@ -263,7 +296,11 @@ pub fn flex_columns(p: &Plan) -> bool {
             let mut flex = false;
             bindings.any(|b| {
                 b.kind == kind && b.id == direction && !crate::lists::every_value(p, &b, row)
-            }) && (node_display(p, &node, &mut |word| flex |= flexes(word)).is_none() || flex)
+            }) && (node_display::<{ crate::GUARD_CALLS }>(p, &node, &mut |word| {
+                flex |= flexes(word)
+            })
+            .is_none()
+                || flex)
         })
 }
 
@@ -272,14 +309,18 @@ fn flexes(word: &str) -> bool {
     !matches!(word, "grid" | "block" | "none")
 }
 
-fn each_display(p: &Plan, mut word: impl FnMut(&str)) -> Option<()> {
-    (p.nodes.iter()).try_for_each(|node| node_display(p, &node, &mut word))
+fn each_display<const SELECT: u16>(p: &Plan, mut word: impl FnMut(&str)) -> Option<()> {
+    (p.nodes.iter()).try_for_each(|node| node_display::<SELECT>(p, &node, &mut word))
 }
 
 /// The display keywords one node may take, or `None` where its domain is open. A measured
 /// leaf has none.
-fn node_display(p: &Plan, node: &exact_plan::NodesRow, word: &mut impl FnMut(&str)) -> Option<()> {
-    let display = exact_kernel::StyleId::Display as u16;
+fn node_display<const SELECT: u16>(
+    p: &Plan,
+    node: &exact_plan::NodesRow,
+    word: &mut impl FnMut(&str),
+) -> Option<()> {
+    let display = crate::vocab::StyleId::Display as u16;
     for b in node.bindings.iter().map(|id| p.binding(id)) {
         if b.kind != exact_plan::BindingKind::Style || b.id != display {
             continue;
@@ -293,7 +334,7 @@ fn node_display(p: &Plan, node: &exact_plan::NodesRow, word: &mut impl FnMut(&st
             Some(id) => {
                 word(p.str(exact_plan::StrId(id)));
             }
-            None => closed_values(p, &b, |v| {
+            None => guarded_values::<SELECT>(p, &b, |v| {
                 word(v.as_str()?);
                 Some(())
             })?,
@@ -314,10 +355,10 @@ pub fn literal_value(p: &Plan, b: &BindingsRow) -> Option<Value> {
 }
 
 #[inline(never)]
-pub(crate) fn control_ancestors(p: &Plan) -> std::collections::BTreeSet<u32> {
+pub(crate) fn control_ancestors(p: &Plan) -> alloc::collections::BTreeSet<u32> {
     // Native controls can restart inherited text metrics and alignment. A computed
     // declaration above one cannot use the ordinary text inheritance path.
-    let mut control_ancestors = std::collections::BTreeSet::new();
+    let mut control_ancestors = alloc::collections::BTreeSet::new();
     for (i, node) in p.nodes.iter().enumerate() {
         if matches!(
             crate::catalog::name(crate::catalog::NODES, node.node_type.into()),

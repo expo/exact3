@@ -4,6 +4,9 @@
 //! order-statistic B-tree so removals, reparents, rollbacks and refusal lookups
 //! never scan or renumber all following siblings.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 const ORDER_THRESHOLD: usize = 64;
 const LEAF_CAP: usize = 64;

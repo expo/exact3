@@ -2,6 +2,9 @@
 //! A standing sizing question can outlive the run that asked it. Replay that
 //! actual question on the fresh tree, including its original constraint space.
 use crate::incremental::{finished, parent_summary_eq, ObservedAnswer};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
 
 impl LayoutJob {
@@ -53,7 +56,7 @@ impl LayoutJob {
             let actual = {
                 let slices = LayoutCheckpoints::default();
                 let mut counts = RevalidationResult::default();
-                let mut task = std::pin::pin!(fresh.run_isolated(
+                let mut task = core::pin::pin!(fresh.run_isolated(
                     other,
                     solver,
                     question,
@@ -61,7 +64,7 @@ impl LayoutJob {
                     &mut counts
                 ));
                 loop {
-                    if let std::task::Poll::Ready(answer) =
+                    if let core::task::Poll::Ready(answer) =
                         slices.poll(task.as_mut(), &mut Budget::new(4096))
                     {
                         break answer.map_err(|e| format!("fresh sizing refusal {e:?}"))?;

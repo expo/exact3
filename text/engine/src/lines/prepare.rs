@@ -1,8 +1,11 @@
 use super::*;
-use std::{
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::{
     future::Future,
     pin::Pin,
-    task::{Context, Waker},
+    task::{Context, Poll, Waker},
 };
 
 /// Paragraph analysis, shaping and width accumulation, retained between charges.
@@ -13,7 +16,7 @@ pub struct Preparation<S> {
 impl<S: Shaper + 'static> Preparation<S> {
     pub fn new(
         items: Items,
-        styles: std::rc::Rc<Vec<TextStyle>>,
+        styles: alloc::rc::Rc<Vec<TextStyle>>,
         mut settings: Settings,
         mut shaper: S,
         basis: Option<LayoutUnit>,
@@ -110,7 +113,7 @@ impl Prepared {
     ) -> Self {
         crate::work::finish(Self::prepare_steps(
             items.clone(),
-            std::rc::Rc::new(styles.to_vec()),
+            alloc::rc::Rc::new(styles.to_vec()),
             settings,
             shaper,
             seed,
@@ -120,7 +123,7 @@ impl Prepared {
 
     async fn prepare_steps(
         items: Items,
-        owned_styles: std::rc::Rc<Vec<TextStyle>>,
+        owned_styles: alloc::rc::Rc<Vec<TextStyle>>,
         settings: Settings,
         shaper: &mut dyn Shaper,
         seed: Option<(&bidi::Checkpoint, BreakState)>,

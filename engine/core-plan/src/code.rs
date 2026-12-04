@@ -1,3 +1,6 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use exact_plan::{bytes::Reader, Opcode, Stdlib, StrId};
 
 pub(crate) struct Instruction {
@@ -123,6 +126,9 @@ pub(super) fn derive_order<const DATA: bool>(
 mod domain {
     use super::Scan;
     use crate::direct;
+    #[cfg(exact_core_no_std)]
+    #[allow(unused_imports)]
+    use crate::vocab::no_std_prelude::*;
     use exact_plan::{BindingsRow, Opcode, Plan, SlotsId, Value};
     fn literal(p: &Plan, op: Opcode, arg: u64) -> Option<Value> {
         match op {
@@ -132,7 +138,7 @@ mod domain {
         }
     }
 
-    pub(super) fn values(
+    pub(super) fn values<const SELECT: u16>(
         p: &Plan,
         b: &BindingsRow,
         allow_identical_arms: bool,
@@ -146,6 +152,7 @@ mod domain {
                 let (op, args) = exact_core_eval::instruction(&mut r).ok()?;
                 steps.push((pc, op, args[0]));
             }
+            let row = b;
             let [guard @ .., (_, Opcode::JumpIfFalse, other), (_, a, x), (_, Opcode::Jump, end), (at, b, y), (ret, Opcode::Return, _)] =
                 steps.as_slice()
             else {
@@ -156,7 +163,7 @@ mod domain {
             if other != at
                 || end != ret
                 || guard.is_empty()
-                || !guard.iter().all(|(_, op, _)| {
+                || !guard.iter().all(|&(_, op, x)| {
                     matches!(
                         op,
                         Opcode::LoadSlot
@@ -168,7 +175,8 @@ mod domain {
                             | Opcode::Bool
                             | Opcode::Eq
                             | Opcode::Not
-                    )
+                    ) || (const { SELECT & crate::GUARD_CALLS != 0 }
+                        && super::guard_call(row, op, x))
                 })
             {
                 return None;
@@ -227,7 +235,29 @@ pub(crate) fn closed_values(
     b: &exact_plan::BindingsRow,
     add: impl FnMut(exact_plan::Value) -> Option<()>,
 ) -> Option<()> {
-    domain::values(p, b, false, add)
+    domain::values::<0>(p, b, false, add)
+}
+
+/// [`closed_values`], where a guard may also make a call the admission table's `guards`
+/// block names when `SELECT` holds [`crate::GUARD_CALLS`].
+pub(crate) fn guarded_values<const SELECT: u16>(
+    p: &exact_plan::Plan,
+    b: &exact_plan::BindingsRow,
+    add: impl FnMut(exact_plan::Value) -> Option<()>,
+) -> Option<()> {
+    domain::values::<SELECT>(p, b, false, add)
+}
+
+/// Whether an instruction of a guard is a call the table's `guards` block admits for the
+/// style the binding sets. A product whose links do not select the block holds none of
+/// this.
+#[inline(never)]
+pub(crate) fn guard_call(b: &exact_plan::BindingsRow, op: Opcode, function: u64) -> bool {
+    op == Opcode::Call
+        && b.kind == exact_plan::BindingKind::Style
+        && crate::support::GUARD_CALLS
+            .iter()
+            .any(|&(style, call)| style == b.id && Stdlib::from_wire(function as u8) == Some(call))
 }
 
 /// Visits the known strings and returns whether they exhaust the possible words.
@@ -242,7 +272,7 @@ pub fn closed_words(
         }
         return true;
     }
-    domain::values(p, b, true, |value| {
+    domain::values::<0>(p, b, true, |value| {
         if let Some(s) = value.as_str() {
             word(s);
         }

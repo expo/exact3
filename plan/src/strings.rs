@@ -3,6 +3,7 @@
 //! compiler checks and the runner fills.
 
 use crate::{LocalesRow, Plan, PlanError, TypeKind};
+use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
 
 /// Validate the admitted MF2 simple-message subset before a table is baked.
 /// `{name}` is the Contract shorthand for MF2's `{$name}`.
@@ -53,7 +54,7 @@ enum Piece<'a> {
 fn pieces(text: &str) -> impl Iterator<Item = Result<Piece<'_>, String>> {
     let mut rest = text;
     let mut first = true;
-    std::iter::from_fn(move || {
+    core::iter::from_fn(move || {
         if rest.is_empty() {
             return None;
         }

@@ -1,6 +1,9 @@
 //! A navigation tab's panel. The current engine makes a panel's contents when its tab is
 //! first selected; the core mounts every node at boot, so admission refuses a plan with
 //! such a panel by `navigation.tab-panel`.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use crate::{
     catalog,
     sites::{enclosing, literal_prop},
@@ -18,7 +21,7 @@ fn binds(p: &Plan, n: NodesId, name: &str) -> bool {
 /// action too.
 pub(super) fn deferred(p: &Plan) -> usize {
     let panel = |n: &NodesId| {
-        let role = literal_prop(p, &p.node(*n), exact_kernel::PropId::AccessibilityRole);
+        let role = literal_prop(p, &p.node(*n), crate::vocab::PropId::AccessibilityRole);
         if role.map(|id| p.str(id)) != Some("tabpanel") {
             return false;
         }

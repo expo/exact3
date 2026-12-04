@@ -1,4 +1,5 @@
 use crate::{Plan, TypeKind, TypesId, Value};
+use alloc::{format, string::String};
 
 /// Where a value that does not conform to `ty` first differs from it: a
 /// path from the value's root and what was there, the refusal's `why`

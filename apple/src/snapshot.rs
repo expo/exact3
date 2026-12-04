@@ -188,6 +188,7 @@ pub unsafe extern "C" fn exact_snapshot_whole(raw: *const c_void) -> *mut c_void
 }
 /// # Safety
 /// Development fixture bytes are readable for len. Null means invalid fixture JSON.
+#[cfg(not(exact_core_no_std))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_revision_fixture(bytes: *const u8, len: usize) -> *mut c_void {
     serde_json::from_slice::<Revision>(slice::from_raw_parts(bytes, len))

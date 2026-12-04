@@ -1,6 +1,9 @@
 //! Immutable inline output. Positions are relative to the containing fragment.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
-use std::{
+use core::{
     hash::{Hash, Hasher},
     ops::Range,
 };
@@ -305,8 +308,8 @@ impl LineIntern {
     pub(crate) fn began_in(&mut self, arena: &crate::fragment::Store) -> bool {
         let began = self
             .within
-            .get_or_insert_with(|| std::rc::Rc::downgrade(arena));
-        std::ptr::eq(began.as_ptr(), std::rc::Rc::as_ptr(arena))
+            .get_or_insert_with(|| alloc::rc::Rc::downgrade(arena));
+        core::ptr::eq(began.as_ptr(), alloc::rc::Rc::as_ptr(arena))
     }
 
     /// Takes the hash of lines offered without one, `left` parts at most; whether it
@@ -422,7 +425,7 @@ impl LineIntern {
 /// frees one a step.
 impl Drop for LineIntern {
     fn drop(&mut self) {
-        let began = self.within.as_ref().and_then(std::rc::Weak::upgrade);
+        let began = self.within.as_ref().and_then(alloc::rc::Weak::upgrade);
         if let Some((records, store)) = self.records.take().zip(began) {
             crate::FragmentArena { store }.retire_values(records);
         }
@@ -432,7 +435,7 @@ impl Drop for LineIntern {
 /// An arena without an inline producer never constructs this table.
 pub(crate) trait LineTable {
     fn poll(&mut self, lookup: &mut LineIntern, budget: &mut Budget) -> Option<LinesId>;
-    fn records(&self, id: u32) -> Option<std::rc::Rc<Vec<LineRecord>>>;
+    fn records(&self, id: u32) -> Option<alloc::rc::Rc<Vec<LineRecord>>>;
     fn retain(&mut self, id: u32);
     /// The steps that free the list a line at a time, when this was its last reference
     /// and no reader holds the list still.
@@ -440,7 +443,7 @@ pub(crate) trait LineTable {
 }
 
 struct Entry {
-    records: std::rc::Rc<Vec<LineRecord>>,
+    records: alloc::rc::Rc<Vec<LineRecord>>,
     hash: u64,
     references: usize,
 }
@@ -448,7 +451,7 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct InternedLines {
     next: u32,
-    by_hash: std::collections::BTreeSet<(u64, LinesId)>,
+    by_hash: alloc::collections::BTreeSet<(u64, LinesId)>,
     values: crate::pages::Pages<Entry>,
 }
 impl crate::pages::PageKey for LinesId {
@@ -477,7 +480,7 @@ impl LineTable for InternedLines {
                         let records = lookup.records.take().expect("finished line lookup");
                         self.by_hash.insert((hash, id));
                         self.values.get_or_insert_with(id, || Entry {
-                            records: std::rc::Rc::new(records),
+                            records: alloc::rc::Rc::new(records),
                             hash,
                             references: 1,
                         });
@@ -505,7 +508,7 @@ impl LineTable for InternedLines {
         }
         None
     }
-    fn records(&self, id: u32) -> Option<std::rc::Rc<Vec<LineRecord>>> {
+    fn records(&self, id: u32) -> Option<alloc::rc::Rc<Vec<LineRecord>>> {
         self.values
             .get(&LinesId(id))
             .map(|entry| entry.records.clone())
@@ -526,7 +529,7 @@ impl LineTable for InternedLines {
         self.by_hash.remove(&(entry.hash, id));
         let records = self.values.remove(&id)?.records;
         // A reader that still holds the list frees it.
-        let records = std::rc::Rc::try_unwrap(records).ok()?;
+        let records = alloc::rc::Rc::try_unwrap(records).ok()?;
         crate::fragment::steps_of(records.into_iter())
     }
 }

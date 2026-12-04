@@ -5,6 +5,9 @@
 //! VM's to charge (`vm.rs`, the `Call` arm), as it charges `join`'s, whose
 //! text is built here too.
 
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_plan::Value;
 
 /// Why `join` refused.
@@ -195,7 +198,7 @@ pub fn sort_by(xs: &[Value], keys: &[Value], descending: bool) -> Option<Vec<Val
             }
             lo = hi;
         }
-        std::mem::swap(&mut src, &mut dst);
+        core::mem::swap(&mut src, &mut dst);
         width *= 2;
     }
     Some(src.into_iter().map(|i| xs[i].clone()).collect())

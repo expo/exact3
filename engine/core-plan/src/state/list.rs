@@ -3,10 +3,14 @@
 use super::*;
 use crate::lists::index::{IndexError, SizeIndex};
 use crate::lists::Options;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
+use alloc::rc::Rc;
+use core::{any::Any, cell::RefCell, ops::Range};
 use exact_core::keyed::tree::{self, Node, Placed};
 use exact_core_regions::template::Keyed;
 use exact_plan::NodesId;
-use std::{any::Any, cell::RefCell, ops::Range, rc::Rc};
 
 mod feedback;
 mod generations;
@@ -91,7 +95,7 @@ impl Zeroes {
     }
     /// Every key, each removed.
     fn take(&mut self) -> Vec<String> {
-        let keys: Vec<String> = std::mem::take(&mut self.keys).into_iter().collect();
+        let keys: Vec<String> = core::mem::take(&mut self.keys).into_iter().collect();
         if let Some(undo) = &mut self.undo {
             undo.extend(keys.iter().map(|k| (k.clone(), true)));
         }
@@ -236,7 +240,7 @@ const FNS: rows::Fns = rows::Fns {
     },
     #[cfg(debug_assertions)]
     describe: |stored, out| {
-        use std::fmt::Write;
+        use core::fmt::Write;
         let l = list(stored);
         writeln!(
             out,
@@ -263,7 +267,7 @@ impl Patch {
 
 /// The membership as a turn's keys read it, with the count of rows read, which a
 /// development build keeps.
-struct Standing<'r>(&'r [Keyed], std::cell::Cell<u64>);
+struct Standing<'r>(&'r [Keyed], core::cell::Cell<u64>);
 impl Standing<'_> {
     fn visit(&self) {
         #[cfg(debug_assertions)]
@@ -310,10 +314,10 @@ impl List {
             items[index] = row;
         }
     }
-    /// Read the subject again and take its rows. Returns the keys the turn compared and
-    /// the kept rows it read: while the order stands these are the keys that ran and one
-    /// read a row; a changed order supplies the size index every key, each kept row read
-    /// once more as it is copied into the new membership.
+    /// Read the subject again and take its rows. Returns the keys the turn compared and the
+    /// kept rows it read: while the order stands the keys that ran and the rows its matching
+    /// reads, a delivered list's named places or every row; a changed order supplies the size
+    /// index every key, and reads again each row it copies into the new membership.
     fn replace(
         &mut self,
         program: &rows::Program<'_>,
@@ -321,7 +325,7 @@ impl List {
         scope: &mut dyn Scope,
         body_changed: bool,
     ) -> Result<(u64, u64), Trap> {
-        let earlier = scope.reads().map(std::mem::take);
+        let earlier = scope.reads().map(core::mem::take);
         let kept = Standing(&self.items, Default::default());
         let found = (program.links.occurrences)(program.program, p, self.region, scope, &kept)?;
         let mut visits = kept.1.get();
@@ -370,21 +374,21 @@ impl List {
         visits += (found.len - found.keyed.len()) as u64;
         for (at, row) in found.keyed {
             if items.len() < at {
-                items.extend_from_slice(&self.items[items.len()..at]);
+                items.extend_from_slice(&self.items[copied(&kept, items.len()..at)]);
             }
             items.push(row);
         }
         if items.len() < found.len {
-            items.extend_from_slice(&self.items[items.len()..found.len]);
+            items.extend_from_slice(&self.items[copied(&kept, items.len()..found.len)]);
         }
-        index
-            .replace_keys(
-                items
-                    .iter()
-                    .map(|r| Rc::from(r.identity.as_str()))
-                    .collect(),
-            )
-            .map_err(corrupt)?;
+        // The count returned is of the rows the index did not supply a fresh key for: each was
+        // counted again where it was read to be copied, and a copy of any other row, or of
+        // one twice, is seen here.
+        if cfg!(debug_assertions) {
+            assert_eq!(kept.1.get(), visits, "the rows a changed order read");
+        }
+        let keys = items.iter().map(|r| Rc::from(r.identity.as_str()));
+        index.replace_keys(keys.collect()).map_err(corrupt)?;
         let old_last = self
             .items
             .last()
@@ -437,7 +441,7 @@ impl List {
         let mut space = 0;
         for Range { start, end } in ranges
             .into_iter()
-            .chain(std::iter::once(index.len()..index.len()))
+            .chain(core::iter::once(index.len()..index.len()))
         {
             let gap = index.prefix(start).unwrap() - index.prefix(cursor).unwrap();
             if gap > 0. {
@@ -574,7 +578,7 @@ impl List {
                 self.body_reads.extend(&reads);
                 #[cfg(test)]
                 {
-                    rendered += rows::subtree_size(std::slice::from_ref(&node));
+                    rendered += rows::subtree_size(core::slice::from_ref(&node));
                 }
                 edits.push(match slot {
                     Some(id) => Placed::Update { id, node },
@@ -648,6 +652,15 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
         }
         numbers.target(&reader, node, generation)
     }
+}
+
+/// The kept rows a changed order copies, each counted as it is read in a development build.
+#[inline(always)]
+fn copied(kept: &Standing<'_>, at: core::ops::Range<usize>) -> core::ops::Range<usize> {
+    if cfg!(debug_assertions) {
+        kept.1.set(kept.1.get() + at.len() as u64);
+    }
+    at
 }
 
 #[cfg(test)]

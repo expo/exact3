@@ -9,7 +9,7 @@
 //! or clip them unlike. `points` asks every such strip whole and, in a scene of fewer
 //! than `CELLS` cells, every cell.
 pub use super::coordinate::{Difference, Hit, Kind};
-use super::scene::{repeats, Identities, Place, Scene, Unplaced};
+use super::scene::{repeats, Found, Identities, Place, Scene, Unplaced};
 use exact_scene::{ClipRect, Side, Slop, Snapshot};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,8 +33,8 @@ pub struct Observation {
     /// The host took a revision at this checkpoint.
     pub published: bool,
     pub scene: Scene,
-    /// Each authored string that `Find` resolves, to its normalised node.
-    pub finds: BTreeMap<String, u32>,
+    /// Each authored string that `Find` resolves, to its canonical identity.
+    pub finds: BTreeMap<String, Found>,
     /// Each authored string that `Find` resolves to no node, with the whole of its
     /// answer: a string that names nothing and a question the engine refuses differ.
     pub misses: BTreeMap<String, String>,
@@ -65,7 +65,7 @@ impl Observation {
         published: bool,
         snapshot: &Snapshot,
         identities: &mut Identities,
-        finds: BTreeMap<String, u32>,
+        finds: BTreeMap<String, Found>,
     ) -> Self {
         use exact_scene::flag::{DISABLED, EDITABLE, PRESSABLE};
         let scene = Scene::read(snapshot, identities);

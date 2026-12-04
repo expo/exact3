@@ -6,6 +6,9 @@
 //! names.
 
 use super::{js_digits_shortest, rounded, CURRENCIES};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_num::date::civil;
 use exact_plan::{Stdlib, Value};
 use exact_stdlib::time::wall_ms;
@@ -329,8 +332,21 @@ fn category(r: &Record<'_>, int: &[u8], kept: &[u8]) -> char {
 
 /// A wall time's `{…}` fields filled into `template`.
 fn fill(r: &Record<'_>, template: &str, wall: f64, names: &str, periods: &str) -> String {
-    let (year, month, day) = civil((wall / 86_400_000.0).floor() as i64);
+    #[cfg(not(exact_core_no_std))]
+    let floor = |x: f64| x.floor();
+    #[cfg(exact_core_no_std)]
+    let floor = libm::floor;
+    let (year, month, day) = civil(floor(wall / 86_400_000.0) as i64);
+    #[cfg(not(exact_core_no_std))]
     let minutes = (wall.rem_euclid(86_400_000.0) / 60_000.0).floor() as u32;
+    #[cfg(exact_core_no_std)]
+    let minutes = {
+        let mut rem = libm::fmod(wall, 86_400_000.0);
+        if rem < 0.0 {
+            rem += 86_400_000.0;
+        }
+        libm::floor(rem / 60_000.0) as u32
+    };
     let (hour, minute) = (minutes / 60, minutes % 60);
     let mut out = String::with_capacity(template.len() + 16);
     let mut rest = template;
@@ -358,7 +374,7 @@ fn fill(r: &Record<'_>, template: &str, wall: f64, names: &str, periods: &str) -
             }
             // After the twelve months, the seven weekdays, Sunday's first.
             "E" => {
-                let weekday = ((wall / 86_400_000.0).floor() as i64 + 4).rem_euclid(7) as usize;
+                let weekday = (floor(wall / 86_400_000.0) as i64 + 4).rem_euclid(7) as usize;
                 out.push_str(names.split('\u{1f}').nth(12 + weekday).unwrap_or(""));
                 continue;
             }
@@ -416,7 +432,10 @@ fn day(
     let (Some(wall), Some(today)) = (wall_ms(then, offset), wall_ms(now, offset)) else {
         return String::new();
     };
+    #[cfg(not(exact_core_no_std))]
     let day = |w: f64| (w / 86_400_000.0).floor() as i64;
+    #[cfg(exact_core_no_std)]
+    let day = |w: f64| libm::floor(w / 86_400_000.0) as i64;
     let (days, apart) = (day(wall), day(wall) - day(today));
     // Its capitals are the data's (`formats.rs`): no host maps case.
     if mode == "section" {

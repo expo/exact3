@@ -24,6 +24,8 @@ fn sides(scene: &mut scene::Scene, identities: &mut scene::Identities, sides: ex
     include!(concat!(env!("OUT_DIR"), "/sides_visit.rs"));
 }
 
+#[path = "comparison/scrolled.rs"]
+mod scrolled;
 include!("comparison/host.rs");
 
 fn hosts(plan: &Plan, selected: bool) -> Result<(Host<CoreEngine>, Host<Interim>), String> {

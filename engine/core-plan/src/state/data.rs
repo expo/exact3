@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use exact_core_data::{
     cell, Capability, Events, Issued, IssuedHttp, MutationEffects, Question, TicketState,
 };
@@ -358,7 +361,7 @@ impl<const SELECT: u16> Session<true, SELECT> {
     }
 
     /// A reply decoded against the value its resource holds.
-    pub fn decode_http(&self, cap: Capability, body: &[u8]) -> Option<Value> {
+    pub(super) fn decode_held(&self, cap: Capability, body: &[u8]) -> Option<Value> {
         let target = self.work_target(cap)?;
         let held = match target {
             exact_core_data::Target::Resource(index) => self.resource_value(index),
@@ -515,17 +518,17 @@ impl<const SELECT: u16> Session<true, SELECT> {
     pub(super) fn settle_reply(
         &mut self,
         cap: Capability,
-        value: exact_core_data::Answer,
+        mut value: exact_core_data::Answer,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Delivered, ActionError> {
-        let before = self.core.outcomes().len();
+        let before = self.show(cap, &mut value);
         let result = self.settle_with_reply(
             &Context::default(),
             |_, _| Ok(ActionIntents::default()),
             before_settlement,
             Some((cap, value)),
         );
-        match result {
+        match self.shown(result) {
             Ok(writes) => Ok(Delivered {
                 writes,
                 refused: None,

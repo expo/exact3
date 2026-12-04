@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 fn neutral(c: C) -> bool {
     matches!(c, B | S | WS | ON | FSI | LRI | RLI | PDI)
 }
@@ -78,7 +81,7 @@ pub(super) async fn resolve(
     let embed = direction(level);
     // N0 visits matched pairs by opening position, including nested pairs.
     let mut stack = vec![];
-    let mut pairs = std::collections::BTreeMap::new();
+    let mut pairs = alloc::collections::BTreeMap::new();
     for (i, &idx) in seq.iter().enumerate() {
         charge!(work);
         if t[i] != ON {

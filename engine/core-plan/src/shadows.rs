@@ -1,6 +1,9 @@
 //! A selected list is shared by all mounts of the declaring node. The host
 //! borrows the ordered layers from the choice selected by the committed row.
 use super::PaintInputs;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShadowColour {

@@ -1,5 +1,8 @@
 //! A theme's fixed colour entries, read where a text colour names one. Selected as a link,
 //! so a product whose plan has no theme links none of it.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use exact_core::{scene_delta::Field, style_ir::StylePropId};
 use exact_plan::{Plan, Value};
 

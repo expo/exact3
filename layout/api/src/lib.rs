@@ -1,5 +1,61 @@
 //! Session-owned layout interfaces (LLP 1186).
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
+extern crate alloc;
+
+#[cfg(exact_core_no_std)]
+pub(crate) mod no_std_prelude {
+    pub use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+
+#[doc(hidden)]
+pub mod no_std_collections {
+    #[cfg(exact_core_no_std)]
+    pub use hashbrown::{HashMap, HashSet};
+    #[cfg(not(exact_core_no_std))]
+    pub use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
+
+    #[cfg(exact_core_no_std)]
+    #[derive(Clone, Debug)]
+    pub struct DefaultHasher(u64);
+
+    #[cfg(exact_core_no_std)]
+    impl DefaultHasher {
+        pub fn new() -> Self {
+            Self(0xcbf29ce484222325)
+        }
+    }
+
+    #[cfg(exact_core_no_std)]
+    impl Default for DefaultHasher {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    #[cfg(exact_core_no_std)]
+    impl core::hash::Hasher for DefaultHasher {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+
+        fn write(&mut self, bytes: &[u8]) {
+            let mut h = self.0;
+            for &b in bytes {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x100000001b3);
+            }
+            self.0 = h;
+        }
+    }
+}
 mod calculation;
 mod canonical;
 mod canonical_bytes;

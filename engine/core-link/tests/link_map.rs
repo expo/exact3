@@ -19,7 +19,7 @@ struct Product {
     links: &'static str,
 }
 
-const PRODUCTS: [Product; 18] = [
+const PRODUCTS: [Product; 19] = [
     Product {
         name: "state",
         contract: include_str!("fixtures/state.contract"),
@@ -115,6 +115,13 @@ const PRODUCTS: [Product; 18] = [
         contract: include_str!("fixtures/products/unread.contract"),
         links: include_str!("fixtures/products/unread.expr"),
     },
+    // A routed page whose panels are shown by the route's top entry: the guard of their
+    // `display` calls `top`, which the admission table's `guards` block admits.
+    Product {
+        name: "panel",
+        contract: include_str!("fixtures/products/panel.contract"),
+        links: include_str!("fixtures/products/panel.expr"),
+    },
 ];
 
 /// A family is the sections whose symbol path starts with `path`; a one-segment
@@ -133,17 +140,38 @@ struct Family {
 
 const ALL: &[&str] = &[
     "state", "calls", "style", "colour", "scroll", "link", "field", "flex", "source", "fetch",
-    "branch", "keyed", "grid", "textgrid", "send", "queued", "carried", "unread",
+    "branch", "keyed", "grid", "textgrid", "send", "queued", "carried", "unread", "panel",
 ];
 /// Plans with a button box.
 const BUTTONS: &[&str] = &[];
 /// Plans with state, actions or a property other than text need a session.
 const SESSIONS: &[&str] = &[
     "state", "calls", "colour", "link", "field", "source", "fetch", "branch", "keyed", "send",
-    "queued", "carried", "unread",
+    "queued", "carried", "unread", "panel",
 ];
 
 const FAMILIES: &[Family] = &[
+    // The admission table's `guards` block: the function that knows its rows, and the
+    // binder and the baked values that admit its calls, are held only by a product whose
+    // plan has a guard that calls.
+    Family {
+        path: &["exact_core_plan", "code", "guard_call"],
+        named: &[],
+        users: &["panel"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "computed", "bind_guarded_style"],
+        named: &[],
+        users: &["panel"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "baked", "prepare_guarded"],
+        named: &[],
+        users: &["panel"],
+        bound: None,
+    },
     // A row of the admission table with no unit is a function of its own, which knows the
     // row's key: held only by a product whose plan declares the row.
     Family {
@@ -172,7 +200,7 @@ const FAMILIES: &[Family] = &[
     Family {
         path: &["exact_core_plan", "translate", "first_word"],
         named: &[],
-        users: &["link"],
+        users: &["link", "panel"],
         bound: None,
     },
     Family {
@@ -190,13 +218,13 @@ const FAMILIES: &[Family] = &[
     Family {
         path: &["exact_core_plan", "computed", "control_ancestors"],
         named: &[],
-        users: &["colour"],
+        users: &["colour", "panel"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "baked", "mount_operands"],
         named: &[],
-        users: &["style", "colour", "unread"],
+        users: &["style", "colour", "unread", "panel"],
         bound: None,
     },
     // The carried columns' store and value rules, and the number formatter a string
@@ -361,7 +389,7 @@ const FAMILIES: &[Family] = &[
     Family {
         path: &["exact_layout_flex"],
         named: &[],
-        users: &["flex"],
+        users: &["flex", "panel"],
         bound: Some(67_183),
     },
     // The reader of the layout a column kept: what an earlier turn saved, read when its
@@ -454,13 +482,13 @@ const FAMILIES: &[Family] = &[
     Family {
         path: &["exact_core_plan", "state", "rows"],
         named: &[],
-        users: &["keyed"],
+        users: &["keyed", "panel"],
         bound: None,
     },
     Family {
         path: &["exact_core_plan", "regions"],
         named: &[],
-        users: &["branch", "keyed", "unread"],
+        users: &["branch", "keyed", "unread", "panel"],
         bound: None,
     },
     // Each walk over a node's style bindings, where work for a row with no unit is
@@ -475,19 +503,19 @@ const FAMILIES: &[Family] = &[
     Family {
         path: &["exact_core_regions", "template"],
         named: &["declared"],
-        users: &["branch", "keyed", "unread"],
+        users: &["branch", "keyed", "unread", "panel"],
         bound: None,
     },
     Family {
         path: &["exact_core_regions", "template", "interval"],
         named: &[],
-        users: &["branch", "keyed", "unread"],
+        users: &["branch", "keyed", "unread", "panel"],
         bound: None,
     },
     Family {
         path: &["exact_core_route"],
         named: &[],
-        users: &[],
+        users: &["panel"],
         bound: None,
     },
     Family {
@@ -519,9 +547,10 @@ const FAMILIES: &[Family] = &[
 /// A product's own bound on a family: its reading on Linux, with no margin, so that
 /// one more function of the family in that product is refused. Sixteen products hold
 /// the same solvers' interface, 205,351 B, the grid product 3,972 B beside it, its
-/// solver's instances, and the flex product 2,145 B: it is a row, so it holds nothing
-/// of a column laid out again from the layout it kept. In every product's figure is
-/// what two rules cost:
+/// solver's instances, and the flex product and the panel product, whose panels are flex
+/// rows, 2,145 B: each is a row, so it holds nothing of a column laid out again from the
+/// layout it kept. The panel product's row template reads 48 B over the keyed product's.
+/// In every product's figure is what two rules cost:
 ///
 /// - the interner keyed by the hash a value is offered under (LLP 1186). A
 ///   block's lines are hashed as they are written and interned under that hash, so
@@ -556,12 +585,15 @@ const OWN: &[(&[&str], &str, u64)] = &[
     (&["exact_layout"], "textgrid", 205_351),
     (&["exact_layout"], "carried", 205_351),
     (&["exact_layout"], "unread", 205_351),
+    (&["exact_layout"], "panel", 207_496),
     (&["exact_core_plan", "paint", "prepare"], "style", 9_358),
     (&["exact_core_plan", "paint", "prepare"], "colour", 9_358),
     (&["exact_core_plan", "regions"], "branch", 788),
     (&["exact_core_plan", "regions"], "keyed", 788),
+    (&["exact_core_plan", "regions"], "panel", 788),
     (&["exact_core_regions", "template"], "branch", 11_864),
     (&["exact_core_regions", "template"], "keyed", 11_864),
+    (&["exact_core_regions", "template"], "panel", 11_912),
 ];
 
 impl Family {
@@ -1175,6 +1207,8 @@ fn an_unused_stateful_mount_is_refused() {
 
 #[path = "link_map/engine.rs"]
 mod engine;
+#[path = "link_map/guards.rs"]
+mod guards;
 #[path = "link_map/reader.rs"]
 mod reader;
 #[path = "link_map/resolved.rs"]

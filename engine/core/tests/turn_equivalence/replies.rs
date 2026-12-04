@@ -18,6 +18,8 @@ mod strict {
     use super::*;
     include!("../../../core-engine/tests/comparison/replies/strict_schedules.rs");
 }
+#[path = "../../../core-engine/tests/comparison/replies/named.rs"]
+pub(super) mod named;
 #[path = "../../../core-engine/tests/comparison/replies/summed.rs"]
 mod summed;
 

@@ -1,7 +1,7 @@
 //! Each measured plan compiled, with the core links its product would generate, as
 //! `engine/core-engine`'s product example builds Hello's: Hello, Hello with a button that
-//! counts presses, the E18 Rows plan, that plan in a scroll container, its rows as a keyed
-//! list mounted whole and windowed, and Notes.
+//! counts presses, the E18 Rows plan, that plan in a scroll container and with a label on
+//! its rows' parent, its rows as a keyed list mounted whole and windowed, and Notes.
 use std::{env, fs, path::PathBuf};
 
 #[path = "src/sources.rs"]
@@ -26,6 +26,10 @@ fn main() {
         (
             "scroll",
             contract::compile(&sources::scroll(&read(rows))).unwrap(),
+        ),
+        (
+            "parent",
+            contract::compile(&sources::parent(&read(rows))).unwrap(),
         ),
         (
             "list",

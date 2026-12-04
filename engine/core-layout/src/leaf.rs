@@ -1,14 +1,17 @@
 //! A text, field or native button as the solvers' measured leaf: the host is asked
 //! through the session's text source, and each answer is kept until the leaf is replaced.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use alloc::rc::Rc;
+use core::{
+    cell::{Cell, RefCell},
+    task::Poll,
+};
 use exact_core::layout_seam::{
     native_button_size, FontSize, LayoutKind, Measurement, MonospaceScan, TextSource,
 };
 use exact_layout::*;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    task::Poll,
-};
 
 pub(crate) struct CoreLeaf {
     kind: LayoutKind,
@@ -254,9 +257,10 @@ impl MeasureLeaf for CoreLeaf {
             if let Some(p) = pts {
                 // Ceil float unwrapped width onto the 1/64 px grid so a fit-content
                 // container never offers a rounded-down width that forces an extra wrap.
-                let ceiled = (f64::from(p[0]) * 64.).ceil();
-                if p[0] >= 0. && ceiled < f64::from(i32::MAX) + 1. {
-                    nat.width = nat.width.max(ceiled as i32);
+                if p[0] >= 0. {
+                    if let Ok(u) = LayoutUnit::from_f64(f64::from(p[0]), Rounding::Ceil) {
+                        nat.width = nat.width.max(u.raw());
+                    }
                 }
             }
             let min = measurer

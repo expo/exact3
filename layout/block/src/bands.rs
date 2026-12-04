@@ -1,5 +1,8 @@
 //! Rectangle projections indexed by their half-open block interval.
 use super::geometry::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_layout::*;
 
 #[derive(Clone, Copy)]
@@ -72,7 +75,7 @@ impl Band {
     }
 }
 #[derive(Default)]
-pub(super) struct Bands(Band, std::collections::BTreeSet<U>);
+pub(super) struct Bands(Band, alloc::collections::BTreeSet<U>);
 const START: i64 = i32::MIN as i64;
 const END: i64 = i32::MAX as i64 + 1;
 impl Bands {
@@ -98,7 +101,7 @@ impl Bands {
         self.0.insert(START, END, lo, hi, edge)
     }
     pub fn next_bottom(&self, y: U) -> Option<U> {
-        use std::ops::Bound::{Excluded, Unbounded};
+        use core::ops::Bound::{Excluded, Unbounded};
         self.1.range((Excluded(y), Unbounded)).next().copied()
     }
     /// The innermost left and right float edges over the half-open block

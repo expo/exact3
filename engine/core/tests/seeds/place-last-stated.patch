@@ -2,13 +2,13 @@
 # expect: a node stated at two places read as agreeing
 --- a/engine/core-engine/tests/comparison/scene.rs
 +++ b/engine/core-engine/tests/comparison/scene.rs
-@@ -328,7 +328,8 @@ impl Identities {
-     pub fn state(&mut self, at: At, places: impl IntoIterator<Item = (u32, Place)>) {
+@@ -399,7 +399,8 @@ impl Identities {
+     pub fn state(&mut self, at: At, answer: Answer) {
          let mut stated: BTreeMap<u32, Vec<Place>> = BTreeMap::new();
-         for (node, place) in places {
+         for (node, place) in answer.places {
 -            stated.entry(node).or_default().push(place);
 +            // Seed: a host holds the last place stated for a node.
 +            stated.insert(node, vec![place]);
          }
          self.stated = stated;
-         self.stated_at = Some(at);
+         self.owned = answer.owned.into_iter().collect();

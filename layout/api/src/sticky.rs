@@ -1,7 +1,10 @@
 //! Sticky constraints projected from one accepted layout (CSS Position 3 §3.4).
 use crate::incremental::finished;
+use crate::no_std_collections::HashMap;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
-use std::collections::HashMap;
 
 type U = LayoutUnit;
 const ZERO: U = U::ZERO;
@@ -75,7 +78,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         &self,
         viewport: LayoutSize,
         root_origin: LayoutPoint,
-        mut read: impl FnMut(FragmentId) -> std::rc::Rc<Fragment>,
+        mut read: impl FnMut(FragmentId) -> alloc::rc::Rc<Fragment>,
     ) -> Result<HashMap<NodeKey, StickyConstraint>, LayoutRefusal> {
         finished!(self, "sticky_constraints", "batch of writes", "layout");
         let root = self
@@ -273,7 +276,7 @@ pub(crate) mod tests {
                 let records = job
                     .project_sticky(Default::default(), Default::default(), |id| {
                         if seeded {
-                            std::hint::black_box(read(id));
+                            core::hint::black_box(read(id));
                         }
                         read(id)
                     })

@@ -1,8 +1,11 @@
 //! Sparse tables for the arena's increasing fragment ids and the tree's node keys.
 //! A growing page moves at most 256 slots. Contiguous pages index directly; sparse
 //! page numbers live in a B-tree so insertion and removal never shift a flat directory.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::{FragmentId, NodeKey};
-use std::collections::{BTreeMap, VecDeque};
+use alloc::collections::{BTreeMap, VecDeque};
 
 pub trait PageKey {
     fn slot(&self) -> u128;
@@ -626,7 +629,7 @@ impl<V> Iterator for Slots<V> {
 
 /// A table's sparse pages, freed one slot per step.
 struct SparseSlots<V> {
-    pages: std::collections::btree_map::IntoValues<u128, Page<V>>,
+    pages: alloc::collections::btree_map::IntoValues<u128, Page<V>>,
     current: Option<Page<V>>,
 }
 impl<V> Iterator for SparseSlots<V> {
@@ -647,7 +650,7 @@ impl<V> Iterator for SparseSlots<V> {
 impl<V: 'static> Pages<V> {
     /// Each release advances one owned slot, or frees a whole page of plain values.
     pub fn retire(self, arena: &crate::FragmentArena) {
-        if !std::mem::needs_drop::<V>() {
+        if !core::mem::needs_drop::<V>() {
             if !self.dense.is_empty() {
                 arena.retire_values(self.dense);
             }

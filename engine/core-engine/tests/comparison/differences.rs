@@ -6,8 +6,10 @@
 //! to it is seen; the current engine's is printed beside it and not asserted, since that
 //! engine is not this record's to hold still.
 //!
-//! Each of the five is a text whose size is off the 1/64 grid: its width is raised to the
-//! unit, its height rounded to it, and a line within a unit of its offer fits. Four more
+//! Each of five is a text whose size is off the 1/64 grid: its width is raised to the
+//! unit, its height rounded to it, and a line within a unit of its offer fits. The sixth
+//! is a column long enough that the current engine's running sum in binary32 leaves the
+//! sum of its own texts' heights by half a unit, which its own test shows. Four more
 //! shapes were recorded before the core asked the solvers (a percentage padding on a
 //! column from its insets, a box whose only content is padding, a hidden child of a
 //! button box and a native button in a fitted column); the solvers lay each out as the
@@ -65,7 +67,105 @@ fn differences() -> Vec<Difference> {
             ),
             pins: vec![(vec![0, 0, 0], [0.0, 0.0, 36.796875, 27.203125])],
         },
+        Difference {
+            key: DRIFT,
+            source: long_column(DRIFT_ROWS),
+            pins: vec![(vec![0, DRIFT_ROWS], [0.0, 7374.0, 320.0, 4.0])],
+        },
     ]
+}
+
+const DRIFT: &str = "layout.difference.summed-column-drift";
+
+/// The rows above the view the drift is read at.
+const DRIFT_ROWS: usize = 128;
+
+/// A column of `rows` rows, each three one-line 16-point texts, and a view.
+fn long_column(rows: usize) -> String {
+    let row = "      column\n        text \"x\"\n        text \"x\"\n        text \"x\"\n";
+    app(&format!(
+        "    column width=320\n{}      view height=4\n",
+        row.repeat(rows)
+    ))
+}
+
+/// How far, in layout units, each engine puts what stands under each number of rows, to
+/// `rows`, from the sum of the heights it gives those rows' texts: the core, then the
+/// current engine. Each row of the one column is read, and its view under them all. What
+/// the current engine puts under rows must stand where a running sum of their heights in
+/// binary32 arrives.
+fn drift(rows: usize) -> Vec<[f64; 2]> {
+    let plan = contract::compile(&long_column(rows)).unwrap();
+    let mut run = Run::default();
+    let (mut core, mut interim) = hosts(&plan, false).unwrap();
+    open(&mut run, &mut core, &mut interim);
+    let frames = [&core.scene, &interim.scene].map(frames_by_path);
+    let frame = |engine: usize, path: &[usize]| frames[engine][path].map(f32::from_bits);
+    let (mut texts, mut running) = ([0f64; 2], 0f32);
+    (0..=rows)
+        .map(|row| {
+            let off = [0, 1].map(|engine| {
+                let y = frame(engine, &[0, row])[1];
+                if engine == 1 {
+                    assert_eq!(y, running, "{row} rows: the current engine's running sum");
+                }
+                (f64::from(y) - texts[engine]) * 64.
+            });
+            for (engine, sum) in texts.iter_mut().enumerate().filter(|_| row < rows) {
+                let text = |text| f64::from(frame(engine, &[0, row, text])[3]);
+                *sum += (0..3).map(text).sum::<f64>();
+            }
+            if row < rows {
+                running += frame(1, &[0, row])[3];
+            }
+            off
+        })
+        .collect()
+}
+
+/// The current engine's residual, in layout units, under each of these numbers of rows.
+const RESIDUALS: [(usize, f64); 6] = [
+    (64, 0.125),
+    (128, 0.5),
+    (160, 0.1640625),
+    (256, -2.25),
+    (512, -8.625),
+    (1024, 35.5),
+];
+
+/// The witness of `layout.difference.summed-column-drift`: the difference is the current
+/// engine's. The core puts what stands under rows at the sum of the heights it gives
+/// their texts, exactly. The current engine puts it where a running sum of its rows'
+/// heights in binary32 arrives, which is past the sum of the heights it gives its own
+/// texts by a residual that grows, falls and changes sign with the depth. The comparison's
+/// summed class refuses half a unit of it or more. Seed: at the depths between the stated
+/// ranges the residual is less, which that class takes.
+#[test]
+fn the_recorded_column_drift_is_the_current_engines_running_sum() {
+    let off = drift(1024);
+    assert!(
+        off.iter().all(|[core, _]| *core == 0.),
+        "the core's texts' sum"
+    );
+    let residual: Vec<f64> = off.iter().map(|[_, current]| *current).collect();
+    let past: Vec<usize> = (1..=1024)
+        .filter(|rows| residual[*rows].abs() >= 0.5)
+        .collect();
+    let mut runs: Vec<[usize; 2]> = Vec::new();
+    for rows in past {
+        match runs.last_mut() {
+            Some(run) if run[1] + 1 == rows => run[1] = rows,
+            _ => runs.push([rows, rows]),
+        }
+    }
+    assert_eq!(
+        runs,
+        [[128, 146], [187, 663], [674, 1024]],
+        "the depths at which the residual is half a unit or more"
+    );
+    for (rows, units) in RESIDUALS {
+        assert_eq!(residual[rows], units, "{DRIFT} under {rows} rows");
+    }
 }
 
 #[test]

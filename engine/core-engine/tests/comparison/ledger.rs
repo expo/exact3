@@ -16,7 +16,11 @@ pub(super) fn census_plans() -> Vec<(String, Run)> {
         let (app, entry) = (fields[1], fields[2]);
         let plan = compile_entry(&apps, app, entry);
         let (mut core, mut interim) = pair(&plan, false).unwrap();
+        let name = format!("{app}/{entry}");
         let mut run = Run::default();
+        if scrolled::PLANS.contains(&name.as_str()) {
+            run.rows.push(scrolled::SCROLL);
+        }
         open(&mut run, &mut core, &mut interim);
         let scrolls = |snapshot: &Snapshot, ids: &scene::Identities| {
             snapshot
@@ -45,7 +49,14 @@ pub(super) fn census_plans() -> Vec<(String, Run)> {
             "{app}/{entry} must publish"
         );
         assert!(run.other.is_none(), "{app}/{entry}: {:?}", run.other);
-        runs.push((format!("{app}/{entry}"), run));
+        // The home panel's list, scrolled to its end and to an offset, with the visits of
+        // two later tabs beside it: the core takes both and the current engine neither.
+        let expected = match scrolled::PLANS.contains(&name.as_str()) && !cfg!(exact_native) {
+            true => 2,
+            false => 0,
+        };
+        assert_eq!(run.named(), expected, "{name}");
+        runs.push((name, run));
     }
     assert!(runs.len() > 1);
     runs
@@ -195,7 +206,8 @@ fn host_comparison_matches_its_ledger() {
     check_ledger(&actual, expected).unwrap();
     // A program of several measured texts may sum their units. One program differs
     // otherwise and is held by name: both engines refuse its document at boot for one
-    // reason, and word the refusal's detail and repair apart.
+    // reason, and word the refusal's detail and repair apart. Two plans differ by a named
+    // difference, at each of their list's two scrolls.
     let differing = actual
         .lines()
         .filter(|l| l.split('\t').nth(2) == Some("differs"));
@@ -203,10 +215,11 @@ fn host_comparison_matches_its_ledger() {
         .filter(|l| !l.ends_with(coordinate::SUMMED))
         .map(|l| l.split('\t').nth(1).unwrap())
         .collect();
-    assert_eq!(
-        other,
-        ["corpus/edge/boot-refused-with-source.contract: boot refused"],
-        "reference programs differ between hosts"
-    );
+    let mut held = Vec::new();
+    if !cfg!(exact_native) {
+        held.extend(scrolled::PLANS.iter().flat_map(|plan| [*plan; 2]));
+    }
+    held.push("corpus/edge/boot-refused-with-source.contract: boot refused");
+    assert_eq!(other, held, "reference programs differ between hosts");
     let _ = counts;
 }

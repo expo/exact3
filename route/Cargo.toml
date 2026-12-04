@@ -9,7 +9,10 @@ description = "A location, a retained stack per tab, and six pure verbs"
 publish = false
 
 [dependencies]
-serde = { version = "1.0", features = ["derive"] }
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)'] }
 
 [dev-dependencies]
 serde_json = "1.0"

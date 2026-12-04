@@ -1,11 +1,14 @@
+use crate::no_std_collections::HashMap;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::types::*;
-use exact_layout_unit::*;
-use std::{
+use alloc::rc::Rc;
+use core::{
     borrow::Borrow,
-    collections::HashMap,
     hash::{BuildHasherDefault, Hash, Hasher},
-    rc::Rc,
 };
+use exact_layout_unit::*;
 
 type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<crate::FastHasher>>;
 
@@ -125,7 +128,7 @@ impl<T> Hash for dyn Probe<T> + '_ {
 impl<T: Eq> PartialEq for dyn Probe<T> + '_ {
     fn eq(&self, other: &Self) -> bool {
         self.hashed() == other.hashed()
-            && (std::ptr::eq(self.value(), other.value()) || self.value() == other.value())
+            && (core::ptr::eq(self.value(), other.value()) || self.value() == other.value())
     }
 }
 impl<T: Eq> Eq for dyn Probe<T> + '_ {}

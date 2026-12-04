@@ -221,8 +221,8 @@ fn plans_select_the_narrowest_delegated_driver_without_inline() {
 }
 
 /// A display bound to a slot whose values are `flex` and `none` names the flex solver
-/// and no other. Admission refuses the binding today (`style-binding.computed`), so no
-/// product is built from it; the selection is read directly.
+/// and no other, and its product binds the two keywords it can take: no guard of the
+/// plan calls, so the links select nothing of the admission table's `guards` block.
 #[test]
 fn a_display_bound_to_an_expression_selects_the_solvers_its_forms_name() {
     let p = contract::compile(include_str!("fixtures/choice.contract")).unwrap();
@@ -233,8 +233,17 @@ fn a_display_bound_to_an_expression_selects_the_solvers_its_forms_name() {
         exact_core_link::layout_link(&p),
         "Some(exact_core_layout::driver_rows_without_inline)"
     );
-    let refused = exact_core_link::emit(&p).unwrap_err();
-    assert!(refused.contains("style-binding.computed"), "{refused}");
+    let links = exact_core_link::emit(&p).unwrap();
+    for keyword in ["Flex", "None"] {
+        let arm = format!("Some(Set(Display(exact_core::style_ir::Display::{keyword})))");
+        assert!(links.contains(&arm), "{keyword}: {links}");
+    }
+    assert!(
+        links.contains("bind: Some(exact_core_plan::bind_style)"),
+        "{links}"
+    );
+    assert_eq!(exact_core_plan::guard_calls(&p), 0);
+    assert!(links.contains("property_mask: 0,"), "{links}");
 }
 
 /// A flex container that may be a column takes the driver that lays one out again from the
@@ -706,4 +715,83 @@ fn a_product_carries_an_answer_for_each_column_and_refuses_what_it_cannot() {
         let dynamic = exact_core_link::dynamic(exact_core_plan::StyleColumn::Mac);
         assert!(dynamic.admit(&plan).unwrap().missing.is_empty(), "{sample}");
     }
+}
+
+/// The path of a delivered list, in the decoder, the regions and the session, is selected by
+/// a plan with a keyed region whose subject is a declared fetch's list read whole, and by no
+/// other; the regions are the plan's own, with panels where it has them. Seed: the rule that
+/// asks for a fetch and a keyed region anywhere in the plan selects it for each of the plans
+/// that cannot use it.
+#[test]
+fn a_delivered_list_is_selected_by_a_plan_that_has_one() {
+    let sources = "shape Row\n  id: number\n  title: string\nsource rows() as shape Row[]\n  url \"https://rows.example/rows\"\nsource count() as shape number\n  url \"https://rows.example/count\"\nsource part(id: number) as shape Row[]\n  url \"https://rows.example/{id}\"\n";
+    let rooted = |routes: &str, state: &str, root: &str, view: &str| {
+        let source = format!("{routes}{sources}component App\n{state}  view\n    {root}\n{view}");
+        Plan::decode(&contract::compile(&source).unwrap().encode()).unwrap()
+    };
+    let app = |routes: &str, state: &str, view: &str| rooted(routes, state, "column", view);
+    let list = "  resource list = rows() as shape Row[] else empty()\n";
+    let scalar = "  state items = [1, 2]\n  resource n = count() as shape number\n";
+    let family = "  state ids = [1, 2]\n  resource parts = part(id) for id in ids as shape Row[]\n";
+    let rows = "      for item in list key=item.id\n        text item.title\n";
+    let unused = [
+        (
+            "a scalar beside a keyed region",
+            app("", scalar, "      text `${n}`\n      for item in items key=item\n        text `${item}`\n"),
+        ),
+        (
+            "a list no region reads",
+            app("", &format!("{list}  state items = [1, 2]\n"), "      text `${list.length}`\n      for item in items key=item\n        text `${item}`\n"),
+        ),
+        (
+            "a subject computed from the list",
+            app("", list, "      for item in list.filter(i => i.id > 0) key=item.id\n        text item.title\n"),
+        ),
+        (
+            "a branch that asks the list",
+            app("", list, "      if list.length > 0\n        text \"some\"\n      for item in [1, 2] key=item\n        text `${item}`\n"),
+        ),
+        (
+            "a family's members",
+            app("", family, "      for part in parts key=part.length\n        text `${part.length}`\n"),
+        ),
+    ];
+    let selected = |p: &Plan| {
+        let links = exact_core_link::emit(p).unwrap();
+        let mask = links.split("property_mask: ").nth(1).unwrap();
+        let mask: u16 = mask.split(',').next().unwrap().parse().unwrap();
+        (
+            mask & exact_core_plan::DELIVERED != 0,
+            links.contains("listing("),
+            links.contains("delivering_"),
+            links.contains("tab_regions_with"),
+        )
+    };
+    for (name, plan) in &unused {
+        assert_eq!(selected(plan), (false, false, false, false), "{name}");
+        assert!(!exact_core_plan::delivers(plan), "{name}");
+        let anywhere = !plan.fetches.is_empty() && !plan.regions.is_empty();
+        assert!(anywhere, "{name}: the seeded rule selects it");
+    }
+    let panels = "routes nav\n  tab t0 \"/\"\n  tab t1 \"/t1\"\n  notfound\n";
+    let plain = app("", list, rows);
+    assert_eq!(selected(&plain), (true, true, true, false));
+    let routed = app(panels, list, rows);
+    assert_eq!(selected(&routed), (true, true, true, false), "no panel");
+    let stack = "main navigationKey=`${top(nav).id}` navigationBack=\"back\" position=\"relative\"";
+    let pick = format!("{list}  action pick(name: string)\n    nav = select(nav, name)\n");
+    let in_panel = [
+        "      row role=\"tablist\"",
+        "        button role=\"tab\" aria-controls=\"panel-t0\" aria-selected=(nav.tab == \"t0\") press=pick(\"t0\")",
+        "          text \"0\"",
+        "        button role=\"tab\" aria-controls=\"panel-t1\" aria-selected=(nav.tab == \"t1\") press=pick(\"t1\")",
+        "          text \"1\"",
+        "      for tab in nav.tabs key=tab.name",
+        "        column position=\"absolute\" inset=0 role=\"tabpanel\" id=`panel-${tab.name}`",
+        "          for item in list key=item.id",
+        "            text item.title",
+        "",
+    ];
+    let tabbed = rooted(panels, &pick, stack, &in_panel.join("\n"));
+    assert_eq!(selected(&tabbed), (true, true, true, true), "panels");
 }

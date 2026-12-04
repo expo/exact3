@@ -14,3 +14,9 @@ crate-type = ["rlib"]
 
 [dependencies]
 exact-num = { path = "../../num" }
+
+[target.'cfg(exact_core_no_std)'.dependencies]
+libm = "=0.2.16"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)'] }

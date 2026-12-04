@@ -72,13 +72,13 @@ plan	web-fixture/src3-constructors	app	0	0
 plan	web-fixture/src3-items	app	0	0
 plan	web-fixture/state-inputs	app	1	1	slots.late=1
 plan	web-fixture/tabs	app	0	0
-plan	web-fixture/turn	app	3	3	list.window-template=1 regions.style-binding.computed=1 style-binding.computed=1
-plan	web-fixture/turn-journey	app	2	2	regions.style-binding.computed=1 style-binding.computed=1
+plan	web-fixture/turn	app	1	1	list.window-template=1
+plan	web-fixture/turn-journey	app	0	0
 plan	web-fixture/turn-shop	app	0	0
 plan	web-fixture/turn-shop/back-members	app	0	0
 plan	web-fixture/turn-shop/push-retained	app	0	0
-plan	web-fixture/turn-startup/64	app	2	2	regions.style-binding.computed=1 style-binding.computed=1
-plan	web-fixture/turn-startup/8	app	2	2	regions.style-binding.computed=1 style-binding.computed=1
+plan	web-fixture/turn-startup/64	app	0	0
+plan	web-fixture/turn-startup/8	app	0	0
 plan	web-fixture/turn-startup/independent	app	0	0
 plan	web-fixture/turn-startup/owned-visit	app	0	0
 plan	web-fixture/turn-startup/slots	app	0	0
@@ -312,7 +312,7 @@ used	regions.arm-shape	8
 used	regions.kind.each	158
 used	regions.kind.match	29
 used	regions.kind.when	343
-used	regions.style-binding.computed	11
+used	regions.style-binding.computed	7
 used	resource.exactActivities	1
 used	resource.exactDelivery	1
 used	resource.exactTime	2
@@ -385,7 +385,7 @@ used	stdlib.toString	704
 used	stdlib.toUpperCase	1
 used	stdlib.top	73
 used	stdlib.trim	4
-used	style-binding.computed	155
+used	style-binding.computed	151
 used	style-binding.control-inheritance	16
 used	style-binding.implied	3768
 used	style.accent_color	1
@@ -566,14 +566,14 @@ used	value.style.row_gap	8
 used	value.style.text_color	1
 used	value.style.top	1
 used	value.style.width	10
-missing	style-binding.computed	14	155
+missing	style-binding.computed	10	151
 missing	node.Image	10	37
 missing	prop.imageSource	10	37
-missing	regions.style-binding.computed	10	11
 missing	layout.image-paint-order	8	29
 missing	layout.positioned-paint-order	8	27
 missing	opcode.Command	7	20
 missing	regions.arm-shape	7	8
+missing	regions.style-binding.computed	6	7
 missing	list.window-template	6	6
 missing	layout.image-intrinsics	5	20
 missing	value.prop.href	5	15

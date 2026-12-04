@@ -1,9 +1,83 @@
 //! A painted side is the width and colours the core's published row resolved, unless the
 //! side has a selected colour pair; the background, corners and the roles a scene row
 //! cannot carry as colours are the selected paint's.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_core::style_ir::{BorderPaint, ComputedStyle};
 use exact_core_plan::paint::PaintInputs;
+#[cfg(not(exact_core_no_std))]
 use exact_kernel::{style::inset_color, Color};
+
+#[cfg(exact_core_no_std)]
+#[derive(Clone, Copy)]
+struct Color(u32);
+
+#[cfg(exact_core_no_std)]
+impl Color {
+    const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self(((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | (a as u32))
+    }
+    const fn r(self) -> u8 {
+        (self.0 >> 24) as u8
+    }
+    const fn g(self) -> u8 {
+        (self.0 >> 16) as u8
+    }
+    const fn b(self) -> u8 {
+        (self.0 >> 8) as u8
+    }
+    const fn a(self) -> u8 {
+        self.0 as u8
+    }
+}
+
+#[cfg(exact_core_no_std)]
+fn inset_color(color: Option<Color>, shadowed: bool) -> Color {
+    let c = color.unwrap_or(Color::rgba(0xee, 0xee, 0xee, 0xff));
+    let linear = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            libm::powf((v + 0.055) / 1.055, 2.4)
+        }
+    };
+    let lum = 0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b());
+    let scaled = |c: Color, m: f32| {
+        let ch = |v: u8| ((v as f32 / 255.0) * m * 255.999_98).clamp(0.0, 255.0) as u8;
+        Color::rgba(ch(c.r()), ch(c.g()), ch(c.b()), c.a())
+    };
+    let light = |c: Color| {
+        let v = c.r().max(c.g()).max(c.b()) as f32 / 255.0;
+        if v == 0.0 {
+            Color::rgba(0x54, 0x54, 0x54, c.a())
+        } else {
+            scaled(c, (v + 0.33).min(1.0) / v)
+        }
+    };
+    let dark = |c: Color| {
+        let v = c.r().max(c.g()).max(c.b()) as f32 / 255.0;
+        let m = if v == 0.0 {
+            0.0
+        } else {
+            ((v - 0.33) / v).max(0.0)
+        };
+        scaled(c, m)
+    };
+    match shadowed {
+        _ if lum <= 0.014_443_844 => {
+            if shadowed {
+                light(c)
+            } else {
+                light(light(c))
+            }
+        }
+        true => dark(c),
+        false if lum > 0.830_77 => c,
+        false => light(c),
+    }
+}
 
 #[inline(never)]
 pub(super) fn paint<const BORDERS: bool>(

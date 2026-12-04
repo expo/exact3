@@ -23,9 +23,53 @@ pub struct Place {
     pub keys: Vec<String>,
 }
 
-/// What a node no engine places is, as its host reads it of its scene and the plan: a
-/// child of a windowed list, which comes from no site. Any other node no engine places
-/// is a difference.
+/// The canonical identity of a node `Find` resolves: either the ordinal of the handle
+/// the host's applied scene holds for it, or an unseen ordinal of its own kind when
+/// the host's applied scene does not hold the node yet (later bound via `named unseen`
+/// when the node is published).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Found {
+    Shown(u32),
+    Unseen(u32),
+}
+
+impl Found {
+    pub fn shown(self) -> u32 {
+        match self {
+            Found::Shown(id) => id,
+            Found::Unseen(id) => panic!("expected shown node, got unseen {id}"),
+        }
+    }
+}
+
+/// What an engine itself holds of a child of a windowed list (which comes from no site
+/// of the plan): its owning list's engine node id, and whether it is a row's holder
+/// (with its row identity) or a gap (numbered from one in child order).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Owned {
+    Holder(u32, String),
+    Gap(u32, usize),
+}
+
+impl Owned {
+    pub fn list(&self) -> u32 {
+        match self {
+            Owned::Holder(list, _) | Owned::Gap(list, _) => *list,
+        }
+    }
+}
+
+/// An engine's whole answer at one revision: every place its reader states, and every
+/// windowed-list child the engine itself owns.
+#[derive(Clone, Debug, Default)]
+pub struct Answer {
+    pub places: Vec<(u32, Place)>,
+    pub owned: Vec<(u32, Owned)>,
+}
+
+/// What a node no engine places is, as its host reads it of its engine's own ownership
+/// and the plan: a child of a windowed list, which comes from no site. Any other node
+/// no engine places is a difference.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Unplaced {
     /// The holder of one row of the list at a place: every child it holds is in that row.
@@ -124,6 +168,24 @@ pub fn typed(key: &exact_plan::Value) -> String {
     }
 }
 
+/// Canonicalise a core row identity (`n:0`, `d1:n:-0`, `s:foo`) to match [`row`].
+pub fn normalize_row(identity: &str) -> String {
+    let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
+    let numbered = identity.strip_prefix('d').and_then(|n| n.split_once(':'));
+    let (repeat, key) = match numbered {
+        Some((number, key)) if !number.is_empty() && digits(number) == number.len() => {
+            (format!("d{number}:"), key)
+        }
+        _ => (String::new(), identity),
+    };
+    let number = key.strip_prefix("n:").and_then(|n| n.parse::<f64>().ok());
+    let key = number.map_or_else(
+        || key.to_owned(),
+        |n| format!("n:{}", if n == 0. { 0. } else { n }),
+    );
+    repeat + &key
+}
+
 /// The rows on the core's address of a node a region mounted, outermost first; none for
 /// an address that is not a region's. An address is a path of steps: a position among a
 /// group's children (`/3`), or an occurrence of a region (`:4:n:17`, the length of its
@@ -148,16 +210,7 @@ pub fn row_keys(address: &str) -> Option<Vec<String>> {
         if digits(identity) == identity.len() {
             continue;
         }
-        let numbered = identity.strip_prefix('d').and_then(|n| n.split_once(':'));
-        let (repeat, key) = match numbered {
-            Some((number, key)) if !number.is_empty() && digits(number) == number.len() => {
-                (format!("d{number}:"), key)
-            }
-            _ => (String::new(), identity),
-        };
-        let number = key.strip_prefix("n:").and_then(|n| n.parse::<f64>().ok());
-        let key = number.map_or_else(|| key.to_owned(), |n| format!("n:{n}"));
-        keys.push(repeat + &key);
+        keys.push(normalize_row(identity));
     }
     Some(keys)
 }
@@ -198,9 +251,10 @@ pub struct Identities {
     /// another held, by ordinal.
     of_id: BTreeMap<u32, Handle>,
     reused: BTreeMap<u32, u32>,
-    /// Each id a control named before any scene showed it, by the ordinal of its first
-    /// naming, and each handle first shown under such an id, by ordinal.
+    /// Each id named before the scene showed it (by a control or `Find`), by the ordinal
+    /// of its first naming, until its handle is first shown; `unseen_next` issues them.
     unseen: BTreeMap<u32, u32>,
+    unseen_next: u32,
     named: BTreeMap<u32, u32>,
     /// The handles of the last scene read, in display order.
     shown: Vec<Handle>,
@@ -211,6 +265,9 @@ pub struct Identities {
     /// for the node in the order stated. A node the engine did not place at that revision
     /// is absent, whatever the engine stated of its id before.
     stated: BTreeMap<u32, Vec<Place>>,
+    /// What the engine itself holds of each windowed-list child at `stated_at`, by its
+    /// engine's id: decided from the engine's own ownership, never from `stated`.
+    owned: BTreeMap<u32, Owned>,
     stated_at: Option<At>,
     /// The sites of the plan's windowed lists, whose row holders and gaps come from no
     /// site (`Unplaced`).
@@ -252,11 +309,11 @@ impl Identities {
                 if let Some(before) = self.of_id.get(&handle.0) {
                     self.reused.insert(next, self.ordinals[before]);
                 }
+                if let Some(unseen) = self.unseen.remove(id) {
+                    self.named.insert(next, unseen);
+                }
             }
             self.of_id.insert(handle.0, *handle);
-            if let Some(unseen) = self.unseen.get(id).filter(|_| !self.held.contains_key(id)) {
-                self.named.insert(self.ordinals[handle], *unseen);
-            }
             self.held.insert(*id, *handle);
         }
         self.shown = handles;
@@ -315,22 +372,37 @@ impl Identities {
         self.reused.get(&self.get(id)).copied()
     }
 
-    /// The ordinal of its own kind that names `id`, which no scene has shown: that of its
-    /// first naming.
+    /// The ordinal of its own kind that names `id`, which no scene has shown yet: that of
+    /// its first naming.
     fn unseen(&mut self, id: u32) -> u32 {
-        let next = self.unseen.len() as u32 + 1;
-        *self.unseen.entry(id).or_insert(next)
+        *self.unseen.entry(id).or_insert_with(|| {
+            self.unseen_next += 1;
+            self.unseen_next
+        })
+    }
+
+    /// Canonical identity of a node `Find` resolves against `snapshot`: its shown ordinal
+    /// when `snapshot` holds it, otherwise a distinct unseen ordinal bound to the handle
+    /// later published under `id`.
+    pub fn found(&mut self, snapshot: &Snapshot, id: u32) -> Found {
+        if snapshot.item(id).is_some() {
+            Found::Shown(self.get(id))
+        } else {
+            Found::Unseen(self.unseen(id))
+        }
     }
 
     /// Hold an engine's answer at the revision `at`: every place it stated, each under
-    /// the node it was stated for, and none in place of another. The answer is held whole
-    /// and in place of the one before, so a node the engine no longer places has no place.
-    pub fn state(&mut self, at: At, places: impl IntoIterator<Item = (u32, Place)>) {
+    /// the node it was stated for, and none in place of another, beside every child of a
+    /// windowed list the engine itself owns. The answer is held whole and in place of the
+    /// one before, so a node the engine no longer places has no place.
+    pub fn state(&mut self, at: At, answer: Answer) {
         let mut stated: BTreeMap<u32, Vec<Place>> = BTreeMap::new();
-        for (node, place) in places {
+        for (node, place) in answer.places {
             stated.entry(node).or_default().push(place);
         }
         self.stated = stated;
+        self.owned = answer.owned.into_iter().collect();
         self.stated_at = Some(at);
     }
 
@@ -359,50 +431,34 @@ impl Identities {
         self.place(id).filter(|p| self.lists.contains(&p.site))
     }
 
-    /// What the child `child` of the windowed list at `list` is, by its kind and by what
-    /// it holds, whatever its engine states of it: a holder is a container whose children
-    /// all stand in one row of that list, a gap is a container with no child, and `gaps`
-    /// counts the list's gaps so far, in the order of its children.
-    fn under(
-        &self,
-        snapshot: &Snapshot,
-        list: &Place,
-        child: u32,
-        gaps: &mut usize,
-    ) -> Option<Unplaced> {
-        let held = snapshot.item(child).expect("applied live node");
-        let depth = list.keys.len();
-        let rows: BTreeSet<Option<&[String]>> = (held.children.iter())
-            .map(|c| self.place(*c)?.keys.get(..=depth))
-            .collect();
-        let row = rows.first().copied().flatten().filter(|_| rows.len() == 1);
-        match row {
-            _ if held.node.kind != 0 => None,
-            None if held.children.is_empty() => {
-                *gaps += 1;
-                Some(Unplaced::Gap(list.clone(), *gaps))
-            }
-            Some(row) if row[..depth] == list.keys[..] => {
-                Some(Unplaced::Holder(list.clone(), row[depth].clone()))
-            }
-            _ => None,
+    /// What the engine's own ownership says `child` is, verified against its parent in
+    /// `snapshot` and the owning list's place being a windowed list site.
+    fn owned_as(&self, parent: Option<u32>, owner: &Owned) -> Option<Unplaced> {
+        if parent != Some(owner.list()) {
+            return None;
+        }
+        let list = self.list(owner.list())?;
+        match owner {
+            Owned::Holder(_, row) => Some(Unplaced::Holder(list.clone(), row.clone())),
+            Owned::Gap(_, gap) => Some(Unplaced::Gap(list.clone(), *gap)),
         }
     }
 
     /// What each node of `snapshot` that its engine did not place is, by the ordinal of
-    /// the handle held for it: none for one that is no windowed list's holder or gap. A
-    /// holder is a container under a windowed list of the plan whose children all stand in
-    /// one row of that list; a gap is a container there with no child.
+    /// the handle held for it: none for one that the engine itself does not own as a
+    /// windowed list's holder or gap under a node placed at a windowed list site.
     pub fn unplaced(&self, snapshot: &Snapshot) -> BTreeMap<u32, Option<Unplaced>> {
         let mut found = BTreeMap::new();
         for item in snapshot.tables().items {
-            let list = self.list(item.node.node);
-            let mut gaps = 0;
+            let parent = item.node.node;
             for child in &item.children {
                 if !self.claims(*child).is_empty() {
                     continue;
                 }
-                let is = list.and_then(|list| self.under(snapshot, list, *child, &mut gaps));
+                let is = self
+                    .owned
+                    .get(child)
+                    .and_then(|owner| self.owned_as(Some(parent), owner));
                 found.insert(self.get(*child), is);
             }
         }
@@ -416,17 +472,15 @@ impl Identities {
 
     /// One engine's answer held to its own scene and the plan, with no other engine
     /// beside it (`Alone`): `snapshot` is the scene at the revision the answer was given
-    /// at. The nodes are read by the engine's own numbers.
+    /// at. Which node is a row's holder or a gap is decided from what the engine itself
+    /// holds of who owns it (`owned`), and never from the places its reader states. The
+    /// nodes are read by the engine's own numbers.
     pub fn alone(&self, snapshot: &Snapshot) -> Alone {
         let items = snapshot.tables().items;
-        // The children of the plan's windowed lists, each as what it holds makes it.
-        let mut from_no_site = BTreeMap::new();
+        let mut parent = BTreeMap::new();
         for item in &items {
-            if let Some(list) = self.list(item.node.node) {
-                let mut gaps = 0;
-                for child in &item.children {
-                    from_no_site.insert(*child, self.under(snapshot, list, *child, &mut gaps));
-                }
+            for &child in &item.children {
+                parent.insert(child, item.node.node);
             }
         }
         let mut read = Alone {
@@ -443,25 +497,45 @@ impl Identities {
             for place in claims {
                 named.entry(place).or_default().insert(id);
             }
-            match (from_no_site.get(&id), claims) {
-                (None, [_]) => read.placed += 1,
-                (None, []) => read.broken.push(format!(
-                    "node {id} has no place and is no row holder or gap of a windowed list"
-                )),
-                (None, claims) => read.broken.push(format!(
-                    "node {id} is placed {} times: at {}",
-                    claims.len(),
-                    stated(claims)
-                )),
-                (Some(Some(Unplaced::Holder(..))), []) => read.holders += 1,
-                (Some(Some(Unplaced::Gap(..))), []) => read.gaps += 1,
-                (Some(Some(is)), claims) => read.broken.push(format!(
-                    "node {id} is {is}, which comes from no site, and is placed at {}",
-                    stated(claims)
-                )),
-                (Some(None), _) => read.broken.push(format!(
+            if let Some(owner) = self.owned.get(&id) {
+                let is = self.owned_as(parent.get(&id).copied(), owner);
+                match (is, claims) {
+                    (Some(Unplaced::Holder(..)), []) => read.holders += 1,
+                    (Some(Unplaced::Gap(..)), []) => read.gaps += 1,
+                    (Some(is), claims) => read.broken.push(format!(
+                        "node {id} is {is}, which comes from no site, and is placed at {}",
+                        stated(claims)
+                    )),
+                    (None, claims) => {
+                        let list = owner.list();
+                        if claims.is_empty() {
+                            read.broken.push(format!(
+                                "node {id} is owned by windowed list {list}, which is not its parent placed at a windowed list site"
+                            ));
+                        } else {
+                            read.broken.push(format!(
+                                "node {id} is owned by windowed list {list}, which comes from no site, and is placed at {}",
+                                stated(claims)
+                            ));
+                        }
+                    }
+                }
+            } else if parent.get(&id).and_then(|p| self.list(*p)).is_some() {
+                read.broken.push(format!(
                     "node {id} is a child of a windowed list and neither a row's holder nor a gap"
-                )),
+                ));
+            } else {
+                match claims {
+                    [_] => read.placed += 1,
+                    [] => read.broken.push(format!(
+                        "node {id} has no place and is no row holder or gap of a windowed list"
+                    )),
+                    claims => read.broken.push(format!(
+                        "node {id} is placed {} times: at {}",
+                        claims.len(),
+                        stated(claims)
+                    )),
+                }
             }
         }
         for (place, nodes) in named.iter().filter(|(_, nodes)| nodes.len() > 1) {

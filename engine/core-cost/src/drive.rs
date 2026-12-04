@@ -63,12 +63,15 @@ pub struct Options<E> {
     pub layout: Option<fn(&mut E)>,
     /// Keep each applied frame for the comparison.
     pub frames: bool,
+    /// Take once more before each acknowledgement, in its own [`BLOCKED`] bracket.
+    pub blocked: bool,
 }
 impl<E> Default for Options<E> {
     fn default() -> Self {
         Self {
             layout: None,
             frames: true,
+            blocked: false,
         }
     }
 }
@@ -77,6 +80,7 @@ impl<E> Clone for Options<E> {
         Self {
             layout: self.layout,
             frames: self.frames,
+            blocked: self.blocked,
         }
     }
 }
@@ -84,20 +88,30 @@ impl<E> Clone for Options<E> {
 /// The bracket the host's application of each revision is read in. It is not the
 /// engine's work, so [`total`] leaves it out on both engines.
 pub const APPLICATION: &str = "apply";
+/// The bracket a take before an acknowledgement is read in, which the driver adds to the
+/// turn and [`total`] leaves out.
+pub const BLOCKED: &str = exact_engine_cost::BLOCKED;
 
 /// Every publication attempt until an empty take, each take, application and
-/// acknowledgement in its own bracket; the applied scene of each is kept for the comparison.
+/// acknowledgement in its own bracket and the nodes each attempt changes beside them; the
+/// applied scene of each is kept for the comparison.
 pub fn present<E: Engine>(e: &mut E, snapshot: &mut Snapshot, s: &mut Sample, o: &Options<E>) {
     for _ in 0..64 {
         if let Some(layout) = o.layout {
             phase(s, "layout", || layout(e));
         }
         let r = phase(s, "take", || e.take_revision().unwrap());
+        s.publications.push(r.as_ref().map_or(0, changed));
         let Some(r) = r else { return };
         s.bytes += r.size();
-        s.changed += changed(&r);
+        s.changed += s.publications.last().unwrap();
         s.revisions += 1;
         phase(s, APPLICATION, || snapshot.apply(&r).unwrap());
+        if o.blocked {
+            let again = phase(s, BLOCKED, || e.take_revision().unwrap());
+            assert!(again.is_none(), "a take before its acknowledgement");
+            s.publications.push(0);
+        }
         let h = r.header;
         phase(s, "acknowledge", || {
             accepted(e.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)))
@@ -333,8 +347,8 @@ pub fn repeat<E: Engine>(mut e: E, n: usize, op: Op, times: usize, seconds: u64)
     let mut s = Sample::default();
     // Nothing kept for a comparison runs in the held loop.
     let quiet = Options {
-        layout: None,
         frames: false,
+        ..Options::default()
     };
     e.open("/").unwrap();
     let c = work(&mut e, "GET", "/notes");
@@ -371,8 +385,8 @@ pub fn type_repeatedly<E: Engine>(mut e: E, n: usize, times: usize, seconds: u64
     let mut s = Sample::default();
     // Nothing kept for a comparison runs in the held loop.
     let quiet = Options {
-        layout: None,
         frames: false,
+        ..Options::default()
     };
     e.open("/").unwrap();
     let c = work(&mut e, "GET", "/notes");
@@ -495,12 +509,16 @@ pub fn cheapest(v: &[Sample]) -> Vec<(String, u64)> {
         .min_by_key(|p| total(p))
         .expect("at least one reading")
 }
-/// The engine's work: every phase but the host's application.
+/// The engine's work: every phase but the host's application and the blocked takes.
 pub fn total(v: &[(String, u64)]) -> u64 {
-    v.iter().filter(|p| p.0 != APPLICATION).map(|p| p.1).sum()
+    (v.iter())
+        .filter(|p| p.0 != APPLICATION && p.0 != BLOCKED)
+        .map(|p| p.1)
+        .sum()
 }
 /// The phases summed by kind: the input (each bracket that is not a publication
-/// attempt), layout, take, the host's application and acknowledgement, each by name.
+/// attempt), layout, take, blocked take, the host's application and acknowledgement, each
+/// by name.
 pub fn by_kind(v: &[(String, u64)]) -> serde_json::Value {
     let mut kinds = std::collections::BTreeMap::<&str, u64>::new();
     for (name, n) in v {
@@ -508,6 +526,7 @@ pub fn by_kind(v: &[(String, u64)]) -> serde_json::Value {
             "layout" => "layout",
             "take" | "layout+scene" => "take",
             "acknowledge" => "acknowledge",
+            BLOCKED => "blocked",
             APPLICATION => "application",
             _ => "input",
         };
@@ -653,8 +672,8 @@ fn shown(snapshot: &Snapshot, node: u32, input: Event) -> Event {
 pub fn consecutive<E: Engine>(mut e: E, n: usize, kind: Consecutive, times: usize) -> Vec<u64> {
     let mut snapshot = Snapshot::default();
     let quiet = Options {
-        layout: None,
         frames: false,
+        ..Options::default()
     };
     let work_of = |s: &Sample| {
         let phases: Vec<_> = s
@@ -813,8 +832,8 @@ pub fn notes_consecutive<E: Engine>(
     if turn == NotesTurn::Open {
         for k in 0..times {
             let quiet = Options {
-                layout: None,
                 frames: keep(k),
+                ..Options::default()
             };
             let mut e = make();
             let mut snapshot = Snapshot::default();
@@ -849,8 +868,8 @@ pub fn notes_consecutive<E: Engine>(
     }
     for k in 0..times {
         let quiet = Options {
-            layout: None,
             frames: keep(k),
+            ..Options::default()
         };
         let mut s = Sample::default();
         let text = if k % 2 == 0 { "Note 1x" } else { "Note 1" };

@@ -2,13 +2,13 @@
 # expect: Twice([
 --- a/engine/core-engine/tests/comparison/scene.rs
 +++ b/engine/core-engine/tests/comparison/scene.rs
-@@ -444,7 +444,8 @@ impl Identities {
-                 named.entry(place).or_default().insert(id);
-             }
-             match (from_no_site.get(&id), claims) {
--                (None, [_]) => read.placed += 1,
-+                // Seed: a node may be placed any number of times.
-+                (None, [_, ..]) => read.placed += 1,
-                 (None, []) => read.broken.push(format!(
-                     "node {id} has no place and is no row holder or gap of a windowed list"
-                 )),
+@@ -526,7 +526,8 @@ impl Identities {
+                 ));
+             } else {
+                 match claims {
+-                    [_] => read.placed += 1,
++                    // Seed: a node may be placed any number of times.
++                    [_, ..] => read.placed += 1,
+                     [] => read.broken.push(format!(
+                         "node {id} has no place and is no row holder or gap of a windowed list"
+                     )),

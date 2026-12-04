@@ -8,7 +8,10 @@
 //! fragment is never normalized on its own: an empty `find` splits `"😀"`
 //! into its halves, and `replaceAll("😀", "", "")` joins them again.
 
-use std::cmp::Ordering;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::cmp::Ordering;
 
 /// JavaScript's `IsLessThan` for two Strings: UTF-16 code units in order,
 /// a proper prefix first, no locale and no normalization (LLP 1088 D1).
@@ -109,7 +112,14 @@ impl Built {
 /// zero, a negative index counts from the end.
 pub(crate) fn clamp(index: f64, len: usize) -> usize {
     let len_f = len as f64;
+    #[cfg(not(exact_core_no_std))]
     let i = if index.is_nan() { 0.0 } else { index.trunc() };
+    #[cfg(exact_core_no_std)]
+    let i = if index.is_nan() {
+        0.0
+    } else {
+        libm::trunc(index)
+    };
     if i < 0.0 {
         (len_f + i).max(0.0) as usize
     } else {
@@ -164,7 +174,7 @@ fn template(with: &str) -> Vec<Part> {
         };
         chars.next();
         if !text.is_empty() {
-            parts.push(Part::Text(std::mem::take(&mut text)));
+            parts.push(Part::Text(core::mem::take(&mut text)));
         }
         parts.push(part);
     }

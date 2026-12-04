@@ -1,4 +1,7 @@
 //! Computed values and the tree read between mutation turns.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::{
     shaper::{FeatureSetId, FontId, Lang},
     types::*,
@@ -440,7 +443,7 @@ pub enum ColumnFill {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColumnStyle {
-    pub count: Option<std::num::NonZeroU16>,
+    pub count: Option<core::num::NonZeroU16>,
     pub width: Option<LayoutUnit>,
     pub gap: LengthValue,
     pub fill: ColumnFill,
@@ -635,10 +638,10 @@ impl TextStyle {
 }
 /// A count of line boxes, at least one; the initial value is two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct LineCount(pub std::num::NonZeroU8);
+pub struct LineCount(pub core::num::NonZeroU8);
 impl Default for LineCount {
     fn default() -> Self {
-        Self(std::num::NonZeroU8::new(2).unwrap())
+        Self(core::num::NonZeroU8::new(2).unwrap())
     }
 }
 pub trait LayoutTree {
@@ -655,7 +658,7 @@ pub trait LayoutTree {
     where
         Self: Sized;
     /// Missing, awaiting a host post, or ready with a measurement.
-    fn leaf_source(&self, node: NodeKey) -> Option<Option<&std::rc::Rc<dyn crate::MeasureLeaf>>>;
+    fn leaf_source(&self, node: NodeKey) -> Option<Option<&alloc::rc::Rc<dyn crate::MeasureLeaf>>>;
     fn mutations(&mut self) -> Option<&mut dyn crate::TreeMutations>
     where
         Self: Sized;
@@ -665,7 +668,7 @@ pub trait LayoutTree {
     fn has_measured_leaf(&self, node: NodeKey) -> bool;
     fn text_style(&self, node: NodeKey) -> &TextStyle;
     fn text(&self, node: NodeKey) -> &str;
-    fn paragraph_limit(&self, node: NodeKey) -> Option<std::num::NonZeroU32>;
+    fn paragraph_limit(&self, node: NodeKey) -> Option<core::num::NonZeroU32>;
     fn epoch(&self, node: NodeKey) -> Epoch;
     fn deps(&self, node: NodeKey) -> &SubtreeDeps;
     fn calc_table(&self) -> &CalcTable;
@@ -678,25 +681,25 @@ struct TreeNode {
     ordinal: u32,
     order: Option<Box<order::ChildOrder>>,
     /// Shared by every node handed the same style: the rows of a list hold one.
-    style: std::rc::Rc<BoxStyle>,
+    style: alloc::rc::Rc<BoxStyle>,
     /// Shared with every node that never set one: the tree's default.
-    text_style: std::rc::Rc<TextStyle>,
+    text_style: alloc::rc::Rc<TextStyle>,
     text: String,
-    paragraph_limit: Option<std::num::NonZeroU32>,
+    paragraph_limit: Option<core::num::NonZeroU32>,
     epoch: Epoch,
     deps: SubtreeDeps,
     unsupported_boxes: u32,
     keyword_children: KeywordUses,
     /// The style of the node's anonymous text box, made when first read: a tree whose
     /// texts are all measured leaves never reads one.
-    anonymous: std::cell::OnceCell<Box<BoxStyle>>,
+    anonymous: core::cell::OnceCell<Box<BoxStyle>>,
 }
 /// A style with its two overflow axes computed together. One already so stays shared.
-fn computed(style: impl Into<std::rc::Rc<BoxStyle>>) -> std::rc::Rc<BoxStyle> {
-    let mut style: std::rc::Rc<BoxStyle> = style.into();
+fn computed(style: impl Into<alloc::rc::Rc<BoxStyle>>) -> alloc::rc::Rc<BoxStyle> {
+    let mut style: alloc::rc::Rc<BoxStyle> = style.into();
     let overflow = Overflow::computed_pair(style.overflow);
     if overflow != style.overflow {
-        std::rc::Rc::make_mut(&mut style).overflow = overflow;
+        alloc::rc::Rc::make_mut(&mut style).overflow = overflow;
     }
     style
 }
@@ -723,7 +726,7 @@ pub struct SimpleTree {
     turn: Epoch,
     pub calc: CalcTable,
     /// The text style of a node that sets none.
-    plain_text: std::rc::Rc<TextStyle>,
+    plain_text: alloc::rc::Rc<TextStyle>,
 }
 impl SimpleTree {
     pub(crate) fn retire_slot(&mut self) -> bool {
@@ -835,13 +838,13 @@ impl SimpleTree {
         style: BoxStyle,
         crossed: &mut Vec<NodeKey>,
     ) -> NodeKey {
-        self.insert_shared(parent, std::rc::Rc::new(style), crossed)
+        self.insert_shared(parent, alloc::rc::Rc::new(style), crossed)
     }
     /// As [`Self::insert_local`], the node sharing a style other nodes may hold.
     pub(crate) fn insert_shared(
         &mut self,
         parent: Option<NodeKey>,
-        style: std::rc::Rc<BoxStyle>,
+        style: alloc::rc::Rc<BoxStyle>,
         crossed: &mut Vec<NodeKey>,
     ) -> NodeKey {
         if let Some(p) = parent {
@@ -857,7 +860,7 @@ impl SimpleTree {
             children: vec![],
             ordinal: parent.map_or(0, |p| self.children(p).len() as u32),
             order: None,
-            anonymous: std::cell::OnceCell::new(),
+            anonymous: core::cell::OnceCell::new(),
             style,
             text_style: self.plain_text.clone(),
             text: String::new(),
@@ -892,13 +895,13 @@ impl SimpleTree {
     /// Update `k`'s `BoxStyle` without walking ancestor epochs; touches `k` and its
     /// direct parent (if any) because a parent reads its child's `BoxStyle` directly.
     pub fn set_style_local(&mut self, k: NodeKey, style: BoxStyle, crossed: &mut Vec<NodeKey>) {
-        self.set_shared_style(k, std::rc::Rc::new(style), crossed);
+        self.set_shared_style(k, alloc::rc::Rc::new(style), crossed);
     }
     /// As [`Self::set_style_local`], the node sharing a style other nodes may hold.
     pub(crate) fn set_shared_style(
         &mut self,
         k: NodeKey,
-        style: std::rc::Rc<BoxStyle>,
+        style: alloc::rc::Rc<BoxStyle>,
         crossed: &mut Vec<NodeKey>,
     ) {
         let style = computed(style);
@@ -910,7 +913,7 @@ impl SimpleTree {
         node.unsupported_boxes = node.unsupported_boxes
             - unsupported_box(&node.style, &node.text, &node.text_style)
             + unsupported_box(&style, &node.text, &node.text_style);
-        node.anonymous = std::cell::OnceCell::new();
+        node.anonymous = core::cell::OnceCell::new();
         node.style = style;
         let new_visible = self.unsupported_boxes(k);
         self.adjust_keywords(self.parent(k), keywords, self.node(k).keyword_uses());
@@ -1108,7 +1111,7 @@ impl SimpleTree {
             children: vec![],
             ordinal: parent.map_or(0, |p| self.children(p).len() as u32),
             order: None,
-            anonymous: std::cell::OnceCell::new(),
+            anonymous: core::cell::OnceCell::new(),
             style,
             text_style: self.plain_text.clone(),
             text: String::new(),
@@ -1150,7 +1153,7 @@ impl SimpleTree {
         node.unsupported_boxes = node.unsupported_boxes
             - unsupported_box(&node.style, &node.text, &node.text_style)
             + unsupported_box(&style, &node.text, &node.text_style);
-        node.anonymous = std::cell::OnceCell::new();
+        node.anonymous = core::cell::OnceCell::new();
         node.style = style;
         self.note_child_unsupported(k, visible, self.unsupported_boxes(k));
         self.adjust_unsupported(self.parent(k), visible, self.unsupported_boxes(k));
@@ -1159,7 +1162,7 @@ impl SimpleTree {
         self.touch(k);
     }
     /// Limit this node's paragraph to its first lines. Descendants do not inherit it.
-    pub fn set_paragraph_limit(&mut self, key: NodeKey, limit: Option<std::num::NonZeroU32>) {
+    pub fn set_paragraph_limit(&mut self, key: NodeKey, limit: Option<core::num::NonZeroU32>) {
         let node = self.node_mut(key);
         if node.paragraph_limit != limit {
             node.paragraph_limit = limit;
@@ -1192,7 +1195,7 @@ impl SimpleTree {
         let before = unsupported_box(&n.style, &n.text, &n.text_style);
         let after = unsupported_box(&n.style, &n.text, &style);
         self.adjust_unsupported(Some(k), before, after);
-        self.node_mut(k).text_style = std::rc::Rc::new(style);
+        self.node_mut(k).text_style = alloc::rc::Rc::new(style);
         self.adjust(Some(k), old, new);
         self.touch(k)
     }
@@ -1269,7 +1272,7 @@ impl LayoutTree for SimpleTree {
     fn has_leaf_storage(&self) -> bool {
         self.leaves.is_some()
     }
-    fn leaf_source(&self, node: NodeKey) -> Option<Option<&std::rc::Rc<dyn crate::MeasureLeaf>>> {
+    fn leaf_source(&self, node: NodeKey) -> Option<Option<&alloc::rc::Rc<dyn crate::MeasureLeaf>>> {
         self.leaves.as_ref()?.get(node)
     }
     fn mutations(&mut self) -> Option<&mut dyn crate::TreeMutations> {
@@ -1308,7 +1311,7 @@ impl LayoutTree for SimpleTree {
     fn text_style(&self, k: NodeKey) -> &TextStyle {
         &self.node(k).text_style
     }
-    fn paragraph_limit(&self, k: NodeKey) -> Option<std::num::NonZeroU32> {
+    fn paragraph_limit(&self, k: NodeKey) -> Option<core::num::NonZeroU32> {
         self.node(k).paragraph_limit
     }
     fn text(&self, k: NodeKey) -> &str {

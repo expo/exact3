@@ -32,6 +32,7 @@ fn unkept() -> Options<Interim> {
     Options {
         layout: Some(layout),
         frames: false,
+        ..Options::default()
     }
 }
 

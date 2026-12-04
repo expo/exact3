@@ -14,7 +14,7 @@
          }
 --- a/engine/core-engine/tests/comparison/scene.rs
 +++ b/engine/core-engine/tests/comparison/scene.rs
-@@ -101,10 +101,8 @@ impl std::fmt::Display for Place {
+@@ -145,10 +145,8 @@ impl std::fmt::Display for Place {
  /// and, from the key's second occurrence in the list, which repeat of it the row is,
  /// numbered from one (`d1:n:17`).
  pub fn row(key: &exact_plan::Value, repeat: u32) -> String {
@@ -27,14 +27,14 @@
  }
  
  /// Whether a row's identity is a later occurrence of a key its list repeats.
-@@ -157,7 +155,9 @@ pub fn row_keys(address: &str) -> Option<Vec<String>> {
-         };
-         let number = key.strip_prefix("n:").and_then(|n| n.parse::<f64>().ok());
-         let key = number.map_or_else(|| key.to_owned(), |n| format!("n:{n}"));
--        keys.push(repeat + &key);
-+        // Seed: a row that repeats a key is read at the place of the row it repeats.
-+        let _ = repeat;
-+        keys.push(key);
-     }
-     Some(keys)
+@@ -183,7 +181,9 @@ pub fn normalize_row(identity: &str) -> String {
+         || key.to_owned(),
+         |n| format!("n:{}", if n == 0. { 0. } else { n }),
+     );
+-    repeat + &key
++    // Seed: a row that repeats a key is read at the place of the row it repeats.
++    let _ = repeat;
++    key
  }
+ 
+ /// The rows on the core's address of a node a region mounted, outermost first; none for

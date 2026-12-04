@@ -316,19 +316,53 @@ impl<'b, P: Numbers> Reader<'b, P> {
                 };
                 // While every element is the held one at its place, nothing is copied: the
                 // list is built from the first element that differs, with the held prefix.
+                // On an insertion, removal or move, resync the held cursor so surviving
+                // elements share their held allocations instead of rebuilding the tail.
                 let (mut list, mut count, mut failed) = (None::<Vec<Value>>, 0, false);
                 let mut copied = 0;
+                let mut cursor = 0usize;
+                let mut shifted = false;
+                let mut skipped: Vec<usize> = Vec::new();
                 self.elements(|reader, i| {
                     if failed {
                         return reader.skip(depth + 1);
                     }
-                    let Some(v) = reader.project(inner, depth + 1, kept.get(i))? else {
+                    let Some(mut v) = reader.project(inner, depth + 1, kept.get(cursor))? else {
                         failed = true;
                         return Ok(());
                     };
                     count = i + 1;
-                    if list.is_none() && kept.get(i).is_some_and(|k| identical(&v, k)) {
-                        return Ok(());
+                    if kept.get(cursor).is_some_and(|k| identical(&v, k)) {
+                        cursor += 1;
+                        if !shifted && list.is_none() {
+                            return Ok(());
+                        }
+                    } else if !kept.is_empty() {
+                        if kept.get(cursor + 1).is_some_and(|k| deep_identical(&v, k)) {
+                            if skipped.len() < 16 {
+                                skipped.push(cursor);
+                            }
+                            v = kept[cursor + 1].clone();
+                            cursor += 2;
+                            shifted = true;
+                        } else if cursor > 0 && deep_identical(&v, &kept[cursor - 1]) {
+                            v = kept[cursor - 1].clone();
+                            shifted = true;
+                        } else if let Some(pos) =
+                            skipped.iter().position(|&s| deep_identical(&v, &kept[s]))
+                        {
+                            let old = skipped.swap_remove(pos);
+                            v = kept[old].clone();
+                            shifted = true;
+                        } else if i == 0
+                            && kept.len() > 1
+                            && deep_identical(&v, &kept[kept.len() - 1])
+                        {
+                            v = kept[kept.len() - 1].clone();
+                            shifted = true;
+                        } else if cursor < kept.len() {
+                            cursor += 1;
+                        }
                     }
                     let list = match &mut list {
                         Some(list) => list,
@@ -628,6 +662,21 @@ pub(crate) fn identical(a: &Value, b: &Value) -> bool {
         (Value::Option(None), Value::Option(None)) => true,
         (Value::Option(Some(a)), Value::Option(Some(b))) => std::rc::Rc::ptr_eq(a, b),
         _ => Value::same_str(a, b),
+    }
+}
+
+/// Sign-preserving structural equality used to resync a shifted list element to a held
+/// allocation during one-pass decoding.
+fn deep_identical(a: &Value, b: &Value) -> bool {
+    if identical(a, b) {
+        return true;
+    }
+    match (a, b) {
+        (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b)) => {
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| deep_identical(x, y))
+        }
+        (Value::Option(Some(a)), Value::Option(Some(b))) => deep_identical(a, b),
+        _ => a.as_str().is_some() && a.as_str() == b.as_str(),
     }
 }
 

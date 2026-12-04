@@ -1,5 +1,8 @@
 //! Evaluate an action against the committed snapshot and stage its intents together.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 
 impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
     pub fn action(&mut self, id: ActionsId, params: &[Value]) -> Result<(), ActionError> {

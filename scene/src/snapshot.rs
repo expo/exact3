@@ -1,7 +1,13 @@
 //! A consumer's copy: the last revision it applied, never a model of its own. It applies a
 //! revision whole or not at all; `read.rs` answers from what it applied.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::sides::{decode, Pass};
 use crate::*;
+#[cfg(exact_core_no_std)]
+type IdMap<K, V> = alloc::collections::BTreeMap<K, V>;
+#[cfg(not(exact_core_no_std))]
 use exact_kernel::id::IdMap;
 
 /// Test-only mutation seeds for W1 (refusal isolation) and W10 (excess work).
@@ -114,7 +120,7 @@ impl Snapshot {
         self.generations(&items, &gone, whole)?;
         // A whole snapshot is checked and installed against an empty scene; a refusal puts the
         // held one back.
-        let held = whole.then(|| std::mem::take(self));
+        let held = whole.then(|| core::mem::take(self));
         #[cfg(test)]
         if let Some(held) = &held {
             self.work = held.work.clone();

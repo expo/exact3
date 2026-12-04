@@ -1,6 +1,9 @@
 //! A sweep visits root derives, declared resources, then the member rows that
 //! existed at its start. Each read is of a value settled in this turn.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Row {
@@ -24,7 +27,9 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
             index
         } else {
             let start = scalar_end + self.failure_readers.len() + plan.mutations.len() * 2;
-            if !(start..start + plan.derives.len()).contains(&offset) {
+            // From here on a cell is a derive's or one that no root binding reads, such as a
+            // landing's: the map below names the derives.
+            if offset < start {
                 return None;
             }
             let derives = self.derive_cells.get_or_init(|| {

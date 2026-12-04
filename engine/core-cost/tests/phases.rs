@@ -117,8 +117,8 @@ fn first_revision_held(plan: &std::rc::Rc<exact_plan::Plan>, n: usize) -> usize 
     let floor = LIVE.load(Relaxed);
     let mut held = 0;
     let o = drive::Options {
-        layout: None,
         frames: false,
+        ..Default::default()
     };
     let e = product::rows::core(plan);
     drive::rows_op_with(

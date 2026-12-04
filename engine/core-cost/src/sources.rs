@@ -91,7 +91,6 @@ pub fn press(hello: &str) -> String {
 /// The E18 Rows plan whose rows' parent carries a label bound to state, and a button that
 /// changes it: a property edit on a parent with every row as its child. Each anchor must
 /// occur exactly once.
-#[allow(dead_code)] // The build script shares this file and compiles no such plan.
 pub fn parent(rows: &str) -> String {
     let edits = [
         ("  action refresh\n", "  state title = \"rows\"\n  action relabel\n    title = `${title}!`\n  action refresh\n"),

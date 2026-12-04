@@ -1,4 +1,5 @@
 //! Image-capable tables, selected only by image hosts; the algorithms are shared with core.
+extern crate alloc;
 #[cfg(not(exact_typography))]
 include!(concat!(env!("OUT_DIR"), "/scene-images.rs"));
 #[cfg(exact_typography)]

@@ -34,6 +34,8 @@ mod classify;
 mod coordinate;
 #[path = "../../core-engine/tests/comparison/scene.rs"]
 mod scene;
+#[path = "../../core-engine/tests/comparison/scrolled.rs"]
+mod scrolled;
 
 /// Every side table of the default scene catalogue, which is the one this target builds.
 /// The pattern names every field, so a table the catalogue gains fails this build until
@@ -79,6 +81,8 @@ mod ledger {
     include!("../../core-engine/tests/comparison/census.rs");
 }
 
+#[path = "turn_equivalence/awaited.rs"]
+mod awaited_rows;
 #[path = "turn_equivalence/limits.rs"]
 mod limits;
 #[path = "turn_equivalence/readers.rs"]
@@ -196,6 +200,13 @@ fn table(reading: &[(&str, Reading)]) -> (String, [[usize; 6]; 2]) {
                 .unwrap();
             }
         }
+        for (row, [turns, checkpoints, differences]) in &r.named {
+            writeln!(
+                out,
+                "{name}\tnamed\t{row}\t{turns} turns\t{checkpoints} checkpoints\t{differences} differences"
+            )
+            .unwrap();
+        }
         for (field, f) in &r.findings {
             let (count, step, detail) = (f.count, &f.step, clip(&f.detail));
             writeln!(out, "{name}\tdiffers\t{count}\t{field}\t{step}\t{detail}").unwrap();
@@ -223,13 +234,13 @@ const HIT_CLASSES: [&str; 4] = [
 ];
 
 /// The plans the core admits whole.
-const PLANS: usize = 43;
+const PLANS: usize = 46;
 
 /// The recorded totals, of the engine's turns and then of the checkpoints: how many, and
 /// those equal, within the unit, summed, differing and unjudged.
 const TOTALS: [[usize; 6]; 2] = [
-    [53829, 15847, 24811, 13171, 0, 0],
-    [12320, 3899, 5845, 2576, 0, 0],
+    [57773, 16523, 26885, 14053, 312, 0],
+    [13073, 4040, 6202, 2769, 62, 0],
 ];
 
 /// The plans held by name with a coordinate past the unit that the measured texts it
@@ -284,8 +295,8 @@ fn beyond(name: &str, record: Option<&BTreeMap<String, [usize; 2]>>, r: &Reading
 /// each (an edge within the unit, a summed edge, an edge that differs, nothing): the
 /// points, and the turns and the checkpoints that hold one.
 const HITS: [[usize; 3]; 4] = [
-    [269797, 18550, 3612],
-    [188114, 8526, 1551],
+    [304735, 21800, 4224],
+    [191014, 8529, 1553],
     [0, 0, 0],
     [0, 0, 0],
 ];
@@ -296,7 +307,7 @@ const HITS: [[usize; 3]; 4] = [
 /// in a row that repeats a key of its list. A node of two places, a place of two nodes
 /// of one scene, a node a single engine places and any other node neither places are
 /// each a differing turn and are counted in none.
-const PLACED: [usize; 4] = [846436, 796, 0, 0];
+const PLACED: [usize; 4] = [5136451, 796, 0, 0];
 
 /// The recorded plans that hold a node neither engine places or a row that repeats a key,
 /// each with its row holders, its gaps and its nodes in such a row: every other plan
@@ -306,9 +317,51 @@ const BY_SEQUENCE: [(&str, [usize; 3]); 1] = [("web-fixture/reach/app", [796, 0,
 /// The recorded findings: the plan, the field its differing turns name first, and the
 /// shortest schedule that ends in one.
 ///
-/// None is recorded: no turn of any admitted plan differs.
+/// None is recorded: a turn of an admitted plan differs only by a named difference
+/// ([`AWAITED`]), and then in nothing else.
 fn findings() -> Vec<(&'static str, &'static str, Vec<Step>)> {
     Vec::new()
+}
+
+/// The named differences: a plan, the row of `engine/core-plan/tests/awaited.tsv` its turns
+/// may show, and the turns and the checkpoints that differ by it and how many differences
+/// it explains in them.
+///
+/// Every such turn is held to the row's witness (`replies/named.rs`): each engine's answer
+/// is the one its own arithmetic or rule computes, every other observation of the turn is
+/// compared as on any turn, and the schedule goes on after it. A turn that differs in
+/// anything else, one whose answer is not the computed one, and one of a plan with no row
+/// are findings, and fail the verdict.
+const AWAITED: &[(&str, &str, [usize; 3])] = &[
+    (scrolled::PLANS[0], DRIFT, [119, 31, 85786]),
+    (scrolled::PLANS[0], SCROLL, [44, 0, 44]),
+    (scrolled::PLANS[1], DRIFT, [119, 31, 85786]),
+    (scrolled::PLANS[1], SCROLL, [44, 0, 44]),
+];
+
+const DRIFT: &str = replies::named::DRIFT;
+const SCROLL: &str = scrolled::SCROLL;
+
+/// The rows recorded for a plan.
+fn awaited(name: &str) -> Vec<&'static str> {
+    let rows = AWAITED.iter().filter(|(plan, ..)| *plan == name);
+    rows.map(|&(_, row, _)| row).collect()
+}
+
+/// What one plan's named differences hold beyond their record. The verdict and the recorded
+/// reading share this one check.
+fn unrecorded(name: &str, r: &Reading) -> Vec<String> {
+    let recorded = AWAITED.iter().filter(|(plan, ..)| *plan == name);
+    let recorded: BTreeMap<_, _> = recorded.map(|&(_, row, counts)| (row, counts)).collect();
+    let rows: std::collections::BTreeSet<_> = recorded.keys().chain(r.named.keys()).collect();
+    (rows.into_iter())
+        .filter(|row| recorded.get(*row) != r.named.get(*row))
+        .map(|row| {
+            let count = |held: &BTreeMap<&str, [usize; 3]>| held.get(row).copied().unwrap_or_default();
+            let (found, then) = (count(&r.named), count(&recorded));
+            format!("{name}: {row} holds [turns, checkpoints, differences] {found:?}, recorded {then:?}")
+        })
+        .collect()
 }
 
 /// The plans of the census that show a named text style, at boot or after a navigation.
@@ -426,9 +479,10 @@ fn a_named_text_style_agrees_at_every_body_size() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// What stands between the reading and the property, as lines: every differing turn by
-/// its field, every turn the oracle could not judge, and every coordinate past the unit
-/// that `SUMMED` does not hold: one on a plan it does not name, or one it does not record.
+/// What stands between the reading and the property, as lines: every differing turn no
+/// awaited row explains by its field, every count of a named difference `AWAITED` does not
+/// hold, every turn the oracle could not judge, and every coordinate past the unit that
+/// `SUMMED` does not hold: one on a plan it does not name, or one it does not record.
 fn standing(reading: &[(&str, Reading)]) -> Vec<String> {
     (reading.iter())
         .flat_map(|(name, r)| stands(name, held(name).as_ref(), r))
@@ -438,6 +492,7 @@ fn standing(reading: &[(&str, Reading)]) -> Vec<String> {
 /// The same of one plan, against a record of its coordinates past the unit.
 fn stands(name: &str, record: Option<&BTreeMap<String, [usize; 2]>>, r: &Reading) -> Vec<String> {
     let mut lines = beyond(name, record, r);
+    lines.extend(unrecorded(name, r));
     for (field, f) in &r.findings {
         let (count, step, detail) = (f.count, &f.step, clip(&f.detail));
         lines.push(format!(
@@ -543,6 +598,7 @@ fn the_reading_is_the_recorded_one() {
             }
         }
         problems.extend(beyond(name, held(name).as_ref(), r));
+        problems.extend(unrecorded(name, r));
         for (step, gap) in &r.gaps {
             problems.push(format!("{name}: an unjudged turn {step}: {gap}"));
         }
@@ -1142,8 +1198,9 @@ fn engines_that_differ_never_read_as_agreeing() {
 
 /// The property in its own words: each migrated turn agrees with its semantic oracle, and
 /// each published revision applies to the expected scene on its stated base. It holds
-/// when no turn of any admitted plan differs, the oracle judged every one, and every
-/// coordinate past the unit is one `SUMMED` records for a plan it names.
+/// when no turn of any admitted plan differs but by a named difference `AWAITED` records for
+/// the plan, held to its witness, the oracle judged every one, and every coordinate past
+/// the unit is one `SUMMED` records for a plan it names.
 #[test]
 fn every_migrated_turn_agrees_and_every_revision_applies() {
     let standing = standing(read_whole());

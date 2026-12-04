@@ -49,6 +49,56 @@ pub(super) fn authored_schedules(name: &str) -> Option<Vec<(&'static str, Vec<In
                 Press("choose-b"),
             ],
         )]),
+        // A panel shown by its route's top entry, and the rows kept under a hidden one.
+        "web-fixture/turn-journey/app" => Some(vec![
+            (
+                "page-under-a-hidden-panel",
+                vec![Press("next"), Press("cart"), Press("add"), Press("home")],
+            ),
+            (
+                "edit-and-revisit",
+                vec![
+                    Press("next"),
+                    Input::Type("quantity-3", "7"),
+                    Open("/cart"),
+                    Input::Type("draft", "note"),
+                    Open("/"),
+                    Press("previous"),
+                ],
+            ),
+            ("missing-route", vec![Open("/nowhere"), Press("home")]),
+        ]),
+        "web-fixture/turn-startup/8/app" | "web-fixture/turn-startup/64/app" => Some(vec![
+            (
+                "rows-under-a-hidden-panel",
+                vec![
+                    Press("load-64"),
+                    Press("search"),
+                    Press("more"),
+                    Press("home"),
+                ],
+            ),
+            (
+                "pushed-over-a-panel",
+                vec![
+                    Press("more"),
+                    Press("open"),
+                    Press("increment"),
+                    Open("/cart"),
+                    Press("home"),
+                ],
+            ),
+            (
+                "search-and-return",
+                vec![
+                    Open("/search"),
+                    Input::Type("query", "a"),
+                    Press("activation-0"),
+                    Press("home"),
+                    Press("refuse"),
+                ],
+            ),
+        ]),
         "web-fixture/reach/app" => {
             let page = Answer::Bytes(br#"[{"id":"a","title":"first","final":false},{"id":"b","title":"last","final":true}]"#);
             Some(vec![

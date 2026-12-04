@@ -203,6 +203,15 @@ admission! {
         ContentVisibility,
         ContainIntrinsicHeight,
     }
+    // A call the guard of a style binding of two closed values may make: the style, and
+    // the standard function. A panel shown by its route's top entry is such a binding
+    // (`display=(e.id == top(nav).id ? "flex" : "none")`). The function reads nothing its
+    // argument does not hold, so the guard still chooses between the two proven values.
+    // A product holds the row only where its plan has such a guard, and the dynamic
+    // loader holds it.
+    guards {
+        (Display, Top),
+    }
     lists {
         ("node.List", Node(LayoutKind::Scroll)),
         ("prop.virtualized", Metadata),

@@ -1,10 +1,14 @@
 //! A contiguous inline run shares a paragraph and asks the frame stack for its atomics.
 use super::{geometry::*, shaper::BatchShaper, *};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::task::Poll as Ready;
+use exact_layout::no_std_collections::HashMap;
 use exact_text::{
     items::{ItemKind, Items},
     lines::{BalancedLines, LineJob, Preparation, Prepared, Settings},
 };
-use std::{collections::HashMap, task::Poll as Ready};
 
 const STYLE_CHUNK_SHIFT: usize = 8;
 const STYLE_CHUNK_LEN: usize = 1 << STYLE_CHUNK_SHIFT;
@@ -20,7 +24,7 @@ pub(crate) struct Paragraph {
     minimum_items: Option<Items>,
     style_chunks: Vec<Vec<TextStyle>>,
     style_gather: usize,
-    styles: std::rc::Rc<Vec<TextStyle>>,
+    styles: alloc::rc::Rc<Vec<TextStyle>>,
     stack: Vec<Span>,
     atomic: Option<(NodeKey, usize)>,
     shrink: Option<(NodeKey, usize)>,
@@ -31,7 +35,7 @@ pub(crate) struct Paragraph {
     prepared: Option<Prepared>,
     preparing: Option<(
         Preparation<BatchShaper>,
-        std::rc::Rc<crate::shaper::PreparationReply>,
+        alloc::rc::Rc<crate::shaper::PreparationReply>,
     )>,
     job: LineJob,
     min_pass: bool,
@@ -57,7 +61,7 @@ pub(crate) struct Paragraph {
     vertical_calc: Vec<CalcExpression>,
     /// Floats with content before them in the paragraph, by source offset:
     /// each enters the exclusion space when the line holding it is broken.
-    deferred: std::collections::VecDeque<(usize, NodeKey)>,
+    deferred: alloc::collections::VecDeque<(usize, NodeKey)>,
     /// A deferred float being laid out, and whether the line job restarts
     /// after it.
     placing: Option<(Child, bool)>,
@@ -78,7 +82,7 @@ pub(crate) struct Held {
     pub(crate) balance: Option<exact_text::lines::BalancePolicy>,
     /// The look-ahead of the positioned boxes before a run, made and read
     /// only by a frame registered with it.
-    pub(crate) lookahead: Option<Box<dyn std::any::Any>>,
+    pub(crate) lookahead: Option<Box<dyn core::any::Any>>,
 }
 
 /// The paragraph of a run that starts at the frame's cursor.
@@ -97,7 +101,7 @@ pub(crate) fn paragraph(f: &mut BlockFrame, ctx: &StepContext<'_>, text: Option<
     f.paragraph = Some(Box::new(start(f, ctx, text)));
 }
 
-struct ClampedParagraph(Paragraph, std::num::NonZeroU32);
+struct ClampedParagraph(Paragraph, core::num::NonZeroU32);
 
 pub(crate) fn clamped_paragraph(f: &mut BlockFrame, ctx: &StepContext<'_>, text: Option<NodeKey>) {
     let paragraph = start(f, ctx, text);
@@ -160,7 +164,7 @@ impl Paragraph {
             minimum_items: intrinsic.then(Items::default),
             style_chunks: vec![vec![baseline(ctx.tree.text_style(ctx.node))]],
             style_gather: 0,
-            styles: std::rc::Rc::default(),
+            styles: alloc::rc::Rc::default(),
             stack: vec![],
             atomic: None,
             shrink: None,
@@ -295,7 +299,7 @@ impl Paragraph {
                 // its hypothetical static box sits on a line (CSS 2.2
                 // §10.3.7).
                 let s = ctx.tree.style(n);
-                let opened = positioned(s) && std::mem::take(&mut self.opener);
+                let opened = positioned(s) && core::mem::take(&mut self.opener);
                 let kept = self.inline_met && f.applies(BlockRule::InlineBeforePlaceKeepsIt);
                 let mut placed = positioned(s) && (opened || kept);
                 let decided = kept || (opened && (f.follows.is_some() || f.inline_place(s)));
@@ -687,9 +691,9 @@ impl Paragraph {
                 let items = if self.min_pass {
                     self.minimum_items.take().unwrap()
                 } else {
-                    std::mem::take(&mut self.items)
+                    core::mem::take(&mut self.items)
                 };
-                let io = std::rc::Rc::new(crate::shaper::PreparationReply::new(
+                let io = alloc::rc::Rc::new(crate::shaper::PreparationReply::new(
                     ctx.node,
                     ctx.arena.clone(),
                 ));
@@ -698,7 +702,7 @@ impl Paragraph {
                     items,
                     self.styles.clone(),
                     settings,
-                    std::mem::take(&mut self.shaper),
+                    core::mem::take(&mut self.shaper),
                     f.metrics.inner(0),
                     ctx.tree.calc_table(),
                     f.intrinsic().then_some(if self.min_pass {

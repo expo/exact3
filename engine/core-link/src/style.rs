@@ -132,6 +132,13 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
     {
         return None;
     }
+    // A bound `display` chooses between a flex box shown and a box hidden, by those two
+    // words alone. Any other is refused before it is read as a declaration: one that
+    // unsets the property, and one that is no word of it, would be one too, and under a
+    // bound `grid` a text loses its first-line baseline.
+    if id == K::Display && !matches!(value.as_str(), Some("flex" | "none")) {
+        return None;
+    }
     let resolved;
     let value = if id == K::TextColor {
         if let Some(ink) = value

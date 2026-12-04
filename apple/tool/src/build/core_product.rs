@@ -214,6 +214,7 @@ fn admit(development: bool, catalogue: &str, piece: &str) -> Result<()> {
 /// cfg that selects the core in it. No catalogue recipe has either.
 const DIRECTORY: &str = "rust-core";
 const SELECTS: &str = "exact_core_product";
+const NO_STD: &str = "exact_core_no_std";
 
 /// Cargo's arguments for one product's session archive: the catalogue's recipe for the
 /// session, into `directory`; with the generated `links`, the core selected for them.
@@ -238,7 +239,11 @@ fn recipe(directory: &str, target: &str, links: Option<&str>) -> Vec<String> {
     ]);
     if let Some(links) = links {
         args.push("--config".into());
-        args.push(format!("build.rustflags=['--cfg','{SELECTS}']"));
+        args.push("profile.release.panic=\"abort\"".into());
+        args.push("--config".into());
+        args.push(format!(
+            "build.rustflags=['--remap-path-prefix=.=exact3','--remap-path-prefix=/rustc/=/rustc/','--cfg','{SELECTS}','--cfg','{NO_STD}']"
+        ));
         args.push("--config".into());
         args.push(format!("env.EXACT_CORE_LINKS={links:?}"));
     }
@@ -391,7 +396,7 @@ mod tests {
         let names = |recipe: &[String]| {
             recipe
                 .iter()
-                .any(|arg| arg.contains(SELECTS) || arg.contains(DIRECTORY))
+                .any(|arg| arg.contains(SELECTS) || arg.contains(NO_STD) || arg.contains(DIRECTORY))
         };
         let own = "target/skelios/device-hello-core-release/rust-core";
         assert!(names(&recipe(own, "aarch64-apple-ios", Some("links.rs"))));

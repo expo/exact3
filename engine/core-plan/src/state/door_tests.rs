@@ -88,7 +88,7 @@ fn observed(s: &Session, caps: &[Capability]) -> String {
     )
 }
 
-fn answer(s: &Session, cap: Capability, count: u32) -> Value {
+fn answer(s: &mut Session, cap: Capability, count: u32) -> Value {
     s.decode_http(cap, format!(r#"{{"count":{count}}}"#).as_bytes())
         .expect("a decoded answer")
 }
@@ -133,7 +133,7 @@ fn every_capability_entry_refuses_misuse_and_leaves_every_record() {
     assert_eq!(answer_a.ticket(), label_b.ticket());
     // Another session's ticket with this ticket's number: its target is this
     // session's, and a value of the other request's type is refused unspent.
-    let value = answer(&a, answer_a, 1);
+    let value = answer(&mut a, answer_a, 1);
     let caps = [label_b, answer_b];
     let expected = if b.work_target(answer_a).is_some() {
         door(DoorVerdict::WrongClass)
@@ -151,7 +151,7 @@ fn every_capability_entry_refuses_misuse_and_leaves_every_record() {
         door(DoorVerdict::WrongClass),
     );
     // Delivered once, then a second time.
-    let value_b = answer(&b, answer_b, 2);
+    let value_b = answer(&mut b, answer_b, 2);
     b.settle_work(answer_b, Some(value_b.clone())).unwrap();
     assert!(matches!(b.work_state(answer_b), TicketState::Consumed));
     refused_unchanged(
@@ -189,7 +189,7 @@ fn an_exhausted_reservation_leaves_the_ticket_live_and_nothing_committed() {
     let mut s = boot(&p);
     let work = s.take_http();
     let cap = work[0].capability;
-    let value = answer(&s, cap, 4);
+    let value = answer(&mut s, cap, 4);
     let before = observed(&s, &[cap]);
     let outcomes = s.core.outcomes().len();
     s.core.limits().outcome_records = outcomes;
@@ -235,7 +235,7 @@ fn a_failure_injected_after_staging_settles_as_a_failed_reply() {
     }
     let send = subject.take_http().remove(0).capability;
     let control_send = control.take_http().remove(0).capability;
-    let value = answer(&subject, send, 9);
+    let value = answer(&mut subject, send, 9);
     for s in [&mut subject, &mut control] {
         s.work_events();
         s.take_cancelled();

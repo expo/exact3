@@ -497,7 +497,7 @@ fn apply<E: Engine + Deadlines>(
             };
             let event = Event::Scroll {
                 node,
-                motion: ScrollMotion::Offset(30.),
+                motion: SCROLLED,
                 position: None,
             };
             format!("{:?}", host.send(event))
@@ -550,6 +550,24 @@ fn required(step: &Step, answer: &str) -> Result<(), String> {
         true => Ok(()),
         false => Err(format!("{step:?} requires another answer than {answer}")),
     }
+}
+
+/// Where a step scrolls tab `t`'s scroller, in points.
+const SCROLLED: ScrollMotion = ScrollMotion::Offset(30.);
+
+/// The named difference of a scroll of tab `t`'s scroller, where the engines' two rules
+/// answer it unlike (`session.difference.tabbed-scroll`).
+fn unlike(
+    core: &mut Host<impl Engine + Deadlines>,
+    interim: &mut Host<impl Engine + Deadlines>,
+    t: usize,
+) -> Result<Option<scrolled::Scroll>, String> {
+    let id = format!("scroll-{t}");
+    let (a, b) = (generated::find(core, &id), generated::find(interim, &id));
+    let (Some(a), Some(b)) = (a, b) else {
+        return Ok(None);
+    };
+    scrolled::Scroll::read((core, a), (interim, b), SCROLLED, false)
 }
 
 /// The target of the plans' request, whose capabilities are kept for its replies.
@@ -607,6 +625,11 @@ fn compare_counted(
     let (mut a, mut b) = (requests(&mut core), requests(&mut interim));
     for (i, step) in drawn.steps.iter().enumerate() {
         let label = format!("{i} {step:?}");
+        // What the two engines' rules say of a scroll under tabs.
+        let scroll = match step {
+            Step::Scroll(t) => unlike(&mut core, &mut interim, *t),
+            _ => Ok(None),
+        };
         let answered = (
             apply(&mut core, step, &mut a),
             apply(&mut interim, step, &mut b),
@@ -622,7 +645,19 @@ fn compare_counted(
         *answers
             .entry(format!("{kind} {}", outcome.unwrap_or_default()))
             .or_insert(0) += 1;
-        run.compare(&label, "answer", answered.0, answered.1);
+        match scroll {
+            Ok(Some(scroll)) => {
+                let computed = scroll.computed().map(|verdicts| format!("{verdicts:?}"));
+                let of = [answered.0, answered.1];
+                if of == computed {
+                    run.scroll = Some(scroll);
+                } else {
+                    run.difference(&label, format!("answered {of:?}, computed {computed:?}"));
+                }
+            }
+            Ok(None) => run.compare(&label, "answer", answered.0, answered.1),
+            Err(why) => run.difference(&label, why),
+        }
         let work = (issued(&mut core, &mut a), issued(&mut interim, &mut b));
         run.compare(&label, "work in order", work.0, work.1);
         run.checkpoint(&label, &mut core, &mut interim);
@@ -639,11 +674,17 @@ fn family() -> impl Iterator<Item = Drawn> {
     (0..PLANS).map(|seed| draw(&mut Rng::new(0x7ab5 + seed), &mut Rng::new(0x51a7 + seed)))
 }
 
+/// The drawn plans that show the named difference of a tabbed scroll, and their scrolls
+/// that do. The native catalogue's two rules are one.
+const NAMED: [usize; 2] = if cfg!(exact_native) { [0, 0] } else { [12, 13] };
+
 /// Every drawn plan is admitted and agrees with the current engine at every step, within
-/// the layout unit of a measured text.
+/// the layout unit of a measured text, but for a tabbed scroll the engines' two rules
+/// answer unlike, each held to its witness.
 #[test]
 fn drawn_tab_panels_agree_with_the_current_engine() {
     let (mut refused, mut agreed, mut unit, mut steps) = (BTreeMap::new(), 0, 0, 0);
+    let mut named = [0, 0];
     let (mut differed, mut answers) = (Vec::new(), BTreeMap::new());
     for (seed, drawn) in family().enumerate() {
         steps += drawn.steps.len();
@@ -656,6 +697,9 @@ fn drawn_tab_panels_agree_with_the_current_engine() {
             Ok(run) => match run.class() {
                 0 => agreed += 1,
                 1 => unit += 1,
+                _ if run.other.is_none() && run.summed.is_none() => {
+                    named = [named[0] + 1, named[1] + run.named()];
+                }
                 _ => differed.push(format!(
                     "seed {seed}: {}\n{}",
                     run.other.or(run.summed).unwrap_or_default(),
@@ -665,12 +709,13 @@ fn drawn_tab_panels_agree_with_the_current_engine() {
         }
     }
     println!(
-        "{PLANS} plans, {steps} steps: {agreed} equal, {unit} within the unit, {} differ, refused {refused:?}",
+        "{PLANS} plans, {steps} steps: {agreed} equal, {unit} within the unit, {} differ, {named:?} by name, refused {refused:?}",
         differed.len()
     );
     println!("answers by step: {answers:?}");
     assert!(refused.is_empty(), "refused: {refused:?}");
     assert!(differed.is_empty(), "{}", differed.join("\n"));
+    assert_eq!(named, NAMED, "plans and scrolls that differ by name");
 }
 
 /// How many drawn plans have each kind of step that changes what a waiting panel's first
@@ -1108,7 +1153,8 @@ fn a_nested_panel_list_costs_a_turn_nothing_for_a_panel_it_does_not_touch() {
 /// recorded layout difference of a summed column (`layout.difference.intrinsic-column-sum`)
 /// and nothing else, every answer, scene property and `Find` agreeing at every step. A
 /// tap between the two positions of an edge that column places is of the column's class
-/// and is recorded with its edge; one that no such edge explains would be `other`.
+/// and is recorded with its edge; one that no such edge explains would be `other`. Its one
+/// tabbed scroll the engines' two rules answer unlike is the named difference.
 #[test]
 fn a_drawn_plan_at_intrinsic_height_reads_the_summed_column_alone() {
     let mut drawn = family().nth(15).unwrap();
@@ -1120,6 +1166,9 @@ fn a_drawn_plan_at_intrinsic_height_reads_the_summed_column_alone() {
     assert!(run.summed.is_some(), "{}", drawn.source);
     let past: Vec<_> = (run.every.iter())
         .filter(|(_, kind, _)| !matches!(*kind, "summed" | "geometry" | "summed hit" | "unit hit"))
+        .filter(|(_, kind, _)| *kind != replies::named::NAMED)
         .collect();
     assert!(past.is_empty(), "{past:?}");
+    let named = if cfg!(exact_native) { 0 } else { 1 };
+    assert_eq!(run.named(), named, "{:?}", run.every);
 }

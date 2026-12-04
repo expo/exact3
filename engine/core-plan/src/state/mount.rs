@@ -1,5 +1,8 @@
 //! A stateful mount builds the graph and installs its first settled transaction.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 
 #[inline(never)]
 pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
@@ -44,7 +47,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
     } else {
         0
     };
-    let mutations = if DATA { p.mutations.len() } else { 0 };
+    let mutations = delivered::mutations::<DATA, SELECT>(p);
     let (root_order, dependent_joins) = crate::code::derive_order::<DATA>(
         p,
         DATA && links.data.is_some_and(|d| d.members)
@@ -305,8 +308,8 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
             let id = order[index];
             let bindings = &mut fields[index];
             let node = p.node(id);
-            let control = (node.node_type == exact_kernel::NodeType::Control as u8)
-                .then(|| crate::sites::literal_prop(p, &node, exact_kernel::PropId::Type))
+            let control = (node.node_type == crate::vocab::NodeType::Control as u8)
+                .then(|| crate::sites::literal_prop(p, &node, crate::vocab::PropId::Type))
                 .flatten();
             mounted.mount(p, site, id, control)?;
             for (field, value, body, reads, forms, binding) in bindings.drain(..) {
@@ -411,7 +414,11 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
             .expect("prepared resource work")
             .install(work, state.now_ms);
     }
-    session.state = MountedState(Some(Box::new(state)));
+    session.state = if SELECT & delivered::DELIVERED == 0 {
+        MountedState(Some(Box::new(state)))
+    } else {
+        MountedState::delivered(state, links.property_mask)
+    };
     session.mounted = mounted;
     session.journal = once(journal);
     Ok(session)

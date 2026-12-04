@@ -6,6 +6,9 @@
 //! (`exact-stdlib`, `exact-num`, `exact-route`, `exact-motion`) or one of the sources
 //! both engines compile (`lists`, `strings`, `format`).
 use super::{bounds, format, lists, strings, Frame, Handler, Step, Trap};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_plan::{strings::MAX_STRING, Opcode, Stdlib, Value};
 
 struct Args<'a> {
@@ -279,10 +282,18 @@ impl Args<'_> {
         self.mapped(exact_stdlib::text::uppercase_bounded)
     }
     fn sin(&self) -> Result<Value, Trap> {
-        Ok(Value::Number(exact_motion::math::sin(self.number(0)?)))
+        #[cfg(not(exact_core_no_std))]
+        let v = exact_motion::math::sin(self.number(0)?);
+        #[cfg(exact_core_no_std)]
+        let v = libm::sin(self.number(0)?);
+        Ok(Value::Number(v))
     }
     fn cos(&self) -> Result<Value, Trap> {
-        Ok(Value::Number(exact_motion::math::cos(self.number(0)?)))
+        #[cfg(not(exact_core_no_std))]
+        let v = exact_motion::math::cos(self.number(0)?);
+        #[cfg(exact_core_no_std)]
+        let v = libm::cos(self.number(0)?);
+        Ok(Value::Number(v))
     }
     fn depth(&self) -> Result<Value, Trap> {
         Ok(Value::Number(exact_route::depth(&self.router()?) as f64))
@@ -398,7 +409,11 @@ impl Args<'_> {
         Ok(Value::Number(n))
     }
     fn floor(&mut self) -> Result<Value, Trap> {
-        Ok(Value::Number(self.number(0)?.floor()))
+        #[cfg(not(exact_core_no_std))]
+        let v = self.number(0)?.floor();
+        #[cfg(exact_core_no_std)]
+        let v = libm::floor(self.number(0)?);
+        Ok(Value::Number(v))
     }
     fn is_empty(&mut self) -> Result<Value, Trap> {
         Ok(Value::Bool(match &self.values[0] {
@@ -421,7 +436,11 @@ impl Args<'_> {
         Ok(Value::Number(n))
     }
     fn ceil(&mut self) -> Result<Value, Trap> {
-        Ok(Value::Number(self.number(0)?.ceil()))
+        #[cfg(not(exact_core_no_std))]
+        let v = self.number(0)?.ceil();
+        #[cfg(exact_core_no_std)]
+        let v = libm::ceil(self.number(0)?);
+        Ok(Value::Number(v))
     }
     fn starts_with(&mut self) -> Result<Value, Trap> {
         Ok(Value::Bool(self.text(0)?.starts_with(self.text(1)?)))

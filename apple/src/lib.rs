@@ -1,10 +1,29 @@
 //! The Apple session drives only the engine interface (LLP 1172.005).
+#![cfg_attr(exact_core_no_std, no_std)]
+extern crate alloc;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+#[cfg(exact_core_no_std)]
+mod no_std_rt;
+#[cfg(not(exact_core_product))]
+use alloc::collections::BTreeMap;
+use core::{ffi::c_void, ptr, slice};
 use exact_engine_api::*;
 use exact_engine_selected::Interim;
-use exact_loader::{faults::Faults, Exchange, Loaded};
+#[cfg(not(exact_core_product))]
+use exact_loader::Exchange;
+use exact_loader::{faults::Faults, Loaded};
 use exact_scene::{Array, Header, Metrics, Revision, Target};
-use std::{collections::BTreeMap, ffi::c_void, ptr, slice};
 // The plain and styled constructors use the same archive selection.
+#[cfg(not(exact_core_no_std))]
 macro_rules! boot_selected {
     ($links:ident, $inputs:path, $selected:path, ($($arg:ident),+)) => {{
         #[cfg(exact_apple_canvas)]
@@ -28,17 +47,23 @@ macro_rules! boot_selected {
         }
     }};
 }
+#[cfg(not(exact_core_no_std))]
 mod text;
+#[cfg(not(exact_core_no_std))]
 pub use text::*;
 #[cfg(not(exact_core_product))]
 pub mod accessibility;
+#[cfg(not(exact_core_no_std))]
 mod drive;
+#[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod identifiers;
+#[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod links;
 mod revision;
 mod snapshot;
+#[cfg(not(exact_core_no_std))]
 pub use drive::*;
 pub use revision::*;
 pub use snapshot::*;
@@ -94,6 +119,7 @@ impl Session {
         self.output.as_bytes()
     }
 
+    #[cfg(not(exact_core_no_std))]
     pub fn boot<const OPEN: bool>(
         bytes: &[u8],
         id: u64,
@@ -105,6 +131,7 @@ impl Session {
     ) -> Result<Self, String> {
         Self::boot_inputs::<OPEN, true>(bytes, id, width, height, font, measure, links)
     }
+    #[cfg(not(exact_core_no_std))]
     pub fn boot_inputs<const OPEN: bool, const INPUTS: bool>(
         bytes: &[u8],
         id: u64,
@@ -326,7 +353,7 @@ unsafe fn read<'a>(bytes: *const u8, len: usize) -> Result<&'a str, String> {
     if bytes.is_null() {
         return Err("missing UTF-8 bytes; supply a string".into());
     }
-    std::str::from_utf8(slice::from_raw_parts(bytes, len)).map_err(|e| e.to_string())
+    core::str::from_utf8(slice::from_raw_parts(bytes, len)).map_err(|e| e.to_string())
 }
 /// # Safety
 /// Session is live and exclusive.
@@ -422,7 +449,7 @@ pub unsafe extern "C" fn exact_session_acknowledge(
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_error(raw: *mut c_void, len: *mut usize) -> *const u8 {
     let s = &mut *raw.cast::<Session>();
-    s.output = std::mem::take(&mut s.error);
+    s.output = core::mem::take(&mut s.error);
     *len = s.output.len();
     s.output.as_ptr()
 }
@@ -484,8 +511,8 @@ macro_rules! input_constructors {
             height: f32,
             font: f32,
             measure: Option<$crate::Measure>,
-            links: *mut ::std::ffi::c_void,
-        ) -> *mut ::std::ffi::c_void {
+            links: *mut ::core::ffi::c_void,
+        ) -> *mut ::core::ffi::c_void {
             $crate::create::<$inputs>((bytes, len), id, width, height, font, measure, links)
         }
     };
@@ -521,6 +548,7 @@ mod canvas_commands;
 #[cfg(exact_apple_canvas)]
 use canvas as exact_engine_selected;
 
+#[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod captured_session;
 

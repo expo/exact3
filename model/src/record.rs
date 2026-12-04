@@ -1,6 +1,13 @@
 use crate::*;
-use std::fmt::Write as _;
-use std::str::FromStr;
+use alloc::{
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+use core::fmt::Write as _;
+use core::str::FromStr;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
@@ -37,7 +44,7 @@ pub struct Schedule {
     pub commands: Vec<Command>,
 }
 
-struct Tokens<'a>(std::str::SplitWhitespace<'a>);
+struct Tokens<'a>(core::str::SplitWhitespace<'a>);
 impl<'a> Tokens<'a> {
     fn word(&mut self) -> Result<&'a str, String> {
         self.0
@@ -58,7 +65,7 @@ impl<'a> Tokens<'a> {
     }
 }
 
-fn named<T: Copy + std::fmt::Debug>(word: &str, values: &[T]) -> Result<T, String> {
+fn named<T: Copy + core::fmt::Debug>(word: &str, values: &[T]) -> Result<T, String> {
     values
         .iter()
         .find(|v| format!("{v:?}") == word)
@@ -321,7 +328,7 @@ pub fn trace_text(records: &[Record]) -> String {
             } else {
                 crate::checkpoint::hex(&trace_text(&r.waited))
             },
-            std::iter::once(r.cancelled.len().to_string())
+            core::iter::once(r.cancelled.len().to_string())
                 .chain(r.cancelled.iter().map(u64::to_string))
                 .collect::<Vec<_>>()
                 .join(" ")

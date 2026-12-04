@@ -16,10 +16,15 @@ pub struct TableCounters {
     pub keys_compared: u64,
     /// Kept occurrences a reply's matching reads after its body is decoded: each its key
     /// loop reaches, whether the key runs or stands, each read again to number a repeated
-    /// key, and each copied into a new order.
+    /// key, and, where the order changes, each copied into the new one and each survivor
+    /// whose item is compared with the reply's. With them, each element of a list the
+    /// reply's door reads.
     pub rows_visited: u64,
     /// Scene nodes a publication built from the session's rows.
     pub sites_projected: u64,
+    /// Scene nodes projected, outside a publication, to judge a scroll by a change not yet
+    /// presented. Each is one of `sites_projected` too.
+    pub pending_projected: u64,
     /// Node items and side rows the revision builder compared.
     pub entries_compared: u64,
     /// Projection rows and directory pages released when a turn installs its reader and delta.

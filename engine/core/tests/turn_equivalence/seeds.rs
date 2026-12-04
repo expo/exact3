@@ -74,6 +74,82 @@ pub(crate) enum Defect {
     /// a kept node's record states it at the next generation beside the removal of the
     /// node held, as a change may, and the node stands at that generation from then on.
     Remade,
+    /// A scroll is answered or recorded otherwise than the engine does.
+    Scrolled(Scrolled),
+    /// In the first revision that shows a node of more than 32 children, a node on its way
+    /// moves.
+    Moved(Moved),
+}
+
+/// What a seeded engine says of a scroll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scrolled {
+    /// One it takes is answered as dropped.
+    Refused,
+    /// One it drops is answered as taken.
+    Taken,
+    /// One it takes settles a unit past its end.
+    Past,
+    /// One it drops is recorded at a position.
+    Placed,
+    /// The URL after it is another.
+    Elsewhere,
+}
+
+/// A node moved or resized, and by how much.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Moved {
+    /// The nth child of the node of most children, or that node's nth earlier sibling.
+    pub row: bool,
+    pub nth: usize,
+    pub field: char,
+    pub by: By,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum By {
+    Units(i32),
+    /// The next value binary32 holds.
+    Step,
+}
+
+impl Moved {
+    /// Move the node, where the revision holds it.
+    fn act(self, revision: &mut Revision) -> bool {
+        let of = |node: &exact_scene::Node| {
+            let from = node.children_offset as usize;
+            revision.children[from..from + node.children_count as usize].to_vec()
+        };
+        let most = (revision.nodes.iter()).max_by_key(|node| node.children_count);
+        let Some(list) = most.filter(|node| node.children_count > 32) else {
+            return false;
+        };
+        let holds = |node: &&exact_scene::Node| of(node).contains(&list.node);
+        let siblings = match self.row {
+            true => of(list),
+            false => revision
+                .nodes
+                .iter()
+                .find(holds)
+                .map(of)
+                .unwrap_or_default(),
+        };
+        let Some(&moved) = siblings.get(self.nth) else {
+            return false;
+        };
+        let row = revision.nodes.iter_mut().find(|node| node.node == moved);
+        let Some(row) = row else { return false };
+        let value = match self.field {
+            'x' => &mut row.x,
+            'y' => &mut row.y,
+            _ => &mut row.height,
+        };
+        *value = match self.by {
+            By::Units(units) => *value + units as f32 * UNIT,
+            By::Step => f32::from_bits(value.to_bits() + 1),
+        };
+        true
+    }
 }
 
 /// The solvers' unit, which the texts of a seeded scene are shortened by.
@@ -126,6 +202,8 @@ pub(crate) struct Seeded<E: Engine> {
     remade: Option<(u32, u32)>,
     /// Every node a revision this engine gave its host has carried.
     shown: BTreeSet<u32>,
+    /// A scroll was posted, and was the last event posted.
+    scrolled: [bool; 2],
 }
 
 impl<E: Engine> Seeded<E> {
@@ -140,6 +218,7 @@ impl<E: Engine> Seeded<E> {
             laws: scene::Laws::default(),
             remade: None,
             shown: BTreeSet::new(),
+            scrolled: [false; 2],
         }
     }
 
@@ -156,6 +235,9 @@ impl<E: Engine> Seeded<E> {
 /// A seeded engine states its nodes' places as the engine it wraps does, but for the
 /// places a defect of the reader leaves out.
 impl<E: Engine + Placed> Placed for Seeded<E> {
+    fn visits(&self) -> Option<scrolled::Visits> {
+        self.engine.visits()
+    }
     fn places(&self, nodes: &[u32]) -> Vec<(u32, scene::Place)> {
         let mut stated = self.engine.places(nodes);
         let all = stated.len();
@@ -208,6 +290,10 @@ impl<E: Engine + Placed> Placed for Seeded<E> {
         self.fired.set(self.fired.get() + usize::from(acted));
         stated
     }
+
+    fn owned(&self, nodes: &[u32]) -> Vec<(u32, scene::Owned)> {
+        self.engine.owned(nodes)
+    }
 }
 
 impl<E: Engine> Engine for Seeded<E> {
@@ -221,6 +307,8 @@ impl<E: Engine> Engine for Seeded<E> {
             self.fire();
             return self.engine.post((**input).clone());
         }
+        self.scrolled[1] = matches!(event, Event::Scroll { .. });
+        self.scrolled[0] |= self.scrolled[1];
         let mut event = event;
         if let (
             Some((id, held)),
@@ -242,7 +330,17 @@ impl<E: Engine> Engine for Seeded<E> {
         self.engine.post_worker(event, arrival)
     }
     fn run(&mut self) -> Verdict {
-        self.engine.run()
+        let verdict = self.engine.run();
+        let said = match (self.defect, verdict) {
+            (Defect::Scrolled(Scrolled::Refused), Verdict::Accepted) => Verdict::Dropped,
+            (Defect::Scrolled(Scrolled::Taken), Verdict::Dropped) => Verdict::Accepted,
+            _ => return verdict,
+        };
+        if !self.scrolled[1] {
+            return verdict;
+        }
+        self.fire();
+        said
     }
     fn sync(&mut self, question: Question) -> Result<Answered, Verdict> {
         let asked = match &question {
@@ -413,6 +511,11 @@ impl<E: Engine> Engine for Seeded<E> {
                 }
                 self.laws.apply(revision);
             }
+            if let (Defect::Moved(moved), false) = (self.defect, self.done) {
+                if moved.act(revision) {
+                    self.fire();
+                }
+            }
             let whole = revision.header.whole != 0;
             if self.defect == Defect::RaisedLast && whole {
                 let row = |id: &u32| revision.nodes.iter().position(|node| node.node == *id);
@@ -469,10 +572,32 @@ impl<E: Engine> Engine for Seeded<E> {
         opened
     }
     fn url(&self) -> String {
+        if self.defect == Defect::Scrolled(Scrolled::Elsewhere) && self.scrolled[0] {
+            self.fired.set(self.fired.get() + 1);
+            return "/elsewhere".into();
+        }
         self.engine.url()
     }
     fn turns(&self, from: u64) -> Vec<Turn> {
         let mut turns = self.engine.turns(from);
+        for turn in &mut turns {
+            let Cause::Event(Event::Scroll { position, .. }) = &mut turn.cause else {
+                continue;
+            };
+            let (defect, unit) = (self.defect, f64::from(UNIT));
+            *position = match (defect, *position) {
+                (Defect::Scrolled(Scrolled::Past), Some(at)) => Some(ScrollPosition {
+                    offset: at.offset + unit,
+                    maximum: at.maximum + unit,
+                }),
+                (Defect::Scrolled(Scrolled::Placed), None) => Some(ScrollPosition {
+                    offset: 0.,
+                    maximum: 0.,
+                }),
+                _ => continue,
+            };
+            self.fired.set(self.fired.get() + 1);
+        }
         if let Some((first, second)) = self.exchanged {
             for turn in &mut turns {
                 let at = |ticket| turn.released.iter().position(|t| *t == ticket);

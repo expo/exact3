@@ -1,5 +1,8 @@
 //! Prepare the graph, work and mounted scene in the same core turn.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 
 impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
     pub(super) fn settle(
@@ -32,8 +35,8 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
         } else {
             (None, None)
         };
-        // The target comes from the live issuing record, and the value is checked
-        // against it, before anything is reserved or staged.
+        #[cfg(debug_assertions)]
+        delivered::count_door(&self.core, &reply);
         let target = match (cap, &reply) {
             (Some(cap), Some((_, value))) => {
                 use exact_core::door::DoorVerdict;
@@ -152,7 +155,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
                 }
             }
             if let (true, Some((resource, value))) = (DATA, reply) {
-                data::stage_reply(
+                delivered::staged::<SELECT>()(
                     &self.plan,
                     state,
                     turn,
@@ -391,7 +394,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
                                 (links, k)
                             });
                             RegionChange::Whole {
-                                reads: std::mem::take(&mut image.reads),
+                                reads: core::mem::take(&mut image.reads),
                                 live,
                                 rows: kept,
                             }
@@ -484,7 +487,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
         }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
         install::<DATA>(state, &mut self.mounted, &mut self.journal, prepared);
-        Ok(written)
+        Ok(self.state.keep_live(written))
     }
 }
 

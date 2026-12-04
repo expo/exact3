@@ -4,6 +4,9 @@
 //! content, and a button whose content has no baseline takes its content
 //! box's block end as the baseline a line aligns. Only an adapter that finds
 //! a button builds `ButtonFrame`, so a tree without one links none of it.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_layout::*;
 
 /// Prepare a button's computed style: a block or inline-block button centres

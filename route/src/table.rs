@@ -11,6 +11,7 @@ use crate::location::decode;
 use crate::{
     canonical, encode_uri_component, CheckError, Destination, Match, Params, PathError, Table,
 };
+use alloc::{borrow::ToOwned, format, string::String, vec, vec::Vec};
 
 impl Table {
     /// Parameter names in first-declaration order, each exactly once.

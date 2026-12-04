@@ -260,6 +260,86 @@ fn scroll_reports_do_not_read_the_retained_children() {
     }
 }
 
+/// What several scrolls cost against one held revision, on a routed plan with a list in
+/// each of two entries' panels and `rows` nodes beside them: the live scene's nodes
+/// projected to judge them, and the reader's rows read, by one scroll and by eight.
+///
+/// - A revision held and an edit of anything else: the published scene judges, and no node
+///   is projected, however many edits and scrolls wait.
+/// - A push behind it: one projection, which eight scrolls share, with an edit between
+///   each two of them.
+/// - Nothing pending: no node projected and no reader row read beyond what the scroll of
+///   its list reads, at every size.
+///
+/// Seed: the kept coverage is dropped at each scroll, and each projects the scene again.
+#[cfg(not(exact_native))]
+#[test]
+fn scrolls_against_one_held_revision_share_one_projection() {
+    use crate::failure_tests::{Host, Op};
+    let source = |rows: usize| {
+        format!(
+            "routes nav\n  tab home \"/\"\n    item \"/item/:id\"\n  tab away \"/away\"\n  notfound\ncomponent App\n  state n = 0\n  action more\n    n = n + 1\n  action open\n    nav = push(nav, \"/item/1\")\n  view\n    main navigationKey=`${{top(nav).id}}`\n      button press=more testId=\"more\"\n        text `${{n}}`\n      button press=open testId=\"open\"\n        text \"open\"\n{}      for t in nav.tabs key=t.name\n        for e in t.stack key=e.id\n          column navigationKey=`${{e.id}}`\n            if e.name == \"home\"\n              list height=40 overflow-y=\"auto\" testId=\"first\"\n                text \"row\"\n",
+            "      text \"retained\"\n".repeat(rows)
+        )
+    };
+    let mut held = Vec::new();
+    for rows in [8, 64, 512] {
+        let plan = contract::compile(&source(rows)).unwrap();
+        let mut taken = Vec::new();
+        for (pending, seed, scrolls) in [
+            ("nothing", Seed::None, 1),
+            ("nothing", Seed::None, 8),
+            ("edit", Seed::None, 1),
+            ("edit", Seed::None, 8),
+            ("push", Seed::None, 1),
+            ("push", Seed::None, 8),
+            ("push", Seed::RepeatedCoverage, 8),
+        ] {
+            let mut h = Host::new(&plan);
+            h.engine.open("/").unwrap();
+            while h.apply(&Op::Present).starts_with("taken") {}
+            if pending != "nothing" {
+                h.apply(&Op::Press("more"));
+                assert!(h.apply(&Op::Take).starts_with("taken"));
+                h.apply(&Op::Press(if pending == "push" { "open" } else { "more" }));
+            }
+            h.engine.seed = seed;
+            let verdict = match pending {
+                "push" => "(Queued, Dropped)",
+                _ => "(Queued, Accepted)",
+            };
+            let (work, reads) = (h.engine.table_work().unwrap(), observed_reads(&h.engine));
+            for _ in 0..scrolls {
+                assert_eq!(h.apply(&Op::Scroll("first")), verdict, "{pending}");
+                if pending == "push" {
+                    h.apply(&Op::Press("more"));
+                }
+            }
+            let after = h.engine.table_work().unwrap();
+            let projected = after.pending_projected - work.pending_projected;
+            assert_eq!(after.sites_projected - work.sites_projected, projected);
+            let reads = observed_reads(&h.engine) - reads;
+            println!(
+                "{rows} rows, {pending}, {seed_name}, {scrolls} scrolls: {projected} nodes projected, {reads} reader rows",
+                seed_name = if seed == Seed::None { "sound" } else { "seed" },
+            );
+            taken.push((projected, reads));
+        }
+        let nodes = taken[4].0;
+        assert_eq!(
+            (taken[0].0, taken[1].0, taken[2].0, taken[3].0),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(taken[5].0, nodes, "eight scrolls share one projection");
+        assert!(
+            nodes > rows as u64 && taken[6].0 == 8 * nodes,
+            "the seed projects eight"
+        );
+        held.push((taken[0].1, taken[1].1, taken[2].1, taken[3].1));
+    }
+    assert!(held.windows(2).all(|pair| pair[0] == pair[1]), "{held:?}");
+}
+
 /// Declared in the awaited record (`host.shown-route-walk`): after an unpublished route
 /// change a shown input's target is checked against a fresh projection of every node.
 #[test]

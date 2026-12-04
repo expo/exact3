@@ -234,7 +234,7 @@ mod rows {
 
     #[derive(Clone)]
     enum Storage<R> {
-        Owned(Vec<R>),
+        Owned(alloc::vec::Vec<R>),
         Lent(&'static [u8]),
     }
 
@@ -246,7 +246,7 @@ mod rows {
 
     impl<R> Default for Rows<R> {
         fn default() -> Self {
-            Self { storage: Storage::Owned(Vec::new()) }
+            Self { storage: Storage::Owned(alloc::vec::Vec::new()) }
         }
     }
 
@@ -293,7 +293,7 @@ mod rows {
         }
 
         /// Copy lent rows on first mutation and return the owned vector.
-        pub fn to_mut(&mut self) -> &mut Vec<R> {
+        pub fn to_mut(&mut self) -> &mut alloc::vec::Vec<R> {
             if matches!(self.storage, Storage::Lent(_)) {
                 self.storage = Storage::Owned(self.iter().collect());
             }
@@ -311,8 +311,8 @@ mod rows {
 
     /// [`Rows::iter`]: rows by value, a lent table's read from its bytes in turn.
     pub enum RowsIter<'a, R> {
-        Owned(std::slice::Iter<'a, R>),
-        Lent(std::slice::ChunksExact<'a, u8>),
+        Owned(core::slice::Iter<'a, R>),
+        Lent(core::slice::ChunksExact<'a, u8>),
     }
 
     impl<R: Row> Iterator for RowsIter<'_, R> {
@@ -345,8 +345,8 @@ mod rows {
 
     impl<R: Row> ExactSizeIterator for RowsIter<'_, R> {}
 
-    impl<R: Row + std::fmt::Debug> std::fmt::Debug for Rows<R> {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    impl<R: Row + core::fmt::Debug> core::fmt::Debug for Rows<R> {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
             f.debug_list().entries(self.iter()).finish()
         }
     }
@@ -888,12 +888,12 @@ fn main() {
         w,
         "    /// Bytecode pool: borrowed from a static plan's bytes, else owned."
     );
-    let _ = writeln!(w, "    pub code: std::borrow::Cow<'static, [u8]>,");
+    let _ = writeln!(w, "    pub code: alloc::borrow::Cow<'static, [u8]>,");
     let _ = writeln!(
         w,
         "    /// Data pool (compiled values): borrowed from a static plan's bytes, else owned."
     );
-    let _ = writeln!(w, "    pub data: std::borrow::Cow<'static, [u8]>,");
+    let _ = writeln!(w, "    pub data: alloc::borrow::Cow<'static, [u8]>,");
     for t in &schema.tables {
         let _ = writeln!(w, "    /// `{}` rows.", t.name);
         let container = if LENT_TABLES.contains(&t.name.as_str()) {
@@ -1288,7 +1288,7 @@ fn main() {
     // The bytecode and data pools stay in a static plan's bytes.
     let _ = writeln!(
         w,
-        "        let lend = |r: &mut Reader| -> Result<std::borrow::Cow<'static, [u8]>, PlanError> {{ let n = r.count()?; let at = bytes.len() - r.remaining(); let pool = r.bytes(n)?; Ok(match lent {{ Some(lent) => std::borrow::Cow::Borrowed(&lent[at..at + n]), None => std::borrow::Cow::Owned(pool.to_vec()) }}) }};"
+        "        let lend = |r: &mut Reader| -> Result<alloc::borrow::Cow<'static, [u8]>, PlanError> {{ let n = r.count()?; let at = bytes.len() - r.remaining(); let pool = r.bytes(n)?; Ok(match lent {{ Some(lent) => alloc::borrow::Cow::Borrowed(&lent[at..at + n]), None => alloc::borrow::Cow::Owned(pool.to_vec()) }}) }};"
     );
     let _ = writeln!(w, "        let code = lend(&mut r)?;");
     let _ = writeln!(w, "        let data = lend(&mut r)?;");

@@ -3,9 +3,12 @@ use crate::distribution::{Resolution, Target};
 use crate::fast_path::{in_flow, Admission, Bases, Stack};
 use crate::geometry::*;
 use crate::item::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use alloc::collections::{BTreeMap, VecDeque};
 use exact_layout::*;
 use exact_layout_block::positioned::{PositionedBox, PositionedStep};
-use std::collections::{BTreeMap, VecDeque};
 
 #[derive(Default)]
 struct Line {
@@ -98,9 +101,9 @@ pub(crate) struct Layout {
 /// frame that ends, one a step.
 impl Drop for Layout {
     fn drop(&mut self) {
-        self.arena.retire_list(std::mem::take(&mut self.items));
+        self.arena.retire_list(core::mem::take(&mut self.items));
         self.arena
-            .retire_list(std::mem::take(&mut self.positioned_refs));
+            .retire_list(core::mem::take(&mut self.positioned_refs));
     }
 }
 impl Layout {
@@ -1115,8 +1118,8 @@ impl Layout {
                     padding: c.metrics.padding,
                     border: parent.border,
                     baselines: self.baselines,
-                    children: std::mem::take(&mut self.placed),
-                    out_of_flow: std::mem::take(&mut self.oof).into(),
+                    children: core::mem::take(&mut self.placed),
+                    out_of_flow: core::mem::take(&mut self.oof).into(),
                     provisional: ctx.provisional,
                     ..Default::default()
                 });

@@ -12,4 +12,15 @@ impl<D: DataSource> Runner<D> {
             tree.rows_all(each);
         }
     }
+
+    /// Each row holder and spacer owned by a windowed collection (`Tree::windowed_children_all`).
+    /// Generic in its reader, so only a caller's build holds it.
+    pub fn windowed_children_all<F: FnMut(ViewId, ViewId, Result<(&Value, u32), usize>)>(
+        &self,
+        each: F,
+    ) {
+        if let Some(tree) = &self.tree {
+            tree.windowed_children_all(each);
+        }
+    }
 }

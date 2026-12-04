@@ -1,5 +1,8 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::{cell::OnceCell, ops::Range};
 use exact_layout::{Direction, LayoutUnit, NodeKey, TextStyle, UnicodeBidi, VerticalAlign};
-use std::{cell::OnceCell, ops::Range};
 #[derive(Clone, Debug)]
 pub enum ItemKind {
     Text,
@@ -43,7 +46,7 @@ pub enum ItemKind {
 impl PartialEq for ItemKind {
     #[inline(always)]
     fn eq(&self, other: &Self) -> bool {
-        if std::mem::discriminant(self) != std::mem::discriminant(other) {
+        if core::mem::discriminant(self) != core::mem::discriminant(other) {
             return false;
         }
         match (self, other) {

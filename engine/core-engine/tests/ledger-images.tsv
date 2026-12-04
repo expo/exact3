@@ -1,7 +1,7 @@
 script	equal	unit	differs	joint_refusal	key_refusal
 hello	0	1	0	0	0
 oracle	58	749	64	34	190
-plans	10	23	12	0	47
+plans	10	25	13	0	44
 hello	hello	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
 plan	hello/app	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
 plan	notes/app	equal	applied scenes agree
@@ -134,6 +134,7 @@ plan	web-fixture/tabs/app	differs	open	node 19 y: core 153.625, interim 153.5999
 plan	web-fixture/tabs/app	differs	open	node 20 y: core 172.828125, interim 172.79998779296875, a unit a measured text
 plan	web-fixture/tabs/app	differs	open	hit: at (0.0078125, 96.00781) (48.0, 96.00781) (43.203125, 96.00781) (86.39844, 96.00781) (43.2, 96.00781) (19.2, 96.00781) (38.403126, 96.00781) (48.003128, 96.00781) (57.60469, 96.00781) (62.40469, 96.00781) (67.20157, 96.00781) (76.80156, 96.00781) core selects 10, interim 12, between node 12's top edges, core 96.015625 and interim 96.0, a unit a measured text
 plan	web-fixture/tabs/app	differs	open	hit: at (0.0078125, 115.21094) (43.203125, 115.21094) (86.39844, 115.21094) (43.2, 115.21094) (86.40312, 115.20937) (43.2, 115.20937) (19.2, 115.20937) (38.403126, 115.20937) (48.003128, 115.20937) (57.60469, 115.20937) (62.40469, 115.20937) (67.20157, 115.20937) (76.80156, 115.20937) core selects 12, interim 0, between node 12's bottom edges, core 115.21875 and interim 115.2, a unit a measured text
+plan	web-fixture/turn-journey/app	differs	open	node 1 height: core 164.015625, interim 164.0, a unit a measured text
 plan	web-fixture/turn-shop/app	unit	open	node 1 height: core 261.609375, interim 261.6000061035156
 plan	web-fixture/turn-shop/back-members/app	equal	applied scenes agree
 plan	web-fixture/turn-shop/push-retained/app	differs	open	node 1 height: core 459.625, interim 459.60003662109375, a unit a measured text
@@ -150,6 +151,8 @@ plan	web-fixture/turn-shop/push-retained/app	differs	open	hit: at (0.0078125, 37
 plan	web-fixture/turn-shop/push-retained/app	differs	open	hit: at (0.0078125, 406.41406) (160.0, 406.41406) (319.9922, 406.41406) (160.0, 406.41095) core selects 32, interim 35, between node 32's bottom edges, core 406.42188 and interim 406.40002, a unit a measured text
 plan	web-fixture/turn-shop/push-retained/app	differs	open	hit: at (0.0078125, 425.6172) (160.0, 425.6172) (319.9922, 425.6172) (0.0078125, 425.60156) (160.0, 425.60156) (319.9922, 425.60156) (160.0, 425.61252) core selects 35, interim 36, between node 35's bottom edges, core 425.625 and interim 425.60004, a unit a measured text
 plan	web-fixture/turn-shop/push-retained/app	differs	open	hit: at (0.0078125, 459.6172) (160.0, 459.6172) (319.9922, 459.6172) (0.0078125, 459.60156) (160.0, 459.60156) (319.9922, 459.60156) (160.0, 459.61252) core selects 36, interim 0, between node 36's bottom edges, core 459.625 and interim 459.60004, a unit a measured text
+plan	web-fixture/turn-startup/64/app	unit	open	node 1 height: core 2813.609375, interim 2813.60009765625
+plan	web-fixture/turn-startup/8/app	unit	open	node 1 height: core 909.609375, interim 909.6000366210938
 plan	web-fixture/turn-startup/independent/app	unit	open	node 1 height: core 427.203125, interim 427.20001220703125
 plan	web-fixture/turn-startup/owned-visit/app	equal	applied scenes agree
 plan	web-fixture/turn-startup/slots/app	unit	open	node 1 height: core 144.8125, interim 144.8000030517578

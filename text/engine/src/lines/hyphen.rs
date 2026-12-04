@@ -1,5 +1,8 @@
 //! The word fit at a discretionary break and the glyph of the chosen break.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 /// What follows a soft hyphen and the spaces after it, which decides
 /// whether a line wrapped after those spaces shows the hyphen.

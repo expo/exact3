@@ -1,3 +1,6 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use exact_plan::{Opcode, Plan};
 
 pub fn direct(body: &[u8], load: Opcode) -> Option<u32> {

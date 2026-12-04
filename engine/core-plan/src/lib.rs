@@ -2,6 +2,13 @@
 //! A use is one row, one instruction per referring row, or one active feature.
 //! Pools count strings or bytes. A positive mapping can have a separate value
 //! or ownership restriction, so a partially supported binding is never lost.
+#![cfg_attr(exact_core_no_std, no_std)]
+extern crate alloc;
+#[doc(hidden)]
+pub mod vocab;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use vocab::no_std_prelude::*;
 mod catalog;
 /// The suffix of the census and ledger recorded for the selected admission catalogue.
 pub use catalog::CATALOGUE;
@@ -14,8 +21,9 @@ mod computed;
 pub mod paint;
 mod paint_field;
 pub use computed::{
-    bind_border, bind_painted_style, bind_style, display_forms, flex_columns, forms, literal_value,
-    solvers, BoundStyle, Declaration, StyleLink, StyleUnit, SCALAR_STYLES,
+    bind_border, bind_guarded_style, bind_painted_style, bind_style, display_forms, flex_columns,
+    forms, guarded_forms, literal_value, solvers, BoundStyle, Declaration, StyleLink, StyleUnit,
+    SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -30,37 +38,37 @@ mod sites;
 mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
-pub use exact_kernel::style::metrics::Column as StyleColumn;
 pub use sites::{button_box, needs_clips, Site};
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, needs_session, ActionError, Admitted,
     Session, WindowFeedback, MAX_CLOCK,
 };
+pub use vocab::Column as StyleColumn;
 
 /// The plan a session holds for as long as it lives, shared by reference count with the
 /// engine and the sites built on it. A caller that hands its plan over, or shares it, is
 /// not copied; a caller that only lends its plan keeps it, and the session holds a copy.
 pub trait IntoPlan {
-    fn into_plan(self) -> std::rc::Rc<Plan>;
+    fn into_plan(self) -> alloc::rc::Rc<Plan>;
 }
-impl IntoPlan for std::rc::Rc<Plan> {
-    fn into_plan(self) -> std::rc::Rc<Plan> {
+impl IntoPlan for alloc::rc::Rc<Plan> {
+    fn into_plan(self) -> alloc::rc::Rc<Plan> {
         self
     }
 }
-impl IntoPlan for &std::rc::Rc<Plan> {
-    fn into_plan(self) -> std::rc::Rc<Plan> {
+impl IntoPlan for &alloc::rc::Rc<Plan> {
+    fn into_plan(self) -> alloc::rc::Rc<Plan> {
         self.clone()
     }
 }
 impl IntoPlan for Plan {
-    fn into_plan(self) -> std::rc::Rc<Plan> {
-        std::rc::Rc::new(self)
+    fn into_plan(self) -> alloc::rc::Rc<Plan> {
+        alloc::rc::Rc::new(self)
     }
 }
 impl IntoPlan for &Plan {
-    fn into_plan(self) -> std::rc::Rc<Plan> {
-        std::rc::Rc::new(self.clone())
+    fn into_plan(self) -> alloc::rc::Rc<Plan> {
+        alloc::rc::Rc::new(self.clone())
     }
 }
 /// The source book and optional current-time scheduler named by a generated product.
@@ -148,8 +156,8 @@ pub struct Links {
     /// The host may name a metric column distinct from its typography column.
     pub style_column: Option<StyleColumn>,
     /// The plan sets a property whose words select layout, publication or secure input,
-    /// has a list, or declares a row of the admission table with no unit: the bits of
-    /// [`PROPERTY_WORDS`], [`LISTS`] and [`UNREAD_ROWS`].
+    /// has a list or a region fed by a fetched one, or declares a row of the admission table
+    /// with no unit: the bits of [`PROPERTY_WORDS`], [`LISTS`], [`DELIVERED`], [`UNREAD_ROWS`].
     pub property_mask: u16,
     pub body: BodyLink,
     /// The opcode names admission accepts: the evaluator's own table where admission is
@@ -265,7 +273,7 @@ pub struct RegionLinks {
         BodyLink,
         Option<&'static StyleUnit>,
         Option<&'static ColumnLink>,
-    ) -> Result<Box<dyn std::any::Any>, String>,
+    ) -> Result<Box<dyn core::any::Any>, String>,
     pub attach:
         fn(&mut exact_core::Turn<'_>, exact_core::SlotId) -> Result<(), exact_core::CoreFault>,
     pub reconcile: fn(
@@ -286,13 +294,13 @@ pub struct RegionLinks {
 pub struct KeptLinks {
     pub(crate) fns: state::rows::Fns,
     /// The root's keyed region, when it is the root's only content.
-    pub rows: fn(&dyn std::any::Any) -> Option<u32>,
+    pub rows: fn(&dyn core::any::Any) -> Option<u32>,
     pub occurrences: RegionOccurrences,
     pub occurrence: RegionOccurrence,
 }
 pub type RegionOccurrences =
     fn(
-        &dyn std::any::Any,
+        &dyn core::any::Any,
         &Plan,
         u32,
         &mut dyn exact_core_eval::Scope,
@@ -300,7 +308,7 @@ pub type RegionOccurrences =
     ) -> Result<exact_core_regions::template::Occurrences, exact_core_eval::Trap>;
 pub type RegionOccurrence =
     fn(
-        &dyn std::any::Any,
+        &dyn core::any::Any,
         &Plan,
         u32,
         &str,
@@ -314,14 +322,14 @@ pub type RegionOccurrence =
         &mut exact_core_regions::template::Hook<'_>,
     ) -> Result<exact_core_regions::template::Rendered, exact_core_eval::Trap>;
 fn forest(
-    program: &dyn std::any::Any,
+    program: &dyn core::any::Any,
 ) -> Result<&exact_core_regions::template::Forest, exact_core_eval::Trap> {
     program
         .downcast_ref()
         .ok_or(exact_core_eval::Trap::Malformed { pc: 0 })
 }
 pub type RegionRender = fn(
-    &dyn std::any::Any,
+    &dyn core::any::Any,
     &Plan,
     &mut dyn exact_core_eval::Scope,
     &exact_core::keyed::instances::Instances<exact_plan::Value>,
@@ -353,9 +361,9 @@ pub const REGIONS: RegionLinks = RegionLinks {
             publish,
         )
     },
-    shape: regions::check::<false, UNREAD_ROWS>,
+    shape: regions::check::<false, { UNREAD_ROWS | GUARD_CALLS }>,
     interval: exact_core_regions::template::interval,
-    lower: regions::lower::<false, UNREAD_ROWS>,
+    lower: regions::lower::<false, { UNREAD_ROWS | GUARD_CALLS }>,
     render: |program, p, scope, live, locals| {
         let forest: &exact_core_regions::template::Forest = program
             .downcast_ref()
@@ -418,8 +426,13 @@ pub const LISTS: u16 = 256;
 /// the bit of each row its plan declares ([`unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
 pub const UNREAD_ROWS: u16 = support::UNREAD_ROWS;
+/// The bit of the admission table's `guards` block: a guard that chooses between a style's
+/// two closed values may make the calls the block names. A product's links hold it where
+/// its plan has such a guard ([`guard_calls`]), and the dynamic loader's hold it; an entry
+/// compiled without it refuses the guard and holds nothing that reads one.
+pub const GUARD_CALLS: u16 = 1 << 15;
 const _: () = assert!(
-    UNREAD_ROWS
+    (UNREAD_ROWS | GUARD_CALLS)
         & (CARRIED
             | SCHEDULED
             | STATEFUL
@@ -430,10 +443,11 @@ const _: () = assert!(
             | PROPERTY_WORDS
             | LISTS)
         == 0
+        && UNREAD_ROWS & GUARD_CALLS == 0
 );
 
 fn word_property(b: &exact_plan::BindingsRow) -> bool {
-    use exact_kernel::PropId;
+    use crate::vocab::PropId;
     b.kind == BindingKind::Prop
         && (b.id == PropId::AccessibilityRole as u16
             || b.id == PropId::SemanticTag as u16
@@ -464,7 +478,8 @@ impl Links {
             }
         }) | (if self.run.is_some() { STATEFUL } else { 0 })
             | (if self.columns.is_some() { CARRIED } else { 0 })
-            | (self.property_mask & (PROPERTY_WORDS | LISTS | UNREAD_ROWS))
+            | (self.property_mask
+                & (PROPERTY_WORDS | LISTS | UNREAD_ROWS | DELIVERED | GUARD_CALLS))
             | (if matches!(self.data, Some(d) if d.schedule) {
                 SCHEDULED
             } else {
@@ -537,9 +552,9 @@ mod tags;
 mod translate;
 pub use translate::mount_order;
 
+use alloc::collections::BTreeMap;
 use exact_core::layout_seam::Constraints;
 use exact_plan::{BindingKind, BindingsRow, Opcode, Plan, SlotsId};
-use std::collections::BTreeMap;
 use support::Lower;
 
 pub use exact_core::vm::{Admission, Counts};
@@ -561,14 +576,30 @@ pub fn require_supported<const SELECT: u16>(admission: &Admission) -> Result<(),
 /// The core operand for a schema style row, from the same table admission and mount read.
 pub use translate::{linked_literal, names_text_style};
 
-pub fn style_operand(id: exact_kernel::StyleId) -> Option<exact_core::style_ir::StylePropId> {
+pub fn style_operand(id: crate::vocab::StyleId) -> Option<exact_core::style_ir::StylePropId> {
     support::lookup(&format!("style.{}", id.name()))?.style()
 }
 
 /// Whether the whole table admits a schema style row and lowers nothing for it: a
 /// declaration another host honours, which a product links no style for.
-pub fn unread_style(id: exact_kernel::StyleId) -> bool {
+pub fn unread_style(id: crate::vocab::StyleId) -> bool {
     support::unread_row(id as u16).is_some()
+}
+
+/// [`GUARD_CALLS`] where a style binding of the plan chooses between two closed values by
+/// a guard that makes a call of the table's `guards` block, and nothing otherwise: what
+/// the product generator selects the block by.
+pub fn guard_calls(p: &Plan) -> u16 {
+    let guarded = |b: &exact_plan::BindingsRow| {
+        b.kind == BindingKind::Style
+            && code::closed_values(p, b, |_| Some(())).is_none()
+            && code::guarded_values::<GUARD_CALLS>(p, b, |_| Some(())).is_some()
+    };
+    if p.bindings.iter().any(|b| guarded(&b)) {
+        GUARD_CALLS
+    } else {
+        0
+    }
 }
 
 /// The rows with no unit a plan declares, as the bits of [`UNREAD_ROWS`]: what the
@@ -710,7 +741,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
     catalog::features(p, &mut |prefix, value| {
         mapped(catalog::qualified(prefix, value), 1)
     });
-    let mutation_slots: std::collections::BTreeSet<_> = if DATA {
+    let mutation_slots: alloc::collections::BTreeSet<_> = if DATA {
         p.mutations.iter().map(|m| m.slot).collect()
     } else {
         Default::default()
@@ -1007,9 +1038,12 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
                                 p.border_width_side().is_some() || p.border_style_side().is_some()
                             }) && !product.bound_edges.contains(&b.id)
                         });
+                    // The entry's own selection reads the guard, whatever binder its links name.
+                    let closed = SELECT & BOUND_STYLE != 0
+                        && code::guarded_values::<SELECT>(p, &b, |_| Some(())).is_some();
                     computed_style = !edge_missing
                         && SELECT & BOUND_STYLE != 0
-                        && (rule.style().is_some() || paint)
+                        && (rule.style().is_some() && closed || paint)
                         && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
                     if !computed_style
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
@@ -1028,7 +1062,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
                                     "paint.binding-unlinked".into()
                                 } else if !paint && styles.and_then(|s| s.bind).is_none() {
                                     "style.binding-unlinked".into()
-                                } else if code::closed_values(p, &b, |_| Some(())).is_some() {
+                                } else if closed {
                                     "style.value-unlinked".into()
                                 } else {
                                     "style-binding.computed".into()
@@ -1054,9 +1088,9 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
     if SELECT & STYLED != 0 {
         if let Some(product) = links.product.filter(|g| !g.flex || !g.grid) {
             let (flex, grid) = if SELECT & links.property_mask & LISTS != 0 {
-                computed::solvers(p)
+                computed::solvers::<SELECT>(p)
             } else {
-                computed::declared_solvers(p)
+                computed::declared_solvers::<SELECT>(p)
             };
             use exact_core::layout_seam::LayoutRefusalKey::*;
             if flex && !product.flex {
@@ -1117,13 +1151,13 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
                 p.node(id).bindings.iter().any(|id| {
                     let b = p.binding(id);
                     b.kind == BindingKind::Prop
-                        && b.id == exact_kernel::PropId::NavigationKey as u16
+                        && b.id == crate::vocab::PropId::NavigationKey as u16
                 })
             })
             && n.bindings.iter().any(|id| {
                 let b = p.binding(id);
                 b.kind == BindingKind::Prop
-                    && b.id == exact_kernel::PropId::SemanticTag as u16
+                    && b.id == crate::vocab::PropId::SemanticTag as u16
                     && direct(p.code(b.expr), Opcode::Str).is_none()
                     && code::closed_values(p, &b, |v| (v.as_str()? != "header").then_some(()))
                         .is_none()
@@ -1142,7 +1176,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
             for id in n.bindings.iter() {
                 let b = p.binding(id);
                 if b.kind == BindingKind::Prop
-                    && b.id == exact_kernel::PropId::Type as u16
+                    && b.id == crate::vocab::PropId::Type as u16
                     && direct(p.code(b.expr), Opcode::Str).is_some_and(|s| {
                         !catalog::KEYBOARDS
                             .iter()
@@ -1179,7 +1213,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
         // and the seam fixes a node's kind when it mounts.
         if name == Some("Pressable")
             && !button_box
-            && sites::literal_prop(p, &n, exact_kernel::PropId::Href).is_none()
+            && sites::literal_prop(p, &n, crate::vocab::PropId::Href).is_none()
         {
             mapped("layout.button-table-item".into(), 1);
         }
@@ -1428,7 +1462,7 @@ mod dynamic_style;
 const DYNAMIC: Links = Links {
     product: None,
     opcodes: exact_core_eval::supports,
-    property_mask: PROPERTY_WORDS | LISTS | UNREAD_ROWS,
+    property_mask: PROPERTY_WORDS | LISTS | UNREAD_ROWS | GUARD_CALLS,
     style_column: Some(StyleColumn::Web),
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
@@ -1437,7 +1471,7 @@ const DYNAMIC: Links = Links {
         borders: Some(exact_core::layout_seam::read_border),
         named: Some(NAMED_STYLES),
         metric: Some(dynamic_style::metric),
-        baked: Some(baked::prepare),
+        baked: Some(baked::prepare_guarded),
         paint: Some(const { &paint::bound_with::<UNREAD_ROWS>() }),
         parse: dynamic_style::parse,
         bind: Some(bind_painted_style),
@@ -1462,4 +1496,5 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 pub use columns::TAB_COLUMNS;
+pub use state::{delivering_regions_with, delivering_tab_regions_with, delivers, DELIVERED};
 pub use tabs::{tab_panels, tab_regions_with, TAB_REGIONS};

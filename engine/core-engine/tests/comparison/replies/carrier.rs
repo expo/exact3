@@ -511,40 +511,74 @@ fn compare(run: &mut Run, step: &str, a: Receipt, b: Receipt) {
     compare_as(run, step, a, b, false);
 }
 
-/// Give each summed field of a classified scene the measured stack that sums to it, or
-/// keep the reason one has none as a difference of its own.
+/// Give each summed field of a classified scene the measured stack that sums to it, or the
+/// row of a drifting column it places, or keep the reason it has neither as a difference
+/// of its own.
 fn stacks(
     d: &mut classify::Difference,
     scene_fields: usize,
-    sums: Result<Vec<summed::Sum>, String>,
+    explained: Result<Vec<summed::Explained>, String>,
 ) -> Option<String> {
-    match sums {
-        Ok(sums) => {
-            let mut entries = d.every[..scene_fields]
-                .iter_mut()
-                .filter(|(kind, _)| *kind == "summed");
-            for sum in &sums {
-                entries.next().expect("classified scene coordinate").1 = sum.detail();
-            }
-            assert!(
-                entries.next().is_none(),
-                "every summed field has its measured stack"
-            );
-            d.summed = sums.first().map(summed::Sum::detail);
-            None
-        }
+    let explained = match explained {
+        Ok(explained) => explained,
         Err(reason) => {
             d.note(classify::Kind::Other, reason.clone());
-            // A tap explained by an edge whose sum is refused is explained no longer.
-            for (kind, detail) in &mut d.every {
-                if *kind == "summed hit" {
-                    let edge = detail.strip_suffix(coordinate::SUMMED).unwrap();
-                    (*kind, *detail) = ("other", format!("{edge}, which differ"));
-                }
+            unexplained_hits(d);
+            return Some(reason);
+        }
+    };
+    let mut entries = d.every[..scene_fields]
+        .iter_mut()
+        .filter(|(kind, _)| *kind == "summed");
+    let (mut first, mut drifts) = (None, false);
+    for explained in &explained {
+        let entry = entries.next().expect("classified scene coordinate");
+        match explained {
+            summed::Explained::Sum(sum) => {
+                entry.1 = sum.detail();
+                first.get_or_insert_with(|| sum.detail());
             }
-            Some(reason)
+            summed::Explained::Row(row) => {
+                drifts = true;
+                *entry = (row.kind(), row.detail());
+            }
         }
     }
+    assert!(
+        entries.next().is_none(),
+        "every summed field has its measured stack"
+    );
+    d.summed = first;
+    if drifts {
+        unexplained_hits(d);
+    }
+    None
+}
+
+/// A tap explained by an edge whose sum is refused, or on a turn that holds a drifting
+/// column, whose edges are no sums, is explained no longer.
+fn unexplained_hits(d: &mut classify::Difference) {
+    for (kind, detail) in &mut d.every {
+        if *kind == "summed hit" {
+            let edge = detail.strip_suffix(coordinate::SUMMED).unwrap();
+            (*kind, *detail) = ("other", format!("{edge}, which differ"));
+            d.other.get_or_insert_with(|| detail.clone());
+        }
+    }
+}
+
+/// The coordinates past the unit of two classified scenes, each explained by its texts or,
+/// where the run's plan holds the column drift, as a row of a drifting column.
+fn explain(
+    run: &Run,
+    a: &classify::Observation,
+    b: &classify::Observation,
+) -> Result<Vec<summed::Explained>, String> {
+    if run.rows.contains(&named::DRIFT) {
+        return summed::explain_drift(a, b);
+    }
+    let sums = summed::explain(&a.scene, &b.scene)?;
+    Ok(sums.into_iter().map(summed::Explained::Sum).collect())
 }
 
 /// What the two hosts did not present is compared as they compare what they present: a
@@ -580,7 +614,7 @@ fn compare_unpresented(
     let mut d = classify::classify(&a, &b);
     if d.summed.take_if(|_| explained).is_some() {
         let fields = d.every.len();
-        stacks(&mut d, fields, summed::explain(&a.scene, &b.scene));
+        stacks(&mut d, fields, explain(run, &a, &b));
     }
     let named = |detail: &mut String| *detail = format!("{NAME}: {detail}");
     let slots = [&mut d.geometry, &mut d.summed, &mut d.other];
@@ -607,7 +641,7 @@ fn compare_as(
     let sums = d
         .summed
         .take_if(|_| explained)
-        .map(|_| summed::explain(&a.scene.scene, &b.scene.scene));
+        .map(|_| explain(run, &a.scene, &b.scene));
     let scene_fields = d.every.len();
     run.journal(step, a.turns, b.turns, &mut d);
     if explained {

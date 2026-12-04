@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 enum Stage {
     Clear,
@@ -645,7 +648,7 @@ impl Child {
 #[cfg(all(test, debug_assertions))]
 mod work_seed {
     use super::*;
-    use std::rc::Rc;
+    use alloc::rc::Rc;
 
     /// Restarts a linear scan of every exclusion at each band probe, as a
     /// scan without the interval index would.
@@ -664,7 +667,7 @@ mod work_seed {
                     .is_some_and(|c| c.bfc && matches!(c.stage, Stage::Band));
             if self.seeded && probing {
                 for e in &self.frame.rects {
-                    std::hint::black_box(e.rect);
+                    core::hint::black_box(e.rect);
                     self.frame.exclusion_visits += 1;
                 }
             }

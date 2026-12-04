@@ -1,5 +1,8 @@
 //! Relative offsets (CSS Position 3 §3.3). The resumable positioning step
 //! lives with block layout, which holds absolute positioning.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
 
 type U = LayoutUnit;

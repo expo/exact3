@@ -1,4 +1,5 @@
 use super::alignment::{Attachment, Extent};
+use alloc::vec::Vec;
 use exact_layout::{FontId, Glyph, VerticalAlign};
 
 pub(super) const NO_GLYPH: u32 = u32::MAX;

@@ -1,6 +1,9 @@
 //! Where a line's content, its trailing white space and its last places
 //! end, found a cell a paint step.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 /// The walks back from a line's end that find where its content, its
 /// trailing white space and its last places end.

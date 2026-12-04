@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 /// CSS Align 3 §5.1.1. The flow and its exclusions settle before a
 /// translation of the whole alignment subject. A block container's content

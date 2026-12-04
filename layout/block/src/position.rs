@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 impl BlockFrame {
     pub(super) fn position_step(&mut self, ctx: &StepContext<'_>) -> FrameStep {

@@ -36,8 +36,12 @@ impl exact_scene::text::StyledPlatform for Font {
 
 mod counter;
 pub use counter::{measured, Cost};
+/// The bracket a take before an acknowledgement is read in.
+pub const BLOCKED: &str = "blocked-publication";
 #[derive(Clone, Default)]
 pub struct Sample {
+    /// Take once more before each acknowledgement, in its own [`BLOCKED`] bracket.
+    pub blocked: bool,
     pub publications: Vec<usize>,
     pub frames: Vec<(exact_scene::Tables, String)>,
     pub phases: Vec<(String, Cost)>,
@@ -135,13 +139,20 @@ fn batch<E: Engine>(e: &mut E, snapshot: &mut Snapshot, sample: &mut Sample) {
         sample.changed += ids.len();
         sample.revisions += 1;
         snapshot.apply(&r).unwrap();
+        sample.publications.push(sample.changed - before);
+        if sample.blocked {
+            let again = sample.phase(BLOCKED, || e.take_revision().unwrap());
+            assert!(again.is_none(), "a take before its acknowledgement");
+            sample.publications.push(0);
+        }
         let h = r.header;
         sample.phase("acknowledge", || {
             accepted(e.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)))
         });
         sample.frames.push((snapshot.tables(), e.url()));
+    } else {
+        sample.publications.push(0);
     }
-    sample.publications.push(sample.changed - before);
 }
 fn settle<E: Engine>(e: &mut E, s: &mut Snapshot) {
     present(e, s, &mut Sample::default());
@@ -173,7 +184,11 @@ fn bodies(n: usize, changed: bool) -> Vec<u8> {
     )
     .unwrap()
 }
-pub fn run<E: Engine>(mut e: E, n: usize, turn: usize) -> Sample {
+pub fn run<E: Engine>(e: E, n: usize, turn: usize) -> Sample {
+    run_with(e, n, turn, false)
+}
+/// [`run`], with a blocked take before each of the turn's acknowledgements.
+pub fn run_with<E: Engine>(mut e: E, n: usize, turn: usize, blocked: bool) -> Sample {
     let body = bodies(n, false);
     let changed = bodies(n, true);
     let mut s = Snapshot::default();
@@ -210,7 +225,10 @@ pub fn run<E: Engine>(mut e: E, n: usize, turn: usize) -> Sample {
         _ => 0,
     };
     let from = e.next_turn_index();
-    let mut sample = Sample::default();
+    let mut sample = Sample {
+        blocked,
+        ..Sample::default()
+    };
     match turn {
         1 => {
             let reply = response(&body);

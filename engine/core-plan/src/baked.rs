@@ -1,9 +1,12 @@
 //! Row mounts reuse the plan's parsed constants. The table only contains wire values
 //! that the scalar parser cannot represent on its own.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use crate::{translate, Links};
+use alloc::collections::BTreeMap;
 use exact_core::style_ir::{literal::Literal, StylePropId, StyleValue};
 use exact_plan::{BindingKind, Plan};
-use std::collections::BTreeMap;
 
 /// A plan without retained style operands carries only the absent pointer.
 pub(crate) struct Mounted {
@@ -131,6 +134,22 @@ impl Values {
 }
 
 pub fn prepare(p: &Plan, links: Links) -> Option<Box<dyn exact_core::style_ir::literal::Baked>> {
+    prepare_with::<0>(p, links)
+}
+
+/// [`prepare`] for a product whose plan has a guard that makes a call of the admission
+/// table's `guards` block ([`crate::guard_calls`]).
+pub fn prepare_guarded(
+    p: &Plan,
+    links: Links,
+) -> Option<Box<dyn exact_core::style_ir::literal::Baked>> {
+    prepare_with::<{ crate::GUARD_CALLS }>(p, links)
+}
+
+fn prepare_with<const SELECT: u16>(
+    p: &Plan,
+    links: Links,
+) -> Option<Box<dyn exact_core::style_ir::literal::Baked>> {
     let mut table = Values::default();
     for node in p.nodes.iter() {
         for b in node
@@ -148,7 +167,7 @@ pub fn prepare(p: &Plan, links: Links) -> Option<Box<dyn exact_core::style_ir::l
                 table.insert(prop, b.written, crate::literal_value(p, &b)?, typed)?;
             } else if node.arm.is_some() && crate::literal_value(p, &b).is_none() {
                 let unit = links.styles?;
-                for (v, d) in crate::forms(p, &b, unit.parse)? {
+                for (v, d) in crate::guarded_forms::<SELECT>(p, &b, unit.parse)? {
                     if let Some(typed) = selected_in(prop, &v, &d, unit.named) {
                         table.insert(prop, b.written, v, typed)?;
                     }

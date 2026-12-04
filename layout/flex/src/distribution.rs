@@ -1,5 +1,8 @@
 //! CSS §9.7. Round and item cursors survive a budget boundary.
 use crate::geometry::{U, ZERO};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_layout_unit::FlexItem;
 /// A flex factor as the pinned browser holds it: single precision, widened
 /// exactly. One that is not positive, or not a number, is zero, and an
@@ -65,7 +68,10 @@ impl PhaseShares {
         // A share of exactly half a unit falls to whichever side that
         // ratio's last bit puts it.
         let ratio = weight / through;
+        #[cfg(not(exact_core_no_std))]
         let share = (self.remaining as f64 * ratio).round() as i64;
+        #[cfg(exact_core_no_std)]
+        let share = libm::round(self.remaining as f64 * ratio) as i64;
         self.remaining -= share;
         share
     }
@@ -274,7 +280,10 @@ mod tests {
             let sum = active.iter().map(|&i| factors[i]).sum::<f64>();
             let mut remaining = free(&sizes, &frozen);
             if sum < 1. {
+                #[cfg(not(exact_core_no_std))]
                 let limited = (initial * sum).trunc();
+                #[cfg(exact_core_no_std)]
+                let limited = libm::trunc(initial * sum);
                 if limited.abs() < remaining.abs() {
                     remaining = limited;
                 }
@@ -289,7 +298,11 @@ mod tests {
                 let share = if weight == 0. {
                     0.
                 } else {
-                    (remaining * (weight / total)).round()
+                    #[cfg(not(exact_core_no_std))]
+                    let s = (remaining * (weight / total)).round();
+                    #[cfg(exact_core_no_std)]
+                    let s = libm::round(remaining * (weight / total));
+                    s
                 };
                 remaining -= share;
                 let desired = base[i] + share;

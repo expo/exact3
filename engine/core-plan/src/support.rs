@@ -1,5 +1,8 @@
 //! A positive row means this format-6 construct has a lowering at boot.
 //! Value, shape and ownership restrictions are checked per occurrence.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use exact_core::{layout_seam::LayoutKind, style_ir::StylePropId as P};
 
 #[derive(Clone, Copy)]

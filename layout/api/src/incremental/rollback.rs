@@ -1,5 +1,8 @@
 //! Completing a turn a bounded group of undo records or release edges at a time.
 use super::{finished, TxnEnd, TxnUndo};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
 
 impl LayoutJob {

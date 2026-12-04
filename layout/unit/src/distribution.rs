@@ -1,4 +1,5 @@
 use super::{narrow, LayoutUnit, UnitDiagnostic};
+use alloc::{vec, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DistributionRule {

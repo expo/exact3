@@ -7,4 +7,4 @@ package = "exact-core-cost"
 
 paths = ["engine/core-cost", "engine/cost", "engine/core", "engine/core-data", "engine/core-engine", "engine/core-eval", "engine/core-fetch", "engine/core-http", "engine/core-layout", "engine/core-link", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/api", "engine/host", "engine/interim", "apps/hello", "apps/notes", "contract", "plan", "kernel", "runner", "scene", "layout/api", "layout/block", "layout/flex", "layout/unit", "text/engine", "text/tables"]
 
-reason = "Check the table-work laws: what one Rows operation and one typed character in Notes render, reconcile, compare, project, copy and release at 10, 1,000 and 10,000 rows."
+reason = "Check the table-work laws: what one Rows operation and one typed character in Notes render, reconcile, compare, project, copy and release at 10, 100, 1,000 and 10,000 rows."

@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 mod actions;
 #[path = "replies/hostile.rs"]
 mod hostile;
+#[path = "replies/named.rs"]
+pub(super) mod named;
 #[path = "replies/plans.rs"]
 mod plans;
 #[path = "replies/requests.rs"]
