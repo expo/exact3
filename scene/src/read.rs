@@ -538,11 +538,15 @@ impl Snapshot {
         visits: &[(u64, String)],
         presented: Option<PresentedStack<'_>>,
     ) -> bool {
+        let Ok(indexed) = presented.map(|s| s.index()).transpose() else {
+            return false;
+        };
         visits.len() == self.sides.entries.len()
             && visits.iter().enumerate().all(|(order, (visit, _))| {
                 self.sides.entries.get(visit).is_some_and(|(entry, _)| {
-                    let Ok(expected) = crate::entry_order(order).and_then(|order| {
-                        Entry::new(*visit, 0, 0, order, 0, 0).with_selection(presented)
+                    let Ok(expected) = crate::entry_order(order).map(|order| {
+                        Entry::new(*visit, 0, 0, order, 0, 0)
+                            .with_indexed_selection(indexed.as_ref())
                     }) else {
                         return false;
                     };

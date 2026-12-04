@@ -119,6 +119,8 @@ impl Facts<'_> {
         mut binding: impl FnMut(u64) -> Option<(u32, u32, Presentation)>,
         mut write: impl FnMut(Entry, &str) -> Refusal,
     ) -> Refusal {
+        #[cfg(exact_native)]
+        let presented = self.presented.map(|s| s.index()).transpose()?;
         for (order, (visit, url)) in self.visits.iter().enumerate() {
             let (node, outlet, presentation) =
                 binding(*visit).unwrap_or((0, 0, Presentation::Push));
@@ -131,7 +133,7 @@ impl Facts<'_> {
                 self.route(*visit),
             );
             #[cfg(exact_native)]
-            let entry = entry.with_selection(self.presented)?;
+            let entry = entry.with_indexed_selection(presented.as_ref());
             let entry = if self.back_guard.is_some_and(|read| node != 0 && read(node, outlet)) {
                 entry.with_back_guarded(true)
             } else {

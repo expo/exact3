@@ -5,5 +5,4 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-exact-route = { path = "../route" }
 serde = { version = "1", features = ["derive"] }

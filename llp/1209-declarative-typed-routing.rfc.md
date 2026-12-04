@@ -1,0 +1,175 @@
+# LLP 1209: Declarative typed routing, layered routing core, and keyed scene projection
+
+**Type:** RFC
+**Status:** Draft, 2026-12-04
+**Scope:** Layered `route/` over `location/` core, declarative `routes` lowering with typed parameters/redirects/guards/`reset`, O(V) keyed-row scene projection with modal presentations, and compiled per-app web route codecs for `apps/notes` and `apps/shop`; implementer: routing-v2 lane; target date: 2026-12-18
+**Systems:** `location/`, `route/`, `contract/syntax/`, `contract/types/`, `contract/lower/`, `plan/`, `semantics/`, `engine/core-route/`, `engine/core-engine/`, `engine/core/`, `scene/`, `web/`, `apple/`
+**Governs:** `location/`, `route/`, `engine/core-route/`, `engine/core-engine/src/routing.rs`, `scene/src/presented_stack.rs`
+**Related:** LLP 1172 (P1, P2, P3, P9, P10, P11, P12, P13, P15, P17, P18), LLP 1172.007, LLP 1172.007.000, LLP 1172.009, LLP 1172.011, LLP 1172.013, LLP 1177.006, LLP 1185.001, LLP 1190, LLP 1191, LLP 1206, LLP 1207
+
+## Properties
+
+| Id | Statement | Check | Status |
+|---|---|---|---|
+| `1209/layered-core` | `location/` owns URL canonicalization (including `#fragment`, `_context`, `_outlet.<name>`), safe-integer typed parameter schemas, statically acyclic single-hop redirects validated through the typed codec, and cold projection with zero dependency on `route/`; `route/` depends on `location/` for canonicalization, fragments, `reset`, entity-aware `replace_entity`, and O(V + R) session-stack modal projection, eliminating `web/src/routes.rs`'s duplicate adapter (D1). | `cargo test -p exact-location s1_tests::` | holds |
+| `1209/selection-o-v` | `scene/src/presented_stack.rs` indexes selected visits once and resolves retained-visit selection in O(V) lookups rather than O(N^2) linear scans (D3). | `cargo test -p exact-scene presented_stack::tests::` | holds |
+| `1209/visit-identity-on-replace` | `VisitId` remains the single screen-owner identity across `route/`, `semantics/Contract/Route.lean`, `engine/core-eval`, web records, and native controllers: `replace` mints a fresh `VisitId` at the same stack depth when the route, any path parameter, or an identity-marked query parameter changes, and preserves `VisitId` on ordinary query-only or fragment-only updates (D1, D2). | — | unmeasured |
+| `1209/declarative-lowering` | A declarative `routes` block (amending LLP 1172.013 step 6 and LLP 1191 S5b for screen-local `state` only) binds each destination to a component with route-scoped typed path/query parameters, presentation, and optional redirects/guards, lowering onto the plan's visit-keyed stack and arm-owned state slots with zero manual `for e in stack(nav)` or `navigationKey`/`navigationBack`/`navigationPresentation` authoring (D2). | — | unmeasured |
+| `1209/keyed-scene-projection` | `route::project_stacks` folds live tab stacks at modal boundaries in O(V) work, `scene/src/presented_stack.rs` resolves selection in O(V) instead of O(N^2), `engine/core-engine` joins route structure with dynamic chrome/scroll/`backGuarded` facts into keyed `Entry` deltas without walking untouched panels, and Apple projects both push and modal/sheet entries without host-side stack inference (D3). | — | unmeasured |
+| `1209/compiled-web-codec` | The web emitter generates per-app typed URL codecs and redirect/guard tables directly from the plan route IR into the checked `LLP 1172.007.000` route session, preserving per-entry history records, document-load fallback without the Navigation API, synchronous `navigate` source capture before cold chunk load, and zero `precommitHandler` dependency (D4). | — | unmeasured |
+| `1209/zero-unrouted-cost` | An app without a `routes` declaration links zero session-router bytes on iOS and Web (`location/` stays link-isolated from `route/` per P9; D1–D4). | — | unmeasured |
+
+## Summary
+
+Routing in exact3 is currently fragmented across overlapping layers and retains exact2's manual view-tree boilerplate:
+
+1. **Inverted and duplicated core crates:** `location/` (`exact-location`, LLP 1177.006) currently depends on `route/` (`exact-route`, LLP 1038) for `canonical`, while production code reduces `location/` to a `Kind::Text` URL canonicalizer through `location/src/declared.rs` (hardcoding empty contexts, empty outlets, and `Presentation::Column`), which `web/src/routes.rs` duplicates verbatim. Meanwhile `route/` lacks `reset` (`LLP 1172.007` step 3), preserves `VisitId` across cross-entity `replace` (causing screen drafts to leak if state is visit-owned), and disagrees with `location/` on `#fragment` (`route/` preserves fragments on `Entry`, while `location/src/codec.rs`, `engine/core-engine/src/routing.rs`, and `web/src/route-url.js` refuse `#`).
+2. **Manual stack boilerplate in Contract:** Apps (`apps/notes/app.contract`, `apps/shop/app.contract`, and 164+ tracked `.contract` fixtures) still declare a `routes nav` state slot, hand-write `for e in stack(nav) key=e.id`, attach `navigationKey`/`navigationBack`/`navigationPresentation`/`navigationScroll`, parse untyped string params, read app-wide untyped `searchParam(entry, "q")`, and hoist screen-local drafts into root state (such as `enum Draft { Clean, Editing(noteId, text) }` in `apps/notes/app.contract`). `contract/lower/src/routes.rs` spends ~600 lines (`NavPlace`, `linked_tabs`, `check_scroll`) policing placement of those attributes.
+3. **Incomplete native scene projection:** `scene/tables/scene.json` already defines keyed `Entry` rows (`visit`, `node`, `outlet`, `order`, `presentation`, `route`, `presented_stack`, `backGuarded`), but `engine/core-engine/src/routing.rs` hardcodes `Presentation::Push`, `scene/src/presented_stack.rs` re-scans selected visits in O(N^2), `engine/core-engine`'s native publication walks untouched panels on tab switches (`engine/core-engine/tests/comparison/tabs.rs:876`), `apple/swift/ApplierApply.swift` throws on any non-push presentation, and `apple/swift/Navigation.swift` carries 32 inline `seeded(...)` branches.
+4. **Hand-maintained web codec and precommit gating:** The web route session (`LLP 1172.007.000`, status Decided) is verified against an executable state-machine model, but still parses URLs via hand-written comment-macro JS (`web/src/route-url.js`), duplicates the `Kind::Text` location adapter in `web/src/routes.rs`, and gates cold interception on `NavigationPrecommitController` (`web/src/literal_regions.rs:410`) because the cold handler still relies on precommit initialization (`web/src/routes.rs:240`).
+
+This RFC closes those gaps through five decisions (**D1–D5**) aligned with `LLP 1207` D1–D8, `LLP 1172.007.000`, `LLP 1191`, and `semantics/Contract/Route.lean`:
+
+- **D1:** Invert and layer the core into two clean crates — `location/` (pure URL canonicalization, `#fragment`, binary64-safe typed parameter schemas, static redirects, and cold projection; zero dependency on `route/`) beneath `route/` (the Lean-checked session state machine, `reset` verb, entity-aware `VisitId` minting on `replace`, and O(V) live-stack modal projection).
+- **D2:** Adopt `LLP 1172.013` step 6's declarative `routes` spelling (extended with static redirect rows, conditional guard clauses, and route-scoped typed query declarations) as a **compiler lowering** onto the existing visit-keyed stack and arm-owned state slots — amending `LLP 1191` S5b for screen-local `state` only while keeping screen-local `resource`s sequenced on `LLP 1191` S4b.
+- **D3:** Keep `scene`'s keyed-row delta model (`Entry`), feed real presentations and O(V) live-stack modal groups joined with dynamic engine chrome/scroll/`backGuarded` facts, fix `scene/src/presented_stack.rs` and incremental native route projection, and lift Apple's push-only refusal in `ApplierApply.swift` + `Navigation.swift`.
+- **D4:** Keep the Decided, model-checked `LLP 1172.007.000` web route session (per-entry history records, `visibility: hidden` paint isolation, document-load fallback without Navigation API), replace its hand-written URL/table layer with a compiled per-app typed codec + server/client guard agreement, and move cold source capture into synchronous `navigate` before retiring `NavigationPrecommitController`.
+- **D5:** Sequence delivery into three gate-clean slices targeting `engine/core`, `apps/notes`, and `apps/shop` without investing in `engine/interim`-backed paths (`LLP 1207` D2).
+
+---
+
+## 1. Decisions (D1–D5)
+
+### D1. Two layered crates (`route` over `location`), `#fragment`, static redirects, `reset`, and single `VisitId` identity
+
+Keep **two strictly layered crates**, inverting today's `location -> route` dependency (`location/Cargo.toml:8`) so `engine/api` and unrouted `hello` continue to link `location/` with zero session-router bytes (P9):
+
+1. **`location/` (pure, history-free URL, schema, redirect, and cold-projection crate):**
+   - Absorbs `canonical`, `encode_uri_component`, `fragment_id`, `fragment_of`, `location_of`, `protocol_location_of`, `search_param`, and `encode_route_segment` from `route/`, dropping `exact-route` from `location/Cargo.toml`. (`route/` re-exports them during migration so callers suffer zero churn.)
+   - **Binary64-safe numeric parameter types:** Contract and `plan/src/value.rs` represent numbers as binary64 (`f64`, exact integers up to `2^53 - 1 = 9_007_199_254_740_991`). Accepting unbounded `u64` route parameters would silently alias `9007199254740992` and `9007199254740993` into the same Plan value. Route parameters therefore support `Text`, `SafeUint` (`0..=9_007_199_254_740_991`), `SafeInt` (`-9_007_199_254_740_991..=9_007_199_254_740_991`), `Bool`, and closed `Enum`; arbitrary-width identifiers remain checked decimal `Text` (or `Id<T, string>`). Narrowing a published `Text` parameter is governed by `LLP 1172.007` E10's published-route compatibility check.
+   - **`#fragment` settled once:** `Location` carries `fragment: Option<String>` (RFC 3986 fragment-encoded; empty normalized to `None`). `Routes::url` appends `#<fragment>` when present; destination identity compares `(destination, context, outlets)` **without** `fragment`, so fragment updates never mint new visits or retire owners. Existing callers that opt into strict fragmentless URLs remain supported via `Location::without_fragment` rather than contradicting `route/` at commit time.
+   - **Static redirects:** `Redirect { from_pattern, to_route, param_map, status }` resolves single-hop redirects deterministically inside `RedirectTable::resolve` before screen matching and validates/canonicalizes the full resolved URL (path, typed query parameters, and `#fragment`) through the typed location codec before returning. Because every `from_pattern` is statically disjoint from every declared route pattern and every target names a declared route, static redirects are acyclic by construction and execute identically on the web server/edge, web client, and native hosts.
+   - **Single schema builder:** Replace `web/src/routes.rs:37-77`'s duplicate table-builder with one shared helper in `location/` (`location::declared::canonical` / `Routes::from_declared`) supporting both legacy all-`Text` plans and typed plans.
+   - **Cold projection stays pure:** `location::project(table, location, width_class)` remains the pure cold-link projection for `open(url)` and cold Back (`LLP 1172.007` E7).
+
+2. **`route/` (Lean-checked session state machine, `reset`, entity-aware `replace`, and live-stack modal projection):**
+   - Depends on `exact-location` for canonicalization, fragment handling, and static redirect resolution, while `route/` and `semantics/Contract/Route.lean` remain **one semantics** for `match_index`, `chain`, and the session verbs — keeping `Router`, `Tab`, `Entry`, and `Params` wire-compatible across all 11 consuming crates until `engine/interim` and `runner` retire (`LLP 1207` D2), and checked against `location/` on every commit (P11).
+   - **Add `reset` (`LLP 1172.007` step 3):** `reset(table, r, location)` atomically discards every tab stack and opens `location` with fresh visit IDs strictly continuing above `r.next`, matching `LLP 1172.007` step 3 with zero new fields on `Router` or `Entry`. `semantics/Contract/Route.lean` adds `reset` and `replaceEntity` in S1; `semantics/Contract/Eval.lean`, `engine/core-eval`, and Contract stdlib dispatch wire them in S2 alongside declarative `routes`.
+   - **One identity (`VisitId`) on `replace` (no separate `owner_gen` counter):**
+     - `VisitId` is already the single owner key across the runner's `Each` rows (`key=e.id`), the checked web session (`locals[visitId]`, `createOwn`/`retire`), and UIKit (`controllers[entry.visit]`). Adding a second counter in the router would duplicate identity the door already owns (`Owner.life` / `InstanceKey.mount_incarnation`, P12) and would not invalidate those three stores.
+     - Instead, when `replace` changes the **route**, any **path parameter**, or a declared **identity query parameter**, `replace` **mints a fresh `VisitId` while preserving stack depth** (and browser history entry position via `replaceState`, and UIKit's unanimated `setViewControllers`). Ordinary query-only and fragment-only `replace`s on the same destination keep `old.id`.
+     - This rule is a pure function of the URL diff and route declaration — never of which verb was called (E1, P10) — and is updated simultaneously in `route/`, `semantics/Contract/Route.lean`, and `web/tests/routes/model/` (P11).
+   - **O(V) live-stack structural projection (`route::project_stacks`):**
+     - Separate from `location::project` (cold chains), `route::project_stacks(table, router, width_class)` performs a single O(V) fold over the router's **live tab stacks**, reading each route row's `Presentation` (`Push`, `Sheet`, `FullScreen`, `ModalOnCompact`) and splitting stacks at modal boundaries into presented groups without reordering or dropping session visits (`LLP 1172.007` E1).
+   - **Authoritative synchronous guards & account fencing:**
+     - Conditional guards (`when <pred> else redirect <target>`) are two-state pure predicates (`Allow | Redirect(target)`) evaluated synchronously before visit minting or protected fetches. There is no tri-state `Pending` guard (which would create URL-less navigation state, violating E1/E4).
+     - **Cold web requests & reload fencing:** A direct cold web request for a guarded route whose account state is unknown serves the **public bootstrap shell** (never rendering protected HTML or firing protected fetches before auth resolves). Reload adoption validates saved router/kept state against the **account partition's current login generation** (`LLP 1172.009`) rather than an epoch stored inside the same history entry; on `reset`/sign-out, the account generation advances and stale entries are refused.
+
+---
+
+### D2. Declarative `routes` lowering (amending LLP 1172.013 step 6 and LLP 1191 S5b for `state` only)
+
+Follow `LLP 1172.013` step 6's `routes` spelling — extending it only with explicit `redirect` rows, conditional `when` clauses on redirects/routes, and route-scoped typed query parameter declarations (each admitted through Contract's table per P17, with **no** `nav.query` verb sugar):
+
+```text
+routes nav
+  notes "/" NotesList
+    note "/notes/:id: uint" ?edit: bool = false NoteDetail
+      when signedIn else redirect login
+    newNote "/notes/new" modal NewNote
+  login "/login" ?next: string Login
+  redirect "/n/:id: uint" -> note
+  notfound NotFound
+```
+
+For tabbed apps (`apps/shop`), an optional `shell` component wraps `<outlet />` for custom tab bars without owning stacks:
+
+```text
+routes nav shell=ShopShell
+  tab home "/" HomeScreen
+    collection "/collection/:handle" CollectionScreen
+    product "/product/:handle" ?variant: string ProductScreen
+  tab search "/search" ?q: string = "" & sort: string = "relevance" SearchScreen
+  tab cart "/cart" CartScreen
+  notfound NotFound
+```
+
+Lowering and sequencing rules:
+
+1. **Pure compiler lowering onto today's visit-keyed stack and arm-owned slots:**
+   - When a `routes` row names a component, `contract/lower/src/routes.rs` synthesizes the navigation root (`navigationKey`, `navigationBack`), the visit-keyed walk (`for e in stack(nav) key=e.id`), each keyed route arm (`if e.name == "..."`), presentation attributes (`navigationPresentation="modal"` / `"fullscreen"`), and typed parameter decoding (`SafeUint`, `SafeInt`, `Bool`, route-scoped `searchParam` with defaults) passed as the component's props.
+   - Screen-local `state` inside a route component lowers onto existing arm-owned slots (`plan/tables/format.json:158` `slots[].owner`). Because `replace` across different entities mints a new `VisitId` (D1), editing note 1 and replacing to note 2 automatically drops note 1's arm-owned `draft` with zero root `enum Draft` workaround (`apps/notes/app.contract:15-17`).
+   - **Explicit `LLP 1191` S5b amendment:** This RFC amends `LLP 1191` S5b's ordering for **screen-local `state` and view lowering only**. Component-owned `resource` declarations remain sequenced on `LLP 1191` S4b (`ComponentDef` + plan owner columns + `InstanceKey`); until S4b lands, resources remain root-declared (so `web/src/route_requests.rs` derives match-time launch sets from existing root gates), and once S4b lands, moving `resource` inside a screen component becomes legal with zero `routes` syntax change.
+2. **Typed constructors and closed verbs:**
+   - `path("note", id)` validates argument types (`SafeUint`, `SafeInt`, `Bool`, `Text`, `Id<T>`) and optional named query arguments against the route's declared schema at compile time (`LLP 1172.007` step 13).
+   - Verbs remain the closed roster (`open`, `push`, `replace`, `back`, `select`, `go`, `reset`), keeping `LLP 1172.013` E1's Lean semantics minimal.
+3. **Plan IR extension (`plan/tables/format.json`):**
+   - Extend `routes` rows with `presentation` (`Push | Sheet | FullScreen | ModalOnCompact`), static `detents`, and optional trailing `redirects`, `route_guards`, and `route_params` tables (omitted when empty; zero bytes for unrouted apps, P9).
+4. **Migration posture:**
+   - The tree contains 164+ tracked `.contract` files using manual `routes nav` + `navigationKey`. Declarative and legacy `routes nav` share one lowering output during batch migration of `apps/notes`, `apps/shop`, and fixtures; once the last in-tree consumer migrates, manual `navigationKey`/`navigationBack`/`NavPlace` tree-scraping is deleted.
+
+---
+
+### D3. Keyed-row scene projection in O(V) and incremental native publication
+
+Keep `scene/tables/scene.json`'s keyed-row `Entry` delta table (`P1`, `P3`, `P15`) — do **not** replace it with a monolithic nested `NavTree`:
+
+1. **Modal presentation on `Entry` without overloading tab `presented_stack`:**
+   - `apple/swift/Navigation.swift:13` currently treats any nonzero `presented_stack` as tabbed selection. Keep `presented_stack` for tab stacks and add an explicit `modal_group: u32` field on `Entry` (`0` for non-modal entries; the modal root's `visit_id`/group ID for a modal root and its pushed descendants).
+   - The modal root `Entry` carries `Presentation::Sheet` or `Presentation::FullScreen` and its dynamic `backGuarded` flag (which governs `presentationControllerShouldDismiss` per E6). Static sheet `detents` live in the build-generated per-app route table keyed by `Entry.route` (P9, P18) rather than being republished on every frame.
+   - No separate `ModalContainer` row is added unless a runtime-varying detent parameter later requires one.
+2. **O(V) selection and incremental native route projection:**
+   - Fix `scene/src/presented_stack.rs:35`'s O(N^2) linear scan by indexing selected visit IDs once (or trusting `engine/core-engine`'s O(1) order) and un-ignore `selection_comparisons_for_return_scale_with_retained_visits`.
+   - Retain route-to-node, outlet, chrome, and `backGuarded` bindings in `engine/core-engine`'s native publisher so:
+     - A dynamic `backGuarded`, `title`, or `primary_scroll_node` change with **no** route or width change still publishes its affected `Entry`/`Chrome` row immediately (`apple/tool/tests/navigation_forms/back_guards.contract:12`).
+     - A tab switch or single-visit edit does **not** re-walk untouched panels (`engine/core-engine/tests/comparison/tabs.rs:876`, closing `LLP 1207` D2 Tier 2 `cost.native-route-projection`).
+3. **Apple modal/sheet presentation and clean host adapter:**
+   - Lift the push-only guard in `apple/swift/ApplierApply.swift:35-37`.
+   - Project `Presentation::Sheet` / `Presentation::FullScreen` entries grouped by `modal_group` in `apple/swift/Navigation.swift` onto `UISheetPresentationController` / full-screen modal stacks, reporting dismissals back through typed engine events.
+   - Publish `NSUserActivity.webpageURL` whenever the committed canonical URL changes (`LLP 1172.007` step 4), and add no new inline `seeded(...)` branches to production `Navigation.swift` (`AGENTS.md`).
+4. **Android alignment (`LLP 1207` D2/D5):**
+   - Do **not** invest in `android/session/src/boot.rs` while it boots `engine/interim` (`rules/DEFERRED.md`). Android `open(url)`, `VIEW`/App Link manifest filters, predictive back, and native sheet projection land directly on `engine/core` in `LLP 1207` D2 Tier 3.
+
+---
+
+### D4. Compiled per-app web codec inside the checked `LLP 1172.007.000` session
+
+Keep the Decided, model-checked web route session (`LLP 1172.007.000`, two `holds` properties):
+
+1. **Preserve all Decided web invariants:**
+   - Keep ordinary document loads where `window.navigation` is absent (`LLP 1172.007` §3.1) — no second `history.pushState` SPA history machine.
+   - Keep per-entry Navigation API records alongside live visit state (preserving older-entry vs. newer-visit scroll restoration, Forward recreating a popped visit's draft, `I5`, and `I24` sensitive-field exclusion).
+   - Keep `LLP 1191` D2's `visibility: hidden` covered-pane paint sheet (never `display: none`).
+2. **Generate per-app typed URL codecs and redirects from the plan IR:**
+   - Replace `web/src/route-url.js`'s hand-written URL parser and `web/src/routes.rs`'s duplicate `Kind::Text` adapter with a compiled per-app codec generated from the plan's typed `routes`, `redirects`, and `route_guards` tables.
+   - Keep match-time request launch (`web/src/route_requests.rs`) working against guarded destinations (serving the bootstrap shell when auth is unknown on cold load) and extend `web/tests/routed-turn-differential/` to verify Rust-vs-emitted-JS agreement on typed parameters, fragments, redirects, `reset`, and entity-change `replace`.
+3. **Retire `precommitHandler` cleanly without breaking departure capture:**
+   - In `web/src/routes.rs:240`, move cold link admission and **synchronous departure checkpointing (`routeCapture()`)** into the `navigate` event listener *before* `event.intercept({ handler })` commits, and move chunk loading + `paint()` + publication into `handler()` against the confirmed destination.
+   - Only once that path is verified by a cold first-link -> delayed-chunk -> scrolled-source -> Back browser test, remove the `typeof NavigationPrecommitController !== 'function'` gate in `web/src/literal_regions.rs:410` so Firefox and Safari are not locked out of cold interception.
+4. **Retire legacy web runtime only after non-routing consumers cut over:**
+   - `host/web-js/router.js` and `host/web/navigation/routes.js` retire with `LLP 1207` D2 Tier 4 once `contract/cli`, `contract/lower/src/dataset.rs`, and `tools/browser` stop referencing `host/web-js`.
+
+---
+
+### D5. Phased execution plan (aligned with `LLP 1207` D1–D8)
+
+Every slice starts with a failing check and seeded fault (`LLP 1177.010` W1), targets `engine/core` + `web/` + `apple/` (zero investment in `engine/interim`-only paths), and keeps `scripts/gate` green:
+
+| Slice | Scope & deliverables | Primary paths | Verification & exit gate |
+|---|---|---|---|
+| **S1 — Layered core, `#fragment`, static redirects, `reset`, entity-aware `replace`, O(V) selection, and modal projection** | Invert `location` <-> `route` dependency (`location` owns `canonical`, `fragment_of`, `encode_route_segment`, `#fragment` on `Location`, `SafeUint`/`SafeInt`, static `Redirect` with cycle check + hop cap; `route` depends on `location`). Add `reset` verb and entity-aware `replace` (minting a fresh `VisitId` when route/path-param/identity-query changes) to `route/` + `semantics/Contract/Route.lean`. Add O(V) `route::project_stacks` for live stacks with modal boundaries. Deduplicate `web/src/routes.rs`'s `location_table` onto `location::declared`. Fix O(N^2) scan in `scene/src/presented_stack.rs` and un-ignore its scaling test. | `location/`, `route/`, `semantics/`, `engine/core-route/`, `engine/core-engine/src/routing.rs`, `scene/src/presented_stack.rs`, `web/src/routes.rs` | Exhaustive + seeded tests in `location/` and `route/` for `#fragment`, redirects, cycle refusal, `SafeUint`/`SafeInt`, `reset`, entity-aware `replace`, and `project_stacks`; `semantics/Contract/Route.lean` + difftest green; `scene/src/presented_stack.rs` O(V) test un-ignored and passing; `scripts/gate` green. |
+| **S2 — Declarative `routes` lowering, typed params/redirects/guards, modal `Entry` + Apple sheet adapter, and `apps/notes` vertical slice** | Add declarative `routes` component binding, typed path/query params, `modal`/`fullscreen`, `redirect`, `when ... else redirect`, and `reset` in `contract/` + `plan/tables/format.json`. Lower onto visit-keyed walk + arm-owned slots. Add `modal_group` to `scene` `Entry`, retain native route bindings in `engine/core-engine` (passing `tabs.rs:876` flat-work gate and dynamic `backGuarded` updates), lift Apple's push-only refusal in `ApplierApply.swift` + `Navigation.swift`, and wire `NSUserActivity.webpageURL`. Migrate `apps/notes` (removing root `Draft` enum and manual `stack(nav)`/`navigationKey` boilerplate) and verify end-to-end on `engine/core` (iOS) + Web. | `contract/`, `plan/`, `engine/core/`, `engine/core-engine/`, `scene/`, `apple/`, `web/`, `apps/notes/` | Cold Notes detail link, edit, cross-note `replace` (draft does not leak), guarded redirect (public bootstrap shell on unknown cold auth; 0 protected requests when signed out), sheet presentation, `reset`, and Back pass on `engine/core` + Web; `tabs.rs:876` flat-work gate green; `hello` links 0 session-router bytes; `scripts/gate` green. |
+| **S3 — Compiled web codec, synchronous capture + precommit retirement, `apps/shop` & corpus migration** | Replace `web/src/route-url.js` with compiled per-app typed codec + redirect/guard table inside the checked `LLP 1172.007.000` session; extend `web/tests/routed-turn-differential/`. Move cold admission + `routeCapture()` to synchronous `navigate`, load/paint in `handler()`, and remove `NavigationPrecommitController` gate in `web/src/literal_regions.rs:410`. Migrate `apps/shop` and batch-migrate the remaining 164 in-tree `.contract` fixtures, then delete legacy `routes nav` / `NavPlace` tree-scraping once the last consumer migrates. | `web/`, `contract/lower/src/routes.rs`, `apps/shop/`, corpus fixtures | `LLP 1172.007.000` model + Chromium/Firefox/WebKit history & cold-link-after-scroll Back tests pass without `NavigationPrecommitController`; `apps/notes` stays within Brotli ceiling; net line reduction recorded (W5); `scripts/gate` green. |
+
+---
+
+## 2. Not proposed
+
+- **Rewriting the web route session (`LLP 1172.007.000`) or adding a `history.pushState` SPA fallback.** The checked session and document-load fallback stay; only its URL/table codec and precommit gate change.
+- **`sessionStorage`-keyed visit drafts or a second router-side `owner_gen` counter.** Browser history entries remain the per-entry checkpoint carrier (`LLP 1172.007.000` §11, I5, I24), and `VisitId` remains the single screen-owner identity across runner, web, and UIKit.
+- **Unbounded `u64` numeric route parameters.** Numeric route parameters are bounded to exact binary64 integers (`SafeUint`/`SafeInt`); arbitrary-width IDs stay checked decimal `Text`.
+- **A bespoke visit-owned resource substrate ahead of `LLP 1191` S4b.** Screen-local `state` uses existing arm-owned slots keyed by `VisitId`; screen-local `resource`s plug into `LLP 1191` S4b's `InstanceKey` when S4b lands.
+- **A monolithic nested `NavTree` replacing `scene`'s keyed `Entry` table.** `scene` stays a keyed-row delta table (`P1`, `P3`, `P15`).
+- **Tri-state `Pending` guards or async effect guards.** Guards are synchronous two-state predicates; cold auth initialization serves the public bootstrap shell and transitions via `reset`/`replace` once auth resolves.
+- **Investing in `engine/interim`-backed `android/session` boot.** Android `open(url)` and sheet projection land on `engine/core` per `LLP 1207` D2 Tier 3.
+- **Drawing iOS navigation chrome.** UIKit's `UINavigationController`, `UISheetPresentationController`, and `UITabBarController` stay (`LLP 1172.007` step 10, `LLP 1115`).

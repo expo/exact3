@@ -493,7 +493,7 @@ const fn operations_classified(source: &[u8]) -> bool {
                 end += 1;
             }
             // Names are bounded by punctuation so a new prefix cannot match a read.
-            let known=b" launch( launch_rooted( root( stack( top( depth( params( open( push( replace( back( select( go( ";
+            let known=b" launch( launch_rooted( root( stack( top( depth( params( open( push( replace( replace_entity( reset( back( select( go( ";
             let mut k = 0;
             let mut matched = false;
             while k < known.len() {

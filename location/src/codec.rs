@@ -136,6 +136,7 @@ fn parse_at<S: Spelling + ?Sized>(
         destination,
         context,
         outlets,
+        fragment: None,
     })
 }
 
@@ -234,6 +235,38 @@ pub(crate) fn decode_destination(
                         )
                     })?,
                 ),
+                Kind::SafeUint => {
+                    let parsed = if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
+                        text.parse::<u64>().ok().filter(|n| *n <= SAFE_INT_MAX)
+                    } else {
+                        None
+                    };
+                    Parameter::SafeUint(parsed.ok_or_else(|| {
+                        refuse(
+                            Reason::Type,
+                            &name,
+                            "use an exact binary64 unsigned integer (0..=9007199254740991)",
+                        )
+                    })?)
+                }
+                Kind::SafeInt => {
+                    let digits = text.strip_prefix('-').unwrap_or(&text);
+                    let parsed = if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                    {
+                        text.parse::<i64>()
+                            .ok()
+                            .filter(|n| *n >= SAFE_INT_MIN && *n <= SAFE_INT_MAX as i64)
+                    } else {
+                        None
+                    };
+                    Parameter::SafeInt(parsed.ok_or_else(|| {
+                        refuse(
+                            Reason::Type,
+                            &name,
+                            "use an exact binary64 signed integer (-9007199254740991..=9007199254740991)",
+                        )
+                    })?)
+                }
                 Kind::Bool => Parameter::Bool(match text.as_str() {
                     "true" => true,
                     "false" => false,
@@ -365,7 +398,7 @@ impl Routes<'_> {
                 .collect::<Vec<_>>()
                 .join("/")
         );
-        let canonical = exact_route::canonical(&canonical);
+        let canonical = crate::url::canonical(&canonical);
         // The spelling is one this table opens again: a path whose dot segments leave it
         // starting `//` is refused, not answered.
         if canonical.starts_with("//") {
@@ -383,8 +416,29 @@ impl Routes<'_> {
     pub fn open(&self, url: &str) -> Result<Location, Refusal> {
         Query.parse(self, url)
     }
+    /// Open a URL that may carry an optional `#fragment`, keeping fragment off route identity.
+    pub fn open_with_fragment(&self, url: &str) -> Result<Location, Refusal> {
+        let (base, frag) = match url.split_once('#') {
+            Some((b, f)) => (b, Some(f)),
+            None => (url, None),
+        };
+        let mut loc = Query.parse(self, base)?;
+        if let Some(f) = frag {
+            loc = loc.with_fragment(Some(f));
+        }
+        Ok(loc)
+    }
     /// Share the complete location, retaining any visible context and outlets.
     pub fn url(&self, value: &Location) -> Result<String, Refusal> {
         Query.encode(self, value)
+    }
+    /// Share the complete location including its normalized `#fragment` when present.
+    pub fn url_with_fragment(&self, value: &Location) -> Result<String, Refusal> {
+        let mut out = Query.encode(self, value)?;
+        if let Some(frag) = value.fragment() {
+            out.push('#');
+            out.push_str(frag);
+        }
+        Ok(out)
     }
 }

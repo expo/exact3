@@ -188,6 +188,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-location"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "exact-model"
 version = "0.1.0"
 dependencies = [
@@ -224,6 +231,7 @@ dependencies = [
 name = "exact-route"
 version = "0.1.0"
 dependencies = [
+ "exact-location",
  "serde",
 ]
 

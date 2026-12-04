@@ -34,82 +34,47 @@ pub(crate) fn input(plan: &Plan) -> bool {
                 b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel::PropId::Href as u16
             }))
 }
-fn location_table<T>(
-    plan: &Plan,
-    use_table: impl FnOnce(&exact_location::Routes<'_>) -> Result<T, String>,
-) -> Result<T, String> {
-    use exact_location::{Kind, Param, Place, Presentation, Route, Routes};
-    let params: Vec<Vec<_>> = plan
-        .routes
-        .iter()
-        .map(|r| {
-            plan.str(r.pattern)
-                .split('/')
-                .filter_map(|s| s.strip_prefix(':').map(|n| (n, true)))
-                .chain(plan.query_params.iter().map(|q| (plan.str(q.name), false)))
-                .map(|(name, required)| Param {
-                    name,
-                    kind: Kind::Text,
-                    required,
-                })
-                .collect()
-        })
-        .collect();
+fn declared_rows<'a>(
+    plan: &'a Plan,
+) -> (
+    Vec<exact_location::Declared<'a>>,
+    Vec<&'a str>,
+    Vec<&'a str>,
+) {
     let rows: Vec<_> = plan
         .routes
         .iter()
-        .zip(&params)
-        .filter(|(r, _)| !r.notfound)
-        .map(|(r, params)| Route {
+        .map(|r| exact_location::Declared {
             name: plan.str(r.name),
             pattern: plan.str(r.pattern),
-            params,
-            places: &[Place::Main],
-            contexts: &[],
-            default_context: None,
-            outlets: &[],
-            parent: r.parent.map(|p| plan.str(plan.routes[p.0 as usize].name)),
-            presentation: Presentation::Column,
+            parent: r.parent.map(|p| p.0 as usize),
+            notfound: r.notfound,
         })
         .collect();
-    let table = Routes::new(&rows).map_err(|e| e.to_string())?;
-    use_table(&table)
+    let mut params = Vec::new();
+    for row in &rows {
+        for name in row.pattern.split('/').filter_map(|s| s.strip_prefix(':')) {
+            if !params.contains(&name) {
+                params.push(name);
+            }
+        }
+    }
+    let queries: Vec<_> = plan.query_params.iter().map(|q| plan.str(q.name)).collect();
+    (rows, params, queries)
 }
 
 pub(crate) fn address(plan: &Plan, raw: &str) -> Result<String, String> {
-    location_table(plan, |table| match table.open(raw) {
-        Ok(value) => table.url(&value).map_err(|e| e.to_string()),
-        Err(error)
-            if error.reason == exact_location::Reason::UnknownRoute
-                && plan.routes.iter().any(|r| r.notfound) =>
-        {
-            table.unmatched_url(raw).map_err(|e| e.to_string())
-        }
-        Err(error) => Err(error.to_string()),
-    })
+    let (rows, params, queries) = declared_rows(plan);
+    exact_location::canonical(&rows, &params, &queries, Some(raw)).map_err(|e| e.to_string())
 }
 
 pub(crate) fn hint_routes(
     plan: &Plan,
     addresses: BTreeSet<String>,
 ) -> Result<BTreeSet<String>, String> {
-    let fallback = plan
-        .routes
-        .iter()
-        .find(|row| row.notfound)
-        .map(|row| plan.str(row.name));
-    location_table(plan, |table| {
-        Ok(addresses
-            .iter()
-            .filter_map(|address| match table.open(address) {
-                Ok(value) => Some(value.destination().route().to_owned()),
-                Err(error) if error.reason == exact_location::Reason::UnknownRoute => {
-                    fallback.map(str::to_owned)
-                }
-                Err(_) => None,
-            })
-            .collect())
-    })
+    let (rows, params, queries) = declared_rows(plan);
+    exact_location::match_route_names(&rows, &params, &queries, &addresses)
+        .map_err(|e| e.to_string())
 }
 
 fn is_scheme_relative(trimmed: &str) -> bool {

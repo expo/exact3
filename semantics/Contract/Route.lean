@@ -501,12 +501,42 @@ def replace (t : Table) (r : Router) (location : String) : Verb :=
   let d ← destination t r location
   let index ← selected r
   let .some tab := r.tabs[index]? | throw "router has no top"
-  if tab.stack.length == 1 && d.name != tab.name then
+  let .some root := tab.stack.head? | throw "router has no top"
+  if tab.stack.length == 1 && d.name != root.name then
     throw "replace cannot change the tab's root route"
   let .some old := tab.stack.getLast? | throw "router has no top"
   let e : Entry := { id := old.id, name := d.name, url := d.url, tab := d.tab, params := d.params,
                      fragment := fragmentOf location }
   return setStack r index fun s => s.dropLast ++ [e]
+
+/-- Rewrite the top visit at the same stack depth, minting a fresh id when the
+route, any path parameter, or any declared identity query parameter changes
+(LLP 1209 D1). -/
+def replaceEntity (t : Table) (r : Router) (location : String) (identityQueries : List String) : Verb :=
+  if r.tabs.isEmpty then «open» t r location else do
+  let d ← destination t r location
+  let index ← selected r
+  let .some tab := r.tabs[index]? | throw "router has no top"
+  let .some root := tab.stack.head? | throw "router has no top"
+  if tab.stack.length == 1 && d.name != root.name then
+    throw "replace cannot change the tab's root route"
+  let .some old := tab.stack.getLast? | throw "router has no top"
+  let sameEntity :=
+    old.name == d.name &&
+    Params.eq old.params d.params &&
+    identityQueries.all fun q => searchParam old.url q == searchParam d.url q
+  let fragment := fragmentOf location
+  if sameEntity then
+    let e : Entry := { id := old.id, name := d.name, url := d.url, tab := d.tab, params := d.params, fragment }
+    return setStack r index fun s => s.dropLast ++ [e]
+  else
+    let (e, out) ← mint r d
+    return setStack out index fun s => s.dropLast ++ [{ e with fragment }]
+
+/-- Discard every retained tab stack and open `location` with fresh visit ids
+continuing from `r.next` (LLP 1172.007 step 3, LLP 1209 D1). -/
+def reset (t : Table) (r : Router) (location : String) : Verb :=
+  «open» t { tab := "", tabs := [], next := r.next } location
 
 /-- Pop the selected stack; a root is unchanged. Never refuses. -/
 def back (r : Router) : Router :=

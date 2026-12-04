@@ -370,7 +370,18 @@ fn routes_product_dimensions_and_engine_entries() {
     assert_eq!(sequences.len(), 292561);
     let source = std::fs::read_to_string(generate::root().join("route/src/router.rs")).unwrap();
     let classified = [
-        "root", "stack", "top", "depth", "params", "open", "push", "replace", "back", "select",
+        "root",
+        "stack",
+        "top",
+        "depth",
+        "params",
+        "open",
+        "push",
+        "replace",
+        "replace_entity",
+        "reset",
+        "back",
+        "select",
         "go",
     ];
     for line in source.lines().filter_map(|s| s.strip_prefix("pub fn ")) {
@@ -579,7 +590,8 @@ fn seeded_routes_ceiling_refuses_growth() {
 // The cold departure record and archived reader add 14 counted lines.
 // The hostless runner runs every document script with its own element, and its seed, in 38 lines (plus 4 from main's route comments).
 // The cold-entry server types module chunks and seals the import map it serves: 11 lines and this note.
-const ROUTES_CHECK_CEILING: usize = 20923;
+// Classifying LLP 1209 Slice 1 router verbs (`replace_entity`, `reset`) formats `classified` one per line: 11 lines and this note.
+const ROUTES_CHECK_CEILING: usize = 20935;
 fn ceiling(lines: usize) {
     assert!(
         lines <= ROUTES_CHECK_CEILING,

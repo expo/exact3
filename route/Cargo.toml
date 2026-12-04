@@ -9,6 +9,7 @@ description = "A location, a retained stack per tab, and six pure verbs"
 publish = false
 
 [dependencies]
+exact-location = { path = "../location" }
 serde = { version = "1.0", features = ["derive"] }
 
 [dev-dependencies]

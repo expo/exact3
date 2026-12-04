@@ -160,6 +160,7 @@ fn inherited_path_constraints_and_root_placement_are_checked_on_acceptance() {
             destination: d,
             context: None,
             outlets: BTreeMap::new(),
+            fragment: None,
         };
         let mut rows = table.rows().to_vec();
         rows[1].parent = None;

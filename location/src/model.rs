@@ -3,6 +3,10 @@ use std::fmt;
 
 pub const MAX_DEPTH: usize = 8;
 pub const MAX_NODES: usize = 64;
+/// Largest unsigned integer represented losslessly by Contract/Plan binary64 numbers (2^53 - 1).
+pub const SAFE_INT_MAX: u64 = (1u64 << 53) - 1;
+/// Smallest signed integer represented losslessly by Contract/Plan binary64 numbers (-(2^53 - 1)).
+pub const SAFE_INT_MIN: i64 = -(SAFE_INT_MAX as i64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Reason {
@@ -44,12 +48,16 @@ impl std::error::Error for Refusal {}
 pub enum Kind {
     Text,
     Uint,
+    SafeUint,
+    SafeInt,
     Bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Parameter {
     Text(String),
     Uint(u64),
+    SafeUint(u64),
+    SafeInt(i64),
     Bool(bool),
 }
 impl Parameter {
@@ -57,13 +65,16 @@ impl Parameter {
         match self {
             Self::Text(_) => Kind::Text,
             Self::Uint(_) => Kind::Uint,
+            Self::SafeUint(_) => Kind::SafeUint,
+            Self::SafeInt(_) => Kind::SafeInt,
             Self::Bool(_) => Kind::Bool,
         }
     }
     pub(crate) fn spelling(&self) -> String {
         match self {
             Self::Text(s) => s.clone(),
-            Self::Uint(n) => n.to_string(),
+            Self::Uint(n) | Self::SafeUint(n) => n.to_string(),
+            Self::SafeInt(n) => n.to_string(),
             Self::Bool(b) => b.to_string(),
         }
     }
@@ -117,6 +128,7 @@ pub struct Location {
     pub(crate) destination: Destination,
     pub(crate) context: Option<Destination>,
     pub(crate) outlets: BTreeMap<String, Location>,
+    pub(crate) fragment: Option<String>,
 }
 impl Location {
     pub fn destination(&self) -> &Destination {
@@ -127,6 +139,28 @@ impl Location {
     }
     pub fn outlets(&self) -> &BTreeMap<String, Location> {
         &self.outlets
+    }
+    /// Encoded fragment body without leading `#`, or `None` when absent.
+    pub fn fragment(&self) -> Option<&str> {
+        self.fragment.as_deref()
+    }
+    /// Attach or clear a fragment; empty strings normalize to `None`.
+    pub fn with_fragment(mut self, fragment: Option<&str>) -> Self {
+        self.fragment = fragment
+            .map(crate::url::encode_fragment)
+            .filter(|f| !f.is_empty());
+        self
+    }
+    /// Destination identity compares destination, context, and outlets without fragment.
+    pub fn same_identity(&self, other: &Location) -> bool {
+        self.destination == other.destination
+            && self.context == other.context
+            && self.outlets.len() == other.outlets.len()
+            && self
+                .outlets
+                .iter()
+                .zip(&other.outlets)
+                .all(|((ka, va), (kb, vb))| ka == kb && va.same_identity(vb))
     }
 }
 
@@ -300,6 +334,24 @@ impl<'a> Routes<'a> {
                     "supply the declared parameter type",
                 ));
             }
+            if let Parameter::SafeUint(n) = value {
+                if *n > SAFE_INT_MAX {
+                    return Err(refuse(
+                        Reason::Type,
+                        name,
+                        "use an exact binary64 unsigned integer (0..=9007199254740991)",
+                    ));
+                }
+            }
+            if let Parameter::SafeInt(n) = value {
+                if !(*n >= SAFE_INT_MIN && *n <= SAFE_INT_MAX as i64) {
+                    return Err(refuse(
+                        Reason::Type,
+                        name,
+                        "use an exact binary64 signed integer (-9007199254740991..=9007199254740991)",
+                    ));
+                }
+            }
             if let Parameter::Text(s) = value {
                 if parts(row.pattern).any(|s| s.strip_prefix(':') == Some(name))
                     && (s.is_empty() || s == "." || s == ".." || s.contains(['/', '\\']))
@@ -344,6 +396,7 @@ impl<'a> Routes<'a> {
             destination,
             context,
             outlets,
+            fragment: None,
         };
         self.validate(&value)?;
         Ok(value)

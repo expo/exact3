@@ -37,7 +37,7 @@ path = "location"
 check = "cargo test -p exact-location"
 seeded = "cargo test -p exact-location seeded_"
 interface = "location/src/lib.rs"
-ceiling = 3100
+ceiling = 3700
 
 [[piece]]
 path = "web"

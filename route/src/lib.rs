@@ -18,6 +18,7 @@
 #![deny(missing_docs)]
 
 mod location;
+mod project;
 mod router;
 mod table;
 
@@ -28,7 +29,10 @@ pub use location::{
     canonical, encode_uri_component, fragment_id, fragment_of, location_of, protocol_location_of,
     search_param,
 };
-pub use router::{back, depth, go, open, params, push, replace, root, select, stack, top};
+pub use project::{project_stacks, ProjectedVisit, StackPresentation};
+pub use router::{
+    back, depth, go, open, params, push, replace, replace_entity, reset, root, select, stack, top,
+};
 pub use table::encode_route_segment;
 
 /// Every table parameter, including unbound names as `""`. JSON keys are sorted;
