@@ -1,29 +1,75 @@
 //! Native scene readers consume the same published properties as the other hosts.
 use super::publication::{insert, side};
-use exact_core::scene_names::navigation::Navigation as Nodes;
-use exact_core::{scene_delta::StringProperty, scene_names::HostRow, style_ir::Display};
+use exact_core::{
+    scene_delta::{Properties, ReaderProjection, StringProperty},
+    scene_names::{HostRow, NodeNumbers},
+    style_ir::Display,
+};
 use exact_core_plan::Site;
 use exact_kernel::{
     bars::{fact, header_bar, Bar, Tree},
     NodeFacts, NodeType, PropId, StyleProps,
 };
 use exact_scene::{FieldHints, Kind, Sides};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
-pub(super) struct Navigation(Nodes);
-struct RouteTree<'a>(&'a Nodes, Option<&'a str>);
+#[derive(Clone, Default)]
+struct NavNode {
+    facts: u32,
+    children: Vec<u32>,
+    name: Option<String>,
+    scrolls: bool,
+}
+
+#[derive(Clone)]
+struct NavRoute {
+    node: u32,
+    key: Option<u64>,
+    back: Option<String>,
+    mode: u32,
+    scroll_selector: Option<String>,
+}
+
+#[derive(Clone)]
+pub(super) struct NavUpdate {
+    facts: u32,
+    children: Option<Vec<u32>>,
+    name: Option<String>,
+    scrolls: bool,
+    route: Option<NavRoute>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Navigation {
+    nodes: BTreeMap<u32, NavNode>,
+    routes: BTreeMap<u32, NavRoute>,
+    names: BTreeMap<String, BTreeSet<u32>>,
+}
+
+struct RouteTree<'a>(&'a BTreeMap<u32, NavNode>, Option<&'a str>);
 impl Tree for RouteTree<'_> {
     type Node = u32;
     fn facts(&self, id: u32) -> u32 {
-        self.0.facts(id, self.1, fact::BACK)
+        let node = &self.0[&id];
+        node.facts
+            | if self.1.is_some() && self.1 == node.name.as_deref() {
+                fact::BACK
+            } else {
+                0
+            }
     }
     fn children(&self, id: u32) -> Vec<u32> {
-        self.0.children(id).to_vec()
+        self.0[&id].children.clone()
     }
 }
+
 impl Navigation {
-    pub fn node(&mut self, host: &HostRow, site: Site, control: &str) -> Result<(), String> {
+    pub fn extract(
+        host: &HostRow,
+        site: Site,
+        control: &str,
+        children: Option<Vec<u32>>,
+    ) -> Result<NavUpdate, String> {
         let props_read = &host.row.properties;
         let mut props = super::publication::properties(
             Some(control),
@@ -58,21 +104,156 @@ impl Navigation {
             symbol_color: false,
         };
         let facts = fact::of(&node, site.press, false, None);
-        self.0
-            .visit(host, facts, node.node_type == NodeType::ScrollView)
-            .map_err(|e| match props.str(PropId::NavigationBar) {
-                Some(mode)
-                    if exact_core::scene_delta::Properties::navigation_mode(mode).is_err() =>
-                {
-                    format!("navigationBar `{mode}` is unknown; use auto, none or transparent")
-                }
-                _ => format!("{e:?}"),
+        let name = props_read
+            .owned(StringProperty::Id)
+            .map_err(|e| format!("{e:?}"))?;
+        let key = props_read
+            .owned(StringProperty::NavigationKey)
+            .map_err(|e| format!("{e:?}"))?;
+        let bar = props_read
+            .owned(StringProperty::NavigationBar)
+            .map_err(|e| format!("{e:?}"))?;
+        let scroll_selector = props_read
+            .owned(StringProperty::NavigationScroll)
+            .map_err(|e| format!("{e:?}"))?;
+        let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() {
+            let mode =
+                Properties::navigation_mode(bar.as_deref().unwrap_or("auto")).map_err(|e| {
+                    match props.str(PropId::NavigationBar) {
+                        Some(mode) if Properties::navigation_mode(mode).is_err() => {
+                            format!(
+                                "navigationBar `{mode}` is unknown; use auto, none or transparent"
+                            )
+                        }
+                        _ => format!("{e:?}"),
+                    }
+                })?;
+            let back = props_read
+                .owned(StringProperty::NavigationBack)
+                .map_err(|e| format!("{e:?}"))?;
+            Some(NavRoute {
+                node: host.node,
+                key: key.and_then(|s| s.parse().ok()),
+                back,
+                mode,
+                scroll_selector,
             })
+        } else {
+            None
+        };
+        Ok(NavUpdate {
+            facts,
+            children,
+            name,
+            scrolls: node.node_type == NodeType::ScrollView,
+            route,
+        })
     }
-    pub fn publish(self, sides: &mut Sides, pushed: &BTreeSet<u64>) -> Result<(), String> {
-        let nodes = self.0.resolve()?;
-        for r in nodes.routes() {
-            let tree = RouteTree(&nodes, r.back.as_deref());
+
+    pub fn node(&mut self, host: &HostRow, site: Site, control: &str) -> Result<(), String> {
+        let update = Self::extract(host, site, control, Some(host.children.clone()))?;
+        self.apply(host.node, update);
+        Ok(())
+    }
+
+    pub fn apply(&mut self, node: u32, update: NavUpdate) {
+        let old_name = self.nodes.get(&node).and_then(|n| n.name.clone());
+        if old_name != update.name {
+            if let Some(old) = old_name {
+                if let Some(set) = self.names.get_mut(&old) {
+                    set.remove(&node);
+                    if set.is_empty() {
+                        self.names.remove(&old);
+                    }
+                }
+            }
+            if let Some(name) = &update.name {
+                self.names.entry(name.clone()).or_default().insert(node);
+            }
+        }
+        let children = match update.children {
+            Some(children) => children,
+            None => self
+                .nodes
+                .get(&node)
+                .map_or_else(Vec::new, |n| n.children.clone()),
+        };
+        self.nodes.insert(
+            node,
+            NavNode {
+                facts: update.facts,
+                children,
+                name: update.name,
+                scrolls: update.scrolls,
+            },
+        );
+        match update.route {
+            Some(route) => {
+                self.routes.insert(node, route);
+            }
+            None => {
+                self.routes.remove(&node);
+            }
+        }
+    }
+
+    pub fn remove(&mut self, node: u32) {
+        self.routes.remove(&node);
+        if let Some(old) = self.nodes.remove(&node) {
+            if let Some(name) = old.name {
+                if let Some(set) = self.names.get_mut(&name) {
+                    set.remove(&node);
+                    if set.is_empty() {
+                        self.names.remove(&name);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn publish(
+        &self,
+        reader: &ReaderProjection,
+        numbers: &NodeNumbers,
+        sides: &mut Sides,
+        pushed: &BTreeSet<u64>,
+    ) -> Result<(), String> {
+        sides.chrome.clear();
+        sides.covered.clear();
+        for r in self.routes.values() {
+            let mut scroll = 0;
+            if let Some(name) = &r.scroll_selector {
+                if let Some(candidates) = self.names.get(name) {
+                    let target = numbers.resolve(reader, r.node);
+                    let mut found = candidates.iter().copied().filter(|&cand| {
+                        let mut cur = numbers.resolve(reader, cand);
+                        while let Some(id) = cur {
+                            if Some(id) == target {
+                                return true;
+                            }
+                            cur = reader
+                                .get(id)
+                                .and_then(|row| row.layout)
+                                .and_then(|l| l.parent);
+                        }
+                        false
+                    });
+                    if let Some(id) = found.next() {
+                        if found.next().is_some() {
+                            return Err(format!(
+                                "navigationScroll `{name}` names multiple nodes in its route; give exactly one scroll node that id"
+                            ));
+                        }
+                        if !self.nodes[&id].scrolls {
+                            return Err(format!(
+                                "navigationScroll `{name}` is not a scroll node; name a scroll"
+                            ));
+                        }
+                        scroll = id;
+                    }
+                }
+            }
+            let tree = RouteTree(&self.nodes, r.back.as_deref());
             let shape = header_bar(&tree, r.node, true);
             let pushed = r.key.is_some_and(|k| pushed.contains(&k));
             let bar = Bar::of(r.mode == 1, shape.is_some(), pushed, true) as u32;
@@ -91,7 +272,7 @@ impl Navigation {
             }
             insert(
                 sides,
-                exact_scene::Chrome::new(r.node, bar, r.mode, large.into(), r.scroll, header),
+                exact_scene::Chrome::new(r.node, bar, r.mode, large.into(), scroll, header),
                 title,
             );
         }
@@ -115,7 +296,7 @@ pub(super) fn needs_dialogs(plan: &exact_plan::Plan) -> bool {
 
 type Dialogs = std::collections::BTreeMap<u32, Option<String>>;
 
-pub(super) fn dialog(host: &HostRow, dialogs: &mut Dialogs) -> Result<(), String> {
+pub(super) fn dialog_entry(host: &HostRow) -> Result<Option<Option<String>>, String> {
     let properties = &host.row.properties;
     let alert = properties
         .string(StringProperty::RoleTokens)
@@ -124,6 +305,14 @@ pub(super) fn dialog(host: &HostRow, dialogs: &mut Dialogs) -> Result<(), String
         let label = properties
             .owned(StringProperty::Label)
             .map_err(|e| format!("{e:?}"))?;
+        Ok(Some(label))
+    } else {
+        Ok(None)
+    }
+}
+
+pub(super) fn dialog(host: &HostRow, dialogs: &mut Dialogs) -> Result<(), String> {
+    if let Some(label) = dialog_entry(host)? {
         dialogs.insert(host.node, label);
     }
     Ok(())
@@ -131,6 +320,11 @@ pub(super) fn dialog(host: &HostRow, dialogs: &mut Dialogs) -> Result<(), String
 
 pub(super) fn dialog_parts(tables: &mut exact_scene::Tables, dialogs: &Dialogs) {
     use exact_scene::{Dialog, DialogPart};
+    tables.sides.dialogs.clear();
+    tables.sides.dialogparts.clear();
+    if dialogs.is_empty() {
+        return;
+    }
     let items: std::collections::BTreeMap<_, _> =
         tables.items.iter().map(|i| (i.node.node, i)).collect();
     for (&node, label) in dialogs {

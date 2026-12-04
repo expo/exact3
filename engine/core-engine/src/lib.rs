@@ -936,16 +936,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
 where
     Self: DataPath,
 {
-    /// Whether the pending delta alone can build the revision. Outside a native catalogue
-    /// a route change publishes the router's entries beside the delta's rows.
+    /// Whether the pending delta alone can build the revision.
     fn delta_allowed(&self, allowed: bool) -> bool {
         #[cfg(test)]
         let allowed = allowed && self.seed != Seed::FullProjection;
-        let routed = cfg!(exact_native) && self.publication.routed();
-        allowed && !routed && !self.publication.recovering()
+        allowed && !self.publication.recovering()
     }
 
-    /// A revision from the whole projection, compared against the producer's tables.
+    /// A revision built from the pending delta's rows (in place or structurally, updating
+    /// the kept native chrome and dialogs beside the projection), or from a whole projection
+    /// where only a walk can publish it, then compared against the producer's tables.
     #[cfg(exact_native)]
     fn walk(&mut self, allowed: bool) -> Result<Option<Revision>, String> {
         let allowed = self.delta_allowed(allowed);
@@ -953,13 +953,56 @@ where
         // Number a staged copy: a refused publication leaves the host numbers.
         let mut numbers = self.numbers.clone();
         let core = &session.style_reader();
-        let delta = allowed && self.sites.delta_only(&self.entries);
-        let updates = delta.then(|| core.pending_updates()).flatten();
-        let projection = match (updates, &self.last) {
-            (Some(updates), Some(last)) => {
+        let change = (allowed && self.last.is_some()).then(|| match EDITS {
+            true => core.pending_change(),
+            false => core
+                .pending_updates()
+                .map(|updated| exact_core::scene_delta::PendingChange {
+                    updated,
+                    ..Default::default()
+                }),
+        });
+        let change = change.flatten();
+        let keyed = |row: &exact_core::scene_delta::TextNode| {
+            let held = numbers.held(row.id);
+            let last = self.last.as_ref();
+            publication::navigates(row)
+                || held.is_some_and(|n| last.is_some_and(|l| l.keyed.holds(n)))
+        };
+        let structural = EDITS
+            && change.as_ref().is_some_and(|c| {
+                !(c.created.is_empty() && c.removed.is_empty() && c.parents.is_empty())
+                    || self.publication.routed()
+                    || c.updated.iter().any(keyed)
+            });
+        let projection = match (change, &self.last) {
+            (Some(change), Some(last)) if structural => {
+                match self
+                    .sites
+                    .structure(core, &numbers, last, change, &self.entries.rows)?
+                {
+                    Some(built) => {
+                        let mut next = last.clone();
+                        core.table_work()
+                            .count(|c| c.bytes_copied += publication::extent(&last.tables).1);
+                        built.install(core, &mut numbers, &mut next, &self.entries.pushed)?;
+                        next
+                    }
+                    None => self
+                        .sites
+                        .project::<EDITS>(core, &self.entries, &mut numbers)?,
+                }
+            }
+            (Some(change), Some(last)) => {
                 let frame = |row: &_| core.host_frame(row);
-                self.sites
-                    .update(core, &mut numbers, last, updates, frame)?
+                self.sites.update(
+                    core,
+                    &mut numbers,
+                    last,
+                    change.updated,
+                    frame,
+                    &self.entries,
+                )?
             }
             _ => self
                 .sites
