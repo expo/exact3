@@ -4,12 +4,11 @@ gate = false
 platform = "linux"
 
 package = "exact-engine-js-carrier"
-paths = ["engine/api", "engine/calls", "engine/carrier", "js/api", "js/ts-build", "js/hermes", "js/hermes-sys", "tools/hermes-thin", "session"]
+paths = ["engine/api", "engine/calls", "engine/carrier", "js/api", "js/ts-build", "js/ibex", "js/ibex-compile", "session"]
 block_on_dependency_change = true
 
 requires = [
-  'arch=$(uname -m); [ "$arch" = arm64 ] && arch=aarch64; root="${EXACT_HERMES_THIN_DIR:-$HOME/.cache/exact/hermes-thin/6badada76-exact-cap1}"; prof="${EXACT_HERMES_PROFILE:-os-nointl}"; test -d "$root/linux-$arch-$prof" || { [ "$arch" = aarch64 ] && test -d "$root/linux-arm64-$prof"; }',
   'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc"; }',
 ]
 
-reason = "Hostless TypeScript calls, journal replay, and runtime containment use the local Thin Hermes archive and native TypeScript tools."
+reason = "Hostless TypeScript calls, journal replay, and runtime containment run on ibex3 with the native TypeScript tools."

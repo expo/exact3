@@ -1,0 +1,281 @@
+//! Ahead-of-time JS/TS compilation with Oxc symbol resolution, flat closures and labeled IR.
+//!
+//! @ref LLP 0001#35-typescript-frontend-and-aot-compiler-ibex-compile — Oxc frontend and AOT compiler
+
+pub mod admit;
+mod aggregate;
+mod arguments;
+mod async_gen;
+pub mod cap_manifest;
+mod cjs;
+mod class;
+mod class_scope;
+mod debug_info;
+mod expr;
+mod facts;
+mod ir;
+mod jsx_auto;
+mod loops;
+mod lower;
+mod modules;
+mod modules_bundle;
+mod object_rest;
+mod opt;
+mod pattern;
+mod peephole;
+mod pool;
+mod power;
+pub mod resolver;
+mod resolver_graph;
+mod resumable;
+mod resumable_scope;
+mod scope;
+mod spill;
+mod spread;
+mod stmt;
+mod ts;
+
+use std::{fmt, path::Path};
+
+use ibex_bc::{ModuleBuilder, verify_function, verify_module_header};
+use oxc_allocator::Allocator;
+use oxc_ast::ast::Program;
+use oxc_parser::Parser;
+use oxc_semantic::{Semantic, SemanticBuilder};
+use oxc_span::SourceType;
+
+pub use admit::{
+    AdmitDisposition, AdmitFinding, AdmitPolicy, AdmitReport, GrantedCapabilities, ModuleOrigin,
+    admit_source, is_node_builtin_specifier,
+};
+pub use cap_manifest::PackagePolicy;
+pub use modules::compile_file;
+pub use resolver::{
+    ImportKind, ModuleFormat, ModuleResolver, ResolveError, ResolveRequest, ResolvedModule,
+    compile_with_resolver,
+};
+
+/// JSX lowering mode (`LLP 0006.003`).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum JsxRuntime {
+    #[default]
+    Classic,
+    Automatic {
+        import_source: String,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct CompileOptions {
+    pub is_typescript: bool,
+    pub filename: String,
+    /// When `true`, the module entry function returns its exports namespace object directly
+    /// (with live-binding getters and zero `globalThis` pollution) (`LLP 0006.001`).
+    pub return_module_namespace: bool,
+    /// JSX transform mode (`Classic` default, or `Automatic { import_source }`) (`LLP 0006.003`).
+    pub jsx_runtime: JsxRuntime,
+    /// Optional single-parse static admission policy run directly on Oxc's AST (`LLP 0006.003`).
+    pub admit_policy: Option<AdmitPolicy>,
+    /// Optional package import-edge & capability policy (`LLP 0006.005`).
+    pub package_policy: Option<PackagePolicy>,
+    /// Optional explicit `.ibc` required native runtime profile bitmask (`LLP 0006.004`).
+    pub required_profiles: u32,
+}
+
+impl Default for CompileOptions {
+    fn default() -> Self {
+        Self {
+            is_typescript: false,
+            filename: "input.js".into(),
+            return_module_namespace: false,
+            jsx_runtime: JsxRuntime::Classic,
+            admit_policy: None,
+            package_policy: None,
+            required_profiles: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CompileError {
+    pub message: String,
+}
+
+impl CompileError {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for CompileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CompileError {}
+
+pub(crate) type Result<T> = std::result::Result<T, CompileError>;
+
+/// Returns a complete artifact only after both verifier stages accept every function.
+///
+/// Rest parameters currently require nonescaping direct calls of one known arity.
+/// Generators and async functions share closure-backed suspension and exception
+/// states. Delegated yields, async generators and top-level await are not lowered.
+pub fn compile_source(
+    source: &str,
+    opts: &CompileOptions,
+) -> std::result::Result<Vec<u8>, CompileError> {
+    if opts.return_module_namespace {
+        return resolver::compile_single_module_with_exports(source, opts);
+    }
+    compile(source, opts).map_err(|error| CompileError::new(format!("{}: {error}", opts.filename)))
+}
+
+/// Compile a single-file ES/TS module whose entry function directly returns its exports
+/// namespace object (with live-binding getters and zero `globalThis` pollution) (`LLP 0006.001`).
+pub fn compile_module_with_exports(
+    source: &str,
+    opts: &CompileOptions,
+) -> std::result::Result<Vec<u8>, CompileError> {
+    resolver::compile_single_module_with_exports(source, opts)
+}
+
+/// Compile a file (and its relative module graph) whose entry function directly returns its
+/// exports namespace object (`LLP 0006.001`).
+pub fn compile_file_with_exports(
+    path: &Path,
+    opts: &CompileOptions,
+) -> std::result::Result<Vec<u8>, CompileError> {
+    let mut cloned = opts.clone();
+    cloned.return_module_namespace = true;
+    compile_file(path, &cloned)
+}
+
+fn compile(source: &str, opts: &CompileOptions) -> Result<Vec<u8>> {
+    if matches!(opts.jsx_runtime, JsxRuntime::Automatic { .. }) {
+        return Err(CompileError::new(
+            "automatic JSX runtime requires compile_with_resolver to resolve '<import_source>/jsx-runtime'",
+        ));
+    }
+    let mut source_type = SourceType::from_path(&opts.filename)
+        .unwrap_or_else(|_| SourceType::default().with_module(false));
+    if opts.is_typescript {
+        source_type = source_type.with_typescript(true);
+    }
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, source_type).parse();
+    if !parsed.diagnostics.is_empty() {
+        return Err(CompileError::new(
+            parsed
+                .diagnostics
+                .iter()
+                .map(|d| d.clone().render_with_source_code(source).to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ));
+    }
+    let program = parsed.program;
+    let semantic = SemanticBuilder::new()
+        .with_build_nodes(true)
+        .with_check_syntax_error(true)
+        .build(&program);
+    if !semantic.diagnostics.is_empty() {
+        return Err(CompileError::new(
+            semantic
+                .diagnostics
+                .iter()
+                .map(|d| d.clone().render_with_source_code(source).to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ));
+    }
+    if let Some(policy) = &opts.admit_policy {
+        let line_index = debug_info::LineIndex::new(source);
+        let report = admit::check_program(
+            &program,
+            &semantic.semantic,
+            &line_index,
+            &opts.filename,
+            policy,
+        );
+        if report.is_rejected() {
+            return Err(report.into_compile_error());
+        }
+    }
+    compile_parsed_with_options(
+        source,
+        &program,
+        semantic.semantic,
+        &opts.filename,
+        modules_bundle::filename_to_url(&opts.filename),
+        opts.required_profiles,
+    )
+}
+
+pub(crate) fn compile_parsed_with_url<'a>(
+    source: &str,
+    program: &'a Program<'a>,
+    semantic: Semantic<'a>,
+    filename: &str,
+    module_url: String,
+) -> Result<Vec<u8>> {
+    compile_parsed_with_options(source, program, semantic, filename, module_url, 0)
+}
+
+pub(crate) fn compile_parsed_with_options<'a>(
+    source: &str,
+    program: &'a Program<'a>,
+    semantic: Semantic<'a>,
+    filename: &str,
+    module_url: String,
+    required_profiles: u32,
+) -> Result<Vec<u8>> {
+    let line_index = debug_info::LineIndex::new(source);
+    let analysis = scope::Analysis::new_single(program, semantic, module_url)?;
+    let mut module = ModuleBuilder::new();
+    let mut pools = pool::Pools::default();
+    // Atom operands have only 16 bits. Reserve all names before arbitrary string literals.
+    for name in analysis.atom_names() {
+        if module.intern_string(&name) > u16::MAX as u32 {
+            return Err(CompileError::new(
+                "more than 65536 identifier/property atoms",
+            ));
+        }
+    }
+    module.set_source_file(filename);
+    for (id, unit) in analysis.functions.iter().enumerate() {
+        let (function, lines) = lower::Lower::new(&mut module, &mut pools, &analysis, id as u16)?
+            .compile(*unit, &line_index)?;
+        let actual_id = module.add_function(function);
+        debug_assert_eq!(actual_id as usize, id);
+        if !lines.is_empty() {
+            module.set_func_line_table(actual_id, lines);
+        }
+    }
+    if required_profiles != 0 {
+        module.require_profile(required_profiles);
+    }
+    module.set_entry(0);
+    let bytes = module.finish();
+    let view = verify_module_header(&bytes).map_err(|e| CompileError::new(e.to_string()))?;
+    for id in 0..view.header.num_functions {
+        verify_function(&view, id).map_err(|e| CompileError::new(e.to_string()))?;
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod es2024_tests;
+#[cfg(test)]
+mod hardening_tests;
+#[cfg(test)]
+mod modules_tests;
+#[cfg(test)]
+mod optimization_tests;
+#[cfg(test)]
+mod oracle;
+#[cfg(test)]
+mod tests;

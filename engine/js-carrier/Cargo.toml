@@ -10,7 +10,8 @@ contract = { path = "../../contract/cli" }
 exact-engine-api = { path = "../api" }
 exact-engine-carrier = { path = "../carrier" }
 exact-js-api = { path = "../../js/api" }
-exact-js-hermes = { path = "../../js/hermes" }
+exact-js-ibex = { path = "../../js/ibex" }
+exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 exact-js-ts-build = { path = "../../js/ts-build" }
 exact-js-value = { path = "../../js/value" }
 exact-plan = { path = "../../plan" }

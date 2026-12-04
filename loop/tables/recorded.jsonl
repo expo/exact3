@@ -1248,3 +1248,5 @@
 {"command":"cargo test -p exact-android-tool --lib hourly_builds_and_verifies_both_apks -- --ignored --nocapture","seconds":203.62,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"prepare: bun install --frozen-lockfile && env CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --test cold-entries --no-run && env CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact\ncheck: CHROME_NO_SANDBOX=1 bun test web/tests/route-loading/strict-policy.test.mjs --test-name-pattern '^(?!webkit )'","seconds":32.893,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"bun test ./host/web-js/typed-slab.test.mjs --timeout 15000","seconds":0.036,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-js-ibex","seconds":0.2,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-js-ibex-compile","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}

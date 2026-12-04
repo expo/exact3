@@ -230,11 +230,32 @@ pub trait JsEngine {
         signature: Option<&CallSignature>,
     ) -> Result<CallOutcome, RuntimeFault>;
 
+    /// Execute one v1 stateless call directly from canonical `exact_plan::Value`
+    /// argument list bytes, avoiding intermediate `exact_plan::Value` tree allocation
+    /// in `StatelessDispatcher::answer` (LLP 1208 D2).
+    fn call_stateless_bytes(
+        &mut self,
+        module: &CompiledModule,
+        export: &str,
+        args_bytes: &[u8],
+        signature: Option<&CallSignature>,
+    ) -> Result<CallOutcome, RuntimeFault>;
+
     /// Whether this engine has been retired by a containment fault and must be replaced.
     fn is_retired(&self) -> bool;
 
     /// Number of live underlying VMs currently held by this handle (0 once retired).
     fn live_vm_count(&self) -> usize;
+}
+
+/// Decode canonical `exact_plan::Value` bytes expecting one top-level `Value::List`.
+pub fn decode_arg_list(args_bytes: &[u8]) -> Result<Vec<Value>, RuntimeFault> {
+    match Value::from_bytes(args_bytes) {
+        Ok(Value::List(items)) => Ok(items.to_vec()),
+        _ => Err(RuntimeFault::BadArguments {
+            detail: "arguments are not one plan list value".into(),
+        }),
+    }
 }
 
 /// Stateless v1 dispatcher binding `exact_engine_api::Call` directly to `Reply::Called`.
@@ -271,25 +292,23 @@ impl<E: JsEngine, F: FnMut(&EngineConfig) -> Result<E, RuntimeFault>> StatelessD
     }
 
     /// Answer one `exact_engine_api::Call` and produce the exact `Reply::Called` to deliver
-    /// via `Engine::deliver`.
+    /// via `Engine::deliver`, passing canonical argument bytes straight across the engine seam
+    /// without an intermediate `bytes -> exact_plan::Value -> bytes` round-trip (LLP 1208 D2).
     pub fn answer<C>(&mut self, call: &Call<C>) -> Reply {
-        let args = match Value::from_bytes(&call.args) {
-            Ok(Value::List(items)) => items,
-            _ => {
-                let fault = RuntimeFault::BadArguments {
-                    detail: "arguments are not one plan list value".into(),
-                };
-                self.records.push(CallRecord {
-                    source: call.source.clone(),
-                    entropy_draws: 0,
-                    console_lines: Vec::new(),
-                    fault: Some(fault.clone()),
-                    vm_retired: false,
-                    engine_crossings: 0,
-                });
-                return Reply::Called(Err(fault.to_call_failure(&call.source)));
-            }
-        };
+        if call.args.first().copied() != Some(6) {
+            let fault = RuntimeFault::BadArguments {
+                detail: "arguments are not one plan list value".into(),
+            };
+            self.records.push(CallRecord {
+                source: call.source.clone(),
+                entropy_draws: 0,
+                console_lines: Vec::new(),
+                fault: Some(fault.clone()),
+                vm_retired: false,
+                engine_crossings: 0,
+            });
+            return Reply::Called(Err(fault.to_call_failure(&call.source)));
+        }
 
         if self.engine.as_ref().is_none_or(JsEngine::is_retired) {
             self.engine = None;
@@ -317,7 +336,7 @@ impl<E: JsEngine, F: FnMut(&EngineConfig) -> Result<E, RuntimeFault>> StatelessD
             .engine
             .as_mut()
             .expect("engine ensured above")
-            .call_stateless(&self.module, &call.source, &args, sig);
+            .call_stateless_bytes(&self.module, &call.source, &call.args, sig);
 
         match result {
             Ok(outcome) => {
@@ -338,13 +357,14 @@ impl<E: JsEngine, F: FnMut(&EngineConfig) -> Result<E, RuntimeFault>> StatelessD
                     // Drop the dead VM immediately: 0 retained dead VMs (LLP 1198 Step 3 W10).
                     self.engine = None;
                 }
+                let crossings = u32::from(!matches!(fault, RuntimeFault::BadArguments { .. }));
                 self.records.push(CallRecord {
                     source: call.source.clone(),
                     entropy_draws: 0,
                     console_lines: Vec::new(),
                     fault: Some(fault.clone()),
                     vm_retired: retired,
-                    engine_crossings: 1,
+                    engine_crossings: crossings,
                 });
                 Reply::Called(Err(fault.to_call_failure(&call.source)))
             }

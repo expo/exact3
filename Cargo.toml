@@ -82,6 +82,8 @@ members = [
     "js/api",
     "js/hermes",
     "js/hermes-sys",
+    "js/ibex",
+    "js/ibex-compile",
     "js/intl",
     "js/intl-collator",
     "js/intl-pack",

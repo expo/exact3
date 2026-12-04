@@ -4,7 +4,8 @@
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_js_api::{CallSignature, CompiledModule, EngineConfig, RuntimeFault};
-use exact_js_hermes::{BundleInput, HermesEngine};
+use exact_js_ibex::IbexEngine;
+use exact_js_ibex_compile::{compile_bundle, BundleInput};
 use exact_js_ts_build::{build_with_output, BuildMode, BuildRequest, Tools};
 use exact_js_value::Shape;
 use exact_plan::{Plan, TypesId, Value};
@@ -227,7 +228,7 @@ struct Execution {
     plan: Plan,
     bytecode: CompiledModule,
     sources: BTreeMap<String, Source>,
-    engine: HermesEngine,
+    engine: IbexEngine,
 }
 
 struct Source {
@@ -303,8 +304,7 @@ impl Execution {
             .ok_or("app.ts has no verified exports. Export the app's sources.")?;
         let input = BundleInput::admit(&bundle.bundle_mjs, export.range.clone(), &export.bindings)
             .map_err(|why| why.to_string())?;
-        let engine = HermesEngine::new_with_output(options.config.clone(), &output)
-            .map_err(|why| why.to_string())?;
+        let engine = IbexEngine::new(options.config.clone()).map_err(|why| why.to_string())?;
         #[cfg(debug_assertions)]
         let engine = {
             let mut engine = engine;
@@ -316,13 +316,7 @@ impl Execution {
             }
             engine
         };
-        let bytecode = engine
-            .compile_bundle_with_output(
-                "app.bundle.mjs",
-                &input,
-                bundle.manifest.export_range,
-                &output,
-            )
+        let bytecode = compile_bundle("app.bundle.mjs", &input, bundle.manifest.export_range)
             .map_err(|why| why.to_string())?;
         #[cfg(debug_assertions)]
         options.counts.count(|work| work.runtimes += 1);
@@ -353,7 +347,7 @@ impl Execution {
             _ => {
                 return Err(RuntimeFault::BadArguments {
                     detail: format!("pass one plan list with {} arguments", source.params.len()),
-                })
+                });
             }
         };
         for (index, (arg, ty)) in args.iter().zip(&source.params).enumerate() {

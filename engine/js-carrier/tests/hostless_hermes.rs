@@ -4,7 +4,8 @@ use exact_engine_api::{
 use exact_engine_carrier::{Asked, Heard};
 use exact_engine_js_carrier::{start_app, Carrier, Counts, Options};
 use exact_js_api::{EngineConfig, JsEngine};
-use exact_js_hermes::{BundleInput, HermesEngine};
+use exact_js_ibex::IbexEngine;
+use exact_js_ibex_compile::{compile_bundle, BundleInput};
 use exact_js_ts_build::{build_with_default_tools, BuildMode, BuildRequest};
 use exact_plan::Value;
 use exact_session::{
@@ -1016,7 +1017,7 @@ fn only_the_faulting_call_fails_and_the_worker_recovers() {
 fn seeded_reusing_a_retired_runtime_is_refused() {
     for fault in FAULTS[..2].iter().copied() {
         let fixture = Fixture::new("first");
-        let mut engine = HermesEngine::new(options(MODES[0]).config).unwrap();
+        let mut engine = IbexEngine::new(options(MODES[0]).config).unwrap();
         let bundle = build_with_default_tools(&BuildRequest {
             app_dir: &fixture.app,
             entry_file: "app.ts",
@@ -1030,9 +1031,8 @@ fn seeded_reusing_a_retired_runtime_is_refused() {
         let clause = bundle.bundle_mjs.export().unwrap();
         let input =
             BundleInput::admit(&bundle.bundle_mjs, clause.range.clone(), &clause.bindings).unwrap();
-        let bytecode = engine
-            .compile_bundle("app.bundle.mjs", &input, bundle.manifest.export_range)
-            .unwrap();
+        let bytecode =
+            compile_bundle("app.bundle.mjs", &input, bundle.manifest.export_range).unwrap();
         let why = containment(&[fault], |mode| {
             let result = engine.call_stateless(&bytecode, "compute", &[Value::str(mode)], None);
             Reply::Called(

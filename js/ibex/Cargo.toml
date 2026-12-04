@@ -1,17 +1,27 @@
 [package]
 name = "exact-js-ibex"
-description = "Pure-Rust JS engine adapter (ibex3) behind exact-js-api for iOS/macOS without Hermes"
+description = "Native ibex3 JavaScript carrier behind exact-js-api with Pair C RealmTemplate resets and direct canonical byte frames (LLP 1208; zero compiler/Oxc in runtime)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = []
+intl = ["dep:exact-js-intl-catalogue"]
+
 [dependencies]
+exact-data = { path = "../../data" }
 exact-engine-api = { path = "../../engine/api" }
 exact-js-api = { path = "../api" }
-exact-js-compile = { path = "../compile" }
-exact-js-syntax = { path = "../syntax" }
+exact-js-intl-catalogue = { path = "../intl", optional = true }
 exact-js-value = { path = "../value" }
-exact-js-vm = { path = "../vm" }
-exact-js-vm-api = { path = "../vm-api" }
 exact-plan = { path = "../../plan" }
+ibex-bc = { path = "../../vendor/ibex3/crates/ibex-bc" }
+ibex-heap = { path = "../../vendor/ibex3/crates/ibex-heap" }
+ibex-seam = { path = "../../vendor/ibex3/crates/ibex-seam" }
+ibex-value = { path = "../../vendor/ibex3/crates/ibex-value" }
+ibex-vm = { path = "../../vendor/ibex3/crates/ibex-vm" }
+
+[dev-dependencies]
+exact-js-ibex-compile = { path = "../ibex-compile" }

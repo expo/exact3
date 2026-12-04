@@ -6,7 +6,8 @@
 #![forbid(unsafe_code)]
 
 use exact_js_api::EngineConfig;
-use exact_js_ibex::IbexRuntime;
+use exact_js_ibex::{signatures_from_plan, IbexRuntime};
+use exact_js_ibex_compile::compile_module;
 use exact_kernel::{
     Color, Dimension, Kernel, NodeType, Offer, PointerEvents, PropId, TextMeasurer, ViewId,
 };
@@ -96,19 +97,27 @@ fn compile_runner(
     measurer: Box<dyn TextMeasurer>,
 ) -> Result<Runner<SessionData>, String> {
     let compiled = contract::compile(source).map_err(|e| format!("contract compile: {e}"))?;
-    let bake_data = match js_source {
-        Some(js) => SessionData::Ibex(Box::new(
-            IbexRuntime::from_source_with_plan("app.ts", js, &compiled, EngineConfig::default())
-                .map_err(|e| format!("ibex compile: {e}"))?,
-        )),
-        None => SessionData::None,
-    };
-    let live_data = match js_source {
-        Some(js) => SessionData::Ibex(Box::new(
-            IbexRuntime::from_source_with_plan("app.ts", js, &compiled, EngineConfig::default())
-                .map_err(|e| format!("ibex runtime: {e}"))?,
-        )),
-        None => SessionData::None,
+    let (bake_data, live_data) = match js_source {
+        Some(js) => {
+            let sigs =
+                signatures_from_plan(&compiled).map_err(|e| format!("ibex signatures: {e}"))?;
+            let module = compile_module("app.ts", js).map_err(|e| format!("ibex compile: {e}"))?;
+            let bake = IbexRuntime::from_bytecode(
+                "app.ts",
+                module.bytes.clone(),
+                sigs.clone(),
+                EngineConfig::default(),
+            )
+            .map_err(|e| format!("ibex bake runtime: {e}"))?;
+            let live =
+                IbexRuntime::from_bytecode("app.ts", module.bytes, sigs, EngineConfig::default())
+                    .map_err(|e| format!("ibex runtime: {e}"))?;
+            (
+                SessionData::Ibex(Box::new(bake)),
+                SessionData::Ibex(Box::new(live)),
+            )
+        }
+        None => (SessionData::None, SessionData::None),
     };
     let baked = contract::bake(compiled, bake_data).map_err(|e| format!("contract bake: {e}"))?;
     let kernel = Kernel::new(measurer);

@@ -1,0 +1,10 @@
+[package]
+name = "ibex-seam"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+ibex-value = { path = "../ibex-value" }
+ibex-heap = { path = "../ibex-heap" }
+ibex-vm = { path = "../ibex-vm" }

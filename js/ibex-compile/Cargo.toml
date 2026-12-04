@@ -1,0 +1,12 @@
+[package]
+name = "exact-js-ibex-compile"
+description = "Build/dev-time TypeScript/ES module compiler targeting verified ibex3 .ibc bytecode (kept out of mobile runtime binaries; LLP 1208 D4)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-js-api = { path = "../api" }
+exact-js-prelude = { path = "../prelude" }
+ibex-compile = { path = "../../vendor/ibex3/crates/ibex-compile" }

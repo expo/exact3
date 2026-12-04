@@ -9,4 +9,4 @@ builds = "Bun executes the Web TypedSlab unit suite directly without compiling a
 
 paths = ["host/web-js/typed-slab.js", "host/web-js/typed-slab.test.mjs"]
 
-reason = "Verifies TSL1 and IBSL v1 binary slab wire parity, UTF-8/UTF-16 batched string decoding, and seeded corruption refusal."
+reason = "Verifies unified IBSL v1 TypedSlab wire parity across ibex-seam, exact-js-value, and web JS, including UTF-8/UTF-16 batched string decoding and seeded corruption refusal."

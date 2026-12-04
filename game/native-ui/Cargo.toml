@@ -15,6 +15,7 @@ exact-plan = { path = "../../plan" }
 exact-runner = { path = "../../runner" }
 exact-js-api = { path = "../../js/api" }
 exact-js-ibex = { path = "../../js/ibex" }
+exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 exact-game-core = { path = "../../game/core" }
 exact-game-durable = { path = "../../game/durable" }
 exact-game-native = { path = "../../game/native", default-features = false }

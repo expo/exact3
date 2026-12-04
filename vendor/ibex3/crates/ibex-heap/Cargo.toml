@@ -1,0 +1,9 @@
+[package]
+name = "ibex-heap"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+ibex-value = { path = "../ibex-value" }
+libc = "0.2"

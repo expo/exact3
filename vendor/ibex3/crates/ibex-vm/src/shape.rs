@@ -1,0 +1,645 @@
+//! Immutable hidden-class (`Shape`) transition tree with lazy property maps,
+//! map stealing, dictionary fallback (>64 properties), and capability-security
+//! `immutable_prototype` / `frozen` flags.
+//!
+//! @ref LLP 0001#33-object-model-hidden-classes-and-inline-caches — shape transition tree
+//! @ref LLP 0001#5-capability-security-invariants-phase-1 — immutable_prototype & frozen shapes
+
+use core::hash::{BuildHasher, Hasher};
+use std::collections::HashMap;
+
+/// Fast non-cryptographic FxHash for integer/pre-hashed internal tables (`ShapeTable`, `RegExpCache`).
+#[derive(Copy, Clone, Default, Debug)]
+pub struct FxBuildHasher;
+
+pub struct FxHasher(u64);
+
+impl BuildHasher for FxBuildHasher {
+    type Hasher = FxHasher;
+    #[inline(always)]
+    fn build_hasher(&self) -> FxHasher {
+        FxHasher(0)
+    }
+}
+
+impl Hasher for FxHasher {
+    #[inline(always)]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline(always)]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = (h.rotate_left(5) ^ (b as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        self.0 = h;
+    }
+    #[inline(always)]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline(always)]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+pub type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
+
+pub const SHAPE_FLAG_IMMUTABLE_PROTO: u16 = 1 << 0;
+pub const SHAPE_FLAG_FROZEN: u16 = 1 << 1;
+pub const SHAPE_FLAG_SEALED: u16 = 1 << 2;
+pub const SHAPE_FLAG_DICT: u16 = 1 << 3;
+pub const SHAPE_FLAG_HAS_ACCESSOR: u16 = 1 << 4;
+pub const SHAPE_FLAG_NON_EXTENSIBLE: u16 = 1 << 5;
+pub const SHAPE_FLAG_IS_PROTO: u16 = 1 << 6;
+pub const SHAPE_FLAG_ITERATOR: u16 = 1 << 7;
+
+pub const DICT_PROPERTY_THRESHOLD: u16 = 64;
+
+/// Property attributes (writable / enumerable / configurable / accessor).
+pub const PROP_WRITABLE: u8 = 1 << 0;
+pub const PROP_ENUMERABLE: u8 = 1 << 1;
+pub const PROP_CONFIGURABLE: u8 = 1 << 2;
+pub const PROP_ACCESSOR: u8 = 1 << 3;
+pub const PROP_DEFAULT: u8 = PROP_WRITABLE | PROP_ENUMERABLE | PROP_CONFIGURABLE;
+pub const PROP_NON_ENUM: u8 = PROP_WRITABLE | PROP_CONFIGURABLE;
+pub const PROP_READONLY: u8 = PROP_ENUMERABLE;
+pub const PROP_FROZEN_HIDDEN: u8 = 0;
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct PropDesc {
+    pub slot: u16,
+    pub attrs: u8,
+}
+
+#[derive(Clone, Debug)]
+pub struct Shape {
+    pub id: u32,
+    pub parent: u32,
+    /// Property atom added by this shape (`u32::MAX` for root empty shape).
+    pub key: u32,
+    pub slot: u16,
+    pub prop_count: u16,
+    pub attrs: u8,
+    pub flags: u16,
+    /// Outgoing transitions: `(key, attrs) -> child_shape_id`.
+    pub transitions: Vec<(u32, u8, u32)>,
+    /// Lazy materialized `key -> PropDesc` map for O(1) lookup on wider shapes (stolen along linear chains).
+    pub prop_map: Option<Box<FxHashMap<u32, PropDesc>>>,
+}
+
+/// Realm-wide immutable shape table. Shape ID 0 is reserved as invalid/empty PIC sentinel.
+/// Shape ID 1 is the root empty object shape.
+#[derive(Clone)]
+pub struct ShapeTable {
+    pub(crate) shapes: Vec<Shape>,
+    /// Monotonic epoch bumped whenever any prototype object is mutated.
+    pub proto_epoch: u32,
+    /// Cached frozen empty shape ID (created lazily on first empty intrinsic freeze).
+    pub(crate) frozen_empty_shape: u32,
+    /// Monotonic epoch bumped on any shape creation or mutation (for O(1) RealmTemplate reset check).
+    pub(crate) mutation_epoch: u64,
+    /// Approximate heap bytes owned by Rust-side `ShapeTable` storage (`shapes` + `prop_map`s).
+    pub(crate) approx_bytes: usize,
+    /// Bytes already charged to `Heap::charge_aux`.
+    pub(crate) charged_bytes: usize,
+}
+
+impl ShapeTable {
+    pub fn new() -> Self {
+        let mut shapes = Vec::with_capacity(512);
+        // Index 0: dummy invalid sentinel
+        shapes.push(Shape {
+            id: 0,
+            parent: 0,
+            key: u32::MAX,
+            slot: 0,
+            prop_count: 0,
+            attrs: 0,
+            flags: 0,
+            transitions: Vec::new(),
+            prop_map: None,
+        });
+        // Index 1: root empty object shape
+        shapes.push(Shape {
+            id: 1,
+            parent: 0,
+            key: u32::MAX,
+            slot: 0,
+            prop_count: 0,
+            attrs: 0,
+            flags: 0,
+            transitions: Vec::new(),
+            prop_map: None,
+        });
+        Self {
+            shapes,
+            proto_epoch: 1,
+            frozen_empty_shape: 0,
+            mutation_epoch: 0,
+            approx_bytes: 0,
+            charged_bytes: 0,
+        }
+    }
+
+    /// Charge any uncharged `ShapeTable` growth to `Heap::charge_aux`.
+    #[inline]
+    pub fn sync_to_heap(
+        &mut self,
+        heap: &mut ibex_heap::Heap,
+    ) -> Result<(), ibex_heap::OutOfMemory> {
+        let cur = self.shapes.len() * core::mem::size_of::<Shape>() + self.approx_bytes;
+        if cur > self.charged_bytes {
+            let delta = cur - self.charged_bytes;
+            heap.charge_aux(delta)?;
+            self.charged_bytes = cur;
+        }
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub fn root_shape_id(&self) -> u32 {
+        1
+    }
+
+    #[inline(always)]
+    pub fn get(&self, id: u32) -> &Shape {
+        &self.shapes[id as usize]
+    }
+
+    #[inline(always)]
+    pub fn get_mut(&mut self, id: u32) -> &mut Shape {
+        self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+        &mut self.shapes[id as usize]
+    }
+
+    #[inline(always)]
+    pub fn is_immutable_proto(&self, id: u32) -> bool {
+        (self.shapes[id as usize].flags & SHAPE_FLAG_IMMUTABLE_PROTO) != 0
+    }
+
+    #[inline(always)]
+    pub fn is_frozen(&self, id: u32) -> bool {
+        (self.shapes[id as usize].flags & SHAPE_FLAG_FROZEN) != 0
+    }
+
+    #[inline(always)]
+    pub fn is_sealed(&self, id: u32) -> bool {
+        (self.shapes[id as usize].flags & (SHAPE_FLAG_SEALED | SHAPE_FLAG_FROZEN)) != 0
+    }
+
+    #[inline(always)]
+    pub fn is_non_extensible(&self, id: u32) -> bool {
+        (self.shapes[id as usize].flags
+            & (SHAPE_FLAG_NON_EXTENSIBLE
+                | SHAPE_FLAG_SEALED
+                | SHAPE_FLAG_FROZEN
+                | SHAPE_FLAG_IMMUTABLE_PROTO))
+            != 0
+    }
+
+    #[inline(always)]
+    pub fn is_proto(&self, id: u32) -> bool {
+        (self.shapes[id as usize].flags & SHAPE_FLAG_IS_PROTO) != 0
+    }
+
+    #[inline(always)]
+    pub fn is_dict(&self, id: u32) -> bool {
+        (self.shapes[id as usize].flags & SHAPE_FLAG_DICT) != 0
+    }
+
+    #[inline(always)]
+    pub fn is_iterator(&self, id: u32) -> bool {
+        (self.shapes[id as usize].flags & SHAPE_FLAG_ITERATOR) != 0
+    }
+
+    #[inline(always)]
+    pub fn has_accessor(&self, id: u32) -> bool {
+        (self.shapes[id as usize].flags & SHAPE_FLAG_HAS_ACCESSOR) != 0
+    }
+
+    /// Allocate a fresh root shape with `reserved` hidden inline slots and `flags`.
+    pub fn new_root_shape_with_reserved(&mut self, reserved: u16, flags: u16) -> u32 {
+        self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+        let id = self.shapes.len() as u32;
+        self.shapes.push(Shape {
+            id,
+            parent: 0,
+            key: u32::MAX,
+            slot: 0,
+            prop_count: reserved,
+            attrs: 0,
+            flags,
+            transitions: Vec::new(),
+            prop_map: None,
+        });
+        id
+    }
+
+    /// Allocate a fresh empty root shape (used to segregate non-default prototypes).
+    pub fn new_root_shape(&mut self) -> u32 {
+        self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+        let id = self.shapes.len() as u32;
+        self.shapes.push(Shape {
+            id,
+            parent: 0,
+            key: u32::MAX,
+            slot: 0,
+            prop_count: 0,
+            attrs: 0,
+            flags: 0,
+            transitions: Vec::new(),
+            prop_map: None,
+        });
+        id
+    }
+
+    #[inline]
+    pub fn bump_proto_epoch(&mut self) -> u32 {
+        self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+        self.proto_epoch = self.proto_epoch.wrapping_add(1).max(1);
+        self.proto_epoch
+    }
+
+    /// Look up property `key` in shape `id`. Uses materialized `prop_map` if present,
+    /// otherwise walks the short parent chain (very fast for <= 8 properties!).
+    #[inline]
+    pub fn lookup(&self, id: u32, key: u32) -> Option<PropDesc> {
+        let s = &self.shapes[id as usize];
+        if let Some(ref map) = s.prop_map {
+            return map.get(&key).copied();
+        }
+        let mut cur = id;
+        while cur > 1 {
+            let sh = &self.shapes[cur as usize];
+            if sh.key == key {
+                return Some(PropDesc {
+                    slot: sh.slot,
+                    attrs: sh.attrs,
+                });
+            }
+            if let Some(ref map) = sh.prop_map {
+                return map.get(&key).copied();
+            }
+            cur = sh.parent;
+        }
+        None
+    }
+
+    /// Collect all own property `(key, PropDesc)` in insertion order.
+    pub fn own_keys_in_order(&self, id: u32) -> Vec<(u32, PropDesc)> {
+        let s = &self.shapes[id as usize];
+        if (s.flags & SHAPE_FLAG_DICT) != 0 {
+            if let Some(ref map) = s.prop_map {
+                let mut out: Vec<(u32, PropDesc)> = map.iter().map(|(&k, &d)| (k, d)).collect();
+                out.sort_by_key(|&(_, d)| d.slot);
+                return out;
+            }
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(s.prop_count as usize);
+        let mut cur = id;
+        while cur > 1 {
+            let sh = &self.shapes[cur as usize];
+            if sh.key != u32::MAX {
+                out.push((
+                    sh.key,
+                    PropDesc {
+                        slot: sh.slot,
+                        attrs: sh.attrs,
+                    },
+                ));
+            }
+            cur = sh.parent;
+        }
+        out.reverse();
+        out
+    }
+
+    /// Transition from `parent_id` by adding property `key` with `attrs`.
+    /// Returns `(new_shape_id, assigned_slot)` or `None` if exceeding dictionary threshold.
+    pub fn transition_add(&mut self, parent_id: u32, key: u32, attrs: u8) -> Option<(u32, u16)> {
+        // Check existing transition edge first.
+        for &(k, a, child) in &self.shapes[parent_id as usize].transitions {
+            if k == key && a == attrs {
+                let slot = self.shapes[child as usize].slot;
+                return Some((child, slot));
+            }
+        }
+        let parent_count = self.shapes[parent_id as usize].prop_count;
+        if parent_count >= DICT_PROPERTY_THRESHOLD {
+            return None;
+        }
+        let mut parent_flags = self.shapes[parent_id as usize].flags;
+        if (attrs & PROP_ACCESSOR) != 0 {
+            parent_flags |= SHAPE_FLAG_HAS_ACCESSOR;
+        }
+        let new_id = self.shapes.len() as u32;
+        let slot = parent_count;
+
+        // Map stealing: if parent has a prop_map and this is its first child, steal it!
+        let prop_map = if self.shapes[parent_id as usize].transitions.is_empty() {
+            if let Some(mut map) = self.shapes[parent_id as usize].prop_map.take() {
+                map.insert(key, PropDesc { slot, attrs });
+                Some(map)
+            } else if parent_count >= 8 {
+                let mut map =
+                    FxHashMap::with_capacity_and_hasher((parent_count as usize) + 4, FxBuildHasher);
+                for (k, d) in self.own_keys_in_order(parent_id) {
+                    map.insert(k, d);
+                }
+                map.insert(key, PropDesc { slot, attrs });
+                Some(Box::new(map))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+        self.shapes.push(Shape {
+            id: new_id,
+            parent: parent_id,
+            key,
+            slot,
+            prop_count: parent_count + 1,
+            attrs,
+            flags: parent_flags,
+            transitions: Vec::new(),
+            prop_map,
+        });
+        self.shapes[parent_id as usize]
+            .transitions
+            .push((key, attrs, new_id));
+        Some((new_id, slot))
+    }
+
+    /// Fast boot-time freeze for intrinsic shapes during `lockdown_intrinsics` (before any user objects exist).
+    /// Mutates unshared linear chains in-place to avoid duplicating ~240 shapes & 55 HashMaps on every cold boot!
+    pub fn freeze_intrinsic_shape(&mut self, base_id: u32) -> u32 {
+        let extra_flags = SHAPE_FLAG_IMMUTABLE_PROTO | SHAPE_FLAG_FROZEN;
+        if base_id == 1 {
+            if self.frozen_empty_shape == 0 {
+                self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+                let id = self.shapes.len() as u32;
+                self.shapes.push(Shape {
+                    id,
+                    parent: 0,
+                    key: u32::MAX,
+                    slot: 0,
+                    prop_count: 0,
+                    attrs: 0,
+                    flags: extra_flags,
+                    transitions: Vec::new(),
+                    prop_map: None,
+                });
+                self.frozen_empty_shape = id;
+            }
+            return self.frozen_empty_shape;
+        }
+        if (self.shapes[base_id as usize].flags & extra_flags) == extra_flags {
+            return base_id;
+        }
+        // Never mutate a shared root shape (parent == 0) in place!
+        if self.shapes[base_id as usize].parent == 0 {
+            return self.derive_with_flags(base_id, extra_flags, true);
+        }
+        // Verify no other shape branches from this chain up to its root shape (parent == 0)
+        // so in-place freeze is 100% isolated from future user instances sharing that root!
+        let mut unique = self.shapes[base_id as usize].transitions.is_empty();
+        let mut first_child = base_id;
+        let mut cur = self.shapes[base_id as usize].parent;
+        while unique && cur != 0 && self.shapes[cur as usize].parent != 0 {
+            if self.shapes[cur as usize].transitions.len() > 1 {
+                unique = false;
+                break;
+            }
+            first_child = cur;
+            cur = self.shapes[cur as usize].parent;
+        }
+        if !unique {
+            return self.derive_with_flags(base_id, extra_flags, true);
+        }
+        // Detach `first_child` from its actual root shape (`cur`, e.g. shapes[1] or Error.prototype root)
+        // so user objects never transition into a frozen/read-only intrinsic chain!
+        if cur != 0 {
+            self.shapes[cur as usize]
+                .transitions
+                .retain(|&(_, _, child)| child != first_child);
+        }
+        self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+        self.shapes[base_id as usize].flags |= extra_flags;
+        let mut c = base_id;
+        while c != 0 && self.shapes[c as usize].parent != 0 {
+            let sh = &mut self.shapes[c as usize];
+            sh.attrs &= !(PROP_WRITABLE | PROP_CONFIGURABLE);
+            if let Some(ref mut map) = sh.prop_map {
+                for desc in map.values_mut() {
+                    desc.attrs &= !(PROP_WRITABLE | PROP_CONFIGURABLE);
+                }
+            }
+            c = sh.parent;
+        }
+        base_id
+    }
+
+    /// Create a fresh shape inheriting all properties of `base_id` with additional `extra_flags`
+    /// (used for `Object.freeze`, `Object.seal`, `lockdown_intrinsics`, `IS_PROTO`, etc.).
+    /// `clear_attr_mask` clears specified property attribute bits on every copied property.
+    pub fn derive_with_attrs_cleared(
+        &mut self,
+        base_id: u32,
+        extra_flags: u16,
+        clear_attr_mask: u8,
+    ) -> u32 {
+        let old_flags = self.shapes[base_id as usize].flags;
+        let new_flags = old_flags | extra_flags;
+        if (old_flags & SHAPE_FLAG_DICT) != 0 {
+            self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+            let sh = &mut self.shapes[base_id as usize];
+            sh.flags = new_flags;
+            if clear_attr_mask != 0
+                && let Some(map) = sh.prop_map.as_mut()
+            {
+                for desc in map.values_mut() {
+                    desc.attrs &= !clear_attr_mask;
+                }
+            }
+            return base_id;
+        }
+        let keys = self.own_keys_in_order(base_id);
+        let mut map = FxHashMap::with_capacity_and_hasher(keys.len(), FxBuildHasher);
+        self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+        let mut cur = self.shapes.len() as u32;
+        if keys.is_empty() {
+            self.shapes.push(Shape {
+                id: cur,
+                parent: 0,
+                key: u32::MAX,
+                slot: 0,
+                prop_count: 0,
+                attrs: 0,
+                flags: new_flags,
+                transitions: Vec::new(),
+                prop_map: None,
+            });
+            return cur;
+        }
+        let mut parent = 0u32;
+        for (idx, (k, mut desc)) in keys.into_iter().enumerate() {
+            desc.attrs &= !clear_attr_mask;
+            map.insert(k, desc);
+            cur = self.shapes.len() as u32;
+            self.shapes.push(Shape {
+                id: cur,
+                parent,
+                key: k,
+                slot: desc.slot,
+                prop_count: (idx + 1) as u16,
+                attrs: desc.attrs,
+                flags: new_flags,
+                transitions: Vec::new(),
+                prop_map: None,
+            });
+            parent = cur;
+        }
+        self.approx_bytes = self
+            .approx_bytes
+            .saturating_add(map.capacity() * 16 + core::mem::size_of::<FxHashMap<u32, PropDesc>>());
+        self.shapes[cur as usize].prop_map = Some(Box::new(map));
+        cur
+    }
+
+    pub fn derive_with_flags(
+        &mut self,
+        base_id: u32,
+        extra_flags: u16,
+        make_readonly: bool,
+    ) -> u32 {
+        let clear = if make_readonly {
+            PROP_WRITABLE | PROP_CONFIGURABLE
+        } else {
+            0
+        };
+        self.derive_with_attrs_cleared(base_id, extra_flags, clear)
+    }
+
+    /// Update `key`'s attributes to `new_attrs`; mutates unshared dict shapes in-place
+    /// to avoid O(N^2) `FxHashMap` cloning on repeated `Object.defineProperty` calls.
+    pub fn derive_with_updated_attr(
+        &mut self,
+        base_id: u32,
+        key: u32,
+        new_attrs: u8,
+        extra_flags: u16,
+    ) -> u32 {
+        let old_flags = self.shapes[base_id as usize].flags;
+        if (old_flags & SHAPE_FLAG_DICT) != 0 {
+            self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+            let sh = &mut self.shapes[base_id as usize];
+            sh.flags |= extra_flags;
+            if let Some(map) = sh.prop_map.as_mut()
+                && let Some(d) = map.get_mut(&key)
+            {
+                d.attrs = new_attrs;
+            }
+            return base_id;
+        }
+        let keys = self.own_keys_in_order(base_id);
+        let dict_id = self.new_dict_shape(old_flags | extra_flags);
+        let mut max_slot = 0u16;
+        {
+            let sh = &mut self.shapes[dict_id as usize];
+            let map = sh.prop_map.as_mut().unwrap();
+            for (k, mut d) in keys {
+                if k == key {
+                    d.attrs = new_attrs;
+                }
+                if d.slot >= max_slot {
+                    max_slot = d.slot + 1;
+                }
+                map.insert(k, d);
+            }
+            sh.prop_count = max_slot;
+        }
+        let extra_b = self.shapes[dict_id as usize]
+            .prop_map
+            .as_ref()
+            .map_or(0, |m| m.capacity() * 16);
+        self.approx_bytes = self.approx_bytes.saturating_add(extra_b);
+        dict_id
+    }
+
+    /// Re-root `base_id` onto `new_root` (preserving exact property slots, attrs, and flags).
+    pub fn reroot_shape(&mut self, base_id: u32, new_root: u32) -> u32 {
+        let keys = self.own_keys_in_order(base_id);
+        let flags = self.shapes[base_id as usize].flags;
+        if keys.is_empty() && flags == 0 {
+            return new_root;
+        }
+        let contiguous = (flags & SHAPE_FLAG_DICT) == 0
+            && (flags & !(SHAPE_FLAG_HAS_ACCESSOR)) == 0
+            && keys
+                .iter()
+                .enumerate()
+                .all(|(i, (_, d))| d.slot as usize == i);
+        if contiguous {
+            let mut cur = new_root;
+            for (k, d) in &keys {
+                if let Some((next, slot)) = self.transition_add(cur, *k, d.attrs) {
+                    debug_assert_eq!(slot, d.slot);
+                    cur = next;
+                } else {
+                    break;
+                }
+            }
+            if self.shapes[cur as usize].prop_count as usize == keys.len() {
+                return cur;
+            }
+        }
+        let dict_id = self.new_dict_shape(flags);
+        let mut max_slot = 0u16;
+        {
+            let sh = &mut self.shapes[dict_id as usize];
+            let map = sh.prop_map.as_mut().unwrap();
+            for (k, d) in keys {
+                if d.slot >= max_slot {
+                    max_slot = d.slot + 1;
+                }
+                map.insert(k, d);
+            }
+            sh.prop_count = max_slot;
+        }
+        dict_id
+    }
+
+    /// Create an unshared dictionary-mode shape for objects exceeding 64 properties or deleting keys.
+    pub fn new_dict_shape(&mut self, flags: u16) -> u32 {
+        self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+        self.approx_bytes = self
+            .approx_bytes
+            .saturating_add(core::mem::size_of::<FxHashMap<u32, PropDesc>>() + 64);
+        let id = self.shapes.len() as u32;
+        self.shapes.push(Shape {
+            id,
+            parent: 0,
+            key: u32::MAX,
+            slot: 0,
+            prop_count: 0,
+            attrs: 0,
+            flags: flags | SHAPE_FLAG_DICT,
+            transitions: Vec::new(),
+            prop_map: Some(Box::new(FxHashMap::with_hasher(FxBuildHasher))),
+        });
+        id
+    }
+}
+
+impl Default for ShapeTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}

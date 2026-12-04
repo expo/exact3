@@ -60,6 +60,16 @@ impl JsEngine for StubEngine {
             })
         }
     }
+    fn call_stateless_bytes(
+        &mut self,
+        module: &CompiledModule,
+        export: &str,
+        args_bytes: &[u8],
+        signature: Option<&CallSignature>,
+    ) -> Result<CallOutcome, RuntimeFault> {
+        let args = exact_js_api::decode_arg_list(args_bytes)?;
+        self.call_stateless(module, export, &args, signature)
+    }
     fn is_retired(&self) -> bool {
         self.retired
     }

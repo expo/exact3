@@ -1,0 +1,14 @@
+[package]
+name = "ibex-compile"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+ibex-value = { path = "../ibex-value" }
+ibex-bc = { path = "../ibex-bc" }
+oxc_allocator = "0.158"
+oxc_ast = "0.158"
+oxc_parser = "0.158"
+oxc_semantic = "0.158"
+oxc_span = "0.158"

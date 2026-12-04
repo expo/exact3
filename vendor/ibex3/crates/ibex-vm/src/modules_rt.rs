@@ -1,0 +1,812 @@
+//! Multi-module runtime storage (`LoadedModule`), lazy function verification,
+//! per-module string/template caches, and module activation for `Vm`.
+//!
+//! Each `ClosureCell` records its defining `module_id` so loading additional modules
+//! (sequentially, after snapshot restore, or via opt-in `eval`/`Function`) never
+//! overwrites or aliases existing closures' function or constant tables.
+
+use crate::abi::{ArrTmplEntry, FuncExecMeta, ObjTmplEntry, Pic4};
+use crate::object::{
+    alloc_object_with_proto, alloc_typed_array, put_own_prop_unchecked, typed_array_set,
+};
+use crate::vm::{Vm, VmError};
+use ibex_bc::{
+    ExceptionHandler, FunctionMeta, LiteralConst, format_profile_bits, verify_function,
+    verify_module_header,
+};
+use ibex_heap::{CellHeader, CellKind, OutOfMemory, TypedArrayKind};
+use ibex_value::{HeapPtr32, SmallValue, Value};
+use std::sync::Arc;
+
+/// Bitmask of native runtime profiles enabled on a `Vm` instance (`LLP 0006.004`).
+///
+/// Checked eagerly at `.ibc` load time against `CapManifest::required_profiles`.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+pub struct RuntimeProfile(pub u32);
+
+impl RuntimeProfile {
+    /// Core ES2024 profile only (zero optional native profile flags).
+    pub const CORE: Self = Self(0);
+
+    /// Default profile derived from compile-time crate features.
+    pub fn from_compiled_features() -> Self {
+        #[cfg(feature = "intl")]
+        {
+            Self(ibex_bc::PROFILE_INTL)
+        }
+        #[cfg(not(feature = "intl"))]
+        {
+            Self::CORE
+        }
+    }
+
+    #[inline]
+    pub const fn new(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    #[inline]
+    pub const fn with(self, flag: u32) -> Self {
+        Self(self.0 | flag)
+    }
+
+    #[inline]
+    pub const fn has(self, flags: u32) -> bool {
+        (self.0 & flags) == flags
+    }
+
+    #[inline]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+}
+
+impl Default for RuntimeProfile {
+    fn default() -> Self {
+        Self::from_compiled_features()
+    }
+}
+
+/// Host-supplied capability policy & binding resolver for virtual `exact:*` imports and
+/// per-package lexical capability injections (`LLP 0006.005`).
+pub trait CapabilityResolver {
+    /// Load-time fail-closed check run BEFORE any bytecode executes.
+    fn allows(&self, package_id: &str, cap_spec: &str) -> bool;
+
+    /// Runtime binding minting invoked by `BuiltinId::HostCapResolve(package_id, cap_spec)`.
+    fn resolve(&mut self, vm: &mut Vm, package_id: &str, cap_spec: &str) -> Result<Value, Value>;
+}
+
+/// Closure-backed [`CapabilityResolver`] convenience adapter.
+pub struct FnCapabilityResolver<A, R> {
+    allow_fn: A,
+    resolve_fn: R,
+}
+
+impl<A, R> FnCapabilityResolver<A, R>
+where
+    A: Fn(&str, &str) -> bool,
+    R: FnMut(&mut Vm, &str, &str) -> Result<Value, Value>,
+{
+    pub fn new(allow_fn: A, resolve_fn: R) -> Self {
+        Self {
+            allow_fn,
+            resolve_fn,
+        }
+    }
+}
+
+impl<A, R> CapabilityResolver for FnCapabilityResolver<A, R>
+where
+    A: Fn(&str, &str) -> bool,
+    R: FnMut(&mut Vm, &str, &str) -> Result<Value, Value>,
+{
+    fn allows(&self, package_id: &str, cap_spec: &str) -> bool {
+        (self.allow_fn)(package_id, cap_spec)
+    }
+
+    fn resolve(&mut self, vm: &mut Vm, package_id: &str, cap_spec: &str) -> Result<Value, Value> {
+        (self.resolve_fn)(vm, package_id, cap_spec)
+    }
+}
+
+/// Loaded `.ibc` module with lazy per-function verification state and mutable PICs.
+pub struct LoadedModule {
+    pub bytes: Arc<[u8]>,
+    pub funcs: Box<[FuncExecMeta]>,
+    pub func_metas: Arc<[FunctionMeta]>,
+    pub ics_storage: Vec<Box<[Pic4]>>,
+    pub consts: Arc<[f64]>,
+    pub mod_str_atoms: Vec<u32>,
+    pub obj_tmpls: Box<[ObjTmplEntry]>,
+    pub arr_tmpls: Box<[ArrTmplEntry]>,
+    pub arr_tmpl_doubles: Vec<Arc<[f64]>>,
+    pub verified: Vec<bool>,
+    pub entry_func: u32,
+}
+
+impl Vm {
+    #[inline]
+    pub fn current_module(&self) -> Option<&LoadedModule> {
+        self.modules.get(self.active_module as usize)
+    }
+
+    #[inline]
+    pub fn current_module_mut(&mut self) -> Option<&mut LoadedModule> {
+        self.modules.get_mut(self.active_module as usize)
+    }
+
+    /// Bind `VmState` execution pointers to module `mod_id`.
+    pub fn activate_module(&mut self, mod_id: u32) {
+        self.active_module = mod_id;
+        self.state.cur_module_id = mod_id;
+        let idx = mod_id as usize;
+        if let Some(m) = self.modules.get_mut(idx) {
+            self.state.funcs = m.funcs.as_mut_ptr();
+            self.state.num_funcs = m.funcs.len() as u32;
+            self.state.obj_tmpls = m.obj_tmpls.as_mut_ptr();
+            self.state.num_obj_tmpls = m.obj_tmpls.len() as u32;
+            self.state.arr_tmpls = m.arr_tmpls.as_mut_ptr();
+            self.state.num_arr_tmpls = m.arr_tmpls.len() as u32;
+            self.state.consts = m.consts.as_ptr();
+            if let Some(ms) = self.roots.mod_strings.get(idx) {
+                self.state.mod_strings = ms.as_ptr();
+                self.state.num_mod_strings = ms.len() as u32;
+            } else {
+                self.state.mod_strings = core::ptr::null();
+                self.state.num_mod_strings = 0;
+            }
+        } else {
+            self.state.funcs = core::ptr::null_mut();
+            self.state.num_funcs = 0;
+            self.state.obj_tmpls = core::ptr::null_mut();
+            self.state.num_obj_tmpls = 0;
+            self.state.arr_tmpls = core::ptr::null_mut();
+            self.state.num_arr_tmpls = 0;
+            self.state.consts = core::ptr::null();
+            self.state.mod_strings = core::ptr::null();
+            self.state.num_mod_strings = 0;
+        }
+    }
+
+    /// Configure the native runtime profile enforced when loading `.ibc` modules.
+    ///
+    /// @ref LLP 0006.004#6-ota-safe-only-pay-for-what-you-use-versioned-native-profiles--ibc-requires — native runtime profile check
+    pub fn set_runtime_profile(&mut self, profile: RuntimeProfile) {
+        self.runtime_profile = profile;
+    }
+
+    /// Return the currently configured native runtime profile for this `Vm`.
+    pub fn runtime_profile(&self) -> RuntimeProfile {
+        self.runtime_profile
+    }
+
+    /// Install a per-package capability resolver checked at `.ibc` load time and invoked by
+    /// `BuiltinId::HostCapResolve` (`405`).
+    ///
+    /// @ref LLP 0006.005#3-unforgeable-attenuated-revocable-hostcap--generational-captable — per-package capability resolver
+    pub fn set_cap_resolver(&mut self, resolver: Box<dyn CapabilityResolver>) {
+        self.capability_resolver = Some(resolver);
+    }
+
+    /// Remove any installed capability resolver from this `Vm`.
+    pub fn clear_cap_resolver(&mut self) {
+        self.capability_resolver = None;
+    }
+
+    /// Stage 1 load: O(1) header verification + append to module table, preserving all
+    /// previously loaded modules and their live closures.
+    pub fn load_module(&mut self, ibc_bytes: Vec<u8>) -> Result<(), VmError> {
+        self.load_module_id(ibc_bytes).map(|_| ())
+    }
+
+    /// Append a new `.ibc` module, activate it, and return its stable `module_id`.
+    pub fn load_module_id(&mut self, ibc_bytes: Vec<u8>) -> Result<u32, VmError> {
+        if self.heap.is_poisoned() {
+            return Err(VmError::OutOfMemory);
+        }
+        let bytes: Arc<[u8]> = Arc::from(ibc_bytes.into_boxed_slice());
+        let view = verify_module_header(&bytes).map_err(|e| VmError::Verify(e.to_string()))?;
+        if let Some(manifest) = view.cap_manifest() {
+            let profile = self.runtime_profile();
+            let missing = manifest.required_profiles & !profile.bits();
+            if missing != 0 {
+                return Err(VmError::Verify(format!(
+                    "module requires missing runtime profile(s) [{}] (VM profile: [{}])",
+                    format_profile_bits(missing),
+                    format_profile_bits(profile.bits()),
+                )));
+            }
+            if !manifest.capabilities.is_empty() {
+                let resolver = self.capability_resolver.as_deref().ok_or_else(|| {
+                    let (pkg, cap) = &manifest.capabilities[0];
+                    VmError::Verify(format!(
+                        "module requires capability {cap:?} for package {pkg:?} but no capability resolver is installed"
+                    ))
+                })?;
+                for (pkg, cap) in &manifest.capabilities {
+                    if !resolver.allows(pkg, cap) {
+                        return Err(VmError::Verify(format!(
+                            "capability {cap:?} denied for package {pkg:?}"
+                        )));
+                    }
+                }
+            }
+        }
+        let nf = view.header.num_functions as usize;
+        let ns = view.header.num_strings as usize;
+        let nc = view.header.num_consts as usize;
+        let no = view.header.num_obj_tmpls as usize;
+        let na = view.header.num_arr_tmpls as usize;
+        let entry_func = view.header.entry_func;
+
+        let mut consts = Vec::with_capacity(nc);
+        for i in 0..nc {
+            consts.push(view.const_f64(i as u16).unwrap_or(f64::NAN));
+        }
+        let consts: Arc<[f64]> = Arc::from(consts.into_boxed_slice());
+        let consts_ptr = consts.as_ptr();
+
+        let mut func_metas = Vec::with_capacity(nf);
+        let mut funcs = Vec::with_capacity(nf);
+        let mut ics_storage = Vec::with_capacity(nf);
+        for i in 0..nf {
+            let meta = view
+                .function_meta(i as u32)
+                .ok_or_else(|| VmError::Verify(format!("missing meta for fn#{i}")))?;
+            let mut ics = vec![Pic4::default(); (meta.num_ics as usize).max(1)].into_boxed_slice();
+            let ics_ptr = ics.as_mut_ptr();
+            funcs.push(FuncExecMeta {
+                code: core::ptr::null(),
+                ics: ics_ptr,
+                consts: consts_ptr,
+                aot_fn: None,
+                num_regs: meta.num_regs,
+                num_params: meta.num_params,
+                num_upvalues: meta.num_upvalues,
+                num_ics: meta.num_ics,
+                flags: meta.flags,
+                pad0: 0,
+                pad1: 0,
+            });
+            func_metas.push(meta);
+            ics_storage.push(ics);
+        }
+        let funcs = funcs.into_boxed_slice();
+        let func_metas: Arc<[FunctionMeta]> = Arc::from(func_metas.into_boxed_slice());
+        let obj_tmpls = vec![ObjTmplEntry::default(); no].into_boxed_slice();
+        let arr_tmpls = vec![ArrTmplEntry::default(); na].into_boxed_slice();
+
+        let mod_id = self.modules.len() as u32;
+        self.roots.mod_strings.push(vec![HeapPtr32::NULL; ns]);
+        self.roots
+            .obj_tmpl_slots
+            .push(vec![Vec::new().into_boxed_slice(); no]);
+        let empty_doubles: Arc<[f64]> = Arc::from([]);
+        self.modules.push(LoadedModule {
+            bytes,
+            funcs,
+            func_metas,
+            ics_storage,
+            consts,
+            mod_str_atoms: vec![u32::MAX; ns],
+            obj_tmpls,
+            arr_tmpls,
+            arr_tmpl_doubles: vec![empty_doubles; na],
+            verified: vec![false; nf],
+            entry_func,
+        });
+        self.activate_module(mod_id);
+        Ok(mod_id)
+    }
+
+    /// Eagerly verify all functions across every currently loaded module (useful before
+    /// capturing a module-warmed `RealmTemplate` so subsequent resets skip verification).
+    pub fn verify_all_modules(&mut self) -> Result<(), VmError> {
+        let num_mods = self.modules.len();
+        for mid in 0..num_mods {
+            let nf = self.modules[mid].funcs.len();
+            for fn_id in 0..nf {
+                self.ensure_verified_in(mid as u32, fn_id as u32)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Stage 2 lazy verification on first invocation of `fn_id` in the active module.
+    pub fn ensure_verified(&mut self, fn_id: u32) -> Result<*const u8, VmError> {
+        self.ensure_verified_in(self.active_module, fn_id)
+    }
+
+    /// Stage 2 lazy verification on first invocation of `(mod_id, fn_id)`.
+    pub fn ensure_verified_in(&mut self, mod_id: u32, fn_id: u32) -> Result<*const u8, VmError> {
+        let m = self
+            .modules
+            .get_mut(mod_id as usize)
+            .ok_or_else(|| VmError::Internal(format!("module #{mod_id} not loaded")))?;
+        let idx = fn_id as usize;
+        if idx >= m.funcs.len() {
+            return Err(VmError::Verify(format!("fn_id {fn_id} out of bounds")));
+        }
+        if m.verified[idx] {
+            return Ok(m.funcs[idx].code);
+        }
+        let view = verify_module_header(&m.bytes).map_err(|e| VmError::Verify(e.to_string()))?;
+        verify_function(&view, fn_id).map_err(|e| VmError::Verify(e.to_string()))?;
+        let code = view
+            .function_code(&m.func_metas[idx])
+            .ok_or_else(|| VmError::Verify("code out of bounds".into()))?;
+        let ptr = code.as_ptr();
+        m.funcs[idx].code = ptr;
+        m.verified[idx] = true;
+        Ok(ptr)
+    }
+
+    /// Lazily resolve a module string ID in the active module into a realm `AtomId`.
+    pub fn resolve_mod_atom(&mut self, mod_str_id: u32) -> u32 {
+        let mid = self.active_module as usize;
+        let idx = mod_str_id as usize;
+        if self.modules[mid].mod_str_atoms[idx] != u32::MAX {
+            return self.modules[mid].mod_str_atoms[idx];
+        }
+        let (raw_copy, is_two_byte) = {
+            let m = &self.modules[mid];
+            let view = verify_module_header(&m.bytes).expect("verified header");
+            let se = view.string_entry(mod_str_id).expect("verified str id");
+            (se.raw.to_vec(), se.is_two_byte)
+        };
+        let atom = if !is_two_byte {
+            let s = core::str::from_utf8(&raw_copy).unwrap_or("");
+            self.roots.atoms.intern(s)
+        } else {
+            let units: Vec<u16> = raw_copy
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_le_bytes(c))
+                .collect();
+            let s = String::from_utf16_lossy(&units);
+            self.roots.atoms.intern(&s)
+        };
+        self.modules[mid].mod_str_atoms[idx] = atom;
+        atom
+    }
+
+    /// Lazily materialize a module string ID in the active module into a heap string `HeapPtr32`.
+    pub fn get_mod_string(&mut self, mod_str_id: u32) -> Result<HeapPtr32, OutOfMemory> {
+        let mid = self.active_module as usize;
+        let idx = mod_str_id as usize;
+        if !self.roots.mod_strings[mid][idx].is_null() {
+            return Ok(self.roots.mod_strings[mid][idx]);
+        }
+        let (raw_copy, is_two_byte) = {
+            let m = &self.modules[mid];
+            let view = verify_module_header(&m.bytes).expect("verified header");
+            let se = view.string_entry(mod_str_id).expect("verified str id");
+            (se.raw.to_vec(), se.is_two_byte)
+        };
+        let ptr = if !is_two_byte {
+            let matched_typeof = match raw_copy.as_slice() {
+                b"undefined" => Some(0),
+                b"object" => Some(1),
+                b"boolean" => Some(2),
+                b"number" => Some(3),
+                b"string" => Some(4),
+                b"symbol" => Some(5),
+                b"bigint" => Some(6),
+                b"function" => Some(7),
+                _ => None,
+            };
+            if let Some(ti) = matched_typeof
+                && !self.roots.intrinsics.typeof_strs[ti].is_null()
+            {
+                self.roots.intrinsics.typeof_strs[ti]
+            } else {
+                self.alloc_ascii(&raw_copy)?
+            }
+        } else {
+            let units: Vec<u16> = raw_copy
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_le_bytes(c))
+                .collect();
+            self.alloc_utf16(&units)?
+        };
+        self.roots.mod_strings[mid][idx] = ptr;
+        Ok(ptr)
+    }
+
+    /// Lazily materialize an object literal template for inline `NewObjectWithBuffer`.
+    pub fn ensure_obj_template(&mut self, tmpl_id: u16) -> Result<(), OutOfMemory> {
+        let mid = self.active_module as usize;
+        let idx = tmpl_id as usize;
+        if self.modules[mid].obj_tmpls[idx].ready != 0 {
+            return Ok(());
+        }
+        let entries = {
+            let m = &self.modules[mid];
+            let view = verify_module_header(&m.bytes).expect("verified header");
+            view.obj_template(tmpl_id).expect("verified obj tmpl")
+        };
+        let mut shape_id = self.shapes.root_shape_id();
+        let slot_count = entries.len() as u16;
+        let inline_cap = slot_count.max(4);
+        let alloc_bytes = ibex_heap::object_size(inline_cap) as u32;
+        let saved = self.roots.handles.len();
+        for (str_id, lit) in entries {
+            let atom = self.resolve_mod_atom(str_id);
+            if let Some((next_shape, _slot)) =
+                self.shapes
+                    .transition_add(shape_id, atom, crate::shape::PROP_DEFAULT)
+            {
+                shape_id = next_shape;
+            }
+            let val = match lit {
+                LiteralConst::Undefined => Value::UNDEFINED,
+                LiteralConst::Null => Value::NULL,
+                LiteralConst::Bool(b) => Value::from_bool(b),
+                LiteralConst::F64(n) => Value::from_f64(n),
+                LiteralConst::Str(sid) => {
+                    let sptr = self.get_mod_string(sid)?;
+                    Value::from_string(sptr)
+                }
+            };
+            self.push_root(val);
+        }
+        let boxed = vec![SmallValue::EMPTY; inline_cap as usize].into_boxed_slice();
+        let slots_ptr = boxed.as_ptr();
+        self.roots.obj_tmpl_slots[mid][idx] = boxed;
+        for i in 0..(slot_count as usize) {
+            let val = self.root_at(saved + i);
+            let sv = self.pack_small_value(val)?;
+            self.roots.obj_tmpl_slots[mid][idx][i] = sv;
+        }
+        self.pop_roots(saved);
+        self.modules[mid].obj_tmpls[idx] = ObjTmplEntry {
+            slots: slots_ptr,
+            shape_id,
+            inline_cap,
+            slot_count,
+            alloc_bytes,
+            ready: 1,
+        };
+        Ok(())
+    }
+
+    /// Lazily materialize an all-numeric array literal template for inline `NewArrayWithBuffer`.
+    pub fn ensure_arr_template(&mut self, tmpl_id: u16) {
+        let mid = self.active_module as usize;
+        let idx = tmpl_id as usize;
+        if self.modules[mid].arr_tmpls[idx].ready != 0 {
+            return;
+        }
+        let entries = {
+            let m = &self.modules[mid];
+            let view = verify_module_header(&m.bytes).expect("verified header");
+            view.arr_template(tmpl_id).expect("verified arr tmpl")
+        };
+        let m = &mut self.modules[mid];
+        if entries.len() <= 16 && entries.iter().all(|e| matches!(e, LiteralConst::F64(_))) {
+            let mut doubles = Vec::with_capacity(entries.len());
+            for e in entries {
+                if let LiteralConst::F64(n) = e {
+                    doubles.push(n);
+                }
+            }
+            let elem_count = doubles.len() as u32;
+            let cap = elem_count.max(4);
+            let da_bytes = ((16u32 + cap * 8u32) + 7u32) & !7u32;
+            let boxed: Arc<[f64]> = Arc::from(doubles.into_boxed_slice());
+            let ptr = boxed.as_ptr();
+            m.arr_tmpl_doubles[idx] = boxed;
+            m.arr_tmpls[idx] = ArrTmplEntry {
+                doubles: ptr,
+                elem_count,
+                cap,
+                da_bytes,
+                ready: 1,
+            };
+        } else {
+            m.arr_tmpls[idx].ready = 2;
+        }
+    }
+
+    pub fn lookup_exception_handler(&self, fn_id: u32, pc: u32) -> Option<ExceptionHandler> {
+        self.lookup_exception_handler_in(self.active_module, fn_id, pc)
+    }
+
+    pub fn lookup_exception_handler_in(
+        &self,
+        mod_id: u32,
+        fn_id: u32,
+        pc: u32,
+    ) -> Option<ExceptionHandler> {
+        let m = self.modules.get(mod_id as usize)?;
+        let meta = m.func_metas.get(fn_id as usize)?;
+        let view = verify_module_header(&m.bytes).ok()?;
+        (0..meta.exc_count)
+            .filter_map(|i| view.exception_handler(meta.exc_start + (i as u32)))
+            .find(|h| pc >= h.try_start && pc < h.try_end)
+    }
+}
+
+// =============================================================================
+// Internal OCap `#private`, `HostCapResolve`, and Binary Asset Builtins (400..=406)
+// =============================================================================
+
+fn read_brand_atom(vm: &Vm, brand: Value) -> Option<(HeapPtr32, u32)> {
+    let p = brand.as_ptr().filter(|_| brand.is_object())?;
+    let hdr = unsafe { *(vm.heap.ptr_to_raw(p) as *const CellHeader) };
+    if hdr.kind() != Some(CellKind::Object) {
+        return None;
+    }
+    let atom = crate::object::read_own_slot(vm, p, 0).as_f64()? as u32;
+    if !vm.roots.atoms.is_private_atom(atom) {
+        return None;
+    }
+    // Verify slot 0's shape property key IS `atom` itself — impossible for JS or crafted bytecode
+    // to forge because private atoms are never returned by public atom interning.
+    let desc = vm.shapes.lookup(hdr.extra, atom)?;
+    (desc.slot == 0).then_some((p, atom))
+}
+
+fn brand_target_use_inline_slot(vm: &Vm, target: Value) -> Option<HeapPtr32> {
+    let ptr = target.as_ptr().filter(|_| target.is_object())?;
+    let hdr = unsafe { *(vm.heap.ptr_to_raw(ptr) as *const CellHeader) };
+    if hdr.kind() == Some(CellKind::Object)
+        && !hdr.is_frozen_cell()
+        && !vm.shapes.is_frozen(hdr.extra)
+        && !vm.shapes.is_non_extensible(hdr.extra)
+    {
+        Some(ptr)
+    } else {
+        None
+    }
+}
+
+fn read_brand_record(vm: &Vm, brand_ptr: HeapPtr32, atom: u32, target: Value) -> Option<Value> {
+    if let Some(ptr) = target.as_ptr().filter(|_| target.is_object()) {
+        let hdr = unsafe { *(vm.heap.ptr_to_raw(ptr) as *const CellHeader) };
+        if hdr.kind() == Some(CellKind::Object)
+            && let Some(desc) = vm.shapes.lookup(hdr.extra, atom)
+        {
+            return Some(crate::object::read_own_slot(vm, ptr, desc.slot));
+        }
+    }
+    let wm = crate::object::read_own_slot(vm, brand_ptr, 1);
+    let wm_ptr = wm.as_ptr().filter(|_| wm.is_object())?;
+    crate::collections::map_get(vm, wm_ptr, target)
+}
+
+/// Builtin 400 (`PrivateBrandNew`): allocate an O(1) unforgeable private-atom brand object
+/// (slot 0 = private atom ID, slot 1 = lazy `WeakMap` fallback for non-`ObjectCell`/frozen targets).
+///
+/// @ref LLP 0006.005#phase-0-prerequisites-two-live-lockdown-gaps-in-ibex3-fix-first — internal #private brand allocation
+/// @ref LLP 0010#layer-0-vm--compiler-prerequisites-ibex-heap-ibex-bc-ibex-vm-ibex-compile-ibex-aot — O(1) unforgeable private brand slots
+pub(crate) fn builtin_private_brand_new(vm: &mut Vm) -> Result<Value, Value> {
+    let atom = vm.roots.atoms.alloc_private_atom();
+    let a1 = vm.roots.atoms.alloc_private_atom();
+    let obj = alloc_object_with_proto(vm, HeapPtr32::NULL, 2)
+        .map_err(|_| vm.make_range_error("out of memory"))?;
+    let mut scope = vm.root_scope();
+    let h_obj = scope.root(Value::from_object(obj));
+    let p = scope.get_ptr(h_obj);
+    put_own_prop_unchecked(scope.vm(), p, atom, Value::from_f64(atom as f64))
+        .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+    let p = scope.get_ptr(h_obj);
+    put_own_prop_unchecked(scope.vm(), p, a1, Value::NULL)
+        .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+    Ok(scope.get(h_obj))
+}
+
+/// Builtin 401 (`PrivateBrandInit(brand, target)`): attach a null-prototype private record to
+/// `target`, throwing a genuine internal `TypeError` on non-object or duplicate initialization.
+pub(crate) fn builtin_private_brand_init(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    let brand = args.first().copied().unwrap_or(Value::UNDEFINED);
+    let target = args.get(1).copied().unwrap_or(Value::UNDEFINED);
+    let Some((brand_ptr, atom)) = read_brand_atom(vm, brand) else {
+        return Err(vm.make_type_error("Invalid private brand storage"));
+    };
+    if !target.is_object() {
+        return Err(vm.make_type_error("Cannot initialize private fields on a non-object"));
+    }
+    if read_brand_record(vm, brand_ptr, atom, target).is_some() {
+        return Err(vm.make_type_error("Cannot initialize private fields twice on the same object"));
+    }
+    let mut scope = vm.root_scope();
+    let h_brand = scope.root(brand);
+    let h_target = scope.root(target);
+    let rec = alloc_object_with_proto(scope.vm(), HeapPtr32::NULL, 4)
+        .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+    let h_rec = scope.root(Value::from_object(rec));
+    let t_live = scope.get(h_target);
+    let r_live = scope.get(h_rec);
+    if let Some(t_ptr) = brand_target_use_inline_slot(scope.vm(), t_live) {
+        put_own_prop_unchecked(scope.vm(), t_ptr, atom, r_live)
+            .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+    } else {
+        let b_ptr = scope.get_ptr(h_brand);
+        let mut wm = crate::object::read_own_slot(scope.vm(), b_ptr, 1);
+        if !wm.is_object() {
+            wm = crate::collections::builtin_weakmap_ctor(scope.vm(), &[])?;
+            let h_wm = scope.root(wm);
+            let b_ptr2 = scope.get_ptr(h_brand);
+            let wm_live = scope.get(h_wm);
+            crate::object::write_own_slot(scope.vm(), b_ptr2, 1, wm_live)
+                .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+            wm = scope.get(h_wm);
+        }
+        let wm_ptr = wm.as_ptr().unwrap();
+        let t_live = scope.get(h_target);
+        let r_live = scope.get(h_rec);
+        crate::collections::map_set(scope.vm(), wm_ptr, t_live, r_live, true)
+            .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+    }
+    Ok(scope.get(h_rec))
+}
+
+/// Builtin 402 (`PrivateBrandGet(brand, target)`): fetch `target`'s private record or throw a
+/// genuine internal `TypeError`.
+pub(crate) fn builtin_private_brand_get(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    let brand = args.first().copied().unwrap_or(Value::UNDEFINED);
+    let target = args.get(1).copied().unwrap_or(Value::UNDEFINED);
+    let Some((brand_ptr, atom)) = read_brand_atom(vm, brand) else {
+        return Err(vm.make_type_error("Invalid private brand storage"));
+    };
+    if !target.is_object() {
+        return Err(vm.make_type_error(
+            "Cannot read private member from an object whose class did not declare it",
+        ));
+    }
+    read_brand_record(vm, brand_ptr, atom, target).ok_or_else(|| {
+        vm.make_type_error(
+            "Cannot read private member from an object whose class did not declare it",
+        )
+    })
+}
+
+/// Builtin 403 (`PrivateBrandHas(brand, target)`): check `#field in target` without touching
+/// `globalThis.WeakMap` or `globalThis.TypeError`.
+pub(crate) fn builtin_private_brand_has(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    let brand = args.first().copied().unwrap_or(Value::UNDEFINED);
+    let target = args.get(1).copied().unwrap_or(Value::UNDEFINED);
+    let Some((brand_ptr, atom)) = read_brand_atom(vm, brand) else {
+        return Err(vm.make_type_error("Invalid private brand storage"));
+    };
+    if !target.is_object() {
+        return Err(vm.make_type_error("Right-hand side of 'in' is not an object"));
+    }
+    Ok(Value::from_bool(
+        read_brand_record(vm, brand_ptr, atom, target).is_some(),
+    ))
+}
+
+/// Builtin 412 (`CallSuper(base, this_val, ...args)`): invoke base class constructor preserving `this_val`.
+///
+/// @ref LLP 0010#layer-0-vm--compiler-prerequisites-ibex-heap-ibex-bc-ibex-vm-ibex-compile-ibex-aot — this-preserving super()
+pub(crate) fn builtin_call_super(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    let base = args.first().copied().unwrap_or(Value::UNDEFINED);
+    let this_val = args.get(1).copied().unwrap_or(Value::UNDEFINED);
+    let call_args = if args.len() > 2 { &args[2..] } else { &[] };
+    vm.construct_closure(base, this_val, call_args)
+}
+
+/// Builtin 413 (`CallSuperSpread(base, this_val, args_arr)`): invoke base class constructor with array args.
+pub(crate) fn builtin_call_super_spread(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    let base = args.first().copied().unwrap_or(Value::UNDEFINED);
+    let this_val = args.get(1).copied().unwrap_or(Value::UNDEFINED);
+    let arr = args.get(2).copied().unwrap_or(Value::UNDEFINED);
+    let mut scope = vm.root_scope();
+    let h_base = scope.root(base);
+    let h_this = scope.root(this_val);
+    let h_arr = scope.root(arr);
+    let mut elems = Vec::new();
+    if let Some(arr_ptr) = scope.get(h_arr).as_ptr() {
+        let len = crate::array::array_len(scope.vm_ref(), arr_ptr);
+        elems.reserve(len.min(256));
+        for i in 0..len {
+            let a = scope.get_ptr(h_arr);
+            elems.push(crate::array::array_get(scope.vm_ref(), a, i));
+        }
+    }
+    let b = scope.get(h_base);
+    let t = scope.get(h_this);
+    scope.vm().construct_closure(b, t, &elems)
+}
+
+/// Builtin 414 (`CallArgc()`): return the true argument count passed to the current JS call frame.
+pub(crate) fn builtin_call_argc(vm: &Vm) -> Result<Value, Value> {
+    let argc = if !vm.state.fp.is_null() && vm.state.fp >= vm.state.frames_base {
+        unsafe { (*vm.state.fp).argc }
+    } else {
+        0
+    };
+    Ok(Value::from_f64(argc as f64))
+}
+
+/// Builtin 415 (`CallSuperForward(base, this_val)`): forward exact `argc` registers from an
+/// implicit derived class constructor to `base`, preserving `this_val` and exact argument count.
+pub(crate) fn builtin_call_super_forward(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    let base = args.first().copied().unwrap_or(Value::UNDEFINED);
+    let this_val = args.get(1).copied().unwrap_or(Value::UNDEFINED);
+    let mut fwd = Vec::new();
+    if !vm.state.fp.is_null() && vm.state.fp >= vm.state.frames_base {
+        unsafe {
+            let f = &*vm.state.fp;
+            let num_params = if !vm.state.funcs.is_null() && f.fn_id < vm.state.num_funcs {
+                (*vm.state.funcs.add(f.fn_id as usize)).num_params as usize
+            } else {
+                f.num_regs as usize
+            };
+            let count = (f.argc as usize).min(num_params).min(f.num_regs as usize);
+            if !f.regs.is_null() && count > 0 {
+                let slice = core::slice::from_raw_parts(f.regs as *const Value, count);
+                fwd.extend_from_slice(slice);
+            }
+        }
+    }
+    vm.construct_closure(base, this_val, &fwd)
+}
+
+/// Builtin 404 (`InternalThrowTypeError(msg)`): throw a genuine `TypeError` without `globalThis.TypeError`.
+pub(crate) fn builtin_internal_throw_type_error(
+    vm: &mut Vm,
+    args: &[Value],
+) -> Result<Value, Value> {
+    let msg = args
+        .first()
+        .copied()
+        .map(|v| vm.format_value(v))
+        .unwrap_or_else(|| "TypeError".to_string());
+    Err(vm.make_type_error(&msg))
+}
+
+/// Builtin 405 (`HostCapResolve(pkg_id, cap_spec)`): resolve a per-package virtual capability
+/// binding through the VM's installed [`CapabilityResolver`].
+///
+/// @ref LLP 0006.005#2-compile-time-lexical-capability-binding--package-import-policy — per-package HostCapResolve
+pub(crate) fn builtin_host_cap_resolve(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    let pkg_id = vm.format_value(args.first().copied().unwrap_or(Value::UNDEFINED));
+    let cap_spec = vm.format_value(args.get(1).copied().unwrap_or(Value::UNDEFINED));
+    let Some(mut resolver) = vm.capability_resolver.take() else {
+        return Err(vm.make_type_error(&format!(
+            "no capability resolver installed for package {pkg_id:?} capability {cap_spec:?}"
+        )));
+    };
+    let res = resolver.resolve(vm, &pkg_id, &cap_spec);
+    if vm.capability_resolver.is_none() {
+        vm.capability_resolver = Some(resolver);
+    }
+    res
+}
+
+/// Builtin 406 (`InternalBytesFromHex(hex_str)`): materialize a compile-time `ModuleFormat::Bytes`
+/// asset into a fresh `Uint8Array` without touching `globalThis.Uint8Array`.
+pub(crate) fn builtin_internal_bytes_from_hex(vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    let hex = vm.format_value(args.first().copied().unwrap_or(Value::UNDEFINED));
+    let raw = hex.as_bytes();
+    if !raw.len().is_multiple_of(2) {
+        return Err(vm.make_type_error("invalid binary asset hex encoding"));
+    }
+    let len = raw.len() / 2;
+    let ta = alloc_typed_array(vm, TypedArrayKind::Uint8, len)
+        .map_err(|_| vm.make_range_error("out of memory"))?;
+    for i in 0..len {
+        let hi = hex_nibble(raw[i * 2])
+            .ok_or_else(|| vm.make_type_error("invalid binary asset hex digit"))?;
+        let lo = hex_nibble(raw[i * 2 + 1])
+            .ok_or_else(|| vm.make_type_error("invalid binary asset hex digit"))?;
+        typed_array_set(vm, ta, i, Value::from_f64(((hi << 4) | lo) as f64));
+    }
+    Ok(Value::from_object(ta))
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
