@@ -225,6 +225,55 @@ pub(super) fn error_text(error: Option<&NSError>) -> String {
     )
 }
 
+/// Returns `true` when `error` is `MTLCommandBufferError.Code.notPermitted` (code 7),
+/// which iOS/macOS reports for a command buffer submitted after entering the background
+/// (LLP 1187.000 A9, M4).
+pub(super) fn error_is_not_permitted(error: Option<&NSError>) -> bool {
+    let Some(error) = error else {
+        return false;
+    };
+    error.code() == objc2_metal::MTLCommandBufferError::NotPermitted.0 as isize
+        && error.domain().to_string() == "MTLCommandBufferErrorDomain"
+}
+
+#[cfg(test)]
+mod not_permitted_tests {
+    use super::error_is_not_permitted;
+    use objc2_foundation::{NSError, NSString};
+
+    #[test]
+    fn classifies_metal_not_permitted_error_code_only() {
+        let metal_domain = NSString::from_str("MTLCommandBufferErrorDomain");
+        let other_domain = NSString::from_str("NSOSStatusErrorDomain");
+        // SAFETY: Passing valid NSStrings and nil userInfo dictionary.
+        let not_permitted = unsafe {
+            NSError::errorWithDomain_code_userInfo(
+                &metal_domain,
+                objc2_metal::MTLCommandBufferError::NotPermitted.0 as isize,
+                None,
+            )
+        };
+        let internal = unsafe {
+            NSError::errorWithDomain_code_userInfo(
+                &metal_domain,
+                objc2_metal::MTLCommandBufferError::Internal.0 as isize,
+                None,
+            )
+        };
+        let wrong_domain = unsafe {
+            NSError::errorWithDomain_code_userInfo(
+                &other_domain,
+                objc2_metal::MTLCommandBufferError::NotPermitted.0 as isize,
+                None,
+            )
+        };
+        assert!(error_is_not_permitted(Some(&not_permitted)));
+        assert!(!error_is_not_permitted(Some(&internal)));
+        assert!(!error_is_not_permitted(Some(&wrong_domain)));
+        assert!(!error_is_not_permitted(None));
+    }
+}
+
 pub(super) fn device_name(device: &ProtocolObject<dyn MTLDevice>) -> Result<String, &'static str> {
     // SAFETY: The SDK selector returns NSString; receive it as nullable.
     let name: Option<Retained<NSString>> = unsafe { msg_send![device, name] };

@@ -182,6 +182,9 @@ pub struct MetalDevice {
     discarded: std::collections::BTreeSet<usize>,
     max_buffer: u64,
     max_dimension: u32,
+    /// Count of command buffers refused with `MTLCommandBufferError.Code.notPermitted`
+    /// after entering the background (LLP 1187.000 A9, M4).
+    background_not_permitted: u64,
     #[cfg(debug_assertions)]
     frame_record: MetalFrameRecord,
     #[cfg(debug_assertions)]
@@ -191,6 +194,10 @@ pub struct MetalDevice {
     /// A check's command buffer that is read as failed when it is reaped.
     #[cfg(debug_assertions)]
     fail_commit: bool,
+    /// A check's command buffer that is read as `MTLCommandBufferError.Code.notPermitted`
+    /// when it is reaped (LLP 1187.000 A9, M4).
+    #[cfg(debug_assertions)]
+    fail_not_permitted: bool,
     #[cfg(debug_assertions)]
     staged_probe: Option<objc2::rc::Weak<ProtocolObject<dyn MTLBuffer>>>,
     #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
@@ -298,6 +305,7 @@ impl MetalDevice {
                 replies: vec![],
                 count: MetalCounters::default(),
                 discarded: Default::default(),
+                background_not_permitted: 0,
                 #[cfg(debug_assertions)]
                 frame_record: Default::default(),
                 #[cfg(debug_assertions)]
@@ -306,6 +314,8 @@ impl MetalDevice {
                 fail_allocation: None,
                 #[cfg(debug_assertions)]
                 fail_commit: false,
+                #[cfg(debug_assertions)]
+                fail_not_permitted: false,
                 #[cfg(debug_assertions)]
                 staged_probe: None,
                 #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
@@ -436,11 +446,22 @@ impl MetalDevice {
         assert!(n > 0);
         self.fail_allocation = Some(n);
     }
+    /// Number of command buffers refused by Metal with
+    /// `MTLCommandBufferError.Code.notPermitted` (LLP 1187.000 A9, M4).
+    pub fn background_not_permitted_count(&self) -> u64 {
+        self.background_not_permitted
+    }
     /// Reads the oldest command buffer in flight as failed when it is next
     /// reaped, as Metal reports a command buffer the GPU could not run.
     #[cfg(debug_assertions)]
     pub fn fail_next_command_buffer(&mut self) {
         self.fail_commit = true;
+    }
+    /// Reads the oldest command buffer in flight as `MTLCommandBufferError.Code.notPermitted`
+    /// when it is next reaped (LLP 1187.000 A9, M4).
+    #[cfg(debug_assertions)]
+    pub fn fail_next_command_buffer_not_permitted(&mut self) {
+        self.fail_not_permitted = true;
     }
     /// Observes the staged buffer from an injected allocation failure without retaining it.
     #[cfg(debug_assertions)]
@@ -500,6 +521,7 @@ impl MetalDevice {
             let identity = next.adapter_identity();
             next.table = std::mem::replace(&mut self.table, next.table).with_adapter(identity);
             next.replies = std::mem::take(&mut self.replies);
+            next.background_not_permitted = self.background_not_permitted;
             *self = next;
             Ok(())
         })?
@@ -942,12 +964,34 @@ impl MetalDevice {
             let forced = std::mem::take(&mut self.fail_commit);
             #[cfg(not(debug_assertions))]
             let forced = false;
-            if forced || f.cmd.status() == MTLCommandBufferStatus::Error {
-                let reason = ffi::native("describe command buffer failure", || {
-                    ffi::error_text(f.cmd.error().as_deref())
+            #[cfg(debug_assertions)]
+            let forced_not_permitted = std::mem::take(&mut self.fail_not_permitted);
+            #[cfg(not(debug_assertions))]
+            let forced_not_permitted = false;
+            if forced || forced_not_permitted || f.cmd.status() == MTLCommandBufferStatus::Error {
+                let (not_permitted, reason) = ffi::native("describe command buffer failure", || {
+                    let err = f.cmd.error();
+                    (
+                        forced_not_permitted || ffi::error_is_not_permitted(err.as_deref()),
+                        if forced_not_permitted && err.is_none() {
+                            "Execution of the command buffer was aborted due to an error during execution. Insufficient Permission (to submit GPU work from background)".into()
+                        } else {
+                            ffi::error_text(err.as_deref())
+                        },
+                    )
                 })
-                .unwrap_or_else(|reason| reason);
-                self.fault(id, format!("Metal command buffer failed: {reason}"));
+                .unwrap_or_else(|reason| (forced_not_permitted, reason));
+                if not_permitted {
+                    self.background_not_permitted = self.background_not_permitted.saturating_add(1);
+                    self.fault(
+                        id,
+                        format!(
+                            "Metal command buffer notPermitted in background: {reason}; fix: recover after returning to foreground"
+                        ),
+                    );
+                } else {
+                    self.fault(id, format!("Metal command buffer failed: {reason}"));
+                }
                 self.lose_device();
                 break;
             }

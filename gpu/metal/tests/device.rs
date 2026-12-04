@@ -189,3 +189,87 @@ fn the_device_grants_what_it_reports() {
         );
     }
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn background_not_permitted_command_buffer_loses_device_and_recovers() {
+    let mut d = MetalDevice::new(Capabilities::default()).unwrap();
+    assert_eq!(d.background_not_permitted_count(), 0);
+    let h = Handle::new(0, 1);
+    let f = Frame {
+        bytes: vec![1, 2, 3, 4],
+        commands: vec![
+            Command::CreateBuffer(
+                h,
+                BufferDesc {
+                    size: 16,
+                    usage: BufferUsage::COPY_DST,
+                },
+            ),
+            Command::WriteBuffer {
+                buffer: h,
+                offset: 0,
+                bytes: ByteRange {
+                    offset: 0,
+                    length: 4,
+                },
+            },
+        ],
+    };
+    let id = SubmissionId(1);
+    d.submit(id, &f);
+    d.fail_next_command_buffer_not_permitted();
+    let mut replies = Vec::new();
+    for _ in 0..200 {
+        replies.extend(d.poll());
+        if replies
+            .iter()
+            .any(|r| matches!(r.body, ReplyBody::DeviceLost { .. }))
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(d.background_not_permitted_count(), 1);
+    assert!(
+        replies.iter().any(|r| matches!(
+            &r.body,
+            ReplyBody::Fault { reason, .. } if reason.contains("notPermitted")
+        )),
+        "expected Fault naming notPermitted, got {replies:?}"
+    );
+    assert!(
+        replies
+            .iter()
+            .any(|r| matches!(r.body, ReplyBody::DeviceLost { generation: 1 })),
+        "expected DeviceLost generation 1, got {replies:?}"
+    );
+
+    // Recovery advances generation cleanly and accepts new submissions (LLP 1187.000 A9/M4).
+    d.recover_device().unwrap();
+    assert_eq!(d.generation(), 2);
+    assert_eq!(d.background_not_permitted_count(), 1);
+    let f2 = Frame {
+        bytes: vec![],
+        commands: vec![Command::CreateBuffer(
+            Handle::new(0, 2),
+            BufferDesc {
+                size: 16,
+                usage: BufferUsage::COPY_DST,
+            },
+        )],
+    };
+    d.submit(SubmissionId(2), &f2);
+    let mut r2 = Vec::new();
+    for _ in 0..200 {
+        r2.extend(d.poll());
+        if r2.iter().any(|r| matches!(r.body, ReplyBody::Committed)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(
+        r2.iter().any(|r| matches!(r.body, ReplyBody::Committed)),
+        "recovered device must commit subsequent frames: {r2:?}"
+    );
+}
