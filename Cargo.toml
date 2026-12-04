@@ -37,6 +37,7 @@ members = [
     "data",
     "data/actor-api",
     "data/host",
+    "delivery/client",
     "diag",
     "engine/api",
     "engine/core",

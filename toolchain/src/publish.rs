@@ -1,12 +1,11 @@
-use exact_toolchain::local::{directory, separate, Places};
+use exact_toolchain::local::{directory, read_confined_optional, separate, Places};
 use exact_toolchain::release::{
-    blob_path, commit_path, observe, read, read_at, read_blob, read_record, signature_hex,
-    signed_message, staged_file, trusted_key, unix_time, verify_head, CommitRecord, ReleaseHead,
-    HEAD_FILE, HEAD_LIMIT, RECORD_LIMIT,
+    blob_path, commit_path, observe, read, read_at, read_blob, read_record, staged_file, unix_time,
+    CommitRecord, ReleaseTarget, RECORD_LIMIT,
 };
 use exact_toolchain::trust_publish;
 use exact_toolchain::{digest, hold, Refusal, Result};
-use exact_trust::FreshnessPolicy;
+use exact_trust::{FreshnessPolicy, TARGETS_LIMIT};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use rustix::fs::CWD;
 use std::{
@@ -21,7 +20,7 @@ mod origin;
 mod qualification;
 mod trust_ledger;
 use backup::Backup;
-use ledger::Ledger;
+use ledger::{Ledger, LedgerEntry};
 use origin::{create_commits, look, Held, Staged};
 use qualification::qualify;
 use trust_ledger::TrustLedger;
@@ -34,62 +33,36 @@ fn io(reason: impl ToString) -> Refusal {
     refusal("toolchain.io", reason)
 }
 
-const STRAY_HEAD: &str = "remove head.json from the origin: this signer's ledger is empty and the file there does not verify under this key";
 const REPAIR: &str =
-    "republish the last signer ledger head with --repair-head ORIGIN PRIVATE_KEY_DER";
-const LEDGER_FORK: &str = "restore the signer ledger that signed the origin's head, or retire this key and start a new stream: the origin serves a head this key signed that disagrees with the ledger's row at its sequence";
-const LEDGER_BEHIND: &str = "restore a signer ledger that contains the origin head's sequence, or retire this key and start a new stream: the origin serves a head this key signed that the ledger does not hold";
+    "republish the last signer ledger release with --repair-head ORIGIN ROOT TARGETS_KEY TIMESTAMP_KEY";
 
-const HEAD_UNREAD: &str = "the origin's head.json was not read whole and stable, so what this key signed there is not known: nothing is advised and nothing was written";
-
-/// What is at the head's name, read once: nothing, or a regular file within the head's size
-/// that was read whole and stable. Anything else is neither, since this key may have signed
-/// what was there: one refusal, whatever stopped the read.
-fn served(origin: &File) -> Result<Option<Vec<u8>>> {
-    let path = Path::new(HEAD_FILE);
-    if matches!(look(origin, path), Ok(Held::Nothing)) {
-        return Ok(None);
-    }
-    let read = read_at(origin, path, HEAD_LIMIT, "head", "toolchain.io");
-    read.map(Some)
-        .map_err(|_| refusal("toolchain.io", HEAD_UNREAD))
-}
-
-/// Whether the origin's bytes are the ledger's last row. A head this key signed at a
-/// sequence the ledger does not hold (past its last row, or over an empty ledger), or with
-/// another message than the row at its sequence, is refused: nothing moves a stream back or
-/// signs a sequence twice, and nothing adopts the origin's head.
-fn agrees(served: &[u8], key: &[u8; 32], ledger: &Ledger) -> Result<bool> {
-    let Ok(head) = verify_head(served, key) else {
-        return Ok(false);
-    };
-    let row = ledger.heads.get((head.sequence as usize).wrapping_sub(1));
-    if row.map(signed_message) != Some(signed_message(&head)) {
-        let reason = row.map_or(LEDGER_BEHIND, |_| LEDGER_FORK);
-        return Err(refusal("toolchain.ledger-behind", reason));
-    }
-    Ok(ledger.last() == Some(&head))
+fn served_targets(origin: &File) -> Result<Option<Vec<u8>>> {
+    let trust_path = Path::new(trust_publish::TRUST_SUBDIR).join(trust_publish::TARGETS_FILE);
+    read_confined_optional(
+        origin,
+        &trust_path,
+        TARGETS_LIMIT as u64,
+        "toolchain.trust-refused",
+    )
 }
 
 fn precondition(origin: &File, expected: &str, signer: &Signer, backup: &Backup) -> Result<()> {
-    // Whatever is at the name and is no head of this key differs from the ledger: repair it,
-    // or with no row to repair from, remove it.
-    let current = served(origin)?;
-    let (held, last) = (
-        |bytes| agrees(bytes, &signer.trusted, &signer.ledger),
-        signer.ledger.last(),
-    );
-    let matches = current.as_deref().map_or(Ok(last.is_none()), held)?;
+    let current = served_targets(origin)?;
     backup.confirm(signer)?;
+    let last = signer.ledger.last();
+    let matches = match (current.as_deref(), last) {
+        (None, None) => true,
+        (Some(bytes), Some(entry)) => digest(bytes) == entry.targets_sha256,
+        _ => false,
+    };
     if !matches {
-        let fix = if last.is_some() { REPAIR } else { STRAY_HEAD };
-        return Err(refusal("toolchain.head-ledger-mismatch", fix));
+        return Err(refusal("toolchain.head-ledger-mismatch", REPAIR));
     }
     let tag = current.as_deref().map_or_else(|| "absent".into(), digest);
     if tag != expected {
         return Err(refusal(
             "toolchain.head-conflict",
-            "read the current head and retry the conditional publish",
+            "read the current trust/targets.txt digest and retry the conditional publish",
         ));
     }
     Ok(())
@@ -103,15 +76,13 @@ struct Objects<'a> {
     archives: Vec<Pending<'a>>,
 }
 
-/// Verified bytes staged for a name the origin lacks or holds with something else: the name,
-/// the stage, its size, and what this run saw there: bytes it read, or an object it did not.
+/// Verified bytes staged for a name the origin lacks or holds with something else.
 struct Pending<'a>(PathBuf, Staged<'a>, usize, Option<&'static str>);
 
 impl<'a> Pending<'a> {
     fn new(origin: &'a File, held: &File, path: PathBuf, bytes: &[u8]) -> Result<Option<Self>> {
         let size = bytes.len();
         let read = || read_at(held, &path, size as u64, "immutable", "toolchain.io");
-        // Other bytes are known from a size or a comparison; nothing else is said of bytes.
         let seen = match look(held, &path)? {
             Held::Nothing => None,
             Held::File(held) if held != size as u64 => Some("other bytes"),
@@ -126,8 +97,6 @@ impl<'a> Pending<'a> {
         Ok(Some(Self(path, staged, size, seen)))
     }
 
-    /// The operator is told of each object this run saw holding something else. One planted
-    /// between that look and the rename is replaced without a line.
     fn install(self, directory: &File, shown: &str) -> Result<()> {
         let Self(path, staged, size, seen) = self;
         observe("write", "immutable", size);
@@ -139,8 +108,6 @@ impl<'a> Pending<'a> {
     }
 }
 
-/// Verifies each archive against the authenticated record, size first, from the pack when
-/// one is given and from the origin otherwise. Nothing under a published name changes here.
 fn prepare<'a>(
     origin: &'a File,
     pack: Option<&File>,
@@ -165,7 +132,6 @@ fn prepare<'a>(
 }
 
 impl Objects<'_> {
-    /// A missing or changed object is replaced by its verified bytes.
     fn install(self) -> Result<()> {
         let commits = create_commits(self.origin)?;
         let record = Pending::new(self.origin, &commits, self.path, self.record)?;
@@ -180,20 +146,8 @@ impl Objects<'_> {
     }
 }
 
-/// The last ledger row is durable. A signed head is written under the origin only against
-/// one, and only the ledger's append and the signer's settling make one.
+/// The last ledger row is durable.
 struct Durable;
-
-fn expose(origin: &File, head: &[u8], _row: Durable) -> Result<()> {
-    observe("write", "head", head.len());
-    let path = Path::new(HEAD_FILE);
-    let odd = matches!(look(origin, path)?, Held::Other);
-    Staged::new(origin, head)?.replace(path)?;
-    if odd {
-        println!("Replaced {HEAD_FILE}: the origin held something else");
-    }
-    Ok(())
-}
 
 fn sync(path: &Path) -> Result<()> {
     observe("sync", &path.to_string_lossy(), 1);
@@ -217,11 +171,13 @@ impl Signer {
         self.records.join(format!("{hash}.json"))
     }
 
-    /// The record a ledger row signed, from the signer's own copy.
-    fn record(&self, row: &ReleaseHead) -> Result<Vec<u8>> {
+    fn record(&self, row: &LedgerEntry) -> Result<Vec<u8>> {
         let path = self.record_path(&row.record_sha256);
         let lost = || {
-            format!("restore {} from the backup kept with the signer ledger, or publish the commit's pack again", path.display())
+            format!(
+                "restore {} from the backup kept with the signer ledger, or publish the commit's pack again",
+                path.display()
+            )
         };
         read(&path, RECORD_LIMIT, "signer record", "toolchain.io")
             .ok()
@@ -229,7 +185,6 @@ impl Signer {
             .ok_or_else(|| refusal("toolchain.signer-record", lost()))
     }
 
-    /// A copy found equal is synced like a new one: a stopped attempt may have left it.
     fn keep(&self, hash: &str, record: &[u8]) -> Result<()> {
         let path = self.record_path(hash);
         if !fs::read(&path).is_ok_and(|kept| kept == record) {
@@ -241,8 +196,6 @@ impl Signer {
         self.settle(&path).map(|_| ())
     }
 
-    /// Syncs a signer file and the names it is reached by: a stopped publisher may have
-    /// left any of them visible and not durable.
     fn settle(&self, file: &Path) -> Result<Durable> {
         let home = self.path.parent().expect("the ledger has a directory");
         [file, &self.records, home].into_iter().try_for_each(sync)?;
@@ -250,7 +203,6 @@ impl Signer {
     }
 }
 
-/// Resolves the origin, the signer's directory and the others, refusing any that overlap.
 fn places(origin: &Path, key: &Path, others: &[Option<&Path>]) -> Result<(PathBuf, Places)> {
     let key = fs::canonicalize(key).map_err(io)?;
     let key_dir = key
@@ -262,7 +214,6 @@ fn places(origin: &Path, key: &Path, others: &[Option<&Path>]) -> Result<(PathBu
     Ok((key, places))
 }
 
-/// Locks the signer's directory, then the origin, through the paths that were checked.
 fn open_signer(places: &Places, key: &Path) -> Result<(Signer, File)> {
     let root = directory(CWD, places.path(0))?;
     let signer = load_signer(places.path(1), key)?;
@@ -284,21 +235,14 @@ fn load_signer(key_dir: &Path, key: &Path) -> Result<Signer> {
     trust_name.push(".trust");
     let ledger_path = key_dir.join(name);
     let trust_path = key_dir.join(&trust_name);
-    let trusted = trusted_key()?;
-    let key_bytes = read(key, 4096, "signing key", "toolchain.key-unavailable")?;
-    let key = Ed25519KeyPair::from_pkcs8_maybe_unchecked(&key_bytes).map_err(|_| {
+    let key = load_ed25519_key(key)?;
+    let trusted: [u8; 32] = key.public_key().as_ref().try_into().map_err(|_| {
         refusal(
             "toolchain.key-unavailable",
-            "use an Ed25519 PKCS#8 private key",
+            "Ed25519 public key must be 32 bytes",
         )
     })?;
-    if key.public_key().as_ref() != trusted {
-        return Err(refusal(
-            "toolchain.key-mismatch",
-            "use the private key that matches the pinned public key",
-        ));
-    }
-    let ledger = Ledger::load(&ledger_path, &trusted)?;
+    let ledger = Ledger::load(&ledger_path)?;
     let trust_ledger = TrustLedger::load(&signer_lock, Path::new(&trust_name), &trusted)?;
     Ok(Signer {
         directory: signer_lock,
@@ -312,42 +256,39 @@ fn load_signer(key_dir: &Path, key: &Path) -> Result<Signer> {
     })
 }
 
-struct TrustBridgeArgs<'a> {
+struct TrustSignArgs<'a> {
     root_path: &'a Path,
     targets_key_path: &'a Path,
     timestamp_key_path: &'a Path,
 }
 
-fn prepare_trust_bridge(
+fn prepare_trust(
     origin_lock: &File,
-    head: &ReleaseHead,
+    target: &ReleaseTarget,
     record_len: u64,
     now: u64,
-    bridge: &TrustBridgeArgs<'_>,
+    args: &TrustSignArgs<'_>,
     signer_floor: Option<&trust_publish::OriginCheckpoint>,
     allow_behind_signer: bool,
-) -> Result<trust_publish::PreparedOriginTrust> {
+) -> Result<(trust_publish::PreparedOriginTrust, u64, String, String)> {
     let root_bytes = read(
-        bridge.root_path,
+        args.root_path,
         exact_trust::ROOT_LIMIT as u64,
         "trust root",
         "toolchain.trust-refused",
     )?;
-    // Recover the persisted timestamp time floor BEFORE root verification so a
-    // backward wall-clock jump after bridging an older legacy head with a newly
-    // issued root cannot reject the root before reading the persisted floor.
     let (_, _parsed_root) = exact_trust::parse_root(&root_bytes).map_err(|e| {
         refusal(
             "toolchain.trust-refused",
             format!("trust root invalid: {e}"),
         )
     })?;
-    let bridge_now = now.max(head.signed_at);
+    let effective_input_now = now.max(target.issued_at);
     let floor = trust_publish::origin_floor_state_with_signer(
         origin_lock,
         &root_bytes,
-        head.sequence,
-        bridge_now,
+        target.sequence,
+        effective_input_now,
         signer_floor,
         allow_behind_signer,
     )?;
@@ -363,11 +304,11 @@ fn prepare_trust_bridge(
             format!("trust root invalid: {e}"),
         )
     })?;
-    let targets_key = load_ed25519_key(bridge.targets_key_path)?;
-    let timestamp_key = load_ed25519_key(bridge.timestamp_key_path)?;
+    let targets_key = load_ed25519_key(args.targets_key_path)?;
+    let timestamp_key = load_ed25519_key(args.timestamp_key_path)?;
     let (targets_bytes, timestamp_bytes) = trust_publish::sign_targets_and_timestamp_with_options(
         &root_bytes,
-        head,
+        target,
         record_len,
         None,
         floor.next_timestamp_seq,
@@ -376,6 +317,7 @@ fn prepare_trust_bridge(
         &[&timestamp_key],
         allow_behind_signer,
     )?;
+    let targets_sha256 = digest(&targets_bytes);
     let checkpoint_bytes = trust_publish::sign_origin_checkpoint_with_options(
         &root_bytes,
         &targets_bytes,
@@ -385,7 +327,7 @@ fn prepare_trust_bridge(
         &[&targets_key],
         allow_behind_signer,
     )?;
-    trust_publish::PreparedOriginTrust::prepare_with_signer(
+    let prepared = trust_publish::PreparedOriginTrust::prepare_with_signer(
         origin_lock,
         root_meta.version,
         root_bytes,
@@ -394,20 +336,26 @@ fn prepare_trust_bridge(
         &checkpoint_bytes,
         signer_floor,
         allow_behind_signer,
-    )
+    )?;
+    Ok((
+        prepared,
+        root_meta.version,
+        root_meta.channel,
+        targets_sha256,
+    ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn publish(
     pack: Option<&Path>,
     qualifications: &Path,
     origin: &Path,
     commit: &str,
     expected: &str,
-    key: &Path,
-    bridge: Option<&TrustBridgeArgs<'_>>,
-) -> Result<ReleaseHead> {
+    args: &TrustSignArgs<'_>,
+) -> Result<LedgerEntry> {
     let path = commit_path(commit)?;
-    let (key, places) = places(origin, key, &[Some(qualifications), pack])?;
+    let (key, places) = places(origin, args.targets_key_path, &[Some(qualifications), pack])?;
     let qualified = qualify(places.path(2), &path, commit)?;
     let (mut signer, lock) = open_signer(&places, &key)?;
     let backup = Backup::configured(&signer)?;
@@ -439,7 +387,7 @@ fn publish(
             format!("{commit}: supply the pack whose commit record the hourly qualification names"),
         ));
     }
-    let parsed = CommitRecord::parse(&record, commit, last.map(|head| head.target.as_str()))?;
+    let parsed = CommitRecord::parse(&record, commit, last.map(|entry| entry.target.as_str()))?;
     if parsed.tree() != Some(qualified.tree.as_str()) {
         return Err(refusal(
             "toolchain.qualification-revision",
@@ -447,137 +395,105 @@ fn publish(
         ));
     }
     let objects = prepare(&lock, pack.as_ref(), &record, &parsed)?;
-    // Refuse plain publication once an origin or signer has adopted dual-published
-    // trust metadata so head.json can never silently split ahead of trust/.
     let origin_has_trust = trust_publish::origin_has_trust_metadata(&lock)?;
-    if bridge.is_none() && (origin_has_trust || signer.trust_ledger.floor().is_some()) {
-        return Err(refusal(
-            "toolchain.trust-refused",
-            "origin or signer already publishes trust metadata; pass --trust-bridge ROOT TARGETS_KEY TIMESTAMP_KEY",
-        ));
-    }
-    if bridge.is_some() && origin_has_trust && signer.trust_ledger.floor().is_none() {
+    if origin_has_trust && signer.trust_ledger.floor().is_none() {
         return Err(refusal(
             "toolchain.ledger-behind",
             "restore the signer trust floor from its trusted backup; origin already holds trust metadata",
         ));
     }
-    // A clock that once ran ahead does not lock the signer out: time repeats, never goes back.
-    // Incorporate any authenticated origin/root trust time floor before signing `head` so
-    // backward-clock recovery after exposing a successor root issues non-expired targets.
     let now = unix_time()?;
-    let mut signed_at = last.map_or(now, |last| now.max(last.signed_at));
+    let mut issued_at = last.map_or(now, |last| now.max(last.issued_at));
     if let Some(sf) = signer.trust_ledger.floor() {
-        signed_at = signed_at.max(sf.time_floor);
+        issued_at = issued_at.max(sf.time_floor);
     }
-    if let Some(b) = bridge {
-        let root_bytes = read(
-            b.root_path,
-            exact_trust::ROOT_LIMIT as u64,
-            "trust root",
-            "toolchain.trust-refused",
-        )?;
-        let floor = trust_publish::origin_floor_state_with_signer(
-            &lock,
-            &root_bytes,
-            sequence,
-            signed_at,
-            signer.trust_ledger.floor(),
-            false,
-        )?;
-        signed_at = signed_at.max(floor.effective_now);
-    }
-    if signed_at > now {
-        eprintln!("Warning: the signer's clock reads {now}, earlier than the persisted floor {signed_at}; signing {signed_at}");
-    }
-    let mut head = ReleaseHead {
+    let root_bytes = read(
+        args.root_path,
+        exact_trust::ROOT_LIMIT as u64,
+        "trust root",
+        "toolchain.trust-refused",
+    )?;
+    let floor = trust_publish::origin_floor_state_with_signer(
+        &lock,
+        &root_bytes,
         sequence,
-        signed_at,
+        issued_at,
+        signer.trust_ledger.floor(),
+        false,
+    )?;
+    issued_at = issued_at.max(floor.effective_now);
+    if issued_at > now {
+        eprintln!(
+            "Warning: the signer's clock reads {now}, earlier than the persisted floor {issued_at}; signing {issued_at}"
+        );
+    }
+    let target = ReleaseTarget {
+        sequence,
+        issued_at,
         target: parsed.target().into(),
         commit: commit.into(),
         record_sha256: record_hash,
         core_sha256: parsed.core_hash().into(),
-        signature: String::new(),
     };
-    head.signature = signature_hex(signer.key.sign(signed_message(&head).as_bytes()).as_ref());
-    let bytes = serde_json::to_vec(&head).map_err(io)?;
-    verify_head(&bytes, &signer.trusted)?;
-    if bytes.len() as u64 > HEAD_LIMIT {
-        return Err(refusal(
-            "toolchain.head-invalid",
-            "keep the signed head within 512 bytes",
-        ));
-    }
-    // Prepare and self-verify dual-published trust metadata BEFORE mutating the
-    // ledger or exposing head.json, while holding both signer and origin locks.
-    let prepared_trust = bridge
-        .map(|b| {
-            prepare_trust_bridge(
-                &lock,
-                &head,
-                record.len() as u64,
-                signed_at,
-                b,
-                signer.trust_ledger.floor(),
-                false,
-            )
-        })
-        .transpose()?;
-    signer.keep(&head.record_sha256, &record)?;
+    let (prepared_trust, root_version, channel, targets_sha256) = prepare_trust(
+        &lock,
+        &target,
+        record.len() as u64,
+        issued_at,
+        args,
+        signer.trust_ledger.floor(),
+        false,
+    )?;
+    let entry = LedgerEntry {
+        sequence: target.sequence,
+        root_version,
+        channel,
+        issued_at: target.issued_at,
+        target: target.target,
+        commit: target.commit,
+        record_sha256: target.record_sha256,
+        core_sha256: target.core_sha256,
+        targets_sha256,
+    };
+    signer.keep(&entry.record_sha256, &record)?;
     objects.install()?;
     places.confirm()?;
-    // No signed head exists outside the signer's directory before its ledger row is durable.
-    let durable = signer
+    let _durable = signer
         .ledger
-        .append(&signer.path, &signer.directory, &bytes)?;
-    if let Some(trust) = prepared_trust {
-        // Persist the signer-local monotonic trust floor BEFORE running backup and
-        // exposing new trust metadata on the origin so backups always include `<key>.trust`.
-        signer.trust_ledger.commit(
-            &signer.trust_path,
-            &signer.directory,
-            &signer.key,
-            &signer.trusted,
-            trust.checkpoint(),
-        )?;
-        backup.run(&signer)?;
-        trust.install(&lock)?;
-    } else {
-        backup.run(&signer)?;
-    }
-    expose(&lock, &bytes, durable)?;
-    Ok(head)
+        .append(&signer.path, &signer.directory, &entry)?;
+    signer.trust_ledger.commit(
+        &signer.trust_path,
+        &signer.directory,
+        &signer.key,
+        &signer.trusted,
+        prepared_trust.checkpoint(),
+    )?;
+    backup.run(&signer)?;
+    prepared_trust.install(&lock)?;
+    Ok(entry)
 }
 
-/// Restores the last ledger row's head (and optional dual-published trust metadata)
+/// Restores the last ledger row's TUF `targets` and optional `timestamp` metadata
 /// after authenticating the objects it names, under both signer and origin locks.
-fn repair(
-    origin: &Path,
-    key: &Path,
-    pack: Option<&Path>,
-    bridge: Option<&TrustBridgeArgs<'_>>,
-) -> Result<ReleaseHead> {
-    let (key, places) = places(origin, key, &[pack])?;
+fn repair(origin: &Path, args: &TrustSignArgs<'_>, pack: Option<&Path>) -> Result<LedgerEntry> {
+    let (key, places) = places(origin, args.targets_key_path, &[pack])?;
     let (mut signer, lock) = open_signer(&places, &key)?;
-    let last = signer.ledger.last();
-    if let Some(bytes) = served(&lock)? {
-        agrees(&bytes, &signer.trusted, &signer.ledger)?;
-    }
-    let mut head = last
+    let mut entry = signer
+        .ledger
+        .last()
         .ok_or_else(|| {
             refusal(
                 "toolchain.ledger-empty",
-                "publish a trusted pack before repairing the head",
+                "publish a trusted pack before repairing the origin",
             )
         })?
         .clone();
     let backup = Backup::configured(&signer)?;
     backup.confirm(&signer)?;
-    let record = signer.record(&head)?;
-    // The row may be one whose rename a stopped publisher never made durable.
-    let durable = signer.settle(&signer.path)?;
+    let record = signer.record(&entry)?;
+    let _durable = signer.settle(&signer.path)?;
     let pack = pack.map(|_| directory(CWD, places.path(2))).transpose()?;
-    let parsed = CommitRecord::parse(&record, &head.commit, Some(&head.target))?;
+    let parsed = CommitRecord::parse(&record, &entry.commit, Some(&entry.target))?;
     let now = unix_time()?;
     let origin_has_trust = trust_publish::origin_has_trust_metadata(&lock)?;
     if origin_has_trust && signer.trust_ledger.floor().is_none() {
@@ -586,122 +502,104 @@ fn repair(
             "restore the signer trust floor from its trusted backup; origin already holds trust metadata",
         ));
     }
-    if bridge.is_none() {
-        trust_publish::require_origin_trust_matches_head_with_signer(
-            &lock,
-            &head,
-            signer.trust_ledger.floor(),
-        )?;
-    }
-    let mut append_head = false;
-    let prepared_trust = match bridge {
-        Some(b) => match prepare_trust_bridge(
-            &lock,
-            &head,
-            record.len() as u64,
-            now,
-            b,
-            signer.trust_ledger.floor(),
-            true,
-        ) {
-            Ok(trust) => Some(trust),
-            Err(err) if err.code == "toolchain.immutable-conflict" => {
-                let root_bytes = read(
-                    b.root_path,
-                    exact_trust::ROOT_LIMIT as u64,
-                    "trust root",
+    let mut append_entry = false;
+    let target = entry.as_release_target();
+    let prepared_trust = match prepare_trust(
+        &lock,
+        &target,
+        record.len() as u64,
+        now,
+        args,
+        signer.trust_ledger.floor(),
+        true,
+    ) {
+        Ok((trust, root_version, channel, targets_sha256)) => {
+            entry.root_version = root_version;
+            entry.channel = channel;
+            entry.targets_sha256 = targets_sha256;
+            trust
+        }
+        Err(err) if err.code == "toolchain.immutable-conflict" => {
+            let root_bytes = read(
+                args.root_path,
+                exact_trust::ROOT_LIMIT as u64,
+                "trust root",
+                "toolchain.trust-refused",
+            )?;
+            let (_, root_meta) = exact_trust::parse_root(&root_bytes).map_err(|e| {
+                refusal(
                     "toolchain.trust-refused",
-                )?;
-                let (_, root_meta) = exact_trust::parse_root(&root_bytes).map_err(|e| {
-                    refusal(
-                        "toolchain.trust-refused",
-                        format!("trust root invalid: {e}"),
-                    )
-                })?;
-                let rotated_past_floor = signer
-                    .trust_ledger
-                    .floor()
-                    .is_some_and(|sf| root_meta.version > sf.root_version);
-                if !rotated_past_floor {
-                    return Err(err);
-                }
-                // A targets-key or validity-policy rotation across roots prevents
-                // re-signing the committed sequence under the new root without
-                // same-sequence equivocation; supersede cleanly at sequence + 1.
-                let next_seq = signer.ledger.next_sequence()?;
-                let floor = trust_publish::origin_floor_state_with_signer(
-                    &lock,
-                    &root_bytes,
-                    next_seq,
-                    now.max(head.signed_at),
-                    signer.trust_ledger.floor(),
-                    true,
-                )?;
-                let signed_at = now.max(head.signed_at).max(floor.effective_now);
-                let mut next_head = ReleaseHead {
-                    sequence: next_seq,
-                    signed_at,
-                    target: head.target.clone(),
-                    commit: head.commit.clone(),
-                    record_sha256: head.record_sha256.clone(),
-                    core_sha256: head.core_sha256.clone(),
-                    signature: String::new(),
-                };
-                next_head.signature = signature_hex(
-                    signer
-                        .key
-                        .sign(signed_message(&next_head).as_bytes())
-                        .as_ref(),
-                );
-                let next_bytes = serde_json::to_vec(&next_head).map_err(io)?;
-                verify_head(&next_bytes, &signer.trusted)?;
-                if next_bytes.len() as u64 > HEAD_LIMIT {
-                    return Err(refusal(
-                        "toolchain.head-invalid",
-                        "keep the signed head within 512 bytes",
-                    ));
-                }
-                let trust = prepare_trust_bridge(
-                    &lock,
-                    &next_head,
-                    record.len() as u64,
-                    signed_at,
-                    b,
-                    signer.trust_ledger.floor(),
-                    true,
-                )?;
-                head = next_head;
-                append_head = true;
-                Some(trust)
+                    format!("trust root invalid: {e}"),
+                )
+            })?;
+            let rotated_past_floor = signer
+                .trust_ledger
+                .floor()
+                .is_some_and(|sf| root_meta.version > sf.root_version);
+            if !rotated_past_floor {
+                return Err(err);
             }
-            Err(err) => return Err(err),
-        },
-        None => None,
+            let next_seq = signer.ledger.next_sequence()?;
+            let floor = trust_publish::origin_floor_state_with_signer(
+                &lock,
+                &root_bytes,
+                next_seq,
+                now.max(entry.issued_at),
+                signer.trust_ledger.floor(),
+                true,
+            )?;
+            let issued_at = now.max(entry.issued_at).max(floor.effective_now);
+            let next_target = ReleaseTarget {
+                sequence: next_seq,
+                issued_at,
+                target: entry.target.clone(),
+                commit: entry.commit.clone(),
+                record_sha256: entry.record_sha256.clone(),
+                core_sha256: entry.core_sha256.clone(),
+            };
+            let (trust, root_version, channel, targets_sha256) = prepare_trust(
+                &lock,
+                &next_target,
+                record.len() as u64,
+                issued_at,
+                args,
+                signer.trust_ledger.floor(),
+                true,
+            )?;
+            entry = LedgerEntry {
+                sequence: next_target.sequence,
+                root_version,
+                channel,
+                issued_at: next_target.issued_at,
+                target: next_target.target,
+                commit: next_target.commit,
+                record_sha256: next_target.record_sha256,
+                core_sha256: next_target.core_sha256,
+                targets_sha256,
+            };
+            append_entry = true;
+            trust
+        }
+        Err(err) => return Err(err),
     };
     prepare(&lock, pack.as_ref(), &record, &parsed)?.install()?;
     hold("head");
     places.confirm()?;
-    let bytes = serde_json::to_vec(&head).map_err(io)?;
-    let durable = if append_head {
+    if append_entry {
         signer
             .ledger
-            .append(&signer.path, &signer.directory, &bytes)?
-    } else {
-        durable
-    };
-    if let Some(trust) = prepared_trust {
-        signer.trust_ledger.commit(
-            &signer.trust_path,
-            &signer.directory,
-            &signer.key,
-            &signer.trusted,
-            trust.checkpoint(),
-        )?;
-        backup.run(&signer)?;
-        trust.install(&lock)?;
+            .append(&signer.path, &signer.directory, &entry)?;
     }
-    expose(&lock, &bytes, durable)?;
-    Ok(head)
+    signer.trust_ledger.commit(
+        &signer.trust_path,
+        &signer.directory,
+        &signer.key,
+        &signer.trusted,
+        prepared_trust.checkpoint(),
+    )?;
+    backup.run(&signer)?;
+    prepared_trust.install(&lock)?;
+    Ok(entry)
 }
 
 fn load_ed25519_key(path: &Path) -> Result<Ed25519KeyPair> {
@@ -742,9 +640,6 @@ fn parse_freshness(raw: &str) -> Result<FreshnessPolicy> {
     ))
 }
 
-/// Normalizes `.` components against the current working directory without
-/// following symlinks, unconditionally rejecting `..` and prefix segments so
-/// lexical normalization can never diverge from confined `O_NOFOLLOW` opens.
 fn normalized_target_path(path: &Path) -> Result<PathBuf> {
     if path.components().any(|c| {
         matches!(
@@ -793,7 +688,7 @@ fn trust_init(
     if is_trust_subdir_name(&normalized) {
         return Err(refusal(
             "toolchain.trust-refused",
-            "initialize root v1 in a separate staging directory (not an origin 'trust' directory) and adopt it on the origin via --trust-bridge",
+            "initialize root v1 in a separate staging directory (not an origin 'trust' directory) and adopt it on the origin via publish",
         ));
     }
     let root_key = load_ed25519_key(root_key_path)?;
@@ -873,11 +768,6 @@ fn trust_rotate_root(
         .version
         .checked_add(1)
         .ok_or_else(|| refusal("toolchain.trust-refused", "root version overflow"))?;
-    // When rotating directly inside a live `<origin>/trust` directory (including
-    // `.`, `trust/.`, or case-folded names on case-insensitive volumes), lock the
-    // parent origin first (matching publish/repair lock order) and require an
-    // authenticated `head.json` matching live `trust/targets.txt` before
-    // exposing the new root.
     let normalized_trust = normalized_target_path(trust_dir)?;
     let (origin_lock, dir_fd) = if is_trust_subdir_name(&normalized_trust) {
         let parent = normalized_trust
@@ -892,14 +782,11 @@ fn trust_rotate_root(
         })?;
         let origin_fd = trust_publish::open_existing_directory_confined(parent)?;
         origin_fd.lock().map_err(io)?;
-        // Open the live trust leaf strictly relative to the locked parent fd
-        // with `O_DIRECTORY | O_NOFOLLOW` and zero `mkdirat` so rotation never
-        // diverges from the guarded origin and never creates `<origin>/Trust`.
         let dir_fd = directory(&origin_fd, Path::new(leaf)).map_err(|_| {
             refusal(
                 "toolchain.trust-refused",
                 format!(
-                    "cannot expose root.{next_version}.txt: live origin trust directory is missing; run --repair-head --trust-bridge first"
+                    "cannot expose root.{next_version}.txt: live origin trust directory is missing; run --repair-head first"
                 ),
             )
         })?;
@@ -909,60 +796,32 @@ fn trust_rotate_root(
     };
     dir_fd.lock().map_err(io)?;
     let mut require_migrated = false;
-    if let Some(origin_fd) = origin_lock.as_ref() {
+    if origin_lock.is_some() {
         require_migrated = true;
-        let head_bytes = served(origin_fd)?;
-        let targets_bytes = exact_toolchain::local::read_confined_optional(
+        let targets_bytes = read_confined_optional(
             &dir_fd,
             Path::new(trust_publish::TARGETS_FILE),
-            exact_trust::TARGETS_LIMIT as u64,
+            TARGETS_LIMIT as u64,
             "toolchain.trust-refused",
         )?;
         let targets_bytes = targets_bytes.ok_or_else(|| {
             refusal(
                 "toolchain.trust-refused",
                 format!(
-                    "cannot expose root.{next_version}.txt while origin is missing {}; run --repair-head --trust-bridge first",
+                    "cannot expose root.{next_version}.txt while origin is missing {}; run --repair-head first",
                     trust_publish::TARGETS_FILE
                 ),
             )
         })?;
-        let head_bytes = head_bytes.ok_or_else(|| {
-            refusal(
-                "toolchain.trust-refused",
-                format!(
-                    "cannot expose root.{next_version}.txt while origin {HEAD_FILE} is absent; run --repair-head first"
-                ),
-            )
-        })?;
-        let pinned_key = trusted_key()?;
-        let head = verify_head(&head_bytes, &pinned_key)?;
         if !trust_publish::verify_targets_against_root(&targets_bytes, &prev_meta) {
             return Err(refusal(
                 "toolchain.trust-refused",
                 format!(
-                    "cannot expose root.{next_version}.txt while {} does not verify under root v{}; run --repair-head --trust-bridge first",
+                    "cannot expose root.{next_version}.txt while {} does not verify under root v{}; run --repair-head first",
                     trust_publish::TARGETS_FILE, prev_meta.version
                 ),
             ));
         }
-        let (_, targets_meta) = exact_trust::parse_targets(&targets_bytes).map_err(|e| {
-            refusal(
-                "toolchain.trust-refused",
-                format!("origin {} invalid: {e}", trust_publish::TARGETS_FILE),
-            )
-        })?;
-        exact_toolchain::trust_bridge::verify_head_against_targets(&head, &targets_meta).map_err(
-            |_| {
-                refusal(
-                    "toolchain.trust-refused",
-                    format!(
-                        "cannot expose root.{next_version}.txt while origin {HEAD_FILE} does not match live {}; run --repair-head first",
-                        trust_publish::TARGETS_FILE
-                    ),
-                )
-            },
-        )?;
     }
     let effective_now = trust_publish::root_dir_time_floor_at(
         &dir_fd,
@@ -1079,7 +938,7 @@ fn run_args(args: &[String]) -> Result<String> {
                 .parent()
                 .ok_or_else(|| io("signing key needs a directory"))?;
             let signer = load_signer(home, &key)?;
-            let head = signer.ledger.last().ok_or_else(|| {
+            let entry = signer.ledger.last().ok_or_else(|| {
                 refusal(
                     "toolchain.ledger-empty",
                     "publish a trusted pack before retrying its backup",
@@ -1087,67 +946,26 @@ fn run_args(args: &[String]) -> Result<String> {
             })?;
             let backup = Backup::configured(&signer)?;
             backup.covered(&signer)?;
-            signer.record(head)?;
+            signer.record(entry)?;
             signer.settle(&signer.path)?;
             backup.run(&signer)?;
             Ok(format!(
                 "Backed up the signer ledger at sequence {}",
-                head.sequence
+                entry.sequence
             ))
         }
-        [flag, origin, key, pack @ ..]
-            if flag == "--repair-head"
-                && pack.len() <= 1
-                && !pack.first().is_some_and(|p| p == "--trust-bridge") =>
+        [flag, origin, root_path, targets_k, ts_k, pack @ ..]
+            if flag == "--repair-head" && pack.len() <= 1 =>
         {
-            repair(
-                origin.as_ref(),
-                key.as_ref(),
-                pack.first().map(Path::new),
-                None,
-            )
-            .map(published)
-        }
-        [flag, origin, key, bflag, root_path, targets_k, ts_k]
-            if flag == "--repair-head" && bflag == "--trust-bridge" =>
-        {
-            let bridge = TrustBridgeArgs {
+            let trust_args = TrustSignArgs {
                 root_path: root_path.as_ref(),
                 targets_key_path: targets_k.as_ref(),
                 timestamp_key_path: ts_k.as_ref(),
             };
-            repair(origin.as_ref(), key.as_ref(), None, Some(&bridge)).map(published)
+            repair(origin.as_ref(), &trust_args, pack.first().map(Path::new)).map(published)
         }
-        [flag, origin, key, pack, bflag, root_path, targets_k, ts_k]
-            if flag == "--repair-head" && bflag == "--trust-bridge" =>
-        {
-            let bridge = TrustBridgeArgs {
-                root_path: root_path.as_ref(),
-                targets_key_path: targets_k.as_ref(),
-                timestamp_key_path: ts_k.as_ref(),
-            };
-            repair(
-                origin.as_ref(),
-                key.as_ref(),
-                Some(Path::new(pack)),
-                Some(&bridge),
-            )
-            .map(published)
-        }
-        [pack, qualifications, origin, commit, expected, private] => publish(
-            (pack != "--withdraw").then(|| Path::new(pack)),
-            qualifications.as_ref(),
-            origin.as_ref(),
-            commit,
-            expected,
-            private.as_ref(),
-            None,
-        )
-        .map(published),
-        [pack, qualifications, origin, commit, expected, private, flag, root_path, targets_k, ts_k]
-            if flag == "--trust-bridge" =>
-        {
-            let bridge = TrustBridgeArgs {
+        [pack, qualifications, origin, commit, expected, root_path, targets_k, ts_k] => {
+            let trust_args = TrustSignArgs {
                 root_path: root_path.as_ref(),
                 targets_key_path: targets_k.as_ref(),
                 timestamp_key_path: ts_k.as_ref(),
@@ -1158,20 +976,22 @@ fn run_args(args: &[String]) -> Result<String> {
                 origin.as_ref(),
                 commit,
                 expected,
-                private.as_ref(),
-                Some(&bridge),
+                &trust_args,
             )
             .map(published)
         }
         _ => Err(refusal(
             "toolchain.usage",
-            "use PACK_OR_--withdraw QUALIFICATIONS ORIGIN COMMIT HEAD_SHA256_OR_ABSENT PRIVATE_KEY_DER [--trust-bridge ROOT TARGETS_KEY TIMESTAMP_KEY], --repair-head ORIGIN PRIVATE_KEY_DER [PACK] [--trust-bridge ROOT TARGETS_KEY TIMESTAMP_KEY], --backup PRIVATE_KEY_DER, --trust-init ..., or --trust-rotate-root ...",
+            "use PACK_OR_--withdraw QUALIFICATIONS ORIGIN COMMIT TARGETS_SHA256_OR_ABSENT ROOT TARGETS_KEY TIMESTAMP_KEY, --repair-head ORIGIN ROOT TARGETS_KEY TIMESTAMP_KEY [PACK], --backup TARGETS_KEY, --trust-init ..., or --trust-rotate-root ...",
         )),
     }
 }
 
-fn published(head: ReleaseHead) -> String {
-    format!("Published {} at sequence {}", head.commit, head.sequence)
+fn published(entry: LedgerEntry) -> String {
+    format!(
+        "Published {} at sequence {} (root v{})",
+        entry.commit, entry.sequence, entry.root_version
+    )
 }
 
 fn main() {

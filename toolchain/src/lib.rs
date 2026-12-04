@@ -7,7 +7,7 @@ pub mod http;
 pub mod local;
 mod parts;
 pub mod release;
-pub mod trust_bridge;
+pub mod trust;
 pub mod trust_publish;
 mod trust_publish_origin;
 mod update;

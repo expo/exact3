@@ -371,7 +371,7 @@ fn enforce_signer_floor(
     if !allow_behind_signer && (behind_targets || behind_ts || behind_time || lost_migration) {
         return Err(refuse(
             "toolchain.trust-refused",
-            "origin trust metadata is behind or inconsistent with signer floor; run --repair-head ... --trust-bridge to recover forward",
+            "origin trust metadata is behind or inconsistent with signer floor; run --repair-head to recover forward",
         ));
     }
     merge_targets_floor(targets_floor, sf.targets_seq, sf.targets_sha256)?;
@@ -1326,16 +1326,14 @@ pub fn origin_has_trust_metadata(origin_fd: &File) -> Result<bool> {
     Ok(!versions.is_empty() || has_targets || has_timestamp || has_artifacts)
 }
 
-/// Ensures an origin with existing `trust/` metadata is not left stale,
-/// partially rotated, or rolled back below `signer_floor` by a plain
-/// `--repair-head` without `--trust-bridge`. Pure legacy origins (no `trust/`
-/// metadata and no `signer_floor`) pass untouched.
-pub fn require_origin_trust_matches_head_with_signer(
+/// Ensures an origin's `trust/` metadata is complete, migrated, matches `target`,
+/// and does not regress below `signer_floor`.
+pub fn require_origin_trust_matches_target_with_signer(
     origin_fd: &File,
-    head: &crate::release::ReleaseHead,
+    target: &crate::release::ReleaseTarget,
     signer_floor: Option<&OriginCheckpoint>,
 ) -> Result<()> {
-    let fix = "origin trust metadata is incomplete or behind the ledger head; run --repair-head ORIGIN PRIVATE_KEY_DER [PACK] --trust-bridge ROOT TARGETS_KEY TIMESTAMP_KEY";
+    let fix = "origin trust metadata is incomplete or behind the ledger; run --repair-head ORIGIN ROOT TARGETS_KEY TIMESTAMP_KEY [PACK]";
     let trust_fd = match openat(
         origin_fd,
         TRUST_SUBDIR,
@@ -1343,12 +1341,7 @@ pub fn require_origin_trust_matches_head_with_signer(
         Mode::empty(),
     ) {
         Ok(fd) => File::from(fd),
-        Err(Errno::NOENT) => {
-            if signer_floor.is_some() {
-                return Err(refuse("toolchain.trust-refused", fix));
-            }
-            return Ok(());
-        }
+        Err(Errno::NOENT) => return Err(refuse("toolchain.trust-refused", fix)),
         Err(e) => {
             return Err(refuse(
                 "toolchain.origin-invalid",
@@ -1370,13 +1363,6 @@ pub fn require_origin_trust_matches_head_with_signer(
         TIMESTAMP_LIMIT as u64,
         "toolchain.trust-refused",
     )?;
-    let has_artifacts = trust_dir_has_artifacts(&trust_fd)?;
-    if versions.is_empty() && targets.is_none() && timestamp.is_none() && !has_artifacts {
-        if signer_floor.is_some() {
-            return Err(refuse("toolchain.trust-refused", fix));
-        }
-        return Ok(());
-    }
     let Some(&max_v) = versions.last() else {
         return Err(refuse("toolchain.trust-refused", fix));
     };
@@ -1460,16 +1446,25 @@ pub fn require_origin_trust_matches_head_with_signer(
             return Err(refuse("toolchain.trust-refused", fix));
         }
     }
-    crate::trust_bridge::verify_head_against_targets(head, &targets_meta)
-        .map_err(|_| refuse("toolchain.trust-refused", fix))?;
+    let record_hex = crate::release::signature_hex(&targets_meta.manifest_sha256);
+    let core_ok = targets_meta
+        .core_sha256
+        .is_some_and(|c| crate::release::signature_hex(&c) == target.core_sha256);
+    if targets_meta.sequence != target.sequence
+        || targets_meta.commit != target.commit
+        || targets_meta.target != target.target
+        || record_hex != target.record_sha256
+        || !core_ok
+    {
+        return Err(refuse("toolchain.trust-refused", fix));
+    }
     Ok(())
 }
 
-/// Ensures an origin with existing `trust/` metadata is not left stale or
-/// partially rotated by a plain `--repair-head` without `--trust-bridge`.
-pub fn require_origin_trust_matches_head(
+/// Ensures an origin's `trust/` metadata is complete, migrated, and matches `target`.
+pub fn require_origin_trust_matches_target(
     origin_fd: &File,
-    head: &crate::release::ReleaseHead,
+    target: &crate::release::ReleaseTarget,
 ) -> Result<()> {
-    require_origin_trust_matches_head_with_signer(origin_fd, head, None)
+    require_origin_trust_matches_target_with_signer(origin_fd, target, None)
 }

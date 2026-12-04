@@ -4,9 +4,13 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish = false
+[features]
+default = []
+dev-authority = []
+
 [dependencies]
 exact-toolchain-api = { path = "api" }
-exact-trust = { path = "../trust" }
+exact-trust = { path = "../trust", features = ["ring"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
@@ -17,6 +21,9 @@ flate2 = "1"
 tar = "0.4"
 ureq = { version = "=3.4.0", default-features = false, features = ["rustls", "platform-verifier"] }
 rustls-pemfile = "2"
+
+[dev-dependencies]
+exact-toolchain = { path = ".", features = ["dev-authority"] }
 [[bin]]
 name = "exact-bootstrap"
 path = "src/main.rs"

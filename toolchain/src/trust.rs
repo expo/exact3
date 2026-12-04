@@ -1,12 +1,11 @@
-//! LLP 1193 D1 bridge wiring `exact-trust` root rotation, atomic root-state
-//! persistence, timestamp freshness, and targets binding into `exact-toolchain`.
+//! TUF-only trust verification, pinned root bootstrap, atomic `.exact/trust-state.json`
+//! persistence, and root-first rotation enforcement for `exact-toolchain` (LLP 1210.007 D1).
 use crate::local::{directory, read_confined_optional};
-use crate::release::{staged_file, sync_after_replace, ReleaseHead};
+use crate::release::{staged_file, sync_after_replace};
 use crate::{io, refuse, Result};
 use exact_trust::{
-    verify_release, verify_root_chain, verify_root_self_signature, RingEd25519Verifier,
-    TargetsMetadata, TrustState, VerifiedOutcome, VerifierPolicy, MAX_ROOT_STEPS, ROOT_LIMIT,
-    TARGETS_LIMIT, TIMESTAMP_LIMIT,
+    verify_release, verify_root_chain, verify_root_self_signature, RingEd25519Verifier, TrustState,
+    VerifiedOutcome, VerifierPolicy, MAX_ROOT_STEPS, ROOT_LIMIT, TARGETS_LIMIT, TIMESTAMP_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -50,13 +49,33 @@ fn hex_decode_32(s: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-/// Explicit trust bootstrap / migration entry point: acquires the app directory
-/// advisory lock, validates an authenticated root envelope, atomically persists
-/// `.exact/trust-state.json`, and durably stamps `"toolchainTrustMigrated": true`
-/// into `app.json` (when present) before releasing the lock.
-pub fn bootstrap_trust(app_path: &Path, initial_root: &[u8], now: u64) -> Result<TrustState> {
-    let lock = File::open(app_path).map_err(io)?;
-    lock.lock().map_err(io)?;
+/// Returns the pinned TUF `root.1` envelope compiled into the build
+/// (`EXACT_TOOLCHAIN_ROOT_ENVELOPE`), or under opt-in `dev-authority` builds,
+/// read from `EXACT_TOOLCHAIN_DEV_ROOT_PATH`.
+pub fn pinned_root() -> Result<Vec<u8>> {
+    if let Some(embedded) = option_env!("EXACT_TOOLCHAIN_ROOT_ENVELOPE") {
+        if !embedded.is_empty() {
+            return Ok(embedded.as_bytes().to_vec());
+        }
+    }
+    #[cfg(feature = "dev-authority")]
+    {
+        if let Some(path) = std::env::var_os("EXACT_TOOLCHAIN_DEV_ROOT_PATH") {
+            return crate::release::read(
+                Path::new(&path),
+                ROOT_LIMIT as u64,
+                "trust root",
+                "toolchain.trust-unavailable",
+            );
+        }
+    }
+    Err(refuse(
+        "toolchain.trust-unavailable",
+        "use a build with a pinned TUF root envelope or bootstrap .exact/trust-state.json",
+    ))
+}
+
+fn initial_state_from_root(initial_root: &[u8], now: u64) -> Result<TrustState> {
     let meta = verify_root_self_signature(
         initial_root,
         Some(now),
@@ -94,35 +113,17 @@ pub fn bootstrap_trust(app_path: &Path, initial_root: &[u8], now: u64) -> Result
             format!("initial trust root failed verification: {e}"),
         )
     })?;
-    // Persist `.exact/trust-state.json` FIRST, then stamp `toolchainTrustMigrated` in `app.json`
-    // so any crash before stamping still boots with trust-state present, and any deletion of
-    // trust-state after stamping refuses legacy fallback.
+    Ok(state)
+}
+
+/// Explicit trust bootstrap entry point: acquires the app directory advisory lock,
+/// validates an authenticated TUF root envelope, and atomically persists
+/// `.exact/trust-state.json` before releasing the lock.
+pub fn bootstrap_trust(app_path: &Path, initial_root: &[u8], now: u64) -> Result<TrustState> {
+    let lock = File::open(app_path).map_err(io)?;
+    lock.lock().map_err(io)?;
+    let state = initial_state_from_root(initial_root, now)?;
     save_state(app_path, &state)?;
-    let app_json = app_path.join("app.json");
-    if let Some(raw) = read_confined_optional(
-        &lock,
-        Path::new("app.json"),
-        1024 * 1024,
-        "toolchain.app-invalid",
-    )? {
-        let metadata = fs::symlink_metadata(&app_json).map_err(io)?;
-        let mut config: serde_json::Value = serde_json::from_slice(&raw)
-            .map_err(|_| refuse("toolchain.app-invalid", "repair app.json: it is not JSON"))?;
-        let obj = config
-            .as_object_mut()
-            .ok_or_else(|| refuse("toolchain.app-invalid", "repair app.json: expected object"))?;
-        if obj.get("toolchainTrustMigrated").and_then(|v| v.as_bool()) != Some(true) {
-            obj.insert(
-                "toolchainTrustMigrated".into(),
-                serde_json::Value::Bool(true),
-            );
-            let mut next = serde_json::to_vec_pretty(&config).map_err(io)?;
-            next.push(b'\n');
-            let stage = staged_file(app_path, &next, metadata.permissions())?;
-            stage.persist(&app_json).map_err(io)?;
-            sync_after_replace(&lock, "app.json")?;
-        }
-    }
     Ok(state)
 }
 
@@ -155,10 +156,8 @@ pub fn load_state(app_dir: &File) -> Result<Option<TrustState>> {
         None => None,
     };
     let root_bytes = stored.root_text.into_bytes();
-    // Missing `timestamp_floor_keys` (whether from a pre-patch state file or
-    // epoch-history overflow) ALWAYS stays `None` (fail closed against resetting
-    // `timestamp_seq_floor` on future root rotations, since pre-upgrade epoch
-    // membership cannot be proven from only the current root).
+    // Missing `timestamp_floor_keys` ALWAYS stays `None` (fail closed against resetting
+    // `timestamp_seq_floor` on future root rotations).
     let timestamp_floor_keys = match stored.timestamp_floor_keys {
         Some(keys) => {
             if keys.len() > exact_trust::MAX_ROLE_KEYS * 4
@@ -227,9 +226,9 @@ pub fn save_state(app_path: &Path, state: &TrustState) -> Result<()> {
     sync_after_replace(&dir_fd, TRUST_STATE_REL)
 }
 
-/// Two-stage LLP 1193 D1 update verification with mandatory atomic root-state
-/// persistence BEFORE timestamp and targets verification (and on partial root
-/// chain failure) so revoked keys cannot survive a later metadata refusal.
+/// Two-stage TUF update verification with mandatory atomic root-state persistence
+/// BEFORE timestamp and targets verification (and on partial root chain failure)
+/// so revoked keys cannot survive a later metadata refusal.
 pub fn verify_and_persist_update(
     app_path: &Path,
     current: &TrustState,
@@ -282,68 +281,59 @@ pub fn verify_and_persist_update(
     Ok(outcome)
 }
 
-/// Verifies that the legacy bridge `ReleaseHead` matches the authenticated
-/// `TargetsMetadata` on every pinned field including `core_sha256`.
-pub fn verify_head_against_targets(head: &ReleaseHead, targets: &TargetsMetadata) -> Result<()> {
-    let record_hex = hex_encode(&targets.manifest_sha256);
-    let core_ok = targets
-        .core_sha256
-        .is_some_and(|c| hex_encode(&c) == head.core_sha256);
-    if targets.sequence != head.sequence
-        || targets.commit != head.commit
-        || targets.target != head.target
-        || record_hex != head.record_sha256
-        || !core_ok
-    {
-        return Err(refuse(
-            "toolchain.trust-head-mismatch",
-            "origin head.json disagrees with signed trust targets metadata",
-        ));
-    }
-    Ok(())
-}
-
-/// Verified trust artifacts held across archive download so the final activation
+/// Verified TUF trust artifacts held across archive download so the final activation
 /// lock can re-verify against the latest on-disk trust state before activating.
 pub(crate) struct PreparedTrustUpdate {
     pub(crate) timestamp: Option<Vec<u8>>,
     pub(crate) targets: Vec<u8>,
     pub(crate) outcome: VerifiedOutcome,
+    pub(crate) state_persisted: bool,
 }
 
-/// Stage 1+2 live verification under the initial app lock:
-/// 1. Refuses legacy fallback if `trust_migrated` is true and `.exact/trust-state.json`
-///    is missing (or if loading trust state hits any non-ENOENT error).
-/// 2. Fetches, verifies, and atomically persists any root rotations (`trust/root.<v>.txt`)
-///    BEFORE requesting `timestamp.txt` or `targets.txt`.
-/// 3. Fetches and verifies `timestamp.txt` + `targets.txt` against the persisted root
-///    and cross-checks against `ReleaseHead`, returning `PreparedTrustUpdate` without
-///    advancing `targets_seq_floor` until activation commits (or `check` persists).
-pub(crate) fn verify_origin_prepare(
+fn load_or_bootstrap_state(
     app_dir: &File,
+    now: u64,
+    has_saved_receipt: bool,
+) -> Result<(TrustState, bool)> {
+    match load_state(app_dir)? {
+        Some(state) => Ok((state, true)),
+        None if has_saved_receipt => Err(refuse(
+            "toolchain.trust-downgrade",
+            "app holds a saved toolchainRelease receipt but .exact/trust-state.json is missing; refusing trust reset",
+        )),
+        None => {
+            let root_bytes = pinned_root()?;
+            let state = initial_state_from_root(&root_bytes, now)?;
+            Ok((state, false))
+        }
+    }
+}
+
+/// Stage 1+2 live TUF verification without holding the app directory lock across
+/// origin network reads:
+/// 1. Loads `.exact/trust-state.json` (or bootstraps from `pinned_root()` for a
+///    fresh app without a saved `toolchainRelease` receipt).
+/// 2. Fetches root rotations (`trust/root.<v>.txt`), then acquires the app lock to
+///    verify and durably persist any rotated root (or authenticated prefix on fetch/chain
+///    error) BEFORE requesting `timestamp.txt` or `targets.txt`.
+/// 3. Fetches and verifies `timestamp.txt` (optional) + `targets.txt` (required) against
+///    the verified root, returning `PreparedTrustUpdate` without advancing
+///    `targets_seq_floor` until check or activation commits.
+pub(crate) fn verify_origin_prepare(
     app_path: &Path,
     origin: &crate::fetch::Origin<'_>,
-    head: &ReleaseHead,
     now: u64,
-    trust_migrated: bool,
-) -> Result<Option<PreparedTrustUpdate>> {
-    let state = match load_state(app_dir)? {
-        Some(s) => s,
-        None if trust_migrated => {
-            return Err(refuse(
-                "toolchain.trust-downgrade",
-                "app is trust-migrated but .exact/trust-state.json is missing; legacy fallback is forbidden",
-            ));
-        }
-        None => return Ok(None),
+    has_saved_receipt: bool,
+) -> Result<PreparedTrustUpdate> {
+    let (state, _persisted_initially) = {
+        let lock = File::open(app_path).map_err(io)?;
+        lock.lock().map_err(io)?;
+        load_or_bootstrap_state(&lock, now, has_saved_receipt)?
     };
 
-    // PHASE 1: Fetch, authenticate, and durably persist root rotations FIRST
-    // before requesting timestamp or targets metadata. If a later root fetch fails
-    // (e.g. root.2.txt succeeded and root.3.txt returned HTTP 500), verify and
-    // durably persist the authenticated prefix BEFORE returning the fetch error so
-    // revocations already downloaded cannot be lost.
-    let mut root_chain_owned: Vec<Vec<u8>> = Vec::new();
+    // PHASE 1: Fetch root rotations while unlocked, then verify and durably persist
+    // under the app lock BEFORE requesting timestamp or targets metadata.
+    let mut root_chain_owned: Vec<(u64, Vec<u8>)> = Vec::new();
     let mut root_fetch_err: Option<crate::Refusal> = None;
     for step in 1..=(MAX_ROOT_STEPS as u64) {
         let Some(ver) = state.root_version.checked_add(step) else {
@@ -351,7 +341,7 @@ pub(crate) fn verify_origin_prepare(
         };
         let name = format!("root.{ver}.txt");
         match origin.optional_trust(&name, ROOT_LIMIT as u64) {
-            Ok(Some(bytes)) => root_chain_owned.push(bytes),
+            Ok(Some(bytes)) => root_chain_owned.push((ver, bytes)),
             Ok(None) => break,
             Err(err) => {
                 root_fetch_err = Some(err);
@@ -359,43 +349,56 @@ pub(crate) fn verify_origin_prepare(
             }
         }
     }
-    let root_refs: Vec<&[u8]> = root_chain_owned.iter().map(Vec::as_slice).collect();
-    let verified_root = match verify_root_chain(
-        &state,
-        Some(now),
-        &root_refs,
-        &RingEd25519Verifier,
-        VerifierPolicy::default(),
-    ) {
-        Ok(vr) => {
-            if vr.rotated {
-                save_state(app_path, &vr.next_state)?;
+
+    let (verified_root, state_persisted) = {
+        let lock = File::open(app_path).map_err(io)?;
+        lock.lock().map_err(io)?;
+        let (latest_state, latest_persisted) =
+            load_or_bootstrap_state(&lock, now, has_saved_receipt)?;
+        let root_refs: Vec<&[u8]> = root_chain_owned
+            .iter()
+            .filter(|(ver, _)| *ver > latest_state.root_version)
+            .map(|(_, bytes)| bytes.as_slice())
+            .collect();
+        match verify_root_chain(
+            &latest_state,
+            Some(now),
+            &root_refs,
+            &RingEd25519Verifier,
+            VerifierPolicy::default(),
+        ) {
+            Ok(vr) => {
+                let mut persisted = latest_persisted;
+                if vr.rotated {
+                    save_state(app_path, &vr.next_state)?;
+                    persisted = true;
+                }
+                if let Some(err) = root_fetch_err {
+                    return Err(err);
+                }
+                (vr, persisted)
             }
-            if let Some(err) = root_fetch_err {
-                return Err(err);
+            Err(err) => {
+                if let Some(prefix_state) = err.rotated_root.as_deref() {
+                    save_state(app_path, prefix_state)?;
+                }
+                return Err(refuse(
+                    "toolchain.trust-refused",
+                    format!("root verification failed: {}", err.error),
+                ));
             }
-            vr
-        }
-        Err(err) => {
-            if let Some(prefix_state) = err.rotated_root.as_deref() {
-                save_state(app_path, prefix_state)?;
-            }
-            return Err(refuse(
-                "toolchain.trust-refused",
-                format!("root verification failed: {}", err.error),
-            ));
         }
     };
 
     // PHASE 2: Only after authenticated roots are durable on disk, fetch and verify
-    // timestamp and targets metadata.
+    // timestamp and targets metadata while unlocked.
     let timestamp = origin.optional_trust("timestamp.txt", TIMESTAMP_LIMIT as u64)?;
     let targets = origin
         .optional_trust("targets.txt", TARGETS_LIMIT as u64)?
         .ok_or_else(|| {
             refuse(
-                "toolchain.trust-downgrade",
-                "origin omitted trust/targets.txt for a trust-migrated app; legacy fallback is forbidden",
+                "toolchain.offline",
+                "origin is missing trust/targets.txt; publish TUF trust metadata",
             )
         })?;
     let outcome = verify_release(
@@ -412,13 +415,13 @@ pub(crate) fn verify_origin_prepare(
             format!("release trust verification failed: {e}"),
         )
     })?;
-    verify_head_against_targets(head, &outcome.targets)?;
 
-    Ok(Some(PreparedTrustUpdate {
+    Ok(PreparedTrustUpdate {
         timestamp,
         targets,
         outcome,
-    }))
+        state_persisted,
+    })
 }
 
 /// Re-verifies a prepared candidate against the CURRENT persisted `.exact/trust-state.json`
@@ -429,13 +432,18 @@ pub(crate) fn confirm_and_persist_activation(
     app_path: &Path,
     prepared: &PreparedTrustUpdate,
     now: u64,
-) -> Result<()> {
-    let current = load_state(app_dir)?.ok_or_else(|| {
-        refuse(
-            "toolchain.trust-downgrade",
-            "trust state vanished before activation; refusing update",
-        )
-    })?;
+    has_saved_receipt: bool,
+) -> Result<VerifiedOutcome> {
+    let current = match load_state(app_dir)? {
+        Some(state) => state,
+        None if prepared.state_persisted || has_saved_receipt => {
+            return Err(refuse(
+                "toolchain.trust-downgrade",
+                "trust state vanished before activation; refusing update",
+            ));
+        }
+        None => initial_state_from_root(&pinned_root()?, now)?,
+    };
     let verified_root = verify_root_chain(
         &current,
         Some(now),
@@ -463,5 +471,6 @@ pub(crate) fn confirm_and_persist_activation(
             format!("activation trust re-verification failed: {e}"),
         )
     })?;
-    save_state(app_path, &outcome.next_state)
+    save_state(app_path, &outcome.next_state)?;
+    Ok(outcome)
 }

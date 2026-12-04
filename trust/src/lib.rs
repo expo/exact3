@@ -35,9 +35,11 @@ pub trait Ed25519Verifier {
 }
 
 /// Default verifier backed by `ring::signature::ED25519`.
+#[cfg(feature = "ring")]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RingEd25519Verifier;
 
+#[cfg(feature = "ring")]
 impl Ed25519Verifier for RingEd25519Verifier {
     fn verify(&self, public_key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
         ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, public_key)

@@ -2,7 +2,7 @@
 //! rotation and idempotent re-sync, checkpoint/snapshot-only trust origin guards,
 //! and wiped-metadata migration refusal (LLP 1193 S2).
 use exact_toolchain::local::directory;
-use exact_toolchain::release::ReleaseHead;
+use exact_toolchain::release::ReleaseTarget;
 use exact_toolchain::trust_publish;
 use exact_trust::FreshnessPolicy;
 use ring::rand::SystemRandom;
@@ -17,15 +17,14 @@ fn make_key() -> (Ed25519KeyPair, [u8; 32]) {
     (kp, pk)
 }
 
-fn sample_head(seq: u64, signed_at: u64) -> ReleaseHead {
-    ReleaseHead {
+fn sample_head(seq: u64, issued_at: u64) -> ReleaseTarget {
+    ReleaseTarget {
         sequence: seq,
-        signed_at,
+        issued_at,
         target: "aarch64-apple-darwin".into(),
         commit: "a".repeat(40),
         record_sha256: "b".repeat(64),
         core_sha256: "c".repeat(64),
-        signature: "0".repeat(128),
     }
 }
 
@@ -377,7 +376,7 @@ fn checkpoint_or_snapshot_only_trust_dir_is_not_legacy_and_wiped_origin_refuses_
             "{label} must be recognized as having trust metadata"
         );
         assert_eq!(
-            trust_publish::require_origin_trust_matches_head(&origin_fd, &head1)
+            trust_publish::require_origin_trust_matches_target(&origin_fd, &head1)
                 .unwrap_err()
                 .code,
             "toolchain.trust-refused",
@@ -646,7 +645,7 @@ fn prepare_writes_zero_origin_files_and_compromised_timestamp_key_cannot_poison_
     )
     .unwrap();
     let app_fd = directory(CWD, &app).unwrap();
-    let loaded = exact_toolchain::trust_bridge::load_state(&app_fd)
+    let loaded = exact_toolchain::trust::load_state(&app_fd)
         .unwrap()
         .unwrap();
     assert_eq!(loaded.timestamp_seq_floor, 1);
@@ -654,11 +653,11 @@ fn prepare_writes_zero_origin_files_and_compromised_timestamp_key_cannot_poison_
     // Pre-patch state with non-zero floor fails closed to `None` (cannot prove pre-upgrade epoch).
     assert_eq!(loaded.timestamp_floor_keys, None);
     // Saving while `timestamp_sha256` is `None` must NOT write a zeroed hex digest.
-    exact_toolchain::trust_bridge::save_state(&app, &loaded).unwrap();
+    exact_toolchain::trust::save_state(&app, &loaded).unwrap();
     let resaved_text = fs::read_to_string(app.join(".exact/trust-state.json")).unwrap();
     assert!(!resaved_text.contains("timestamp_sha256"));
     // Steady-state re-verification adopts and persists the digest while keeping epoch fail-closed.
-    let outcome = exact_toolchain::trust_bridge::verify_and_persist_update(
+    let outcome = exact_toolchain::trust::verify_and_persist_update(
         &app,
         &loaded,
         Some(t0 + 20),
@@ -672,7 +671,7 @@ fn prepare_writes_zero_origin_files_and_compromised_timestamp_key_cannot_poison_
         outcome.next_state.timestamp_sha256,
         Some(exact_trust::sha256_bytes(ts_bytes.as_deref().unwrap()))
     );
-    let reloaded = exact_toolchain::trust_bridge::load_state(&app_fd)
+    let reloaded = exact_toolchain::trust::load_state(&app_fd)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -691,7 +690,7 @@ fn prepare_writes_zero_origin_files_and_compromised_timestamp_key_cannot_poison_
     )
     .unwrap();
     assert_eq!(
-        exact_toolchain::trust_bridge::verify_and_persist_update(
+        exact_toolchain::trust::verify_and_persist_update(
             &app,
             &reloaded,
             Some(t0 + 20),
@@ -1032,7 +1031,7 @@ fn prepare_writes_zero_origin_files_and_compromised_timestamp_key_cannot_poison_
     assert!(stage_crash.join("trust/.trust-active.1.txt").is_file());
 
     // 11. Epoch-history overflow (`timestamp_floor_keys: None` with `timestamp_seq_floor > 0`)
-    // MUST survive `trust_bridge::save_state` / `load_state` as fail-closed `None` rather than
+    // MUST survive `trust::save_state` / `load_state` as fail-closed `None` rather than
     // being reconstructed from `current_root`.
     let app_dir = tmp.path().join("overflow-state-app");
     fs::create_dir_all(&app_dir).unwrap();
@@ -1049,8 +1048,8 @@ fn prepare_writes_zero_origin_files_and_compromised_timestamp_key_cannot_poison_
         targets_sha256: [0x22; 32],
         time_floor: t0 + 20,
     };
-    exact_toolchain::trust_bridge::save_state(&app_dir, &overflow_state).unwrap();
-    let reloaded = exact_toolchain::trust_bridge::load_state(&app_dir_fd)
+    exact_toolchain::trust::save_state(&app_dir, &overflow_state).unwrap();
+    let reloaded = exact_toolchain::trust::load_state(&app_dir_fd)
         .unwrap()
         .expect("saved state must reload");
     assert_eq!(reloaded.timestamp_floor_keys, None);
@@ -1138,7 +1137,7 @@ fn prepare_writes_zero_origin_files_and_compromised_timestamp_key_cannot_poison_
         "toolchain.trust-refused"
     );
 
-    // 13. Plain `require_origin_trust_matches_head` on an Automated origin MUST also
+    // 13. Plain `require_origin_trust_matches_target` on an Automated origin MUST also
     // refuse an oversized `.trust-exposed-ts-*` marker.
     let plain_auto = tmp.path().join("plain-repair-oversized-exposed");
     fs::create_dir_all(&plain_auto).unwrap();
@@ -1153,14 +1152,14 @@ fn prepare_writes_zero_origin_files_and_compromised_timestamp_key_cannot_poison_
         &cp2,
     )
     .unwrap();
-    trust_publish::require_origin_trust_matches_head(&plain_fd, &head2).unwrap();
+    trust_publish::require_origin_trust_matches_target(&plain_fd, &head2).unwrap();
     fs::write(
         plain_auto.join("trust/.trust-exposed-ts-huge"),
         vec![b'z'; exact_trust::TIMESTAMP_LIMIT + 1],
     )
     .unwrap();
     assert_eq!(
-        trust_publish::require_origin_trust_matches_head(&plain_fd, &head2)
+        trust_publish::require_origin_trust_matches_target(&plain_fd, &head2)
             .unwrap_err()
             .code,
         "toolchain.trust-refused"

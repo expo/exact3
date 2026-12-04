@@ -1,7 +1,6 @@
 use super::{hex, io, refuse, unpack, Component, Files, Manifest, Refusal, Result, Target, LIMIT};
 use crate::local::{directory, open_confined, regular};
-pub use exact_toolchain_api::{ReleaseHead, ReleaseReceipt};
-use ring::signature::{UnparsedPublicKey, ED25519};
+pub use exact_toolchain_api::{ReleaseReceipt, ReleaseTarget};
 use rustix::fs::CWD;
 use serde::Deserialize;
 use std::{
@@ -12,13 +11,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub const HEAD_FILE: &str = "head.json";
-pub const HEAD_LIMIT: u64 = 512;
 pub const RECORD_LIMIT: u64 = 64 * 1024;
-/// What the origin served is not a signed head of this form. No bytes of it choose another
-/// refusal, and none asks for the app's receipt (LLP 1172.025.001).
-const HEAD_SIGNATURE: &str = "repair the origin or use its signing key: the head's signature does not verify; the app's saved receipt stays as it is";
-const HEAD_INVALID: &str = "repair the origin: its head is not a signed head of the current form; the app's saved receipt stays as it is";
 pub const QUALIFICATION_LIMIT: u64 = 4 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -66,15 +59,10 @@ fn read_object(
     code: &'static str,
 ) -> Result<Vec<u8>> {
     let reading = |e| refuse(code, format!("{kind}: {e}"));
-    let invalid = if kind == "head" {
-        "toolchain.head-invalid"
-    } else {
-        code
-    };
     let (file, metadata) = if path.is_absolute() {
-        regular(parent, path, code, invalid)?
+        regular(parent, path, code, code)?
     } else {
-        open_confined(parent, path, code, invalid)?
+        open_confined(parent, path, code, code)?
     };
     let size = metadata.len();
     if exact && size != limit {
@@ -85,7 +73,7 @@ fn read_object(
     }
     if size > limit {
         return Err(refuse(
-            invalid,
+            code,
             format!("{kind} must be a regular file within {limit} bytes"),
         ));
     }
@@ -97,7 +85,7 @@ fn read_object(
     }
     if bytes.len() as u64 != size || reader.get_ref().metadata().map_err(reading)?.len() != size {
         return Err(refuse(
-            invalid,
+            code,
             format!("{kind} changed; retry with a complete file"),
         ));
     }
@@ -105,8 +93,15 @@ fn read_object(
 }
 
 pub fn observe(operation: &str, kind: &str, bytes: usize) {
-    if cfg!(debug_assertions) && std::env::var_os("EXACT_TOOLCHAIN_WORK_COUNTS").is_some() {
-        eprintln!("toolchain-{operation} {kind} {bytes}");
+    #[cfg(feature = "dev-authority")]
+    {
+        if std::env::var_os("EXACT_TOOLCHAIN_WORK_COUNTS").is_some() {
+            eprintln!("toolchain-{operation} {kind} {bytes}");
+        }
+    }
+    #[cfg(not(feature = "dev-authority"))]
+    {
+        let _ = (operation, kind, bytes);
     }
 }
 
@@ -156,41 +151,6 @@ pub fn signature_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn decode<const N: usize>(value: &str) -> Option<[u8; N]> {
-    if !hex(value, N * 2) {
-        return None;
-    }
-    let mut bytes = [0; N];
-    for (byte, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
-        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-    }
-    Some(bytes)
-}
-
-pub fn trusted_key() -> Result<[u8; 32]> {
-    let pin = option_env!("EXACT_TOOLCHAIN_PUBLIC_KEY_HEX").map(str::to_owned);
-    #[cfg(debug_assertions)]
-    let pin = pin.or_else(|| std::env::var("EXACT_TOOLCHAIN_DEV_PUBLIC_KEY_HEX").ok());
-    pin.and_then(|pin| decode(&pin)).ok_or_else(|| {
-        refuse(
-            "toolchain.key-unavailable",
-            "use a build with a pinned Ed25519 public key",
-        )
-    })
-}
-
-pub fn signed_message(head: &ReleaseHead) -> String {
-    format!(
-        "exact-toolchain-head-v2\n{}\n{}\n{}\n{}\n{}\n{}\n",
-        head.sequence,
-        head.signed_at,
-        head.target,
-        head.commit,
-        head.record_sha256,
-        head.core_sha256
-    )
-}
-
 pub fn unix_time() -> Result<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -201,36 +161,6 @@ pub fn unix_time() -> Result<u64> {
                 "set the system clock after the Unix epoch",
             )
         })
-}
-
-pub fn verify_head(bytes: &[u8], key: &[u8; 32]) -> Result<ReleaseHead> {
-    observe("verify", "head", 1);
-    let invalid = || refuse("toolchain.head-invalid", HEAD_INVALID);
-    let head: ReleaseHead = serde_json::from_slice(bytes).map_err(|_| invalid())?;
-    if head.sequence == 0
-        || commit_path(&head.commit).is_err()
-        || !hex(&head.record_sha256, 64)
-        || !hex(&head.core_sha256, 64)
-        || head.target.is_empty()
-        || !head
-            .target
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        return Err(invalid());
-    }
-    let bad_signature = || refuse("toolchain.head-signature", HEAD_SIGNATURE);
-    let signature = decode::<64>(&head.signature).ok_or_else(bad_signature)?;
-    UnparsedPublicKey::new(&ED25519, key)
-        .verify(signed_message(&head).as_bytes(), &signature)
-        .map_err(|_| bad_signature())?;
-    if Target::parse(&head.target).is_err() {
-        return Err(refuse(
-            "toolchain.head-target",
-            "use an origin whose signed head names a supported toolchain target",
-        ));
-    }
-    Ok(head)
 }
 
 impl CommitRecord {

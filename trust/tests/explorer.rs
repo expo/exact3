@@ -1,5 +1,8 @@
 //! Hostless fault explorer, RFC 8032 vectors, seeded-fault self-tests, and W10
 //! scaling check for `exact-trust` (LLP 1193 S1).
+mod common;
+#[allow(unused_imports)]
+use common::*;
 use exact_trust::*;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
@@ -8,8 +11,7 @@ fn kp(seed: u8) -> Ed25519KeyPair {
 }
 
 fn pub_entry(k: &Ed25519KeyPair) -> PublicKeyEntry {
-    let mut raw = [0u8; 32];
-    raw.copy_from_slice(k.public_key().as_ref());
+    let raw: [u8; 32] = k.public_key().as_ref().try_into().unwrap();
     PublicKeyEntry {
         key_id: key_id(&raw),
         public_key: raw,
@@ -27,9 +29,7 @@ fn sign_payload(payload: &str, signers: &[&Ed25519KeyPair]) -> Vec<u8> {
         .iter()
         .map(|k| {
             let entry = pub_entry(k);
-            let sig_bytes = k.sign(payload.as_bytes());
-            let mut signature = [0u8; 64];
-            signature.copy_from_slice(sig_bytes.as_ref());
+            let signature: [u8; 64] = k.sign(payload.as_bytes()).as_ref().try_into().unwrap();
             SignatureEntry {
                 key_id: entry.key_id,
                 signature,

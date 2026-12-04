@@ -1,5 +1,5 @@
 use super::*;
-use crate::release::ReleaseHead;
+use crate::release::ReleaseTarget;
 use crate::trust_publish::{init_root, sign_origin_checkpoint, sign_targets_and_timestamp};
 use exact_trust::FreshnessPolicy;
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -41,14 +41,13 @@ fn checkpoint_fsync_failure_after_rename_preserves_forward_recovery_and_refuses_
         1,
     )
     .unwrap();
-    let mk_head = |seq: u64, signed_at: u64| ReleaseHead {
+    let mk_head = |seq: u64, issued_at: u64| ReleaseTarget {
         sequence: seq,
-        signed_at,
+        issued_at,
         target: "aarch64-apple-darwin".into(),
         commit: format!("{seq:040x}"),
         record_sha256: "b".repeat(64),
         core_sha256: "c".repeat(64),
-        signature: "0".repeat(128),
     };
     let head1 = mk_head(1, now + 10);
     let (t_seq1, ts_seq1) =

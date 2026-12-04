@@ -7,8 +7,9 @@ import stat
 class Hardening(unittest.TestCase):
     @unittest.skipUnless(BINS.name == "release" and shutil.which("strings"), "needs release binaries and strings")
     def test_release_has_no_test_switches(self):
-        switches = ("EXACT_TOOLCHAIN_TEST_LOOPBACK_HTTP", "EXACT_TOOLCHAIN_DEV_PUBLIC_KEY_HEX",
-                    "EXACT_TOOLCHAIN_HOLD", "EXACT_TOOLCHAIN_WORK_COUNTS")
+        switches = ("EXACT_TOOLCHAIN_TEST_LOOPBACK_HTTP", "EXACT_TOOLCHAIN_DEV_ROOT_PATH",
+                    "EXACT_TOOLCHAIN_CA_BUNDLE", "EXACT_TOOLCHAIN_HOLD",
+                    "EXACT_TOOLCHAIN_WORK_COUNTS")
         found = {}
         for binary in ("exact", "exact-bootstrap", "exact-toolchain-publish"):
             strings = passed(command("strings", BINS / binary))

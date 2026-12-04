@@ -1361,6 +1361,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-delivery-client"
+version = "0.1.0"
+dependencies = [
+ "exact-trust",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "exact-diag"
 version = "0.1.0"
 dependencies = [
@@ -3117,6 +3129,7 @@ dependencies = [
 name = "exact-toolchain"
 version = "0.1.0"
 dependencies = [
+ "exact-toolchain",
  "exact-toolchain-api",
  "exact-trust",
  "flate2",

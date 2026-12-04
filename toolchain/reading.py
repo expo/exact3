@@ -249,9 +249,6 @@ def main():
     ps = "/bin/ps" if mac else shutil.which("ps")
     if not ps:
         raise SystemExit("toolchain.ps-missing: install the platform ps command for process lease identity")
-    curl = shutil.which("curl")
-    if not curl:
-        raise SystemExit("toolchain.origin-downloader: install a TLS-enabled curl")
     origin = Path(sys.argv[1]).resolve(); digest = sys.argv[2]
     pack = json.loads((origin / "pack.json").read_text()) if mac or digest == "packed" else None
     if digest == "packed":
@@ -298,11 +295,10 @@ def main():
                 ca = root / "tls-cert.pem"
                 ca.write_bytes(certificate)
                 env = {"HOME": str(root / "home"), "PATH": str(root / "minimal-bin"),
-                       "TMPDIR": str(root / "tmp"), "LANG": "C.UTF-8", "CURL_CA_BUNDLE": str(ca)}
+                       "TMPDIR": str(root / "tmp"), "LANG": "C.UTF-8", "EXACT_TOOLCHAIN_CA_BUNDLE": str(ca)}
                 if chrome or os.environ.get("CHROME"):
                     env["CHROME"] = str(chrome or Path(os.environ["CHROME"]).resolve())
                 assert all(shutil.which(name, path=env["PATH"]) is None for name in ("rustc", "cargo", "cc"))
-                (root / "minimal-bin/curl").symlink_to(Path(curl).resolve())
                 if leg == "browser" and mac:
                     (root / "minimal-bin/ps").symlink_to("/bin/ps")
                 elif leg == "browser":
@@ -313,7 +309,7 @@ def main():
                 (root / "probe.py").write_text(PROBE)
                 if mac:
                     python = mac_python()
-                    allowed = [python, "/bin/cat", Path(curl).resolve(), root / "exact-bootstrap",
+                    allowed = [python, "/bin/cat", root / "exact-bootstrap",
                                root / "cache" / digest / "bin/exact"]
                     if leg == "browser":
                         allowed.extend([chrome, root / "cache" / pack["parts"]["javascript"]["hash"] / "bin/bun"])

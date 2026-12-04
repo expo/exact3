@@ -1,11 +1,9 @@
 //! Tests for confined directory traversal, embedded rustls HTTP/TLS client
-//! enforcement, and `exact-trust` bridge verification/persistence (LLP 1193).
+//! enforcement, and TUF-only `exact-trust` verification/persistence (LLP 1210.007 D1/D2).
 use exact_toolchain::http::{get_bounded, get_bounded_optional, validate_origin_url};
 use exact_toolchain::local::{directory, read_confined, read_confined_optional};
-use exact_toolchain::release::{read_record, signed_message, ReleaseHead};
-use exact_toolchain::trust_bridge::{
-    bootstrap_trust, load_state, save_state, verify_and_persist_update, verify_head_against_targets,
-};
+use exact_toolchain::release::read_record;
+use exact_toolchain::trust::{bootstrap_trust, load_state, save_state, verify_and_persist_update};
 use exact_trust::{
     encode_envelope, key_id, serialize_root, serialize_targets, serialize_timestamp, sha256_bytes,
     FreshnessPolicy, PublicKeyEntry, RoleKeys, RootMetadata, SignatureEntry, TargetsMetadata,
@@ -120,8 +118,8 @@ fn seeded_origin_url_refuses_plaintext_non_loopback_and_dns_localhost() {
     assert!(validate_origin_url("https://updates.example.org/stream?x=1", false).is_err());
     // get_bounded enforces validate_origin_url at the public entry itself.
     let err = get_bounded(
-        "http://127.0.0.1:1/head.json",
-        "head.json",
+        "http://127.0.0.1:1/trust/targets.txt",
+        "trust/targets.txt",
         512,
         Duration::from_secs(1),
         "unavail",
@@ -373,26 +371,14 @@ fn seeded_trust_bridge_persists_root_rotation_before_targets_refusal() {
         &good_targets,
     )
     .unwrap();
-    let head = ReleaseHead {
-        sequence: 1,
-        signed_at: now + 15,
-        target: "aarch64-apple-darwin".into(),
-        commit: "1111111111111111111111111111111111111111".into(),
-        record_sha256: exact_trust::sha256_hex(b"rec"),
-        core_sha256: exact_trust::sha256_hex(b"core"),
-        signature: String::new(),
-    };
-    verify_head_against_targets(&head, &outcome.targets).unwrap();
-
-    // Missing core_sha256 in targets must NOT match head.json.
-    let mut no_core = outcome.targets.clone();
-    no_core.core_sha256 = None;
+    assert_eq!(outcome.targets.sequence, 1);
     assert_eq!(
-        verify_head_against_targets(&head, &no_core)
-            .unwrap_err()
-            .code,
-        "toolchain.trust-head-mismatch"
+        outcome.targets.commit,
+        "1111111111111111111111111111111111111111"
     );
+    assert_eq!(outcome.targets.target, "aarch64-apple-darwin");
+    assert_eq!(outcome.targets.manifest_sha256, sha256_bytes(b"rec"));
+    assert_eq!(outcome.targets.core_sha256, Some(sha256_bytes(b"core")));
 
     // Bootstrap trust validates root and persists `.exact/trust-state.json`.
     let boot_dir = tempfile::tempdir().unwrap();
@@ -525,20 +511,13 @@ fn seeded_live_http_updater_refuses_500_on_root_and_persists_root_when_timestamp
     );
     srv.join().unwrap();
 
-    // 2. End-to-end live `update_in_cache` over HTTP:
+    // 2. End-to-end live TUF-only `update_in_cache` over HTTP:
     //    (a) root.2.txt returns 500 -> update MUST fail (never skips revocation).
-    //    (b) root.2.txt returns 200 (revoking old key) and timestamp.txt returns 500 ->
+    //    (b) root.2.txt returns 200 (revoking old key) and root.3.txt returns 500 ->
     //        update fails AND root.2.txt MUST already be persisted in .exact/trust-state.json!
-    //    (c) app marked `toolchainTrustMigrated: true` with missing trust-state.json ->
-    //        refuses `toolchain.trust-downgrade` (never falls back to legacy!).
-    let (r1, r2, t_old, t_new, ts_k, head_k) = (kp(61), kp(62), kp(63), kp(64), kp(65), kp(66));
-    let head_pub_hex: String = head_k
-        .public_key()
-        .as_ref()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    std::env::set_var("EXACT_TOOLCHAIN_DEV_PUBLIC_KEY_HEX", &head_pub_hex);
+    //    (c) app holding a saved TUF `toolchainRelease` receipt with missing trust-state.json ->
+    //        refuses `toolchain.trust-downgrade` (never resets trust state!).
+    let (r1, r2, t_old, t_new, ts_k) = (kp(61), kp(62), kp(63), kp(64), kp(65));
 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -578,23 +557,6 @@ fn seeded_live_http_updater_refuses_500_on_root_and_persists_root_when_timestamp
         }),
         &[&r1, &r2],
     );
-    let mut head = ReleaseHead {
-        sequence: 1,
-        signed_at: now - 10,
-        target: exact_toolchain::TARGET.into(),
-        commit: "1111111111111111111111111111111111111111".into(),
-        record_sha256: exact_trust::sha256_hex(b"rec"),
-        core_sha256: exact_trust::sha256_hex(b"core"),
-        signature: String::new(),
-    };
-    let head_sig: String = head_k
-        .sign(signed_message(&head).as_bytes())
-        .as_ref()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    head.signature = head_sig;
-    let head_json = serde_json::to_vec(&head).unwrap();
 
     // Case (a): HTTP 500 on trust/root.2.txt refuses update.
     let tmp = tempfile::tempdir().unwrap();
@@ -611,26 +573,18 @@ fn seeded_live_http_updater_refuses_500_on_root_and_persists_root_when_timestamp
 
     let l1 = TcpListener::bind("127.0.0.1:0").unwrap();
     let a1 = l1.local_addr().unwrap();
-    let h1 = head_json.clone();
     let s1 = thread::spawn(move || {
-        for _ in 0..2 {
-            let (mut s, _) = l1.accept().unwrap();
-            let mut buf = [0u8; 512];
-            let n = s.read(&mut buf).unwrap_or(0);
-            let req = String::from_utf8_lossy(&buf[..n]);
-            if req.starts_with("GET /head.json ") {
-                let hdr = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    h1.len()
-                );
-                let _ = s.write_all(hdr.as_bytes());
-                let _ = s.write_all(&h1);
-            } else {
-                let _ = s.write_all(
-                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                );
-            }
-        }
+        let (mut s, _) = l1.accept().unwrap();
+        let mut buf = [0u8; 512];
+        let n = s.read(&mut buf).unwrap_or(0);
+        let req = String::from_utf8_lossy(&buf[..n]);
+        assert!(
+            req.starts_with("GET /trust/root.2.txt "),
+            "unexpected request: {req}"
+        );
+        let _ = s.write_all(
+            b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
     });
     let origin1 = Path::new(&format!("http://{a1}")).to_path_buf();
     let err_500 = exact_toolchain::update_in_cache(&app_dir, &origin1, &cache_dir, true)
@@ -643,22 +597,14 @@ fn seeded_live_http_updater_refuses_500_on_root_and_persists_root_when_timestamp
     // update MUST fail AND root.2.txt prefix MUST STILL be durably persisted BEFORE returning!
     let l2 = TcpListener::bind("127.0.0.1:0").unwrap();
     let a2 = l2.local_addr().unwrap();
-    let h2 = head_json.clone();
     let r2_bytes = root2.clone();
     let s2 = thread::spawn(move || {
-        for _ in 0..3 {
+        for _ in 0..2 {
             let (mut s, _) = l2.accept().unwrap();
             let mut buf = [0u8; 512];
             let n = s.read(&mut buf).unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]);
-            if req.starts_with("GET /head.json ") {
-                let hdr = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    h2.len()
-                );
-                let _ = s.write_all(hdr.as_bytes());
-                let _ = s.write_all(&h2);
-            } else if req.starts_with("GET /trust/root.2.txt ") {
+            if req.starts_with("GET /trust/root.2.txt ") {
                 let hdr = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     r2_bytes.len()
@@ -686,32 +632,28 @@ fn seeded_live_http_updater_refuses_500_on_root_and_persists_root_when_timestamp
         "root.2.txt revocation must persist even when root.3.txt fetch fails"
     );
 
-    // Case (c): bootstrap_trust already stamped toolchainTrustMigrated=true into app.json!
-    // Deleting .exact/trust-state.json MUST immediately refuse legacy downgrade without touching app.json!
-    let app_cfg: serde_json::Value =
-        serde_json::from_slice(&fs::read(app_dir.join("app.json")).unwrap()).unwrap();
-    assert_eq!(app_cfg["toolchainTrustMigrated"], serde_json::json!(true));
+    // Case (c): App with a saved TUF `toolchainRelease` receipt and deleted `.exact/trust-state.json`
+    // MUST immediately refuse `toolchain.trust-downgrade` without contacting the origin!
+    fs::write(
+        app_dir.join("app.json"),
+        serde_json::json!({
+            "toolchain": format!("sha256:{}", "0".repeat(64)),
+            "toolchainRelease": {
+                "sequence": 1,
+                "targets_sha256": "1".repeat(64),
+                "root_version": 2,
+                "channel": "stable"
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
     fs::remove_file(app_dir.join(".exact/trust-state.json")).unwrap();
-    let l3 = TcpListener::bind("127.0.0.1:0").unwrap();
-    let a3 = l3.local_addr().unwrap();
-    let h3 = head_json;
-    let s3 = thread::spawn(move || {
-        let (mut s, _) = l3.accept().unwrap();
-        let mut buf = [0u8; 512];
-        let _ = s.read(&mut buf);
-        let hdr = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            h3.len()
-        );
-        let _ = s.write_all(hdr.as_bytes());
-        let _ = s.write_all(&h3);
-    });
-    let origin3 = Path::new(&format!("http://{a3}")).to_path_buf();
+    let origin3 = Path::new("http://127.0.0.1:1").to_path_buf();
     let err_dg = exact_toolchain::update_in_cache(&app_dir, &origin3, &cache_dir, true)
         .err()
-        .expect("bootstrapped app with missing trust state must refuse legacy downgrade");
+        .expect("app with saved TUF receipt and missing trust state must refuse downgrade");
     assert_eq!(err_dg.code, "toolchain.trust-downgrade");
-    s3.join().unwrap();
 
     // Case (d): Forged/zero-signature initial root passed to bootstrap_trust MUST refuse!
     let bad_app = tmp.path().join("bad-bootstrap");
@@ -777,10 +719,8 @@ fn seeded_live_http_updater_refuses_500_on_root_and_persists_root_when_timestamp
 #[test]
 fn trust_publish_init_rotate_and_dual_publish_bridge_verify_end_to_end() {
     use exact_toolchain::{
-        release::ReleaseHead,
-        trust_bridge::{
-            bootstrap_trust, load_state, verify_and_persist_update, verify_head_against_targets,
-        },
+        release::ReleaseTarget,
+        trust::{bootstrap_trust, load_state, verify_and_persist_update},
         trust_publish::{
             init_root, rotate_root, sign_origin_checkpoint, sign_targets_and_timestamp,
             write_origin_trust_metadata, TARGETS_FILE, TIMESTAMP_FILE, TRUST_SUBDIR,
@@ -831,14 +771,13 @@ fn trust_publish_init_rotate_and_dual_publish_bridge_verify_end_to_end() {
     let state1 = bootstrap_trust(&app, &root1, now).unwrap();
     assert_eq!(state1.root_version, 1);
 
-    let head = ReleaseHead {
+    let head = ReleaseTarget {
         sequence: 1,
-        signed_at: now,
+        issued_at: now,
         target: "aarch64-apple-darwin".into(),
         commit: "a".repeat(40),
         record_sha256: "b".repeat(64),
         core_sha256: "c".repeat(64),
-        signature: "0".repeat(128),
     };
     let mk_cp = |r: &[u8], t: &[u8], ts: Option<&[u8]>, k: &Ed25519KeyPair| {
         sign_origin_checkpoint(r, t, ts, 0, 0, &[k]).unwrap()
@@ -870,7 +809,8 @@ fn trust_publish_init_rotate_and_dual_publish_bridge_verify_end_to_end() {
         &targets1,
     )
     .unwrap();
-    verify_head_against_targets(&head, &out1.targets).unwrap();
+    assert_eq!(out1.targets.sequence, head.sequence);
+    assert_eq!(out1.targets.commit, head.commit);
 
     // Rotate root v1 -> v2 with new targets/timestamp keys and verify full chain.
     let t2 = gen();
@@ -892,9 +832,9 @@ fn trust_publish_init_rotate_and_dual_publish_bridge_verify_end_to_end() {
         1,
     )
     .unwrap();
-    let head2 = ReleaseHead {
+    let head2 = ReleaseTarget {
         sequence: 2,
-        signed_at: now + 20,
+        issued_at: now + 20,
         commit: "e".repeat(40),
         record_sha256: "f".repeat(64),
         core_sha256: "1".repeat(64),
@@ -917,7 +857,7 @@ fn trust_publish_init_rotate_and_dual_publish_bridge_verify_end_to_end() {
     .unwrap();
     assert_eq!(out2.next_state.root_version, 2);
     assert_eq!(out2.targets.sequence, 2);
-    verify_head_against_targets(&head2, &out2.targets).unwrap();
+    assert_eq!(out2.targets.commit, head2.commit);
 
     // Immutable root version check: idempotent retry succeeds, conflicting v1 refuses.
     write_origin_trust_metadata(&origin, 1, &root1, &targets1, ts_bytes1.as_deref(), &cp1).unwrap();
@@ -1292,7 +1232,7 @@ fn trust_publish_init_rotate_and_dual_publish_bridge_verify_end_to_end() {
 
     // Same-root sequence rollback (seq 2 -> seq 1) and same-sequence equivocation (differing
     // targets at seq 2) must BOTH be refused before altering origin files.
-    let head_seq1_v2 = ReleaseHead {
+    let head_seq1_v2 = ReleaseTarget {
         sequence: 1,
         ..head2.clone()
     };
@@ -1321,7 +1261,7 @@ fn trust_publish_init_rotate_and_dual_publish_bridge_verify_end_to_end() {
         .code,
         "toolchain.trust-refused"
     );
-    let head_equiv = ReleaseHead {
+    let head_equiv = ReleaseTarget {
         commit: "9".repeat(40),
         ..head2.clone()
     };

@@ -2,7 +2,7 @@
 //! active checkpoints, freshness-policy round-trip floors, SignedHead replay
 //! protection, and interrupted-refresh rotation recovery (LLP 1193 S2).
 use exact_toolchain::local::directory;
-use exact_toolchain::release::ReleaseHead;
+use exact_toolchain::release::ReleaseTarget;
 use exact_toolchain::trust_publish;
 use exact_trust::{
     verify_release, verify_root_chain, FreshnessPolicy, RingEd25519Verifier, TrustState,
@@ -27,15 +27,14 @@ fn atomic_replace(dest: &Path, bytes: &[u8]) {
     fs::rename(&tmp, dest).unwrap();
 }
 
-fn sample_head(sequence: u64, signed_at: u64) -> ReleaseHead {
-    ReleaseHead {
+fn sample_head(sequence: u64, issued_at: u64) -> ReleaseTarget {
+    ReleaseTarget {
         sequence,
-        signed_at,
+        issued_at,
         target: "aarch64-apple-darwin".into(),
         commit: "a".repeat(40),
         record_sha256: "b".repeat(64),
         core_sha256: "c".repeat(64),
-        signature: "0".repeat(128),
     }
 }
 
@@ -851,7 +850,7 @@ fn freshness_policy_rotation_signed_head_replay_and_interrupted_refresh_preserve
         "toolchain.trust-refused"
     );
     assert_eq!(
-        trust_publish::require_origin_trust_matches_head(&origin_fd, &head2)
+        trust_publish::require_origin_trust_matches_target(&origin_fd, &head2)
             .unwrap_err()
             .code,
         "toolchain.trust-refused"
@@ -869,7 +868,7 @@ fn freshness_policy_rotation_signed_head_replay_and_interrupted_refresh_preserve
     );
 
     // Same-sequence SignedHead targets equivocation at seq 10 -> refused!
-    let head10_alt = ReleaseHead {
+    let head10_alt = ReleaseTarget {
         commit: "f".repeat(40),
         ..head10.clone()
     };
@@ -932,7 +931,7 @@ fn freshness_policy_rotation_signed_head_replay_and_interrupted_refresh_preserve
     );
     trust_publish::write_origin_trust_metadata_at(&origin_fd, 3, &root_v3, &v3_t, None, &v3_cp)
         .unwrap();
-    trust_publish::require_origin_trust_matches_head(&origin_fd, &head11).unwrap();
+    trust_publish::require_origin_trust_matches_target(&origin_fd, &head11).unwrap();
 
     // Return to v4 (Automated) at targets seq 12: floor 100 MUST survive across v2 + v3 SignedHead!
     let head12 = sample_head(12, now + 310);

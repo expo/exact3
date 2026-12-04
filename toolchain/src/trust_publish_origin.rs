@@ -663,8 +663,8 @@ use floor::{
     read_active_checkpoint, validate_staged_timestamps_within_floor, write_atomic_witness_with,
 };
 pub use floor::{
-    origin_has_trust_metadata, require_origin_trust_matches_head,
-    require_origin_trust_matches_head_with_signer,
+    origin_has_trust_metadata, require_origin_trust_matches_target,
+    require_origin_trust_matches_target_with_signer,
 };
 
 /// Monotonic timestamp and time floors recovered from an origin's signed
@@ -714,7 +714,7 @@ pub fn origin_floor_state_with_signer(
                 if !allow_behind_signer {
                     return Err(refuse(
                         "toolchain.trust-refused",
-                        "origin trust directory missing while signer floor exists; run --repair-head ... --trust-bridge",
+                        "origin trust directory missing while signer floor exists; run --repair-head",
                     ));
                 }
                 let next_timestamp_seq = if sf.timestamp_seq_floor > 0 {
@@ -1139,12 +1139,12 @@ impl PreparedOriginTrust {
         };
         let detail = if preserved.is_empty() {
             format!(
-                "{anchor}; retry publication or run --repair-head ... --trust-bridge with root v{} to complete forward recovery",
+                "{anchor}; retry publication or run --repair-head with root v{} to complete forward recovery",
                 self.root_version
             )
         } else {
             format!(
-                "{anchor}; preserved staged metadata [{}] for forward recovery (retry publication or run --repair-head ... --trust-bridge with root v{} to complete)",
+                "{anchor}; preserved staged metadata [{}] for forward recovery (retry publication or run --repair-head with root v{} to complete)",
                 preserved.join(", "),
                 self.root_version
             )

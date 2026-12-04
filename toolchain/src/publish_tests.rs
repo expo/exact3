@@ -41,33 +41,34 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
     .unwrap();
     let root_path = keys_dir.join("root.1.txt");
     fs::write(&root_path, &root_bytes).unwrap();
-    let head = ReleaseHead {
+    let head = ReleaseTarget {
         sequence: 1,
-        signed_at: now,
+        issued_at: now,
         target: "aarch64-apple-darwin".into(),
         commit: "a".repeat(40),
         record_sha256: "b".repeat(64),
         core_sha256: "c".repeat(64),
-        signature: "0".repeat(128),
     };
-    let bridge = TrustBridgeArgs {
+    let bridge = TrustSignArgs {
         root_path: &root_path,
         targets_key_path: &tp,
         timestamp_key_path: &tsp,
     };
     let origin_fd = directory(CWD, &origin).unwrap();
     origin_fd.lock().unwrap();
-    prepare_trust_bridge(&origin_fd, &head, 1024, now, &bridge, None, false)
+    prepare_trust(&origin_fd, &head, 1024, now, &bridge, None, false)
         .unwrap()
+        .0
         .install(&origin_fd)
         .unwrap();
     let ts1 = fs::read(origin.join("trust/timestamp.txt")).unwrap();
     let (_, ts1_meta) = exact_trust::parse_timestamp(&ts1).unwrap();
     assert_eq!(ts1_meta.timestamp_seq, 1);
 
-    // Simulate --repair-head --trust-bridge running 60s later after an interrupted head.json write.
-    prepare_trust_bridge(&origin_fd, &head, 1024, now + 60, &bridge, None, false)
+    // Simulate --repair-head running 60s later after an interrupted publish.
+    prepare_trust(&origin_fd, &head, 1024, now + 60, &bridge, None, false)
         .unwrap()
+        .0
         .install(&origin_fd)
         .unwrap();
     let ts2 = fs::read(origin.join("trust/timestamp.txt")).unwrap();
@@ -80,13 +81,13 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         "later-second repair must preserve identical targets_sha256"
     );
 
-    // Backward wall-clock jump (now < head.signed_at) must not lock out bridged publish/repair.
-    let head_future = ReleaseHead {
+    // Backward wall-clock jump (now < target.issued_at) must not lock out publish/repair.
+    let head_future = ReleaseTarget {
         sequence: 2,
-        signed_at: now + 5_000,
+        issued_at: now + 5_000,
         ..head.clone()
     };
-    prepare_trust_bridge(
+    prepare_trust(
         &origin_fd,
         &head_future,
         1024,
@@ -96,39 +97,39 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         false,
     )
     .unwrap()
+    .0
     .install(&origin_fd)
     .unwrap();
     let ts3 = fs::read(origin.join("trust/timestamp.txt")).unwrap();
     let (_, ts3_meta) = exact_trust::parse_timestamp(&ts3).unwrap();
     assert_eq!(ts3_meta.timestamp_seq, 3);
-    assert_eq!(ts3_meta.issued_at, head_future.signed_at);
+    assert_eq!(ts3_meta.issued_at, head_future.issued_at);
     assert_eq!(ts3_meta.targets_sequence, 2);
 
-    // Plain --repair-head without --trust-bridge must refuse if origin trust/ is
-    // behind or incomplete relative to the ledger head, and accept once aligned.
-    trust_publish::require_origin_trust_matches_head(&origin_fd, &head_future).unwrap();
-    let head_ahead = ReleaseHead {
+    // Verify require_origin_trust_matches_target detects stale/ahead targets.
+    trust_publish::require_origin_trust_matches_target(&origin_fd, &head_future).unwrap();
+    let head_ahead = ReleaseTarget {
         sequence: 3,
-        signed_at: now + 6_000,
+        issued_at: now + 6_000,
         ..head_future.clone()
     };
     assert_eq!(
-        trust_publish::require_origin_trust_matches_head(&origin_fd, &head_ahead)
+        trust_publish::require_origin_trust_matches_target(&origin_fd, &head_ahead)
             .unwrap_err()
             .code,
         "toolchain.trust-refused"
     );
-    // Once origin holds trust metadata, plain publish guard detects it.
+    // Once origin holds trust metadata, origin_has_trust_metadata detects it.
     assert!(trust_publish::origin_has_trust_metadata(&origin_fd).unwrap());
 
     // Crash between `PreparedOriginTrust::prepare` and ledger append leaves only
-    // unexposed `.trust-stage-*` files: both repairing ledger head N and retrying
-    // N+1 with a different `signed_at` must succeed and clean up the abandoned stage.
+    // unexposed `.trust-stage-*` files: both repairing ledger N and retrying
+    // N+1 with a different `issued_at` must succeed and clean up the abandoned stage.
     let targets_k = load_ed25519_key(&tp).unwrap();
     let ts_k = load_ed25519_key(&tsp).unwrap();
-    let head_n_plus_1_a = ReleaseHead {
+    let head_n_plus_1_a = ReleaseTarget {
         sequence: 3,
-        signed_at: head_future.signed_at + 200,
+        issued_at: head_future.issued_at + 200,
         ..head_future.clone()
     };
     let (_, abandoned_ts) = trust_publish::sign_targets_and_timestamp(
@@ -137,7 +138,7 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         1024,
         None,
         6,
-        head_n_plus_1_a.signed_at,
+        head_n_plus_1_a.issued_at,
         &[&targets_k],
         &[&ts_k],
     )
@@ -147,16 +148,17 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         abandoned_ts.as_deref().unwrap(),
     )
     .unwrap();
-    prepare_trust_bridge(
+    prepare_trust(
         &origin_fd,
         &head_future,
         1024,
-        head_future.signed_at + 210,
+        head_future.issued_at + 210,
         &bridge,
         None,
         false,
     )
     .unwrap()
+    .0
     .install(&origin_fd)
     .unwrap();
     assert!(!origin.join("trust/.trust-stage-pre-ledger-crash").exists());
@@ -165,16 +167,16 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         abandoned_ts.as_deref().unwrap(),
     )
     .unwrap();
-    let head_n_plus_1_b = ReleaseHead {
+    let head_n_plus_1_b = ReleaseTarget {
         sequence: 3,
-        signed_at: head_future.signed_at + 250,
+        issued_at: head_future.issued_at + 250,
         ..head_future.clone()
     };
-    let prepared_n_plus_1 = prepare_trust_bridge(
+    let (prepared_n_plus_1, _, _, _) = prepare_trust(
         &origin_fd,
         &head_n_plus_1_b,
         1024,
-        head_future.signed_at + 250,
+        head_future.issued_at + 250,
         &bridge,
         None,
         false,
@@ -192,7 +194,7 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         1024,
         None,
         6,
-        head_future.signed_at + 260,
+        head_future.issued_at + 260,
         &[&targets_k],
         &[&ts_k],
     )
@@ -208,7 +210,7 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         1024,
         None,
         5,
-        head_future.signed_at + 240,
+        head_future.issued_at + 240,
         &[&targets_k],
         &[&ts_k],
     )
@@ -245,7 +247,7 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         1024,
         None,
         4,
-        head_future.signed_at + 215,
+        head_future.issued_at + 215,
         &[&targets_k],
         &[&ts_k],
     )
@@ -260,7 +262,7 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
             &origin_fd,
             &root_bytes,
             head_future.sequence,
-            head_future.signed_at + 220,
+            head_future.issued_at + 220,
         )
         .unwrap_err()
         .code,
@@ -268,18 +270,18 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
     );
     fs::remove_file(origin.join("trust/.trust-exposed-ts-equivocate")).unwrap();
 
-    // Backward clock jump when bridging an OLDER legacy head under a NEWER root:
+    // Backward clock jump when publishing an OLDER target under a NEWER root:
     // persisted timestamp time floor must be recovered BEFORE root verification.
-    let older_head = ReleaseHead {
+    let older_head = ReleaseTarget {
         sequence: 1,
-        signed_at: now - 3_600,
+        issued_at: now - 3_600,
         ..head.clone()
     };
     let legacy_origin = tmp.path().join("legacy-origin");
     fs::create_dir_all(&legacy_origin).unwrap();
     let legacy_fd = directory(CWD, &legacy_origin).unwrap();
     legacy_fd.lock().unwrap();
-    prepare_trust_bridge(
+    prepare_trust(
         &legacy_fd,
         &older_head,
         1024,
@@ -289,9 +291,10 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         false,
     )
     .unwrap()
+    .0
     .install(&legacy_fd)
     .unwrap();
-    prepare_trust_bridge(
+    prepare_trust(
         &legacy_fd,
         &older_head,
         1024,
@@ -301,6 +304,7 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         false,
     )
     .unwrap()
+    .0
     .install(&legacy_fd)
     .unwrap();
 
@@ -370,15 +374,15 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         &origin_fd,
         &root_bytes,
         head_future.sequence,
-        head_future.signed_at + 300,
+        head_future.issued_at + 300,
     )
     .unwrap();
     assert!(safe_seq < 100, "forged stage must not poison timestamp_seq");
-    assert_eq!(safe_now, head_future.signed_at + 300);
+    assert_eq!(safe_now, head_future.issued_at + 300);
     fs::remove_file(origin.join("trust/.trust-exposed-ts-forged")).unwrap();
 
     // SignedHead origin with leftover Automated `timestamp.txt` must be refused by
-    // `require_origin_trust_matches_head` rather than treated as aligned.
+    // `require_origin_trust_matches_target` rather than treated as aligned.
     let sh_root = trust_publish::init_root(
         "exact.toolchain",
         "stable",
@@ -417,10 +421,10 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
             .unwrap();
     trust_publish::write_origin_trust_metadata_at(&sh_fd, 1, &sh_root, &sh_targets, None, &sh_cp)
         .unwrap();
-    trust_publish::require_origin_trust_matches_head(&sh_fd, &head).unwrap();
+    trust_publish::require_origin_trust_matches_target(&sh_fd, &head).unwrap();
     fs::write(sh_origin.join("trust/timestamp.txt"), &forged_stage).unwrap();
     assert_eq!(
-        trust_publish::require_origin_trust_matches_head(&sh_fd, &head)
+        trust_publish::require_origin_trust_matches_target(&sh_fd, &head)
             .unwrap_err()
             .code,
         "toolchain.trust-refused"
@@ -454,8 +458,8 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
     let (_tsp_new, ts2_new, tspub_new) = gen("ts2-new.der");
     let root_v2 = trust_publish::rotate_root(
         &root_bytes,
-        head_future.signed_at + 310,
-        head_future.signed_at + 365 * 86_400,
+        head_future.issued_at + 310,
+        head_future.issued_at + 365 * 86_400,
         FreshnessPolicy::Automated {
             max_age_secs: 86_400,
         },
@@ -475,7 +479,7 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         1024,
         None,
         u64::MAX,
-        head_future.signed_at + 300,
+        head_future.issued_at + 300,
         &[&targets_k],
         &[&ts_k],
     )
@@ -489,7 +493,7 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         &origin_fd,
         &root_v2,
         head_future.sequence,
-        head_future.signed_at + 310,
+        head_future.issued_at + 310,
     )
     .unwrap();
     assert!(
@@ -498,15 +502,15 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
     );
     let (v2_t, v2_ts) = trust_publish::sign_targets_and_timestamp(
         &root_v2,
-        &ReleaseHead {
+        &ReleaseTarget {
             sequence: 3,
-            signed_at: head_future.signed_at + 310,
+            issued_at: head_future.issued_at + 310,
             ..head_future.clone()
         },
         1024,
         None,
         v2_seq.max(3),
-        head_future.signed_at + 310,
+        head_future.issued_at + 310,
         &[&t2_new],
         &[&ts2_new],
     )
@@ -534,7 +538,7 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         1024,
         None,
         10,
-        head_future.signed_at + 300,
+        head_future.issued_at + 300,
         &[&targets_k],
         &[&ts_k],
     )
@@ -545,7 +549,7 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         1024,
         None,
         u64::MAX - 1,
-        head_future.signed_at + 320,
+        head_future.issued_at + 320,
         &[&targets_k],
         &[&ts_k],
     )
@@ -562,7 +566,7 @@ fn repair_bridge_in_later_second_advances_timestamp_seq_without_equivocation() {
         "in-place overwrite of timestamp.txt must leave independent `.trust-active.2.txt` intact"
     );
     assert_eq!(
-        trust_publish::next_timestamp_floor(&origin_fd, &root_v2, 3, head_future.signed_at + 320,)
+        trust_publish::next_timestamp_floor(&origin_fd, &root_v2, 3, head_future.issued_at + 320,)
             .unwrap_err()
             .code,
         "toolchain.trust-refused"
@@ -654,14 +658,13 @@ fn signer_trust_ledger_blocks_same_root_checkpoint_replay_and_cross_root_predece
 
     let origin_fd = directory(CWD, &origin).unwrap();
     origin_fd.lock().unwrap();
-    let head1 = ReleaseHead {
+    let head1 = ReleaseTarget {
         sequence: 1,
-        signed_at: now + 10,
+        issued_at: now + 10,
         target: "aarch64-apple-darwin".into(),
         commit: "a".repeat(40),
         record_sha256: "b".repeat(64),
         core_sha256: "c".repeat(64),
-        signature: "0".repeat(128),
     };
     // Publish v1 at timestamp seq 50, then refresh to seq 100, updating signer `<key>.trust`.
     let (v1_t, v1_ts50) = trust_publish::sign_targets_and_timestamp(
@@ -755,14 +758,14 @@ fn signer_trust_ledger_blocks_same_root_checkpoint_replay_and_cross_root_predece
         v1_ts50.as_deref().unwrap(),
     )
     .unwrap();
-    let bridge_v1 = TrustBridgeArgs {
+    let bridge_v1 = TrustSignArgs {
         root_path: &root_v1_path,
         targets_key_path: &t1p,
         timestamp_key_path: &ts1p,
     };
     // Normal publish (`allow_behind_signer = false`) MUST refuse the replayed origin!
     assert_eq!(
-        prepare_trust_bridge(
+        prepare_trust(
             &origin_fd,
             &head1,
             1024,
@@ -776,9 +779,9 @@ fn signer_trust_ledger_blocks_same_root_checkpoint_replay_and_cross_root_predece
         .code,
         "toolchain.trust-refused"
     );
-    // Plain `--repair-head` without `--trust-bridge` MUST refuse!
+    // `require_origin_trust_matches_target_with_signer` MUST refuse!
     assert_eq!(
-        trust_publish::require_origin_trust_matches_head_with_signer(
+        trust_publish::require_origin_trust_matches_target_with_signer(
             &origin_fd,
             &head1,
             trust_ledger.floor(),
@@ -787,9 +790,9 @@ fn signer_trust_ledger_blocks_same_root_checkpoint_replay_and_cross_root_predece
         .code,
         "toolchain.trust-refused"
     );
-    // `--repair-head --trust-bridge` (`allow_behind_signer = true`) recovers forward
+    // `--repair-head` (`allow_behind_signer = true`) recovers forward
     // strictly above the signer floor (seq 101, NEVER seq 51)!
-    let repaired = prepare_trust_bridge(
+    let (repaired, _, _, _) = prepare_trust(
         &origin_fd,
         &head1,
         1024,
@@ -812,17 +815,17 @@ fn signer_trust_ledger_blocks_same_root_checkpoint_replay_and_cross_root_predece
     repaired.install(&origin_fd).unwrap();
 
     // Rotate cleanly to v2 (SignedHead) preserving floor 101 in both origin and signer ledger.
-    let head2 = ReleaseHead {
+    let head2 = ReleaseTarget {
         sequence: 2,
-        signed_at: now + 120,
+        issued_at: now + 120,
         ..head1.clone()
     };
-    let bridge_v2 = TrustBridgeArgs {
+    let bridge_v2 = TrustSignArgs {
         root_path: &root_v2_path,
         targets_key_path: &t2p,
         timestamp_key_path: &ts2p,
     };
-    let prep_v2 = prepare_trust_bridge(
+    let (prep_v2, _, _, _) = prepare_trust(
         &origin_fd,
         &head2,
         1024,
@@ -853,7 +856,7 @@ fn signer_trust_ledger_blocks_same_root_checkpoint_replay_and_cross_root_predece
     fs::write(origin.join("trust/.trust-active.1.txt"), &v1_cp50).unwrap();
     // Normal publish (`allow_behind_signer = false`) MUST refuse!
     assert_eq!(
-        prepare_trust_bridge(
+        prepare_trust(
             &origin_fd,
             &head2,
             1024,
@@ -898,9 +901,9 @@ fn signer_trust_ledger_blocks_same_root_checkpoint_replay_and_cross_root_predece
         .code,
         "toolchain.trust-refused"
     );
-    // `--repair-head --trust-bridge` restores `.trust-active.2.txt` preserving floor 101
+    // `--repair-head` restores `.trust-active.2.txt` preserving floor 101
     // and removes the planted `.trust-active.1.txt`!
-    let repaired_v2 = prepare_trust_bridge(
+    let (repaired_v2, _, _, _) = prepare_trust(
         &origin_fd,
         &head2,
         1024,
@@ -1124,7 +1127,7 @@ fn cli_run_args_trust_init_and_rotate_preserve_and_switch_freshness_and_reject_n
 
     let live_origin = tmp.path().join("live-origin");
     fs::create_dir_all(&live_origin).unwrap();
-    fs::write(live_origin.join(HEAD_FILE), b"{}").unwrap();
+    fs::write(live_origin.join("commits.marker"), b"{}").unwrap();
     assert_eq!(
         run_args(&[
             "--trust-init".into(),
@@ -1239,7 +1242,7 @@ fn cli_run_args_trust_init_and_rotate_preserve_and_switch_freshness_and_reject_n
         key: Ed25519KeyPair::from_pkcs8(bk_doc.as_ref()).unwrap(),
         trusted: bk_pub,
         directory: directory(CWD, &bk_dir).unwrap(),
-        ledger: Ledger::load(&bk_ledger_path, &bk_pub).unwrap(),
+        ledger: Ledger::load(&bk_ledger_path).unwrap(),
         trust_ledger: tl_a,
         path: bk_ledger_path.clone(),
         trust_path: bk_trust_path.clone(),
@@ -1263,7 +1266,7 @@ fn cli_run_args_trust_init_and_rotate_preserve_and_switch_freshness_and_reject_n
         key: Ed25519KeyPair::from_pkcs8(bk_doc.as_ref()).unwrap(),
         trusted: bk_pub,
         directory: directory(CWD, &bk_dir).unwrap(),
-        ledger: Ledger::load(&bk_ledger_path, &bk_pub).unwrap(),
+        ledger: Ledger::load(&bk_ledger_path).unwrap(),
         trust_ledger: tl_b,
         path: bk_ledger_path,
         trust_path: bk_trust_path,

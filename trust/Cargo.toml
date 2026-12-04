@@ -6,6 +6,13 @@ license.workspace = true
 publish = false
 description = "Zero-IO TUF-derived metadata verifier shared by toolchain publishing and app delivery (LLP 1193)."
 
+[features]
+default = []
+ring = ["dep:ring"]
+
 [dependencies]
-ring = "0.17"
+ring = { version = "0.17", optional = true }
 sha2 = "0.10"
+
+[dev-dependencies]
+ring = "0.17"

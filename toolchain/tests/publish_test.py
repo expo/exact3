@@ -171,7 +171,6 @@ class Slice:
             os.environ, EXACT_TOOLCHAIN_ORIGIN=str(self.origin),
             EXACT_TOOLCHAIN_CACHE=str(self.cache),
             **fixture_backup(root, self.signer),
-            EXACT_TOOLCHAIN_DEV_PUBLIC_KEY_HEX=pub if COUNTS else "0" * 64,
             EXACT_TOOLCHAIN_WORK_COUNTS="1",
         )
         self.head = self.origin / "head.json"

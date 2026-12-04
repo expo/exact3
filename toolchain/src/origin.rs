@@ -1,8 +1,4 @@
-use exact_toolchain::{
-    local::directory,
-    release::{signature_hex, sync_after_replace},
-    Refusal, Result,
-};
+use exact_toolchain::{local::directory, release::signature_hex, Result};
 use ring::rand::{SecureRandom, SystemRandom};
 use rustix::{
     fs::{mkdirat, openat, renameat, statat, unlinkat, AtFlags, FileType, Mode, OFlags},
@@ -68,16 +64,6 @@ impl<'a> Staged<'a> {
     /// Replaces whatever holds the name: the caller has verified these bytes for it.
     pub(super) fn install(self, dest: &File, path: &Path) -> Result<()> {
         renameat(self.root, self.name.as_str(), dest, path).map_err(super::io)
-    }
-
-    /// Replaces the head whatever holds its name. The rename is relative to the origin's
-    /// handle, so a link there is replaced, never followed; only a directory cannot be.
-    pub(super) fn replace(self, path: &Path) -> Result<()> {
-        match renameat(self.root, self.name.as_str(), self.root, path) {
-            Err(Errno::ISDIR) => Err(Refusal::new("toolchain.head-invalid", "remove the directory at head.json under the origin, then run --repair-head ORIGIN PRIVATE_KEY_DER")),
-            renamed => renamed.map_err(super::io),
-        }?;
-        sync_after_replace(self.root, "head.json")
     }
 }
 

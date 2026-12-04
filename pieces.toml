@@ -510,6 +510,13 @@ interface = "trust/src/lib.rs"
 ceiling = 1400
 
 [[piece]]
+path = "delivery"
+check = "cargo test -p exact-delivery-client"
+seeded = "cargo test -p exact-delivery-client seeded_"
+interface = "delivery/client/src/lib.rs"
+ceiling = 1500
+
+[[piece]]
 path = "data/actor-api"
 check = "cargo test -p exact-data-actor-api"
 seeded = "cargo test -p exact-data-actor-api seeded_"

@@ -1,5 +1,5 @@
 use crate::{hex, http, io, local, refuse, release, Result, LIMIT};
-use release::{blob_path, observe, HEAD_FILE, HEAD_LIMIT, RECORD_LIMIT};
+use release::{blob_path, observe, RECORD_LIMIT};
 use rustix::fs::CWD;
 use std::{
     fs::File,
@@ -14,9 +14,9 @@ pub(crate) enum Origin<'a> {
     Url(Download<'a>),
 }
 
-/// Development transport policy: production builds allow HTTPS with platform
-/// trust roots only; debug/development builds may additionally enable literal
-/// loopback HTTP and a test CA bundle.
+/// Transport policy: production builds allow HTTPS with platform trust roots
+/// only; explicit opt-in `dev-authority` builds may additionally enable literal
+/// loopback HTTP and `EXACT_TOOLCHAIN_CA_BUNDLE`.
 #[derive(Clone, Copy, Debug)]
 struct TransportPolicy {
     allow_loopback_http: bool,
@@ -25,19 +25,31 @@ struct TransportPolicy {
 
 impl TransportPolicy {
     fn current() -> Self {
-        Self {
-            allow_loopback_http: cfg!(debug_assertions),
-            allow_dev_ca_bundle: cfg!(debug_assertions),
+        #[cfg(feature = "dev-authority")]
+        {
+            Self {
+                allow_loopback_http: true,
+                allow_dev_ca_bundle: true,
+            }
+        }
+        #[cfg(not(feature = "dev-authority"))]
+        {
+            Self {
+                allow_loopback_http: false,
+                allow_dev_ca_bundle: false,
+            }
         }
     }
 
     fn dev_ca_bundle(self) -> Option<PathBuf> {
-        if !self.allow_dev_ca_bundle {
-            return None;
+        #[cfg(feature = "dev-authority")]
+        {
+            if self.allow_dev_ca_bundle {
+                return std::env::var_os("EXACT_TOOLCHAIN_CA_BUNDLE").map(PathBuf::from);
+            }
         }
-        std::env::var_os("EXACT_TOOLCHAIN_CA_BUNDLE")
-            .or_else(|| std::env::var_os("CURL_CA_BUNDLE"))
-            .map(PathBuf::from)
+        let _ = self.allow_dev_ca_bundle;
+        None
     }
 }
 
@@ -60,24 +72,7 @@ impl<'a> Origin<'a> {
         }))
     }
 
-    pub(crate) fn head(&self) -> Result<Vec<u8>> {
-        let path = Path::new(HEAD_FILE);
-        let unavailable = "toolchain.offline";
-        match self {
-            Self::Directory(directory) => directory.read(HEAD_FILE, move |root| {
-                release::read_at(root, path, HEAD_LIMIT, "head", unavailable)
-            }),
-            Self::Url(url) => url.get(
-                path,
-                HEAD_LIMIT,
-                "head",
-                unavailable,
-                "toolchain.head-invalid",
-            ),
-        }
-    }
-
-    /// Reads an optional trust metadata file under `trust/` (LLP 1193 D1 bridge).
+    /// Reads an optional TUF trust metadata file under `trust/` (LLP 1210.007 D1).
     /// Returns `Ok(None)` ONLY on confirmed absence (local `ENOENT` or HTTP `404`);
     /// permission errors, HTTP 403/500, redirects, timeouts, and I/O errors fail closed.
     pub(crate) fn optional_trust(&self, relative: &str, limit: u64) -> Result<Option<Vec<u8>>> {

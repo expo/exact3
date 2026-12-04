@@ -1,7 +1,7 @@
 //! Multi-interruption rotation, stale pre-cleanup timestamp snapshot,
 //! partial cleanup, and fresh v1 rename-failure recovery tests (LLP 1193 S2).
 use exact_toolchain::local::directory;
-use exact_toolchain::release::ReleaseHead;
+use exact_toolchain::release::ReleaseTarget;
 use exact_toolchain::trust_publish;
 use exact_trust::FreshnessPolicy;
 use ring::rand::SystemRandom;
@@ -17,15 +17,14 @@ fn make_key() -> (Ed25519KeyPair, [u8; 32]) {
     (kp, pubk)
 }
 
-fn sample_head(sequence: u64, signed_at: u64) -> ReleaseHead {
-    ReleaseHead {
+fn sample_head(sequence: u64, issued_at: u64) -> ReleaseTarget {
+    ReleaseTarget {
         sequence,
-        signed_at,
+        issued_at,
         target: "aarch64-apple-darwin".into(),
         commit: format!("{sequence:040x}"),
         record_sha256: "b".repeat(64),
         core_sha256: "c".repeat(64),
-        signature: "0".repeat(128),
     }
 }
 

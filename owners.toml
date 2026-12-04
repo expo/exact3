@@ -483,6 +483,10 @@ path = "trust"
 owner = "tool1"
 
 [[owner]]
+path = "delivery/client"
+owner = "tool1"
+
+[[owner]]
 path = "data/actor-api"
 owner = "data"
 

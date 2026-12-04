@@ -122,28 +122,28 @@ The publisher verifies the hourly lane's qualification, the record and each
 archive before it moves the directory origin's signed head (LLP 1172.025.001).
 
 ```text
-exact-toolchain-publish PACK HOURLY_RECORDS ORIGIN COMMIT HEAD_SHA256_OR_ABSENT PRIVATE_KEY_DER
-exact-toolchain-publish --withdraw HOURLY_RECORDS ORIGIN COMMIT HEAD_SHA256 PRIVATE_KEY_DER
-exact-toolchain-publish --repair-head ORIGIN PRIVATE_KEY_DER [PACK]
+exact-toolchain-publish PACK HOURLY_RECORDS ORIGIN COMMIT TARGETS_SHA256_OR_ABSENT ROOT TARGETS_KEY TIMESTAMP_KEY
+exact-toolchain-publish --withdraw HOURLY_RECORDS ORIGIN COMMIT TARGETS_SHA256 ROOT TARGETS_KEY TIMESTAMP_KEY
+exact-toolchain-publish --repair-head ORIGIN ROOT TARGETS_KEY TIMESTAMP_KEY [PACK]
 exact update --check
 exact update
 ```
 
 Create the directory origin before publishing. Pass the SHA-256 of its current
-`head.json`, or `absent` for the first publication. Keep the PKCS#8 signing
-key in a directory of its own on the hourly signing machine. Initialize an
-empty ledger beside it only for a new key and origin. The publisher keeps a
-copy of each signed commit record beside the ledger, and backs up both before
-making the next head visible. The origin, pack, qualification and signer directories must be
-separate, none inside another; so must the origin, the cache and the app,
-except a cache under its app. Build the bootstrap, CLI and publisher with
-`EXACT_TOOLCHAIN_PUBLIC_KEY_HEX` set to the 32-byte Ed25519 public key in hex.
-A debug build without a compiled pin can use `EXACT_TOOLCHAIN_DEV_PUBLIC_KEY_HEX`
-for a development origin. Set `EXACT_TOOLCHAIN_ORIGIN` to a directory or
-HTTPS URL for `exact update`. Pass the same setting as the bootstrap's
+`trust/targets.txt`, or `absent` for the first publication. Keep the PKCS#8 signing
+keys in a directory of their own on the signing machine. Initialize an
+empty ledger beside the targets key only for a new key and origin. The publisher keeps a
+copy of each signed commit record beside the ledger, and backs up ledger, records, and
+trust floor before exposing the next TUF targets envelope. The origin, pack, qualification
+and signer directories must be separate, none inside another; so must the origin, the cache
+and the app, except a cache under its app. Build the bootstrap and CLI with
+`EXACT_TOOLCHAIN_ROOT_ENVELOPE` set to the pinned TUF `root.1` envelope.
+An opt-in `dev-authority` build without a compiled root can use `EXACT_TOOLCHAIN_DEV_ROOT_PATH`
+and `EXACT_TOOLCHAIN_CA_BUNDLE` for a development origin. Set `EXACT_TOOLCHAIN_ORIGIN` to a
+directory or HTTPS URL for `exact update`. Pass the same setting as the bootstrap's
 `ORIGIN` argument. Its `-- update [--check]` works even for a pack
-predating the verb. A check fetches only the head. Both update modes warn
-with the head's age when it exceeds three days. The total deadline for URL
+predating the verb. A check fetches only TUF metadata. Both update modes warn
+with the targets' age when it exceeds three days. The total deadline for URL
 reads is 60 seconds. Set `EXACT_TOOLCHAIN_FETCH_TIMEOUT_MS` to shorten it.
 The CLI uses `EXACT_TOOLCHAIN_CACHE` if set, or `.exact/toolchain` under the app.
 

@@ -26,13 +26,14 @@ parts. Contributor commands ignore the pin.
 arguments and output; `exact --session APP DIRECTORY` starts the separate
 resident. Session launches and release child walks select that explicit mode.
 
-`ReleaseHead` and `ReleaseReceipt` define the signed stream and the app's
-sequence floor (LLP 1172.025.001). `exact-toolchain-publish` advances a
-directory head conditionally. The first qualified commit record selects a
+`ReleaseTarget` and `ReleaseReceipt` define the TUF `targets` stream descriptor
+and the app's persisted receipt (`sequence`, `targets_sha256`, `root_version`,
+`channel`; LLP 1210.007 D1). `exact-toolchain-publish` advances `trust/targets.txt`
+conditionally using `exact-trust`. The first qualified commit record selects a
 declared target for the stream. Later records, archive manifests and ledger
-heads must agree with that target, and the signer can run on either host.
-`update(app, origin, check)` runs the same
-admission for the bootstrap and CLI with the compiled public key.
+entries must agree with that target, and the signer can run on either host.
+`update(app, origin, check)` runs the same TUF-only admission for the bootstrap
+and CLI from the pinned root envelope or `.exact/trust-state.json`.
 An origin is a directory or a configured HTTPS URL. The publisher verifies
 the full hourly record bound to the pack, and requires a durable backup of
 the last signed row before it signs again.

@@ -79,34 +79,21 @@ impl Backup {
             };
             let receipt = read(
                 &self.receipt,
-                128,
+                RECEIPT_BYTES as u64,
                 "backup-receipt",
                 "toolchain.backup-pending",
             )
             .map_err(|_| invalid())?;
-            if receipt.len() == 128 {
-                // A legacy receipt still proves its row existed. Back up again to bind its prefix.
-                if ledger
-                    .heads
-                    .iter()
-                    .any(|head| receipt == head.signature.as_bytes())
-                {
-                    false
-                } else {
-                    return Err(behind());
-                }
-            } else {
-                let receipt: [u8; RECEIPT_BYTES] = receipt.try_into().map_err(|_| invalid())?;
-                let (length, hash) = receipt.split_at(8);
-                let length = usize::try_from(u64::from_be_bytes(length.try_into().unwrap()))
-                    .map_err(|_| behind())?;
-                let prefix = ledger.bytes().get(..length).ok_or_else(behind)?;
-                observe("hash", "backed-ledger", prefix.len());
-                if digest(prefix).as_bytes() != hash {
-                    return Err(behind());
-                }
-                prefix.len() == ledger.bytes().len()
+            let receipt: [u8; RECEIPT_BYTES] = receipt.try_into().map_err(|_| invalid())?;
+            let (length, hash) = receipt.split_at(8);
+            let length = usize::try_from(u64::from_be_bytes(length.try_into().unwrap()))
+                .map_err(|_| behind())?;
+            let prefix = ledger.bytes().get(..length).ok_or_else(behind)?;
+            observe("hash", "backed-ledger", prefix.len());
+            if digest(prefix).as_bytes() != hash {
+                return Err(behind());
             }
+            prefix.len() == ledger.bytes().len()
         };
         let trust_covered = self.trust_covered(signer)?;
         Ok(ledger_covered && trust_covered)

@@ -520,27 +520,17 @@ class HourlyPublication(unittest.TestCase):
             ), "toolchain.trust-refused")
             assert not (trust_dir / "root.2.txt").exists()
 
-            # Forged `head.json` matching seq 2 fields with an invalid signature (or missing
-            # pinned public key) MUST ALSO be refused on live-origin rotation.
-            forged = json.loads(head2_saved)
-            forged["signature"] = "0" * 128
-            s.head.write_text(json.dumps(forged))
+            # Tampered `targets.txt` failing signature verification against root v1 MUST be refused.
+            saved_targets = (trust_dir / "targets.txt").read_bytes()
+            (trust_dir / "targets.txt").write_bytes(saved_targets.replace(b"sig ", b"sig 0"))
             refused(command(
                 BINS / "exact-toolchain-publish",
                 "--trust-rotate-root", trust_dir, trust_dir / "root.1.txt",
                 trust_keys / "r1.der", trust_keys / "r2.der",
                 trust_keys / "t2.der", trust_keys / "ts2.der",
                 env=s.env,
-            ), "toolchain.head-signature")
-            no_key_env = {k: v for k, v in s.env.items() if k != "EXACT_TOOLCHAIN_DEV_PUBLIC_KEY_HEX"}
-            s.head.write_bytes(head2_saved)
-            refused(command(
-                BINS / "exact-toolchain-publish",
-                "--trust-rotate-root", trust_dir, trust_dir / "root.1.txt",
-                trust_keys / "r1.der", trust_keys / "r2.der",
-                trust_keys / "t2.der", trust_keys / "ts2.der",
-                env=no_key_env,
-            ), "toolchain.key-unavailable")
+            ), "toolchain.trust-refused")
+            (trust_dir / "targets.txt").write_bytes(saved_targets)
 
             # Missing `targets.txt` (or wiped metadata) on a live origin MUST refuse rotation.
             saved_targets = (trust_dir / "targets.txt").read_bytes()

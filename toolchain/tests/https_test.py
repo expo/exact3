@@ -64,7 +64,7 @@ def hosted(s, tls=True):
     if tls:
         cert = configure_tls(server, s.signer.parent)
         server.url = f"https://{address}"
-        s.env["CURL_CA_BUNDLE"] = str(cert)
+        s.env["EXACT_TOOLCHAIN_CA_BUNDLE"] = str(cert)
     s.env["EXACT_TOOLCHAIN_ORIGIN"] = server.url
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
     thread.start()
@@ -245,7 +245,7 @@ class HttpsOrigin(unittest.TestCase):
                 assert not cold.exists() and keep() == before
                 server.overrides = {}
                 bad_tls = dict(s.env)
-                bad_tls.pop("CURL_CA_BUNDLE")
+                bad_tls.pop("EXACT_TOOLCHAIN_CA_BUNDLE")
                 refused(command(BINS / "exact", "update", "--json", cwd=s.app, env=bad_tls),
                         "toolchain.origin-tls")
                 assert keep() == before

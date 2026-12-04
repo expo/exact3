@@ -1,15 +1,15 @@
-//! LLP 1193 D1/S2 dual-publication bridge and trust-root management helpers.
+//! LLP 1210.007 D1 TUF-only toolchain publication and trust-root management helpers.
 //!
-//! Emits canonical `exact-trust-v1:{root,targets,timestamp}` signed envelopes
-//! alongside legacy `head.json`, self-verifying every generated artifact through
-//! `exact-trust` before writing through descriptor-confined `openat`/`renameat`
-//! operations with immutable versioned root files.
+//! Emits canonical `exact-trust-v1:{root,targets,timestamp}` signed envelopes,
+//! self-verifying every generated artifact through `exact-trust` before writing
+//! through descriptor-confined `openat`/`renameat` operations with immutable
+//! versioned root files.
 use crate::local::directory;
-use crate::release::ReleaseHead;
+use crate::release::ReleaseTarget;
 pub use crate::trust_publish_origin::{
     next_timestamp_floor, origin_floor_state, origin_floor_state_with_signer,
-    origin_has_trust_metadata, require_origin_trust_matches_head,
-    require_origin_trust_matches_head_with_signer, root_dir_time_floor_at, write_or_sync_root_at,
+    origin_has_trust_metadata, require_origin_trust_matches_target,
+    require_origin_trust_matches_target_with_signer, root_dir_time_floor_at, write_or_sync_root_at,
     write_or_sync_root_at_with_options, write_origin_trust_metadata,
     write_origin_trust_metadata_at, write_origin_trust_metadata_with_signer, OriginFloorState,
     PreparedOriginTrust,
@@ -471,11 +471,11 @@ pub fn rotate_root(
 }
 
 /// Signs canonical `targets` (and `timestamp` when the root's freshness policy is
-/// `Automated`) matching `head`, self-verifying the full bundle against `root_bytes`.
+/// `Automated`) matching `target`, self-verifying the full bundle against `root_bytes`.
 #[allow(clippy::too_many_arguments)]
 pub fn sign_targets_and_timestamp(
     root_bytes: &[u8],
-    head: &ReleaseHead,
+    target: &ReleaseTarget,
     record_len: u64,
     qualification_sha256: Option<&str>,
     timestamp_seq: u64,
@@ -485,7 +485,7 @@ pub fn sign_targets_and_timestamp(
 ) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
     sign_targets_and_timestamp_with_options(
         root_bytes,
-        head,
+        target,
         record_len,
         qualification_sha256,
         timestamp_seq,
@@ -498,13 +498,13 @@ pub fn sign_targets_and_timestamp(
 
 /// Signs canonical `targets` (and `timestamp` under `Automated`), optionally
 /// allowing already-committed targets whose wall-clock validity elapsed before
-/// crash recovery (`allow_expired_targets`, used exclusively by `--repair-head --trust-bridge`).
+/// crash recovery (`allow_expired_targets`, used exclusively by `--repair-head`).
 /// Root validity at `now`, timestamp freshness at `now`, signatures, and digest
 /// bindings remain strictly enforced.
 #[allow(clippy::too_many_arguments)]
 pub fn sign_targets_and_timestamp_with_options(
     root_bytes: &[u8],
-    head: &ReleaseHead,
+    target: &ReleaseTarget,
     record_len: u64,
     qualification_sha256: Option<&str>,
     timestamp_seq: u64,
@@ -529,20 +529,20 @@ pub fn sign_targets_and_timestamp_with_options(
         FreshnessPolicy::Automated { .. } => root.max_targets_validity,
         FreshnessPolicy::SignedHead { max_age_secs } => root.max_targets_validity.min(max_age_secs),
     };
-    let issued_at = head.signed_at;
+    let issued_at = target.issued_at;
     let expires_at = issued_at.saturating_add(validity);
     let mut payload = format!(
         "exact-trust-v1:targets\ndomain {}\nchannel {}\nsequence {}\nissued_at {}\nexpires_at {}\ntarget {}\ncommit {}\nmanifest_sha256 {}\nmanifest_bytes {}\ncore_sha256 {}",
         root.domain,
         root.channel,
-        head.sequence,
+        target.sequence,
         issued_at,
         expires_at,
-        head.target,
-        head.commit,
-        head.record_sha256,
+        target.target,
+        target.commit,
+        target.record_sha256,
         record_len,
-        head.core_sha256,
+        target.core_sha256,
     );
     if let Some(qhash) = qualification_sha256 {
         payload.push_str(&format!("\nqualification_sha256 {qhash}"));
@@ -560,7 +560,7 @@ pub fn sign_targets_and_timestamp_with_options(
                 timestamp_seq,
                 ts_issued,
                 ts_expires,
-                head.sequence,
+                target.sequence,
                 targets_hash,
             );
             Some(sign_envelope(&ts_payload, timestamp_signers)?)
@@ -609,7 +609,7 @@ pub fn sign_targets_and_timestamp_with_options(
             )?;
             eprintln!(
                 "Warning: repaired targets at sequence {} expired at {expires_at}; publish a fresh sequence immediately",
-                head.sequence
+                target.sequence
             );
         } else {
             return Err(refuse(
@@ -964,7 +964,7 @@ pub fn sign_origin_checkpoint(
 }
 
 /// Signs and self-verifies an origin-local high-water checkpoint, optionally
-/// permitting expired already-committed targets during `--repair-head --trust-bridge`
+/// permitting expired already-committed targets during `--repair-head`
 /// (`allow_expired_targets = true`) while still enforcing root/timestamp freshness
 /// and cryptographic bindings.
 #[allow(clippy::too_many_arguments)]
