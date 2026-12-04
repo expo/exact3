@@ -679,10 +679,9 @@ where
         match question {
             Question::Find { test_id } => session
                 .target(&test_id)
-                .map(|id| self.numbers.number(id))
+                .map(|id| session.reader().number(id).ok_or(Verdict::AppRefused))
                 .transpose()
-                .map(Answered::Node)
-                .map_err(|_| Verdict::AppRefused),
+                .map(Answered::Node),
             Question::Text { node } => self.texts(node).map(Answered::Texts),
             Question::Sources => Ok(Answered::Texts(Vec::new())),
             Question::Site { .. } | Question::SetToken { .. } => Err(Verdict::AppRefused),
