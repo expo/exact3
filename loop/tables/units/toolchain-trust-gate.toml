@@ -1,10 +1,11 @@
-check = "cargo test -p exact-trust -p exact-piece-table -p exact-toolchain -p exact-toolchain-api -p exact-web-bake"
+check = "cargo test -p exact-trust -p exact-delivery-client -p exact-piece-table -p exact-toolchain -p exact-toolchain-api -p exact-web-bake"
 measured_ms = 1500
 budget_ms = 3000
 readings_ms = [1500, 1500, 1500, 1500, 1500]
 gate = true
 packages = [
     "exact-trust",
+    "exact-delivery-client",
     "exact-piece-table",
     "exact-toolchain",
     "exact-toolchain-api",

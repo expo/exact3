@@ -1,4 +1,4 @@
-check = "cargo test -p exact-core -p exact-core-cost -p exact-core-data -p exact-core-difftest -p exact-core-eval -p exact-core-fetch -p exact-core-http -p exact-core-layout -p exact-core-link -p exact-core-plan -p exact-core-regions -p exact-core-route -p exact-engine-api --lib"
+check = "cargo test -p exact-core -p exact-core-cost -p exact-core-data -p exact-core-difftest -p exact-core-eval -p exact-core-fetch -p exact-core-http -p exact-core-layout -p exact-core-link -p exact-core-origin -p exact-core-plan -p exact-core-regions -p exact-core-route -p exact-engine-api --lib"
 measured_ms = 2000
 budget_ms = 4000
 readings_ms = [2000, 2000, 2000, 2000, 2000]
@@ -13,6 +13,7 @@ packages = [
     "exact-core-http",
     "exact-core-layout",
     "exact-core-link",
+    "exact-core-origin",
     "exact-core-plan",
     "exact-core-regions",
     "exact-core-route",

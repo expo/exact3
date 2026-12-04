@@ -1286,6 +1286,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-core-origin"
+version = "0.1.0"
+dependencies = [
+ "exact-collection",
+ "exact-collection-api",
+ "exact-collection-door",
+ "exact-core-engine",
+ "exact-data-actor-api",
+ "exact-engine-api",
+ "exact-engine-wire",
+ "exact-js-api",
+ "exact-js-ibex",
+ "exact-js-ibex-compile",
+ "exact-js-value",
+ "exact-plan",
+ "exact-store-api",
+ "exact-store-file-host",
+ "tempfile",
+]
+
+[[package]]
 name = "exact-core-plan"
 version = "0.1.0"
 dependencies = [

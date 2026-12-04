@@ -431,6 +431,10 @@ path = "engine/core-data"
 owner = "engine"
 
 [[owner]]
+path = "engine/core-origin"
+owner = "engine"
+
+[[owner]]
 path = "engine/core-fetch"
 owner = "engine"
 

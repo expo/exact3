@@ -1,0 +1,26 @@
+[package]
+name = "exact-core-origin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Host-edge origin collection and ibex3 actor session wiring on engine/core (LLP 1210.003 D1)"
+
+[dependencies]
+exact-collection = { path = "../../store/collection" }
+exact-collection-api = { path = "../../store/collection-api" }
+exact-collection-door = { path = "../api/collections" }
+exact-core-engine = { path = "../core-engine" }
+exact-data-actor-api = { path = "../../data/actor-api" }
+exact-engine-api = { path = "../api" }
+exact-engine-wire = { path = "../wire" }
+exact-js-api = { path = "../../js/api" }
+exact-js-value = { path = "../../js/value" }
+exact-plan = { path = "../../plan" }
+exact-store-api = { path = "../../store/api" }
+
+[dev-dependencies]
+exact-js-ibex = { path = "../../js/ibex" }
+exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-store-file-host = { path = "../../store/file-host" }
+tempfile = "3"

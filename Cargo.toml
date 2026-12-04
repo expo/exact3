@@ -50,6 +50,7 @@ members = [
     "engine/core-eval",
     "engine/core-link",
     "engine/core-layout",
+    "engine/core-origin",
     "engine/core-regions",
     "engine/core-route",
     "engine/core-cost",

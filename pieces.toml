@@ -475,6 +475,13 @@ interface = "engine/api"
 ceiling = 28000
 
 [[piece]]
+path = "engine/core-origin"
+check = "cargo test -p exact-core-origin"
+seeded = "cargo test -p exact-core-origin seeded_"
+interface = "engine/core-origin/src/lib.rs"
+ceiling = 2500
+
+[[piece]]
 path = "canvas-painter"
 check = "cargo test -p exact-canvas-painter --lib"
 seeded = "cargo test -p exact-canvas-painter --lib seeded_"
