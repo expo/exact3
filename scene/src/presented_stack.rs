@@ -102,7 +102,7 @@ mod tests {
             let start = Instant::now();
             let indexed = selected.index_counted(|| comparisons += 1).unwrap();
             for (order, &visit) in visits.iter().enumerate() {
-                let entry = crate::Entry::new(visit, 1, 0, order as u32, 0, 1)
+                let entry = crate::Entry::new(visit, 1, 0, order as u32, 0, 1, 0)
                     .select_indexed_counted(Some(&indexed), || comparisons += 1);
                 assert_eq!((entry.stack(), entry.order), (Some(1), order as u32));
             }
@@ -125,7 +125,7 @@ mod tests {
         let selected = PresentedStack { route: 1, visits: &visits, roots: &roots };
         let mut comparisons = 0u64;
         for (order, &visit) in visits.iter().enumerate() {
-            let _ = crate::Entry::new(visit, 1, 0, order as u32, 0, 1)
+            let _ = crate::Entry::new(visit, 1, 0, order as u32, 0, 1, 0)
                 .select_linear(Some(selected), || comparisons += 1)
                 .unwrap();
         }

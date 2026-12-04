@@ -19,9 +19,10 @@ crate-type = ["rlib"]
 observe = ["state-schema"]
 state-schema = []
 # Linked ONLY by development binaries and test suites; production binaries omit this feature (LLP 1193 D3).
-dev-authority = []
+dev-authority = ["exact-engine-api/dev-authority"]
 
 [dependencies]
+exact-engine-api = { path = "../engine/api" }
 exact-grants = { path = "../grants" }
 exact-js-value = { path = "../js/value" }
 exact-canvas = { path = "../canvas" }
@@ -36,6 +37,7 @@ sha2 = "0.10"
 serde_json = "1.0"
 
 [dev-dependencies]
+exact-engine-api = { path = "../engine/api", features = ["dev-authority"] }
 # Compiles the retained apps' Contract sources for the incremental-equals-full test.
 contract = { path = "../contract/cli" }
 # The format data a table bakes, for the locales oracle (LLP 1054.000.003 D6).

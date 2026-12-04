@@ -217,8 +217,8 @@ fn authored_inert_in_the_scene() -> Result<()> {
     let mut covered_revision = revision.clone();
     covered_revision.header.tables |= 1 << Table::Entry as u32;
     covered_revision.entries = vec![
-        Entry::new(1, ancestor, 0, 0, 0, 0),
-        Entry::new(2, 0, 0, 1, 0, 0),
+        Entry::new(1, ancestor, 0, 0, 0, 0, 0),
+        Entry::new(2, 0, 0, 1, 0, 0, 0),
     ];
     let mut covered_scene = Snapshot::default();
     covered_scene.apply(&covered_revision)?;

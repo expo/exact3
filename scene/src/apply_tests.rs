@@ -494,7 +494,7 @@ fn measuring_a_snapshot_clone_keeps_the_other_sample_independent() {
 fn clone_reference_counts_incoming_rows_without_installing_an_index() {
     let root = node_item(1, 1, 0., 0, vec![]);
     let mut rows = Sides::default();
-    rows.entries.insert(7, (Entry::new(7, 1, 0, 0, 0, 0), "/".into()));
+    rows.entries.insert(7, (Entry::new(7, 1, 0, 0, 0, 0, 0), "/".into()));
     let h = Header {
         schema: SCHEMA,
         session: 1,

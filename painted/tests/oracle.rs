@@ -494,7 +494,7 @@ fn covered_button_entry_keeps_its_content_name() {
     let node = t.roots[0];
     t.sides
         .entries
-        .insert(1, (Entry::new(1, node, node, 0, 0, 0), "/".into()));
+        .insert(1, (Entry::new(1, node, node, 0, 0, 0, 0), "/".into()));
     let mut p = Producer::new(1, 1).unwrap();
     let mut s = Snapshot::default();
     s.apply(&p.next(t.clone()).unwrap().unwrap()).unwrap();
@@ -505,7 +505,7 @@ fn covered_button_entry_keeps_its_content_name() {
         .unwrap();
     t.sides
         .entries
-        .insert(2, (Entry::new(2, 0, 0, 1, 0, 0), "/next".into()));
+        .insert(2, (Entry::new(2, 0, 0, 1, 0, 0, 0), "/next".into()));
     s.apply(&p.next(t).unwrap().unwrap()).unwrap();
     let covered = exact_painted::read(&s).unwrap();
     assert!(
@@ -778,10 +778,10 @@ fn seeded_covered_content_drawn_without_a_transition_is_refused() {
     let node = t.roots[0];
     t.sides
         .entries
-        .insert(1, (Entry::new(1, node, node, 0, 0, 0), "/".into()));
+        .insert(1, (Entry::new(1, node, node, 0, 0, 0, 0), "/".into()));
     t.sides
         .entries
-        .insert(2, (Entry::new(2, 0, 0, 1, 0, 0), "/next".into()));
+        .insert(2, (Entry::new(2, 0, 0, 1, 0, 0, 0), "/next".into()));
     let mut s = Snapshot::default();
     s.apply(&Producer::new(1, 1).unwrap().next(t).unwrap().unwrap())
         .unwrap();

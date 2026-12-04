@@ -67,7 +67,11 @@ fn raised(reader: &Reader) -> Vec<String> {
             let mut s = Snapshot::default();
             let mut producer = Producer::new(1, 1).unwrap();
             s.apply(&producer.next(tables(kind, flags, painted)).unwrap().unwrap()).unwrap();
-            for (host, floor) in [(Host::Uikit, Tier::View), (Host::Painted, Tier::Layer)] {
+            for (host, floor) in [
+                (Host::Uikit, Tier::View),
+                (Host::Painted, Tier::Layer),
+                (Host::Android, Tier::Layer),
+            ] {
                 let own = kind.tier(host, flags);
                 let wanted = if painted { at_least(own, floor) } else { own };
                 let got = (reader.tier)(&s, 1, host);

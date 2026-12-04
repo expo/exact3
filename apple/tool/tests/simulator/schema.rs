@@ -294,6 +294,7 @@ pub fn operations() -> Vec<Operation> {
         url_offset: _,
         url_count: _,
         route: _,
+        modal_group: _,
     } = Entry::default();
     for action in [
         "push", "pop", "replace", "same-url", "pending", "realise", "inherit", "outlet", "order",

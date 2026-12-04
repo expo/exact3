@@ -34,6 +34,11 @@
       "name": "painted",
       "focusable": "Nothing",
       "roles": "every"
+    },
+    {
+      "name": "android",
+      "focusable": "Nothing",
+      "roles": "android"
     }
   ],
   "tiers": [
@@ -69,31 +74,40 @@
       ],
       "uikit": "",
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": ""
     },
     {
       "name": "text",
       "uikit": "staticText",
       "name_from": "content",
-      "control": false
+      "control": false,
+      "android": "android.widget.TextView"
     },
     {
       "name": "heading",
       "uikit": "header",
       "name_from": "content",
-      "control": false
+      "control": false,
+      "android": {
+        "className": "android.widget.TextView",
+        "heading": true,
+        "source": "AccessibilityNodeInfo.setHeading(true) (API 28+)"
+      }
     },
     {
       "name": "button",
       "uikit": "button",
       "name_from": "content",
-      "control": true
+      "control": true,
+      "android": "android.widget.Button"
     },
     {
       "name": "textbox",
       "uikit": "",
       "name_from": "author",
-      "control": true
+      "control": true,
+      "android": "android.widget.EditText"
     },
     {
       "name": "list",
@@ -102,7 +116,12 @@
       "control": false,
       "contains": [
         "listitem"
-      ]
+      ],
+      "android": {
+        "className": "android.widget.ListView",
+        "collection": true,
+        "source": "AccessibilityNodeInfo.CollectionInfo for TalkBack list announcements"
+      }
     },
     {
       "name": "image",
@@ -112,13 +131,15 @@
       "uikit": "image",
       "name_from": "author",
       "control": false,
-      "feature": "images"
+      "feature": "images",
+      "android": "android.widget.ImageView"
     },
     {
       "name": "alert",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "alertdialog",
@@ -130,121 +151,146 @@
         "source": "UIAlertController's view: a named container with accessibilityViewIsModal, so the screen behind it is not reachable; VoiceOver's focus is moved into it by UIAccessibility.Notification.screenChanged"
       },
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": {
+        "className": "android.app.AlertDialog",
+        "pane": true,
+        "modal": true,
+        "source": "Native AlertDialog window with paneTitle; TalkBack traps focus inside the modal dialog"
+      }
     },
     {
       "name": "application",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "article",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "banner",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "blockquote",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "caption",
       "uikit": null,
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "cell",
       "uikit": null,
       "name_from": "content",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "checkbox",
       "uikit": null,
       "name_from": "content",
-      "control": true
+      "control": true,
+      "android": null
     },
     {
       "name": "code",
       "uikit": null,
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "columnheader",
       "uikit": null,
       "name_from": "content",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "combobox",
       "uikit": null,
       "name_from": "author",
-      "control": true
+      "control": true,
+      "android": null
     },
     {
       "name": "comment",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "complementary",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "contentinfo",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "definition",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "deletion",
       "uikit": null,
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "dialog",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "directory",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "document",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "emphasis",
       "uikit": null,
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "feed",
@@ -253,43 +299,50 @@
       "control": false,
       "contains": [
         "article"
-      ]
+      ],
+      "android": null
     },
     {
       "name": "figure",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "form",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "generic",
       "uikit": null,
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "graphics-document",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "graphics-object",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "graphics-symbol",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "grid",
@@ -299,13 +352,15 @@
       "contains": [
         "row",
         "rowgroup"
-      ]
+      ],
+      "android": null
     },
     {
       "name": "gridcell",
       "uikit": null,
       "name_from": "content",
-      "control": true
+      "control": true,
+      "android": null
     },
     {
       "name": "group",
@@ -317,13 +372,20 @@
         "source": "A labelled grouping: UIAccessibilityContainerType.semanticGroup with the group's name; unnamed, a plain view, read in place"
       },
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": {
+        "className": "android.view.ViewGroup",
+        "container": true,
+        "named": true,
+        "source": "AccessibilityNodeInfo container with contentDescription for a semantic group"
+      }
     },
     {
       "name": "insertion",
       "uikit": null,
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "link",
@@ -336,7 +398,12 @@
         "source": "A text link in UITextView: UIAccessibilityTraits.link alone"
       },
       "name_from": "content",
-      "control": true
+      "control": true,
+      "android": {
+        "className": "android.widget.Button",
+        "roleDescription": "link",
+        "source": "TalkBack link projection with click action and roleDescription"
+      }
     },
     {
       "name": "listbox",
@@ -346,43 +413,54 @@
       "contains": [
         "group",
         "option"
-      ]
+      ],
+      "android": null
     },
     {
       "name": "listitem",
       "uikit": "",
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": {
+        "className": "android.view.View",
+        "collectionItem": true,
+        "source": "AccessibilityNodeInfo.CollectionItemInfo inside a list"
+      }
     },
     {
       "name": "log",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "main",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "mark",
       "uikit": null,
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "marquee",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "math",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "menu",
@@ -394,7 +472,8 @@
         "menuitem",
         "menuitemcheckbox",
         "menuitemradio"
-      ]
+      ],
+      "android": null
     },
     {
       "name": "menubar",
@@ -406,55 +485,64 @@
         "menuitem",
         "menuitemcheckbox",
         "menuitemradio"
-      ]
+      ],
+      "android": null
     },
     {
       "name": "menuitem",
       "uikit": null,
       "name_from": "content",
-      "control": true
+      "control": true,
+      "android": null
     },
     {
       "name": "menuitemcheckbox",
       "uikit": null,
       "name_from": "content",
-      "control": true
+      "control": true,
+      "android": null
     },
     {
       "name": "menuitemradio",
       "uikit": null,
       "name_from": "content",
-      "control": true
+      "control": true,
+      "android": null
     },
     {
       "name": "meter",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "navigation",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "note",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "option",
       "uikit": null,
       "name_from": "content",
-      "control": true
+      "control": true,
+      "android": null
     },
     {
       "name": "paragraph",
       "uikit": null,
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "progressbar",
@@ -468,7 +556,12 @@
         "source": "UIProgressView: its value as a percentage and UIAccessibilityTraits.updatesFrequently; without a value, UIActivityIndicatorView: value 1 while it animates, and no trait"
       },
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": {
+        "className": "android.widget.ProgressBar",
+        "range": "percent",
+        "source": "AccessibilityNodeInfo.RangeInfo (RANGE_TYPE_PERCENT) on ProgressBar"
+      }
     },
     {
       "name": "radio",
@@ -481,7 +574,12 @@
         "source": "UIKit has no radio trait. A single-choice list is UISegmentedControl's segments or checkmarked rows: button, and selected while chosen (UIAccessibilityTraits.button, .selected)"
       },
       "name_from": "content",
-      "control": true
+      "control": true,
+      "android": {
+        "className": "android.widget.RadioButton",
+        "checkable": true,
+        "source": "AccessibilityNodeInfo.setCheckable(true) with RadioButton class name"
+      }
     },
     {
       "name": "radiogroup",
@@ -496,7 +594,13 @@
       "control": false,
       "contains": [
         "radio"
-      ]
+      ],
+      "android": {
+        "className": "android.widget.RadioGroup",
+        "collection": true,
+        "named": true,
+        "source": "RadioGroup container with CollectionInfo"
+      }
     },
     {
       "name": "region",
@@ -510,7 +614,13 @@
       },
       "uikit_catalogue": "admission",
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": {
+        "className": "android.view.ViewGroup",
+        "pane": true,
+        "named": true,
+        "source": "AccessibilityNodeInfo.setPaneTitle for named landmark region"
+      }
     },
     {
       "name": "row",
@@ -522,7 +632,8 @@
         "columnheader",
         "gridcell",
         "rowheader"
-      ]
+      ],
+      "android": null
     },
     {
       "name": "rowgroup",
@@ -531,61 +642,71 @@
       "control": false,
       "contains": [
         "row"
-      ]
+      ],
+      "android": null
     },
     {
       "name": "rowheader",
       "uikit": null,
       "name_from": "content",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "scrollbar",
       "uikit": null,
       "name_from": "author",
-      "control": true
+      "control": true,
+      "android": null
     },
     {
       "name": "search",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "searchbox",
       "uikit": null,
       "name_from": "author",
-      "control": true
+      "control": true,
+      "android": null
     },
     {
       "name": "sectionfooter",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "sectionheader",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "separator",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "slider",
       "uikit": null,
       "name_from": "author",
-      "control": true
+      "control": true,
+      "android": null
     },
     {
       "name": "spinbutton",
       "uikit": null,
       "name_from": "author",
-      "control": true
+      "control": true,
+      "android": null
     },
     {
       "name": "status",
@@ -593,41 +714,53 @@
         "feature": "accessibility",
         "swift_flag": "STATUS_ANNOUNCEMENTS",
         "element": true,
-        "traits": ["staticText"],
+        "traits": [
+          "staticText"
+        ],
         "source": "https://developer.apple.com/documentation/uikit/uiaccessibility/notification/announcement https://developer.apple.com/documentation/uikit/uiaccessibilitypriority/low"
       },
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": {
+        "className": "android.widget.TextView",
+        "liveRegion": "polite",
+        "source": "View.ACCESSIBILITY_LIVE_REGION_POLITE for TalkBack status announcements"
+      }
     },
     {
       "name": "strong",
       "uikit": null,
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "subscript",
       "uikit": null,
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "suggestion",
       "uikit": null,
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "superscript",
       "uikit": null,
       "name_from": "prohibited",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "switch",
       "uikit": null,
       "name_from": "content",
-      "control": true
+      "control": true,
+      "android": null
     },
     {
       "name": "tab",
@@ -640,7 +773,13 @@
         "source": "A segment of UISegmentedControl and a button of a container with the tabBar trait: button, and selected while chosen (UIAccessibilityTraits.button, .selected); the container's tabBar trait makes VoiceOver read each as a tab with its position"
       },
       "name_from": "content",
-      "control": true
+      "control": true,
+      "android": {
+        "className": "android.widget.TabWidget",
+        "roleDescription": "tab",
+        "selectable": true,
+        "source": "TalkBack tab item with CollectionItemInfo and selected state"
+      }
     },
     {
       "name": "table",
@@ -650,7 +789,8 @@
       "contains": [
         "row",
         "rowgroup"
-      ]
+      ],
+      "android": null
     },
     {
       "name": "tablist",
@@ -666,7 +806,12 @@
       "control": false,
       "contains": [
         "tab"
-      ]
+      ],
+      "android": {
+        "className": "android.widget.TabWidget",
+        "collection": true,
+        "source": "Tab bar container with CollectionInfo"
+      }
     },
     {
       "name": "tabpanel",
@@ -676,37 +821,47 @@
         "source": "The content view below a tab bar: no trait and no container type, so its children are read in place"
       },
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": {
+        "className": "android.view.ViewGroup",
+        "container": true,
+        "source": "Tab content container whose descendants are read in place"
+      }
     },
     {
       "name": "term",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "time",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "timer",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "toolbar",
       "uikit": null,
       "name_from": "author",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "tooltip",
       "uikit": null,
       "name_from": "content",
-      "control": false
+      "control": false,
+      "android": null
     },
     {
       "name": "tree",
@@ -716,7 +871,8 @@
       "contains": [
         "group",
         "treeitem"
-      ]
+      ],
+      "android": null
     },
     {
       "name": "treegrid",
@@ -726,13 +882,15 @@
       "contains": [
         "row",
         "rowgroup"
-      ]
+      ],
+      "android": null
     },
     {
       "name": "treeitem",
       "uikit": null,
       "name_from": "content",
-      "control": true
+      "control": true,
+      "android": null
     }
   ],
   "states": [
@@ -740,37 +898,43 @@
       "name": "selected",
       "prop": "accessibilitySelected",
       "uikit": "selected",
-      "source": "aria-selected: UIAccessibilityTraits.selected, as a chosen segment or tab bar button"
+      "source": "aria-selected: UIAccessibilityTraits.selected, as a chosen segment or tab bar button",
+      "android": "selected"
     },
     {
       "name": "checked",
       "prop": "accessibilityChecked",
       "uikit": "selected",
-      "source": "aria-checked on a radio: UIAccessibilityTraits.selected, as a chosen segment or a checkmarked row"
+      "source": "aria-checked on a radio: UIAccessibilityTraits.selected, as a chosen segment or a checkmarked row",
+      "android": "checked"
     },
     {
       "name": "pressed",
       "prop": "accessibilityPressed",
       "word": "true",
       "uikit": "selected",
-      "source": "aria-pressed: a UIButton that changes its selection as its primary action reports UIAccessibilityTraits.selected while on"
+      "source": "aria-pressed: a UIButton that changes its selection as its primary action reports UIAccessibilityTraits.selected while on",
+      "android": "selected"
     },
     {
       "name": "busy",
       "prop": "accessibilityBusy",
       "uikit": "",
-      "source": "aria-busy: carried and not presented. UIKit has no busy property; what a hand-built screen tells VoiceOver while content loads is its activity indicator's own element, which an indeterminate progress presents"
+      "source": "aria-busy: carried and not presented. UIKit has no busy property; what a hand-built screen tells VoiceOver while content loads is its activity indicator's own element, which an indeterminate progress presents",
+      "android": ""
     },
     {
       "name": "hidden",
       "prop": "accessibilityElementsHidden",
       "uikit": "hidden",
-      "source": "aria-hidden: the subtree leaves the accessibility tree and stays on screen (accessibilityElementsHidden)"
+      "source": "aria-hidden: the subtree leaves the accessibility tree and stays on screen (accessibilityElementsHidden)",
+      "android": "notImportantForAccessibility"
     },
     {
       "name": "valued",
       "uikit": "value",
-      "source": "A progress bar's value, in millionths of its range, in the row's value field: HTML's value over max, or ARIA's valuenow within valuemin and valuemax"
+      "source": "A progress bar's value, in millionths of its range, in the row's value field: HTML's value over max, or ARIA's valuenow within valuemin and valuemax",
+      "android": "rangeInfo"
     }
   ],
   "relations": [
@@ -792,7 +956,22 @@
     {
       "name": "sheet",
       "from": [
-        "modal"
+        "modal",
+        "sheet"
+      ]
+    },
+    {
+      "name": "full-screen",
+      "from": [
+        "fullscreen",
+        "full-screen"
+      ]
+    },
+    {
+      "name": "modal-on-compact",
+      "from": [
+        "modal-on-compact",
+        "modalOnCompact"
       ]
     }
   ],
@@ -823,11 +1002,13 @@
       "flags": [],
       "tier": {
         "uikit": "Nothing",
-        "painted": "Nothing"
+        "painted": "Nothing",
+        "android": "Nothing"
       },
       "presented": [
         "uikit",
-        "painted"
+        "painted",
+        "android"
       ]
     },
     {
@@ -839,11 +1020,13 @@
       "flags": [],
       "tier": {
         "uikit": "View",
-        "painted": "Layer"
+        "painted": "Layer",
+        "android": "Layer"
       },
       "presented": [
         "uikit",
-        "painted"
+        "painted",
+        "android"
       ]
     },
     {
@@ -858,11 +1041,13 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "Nothing"
+        "painted": "Nothing",
+        "android": "Nothing"
       },
       "presented": [
         "uikit",
-        "painted"
+        "painted",
+        "android"
       ]
     },
     {
@@ -878,11 +1063,13 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "Layer"
+        "painted": "Layer",
+        "android": "Layer"
       },
       "presented": [
         "uikit",
-        "painted"
+        "painted",
+        "android"
       ]
     },
     {
@@ -898,11 +1085,13 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "View"
       },
       "presented": [
         "uikit",
-        "painted"
+        "painted",
+        "android"
       ]
     },
     {
@@ -917,11 +1106,13 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "Layer"
+        "painted": "Layer",
+        "android": "Layer"
       },
       "presented": [
         "uikit",
-        "painted"
+        "painted",
+        "android"
       ]
     },
     {
@@ -933,11 +1124,13 @@
       "flags": [],
       "tier": {
         "uikit": "View",
-        "painted": "Layer"
+        "painted": "Layer",
+        "android": "Layer"
       },
       "feature": "images",
       "presented": [
-        "uikit"
+        "uikit",
+        "android"
       ]
     },
     {
@@ -949,7 +1142,8 @@
       "flags": [],
       "tier": {
         "uikit": "View",
-        "painted": "Layer"
+        "painted": "Layer",
+        "android": "Layer"
       },
       "presented": []
     },
@@ -985,7 +1179,8 @@
       "flags": [],
       "tier": {
         "uikit": "Nothing",
-        "painted": "Nothing"
+        "painted": "Nothing",
+        "android": "Nothing"
       },
       "presented": []
     },
@@ -1002,7 +1197,8 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "View"
       },
       "presented": []
     },
@@ -1019,7 +1215,8 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "View"
       },
       "presented": []
     },
@@ -1036,7 +1233,8 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "View"
       },
       "presented": []
     },
@@ -1053,7 +1251,8 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "View"
       },
       "presented": []
     },
@@ -1069,7 +1268,8 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "View"
       },
       "presented": []
     },
@@ -1086,7 +1286,8 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "View"
       },
       "presented": []
     },
@@ -1103,7 +1304,8 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "View"
       },
       "presented": []
     },
@@ -1120,7 +1322,8 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "View"
       },
       "presented": []
     },
@@ -1137,7 +1340,8 @@
       ],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "View"
       },
       "presented": []
     },
@@ -1152,11 +1356,13 @@
       "flags": [],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "Layer"
       },
       "feature": "accessibility",
       "presented": [
-        "uikit"
+        "uikit",
+        "android"
       ]
     },
     {
@@ -1168,7 +1374,8 @@
       "flags": [],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "View"
       },
       "presented": []
     },
@@ -1188,7 +1395,8 @@
       "flags": [],
       "tier": {
         "uikit": "View",
-        "painted": "Layer"
+        "painted": "Layer",
+        "android": "Layer"
       },
       "presented": []
     },
@@ -1201,7 +1409,8 @@
       "flags": [],
       "tier": {
         "uikit": "View",
-        "painted": "View"
+        "painted": "View",
+        "android": "View"
       },
       "presented": []
     },
@@ -1214,7 +1423,8 @@
       "flags": [],
       "tier": {
         "uikit": "View",
-        "painted": "Layer"
+        "painted": "Layer",
+        "android": "Layer"
       },
       "presented": []
     },
@@ -1227,14 +1437,25 @@
       "flags": [],
       "tier": {
         "uikit": "Nothing",
-        "painted": "Nothing"
+        "painted": "Nothing",
+        "android": "Nothing"
       },
-      "presented": ["uikit"],
+      "presented": [
+        "uikit",
+        "android"
+      ],
       "uikit_catalogue": "admission",
       "metadata": {
         "title": "The selected active title becomes UIScene.title.",
         "discard": {
-          "fields": ["description", "image", "canonical", "robots", "status", "edited"],
+          "fields": [
+            "description",
+            "image",
+            "canonical",
+            "robots",
+            "status",
+            "edited"
+          ],
           "rule": "UIKit scene metadata has no search, link preview, crawler, HTTP status or document edited projection."
         }
       }
@@ -1431,7 +1652,11 @@
         ],
         [
           "presentation",
-          "u32"
+          "u32",
+          [
+            0,
+            3
+          ]
         ],
         [
           "url",
@@ -1440,8 +1665,19 @@
         [
           "route",
           "u32"
+        ],
+        [
+          "modal_group",
+          "u32",
+          null,
+          "modal presentation group id (0 for non-modal entries); distinct from presented_stack which owns tab-stack selection"
         ]
-      ]
+      ],
+      "rules": {
+        "presented_stack": "Tab-stack selection exclusively (0 for non-tabbed roots or inactive tabs).",
+        "modal_group": "Modal presentation group id exclusively (0 for non-modal entries; nonzero identifies the modal root and its pushed descendants).",
+        "presentation": "Selects Push (0), Sheet (1), FullScreen (2), or ModalOnCompact (3)."
+      }
     },
     {
       "name": "Site",
@@ -1469,7 +1705,8 @@
       ],
       "raises": {
         "uikit": "View",
-        "painted": "Layer"
+        "painted": "Layer",
+        "android": "Layer"
       },
       "fields": [
         [
@@ -1993,7 +2230,8 @@
       "raises": {
         "uikit": "View",
         "appkit": "View",
-        "painted": "Nothing"
+        "painted": "Nothing",
+        "android": "View"
       }
     },
     {
@@ -2095,7 +2333,8 @@
       "raises": {
         "uikit": "View",
         "appkit": "View",
-        "painted": "Nothing"
+        "painted": "Nothing",
+        "android": "Layer"
       }
     },
     {
@@ -2209,7 +2448,8 @@
       "raises": {
         "uikit": "View",
         "appkit": "View",
-        "painted": "Nothing"
+        "painted": "Nothing",
+        "android": "Nothing"
       }
     },
     {
@@ -2311,17 +2551,26 @@
       "raises": {
         "uikit": "View",
         "appkit": "View",
-        "painted": "Nothing"
+        "painted": "Nothing",
+        "android": "Nothing"
       }
     },
     {
       "name": "DocumentTitle",
       "rows": "titles",
       "feature": "admission",
-      "key": ["node"],
+      "key": [
+        "node"
+      ],
       "fields": [
-        ["node", "u32"],
-        ["title", "str"]
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "title",
+          "str"
+        ]
       ]
     },
     {
@@ -2329,17 +2578,43 @@
       "rows": "scopes",
       "feature": "admission",
       "presented": true,
-      "key": ["node"],
+      "key": [
+        "node"
+      ],
       "fields": [
-        ["node", "u32"],
-        ["scheme", "u32", [0, 2]],
-        ["accent", "u32", [0, 2]],
-        ["light", "u32"],
-        ["dark", "u32"]
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "scheme",
+          "u32",
+          [
+            0,
+            2
+          ]
+        ],
+        [
+          "accent",
+          "u32",
+          [
+            0,
+            2
+          ]
+        ],
+        [
+          "light",
+          "u32"
+        ],
+        [
+          "dark",
+          "u32"
+        ]
       ],
       "raises": {
         "uikit": "View",
-        "painted": "Nothing"
+        "painted": "Nothing",
+        "android": "Nothing"
       },
       "rules": {
         "scheme": "An authored light or dark applies to the node and its descendants. An omitted or inherited value and a bound normal follow the surrounding scheme, ultimately that of the window.",
@@ -2405,18 +2680,63 @@
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
-      "key": ["node"],
+      "key": [
+        "node"
+      ],
       "fields": [
-        ["node", "u32"],
-        ["background", "ColourRole", "background-color"],
-        ["top", "ColourRole", "border-top-color"],
-        ["right", "ColourRole", "border-right-color"],
-        ["bottom", "ColourRole", "border-bottom-color"],
-        ["left", "ColourRole", "border-left-color"],
-        ["text", "ColourRole", "color"],
-        ["tint", "ColourRole", "-exact-tint-color"],
-        ["symbol_tint", "ColourRole", "color"],
-        ["inset", "u32", [0, 15], "Inset shading bits in top, right, bottom, left order"]
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "background",
+          "ColourRole",
+          "background-color"
+        ],
+        [
+          "top",
+          "ColourRole",
+          "border-top-color"
+        ],
+        [
+          "right",
+          "ColourRole",
+          "border-right-color"
+        ],
+        [
+          "bottom",
+          "ColourRole",
+          "border-bottom-color"
+        ],
+        [
+          "left",
+          "ColourRole",
+          "border-left-color"
+        ],
+        [
+          "text",
+          "ColourRole",
+          "color"
+        ],
+        [
+          "tint",
+          "ColourRole",
+          "-exact-tint-color"
+        ],
+        [
+          "symbol_tint",
+          "ColourRole",
+          "color"
+        ],
+        [
+          "inset",
+          "u32",
+          [
+            0,
+            15
+          ],
+          "Inset shading bits in top, right, bottom, left order"
+        ]
       ]
     }
   ],
@@ -2854,6 +3174,74 @@
           "u32"
         ]
       ]
+    },
+    {
+      "name": "Shadow",
+      "doc": "host.shadow-scene: one ordered box-shadow layer for a node, painted in layer order by both iOS and Android hosts.",
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "layer",
+          "u32"
+        ],
+        [
+          "offset_x",
+          "f32"
+        ],
+        [
+          "offset_y",
+          "f32"
+        ],
+        [
+          "blur",
+          "f32"
+        ],
+        [
+          "spread",
+          "f32"
+        ],
+        [
+          "light",
+          "u32"
+        ],
+        [
+          "dark",
+          "u32"
+        ],
+        [
+          "inset",
+          "u32"
+        ]
+      ]
+    },
+    {
+      "name": "PositionedPaintOrder",
+      "doc": "layout.positioned-paint-order: paint order for a positioned subtree ranked within its nearest positioned or stacking ancestor.",
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "ancestor",
+          "u32"
+        ],
+        [
+          "rank",
+          "i64"
+        ],
+        [
+          "order",
+          "u32"
+        ],
+        [
+          "isolated",
+          "u32"
+        ]
+      ]
     }
   ],
   "core_version": 8,
@@ -3161,15 +3549,45 @@
     "content": "https://developer.apple.com/documentation/uikit/uitextcontenttype"
   },
   "native_events": [
-    ["activate", 0],
-    ["close", 1],
-    ["request-close", 2],
-    ["navigate", 3],
-    ["key", 6],
-    ["hover-enter", 7],
-    ["hover-leave", 8]
+    [
+      "activate",
+      0
+    ],
+    [
+      "close",
+      1
+    ],
+    [
+      "request-close",
+      2
+    ],
+    [
+      "navigate",
+      3
+    ],
+    [
+      "key",
+      6
+    ],
+    [
+      "hover-enter",
+      7
+    ],
+    [
+      "hover-leave",
+      8
+    ]
   ],
-  "native_field_events": [["focus", 4], ["blur", 5]],
+  "native_field_events": [
+    [
+      "focus",
+      4
+    ],
+    [
+      "blur",
+      5
+    ]
+  ],
   "native_commands": {
     "show-modal": 1,
     "close": 2,
@@ -3183,8 +3601,16 @@
     "https://developer.apple.com/documentation/uikit/uialertaction/style-swift.enum",
     "https://developer.apple.com/documentation/uikit/uisheetpresentationcontroller"
   ],
-  "scope_schemes": ["inherit", "light", "dark"],
-  "scope_accents": ["inherit", "auto", "rgba"],
+  "scope_schemes": [
+    "inherit",
+    "light",
+    "dark"
+  ],
+  "scope_accents": [
+    "inherit",
+    "auto",
+    "rgba"
+  ],
   "native_style_groups": {
     "accent_color": "colour_scope",
     "color_scheme": "colour_scope",
@@ -3219,7 +3645,20 @@
       "composite": 2,
       "remove_composite": 3
     },
-    "policy": ["vertical", "both", "wrap", "ends", "container", "discoverable", "activate", "structural", "peer", "multiple_preferred", "fallback", "unprojected"],
+    "policy": [
+      "vertical",
+      "both",
+      "wrap",
+      "ends",
+      "container",
+      "discoverable",
+      "activate",
+      "structural",
+      "peer",
+      "multiple_preferred",
+      "fallback",
+      "unprojected"
+    ],
     "node_flags": {
       "preferred": 25,
       "scope": 26,
@@ -3230,11 +3669,71 @@
       "tab_stop": 31
     },
     "records": [
-      {"name": "FocusEnvelope", "fields": [["tag", "u32"], ["bytes", "u32"]]},
-      {"name": "FocusRow", "fields": [["kind", "u32"], ["bytes", "u32"], ["owner", "u64"]]},
-      {"name": "FocusRank", "fields": [["value", "i64"]]},
-      {"name": "FocusComposite", "fields": [["preferred", "u64"], ["start", "u32"], ["removed", "u32"]]},
-      {"name": "FocusMember", "fields": [["key", "u64"]]}
+      {
+        "name": "FocusEnvelope",
+        "fields": [
+          [
+            "tag",
+            "u32"
+          ],
+          [
+            "bytes",
+            "u32"
+          ]
+        ]
+      },
+      {
+        "name": "FocusRow",
+        "fields": [
+          [
+            "kind",
+            "u32"
+          ],
+          [
+            "bytes",
+            "u32"
+          ],
+          [
+            "owner",
+            "u64"
+          ]
+        ]
+      },
+      {
+        "name": "FocusRank",
+        "fields": [
+          [
+            "value",
+            "i64"
+          ]
+        ]
+      },
+      {
+        "name": "FocusComposite",
+        "fields": [
+          [
+            "preferred",
+            "u64"
+          ],
+          [
+            "start",
+            "u32"
+          ],
+          [
+            "removed",
+            "u32"
+          ]
+        ]
+      },
+      {
+        "name": "FocusMember",
+        "fields": [
+          [
+            "key",
+            "u64"
+          ]
+        ]
+      }
     ]
   },
   "vector_version": 100,
@@ -3251,10 +3750,12 @@
       "flags": [],
       "tier": {
         "uikit": "View",
-        "painted": "Layer"
+        "painted": "Layer",
+        "android": "Layer"
       },
       "presented": [
-        "uikit"
+        "uikit",
+        "android"
       ]
     },
     {
@@ -3289,10 +3790,12 @@
       "flags": [],
       "tier": {
         "uikit": "Nothing",
-        "painted": "Nothing"
+        "painted": "Nothing",
+        "android": "Nothing"
       },
       "presented": [
-        "uikit"
+        "uikit",
+        "android"
       ]
     }
   ]

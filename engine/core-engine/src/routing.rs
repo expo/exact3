@@ -41,7 +41,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u16
             .map_or(0, |i| i as u32 + 1);
         let push = Presentation::Push as u32;
         #[allow(unused_mut)]
-        let mut row = Entry::new(visit.id, 0, 0, order as u32, push, route);
+        let mut row = Entry::new(visit.id, 0, 0, order as u32, push, route, 0);
         #[cfg(exact_native)]
         {
             if let Some(tab) = selected {

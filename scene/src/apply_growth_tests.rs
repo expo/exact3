@@ -64,7 +64,8 @@ fn navigation_url_and_first_inert_edits_read_only_changed_rows() {
                 (2..2 + visits).map(|id| node_item(id, 1, 0., 0, vec![])).collect();
             let mut sides = Sides::default();
             for id in 2..2 + visits {
-                let mut entry = Entry::new(u64::from(id), id, 1, id, Presentation::Push as u32, 0);
+                let mut entry =
+                    Entry::new(u64::from(id), id, 1, id, Presentation::Push as u32, 0, 0);
                 #[cfg(exact_native)]
                 {
                     entry.presented_stack = u32::from(selected);
@@ -222,7 +223,7 @@ fn sheet_boundary_survives_the_first_and_last_inert_flag() {
     let mut sides = Sides::default();
     sides
         .entries
-        .insert(1, (Entry::new(1, 2, 1, 1, Presentation::Sheet as u32, 0), "/sheet".into()));
+        .insert(1, (Entry::new(1, 2, 1, 1, Presentation::Sheet as u32, 0, 0), "/sheet".into()));
     let whole = encode(header(1, 1), &[1], &[&root, &sheet, &push], &sides, vec![]).unwrap();
     let mut live = Snapshot::default();
     live.apply(&whole).unwrap();
@@ -253,7 +254,7 @@ fn removing_an_outlet_with_its_visits_searches_each_removal_once() {
         let leaves: Vec<_> = contents.iter().map(|&id| node_item(id, 1, 0., 0, vec![])).collect();
         let mut sides = Sides::default();
         for &id in &contents {
-            let entry = Entry::new(u64::from(id), id, 2, id, Presentation::Push as u32, 0);
+            let entry = Entry::new(u64::from(id), id, 2, id, Presentation::Push as u32, 0, 0);
             sides.entries.insert(entry.visit, (entry, format!("/visit/{id}")));
         }
         let items: Vec<_> = [&root, &outlet].into_iter().chain(&leaves).collect();
@@ -292,7 +293,7 @@ fn core_ios_fallback_reads_follow_the_change() {
         let unnamed = 2 + visits;
         let mut base = Snapshot::default();
         for id in 2..2 + visits {
-            let entry = Entry::new(u64::from(id), id, 1, id, Presentation::Push as u32, 0);
+            let entry = Entry::new(u64::from(id), id, 1, id, Presentation::Push as u32, 0, 0);
             base.sides.entries.insert(entry.visit, (entry, format!("/visit/{id}")));
         }
         let gone: Ids = [unnamed].into_iter().collect();

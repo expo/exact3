@@ -20,8 +20,8 @@ fn work(rows: u32, seed: bool) -> (usize, usize) {
         insert(id, button, 0., vec![]);
     }
     scene.sides.entries.extend([
-        (1, (Entry::new(1, 2, 1, 0, 0, 0), "/".into())),
-        (2, (Entry::new(2, 3, 1, 1, Presentation::Sheet as u32, 0), "/sheet".into())),
+        (1, (Entry::new(1, 2, 1, 0, 0, 0, 0), "/".into())),
+        (2, (Entry::new(2, 3, 1, 1, Presentation::Sheet as u32, 0, 0), "/sheet".into())),
     ]);
     scene.cover();
     if seed {

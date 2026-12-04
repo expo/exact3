@@ -49,6 +49,12 @@ fn schema_owns_tiering_roles_and_debug_fields() {
     assert_eq!(Kind::Text.tier(Host::Uikit, 0), Tier::View);
     assert_eq!(Kind::Text.tier(Host::Painted, 0), Tier::Layer);
     assert_eq!(Kind::Pressable.tier(Host::Painted, Kind::Pressable.flags()), Tier::Nothing);
+    assert_eq!(Kind::Box.tier(Host::Android, 0), Tier::Nothing);
+    assert_eq!(Kind::Box.tier(Host::Android, flag::FOCUSABLE), Tier::Nothing);
+    assert_eq!(Kind::Text.tier(Host::Android, 0), Tier::Layer);
+    assert_eq!(Kind::Button.tier(Host::Android, Kind::Button.flags()), Tier::Layer);
+    assert_eq!(Kind::Field.tier(Host::Android, Kind::Field.flags()), Tier::View);
+    assert_eq!(Kind::Scroll.tier(Host::Android, Kind::Scroll.flags()), Tier::Layer);
     assert_eq!(Kind::Pressable.role(), Role::Button);
     assert!(Kind::Button.drawn_by_role() && Kind::Field.drawn_by_role());
     assert!(!Kind::Pressable.drawn_by_role() && !Kind::Text.drawn_by_role());
@@ -57,8 +63,13 @@ fn schema_owns_tiering_roles_and_debug_fields() {
     assert_eq!(Role::named("textbox"), Some(Role::Textbox));
     assert_eq!(Role::of(Role::List as u32), Some(Role::List));
     assert_eq!(Presentation::from_kernel("modal"), Some(Presentation::Sheet));
+    assert_eq!(Presentation::from_kernel("sheet"), Some(Presentation::Sheet));
     assert_eq!(Presentation::from_kernel(""), Some(Presentation::Push));
-    assert_eq!(Presentation::from_kernel("fullscreen"), None);
+    assert_eq!(Presentation::from_kernel("fullscreen"), Some(Presentation::FullScreen));
+    assert_eq!(Presentation::from_kernel("full-screen"), Some(Presentation::FullScreen));
+    assert_eq!(Presentation::from_kernel("modal-on-compact"), Some(Presentation::ModalOnCompact));
+    assert_eq!(Presentation::from_kernel("modalOnCompact"), Some(Presentation::ModalOnCompact));
+    assert_eq!(Presentation::from_kernel("drawer"), None);
     use exact_kernel::{ControlKind, NodeType};
     assert_eq!(kind_of(NodeType::Control, Some(ControlKind::Button)), Some(Kind::Button));
     assert_eq!(kind_of(NodeType::Control, Some(ControlKind::Switch)), Some(Kind::Switch));
@@ -77,6 +88,20 @@ fn schema_owns_tiering_roles_and_debug_fields() {
     assert!(Role::Link.presented(Host::Uikit) && Kind::Progress.presented(Host::Uikit));
     assert!(Role::Listitem.presented(Host::Painted));
     assert!(Kind::Scroll.presented(Host::Uikit) && !Kind::Canvas.presented(Host::Uikit));
+    assert!(Role::Heading.presented(Host::Android) && !Role::Feed.presented(Host::Android));
+    assert!(Role::Textbox.presented(Host::Android) && Role::Button.presented(Host::Android));
+    assert!(Kind::Field.presented(Host::Android) && Kind::Scroll.presented(Host::Android));
+    assert!(!Kind::Canvas.presented(Host::Android));
+    let non_modal = Entry::new(1, 2, 1, 0, Presentation::Push as u32, 1, 0);
+    assert_eq!(non_modal.modal_group_id(), None);
+    let modal = Entry::new(2, 3, 1, 0, Presentation::Sheet as u32, 2, 2);
+    assert_eq!(modal.modal_group_id(), Some(2));
+    assert_eq!(Shadow::new(5, 0, 1.0, 2.0, 4.0, 0.0, 0x11223344, 0x55667788, 0).node, 5);
+    assert_eq!(PositionedPaintOrder::new(6, 2, 4, 1, 0).ancestor, 2);
+    assert!(
+        C_HEADER.contains("ExactSceneShadow")
+            && C_HEADER.contains("ExactScenePositionedPaintOrder")
+    );
     assert_eq!(serde_json::to_value(Node { node: 7, ..Node::default() }).unwrap()["node"], 7);
     assert!(C_HEADER.contains("uint64_t session;") && C_HEADER.contains("uint32_t text_offset;"));
     assert!(SWIFT.contains("var texts: UnsafeBufferPointer<ExactSceneText>"));

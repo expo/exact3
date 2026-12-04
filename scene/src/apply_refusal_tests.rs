@@ -556,7 +556,7 @@ fn seeded_stale_outlet_top_fails_the_rebuild_comparison() {
     ];
     let mut sides = Sides::default();
     for (visit, node, outlet, order) in [(1, 4, 2, 1), (2, 5, 3, 1), (3, 6, 3, 2)] {
-        let entry = Entry::new(visit, node, outlet, order, Presentation::Push as u32, 0);
+        let entry = Entry::new(visit, node, outlet, order, Presentation::Push as u32, 0, 0);
         sides.entries.insert(visit, (entry, format!("/{visit}")));
     }
     let refs: Vec<&Item> = items.iter().collect();

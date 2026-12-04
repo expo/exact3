@@ -150,6 +150,14 @@ fn encode(
     Ok(pack.0)
 }
 
+impl Entry {
+    /// Nonzero modal presentation group id for a modal root and its pushed descendants;
+    /// `None` for non-modal entries. Distinct from `presented_stack`, which owns tab-stack selection.
+    pub fn modal_group_id(&self) -> Option<u32> {
+        (self.modal_group != 0).then_some(self.modal_group)
+    }
+}
+
 impl Revision {
     /// Refuse, by name, the first kind or authored role in this revision that `host` does not
     /// present, so that a host never shows a node it would draw or expose wrongly.

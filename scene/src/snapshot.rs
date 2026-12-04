@@ -739,7 +739,7 @@ fn a_retained_modal_seed_disagrees_after_the_sheet_closes() {
     scene
         .sides
         .entries
-        .insert(1, (Entry::new(1, 2, 1, 0, Presentation::Sheet as u32, 0), String::new()));
+        .insert(1, (Entry::new(1, 2, 1, 0, Presentation::Sheet as u32, 0, 0), String::new()));
     scene.cover();
     assert!(!scene.inert(2), "open modal escapes");
     scene.sides.entries.clear();

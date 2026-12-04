@@ -1,8 +1,10 @@
 //! The host and engine boundary (LLP 1172.005 E4, E11, E12).
 #![forbid(unsafe_code)]
+pub mod delivery;
 #[doc(hidden)]
 pub mod reply_authority;
 
+pub use delivery::BuildAuthority;
 pub use exact_location::Refusal;
 pub use exact_model::{
     CapabilityInfo, Class, InstanceKey, Kind, Life, Owner, OwnerId, OwnerKind, Recovery, Source,

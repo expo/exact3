@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Linked ONLY by development binaries and test suites; production binaries omit this feature (LLP 1193 D3).
+dev-authority = []
+
 [dependencies]
 exact-model = { path = "../../model" }
 exact-scene = { path = "../../scene" }

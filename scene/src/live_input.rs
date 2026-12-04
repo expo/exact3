@@ -710,7 +710,7 @@ impl InputBindings {
                     })
                     .map(|(_, &entry)| entry)
                     .unwrap_or_default();
-            let entry = Entry::new(visit, node, outlet, order as u32, 0, 0);
+            let entry = Entry::new(visit, node, outlet, order as u32, 0, 0, 0);
             #[cfg(exact_native)]
             let entry = if tabbed {
                 let (presented_stack, order) =
@@ -949,7 +949,7 @@ pub fn navigation_coverage(
         .zip(0..)
         .map(|(&(visit, _), order)| {
             let (node, outlet) = binding(visit).unwrap_or_default();
-            let entry = Entry::new(visit, node, outlet, order, 0, 0);
+            let entry = Entry::new(visit, node, outlet, order, 0, 0, 0);
             #[cfg(exact_native)]
             let entry = if facts.presented.is_some() {
                 let (presented_stack, order) = selected.get(&visit).copied().unwrap_or_default();
@@ -1022,7 +1022,7 @@ mod tests {
     fn an_unbound_visit_leaves_other_outlets_live_and_an_explicit_pending_entry_covers() {
         for (pending_outlet, covered) in [(0, false), (9, true)] {
             let rows =
-                vec![Entry::new(1, 1, 9, 1, 0, 0), Entry::new(2, 0, pending_outlet, 2, 0, 0)];
+                vec![Entry::new(1, 1, 9, 1, 0, 0, 0), Entry::new(2, 0, pending_outlet, 2, 0, 0, 0)];
             let mut tables = Tables {
                 roots: vec![9],
                 items: [(9, vec![1]), (1, vec![])]

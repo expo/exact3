@@ -510,7 +510,7 @@ mod tests {
     fn entry(visit: u64) -> (u64, (Entry, String)) {
         (
             visit,
-            (Entry::new(visit, 0, 0, 0, 0, 1), format!("/{visit}")),
+            (Entry::new(visit, 0, 0, 0, 0, 1, 0), format!("/{visit}")),
         )
     }
     struct Host(Publisher);
