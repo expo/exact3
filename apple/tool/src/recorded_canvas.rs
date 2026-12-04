@@ -65,6 +65,14 @@ fn command(record: Record<'_>) -> Result<String, String> {
 
 /// The ordinary scene publisher cannot yet supply a drawing for these nodes.
 pub fn check_plan(plan: &exact_plan::Plan) -> Result<(), String> {
+    check_plan_with_worlds(plan, &std::collections::BTreeMap::new())
+}
+
+/// Exempts Canvas surfaces backed by declared 3D Metal worlds in `app.json` `"worlds"`.
+pub fn check_plan_with_worlds(
+    plan: &exact_plan::Plan,
+    worlds: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
     if exact_scene::Kind::Canvas.presented(exact_scene::Host::Uikit) {
         return Ok(());
     }
@@ -73,12 +81,16 @@ pub fn check_plan(plan: &exact_plan::Plan) -> Result<(), String> {
         .iter()
         .enumerate()
         .filter(|(_, node)| node.node_type == exact_kernel::NodeType::Canvas as u8)
-        .map(|(site, node)| match node.surface {
+        .filter_map(|(site, node)| match node.surface {
             Some(surface) => {
                 let name = plan.str(plan.surface(surface).name);
-                format!("surface `{name}` on plan node {site}")
+                if worlds.contains_key(name) {
+                    None
+                } else {
+                    Some(format!("surface `{name}` on plan node {site}"))
+                }
             }
-            None => format!("without a surface on plan node {site}"),
+            None => Some(format!("without a surface on plan node {site}")),
         })
         .collect::<Vec<_>>();
     if refusals.is_empty() {
@@ -88,4 +100,33 @@ pub fn check_plan(plan: &exact_plan::Plan) -> Result<(), String> {
         "UIKit cannot present Canvas {}. Remove these nodes or use a host that presents their surfaces.",
         refusals.join(", ")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn check_plan_with_worlds_exempts_declared_world_surfaces_only() {
+        let source =
+            "component App\n  view\n    canvas surface=world() width=\"100%\" height=\"100%\"\n";
+        let plan = contract::compile(source).expect("compile world plan");
+        assert!(
+            check_plan(&plan).is_err(),
+            "undeclared world canvas must still be refused"
+        );
+        let mut declared = BTreeMap::new();
+        declared.insert("world".to_string(), "exact-game-spectacle".to_string());
+        assert!(
+            check_plan_with_worlds(&plan, &declared).is_ok(),
+            "declared world surface must be accepted"
+        );
+        let mut other = BTreeMap::new();
+        other.insert("other".to_string(), "exact-game-spectacle".to_string());
+        assert!(
+            check_plan_with_worlds(&plan, &other).is_err(),
+            "canvas surface absent from worlds map must still be refused"
+        );
+    }
 }

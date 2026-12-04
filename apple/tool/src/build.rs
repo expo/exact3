@@ -246,10 +246,11 @@ fn build_at(
         }
         let has_canvas = selected_canvas.is_some() || !standalone_drawers.is_empty();
         if !has_canvas {
-            crate::recorded_canvas::check_plan(&compiled.0)
+            crate::recorded_canvas::check_plan_with_worlds(&compiled.0, &app_worlds)
                 .map_err(|error| Failure::finding(error, &fix))?;
         }
-        let mut refusals = crate::selection::kind_refusals(&compiled.0, has_canvas);
+        let mut refusals =
+            crate::selection::kind_refusals(&compiled.0, has_canvas || !app_worlds.is_empty());
         if has_canvas && crate::selection::native(&compiled.0, "Svg") {
             refusals.push(
                 "this Canvas 2D catalogue has no Svg companion; separate those compositions".into(),
@@ -592,7 +593,7 @@ fn build_at(
         }
         clock = resident.is_some() || crate::selection::clock(&plan);
         image_reports = companion && resident.is_none() && reports;
-        selected_inputs = if canvas {
+        selected_inputs = if canvas || !app_worlds.is_empty() {
             None
         } else if resident.is_some() {
             Some(captured_inputs::CapturedInputs {
