@@ -816,6 +816,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-hosted"
+version = "0.1.0"
+dependencies = [
+ "exact-game-2d",
+ "exact-game-core",
+ "exact-game-drift",
+ "exact-game-host",
+ "exact-game-input",
+ "exact-game-mesh",
+ "exact-game-mount",
+ "exact-game-render-core",
+ "exact-game-session",
+ "exact-game-wharf",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "pollster",
+]
+
+[[package]]
 name = "exact-game-input"
 version = "0.1.0"
 dependencies = [

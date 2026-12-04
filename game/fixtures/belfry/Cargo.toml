@@ -22,7 +22,7 @@ exact-game-tiles = { workspace = true }
 exact-game-web = { workspace = true }
 exact-game-web-sound = { path = "../../web/sound" }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
 exact-game-native = { workspace = true }
 
 [dev-dependencies]

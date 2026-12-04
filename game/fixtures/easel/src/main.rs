@@ -2,7 +2,7 @@
 //! (`scene-check <description> assets --assets assets <dir>`).
 #![forbid(unsafe_code)]
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn main() -> std::process::ExitCode {
     let Some(baked) = std::env::var_os("EASEL_BAKED") else {
         eprintln!("fix: set EASEL_BAKED to the directory the bake wrote");
@@ -11,5 +11,5 @@ fn main() -> std::process::ExitCode {
     exact_game_native::run(exact_game_easel::window(baked.into()))
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 fn main() {}

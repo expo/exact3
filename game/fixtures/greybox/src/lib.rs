@@ -314,7 +314,7 @@ fn light(w: &mut World, player: Entity, seeded: Seeded) {
 
 /// The window: the field's start, its producers and sound, its bindings and its
 /// view's size in points. `fn main() { exact_game_native::run(window()) }`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub fn window() -> exact_game_native::Options<Greybox> {
     let start = exact_game_native::Start::new(IDENTITY, Args::default())
         .seed(SEED)

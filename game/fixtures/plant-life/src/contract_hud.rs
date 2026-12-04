@@ -616,14 +616,14 @@ pub fn hud_json_from_sim(sim: &Sim, note: &str) -> String {
     hud_json_from_read(&sim.world(), note)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[derive(Default)]
 struct PlantLifeSurface {
     last_json: String,
     last_note: String,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 impl exact_game_native::Surface for PlantLifeSurface {
     fn record(
         &mut self,
@@ -658,7 +658,7 @@ impl exact_game_native::Surface for PlantLifeSurface {
 /// renders the 3D Direct Metal garden with baked art, baked shaders, and audio,
 /// and publishes bounded plain JSON records for `exactSurface("world")` while
 /// accepting text commands on [`SAY`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub fn contract_window() -> Result<exact_game_native::Options<ContractWindowed>, String> {
     let start = crate::window::start::<ContractWindowed>()?
         .surface(|| Box::new(PlantLifeSurface::default()));

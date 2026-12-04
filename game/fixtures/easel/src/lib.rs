@@ -183,7 +183,7 @@ exact_game_web::export!(Easel, supplied);
 exact_game_web_pictures::export!(Easel);
 
 /// The window: the keeper drawn from what the bake wrote into `baked`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub fn window(baked: std::path::PathBuf) -> exact_game_native::Options<Easel> {
     let start = exact_game_native::Start::new(IDENTITY, Args::default()).pictures(baked, pictures);
     exact_game_native::Options {

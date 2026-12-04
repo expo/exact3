@@ -1,0 +1,26 @@
+[package]
+name = "exact-game-hosted"
+description = "The engine's world behind exact-game-host::World for Apple and Android hosts (LLP 1187.000 E2, LLP 1183.014 E2/E3)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-core = { workspace = true }
+exact-game-host = { path = "../host" }
+exact-game-input = { workspace = true }
+exact-game-render-core = { workspace = true }
+exact-game-session = { workspace = true }
+exact-gpu-device = { workspace = true }
+
+[dev-dependencies]
+exact-game-2d = { workspace = true }
+exact-game-drift = { workspace = true }
+exact-game-mesh = { workspace = true }
+exact-game-mount = { path = "../mount" }
+exact-game-wharf = { path = "../fixtures/wharf" }
+exact-gpu-wgpu = { workspace = true }
+pollster = { workspace = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_development)'] }

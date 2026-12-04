@@ -71,7 +71,7 @@ exact_game_web::export!(Belfry);
 #[cfg(target_arch = "wasm32")]
 exact_game_web_sound::export!(sounds());
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub fn window() -> exact_game_native::Options<Belfry> {
     let start = exact_game_native::Start::new(Identity::default(), BelfryArgs::default())
         .seed(11)
