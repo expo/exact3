@@ -473,12 +473,11 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
                 continue;
             }
             let id = reply.submission;
+            if let Some(outcome) = reply.body.presentation_outcome() {
+                self.presentation(id, outcome);
+                continue;
+            }
             match reply.body {
-                ReplyBody::Presentation(outcome) => self.presentation(id, outcome),
-                #[cfg(not(target_arch = "wasm32"))]
-                ReplyBody::PresentSkipped { .. } => {
-                    self.presentation(id, Presentation::PresentSkipped)
-                }
                 ReplyBody::Committed => {
                     self.world.as_mut().unwrap().replies(&[reply]);
                     if let Some((missed, early)) = self.ledger.commit(id, |began| {
