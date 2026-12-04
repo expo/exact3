@@ -184,9 +184,81 @@ pub fn admit_bundle_with_origins(
 }
 
 fn detect_uses_intl(src: &str) -> bool {
-    !exact_js_syntax::intl_references(src, exact_js_syntax::Mode::Module)
-        .0
-        .is_empty()
+    use oxc_allocator::Allocator;
+    use oxc_ast::{ast::Expression, AstKind};
+    use oxc_parser::Parser;
+    use oxc_semantic::SemanticBuilder;
+    use oxc_span::SourceType;
+
+    fn is_unresolved_global(
+        expr: &Expression<'_>,
+        name: &str,
+        s: &oxc_semantic::Semantic<'_>,
+    ) -> bool {
+        let Expression::Identifier(id) = expr.get_inner_expression() else {
+            return false;
+        };
+        if id.name.as_str() != name {
+            return false;
+        }
+        let Some(ref_id) = id.reference_id.get() else {
+            return false;
+        };
+        let r = s.scoping().get_reference(ref_id);
+        r.symbol_id().is_none() && !r.flags().is_type_only()
+    }
+
+    const LOCALE_METHODS: &[&str] = &[
+        "localeCompare",
+        "toLocaleString",
+        "toLocaleDateString",
+        "toLocaleTimeString",
+        "toLocaleLowerCase",
+        "toLocaleUpperCase",
+        "formatToParts",
+        "formatRangeToParts",
+    ];
+
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, src, SourceType::mjs()).parse();
+    let semantic = SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(&parsed.program)
+        .semantic;
+    for node in semantic.nodes().iter() {
+        match node.kind() {
+            AstKind::IdentifierReference(i) => {
+                if i.name.as_str() == "Intl" {
+                    if let Some(ref_id) = i.reference_id.get() {
+                        let r = semantic.scoping().get_reference(ref_id);
+                        if r.symbol_id().is_none() && !r.flags().is_type_only() {
+                            return true;
+                        }
+                    }
+                }
+            }
+            AstKind::StaticMemberExpression(m) => {
+                let prop = m.property.name.as_str();
+                if (prop == "Intl" && is_unresolved_global(&m.object, "globalThis", &semantic))
+                    || LOCALE_METHODS.contains(&prop)
+                {
+                    return true;
+                }
+            }
+            AstKind::ComputedMemberExpression(m) => {
+                if let Expression::StringLiteral(lit) = m.expression.get_inner_expression() {
+                    let key = lit.value.as_str();
+                    if (key == "Intl" && is_unresolved_global(&m.object, "globalThis", &semantic))
+                        || LOCALE_METHODS.contains(&key)
+                    {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

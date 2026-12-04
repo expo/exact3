@@ -86,7 +86,6 @@ members = [
     "js/intl-collator",
     "js/intl-pack",
     "js/prelude",
-    "js/runtime",
     "js/ts-build",
     "js/value",
     "kernel",
@@ -203,21 +202,13 @@ members = [
     "web",
     "web/tests/routes",
 ]
-# The js/ entries are the custom engine's workspace (js/Cargo.toml).
+# Standalone test harnesses and non-root workspaces.
 exclude = [
     "vendor",
     "gpu",
     "game",
     "canvas-painter/checks",
-    "js/vm",
-    "js/vm-api",
-    "js/vm-fixtures",
-    "js/builtins",
-    "js/syntax",
-    "js/compile",
-    "js/bridge",
     "js/conformance",
-    "js/bench",
     "js/test262",
 ]
 resolver = "2"

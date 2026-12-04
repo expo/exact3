@@ -24,14 +24,17 @@ pub fn fn_implicit_prop(vm: &mut Vm, ptr: HeapPtr32, kind: CellKind, atom: u32) 
                 return Some(Value::from_f64(meta.num_params as f64));
             }
             let name_idx = meta.name_str as usize;
-            let s_ptr = vm
+            let s_ptr = match vm
                 .roots
                 .mod_strings
                 .get(mod_id)
                 .and_then(|ms| ms.get(name_idx))
                 .copied()
                 .filter(|p| !p.is_null())
-                .unwrap_or(vm.roots.empty_str);
+            {
+                Some(p) => p,
+                None => vm.get_empty_str().ok()?,
+            };
             Some(Value::from_string(s_ptr))
         }
         CellKind::NativeFn => {
@@ -41,7 +44,7 @@ pub fn fn_implicit_prop(vm: &mut Vm, ptr: HeapPtr32, kind: CellKind, atom: u32) 
             };
             if atom == vm.wk.name {
                 let s_ptr = if nf_name.is_null() {
-                    vm.roots.empty_str
+                    vm.get_empty_str().ok()?
                 } else {
                     nf_name
                 };
@@ -136,7 +139,11 @@ pub fn parse_array_index_str(s: &str) -> Option<u32> {
         return None;
     }
     let u = s.parse::<u32>().ok()?;
-    if u < u32::MAX { Some(u) } else { None }
+    if u < u32::MAX {
+        Some(u)
+    } else {
+        None
+    }
 }
 
 /// Sort own property keys in ECMAScript `OrdinaryOwnPropertyKeys` order:

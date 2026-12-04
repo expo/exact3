@@ -384,42 +384,7 @@ path = "layout/parity"
 owner = "kernel"
 
 [[owner]]
-path = "js/vm-api"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/vm"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/syntax"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/compile"
-owner = "runner"
-prose = true
-
-[[owner]]
 path = "js/conformance"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/builtins/core"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/builtins/typed-arrays"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/bridge"
 owner = "runner"
 prose = true
 
@@ -433,17 +398,7 @@ owner = "runner"
 prose = true
 
 [[owner]]
-path = "js/bench"
-owner = "runner"
-prose = true
-
-[[owner]]
 path = "js/test262"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/vm-fixtures"
 owner = "runner"
 prose = true
 
@@ -460,37 +415,12 @@ path = "engine/core-engine"
 owner = "engine"
 
 [[owner]]
-path = "js/builtins/regexp"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/builtins/bigint"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/builtins/normalize"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/builtins/platform"
-owner = "runner"
-prose = true
-
-[[owner]]
 path = "gpu/census"
 owner = "web"
 
 [[owner]]
 path = "engine/core-layout"
 owner = "engine"
-
-[[owner]]
-path = "js/builtins/intl"
-owner = "runner"
-prose = true
 
 [[owner]]
 path = "layout/columns"
@@ -510,14 +440,6 @@ owner = "engine"
 
 [[owner]]
 path = "js/AUTHORING.md"
-owner = "runner"
-
-[[owner]]
-path = "js/Cargo.toml"
-owner = "runner"
-
-[[owner]]
-path = "js/Cargo.lock"
 owner = "runner"
 
 [[owner]]
@@ -550,10 +472,6 @@ owner = "runner"
 
 [[owner]]
 path = "js/prelude"
-owner = "runner"
-
-[[owner]]
-path = "js/runtime"
 owner = "runner"
 
 [[owner]]
@@ -592,11 +510,6 @@ owner = "kernel"
 [[owner]]
 path = "text/coretext"
 owner = "kernel"
-
-[[owner]]
-path = "js/builtins/structured-clone"
-owner = "runner"
-prose = true
 
 [[owner]]
 path = "js/ts-build"

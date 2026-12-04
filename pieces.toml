@@ -175,65 +175,20 @@ reason = "Contains copied pieces whose oracles are recorded in copied/."
 
 [[piece]]
 path = "js"
-check = "cargo test -p exact-js-admit -p exact-js-ibex -p exact-js-runtime"
-seeded = "cargo test -p exact-js-admit -p exact-js-ibex seeded_"
+check = "cargo test -p exact-js-admit -p exact-js-ibex -p exact-js-api"
+seeded = "cargo test -p exact-js-admit -p exact-js-ibex -p exact-js-api seeded_"
 interface = "js/api/src/lib.rs"
 ceiling = 13500
 
 [[piece]]
-path = "js/bench"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/bridge"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/builtins"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/compile"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
 path = "js/conformance"
 exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/ibex"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/syntax"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
+reason = "Standalone pinned 15-bundle SDK conformance matrix harness."
 
 [[piece]]
 path = "js/test262"
 exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/vm"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/vm-api"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/vm-fixtures"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
+reason = "Standalone ES2024 Test262 conformance harness for ibex3."
 
 [[piece]]
 path = "js/value"
@@ -468,8 +423,10 @@ ceiling = 6750
 
 [[piece]]
 path = "store/file-host"
-exception = "trial"
-reason = "Test-only measurement of durability barriers and the byte store on numbered native files alongside the native SQLite store."
+check = "cargo test -p exact-store-file-host --lib"
+seeded = "cargo test -p exact-store-file-host --lib native::counters_tests::a_counter_at_its_maximum_is_refused_at_open"
+interface = "store/file-host/src/lib.rs"
+ceiling = 6000
 
 [[piece]]
 path = "store/file-host/powercut"

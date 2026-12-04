@@ -16,7 +16,7 @@ struct StubEngine {
 
 impl JsEngine for StubEngine {
     fn format(&self) -> BytecodeFormat {
-        BytecodeFormat::QuickJsNg
+        BytecodeFormat::Ibex
     }
     fn config(&self) -> &EngineConfig {
         &self.config
@@ -24,7 +24,7 @@ impl JsEngine for StubEngine {
     fn compile_module(&self, name: &str, src: &str) -> Result<CompiledModule, RuntimeFault> {
         Ok(CompiledModule {
             name: name.into(),
-            format: BytecodeFormat::QuickJsNg,
+            format: BytecodeFormat::Ibex,
             bytes: src.as_bytes().to_vec(),
         })
     }
@@ -83,7 +83,7 @@ fn seeded_containment_fault_maps_to_unavailable_and_retires_vm_without_leaking()
     let mut generation = 0u32;
     let module = CompiledModule {
         name: "app.ts".into(),
-        format: BytecodeFormat::QuickJsNg,
+        format: BytecodeFormat::Ibex,
         bytes: vec![1, 2, 3],
     };
     let mut dispatcher = StatelessDispatcher::new(

@@ -52,11 +52,7 @@ impl Default for EngineConfig {
 /// Which backend produced a compiled bytecode artifact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BytecodeFormat {
-    /// QuickJS-NG serialized bytecode (`.qjsb`, W3 interim / CI backend).
-    QuickJsNg,
-    /// Hermes bytecode (`.hbc`, legacy C++ backend).
-    Hermes,
-    /// Exact's pure-Rust JS VM bytecode (ibex3, LLP 1189; default on iOS/macOS).
+    /// Exact's pure-Rust JS VM bytecode (ibex3, LLP 1189; single shipping native backend).
     Ibex,
 }
 
