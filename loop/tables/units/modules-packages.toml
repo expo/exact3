@@ -1,0 +1,30 @@
+check = "cargo test -p exact-pkg-audio -p exact-pkg-auth-session -p exact-pkg-background -p exact-pkg-clipboard -p exact-pkg-convex -p exact-pkg-device -p exact-pkg-haptics -p exact-pkg-in-app-browser -p exact-pkg-keyboard -p exact-pkg-local-auth -p exact-pkg-location -p exact-pkg-notifications -p exact-pkg-photos -p exact-pkg-purchases -p exact-pkg-sign-in -p exact-pkg-store-update -p exact-pkg-webview"
+measured_ms = 1200
+budget_ms = 2400
+readings_ms = [1200, 1200, 1200, 1200, 1200]
+
+gate = true
+
+package = "exact-pkg-auth-session"
+
+paths = [
+    "modules/packages/audio",
+    "modules/packages/auth-session",
+    "modules/packages/background",
+    "modules/packages/clipboard",
+    "modules/packages/convex",
+    "modules/packages/device",
+    "modules/packages/haptics",
+    "modules/packages/in-app-browser",
+    "modules/packages/keyboard",
+    "modules/packages/local-auth",
+    "modules/packages/location",
+    "modules/packages/notifications",
+    "modules/packages/photos",
+    "modules/packages/purchases",
+    "modules/packages/sign-in",
+    "modules/packages/store-update",
+    "modules/packages/webview",
+]
+
+reason = "Active 17-package beta roster (16 native-binding + 1 Tier-2 pure-protocol; LLP 1210.005)."

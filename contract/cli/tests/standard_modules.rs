@@ -22,7 +22,7 @@ impl App {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(std::fs::canonicalize(&dir).unwrap_or(dir))
     }
 
     fn write(&self, rel: &str, text: &str) -> PathBuf {
@@ -761,18 +761,29 @@ fn dependency_graph_excludes_all_62_package_crates_from_contract_session_and_app
 #[test]
 fn optional_wire_result_cannot_be_bound_as_a_record_in_contract() {
     let app = App::new("optional-result");
+    let isolated = App::new("optional-result-sdk");
+    isolated.write("checkout/contract/cli/Cargo.toml", "");
+    isolated.write(
+        "checkout/modules/registry/declarations/opt-fixture.json",
+        r#"{"enums":{},"kind":"module-schema","name":"@exact/opt-fixture","operations":[{"answers":"option<string>","grants":[],"name":"getIcon","options":{},"result":{"inner":{"kind":"string","max_bytes":64},"kind":"option"},"slice":"core"}],"publishedValues":{},"schemaVersion":1,"shapes":{},"slices":{"core":{"grants":[],"linkUnit":"opt_fixture"}},"streams":{},"targetRefusals":{},"version":"0.1.0","views":{}}"#,
+    );
+    let sdk_root = isolated.0.join("checkout");
     app.write(
         "valid.contract",
-        r#"use getIcon from "@exact/app-icon"
+        r#"use getIcon from "@exact/opt-fixture"
 component App
   view
     text "icon"
 "#,
     );
-    assert!(diagnostics(&app.run(&["valid.contract", "--json"]), 0).is_empty());
+    assert!(diagnostics(
+        &app.run_with_sdk_root(&sdk_root, &["valid.contract", "--json"]),
+        0
+    )
+    .is_empty());
     app.write(
         "app.contract",
-        r#"use getIcon from "@exact/app-icon"
+        r#"use getIcon from "@exact/opt-fixture"
 
 shape Icon
   value: option<string>
@@ -785,7 +796,10 @@ component App
     text "icon"
 "#,
     );
-    let errors = diagnostics(&app.run(&["app.contract", "--json"]), 1);
+    let errors = diagnostics(
+        &app.run_with_sdk_root(&sdk_root, &["app.contract", "--json"]),
+        1,
+    );
     assert!(
         errors.iter().any(|e| e["id"] == "contract-module-answers"
             && e["message"]

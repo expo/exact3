@@ -9,6 +9,5 @@ exact-grants = { path = "../../../grants" }
 exact-module-door = { path = "../../door" }
 exact-module-doubles = { path = "../../doubles" }
 exact-module-schema = { path = "../../schema" }
-exact-pkg-local-server = { path = "../local-server" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

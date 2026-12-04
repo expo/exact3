@@ -2,8 +2,7 @@
 //! runner globals (LLP 1172.008.000 §1.2, §3.3).
 //!
 //! Covers Apple `ASWebAuthenticationSession`, Android Auth Tab / Custom Tabs with
-//! `ephemeral` + loopback, Web popup, and Linux/Windows system browser + loopback
-//! layered directly over `@exact/local-server`.
+//! `ephemeral` + loopback, and Web popup callback flows.
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
@@ -12,11 +11,11 @@ mod tests;
 use exact_module_door::{CallContext, CallOrigin};
 use exact_module_doubles::{L1Reducer, ReducerEffect, ReducerInput, ReducerState, StepEnv};
 use exact_module_schema::*;
-use exact_pkg_local_server::{LocalServerError, LocalServerSession};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::SocketAddr;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener};
 
 pub const PACKAGE_ID: &str = "@exact/auth-session";
 
@@ -46,13 +45,7 @@ pub enum AuthSessionError {
     StateMismatch { expected: String, actual: String },
     CallbackMismatch { expected: String, actual: String },
     Cancelled,
-    Loopback(LocalServerError),
-}
-
-impl From<LocalServerError> for AuthSessionError {
-    fn from(value: LocalServerError) -> Self {
-        Self::Loopback(value)
-    }
+    Loopback(String),
 }
 
 /// Validates that `auth_url` uses HTTPS (or localhost HTTP for dev) and `callback_url`
@@ -181,8 +174,8 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Active single-flight auth session handle paired with an optional real `@exact/local-server`
-/// loopback callback listener (desktop + Android loopback flow).
+/// Active single-flight auth session handle paired with an optional local
+/// loopback callback listener (Android loopback / dev flow).
 #[derive(Default)]
 pub struct AuthSessionCore {
     destroyed: bool,
@@ -194,12 +187,12 @@ struct ActiveAuth {
     callback_url: String,
     state: String,
     ephemeral: bool,
-    loopback: Option<(LocalServerSession, u64, SocketAddr)>,
+    loopback: Option<(TcpListener, SocketAddr)>,
 }
 
 impl AuthSessionCore {
-    /// Starts a single-flight auth session; binds a real loopback TCP listener via
-    /// `@exact/local-server` when `bind_loopback_path` is provided.
+    /// Starts a single-flight auth session; binds a real loopback TCP listener
+    /// on `127.0.0.1:0` when `bind_loopback_path` is provided.
     pub fn begin(
         &mut self,
         request_id: u64,
@@ -217,21 +210,22 @@ impl AuthSessionCore {
         let mut loopback = None;
         let mut loopback_addr = None;
         if let Some(path) = bind_loopback_path {
-            let mut srv = LocalServerSession::default();
-            let (id, addr) = srv.bind_loopback("127.0.0.1", 0)?;
+            let listener = TcpListener::bind(("127.0.0.1", 0))
+                .map_err(|e| AuthSessionError::Loopback(e.to_string()))?;
+            let addr = listener
+                .local_addr()
+                .map_err(|e| AuthSessionError::Loopback(e.to_string()))?;
             let normalized = if path.starts_with('/') {
                 path.to_string()
             } else {
                 format!("/{path}")
             };
             req.callback_url = format!("http://127.0.0.1:{}{}", addr.port(), normalized);
-            loopback = Some((srv, id, addr));
+            loopback = Some((listener, addr));
             loopback_addr = Some(addr);
         }
         if let Err(err) = validate_request(&req, granted_callbacks, ctx) {
-            if let Some((mut srv, _, _)) = loopback {
-                srv.destroy();
-            }
+            drop(loopback);
             return Err(err);
         }
         let callback_url = req.callback_url.clone();
@@ -249,27 +243,44 @@ impl AuthSessionCore {
         self.active_request.as_ref().map(|a| a.ephemeral)
     }
 
-    /// Accepts one real HTTP callback over the bound `@exact/local-server` loopback socket,
+    /// Accepts one real HTTP callback over the bound loopback socket,
     /// returns an HTML completion response to the browser, closes the listener, and verifies state.
     pub fn accept_loopback_callback(&mut self) -> Result<AuthSessionResult, AuthSessionError> {
         let active = self
             .active_request
             .take()
             .ok_or(AuthSessionError::Cancelled)?;
-        let Some((mut srv, listener_id, addr)) = active.loopback else {
+        let Some((listener, addr)) = active.loopback else {
             return Err(AuthSessionError::InvalidUrl(
                 "active session has no loopback listener".into(),
             ));
         };
-        let req = srv.serve_one_http(listener_id, |_| {
-            (
-                200,
-                vec![("Content-Type".into(), "text/plain; charset=utf-8".into())],
-                b"Authentication complete. You may close this window.".to_vec(),
-            )
-        })?;
-        srv.destroy();
-        let full_url = format!("http://127.0.0.1:{}{}", addr.port(), req.target);
+        let (mut stream, _) = listener
+            .accept()
+            .map_err(|e| AuthSessionError::Loopback(e.to_string()))?;
+        let mut buf = [0u8; 8192];
+        let n = stream
+            .read(&mut buf)
+            .map_err(|e| AuthSessionError::Loopback(e.to_string()))?;
+        let head = std::str::from_utf8(&buf[..n])
+            .map_err(|e| AuthSessionError::Loopback(e.to_string()))?;
+        let target = head
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .ok_or_else(|| AuthSessionError::Loopback("malformed HTTP request line".into()))?;
+        let body = b"Authentication complete. You may close this window.";
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream
+            .write_all(response.as_bytes())
+            .and_then(|()| stream.write_all(body))
+            .map_err(|e| AuthSessionError::Loopback(e.to_string()))?;
+        drop(stream);
+        drop(listener);
+        let full_url = format!("http://127.0.0.1:{}{}", addr.port(), target);
         verify_callback_redirect(&active.callback_url, &active.state, &full_url)
     }
 
@@ -285,10 +296,8 @@ impl AuthSessionCore {
         if active.request_id != request_id {
             return Err(AuthSessionError::Cancelled);
         }
-        let mut active = self.active_request.take().unwrap();
-        if let Some((mut srv, _, _)) = active.loopback.take() {
-            srv.destroy();
-        }
+        let active = self.active_request.take().unwrap();
+        drop(active.loopback);
         verify_callback_redirect(&active.callback_url, &active.state, redirect_url)
     }
 
@@ -298,11 +307,7 @@ impl AuthSessionCore {
             .as_ref()
             .is_some_and(|a| a.request_id == request_id)
         {
-            if let Some(mut active) = self.active_request.take() {
-                if let Some((mut srv, _, _)) = active.loopback.take() {
-                    srv.destroy();
-                }
-            }
+            self.active_request.take();
             true
         } else {
             false
@@ -312,11 +317,7 @@ impl AuthSessionCore {
     /// Deterministic teardown cancelling active auth and closing loopback sockets (LLP 1172.008 E9).
     pub fn destroy(&mut self) {
         self.destroyed = true;
-        if let Some(mut active) = self.active_request.take() {
-            if let Some((mut srv, _, _)) = active.loopback.take() {
-                srv.destroy();
-            }
-        }
+        self.active_request.take();
     }
 }
 

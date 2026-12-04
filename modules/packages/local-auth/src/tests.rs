@@ -1,13 +1,12 @@
 use super::*;
-use exact_desktop_secrets::{DesktopPlatform, OsStoreProbe, SecretScope};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-struct MemOsBackend {
+struct MemSecretStore {
     entries: Mutex<BTreeMap<String, String>>,
 }
 
-impl MemOsBackend {
+impl MemSecretStore {
     fn new() -> Self {
         Self {
             entries: Mutex::new(BTreeMap::new()),
@@ -15,27 +14,19 @@ impl MemOsBackend {
     }
 }
 
-impl OsCredentialBackend for MemOsBackend {
-    fn platform(&self) -> DesktopPlatform {
-        DesktopPlatform::AppleKeychain
+impl ProtectedSecretStore for MemSecretStore {
+    fn read_secret(&self, key: &str) -> Result<Option<String>, String> {
+        Ok(self.entries.lock().unwrap().get(key).cloned())
     }
 
-    fn probe(&self) -> OsStoreProbe {
-        OsStoreProbe::Available
-    }
-
-    fn read_target(&self, target_name: &str) -> Result<Option<String>, SecretStoreError> {
-        Ok(self.entries.lock().unwrap().get(target_name).cloned())
-    }
-
-    fn write_target(&self, target_name: &str, value: Option<&str>) -> Result<(), SecretStoreError> {
+    fn write_secret(&self, key: &str, value: Option<&str>) -> Result<(), String> {
         let mut map = self.entries.lock().unwrap();
         match value {
             Some(v) => {
-                map.insert(target_name.into(), v.into());
+                map.insert(key.into(), v.into());
             }
             None => {
-                map.remove(target_name);
+                map.remove(key);
             }
         }
         Ok(())
@@ -80,17 +71,8 @@ fn fg_user_ctx() -> CallContext {
     }
 }
 
-fn memory_store() -> DesktopSecretStore<MemOsBackend> {
-    DesktopSecretStore::new(
-        SecretScope {
-            app_id: "app.example".into(),
-            drive_scope: Some("session-1".into()),
-            app_group: None,
-        },
-        MemOsBackend::new(),
-        None,
-    )
-    .unwrap()
+fn memory_store() -> MemSecretStore {
+    MemSecretStore::new()
 }
 
 #[test]

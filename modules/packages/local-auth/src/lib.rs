@@ -9,7 +9,6 @@
 #[cfg(test)]
 mod tests;
 
-use exact_desktop_secrets::{DesktopSecretStore, OsCredentialBackend, SecretStoreError};
 use exact_module_door::{CallContext, CallOrigin};
 use exact_module_doubles::{L1Reducer, ReducerEffect, ReducerInput, ReducerState, StepEnv};
 use exact_module_schema::*;
@@ -84,15 +83,21 @@ pub trait AuthEvaluator {
     ) -> Result<(), LocalAuthError>;
 }
 
-/// Pairs local biometric authentication with `secret.keep` without host inversion
-/// (LLP 1172.008.000 §3.3).
-pub struct LocalAuthService<E: AuthEvaluator, B: OsCredentialBackend> {
-    evaluator: E,
-    secrets: DesktopSecretStore<B>,
+/// Host-backed protected secret store trait (Secure Enclave / Keychain / Android Keystore).
+pub trait ProtectedSecretStore {
+    fn read_secret(&self, key: &str) -> Result<Option<String>, String>;
+    fn write_secret(&self, key: &str, value: Option<&str>) -> Result<(), String>;
 }
 
-impl<E: AuthEvaluator, B: OsCredentialBackend> LocalAuthService<E, B> {
-    pub fn new(evaluator: E, secrets: DesktopSecretStore<B>) -> Self {
+/// Pairs local biometric authentication with `secret.keep` without host inversion
+/// (LLP 1172.008.000 §3.3).
+pub struct LocalAuthService<E: AuthEvaluator, S: ProtectedSecretStore> {
+    evaluator: E,
+    secrets: S,
+}
+
+impl<E: AuthEvaluator, S: ProtectedSecretStore> LocalAuthService<E, S> {
+    pub fn new(evaluator: E, secrets: S) -> Self {
         Self { evaluator, secrets }
     }
 
@@ -131,7 +136,7 @@ impl<E: AuthEvaluator, B: OsCredentialBackend> LocalAuthService<E, B> {
         self.evaluator.evaluate_prompt(reason, true, ctx)?;
         self.secrets
             .write_secret(key, Some(value))
-            .map_err(map_secret_error)
+            .map_err(LocalAuthError::SecretUnavailable)
     }
 
     /// Evaluates local auth using immutable `CallContext` before releasing a protected secret.
@@ -147,15 +152,15 @@ impl<E: AuthEvaluator, B: OsCredentialBackend> LocalAuthService<E, B> {
             return Err(LocalAuthError::WeakBiometryRefused);
         }
         self.evaluator.evaluate_prompt(reason, true, ctx)?;
-        match self.secrets.read_secret(key).map_err(map_secret_error)? {
+        match self
+            .secrets
+            .read_secret(key)
+            .map_err(LocalAuthError::SecretUnavailable)?
+        {
             Some(v) => Ok(v),
             None => Err(LocalAuthError::NotFound),
         }
     }
-}
-
-fn map_secret_error(err: SecretStoreError) -> LocalAuthError {
-    LocalAuthError::SecretUnavailable(err.to_string())
 }
 
 pub fn schema() -> ModuleSchema {

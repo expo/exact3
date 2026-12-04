@@ -364,14 +364,42 @@ fn the_compiler_refuses_a_second_collection_before_apple_selection() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn an_ios_build_refuses_the_reached_package_at_its_authored_use() {
     let app = App::new(
         "module-target",
         include_str!(
-            "../../../../contract/cli/tests/fixtures/standard_modules/desktop-shell.contract"
+            "../../../../contract/cli/tests/fixtures/standard_modules/ios-refusal/app.contract"
         ),
     );
+    let root = app.source().parent().unwrap().to_path_buf();
+    std::fs::write(
+        root.join("package.json"),
+        include_str!(
+            "../../../../contract/cli/tests/fixtures/standard_modules/ios-refusal/package.json"
+        ),
+    )
+    .unwrap();
+    let pkg_dir = root.join("packages/ios-refusal-fixture");
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+    std::fs::write(
+        pkg_dir.join("package.json"),
+        include_str!(
+            "../../../../contract/cli/tests/fixtures/standard_modules/ios-refusal/pkg-package.json"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        pkg_dir.join("exact.json"),
+        include_str!(
+            "../../../../contract/cli/tests/fixtures/standard_modules/ios-refusal/exact.json"
+        ),
+    )
+    .unwrap();
+    let link_parent = root.join("node_modules/@exact");
+    std::fs::create_dir_all(&link_parent).unwrap();
+    std::os::unix::fs::symlink(&pkg_dir, link_parent.join("ios-refusal-fixture")).unwrap();
     let source = app.source();
     assert!(matches!(
         contract::compile_path_ported(&source),
@@ -391,7 +419,7 @@ fn an_ios_build_refuses_the_reached_package_at_its_authored_use() {
         assert!(
             error.contains("app.contract:1:")
                 && error.contains("contract-module-target-unsupported")
-                && error.contains("/desktop-shell`"),
+                && error.contains("/ios-refusal-fixture`"),
             "{error}"
         );
     }

@@ -1,0 +1,6 @@
+use relaunch from "@exact/ios-refusal-fixture"
+component App
+  action go
+    relaunch()
+  view
+    text "Desktop"

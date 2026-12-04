@@ -1,6 +1,6 @@
-//! Unified 62-package `@exact/*` roster registry, toolchain package resolver,
+//! Unified beta `@exact/*` roster registry, toolchain package resolver,
 //! public release record sanitizer, and full host-support table builder
-//! (LLP 1172.008 E7, E8, E10, E12, E13, E14; LLP 1172.008.000 §2).
+//! (LLP 1172.008 E7, E8, E10, E12, E13, E14; LLP 1210.005 D1–D4).
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
@@ -13,8 +13,19 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Expected total first-party `@exact/*` package count in LLP 1172.008.000 §2.
-pub const ROSTER_PACKAGE_COUNT: usize = 62;
+/// Total active first-party `@exact/*` packages in the beta workspace
+/// (16 native-binding packages + 1 Tier-2 pure-protocol package; LLP 1210.005 D2).
+pub const ROSTER_PACKAGE_COUNT: usize = 17;
+/// Maximum native-binding beta packages under `rules/DEFERRED.md` (15–20 cap).
+pub const NATIVE_BETA_PACKAGE_COUNT: usize = 16;
+
+/// Distinguishes packages requiring native OS bindings from Tier-2 pure-protocol packages (LLP 1210.005 D1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BindingKind {
+    NativeHost,
+    PureProtocol,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -28,15 +39,16 @@ pub enum RosterTier {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RolloutWave {
-    Wave1B,
-    Wave2,
-    Wave3,
+    WaveA,
+    WaveB,
+    Tier2Protocol,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RosterPackage {
     pub tier: RosterTier,
     pub wave: RolloutWave,
+    pub binding: BindingKind,
     pub schema: ModuleSchema,
 }
 
@@ -58,84 +70,60 @@ pub struct ToolchainPackageManifest {
     pub packages: BTreeMap<String, ToolchainPackageEntry>,
 }
 
-/// Returns all 62 canonical `@exact/*` packages with their LLP 1172.008.000 §2 tier and wave.
+/// Returns all 17 active beta `@exact/*` packages (6 Wave A + 10 Wave B native-binding + 1 Tier-2 pure-protocol; LLP 1210.005 D2).
 pub fn all_roster_packages() -> Vec<RosterPackage> {
+    use BindingKind::*;
     use RolloutWave::*;
     use RosterTier::*;
     vec![
-        // Wave 1B — 15 Tier-1A + 1 Tier-1B = 16 packages
-        entry(Tier1A, Wave1B, exact_pkg_webview::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_notifications::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_auth_session::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_oauth::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_sign_in::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_local_auth::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_media::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_photos::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_location::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_background::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_clipboard::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_purchases::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_device::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_desktop_window::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_desktop_shell::schema()),
-        entry(Tier1B, Wave1B, exact_pkg_local_server::schema()),
-        // Wave 2 — 11 Tier-1A + 13 Tier-1B + 1 GPU/Core + 2 Tier-2 = 27 packages
-        entry(Tier1A, Wave2, exact_pkg_maps::schema()),
-        entry(Tier1A, Wave2, exact_pkg_bluetooth::schema()),
-        entry(Tier1A, Wave2, exact_pkg_desktop_update::schema()),
-        entry(Tier1A, Wave2, exact_pkg_passkeys::schema()),
-        entry(Tier1A, Wave2, exact_pkg_in_app_browser::schema()),
-        entry(Tier1A, Wave2, exact_pkg_vision::schema()),
-        entry(Tier1A, Wave2, exact_pkg_speech_recognition::schema()),
-        entry(Tier1A, Wave2, exact_pkg_speech_synthesis::schema()),
-        entry(Tier1A, Wave2, exact_pkg_language_model::schema()),
-        entry(Tier1A, Wave2, exact_pkg_payments::schema()),
-        entry(Tier1A, Wave2, exact_pkg_keyboard::schema()),
-        entry(Tier1B, Wave2, exact_pkg_webview_automation::schema()),
-        entry(Tier1B, Wave2, exact_pkg_geocoding::schema()),
-        entry(Tier1B, Wave2, exact_pkg_sensors::schema()),
-        entry(Tier1B, Wave2, exact_pkg_translation::schema()),
-        entry(Tier1B, Wave2, exact_pkg_health::schema()),
-        entry(Tier1B, Wave2, exact_pkg_calls::schema()),
-        entry(Tier1B, Wave2, exact_pkg_global_shortcuts::schema()),
-        entry(Tier1B, Wave2, exact_pkg_process::schema()),
-        entry(Tier1B, Wave2, exact_pkg_screen_capture::schema()),
-        entry(Tier1B, Wave2, exact_pkg_print::schema()),
-        entry(Tier1B, Wave2, exact_pkg_haptics::schema()),
-        entry(Tier1B, Wave2, exact_pkg_calendar::schema()),
-        entry(Tier1B, Wave2, exact_pkg_contacts::schema()),
-        entry(GpuCore, Wave2, exact_pkg_shader::schema()),
-        entry(Tier2, Wave2, exact_pkg_convex::schema()),
-        entry(Tier2, Wave2, exact_pkg_reading::schema()),
-        // Wave 3 — 18 Tier-1B + 1 GPU/Core = 19 packages
-        entry(Tier1B, Wave3, exact_pkg_alarms::schema()),
-        entry(Tier1B, Wave3, exact_pkg_compose::schema()),
-        entry(Tier1B, Wave3, exact_pkg_quick_actions::schema()),
-        entry(Tier1B, Wave3, exact_pkg_search_index::schema()),
-        entry(Tier1B, Wave3, exact_pkg_app_icon::schema()),
-        entry(Tier1B, Wave3, exact_pkg_attestation::schema()),
-        entry(Tier1B, Wave3, exact_pkg_age_range::schema()),
-        entry(Tier1B, Wave3, exact_pkg_store_review::schema()),
-        entry(Tier1B, Wave3, exact_pkg_store_update::schema()),
-        entry(Tier1B, Wave3, exact_pkg_tracking_consent::schema()),
-        entry(Tier1B, Wave3, exact_pkg_audio::schema()),
-        entry(Tier1B, Wave3, exact_pkg_midi::schema()),
-        entry(Tier1B, Wave3, exact_pkg_gamepad::schema()),
-        entry(Tier1B, Wave3, exact_pkg_local_network::schema()),
-        entry(Tier1B, Wave3, exact_pkg_nfc::schema()),
-        entry(Tier1B, Wave3, exact_pkg_hid::schema()),
-        entry(Tier1B, Wave3, exact_pkg_serial::schema()),
-        entry(Tier1B, Wave3, exact_pkg_usb::schema()),
-        entry(GpuCore, Wave3, exact_pkg_model_viewer::schema()),
+        // Wave A — 6 native-binding packages consumed directly by apps/notes and apps/shop
+        entry(Tier1A, WaveA, NativeHost, exact_pkg_auth_session::schema()),
+        entry(Tier1A, WaveA, NativeHost, exact_pkg_local_auth::schema()),
+        entry(Tier1A, WaveA, NativeHost, exact_pkg_photos::schema()),
+        entry(Tier1A, WaveA, NativeHost, exact_pkg_notifications::schema()),
+        entry(Tier1B, WaveA, NativeHost, exact_pkg_haptics::schema()),
+        entry(Tier1A, WaveA, NativeHost, exact_pkg_clipboard::schema()),
+        // Wave B — 10 native-binding beta packages
+        entry(Tier1A, WaveB, NativeHost, exact_pkg_device::schema()),
+        entry(Tier1A, WaveB, NativeHost, exact_pkg_keyboard::schema()),
+        entry(
+            Tier1A,
+            WaveB,
+            NativeHost,
+            exact_pkg_in_app_browser::schema(),
+        ),
+        entry(Tier1A, WaveB, NativeHost, exact_pkg_webview::schema()),
+        entry(Tier1A, WaveB, NativeHost, exact_pkg_location::schema()),
+        entry(Tier1B, WaveB, NativeHost, exact_pkg_audio::schema()),
+        entry(Tier1A, WaveB, NativeHost, exact_pkg_background::schema()),
+        entry(Tier1A, WaveB, NativeHost, exact_pkg_purchases::schema()),
+        entry(Tier1A, WaveB, NativeHost, exact_pkg_sign_in::schema()),
+        entry(Tier1B, WaveB, NativeHost, exact_pkg_store_update::schema()),
+        // Tier-2 pure-protocol package (zero native OS bindings by design)
+        entry(
+            Tier2,
+            Tier2Protocol,
+            PureProtocol,
+            exact_pkg_convex::schema(),
+        ),
     ]
 }
 
-fn entry(tier: RosterTier, wave: RolloutWave, schema: ModuleSchema) -> RosterPackage {
-    RosterPackage { tier, wave, schema }
+fn entry(
+    tier: RosterTier,
+    wave: RolloutWave,
+    binding: BindingKind,
+    schema: ModuleSchema,
+) -> RosterPackage {
+    RosterPackage {
+        tier,
+        wave,
+        binding,
+        schema,
+    }
 }
 
-/// Returns all 62 validated first-party `ModuleSchema` declarations.
+/// Returns all 17 validated first-party `ModuleSchema` declarations.
 pub fn all_first_party_schemas() -> Vec<ModuleSchema> {
     all_roster_packages()
         .into_iter()
