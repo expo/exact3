@@ -38,6 +38,19 @@ impl<G: Grid> OverlapGrid<G> {
         View::new(w, &self.index).found(&[req], |_, e| visit(e));
     }
 
+    /// Counted query traversal work (`cells`, `probes`, `entries`, and related
+    /// counters) recorded by [`OverlapGrid::query`] in development builds.
+    #[cfg(debug_assertions)]
+    pub fn work(&self) -> crate::Work {
+        self.index.work.get()
+    }
+
+    /// Inject a traversal failure seed into this overlap grid in development builds.
+    #[cfg(debug_assertions)]
+    pub fn inject(&mut self, seed: crate::Seed) {
+        self.index.seeds |= 1 << seed as u64;
+    }
+
     /// Forget a leaf and its edges.
     pub fn remove(&mut self, id: u32) {
         if self.index.entry(id).is_some() {
@@ -81,5 +94,74 @@ impl<G: Grid> OverlapGrid<G> {
         self.neighbors[i] = edges;
         self.index
             .set(id, Some(self.index.box_entry(e, b, u32::MAX)));
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+    use crate::{Aabb, Grid, Seed};
+    use exact_game_core::{math::Vec3, Game, Identity, Input, Registration, Sim, World};
+
+    struct Two;
+    impl Grid for Two {
+        const CELL: f32 = 2.0;
+        const COARSE: u32 = 64;
+    }
+
+    struct Empty;
+    impl Game for Empty {
+        type Args = ();
+        fn registration() -> Registration {
+            Registration::new()
+        }
+        fn setup(_: &mut World, _: &()) {}
+        fn tick(_: &mut World, _: &Input, _: &()) {}
+    }
+
+    #[test]
+    fn overlap_grid_query_reports_cells_and_entries_and_seed_refusal() {
+        let mut sim = Sim::new::<Empty>((), 1, Identity::default()).unwrap();
+        sim.edit(|world| {
+            let mut grid = OverlapGrid::<Two>::default();
+            for i in 0..32 {
+                let e = world.spawn(());
+                let x = i as f32 * 4.0;
+                let b = Aabb {
+                    min: Vec3::new(x - 0.5, -0.5, 0.0),
+                    max: Vec3::new(x + 0.5, 0.5, 0.0),
+                };
+                grid.update(world, e, b, Vec3::ZERO);
+            }
+            let target = Aabb {
+                min: Vec3::new(7.75, -0.25, 0.0),
+                max: Vec3::new(8.25, 0.25, 0.0),
+            };
+            let before = grid.work();
+            let mut found = Vec::new();
+            grid.query(world, target, |e| found.push(e.index));
+            let after = grid.work();
+            let cells = after.cells - before.cells;
+            let probes = after.probes - before.probes;
+            let entries = after.entries - before.entries;
+            assert_eq!(found, vec![2]);
+            assert!(
+                cells > 0 && cells <= 4 && probes == cells,
+                "cells={cells}, probes={probes}"
+            );
+            assert!(entries > 0 && entries <= 4, "entries={entries}");
+
+            grid.inject(Seed::QueryScansAll);
+            let before_seed = grid.work();
+            let mut seeded_found = Vec::new();
+            grid.query(world, target, |e| seeded_found.push(e.index));
+            let after_seed = grid.work();
+            assert_eq!(seeded_found, found);
+            assert!(
+                after_seed.cells - before_seed.cells >= 32
+                    && after_seed.entries - before_seed.entries >= 32,
+                "QueryScansAll must scan every occupied cell and entry"
+            );
+        });
     }
 }

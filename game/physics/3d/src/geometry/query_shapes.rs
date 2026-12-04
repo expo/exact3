@@ -107,3 +107,13 @@ impl Geometry {
 pub(crate) fn query_node_visits(index: &Derived) -> Option<u64> {
     Some(index.tree.visits.get())
 }
+
+#[cfg(all(test, debug_assertions))]
+pub(crate) fn query_grid_work(_: &Derived) -> Option<(u64, u64)> {
+    None
+}
+
+#[cfg(all(test, debug_assertions))]
+pub(crate) fn inject_grid_scan_seed(_: &mut Derived) -> bool {
+    false
+}

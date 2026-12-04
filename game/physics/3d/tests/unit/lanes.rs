@@ -128,7 +128,8 @@ fn compare<const SEED: bool>(cases: usize) -> (u64, u64) {
             let mut pack = Pack::default();
             let mut aux = PackAux::default();
             let group: Vec<usize> = (0..rows.len()).collect();
-            if !pack.prepare_four(&mut aux, &wide, &group, &wrp, &wb, c.slop) {
+            let orders: Vec<[u8; 4]> = wrp.iter().map(|rp| rp.order).collect();
+            if !pack.prepare_four(&mut aux, &wide, &group, &orders, &wb, c.slop) {
                 pack.fill(&mut aux, &wide, &group, &wrp, &wb);
             }
             let mut vels: Vec<BodyVel> = wb
@@ -1108,7 +1109,7 @@ fn solve_block(
         row.solve_inner(p, &mut endpoints, c, h, relax);
     }
     for (k, &(raw, support)) in gaps.iter().enumerate() {
-        assert_eq!([aux.raw_gap[k][0], aux.raw_gap[k][1]], raw);
+        assert_eq!([aux.raw_gap[0].0[k], aux.raw_gap[1].0[k]], raw);
         assert_eq!([0, 1].map(|i| pack.gap[i].0[k]), support);
     }
     let packed = [false, true].map(|seed| {

@@ -70,43 +70,53 @@ impl<M: exact_game_core::Data + Copy + 'static> SavedPairs<M> {
 
         fn collect<K: Data + Copy + Ord + 'static, V: Data + Copy + 'static>(
             now: &PagedMap<K, V>,
-            before: Option<&PagedMap<K, V>>,
+            before: &PagedMap<K, V>,
             key: impl Fn(K) -> ManifoldKey,
             limits: Limits,
             reduced_limit: bool,
             mut include: impl FnMut(ManifoldKey, bool),
         ) -> Result<(), StepError> {
-            if let Some(before) = before {
-                if reduced_limit {
-                    for (k, _) in now.iter() {
-                        check_saved_pair(key(*k), limits)?;
-                    }
-                }
-                let mut result = Ok(());
-                now.changes(before, |k| {
-                    let live = now.get(&k).is_some();
-                    let k = key(k);
-                    if live && result.is_ok() {
-                        result = check_saved_pair(k, limits);
-                    }
-                    include(k, live);
-                });
-                result
-            } else {
+            if reduced_limit {
                 for (k, _) in now.iter() {
-                    let k = key(*k);
-                    check_saved_pair(k, limits)?;
-                    include(k, true);
+                    check_saved_pair(key(*k), limits)?;
                 }
-                Ok(())
             }
+            let mut result = Ok(());
+            now.changes(before, |k| {
+                let live = now.get(&k).is_some();
+                let k = key(k);
+                if live && result.is_ok() {
+                    result = check_saved_pair(k, limits);
+                }
+                include(k, live);
+            });
+            result
         }
+
+        let Some(before) = before else {
+            for (k, _) in self.touching.iter() {
+                check_saved_pair(touching(*k), limits)?;
+            }
+            for (k, _) in self.metas.iter() {
+                check_saved_pair(*k, limits)?;
+            }
+            for (k, _) in self.baseline.iter() {
+                check_saved_pair(touching(*k), limits)?;
+            }
+            for (k, _) in self.touching.iter() {
+                incidence(touching(*k), true);
+            }
+            for (k, _) in self.metas.iter() {
+                incidence(*k, true);
+            }
+            return Ok(());
+        };
 
         let mut edits = Vec::new();
         let mut record = |k, live| edits.push((k, live));
         collect(
             &self.touching,
-            before.map(|p| &p.touching),
+            &before.touching,
             touching,
             limits,
             reduced_limit,
@@ -114,7 +124,7 @@ impl<M: exact_game_core::Data + Copy + 'static> SavedPairs<M> {
         )?;
         collect(
             &self.metas,
-            before.map(|p| &p.metas),
+            &before.metas,
             |k| k,
             limits,
             reduced_limit,
@@ -122,7 +132,7 @@ impl<M: exact_game_core::Data + Copy + 'static> SavedPairs<M> {
         )?;
         collect(
             &self.baseline,
-            before.map(|p| &p.baseline),
+            &before.baseline,
             touching,
             limits,
             reduced_limit,

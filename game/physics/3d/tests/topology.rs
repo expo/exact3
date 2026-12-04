@@ -499,3 +499,211 @@ fn child_placement_and_despawn_keep_collider_and_joint_ownership() {
     assert!(sim.world().alive(root) && sim.world().alive(joint));
     assert!(sim.world().resource::<TouchingSet>().0.get(&pair).is_none());
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SensorSeed {
+    None,
+    /// Seed: treat the sensor collider as solid (`sensor = false`).
+    SolidSensor,
+}
+
+fn sensor_pass(seed: SensorSeed) -> (Vec<(Pose, Velocity3D)>, usize, usize, usize) {
+    let mut sim = scene();
+    let solid = seed == SensorSeed::SolidSensor;
+    let (mover, sensor) = sim.edit(|w| {
+        no_gravity(w);
+        let mover = body(w, -2., 0., MotionKind::DYNAMIC, circle(0.5));
+        velocity(w, mover, 12., 0.);
+        let sensor = body(w, 0., 0., MotionKind::STATIC, block(0.5, 0.5));
+        if !solid {
+            w.insert(sensor, Collider::sensor(block(0.5, 0.5)));
+        }
+        (mover, sensor)
+    });
+    let expected_pair = Pair::new(
+        EntityKey::from_entity(mover),
+        EntityKey::from_entity(sensor),
+    )
+    .unwrap();
+    let mut trace = Vec::new();
+    let mut max_manifolds = 0usize;
+    let mut began = 0usize;
+    let mut ended = 0usize;
+    for tick in 0..25 {
+        sim.step(1);
+        let w = sim.world();
+        trace.push((
+            w.get::<Transform>(mover).unwrap().0,
+            *w.get::<Velocity3D>(mover).unwrap(),
+        ));
+        max_manifolds = max_manifolds.max(w.resource::<ManifoldMetas3D>().0.len());
+        assert!(w.resource::<Impacts>().as_slice().is_empty());
+        let contacts = &w.resource::<PublishedContacts>().0;
+        let ordered = contacts.iter().all(|c| {
+            c.low < c.high
+                && Pair::new(
+                    EntityKey::from_entity(c.low),
+                    EntityKey::from_entity(c.high),
+                )
+                .unwrap()
+                    == expected_pair
+        });
+        assert!(ordered, "tick {tick} contact order/pair");
+        for c in contacts.iter() {
+            match c.phase {
+                Phase::Began => began += 1,
+                Phase::Ended => ended += 1,
+            }
+        }
+    }
+    if seed == SensorSeed::None {
+        assert!(
+            sim.world().resource::<TouchingSet>().0.is_empty(),
+            "mover exited sensor"
+        );
+    }
+    (trace, max_manifolds, began, ended)
+}
+
+#[test]
+fn sensors_participate_in_exact_touching_without_mechanical_constraint() {
+    let mut control = scene();
+    let control_mover = control.edit(|w| {
+        no_gravity(w);
+        let mover = body(w, -2., 0., MotionKind::DYNAMIC, circle(0.5));
+        velocity(w, mover, 12., 0.);
+        mover
+    });
+    let mut baseline = Vec::new();
+    for _ in 0..25 {
+        control.step(1);
+        let w = control.world();
+        baseline.push((
+            w.get::<Transform>(control_mover).unwrap().0,
+            *w.get::<Velocity3D>(control_mover).unwrap(),
+        ));
+    }
+
+    let (trace, max_manifolds, began, ended) = sensor_pass(SensorSeed::None);
+    assert_eq!(max_manifolds, 0, "sensors submit no mechanical manifold");
+    assert_eq!((began, ended), (1, 1), "exact entry and exit transitions");
+    for (got, want) in trace.iter().zip(&baseline) {
+        let pos_bits =
+            |p: Pose| [p.translation.x, p.translation.y, p.translation.z].map(f32::to_bits);
+        assert_eq!(pos_bits(got.0), pos_bits(want.0));
+        assert_eq!(
+            got.1.linear.map(f32::to_bits),
+            want.1.linear.map(f32::to_bits)
+        );
+    }
+}
+
+#[test]
+fn seeded_solid_sensor_submits_mechanical_constraint() {
+    let (clean, _, _, _) = sensor_pass(SensorSeed::None);
+    let (seeded, manifolds, _, _) = sensor_pass(SensorSeed::SolidSensor);
+    assert!(manifolds > 0, "solid control submits manifold");
+    assert_ne!(
+        seeded.last().unwrap().0.translation.x.to_bits(),
+        clean.last().unwrap().0.translation.x.to_bits()
+    );
+}
+
+#[test]
+fn contact_ownership_separates_non_rigid_and_same_root_colliders() {
+    let run = |separate_sibling_root: bool| {
+        let mut sim = scene();
+        let (root_a, child_a, child_b, root_b) = sim.edit(|w| {
+            no_gravity(w);
+            // Non-rigid collider pair without any rigid-body root.
+            w.spawn((Transform(Pose::IDENTITY), Collider::new(block(0.5, 0.5))));
+            w.spawn((
+                Transform(Pose {
+                    translation: Vec3::new(0.25, 0., 0.),
+                    ..Pose::IDENTITY
+                }),
+                Collider::sensor(block(0.5, 0.5)),
+            ));
+
+            let root_a = body(w, 10., 0., MotionKind::DYNAMIC, circle(0.2));
+            let child_a = w.spawn((
+                Transform(Pose {
+                    translation: Vec3::new(2., 0., 0.),
+                    ..Pose::IDENTITY
+                }),
+                Collider::new(block(0.5, 0.5)),
+            ));
+            w.set_parent(child_a, Some(root_a)).unwrap();
+
+            let child_b = if separate_sibling_root {
+                body(w, 11.35, 0., MotionKind::DYNAMIC, block(0.5, 0.5))
+            } else {
+                let c = w.spawn((
+                    Transform(Pose {
+                        translation: Vec3::new(1.35, 0., 0.),
+                        ..Pose::IDENTITY
+                    }),
+                    Collider::new(block(0.5, 0.5)),
+                ));
+                w.set_parent(c, Some(root_a)).unwrap();
+                c
+            };
+
+            let root_b = body(w, 12.6, 0., MotionKind::STATIC, block(0.5, 0.5));
+            (root_a, child_a, child_b, root_b)
+        });
+        sim.step(1);
+        (sim, root_a, child_a, child_b, root_b)
+    };
+
+    let (sim, _, child_a, child_b, root_b) = run(false);
+    let sibling_pair = Pair::new(
+        EntityKey::from_entity(child_a),
+        EntityKey::from_entity(child_b),
+    )
+    .unwrap();
+    let expected_pair = Pair::new(
+        EntityKey::from_entity(child_a),
+        EntityKey::from_entity(root_b),
+    )
+    .unwrap();
+    let touching = &sim.world().resource::<TouchingSet>().0;
+    assert_eq!(
+        touching.len(),
+        1,
+        "non-rigid and sibling pairs are excluded"
+    );
+    assert!(touching.get(&expected_pair).is_some());
+    assert!(touching.get(&sibling_pair).is_none());
+    let contacts: Vec<_> = sim
+        .world()
+        .resource::<PublishedContacts>()
+        .0
+        .iter()
+        .copied()
+        .collect();
+    assert_eq!(contacts.len(), 1);
+    assert_eq!(
+        Pair::new(
+            EntityKey::from_entity(contacts[0].low),
+            EntityKey::from_entity(contacts[0].high),
+        )
+        .unwrap(),
+        expected_pair
+    );
+    assert_eq!(sim.world().resource::<ManifoldMetas3D>().0.len(), 1);
+
+    let (seeded, _, child_a, child_b, _) = run(true);
+    let distinct_pair = Pair::new(
+        EntityKey::from_entity(child_a),
+        EntityKey::from_entity(child_b),
+    )
+    .unwrap();
+    assert!(seeded
+        .world()
+        .resource::<TouchingSet>()
+        .0
+        .get(&distinct_pair)
+        .is_some());
+    assert!(seeded.world().resource::<ManifoldMetas3D>().0.len() >= 2);
+}

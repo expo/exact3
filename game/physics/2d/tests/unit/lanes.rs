@@ -389,9 +389,6 @@ fn batched(case: &Case) -> Result<(), String> {
             let fill = if case.poison { &fill[..] } else { g.rows() };
             packs[p].fill(&mut aux[p], &rows, fill, &b, &poses, c.slop);
             packs[p].len = len as u8;
-            for k in len..L {
-                packs[p].active[k] = 0;
-            }
             put(&mut packs[p], g, &rows, terms);
             shadow.group(
                 Op::Prepare,

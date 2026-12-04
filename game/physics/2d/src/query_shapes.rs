@@ -68,3 +68,15 @@ impl Hull<'_> {
 pub(crate) fn query_node_visits(_: &Derived) -> Option<u64> {
     None
 }
+
+#[cfg(all(test, debug_assertions))]
+pub(crate) fn query_grid_work(index: &Derived) -> Option<(u64, u64)> {
+    let work = index.grid.work();
+    Some((work.cells, work.entries))
+}
+
+#[cfg(all(test, debug_assertions))]
+pub(crate) fn inject_grid_scan_seed(index: &mut Derived) -> bool {
+    index.grid.inject(exact_game_spatial::Seed::QueryScansAll);
+    true
+}

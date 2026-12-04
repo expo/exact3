@@ -499,7 +499,45 @@ fn closest(p: V, a: V, b: V) -> V {
     }
     a + d * ((p - a).dot(d) / d.length_squared()).clamp(0., 1.)
 }
-pub(crate) fn patch(a: &Hull, b: &Hull, last: V) -> Patch {
+#[cfg_attr(target_arch = "wasm32", inline)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+fn box_side(s: &Hull, axis: V, dir: V, t: V) -> (usize, usize, f32, f32) {
+    let local = unrotate(axis, dir);
+    let face = if local.x.abs() > local.y.abs() {
+        1 + 2 * usize::from(local.x < 0.)
+    } else {
+        2 * usize::from(local.y > 0.)
+    };
+    let mut i = face;
+    let mut j = (face + 1) & 3;
+    if s.v[i].dot(t) > s.v[j].dot(t) {
+        std::mem::swap(&mut i, &mut j);
+    }
+    (i, j, s.v[i].dot(t), s.v[j].dot(t))
+}
+
+#[cfg_attr(target_arch = "wasm32", inline)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+fn sample_box_end(
+    s: &Hull,
+    (i, j, l, h): (usize, usize, f32, f32),
+    dir: V,
+    x: f32,
+    end: u32,
+) -> (V, V, u32) {
+    let p = if x <= l || h == l {
+        s.v[i]
+    } else if x >= h {
+        s.v[j]
+    } else {
+        s.v[i] + (s.v[j] - s.v[i]) * ((x - l) / (h - l))
+    };
+    let edge = if ((i + 1) & 3) == j { i } else { j };
+    let id = 0x8000_0000 | ((edge as u32) * 2) | end;
+    (p, dir * s.radius, id)
+}
+
+fn patch_box_box(a: &Hull, b: &Hull, ax: V, bx: V, last: V) -> Patch {
     let mut n = if last == V::ZERO { V::X } else { last };
     let mut gap = f32::NEG_INFINITY;
     let mut select = |unit, separation| {
@@ -508,49 +546,102 @@ pub(crate) fn patch(a: &Hull, b: &Hull, last: V) -> Patch {
             n = unit;
         }
     };
+    let av = [a.v[0], a.v[1], a.v[2], a.v[3]];
+    let bv = [b.v[0], b.v[1], b.v[2], b.v[3]];
+    let ex = [(av[1] - av[0]) * 0.5, (av[3] - av[0]) * 0.5];
+    let ey = [(bv[1] - bv[0]) * 0.5, (bv[3] - bv[0]) * 0.5];
+    let delta = (bv[0] - av[0]) + (ey[0] - ex[0]) + (ey[1] - ex[1]);
+    for axis in [-tangent_2d(ax), ax, tangent_2d(bx), -bx] {
+        let d = axis.dot(delta);
+        let ra = axis.dot(ex[0]).abs() + axis.dot(ex[1]).abs();
+        let rb = axis.dot(ey[0]).abs() + axis.dot(ey[1]).abs();
+        let normal = if d >= 0. { axis } else { -axis };
+        select(normal, d.abs() - ra - rb);
+    }
+    let t = tangent_2d(n);
+    let sa = box_side(a, ax, n, t);
+    let sb = box_side(b, bx, -n, t);
+    let lo = norm_zero(sa.2.max(sb.2));
+    let hi = norm_zero(sa.3.min(sb.3));
+    let mut points = [Witness::default(); 2];
+    let (ca0, ra0, fa0) = sample_box_end(a, sa, n, lo, 0);
+    let (cb0, rb0, fb0) = sample_box_end(b, sb, -n, lo, 0);
+    points[0] = Witness {
+        a: ca0 + ra0,
+        b: cb0 + rb0,
+        feature: [fa0, fb0],
+        core: [ca0, cb0],
+        reach: [ra0, rb0],
+    };
+    let two = hi > lo;
+    if two {
+        let (ca1, ra1, fa1) = sample_box_end(a, sa, n, hi, 1);
+        let (cb1, rb1, fb1) = sample_box_end(b, sb, -n, hi, 1);
+        points[1] = Witness {
+            a: ca1 + ra1,
+            b: cb1 + rb1,
+            feature: [fa1, fb1],
+            core: [ca1, cb1],
+            reach: [ra1, rb1],
+        };
+    }
+    Patch {
+        n,
+        points,
+        count: 1 + usize::from(two),
+        lower_bound: None,
+    }
+}
+
+pub(crate) fn patch(a: &Hull, b: &Hull, last: V) -> Patch {
     if let (Some(x), Some(y)) = (a.axis, b.axis) {
-        let [ex, ey] = [a, b].map(|s| [(s.v[1] - s.v[0]) * 0.5, (s.v[3] - s.v[0]) * 0.5]);
-        let delta = (b.v[0] - a.v[0]) + (ey[0] - ex[0]) + (ey[1] - ex[1]);
-        for axis in [-tangent_2d(x), x, tangent_2d(y), -y] {
-            let d = axis.dot(delta);
-            let radius = |e: [V; 2]| axis.dot(e[0]).abs() + axis.dot(e[1]).abs();
-            let normal = if d >= 0. { axis } else { -axis };
-            select(normal, d.abs() - radius(ex) - radius(ey));
+        return patch_box_box(a, b, x, y, last);
+    }
+    patch_general(a, b, last)
+}
+
+#[inline(never)]
+fn patch_general(a: &Hull, b: &Hull, last: V) -> Patch {
+    let mut n = if last == V::ZERO { V::X } else { last };
+    let mut gap = f32::NEG_INFINITY;
+    let mut select = |unit, separation| {
+        if separation > gap {
+            gap = separation;
+            n = unit;
         }
-    } else {
-        for (s, o, sign) in [(a, b, 1.), (b, a, -1.)] {
-            for i in 0..s.v.len() {
-                let normal = -tangent_2d(s.edge(i)).normalize_or_zero();
-                if normal != V::ZERO {
-                    select(normal * sign, normal.dot(o.v[o.support(-normal)] - s.v[i]));
-                }
+    };
+    for (s, o, sign) in [(a, b, 1.), (b, a, -1.)] {
+        for i in 0..s.v.len() {
+            let normal = -tangent_2d(s.edge(i)).normalize_or_zero();
+            if normal != V::ZERO {
+                select(normal * sign, normal.dot(o.v[o.support(-normal)] - s.v[i]));
             }
-            if a.radius + b.radius > 0. {
-                for &v in s.v {
-                    for i in 0..o.v.len() {
-                        let point = closest(v, o.v[i], o.v[(i + 1) % o.v.len()]);
-                        let axis = (point - v).normalize_or_zero() * sign;
-                        if axis != V::ZERO {
-                            select(axis, axis.dot(b.v[b.support(-axis)] - a.v[a.support(axis)]));
-                        }
+        }
+        if a.radius + b.radius > 0. {
+            for &v in s.v {
+                for i in 0..o.v.len() {
+                    let point = closest(v, o.v[i], o.v[(i + 1) % o.v.len()]);
+                    let axis = (point - v).normalize_or_zero() * sign;
+                    if axis != V::ZERO {
+                        select(axis, axis.dot(b.v[b.support(-axis)] - a.v[a.support(axis)]));
                     }
                 }
             }
         }
-        for (s, o, sign) in [(a, b, 1.), (b, a, -1.)] {
-            if let Some([prev, next]) = s.ghosts {
-                let front = tangent_2d(s.edge(0)).normalize_or_zero();
-                let centre = mean(o.v);
-                let d = s.edge(0);
-                let u = (centre - s.v[0]).dot(d) / d.length_squared();
-                if front.dot(centre - s.v[0]) < 0. && !(last.dot(front * sign) > 0. && s.covers(o))
-                    || (u < 0. && (centre - s.v[0]).dot(s.v[0] - prev) < 0.)
-                    || (u > 1. && (centre - s.v[1]).dot(next - s.v[1]) > 0.)
-                {
-                    return Patch::default();
-                }
-                n = front * sign;
+    }
+    for (s, o, sign) in [(a, b, 1.), (b, a, -1.)] {
+        if let Some([prev, next]) = s.ghosts {
+            let front = tangent_2d(s.edge(0)).normalize_or_zero();
+            let centre = mean(o.v);
+            let d = s.edge(0);
+            let u = (centre - s.v[0]).dot(d) / d.length_squared();
+            if front.dot(centre - s.v[0]) < 0. && !(last.dot(front * sign) > 0. && s.covers(o))
+                || (u < 0. && (centre - s.v[0]).dot(s.v[0] - prev) < 0.)
+                || (u > 1. && (centre - s.v[1]).dot(next - s.v[1]) > 0.)
+            {
+                return Patch::default();
             }
+            n = front * sign;
         }
     }
     let mut parallel_capsules = false;

@@ -88,25 +88,43 @@ fn put_w(w: &mut W, k: usize, v: V) {
 
 const ALL_ON: M = [!0; L];
 const ALL_OFF: M = [0; L];
+const TWO: F = F::splat(2.0);
+const EPS_1E6: F = F::splat(1e-6);
+const EPS_F32: F = F::splat(f32::EPSILON);
+
+#[inline(always)]
+fn max_end(ends: &[[u32; L]; 2]) -> usize {
+    let a = ends[0][0].max(ends[0][1]).max(ends[0][2]).max(ends[0][3]);
+    let b = ends[1][0].max(ends[1][1]).max(ends[1][2]).max(ends[1][3]);
+    a.max(b) as usize
+}
+
+#[inline(always)]
+fn turn_normal(n: W, q: W, w: F) -> W {
+    let t = q.cross(n).scale(TWO);
+    (n + t.scale(w)) + q.cross(t)
+}
 
 impl W {
-    #[inline]
+    #[inline(always)]
     fn gather(f: impl Fn(usize) -> V) -> W {
-        let v = std::array::from_fn::<_, L, _>(f);
+        let v = [f(0), f(1), f(2), f(3)];
         W {
-            x: F(v.map(|v| v.x)),
-            y: F(v.map(|v| v.y)),
-            z: F(v.map(|v| v.z)),
+            x: F([v[0].x, v[1].x, v[2].x, v[3].x]),
+            y: F([v[0].y, v[1].y, v[2].y, v[3].y]),
+            z: F([v[0].z, v[1].z, v[2].z, v[3].z]),
         }
     }
 
-    #[inline]
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     fn rotate(self, q: W, w: F) -> W {
-        let t = q.cross(self).scale(F::splat(2.));
+        let t = q.cross(self).scale(TWO);
         self + t.scale(w) + q.cross(t)
     }
 
-    #[inline]
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     fn response(self, [xx, yy, zz, xy, xz, yz]: [F; 6]) -> W {
         let dot = |x, y, z| {
             let value = W { x, y, z }.dot(self);
@@ -126,7 +144,7 @@ pub(crate) fn anchors(points: [V; 4], centre: V, inverse: Quat) -> [V; 4] {
         W::gather(|_| V::new(inverse.x, inverse.y, inverse.z)),
         F::splat(inverse.w),
     );
-    std::array::from_fn(|i| v.lane(i))
+    [v.lane(0), v.lane(1), v.lane(2), v.lane(3)]
 }
 
 /// The two bodies of each lane.
@@ -135,26 +153,45 @@ struct Ends {
     spin: [W; 2],
 }
 impl Ends {
-    #[inline(always)]
-    fn load(ends: &[[u32; L]; 2], vels: &[BodyVel]) -> Self {
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    fn load(ends: [[u32; L]; 2], vels: &[BodyVel]) -> Self {
+        let a = ends[0].map(|i| i as usize);
+        let b = ends[1].map(|i| i as usize);
+        let bound = a[0]
+            .max(a[1])
+            .max(a[2])
+            .max(a[3])
+            .max(b[0].max(b[1]).max(b[2]).max(b[3]));
+        let vels = &vels[..=bound];
         let mut out = Self {
             v: [W::ZERO; 2],
             spin: [W::ZERO; 2],
         };
-        for e in 0..2 {
-            for k in 0..L {
-                let b = vels[ends[e][k] as usize];
-                put_w(&mut out.v[e], k, b.v);
-                put_w(&mut out.spin[e], k, b.spin);
+        for (e, ids) in [a, b].into_iter().enumerate() {
+            for (k, id) in ids.into_iter().enumerate() {
+                let body = vels[id];
+                put_w(&mut out.v[e], k, body.v);
+                put_w(&mut out.spin[e], k, body.spin);
             }
         }
         out
     }
-    #[inline(always)]
-    fn store(&self, ends: &[[u32; L]; 2], len: usize, vels: &mut [BodyVel]) {
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    fn store(&self, ends: [[u32; L]; 2], len: usize, vels: &mut [BodyVel]) {
+        let a = ends[0].map(|i| i as usize);
+        let b = ends[1].map(|i| i as usize);
+        let bound = a[0]
+            .max(a[1])
+            .max(a[2])
+            .max(a[3])
+            .max(b[0].max(b[1]).max(b[2]).max(b[3]));
+        let vels = &mut vels[..=bound];
+        let len = len.min(L);
         for k in 0..len {
-            for e in 0..2 {
-                let body = &mut vels[ends[e][k] as usize];
+            for (e, ids) in [a, b].into_iter().enumerate() {
+                let body = &mut vels[ids[k]];
                 body.v = self.v[e].lane(k);
                 body.spin = self.spin[e].lane(k);
             }
@@ -162,10 +199,13 @@ impl Ends {
     }
     #[inline(always)]
     fn relative(&self, [ra, rb]: [W; 2]) -> W {
-        (self.v[1] + self.spin[1].cross(rb)) - (self.v[0] + self.spin[0].cross(ra))
+        let hi = self.v[1] + self.spin[1].cross(rb);
+        let lo = self.v[0] + self.spin[0].cross(ra);
+        hi - lo
     }
     /// `push` in lanes: only the lanes `on` change.
-    #[inline(always)]
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     fn push(&mut self, inv_mass: [F; 2], on: M, p: W, w: [W; 2]) {
         self.v[0] = W::select(on, self.v[0] - p.scale(inv_mass[0]), self.v[0]);
         self.spin[0] = W::select(on, self.spin[0] - w[0], self.spin[0]);
@@ -192,16 +232,17 @@ struct Friction {
 /// kept out of `Pack` so warm, velocity and relaxation passes never stream it.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PackAux {
-    pub(crate) rows: [u32; L],
-    counts: [u8; L],
     /// Each slot's anchors in its two root frames, in lanes.
     anchors: [[W; 2]; 4],
-    raw_gap: [[f32; 4]; L],
-    support_slop: [f32; L],
+    raw_gap: [F; 4],
+    support_slop: F,
+    closing_gap: [M; 4],
+    pub(crate) rows: [u32; L],
     restitution: [f32; L],
     approach: [[f32; 4]; L],
-    closing_gap: [[bool; 4]; L],
     max_arm: [[f32; 2]; L],
+    counts: [u8; L],
+    has_support_slop: bool,
     bounced: bool,
     has_closing: bool,
     pub(crate) may_bounce: bool,
@@ -209,38 +250,40 @@ pub(crate) struct PackAux {
 
 /// The hot terms and live impulses of up to `L` contact rows of one batch, in
 /// lanes. A lane with no row repeats the first row's indices and is never active.
+/// Normal/relaxation state precedes friction tables so relaxation passes stay dense.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Pack {
-    pub(crate) len: u8,
-    uniform_order: bool,
-    common_order: [u8; 4],
-    ends: [[u32; L]; 2],
-    /// Slot `s` of lane `k` holds natural point `slot[k][s]`, `order[min(s, count - 1)]`.
-    slot: [[u8; 4]; L],
-    /// Natural point `p` of lane `k` sits in slot `order[k][p]` (for `p < count`).
-    order: [[u8; 4]; L],
-    inverse: [F; 2],
-    /// Lanes with a pair stage, lanes whose stage has one point, lanes with a point.
-    stage: [M; 2],
-    same: [M; 2],
-    has: [M; 4],
+    slots: [Held; 4],
+    /// Live solver state owned by the pack across substeps: impulses and support gaps.
+    pub(crate) j: [F; 4],
+    gap: [F; 4],
     normal: W,
-    basis: [W; 2],
-    mu: F,
-    rough: M,
-    swept: M,
+    inverse: [F; 2],
     mass_scale: F,
     impulse_scale: F,
     bias_rate: F,
     depth: F,
     coupling: [F; 2],
-    slots: [Held; 4],
-    points: [Friction; 4],
-    /// Live solver state owned by the pack across substeps: impulses and support gaps.
-    pub(crate) j: [F; 4],
     t: [[F; 2]; 4],
-    gap: [F; 4],
+    basis: [W; 2],
+    mu: F,
+    ends: [[u32; L]; 2],
+    /// Lanes with a pair stage, lanes whose stage has one point, lanes with a point.
+    stage: [M; 2],
+    same: [M; 2],
+    has: [M; 4],
+    rough: M,
+    swept: M,
     responded: [M; 4],
+    /// Slot `s` of lane `k` holds natural point `slot[k][s]`, `order[min(s, count - 1)]`.
+    slot: [[u8; 4]; L],
+    /// Natural point `p` of lane `k` sits in slot `order[k][p]` (for `p < count`).
+    order: [[u8; 4]; L],
+    /// Shared involution permutation (`o[o[p]] == p`) when `uniform_order` holds; maps both slot->point and point->slot.
+    common_order: [u8; 4],
+    pub(crate) len: u8,
+    uniform_order: bool,
+    points: [Friction; 4],
     /// How often this step prepared, warmed and solved the pack whole.
     #[cfg(test)]
     pub(crate) whole: [u32; 3],
@@ -252,7 +295,7 @@ impl Pack {
         aux: &mut PackAux,
         rows: &[Row],
         group: &[usize],
-        rps: &[RowPoints],
+        orders: &[[u8; 4]],
         b: &[Body],
     ) {
         let len = group.len();
@@ -261,6 +304,7 @@ impl Pack {
         aux.bounced = false;
         aux.has_closing = false;
         aux.may_bounce = false;
+        aux.has_support_slop = false;
         #[cfg(test)]
         {
             self.whole = [0; 3];
@@ -272,7 +316,7 @@ impl Pack {
             let src = if real { k } else { 0 };
             let index = group[src];
             let row = &rows[index];
-            let rp = &rps[src];
+            let ord = orders[src];
             let count = if real { row.count } else { 0 };
             aux.rows[k] = index as u32;
             aux.counts[k] = count as u8;
@@ -282,9 +326,9 @@ impl Pack {
             }
             let last = row.count.max(1) - 1;
             for s in 0..4 {
-                let pi = rp.order[s.min(last)] as usize;
+                let pi = ord[s.min(last)] as usize;
                 self.slot[k][s] = pi as u8;
-                self.order[k][s] = rp.order[s];
+                self.order[k][s] = ord[s];
             }
             for s in 0..2 {
                 self.stage[s][k] = on(count > 2 * s);
@@ -310,6 +354,12 @@ impl Pack {
         }
         self.common_order = self.order[0];
         self.uniform_order = (1..len).all(|k| self.order[k] == self.common_order);
+        // `Row::order` applies at most one transposition (`swap(1, opposite)`), so every
+        // permutation is an involution (`o[o[p]] == p`) usable in both directions.
+        debug_assert!((0..len).all(|k| {
+            let o = self.order[k];
+            (0..4).all(|p| o[(o[p] as usize) & 3] == p as u8)
+        }));
     }
 
     /// Prepare a full pack with a shared point permutation directly in solve order.
@@ -319,7 +369,7 @@ impl Pack {
         aux: &mut PackAux,
         rows: &[Row],
         g: &[usize],
-        rps: &[RowPoints],
+        orders: &[[u8; 4]],
         bodies: &[Body],
         slop: f32,
     ) -> bool {
@@ -327,12 +377,12 @@ impl Pack {
             || !g
                 .iter()
                 .enumerate()
-                .all(|(k, &i)| rows[i].count == 4 && rps[k].order == rps[0].order)
+                .all(|(k, &i)| rows[i].count == 4 && orders[k] == orders[0])
         {
             return false;
         }
-        self.headers(aux, rows, g, rps, bodies);
-        let row: [&Row; L] = std::array::from_fn(|k| &rows[g[k]]);
+        self.headers(aux, rows, g, orders, bodies);
+        let row: [&Row; L] = [&rows[g[0]], &rows[g[1]], &rows[g[2]], &rows[g[3]]];
         let ends = [0, 1].map(|e| row.map(|r| &bodies[r.ids[e]]));
         let pos = ends.map(|b| W::gather(|k| b[k].p));
         let rot = ends.map(|b| {
@@ -342,7 +392,24 @@ impl Pack {
             })
         });
         let w = ends.map(|b| F(b.map(|b| b.rot.w)));
-        let inertia = ends.map(|b| std::array::from_fn(|j| F(b.map(|b| b.inertia[j]))));
+        let inertia = [
+            [
+                F(ends[0].map(|b| b.inertia[0])),
+                F(ends[0].map(|b| b.inertia[1])),
+                F(ends[0].map(|b| b.inertia[2])),
+                F(ends[0].map(|b| b.inertia[3])),
+                F(ends[0].map(|b| b.inertia[4])),
+                F(ends[0].map(|b| b.inertia[5])),
+            ],
+            [
+                F(ends[1].map(|b| b.inertia[0])),
+                F(ends[1].map(|b| b.inertia[1])),
+                F(ends[1].map(|b| b.inertia[2])),
+                F(ends[1].map(|b| b.inertia[3])),
+                F(ends[1].map(|b| b.inertia[4])),
+                F(ends[1].map(|b| b.inertia[5])),
+            ],
+        ];
         let inverse = self.inverse[0] + self.inverse[1];
         let normal = self.normal;
         let [t, u] = self.basis;
@@ -354,7 +421,7 @@ impl Pack {
         let mut raw = [ZERO; 4];
         let mut previous = [W::ZERO; 2];
         for (s, &pi) in self.common_order.iter().enumerate() {
-            let pi = usize::from(pi);
+            let pi = usize::from(pi) & 3;
             let local = [0, 1].map(|e| W::gather(|k| row[k].anchors[e][pi]));
             aux.anchors[s] = local;
             let arms = [0, 1].map(|e| local[e].rotate(rot[e], w[e]));
@@ -412,18 +479,22 @@ impl Pack {
         let support = select(
             and(self.swept, near),
             F::splat(slop),
-            select(thin, F::splat(f32::EPSILON), ZERO),
+            select(thin, EPS_F32, ZERO),
         );
-        aux.support_slop = support.0;
+        aux.support_slop = support;
+        aux.has_support_slop = support.gt(ZERO) != ALL_OFF;
         for (s, raw) in raw.into_iter().enumerate() {
             self.gap[s] = select(and(raw.gt(ZERO), raw.le(support)), ZERO, raw);
-            for k in 0..L {
-                aux.raw_gap[k][s] = raw.0[k];
-            }
+            aux.raw_gap[s] = raw;
         }
-        aux.max_arm = std::array::from_fn(|k| max_arm.map(|v| v.0[k]));
+        aux.max_arm = [
+            [max_arm[0].0[0], max_arm[1].0[0]],
+            [max_arm[0].0[1], max_arm[1].0[1]],
+            [max_arm[0].0[2], max_arm[1].0[2]],
+            [max_arm[0].0[3], max_arm[1].0[3]],
+        ];
         self.responded = [ALL_OFF; 4];
-        aux.closing_gap = [[false; 4]; L];
+        aux.closing_gap = [ALL_OFF; 4];
         aux.approach = [[0.; 4]; L];
         #[cfg(test)]
         {
@@ -445,7 +516,9 @@ impl Pack {
         rps: &[RowPoints],
         b: &[Body],
     ) {
-        self.headers(aux, rows, group, rps, b);
+        let last_src = group.len() - 1;
+        let orders = std::array::from_fn::<_, L, _>(|k| rps[k.min(last_src)].order);
+        self.headers(aux, rows, group, &orders, b);
         let on = |c: bool| u32::from(c).wrapping_neg();
         for k in 0..L {
             let src = if k < group.len() { k } else { 0 };
@@ -454,7 +527,7 @@ impl Pack {
             for s in 0..2 {
                 self.coupling[s].0[k] = rp.coupling[s];
             }
-            aux.support_slop[k] = rp.support_slop;
+            aux.support_slop.0[k] = rp.support_slop;
             let mut max_arm = [0.0f32; 2];
             for s in 0..4 {
                 let pi = sl[s];
@@ -468,11 +541,11 @@ impl Pack {
                 }
                 held.kn.0[k] = p.kn;
                 self.j[s].0[k] = row.j[pi];
-                aux.raw_gap[k][s] = p.gap;
+                aux.raw_gap[s].0[k] = p.gap;
                 self.gap[s].0[k] = Row::support_gap(rp, pi);
                 self.responded[s][k] = on(p.responded);
                 aux.approach[k][s] = p.approach;
-                aux.closing_gap[k][s] = p.closing_gap;
+                aux.closing_gap[s][k] = on(p.closing_gap);
             }
             aux.max_arm[k] = max_arm;
             for (p, f) in rp.points.iter().zip(&mut self.points) {
@@ -485,6 +558,7 @@ impl Pack {
                 }
             }
         }
+        aux.has_support_slop = aux.support_slop.gt(ZERO) != ALL_OFF;
     }
 
     /// Cold gather for `warm_slot` when lanes in a pack have differing point orders.
@@ -510,19 +584,22 @@ impl Pack {
         (jt, ju, wt0, wt1)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     fn four_point_pack(&self) -> bool {
         self.has[3] == ALL_ON && self.uniform_order
     }
 
-    #[inline(always)]
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     fn warm_slot<const FULL: bool>(&mut self, s: usize, active: M) -> (W, [W; 2]) {
         let open = and(active, self.gap[s].gt(ZERO));
         if open != ALL_OFF && self.swept != ALL_OFF {
             self.j[s] = select(and(open, self.swept), ZERO, self.j[s]);
         }
         let (jt, ju, wt0, wt1) = if FULL || self.uniform_order {
-            let pt = self.common_order[s] as usize;
+            // `common_order` is an involution (`o[o[p]] == p`), mapping slot `s` -> natural point `pt`.
+            let pt = (self.common_order[s] as usize) & 3;
             if open != ALL_OFF {
                 self.t[pt][0] = select(open, ZERO, self.t[pt][0]);
                 self.t[pt][1] = select(open, ZERO, self.t[pt][1]);
@@ -543,6 +620,9 @@ impl Pack {
     /// Warm-start impulses for this pack's rows in lanes, matching `Row::warm` bit for bit.
     #[inline(never)]
     pub(crate) fn warm(&mut self, vels: &mut [BodyVel]) {
+        #[cfg(target_arch = "wasm32")]
+        self.warm_points::<false>(vels);
+        #[cfg(not(target_arch = "wasm32"))]
         if self.four_point_pack() {
             self.warm_points::<true>(vels);
         } else {
@@ -556,7 +636,7 @@ impl Pack {
         {
             self.whole[1] += u32::from(FULL);
         }
-        let mut ends = Ends::load(&self.ends, vels);
+        let mut ends = Ends::load(self.ends, vels);
         for stage in 0..2 {
             let act = if FULL { ALL_ON } else { self.stage[stage] };
             if act == ALL_OFF {
@@ -573,7 +653,7 @@ impl Pack {
             }
             ends.push(self.inverse, act, sum, m);
         }
-        ends.store(&self.ends, if FULL { L } else { self.len as usize }, vels);
+        ends.store(self.ends, if FULL { L } else { self.len as usize }, vels);
     }
 
     /// Refresh contact gaps from compact `poses`, matching `Row::relax_refresh` bit for bit:
@@ -581,39 +661,44 @@ impl Pack {
     /// its row lacks writes nothing.
     #[inline(never)]
     pub(crate) fn refresh(&mut self, aux: &mut PackAux, poses: &[BodyPose]) {
+        let ends = self.ends;
+        let poses = &poses[..=max_end(&ends)];
         let n = self.normal;
         let (mut p, mut q, mut qw) = ([W::ZERO; 2], [W::ZERO; 2], [ZERO; 2]);
         for e in 0..2 {
             for k in 0..L {
-                let pose = poses[self.ends[e][k] as usize];
+                let pose = poses[ends[e][k] as usize];
                 put_w(&mut p[e], k, pose.p);
                 let inverse = pose.rot.inverse();
                 put_w(&mut q[e], k, V::new(inverse.x, inverse.y, inverse.z));
                 qw[e].0[k] = inverse.w;
             }
         }
-        let turn = |q: W, w: F| {
-            let t = q.cross(n).scale(F::splat(2.0));
-            (n + t.scale(w)) + q.cross(t)
-        };
-        let (low, high) = (turn(q[0], qw[0]), turn(q[1], qw[1]));
+        let low = turn_normal(n, q[0], qw[0]);
+        let high = turn_normal(n, q[1], qw[1]);
         let base = (p[1] - p[0]).dot(n);
-        let slop = F(aux.support_slop);
+        let full = self.has[3] == ALL_ON;
+        let sloppy = aux.has_support_slop;
+        let slop = aux.support_slop;
         for s in 0..4 {
-            let on = self.has[s];
-            if on == ALL_OFF {
+            let on = if full { ALL_ON } else { self.has[s] };
+            if !full && on == ALL_OFF {
                 continue;
             }
             let [la, lb] = aux.anchors[s];
             let raw = (base + lb.dot(high)) - la.dot(low);
-            let closing: M =
-                core::array::from_fn(|k| u32::from(aux.closing_gap[k][s]).wrapping_neg());
-            let touching = and(not(closing), and(raw.gt(ZERO), raw.le(slop)));
-            self.gap[s] = select(on, select(touching, ZERO, raw), self.gap[s]);
-            for k in 0..L {
-                if on[k] != 0 {
-                    aux.raw_gap[k][s] = raw.0[k];
-                }
+            let gap = if sloppy {
+                let touching = and(not(aux.closing_gap[s]), and(raw.gt(ZERO), raw.le(slop)));
+                select(touching, ZERO, raw)
+            } else {
+                raw
+            };
+            if full {
+                self.gap[s] = gap;
+                aux.raw_gap[s] = raw;
+            } else {
+                self.gap[s] = select(on, gap, self.gap[s]);
+                aux.raw_gap[s] = select(on, raw, aux.raw_gap[s]);
             }
         }
     }
@@ -655,27 +740,28 @@ impl Pack {
             let vz = vels[self.ends[1][k] as usize];
             let n = self.normal.lane(k);
             let swept_rest = self.swept[k] != 0 && aux.restitution[k] > 0.;
-            let slop = aux.support_slop[k];
+            let slop = aux.support_slop.0[k];
             for s in 0..count {
                 let ra = self.slots[s].arms[0].lane(k);
                 let rb = self.slots[s].arms[1].lane(k);
                 let vn = rel_vel(va.v, va.spin, vz.v, vz.spin, [ra, rb]).dot(n);
-                let raw = aux.raw_gap[k][s];
+                let raw = aux.raw_gap[s].0[k];
                 let mut resp = self.responded[s][k] != 0;
+                let mut cg = aux.closing_gap[s][k] != 0;
                 may_bounce |= capture_point(
                     vn,
                     raw,
                     swept_rest,
                     h,
                     threshold,
-                    &mut aux.closing_gap[k][s],
+                    &mut cg,
                     &mut aux.approach[k][s],
                     &mut resp,
                 );
+                aux.closing_gap[s][k] = u32::from(cg).wrapping_neg();
                 if !resp {
                     self.responded[s][k] = 0;
                 }
-                let cg = aux.closing_gap[k][s];
                 has_closing |= cg;
                 if cg || aux.has_closing {
                     self.gap[s].0[k] = if !cg && raw > 0. && raw <= slop {
@@ -731,7 +817,7 @@ impl Pack {
                     rest,
                     approach,
                     kn,
-                    aux.raw_gap[k][s],
+                    aux.raw_gap[s].0[k],
                 ) {
                     aux.approach[k][s] = f32::INFINITY;
                     aux.bounced = true;
@@ -748,19 +834,20 @@ impl Pack {
     pub(crate) fn bears_load(&self, aux: &PackAux, k: usize) -> bool {
         self.swept[k] != 0
             && (0..aux.counts[k] as usize)
-                .any(|s| self.j[s].0[k] > 0. && aux.raw_gap[k][s] <= self.depth.0[k])
+                .any(|s| self.j[s].0[k] > 0. && aux.raw_gap[s].0[k] <= self.depth.0[k])
     }
 
     /// Write the pack's final impulses back to `rows` once after all substeps.
     pub(crate) fn writeback(&self, aux: &PackAux, rows: &mut [Row]) {
-        for k in 0..self.len as usize {
+        let len = (self.len as usize).min(L);
+        for k in 0..len {
             let r = &mut rows[aux.rows[k] as usize];
-            let count = aux.counts[k] as usize;
+            let count = (aux.counts[k] as usize).min(4);
             for p in 0..count {
                 r.t[p] = [self.t[p][0].0[k], self.t[p][1].0[k]];
             }
             for s in 0..count {
-                let at = self.slot[k][s] as usize;
+                let at = (self.slot[k][s] as usize) & 3;
                 r.j[at] = self.j[s].0[k];
             }
         }
@@ -794,13 +881,22 @@ fn gather_point(pack: &Pack, p: usize) -> (F, F, [W; 2]) {
     (gap, support, arms)
 }
 
-/// Cold friction-disk projection when at least one lane exceeds `mu * j`.
-#[cold]
-#[inline(never)]
+/// Friction-disk projection when at least one lane exceeds `mu * j`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn disk_clamp(big: M, candidate: [F; 2], squared: F, limit: F) -> [F; 2] {
-    let root = each(|k| exact_game_math::sqrt(select(big, squared, ONE).0[k]));
+    let s = select(big, squared, ONE);
+    let root = F([
+        exact_game_math::sqrt(s.0[0]),
+        exact_game_math::sqrt(s.0[1]),
+        exact_game_math::sqrt(s.0[2]),
+        exact_game_math::sqrt(s.0[3]),
+    ]);
     let scale = limit.div_on(big, root);
-    [0, 1].map(|d| select(big, candidate[d] * scale, candidate[d]))
+    [
+        select(big, candidate[0] * scale, candidate[0]),
+        select(big, candidate[1] * scale, candidate[1]),
+    ]
 }
 
 /// Rare normal-block clamping, single-point or sequential fallback when not all
@@ -883,7 +979,8 @@ fn friction_fallback(
 
 /// Solve one pack's rows through lanes; return the scalar visits `Row::solve`
 /// would count. Both passes select their row equations before entering the point loop.
-#[inline(always)]
+#[cfg_attr(target_arch = "wasm32", inline)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 pub(crate) fn solve(
     pack: &mut Pack,
     vels: &mut [BodyVel],
@@ -895,7 +992,8 @@ pub(crate) fn solve(
 }
 
 /// A stage point's normal speed, and its mass scale, impulse scale and bias.
-#[inline(always)]
+#[cfg_attr(target_arch = "wasm32", inline)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn speeds(
     ends: &Ends,
     pack: &Pack,
@@ -903,7 +1001,7 @@ fn speeds(
     gap: F,
     held: F,
     relax: bool,
-    (c, fh): (&PhysicsConfig, F),
+    (max_push, rest_thresh, fh): (F, F, F),
 ) -> (F, F, F, F) {
     let vn = ends.relative(p.arms).dot(pack.normal);
     if relax {
@@ -912,12 +1010,12 @@ fn speeds(
     let open = gap.gt(ZERO);
     let raw = pack.bias_rate * low(gap + pack.depth, ZERO);
     let mut bias = raw.contact_bias(
-        F::splat(c.max_push_out_speed),
+        max_push,
         held,
         pack.mass_scale,
         pack.impulse_scale,
         vn,
-        (F::splat(c.restitution_threshold), pack.swept),
+        (rest_thresh, pack.swept),
     );
     let mut mass = pack.mass_scale;
     let mut decay = pack.impulse_scale;
@@ -938,14 +1036,19 @@ fn kernel<const SEED: bool>(
     (c, h): (&PhysicsConfig, f32),
     relax: bool,
 ) -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        solve_points::<SEED, false, false>(pack, vels, (c, h), relax)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     match (
         pack.four_point_pack() && pack.swept == ALL_OFF && pack.rough == ALL_ON,
         relax,
     ) {
-        (true, true) => solve_points::<SEED, true, true>(pack, vels, (c, h)),
-        (true, false) => solve_points::<SEED, true, false>(pack, vels, (c, h)),
-        (false, true) => solve_points::<SEED, false, true>(pack, vels, (c, h)),
-        (false, false) => solve_points::<SEED, false, false>(pack, vels, (c, h)),
+        (true, true) => solve_points::<SEED, true, true>(pack, vels, (c, h), true),
+        (true, false) => solve_points::<SEED, true, false>(pack, vels, (c, h), false),
+        (false, true) => solve_points::<SEED, false, true>(pack, vels, (c, h), true),
+        (false, false) => solve_points::<SEED, false, false>(pack, vels, (c, h), false),
     }
 }
 
@@ -954,100 +1057,124 @@ fn solve_points<const SEED: bool, const FULL: bool, const RELAX: bool>(
     pack: &mut Pack,
     vels: &mut [BodyVel],
     (c, h): (&PhysicsConfig, f32),
+    relax_arg: bool,
 ) -> u64 {
-    let relax = RELAX;
+    let relax = if cfg!(target_arch = "wasm32") {
+        relax_arg
+    } else {
+        RELAX
+    };
     #[cfg(test)]
     {
         pack.whole[2] += u32::from(FULL);
     }
-    let mut ends = Ends::load(&pack.ends, vels);
+    let end_ids = pack.ends;
+    let mut ends = Ends::load(end_ids, vels);
     let len = if FULL { L } else { pack.len as usize };
-    let mut visits = 0u64;
-    let normal = pack.normal;
+    let mut norm_act = [ALL_OFF; 4];
+    let mut fric_act = [ALL_OFF; 4];
     let fh = F::splat(h);
+    let max_push = F::splat(c.max_push_out_speed);
+    let rest_thresh = F::splat(c.restitution_threshold);
 
-    for stage in 0..2 {
-        let (i, jj) = (2 * stage, 2 * stage + 1);
-        let (act, same) = if FULL {
-            (ALL_ON, ALL_OFF)
-        } else {
-            (pack.stage[stage], pack.same[stage])
-        };
-        if act == ALL_OFF {
-            continue;
-        }
-        let cross = select(same, ZERO, pack.coupling[stage]);
-        let (pi, pj) = (&pack.slots[i], &pack.slots[jj]);
-        let (gi, gj) = (pack.gap[i], pack.gap[jj]);
-        let (ji, jj_old) = (pack.j[i], pack.j[jj]);
-        let enabled = |p: &Held, gap: F| {
-            let free = if relax {
-                ALL_OFF
+    {
+        let normal = pack.normal;
+        for stage in 0..2 {
+            let (i, jj) = (2 * stage, 2 * stage + 1);
+            let (act, same) = if FULL {
+                (ALL_ON, ALL_OFF)
             } else {
-                if FULL {
+                (pack.stage[stage], pack.same[stage])
+            };
+            if act == ALL_OFF {
+                continue;
+            }
+            let cross = select(same, ZERO, pack.coupling[stage]);
+            let (pi, pj) = (&pack.slots[i], &pack.slots[jj]);
+            let (gi, gj) = (pack.gap[i], pack.gap[jj]);
+            let (ji, jj_old) = (pack.j[i], pack.j[jj]);
+            let enabled = |p: &Held, gap: F| {
+                let free = if relax {
+                    ALL_OFF
+                } else if FULL {
                     ALL_ON
                 } else {
                     not(pack.swept)
-                }
+                };
+                and(p.kn.gt(ZERO), or(gap.le(ZERO), free))
             };
-            let closed = gap.le(ZERO);
-            let open_ok: M = core::array::from_fn(|k| closed[k] | free[k]);
-            and(p.kn.gt(ZERO), open_ok)
-        };
-        let on0 = and(act, enabled(pi, gi));
-        let second = and(act, not(same));
-        let on1 = and(second, enabled(pj, gj));
-        let single_i = pi.kn * ji;
-        let single_j = pj.kn * jj_old;
-        let seed_i = select(on1, single_i + cross * jj_old, single_i);
-        let seed_j = select(on0, single_j + cross * ji, single_j);
-        let si = speeds(&ends, pack, pi, gi, seed_i, relax, (c, fh));
-        let sj = speeds(&ends, pack, pj, gj, seed_j, relax, (c, fh));
-        let rhs = |seed: F, (vn, mass, decay, bias): (F, F, F, F)| {
-            if SEED {
-                return seed - (mass * (vn + bias) + decay * seed);
-            }
-            seed - mass * (vn + bias) - decay * seed
-        };
-        let x = rhs(seed_i, si);
-        let y = rhs(seed_j, sj);
-        let (aa, bb) = (pi.kn, pj.kn);
-        let det = aa * bb - cross * cross;
-        for k in 0..len {
-            visits += u64::from(on0[k] & 1) + u64::from(on1[k] & 1);
-        }
-        let block = and(and(on0, on1), det.gt(F::splat(1e-6) * aa * bb));
-        let u0 = (bb * x - cross * y).div_on(block, det);
-        let v0 = (aa * y - cross * x).div_on(block, det);
-        let both = and(u0.ge(ZERO), v0.ge(ZERO));
+            let on0 = and(act, enabled(pi, gi));
+            let second = and(act, not(same));
+            let on1 = and(second, enabled(pj, gj));
+            norm_act[i] = on0;
+            norm_act[jj] = on1;
+            let single_i = pi.kn * ji;
+            let single_j = pj.kn * jj_old;
+            let seed_i = select(on1, single_i + cross * jj_old, single_i);
+            let seed_j = select(on0, single_j + cross * ji, single_j);
+            let si = speeds(
+                &ends,
+                pack,
+                pi,
+                gi,
+                seed_i,
+                relax,
+                (max_push, rest_thresh, fh),
+            );
+            let sj = speeds(
+                &ends,
+                pack,
+                pj,
+                gj,
+                seed_j,
+                relax,
+                (max_push, rest_thresh, fh),
+            );
+            let rhs = |seed: F, (vn, mass, decay, bias): (F, F, F, F)| {
+                if SEED {
+                    return seed - (mass * (vn + bias) + decay * seed);
+                }
+                seed - mass * (vn + bias) - decay * seed
+            };
+            let x = rhs(seed_i, si);
+            let y = rhs(seed_j, sj);
+            let (aa, bb) = (pi.kn, pj.kn);
+            let det = aa * bb - cross * cross;
+            let block = and(and(on0, on1), det.gt(EPS_1E6 * aa * bb));
+            let u0 = (bb * x - cross * y).div_on(block, det);
+            let v0 = (aa * y - cross * x).div_on(block, det);
+            let both = and(u0.ge(ZERO), v0.ge(ZERO));
 
-        let (u, v) = if and(block, both) == ALL_ON {
-            (u0, v0)
-        } else {
-            normal_fallback(
-                block, both, on0, on1, u0, v0, x, y, aa, bb, cross, ji, jj_old, si, sj,
-            )
-        };
-        let du = u - ji;
-        let dv = select(same, ZERO, v - jj_old);
-        pack.j[i] = select(act, u, ji);
-        pack.j[jj] = select(second, v, jj_old);
-        pack.responded[i] =
-            core::array::from_fn(|k| pack.responded[i][k] | (act[k] & du.gt(ZERO)[k]));
-        pack.responded[jj] =
-            core::array::from_fn(|k| pack.responded[jj][k] | (second[k] & dv.gt(ZERO)[k]));
-        let w = [
-            pi.wn[0].scale(du) + pj.wn[0].scale(dv),
-            pi.wn[1].scale(du) + pj.wn[1].scale(dv),
-        ];
-        ends.push(pack.inverse, act, normal.scale(du + dv), w);
+            let (u, v) = if and(block, both) == ALL_ON {
+                (u0, v0)
+            } else {
+                normal_fallback(
+                    block, both, on0, on1, u0, v0, x, y, aa, bb, cross, ji, jj_old, si, sj,
+                )
+            };
+            let du = u - ji;
+            let dv = select(same, ZERO, v - jj_old);
+            pack.j[i] = select(act, u, ji);
+            pack.j[jj] = select(second, v, jj_old);
+            pack.responded[i] = or(pack.responded[i], and(act, du.gt(ZERO)));
+            pack.responded[jj] = or(pack.responded[jj], and(second, dv.gt(ZERO)));
+            let p = normal.scale(du + dv);
+            let w0 = pi.wn[0].scale(du) + pj.wn[0].scale(dv);
+            ends.v[0] = W::select(act, ends.v[0] - p.scale(pack.inverse[0]), ends.v[0]);
+            ends.spin[0] = W::select(act, ends.spin[0] - w0, ends.spin[0]);
+            let w1 = pi.wn[1].scale(du) + pj.wn[1].scale(dv);
+            ends.v[1] = W::select(act, ends.v[1] + p.scale(pack.inverse[1]), ends.v[1]);
+            ends.spin[1] = W::select(act, ends.spin[1] + w1, ends.spin[1]);
+        }
     }
 
     let [t, u] = pack.basis;
+    let mu = pack.mu;
     let uniform = FULL || pack.uniform_order;
     for p in 0..4 {
         let (gap, support, arms) = if uniform {
-            let s = pack.common_order[p] as usize;
+            // `common_order` is an involution (`o[o[p]] == p`), mapping natural point `p` -> slot `s`.
+            let s = (pack.common_order[p] as usize) & 3;
             (pack.gap[s], pack.j[s], pack.slots[s].arms)
         } else {
             gather_point(pack, p)
@@ -1061,9 +1188,7 @@ fn solve_points<const SEED: bool, const FULL: bool, const RELAX: bool>(
         if act == ALL_OFF {
             continue;
         }
-        for k in 0..len {
-            visits += 2 * u64::from(act[k] & 1);
-        }
+        fric_act[p] = act;
         let f = &pack.points[p];
         let [xx, xy, yy] = f.kt;
         let v = ends.relative(arms);
@@ -1072,10 +1197,7 @@ fn solve_points<const SEED: bool, const FULL: bool, const RELAX: bool>(
         let det = product - (xy * xy);
         let regular = and(
             act,
-            and(
-                and(xx.gt(ZERO), yy.gt(ZERO)),
-                det.gt(F::splat(1e-6) * product),
-            ),
+            and(and(xx.gt(ZERO), yy.gt(ZERO)), det.gt(EPS_1E6 * product)),
         );
         let (x, y) = if regular == ALL_ON {
             let zero = |q: F| select(q.eq(ZERO), ZERO, q);
@@ -1088,28 +1210,45 @@ fn solve_points<const SEED: bool, const FULL: bool, const RELAX: bool>(
         };
         let old = pack.t[p];
         let mut candidate = [old[0] + x, old[1] + y];
-        let degenerate = det.le(F::splat(1e-6) * xx * yy);
+        let degenerate = det.le(EPS_1E6 * xx * yy);
         if degenerate != ALL_OFF {
             let wide = xx.ge(yy);
             candidate[1] = select(and(degenerate, wide), ZERO, candidate[1]);
             candidate[0] = select(and(degenerate, not(wide)), ZERO, candidate[0]);
         }
-        let limit = pack.mu * support;
+        let limit = mu * support;
         let squared = candidate[0] * candidate[0] + candidate[1] * candidate[1];
         let big = and(act, squared.gt(limit * limit));
         if big != ALL_OFF {
             candidate = disk_clamp(big, candidate, squared, limit);
         }
-        let next = [0, 1].map(|d| select(act, candidate[d], old[d]));
+        let next = [
+            select(act, candidate[0], old[0]),
+            select(act, candidate[1], old[1]),
+        ];
         let (dt, du) = (next[0] - old[0], next[1] - old[1]);
         pack.t[p] = next;
-        let w = [
-            f.wt[0][0].scale(dt) + f.wt[1][0].scale(du),
-            f.wt[0][1].scale(dt) + f.wt[1][1].scale(du),
-        ];
-        ends.push(pack.inverse, act, t.scale(dt) + u.scale(du), w);
+        let dp = t.scale(dt) + u.scale(du);
+        let w0 = f.wt[0][0].scale(dt) + f.wt[1][0].scale(du);
+        ends.v[0] = W::select(act, ends.v[0] - dp.scale(pack.inverse[0]), ends.v[0]);
+        ends.spin[0] = W::select(act, ends.spin[0] - w0, ends.spin[0]);
+        let w1 = f.wt[0][1].scale(dt) + f.wt[1][1].scale(du);
+        ends.v[1] = W::select(act, ends.v[1] + dp.scale(pack.inverse[1]), ends.v[1]);
+        ends.spin[1] = W::select(act, ends.spin[1] + w1, ends.spin[1]);
     }
-    ends.store(&pack.ends, len, vels);
+    ends.store(end_ids, len, vels);
+    let mut visits = 0u64;
+    for k in 0..len {
+        let n = (norm_act[0][k] & 1)
+            + (norm_act[1][k] & 1)
+            + (norm_act[2][k] & 1)
+            + (norm_act[3][k] & 1);
+        let f = (fric_act[0][k] & 1)
+            + (fric_act[1][k] & 1)
+            + (fric_act[2][k] & 1)
+            + (fric_act[3][k] & 1);
+        visits += u64::from(n + 2 * f);
+    }
     visits
 }
 
@@ -1117,342 +1256,7 @@ fn solve_points<const SEED: bool, const FULL: bool, const RELAX: bool>(
 #[path = "../../tests/unit/lanes.rs"]
 mod tests;
 
-/// The scalar reference of a batched step and its comparison with every pack
-/// operation (LLP 1188 D3).
 #[cfg(any(test, physics_lanes_check))]
 #[cfg_attr(not(physics_lanes_check), allow(dead_code))]
-pub(crate) mod check {
-    use super::*;
-
-    /// A value's bits but a zero's sign and a NaN's payload, which are never
-    /// observed (D3).
-    fn same(x: f32) -> u32 {
-        if x.is_nan() {
-            f32::NAN.to_bits()
-        } else {
-            norm_zero(x).to_bits()
-        }
-    }
-    fn vector(v: V) -> [u32; 3] {
-        [v.x, v.y, v.z].map(same)
-    }
-
-    /// The batched walk's operations on a pack.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(crate) enum Op {
-        Prepare,
-        Capture,
-        Warm,
-        Velocity,
-        RelaxFirst,
-        Relax,
-        Refresh,
-        Bounce,
-    }
-    #[cfg(test)]
-    impl Op {
-        pub(crate) const ALL: [Op; 8] = [
-            Op::Prepare,
-            Op::Capture,
-            Op::Warm,
-            Op::Velocity,
-            Op::RelaxFirst,
-            Op::Relax,
-            Op::Refresh,
-            Op::Bounce,
-        ];
-    }
-
-    /// The scalar reference of a batched step: the step's gathered rows, their
-    /// points and the bodies, moved by the scalar row operations alone in the
-    /// batches' order, and by the drift the step applies to the bodies.
-    /// Nothing in it is read from a pack.
-    #[derive(Default)]
-    pub(crate) struct Shadow {
-        rows: Vec<Row>,
-        points: Vec<RowPoints>,
-        bodies: Vec<Body>,
-        threshold: f32,
-        /// Seed: lane `k` of the first pack that holds it changes after its
-        /// first operation `op`.
-        pub(crate) seed: Option<(Op, usize)>,
-        /// Seed: the change after prepare is to the lane's longest arm.
-        pub(crate) reach_seed: bool,
-    }
-
-    /// An approach that has not passed the threshold is never read: bounce
-    /// reads it past the threshold, and capture tests it for infinity.
-    fn approach(a: f32, threshold: f32) -> u32 {
-        if a < -threshold || a == f32::INFINITY {
-            same(a)
-        } else {
-            0
-        }
-    }
-
-    /// The longest arm at each end, as the scalar row's points give it.
-    fn reach(r: &Row, rp: &RowPoints) -> [f32; 2] {
-        let mut reach = [0.0f32; 2];
-        for p in &rp.points[..r.count.min(4)] {
-            for (e, a) in p.arms.iter().enumerate() {
-                reach[e] = reach[e].max(a.x.abs() + a.y.abs() + a.z.abs());
-            }
-        }
-        reach
-    }
-
-    /// Every value a contact row and its points hold for its pack's
-    /// operations, in the scalar row's form; `support` is each point's
-    /// support gap, `masses` each end's inverse mass and `reach` each end's
-    /// longest arm.
-    fn bits(
-        r: &Row,
-        rp: &RowPoints,
-        (support, masses, reach): ([f32; 4], [f32; 2], [f32; 2]),
-        th: f32,
-    ) -> Vec<u32> {
-        let mut out = Vec::with_capacity(160);
-        for v in [r.n, r.basis[0], r.basis[1]] {
-            out.extend(vector(v));
-        }
-        let soft = r.coeff.unwrap_or(SoftCoeffs::HARD);
-        let terms = [
-            r.mu,
-            r.depth,
-            r.restitution,
-            rp.support_slop,
-            masses[0],
-            masses[1],
-        ];
-        out.extend(terms.map(same));
-        out.extend([soft.mass_scale, soft.impulse_scale, soft.bias_rate].map(same));
-        out.extend(rp.coupling.map(same));
-        out.extend(rp.order.map(u32::from));
-        out.extend([r.ids[0] as u32, r.ids[1] as u32, r.count as u32]);
-        out.extend([r.swept, r.mu != 0.].map(u32::from));
-        for i in 0..r.count.min(4) {
-            let p = &rp.points[i];
-            for e in 0..2 {
-                out.extend(vector(r.anchors[e][i]));
-                out.extend(vector(p.arms[e]));
-                out.extend(vector(p.wn[e]));
-                out.extend(vector(p.wt[0][e]));
-                out.extend(vector(p.wt[1][e]));
-            }
-            out.extend([p.kn, p.kt[0], p.kt[1], p.kt[2], p.gap, support[i]].map(same));
-            out.extend([r.j[i], r.t[i][0], r.t[i][1]].map(same));
-            out.push(approach(p.approach, th));
-            out.extend([p.closing_gap, p.responded].map(u32::from));
-        }
-        out.extend(reach.map(same));
-        out
-    }
-
-    /// Lane `k` of a pack in the scalar row's form, over the row it was filled
-    /// from, with each point's support gap and each end's inverse mass.
-    fn lane(
-        pack: &Pack,
-        aux: &PackAux,
-        k: usize,
-        row: &Row,
-    ) -> (Row, RowPoints, [f32; 4], [f32; 2]) {
-        let mut r = *row;
-        let mut rp = RowPoints::default();
-        let count = aux.counts[k] as usize;
-        let on = |c: bool| u32::from(c).wrapping_neg();
-        let masks = (0..2).all(|s| {
-            pack.stage[s][k] == on(count > 2 * s) && pack.same[s][k] == on(count == 2 * s + 1)
-        }) && (0..4).all(|p| pack.has[p][k] == on(p < count));
-        let last = count.max(1) - 1;
-        let slots = (0..4).all(|s| pack.slot[k][s] == pack.order[k][s.min(last)]);
-        r.count = if masks && slots { count } else { usize::MAX };
-        rp.support_slop = aux.support_slop[k];
-        rp.order = pack.order[k];
-        rp.coupling = [pack.coupling[0].0[k], pack.coupling[1].0[k]];
-        r.n = pack.normal.lane(k);
-        r.basis = [pack.basis[0].lane(k), pack.basis[1].lane(k)];
-        r.mu = pack.mu.0[k];
-        if (pack.rough[k] != 0) != (r.mu != 0.) {
-            r.count = usize::MAX;
-        }
-        r.swept = pack.swept[k] != 0;
-        r.depth = pack.depth.0[k];
-        r.restitution = aux.restitution[k];
-        r.coeff = Some(SoftCoeffs {
-            mass_scale: pack.mass_scale.0[k],
-            impulse_scale: pack.impulse_scale.0[k],
-            bias_rate: pack.bias_rate.0[k],
-        });
-        if row.coeff.is_none() && r.coeff == Some(SoftCoeffs::HARD) {
-            r.coeff = None;
-        }
-        r.ids = [0, 1].map(|e| pack.ends[e][k] as usize);
-        let masses = [0, 1].map(|e| pack.inverse[e].0[k]);
-        let mut support = [0.; 4];
-        for p in 0..count.min(4) {
-            r.t[p] = [pack.t[p][0].0[k], pack.t[p][1].0[k]];
-            let f = &pack.points[p];
-            for e in 0..2 {
-                rp.points[p].wt[0][e] = f.wt[0][e].lane(k);
-                rp.points[p].wt[1][e] = f.wt[1][e].lane(k);
-            }
-            rp.points[p].kt = [f.kt[0].0[k], f.kt[1].0[k], f.kt[2].0[k]];
-        }
-        for s in 0..count.min(4) {
-            let at = pack.slot[k][s] as usize;
-            let held = &pack.slots[s];
-            r.j[at] = pack.j[s].0[k];
-            for e in 0..2 {
-                r.anchors[e][at] = aux.anchors[s][e].lane(k);
-            }
-            let point = &mut rp.points[at];
-            point.arms = [held.arms[0].lane(k), held.arms[1].lane(k)];
-            point.wn = [held.wn[0].lane(k), held.wn[1].lane(k)];
-            point.kn = held.kn.0[k];
-            point.gap = aux.raw_gap[k][s];
-            point.closing_gap = aux.closing_gap[k][s];
-            point.approach = aux.approach[k][s];
-            point.responded = pack.responded[s][k] != 0;
-            support[at] = pack.gap[s].0[k];
-        }
-        (r, rp, support, masses)
-    }
-
-    impl Shadow {
-        /// Take the step's gathered rows and bodies before any is prepared.
-        pub(crate) fn begin(&mut self, rows: &[Row], b: &[Body], c: PhysicsConfig) {
-            self.rows.clear();
-            self.rows.extend_from_slice(rows);
-            self.points.clear();
-            self.points.resize(rows.len(), RowPoints::default());
-            self.bodies.clear();
-            self.bodies.extend_from_slice(b);
-            self.threshold = c.restitution_threshold;
-        }
-
-        fn want(&self, i: usize) -> Vec<u32> {
-            let (r, rp) = (&self.rows[i], &self.points[i]);
-            let support = core::array::from_fn(|p| Row::support_gap(rp, p));
-            let masses = r.ids.map(|id| self.bodies[id].mass.inv_mass);
-            bits(r, rp, (support, masses, reach(r, rp)), self.threshold)
-        }
-
-        /// Run `scalar` on the reference's rows of group `g`, then compare its
-        /// pack, or its lone row, and its bodies; `visits` is what the group's
-        /// operation counted.
-        #[allow(clippy::too_many_arguments)]
-        pub(in crate::solver) fn group(
-            &mut self,
-            op: Op,
-            g: &Group,
-            (packs, aux, rows, points): (&mut [Pack], &mut [PackAux], &[Row], &[RowPoints]),
-            vels: &mut [BodyVel],
-            visits: u64,
-            mut scalar: impl FnMut(&mut Row, &mut RowPoints, &mut [Body]) -> u64,
-        ) {
-            let mut counted = 0;
-            for &i in g.rows() {
-                counted += scalar(&mut self.rows[i], &mut self.points[i], &mut self.bodies);
-            }
-            assert_eq!(
-                counted, visits,
-                "{op:?}: visits differ from the scalar rows"
-            );
-            let p = g.pack as usize;
-            if g.lanes {
-                let (pack, aux) = (&mut packs[p], &mut aux[p]);
-                self.perturb(op, pack, aux, vels);
-                assert!(pack.len as usize == g.rows().len(), "{op:?}: pack length");
-                for (k, &i) in g.rows().iter().enumerate() {
-                    let (r, rp, support, masses) = lane(pack, aux, k, &rows[i]);
-                    let terms = (support, masses, aux.max_arm[k]);
-                    let got = bits(&r, &rp, terms, self.threshold);
-                    assert!(
-                        aux.rows[k] as usize == i && got == self.want(i),
-                        "{op:?}: lane {k} of row {i} differs from the scalar row"
-                    );
-                }
-            } else {
-                let (i, rp) = (g.rows[0], &points[p]);
-                let support = core::array::from_fn(|q| Row::support_gap(rp, q));
-                let masses = rows[i].ids.map(|id| self.bodies[id].mass.inv_mass);
-                let terms = (support, masses, reach(&rows[i], rp));
-                let got = bits(&rows[i], rp, terms, self.threshold);
-                assert!(
-                    got == self.want(i),
-                    "{op:?}: row {i} differs from the scalar row"
-                );
-            }
-            for &i in g.rows() {
-                for id in self.rows[i].ids {
-                    self.body(op, id, vels);
-                }
-            }
-        }
-
-        fn body(&self, op: Op, id: usize, vels: &[BodyVel]) {
-            let (body, got) = (&self.bodies[id], vels[id]);
-            assert!(
-                [body.v, body.spin].map(vector) == [got.v, got.spin].map(vector),
-                "{op:?}: body {id} differs from the scalar rows"
-            );
-        }
-
-        /// Every body's velocity against the reference.
-        pub(crate) fn bodies(&self, op: Op, vels: &[BodyVel]) {
-            for id in 0..self.bodies.len() {
-                self.body(op, id, vels);
-            }
-        }
-
-        /// The step's acceleration of every body, then every body compared.
-        pub(crate) fn accelerate(&mut self, g: V, h: f32, vels: &[BodyVel]) {
-            for body in &mut self.bodies {
-                body.accelerate(g, h);
-            }
-            self.bodies(Op::Velocity, vels);
-        }
-
-        /// The bodies after the step's drift, which the reference shares.
-        pub(crate) fn drifted(&mut self, b: &[Body]) {
-            self.bodies.clear();
-            self.bodies.extend_from_slice(b);
-        }
-
-        /// The held supports' relaxation on the reference's rows and bodies.
-        pub(crate) fn held(&mut self, ccd: &mut crate::ccd::Drift, vels: &[BodyVel]) {
-            let (rows, points) = (&self.rows, &self.points);
-            let load = |r: usize| rows[r].bears_load(&points[r]);
-            ccd.relax_held_supports(&mut self.bodies, rows, |k| k, load);
-            self.bodies(Op::Bounce, vels);
-        }
-
-        /// The impulses the step leaves in its rows.
-        pub(crate) fn finish(&self, rows: &[Row]) {
-            for (i, (got, want)) in rows.iter().zip(&self.rows).enumerate() {
-                let held = |r: &Row| (r.j.map(same), r.t.map(|t| t.map(same)));
-                assert!(held(got) == held(want), "row {i} keeps other impulses");
-            }
-        }
-
-        fn perturb(&mut self, op: Op, pack: &mut Pack, aux: &mut PackAux, vels: &mut [BodyVel]) {
-            let Some((seeded, k)) = self.seed else {
-                return;
-            };
-            if seeded != op || k >= pack.len as usize {
-                return;
-            }
-            self.seed = None;
-            let flip = |x: &mut f32| *x = f32::from_bits(x.to_bits() ^ 1);
-            match op {
-                Op::Prepare if self.reach_seed => flip(&mut aux.max_arm[k][0]),
-                Op::Prepare => flip(&mut pack.slots[0].kn.0[k]),
-                Op::Refresh => flip(&mut aux.raw_gap[k][0]),
-                Op::Capture => aux.closing_gap[k][0] = !aux.closing_gap[k][0],
-                Op::Warm => flip(&mut pack.t[0][0].0[k]),
-                Op::Velocity | Op::RelaxFirst | Op::Relax => flip(&mut pack.j[0].0[k]),
-                Op::Bounce => flip(&mut vels[pack.ends[1][k] as usize].v.x),
-            }
-        }
-    }
-}
+#[path = "lanes_check.rs"]
+pub(crate) mod check;

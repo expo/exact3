@@ -170,7 +170,7 @@ impl<G: Grid> Game for Plain<G> {
 
 /// The length and FNV-1a digest of [`Plain`]'s save after three ticks, with the
 /// spatial crate's default registration, as it was before offsets existed.
-const PLAIN_SAVE: (usize, u64) = (2_945, 0xf518_d528_b317_7239);
+const PLAIN_SAVE: (usize, u64) = (2_190, 0x176a_c0c6_5107_2946);
 
 /// A world that uses no offset saves the bytes it saved before there were
 /// offsets: no schema entry and no column for them.

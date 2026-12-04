@@ -120,3 +120,20 @@ fn gravity_buckets_floor_signed_heights_with_checked_i32_endpoints() {
     assert!(bucket(-2147483904.).is_err());
     assert!(gravity_bucket(Vec3::ONE, Vec3::X, f32::INFINITY).is_err());
 }
+
+#[test]
+fn multiply_add_keeps_unfused_rounding_without_contraction() {
+    // At runtime, unfused `(a * b) + c` rounds the intermediate product to binary32
+    // before adding `c`, whereas FMA computes `round(a * b + c)` with one rounding.
+    let a = core::hint::black_box(f32::from_bits(0x3f80_0001));
+    let b = core::hint::black_box(f32::from_bits(0x3f80_0003));
+    let c = core::hint::black_box(-f32::from_bits(0x3f80_0004));
+    let unfused = core::hint::black_box(a * b) + c;
+    let combined = a * b + c;
+    let fused = a.mul_add(b, c);
+    let expected_fused = 3.0f32 * f32::from_bits((127 - 46) << 23);
+    assert_eq!(unfused.to_bits(), 0);
+    assert_eq!(combined.to_bits(), unfused.to_bits());
+    assert_eq!(fused.to_bits(), expected_fused.to_bits());
+    assert_ne!(combined.to_bits(), fused.to_bits());
+}

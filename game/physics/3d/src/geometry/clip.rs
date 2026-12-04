@@ -50,8 +50,14 @@ struct BoxFace {
 }
 
 impl BoxFace {
+    #[inline(always)]
     fn new(g: &Geometry, h: V, face: usize) -> Self {
-        let [i, j] = [[1, 2], [0, 2], [0, 1]][face / 2];
+        let face = face.min(5);
+        let [i, j] = match face / 2 {
+            0 => [1, 2],
+            1 => [0, 2],
+            _ => [0, 1],
+        };
         let half = array(h);
         Self {
             centre: g.centre,
@@ -62,7 +68,7 @@ impl BoxFace {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn feature(&self, p: V) -> u32 {
         let d = p - self.centre;
         let normal_bit = 1 << (self.face / 2);
@@ -112,12 +118,14 @@ pub(super) fn feature(g: &Geometry, face: usize, p: V) -> u32 {
     }
     0x80000000 | face as u32
 }
-#[inline]
+#[cfg_attr(target_arch = "wasm32", inline)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn box_face_pts(g: &Geometry, h: V, face: usize) -> [V; 4] {
     let (ex, ey, ez) = (g.axes[0] * h.x, g.axes[1] * h.y, g.axes[2] * h.z);
-    let ids = g.face(face);
+    let ids = g.face(face.min(5));
     let mut out = [V::ZERO; 4];
-    for (i, &id) in ids.iter().enumerate() {
+    for i in 0..4 {
+        let id = ids[i];
         let vx = if id & 1 == 0 { -ex } else { ex };
         let vy = if id & 2 == 0 { -ey } else { ey };
         let vz = if id & 4 == 0 { -ez } else { ez };
@@ -126,8 +134,162 @@ fn box_face_pts(g: &Geometry, h: V, face: usize) -> [V; 4] {
     out
 }
 
-pub(super) fn faces(a: &Geometry, face: usize, b: &Geometry, n: V, s: &mut GeoScratch) -> Patch {
-    let inc = b.incident(n);
+#[cold]
+#[inline(never)]
+fn plane_stack_many(pts: &mut [V; 12], count: usize, origin: V, inward: V) -> Option<usize> {
+    let mut buf = [V::ZERO; 12];
+    let mut out = 0usize;
+    let mut last = pts[count - 1];
+    let mut d = inward.dot(last - origin);
+    for &p in &pts[..count] {
+        let now = inward.dot(p - origin);
+        if (now < 0.) != (d < 0.) {
+            if out >= buf.len() {
+                return None;
+            }
+            buf[out] = last + (p - last) * (d / (d - now));
+            out += 1;
+        }
+        if now >= 0. {
+            if out >= buf.len() {
+                return None;
+            }
+            buf[out] = p;
+            out += 1;
+        }
+        last = p;
+        d = now;
+    }
+    pts[..out].copy_from_slice(&buf[..out]);
+    Some(out)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+fn plane_stack(pts: &mut [V; 12], count: &mut usize, origin: V, inward: V) -> bool {
+    let n = *count;
+    if n == 0 {
+        return true;
+    }
+    if n == 4 {
+        let points = [pts[0], pts[1], pts[2], pts[3]];
+        let distances = points.map(|p| inward.dot(p - origin));
+        if distances.iter().all(|&d| d >= 0.) {
+            return true;
+        }
+        let mut out = 0usize;
+        let mut last = 3;
+        for i in 0..4 {
+            let (before, now) = (distances[last], distances[i]);
+            if (now < 0.) != (before < 0.) {
+                pts[out & 7] =
+                    points[last] + (points[i] - points[last]) * (before / (before - now));
+                out += 1;
+            }
+            if now >= 0. {
+                pts[out & 7] = points[i];
+                out += 1;
+            }
+            last = i;
+        }
+        *count = out;
+        return true;
+    }
+    let Some(out) = plane_stack_many(pts, n, origin, inward) else {
+        return false;
+    };
+    *count = out;
+    true
+}
+
+pub(super) fn box_faces(
+    a: &Geometry,
+    ha: V,
+    face: usize,
+    b: &Geometry,
+    hb: V,
+    n: V,
+    s: &mut GeoScratch,
+) -> Patch {
+    let face = face.min(5);
+    let inc = b.box_incident(n).min(5);
+    let mut pts = [V::ZERO; 12];
+    let fb = box_face_pts(b, hb, inc);
+    pts[0] = fb[0];
+    pts[1] = fb[1];
+    pts[2] = fb[2];
+    pts[3] = fb[3];
+    let mut count = 4usize;
+    let face_a = box_face_pts(a, ha, face);
+    for j in 0..4 {
+        let p = face_a[j];
+        if !plane_stack(&mut pts, &mut count, p, n.cross(face_a[(j + 1) & 3] - p)) {
+            return faces_slow(a, face, b, n, s, inc);
+        }
+    }
+    if count == 0 || count > 8 {
+        return box_faces_edge(a, ha, face, b, hb, n, inc, &pts[..count], face_a[0]);
+    }
+    let origin = face_a[0];
+    let first = BoxFace::new(a, ha, face);
+    let second = BoxFace::new(b, hb, inc);
+    let mut witnesses = [Witness::default(); 8];
+    for i in 0..count {
+        let q = pts[i & 7];
+        let p = q - n * n.dot(q - origin);
+        witnesses[i & 7] = Witness {
+            a: p,
+            b: q,
+            feature: [first.feature(p), second.feature(q)],
+        };
+    }
+    reduce(n, &mut witnesses[..count])
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn box_faces_edge(
+    a: &Geometry,
+    ha: V,
+    face: usize,
+    b: &Geometry,
+    hb: V,
+    n: V,
+    inc: usize,
+    pts: &[V],
+    origin: V,
+) -> Patch {
+    if pts.is_empty() {
+        let i = a.support(n);
+        let j = b.support(-n);
+        return Patch::single(n, a.point(i), b.point(j), [i, j]);
+    }
+    let first = BoxFace::new(a, ha, face);
+    let second = BoxFace::new(b, hb, inc);
+    let mut out = [Witness::default(); 12];
+    let len = pts.len().min(out.len());
+    for (i, &q) in pts[..len].iter().enumerate() {
+        let p = q - n * n.dot(q - origin);
+        out[i] = Witness {
+            a: p,
+            b: q,
+            feature: [first.feature(p), second.feature(q)],
+        };
+    }
+    reduce(n, &mut out[..len])
+}
+
+#[cold]
+#[inline(never)]
+fn faces_slow(
+    a: &Geometry,
+    face: usize,
+    b: &Geometry,
+    n: V,
+    s: &mut GeoScratch,
+    inc: usize,
+) -> Patch {
     s.clip.clear();
     if let Kind::Box(hb) = &b.kind {
         s.clip.extend_from_slice(&box_face_pts(b, *hb, inc));
@@ -184,14 +346,61 @@ pub(super) fn faces(a: &Geometry, face: usize, b: &Geometry, n: V, s: &mut GeoSc
     }
     reduce(n, &mut s.points)
 }
+
+pub(super) fn faces(a: &Geometry, face: usize, b: &Geometry, n: V, s: &mut GeoScratch) -> Patch {
+    if let (Kind::Box(ha), Kind::Box(hb)) = (&a.kind, &b.kind) {
+        return box_faces(a, *ha, face, b, *hb, n, s);
+    }
+    let inc = b.incident(n);
+    faces_slow(a, face, b, n, s, inc)
+}
 pub(super) fn reduce(n: V, v: &mut [Witness]) -> Patch {
     let convex_quad = v.len() == 4 && {
-        let turns = std::array::from_fn::<_, 4, _>(|i| {
-            let [a, b, c] = [i, (i + 1) % 4, (i + 2) % 4].map(|j| v[j].a);
-            (b - a).cross(c - b).dot(n)
-        });
-        turns.iter().all(|&t| t > 1e-12) || turns.iter().all(|&t| t < -1e-12)
+        let t0 = (v[1].a - v[0].a).cross(v[2].a - v[1].a).dot(n);
+        let t1 = (v[2].a - v[1].a).cross(v[3].a - v[2].a).dot(n);
+        let t2 = (v[3].a - v[2].a).cross(v[0].a - v[3].a).dot(n);
+        let t3 = (v[0].a - v[3].a).cross(v[1].a - v[0].a).dot(n);
+        (t0 > 1e-12 && t1 > 1e-12 && t2 > 1e-12 && t3 > 1e-12)
+            || (t0 < -1e-12 && t1 < -1e-12 && t2 < -1e-12 && t3 < -1e-12)
     };
+    if convex_quad {
+        let key = |w: Witness| (u64::from(w.feature[0]) << 32) | u64::from(w.feature[1]);
+        let mut keys = [key(v[0]), key(v[1]), key(v[2]), key(v[3])];
+        if keys[0] != keys[1]
+            && keys[0] != keys[2]
+            && keys[0] != keys[3]
+            && keys[1] != keys[2]
+            && keys[1] != keys[3]
+            && keys[2] != keys[3]
+        {
+            let mut pts = [v[0], v[1], v[2], v[3]];
+            macro_rules! swap_net {
+                ($i:expr, $j:expr) => {
+                    if keys[$j] < keys[$i] {
+                        keys.swap($i, $j);
+                        pts.swap($i, $j);
+                    }
+                };
+            }
+            swap_net!(0, 1);
+            swap_net!(2, 3);
+            swap_net!(0, 2);
+            swap_net!(1, 3);
+            swap_net!(1, 2);
+            return Patch {
+                n,
+                count: 4,
+                points: pts,
+                ..Default::default()
+            };
+        }
+    }
+    reduce_slow(n, v, convex_quad)
+}
+
+#[cold]
+#[inline(never)]
+fn reduce_slow(n: V, v: &mut [Witness], convex_quad: bool) -> Patch {
     let depth = |p: &Witness| (p.b - p.a).dot(n);
     insertion_sort(v, |a, b| {
         a.feature

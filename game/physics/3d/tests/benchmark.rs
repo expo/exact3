@@ -42,6 +42,16 @@ fn benchmark() {
         (0, 0)
     );
 
+    #[cfg(not(physics_lanes_check))]
+    {
+        let mut packed = packed_8000();
+        timing::measure_rebuild_8000::<Scene>(&mut packed, |s| {
+            let r = tool_report(s);
+            assert_eq!(r.indices, Indices::Rebuilt);
+            assert_eq!(r.report.active_bodies, 0);
+        });
+    }
+
     let mut original = Pile::new(false);
     timing::measure(["active 20x10x10 four-layer offsets"], 120, |_, tick| {
         original.sample(tick, false)
@@ -74,6 +84,94 @@ fn diagonal_pile() {
         pile.sample(tick, false)
     });
     pile.check(DIAGONAL_VISITS, false);
+}
+
+fn spawn_packed_8000(w: &mut World, asleep: bool) {
+    body(
+        w,
+        0.,
+        -0.5,
+        MotionKind::STATIC,
+        Shape::Box {
+            half: Vec3::new(200., 0.5, 200.),
+        },
+    );
+    for block_x in 0..4 {
+        let offset_x = block_x as f32 * 40. - 70.;
+        for layer in 0..10 {
+            for x in 0..20 {
+                for z in 0..10 {
+                    let px = offset_x + (x as f32 + (layer % 2) as f32 * 0.5) * 1.04;
+                    let pz = z as f32 * 1.04 + (layer % 2) as f32 * 0.52;
+                    let e = body(
+                        w,
+                        px,
+                        layer as f32 + 0.5,
+                        MotionKind::DYNAMIC,
+                        block(0.5, 0.5),
+                    );
+                    let mut pose = w.require::<Transform>(e).0;
+                    pose.translation.z = pz;
+                    w.insert(e, Transform(pose));
+                    if asleep {
+                        set(
+                            w,
+                            e,
+                            Velocity3D {
+                                flags: FLAG_ASLEEP,
+                                quiet_ticks: 30,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn packed_8000() -> Sim {
+    let raise_limits = |w: &mut World| {
+        let l = &mut w.resource_mut::<Limits>();
+        l.max_constraint_rows = 512_000;
+        l.max_scratch_bytes = 128 << 20;
+    };
+    let mut active = scene();
+    active.edit(|w| {
+        raise_limits(w);
+        spawn_packed_8000(w, false);
+    });
+    active.step(1);
+    let (metas, impulses, touching) = {
+        let w = active.world();
+        (
+            w.resource::<ManifoldMetas3D>().clone(),
+            w.resource::<ManifoldImpulses3D>().clone(),
+            w.resource::<TouchingSet>().clone(),
+        )
+    };
+    let mut packed = scene();
+    packed.edit(|w| {
+        raise_limits(w);
+        spawn_packed_8000(w, true);
+        w.insert_resource(metas);
+        w.insert_resource(impulses);
+        w.insert_resource(touching);
+    });
+    packed.step(2);
+    assert!(packed.world().resource::<ManifoldMetas3D>().0.len() >= 20_000);
+    packed
+}
+
+#[test]
+#[ignore = "native timing comparison"]
+fn rebuild_8000() {
+    let mut packed = packed_8000();
+    timing::measure_rebuild_8000::<Scene>(&mut packed, |s| {
+        let r = tool_report(s);
+        assert_eq!(r.indices, Indices::Rebuilt);
+        assert_eq!(r.report.active_bodies, 0);
+    });
 }
 
 struct Pile {

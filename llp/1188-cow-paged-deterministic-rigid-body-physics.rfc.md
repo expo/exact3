@@ -37,7 +37,7 @@
 | `1188/swept-rest` | Both tiers check sliding travel and each tick's friction increment, an encounter after a joint redirects the body, and the raised end, lift and depth of a landing capsule. The planar controls include a disc rolling at 120 units/s, downhill acceleration of two thirds of gravity along the slope, and a polygon sliding at the dry-friction bound. The spatial boxes sliding at 120 and 240 units/s preserve each tick’s tangent drift within 0.0001. The unswept capsule crossing a concave crease exceeds the target recorded in `game/physics/awaited.toml`. The level-start landing family meets 0.008 on all its other runs. A capsule initially seated on the steep facet also sinks beyond 0.008 on crossing (D4). | `cargo test --release --manifest-path game/physics/3d/Cargo.toml --test swept_rest -- --include-ignored && cargo test --release --manifest-path game/physics/2d/Cargo.toml --test swept_rest -- --include-ignored` | holds |
 | `1188/clamp-motion` | The minimum-change linear response satisfies the active normal rates, and retained normal spin preserves axial angular momentum within the binary32 rounding bound (D4). | `cargo test --manifest-path game/physics/2d/Cargo.toml --lib clamp_law && cargo test --manifest-path game/physics/3d/Cargo.toml --lib clamp_law` | holds |
 | `1188/swept-ccd` | Bilateral swept motion passes the translating and rotating thin-body fixtures and publishes replay-stable ordered impacts (D4, D7). | `cargo test --manifest-path game/physics/3d/Cargo.toml --test sweep` | holds |
-| `1188/contact-owner` | The spatial fixtures check ordered pair publication, sensor reconciliation after a cold rebuild, child collider ownership and ordered swept impacts (D2, D7). | `cargo test --manifest-path game/physics/3d/Cargo.toml --test topology --test sweep` | unmeasured |
+| `1188/contact-owner` | The spatial fixtures check ordered pair publication, sensor reconciliation after a cold rebuild, exact touching on sensors without mechanical constraints, non-rigid and same-root collider exclusion, child collider ownership and ordered swept impacts (D2, D7). | `cargo test --manifest-path game/physics/3d/Cargo.toml --test topology --test sweep` | holds |
 | `1188/sampled-terrain` | Each sampled grid seals to the specified mesh. An earlier save resumes the same 40 ticks, and a redirected sweep reaches clusters beyond its initial window (D4). | `cargo test --manifest-path game/physics/3d/Cargo.toml --test heightfield` | holds |
 | `1188/terrain-window` | The three-mover step at 256 and 2,048 cells visits at most 96 parts while active, asleep, rebuilding or reloaded (D4). | `cargo test --manifest-path game/physics/3d/Cargo.toml --lib heightfield_step_visits_parts_in_the_motion_window -- --include-ignored` | holds |
 | `1188/web-bytes` | The stripped core module is identical with unused physics libraries supplied or withheld, as is the ordinary spatial module with unused recipe libraries supplied or withheld. All modules instantiate, execute and pass the ordered-map symbol census. The exercised modules meet their byte bars, and each with an added symbol is refused (D5). | `bun game/physics/3d/tests/wasm-bytes.mjs --ledger --seeded-symbol` | holds |
@@ -188,7 +188,7 @@ Commit compares and coalesces sorted deletes, replacements and inserts. A value-
 
 ### Rollback budget
 
-With nothing owed (D1, What an edit owes), `checkpoint_cost()` is `Cost::Bytes(0)`, private checkpoint returns a zero-sized value and private save writes zero bytes. All durable values above belong to the store. LLP 1183.008.006 M7 checks `W × capability.checkpoint_cost()`. The store currently has **no per-session cap on retained CoW pages across the `W + 1` snapshots**. Rollback-enabled adoption requires a capacity envelope at world installation, which is pending, and a retained-allocation witness, which D6 step 5 counts.
+With nothing owed (D1, What an edit owes), `checkpoint_cost()` is `Cost::Bytes(0)`, private checkpoint returns a zero-sized value and private save writes zero bytes. All durable values above belong to the store. LLP 1183.008.006 M7 checks `W × capability.checkpoint_cost()`. The store currently has **no per-session cap on retained CoW pages across the `W + 1` snapshots**. `RollbackProfile::validate` and `RollbackProfile::validate_limit_increase` in `game/physics/core/src/admission.rs` validate the portable installation envelope and limit increases against `physics_retained_byte_budget` (`game/physics/core/tests/admission.rs`); wiring a store-wide cap into `Sim::new` remains pending, alongside D6 step 5's retained-allocation witness.
 
 A rollback profile declares `W`, a physics retained-byte budget, `Limits`, and the session's maximum addressable entity slots and map row slots, including holes. Validate the profile at installation and on a limit increase. Compute a portable upper bound `L` for one reachable physics image with checked `u64` arithmetic:
 
@@ -651,10 +651,11 @@ Each signed row subtracts one removal build from the full compressed module, wit
 | Centred spatial pivots | 0 | -79 |
 | Crate identities below the repository root | 495 | 637 |
 | Raw moving terrain refused by name at refresh | -39 | -203 |
+| Direct pack layout, specialised SAT, stack clip and four-lane ops | 514 | 2902 |
 | Common sweep code after combined removal | 2845 | 5351 |
 | Interactions among the named removals | 3048 | -2904 |
-| Total growth | 23530 | 25497 |
-| Measured delta over core | 124603 | 150106 |
+| Total growth | 24044 | 28399 |
+| Measured delta over core | 125117 | 153008 |
 
 With the ordinary terrain registrations and the whole-bias cap, the compressed modules measure 173,906 and 198,296 bytes in the same source directory. Above the 49,604-byte core, the measured deltas are 124,302 and 148,692. These exceed the earlier recorded deltas of 123,683 and 148,552 by 619 and 140. The balanced cap adds 34 and 39 bytes, for full modules of 173,940 and 198,335. Both revisions stay below the planar and spatial increment limits of 130,224 and 155,992. Unused physics adds zero.
 
@@ -664,21 +665,21 @@ A registration selects a receipt codec and its specialized step. The planar defa
 
 | Source registration | Planar Brotli B over core | Spatial Brotli B over core |
 |---|---:|---:|
-| None | 124,603 | 150,106 |
-| Tiles | 187,249 | 234,119 |
-| Heights | No planar section | 245,007 |
-| Both | No planar section | 245,600 |
+| None | 125,117 | 153,008 |
+| Tiles | 187,390 | 236,815 |
+| Heights | No planar section | 247,947 |
+| Both | No planar section | 248,297 |
 
-Core is 49,648 B. Tiles add 62,646 B to the planar tier and 84,013 B to the spatial tier. Heights add 94,901 B and both add 95,494 B in space. The ten largest positive changes in raw function-body bytes follow. The ordinary row subtracts core and each registration subtracts its ordinary tier. Each name denotes the specialization for the tier and receipt in that row. Equal demangled names are summed before subtraction. Compression applies to the whole module.
+Core is 49,668 B. Tiles add 62,273 B to the planar tier and 83,807 B to the spatial tier. Heights add 94,939 B and both add 95,289 B in space. The ten largest positive changes in raw function-body bytes follow. The ordinary row subtracts core and each registration subtracts its ordinary tier. Each name denotes the specialization for the tier and receipt in that row. Equal demangled names are summed before subtraction. Compression applies to the whole module.
 
 | Tier and registration | Ten largest function increments in descending bytes |
 |---|---|
-| Planar ordinary | `step::attempt` 28,038 · `ccd::search` 22,759 · `Derived::refresh` 22,216 · `commit::finalize` 18,942 · `Drift::sweep` 15,632 · `Derived::edited` 9,383 · `InBox::touched` 3,961 · `geometry::patch` 3,621 · `Index::place` 3,305 · `World::propagate` 3,291 |
-| Planar tiles | `step::attempt` 43,572 · `commit::finalize` 21,579 · `ccd::search` 21,367 · `Candidates::list` 16,243 · `Drift::sweep` 15,745 · `sources::step_kind` 10,809 · `RigidTiles::revise` 4,834 · `Kept::decode_list::closure#0` 3,313 · `Calls::of<Course>::closure#1` 3,232 · `quicksort<u32>` 3,110 |
-| Spatial ordinary | `ccd::search` 31,853 · `Derived::refresh` 25,388 · `Drift::sweep` 23,923 · `step::attempt` 20,394 · `commit::finalize` 19,393 · `step::attempt` 10,726 · `Derived::edited` 8,677 · `mesh::contact<false>` 5,475 · `TriMesh3D::seal` 5,422 · `geometry::contact` 5,294 |
-| Spatial tiles | `step::attempt` 34,881 · `ccd::search` 31,397 · `Drift::sweep` 17,591 · `Candidates::list` 15,706 · `commit::finalize` 11,331 · `sources::step_kind` 11,201 · `mesh::contact<true>` 5,953 · `solver::relax_held` 5,143 · `RigidTiles::revise` 4,834 · `InBox::touched` 3,961 |
-| Spatial heights | `step::attempt` 50,997 · `ccd::search` 31,712 · `Drift::sweep` 18,125 · `sources::step_kind` 13,080 · `commit::finalize` 12,170 · `mesh::contact<true>` 5,953 · `RigidHeights::revise` 5,915 · `solver::relax_held` 5,143 · `Kept::decode_list::closure#0` 4,384 · `prescribed::material` 4,047 |
-| Spatial both | `step::attempt` 34,822 · `ccd::search` 31,397 · `Drift::sweep` 17,591 · `Candidates::list` 17,106 · `sources::step_kind` 11,799 · `commit::finalize` 11,331 · `mesh::contact<true>` 5,953 · `solver::relax_held` 5,143 · `RigidHeights::revise` 5,078 · `Kept::decode_list::closure#0` 4,281 |
+| Planar ordinary | `step::attempt` 28,038 · `ccd::search` 22,759 · `Derived::refresh` 22,181 · `commit::finalize` 18,942 · `Drift::sweep` 15,638 · `Derived::edited` 9,383 · `InBox::touched` 3,961 · `Index::place` 3,305 · `World::propagate` 3,291 · `quicksort<u64>` 3,114 |
+| Planar tiles | `step::attempt` 43,572 · `commit::finalize` 21,579 · `ccd::search` 21,367 · `Candidates::list` 16,243 · `Drift::sweep` 15,751 · `sources::step_kind` 10,849 · `RigidTiles::revise` 4,834 · `Kept::decode_list::closure#0` 3,313 · `Calls::of<Course>::closure#1` 3,232 · `quicksort<u32>` 3,110 |
+| Spatial ordinary | `ccd::search` 31,853 · `Derived::refresh` 25,353 · `Drift::sweep` 23,929 · `step::attempt` 20,394 · `commit::finalize` 19,393 · `SolverScratch::solve` 10,598 · `Derived::edited` 8,677 · `mesh::contact<false>` 5,475 · `TriMesh3D::seal` 5,422 · `rounded::against` 4,706 |
+| Spatial tiles | `step::attempt` 34,883 · `ccd::search` 31,397 · `Drift::sweep` 17,591 · `Candidates::list` 15,706 · `commit::finalize` 11,331 · `sources::step_kind` 11,246 · `mesh::contact<true>` 5,953 · `solver::relax_held` 5,138 · `RigidTiles::revise` 4,834 · `InBox::touched` 3,961 |
+| Spatial heights | `step::attempt` 51,015 · `ccd::search` 31,712 · `Drift::sweep` 18,125 · `sources::step_kind` 13,099 · `commit::finalize` 12,170 · `mesh::contact<true>` 5,953 · `RigidHeights::revise` 5,915 · `solver::relax_held` 5,138 · `Kept::decode_list::closure#0` 4,384 · `prescribed::material` 4,047 |
+| Spatial both | `step::attempt` 34,824 · `ccd::search` 31,397 · `Drift::sweep` 17,591 · `Candidates::list` 17,106 · `sources::step_kind` 11,799 · `commit::finalize` 11,331 · `mesh::contact<true>` 5,953 · `solver::relax_held` 5,138 · `RigidHeights::revise` 5,078 · `Kept::decode_list::closure#0` 4,281 |
 
 A size pass first takes the second specialization of `step::attempt` and its calls into `ccd::search` and `commit::finalize`. Factor their ordinary solver work once while keeping the source geometry and receipt codecs behind registration.
 

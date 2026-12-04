@@ -42,6 +42,16 @@ fn benchmark() {
         (0, 0)
     );
 
+    #[cfg(not(physics_lanes_check))]
+    {
+        let mut packed = packed_8000();
+        timing::measure_rebuild_8000::<Scene>(&mut packed, |s| {
+            let r = tool_report(s);
+            assert_eq!(r.indices, Indices::Rebuilt);
+            assert_eq!(r.report.active_bodies, 0);
+        });
+    }
+
     for (width, height) in [(25, 20), (50, 10)] {
         let mut stack = Pile::new(width, height, false);
         timing::measure([&format!("active {width}x{height}")], 0, |_, tick| {
@@ -69,6 +79,71 @@ fn benchmark() {
         ["box", "sphere", "capsule", "polygon", "chain"],
     );
     timing::check_ratio(p50);
+}
+
+fn spawn_packed_8000(w: &mut World, asleep: bool) {
+    body(w, 0., -0.5, MotionKind::STATIC, block(300., 0.5));
+    for block_x in 0..4 {
+        let offset_x = block_x as f32 * 120. - 180.;
+        for layer in 0..20 {
+            for x in 0..100 {
+                let px = offset_x + (x as f32 + (layer % 2) as f32 * 0.5) * 1.04;
+                let e = body(
+                    w,
+                    px,
+                    layer as f32 + 0.5,
+                    MotionKind::DYNAMIC,
+                    block(0.5, 0.5),
+                );
+                if asleep {
+                    set(
+                        w,
+                        e,
+                        Velocity2D {
+                            flags: FLAG_ASLEEP,
+                            quiet_ticks: 30,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn packed_8000() -> Sim {
+    let mut active = scene();
+    active.edit(|w| spawn_packed_8000(w, false));
+    active.step(1);
+    let (metas, impulses, touching) = {
+        let w = active.world();
+        (
+            w.resource::<ManifoldMetas2D>().clone(),
+            w.resource::<ManifoldImpulses2D>().clone(),
+            w.resource::<TouchingSet>().clone(),
+        )
+    };
+    let mut packed = scene();
+    packed.edit(|w| {
+        spawn_packed_8000(w, true);
+        w.insert_resource(metas);
+        w.insert_resource(impulses);
+        w.insert_resource(touching);
+    });
+    packed.step(2);
+    assert!(packed.world().resource::<ManifoldMetas2D>().0.len() >= 15_000);
+    packed
+}
+
+#[test]
+#[ignore = "native timing comparison"]
+fn rebuild_8000() {
+    let mut packed = packed_8000();
+    timing::measure_rebuild_8000::<Scene>(&mut packed, |s| {
+        let r = tool_report(s);
+        assert_eq!(r.indices, Indices::Rebuilt);
+        assert_eq!(r.report.active_bodies, 0);
+    });
 }
 
 struct Pile {

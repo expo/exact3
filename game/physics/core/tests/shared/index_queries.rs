@@ -241,14 +241,23 @@ fn offscreen_colliders_do_not_enter_the_narrow_query() {
         sim.edit(|w| {
             for request in task(Vec3::ZERO) {
                 let nodes = |w: &World| query_node_visits(&w.capability::<Physics>().state.0);
+                let grid = |w: &World| query_grid_work(&w.capability::<Physics>().state.0);
                 let previous = nodes(w);
+                let prev_grid = grid(w);
                 let start = std::time::Instant::now();
                 let (hits, work) = query_counted_in(w, request, QueryFilter::ALL, 1).unwrap();
                 let visits = nodes(w).zip(previous).map(|(now, before)| now - before);
+                let grid_delta = grid(w).zip(prev_grid).map(|((ac, ae), (bc, be))| (ac - bc, ae - be));
                 println!(
-                    "{count} bodies {request:?} {work:?} nodes {visits:?} {} ns",
+                    "{count} bodies {request:?} {work:?} nodes {visits:?} grid {grid_delta:?} {} ns",
                     start.elapsed().as_nanos()
                 );
+                if let Some((cells, entries)) = grid_delta {
+                    assert!(
+                        cells > 0 && cells <= 12 && entries <= 16,
+                        "offscreen planar grid traversal probed {cells} cells and tested {entries} entries"
+                    );
+                }
                 if let Some(visits) = visits {
                     // The local query reaches the paths of one root and its collider.
                     let ceiling = 4 * u64::from((count * 2).ilog2()) + 8;
@@ -354,9 +363,80 @@ fn refused_index_refresh_leaves_the_step_retry_unchanged() {
 }
 
 /// A request over a floor of many colliders: the traversal delivers each
-/// collider whose leaf meets the request once and no other, at 8 and 64, and a
-/// budget of one keeps the nearest. The candidates are counted against the
-/// leaves a scan finds meeting the request.
+/// collider whose leaf meets the request once and no other, probes only the
+/// grid cells covering the request (verified with a full-scan seed in 2D), and
+/// tests only their entries, at 8 and 64; a budget of one keeps the nearest.
+#[cfg(debug_assertions)]
+fn check_floor_traversal(w: &World, count: usize) -> Result<(), String> {
+    let length = 1.25 * count as f32;
+    let index = &w.capability::<Physics>().state.0;
+    for (request, covered) in [
+        (
+            Query::Ray {
+                origin: Vec3::new(-2., 0.25, 0.),
+                direction: Vec3::X,
+                max_distance: length + 4.,
+            },
+            count,
+        ),
+        (
+            Query::OverlapRegion {
+                min: Vec3::new(-1., -1., -1.),
+                max: Vec3::new(length, 1., 1.),
+            },
+            count,
+        ),
+        (Query::OverlapPoint(Vec3::new(2.5, 0., 0.)), 1),
+    ] {
+        let built = Request::new(request, PLANAR_QUERY, |source, pose| {
+            cast_shape(w, source, pose)
+        })
+        .unwrap();
+        let meeting = index
+            .ids()
+            .filter(|&id| index.get(id).unwrap().bound.intersects(&built.bounds))
+            .count() as u64;
+        let before = query_grid_work(index);
+        let (hits, work) = query_counted_in(w, request, QueryFilter::ALL, 1).unwrap();
+        let grid = query_grid_work(index)
+            .zip(before)
+            .map(|((ac, ae), (bc, be))| (ac - bc, ae - be));
+        println!(
+            "{count} colliders {request:?}: {work:?}, {meeting} leaves meet it, grid={grid:?}"
+        );
+        if hits.len() != 1 {
+            return Err(format!("expected 1 hit, got {}", hits.len()));
+        }
+        if work.candidates != meeting {
+            return Err(format!(
+                "each meeting leaf once, no other: candidates {} != {meeting}",
+                work.candidates
+            ));
+        }
+        // Each body is a root leaf and a collider leaf.
+        if meeting as usize > 2 * covered + 2 {
+            return Err(format!("{meeting} leaves for {covered}"));
+        }
+        if work.parts > work.candidates {
+            return Err(format!(
+                "parts {} > candidates {}",
+                work.parts, work.candidates
+            ));
+        }
+        if let Some((cells, entries)) = grid {
+            let y_rows = u64::from(built.bounds.min.y < 0.0) + u64::from(built.bounds.max.y >= 0.0);
+            let cell_cap = y_rows.max(1) * (covered as u64 + 2);
+            let entry_cap = y_rows.max(1) * (3 * covered as u64 + 4);
+            if cells == 0 || cells > cell_cap || entries > entry_cap {
+                return Err(format!(
+                    "planar grid traversal cost exceeded: {cells} cells (cap {cell_cap}), {entries} entries (cap {entry_cap})"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(debug_assertions)]
 #[test]
 #[ignore = "the counted query comparison runs hourly"]
@@ -369,45 +449,15 @@ fn a_request_over_a_floor_visits_only_the_leaves_it_meets() {
             }
         });
         sim.step(1);
+        sim.edit(|w| check_floor_traversal(w, count).unwrap());
         sim.edit(|w| {
-            let length = 1.25 * count as f32;
-            let index = &w.capability::<Physics>().state.0;
-            for (request, covered) in [
-                (
-                    Query::Ray {
-                        origin: Vec3::new(-2., 0.25, 0.),
-                        direction: Vec3::X,
-                        max_distance: length + 4.,
-                    },
-                    count,
-                ),
-                (
-                    Query::OverlapRegion {
-                        min: Vec3::new(-1., -1., -1.),
-                        max: Vec3::new(length, 1., 1.),
-                    },
-                    count,
-                ),
-                (Query::OverlapPoint(Vec3::new(2.5, 0., 0.)), 1),
-            ] {
-                let built = Request::new(request, PLANAR_QUERY, |source, pose| {
-                    cast_shape(w, source, pose)
-                })
-                .unwrap();
-                let meeting = index
-                    .ids()
-                    .filter(|&id| index.get(id).unwrap().bound.intersects(&built.bounds))
-                    .count() as u64;
-                let (hits, work) = query_counted_in(w, request, QueryFilter::ALL, 1).unwrap();
-                println!("{count} colliders {request:?}: {work:?}, {meeting} leaves meet it");
-                assert_eq!(hits.len(), 1);
-                assert_eq!(work.candidates, meeting, "each meeting leaf once, no other");
-                // Each body is a root leaf and a collider leaf.
+            if inject_grid_scan_seed(&mut w.capability_mut::<Physics>().state.0) {
+                let err = check_floor_traversal(w, count)
+                    .expect_err("full-scan grid seed must fail planar traversal cost law");
                 assert!(
-                    meeting as usize <= 2 * covered + 2,
-                    "{meeting} leaves for {covered}"
+                    err.contains("planar grid traversal cost exceeded"),
+                    "unexpected refusal: {err}"
                 );
-                assert!(work.parts <= work.candidates);
             }
         });
     }

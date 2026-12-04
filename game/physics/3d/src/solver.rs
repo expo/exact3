@@ -163,6 +163,54 @@ pub(crate) fn wide_bytes(rows: usize, bodies: usize) -> u64 {
     rows as u64 * WIDE_ROW_BYTES + bodies as u64 * WIDE_BODY_BYTES + WIDE_STEP_BYTES
 }
 
+#[cold]
+#[inline(never)]
+fn resize_packs(
+    packs: &mut Vec<lanes::Pack>,
+    pack_aux: &mut Vec<lanes::PackAux>,
+    lane_count: usize,
+) {
+    if packs.len() < lane_count {
+        packs.resize_with(lane_count, lanes::Pack::default);
+    } else {
+        packs.truncate(lane_count);
+    }
+    if pack_aux.len() < lane_count {
+        pack_aux.resize_with(lane_count, lanes::PackAux::default);
+    } else {
+        pack_aux.truncate(lane_count);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn resize_scalar(scalar_points: &mut Vec<RowPoints>, scalar_count: usize) {
+    if scalar_points.len() < scalar_count {
+        scalar_points.resize_with(scalar_count, RowPoints::default);
+    } else {
+        scalar_points.truncate(scalar_count);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn prepare_mixed(
+    pack: &mut lanes::Pack,
+    aux: &mut lanes::PackAux,
+    rows: &mut [Row],
+    group: &[usize],
+    orders: &[[u8; 4]],
+    b: &[Body],
+    slop: f32,
+) {
+    let mut pts = [RowPoints::default(); lanes::L];
+    for (k, &i) in group.iter().enumerate() {
+        pts[k].order = orders[k];
+        rows[i].refresh(&mut pts[k], b, slop);
+    }
+    pack.fill(aux, rows, group, &pts[..group.len()], b);
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn run_solve_pass(
@@ -555,24 +603,33 @@ impl SolverScratch {
             speed_l1.resize(b.len(), (0., 0.));
             let lane_count = groups.iter().filter(|g| g.lanes).count();
             let scalar_count = groups.len() - lane_count;
-            packs.resize(lane_count, lanes::Pack::default());
-            pack_aux.resize(lane_count, lanes::PackAux::default());
-            scalar_points.resize(scalar_count, RowPoints::default());
-            let mut pts = [RowPoints::default(); lanes::L];
+            if packs.len() != lane_count || pack_aux.len() != lane_count {
+                resize_packs(packs, pack_aux, lane_count);
+            }
+            if scalar_points.len() != scalar_count {
+                resize_scalar(scalar_points, scalar_count);
+            }
+            let mut orders = [[0u8; 4]; lanes::L];
             for g in groups {
                 if g.lanes {
                     for (k, &i) in g.rows().iter().enumerate() {
                         visit!(rows[i]);
-                        rows[i].prepare(&mut pts[k]);
+                        orders[k] = rows[i].order();
                         visit!(rows[i]);
                         tally!(prepared, rows[i].width());
                     }
                     let p = g.pack as usize;
-                    if !packs[p].prepare_four(&mut pack_aux[p], rows, g.rows(), &pts, b, c.slop) {
-                        for (k, &i) in g.rows().iter().enumerate() {
-                            rows[i].refresh(&mut pts[k], b, c.slop);
-                        }
-                        packs[p].fill(&mut pack_aux[p], rows, g.rows(), &pts[..g.len as usize], b);
+                    if !packs[p].prepare_four(&mut pack_aux[p], rows, g.rows(), &orders, b, c.slop)
+                    {
+                        prepare_mixed(
+                            &mut packs[p],
+                            &mut pack_aux[p],
+                            rows,
+                            g.rows(),
+                            &orders,
+                            b,
+                            c.slop,
+                        );
                     }
                 } else {
                     let i = g.rows[0];
@@ -593,7 +650,9 @@ impl SolverScratch {
         } else {
             packs.clear();
             pack_aux.clear();
-            scalar_points.resize(rows.len(), RowPoints::default());
+            if scalar_points.len() != rows.len() {
+                resize_scalar(scalar_points, rows.len());
+            }
             for &i in sequence {
                 let rp = &mut scalar_points[i];
                 *rp = RowPoints::default();

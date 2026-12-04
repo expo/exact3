@@ -1024,7 +1024,9 @@ impl Derived {
             }
             let v = &mut self.adjacent[i];
             if live {
-                if let Err(at) = v.binary_search(&k) {
+                if v.last() < Some(&k) {
+                    v.push(k);
+                } else if let Err(at) = v.binary_search(&k) {
                     v.insert(at, k);
                 }
             } else {

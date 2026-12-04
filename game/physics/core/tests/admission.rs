@@ -200,3 +200,237 @@ fn a_refused_contact_frequency_reports_this_worlds_inclusive_limit() {
         assert_eq!(c.validate(&limits), Err(error));
     }
 }
+
+fn base_rollback_profile(tier: RollbackTier) -> RollbackProfile {
+    RollbackProfile {
+        tier,
+        limits: Limits {
+            max_bodies: 2048,
+            max_colliders: 2048,
+            max_active_pairs: 16384,
+            max_manifolds: 8192,
+            max_touching_pairs: 8192,
+            max_joints: 512,
+            max_constraint_rows: 98304,
+            max_impacts: 256,
+            max_scratch_bytes: 16 << 20,
+            max_entity_slots: 4096,
+            max_map_row_slots: 8192,
+            ..Limits::default()
+        },
+        checkpoint_window: 32,
+        physics_retained_byte_budget: 256 << 20,
+        session_entity_slots: 4096,
+        session_map_row_slots: 8192,
+        page_rows: 512,
+        rolling_resistance: false,
+        charge_transform: true,
+        delta_bound: RollbackDeltaBound::FullImage,
+    }
+}
+
+#[test]
+fn rollback_profile_validates_portable_image_window_and_limit_increase() {
+    for tier in [RollbackTier::Planar, RollbackTier::Spatial] {
+        let profile = base_rollback_profile(tier);
+        let reservation = profile.validate().unwrap();
+        assert_eq!(
+            reservation.total_bytes,
+            (u64::from(profile.checkpoint_window) + 1) * reservation.image_bytes
+        );
+
+        // Exact boundary passes; 1 byte below is refused by name.
+        let tight = RollbackProfile {
+            physics_retained_byte_budget: reservation.total_bytes,
+            ..profile
+        };
+        assert_eq!(tight.validate(), Ok(reservation));
+        let over = RollbackProfile {
+            physics_retained_byte_budget: reservation.total_bytes - 1,
+            ..profile
+        };
+        assert_eq!(
+            over.validate(),
+            Err(StepError::Capacity {
+                field: "physics_retained_byte_budget",
+                required: reservation.total_bytes,
+                limit: reservation.total_bytes - 1,
+            })
+        );
+
+        // Shared Transform allocation is charged once when included vs excluded.
+        let no_transform = RollbackProfile {
+            charge_transform: false,
+            ..profile
+        };
+        assert!(no_transform.validate().unwrap().image_bytes < reservation.image_bytes);
+
+        // Proven tighter per-tick churn delta allows smaller budgets than (W + 1) * L.
+        let proven = RollbackProfile {
+            delta_bound: RollbackDeltaBound::Proven {
+                changed_bodies_per_tick: 128,
+                changed_colliders_per_tick: 128,
+                changed_joints_per_tick: 0,
+                changed_manifolds_per_tick: 256,
+                changed_touching_per_tick: 64,
+                touches_all_entities: false,
+                reconciles_cold_baseline: false,
+            },
+            ..profile
+        };
+        let proven_res = proven.validate().unwrap();
+        assert!(proven_res.delta_bytes < reservation.image_bytes);
+        assert_eq!(
+            proven_res.total_bytes,
+            proven_res.image_bytes + u64::from(proven.checkpoint_window) * proven_res.delta_bytes
+        );
+        assert!(proven_res.total_bytes < reservation.total_bytes);
+
+        // Limit increase beyond budget is refused cleanly.
+        let mut expanded = tight.limits;
+        expanded.max_manifolds = 16384;
+        expanded.max_map_row_slots = 16384;
+        assert!(matches!(
+            tight.validate_limit_increase(expanded, tight.session_entity_slots, 16384),
+            Err(StepError::Capacity {
+                field: "physics_retained_byte_budget",
+                ..
+            })
+        ));
+
+        // Non-monotonic limit or slot decreases are refused before validation.
+        let mut decreased = profile.limits;
+        decreased.max_manifolds -= 1;
+        assert_eq!(
+            profile.validate_limit_increase(
+                decreased,
+                profile.session_entity_slots,
+                profile.session_map_row_slots,
+            ),
+            Err(StepError::Invalid("rollback limit decrease"))
+        );
+        assert_eq!(
+            profile.validate_limit_increase(
+                profile.limits,
+                profile.session_entity_slots - 1,
+                profile.session_map_row_slots,
+            ),
+            Err(StepError::Invalid("rollback limit decrease"))
+        );
+        assert_eq!(
+            profile.validate_limit_increase(
+                profile.limits,
+                profile.session_entity_slots,
+                profile.session_map_row_slots - 1,
+            ),
+            Err(StepError::Invalid("rollback limit decrease"))
+        );
+
+        // Valid monotonic limit increase within budget succeeds with higher reservation.
+        let headroom = RollbackProfile {
+            physics_retained_byte_budget: 512 << 20,
+            ..profile
+        };
+        let (updated, expanded_res) = headroom
+            .validate_limit_increase(expanded, headroom.session_entity_slots, 16384)
+            .unwrap();
+        assert_eq!(updated.limits, expanded);
+        assert_eq!(updated.session_map_row_slots, 16384);
+        assert!(expanded_res.image_bytes > reservation.image_bytes);
+        assert!(expanded_res.total_bytes > reservation.total_bytes);
+
+        // `touches_all_entities` charges all live entity pages instead of incremental churn.
+        let all_entities = RollbackProfile {
+            delta_bound: RollbackDeltaBound::Proven {
+                changed_bodies_per_tick: 128,
+                changed_colliders_per_tick: 128,
+                changed_joints_per_tick: 0,
+                changed_manifolds_per_tick: 256,
+                changed_touching_per_tick: 64,
+                touches_all_entities: true,
+                reconciles_cold_baseline: false,
+            },
+            ..profile
+        };
+        let all_entities_res = all_entities.validate().unwrap();
+        assert!(all_entities_res.delta_bytes > proven_res.delta_bytes);
+        assert!(all_entities_res.delta_bytes <= all_entities_res.image_bytes);
+
+        // `reconciles_cold_baseline` charges 2 * max_touching_pairs contact events per delta.
+        let cold_reconcile = RollbackProfile {
+            delta_bound: RollbackDeltaBound::Proven {
+                changed_bodies_per_tick: 128,
+                changed_colliders_per_tick: 128,
+                changed_joints_per_tick: 0,
+                changed_manifolds_per_tick: 256,
+                changed_touching_per_tick: 64,
+                touches_all_entities: false,
+                reconciles_cold_baseline: true,
+            },
+            ..profile
+        };
+        let cold_reconcile_res = cold_reconcile.validate().unwrap();
+        assert!(cold_reconcile_res.delta_bytes > proven_res.delta_bytes);
+
+        // `rolling_resistance` adds the per-collider column to both image and delta bounds.
+        let with_rolling = RollbackProfile {
+            rolling_resistance: true,
+            ..proven
+        };
+        let with_rolling_res = with_rolling.validate().unwrap();
+        assert!(with_rolling_res.image_bytes > proven_res.image_bytes);
+        assert!(with_rolling_res.delta_bytes > proven_res.delta_bytes);
+
+        // `page_rows: 64` is accepted while other row classes are refused.
+        let page_64 = RollbackProfile {
+            page_rows: 64,
+            ..profile
+        };
+        assert!(page_64.validate().is_ok());
+        for bad_page_rows in [0, 32, 128, 1024] {
+            let invalid = RollbackProfile {
+                page_rows: bad_page_rows,
+                ..profile
+            };
+            assert_eq!(invalid.validate(), Err(StepError::Invalid("page_rows")));
+        }
+    }
+}
+
+#[test]
+fn seeded_unproven_overflow_and_host_sizes_follow_rollback_budget_rules() {
+    assert_eq!(size_of::<exact_game_core::Transform>(), 40);
+    assert_eq!(size_of::<exact_game_collide::Collider>(), 40);
+    assert_eq!(size_of::<exact_game_collide::Contact>(), 20);
+
+    let profile = base_rollback_profile(RollbackTier::Spatial);
+
+    // Seed: unproven benchmark average cannot supply D.
+    let unproven = RollbackProfile {
+        delta_bound: RollbackDeltaBound::Unproven(1024),
+        ..profile
+    };
+    assert_eq!(
+        unproven.validate(),
+        Err(StepError::Invalid("rollback delta bound"))
+    );
+
+    // Seed: u64 arithmetic overflow on huge window is reported as Overflow before capacity check.
+    let overflow = RollbackProfile {
+        checkpoint_window: u32::MAX,
+        limits: Limits {
+            max_bodies: 1 << 20,
+            max_colliders: 1 << 20,
+            max_manifolds: 1 << 24,
+            max_touching_pairs: 1 << 24,
+            max_entity_slots: 1 << 24,
+            max_map_row_slots: 1 << 25,
+            ..profile.limits
+        },
+        session_entity_slots: 1 << 24,
+        session_map_row_slots: 1 << 25,
+        physics_retained_byte_budget: u64::MAX,
+        ..profile
+    };
+    assert!(matches!(overflow.validate(), Err(StepError::Overflow(_))));
+}

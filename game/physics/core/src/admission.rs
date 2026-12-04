@@ -285,3 +285,551 @@ impl PhysicsConfig {
         Ok(())
     }
 }
+
+/// Which physics tier a rollback profile sizes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RollbackTier {
+    Planar,
+    Spatial,
+}
+
+/// How per-tick retained growth across a rollback window is bounded (LLP 1188 D1).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RollbackDeltaBound {
+    /// Conservative bound: every snapshot retains up to the full reachable image `L`.
+    FullImage,
+    /// Tighter bound proven from worst-case per-tick churn over the same portable table.
+    Proven {
+        changed_bodies_per_tick: u32,
+        changed_colliders_per_tick: u32,
+        changed_joints_per_tick: u32,
+        changed_manifolds_per_tick: u32,
+        changed_touching_per_tick: u32,
+        touches_all_entities: bool,
+        reconciles_cold_baseline: bool,
+    },
+    /// Unestablished bound (e.g. benchmark averages); always rejected at admission.
+    Unproven(u64),
+}
+
+/// Portable installation envelope for CoW-paged rollback storage (LLP 1188 D1).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RollbackProfile {
+    pub tier: RollbackTier,
+    pub limits: Limits,
+    /// Checkpoint window `W` (`W + 1` snapshots reachable at once).
+    pub checkpoint_window: u32,
+    pub physics_retained_byte_budget: u64,
+    /// Session maximum addressable entity slots, including empty pages.
+    pub session_entity_slots: u32,
+    /// High-water map row slots, including retained holes.
+    pub session_map_row_slots: u32,
+    /// Page row class for component columns (`64` or `512`).
+    pub page_rows: u32,
+    /// Whether `RollingResistance` is registered on the world.
+    pub rolling_resistance: bool,
+    /// Charge the shared `Transform` column once for physics-owned rows.
+    pub charge_transform: bool,
+    pub delta_bound: RollbackDeltaBound,
+}
+
+/// Admitted portable upper bounds for one rollback profile in bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RollbackReservation {
+    /// Portable upper bound `L` for one reachable physics image.
+    pub image_bytes: u64,
+    /// Worst-case per-tick retained delta `D` (`image_bytes` for `FullImage`).
+    pub delta_bytes: u64,
+    /// Total reserved budget `(W + 1) * L` or `L + W * D`.
+    pub total_bytes: u64,
+}
+
+const ALLOC_HEADER_BYTES: u64 = 32;
+const PAGE_HEAD_BYTES: u64 = 64;
+const TABLE_SLOT_BYTES: u64 = 16;
+const SIDE_STRUCT_BYTES: u64 = 256;
+const BTREE_FANOUT: u64 = 32;
+const BTREE_MIN_FILL: u64 = 16;
+const RADIX_FANOUT: u64 = 32;
+const NODE_HEADER_BYTES: u64 = 96;
+const CONTACT_STRIDE_BYTES: u64 = 24;
+const IMPACT_STRIDE_BYTES: u64 = 48;
+const FIXED_RESOURCE_BYTES: u64 = 1024;
+
+fn checked_mul(a: u64, b: u64, what: &'static str) -> Result<u64, StepError> {
+    a.checked_mul(b).ok_or(StepError::Overflow(what))
+}
+
+fn checked_add(a: u64, b: u64, what: &'static str) -> Result<u64, StepError> {
+    a.checked_add(b).ok_or(StepError::Overflow(what))
+}
+
+fn checked_add_all(items: &[u64], what: &'static str) -> Result<u64, StepError> {
+    let mut sum = 0u64;
+    for &item in items {
+        sum = checked_add(sum, item, what)?;
+    }
+    Ok(sum)
+}
+
+fn component_page_payload_bytes(
+    row_bytes: u64,
+    align: u64,
+    page_rows: u64,
+) -> Result<u64, StepError> {
+    let min_align = align.max(8);
+    let rem = PAGE_HEAD_BYTES % min_align;
+    let offset = if rem == 0 {
+        PAGE_HEAD_BYTES
+    } else {
+        checked_add(PAGE_HEAD_BYTES, min_align - rem, "page offset")?
+    };
+    let rows = checked_mul(page_rows, row_bytes, "page payload")?;
+    checked_add(offset, rows, "page payload")
+}
+
+fn column_image_bytes(
+    row_bytes: u64,
+    align: u64,
+    max_live_rows: u64,
+    addressable_pages: u64,
+    page_rows: u64,
+) -> Result<u64, StepError> {
+    let occupied_pages = max_live_rows.min(addressable_pages);
+    let payload = component_page_payload_bytes(row_bytes, align, page_rows)?;
+    let side_marks = checked_mul(page_rows, 8, "side marks")?;
+    let per_page = checked_add_all(
+        &[payload, side_marks, ALLOC_HEADER_BYTES * 2],
+        "column page",
+    )?;
+    let pages_bytes = checked_mul(occupied_pages, per_page, "column pages")?;
+    // Charge Table.slots and Column.sides for the entire addressable range including empty pages.
+    let slot_side = checked_add(TABLE_SLOT_BYTES, SIDE_STRUCT_BYTES, "column metadata")?;
+    let range_bytes = checked_mul(addressable_pages, slot_side, "column metadata")?;
+    checked_add_all(
+        &[pages_bytes, range_bytes, ALLOC_HEADER_BYTES * 2],
+        "column total",
+    )
+}
+
+fn btree_nodes_and_height(keys: u64) -> Result<(u64, u64), StepError> {
+    if keys == 0 {
+        return Ok((1, 1));
+    }
+    let mut nodes = 0u64;
+    let mut height = 0u64;
+    let mut level = keys.div_ceil(BTREE_MIN_FILL);
+    loop {
+        nodes = checked_add(nodes, level, "btree nodes")?;
+        height += 1;
+        if level <= 1 {
+            return Ok((nodes, height));
+        }
+        level = level.div_ceil(BTREE_MIN_FILL);
+    }
+}
+
+fn paged_map_image_bytes(
+    key_bytes: u64,
+    entry_stride_bytes: u64,
+    max_keys: u64,
+    slot_hwm: u64,
+) -> Result<u64, StepError> {
+    let (index_nodes, _) = btree_nodes_and_height(max_keys)?;
+    let node_payload = checked_mul(
+        BTREE_FANOUT,
+        checked_add(key_bytes, 8, "btree slot")?,
+        "btree node",
+    )?;
+    let node_alloc = checked_add_all(
+        &[ALLOC_HEADER_BYTES, NODE_HEADER_BYTES, node_payload],
+        "btree node",
+    )?;
+    let index_bytes = checked_mul(index_nodes, node_alloc, "btree index")?;
+    if entry_stride_bytes == 0 {
+        return Ok(index_bytes);
+    }
+    let page_class = if entry_stride_bytes > 128 { 64 } else { 512 };
+    let leaf_pages = slot_hwm.max(1).div_ceil(page_class);
+    let page_payload = component_page_payload_bytes(entry_stride_bytes, 8, page_class)?;
+    let page_marks = checked_mul(page_class, 8, "map marks")?;
+    let leaf_alloc = checked_add_all(
+        &[
+            page_payload,
+            page_marks,
+            ALLOC_HEADER_BYTES * 3,
+            NODE_HEADER_BYTES,
+        ],
+        "map leaf",
+    )?;
+    let leaves_bytes = checked_mul(leaf_pages, leaf_alloc, "map leaves")?;
+    // Radix directory over row pages (32 children per branch node).
+    let mut branch_nodes = 0u64;
+    let mut cur = leaf_pages;
+    while cur > 1 {
+        cur = cur.div_ceil(RADIX_FANOUT);
+        branch_nodes = checked_add(branch_nodes, cur, "radix nodes")?;
+    }
+    let branch_alloc = checked_add_all(
+        &[ALLOC_HEADER_BYTES * 2, NODE_HEADER_BYTES, RADIX_FANOUT * 8],
+        "radix node",
+    )?;
+    let dir_bytes = checked_mul(branch_nodes, branch_alloc, "radix directory")?;
+    checked_add_all(&[index_bytes, leaves_bytes, dir_bytes], "paged map")
+}
+
+fn map_delta_bytes(
+    key_bytes: u64,
+    entry_stride_bytes: u64,
+    max_keys: u64,
+    slot_hwm: u64,
+    changed: u64,
+) -> Result<u64, StepError> {
+    if changed == 0 {
+        return Ok(0);
+    }
+    let (index_nodes, index_height) = btree_nodes_and_height(max_keys)?;
+    let copied_index = index_nodes.min(checked_mul(changed, index_height, "index delta")?);
+    let node_payload = checked_mul(
+        BTREE_FANOUT,
+        checked_add(key_bytes, 8, "btree slot")?,
+        "btree node",
+    )?;
+    let node_alloc = checked_add_all(
+        &[ALLOC_HEADER_BYTES, NODE_HEADER_BYTES, node_payload],
+        "btree node",
+    )?;
+    let index_bytes = checked_mul(copied_index, node_alloc, "index delta")?;
+    if entry_stride_bytes == 0 {
+        return Ok(index_bytes);
+    }
+    let page_class = if entry_stride_bytes > 128 { 64 } else { 512 };
+    let leaf_pages = slot_hwm.max(1).div_ceil(page_class);
+    let copied_leaves = leaf_pages.min(changed);
+    let page_payload = component_page_payload_bytes(entry_stride_bytes, 8, page_class)?;
+    let page_marks = checked_mul(page_class, 8, "map marks")?;
+    let leaf_alloc = checked_add_all(
+        &[
+            page_payload,
+            page_marks,
+            ALLOC_HEADER_BYTES * 3,
+            NODE_HEADER_BYTES,
+        ],
+        "map leaf",
+    )?;
+    let leaves_bytes = checked_mul(copied_leaves, leaf_alloc, "map leaves delta")?;
+    let mut radix_levels = 0u64;
+    let mut cur = leaf_pages;
+    while cur > 1 {
+        cur = cur.div_ceil(RADIX_FANOUT);
+        radix_levels += 1;
+    }
+    let branch_alloc = checked_add_all(
+        &[ALLOC_HEADER_BYTES * 2, NODE_HEADER_BYTES, RADIX_FANOUT * 8],
+        "radix node",
+    )?;
+    let dir_bytes = checked_mul(
+        checked_mul(copied_leaves, radix_levels.max(1), "radix delta")?,
+        branch_alloc,
+        "radix delta",
+    )?;
+    checked_add_all(&[index_bytes, leaves_bytes, dir_bytes], "paged map delta")
+}
+
+impl RollbackProfile {
+    fn validate_shape(&self) -> Result<(), StepError> {
+        self.limits.validate()?;
+        if ![64u32, 512].contains(&self.page_rows) {
+            return Err(StepError::Invalid("page_rows"));
+        }
+        if self.session_entity_slots > self.limits.max_entity_slots
+            || u64::from(self.limits.max_bodies) > u64::from(self.session_entity_slots)
+            || u64::from(self.limits.max_colliders) > u64::from(self.session_entity_slots)
+            || u64::from(self.limits.max_joints) > u64::from(self.session_entity_slots)
+        {
+            return Err(StepError::Invalid("rollback entity slot envelope"));
+        }
+        if self.session_map_row_slots > self.limits.max_map_row_slots
+            || self.limits.max_manifolds > self.session_map_row_slots
+        {
+            return Err(StepError::Invalid("rollback map slot envelope"));
+        }
+        Ok(())
+    }
+
+    fn tier_column_rows(
+        &self,
+        changed_b: u64,
+        changed_c: u64,
+        changed_j: u64,
+    ) -> ([(u64, u64, u64); 11], usize) {
+        let b = u64::from(self.limits.max_bodies);
+        let c = u64::from(self.limits.max_colliders);
+        let j = u64::from(self.limits.max_joints);
+        let bc = b.max(c);
+        let changed_bc = changed_b.max(changed_c);
+        let (body, vel, forces, mass, joint, j_imp) = match self.tier {
+            RollbackTier::Planar => (16, 16, 12, 16, 44, 4),
+            RollbackTier::Spatial => (16, 28, 24, 40, 52, 4),
+        };
+        let mut list = [
+            (40, c, changed_c),
+            (8, bc, changed_bc),
+            (8, c, changed_c),
+            (44, b, changed_b),
+            (body, b, changed_b),
+            (vel, b, changed_b),
+            (forces, b, changed_b),
+            (mass, b, changed_b),
+            (joint, j, changed_j),
+            (j_imp, j, changed_j),
+            (0, 0, 0),
+        ];
+        let mut count = 10;
+        if self.rolling_resistance {
+            list[count] = (4, c, changed_c);
+            count += 1;
+        }
+        (list, count)
+    }
+
+    /// Portable upper bound `L` for one reachable physics image (LLP 1188 D1).
+    pub fn image_bytes(&self) -> Result<u64, StepError> {
+        self.validate_shape()?;
+        let page_rows = u64::from(self.page_rows);
+        let entity_slots = u64::from(self.session_entity_slots);
+        let addr_pages = entity_slots.div_ceil(page_rows);
+        let mut total = FIXED_RESOURCE_BYTES;
+        if self.charge_transform {
+            let t = column_image_bytes(40, 4, entity_slots, addr_pages, page_rows)?;
+            total = checked_add(total, t, "transform image")?;
+        }
+        let (cols, count) = self.tier_column_rows(0, 0, 0);
+        for &(row_bytes, max_live, _) in &cols[..count] {
+            let bytes = column_image_bytes(row_bytes, 4, max_live, addr_pages, page_rows)?;
+            total = checked_add(total, bytes, "column image")?;
+        }
+        let (meta_stride, imp_stride) = match self.tier {
+            RollbackTier::Planar => (52u64, 40u64),
+            RollbackTier::Spatial => (72u64, 72u64),
+        };
+        let manifolds = u64::from(self.limits.max_manifolds);
+        let row_hwm = u64::from(self.session_map_row_slots);
+        let touching = u64::from(self.limits.max_touching_pairs);
+        let metas = paged_map_image_bytes(24, meta_stride, manifolds, row_hwm)?;
+        let impulses = paged_map_image_bytes(24, imp_stride, manifolds, row_hwm)?;
+        // Charge both TouchingSet and BaselineTouchingSet for cold reconciliation.
+        let touch_map = paged_map_image_bytes(16, 0, touching, 0)?;
+        let baseline_map = touch_map;
+        let contact_events = checked_add(
+            ALLOC_HEADER_BYTES,
+            checked_mul(
+                checked_mul(touching, 2, "reconciliation contacts")?,
+                CONTACT_STRIDE_BYTES,
+                "contact events",
+            )?,
+            "contact events",
+        )?;
+        let impact_events = checked_add(
+            ALLOC_HEADER_BYTES,
+            checked_mul(
+                u64::from(self.limits.max_impacts),
+                IMPACT_STRIDE_BYTES,
+                "impacts",
+            )?,
+            "impacts",
+        )?;
+        let owed = checked_add(
+            ALLOC_HEADER_BYTES,
+            checked_mul(entity_slots, 8, "owed record")?,
+            "owed record",
+        )?;
+        checked_add_all(
+            &[
+                total,
+                metas,
+                impulses,
+                touch_map,
+                baseline_map,
+                contact_events,
+                impact_events,
+                owed,
+            ],
+            "image bytes",
+        )
+    }
+
+    fn delta_bytes(&self, image: u64) -> Result<u64, StepError> {
+        match self.delta_bound {
+            RollbackDeltaBound::FullImage => Ok(image),
+            RollbackDeltaBound::Unproven(_) => Err(StepError::Invalid("rollback delta bound")),
+            RollbackDeltaBound::Proven {
+                changed_bodies_per_tick,
+                changed_colliders_per_tick,
+                changed_joints_per_tick,
+                changed_manifolds_per_tick,
+                changed_touching_per_tick,
+                touches_all_entities,
+                reconciles_cold_baseline,
+            } => {
+                if u64::from(changed_bodies_per_tick) > u64::from(self.limits.max_bodies)
+                    || u64::from(changed_colliders_per_tick) > u64::from(self.limits.max_colliders)
+                    || u64::from(changed_joints_per_tick) > u64::from(self.limits.max_joints)
+                    || u64::from(changed_manifolds_per_tick) > u64::from(self.limits.max_manifolds)
+                    || u64::from(changed_touching_per_tick)
+                        > u64::from(self.limits.max_touching_pairs)
+                {
+                    return Err(StepError::Invalid("rollback delta bound"));
+                }
+                let page_rows = u64::from(self.page_rows);
+                let entity_slots = u64::from(self.session_entity_slots);
+                let addr_pages = entity_slots.div_ceil(page_rows);
+                let b = u64::from(self.limits.max_bodies);
+                let c = u64::from(self.limits.max_colliders);
+                let j = u64::from(self.limits.max_joints);
+                let changed_b = if touches_all_entities {
+                    b
+                } else {
+                    u64::from(changed_bodies_per_tick)
+                };
+                let changed_c = if touches_all_entities {
+                    c
+                } else {
+                    u64::from(changed_colliders_per_tick)
+                };
+                let changed_j = if touches_all_entities {
+                    j
+                } else {
+                    u64::from(changed_joints_per_tick)
+                };
+                let changed_bc = changed_b.max(changed_c);
+                let mut total = FIXED_RESOURCE_BYTES;
+                let mut add_col =
+                    |row_bytes: u64, max_live: u64, changed: u64| -> Result<(), StepError> {
+                        // A checkpoint clones Table::slots even if zero rows change.
+                        let slots = checked_add(
+                            checked_mul(addr_pages, TABLE_SLOT_BYTES, "delta table slots")?,
+                            ALLOC_HEADER_BYTES,
+                            "delta table slots",
+                        )?;
+                        let occupied = max_live.min(addr_pages);
+                        let copied = occupied.min(changed);
+                        let pages_bytes = if copied == 0 {
+                            0
+                        } else {
+                            let payload = component_page_payload_bytes(row_bytes, 4, page_rows)?;
+                            let marks = checked_mul(page_rows, 8, "delta marks")?;
+                            let per_page = checked_add_all(
+                                &[payload, marks, ALLOC_HEADER_BYTES * 2],
+                                "delta page",
+                            )?;
+                            checked_mul(copied, per_page, "delta pages")?
+                        };
+                        total = checked_add_all(&[total, slots, pages_bytes], "column delta")?;
+                        Ok(())
+                    };
+                if self.charge_transform {
+                    add_col(40, entity_slots, changed_bc)?;
+                }
+                let (cols, count) = self.tier_column_rows(changed_b, changed_c, changed_j);
+                for &(row_bytes, max_live, changed) in &cols[..count] {
+                    add_col(row_bytes, max_live, changed)?;
+                }
+                let (meta_stride, imp_stride) = match self.tier {
+                    RollbackTier::Planar => (52u64, 40u64),
+                    RollbackTier::Spatial => (72u64, 72u64),
+                };
+                let manifolds = u64::from(self.limits.max_manifolds);
+                let row_hwm = u64::from(self.session_map_row_slots);
+                let changed_m = u64::from(changed_manifolds_per_tick);
+                let metas = map_delta_bytes(24, meta_stride, manifolds, row_hwm, changed_m)?;
+                let impulses = map_delta_bytes(24, imp_stride, manifolds, row_hwm, changed_m)?;
+                let touching = u64::from(self.limits.max_touching_pairs);
+                let changed_t = u64::from(changed_touching_per_tick);
+                let touch = map_delta_bytes(16, 0, touching, 0, changed_t)?;
+                let event_pairs = if reconciles_cold_baseline {
+                    checked_mul(touching, 2, "reconciliation contacts")?
+                } else {
+                    checked_mul(changed_t, 2, "touching contacts")?
+                };
+                let contacts = checked_mul(event_pairs, CONTACT_STRIDE_BYTES, "contact delta")?;
+                let impacts = checked_mul(
+                    u64::from(self.limits.max_impacts),
+                    IMPACT_STRIDE_BYTES,
+                    "impact delta",
+                )?;
+                let delta = checked_add_all(
+                    &[total, metas, impulses, touch, contacts, impacts],
+                    "delta bytes",
+                )?;
+                Ok(delta.min(image))
+            }
+        }
+    }
+
+    /// Validate the rollback profile against `physics_retained_byte_budget` at installation.
+    pub fn validate(&self) -> Result<RollbackReservation, StepError> {
+        let image_bytes = self.image_bytes()?;
+        let delta_bytes = self.delta_bytes(image_bytes)?;
+        let w = u64::from(self.checkpoint_window);
+        let total_bytes = match self.delta_bound {
+            RollbackDeltaBound::FullImage => {
+                let snapshots = checked_add(w, 1, "rollback window")?;
+                checked_mul(snapshots, image_bytes, "rollback reservation")?
+            }
+            _ => checked_add(
+                image_bytes,
+                checked_mul(w, delta_bytes, "rollback window delta")?,
+                "rollback reservation",
+            )?,
+        };
+        capacity(
+            "physics_retained_byte_budget",
+            total_bytes,
+            self.physics_retained_byte_budget,
+        )?;
+        Ok(RollbackReservation {
+            image_bytes,
+            delta_bytes,
+            total_bytes,
+        })
+    }
+
+    /// Validate a monotonically increased capacity configuration against the retained byte budget.
+    pub fn validate_limit_increase(
+        &self,
+        next_limits: Limits,
+        next_entity_slots: u32,
+        next_map_row_slots: u32,
+    ) -> Result<(Self, RollbackReservation), StepError> {
+        let decreased = next_limits.max_bodies < self.limits.max_bodies
+            || next_limits.max_colliders < self.limits.max_colliders
+            || next_limits.max_active_pairs < self.limits.max_active_pairs
+            || next_limits.max_manifolds < self.limits.max_manifolds
+            || next_limits.max_touching_pairs < self.limits.max_touching_pairs
+            || next_limits.max_joints < self.limits.max_joints
+            || next_limits.max_substeps < self.limits.max_substeps
+            || next_limits.max_iterations < self.limits.max_iterations
+            || next_limits.max_relaxation_iterations < self.limits.max_relaxation_iterations
+            || next_limits.max_constraint_rows < self.limits.max_constraint_rows
+            || next_limits.max_ccd_advances < self.limits.max_ccd_advances
+            || next_limits.max_impacts < self.limits.max_impacts
+            || next_limits.max_scratch_bytes < self.limits.max_scratch_bytes
+            || next_limits.max_entity_slots < self.limits.max_entity_slots
+            || next_limits.max_map_row_slots < self.limits.max_map_row_slots
+            || next_limits.rebuild_keys_per_tick < self.limits.rebuild_keys_per_tick
+            || next_entity_slots < self.session_entity_slots
+            || next_map_row_slots < self.session_map_row_slots;
+        if decreased {
+            return Err(StepError::Invalid("rollback limit decrease"));
+        }
+        let updated = Self {
+            limits: next_limits,
+            session_entity_slots: next_entity_slots,
+            session_map_row_slots: next_map_row_slots,
+            ..*self
+        };
+        let reservation = updated.validate()?;
+        Ok((updated, reservation))
+    }
+}

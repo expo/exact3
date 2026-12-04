@@ -7,6 +7,7 @@ use core::ops::{Add, Div, Mul, Neg, Sub};
 /// baseline targets.
 pub const L: usize = 4;
 
+#[repr(align(16))]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct F(pub [f32; L]);
 /// A lane mask: all ones or all zeros.
@@ -14,23 +15,28 @@ pub type M = [u32; L];
 
 #[inline(always)]
 pub fn each(f: impl Fn(usize) -> f32) -> F {
-    F(core::array::from_fn(f))
+    F([f(0), f(1), f(2), f(3)])
 }
 #[inline(always)]
 pub fn mask(f: impl Fn(usize) -> bool) -> M {
-    core::array::from_fn(|k| u32::from(f(k)).wrapping_neg())
+    [
+        u32::from(f(0)).wrapping_neg(),
+        u32::from(f(1)).wrapping_neg(),
+        u32::from(f(2)).wrapping_neg(),
+        u32::from(f(3)).wrapping_neg(),
+    ]
 }
 #[inline(always)]
 pub fn and(a: M, b: M) -> M {
-    core::array::from_fn(|k| a[k] & b[k])
+    [a[0] & b[0], a[1] & b[1], a[2] & b[2], a[3] & b[3]]
 }
 #[inline(always)]
 pub fn or(a: M, b: M) -> M {
-    core::array::from_fn(|k| a[k] | b[k])
+    [a[0] | b[0], a[1] | b[1], a[2] | b[2], a[3] | b[3]]
 }
 #[inline(always)]
 pub fn not(a: M) -> M {
-    core::array::from_fn(|k| !a[k])
+    [!a[0], !a[1], !a[2], !a[3]]
 }
 
 macro_rules! op {
@@ -39,7 +45,12 @@ macro_rules! op {
             type Output = F;
             #[inline(always)]
             fn $f(self, o: F) -> F {
-                each(|k| self.0[k] $op o.0[k])
+                F([
+                    self.0[0] $op o.0[0],
+                    self.0[1] $op o.0[1],
+                    self.0[2] $op o.0[2],
+                    self.0[3] $op o.0[3],
+                ])
             }
         }
     };
@@ -52,7 +63,7 @@ impl Neg for F {
     type Output = F;
     #[inline(always)]
     fn neg(self) -> F {
-        each(|k| -self.0[k])
+        F([-self.0[0], -self.0[1], -self.0[2], -self.0[3]])
     }
 }
 impl F {
@@ -64,46 +75,112 @@ impl F {
         mass: F,
         decay: F,
         normal_speed: F,
-        (resting_speed, swept): (F, M),
+        resting: (F, M),
     ) -> F {
         if self.lt(-cap) == [0; L] {
-            return self;
+            self
+        } else {
+            self.contact_bias_slow(cap, held_speed, mass, decay, normal_speed, resting)
         }
-        each(|i| {
+    }
+    #[cold]
+    #[inline(never)]
+    fn contact_bias_slow(
+        self,
+        cap: F,
+        held_speed: F,
+        mass: F,
+        decay: F,
+        normal_speed: F,
+        (resting_speed, swept): (F, M),
+    ) -> F {
+        F([
             crate::math::contact_bias(
-                self.0[i],
-                cap.0[i],
-                held_speed.0[i],
-                mass.0[i],
-                decay.0[i],
-                normal_speed.0[i],
-                (resting_speed.0[i], swept[i] != 0),
-            )
-        })
+                self.0[0],
+                cap.0[0],
+                held_speed.0[0],
+                mass.0[0],
+                decay.0[0],
+                normal_speed.0[0],
+                (resting_speed.0[0], swept[0] != 0),
+            ),
+            crate::math::contact_bias(
+                self.0[1],
+                cap.0[1],
+                held_speed.0[1],
+                mass.0[1],
+                decay.0[1],
+                normal_speed.0[1],
+                (resting_speed.0[1], swept[1] != 0),
+            ),
+            crate::math::contact_bias(
+                self.0[2],
+                cap.0[2],
+                held_speed.0[2],
+                mass.0[2],
+                decay.0[2],
+                normal_speed.0[2],
+                (resting_speed.0[2], swept[2] != 0),
+            ),
+            crate::math::contact_bias(
+                self.0[3],
+                cap.0[3],
+                held_speed.0[3],
+                mass.0[3],
+                decay.0[3],
+                normal_speed.0[3],
+                (resting_speed.0[3], swept[3] != 0),
+            ),
+        ])
     }
     #[inline(always)]
-    pub fn splat(x: f32) -> F {
+    pub const fn splat(x: f32) -> F {
         F([x; L])
     }
     #[inline(always)]
     pub fn gt(self, o: F) -> M {
-        mask(|k| self.0[k] > o.0[k])
+        [
+            u32::from(self.0[0] > o.0[0]).wrapping_neg(),
+            u32::from(self.0[1] > o.0[1]).wrapping_neg(),
+            u32::from(self.0[2] > o.0[2]).wrapping_neg(),
+            u32::from(self.0[3] > o.0[3]).wrapping_neg(),
+        ]
     }
     #[inline(always)]
     pub fn ge(self, o: F) -> M {
-        mask(|k| self.0[k] >= o.0[k])
+        [
+            u32::from(self.0[0] >= o.0[0]).wrapping_neg(),
+            u32::from(self.0[1] >= o.0[1]).wrapping_neg(),
+            u32::from(self.0[2] >= o.0[2]).wrapping_neg(),
+            u32::from(self.0[3] >= o.0[3]).wrapping_neg(),
+        ]
     }
     #[inline(always)]
     pub fn le(self, o: F) -> M {
-        mask(|k| self.0[k] <= o.0[k])
+        [
+            u32::from(self.0[0] <= o.0[0]).wrapping_neg(),
+            u32::from(self.0[1] <= o.0[1]).wrapping_neg(),
+            u32::from(self.0[2] <= o.0[2]).wrapping_neg(),
+            u32::from(self.0[3] <= o.0[3]).wrapping_neg(),
+        ]
     }
     #[inline(always)]
     pub fn lt(self, o: F) -> M {
-        mask(|k| self.0[k] < o.0[k])
+        [
+            u32::from(self.0[0] < o.0[0]).wrapping_neg(),
+            u32::from(self.0[1] < o.0[1]).wrapping_neg(),
+            u32::from(self.0[2] < o.0[2]).wrapping_neg(),
+            u32::from(self.0[3] < o.0[3]).wrapping_neg(),
+        ]
     }
     #[inline(always)]
     pub fn eq(self, o: F) -> M {
-        mask(|k| self.0[k] == o.0[k])
+        [
+            u32::from(self.0[0] == o.0[0]).wrapping_neg(),
+            u32::from(self.0[1] == o.0[1]).wrapping_neg(),
+            u32::from(self.0[2] == o.0[2]).wrapping_neg(),
+            u32::from(self.0[3] == o.0[3]).wrapping_neg(),
+        ]
     }
     /// `self / d` in the lanes of `m`; elsewhere the divisor is one, so no lane
     /// divides by a value its row does not divide by (D2), and the quotient is
@@ -116,7 +193,12 @@ impl F {
 /// The lanes of `a` under `m` and of `b` elsewhere, bit for bit.
 #[inline(always)]
 pub fn select(m: M, a: F, b: F) -> F {
-    each(|k| f32::from_bits((a.0[k].to_bits() & m[k]) | (b.0[k].to_bits() & !m[k])))
+    F([
+        f32::from_bits((a.0[0].to_bits() & m[0]) | (b.0[0].to_bits() & !m[0])),
+        f32::from_bits((a.0[1].to_bits() & m[1]) | (b.0[1].to_bits() & !m[1])),
+        f32::from_bits((a.0[2].to_bits() & m[2]) | (b.0[2].to_bits() & !m[2])),
+        f32::from_bits((a.0[3].to_bits() & m[3]) | (b.0[3].to_bits() & !m[3])),
+    ])
 }
 /// `f32::max` and `f32::min` in lanes, for a second operand that is a number: a
 /// NaN first operand yields the second, and otherwise the larger or smaller. On a

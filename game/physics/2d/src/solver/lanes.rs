@@ -10,6 +10,22 @@ use exact_game_physics_core::lanes::*;
 
 const ALL_ON: M = [!0; L];
 const ALL_OFF: M = [0; L];
+const EPS_1E6: F = F::splat(1e-6);
+const EPS_F32: F = F::splat(f32::EPSILON);
+const ACTIVE: [M; L + 1] = [
+    ALL_OFF,
+    [!0, 0, 0, 0],
+    [!0, !0, 0, 0],
+    [!0, !0, !0, 0],
+    ALL_ON,
+];
+
+#[inline(always)]
+fn max_end(ends: &[[u32; L]; 2]) -> usize {
+    let a = ends[0][0].max(ends[0][1]).max(ends[0][2]).max(ends[0][3]);
+    let b = ends[1][0].max(ends[1][1]).max(ends[1][2]).max(ends[1][3]);
+    a.max(b) as usize
+}
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct BodyVel {
@@ -25,7 +41,7 @@ pub(crate) struct BodyPose {
 
 #[inline(always)]
 fn abs_f(x: F) -> F {
-    each(|k| x.0[k].abs())
+    F([x.0[0].abs(), x.0[1].abs(), x.0[2].abs(), x.0[3].abs()])
 }
 
 #[inline(always)]
@@ -41,8 +57,10 @@ struct Ends {
     spin: [F; 2],
 }
 impl Ends {
-    #[inline(always)]
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     fn load(ends: &[[u32; L]; 2], vels: &[BodyVel]) -> Self {
+        let vels = &vels[..=max_end(ends)];
         let mut out = Self {
             vx: [ZERO; 2],
             vy: [ZERO; 2],
@@ -59,8 +77,11 @@ impl Ends {
         out
     }
 
-    #[inline(always)]
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     fn store(&self, ends: &[[u32; L]; 2], len: usize, vels: &mut [BodyVel]) {
+        let vels = &mut vels[..=max_end(ends)];
+        let len = len.min(L);
         for k in 0..len {
             for e in 0..2 {
                 let b = &mut vels[ends[e][k] as usize];
@@ -72,7 +93,8 @@ impl Ends {
 
     /// Apply `(dj, dt)` impulses in lanes, matching `Row::apply` bit for bit.
     #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     fn apply(&mut self, pack: &Pack, on: M, dj: [F; 2], dt: [F; 2]) {
         let j_sum = dj[0] + dj[1];
         let t_sum = dt[0] + dt[1];
@@ -98,17 +120,17 @@ impl Ends {
 /// Cold per-pack data touched only by refresh, restitution, and writeback.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PackAux {
-    pub(crate) rows: [u32; L],
-    pub(crate) counts: [u8; L],
     anchors: [[[F; 2]; 2]; 2],
     disc_radius: [F; 2],
+    geom_gap: [F; 2],
+    max_arm: [F; 2],
     touching: M,
     thin: M,
+    pub(crate) rows: [u32; L],
     restitution: [f32; L],
-    geom_gap: [F; 2],
-    closing_gap: [[bool; 2]; L],
     approach: [[f32; 2]; L],
-    max_arm: [F; 2],
+    pub(crate) counts: [u8; L],
+    closing_gap: [[bool; 2]; L],
     bounced: bool,
     has_closing: bool,
     pub(crate) may_bounce: bool,
@@ -121,9 +143,6 @@ pub(crate) struct PackAux {
 /// Hot SoA pack of two to `L` planar contact rows.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Pack {
-    len: u8,
-    active: M,
-    ends: [[u32; L]; 2],
     inv_mass: [F; 2],
     inv_inertia: [F; 2],
     nx: F,
@@ -135,8 +154,6 @@ pub(crate) struct Pack {
     mass_scale: F,
     impulse_scale: F,
     bias_rate: F,
-    swept: M,
-    two: M,
     n_arm: [[F; 2]; 2],
     n_diag: [F; 2],
     n_off: F,
@@ -146,10 +163,18 @@ pub(crate) struct Pack {
     gap: [F; 2],
     pub(crate) j: [F; 2],
     t: [F; 2],
+    swept: M,
+    two: M,
     responded: [M; 2],
+    ends: [[u32; L]; 2],
+    len: u8,
 }
 
 impl Pack {
+    #[inline(always)]
+    fn active(&self) -> M {
+        ACTIVE[(self.len as usize).min(L)]
+    }
     /// Populate `self` and `aux` from `group`, and run initial pose refresh.
     #[inline(never)]
     pub(crate) fn fill(
@@ -173,7 +198,6 @@ impl Pack {
             let index = group[if real { k } else { 0 }];
             let row = &rows[index];
             let count = if real { row.count } else { 0 };
-            self.active[k] = on(real);
             aux.rows[k] = index as u32;
             aux.counts[k] = count as u8;
             for e in 0..2 {
@@ -232,29 +256,50 @@ impl Pack {
         slop: f32,
         start: bool,
     ) {
-        let pose = self.ends.map(|ids| ids.map(|id| poses[id as usize]));
+        let poses = &poses[..=max_end(&self.ends)];
+        let mut cos = [ZERO; 2];
+        let mut sin = [ZERO; 2];
+        let mut px = [ZERO; 2];
+        let mut py = [ZERO; 2];
+        for e in 0..2 {
+            for k in 0..L {
+                let pose = poses[self.ends[e][k] as usize];
+                px[e].0[k] = pose.p.x;
+                py[e].0[k] = pose.p.y;
+                cos[e].0[k] = pose.rot.x;
+                sin[e].0[k] = pose.rot.y;
+            }
+        }
         let radii = aux.disc_radius;
         let rounded = not(and(radii[0].eq(ZERO), radii[1].eq(ZERO)));
         let arms = [0, 1].map(|e| {
-            let cos = each(|k| pose[e][k].rot.x);
-            let sin = each(|k| pose[e][k].rot.y);
+            let c = cos[e];
+            let s = sin[e];
+            let ox = if rounded == ALL_OFF {
+                ZERO
+            } else {
+                self.nx * radii[e]
+            };
+            let oy = if rounded == ALL_OFF {
+                ZERO
+            } else {
+                self.ny * radii[e]
+            };
             aux.anchors[e].map(|[x, y]| {
-                let v = [cos * x - sin * y, sin * x + cos * y];
+                let vx = c * x - s * y;
+                let vy = s * x + c * y;
                 if rounded == ALL_OFF {
-                    return v;
+                    return [vx, vy];
                 }
-                std::array::from_fn(|i| {
-                    let offset = [self.nx, self.ny][i] * radii[e];
-                    select(
-                        rounded,
-                        if e == 0 { v[i] + offset } else { v[i] - offset },
-                        v[i],
-                    )
-                })
+                if e == 0 {
+                    [select(rounded, vx + ox, vx), select(rounded, vy + oy, vy)]
+                } else {
+                    [select(rounded, vx - ox, vx), select(rounded, vy - oy, vy)]
+                }
             })
         });
-        let dx = each(|k| pose[1][k].p.x - pose[0][k].p.x);
-        let dy = each(|k| pose[1][k].p.y - pose[0][k].p.y);
+        let dx = px[1] - px[0];
+        let dy = py[1] - py[0];
         let geom = [0, 1].map(|p| {
             (ZERO + (dx + (arms[1][p][0] - arms[0][p][0])) * self.nx)
                 + (dy + (arms[1][p][1] - arms[0][p][1])) * self.ny
@@ -276,11 +321,7 @@ impl Pack {
             }
         }
         if or(aux.touching, aux.thin) != ALL_OFF {
-            let tolerance = select(
-                aux.touching,
-                slop,
-                select(aux.thin, F::splat(f32::EPSILON), ZERO),
-            );
+            let tolerance = select(aux.touching, slop, select(aux.thin, EPS_F32, ZERO));
             for (p, gap) in geom.into_iter().enumerate() {
                 let near = and(gap.gt(ZERO), gap.le(tolerance));
                 let open = mask(|k| !aux.closing_gap[k][p]);
@@ -311,24 +352,48 @@ impl Pack {
         }
         aux.max_arm = self.n_arm.map(|[x, y]| {
             let x = abs_f(x);
-            select(self.two, each(|k| x.0[k].max(y.0[k].abs())), x)
+            let ym = abs_f(y);
+            select(
+                self.two,
+                F([
+                    x.0[0].max(ym.0[0]),
+                    x.0[1].max(ym.0[1]),
+                    x.0[2].max(ym.0[2]),
+                    x.0[3].max(ym.0[3]),
+                ]),
+                x,
+            )
         });
     }
 
     /// Warm-start impulses in lanes, matching `Row::warm` bit for bit.
     #[inline(never)]
     pub(crate) fn warm(&mut self, vels: &mut [BodyVel]) {
+        #[cfg(target_arch = "wasm32")]
+        self.warm_points::<false>(vels);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.len as usize == L && self.swept == ALL_OFF {
+            self.warm_points::<true>(vels);
+        } else {
+            self.warm_points::<false>(vels);
+        }
+    }
+
+    #[inline(never)]
+    fn warm_points<const FULL: bool>(&mut self, vels: &mut [BodyVel]) {
         let mut ends = Ends::load(&self.ends, vels);
         let m0 = self.gap[0].le(ZERO);
         let m1 = self.gap[1].le(ZERO);
         self.t[0] = select(m0, self.t[0], ZERO);
         self.t[1] = select(m1, self.t[1], ZERO);
-        if self.swept != ALL_OFF {
+        if !FULL && self.swept != ALL_OFF {
             self.j[0] = select(and(not(m0), self.swept), ZERO, self.j[0]);
             self.j[1] = select(and(not(m1), self.swept), ZERO, self.j[1]);
         }
-        ends.apply(self, self.active, self.j, self.t);
-        ends.store(&self.ends, self.len as usize, vels);
+        let active = if FULL { ALL_ON } else { self.active() };
+        let len = if FULL { L } else { self.len as usize };
+        ends.apply(self, active, self.j, self.t);
+        ends.store(&self.ends, len, vels);
     }
 
     /// Capture approach speeds for restitution, skipping a pack whose every
@@ -529,32 +594,37 @@ pub(crate) fn solve(pack: &mut Pack, vels: &mut [BodyVel], c: &PhysicsConfig, h:
     kernel::<false>(pack, vels, (c, h), relax);
 }
 
-#[inline(always)]
+#[cfg_attr(target_arch = "wasm32", inline)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn soft_2d(
     pack: &Pack,
     gap: F,
     held: F,
     vn: F,
     fh: F,
-    c: &PhysicsConfig,
+    (max_push, rest_thresh): (F, F),
     relax: bool,
 ) -> (F, F, F) {
     if relax {
         return (ONE, ZERO, ZERO);
     }
     let open = gap.gt(ZERO);
-    let mass = select(open, ONE, pack.mass_scale);
-    let decay = select(open, ZERO, pack.impulse_scale);
     let raw = pack.bias_rate * low(gap + pack.depth, ZERO);
-    let push = raw.contact_bias(
-        F::splat(c.max_push_out_speed),
+    let mut bias = raw.contact_bias(
+        max_push,
         held,
-        mass,
-        decay,
+        pack.mass_scale,
+        pack.impulse_scale,
         vn,
-        (F::splat(c.restitution_threshold), pack.swept),
+        (rest_thresh, pack.swept),
     );
-    let bias = select(open, gap / fh, push);
+    let mut mass = pack.mass_scale;
+    let mut decay = pack.impulse_scale;
+    if open != ALL_OFF {
+        mass = select(open, ONE, mass);
+        decay = select(open, ZERO, decay);
+        bias = select(open, gap / fh, bias);
+    }
     (mass, decay, bias)
 }
 
@@ -573,8 +643,38 @@ fn kernel<const SEED: bool>(
     (c, h): (&PhysicsConfig, f32),
     relax: bool,
 ) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        solve_points::<SEED, false, false>(pack, vels, (c, h), relax);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let full = pack.len as usize == L && pack.swept == ALL_OFF && pack.two == ALL_ON;
+        match (full, relax) {
+            (true, true) => solve_points::<SEED, true, true>(pack, vels, (c, h), true),
+            (true, false) => solve_points::<SEED, true, false>(pack, vels, (c, h), false),
+            (false, true) => solve_points::<SEED, false, true>(pack, vels, (c, h), true),
+            (false, false) => solve_points::<SEED, false, false>(pack, vels, (c, h), false),
+        }
+    }
+}
+
+#[inline(never)]
+fn solve_points<const SEED: bool, const FULL: bool, const RELAX: bool>(
+    pack: &mut Pack,
+    vels: &mut [BodyVel],
+    (c, h): (&PhysicsConfig, f32),
+    relax_arg: bool,
+) {
+    let relax = if cfg!(target_arch = "wasm32") {
+        relax_arg
+    } else {
+        RELAX
+    };
     let mut ends = Ends::load(&pack.ends, vels);
-    let act = pack.active;
+    let act = if FULL { ALL_ON } else { pack.active() };
+    let two = if FULL { ALL_ON } else { pack.two };
+    let len = if FULL { L } else { pack.len as usize };
     let dvx = ends.vx[1] - ends.vx[0];
     let dvy = ends.vy[1] - ends.vy[0];
     let dv_n = dvx * pack.nx + dvy * pack.ny;
@@ -582,17 +682,27 @@ fn kernel<const SEED: bool>(
 
     let (xx, xy, yy) = (pack.n_diag[0], pack.n_off, pack.n_diag[1]);
     let (old_j0, old_j1) = (pack.j[0], pack.j[1]);
-    let spec_ok = if relax { ALL_OFF } else { not(pack.swept) };
+    let spec_ok = if relax {
+        ALL_OFF
+    } else if FULL {
+        ALL_ON
+    } else {
+        not(pack.swept)
+    };
     let on0 = and(act, or(pack.gap[0].le(ZERO), spec_ok));
-    let on1 = and(act, and(pack.two, or(pack.gap[1].le(ZERO), spec_ok)));
+    let on1 = and(act, and(two, or(pack.gap[1].le(ZERO), spec_ok)));
     let single0 = xx * old_j0;
     let single1 = yy * old_j1;
     let seed0 = select(on1, single0 + old_j1 * xy, single0);
     let seed1 = select(on0, single1 + old_j0 * xy, single1);
 
     let fh = F::splat(h);
-    let (m0, d0, b0) = soft_2d(pack, pack.gap[0], seed0, vn0, fh, c, relax);
-    let (m1, d1, b1) = soft_2d(pack, pack.gap[1], seed1, vn1, fh, c, relax);
+    let bounds = (
+        F::splat(c.max_push_out_speed),
+        F::splat(c.restitution_threshold),
+    );
+    let (m0, d0, b0) = soft_2d(pack, pack.gap[0], seed0, vn0, fh, bounds, relax);
+    let (m1, d1, b1) = soft_2d(pack, pack.gap[1], seed1, vn1, fh, bounds, relax);
     let rhs = |seed: F, v: F, mass: F, decay: F, bias: F| -> F {
         if SEED {
             (seed - decay * seed) - mass * (v + bias)
@@ -604,7 +714,7 @@ fn kernel<const SEED: bool>(
     let rhs1 = rhs(seed1, vn1, m1, d1, b1);
 
     let det = xx * yy - xy * xy;
-    let block = and(and(on0, on1), det.gt(F::splat(1e-6) * xx * yy));
+    let block = and(and(on0, on1), det.gt(EPS_1E6 * xx * yy));
     let u0 = (yy * rhs0 - xy * rhs1).div_on(block, det);
     let v0 = (xx * rhs1 - xy * rhs0).div_on(block, det);
     let both = and(block, and(u0.ge(ZERO), v0.ge(ZERO)));
@@ -660,7 +770,7 @@ fn kernel<const SEED: bool>(
 
     let mut lim0 = j0 * pack.mu;
     let mut lim1 = j1 * pack.mu;
-    let share = and(pack.two, up(pack.gap[0], pack.gap[1]).le(F::splat(c.slop)));
+    let share = and(two, up(pack.gap[0], pack.gap[1]).le(F::splat(c.slop)));
     let share0 = and(share, and(pack.gap[0].le(ZERO), pack.gap[1].gt(ZERO)));
     let share1 = and(share, and(pack.gap[1].le(ZERO), pack.gap[0].gt(ZERO)));
     if or(share0, share1) != ALL_OFF {
@@ -682,10 +792,7 @@ fn kernel<const SEED: bool>(
         clamp_lane(old_t1 - v1.div_on(fon1, td1), -lim1, lim1),
         old_t1,
     );
-    let redo = and(
-        and(live, pack.two),
-        and(not(y.eq(old_t1)), abs_f(y).eq(lim1)),
-    );
+    let redo = and(and(live, two), and(not(y.eq(old_t1)), abs_f(y).eq(lim1)));
     if redo != ALL_OFF {
         let fon_r = and(redo, fon0);
         let x2 = clamp_lane(
@@ -700,7 +807,7 @@ fn kernel<const SEED: bool>(
     ends.apply(pack, live, [dj0, dj1], [dt0, dt1]);
     pack.t[0] = select(live, x, old_t0);
     pack.t[1] = select(live, y, old_t1);
-    ends.store(&pack.ends, pack.len as usize, vels);
+    ends.store(&pack.ends, len, vels);
 }
 
 #[cfg(test)]
@@ -861,7 +968,7 @@ pub(crate) mod check {
         r.touching = aux.touching[k] != 0;
         r.swept = pack.swept[k] != 0;
         r.count = aux.counts[k] as usize;
-        if pack.two[k] != u32::from(r.count == 2).wrapping_neg() || pack.active[k] != !0 {
+        if pack.two[k] != u32::from(r.count == 2).wrapping_neg() || k >= pack.len as usize {
             r.count = usize::MAX;
         }
         (r, masses)

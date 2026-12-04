@@ -1,4 +1,4 @@
-use exact_game_core::Sim;
+use exact_game_core::{ForkBudget, Game, Sim};
 use std::time::Instant;
 
 /// Alternate the first sample so both piles see the same changes in host load.
@@ -87,4 +87,55 @@ pub fn check_ratio([ordinary, doubled]: [u128; 2]) {
         2 * doubled >= 3 * ordinary,
         "twice-stepped p50 {doubled} ns below 1.5 times {ordinary} ns"
     );
+}
+
+/// Measure linear index and adjacency reconstruction across `fork + step(1)` and `load + step(1)`
+/// on an 8,000-body packed settled fixture against the 20 ms native p95 bar (LLP 1188 D7).
+pub fn measure_rebuild_8000<G: Game<Args = ()>>(packed: &mut Sim, check_rebuilt: fn(&mut Sim)) {
+    let saved = packed.save();
+    let _held = packed.checkpoint();
+    let mut fork_times = Vec::with_capacity(60);
+    let mut load_step_times = Vec::with_capacity(60);
+    let mut load_total_times = Vec::with_capacity(60);
+    for i in 0..65 {
+        let start = Instant::now();
+        let mut forked = packed
+            .fork(ForkBudget {
+                ticks: 5,
+                bytes: 256 << 20,
+            })
+            .unwrap();
+        forked.step(1);
+        let fork_ns = start.elapsed().as_nanos();
+        check_rebuilt(&mut forked);
+
+        let total_start = Instant::now();
+        let mut loaded = Sim::load::<G>(&saved).unwrap();
+        let step_start = Instant::now();
+        loaded.step(1);
+        let load_step_ns = step_start.elapsed().as_nanos();
+        let load_total_ns = total_start.elapsed().as_nanos();
+        check_rebuilt(&mut loaded);
+
+        if i >= 5 {
+            fork_times.push(fork_ns);
+            load_step_times.push(load_step_ns);
+            load_total_times.push(load_total_ns);
+        }
+    }
+    for (label, mut times, note) in [
+        ("fork 8000 packed rebuild", fork_times, " (D7 bar 20 ms)"),
+        ("load 8000 packed step", load_step_times, ""),
+        (
+            "load 8000 packed total (decode+rebuild)",
+            load_total_times,
+            " (D7 bar 20 ms)",
+        ),
+    ] {
+        times.sort_unstable();
+        let p50 = times[29];
+        let p95 = times[56];
+        let max = times[59];
+        println!("{label} p50={p50} ns p95={p95} ns max={max} ns{note}");
+    }
 }

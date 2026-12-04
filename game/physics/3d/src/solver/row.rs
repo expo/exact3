@@ -152,15 +152,19 @@ impl Row {
     pub fn width(&self) -> u64 {
         self.count as u64 * if self.joint.is_some() { 1 } else { 3 }
     }
-    pub(super) fn prepare(&self, rp: &mut RowPoints) {
-        rp.order = [0, 1, 2, 3];
+    pub(super) fn order(&self) -> [u8; 4] {
+        let mut order = [0, 1, 2, 3];
         if self.count >= 3 {
             let d = |k: usize| (self.anchors[0][k] - self.anchors[0][0]).length_squared();
             let opposite = (1..self.count)
                 .max_by(|&i, &j| d(i).total_cmp(&d(j)))
                 .unwrap();
-            rp.order.swap(1, opposite);
+            order.swap(1, opposite);
         }
+        order
+    }
+    pub(super) fn prepare(&self, rp: &mut RowPoints) {
+        rp.order = self.order();
     }
     /// Recompute gaps from the current poses. A contact row's arms, responses,
     /// effective masses and block inverses are computed at the start of the step and

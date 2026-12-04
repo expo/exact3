@@ -1,10 +1,7 @@
-//! What the real obstacle sources answer, live and after a load: a tile layer
-//! and a moving wall, each through `exact_game_collide::Source`. The rigid
-//! tiers have no step that takes a source; that interface, and what it needs
-//! from the sources (stable part features, accepted motion, a durable change
-//! receipt), is awaited (`game/physics/awaited.toml`, `[sources]`). These
-//! readings are what it must meet. The fixture sits in a crate no measured
-//! module builds, so its dev-dependencies change no shipped bytes.
+//! Live and reloaded obstacle-source integration tests: a tile layer and a moving
+//! wall through `exact_game_collide::Source` via `exact_game_physics_sources`
+//! (LLP 1188 D9). This test fixture sits in `exact-game-physics-hulls`, which no
+//! ordinary physics shipment links, so its dev-dependencies add zero shipped bytes.
 use exact_game_collide::{self as collision, Changes, Part, Placed, Shape, Source, Touch};
 use exact_game_core::math::{Pose, Vec2, Vec3};
 use exact_game_core::{Entity, Game, Identity, Input, Registration, Sim, Transform, World};

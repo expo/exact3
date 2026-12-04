@@ -8,7 +8,6 @@ cold_rebuild_first_listing = "At quota one, the tick that enters a low collider 
 step_interface = "A caller cannot compile against the step contract apart from a tier. Close when the step interface has its own crate with an interim implementation."
 
 [queries]
-planar_grid_traversal = "The planar query's cost law counts the leaves a request is given, at 8 and 64 colliders, and not the cells the grid probes or the entries it tests. Close when OverlapGrid::query in game/spatial reports both in development builds and the law counts them with a seed."
 inlined_query_code = "The check that a module without queries links none matches symbols by their paths. A query helper inlined into a step function has no symbol and shows only in bytes. Close when the step-only module is compared in bytes with a build whose query sources are absent."
 far_mesh_rays = "Spatial mesh rays at x = 2^25 differ from the binary64 reference by up to 7e-5, inside the tolerance there. The cause is not identified. Close when the difference is explained or removed."
 

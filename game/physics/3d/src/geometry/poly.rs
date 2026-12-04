@@ -174,6 +174,8 @@ impl Geometry {
         };
         h.x.max(h.y).max(h.z)
     }
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     fn radius_on(&self, n: V, h: V) -> f32 {
         (n.dot(self.axes[0]).abs() * h.x + n.dot(self.axes[1]).abs() * h.y)
             + n.dot(self.axes[2]).abs() * h.z
@@ -185,21 +187,32 @@ impl Geometry {
             _ => unreachable!(),
         }
     }
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(super) fn box_incident(&self, n: V) -> usize {
+        let dots = self.axes.map(|axis| axis.dot(n));
+        if dots.iter().all(|d| d.is_finite()) {
+            // Opposite faces have opposite projections. A tie selects the
+            // first face in the same order as the general face walk.
+            let mut axis = 0;
+            for i in 1..3 {
+                if dots[i].abs() > dots[axis].abs() {
+                    axis = i;
+                }
+            }
+            return 2 * axis + usize::from(dots[axis] < 0.);
+        }
+        self.incident_slow(n)
+    }
     pub(super) fn incident(&self, n: V) -> usize {
         if matches!(self.kind, Kind::Box(_)) {
-            let dots = self.axes.map(|axis| axis.dot(n));
-            if dots.iter().all(|d| d.is_finite()) {
-                // Opposite faces have opposite projections. A tie selects the
-                // first face in the same order as the general face walk.
-                let mut axis = 0;
-                for i in 1..3 {
-                    if dots[i].abs() > dots[axis].abs() {
-                        axis = i;
-                    }
-                }
-                return 2 * axis + usize::from(dots[axis] < 0.);
-            }
+            return self.box_incident(n);
         }
+        self.incident_slow(n)
+    }
+    #[cold]
+    #[inline(never)]
+    fn incident_slow(&self, n: V) -> usize {
         (0..self.face_count())
             .min_by(|&a, &b| {
                 norm_zero(self.normal(a).dot(n)).total_cmp(&norm_zero(self.normal(b).dot(n)))
@@ -252,14 +265,15 @@ fn sat_preferring(
     preference: f32,
     screen: Option<f32>,
 ) -> Patch {
+    let (Kind::Box(ha), Kind::Box(hb)) = (&a.kind, &b.kind) else {
+        return sat_general(a, b, s, preference);
+    };
     let tol = preference * (a.extent() + b.extent());
-    // An edge axis's score: its separation, less the preference while it overlaps.
     #[cfg(not(test))]
     let separating = |gap: f32| gap > 0.;
     #[cfg(test)]
     let separating = |gap: f32| gap > 0. && !s.handicap_separating;
     let edge_score = |gap: f32| if separating(gap) { gap } else { gap - tol };
-    // The separation an edge axis must exceed to score above `best`.
     let edge_bar = |best: f32| {
         if best >= 0. {
             best
@@ -268,73 +282,78 @@ fn sat_preferring(
         }
     };
     let mut n = V::X;
-    let best = std::cell::Cell::new(f32::NEG_INFINITY);
+    let mut best = f32::NEG_INFINITY;
     let mut winner = Winner::Face(0, 0);
-    let mut select = |v: V, gap: f32, id: Winner| {
-        if gap > best.get() {
-            best.set(gap);
-            n = v;
-            winner = id;
-        }
-    };
-    if let (Kind::Box(ha), Kind::Box(hb)) = (&a.kind, &b.kind) {
-        let delta = b.centre - a.centre;
-        let mut abs_c = [[0.0f32; 3]; 3];
-        for i in 0..3 {
-            for j in 0..3 {
-                abs_c[i][j] = a.axes[i].dot(b.axes[j]).abs();
+    macro_rules! select {
+        ($v:expr, $gap:expr, $id:expr) => {{
+            let gap = $gap;
+            if gap > best {
+                best = gap;
+                n = $v;
+                winner = $id;
             }
-        }
-        // Face axes of A and B: reuse `abs_c` and its transpose instead of
-        // repeating nine axis dot products.
+        }};
+    }
+    let delta = b.centre - a.centre;
+    let mut abs_c = [[0.0f32; 3]; 3];
+    for i in 0..3 {
         for j in 0..3 {
-            let v = a.axes[j];
-            let d = delta.dot(v);
-            let positive = d >= 0.;
-            let rb = (abs_c[j][0] * hb.x + abs_c[j][1] * hb.y) + abs_c[j][2] * hb.z;
-            select(
-                if positive { v } else { -v },
-                d.abs() - a.radius_on(v, *ha) - rb,
-                Winner::Face(0, 2 * j + usize::from(positive)),
-            );
+            abs_c[i][j] = a.axes[i].dot(b.axes[j]).abs();
         }
-        for j in 0..3 {
-            let v = b.axes[j];
-            let d = delta.dot(v);
-            let positive = d >= 0.;
-            let ra = (abs_c[0][j] * ha.x + abs_c[1][j] * ha.y) + abs_c[2][j] * ha.z;
-            select(
-                if positive { v } else { -v },
-                d.abs() - ra - b.radius_on(v, *hb),
-                Winner::Face(1, 2 * j + usize::from(!positive)),
-            );
-        }
-        let gap = |v| delta.dot(v).abs() - a.radius_on(v, *ha) - b.radius_on(v, *hb);
-        for (i, &u) in a.axes.iter().enumerate() {
-            for (j, &v) in b.axes.iter().enumerate() {
-                let axis = u.cross(v);
-                let l = axis.length_squared();
-                if l <= 1e-12 {
-                    continue;
-                }
-                // The gap is positively homogeneous in the axis.
-                let terms = [
-                    delta.dot(axis).abs(),
-                    a.radius_on(axis, *ha),
-                    b.radius_on(axis, *hb),
-                ];
-                let rounding = 1e-5 * (terms[0] + terms[1] + terms[2]);
-                let gap_scaled = terms[0] - terms[1] - terms[2];
-                let bar = edge_bar(best.get());
-                if screen.is_some_and(|f| ruled_out(gap_scaled, rounding, l, bar, f)) {
-                    continue;
-                }
-                let axis = axis / exact_game_math::sqrt(l);
-                let axis = if axis.dot(delta) >= 0. { axis } else { -axis };
-                select(axis, edge_score(gap(axis)), Winner::Edge(i * 4, j * 4));
+    }
+    // Face axes of A and B: reuse `abs_c` and its transpose instead of
+    // repeating nine axis dot products.
+    for j in 0..3 {
+        let v = a.axes[j];
+        let d = delta.dot(v);
+        let positive = d >= 0.;
+        let rb = (abs_c[j][0] * hb.x + abs_c[j][1] * hb.y) + abs_c[j][2] * hb.z;
+        select!(
+            if positive { v } else { -v },
+            d.abs() - a.radius_on(v, *ha) - rb,
+            Winner::Face(0, 2 * j + usize::from(positive))
+        );
+    }
+    for j in 0..3 {
+        let v = b.axes[j];
+        let d = delta.dot(v);
+        let positive = d >= 0.;
+        let ra = (abs_c[0][j] * ha.x + abs_c[1][j] * ha.y) + abs_c[2][j] * ha.z;
+        select!(
+            if positive { v } else { -v },
+            d.abs() - ra - b.radius_on(v, *hb),
+            Winner::Face(1, 2 * j + usize::from(!positive))
+        );
+    }
+    let gap = |v| delta.dot(v).abs() - a.radius_on(v, *ha) - b.radius_on(v, *hb);
+    for (i, &u) in a.axes.iter().enumerate() {
+        for (j, &v) in b.axes.iter().enumerate() {
+            let axis = u.cross(v);
+            let l = axis.length_squared();
+            if l <= 1e-12 {
+                continue;
             }
+            // The gap is positively homogeneous in the axis.
+            let terms = [
+                delta.dot(axis).abs(),
+                a.radius_on(axis, *ha),
+                b.radius_on(axis, *hb),
+            ];
+            let rounding = 1e-5 * (terms[0] + terms[1] + terms[2]);
+            let gap_scaled = terms[0] - terms[1] - terms[2];
+            let bar = edge_bar(best);
+            if screen.is_some_and(|f| ruled_out(gap_scaled, rounding, l, bar, f)) {
+                continue;
+            }
+            let axis = axis / exact_game_math::sqrt(l);
+            let axis = if axis.dot(delta) >= 0. { axis } else { -axis };
+            select!(axis, edge_score(gap(axis)), Winner::Edge(i * 4, j * 4));
         }
-        if let Winner::Edge(i, j) = winner {
+    }
+    match winner {
+        Winner::Face(0, i) => clip::box_faces(a, *ha, i, b, *hb, n, s),
+        Winner::Face(_, i) => clip::box_faces(b, *hb, i, a, *ha, -n, s).flip(),
+        Winner::Edge(i, j) => {
             let edge = |g: &Geometry, start: usize, v: V| {
                 (start..start + 4)
                     .rev()
@@ -344,36 +363,59 @@ fn sat_preferring(
                     })
                     .unwrap()
             };
-            winner = Winner::Edge(edge(a, i, n), edge(b, j, -n));
+            let (ei, ej) = (edge(a, i, n), edge(b, j, -n));
+            let segment =
+                |g: &Geometry, k: usize| [g.point(g.edges()[k][0]), g.point(g.edges()[k][1])];
+            let (p, q) = rounded::segments(segment(a, ei), segment(b, ej));
+            Patch::single(n, p, q, [0x40000000 | ei as u32, 0x40000000 | ej as u32])
         }
-    } else {
-        for (side, g, other, sign) in [(0, a, b, 1.), (1, b, a, -1.)] {
-            for i in 0..g.face_count() {
-                let v = g.normal(i);
-                select(
-                    v * sign,
-                    (other.point(other.support(-v)) - g.point(g.face(i)[0])).dot(v),
-                    Winner::Face(side, i),
-                );
+    }
+}
+
+#[inline(never)]
+fn sat_general(a: &Geometry, b: &Geometry, s: &mut GeoScratch, preference: f32) -> Patch {
+    let tol = preference * (a.extent() + b.extent());
+    #[cfg(not(test))]
+    let separating = |gap: f32| gap > 0.;
+    #[cfg(test)]
+    let separating = |gap: f32| gap > 0. && !s.handicap_separating;
+    let edge_score = |gap: f32| if separating(gap) { gap } else { gap - tol };
+    let mut n = V::X;
+    let mut best = f32::NEG_INFINITY;
+    let mut winner = Winner::Face(0, 0);
+    let mut select = |v: V, gap: f32, id: Winner| {
+        if gap > best {
+            best = gap;
+            n = v;
+            winner = id;
+        }
+    };
+    for (side, g, other, sign) in [(0, a, b, 1.), (1, b, a, -1.)] {
+        for i in 0..g.face_count() {
+            let v = g.normal(i);
+            select(
+                v * sign,
+                (other.point(other.support(-v)) - g.point(g.face(i)[0])).dot(v),
+                Winner::Face(side, i),
+            );
+        }
+    }
+    for (i, &ae) in a.edges().iter().enumerate() {
+        for (j, &be) in b.edges().iter().enumerate() {
+            let dir =
+                |g: &Geometry, e: [u32; 4]| (g.point(e[1]) - g.point(e[0])).normalize_or_zero();
+            let axis = dir(a, ae).cross(dir(b, be));
+            if axis.length_squared() <= 1e-12 {
+                continue;
             }
-        }
-        for (i, &ae) in a.edges().iter().enumerate() {
-            for (j, &be) in b.edges().iter().enumerate() {
-                let dir =
-                    |g: &Geometry, e: [u32; 4]| (g.point(e[1]) - g.point(e[0])).normalize_or_zero();
-                let axis = dir(a, ae).cross(dir(b, be));
-                if axis.length_squared() <= 1e-12 {
-                    continue;
-                }
-                let axis = axis.normalize_or_zero();
-                for v in [axis, -axis] {
-                    if a.admits(ae, v) && b.admits(be, -v) {
-                        select(
-                            v,
-                            edge_score((b.point(be[0]) - a.point(ae[0])).dot(v)),
-                            Winner::Edge(i, j),
-                        );
-                    }
+            let axis = axis.normalize_or_zero();
+            for v in [axis, -axis] {
+                if a.admits(ae, v) && b.admits(be, -v) {
+                    select(
+                        v,
+                        edge_score((b.point(be[0]) - a.point(ae[0])).dot(v)),
+                        Winner::Edge(i, j),
+                    );
                 }
             }
         }
