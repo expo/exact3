@@ -14,15 +14,21 @@ pub(super) const UPLOAD_RUN: usize = 2 << 20;
 pub(super) struct Recording<'a> {
     pub access: Accesses<'a>,
     pictures: &'a BTreeMap<u32, present::Picture>,
+    rotate_kit: Option<&'a resources::rotate::RotateKit>,
     pub transfers: Transfers,
 }
 
 impl<'a> Recording<'a> {
-    pub fn new(hazards: &'a Hazards, pictures: &'a BTreeMap<u32, present::Picture>) -> Self {
+    pub fn new(
+        hazards: &'a Hazards,
+        pictures: &'a BTreeMap<u32, present::Picture>,
+        rotate_kit: Option<&'a resources::rotate::RotateKit>,
+    ) -> Self {
         Self {
             access: Accesses::new(hazards),
             transfers: Transfers::default(),
             pictures,
+            rotate_kit,
         }
     }
 
@@ -216,41 +222,118 @@ impl<'a> Recording<'a> {
                         let range = src.range(0, 1, 0, 1);
                         self.access
                             .define(encoder, count, texture.index, src, range);
-                        self.access.image(
-                            texture.index,
-                            src,
-                            range,
-                            Layout::TRANSFER_SRC_OPTIMAL,
-                            TRANSFER_READ,
-                            false,
-                        );
-                        self.access.swap_image(
-                            surface.0,
-                            picture,
-                            Layout::TRANSFER_DST_OPTIMAL,
-                            TRANSFER_WRITE,
-                            true,
-                        );
-                        self.access.flush(encoder, count);
-                        let layers = vk::ImageSubresourceLayers::default()
-                            .aspect_mask(vk::ImageAspectFlags::COLOR)
-                            .layer_count(1);
-                        if src.desc.format != picture.format {
-                            encoder.blit_window(
-                                src.raw.raw(),
-                                picture.image,
-                                layers,
-                                src.desc.size,
+                        if picture.rotation.is_rotated() {
+                            let kit = self.rotate_kit.expect("rotate kit prepared");
+                            let set = src.rotate_set(&encoder.cx, kit, count).map_err(fail)?;
+                            self.access.image(
+                                texture.index,
+                                src,
+                                range,
+                                Layout::SHADER_READ_ONLY_OPTIMAL,
+                                Scope(Stage::FRAGMENT_SHADER, Access::SHADER_SAMPLED_READ),
+                                false,
                             );
+                            self.access.swap_image(
+                                surface.0,
+                                picture,
+                                Layout::COLOR_ATTACHMENT_OPTIMAL,
+                                Scope(
+                                    Stage::COLOR_ATTACHMENT_OUTPUT,
+                                    Access::COLOR_ATTACHMENT_WRITE,
+                                ),
+                                true,
+                            );
+                            self.access.flush(encoder, count);
+                            let area = vk::Rect2D {
+                                offset: vk::Offset2D { x: 0, y: 0 },
+                                extent: vk::Extent2D {
+                                    width: picture.chain_extent.width,
+                                    height: picture.chain_extent.height,
+                                },
+                            };
+                            let (pipeline, pipeline_layout, legacy_pass) =
+                                kit.format(picture.format);
+                            if let Some(pass) = legacy_pass {
+                                encoder.start_legacy_pass(
+                                    &vk::RenderPassBeginInfo::default()
+                                        .render_pass(pass)
+                                        .framebuffer(picture.framebuffer)
+                                        .render_area(area),
+                                );
+                            } else {
+                                let attachment = vk::RenderingAttachmentInfo::default()
+                                    .image_view(picture.view)
+                                    .image_layout(Layout::COLOR_ATTACHMENT_OPTIMAL)
+                                    .load_op(vk::AttachmentLoadOp::DONT_CARE)
+                                    .store_op(vk::AttachmentStoreOp::STORE);
+                                encoder.start_pass(
+                                    &vk::RenderingInfo::default()
+                                        .render_area(area)
+                                        .layer_count(1)
+                                        .color_attachments(std::slice::from_ref(&attachment)),
+                                );
+                            }
+                            count.passes(1);
+                            encoder.bind_pipeline(pipeline);
+                            encoder.bind_set(pipeline_layout, 0, set);
+                            encoder.viewport(vk::Viewport {
+                                x: 0.,
+                                y: 0.,
+                                width: picture.chain_extent.width as f32,
+                                height: picture.chain_extent.height as f32,
+                                min_depth: 0.,
+                                max_depth: 1.,
+                            });
+                            encoder.scissor(area);
+                            encoder.push_fragment_constants(
+                                pipeline_layout,
+                                &picture.rotation.push_bytes(),
+                            );
+                            encoder.draw(
+                                &exact_gpu_device::Span { start: 0, end: 3 },
+                                &exact_gpu_device::Span { start: 0, end: 1 },
+                            );
+                            count.draws(1);
+                            count.draw_vertices(3);
+                            count.draw_instances(1);
+                            encoder.end_pass();
                         } else {
-                            encoder.copy_image(
-                                src.raw.raw(),
-                                picture.image,
-                                vk::ImageCopy::default()
-                                    .src_subresource(layers)
-                                    .dst_subresource(layers)
-                                    .extent(extent(src.desc.size)),
+                            self.access.image(
+                                texture.index,
+                                src,
+                                range,
+                                Layout::TRANSFER_SRC_OPTIMAL,
+                                TRANSFER_READ,
+                                false,
                             );
+                            self.access.swap_image(
+                                surface.0,
+                                picture,
+                                Layout::TRANSFER_DST_OPTIMAL,
+                                TRANSFER_WRITE,
+                                true,
+                            );
+                            self.access.flush(encoder, count);
+                            let layers = vk::ImageSubresourceLayers::default()
+                                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                                .layer_count(1);
+                            if src.desc.format != picture.format {
+                                encoder.blit_window(
+                                    src.raw.raw(),
+                                    picture.image,
+                                    layers,
+                                    src.desc.size,
+                                );
+                            } else {
+                                encoder.copy_image(
+                                    src.raw.raw(),
+                                    picture.image,
+                                    vk::ImageCopy::default()
+                                        .src_subresource(layers)
+                                        .dst_subresource(layers)
+                                        .extent(extent(src.desc.size)),
+                                );
+                            }
                         }
                     }
                 }

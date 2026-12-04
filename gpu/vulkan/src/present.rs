@@ -127,6 +127,8 @@ struct Slot {
 }
 
 struct Image {
+    framebuffer: Option<ffi::Owned<vk::Framebuffer>>,
+    view: Option<ffi::Owned<vk::ImageView>>,
     raw: vk::Image,
     finished: ffi::Owned<vk::Semaphore>,
     fence: Option<ffi::Owned<vk::Fence>>,
@@ -134,14 +136,18 @@ struct Image {
 }
 
 struct Swapchain {
-    chain: ffi::Chain,
-    images: Vec<Image>,
     slots: Vec<Slot>,
+    images: Vec<Image>,
+    timings: crate::timings::TimingQueue,
+    next_present_id: u32,
     /// An acquisition survives an aborted recording; the next recording can consume it.
     pending: Option<(usize, u32)>,
     last: u64,
     readable: bool,
     format: Format,
+    rotation: crate::rotation::Rotation,
+    chain_extent: Size,
+    chain: ffi::Chain,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -155,9 +161,13 @@ pub(super) struct Surface {
     chain: Option<Swapchain>,
     retired: Option<Swapchain>,
     pub native: Rc<ffi::NativeSurface>,
+    #[cfg(target_os = "android")]
+    android_window: Option<Rc<ffi::android_clock::android::AndroidWindow>>,
+    pacing: Option<(u32, Box<dyn FnMut()>)>,
     pub size: Size,
     pub format: Format,
     pub(crate) convert: bool,
+    pub visible: bool,
     status: SurfaceStatus,
     read: Option<ReadbackId>,
 }
@@ -165,11 +175,15 @@ pub(super) struct Surface {
 #[derive(Clone, Copy)]
 pub(super) struct Picture {
     pub image: vk::Image,
+    pub view: vk::ImageView,
+    pub framebuffer: vk::Framebuffer,
     pub index: u32,
     pub wait: vk::Semaphore,
     pub signal: vk::Semaphore,
     pub command: u32,
     pub format: Format,
+    pub rotation: crate::rotation::Rotation,
+    pub chain_extent: Size,
     pub readback: Option<(ReadbackId, Size, Format)>,
 }
 
@@ -177,6 +191,8 @@ pub(super) struct Picture {
 pub(super) struct Presentation {
     pub pictures: BTreeMap<u32, Picture>,
     order: Vec<u32>,
+    pub picture_surface: Option<u32>,
+    pub presented: BTreeMap<u32, u32>,
     pub skipped: Vec<u32>,
     faults: Vec<(u32, String)>,
     loss: Option<R>,
@@ -210,12 +226,56 @@ impl Swapchain {
         surface: &Rc<ffi::NativeSurface>,
         config: &ffi::Configuration,
         old: Option<&ffi::Chain>,
+        rotate_kit: &mut Option<resources::rotate::RotateKit>,
+        counters: &mut Counters,
     ) -> Result<Self, ffi::Error> {
+        let rotation = config.rotation();
+        let format = config.format();
+        let chain_extent = config.chain_size();
+        let legacy_pass = if rotation.is_rotated() {
+            let kit = resources::rotate::RotateKit::ensure(rotate_kit, cx, format, counters)?;
+            kit.pass(format)
+        } else {
+            None
+        };
         let (chain, handles) = surface.chain(cx, config, old)?;
         let parts = (|| {
             let mut images = Vec::new();
             for raw in handles {
+                let view = if rotation.is_rotated() {
+                    let info = vk::ImageViewCreateInfo::default()
+                        .view_type(vk::ImageViewType::TYPE_2D)
+                        .image(raw)
+                        .format(convert::format(format))
+                        .subresource_range(
+                            vk::ImageSubresourceRange::default()
+                                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                                .level_count(1)
+                                .layer_count(1),
+                        );
+                    let view = cx.view(&info)?;
+                    counters.views(1);
+                    Some(view)
+                } else {
+                    None
+                };
+                let framebuffer = if let (Some(pass), Some(view)) = (legacy_pass, &view) {
+                    let fb = cx.framebuffer(
+                        &vk::FramebufferCreateInfo::default()
+                            .render_pass(pass)
+                            .attachments(std::slice::from_ref(&view.raw))
+                            .width(chain_extent.width)
+                            .height(chain_extent.height)
+                            .layers(1),
+                    )?;
+                    counters.framebuffers(1);
+                    Some(fb)
+                } else {
+                    None
+                };
                 images.push(Image {
+                    framebuffer,
+                    view,
                     raw,
                     finished: cx.binary()?,
                     fence: cx.present_fences().then(|| cx.fence()).transpose()?,
@@ -235,19 +295,29 @@ impl Swapchain {
         })();
         match parts {
             Ok((images, slots)) => Ok(Self {
-                chain,
                 slots,
                 images,
+                timings: crate::timings::TimingQueue::default(),
+                next_present_id: 0,
                 pending: None,
                 last: 0,
                 readable: config.readable(),
-                format: config.format(),
+                format,
+                rotation,
+                chain_extent,
+                chain,
             }),
             Err(e) => {
                 chain.destroy(Release::Evidence);
                 Err(e)
             }
         }
+    }
+
+    fn destroy(mut self, rule: Release) {
+        self.images.clear();
+        self.slots.clear();
+        self.chain.destroy(rule);
     }
 
     fn acquire(
@@ -307,7 +377,11 @@ impl Surface {
     fn unbuilt(native: Rc<ffi::NativeSurface>, size: Size, format: Format) -> Self {
         Self {
             native,
+            #[cfg(target_os = "android")]
+            android_window: None,
+            pacing: None,
             convert: false,
+            visible: true,
             size,
             format,
             chain: None,
@@ -317,20 +391,66 @@ impl Surface {
         }
     }
 
-    fn build(&mut self, cx: &Rc<ffi::Context>) -> Result<(), ffi::Error> {
+    #[cfg(target_os = "android")]
+    pub(crate) fn set_android_window(
+        &mut self,
+        window: ffi::android_clock::android::AndroidWindow,
+    ) {
+        self.android_window = Some(Rc::new(window));
+    }
+
+    pub(crate) fn is_paced(&self) -> bool {
+        self.pacing.is_some()
+    }
+
+    pub(crate) fn set_pacing(&mut self, source: u32, stop: Box<dyn FnMut()>) {
+        self.pacing = Some((source, stop));
+    }
+
+    pub(crate) fn stop_pacing(&mut self) {
+        if let Some((_, mut stop)) = self.pacing.take() {
+            stop();
+        }
+    }
+
+    fn build(
+        &mut self,
+        cx: &Rc<ffi::Context>,
+        rotate_kit: &mut Option<resources::rotate::RotateKit>,
+        counters: &mut Counters,
+        retired_timings: &mut Vec<SubmissionId>,
+    ) -> Result<(), ffi::Error> {
         let config = self
             .native
             .configuration(cx, self.size, self.format, self.convert)?;
-        self.replace(cx, self.size, &config)
+        self.replace(
+            cx,
+            self.size,
+            &config,
+            rotate_kit,
+            counters,
+            retired_timings,
+        )
     }
 
-    pub(super) fn recovered(&self, cx: &Rc<ffi::Context>) -> Result<Self, ffi::Error> {
+    pub(super) fn recovered(
+        &self,
+        cx: &Rc<ffi::Context>,
+        rotate_kit: &mut Option<resources::rotate::RotateKit>,
+        counters: &mut Counters,
+    ) -> Result<Self, ffi::Error> {
         let mut next = Self::unbuilt(self.native.clone(), self.size, self.format);
+        #[cfg(target_os = "android")]
+        {
+            next.android_window = self.android_window.clone();
+        }
         next.convert = self.convert;
+        next.visible = self.visible;
+        let mut discarded = Vec::new();
         if self.status == SurfaceStatus::Lost {
             next.status = SurfaceStatus::Lost;
         } else {
-            match next.build(cx) {
+            match next.build(cx, rotate_kit, counters, &mut discarded) {
                 // A surface whose extent or transform has no chain yet stays attached
                 // without one, and recovery does not wait for the host to change either.
                 Ok(()) | Err(ffi::Error::Extent(_) | ffi::Error::Transform(_)) => (),
@@ -348,18 +468,29 @@ impl Surface {
         cx: &Rc<ffi::Context>,
         size: Size,
         config: &ffi::Configuration,
+        rotate_kit: &mut Option<resources::rotate::RotateKit>,
+        counters: &mut Counters,
+        retired_timings: &mut Vec<SubmissionId>,
     ) -> Result<(), ffi::Error> {
         self.status = SurfaceStatus::Rebuild;
         self.size = size;
         let old = self.chain.take();
-        let next = Swapchain::new(cx, &self.native, config, old.as_ref().map(|c| &c.chain));
+        let next = Swapchain::new(
+            cx,
+            &self.native,
+            config,
+            old.as_ref().map(|c| &c.chain),
+            rotate_kit,
+            counters,
+        );
         // Passing oldSwapchain retires it even when creation fails. Never acquire it again.
         debug_assert!(self.retired.is_none());
-        if let Some(chain) = old {
+        if let Some(mut chain) = old {
+            retired_timings.extend(chain.timings.retire_all());
             if chain.touched() {
                 self.retired = Some(chain);
             } else {
-                chain.chain.destroy(Release::Evidence);
+                chain.destroy(Release::Evidence);
             }
         }
         self.chain = Some(next?);
@@ -378,10 +509,22 @@ impl Surface {
         Ok(())
     }
 
-    pub fn release(&mut self, rule: Release) {
-        for chain in self.retired.take().into_iter().chain(self.chain.take()) {
-            chain.chain.destroy(rule);
+    pub fn retire_timings(&mut self) -> Vec<SubmissionId> {
+        let mut out = Vec::new();
+        for chain in self.retired.iter_mut().chain(&mut self.chain) {
+            out.extend(chain.timings.retire_all());
         }
+        out
+    }
+
+    pub fn release(&mut self, rule: Release) -> Vec<SubmissionId> {
+        self.stop_pacing();
+        let mut retired = Vec::new();
+        for mut chain in self.retired.take().into_iter().chain(self.chain.take()) {
+            retired.extend(chain.timings.retire_all());
+            chain.destroy(rule);
+        }
+        retired
     }
 }
 
@@ -473,7 +616,13 @@ impl VulkanDevice {
         let built = native.and_then(|native| {
             let mut surface = Surface::unbuilt(native, size, format);
             surface.convert = attachment != Attachment::ExactFormat;
-            match surface.build(&self.cx) {
+            let mut retired_timings = Vec::new();
+            match surface.build(
+                &self.cx,
+                &mut self.rotate_kit,
+                &mut self.counters,
+                &mut retired_timings,
+            ) {
                 Ok(()) => Ok(surface),
                 Err(ffi::Error::Extent(_) | ffi::Error::Transform(_)) if renewal => Ok(surface),
                 Err(e) => Err(e),
@@ -514,24 +663,43 @@ impl VulkanDevice {
     }
 
     fn rebuild_surface(&mut self, id: SurfaceId, size: Size) -> Result<(), ffi::Error> {
-        let s = self
-            .surfaces
-            .get_mut(&id.0)
-            .ok_or_else(|| "unknown Vulkan surface; fix: attach it first".to_string())?;
-        if s.status == SurfaceStatus::Lost {
-            return Err(R::ERROR_SURFACE_LOST_KHR.into());
-        }
-        let config = s
-            .native
-            .configuration(&self.cx, size, s.format, s.convert)?;
-        if let Some(retired) = &mut s.retired {
-            let until = Instant::now() + BOUND;
-            self.cx.idle_until(until)?;
-            retired.finish(&self.cx, until)?;
-            s.retired.take().unwrap().chain.destroy(Release::Closure);
-        }
-        self.hazards.remove_surface(id.0);
-        s.replace(&self.cx, size, &config)
+        let mut retired_timings = Vec::new();
+        let result = {
+            let Self {
+                cx,
+                surfaces,
+                hazards,
+                rotate_kit,
+                counters,
+                ..
+            } = self;
+            let s = surfaces
+                .get_mut(&id.0)
+                .ok_or_else(|| "unknown Vulkan surface; fix: attach it first".to_string())?;
+            if s.status == SurfaceStatus::Lost {
+                return Err(R::ERROR_SURFACE_LOST_KHR.into());
+            }
+            let config = s.native.configuration(cx, size, s.format, s.convert)?;
+            if let Some(retired) = &mut s.retired {
+                let until = Instant::now() + BOUND;
+                cx.idle_until(until)?;
+                retired.finish(cx, until)?;
+                let mut old = s.retired.take().unwrap();
+                retired_timings.extend(old.timings.retire_all());
+                old.destroy(Release::Closure);
+            }
+            hazards.remove_surface(id.0);
+            s.replace(
+                cx,
+                size,
+                &config,
+                rotate_kit,
+                counters,
+                &mut retired_timings,
+            )
+        };
+        self.emit_retired_timings(retired_timings);
+        result
     }
 
     pub fn resize_surface(&mut self, id: SurfaceId, size: Size) -> Result<(), String> {
@@ -622,10 +790,11 @@ impl VulkanDevice {
                 return Err(self.surface_error(Call::Detach, e.into()));
             }
         }
-        s.release(Release::Closure);
+        let retired = s.release(Release::Closure);
         self.surfaces.remove(&id.0);
         self.hazards.remove_surface(id.0);
         self.table.detach(id);
+        self.emit_retired_timings(retired);
         Ok(())
     }
 
@@ -674,14 +843,21 @@ impl VulkanDevice {
         });
         Ok(Picture {
             image: image.raw,
+            view: image.view.as_ref().map_or(vk::ImageView::null(), |v| v.raw),
+            framebuffer: image
+                .framebuffer
+                .as_ref()
+                .map_or(vk::Framebuffer::null(), |f| f.raw),
             index,
             wait: chain.slots[slot].semaphore.raw,
             signal: image.finished.raw,
             command,
             format: chain.format,
+            rotation: chain.rotation,
+            chain_extent: chain.chain_extent,
             readback: read
                 .filter(|_| chain.readable)
-                .map(|id| (id, s.size, chain.format)),
+                .map(|id| (id, chain.chain_extent, chain.format)),
         })
     }
 
@@ -695,6 +871,9 @@ impl VulkanDevice {
         command: u32,
     ) -> Result<Option<Picture>, (&'static str, ffi::Error)> {
         use ffi::Error;
+        if !self.surfaces[&id].visible {
+            return Ok(None);
+        }
         let result = self.picture(id, command);
         let s = self.surfaces.get_mut(&id).unwrap();
         s.status = match &result {
@@ -713,7 +892,13 @@ impl VulkanDevice {
     }
 
     pub(super) fn acquire_surfaces(&mut self, frame: &Frame) -> Result<Presentation, Refusal> {
-        let mut batch = Presentation::default();
+        let mut batch = Presentation {
+            picture_surface: match frame.picture() {
+                Some(PresentTarget::Surface { surface, .. }) => Some(surface.0),
+                _ => None,
+            },
+            ..Default::default()
+        };
         let mut tried = std::collections::BTreeSet::new();
         for (i, c) in frame.commands.iter().enumerate() {
             let Command::Present {
@@ -772,7 +957,13 @@ impl VulkanDevice {
             }
             let image = &mut chain.images[picture.index as usize];
             let fence = image.fence.as_ref().map(|f| f.raw);
-            let result = chain.chain.present(picture.index, picture.signal, fence);
+            let track_timing =
+                batch.picture_surface == Some(id) && self.cx.reports_display_timing();
+            let present_id = track_timing
+                .then(|| crate::timings::TimingQueue::next_present_id(&mut chain.next_present_id));
+            let result = chain
+                .chain
+                .present(picture.index, picture.signal, fence, present_id);
             #[cfg(all(test, feature = "surface-tests"))]
             self.cx
                 .received(ffi::Point::Present, &result, result == Ok(true));
@@ -789,6 +980,9 @@ impl VulkanDevice {
             }
             match result {
                 Ok(suboptimal) => {
+                    if let Some(pid) = present_id {
+                        batch.presented.insert(id, pid);
+                    }
                     if suboptimal {
                         s.status = SurfaceStatus::Rebuild;
                     }
@@ -854,6 +1048,194 @@ impl VulkanDevice {
         } else {
             self.publish_faults(self.completed);
         }
+    }
+
+    pub(super) fn record_present_timing(
+        &mut self,
+        surface: u32,
+        present_id: u32,
+        submission: SubmissionId,
+    ) {
+        let now = self.cx.clock_ns();
+        let evicted = self
+            .surfaces
+            .get_mut(&surface)
+            .and_then(|s| s.chain.as_mut())
+            .and_then(|c| c.timings.push(present_id, submission, now));
+        if let Some(old_id) = evicted {
+            self.reply(
+                old_id,
+                ReplyBody::Presentation(exact_gpu_device::Presentation::NotReported),
+            );
+        }
+    }
+
+    pub(super) fn emit_retired_timings(&mut self, submissions: Vec<SubmissionId>) {
+        for sub in submissions {
+            self.reply(
+                sub,
+                ReplyBody::Presentation(exact_gpu_device::Presentation::NotReported),
+            );
+        }
+    }
+
+    pub(super) fn retire_all_timings(&mut self) {
+        let mut retired = Vec::new();
+        for s in self.surfaces.values_mut() {
+            retired.extend(s.retire_timings());
+        }
+        self.emit_retired_timings(retired);
+    }
+
+    pub(super) fn has_pending_timings(&self) -> bool {
+        self.surfaces.values().any(|s| {
+            s.retired
+                .iter()
+                .chain(&s.chain)
+                .any(|c| !c.timings.is_empty())
+        })
+    }
+
+    pub(super) fn timing_expiry(&self, submission: SubmissionId) -> Option<u64> {
+        self.surfaces.values().find_map(|s| {
+            s.retired
+                .iter()
+                .chain(&s.chain)
+                .find_map(|c| c.timings.expiry(submission))
+        })
+    }
+
+    pub(super) fn poll_timings(&mut self) {
+        let now = self.cx.clock_ns();
+        if self.loss.is_some() {
+            self.last_polled_ns = now;
+            return;
+        }
+        let mut outcomes = Vec::new();
+        let mut device_lost = None;
+        let ids: Vec<u32> = self.surfaces.keys().copied().collect();
+        for id in ids {
+            let Some(s) = self.surfaces.get_mut(&id) else {
+                continue;
+            };
+            let mut surface_lost = false;
+            for chain in s.retired.iter_mut().chain(&mut s.chain) {
+                if chain.timings.is_empty() {
+                    continue;
+                }
+                match chain.chain.past_timings() {
+                    Ok(past) => {
+                        outcomes.extend(chain.timings.apply(&past));
+                    }
+                    Err(e @ vk::Result::ERROR_DEVICE_LOST) => {
+                        device_lost = Some(e);
+                        break;
+                    }
+                    Err(vk::Result::ERROR_SURFACE_LOST_KHR) => {
+                        surface_lost = true;
+                        break;
+                    }
+                    Err(_) => {}
+                }
+                outcomes.extend(
+                    chain
+                        .timings
+                        .expire(now)
+                        .into_iter()
+                        .map(|sub| (sub, exact_gpu_device::Presentation::NotReported)),
+                );
+            }
+            if surface_lost {
+                s.status = SurfaceStatus::Lost;
+                outcomes.extend(
+                    s.retire_timings()
+                        .into_iter()
+                        .map(|sub| (sub, exact_gpu_device::Presentation::NotReported)),
+                );
+            }
+            if device_lost.is_some() {
+                break;
+            }
+        }
+        for (sub, outcome) in outcomes {
+            self.reply(sub, ReplyBody::Presentation(outcome));
+        }
+        if let Some(e) = device_lost {
+            self.cx.observe(e);
+            self.lose(ffi::Error::from(e).reason());
+        }
+        self.last_polled_ns = now;
+    }
+
+    pub(crate) fn check_surface_visible(&self, id: SurfaceId) -> Result<(), String> {
+        self.surface_live()?;
+        if !self.offscreen.contains_key(&id.0) && !self.surfaces.contains_key(&id.0) {
+            return Err("unknown Vulkan surface; fix: attach it first".to_string());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_surface_visible(
+        &mut self,
+        id: SurfaceId,
+        visible: bool,
+    ) -> Result<(), String> {
+        self.surface_live()?;
+        if self.offscreen.contains_key(&id.0) {
+            return Ok(());
+        }
+        let s = self
+            .surfaces
+            .get_mut(&id.0)
+            .ok_or_else(|| "unknown Vulkan surface; fix: attach it first".to_string())?;
+        s.visible = visible;
+        Ok(())
+    }
+
+    pub(crate) fn set_surface_frame_rate(
+        &mut self,
+        id: SurfaceId,
+        #[cfg_attr(not(target_os = "android"), allow(unused_variables))] hz: std::num::NonZeroU32,
+    ) -> Result<(), String> {
+        self.surface_live()?;
+        if self.offscreen.contains_key(&id.0) {
+            return Ok(());
+        }
+        let _s = self
+            .surfaces
+            .get(&id.0)
+            .ok_or_else(|| "unknown Vulkan surface; fix: attach it first".to_string())?;
+        #[cfg(target_os = "android")]
+        if let Some(window) = &_s.android_window {
+            window.set_frame_rate(hz)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn follows_source(&self, source: u32) -> bool {
+        self.surfaces
+            .values()
+            .any(|s| s.pacing.as_ref().is_some_and(|(id, _)| *id == source))
+    }
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+impl Surface {
+    pub(super) fn awaiting_timings(&self) -> usize {
+        self.chain.as_ref().map_or(0, |c| c.timings.len())
+    }
+
+    pub(super) fn chain_rotation(&self) -> Option<crate::rotation::Rotation> {
+        self.chain.as_ref().map(|c| c.rotation)
+    }
+
+    pub(super) fn chain_extent(&self) -> Option<Size> {
+        self.chain.as_ref().map(|c| c.chain_extent)
+    }
+
+    pub(super) fn needs_rebuild(&self) -> bool {
+        self.status == SurfaceStatus::Rebuild
     }
 }
 

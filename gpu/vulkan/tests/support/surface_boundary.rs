@@ -170,6 +170,8 @@ pub(crate) struct Made {
     pub mode: vk::PresentModeKHR,
     /// The pre-transform the executor declared, whatever the stand-in driver was then given.
     pub pre_transform: vk::SurfaceTransformFlagsKHR,
+    /// The swapchain extent created in natural orientation.
+    pub extent: vk::Extent2D,
 }
 
 #[derive(Default)]
@@ -261,6 +263,12 @@ pub(crate) struct Boundary {
     pub timeouts: Vec<u64>,
     /// Each chain made, in order.
     pub made: Vec<Made>,
+    /// When set, `caps.supported_transforms` keeps identity only, refusing the current turn.
+    pub unsupported_turn: bool,
+    /// Scripted `VK_GOOGLE_display_timing` presence, submitted ids, and past timings per chain.
+    pub display_timing: Option<bool>,
+    pub submitted_timings: Vec<(vk::SwapchainKHR, u32)>,
+    pub past_timings: std::collections::BTreeMap<vk::SwapchainKHR, Vec<crate::timings::PastTiming>>,
 }
 
 /// One buffer kept by the window's consumer and one more for FIFO: the Android 14
@@ -283,12 +291,14 @@ impl Boundary {
             turned: self.turned,
             hides_turn: self.hides_turn,
             no_identity: self.no_identity,
+            unsupported_turn: self.unsupported_turn,
             mode_query: self.mode_query,
             current_extent: self.current_extent.filter(|_| android),
             spare_buffer: self.spare_buffer,
             min_images: self.min_images,
             surplus_images: self.surplus_images,
             starved: self.starved,
+            display_timing: self.display_timing,
             ..Default::default()
         }
     }
@@ -338,7 +348,9 @@ impl Boundary {
             // A current transform is one the surface supports, beside the driver's own
             // unless the test takes those away.
             caps.current_transform = turn;
-            if self.no_identity {
+            if self.unsupported_turn {
+                caps.supported_transforms = vk::SurfaceTransformFlagsKHR::IDENTITY;
+            } else if self.no_identity {
                 caps.supported_transforms = turn;
             } else {
                 caps.supported_transforms |= turn;

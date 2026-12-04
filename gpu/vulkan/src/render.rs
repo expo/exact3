@@ -1,6 +1,5 @@
 use crate::{convert as cv, ffi, hazards::*, resources::Resources, slots::Slots, *};
 use ash::vk;
-use std::collections::BTreeSet;
 
 /// Encodes the pass whose commands begin `rest`, and returns how many precede its end.
 pub(super) fn pass(

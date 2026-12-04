@@ -42,6 +42,7 @@ pub(super) type FxSet<K> = std::collections::HashSet<K, BuildHasherDefault<FxHas
 #[cfg(all(test, feature = "corpus"))]
 #[path = "../tests/support/probe_pipeline.rs"]
 pub(crate) mod probe;
+pub(crate) mod rotate;
 mod warm;
 pub(super) use warm::Launch;
 #[cfg(all(test, feature = "corpus"))]
@@ -92,6 +93,7 @@ pub(super) struct Shader {
 }
 
 pub(super) struct Texture {
+    rotate: std::cell::RefCell<Option<rotate::Sampled>>,
     pub raw: ffi::Image,
     pub desc: TextureDesc,
     pub levels: u32,
@@ -133,6 +135,7 @@ impl Texture {
             .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
         Ok(Self {
+            rotate: Default::default(),
             raw: cx.image(&info)?,
             desc: desc.clone(),
             levels,

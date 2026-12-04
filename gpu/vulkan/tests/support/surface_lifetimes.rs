@@ -432,7 +432,7 @@ fn named_bindings(retain: bool) {
     committed(&d.poll(), 1);
     let r = Resources {
         live: &d.objects,
-        staged: &Objects::new(),
+        staged: &Objects::default(),
     };
     let buffer = Rc::downgrade(r.buffer(h));
     let sampler = Rc::downgrade(r.sampler(h));

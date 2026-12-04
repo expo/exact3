@@ -6,6 +6,18 @@ use ash::vk::Handle as NativeHandle;
 use std::cell::{Cell, RefCell};
 use vk::Result as R;
 
+#[cfg(target_os = "android")]
+pub mod android_clock {
+    pub mod android {
+        pub struct AndroidWindow;
+        impl AndroidWindow {
+            pub fn set_frame_rate(&self, _: std::num::NonZeroU32) -> Result<(), String> {
+                Ok(())
+            }
+        }
+    }
+}
+
 pub struct Owned<T: NativeHandle + Copy> {
     pub raw: T,
     cx: Rc<Context>,
@@ -48,6 +60,10 @@ pub struct Ledger {
     retired: std::collections::BTreeSet<u64>,
     pub armed: Option<(Point, R)>,
     pub returned: Option<(Point, R)>,
+    pub clock_ns: u64,
+    pub display_timing: bool,
+    pub past_timings: BTreeMap<u64, Vec<crate::timings::PastTiming>>,
+    pub submitted_timings: Vec<(u64, u32)>,
 }
 
 impl Ledger {
@@ -136,17 +152,36 @@ impl Context {
             extent: Cell::new(None),
             turned: Cell::new(None),
             hidden: Cell::new(false),
+            unsupported_turn: Cell::new(false),
         }))
     }
-    pub fn binary(self: &Rc<Self>) -> Result<Owned<vk::Semaphore>, R> {
+    pub fn binary(self: &Rc<Self>) -> Result<Owned<vk::Semaphore>, Error> {
         self.call(Point::Binary)?;
         Ok(Owned {
             raw: self.handle(),
             cx: self.clone(),
         })
     }
-    pub fn fence(self: &Rc<Self>) -> Result<Owned<vk::Fence>, R> {
+    pub fn fence(self: &Rc<Self>) -> Result<Owned<vk::Fence>, Error> {
         self.call(Point::Fence)?;
+        Ok(Owned {
+            raw: self.handle(),
+            cx: self.clone(),
+        })
+    }
+    pub fn view(
+        self: &Rc<Self>,
+        _: &vk::ImageViewCreateInfo<'_>,
+    ) -> Result<Owned<vk::ImageView>, Error> {
+        Ok(Owned {
+            raw: self.handle(),
+            cx: self.clone(),
+        })
+    }
+    pub fn framebuffer(
+        self: &Rc<Self>,
+        _: &vk::FramebufferCreateInfo<'_>,
+    ) -> Result<Owned<vk::Framebuffer>, Error> {
         Ok(Owned {
             raw: self.handle(),
             cx: self.clone(),
@@ -154,6 +189,12 @@ impl Context {
     }
     pub fn present_fences(&self) -> bool {
         true
+    }
+    pub fn reports_display_timing(&self) -> bool {
+        self.ledger.borrow().display_timing
+    }
+    pub fn clock_ns(&self) -> u64 {
+        self.ledger.borrow().clock_ns
     }
     pub fn observe(&self, e: R) {
         if e == R::ERROR_DEVICE_LOST {
@@ -210,14 +251,26 @@ pub struct NativeSurface {
     pub turned: Cell<Option<vk::SurfaceTransformFlagsKHR>>,
     /// A seeded defect: the capability query goes on reporting the identity.
     pub hidden: Cell<bool>,
+    /// Simulates a transform omitted from `supportedTransforms`.
+    pub unsupported_turn: Cell<bool>,
 }
-pub struct Configuration;
+pub struct Configuration {
+    rotation: crate::rotation::Rotation,
+    chain_size: Size,
+    pre_transform: vk::SurfaceTransformFlagsKHR,
+}
 impl Configuration {
     pub fn format(&self) -> Format {
         Format::Bgra8Unorm
     }
     pub fn readable(&self) -> bool {
         false
+    }
+    pub fn rotation(&self) -> crate::rotation::Rotation {
+        self.rotation
+    }
+    pub fn chain_size(&self) -> Size {
+        self.chain_size
     }
 }
 impl NativeSurface {
@@ -239,14 +292,27 @@ impl NativeSurface {
         _: Format,
         _: bool,
     ) -> Result<Configuration, Error> {
+        use vk::SurfaceTransformFlagsKHR as T;
         if self.lost.get() {
             return Err(R::ERROR_SURFACE_LOST_KHR.into());
         }
-        // The window is an Android one: turned, it has no chain, whatever its extent
-        // (LLP 1187.001 B3).
-        if let Some(turn) = self.turned.get().filter(|_| !self.hidden.get()) {
-            return Err(Error::Transform(turn));
-        }
+        let pre_transform = match self.turned.get().filter(|_| !self.hidden.get()) {
+            Some(turn) => {
+                if !self.unsupported_turn.get()
+                    && matches!(
+                        turn,
+                        T::IDENTITY | T::INHERIT | T::ROTATE_90 | T::ROTATE_180 | T::ROTATE_270
+                    )
+                {
+                    turn
+                } else {
+                    return Err(Error::Transform(turn));
+                }
+            }
+            None => T::IDENTITY,
+        };
+        let rotation = crate::rotation::Rotation::from_transform(pre_transform)
+            .ok_or(Error::Transform(pre_transform))?;
         if self.extent.get().is_some_and(|extent| extent != size) {
             return Err(Error::Extent(size));
         }
@@ -258,12 +324,16 @@ impl NativeSurface {
         ] {
             self.call(cx, point)?;
         }
-        Ok(Configuration)
+        Ok(Configuration {
+            rotation,
+            chain_size: rotation.chain_size(size),
+            pre_transform,
+        })
     }
     pub fn chain(
         self: &Rc<Self>,
         cx: &Rc<Context>,
-        _: &Configuration,
+        config: &Configuration,
         old: Option<&Chain>,
     ) -> Result<(Chain, Vec<vk::Image>), R> {
         if let Some(old) = old {
@@ -278,6 +348,7 @@ impl NativeSurface {
                 id,
                 cx: cx.clone(),
                 next_image: Cell::new(0),
+                pre_transform: config.pre_transform,
                 surface: self.clone(),
             },
             vec![cx.handle(), cx.handle(), cx.handle()],
@@ -288,6 +359,7 @@ impl NativeSurface {
 pub struct Chain {
     surface: Rc<NativeSurface>,
     next_image: Cell<u32>,
+    pub pre_transform: vk::SurfaceTransformFlagsKHR,
     id: vk::SwapchainKHR,
     cx: Rc<Context>,
 }
@@ -327,6 +399,7 @@ impl Chain {
         index: u32,
         sem: vk::Semaphore,
         fence: Option<vk::Fence>,
+        present_id: Option<u32>,
     ) -> Result<bool, R> {
         let result = self.surface.call(&self.cx, Point::Present);
         let mut l = self.cx.ledger.borrow_mut();
@@ -375,12 +448,34 @@ impl Chain {
                     .is_none(),
                 "rearmed a fence without reset"
             );
+            if let Some(pid) = present_id
+                && result.is_ok()
+            {
+                let chain = self.id.as_raw();
+                l.submitted_timings.push((chain, pid));
+            }
         }
         match result {
             Err(R::SUBOPTIMAL_KHR) => Ok(true),
-            // A chain made at the identity is suboptimal on a turned window.
-            r => r.map(|()| self.surface.turned.get().is_some()),
+            r => {
+                let current = self
+                    .surface
+                    .turned
+                    .get()
+                    .unwrap_or(vk::SurfaceTransformFlagsKHR::IDENTITY);
+                r.map(|()| self.pre_transform != current)
+            }
         }
+    }
+    pub fn past_timings(&self) -> Result<Vec<crate::timings::PastTiming>, R> {
+        self.surface.call(&self.cx, Point::Completed)?;
+        Ok(self
+            .cx
+            .ledger
+            .borrow_mut()
+            .past_timings
+            .remove(&self.id.as_raw())
+            .unwrap_or_default())
     }
     pub fn destroy(self, rule: present::Release) {
         let mut l = self.cx.ledger.borrow_mut();
@@ -402,6 +497,9 @@ impl Chain {
     pub fn handle(&self) -> vk::SwapchainKHR {
         self.id
     }
+    pub fn raw_id(&self) -> u64 {
+        self.id.as_raw()
+    }
     #[cfg(feature = "surface-tests")]
     pub fn finish_front(&self, _: Instant) -> Result<(), R> {
         Ok(())
@@ -412,13 +510,23 @@ impl Chain {
 fn idle_alone_cannot_release_a_chain_with_a_given_fence() {
     let cx = Context::new(Default::default());
     let surface = cx.headless().unwrap();
-    let (chain, _) = surface.chain(&cx, &Configuration, None).unwrap();
+    let config = Configuration {
+        rotation: crate::rotation::Rotation::Identity,
+        chain_size: Size {
+            width: 3,
+            height: 2,
+        },
+        pre_transform: vk::SurfaceTransformFlagsKHR::IDENTITY,
+    };
+    let (chain, _) = surface.chain(&cx, &config, None).unwrap();
     let mut acquire = cx.binary().unwrap();
     let mut acquired = cx.fence().unwrap();
     let ready = cx.binary().unwrap();
     let finished = cx.fence().unwrap();
     let (image, _) = chain.acquire(&mut acquire, &mut acquired).unwrap();
-    chain.present(image, ready.raw, Some(finished.raw)).unwrap();
+    chain
+        .present(image, ready.raw, Some(finished.raw), None)
+        .unwrap();
     cx.idle_until(Instant::now() + present::BOUND).unwrap();
     let premature = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         chain.destroy(present::Release::Closure)

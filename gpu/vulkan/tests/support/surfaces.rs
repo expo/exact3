@@ -214,6 +214,7 @@ fn validated_surface_frames() {
 
 /// A desktop may advertise BGRA only. Render the game's RGBA texture,
 /// present it to a real BGRA chain, and read both sides of the conversion.
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires a real headless surface and synchronization validation"]
 fn validated_rgba_game_on_a_bgra_window() {

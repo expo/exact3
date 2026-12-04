@@ -1,5 +1,5 @@
 //! Capability selection from the effective Vulkan API, advertised extensions and features.
-use ash::{ext, khr, vk};
+use ash::{ext, google, khr, vk};
 use exact_gpu_device::{Capabilities, Capability};
 use std::ffi::CStr;
 
@@ -44,6 +44,8 @@ pub struct Profile {
     pub sample_count_two: bool,
     /// `fullDrawIndexUint32`: without it an index value above 2^24 - 1 is out of range.
     pub full_draw_index: bool,
+    /// `VK_GOOGLE_display_timing`, enabled when listed by a surfaced device (LLP 1187.001 B5).
+    pub display_timing: bool,
 }
 
 impl Profile {
@@ -99,6 +101,7 @@ impl Profile {
             sample_count_two: (limits.framebuffer_color_sample_counts
                 & limits.framebuffer_depth_sample_counts)
                 .contains(vk::SampleCountFlags::TYPE_2),
+            display_timing: has(google::display_timing::NAME),
         })
     }
 
@@ -142,6 +145,7 @@ impl Profile {
             ),
             (self.maintenance5, khr::maintenance5::NAME),
             (self.robustness2, ext::robustness2::NAME),
+            (self.display_timing, google::display_timing::NAME),
         ] {
             if enabled {
                 names.push(name);

@@ -121,7 +121,15 @@ fn pre_transform(
     let current = caps.current_transform;
     if current == T::IDENTITY || current == T::INHERIT {
         Ok(current)
-    } else if !android && !suboptimal && caps.supported_transforms.contains(T::IDENTITY) {
+    } else if android {
+        if matches!(current, T::ROTATE_90 | T::ROTATE_180 | T::ROTATE_270)
+            && caps.supported_transforms.contains(current)
+        {
+            Ok(current)
+        } else {
+            Err(Error::Transform(current))
+        }
+    } else if !suboptimal && caps.supported_transforms.contains(T::IDENTITY) {
         Ok(T::IDENTITY)
     } else {
         Err(Error::Transform(current))
@@ -329,6 +337,14 @@ impl Context {
         }
         self.wsi().present_fences
     }
+
+    pub fn reports_display_timing(&self) -> bool {
+        #[cfg(all(test, feature = "surface-tests"))]
+        if let Some(enabled) = self.boundary(|b| b.display_timing).flatten() {
+            return enabled;
+        }
+        self.extensions.display_timing.is_some()
+    }
 }
 
 impl crate::VulkanDevice {
@@ -524,6 +540,13 @@ impl NativeSurface {
         // The transform is judged before the extent, so a refused one is named at any size.
         let turned = (caps.current_transform, extent);
         let pre_transform = pre_transform(&caps, android, self.suboptimal.get() == Some(turned))?;
+        let rotation = crate::rotation::Rotation::from_transform(pre_transform)
+            .ok_or(Error::Transform(caps.current_transform))?;
+        let chain_size = rotation.chain_size(size);
+        let chain_extent = vk::Extent2D {
+            width: chain_size.width,
+            height: chain_size.height,
+        };
         let current = caps.current_extent;
         #[cfg(all(test, feature = "surface-tests"))]
         let current = cx
@@ -535,12 +558,12 @@ impl NativeSurface {
         let size_ok = |x, lo, hi| (lo..=hi).contains(&x);
         if (current.width != u32::MAX && current != extent)
             || !size_ok(
-                size.width,
+                chain_extent.width,
                 caps.min_image_extent.width,
                 caps.max_image_extent.width,
             )
             || !size_ok(
-                size.height,
+                chain_extent.height,
                 caps.min_image_extent.height,
                 caps.max_image_extent.height,
             )
@@ -576,15 +599,33 @@ impl NativeSurface {
                     "unsupported surface format {format:?}; fix: attach in an advertised format"
                 )
             })?;
-        let usage = vk::ImageUsageFlags::TRANSFER_DST;
-        if !caps.supported_usage_flags.contains(usage) {
-            return Err(
-                "Vulkan surface cannot take a transfer destination; fix: use another surface"
-                    .to_string()
-                    .into(),
-            );
-        }
-        let usage = usage | (caps.supported_usage_flags & vk::ImageUsageFlags::TRANSFER_SRC);
+        let mut usage = if rotation.is_rotated() {
+            if !caps
+                .supported_usage_flags
+                .contains(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+            {
+                return Err(
+                    "Vulkan surface cannot take a color attachment for rotation; fix: use another surface"
+                        .to_string()
+                        .into(),
+                );
+            }
+            vk::ImageUsageFlags::COLOR_ATTACHMENT
+                | (caps.supported_usage_flags & vk::ImageUsageFlags::TRANSFER_DST)
+        } else {
+            if !caps
+                .supported_usage_flags
+                .contains(vk::ImageUsageFlags::TRANSFER_DST)
+            {
+                return Err(
+                    "Vulkan surface cannot take a transfer destination; fix: use another surface"
+                        .to_string()
+                        .into(),
+                );
+            }
+            vk::ImageUsageFlags::TRANSFER_DST
+        };
+        usage |= caps.supported_usage_flags & vk::ImageUsageFlags::TRANSFER_SRC;
         let alpha = [
             vk::CompositeAlphaFlagsKHR::OPAQUE,
             vk::CompositeAlphaFlagsKHR::INHERIT,
@@ -608,7 +649,7 @@ impl NativeSurface {
                 f.format
             })
             .image_color_space(f.color_space)
-            .image_extent(extent)
+            .image_extent(chain_extent)
             .image_array_layers(1)
             .image_usage(usage)
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
@@ -736,6 +777,7 @@ impl NativeSurface {
                 alpha: configuration.info.composite_alpha,
                 mode: configuration.info.present_mode,
                 pre_transform: configuration.info.pre_transform,
+                extent: configuration.info.image_extent,
             };
             cx.boundary(|b| b.made.push(made));
             Ok(images)
@@ -763,6 +805,17 @@ impl Configuration {
         self.info
             .image_usage
             .contains(vk::ImageUsageFlags::TRANSFER_SRC)
+    }
+
+    pub fn rotation(&self) -> crate::rotation::Rotation {
+        crate::rotation::Rotation::from_transform(self.info.pre_transform).unwrap_or_default()
+    }
+
+    pub fn chain_size(&self) -> Size {
+        Size {
+            width: self.info.image_extent.width,
+            height: self.info.image_extent.height,
+        }
     }
 }
 
@@ -891,6 +944,7 @@ impl Chain {
         index: u32,
         finished: vk::Semaphore,
         fence: Option<vk::Fence>,
+        present_id: Option<u32>,
     ) -> Result<bool> {
         #[cfg(all(test, feature = "surface-tests"))]
         let cx = &self.cx;
@@ -909,7 +963,7 @@ impl Chain {
         let native = if unqueued {
             scripted.map(|_| false)
         } else {
-            self.queue_present(index, finished, given)
+            self.queue_present(index, finished, given, present_id)
         };
         let result = native.and_then(|suboptimal| match scripted {
             Ok(()) => Ok(self.answered(suboptimal)),
@@ -933,6 +987,11 @@ impl Chain {
             {
                 b.events
                     .push(Event::DriverPresent(self.raw, finished, given));
+                if let Some(id) = present_id
+                    && result.is_ok()
+                {
+                    b.submitted_timings.push((self.raw, id));
+                }
             }
             b.native_suboptimal += usize::from(native == Ok(true));
             b.native_out_of_date += usize::from(native == Err(vk::Result::ERROR_OUT_OF_DATE_KHR));
@@ -956,6 +1015,7 @@ impl Chain {
         index: u32,
         finished: vk::Semaphore,
         fence: Option<vk::Fence>,
+        present_id: Option<u32>,
     ) -> Result<bool> {
         let cx = &self.cx;
         let mut info = vk::PresentInfoKHR::default()
@@ -966,9 +1026,43 @@ impl Chain {
         if fence.is_some() {
             info = info.push_next(&mut fenced);
         }
+        let timing_entry = vk::PresentTimeGOOGLE {
+            present_id: present_id.unwrap_or(0),
+            desired_present_time: 0,
+        };
+        let mut times =
+            vk::PresentTimesInfoGOOGLE::default().times(std::slice::from_ref(&timing_entry));
+        if present_id.is_some() && cx.extensions.display_timing.is_some() {
+            info = info.push_next(&mut times);
+        }
         native!(cx, Present);
         // SAFETY: The image is acquired in PRESENT_SRC. The queue signalled each binary wait after rendering.
         unsafe { cx.wsi().chain.queue_present(cx.queue, &info) }
+    }
+
+    pub fn past_timings(&self) -> Result<Vec<crate::timings::PastTiming>> {
+        if !self.cx.reports_display_timing() {
+            return Ok(Vec::new());
+        }
+        #[cfg(all(test, feature = "surface-tests"))]
+        if self.cx.boundary(|b| b.display_timing) == Some(Some(true)) {
+            return Ok(self
+                .cx
+                .boundary(|b| b.past_timings.remove(&self.raw).unwrap_or_default())
+                .unwrap_or_default());
+        }
+        let Some(ext) = &self.cx.extensions.display_timing else {
+            return Ok(Vec::new());
+        };
+        // SAFETY: `self.raw` is a live swapchain and `VK_GOOGLE_display_timing` is enabled on this device.
+        let past = unsafe { ext.get_past_presentation_timing(self.raw)? };
+        Ok(past
+            .into_iter()
+            .map(|entry| crate::timings::PastTiming {
+                present_id: entry.present_id,
+                actual_present_time: entry.actual_present_time,
+            })
+            .collect())
     }
 
     fn next_image(
@@ -998,6 +1092,49 @@ impl Chain {
                 .chain
                 .acquire_next_image(self.raw, timeout, semaphore, fence)
         }
+    }
+}
+
+#[cfg(target_os = "android")]
+impl crate::VulkanDevice {
+    /// Attaches an Android `ANativeWindow`, acquires a window reference for frame-rate hints,
+    /// and creates its `VkSurfaceKHR`.
+    ///
+    /// # Safety
+    ///
+    /// `window` must be a valid `ANativeWindow*` pointer alive through this call, and `owner`
+    /// must keep native window ownership valid until dropped after surface destruction.
+    pub unsafe fn attach_android_surface<W: 'static>(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        format: Format,
+        window: *mut std::ffi::c_void,
+        owner: W,
+    ) -> std::result::Result<(), String> {
+        self.check_attach(id, size, format)?;
+        if self.cx.platform() != Some(SurfacePlatform::Android) {
+            return Err(
+                "Vulkan surface platform is not Android; fix: open with SurfacePlatform::Android"
+                    .into(),
+            );
+        }
+        let lib = crate::ffi::android_clock::android::AndroidLib::open()?;
+        // SAFETY: Caller guarantees `window` is a valid `ANativeWindow*`.
+        let android_window =
+            unsafe { crate::ffi::android_clock::android::AndroidWindow::acquire(lib, window) }?;
+        let cx = self.cx.clone();
+        let loader = khr::android_surface::Instance::new(&cx.instance._entry, &cx.instance.raw);
+        let info = vk::AndroidSurfaceCreateInfoKHR::default().window(window.cast());
+        // SAFETY: `window` is valid during surface creation and `VK_KHR_android_surface` is enabled.
+        let raw = unsafe { loader.create_android_surface(&info, None) }
+            .map_err(|e| self.surface_error(crate::present::Call::Attach, e.into()))?;
+        let native = self.owned_window(raw, owner);
+        self.attach(id, size, format, native)?;
+        if let Some(surface) = self.surfaces.get_mut(&id.0) {
+            surface.set_android_window(android_window);
+        }
+        Ok(())
     }
 }
 

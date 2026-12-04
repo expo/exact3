@@ -10,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../src/convert.rs"]
+mod convert;
 #[path = "presentation/driver.rs"]
 mod ffi;
 #[path = "../src/generation.rs"]
@@ -18,9 +20,42 @@ mod generation;
 mod native_result;
 #[path = "../src/present.rs"]
 mod present;
+#[path = "../src/rotation.rs"]
+mod rotation;
+#[path = "../src/timings.rs"]
+mod timings;
 use present::SurfacePlatform;
 #[path = "support/presentation_model.rs"]
 mod presentation_model;
+mod resources {
+    pub mod rotate {
+        use crate::{Counters, ffi};
+        use std::rc::Rc;
+
+        pub struct RotateKit;
+
+        impl RotateKit {
+            pub fn ensure<'a>(
+                kit: &'a mut Option<Self>,
+                _: &Rc<ffi::Context>,
+                _: exact_gpu_device::Format,
+                _: &mut Counters,
+            ) -> Result<&'a Self, ffi::Error> {
+                Ok(kit.get_or_insert(RotateKit))
+            }
+
+            pub fn pass(&self, _: exact_gpu_device::Format) -> Option<ash::vk::RenderPass> {
+                None
+            }
+        }
+    }
+}
+#[derive(Default)]
+struct Counters;
+impl Counters {
+    fn views(&mut self, _: u64) {}
+    fn framebuffers(&mut self, _: u64) {}
+}
 mod surface_boundary {
     pub const TIMING_QUEUE_FULL: ash::vk::Result = ash::vk::Result::from_raw(-1_000_208_000);
 }
@@ -71,6 +106,9 @@ struct VulkanDevice {
     passes: (),
     belt: (),
     launch: Launch,
+    last_polled_ns: u64,
+    rotate_kit: Option<resources::rotate::RotateKit>,
+    counters: Counters,
 }
 /// The model keeps no compile thread and warms none.
 struct Launch;
@@ -103,6 +141,9 @@ impl VulkanDevice {
             passes: (),
             belt: (),
             launch: Launch,
+            last_polled_ns: 0,
+            rotate_kit: None,
+            counters: Counters,
         }
     }
     fn generation(&self) -> u32 {
@@ -118,6 +159,10 @@ impl VulkanDevice {
     }
 
     fn show(&mut self, id: u32) -> Result<(), String> {
+        self.show_as(id, 1)
+    }
+
+    fn show_as(&mut self, id: u32, submission: u64) -> Result<(), String> {
         self.surface_live()?;
         if !self.surfaces.contains_key(&id) {
             return Err("unknown surface; fix: attach it first".into());
@@ -132,13 +177,48 @@ impl VulkanDevice {
             bytes: vec![],
         };
         let mut batch = self.acquire_surfaces(&frame).map_err(|r| r.reason)?;
+        let skipped = batch.skipped.contains(&id);
         if !batch.pictures.is_empty() {
             self.serial += 1;
             self.present(&mut batch);
             self.completed = self.serial;
         }
-        self.answer_presents(SubmissionId(1), batch);
+        let sub_id = SubmissionId(submission);
+        self.reply(sub_id, ReplyBody::Committed);
+        if batch.skipped.contains(&id) || skipped {
+            self.reply(
+                sub_id,
+                ReplyBody::Presentation(exact_gpu_device::Presentation::PresentSkipped),
+            );
+        } else if let Some(&present_id) = batch.presented.get(&id) {
+            self.record_present_timing(id, present_id, sub_id);
+        } else {
+            self.reply(
+                sub_id,
+                ReplyBody::Presentation(exact_gpu_device::Presentation::NotReported),
+            );
+        }
+        self.answer_presents(sub_id, batch);
         Ok(())
+    }
+
+    fn poll(&mut self) -> Vec<Reply> {
+        let _ = self.reap();
+        self.poll_timings();
+        std::mem::take(&mut self.replies)
+    }
+
+    fn next_poll_ns(&self) -> Option<u64> {
+        if self.flight.is_empty() && !self.has_pending_timings() && self.replies.is_empty() {
+            None
+        } else {
+            Some(self.last_polled_ns.saturating_add(4_000_000))
+        }
+    }
+
+    fn lose_device(&mut self) {
+        let lost = ffi::Error::Vulkan(vk::Result::ERROR_DEVICE_LOST).reason();
+        self.lose(lost);
     }
 }
 
@@ -505,7 +585,14 @@ fn turned(turn: vk::SurfaceTransformFlagsKHR, hidden: bool) {
     native.turned.set(Some(turn));
     d.replies.clear();
     d.show(0).unwrap();
-    assert!(d.replies.is_empty(), "{:?}", d.replies);
+    assert!(
+        !d.replies.iter().any(|r| matches!(
+            r.body,
+            ReplyBody::Fault { .. } | ReplyBody::PresentSkipped { .. }
+        )),
+        "{:?}",
+        d.replies
+    );
     let chains = d.cx.ledger.borrow().handles(native.id);
     for _ in 0..2 {
         refused(&mut d);
@@ -524,14 +611,21 @@ fn turned(turn: vk::SurfaceTransformFlagsKHR, hidden: bool) {
     native.turned.set(None);
     d.replies.clear();
     d.show(0).unwrap();
-    assert!(d.replies.is_empty(), "{:?}", d.replies);
+    assert!(
+        !d.replies.iter().any(|r| matches!(
+            r.body,
+            ReplyBody::Fault { .. } | ReplyBody::PresentSkipped { .. }
+        )),
+        "{:?}",
+        d.replies
+    );
     assert!(d.cx.ledger.borrow().handles(native.id)[0].is_some());
 }
 
 #[test]
-fn a_turned_surface_is_refused_by_name_until_the_identity() {
+fn an_unsupported_turn_is_refused_by_name_until_identity() {
     use vk::SurfaceTransformFlagsKHR as Turn;
-    for turn in [Turn::ROTATE_90, Turn::ROTATE_180, Turn::ROTATE_270] {
+    for turn in [Turn::HORIZONTAL_MIRROR, Turn::HORIZONTAL_MIRROR_ROTATE_90] {
         turned(turn, false);
     }
 }
@@ -541,5 +635,389 @@ fn a_turned_surface_is_refused_by_name_until_the_identity() {
 #[test]
 #[should_panic(expected = "a frame on a turned surface names the transform")]
 fn seeded_turn_the_executor_cannot_see_is_not_refused() {
-    turned(vk::SurfaceTransformFlagsKHR::ROTATE_180, true);
+    turned(vk::SurfaceTransformFlagsKHR::HORIZONTAL_MIRROR, true);
+}
+
+#[test]
+fn unsupported_rotation_without_driver_support_is_refused_by_name() {
+    let id = SurfaceId(0);
+    let mut d = VulkanDevice::new();
+    d.attach_headless_surface(id, SIZE, Format::Bgra8Unorm)
+        .unwrap();
+    d.show(0).unwrap();
+    let native = d.surfaces[&0].native.clone();
+    native.unsupported_turn.set(true);
+    native
+        .turned
+        .set(Some(vk::SurfaceTransformFlagsKHR::ROTATE_90));
+    d.show(0).unwrap();
+    d.replies.clear();
+    d.show(0).unwrap();
+    let fault = d.replies.iter().find_map(|r| match &r.body {
+        ReplyBody::Fault { reason, .. } => Some(reason.as_str()),
+        _ => None,
+    });
+    assert!(
+        fault.is_some_and(|r| r.contains("unsupported surface transform ROTATE_90")),
+        "{:?}",
+        d.replies
+    );
+}
+
+#[test]
+fn absent_display_timing_answers_not_reported_and_hidden_skips() {
+    let mut d = VulkanDevice::new();
+    let id = SurfaceId(0);
+    d.attach_headless_surface(id, SIZE, Format::Bgra8Unorm)
+        .unwrap();
+    d.show_as(0, 1).unwrap();
+    let replies = d.poll();
+    assert!(replies.iter().any(|r| {
+        r.submission == SubmissionId(1)
+            && r.body == ReplyBody::Presentation(Presentation::NotReported)
+    }));
+
+    d.set_surface_visible(id, false).unwrap();
+    d.show_as(0, 2).unwrap();
+    let replies = d.poll();
+    assert!(replies.iter().any(|r| {
+        r.submission == SubmissionId(2)
+            && r.body == ReplyBody::Presentation(Presentation::PresentSkipped)
+    }));
+    assert!(replies.iter().any(|r| {
+        r.submission == SubmissionId(2) && r.body == ReplyBody::PresentSkipped { surface: id }
+    }));
+    assert_eq!(d.next_poll_ns(), None);
+}
+
+#[test]
+fn six_hundred_display_timing_submissions_answer_once_late_and_out_of_order() {
+    use std::collections::BTreeSet;
+    let mut d = VulkanDevice::new();
+    d.cx.ledger.borrow_mut().display_timing = true;
+    d.cx.ledger.borrow_mut().clock_ns = 1_000_000_000;
+    let id = SurfaceId(0);
+    d.attach_headless_surface(id, SIZE, Format::Bgra8Unorm)
+        .unwrap();
+
+    let mut presented = BTreeMap::<u64, u64>::new();
+    let mut pending = Vec::<(u64, u64, u32)>::new();
+    let period = 16_666_667u64;
+
+    for frame in 1..=600u64 {
+        let now = 1_000_000_000 + frame * period;
+        d.cx.ledger.borrow_mut().clock_ns = now;
+        d.show_as(0, frame).unwrap();
+        assert!(d.timing_expiry(SubmissionId(frame)).is_some());
+        pending.push((
+            frame,
+            d.cx.ledger.borrow().submitted_timings.last().unwrap().0,
+            d.cx.ledger.borrow().submitted_timings.last().unwrap().1,
+        ));
+        assert!(d.next_poll_ns().is_some());
+
+        // Deliver in delayed, occasionally reversed out-of-order batches mimicking Android's lag.
+        if pending.len() >= 6 {
+            let drain_count = if frame % 7 == 0 { 2 } else { 1 };
+            let mut batch: Vec<_> = pending.drain(..drain_count).collect();
+            if batch.len() > 1 {
+                batch.reverse();
+            }
+            let mut l = d.cx.ledger.borrow_mut();
+            for (sub, chain, pid) in batch {
+                l.past_timings
+                    .entry(chain)
+                    .or_default()
+                    .push(timings::PastTiming {
+                        present_id: pid,
+                        actual_present_time: 1_000_000_000 + sub * period + 50_000_000,
+                    });
+            }
+        }
+
+        for r in d.poll() {
+            if let ReplyBody::Presentation(Presentation::Presented { at }) = r.body {
+                assert!(
+                    presented.insert(r.submission.0, at).is_none(),
+                    "duplicate presented answer for {:?}",
+                    r.submission
+                );
+            }
+        }
+        assert!(
+            d.surfaces[&0].awaiting_timings() <= timings::MAX_AWAITING,
+            "awaiting record past 10 at frame {frame}"
+        );
+    }
+
+    if !pending.is_empty() {
+        {
+            let mut l = d.cx.ledger.borrow_mut();
+            for (sub, chain, pid) in pending.drain(..) {
+                l.past_timings
+                    .entry(chain)
+                    .or_default()
+                    .push(timings::PastTiming {
+                        present_id: pid,
+                        actual_present_time: 1_000_000_000 + sub * period + 50_000_000,
+                    });
+            }
+        }
+        for r in d.poll() {
+            if let ReplyBody::Presentation(Presentation::Presented { at }) = r.body {
+                assert!(presented.insert(r.submission.0, at).is_none());
+            }
+        }
+    }
+
+    assert_eq!(
+        presented.keys().copied().collect::<BTreeSet<_>>(),
+        (1..=600).collect::<BTreeSet<_>>()
+    );
+    for (sub, at) in presented {
+        assert_eq!(at, 1_000_000_000 + sub * period + 50_000_000);
+    }
+    assert_eq!(d.next_poll_ns(), None);
+}
+
+#[test]
+fn missing_zero_bounded_and_retired_display_timings_answer_not_reported() {
+    let mut d = VulkanDevice::new();
+    d.cx.ledger.borrow_mut().display_timing = true;
+    d.cx.ledger.borrow_mut().clock_ns = 5_000_000_000;
+    let id = SurfaceId(0);
+    d.attach_headless_surface(id, SIZE, Format::Bgra8Unorm)
+        .unwrap();
+
+    // Missing timing times out at 2 seconds with NotReported.
+    d.show_as(0, 10).unwrap();
+    assert_eq!(
+        d.timing_expiry(SubmissionId(10)),
+        Some(5_000_000_000 + timings::TIMING_TIMEOUT_NS)
+    );
+    d.cx.ledger.borrow_mut().clock_ns = 5_000_000_000 + timings::TIMING_TIMEOUT_NS - 1;
+    assert!(
+        !d.poll()
+            .iter()
+            .any(|r| matches!(r.body, ReplyBody::Presentation(_)))
+    );
+    d.cx.ledger.borrow_mut().clock_ns = 5_000_000_000 + timings::TIMING_TIMEOUT_NS;
+    assert!(d.poll().iter().any(|r| {
+        r.submission == SubmissionId(10)
+            && r.body == ReplyBody::Presentation(Presentation::NotReported)
+    }));
+    assert_eq!(d.next_poll_ns(), None);
+
+    // Zero timestamp from driver becomes NotReported.
+    d.show_as(0, 11).unwrap();
+    let (chain, pid) = *d.cx.ledger.borrow().submitted_timings.last().unwrap();
+    d.cx.ledger
+        .borrow_mut()
+        .past_timings
+        .entry(chain)
+        .or_default()
+        .push(timings::PastTiming {
+            present_id: pid,
+            actual_present_time: 0,
+        });
+    assert!(d.poll().iter().any(|r| {
+        r.submission == SubmissionId(11)
+            && r.body == ReplyBody::Presentation(Presentation::NotReported)
+    }));
+
+    // Bounding at 10 evicts oldest 15 as NotReported when 25 arrive unacknowledged.
+    let mut not_reported = Vec::new();
+    for s in 100..125u64 {
+        d.cx.ledger.borrow_mut().clock_ns += 16_000_000;
+        d.show_as(0, s).unwrap();
+        assert!(d.surfaces[&0].awaiting_timings() <= timings::MAX_AWAITING);
+        for r in d.poll() {
+            if r.body == ReplyBody::Presentation(Presentation::NotReported) {
+                not_reported.push(r.submission.0);
+            }
+        }
+    }
+    assert_eq!(not_reported, (100..115).collect::<Vec<_>>());
+    assert_eq!(d.surfaces[&0].awaiting_timings(), 10);
+
+    // Chain replacement retires the remaining 10 as NotReported.
+    d.resize_surface(id, RESIZED).unwrap();
+    let retired_on_resize: Vec<u64> = d
+        .poll()
+        .into_iter()
+        .filter(|r| r.body == ReplyBody::Presentation(Presentation::NotReported))
+        .map(|r| r.submission.0)
+        .collect();
+    assert_eq!(retired_on_resize, (115..125).collect::<Vec<_>>());
+
+    // Detach retires remaining awaiting entries as NotReported.
+    for s in 200..205u64 {
+        d.show_as(0, s).unwrap();
+    }
+    d.detach_surface(id).unwrap();
+    let retired_on_detach: Vec<u64> = d
+        .poll()
+        .into_iter()
+        .filter(|r| r.body == ReplyBody::Presentation(Presentation::NotReported))
+        .map(|r| r.submission.0)
+        .collect();
+    assert_eq!(retired_on_detach, (200..205).collect::<Vec<_>>());
+
+    // Device loss retires remaining awaiting entries as NotReported.
+    d.attach_headless_surface(id, RESIZED, Format::Bgra8Unorm)
+        .unwrap();
+    for s in 300..304u64 {
+        d.show_as(0, s).unwrap();
+    }
+    d.lose_device();
+    let retired_on_loss: Vec<u64> = d
+        .poll()
+        .into_iter()
+        .filter(|r| r.body == ReplyBody::Presentation(Presentation::NotReported))
+        .map(|r| r.submission.0)
+        .collect();
+    assert_eq!(retired_on_loss, (300..304).collect::<Vec<_>>());
+}
+
+#[test]
+fn android_180_rotation_rebuilds_via_suboptimal_without_resize() {
+    let id = SurfaceId(0);
+    let mut d = VulkanDevice::new();
+    d.attach_headless_surface(id, SIZE, Format::Bgra8Unorm)
+        .unwrap();
+    d.show_as(0, 1).unwrap();
+    assert_eq!(
+        d.surfaces[&0].chain_rotation(),
+        Some(rotation::Rotation::Identity)
+    );
+    assert_eq!(d.surfaces[&0].chain_extent(), Some(SIZE));
+
+    let native = d.surfaces[&0].native.clone();
+    native
+        .turned
+        .set(Some(vk::SurfaceTransformFlagsKHR::ROTATE_180));
+    d.replies.clear();
+    d.show_as(0, 2).unwrap();
+    assert!(d.surfaces[&0].needs_rebuild());
+
+    // Next frame rebuilds automatically at 180 degrees with zero resize events.
+    d.replies.clear();
+    d.show_as(0, 3).unwrap();
+    assert_eq!(
+        d.surfaces[&0].chain_rotation(),
+        Some(rotation::Rotation::Rotate180)
+    );
+    assert_eq!(d.surfaces[&0].chain_extent(), Some(SIZE));
+    assert!(!d.surfaces[&0].needs_rebuild());
+    assert!(!d.replies.iter().any(|r| {
+        matches!(
+            r.body,
+            ReplyBody::Fault { .. } | ReplyBody::PresentSkipped { .. }
+        )
+    }));
+}
+
+#[test]
+fn android_quarter_turns_skip_until_late_size_and_swap_chain_extent() {
+    use vk::SurfaceTransformFlagsKHR as Turn;
+    let swapped = Size {
+        width: SIZE.height,
+        height: SIZE.width,
+    };
+    for (turn, expected_rot) in [
+        (Turn::ROTATE_90, rotation::Rotation::Rotate90),
+        (Turn::ROTATE_270, rotation::Rotation::Rotate270),
+    ] {
+        let id = SurfaceId(0);
+        let mut d = VulkanDevice::new();
+        d.attach_headless_surface(id, SIZE, Format::Bgra8Unorm)
+            .unwrap();
+        d.show_as(0, 1).unwrap();
+
+        let native = d.surfaces[&0].native.clone();
+        native.turned.set(Some(turn));
+        native.extent.set(Some(swapped));
+        d.show_as(0, 2).unwrap();
+        assert!(d.surfaces[&0].needs_rebuild());
+
+        // Before late resize_window arrives, frames skip cleanly with zero faults.
+        for sub in 3..5 {
+            d.replies.clear();
+            d.show_as(0, sub).unwrap();
+            assert!(
+                !d.replies
+                    .iter()
+                    .any(|r| matches!(r.body, ReplyBody::Fault { .. }))
+                    && d.replies
+                        .iter()
+                        .any(|r| r.body == ReplyBody::PresentSkipped { surface: id }),
+                "{turn:?}: {:?}",
+                d.replies
+            );
+        }
+
+        // Late size event delivers swapped user extent; chain builds in natural orientation SIZE.
+        d.resize_window(id, swapped).unwrap();
+        assert_eq!(d.surfaces[&0].chain_rotation(), Some(expected_rot));
+        assert_eq!(d.surfaces[&0].chain_extent(), Some(SIZE));
+        assert!(!d.surfaces[&0].needs_rebuild());
+
+        d.replies.clear();
+        d.show_as(0, 5).unwrap();
+        assert!(!d.surfaces[&0].needs_rebuild());
+        assert!(!d.replies.iter().any(|r| {
+            matches!(
+                r.body,
+                ReplyBody::Fault { .. } | ReplyBody::PresentSkipped { .. }
+            )
+        }));
+    }
+}
+
+#[test]
+fn abandoned_device_drop_and_failed_recover_unattached_stop_pacing() {
+    use std::cell::Cell;
+    let id = SurfaceId(0);
+
+    // Timeout abandonment during Drop stops pacing before forgetting surfaces.
+    let stopped_on_drop = Rc::new(Cell::new(false));
+    {
+        let mut d = VulkanDevice::new();
+        d.attach_headless_surface(id, SIZE, Format::Bgra8Unorm)
+            .unwrap();
+        d.show(0).unwrap();
+        let flag = stopped_on_drop.clone();
+        d.surfaces
+            .get_mut(&0)
+            .unwrap()
+            .set_pacing(1, Box::new(move || flag.set(true)));
+        d.cx.ledger.borrow_mut().armed = Some((ffi::Point::Idle, vk::Result::TIMEOUT));
+    }
+    assert!(
+        stopped_on_drop.get(),
+        "abandoned generation must stop pacing on drop"
+    );
+
+    // Failed recover_unattached drops old device cleanly and stops its pacing link.
+    let stopped_on_recover_err = Rc::new(Cell::new(false));
+    let mut d = VulkanDevice::new();
+    d.attach_headless_surface(id, SIZE, Format::Bgra8Unorm)
+        .unwrap();
+    d.show(0).unwrap();
+    let flag = stopped_on_recover_err.clone();
+    d.surfaces
+        .get_mut(&0)
+        .unwrap()
+        .set_pacing(2, Box::new(move || flag.set(true)));
+    d.cx.ledger.borrow_mut().armed = Some((ffi::Point::Idle, vk::Result::TIMEOUT));
+    let err = d
+        .recover_unattached(2)
+        .err()
+        .expect("idle timeout fails recover");
+    assert!(err.contains("fix: "));
+    drop(d);
+    assert!(
+        stopped_on_recover_err.get(),
+        "dropping failed recover_unattached must stop pacing"
+    );
 }

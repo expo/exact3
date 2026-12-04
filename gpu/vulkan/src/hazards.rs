@@ -195,7 +195,7 @@ impl<'a> Accesses<'a> {
             // The transition out of WSI ownership starts in the acquire wait's stage,
             // even on the first use when the tracked layout is undefined.
             let source = if matches!(old, Layout::UNDEFINED | Layout::PRESENT_SRC_KHR) {
-                Scope(Stage::ALL_TRANSFER, Access::NONE)
+                Scope(scope.0, Access::NONE)
             } else {
                 source
             };

@@ -358,6 +358,32 @@ impl Context {
         Owned::new(raw, self)
     }
 
+    /// Creates an executor-owned pre-rotation pipeline cleanly on the device thread.
+    pub fn create_rotate_pipeline(
+        self: &Rc<Self>,
+        info: &vk::GraphicsPipelineCreateInfo<'_>,
+    ) -> Result<Owned<vk::Pipeline>> {
+        self.inject(Point::Pipeline)?;
+        // SAFETY: Shader stages, layout, render pass/rendering format belong to this live device.
+        let raw = unsafe {
+            match self
+                .raw
+                .create_graphics_pipelines(self.cache, std::slice::from_ref(info), None)
+            {
+                Ok(p) => Ok(p[0]),
+                Err((partial, error)) => {
+                    for p in partial {
+                        self.raw.destroy_pipeline(p, None);
+                    }
+                    Err(error)
+                }
+            }
+        }?;
+        #[cfg(test)]
+        self.compiler.live[0].fetch_add(1, Ordering::AcqRel);
+        Ok(Owned::new(raw, self))
+    }
+
     /// A pipeline the device owned is destroyed.
     #[cfg(test)]
     pub(super) fn released_pipeline(&self) {

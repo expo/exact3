@@ -30,13 +30,17 @@ mod host;
 mod kept;
 mod legacy;
 mod native_result;
+mod pacing;
+pub use pacing::{VulkanBinding, VulkanFrameExecutor, VulkanInterrupt};
 mod preflight;
 mod present;
 pub use present::SurfacePlatform;
 mod profile;
 mod render;
 mod resources;
+mod rotation;
 mod slots;
+mod timings;
 mod transfer;
 
 use ash::vk;
@@ -137,6 +141,8 @@ pub struct VulkanDevice {
     validation: bool,
     timeline: bool,
     loss: Option<String>,
+    last_polled_ns: u64,
+    rotate_kit: Option<resources::rotate::RotateKit>,
     counters: Counters,
     cache: PipelineCacheReport,
     /// The kept compile threads and what warms a thread.
@@ -207,6 +213,8 @@ impl VulkanDevice {
             validation,
             timeline,
             loss: None,
+            last_polled_ns: 0,
+            rotate_kit: None,
             counters: Counters::default(),
             cache: Default::default(),
             launch,
@@ -359,6 +367,16 @@ impl VulkanDevice {
     #[cfg(debug_assertions)]
     pub fn reset_counters(&mut self) {
         self.counters = Counters::default();
+    }
+
+    pub(crate) fn next_poll_ns(&self) -> Option<u64> {
+        if self.flight.is_empty() && !self.has_pending_timings() && self.replies.is_empty() {
+            return None;
+        }
+        Some(
+            self.last_polled_ns
+                .saturating_add(pacing::machine::UNANNOUNCED_POLL_NS),
+        )
     }
 
     fn replacement(&self) -> Result<Self, String> {
@@ -529,12 +547,25 @@ impl VulkanDevice {
         {
             return Ok(batch);
         }
+        for p in batch.pictures.values() {
+            if p.rotation.is_rotated()
+                && let Err(e) = resources::rotate::RotateKit::ensure(
+                    &mut self.rotate_kit,
+                    &self.cx,
+                    p.format,
+                    &mut self.counters,
+                )
+            {
+                return Err((self.stopped(p.command, e), false));
+            }
+        }
         let encoder = match self.cx.begin() {
             Ok(encoder) => encoder,
             Err(e) => return Err((self.stopped(0, e.into()), false)),
         };
         self.counters.command_buffers(1);
-        let mut recording = encode::Recording::new(&self.hazards, &batch.pictures);
+        let mut recording =
+            encode::Recording::new(&self.hazards, &batch.pictures, self.rotate_kit.as_ref());
         let resources = Resources {
             live: &self.objects,
             staged,
@@ -713,13 +744,19 @@ impl VulkanDevice {
         }
         self.reply(id, ReplyBody::Committed);
         if let Some(picture) = frame.picture() {
-            let answer = match picture {
-                PresentTarget::Surface { surface, .. } if batch.skipped.contains(&surface.0) => {
-                    Presentation::PresentSkipped
+            match picture {
+                PresentTarget::Surface { surface, .. }
+                    if !batch.skipped.contains(&surface.0)
+                        && batch.presented.contains_key(&surface.0) =>
+                {
+                    let present_id = batch.presented[&surface.0];
+                    self.record_present_timing(surface.0, present_id, id);
                 }
-                _ => Presentation::NotReported,
-            };
-            self.reply(id, ReplyBody::Presentation(answer));
+                PresentTarget::Surface { surface, .. } if batch.skipped.contains(&surface.0) => {
+                    self.reply(id, ReplyBody::Presentation(Presentation::PresentSkipped));
+                }
+                _ => self.reply(id, ReplyBody::Presentation(Presentation::NotReported)),
+            }
         }
         self.answer_presents(id, batch);
         Ok(())
@@ -764,6 +801,7 @@ impl Device for VulkanDevice {
 
     fn poll(&mut self) -> Vec<Reply> {
         self.settle();
+        self.poll_timings();
         lap!(self.cx, Poll);
         std::mem::take(&mut self.replies)
     }

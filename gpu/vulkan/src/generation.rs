@@ -20,14 +20,16 @@ impl VulkanDevice {
         let mut next = self.replacement()?;
         next.table.reset(generation);
         for (&id, s) in &self.surfaces {
-            let surface = s.recovered(&next.cx).map_err(|e| {
-                if let ffi::Error::Vulkan(r) = e {
-                    next.cx.observe(r);
-                }
-                let reason = e.reason();
-                let cause = reason.split_once("; fix: ").map_or(reason.as_str(), |(cause, _)| cause);
-                format!("Vulkan recovery could not rebuild surface {id} ({cause}); fix: retry recover_device")
-            })?;
+            let surface = s
+                .recovered(&next.cx, &mut next.rotate_kit, &mut next.counters)
+                .map_err(|e| {
+                    if let ffi::Error::Vulkan(r) = e {
+                        next.cx.observe(r);
+                    }
+                    let reason = e.reason();
+                    let cause = reason.split_once("; fix: ").map_or(reason.as_str(), |(cause, _)| cause);
+                    format!("Vulkan recovery could not rebuild surface {id} ({cause}); fix: retry recover_device")
+                })?;
             next.own_surface(SurfaceId(id), surface);
         }
         for &id in self.offscreen.keys() {
@@ -37,6 +39,21 @@ impl VulkanDevice {
         next.replies = std::mem::take(&mut self.replies);
         *self = next;
         Ok(())
+    }
+
+    /// Ends the lost generation and opens the replacement at `asked` with no surfaces attached.
+    pub(crate) fn recover_unattached(&mut self, asked: u32) -> Result<Self, String> {
+        self.close_generation(Instant::now() + present::BOUND)
+            .map_err(|e| {
+                format!(
+                    "Vulkan generation {} could not finish ({e:?}); fix: retry recover",
+                    self.generation()
+                )
+            })?;
+        let mut next = self.replacement()?;
+        next.table.reset(asked);
+        next.replies = std::mem::take(&mut self.replies);
+        Ok(next)
     }
 
     // Establish evidence for the entire generation before releasing any chain. A failed
@@ -70,9 +87,12 @@ impl VulkanDevice {
         } else {
             present::Release::Evidence
         };
+        let mut retired = Vec::new();
         for s in self.surfaces.values_mut() {
-            s.release(rule);
+            retired.extend(s.release(rule));
         }
+        self.emit_retired_timings(retired);
+        self.rotate_kit = None;
         self.flight.clear();
         self.retired.clear();
         Ok(())
@@ -135,6 +155,7 @@ impl VulkanDevice {
             );
         }
         self.publish_faults(u64::MAX);
+        self.retire_all_timings();
         self.reply(
             SubmissionId(0),
             ReplyBody::DeviceLost {
@@ -202,6 +223,11 @@ impl Drop for VulkanDevice {
         if let Some(b) = &mut self.cx.trace.borrow_mut().boundary {
             b.abandoned = true;
         }
+        // Stop frame-thread pacing links first: that detaches pure core pacing state without
+        // touching native Vulkan surfaces, chains, or window owners kept until process exit.
+        for s in self.surfaces.values_mut() {
+            s.stop_pacing();
+        }
         // The context owns the instance and its loaded entry points. Retain that
         // loader mapping together with the device until process exit.
         std::mem::forget((
@@ -213,6 +239,7 @@ impl Drop for VulkanDevice {
             std::mem::take(&mut self.shaders),
             std::mem::take(&mut self.passes),
             std::mem::take(&mut self.belt),
+            std::mem::take(&mut self.rotate_kit),
             self.launch.abandon(),
         ));
         // Even a closed diagnostic pipe must leave the driver's owners intact.

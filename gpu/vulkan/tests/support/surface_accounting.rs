@@ -11,6 +11,9 @@ pub(crate) struct Account {
     pub rebuild: bool,
     pub lost: bool,
     pub readable: bool,
+    pub rotation: crate::rotation::Rotation,
+    pub chain_extent: Size,
+    pub awaiting_timings: usize,
 }
 
 impl Surface {
@@ -23,9 +26,12 @@ impl Surface {
             pending: c.pending.map(|(s, i)| (c.slots[s].semaphore.raw, i)),
             last: c.last,
             acquire_fence: c.slots.iter().any(|s| s.acquired),
-            rebuild: self.status == SurfaceStatus::Rebuild,
+            rebuild: self.needs_rebuild(),
             lost: self.status == SurfaceStatus::Lost,
             readable: c.readable,
+            rotation: self.chain_rotation().unwrap_or_default(),
+            chain_extent: self.chain_extent().unwrap_or(self.size),
+            awaiting_timings: self.awaiting_timings(),
         })
     }
 

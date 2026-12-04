@@ -134,6 +134,7 @@ fn android_platform_enables_the_surface_extension_and_its_own() {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn refused_by_the_loader(platform: SurfacePlatform) {
     let opened = VulkanDevice::with_surfaces(Capabilities::default(), false, platform);
     let reason = opened
@@ -547,14 +548,18 @@ fn counts(d: &VulkanDevice) -> (usize, usize) {
     })
 }
 
-fn turned(turn: Turn, hidden: bool) {
+/// An unsupported Android surface transform (mirror or unlisted turn) has no chain: the
+/// present that meets it is suboptimal and shown; each frame after names the transform; a
+/// resize is refused by name, or waits where the host follows its window; a recovery keeps
+/// the surface attached; and returning to a supported transform resumes.
+fn turned_unsupported(turn: Turn, hidden: bool) {
     let mut d = android();
     boundary(&d, |b| b.hides_turn = hidden);
     let window = Rc::new(ffi::Window::default());
     window.attach_with(&mut d, ID, SIZE, RGBA, ()).unwrap();
     let r = first(&mut d, 1, 0, SIZE, &[0]);
     compare(&r, 1, 0, readable(&d, 0), SIZE);
-    // The phone is turned. The present that meets it is suboptimal and is still shown.
+    // The phone turns to an unsupported transform. The present that meets it is suboptimal and shown.
     boundary(&d, |b| b.turn(turn, extent(SIZE)));
     let r = next(&mut d, 2, 0, &[0]);
     compare(&r, 2, 0, readable(&d, 0), SIZE);
@@ -583,8 +588,7 @@ fn turned(turn: Turn, hidden: bool) {
     assert_eq!(d.surfaces[&0].size, seen);
     let r = first(&mut d, 5, 1, seen, &[0]);
     refused_frame(&d, &r, turn, before);
-    // A window attached while the display is turned is refused by name: nothing is
-    // attached, and its owner goes after the surface made for it.
+    // A window attached while the display holds an unsupported transform is refused by name.
     let other = Rc::new(ffi::Window::default());
     let dropped = Rc::new(Cell::new(None));
     let held = Held {
@@ -598,7 +602,7 @@ fn turned(turn: Turn, hidden: bool) {
     assert!(names(&refused, turn), "{refused}");
     assert!(!d.surfaces.contains_key(&1) && !other.in_use());
     assert_eq!(dropped.get(), Some(destroyed + 1));
-    // A recovery keeps the turned surface attached with no chain.
+    // A recovery keeps the surface attached with no chain.
     d.lose_device();
     d.poll();
     recover(&mut d);
@@ -606,8 +610,7 @@ fn turned(turn: Turn, hidden: bool) {
     let before = counts(&d);
     let r = first(&mut d, 6, 1, seen, &[0]);
     refused_frame(&d, &r, turn, before);
-    // Held the natural way again, the surface resumes at the next frame: after the host's
-    // size where the turn had changed it.
+    // Held the natural way again, the surface resumes at the next frame.
     boundary(&d, |b| b.turn(Turn::IDENTITY, extent(SIZE)));
     if quarter {
         let r = next(&mut d, 7, 1, &[0]);
@@ -626,9 +629,9 @@ fn turned(turn: Turn, hidden: bool) {
 
 #[test]
 #[ignore = "requires headless Vulkan and synchronization validation"]
-fn turned_android_window_is_refused_by_name_and_resumes_at_the_identity() {
-    for turn in [Turn::ROTATE_90, Turn::ROTATE_180, Turn::ROTATE_270] {
-        turned(turn, false);
+fn unsupported_android_transform_is_refused_by_name_and_resumes_at_identity() {
+    for turn in [Turn::HORIZONTAL_MIRROR, Turn::HORIZONTAL_MIRROR_ROTATE_90] {
+        turned_unsupported(turn, false);
     }
 }
 
@@ -638,7 +641,280 @@ fn turned_android_window_is_refused_by_name_and_resumes_at_the_identity() {
 #[ignore = "requires headless Vulkan and synchronization validation"]
 #[should_panic(expected = "a frame on a turned surface names the transform")]
 fn seeded_turn_the_executor_cannot_see_is_not_refused() {
-    turned(Turn::ROTATE_180, true);
+    turned_unsupported(Turn::HORIZONTAL_MIRROR, true);
+}
+
+fn pattern_bytes(size: Size, seed: u8) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity((size.width * size.height * 4) as usize);
+    for y in 0..size.height {
+        for x in 0..size.width {
+            bytes.extend_from_slice(&[
+                ((x * 37 + u32::from(seed) * 11 + 19) & 0xff) as u8,
+                ((y * 61 + u32::from(seed) * 7 + 41) & 0xff) as u8,
+                (((x * 13 + y * 29) + u32::from(seed) * 5 + 3) & 0xff) as u8,
+                255,
+            ]);
+        }
+    }
+    bytes
+}
+
+fn present_pattern(
+    d: &mut VulkanDevice,
+    id: u64,
+    texture: u32,
+    user_size: Size,
+    seed: u8,
+) -> Vec<Reply> {
+    let generation = d.generation();
+    let tex = Handle::new(texture, generation);
+    let bytes = pattern_bytes(user_size, seed);
+    let data = ByteRange {
+        offset: 0,
+        length: bytes.len() as u32,
+    };
+    let frame = Frame {
+        commands: vec![
+            Command::CreateTexture(
+                tex,
+                TextureDesc {
+                    size: user_size,
+                    format: RGBA,
+                    usage: TextureUsage::RENDER_ATTACHMENT
+                        | TextureUsage::COPY_SRC
+                        | TextureUsage::COPY_DST,
+                    samples: SampleCount::One,
+                    layers: 0,
+                },
+            ),
+            Command::WriteTexture(
+                tex,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: user_size.width,
+                    height: user_size.height,
+                },
+                data,
+                user_size.width * 4,
+                0,
+            ),
+            target(0, texture, generation),
+            Command::ReadTexture {
+                texture: tex,
+                into: 1,
+            },
+        ],
+        bytes,
+    };
+    d.submit(SubmissionId(id), &frame);
+    output(d)
+}
+
+fn compare_rotated(
+    replies: &[Reply],
+    id: u64,
+    user_size: Size,
+    rotation: crate::rotation::Rotation,
+    readable_surface: bool,
+) {
+    committed(replies, id);
+    let read = |key: u64| {
+        replies.iter().find_map(|r| match &r.body {
+            ReplyBody::Readback { id: k, bytes, .. } if r.submission.0 == id && *k == key => {
+                Some(bytes)
+            }
+            _ => None,
+        })
+    };
+    let upright = read(1).expect("offscreen readback");
+    assert_eq!(
+        upright.len(),
+        (user_size.width * user_size.height * 4) as usize
+    );
+    if !readable_surface {
+        return;
+    }
+    let swap = read(u64::MAX).expect("swapchain readback");
+    let chain = rotation.chain_size(user_size);
+    assert_eq!(swap.len(), (chain.width * chain.height * 4) as usize);
+    for dy in 0..chain.height {
+        for dx in 0..chain.width {
+            let (sx, sy) = rotation.source_coords(dx, dy, user_size);
+            let src_i = ((sy * user_size.width + sx) * 4) as usize;
+            let dst_i = ((dy * chain.width + dx) * 4) as usize;
+            assert_eq!(
+                &swap[dst_i..dst_i + 4],
+                &upright[src_i..src_i + 4],
+                "pixel mismatch for {rotation:?} at ({dx},{dy}) <- ({sx},{sy})"
+            );
+        }
+    }
+}
+
+/// Across all four orientations on the Android double, the executor draws pre-rotated pixels
+/// into natural-extent chains: 180° transitions cleanly via `SUBOPTIMAL_KHR` with no size event,
+/// and 90°/270° skip cleanly until `resize_window` brings the swapped extent.
+#[test]
+#[ignore = "requires headless Vulkan and synchronization validation"]
+fn android_window_pre_rotates_all_four_orientations_with_exact_pixels() {
+    use crate::rotation::Rotation;
+    let natural = Size {
+        width: 5,
+        height: 3,
+    };
+    let swapped = Size {
+        width: natural.height,
+        height: natural.width,
+    };
+    let mut d = android();
+    boundary(&d, |b| b.current_extent = Some(extent(natural)));
+    let window = Rc::new(ffi::Window::default());
+    window.attach_with(&mut d, ID, natural, RGBA, ()).unwrap();
+
+    // 0° Identity.
+    let r = present_pattern(&mut d, 1, 0, natural, 1);
+    compare_rotated(&r, 1, natural, Rotation::Identity, readable(&d, 0));
+    assert_eq!(
+        d.surfaces[&0].account().unwrap().rotation,
+        Rotation::Identity
+    );
+
+    // 180° with no size event.
+    boundary(&d, |b| b.turn(Turn::ROTATE_180, extent(natural)));
+    let r = present_pattern(&mut d, 2, 1, natural, 2);
+    compare_rotated(&r, 2, natural, Rotation::Identity, readable(&d, 0));
+    assert_eq!(received(&d, Point::Present, vk::Result::SUBOPTIMAL_KHR), 1);
+    assert!(d.surfaces[&0].account().unwrap().rebuild);
+    let r = present_pattern(&mut d, 3, 2, natural, 3);
+    compare_rotated(&r, 3, natural, Rotation::Rotate180, readable(&d, 0));
+    assert_eq!(
+        boundary(&d, |b| b.made.last().unwrap().extent),
+        extent(natural)
+    );
+    assert_eq!(
+        boundary(&d, |b| b.made.last().unwrap().pre_transform),
+        Turn::ROTATE_180
+    );
+
+    // 90° and 270° skip cleanly until late size event delivers user-seen swapped extent.
+    for (idx, (turn, rot)) in [
+        (Turn::ROTATE_90, Rotation::Rotate90),
+        (Turn::ROTATE_270, Rotation::Rotate270),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let base_id = 10 + (idx as u64) * 10;
+        let tex_base = 10 + (idx as u32) * 10;
+        let current_user = d.surfaces[&0].size;
+        let suboptimal_before = received(&d, Point::Present, vk::Result::SUBOPTIMAL_KHR);
+        boundary(&d, |b| b.turn(turn, extent(natural)));
+        let r = present_pattern(&mut d, base_id, tex_base, current_user, 4 + idx as u8);
+        committed(&r, base_id);
+        assert_eq!(
+            received(&d, Point::Present, vk::Result::SUBOPTIMAL_KHR),
+            suboptimal_before + 1
+        );
+
+        let skip_r = present_pattern(&mut d, base_id + 1, tex_base + 1, current_user, 5);
+        assert!(
+            faults(&skip_r).is_empty() && skipped(&skip_r, 0),
+            "{skip_r:?}"
+        );
+
+        d.resize_window(ID, swapped).unwrap();
+        let r = present_pattern(&mut d, base_id + 2, tex_base + 2, swapped, 6 + idx as u8);
+        compare_rotated(&r, base_id + 2, swapped, rot, readable(&d, 0));
+        let made = boundary(&d, |b| *b.made.last().unwrap());
+        assert_eq!(made.extent, extent(natural));
+        assert_eq!(made.pre_transform, turn);
+        assert_eq!(d.surfaces[&0].account().unwrap().chain_extent, natural);
+    }
+
+    d.detach_surface(ID).unwrap();
+    clean(d);
+}
+
+#[test]
+#[ignore = "requires headless Vulkan and synchronization validation"]
+fn android_display_timing_answers_600_frames_once_and_bounds_record() {
+    use std::collections::BTreeSet;
+    let mut d = android();
+    boundary(&d, |b| b.display_timing = Some(true));
+    d.cx.trace.borrow_mut().clock_ns = Some(1_000_000_000);
+    let window = Rc::new(ffi::Window::default());
+    window.attach_with(&mut d, ID, SIZE, RGBA, ()).unwrap();
+
+    let mut presented = BTreeMap::<u64, u64>::new();
+    let mut awaiting = Vec::<(u64, vk::SwapchainKHR, u32)>::new();
+    let period = 16_666_667u64;
+    let generation = d.generation();
+    d.submit(SubmissionId(1), &setup_as(0, SIZE, generation, RGBA));
+    assert!(!output(&mut d).is_empty());
+
+    for n in 2..=601u64 {
+        let now = 1_000_000_000 + n * period;
+        d.cx.trace.borrow_mut().clock_ns = Some(now);
+        let commands = [target(0, 0, generation)];
+        d.submit(SubmissionId(n), &frame(commands.to_vec()));
+        let mut r = output(&mut d);
+        if let Some((chain, pid)) = boundary(&d, |b| b.submitted_timings.pop()) {
+            awaiting.push((n, chain, pid));
+        }
+        if awaiting.len() >= 6 {
+            let drain = if n % 5 == 0 { 2 } else { 1 };
+            let mut batch: Vec<_> = awaiting.drain(..drain).collect();
+            if batch.len() > 1 {
+                batch.reverse();
+            }
+            boundary(&d, |b| {
+                for (sub, chain, pid) in batch {
+                    b.past_timings
+                        .entry(chain)
+                        .or_default()
+                        .push(crate::timings::PastTiming {
+                            present_id: pid,
+                            actual_present_time: 1_000_000_000 + sub * period + 40_000_000,
+                        });
+                }
+            });
+            r.extend(d.poll());
+        }
+        for reply in r {
+            if let ReplyBody::Presentation(exact_gpu_device::Presentation::Presented { at }) =
+                reply.body
+            {
+                assert!(presented.insert(reply.submission.0, at).is_none());
+            }
+        }
+        assert!(d.surfaces[&0].account().unwrap().awaiting_timings <= crate::timings::MAX_AWAITING);
+    }
+
+    boundary(&d, |b| {
+        for (sub, chain, pid) in awaiting.drain(..) {
+            b.past_timings
+                .entry(chain)
+                .or_default()
+                .push(crate::timings::PastTiming {
+                    present_id: pid,
+                    actual_present_time: 1_000_000_000 + sub * period + 40_000_000,
+                });
+        }
+    });
+    for reply in d.poll() {
+        if let ReplyBody::Presentation(exact_gpu_device::Presentation::Presented { at }) =
+            reply.body
+        {
+            assert!(presented.insert(reply.submission.0, at).is_none());
+        }
+    }
+    assert_eq!(
+        presented.keys().copied().collect::<BTreeSet<_>>(),
+        (2..=601).collect::<BTreeSet<_>>()
+    );
+    d.detach_surface(ID).unwrap();
+    clean(d);
 }
 
 /// A device whose window is `profile`'s and reports `turn` as its current transform.
@@ -729,14 +1005,46 @@ fn refused_attach(profile: Profile, turn: Turn, no_identity: bool) {
     clean(d);
 }
 
-/// On Android an identity pre-transform is suboptimal at every present (LLP 1187.001 B3),
-/// so a turned window is refused there though it supports the identity.
+/// An Android window attached while rotated uses pre-rotation (`no_identity = true` accepted),
+/// while mirror or unlisted transforms are refused by name and attach nothing.
 #[test]
 #[ignore = "requires headless Vulkan and synchronization validation"]
-fn an_android_window_attached_at_each_turn_is_refused_by_name() {
+fn an_android_window_attached_at_unsupported_turn_is_refused_and_supported_turn_presents() {
     for turn in [Turn::ROTATE_90, Turn::ROTATE_180, Turn::ROTATE_270] {
+        let size = if matches!(turn, Turn::ROTATE_90 | Turn::ROTATE_270) {
+            Size {
+                width: SIZE.height,
+                height: SIZE.width,
+            }
+        } else {
+            SIZE
+        };
+        let mut d = window_at(Profile::Android, turn);
+        boundary(&d, |b| {
+            b.no_identity = true;
+            b.current_extent = Some(extent(size));
+        });
+        let window = Rc::new(ffi::Window::default());
+        window.attach_with(&mut d, ID, size, RGBA, ()).unwrap();
+        let chain = boundary(&d, |b| *b.made.last().unwrap());
+        assert_eq!(chain.pre_transform, turn);
+        assert_eq!(chain.extent, extent(SIZE));
+        d.detach_surface(ID).unwrap();
+        clean(d);
+    }
+
+    for turn in [Turn::HORIZONTAL_MIRROR, Turn::HORIZONTAL_MIRROR_ROTATE_90] {
         refused_attach(Profile::Android, turn, false);
     }
+
+    let mut d = window_at(Profile::Android, Turn::ROTATE_90);
+    boundary(&d, |b| b.unsupported_turn = true);
+    let window = Rc::new(ffi::Window::default());
+    let refused = window
+        .attach_with(&mut d, ID, SIZE, RGBA, ())
+        .expect_err("unlisted transform must be refused");
+    assert!(names(&refused, Turn::ROTATE_90), "{refused}");
+    clean(d);
 }
 
 /// A chain on a window that supports no identity would have to declare its rotation, which
@@ -764,13 +1072,13 @@ fn turned_between_queries(answered: usize) {
     let mut d = android();
     boundary(&d, |b| {
         b.mode_query = true;
-        b.turns_after = Some((answered, Turn::ROTATE_180));
+        b.turns_after = Some((answered, Turn::HORIZONTAL_MIRROR));
     });
     let window = Rc::new(ffi::Window::default());
     let refused = window
         .attach_with(&mut d, ID, SIZE, RGBA, ())
         .expect_err("a chain was made for a window that had turned");
-    assert!(names(&refused, Turn::ROTATE_180), "{refused}");
+    assert!(names(&refused, Turn::HORIZONTAL_MIRROR), "{refused}");
     assert!(d.surfaces.is_empty() && !window.in_use());
     assert_eq!(boundary(&d, |b| b.made.len()), 0);
     clean(d);

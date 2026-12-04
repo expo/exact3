@@ -3127,6 +3127,7 @@ grow = [
   [14, "A bind and a draw are answered where the validator's loop calls the preflight, the other commands in a function of their own (11); a test build holds each frame it checks to the check of every draw (3)."],
   [7, "The development counters carry the entries a run's answer stood for beside the total, and the entries read are their difference."],
   [192, "The bars' reading takes each workload again with its thread held to its most capable core, counts the thread's cycles and its instructions with a counter each, prints a process's rows once its attempt is accepted and a completion row last, and measures what its sampling of the clocks and the core costs."],
+  [3043, "Implement LLP 1187.001 V3, V4 and V5: the FrameExecutor clock, pure state machine, rate cap, generation recovery, wake ownership and Android NDK ALooper/AChoreographer bindings (1,629 in pacing and android_clock), VK_GOOGLE_display_timing reporting and bounded timing queue (112 in timings, profile and adapter), baked SPIR-V pre-rotation pipeline, decoder verification and encoding (738 in rotation, rotate, pipelines, convert, render and encode), plus surface, swapchain, generation and lifecycle wiring across present, lib, swapchain, generation, resources, copies and ffi (564)."],
 ]
 
 [[piece]]

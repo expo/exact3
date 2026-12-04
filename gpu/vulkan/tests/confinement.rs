@@ -5,7 +5,9 @@ const BASE_BLOCKS: usize = 59;
 const SURFACE_BLOCKS: usize = 20;
 /// The native sequence that faults inside the validation layer with no executor code.
 const LAYER_BLOCKS: usize = 1;
-const CEILING: usize = BASE_BLOCKS + SURFACE_BLOCKS + LAYER_BLOCKS;
+/// Android NDK looper/choreographer/window clock bindings, display timing, and pre-rotation draw.
+const ANDROID_BLOCKS: usize = 35;
+const CEILING: usize = BASE_BLOCKS + SURFACE_BLOCKS + LAYER_BLOCKS + ANDROID_BLOCKS;
 
 fn blocks(path: &Path, source: &str) -> Result<usize, String> {
     let ffi = path == Path::new("src/ffi.rs") || path.starts_with("src/ffi");

@@ -253,6 +253,8 @@ impl Threads {
 
 pub(super) struct Trace {
     pub seed: Seed,
+    #[cfg(any(test, feature = "surface-tests"))]
+    pub clock_ns: Option<u64>,
     #[cfg(feature = "surface-tests")]
     pub read_surface: bool,
     #[cfg(all(test, feature = "surface-tests"))]
@@ -298,6 +300,8 @@ impl Default for Trace {
     fn default() -> Self {
         Self {
             seed: Seed::None,
+            #[cfg(any(test, feature = "surface-tests"))]
+            clock_ns: None,
             #[cfg(feature = "surface-tests")]
             read_surface: false,
             #[cfg(all(test, feature = "surface-tests"))]

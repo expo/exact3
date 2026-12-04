@@ -228,6 +228,149 @@ impl Encoder {
             }
         }
     }
+
+    pub fn push_fragment_constants(&self, layout: vk::PipelineLayout, bytes: &[u8]) {
+        // SAFETY: Push stage and byte range match the bound pre-rotation pipeline layout.
+        unsafe {
+            self.cx.raw.cmd_push_constants(
+                self.cmd,
+                layout,
+                vk::ShaderStageFlags::FRAGMENT,
+                0,
+                bytes,
+            );
+        }
+    }
+
+    pub fn start_pass(&self, info: &vk::RenderingInfo<'_>) {
+        #[cfg(test)]
+        if self.cx.trace.borrow().seed == crate::trace::Seed::ObjectPerPass {
+            drop(self.cx.sampler(&vk::SamplerCreateInfo::default()));
+        }
+        native!(self.cx, BeginPass);
+        // SAFETY: Attachment layouts and hazards were resolved before starting dynamic rendering.
+        unsafe {
+            if let Some(ext) = &self.cx.extensions.rendering {
+                ext.cmd_begin_rendering(self.cmd, info);
+            } else {
+                self.cx.raw.cmd_begin_rendering(self.cmd, info);
+            }
+        }
+    }
+
+    pub fn start_legacy_pass(&self, info: &vk::RenderPassBeginInfo<'_>) {
+        native!(self.cx, BeginPass);
+        // SAFETY: A compatible framebuffer and its attachment views remain live through execution.
+        unsafe {
+            self.cx
+                .raw
+                .cmd_begin_render_pass(self.cmd, info, vk::SubpassContents::INLINE)
+        };
+    }
+
+    pub fn end_pass(&self) {
+        native!(self.cx, EndPass);
+        // SAFETY: The validated pass started rendering on this command buffer.
+        unsafe {
+            if self.cx.profile.rendering == Path::Legacy {
+                self.cx.raw.cmd_end_render_pass(self.cmd);
+            } else if let Some(ext) = &self.cx.extensions.rendering {
+                ext.cmd_end_rendering(self.cmd);
+            } else {
+                self.cx.raw.cmd_end_rendering(self.cmd);
+            }
+        }
+    }
+
+    pub fn viewport(&self, v: vk::Viewport) {
+        native!(self.cx, Viewport);
+        // SAFETY: The viewport was checked against the device limits before encoding.
+        unsafe { self.cx.raw.cmd_set_viewport(self.cmd, 0, &[v]) };
+    }
+
+    pub fn blend_constants(&self, v: [f32; 4]) {
+        native!(self.cx, BlendConstants);
+        // SAFETY: The bound pipeline declares blend constants dynamic and each channel was
+        // checked finite.
+        unsafe { self.cx.raw.cmd_set_blend_constants(self.cmd, &v) };
+    }
+
+    pub fn scissor(&self, v: vk::Rect2D) {
+        native!(self.cx, Scissor);
+        // SAFETY: The rectangle was checked against the active render area before encoding.
+        unsafe { self.cx.raw.cmd_set_scissor(self.cmd, 0, &[v]) };
+    }
+
+    pub fn bind_pipeline(&self, pipeline: vk::Pipeline) {
+        native!(self.cx, BindPipeline);
+        // SAFETY: The staged pipeline is live and compatible with this graphics pass.
+        unsafe {
+            self.cx
+                .raw
+                .cmd_bind_pipeline(self.cmd, vk::PipelineBindPoint::GRAPHICS, pipeline)
+        };
+    }
+
+    pub fn bind_set(&self, layout: vk::PipelineLayout, slot: u32, set: vk::DescriptorSet) {
+        native!(self.cx, BindSets);
+        // SAFETY: Preflight matched the set with the pipeline layout at this slot.
+        unsafe {
+            self.cx.raw.cmd_bind_descriptor_sets(
+                self.cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                layout,
+                slot,
+                &[set],
+                &[],
+            );
+        }
+    }
+
+    pub fn bind_vertex(&self, slot: u32, b: &Buffer, offset: u64, size: u64) {
+        native!(self.cx, BindVertex);
+        // SAFETY: Preflight checked the slot and range, and any use of an unsized binding.
+        unsafe {
+            if self.cx.profile.vertex_binding == Path::Legacy {
+                self.cx
+                    .raw
+                    .cmd_bind_vertex_buffers(self.cmd, slot, &[b.raw()], &[offset]);
+            } else if let Some(ext) = &self.cx.extensions.vertices {
+                ext.cmd_bind_vertex_buffers2(
+                    self.cmd,
+                    slot,
+                    &[b.raw()],
+                    &[offset],
+                    Some(&[size]),
+                    None,
+                );
+            } else {
+                self.cx.raw.cmd_bind_vertex_buffers2(
+                    self.cmd,
+                    slot,
+                    &[b.raw()],
+                    &[offset],
+                    Some(&[size]),
+                    None,
+                );
+            }
+        }
+    }
+
+    pub fn bind_index(&self, b: &Buffer, kind: vk::IndexType, offset: u64, size: u64) {
+        #[cfg(test)]
+        crate::model::index(kind);
+        native!(self.cx, BindIndex);
+        // SAFETY: Direct index spans are checked. Indirect indexed draws require sized, robust index access.
+        unsafe {
+            if let Some(ext) = &self.cx.extensions.indices {
+                ext.cmd_bind_index_buffer2(self.cmd, b.raw(), offset, size, kind);
+            } else {
+                self.cx
+                    .raw
+                    .cmd_bind_index_buffer(self.cmd, b.raw(), offset, kind);
+            }
+        }
+    }
 }
 
 fn region2(r: vk::BufferImageCopy) -> vk::BufferImageCopy2<'static> {

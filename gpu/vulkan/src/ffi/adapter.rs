@@ -108,6 +108,7 @@ impl Adapter {
             #[cfg(test)]
             let properties = crate::model::adapter(properties, &mut features.core);
             let mut profile = Profile::select(api, &features, has, &properties.limits)?;
+            profile.display_timing &= instance.platform.is_some();
             #[cfg(test)]
             crate::profile_tests::restrict(&mut profile);
             if !timeline {
@@ -346,6 +347,7 @@ pub(super) struct Extensions {
     pub timeline: Option<khr::timeline_semaphore::Device>,
     pub vertices: Option<ext::extended_dynamic_state::Device>,
     pub indices: Option<khr::maintenance5::Device>,
+    pub display_timing: Option<google::display_timing::Device>,
 }
 
 impl Extensions {
@@ -366,6 +368,9 @@ impl Extensions {
             indices: p
                 .maintenance5
                 .then(|| khr::maintenance5::Device::new(instance, device)),
+            display_timing: p
+                .display_timing
+                .then(|| google::display_timing::Device::new(instance, device)),
         }
     }
 }

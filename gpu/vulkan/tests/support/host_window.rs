@@ -56,7 +56,14 @@ impl VulkanDevice {
         let attachment = if renewal {
             Attachment::Renewal
         } else {
-            Attachment::Window
+            #[cfg(target_os = "linux")]
+            {
+                Attachment::Window
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                Attachment::ExactFormat
+            }
         };
         self.attach_created(id, size, format, native, attachment)
     }

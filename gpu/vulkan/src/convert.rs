@@ -54,10 +54,11 @@ pub(super) fn texture_usage(d: &TextureDesc, presentation: bool) -> vk::ImageUsa
     let mut flags = vk::ImageUsageFlags::TRANSFER_DST;
     if presentation
         && d.usage.contains(TextureUsage::RENDER_ATTACHMENT)
+        && !d.usage.contains(TextureUsage::TRANSIENT)
         && matches!(d.format, Format::Bgra8Unorm | Format::Rgba8Unorm)
         && d.samples == SampleCount::One
     {
-        flags |= vk::ImageUsageFlags::TRANSFER_SRC;
+        flags |= vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::SAMPLED;
     }
     for (ex, vk) in [
         (TextureUsage::COPY_SRC, vk::ImageUsageFlags::TRANSFER_SRC),
