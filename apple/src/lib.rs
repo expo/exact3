@@ -465,6 +465,10 @@ pub unsafe extern "C" fn exact_session_refuse(
 
 #[cfg(not(exact_core_product))]
 mod observation;
+#[cfg(not(exact_core_product))]
+mod surface;
+#[cfg(not(exact_core_product))]
+pub use surface::{exact_session_set_surface_record, exact_session_take_surface_posts};
 
 #[macro_export]
 macro_rules! input_constructors {

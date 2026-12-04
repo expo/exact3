@@ -756,6 +756,7 @@ extension SessionView {
           label.numberOfLines = 0
           label.textColor = .label
         }
+        attachWorldSurface(view)
       }
       if views[id] == nil {
         worked("created", id)

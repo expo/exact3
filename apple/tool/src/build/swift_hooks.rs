@@ -234,6 +234,20 @@ impl SwiftHooks {
                 "  @inline(__always) func canvasViewType(forSurface _: String) -> UIView.Type? {{ {canvas_type} }}"
             );
         }
+        if self.worlds {
+            let default_surface = self
+                .world_surfaces
+                .first()
+                .map(String::as_str)
+                .unwrap_or("world");
+            let _ = writeln!(
+                out,
+                "  func attachWorldSurface(_ view: UIView) {{\n    guard let world = view as? WorldView else {{ return }}\n    world.surfaceName = {default_surface:?}\n    world.onRecord = {{ [weak self, weak world] json in\n      guard let self, let world else {{ return }}\n      self.deliverWorldRecord(world.surfaceName, json)\n    }}\n  }}\n  private func deliverWorldRecord(_ surface: String, _ json: String) {{\n    guard let session else {{ return }}\n    let nameBytes = Array(surface.utf8)\n    let jsonBytes = Array(json.utf8)\n    let ok = nameBytes.withUnsafeBufferPointer {{ nb in\n      jsonBytes.withUnsafeBufferPointer {{ jb in\n        exact_session_set_surface_record(session, nb.baseAddress, nb.count, jb.baseAddress, jb.count)\n      }}\n    }}\n    if ok {{ take() }}\n  }}\n  func drainWorldPosts() {{\n    guard let session else {{ return }}\n    var len = 0\n    guard let ptr = exact_session_take_surface_posts(session, &len), len > 0 else {{ return }}\n    let data = Data(bytes: ptr, count: len)\n    guard let pairs = try? JSONSerialization.jsonObject(with: data) as? [[String]] else {{ return }}\n    for pair in pairs where pair.count == 2 {{\n      let targetSurface = pair[0]\n      let text = pair[1]\n      for v in views.values {{\n        if let world = v as? WorldView, world.surfaceName == targetSurface {{\n          world.postMessage(text)\n        }}\n      }}\n    }}\n  }}"
+            );
+        } else {
+            out.push_str("  @inline(__always) func attachWorldSurface(_ view: UIView) {}\n");
+            out.push_str("  @inline(__always) func drainWorldPosts() {}\n");
+        }
         if !self.heading {
             out.push_str("  @inline(__always) func headingFont(_ id: UInt32) -> UIFont? { nil }\n");
         }

@@ -105,6 +105,10 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
     };
     let hello_hooks = emit(swift_hooks::SwiftHooks::default());
     assert!(hello_hooks.contains("func canvasViewType() -> UIView.Type? { nil }"));
+    assert!(hello_hooks.contains("@inline(__always) func attachWorldSurface(_ view: UIView) {}"));
+    assert!(hello_hooks.contains("@inline(__always) func drainWorldPosts() {}"));
+    assert!(!hello_hooks.contains("exact_session_set_surface_record"));
+    assert!(!hello_hooks.contains("exact_session_take_surface_posts"));
     let canvas_hooks = emit(swift_hooks::SwiftHooks {
         canvas: true,
         ..swift_hooks::SwiftHooks::default()
@@ -117,6 +121,8 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
         ..swift_hooks::SwiftHooks::default()
     });
     assert!(world_hooks.contains("func canvasViewType() -> UIView.Type? { WorldView.self }"));
+    assert!(world_hooks.contains("exact_session_set_surface_record"));
+    assert!(world_hooks.contains("exact_session_take_surface_posts"));
     assert!(world_hooks.contains(
         r#"func canvasViewType(forSurface name: String) -> UIView.Type? { ["world"].contains(name) ? WorldView.self : SceneCanvas.self }"#
     ));

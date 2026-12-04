@@ -82,7 +82,7 @@ pub fn requires_draws(plan: &Plan, drawers: &[&str]) -> bool {
 }
 
 pub struct Drawing<S: Answering = Declared> {
-    core: Calling<S>,
+    pub(crate) core: Calling<S>,
     incarnation: DrawIncarnation,
     scale: f64,
     draws: DrawRecords,

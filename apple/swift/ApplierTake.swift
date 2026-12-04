@@ -71,6 +71,7 @@ extension SessionView {
         settleFields(queuedEdits)
         if error.isEmpty { fieldCompletionInputsDrained(postedRuns) }
       #endif
+      if error.isEmpty { drainWorldPosts() }
       return
     }
     #if CANVAS
@@ -132,6 +133,7 @@ extension SessionView {
       #if FIELD
         settleFields(queuedEdits)
       #endif
+      drainWorldPosts()
     } catch {
       notifyCanvasRefused(error)
       var ack = ExactSceneAcknowledgement(

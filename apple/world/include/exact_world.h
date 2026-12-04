@@ -68,6 +68,18 @@ void exact_world_set_visible(ExactWorldHandle *handle, bool visible);
 void exact_world_set_suspended(ExactWorldHandle *handle, bool suspended);
 void exact_world_close(ExactWorldHandle *handle);
 
+/* Session surface record ingress and postMessage egress (LLP 1187.000 U3). */
+bool exact_session_set_surface_record(
+    void *session,
+    const uint8_t *name,
+    size_t name_len,
+    const uint8_t *json,
+    size_t json_len);
+
+const uint8_t *exact_session_take_surface_posts(
+    void *session,
+    size_t *len);
+
 #ifdef __cplusplus
 }
 #endif

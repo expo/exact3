@@ -30,6 +30,7 @@ mod why_tests;
 pub use build::{Compiled, DEFAULT_VIEWPORT};
 #[path = "host.rs"]
 mod layout;
+mod surface;
 use exact_engine_api::*;
 use exact_engine_host as host;
 use exact_kernel::Kernel;
