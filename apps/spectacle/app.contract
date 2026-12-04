@@ -41,7 +41,7 @@ component SpectacleHud
       if not hud.hudHidden
         // Top bar: scene title + whisper hint on left; reset + hide on right
         row position="absolute" top=0 left=0 right=0 padding-top="calc(env(safe-area-inset-top) + 10px)" padding-left=12 padding-right=12 justify-content="space-between" align-items="flex-start" gap=8 pointer-events="none"
-          column backgroundMaterial="glass" -exact-glass-tint="rgba(11,17,26,0.55)" border="1px solid #ffffff22" border-radius=14 padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 gap=2 pointer-events="none" testId="scene-badge"
+          column backgroundMaterial="glass" background-color="rgba(11,17,26,0.45)" border="1px solid #ffffff22" border-radius=14 padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 gap=2 pointer-events="none" testId="scene-badge"
             text hud.title font-size=13 font-weight=700 color="#f4f7fb" testId="scene-title"
             text hud.hint font-size=11 font-weight=500 color="#a8b8cc" testId="scene-hint"
 
@@ -60,7 +60,7 @@ component SpectacleHud
         // Bottom safe-area thumb dock: contextual toys + 5-scene quick switcher
         column position="absolute" bottom=0 left=0 right=0 padding-bottom="calc(env(safe-area-inset-bottom) + 12px)" padding-left=10 padding-right=10 align-items="center" gap=8 pointer-events="none"
           // Row 1: Scene-specific tactile controls
-          row backgroundMaterial="glass" -exact-glass-tint="rgba(11,17,26,0.5)" border="1px solid #ffffff22" border-radius=16 padding-top=5 padding-bottom=5 padding-left=6 padding-right=6 gap=6 align-items="center" pointer-events="auto" testId="toy-bar"
+          row backgroundMaterial="glass" background-color="rgba(11,17,26,0.4)" border="1px solid #ffffff22" border-radius=16 padding-top=5 padding-bottom=5 padding-left=6 padding-right=6 gap=6 align-items="center" pointer-events="auto" testId="toy-bar"
             if hud.scene == 0
               button press=say("act") background-color="#b4691ee0" border="1px solid #f7c77788" border-radius=11 padding-top=6 padding-bottom=6 padding-left=11 padding-right=11 testId="btn-lantern"
                 text "+ Lantern" font-size=12 font-weight=700 color="#fff9ee"
@@ -97,15 +97,15 @@ component SpectacleHud
 
           // Row 2: Instant 5-scene switcher (keys 1-5 or tap). Each tab is
           // Liquid Glass on iOS 26, merged into one glass by the group; the
-          // current scene's glass is tinted with its own colour.
+          // current scene's colour is painted under its glass.
           row glassGroup=8 gap=6 align-items="center" pointer-events="auto" testId="scene-switcher"
-            button press=selectScene(0) backgroundMaterial="glass" -exact-glass-tint=(hud.scene == 0 ? "rgba(200,121,40,0.8)" : "rgba(11,17,26,0.3)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-0"
+            button press=selectScene(0) backgroundMaterial="glass" background-color=(hud.scene == 0 ? "rgba(200,121,40,0.8)" : "rgba(11,17,26,0.25)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-0"
               text "1 Dusk" font-size=12 font-weight=700 color=(hud.scene == 0 ? "#ffffff" : "#dbe4ef")
-            button press=selectScene(1) backgroundMaterial="glass" -exact-glass-tint=(hud.scene == 1 ? "rgba(15,116,144,0.8)" : "rgba(11,17,26,0.3)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-1"
+            button press=selectScene(1) backgroundMaterial="glass" background-color=(hud.scene == 1 ? "rgba(15,116,144,0.8)" : "rgba(11,17,26,0.25)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-1"
               text "2 Harbor" font-size=12 font-weight=700 color=(hud.scene == 1 ? "#ffffff" : "#dbe4ef")
-            button press=selectScene(2) backgroundMaterial="glass" -exact-glass-tint=(hud.scene == 2 ? "rgba(185,56,34,0.8)" : "rgba(11,17,26,0.3)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-2"
+            button press=selectScene(2) backgroundMaterial="glass" background-color=(hud.scene == 2 ? "rgba(185,56,34,0.8)" : "rgba(11,17,26,0.25)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-2"
               text "3 Blast" font-size=12 font-weight=700 color=(hud.scene == 2 ? "#ffffff" : "#dbe4ef")
-            button press=selectScene(3) backgroundMaterial="glass" -exact-glass-tint=(hud.scene == 3 ? "rgba(159,43,76,0.8)" : "rgba(11,17,26,0.3)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-3"
+            button press=selectScene(3) backgroundMaterial="glass" background-color=(hud.scene == 3 ? "rgba(159,43,76,0.8)" : "rgba(11,17,26,0.25)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-3"
               text "4 Soft" font-size=12 font-weight=700 color=(hud.scene == 3 ? "#ffffff" : "#dbe4ef")
-            button press=selectScene(4) backgroundMaterial="glass" -exact-glass-tint=(hud.scene == 4 ? "rgba(180,99,42,0.8)" : "rgba(11,17,26,0.3)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-4"
+            button press=selectScene(4) backgroundMaterial="glass" background-color=(hud.scene == 4 ? "rgba(180,99,42,0.8)" : "rgba(11,17,26,0.25)") border-radius=15 padding-top=8 padding-bottom=8 padding-left=11 padding-right=11 testId="tab-scene-4"
               text "5 Citadel" font-size=12 font-weight=700 color=(hud.scene == 4 ? "#ffffff" : "#dbe4ef")
