@@ -737,7 +737,26 @@ impl Collection {
             window.segments
         } else {
             let first = self.bootstrap_first()?;
-            std::iter::once(first..self.index.len().min(first + self.bootstrap_rows)).collect()
+            let mut rows = self.bootstrap_rows;
+            if let Some(viewport) = u.bootstrap_extent {
+                let authored = u.env.plan.region(self.region).parent.is_some_and(|node| {
+                    u.env.plan.node(node).bindings.iter().any(|b| {
+                        let b = u.env.plan.binding(b);
+                        b.kind == BindingKind::Prop && b.id == PropId::InitialItemCount as u16
+                    })
+                });
+                if self.declared_port.is_none() && !authored {
+                    let extent = match self.axis {
+                        ListAxis::Vertical => viewport[0],
+                        ListAxis::Horizontal => viewport[1],
+                    };
+                    let need = (extent * 1.35 / self.estimated_height)
+                        .ceil()
+                        .clamp(1.0, BOOTSTRAP_ROWS as f64) as usize;
+                    rows = rows.max(need);
+                }
+            }
+            std::iter::once(first..self.index.len().min(first + rows)).collect()
         };
         // The rows it keeps mounted are owed wherever the window is.
         let keeping = self.kept_rows();

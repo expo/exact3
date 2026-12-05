@@ -211,7 +211,9 @@ impl Session {
         Self::prepare(engine, OPEN)
     }
 
-    fn prepare(engine: Interim, open: bool) -> Result<Self, String> {
+    fn prepare(#[allow(unused_mut)] mut engine: Interim, open: bool) -> Result<Self, String> {
+        #[cfg(not(exact_core_product))]
+        engine.set_row_reuse(true);
         let mut engine: SessionLoader<Interim> =
             Loaded::with_turn_count(engine, Faults::default(), BODY_CEILING, |engine| {
                 engine.next_turn_index() as usize

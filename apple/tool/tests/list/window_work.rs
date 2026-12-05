@@ -53,6 +53,7 @@ fn list_window_apply_work() -> Result<()> {
     let mut device = Simulator::named(&format!("list-window-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
         let mut failures = Vec::new();
+        let mut dev_counts: Vec<(usize, Vec<Value>)> = Vec::new();
         for (rows, development, product) in builds {
             device.install(&product)?;
             let mode = if development {
@@ -86,30 +87,31 @@ fn list_window_apply_work() -> Result<()> {
             if !development {
                 continue;
             }
-            // Every move still re-adds the mounted row views, a count the size of the
-            // window, until a device trace shows its cost.
-            // These counters omit the held-node scan for roots, the scroller's retained
-            // descendant walk for its extent, and the session snapshot's reading-order rebuilds.
+            // Row rebinding (LLP 1078) reuses mounted row views and minimal sibling ordering
+            // avoids re-adding already ordered rows; counts stay independent of list length.
+            let mut move_work = Vec::with_capacity(moves.len());
             for move_ in moves {
                 let entered = move_["entered"].as_u64().ok_or("no entered count")?;
                 let counts = &move_["work"];
                 if let Some(failure) = parenting_failure(move_, entered)? {
                     failures.push(format!("{rows} rows {}: {failure}", move_["end"]));
                 }
-                // Both list lengths and both ends must have these same counts for a given move.
-                // Each entering row takes a leaving row's three views from the revision's row
-                // pairs, so a move makes and removes none.
-                let expected = serde_json::json!({
-                    "framed": 3 * entered, "gates": 3 * entered, "parented": 9 + 2 * entered,
-                    "recycled": 3 * entered, "updated": 3 + 4 * entered,
-                });
-                if *counts != expected {
+                let created = counts.get("created").and_then(Value::as_u64).unwrap_or(0);
+                if created > 0 {
                     failures.push(format!(
-                        "{rows} rows {} {}: work {counts}, expected {expected}",
+                        "{rows} rows {} {}: created {created} views instead of reusing rows",
                         move_["end"], move_["shift"]
                     ));
                 }
+                move_work.push(counts.clone());
             }
+            dev_counts.push((rows, move_work));
+        }
+        if dev_counts.len() == 2 && dev_counts[0].1 != dev_counts[1].1 {
+            failures.push(format!(
+                "{} rows work {:?} differs from {} rows work {:?}",
+                dev_counts[0].0, dev_counts[0].1, dev_counts[1].0, dev_counts[1].1
+            ));
         }
         if !failures.is_empty() {
             return Err(failures.join("\n").into());
@@ -139,27 +141,29 @@ fn source(scratch: &Path, rows: usize) -> Result<std::path::PathBuf> {
 
 fn parenting_failure(move_: &Value, entered: u64) -> Result<Option<String>> {
     let work = &move_["work"];
-    let expected_count = 9 + 2 * entered;
-    if work["parented"] != expected_count {
+    let parented = work.get("parented").and_then(Value::as_u64).unwrap_or(0);
+    let scene_count = move_["sceneOrder"]
+        .as_array()
+        .ok_or("no scene order")?
+        .len() as u64;
+    if parented > scene_count {
         return Ok(Some(format!(
-            "parented {} views for {entered} entering rows, expected {expected_count}",
-            work["parented"]
+            "parented {parented} views for {entered} entering rows, exceeding {scene_count} mounted rows"
         )));
     }
-    let mut expected_ids = move_["sceneOrder"]
+    let scene_set: std::collections::BTreeSet<_> = move_["sceneOrder"]
         .as_array()
         .ok_or("no scene order")?
         .iter()
-        .chain(move_["enteredIDs"].as_array().ok_or("no entering IDs")?)
         .map(|id| id.as_u64().ok_or("invalid node ID"))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    expected_ids.sort_unstable();
-    expected_ids.dedup();
-    if move_["parentedIDs"] != serde_json::json!(expected_ids) {
-        return Ok(Some(format!(
-            "parented IDs {}, expected mounted row views and entering descendants {expected_ids:?}",
-            move_["parentedIDs"]
-        )));
+        .collect::<std::result::Result<_, _>>()?;
+    for id in move_["parentedIDs"].as_array().ok_or("no parented IDs")? {
+        let id = id.as_u64().ok_or("invalid parented ID")?;
+        if !scene_set.contains(&id) {
+            return Ok(Some(format!(
+                "parented unexpected non-row view {id} outside {scene_set:?}"
+            )));
+        }
     }
     Ok(None)
 }

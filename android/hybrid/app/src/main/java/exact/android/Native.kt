@@ -1,0 +1,164 @@
+package exact.android
+
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import kotlin.math.ceil
+
+object Native {
+    @Volatile
+    private var loaded = false
+
+    fun ensureLoaded() {
+        if (!loaded) {
+            synchronized(this) {
+                if (!loaded) {
+                    System.loadLibrary("exact_android")
+                    loaded = true
+                }
+            }
+        }
+    }
+
+    @JvmStatic external fun launchUrls(planBytes: ByteArray, url: String): Array<String>
+
+    @JvmStatic external fun create(
+        planBytes: ByteArray,
+        width: Float,
+        height: Float,
+        font: Float,
+        insetTop: Float,
+        insetRight: Float,
+        insetBottom: Float,
+        insetLeft: Float,
+        measurer: TextMeasurer,
+    ): Long
+
+    @JvmStatic external fun takeDelta(handle: Long): ByteArray?
+    @JvmStatic external fun takeHttpRequests(handle: Long): Array<String>?
+    @JvmStatic external fun completeHttp(handle: Long, id: Long, status: Int, body: ByteArray, nowMs: Long): Boolean
+    @JvmStatic external fun failHttp(handle: Long, id: Long, nowMs: Long): Boolean
+    @JvmStatic external fun press(handle: Long, revision: Long, node: Int, generation: Int, nowMs: Long): Boolean
+    @JvmStatic external fun text(handle: Long, revision: Long, node: Int, generation: Int, value: String, nowMs: Long): Boolean
+    @JvmStatic external fun scroll(handle: Long, node: Int, offsetY: Float, nowMs: Long): Boolean
+    @JvmStatic external fun quietInterval(handle: Long, node: Int, out: FloatArray): Boolean
+    @JvmStatic external fun back(handle: Long, nowMs: Long): Boolean
+    @JvmStatic external fun resize(
+        handle: Long,
+        width: Float,
+        height: Float,
+        font: Float,
+        insetTop: Float,
+        insetRight: Float,
+        insetBottom: Float,
+        insetLeft: Float,
+        nowMs: Long,
+    ): Boolean
+    @JvmStatic external fun lastError(handle: Long): String
+    @JvmStatic external fun destroy(handle: Long)
+}
+
+/**
+ * Synchronous Android text measurer called from the owner thread during layout.
+ * Caches Typeface and TextPaint instances per session so repeated measurements avoid allocation.
+ */
+class TextMeasurer(private val density: Float) {
+    private val typefaces = HashMap<Int, Typeface>(8)
+    private val paints = HashMap<Long, TextPaint>(32)
+    private val drawPaints = HashMap<Long, TextPaint>(64)
+
+    private fun typefaceFor(weight: Int): Typeface {
+        val clamped = weight.coerceIn(100, 900)
+        return typefaces.getOrPut(clamped) {
+            Typeface.create(Typeface.SANS_SERIF, clamped, false)
+        }
+    }
+
+    fun paintFor(fontSizeDp: Float, fontWeight: Int, tabularNums: Boolean): TextPaint {
+        val size = if (fontSizeDp > 0f) fontSizeDp else 14f
+        val weight = if (fontWeight > 0) fontWeight else 400
+        val scale = this.density
+        val key = (size.toRawBits().toLong() shl 16) or ((weight and 0x7FFF).toLong() shl 1) or (if (tabularNums) 1L else 0L)
+        return paints.getOrPut(key) {
+            TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
+                textSize = size * scale
+                typeface = typefaceFor(weight)
+                if (tabularNums) fontFeatureSettings = "tnum"
+            }
+        }
+    }
+
+    fun drawPaintFor(fontSizeDp: Float, fontWeight: Int, tabularNums: Boolean, argb: Int): TextPaint {
+        val size = if (fontSizeDp > 0f) fontSizeDp else 14f
+        val weight = if (fontWeight > 0) fontWeight else 400
+        val baseKey = (size.toRawBits().toLong() shl 16) or ((weight and 0x7FFF).toLong() shl 1) or (if (tabularNums) 1L else 0L)
+        val fullKey = baseKey xor (argb.toLong() * 0x9E3779B97F4A7C15UL.toLong())
+        val existing = drawPaints[fullKey]
+        if (existing != null && existing.color == argb && existing.textSize == size * density) {
+            return existing
+        }
+        val created = TextPaint(paintFor(size, weight, tabularNums)).apply { color = argb }
+        drawPaints[fullKey] = created
+        return created
+    }
+
+    @Suppress("unused")
+    fun measure(
+        text: String,
+        fontSize: Float,
+        fontWeight: Int,
+        lineHeight: Float,
+        tabularNums: Boolean,
+        maxWidth: Float,
+        out: FloatArray,
+    ) {
+        val size = if (fontSize > 0f) fontSize else 14f
+        val paint = paintFor(size, fontWeight, tabularNums)
+        val fm = paint.fontMetrics
+        val naturalLinePx = fm.descent - fm.ascent
+        val targetLinePx = if (lineHeight > 0f) lineHeight * density else naturalLinePx
+        val baselineDp = (-fm.ascent) / density
+
+        if (text.isEmpty()) {
+            out[0] = 0f
+            out[1] = ceil(targetLinePx / density)
+            out[2] = baselineDp
+            return
+        }
+
+        val hasNewline = text.indexOf('\n') >= 0
+        val naturalWidthPx = if (!hasNewline) paint.measureText(text) else Float.POSITIVE_INFINITY
+        val infinite = !maxWidth.isFinite() || maxWidth > 1e6f
+        val maxWidthPx = if (infinite) Int.MAX_VALUE else ceil(maxWidth.coerceAtLeast(0f) * density).toInt()
+
+        if (!hasNewline && (infinite || naturalWidthPx <= maxWidthPx)) {
+            out[0] = ceil(naturalWidthPx / density)
+            out[1] = ceil(targetLinePx / density)
+            out[2] = baselineDp
+            return
+        }
+
+        val availPx = maxWidthPx.coerceAtLeast(1)
+        val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, availPx)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setIncludePad(false)
+        if (lineHeight > 0f && naturalLinePx > 0f) {
+            builder.setLineSpacing(targetLinePx - naturalLinePx, 1f)
+        }
+        val layout = builder.build()
+        var widest = 0f
+        for (i in 0 until layout.lineCount) {
+            val lw = layout.getLineWidth(i)
+            if (lw > widest) widest = lw
+        }
+        val heightPx = if (lineHeight > 0f) {
+            layout.lineCount * targetLinePx
+        } else {
+            layout.height.toFloat()
+        }
+        out[0] = ceil(widest / density)
+        out[1] = ceil(heightPx / density)
+        out[2] = layout.getLineBaseline(0) / density
+    }
+}

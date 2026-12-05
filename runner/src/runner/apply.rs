@@ -255,6 +255,9 @@ impl<D: DataSource> Runner<D> {
         axes: Option<super::text_axes::AxesBefore>,
         mut receipt: CommitReceipt,
     ) -> Result<CommitReceipt, RunnerError> {
+        if !receipt.renewed.is_empty() {
+            self.kernel.record_renewed(receipt.epoch, &receipt.renewed);
+        }
         match self.settle_text_axes(axes, &receipt) {
             Ok(Some(tail)) => take_tail(&mut receipt, tail),
             Ok(None) => {}

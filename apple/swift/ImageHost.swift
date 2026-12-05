@@ -62,7 +62,8 @@ extension SessionView {
       let revision = snapshot.header.revision
     #endif
     let initialSize =
-      (view.superview == nil || view.recycledImage) && !seeded("image-requests-before-frame")
+      (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))
+        && !seeded("image-requests-before-frame")
       ? n.frame.size : nil
     view.recycledImage = false
     view.configure(

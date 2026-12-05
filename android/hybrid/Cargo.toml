@@ -1,0 +1,29 @@
+[package]
+name = "exact-android"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+exact-engine-api = { path = "../../engine/api" }
+exact-engine-images = { path = "../../engine/images" }
+exact-engine-interim = { path = "../../engine/interim" }
+exact-kernel = { path = "../../kernel" }
+exact-loader = { path = "../../loader" }
+exact-plan = { path = "../../plan" }
+exact-scene = { package = "exact-scene-images", path = "../../scene/images" }
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(exact_native)',
+  'cfg(exact_typography)',
+  'cfg(exact_scene_admission)',
+  'cfg(exact_canvas_measure)',
+] }

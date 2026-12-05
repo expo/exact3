@@ -59,13 +59,17 @@ final class Snapshot {
   var header: ExactSceneHeader { exact_snapshot_header(raw).pointee }
   var order: [UInt32] {
     var n = 0
-    let p = exact_snapshot_order(raw, &n)
-    return Array(UnsafeBufferPointer(start: p, count: n))
+    return Array(UnsafeBufferPointer(start: exact_snapshot_order(raw, &n), count: n))
+  }
+  var hasModal: Bool { exact_snapshot_has_modal(raw) }
+  func scrollExtent(_ id: UInt32) -> CGSize {
+    var (w, h): (Float, Float) = (0, 0)
+    exact_snapshot_scroll_extent(raw, id, &w, &h)
+    return CGSize(width: CGFloat(w), height: CGFloat(h))
   }
   var all: [UInt32] {
     var n = 0
-    let p = exact_snapshot_all(raw, &n)
-    return Array(UnsafeBufferPointer(start: p, count: n))
+    return Array(UnsafeBufferPointer(start: exact_snapshot_all(raw, &n), count: n))
   }
   /// A node's place in the scene's order; nil for a node the scene does not show.
   func place(_ id: UInt32) -> Int? {
@@ -75,8 +79,7 @@ final class Snapshot {
   var nodes: [ExactSceneNode] { all.compactMap { node($0) } }
   var entries: [ExactSceneEntry] {
     var n = 0
-    let p = exact_snapshot_entries(raw, &n)
-    return Array(UnsafeBufferPointer(start: p, count: n))
+    return Array(UnsafeBufferPointer(start: exact_snapshot_entries(raw, &n), count: n))
   }
   func node<T: BinaryInteger>(_ id: T) -> ExactSceneNode? {
     guard let id = UInt32(exactly: id) else { return nil }
@@ -85,13 +88,10 @@ final class Snapshot {
   func parent<T: BinaryInteger>(_ id: T) -> Int64 { exact_snapshot_parent(raw, UInt32(id)) }
   func children(_ id: UInt32) -> [UInt32] {
     var n = 0
-    let p = exact_snapshot_children(raw, id, &n)
-    return Array(UnsafeBufferPointer(start: p, count: n))
+    return Array(UnsafeBufferPointer(start: exact_snapshot_children(raw, id, &n), count: n))
   }
   func subtree(_ roots: [UInt32]) -> [UInt32] {
-    var stack = Array(roots.reversed())
-    var seen = Set<UInt32>()
-    var result: [UInt32] = []
+    var (stack, seen, result) = (Array(roots.reversed()), Set<UInt32>(), [UInt32]())
     while let id = stack.popLast() {
       if node(id) != nil && seen.insert(id).inserted {
         result.append(id)

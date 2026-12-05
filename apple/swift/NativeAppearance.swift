@@ -40,36 +40,39 @@ func cssCanReceive(_ view: UIView) -> Bool {
 }
 extension SessionView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {
-    for id in touched.union(gates) { applyNativeAppearance(id) }
+    for id in touched.union(gates) { applyNativeAppearance(id, gated: gates.contains(id)) }
   }
 
-  func applyNativeAppearance(_ id: UInt32) {
+  func applyNativeAppearance(_ id: UInt32, gated: Bool = false) {
     guard let s = snapshot, let n = s.node(id) else { return }
     let r: ExactSceneEffect? = s.row(id, .effect)
     let alpha = seeded("css-alpha") ? CGFloat(1) : CGFloat(r?.opacity ?? 1)
     if let view = views[id] {
-      view.alpha = alpha
-      var interactive = r?.interactive != 0
-      if seeded("css-pointer") { interactive = true }
-      if seeded("css-pointer-auto"), r?.interactive == 1 { interactive = false }
-      #if HOVER
-        view.isUserInteractionEnabled =
-          interactive && !s.inert(id) && n.flags & SceneFlag.disabled == 0
-          && acceptsPointerInput(view, n)
-      #else
-        view.isUserInteractionEnabled =
-          interactive && !s.inert(id) && n.flags & SceneFlag.disabled == 0 && !(view is UILabel)
-      #endif
+      if view.alpha != alpha { view.alpha = alpha }
+      let (cssPtr, cssAuto) = (seeded("css-pointer"), seeded("css-pointer-auto"))
+      if !(gated && r == nil && !cssPtr && !cssAuto) {
+        let interactive = cssPtr || (!(cssAuto && r?.interactive == 1) && r?.interactive != 0)
+        #if HOVER
+          let enabled =
+            interactive && !s.inert(id) && n.flags & SceneFlag.disabled == 0
+            && acceptsPointerInput(view, n)
+        #else
+          let enabled =
+            interactive && !s.inert(id) && n.flags & SceneFlag.disabled == 0 && !(view is UILabel)
+        #endif
+        if view.isUserInteractionEnabled != enabled { view.isUserInteractionEnabled = enabled }
+      }
       #if BUTTON
         if let button = view as? SceneButton {
           let styled = r?.disabled_styled == 1 && !seeded("css-disabled-dims")
-          button.adjustsImageWhenDisabled = !styled
-          button.tintAdjustmentMode = styled ? .normal : .automatic
+          (button.adjustsImageWhenDisabled, button.tintAdjustmentMode) = (
+            !styled, styled ? .normal : .automatic
+          )
           button.setTitleColor(
             styled ? button.titleColor(for: .normal) ?? button.tintColor : nil, for: .disabled)
         }
       #endif
     }
-    layers[id]?.opacity = Float(alpha)
+    if let layer = layers[id], layer.opacity != Float(alpha) { layer.opacity = Float(alpha) }
   }
 }

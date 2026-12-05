@@ -109,6 +109,10 @@ pub unsafe fn unstyled_engine<S: Answering, const SCROLL: bool>(
             viewport,
             links,
         )
+        .map(|mut engine| {
+            engine.set_row_reuse(true);
+            engine
+        })
     })
 }
 
@@ -130,6 +134,10 @@ pub unsafe fn styled_engine<S: Answering, const SCROLL: bool>(
             viewport,
             links,
         )
+        .map(|mut engine| {
+            engine.set_row_reuse(true);
+            engine
+        })
     })
 }
 
@@ -534,6 +542,50 @@ macro_rules! host_entries {
             match drain(s, &mut false) {
                 Ok(()) => s.post(Event::Observed { record, value }) && s.run(),
                 Err(error) => s.record(Err(error)),
+            }
+        }
+        /// # Safety
+        /// Session is live and exclusive; `min` and `max` are writable.
+        #[export_name = concat!($prefix, "scroll_quiet")]
+        pub unsafe extern "C" fn scroll_quiet(
+            raw: *mut c_void,
+            node: u32,
+            min: *mut f64,
+            max: *mut f64,
+        ) -> bool {
+            let s = &mut *raw.cast::<Session<$e>>();
+            let Some((lo, hi)) = s
+                .engine()
+                .ok()
+                .and_then(|e| e.engine.scroll_quiet_interval(node))
+            else {
+                return false;
+            };
+            *min = lo;
+            *max = hi;
+            true
+        }
+        /// # Safety
+        /// Session is live and exclusive.
+        #[export_name = concat!($prefix, "scroll_interactive")]
+        pub unsafe extern "C" fn scroll_interactive(raw: *mut c_void, active: bool) {
+            let s = &mut *raw.cast::<Session<$e>>();
+            if let Ok(e) = s.engine() {
+                e.engine.set_scroll_interactive(active);
+            }
+        }
+        /// # Safety
+        /// Session is live and exclusive; `emit` may be called for each renewed node id.
+        #[export_name = concat!($prefix, "take_renewed")]
+        pub unsafe extern "C" fn take_renewed(
+            raw: *mut c_void,
+            context: *mut c_void,
+            emit: extern "C" fn(*mut c_void, u32),
+        ) {
+            let s = &mut *raw.cast::<Session<$e>>();
+            let Ok(e) = s.engine() else { return };
+            for id in e.engine.take_renewed_views() {
+                emit(context, id);
             }
         }
 

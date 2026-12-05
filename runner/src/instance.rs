@@ -533,6 +533,8 @@ pub struct Update<'a> {
     /// Rebind or pair retiring list rows (LLP 1078), as the runner was told
     /// ([`crate::Runner::set_row_reuse`], [`crate::Runner::set_row_pairing`]).
     pub reuse: collection::pair::RowPolicy,
+    /// Host viewport [height, width] for provisional list bootstrap before port feedback.
+    pub bootstrap_extent: Option<[f64; 2]>,
     /// Reuse operand and local storage while visiting this update's bindings.
     scratch: vm::Scratch,
     /// Empty lexical-frame buffers, reused within this update only.
@@ -582,6 +584,7 @@ impl<'a> Update<'a> {
             renewed: Vec::new(),
             shown: Default::default(),
             reuse: collection::pair::RowPolicy::NONE,
+            bootstrap_extent: None,
             scratch,
             frame_buffers: Vec::new(),
             scroll_padding: None,

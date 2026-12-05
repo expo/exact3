@@ -775,6 +775,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-android"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-engine-api",
+ "exact-engine-images",
+ "exact-engine-interim",
+ "exact-kernel",
+ "exact-loader",
+ "exact-plan",
+ "exact-scene-images",
+]
+
+[[package]]
 name = "exact-android-session"
 version = "0.1.0"
 dependencies = [

@@ -103,6 +103,10 @@ impl RetainedReceipt {
         self.epoch
     }
 
+    pub(super) fn set_renewed(&mut self, keys: &[NodeKey]) {
+        self.renewed = Keys::new(keys);
+    }
+
     /// What this commit destroyed and created, for a record kept beside it.
     #[inline]
     pub(super) fn made(&self) -> (Vec<NodeKey>, Vec<NodeKey>) {

@@ -91,18 +91,14 @@ extension SessionView {
     #endif
     seedCanvasRevision(&revision)
     #if DIALOG_COMMANDS && DEVELOPMENT
-      let earlyDialogAck: Bool
-      if seeded("presents-dialog-before-apply"), revision.header.whole == 0 {
-        let h = revision.header
-        var ack = ExactSceneAcknowledgement(
-          session: h.session,
-          revision: h.revision,
-          generation: h.generation
-        )
-        earlyDialogAck = dialogues.acknowledge(session, &ack)
-      } else {
-        earlyDialogAck = false
-      }
+      let earlyDialogAck =
+        seeded("presents-dialog-before-apply") && revision.header.whole == 0
+        && {
+          let h = revision.header
+          var ack = ExactSceneAcknowledgement(
+            session: h.session, revision: h.revision, generation: h.generation)
+          return dialogues.acknowledge(session, &ack)
+        }()
     #endif
     do {
       try loadVectorsIfNeeded()
@@ -135,10 +131,8 @@ extension SessionView {
     } catch {
       notifyCanvasRefused(error)
       var ack = ExactSceneAcknowledgement(
-        session: revision.header.session,
-        revision: revision.header.revision,
-        generation: revision.header.generation
-      )
+        session: revision.header.session, revision: revision.header.revision,
+        generation: revision.header.generation)
       #if CANVAS
         if revision.header.whole != 0 {
           var message = String(describing: error)
@@ -205,10 +199,7 @@ extension SessionView {
     // The acknowledgement is after this turn's layout and before another input turn.
     // It also waits for UIKit's bar chrome, which can still move after a pop's didShow.
     acknowledgement = CFRunLoopObserverCreateWithHandler(
-      nil,
-      CFRunLoopActivity.beforeWaiting.rawValue,
-      true,
-      CFIndex.max - 1
+      nil, CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.max - 2
     ) { [weak self] observer, _ in
       guard let self = self, let session = self.session, let snapshot = self.snapshot else {
         CFRunLoopObserverInvalidate(observer)
@@ -228,10 +219,7 @@ extension SessionView {
       CFRunLoopObserverInvalidate(observer)
       let h = snapshot.header
       var ack = ExactSceneAcknowledgement(
-        session: h.session,
-        revision: h.revision,
-        generation: h.generation
-      )
+        session: h.session, revision: h.revision, generation: h.generation)
       #if DEVELOPMENT
         if self.seed == "never-acknowledges" {
           #if RESIDENT
@@ -259,11 +247,8 @@ extension SessionView {
             if self.usesNativeDialogInvokers { self.dialogues.publishRetiredStack() }
             if let witness = self.dialogWitness {
               self.dialogues.readCommandWork(
-                witness,
-                ack.revision,
-                calls: 0,
-                micros: (CACurrentMediaTime() - unselectedStart) * 1_000_000
-              )
+                witness, ack.revision, calls: 0,
+                micros: (CACurrentMediaTime() - unselectedStart) * 1_000_000)
             }
           }
         #elseif DEVELOPMENT
@@ -290,9 +275,7 @@ extension SessionView {
       #if DIALOG_COMMANDS
         let held = self.heldDialogPresses
         self.heldDialogPresses = []
-        if accepted {
-          for release in held { release() }
-        }
+        if accepted { held.forEach { $0() } }
       #endif
       if accepted { self.notifyCanvasImageMountAcknowledged() }
       DispatchQueue.main.async { [weak self] in
@@ -311,8 +294,7 @@ extension SessionView {
   @objc func press(_ control: UIControl) {
     guard let snapshot = snapshot,
       seeded("accepts-removed-control") || views[UInt32(clamping: control.tag)] === control,
-      let n = snapshot.node(UInt32(control.tag)),
-      !snapshot.inert(n.node),
+      let n = snapshot.node(UInt32(control.tag)), !snapshot.inert(n.node),
       n.flags & SceneFlag.disabled == 0
     else { return }
     #if DIALOG_COMMANDS
@@ -351,12 +333,11 @@ extension SessionView {
   }
 
   @inline(__always)
-  private func pressTarget(
-    _ node: UInt32, _ generation: UInt32, in snapshot: Snapshot
-  ) -> ExactSceneTarget {
+  private func pressTarget(_ node: UInt32, _ generation: UInt32, in snapshot: Snapshot)
+    -> ExactSceneTarget
+  {
     var target = ExactSceneTarget(
-      revision: snapshot.header.revision, node: node, generation: generation
-    )
+      revision: snapshot.header.revision, node: node, generation: generation)
     if seeded("press-without-generation") { target.generation = 0 }
     return target
   }
@@ -372,12 +353,11 @@ extension SessionView {
         if dialogues.activate(node) { return }
       #endif
     }
-    let target: ExactSceneTarget
-    if let captured {
-      target = captured
-    } else {
-      guard let node, let snapshot else { return }
-      target = pressTarget(node, generation, in: snapshot)
+    guard
+      let target = captured
+        ?? (node.flatMap { n in snapshot.map { pressTarget(n, generation, in: $0) } })
+    else {
+      return
     }
     #if DEVELOPMENT
       pressSink?(target)
@@ -402,66 +382,55 @@ extension SessionView {
       guard let session else { return }
       var target = shown.target
       var queued = false
-      let accepted = exact_session_press(session, &target, shown.authority.raw, &queued)
-      if !accepted {
+      if !exact_session_press(session, &target, shown.authority.raw, &queued) {
         refuse(sessionError())
       }
       if queued { runPosted(shown: true) }
     }
+  #else
+    private typealias CapturedPress = Never
+  #endif
 
-    func runPosted(shown: Bool = false) {
-      #if FIELD
-        postedRuns += 1
-      #endif
+  func runPosted(shown: Bool = false) {
+    #if FIELD
+      postedRuns += 1
+    #endif
+    #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
       let observeClose = listPostsClose()
-      DispatchQueue.main.async { [weak self] in
-        guard let self = self, let session = self.session else { return }
-        var publish = true
-        #if CANVAS_FIELD_EVENTS
-          let accepted =
-            shown ? exact_canvas_run_native(session, &publish) : exact_session_run(session)
-        #else
-          let accepted =
-            shown ? exact_session_run_shown(session, &publish) : exact_session_run(session)
-        #endif
-        if !accepted { self.refuse(self.sessionError()) }
-        #if FIELD && DEVELOPMENT
-          self.worked("input-turn", 0)
-        #endif
+    #endif
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self, let session = self.session else { return }
+      var publish = true
+      #if CANVAS_FIELD_EVENTS
+        let accepted =
+          shown ? exact_canvas_run_native(session, &publish) : exact_session_run(session)
+      #elseif CAPTURED_SHOWN
+        let accepted =
+          shown ? exact_session_run_shown(session, &publish) : exact_session_run(session)
+      #else
+        let accepted = exact_session_run(session)
+      #endif
+      if !accepted { self.refuse(self.sessionError()) }
+      #if FIELD && DEVELOPMENT
+        self.worked("input-turn", 0)
+      #endif
+      #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
         self.fieldCompletionDidRun(session, reported: accepted && publish)
         if publish { self.take() }
         if accepted && publish && observeClose { self.recordListCloseWake() }
-        #if FIELD
-          self.postedRuns -= 1
+      #else
+        self.take()
+      #endif
+      #if FIELD
+        self.postedRuns -= 1
+        #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
           if !publish { self.settleFields() }
           self.fieldCompletionInputsDrained(self.postedRuns)
         #endif
-        #if DEVELOPMENT
-          if self.presentationIsSettled { self.afterPresentation?() }
-        #endif
-      }
-    }
-  #else
-    private typealias CapturedPress = Never
-
-    func runPosted() {
-      #if FIELD
-        postedRuns += 1
       #endif
-      DispatchQueue.main.async { [weak self] in
-        guard let self = self, let session = self.session else { return }
-        if !exact_session_run(session) { self.refuse(self.sessionError()) }
-        #if FIELD && DEVELOPMENT
-          self.worked("input-turn", 0)
-        #endif
-        self.take()
-        #if FIELD
-          self.postedRuns -= 1
-        #endif
-        #if DEVELOPMENT
-          if self.presentationIsSettled { self.afterPresentation?() }
-        #endif
-      }
+      #if DEVELOPMENT
+        if self.presentationIsSettled { self.afterPresentation?() }
+      #endif
     }
-  #endif
+  }
 }

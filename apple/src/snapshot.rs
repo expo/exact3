@@ -1,14 +1,66 @@
 //! Opaque ownership and calls to the scene's consumer; no host reimplements its rules.
 use super::*;
-use exact_scene::{Entry, Font, Node, Role, Snapshot, Text};
+use exact_scene::{Authored, Entry, Font, Node, Role, Side, Snapshot, Table, Text};
+use std::cell::{Cell, UnsafeCell};
+use std::collections::BTreeSet;
 #[derive(Default)]
 pub struct Held {
     pub(crate) scene: Snapshot,
-    order: Vec<u32>,
-    all: Vec<u32>,
+    roots: Vec<u32>,
+    order: UnsafeCell<Vec<u32>>,
+    order_ready: Cell<bool>,
+    all: UnsafeCell<Vec<u32>>,
+    all_ready: Cell<bool>,
+    modal_nodes: BTreeSet<u32>,
     entries: Vec<Entry>,
     name: String,
     error: String,
+}
+impl Held {
+    fn update_modals(&mut self, r: &Revision) {
+        if r.header.whole != 0 {
+            self.modal_nodes.clear();
+        }
+        for row in Authored::rows(r) {
+            if row.role == Role::Alertdialog as u32 {
+                self.modal_nodes.insert(row.node);
+            } else {
+                self.modal_nodes.remove(&row.node);
+            }
+        }
+        if !self.modal_nodes.is_empty() {
+            for rem in &r.removals {
+                if rem.table == Table::Node as u32 || rem.table == Table::Authored as u32 {
+                    self.modal_nodes.remove(&(rem.key as u32));
+                }
+            }
+        }
+    }
+    fn ensure_order(&self) -> &[u32] {
+        // Safety: Held is single-threaded and only mutated through exclusive FFI calls.
+        let order = unsafe { &mut *self.order.get() };
+        if !self.order_ready.get() {
+            *order = self.scene.reading_order();
+            self.order_ready.set(true);
+        }
+        order
+    }
+    fn ensure_all(&self) -> &[u32] {
+        let all = unsafe { &mut *self.all.get() };
+        if !self.all_ready.get() {
+            all.clear();
+            let mut stack = self.roots.clone();
+            stack.reverse();
+            while let Some(id) = stack.pop() {
+                all.push(id);
+                if let Some(item) = self.scene.item(id) {
+                    stack.extend(item.children.iter().rev());
+                }
+            }
+            self.all_ready.set(true);
+        }
+        all
+    }
 }
 /// # Safety
 /// Release the returned consumer once.
@@ -28,15 +80,12 @@ pub unsafe extern "C" fn exact_snapshot_apply(raw: *mut c_void, revision: *const
     }
     match h.scene.apply(r) {
         Ok(()) => {
-            h.order = h.scene.reading_order();
-            h.all.clear();
-            let r = &*revision.cast::<Revision>();
-            let mut stack = r.children[..r.header.roots as usize].to_vec();
-            stack.reverse();
-            while let Some(id) = stack.pop() {
-                h.all.push(id);
-                stack.extend(h.scene.item(id).unwrap().children.iter().rev());
-            }
+            h.roots.clear();
+            h.roots
+                .extend_from_slice(&r.children[..r.header.roots as usize]);
+            h.order_ready.set(false);
+            h.all_ready.set(false);
+            h.update_modals(r);
             h.entries = h.scene.entries().iter().map(|(e, _)| *e).collect();
             true
         }
@@ -121,9 +170,48 @@ pub unsafe extern "C" fn exact_snapshot_inert(raw: *const c_void, node: u32) -> 
 /// Consumer and count are live; elements are borrowed until next apply.
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_order(raw: *const c_void, count: *mut usize) -> *const u32 {
-    let h = &*raw.cast::<Held>();
-    *count = h.order.len();
-    h.order.as_ptr()
+    let order = (*raw.cast::<Held>()).ensure_order();
+    *count = order.len();
+    order.as_ptr()
+}
+/// # Safety
+/// Consumer is live. Whether any node carries a modal role.
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_has_modal(raw: *const c_void) -> bool {
+    !(*raw.cast::<Held>()).modal_nodes.is_empty()
+}
+/// # Safety
+/// Consumer, width, and height are live. Computes the scroll container's content extent.
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_scroll_extent(
+    raw: *const c_void,
+    scroll: u32,
+    width: *mut f32,
+    height: *mut f32,
+) {
+    fn walk(scene: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
+        let mut mw = 0.0f32;
+        let mut mh = 0.0f32;
+        for &id in ids {
+            let Some(item) = scene.item(id) else { continue };
+            let x = ox + item.node.x;
+            let y = oy + item.node.y;
+            mw = mw.max(x + item.node.width);
+            mh = mh.max(y + item.node.height);
+            if item.node.flags & exact_scene::flag::SCROLLS == 0 && !item.children.is_empty() {
+                let (iw, ih) = walk(scene, &item.children, x, y);
+                mw = mw.max(iw);
+                mh = mh.max(ih);
+            }
+        }
+        (mw, mh)
+    }
+    let scene = &(*raw.cast::<Held>()).scene;
+    let (w, h) = scene
+        .item(scroll)
+        .map_or((0.0, 0.0), |item| walk(scene, &item.children, 0.0, 0.0));
+    *width = w;
+    *height = h;
 }
 /// # Safety
 /// Consumer and count are live; elements are borrowed until next apply.
@@ -199,9 +287,9 @@ pub unsafe extern "C" fn exact_revision_fixture(bytes: *const u8, len: usize) ->
 /// Consumer and count are live; preorder is borrowed until the next apply, including covered nodes.
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_all(raw: *const c_void, count: *mut usize) -> *const u32 {
-    let h = &*raw.cast::<Held>();
-    *count = h.all.len();
-    h.all.as_ptr()
+    let all = (*raw.cast::<Held>()).ensure_all();
+    *count = all.len();
+    all.as_ptr()
 }
 
 /// # Safety
@@ -209,7 +297,7 @@ pub unsafe extern "C" fn exact_snapshot_all(raw: *const c_void, count: *mut usiz
 /// held; -1 for a node the scene does not show.
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_place(raw: *const c_void, node: u32) -> i64 {
-    let all = &(*raw.cast::<Held>()).all;
+    let all = (*raw.cast::<Held>()).ensure_all();
     let place = all.iter().position(|id| *id == node);
     place.map_or(-1, |at| at as i64)
 }
@@ -309,7 +397,7 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_title(raw: *const c_void, count: *mut usize) -> *const u8 {
     let h = &*raw.cast::<Held>();
-    let title = h.scene.document_title(&h.order);
+    let title = h.scene.document_title(h.ensure_order());
     *count = title.map_or(0, str::len);
     title.map_or(ptr::null(), str::as_ptr)
 }
@@ -333,15 +421,22 @@ pub unsafe extern "C" fn exact_snapshot_apply_measured(
         h.error = format!("{error}; request a whole snapshot with Engine::refuse");
         return false;
     }
-    h.order = h.scene.reading_order_visiting(|| *work += 1);
-    h.all.clear();
-    let mut stack = r.children[..r.header.roots as usize].to_vec();
+    h.roots.clear();
+    h.roots
+        .extend_from_slice(&r.children[..r.header.roots as usize]);
+    *h.order.get_mut() = h.scene.reading_order_visiting(|| *work += 1);
+    h.order_ready.set(true);
+    let all = h.all.get_mut();
+    all.clear();
+    let mut stack = h.roots.clone();
     stack.reverse();
     while let Some(id) = stack.pop() {
         *work.add(1) += 1;
-        h.all.push(id);
+        all.push(id);
         stack.extend(h.scene.item(id).unwrap().children.iter().rev());
     }
+    h.all_ready.set(true);
+    h.update_modals(r);
     h.entries = h.scene.entries().iter().map(|(entry, _)| *entry).collect();
     true
 }

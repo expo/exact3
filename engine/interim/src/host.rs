@@ -136,6 +136,107 @@ impl<S: Answering> Interim<S> {
         self.image_read(|kernel, _, _| read(kernel, self))
             .ok_or_else(|| "open the image app before taking its scene".into())
     }
+
+    /// Opt this session's lists into row rebinding (LLP 1078) once the host resets
+    /// per-view state for renewed images and scroll views.
+    pub fn set_row_reuse(&mut self, on: bool) {
+        self.at.row_reuse = on;
+        if let Some(runner) = &mut self.runner {
+            runner.set_row_reuse(on);
+        }
+    }
+
+    /// Live image and scroll views renewed by row rebinding since the previous read.
+    pub fn take_renewed_views(&mut self) -> Vec<Node> {
+        let Some(runner) = &self.runner else {
+            return Vec::new();
+        };
+        let kernel = runner.kernel();
+        let epoch = kernel.epoch();
+        if self.at.renewed_epoch == epoch {
+            return Vec::new();
+        }
+        let prev = self.at.renewed_epoch;
+        self.at.renewed_epoch = epoch;
+        let Some(receipts) = kernel.receipts_since(prev) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for r in receipts {
+            for key in r.renewed {
+                if let Some(n) = kernel.node_by_key(key) {
+                    if matches!(
+                        n.node_type,
+                        exact_kernel::NodeType::Image | exact_kernel::NodeType::ScrollView
+                    ) {
+                        out.push(n.id);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Safe scroll-offset interval over which active drag/deceleration frames
+    /// need not wake the engine (LLP 1172.002 E1/E2).
+    pub fn scroll_quiet_interval(&self, node: Node) -> Option<(f64, f64)> {
+        let runner = self.runner.as_ref()?;
+        let kind = runner.kernel().node(node)?.node_type;
+        match kind {
+            exact_kernel::NodeType::List => runner.collection_quiet_interval(node),
+            exact_kernel::NodeType::ScrollView if !runner.has_scroll_handler(node) => {
+                Some((f64::NEG_INFINITY, f64::INFINITY))
+            }
+            _ => None,
+        }
+    }
+
+    /// Mark whether subsequent scroll reports originate from active user scrolling or
+    /// momentum so off-screen overscan work is bounded per frame and filled at rest.
+    pub fn set_scroll_interactive(&mut self, active: bool) {
+        #[cfg(exact_native)]
+        if active {
+            self.at
+                .scrolls
+                .get_or_insert_with(Default::default)
+                .interactive = true;
+        } else if let Some(state) = &mut self.at.scrolls {
+            state.interactive = false;
+        }
+        #[cfg(not(exact_native))]
+        {
+            self.at.scrolls.interactive = active;
+        }
+    }
+
+    pub(super) fn scroll_fill(
+        &self,
+        delta: f64,
+        port_main: f64,
+        step: usize,
+    ) -> exact_runner::CollectionFill {
+        #[cfg(exact_native)]
+        let interactive = self.at.scrolls.as_ref().is_some_and(|s| s.interactive);
+        #[cfg(not(exact_native))]
+        let interactive = self.at.scrolls.interactive;
+        if !interactive || port_main <= 0.0 {
+            return exact_runner::CollectionFill::default();
+        }
+        let jump = delta.abs() >= port_main * 1.5;
+        let velocity = if delta > 0.0 {
+            1e-3
+        } else if delta < 0.0 {
+            -1e-3
+        } else {
+            0.0
+        };
+        exact_runner::CollectionFill {
+            velocity,
+            limit: Some(if step == 0 && !jump { 1 } else { 0 }),
+            lean: jump,
+            ..exact_runner::CollectionFill::default()
+        }
+    }
 }
 
 pub(super) fn shown<S: Answering>(

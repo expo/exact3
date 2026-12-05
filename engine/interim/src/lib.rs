@@ -355,6 +355,8 @@ struct Ledger {
     presented: Option<presented_stack::Selection>,
     refusal: Option<String>,
     scrolls: input::Scrolls,
+    row_reuse: bool,
+    renewed_epoch: u64,
     #[cfg(debug_assertions)]
     scroll_work: std::cell::Cell<[usize; 5]>,
 }
@@ -1314,7 +1316,15 @@ macro_rules! engine {
                     me.at.refusal = Some(format!("{e:?}"));
                     refused.clone_from(&me.at.refusal);
                 }
-                me.runner = booted.map(Runner::observing_assignments).ok();
+                me.runner = booted
+                    .map(|mut runner| {
+                        if me.at.row_reuse {
+                            runner.set_row_reuse(true);
+                        }
+                        me.at.renewed_epoch = runner.kernel().epoch();
+                        runner.observing_assignments()
+                    })
+                    .ok();
                 #[cfg(all(test, exact_native))]
                 me.seed_late_check();
                 #[cfg(exact_native)]

@@ -7,30 +7,19 @@ func loadBundledPlan() throws -> Data {
   }
   return try Data(contentsOf: url)
 }
-
 func measureText(
-  _ bytes: UnsafePointer<UInt8>?,
-  _ count: Int,
-  _ size: Float,
-  _ width: Float,
+  _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ size: Float, _ width: Float,
   _ output: UnsafeMutablePointer<ExactSceneMetrics>?
 ) {
-  guard let bytes = bytes, let output = output else { return }
-  let font = UIFont.preferredFont(forTextStyle: .body).withSize(CGFloat(size))
-  let label = UILabel()
-  label.font = font
-  label.numberOfLines = 0
-  label.text = String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
-  let measured = label.sizeThatFits(
-    CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude)
+  guard let bytes, let output else { return }
+  let (font, label) = (UIFont.preferredFont(forTextStyle: .body).withSize(CGFloat(size)), UILabel())
+  (label.font, label.numberOfLines, label.text) = (
+    font, 0, String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
   )
+  let m = label.sizeThatFits(CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
   output.pointee = ExactSceneMetrics(
-    width: Float(ceil(measured.width)),
-    height: Float(ceil(measured.height)),
-    baseline: Float(font.ascender)
-  )
+    width: Float(ceil(m.width)), height: Float(ceil(m.height)), baseline: Float(font.ascender))
 }
-
 final class SessionView: UIView {
   let identity: UInt64
   var session: UnsafeMutableRawPointer?
@@ -41,6 +30,7 @@ final class SessionView: UIView {
   #endif
   #if APPEARANCE
     var layers: [UInt32: CALayer] = [:]
+    var paintCache: [ObjectIdentifier: (ExactScenePaint, CGSize, Int)] = [:]
   #endif
   #if COLOUR_SCOPES
     var installedColourScopes = Set<UInt32>()
@@ -50,18 +40,15 @@ final class SessionView: UIView {
     let canvasBudget = CanvasBackingBudget()
   #endif
   #if CANVAS_DEVELOPMENT
-    var canvasVisits = 0
-    var canvasRootVisits = 0
-    var canvasViewUpdates = 0
-    var canvasWork = CanvasView.Work()
+    var canvasVisits = 0, canvasRootVisits = 0, canvasViewUpdates = 0,
+      canvasWork = CanvasView.Work()
   #endif
   #if NAVIGATION
-    var navigation: [UInt32: UINavigationController] = [:]
-    var controllers: [UInt64: UIViewController] = [:]
+    var navigation: [UInt32: UINavigationController] = [:],
+      controllers: [UInt64: UIViewController] = [:]
     var installing = false
     #if BACK_GUARDS
-      var departingLayers: Set<CALayer> = []
-      var pendingGuardedPops: [UInt32: UIViewController] = [:]
+      var departingLayers: Set<CALayer> = [], pendingGuardedPops: [UInt32: UIViewController] = [:]
     #endif
     #if ROUTED_PAINT
       var navigationAncestors: [UInt32: Set<UInt32>] = [:]
@@ -82,19 +69,17 @@ final class SessionView: UIView {
     let authoredInert = Bundle.main.object(forInfoDictionaryKey: "ExactAuthoredInert") as? Bool
   #endif
   #if FIELD
-    var fieldValues: [UInt32: String] = [:]
-    var dirtyFields: [UInt32: String?] = [:]
+    var fieldValues: [UInt32: String] = [:], dirtyFields: [UInt32: String?] = [:]
     #if DEVELOPMENT
       var privateFieldCaptures: Set<UInt32> = []
     #endif
     #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
       var changeDrafts: [UInt32: FieldChangeDraft] = [:]
     #endif
-    var composingFields: [UInt32: FieldComposition] = [:]
+    var composingFields: [UInt32: FieldComposition] = [:], postedRuns = 0
     #if FIELD_KEYS
       var heldKeys: [UIKeyboardHIDUsage: UInt32] = [:]
     #endif
-    var postedRuns = 0
   #endif
   #if REPORTS
     let reports = ScrollReports()
@@ -107,36 +92,31 @@ final class SessionView: UIView {
   #endif
   #if ACCEPTANCE
     var acceptanceSuites: [AnyObject] = []
-    func acceptanceSuite<T: AnyObject>(_: T.Type) -> T? {
-      acceptanceSuites.first { $0 is T } as? T
-    }
+    func acceptanceSuite<T: AnyObject>(_: T.Type) -> T? { acceptanceSuites.first { $0 is T } as? T }
   #endif
-  var viewport = CGSize.zero
-  var font = Float(UIFont.preferredFont(forTextStyle: .body).pointSize)
+  var viewport = CGSize.zero, font = Float(UIFont.preferredFont(forTextStyle: .body).pointSize)
+  var bodyFont: UIFont?, typographyCache: AnyObject?, inkCache: [UInt64: UIColor] = [:]
+  var mountedRoots: [UInt32] = [], entryByNode: [UInt32: ExactSceneEntry] = [:],
+    hasPaintOrder = false
+  var accessCustom = Set<UInt32>(), containerAccess = Set<ObjectIdentifier>()
   #if VIEWPORT
-    var viewportInsets = UIEdgeInsets.zero
-    var viewportUpdatePending = false
+    var viewportInsets = UIEdgeInsets.zero, viewportUpdatePending = false
   #endif
   #if SCROLL && VIEWPORT
     var scrollInsets = ViewportScrollInsets()
   #endif
   #if DEVELOPMENT
-    var workHistory: [[String: Any]] = []
-    var workFailures: [String] = []
-    var refusedChanges = 0
-    var pressSink: ((ExactSceneTarget) -> Void)?
-    var textSink: ((ExactSceneTarget) -> Void)?
-    var backSink: ((UInt32) -> Void)?
-    var revisionWork: [String: [UInt32]] = [:]
+    var workHistory: [[String: Any]] = [], workFailures: [String] = [], refusedChanges = 0
+    var pressSink: ((ExactSceneTarget) -> Void)?, textSink: ((ExactSceneTarget) -> Void)?
+    var backSink: ((UInt32) -> Void)?, revisionWork: [String: [UInt32]] = [:]
     #if COLOUR_SCOPES
       var scopeTraversals: [Int] = []
     #endif
-    var operationWork: [String: Int] = [:]
-    var navigationTrace: [[String: Any]] = []
+    var operationWork: [String: Int] = [:], navigationTrace: [[String: Any]] = []
     func countCompletionVerdictReads(_ count: Int) {
       operationWork["field-verdict-reads", default: 0] += count
     }
-    var afterPresentation: (() -> Void)?
+    var afterPresentation: (() -> Void)?, seedOverride: String?
     var presentationIsSettled: Bool {
       #if RESIDENT && CANVAS && IMAGES
         acknowledgement == nil && nextOpenFrame == nil
@@ -144,32 +124,28 @@ final class SessionView: UIView {
         acknowledgement == nil
       #endif
     }
-    var seedOverride: String?
     var seed: String { seedOverride ?? argument("--applier-seed") ?? "" }
   #endif
   #if RESIDENT
-    var hostStarted = false
-    var nextOpenFrame: OpenPresentation?
-    let hostWitness = HostWitness()
+    var hostStarted = false, nextOpenFrame: OpenPresentation?, hostWitness = HostWitness()
   #endif
   #if VECTORS
     var vectorCatalogue: VectorCatalogue?
   #endif
   #if IMAGES
     let imageLoader = ImageLoader()
-    var pendingImageSizes: [UInt32: (ExactSceneNaturalImageSize, String)] = [:]
-    var imageSizePosted = false
+    var pendingImageSizes: [UInt32: (ExactSceneNaturalImageSize, String)] = [:],
+      imageSizePosted = false
     #if RESIDENT
       var heldImageReport: (ExactSceneNaturalImageSize, String)?
     #endif
     #if DEVELOPMENT
-      var imageBatch: [String: Any] = [:]
-      var configuredImages: [UInt32] = []
+      var imageBatch: [String: Any] = [:], configuredImages: [UInt32] = []
     #endif
   #endif
   #if ACCESSIBILITY
-    var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:]
-    var presentedStates: [UInt32: UInt32] = [:]
+    var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:],
+      presentedStates: [UInt32: UInt32] = [:]
     var openModal: UInt32?
     #if DEVELOPMENT
       var announcements: [[String: Any]] = []
@@ -186,8 +162,7 @@ final class SessionView: UIView {
         #endif
         if let replaced = views[id] as? UITextField { retireField(id, replaced) }
         views[id]?.removeFromSuperview()
-        views[id] = field
-        field.tag = Int(id)
+        (views[id], field.tag) = (field, Int(id))
         adoptedPromptFields.insert(id)
         installField(field)
         fieldFace(id)
@@ -196,7 +171,6 @@ final class SessionView: UIView {
       }
     #endif
   #endif
-
   var objectIDs: Set<UInt32> {
     #if APPEARANCE
       return Set(views.keys).union(layers.keys)
@@ -204,13 +178,11 @@ final class SessionView: UIView {
       return Set(views.keys)
     #endif
   }
-
   #if APPEARANCE
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
       sceneHit(self, point, event)
     }
   #endif
-
   func seeded(_ name: String) -> Bool {
     #if DEVELOPMENT
       return seed == name
@@ -218,21 +190,17 @@ final class SessionView: UIView {
       return false
     #endif
   }
-
   init(frame: CGRect, identity: UInt64, openAtCreation: Bool = true) {
     self.identity = identity
     super.init(frame: frame)
-    backgroundColor = .systemBackground
-    viewport = frame.size
+    (backgroundColor, viewport) = (.systemBackground, frame.size)
     #if !CANVAS
       if defersAppSession(SessionView.self) { return }
       do {
         #if AUTHORED_INERT && RESIDENT
           guard authoredInert != nil else {
             throw NSError(
-              domain: "missing authored inert selection; restamp the development bundle",
-              code: 1
-            )
+              domain: "missing authored inert selection; restamp the development bundle", code: 1)
           }
         #endif
         #if RESIDENT && (DIALOG_COMMANDS || BACK_GUARDS)
@@ -241,8 +209,7 @@ final class SessionView: UIView {
             (0...7).contains(features)
           else {
             throw NSError(
-              domain: "missing or invalid dialog selection; restamp the development bundle",
-              code: 1
+              domain: "missing or invalid dialog selection; restamp the development bundle", code: 1
             )
           }
           dialogFeatures = seeded("runs-unselected-dialog-features") ? features | 3 : features
@@ -252,16 +219,10 @@ final class SessionView: UIView {
           let identity = UInt64.random(in: 1...UInt64.max)
         #endif
         guard
-          let raw = bytes.withUnsafeBytes({ b in
+          let raw = bytes.withUnsafeBytes({
             createAppSession(
-              b.bindMemory(to: UInt8.self).baseAddress,
-              b.count,
-              identity,
-              Float(viewport.width),
-              Float(viewport.height),
-              font,
-              openAtCreation
-            )
+              $0.bindMemory(to: UInt8.self).baseAddress, $0.count, identity,
+              Float(viewport.width), Float(viewport.height), font, openAtCreation)
           })
         else {
           throw NSError(domain: "session creation refused; inspect the app log", code: 1)
@@ -271,18 +232,12 @@ final class SessionView: UIView {
         func rawError() -> String { stringBytes { exact_session_error(raw, $0) } }
         #if DEVELOPMENT
           guard let table = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
-            throw NSError(
-              domain: "embed the development site table; rebuild the bundle",
-              code: 1
-            )
+            throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
           }
           let sites = try Data(contentsOf: table)
           if !sites.withUnsafeBytes({
             exact_session_development_sites(
-              raw,
-              $0.bindMemory(to: UInt8.self).baseAddress,
-              $0.count
-            )
+              raw, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
           }) {
             throw NSError(domain: rawError(), code: 1)
           }
@@ -293,14 +248,11 @@ final class SessionView: UIView {
               throw NSError(domain: "embed fixtures.json; rebuild the bundle", code: 1)
             }
             let fixtures = try Data(contentsOf: url)
-            let ok = fixtures.withUnsafeBytes { b in
-              exact_session_fixtures(
-                raw,
-                b.bindMemory(to: UInt8.self).baseAddress,
-                b.count
-              )
+            if !fixtures.withUnsafeBytes({
+              exact_session_fixtures(raw, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+            }) {
+              throw NSError(domain: rawError(), code: 1)
             }
-            if !ok { throw NSError(domain: rawError(), code: 1) }
           }
         #endif
         #if FIELD_POLICY || FIELD_KEYS || HOVER
@@ -314,15 +266,13 @@ final class SessionView: UIView {
             wake.live = true
           }
         #endif
-        session = raw
-        committed = true
+        (session, committed) = (raw, true)
         #if !VIEWPORT
           if openAtCreation { take() }
         #endif
       } catch { refuse(String(describing: error)) }
     #endif
   }
-
   #if NAVIGATION || DOCUMENT_HEAD || CANVAS
     override func didMoveToWindow() {
       super.didMoveToWindow()
@@ -358,19 +308,16 @@ final class SessionView: UIView {
       #endif
     }
   #endif
-
   #if DEVELOPMENT || ACCEPTANCE
     init(frame: CGRect, holding: Snapshot) {
-      identity = 1
-      snapshot = holding
+      (identity, snapshot, mountedRoots) = (
+        1, holding, holding.all.filter { holding.parent($0) < 0 }
+      )
       super.init(frame: frame)
     }
   #endif
-
   required init?(coder: NSCoder) { preconditionFailure("create a session with a viewport") }
-
   deinit { dispose() }
-
   var contentRect: CGRect {
     #if VIEWPORT
       if viewportCover { return bounds }
@@ -385,9 +332,9 @@ final class SessionView: UIView {
     #endif
     return bounds
   }
-
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
+    (bodyFont, typographyCache, inkCache) = (nil, nil, [:])
     for (id, view) in views {
       if let label = view as? UILabel {
         label.font = platformFont(id)
@@ -395,40 +342,38 @@ final class SessionView: UIView {
           styleText(label, id)
         #endif
       }
+      controlFace(id)
     }
-    for id in views.keys { controlFace(id) }
+    let colourChanged = traitCollection.hasDifferentColorAppearance(comparedTo: previous)
     #if CANVAS && COLOUR_SCOPES
-      if traitCollection.hasDifferentColorAppearance(comparedTo: previous) {
+      if colourChanged {
         DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }
       } else {
         refreshAppearance()
       }
-      setNeedsLayout()
     #else
       refreshAppearance()
-      setNeedsLayout()
     #endif
+    setNeedsLayout()
     #if CANVAS
-      if traitCollection.hasDifferentColorAppearance(comparedTo: previous), let session,
+      if colourChanged, let session,
         exact_canvas_appearance(session, traitCollection.userInterfaceStyle == .dark)
       {
         take()
       }
     #endif
     #if ROUTED_PAINT
-      if traitCollection.hasDifferentColorAppearance(comparedTo: previous) {
+      if colourChanged {
         navigationAncestors.removeAll()
         layoutEntries()
       }
     #endif
     refreshImages()
   }
-
   override func layoutSubviews() {
     super.layoutSubviews()
     _ = resize(frame)
   }
-
   #if VIEWPORT
     // https://developer.apple.com/documentation/uikit/uiview/safeareainsetsdidchange()
     override func safeAreaInsetsDidChange() {
@@ -436,7 +381,6 @@ final class SessionView: UIView {
       scheduleViewportUpdate()
     }
   #endif
-
   func resize(_ frame: CGRect) -> Bool {
     let changed = frame != self.frame
     if changed { self.frame = frame }
@@ -455,14 +399,13 @@ final class SessionView: UIView {
       return changed
     #else
       let font = Float(
-        UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize
-      )
+        UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize)
       let size = contentRect.size
-      guard size.width > 0 && size.height > 0, size != viewport || font != self.font,
-        let session = session
-      else { return changed }
-      viewport = size
-      self.font = font
+      guard size.width > 0 && size.height > 0, size != viewport || font != self.font, let session
+      else {
+        return changed
+      }
+      (viewport, self.font) = (size, font)
       if exact_session_resize(session, Float(size.width), Float(size.height), font) {
         take()
       } else {
@@ -471,12 +414,10 @@ final class SessionView: UIView {
       return true
     #endif
   }
-
   func sessionError() -> String {
     guard let session = session else { return "session closed; recreate it" }
     return stringBytes { exact_session_error(session, $0) }
   }
-
   func worked(_ kind: String, _ id: UInt32) {
     #if CANVAS_DEVELOPMENT
       if kind == "updated" { canvasViewUpdates += 1 }
@@ -489,12 +430,10 @@ final class SessionView: UIView {
       }
     #endif
   }
-
   override var accessibilityElements: [Any]? {
     get { rootAccessibility { accessibleContent(nil) } }
     set { super.accessibilityElements = newValue }
   }
-
   #if TEST_IDENTIFIERS
     @available(iOS 17.0, *)
     override var automationElements: [Any]? {
@@ -502,7 +441,6 @@ final class SessionView: UIView {
       set { super.automationElements = newValue }
     }
   #endif
-
   func open(_ location: String, launching: Bool = false) {
     guard let session else { return }
     #if CLOCK && !RESIDENT
@@ -521,8 +459,9 @@ final class SessionView: UIView {
     if let refusal {
       if launching {
         let root: StaticString = "/"
-        guard exact_session_open(session, root.utf8Start, root.utf8CodeUnitCount)
-        else { return refuse(refusal) }
+        guard exact_session_open(session, root.utf8Start, root.utf8CodeUnitCount) else {
+          return refuse(refusal)
+        }
       } else {
         #if VIEWPORT
           if snapshot?.header.revision != 0 { return refuse(refusal) }
@@ -541,22 +480,18 @@ final class SessionView: UIView {
     take()
     if let refusal { refuse(refusal) }
   }
-
   func refuse(_ message: String) {
     NSLog("Exact refused: %@", message)
     let label = failure ?? UILabel()
-    label.text = message
-    label.textColor = .label
-    label.font = .preferredFont(forTextStyle: .body)
-    label.numberOfLines = 0
-    label.frame = bounds
+    (label.text, label.textColor, label.font, label.numberOfLines, label.frame) = (
+      message, .label, .preferredFont(forTextStyle: .body), 0, bounds
+    )
     addSubview(label)
     failure = label
   }
-
   func dispose() {
-    if let acknowledgement = acknowledgement { CFRunLoopObserverInvalidate(acknowledgement) }
-    acknowledgement = nil
+    acknowledgement.map(CFRunLoopObserverInvalidate)
+    (acknowledgement, snapshot) = (nil, nil)
     fieldCompletionAcknowledged(false)
     #if DIALOG_COMMANDS
       heldDialogPresses.removeAll()
@@ -586,19 +521,15 @@ final class SessionView: UIView {
     #if ALERTS
       dialogues.resetRequests()
     #endif
-    snapshot = nil
-    if let session = session {
-      exact_session_free(session)
-      self.session = nil
-    }
+    if let session { exact_session_free(session) }
+    session = nil
     #if FIELD
-      for (id, view) in views {
-        if let field = view as? UITextField { retireField(id, field) }
-      }
+      for (id, view) in views { if let field = view as? UITextField { retireField(id, field) } }
       postedRuns = 0
     #endif
     views.values.forEach { $0.removeFromSuperview() }
-    views.removeAll()
+    (views, bodyFont, typographyCache, inkCache) = ([:], nil, nil, [:])
+    (mountedRoots, accessCustom, containerAccess) = ([], [], [])
     #if SCROLL && VIEWPORT
       scrollInsets = ViewportScrollInsets()
     #endif
@@ -607,7 +538,7 @@ final class SessionView: UIView {
     #endif
     #if APPEARANCE
       layers.values.forEach { $0.removeFromSuperlayer() }
-      layers.removeAll()
+      (layers, paintCache) = ([:], [:])
     #endif
     #if NAVIGATION
       navigation.values.forEach {
@@ -615,11 +546,9 @@ final class SessionView: UIView {
         $0.view.removeFromSuperview()
         $0.removeFromParent()
       }
-      navigation.removeAll()
-      controllers.removeAll()
+      (navigation, controllers) = ([:], [:])
     #endif
   }
 }
-
 @inline(__always)
 private func defersAppSession<T: UIView>(_: T.Type) -> Bool { false }

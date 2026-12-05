@@ -5,23 +5,19 @@ import UIKit
 // The engine decides the list window and edges. UIKit keeps scrolling, deceleration and rubber-banding.
 struct ScrollReport {
   weak var view: UIScrollView?
-  let session: UInt64
-  let publicationGeneration: UInt32
-  let target: ExactSceneTarget
-  let offset: Double
+  let session: UInt64, publicationGeneration: UInt32, target: ExactSceneTarget
+  let offset: Double, interactive: Bool
 }
-
 final class ScrollReports {
-  var pending: [UInt32: ScrollReport] = [:]
-  var observer: CFRunLoopObserver?
+  var pending: [UInt32: ScrollReport] = [:], observer: CFRunLoopObserver?
+  var quiet: [UInt32: (revision: UInt64, bounds: CGSize, lo: Double, hi: Double)] = [:]
+  var skipped = Set<UInt32>(), scrollingToTop = Set<UInt32>(), settle = Set<UInt32>()
   #if OBSERVATION || ACCEPTANCE
     var posted = 0
   #endif
-
   func cancel() {
-    if let observer = observer { CFRunLoopObserverInvalidate(observer) }
-    observer = nil
-    pending.removeAll()
+    observer.map(CFRunLoopObserverInvalidate)
+    (observer, pending) = (nil, [:])
   }
 }
 /// A scroll view's offset and largest offset along its main axis, insets included.
@@ -46,21 +42,55 @@ extension SessionView: UIScrollViewDelegate {
     scroll.delegate = delegate
     reports.pending.removeValue(forKey: id)
   }
-
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
-    guard views[id] === scroll, let snapshot = snapshot, let node = snapshot.node(id) else {
-      return
+    let active = scroll.isTracking || scroll.isDragging || scroll.isDecelerating
+    enqueueScroll(scroll, allowQuiet: active || reports.scrollingToTop.contains(id))
+  }
+  func scrollViewShouldScrollToTop(_ scroll: UIScrollView) -> Bool {
+    reports.scrollingToTop.insert(UInt32(clamping: scroll.tag))
+    return true
+  }
+  func scrollViewDidScrollToTop(_ scroll: UIScrollView) {
+    reports.scrollingToTop.remove(UInt32(clamping: scroll.tag))
+    flushSkipped(scroll)
+  }
+  func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate decelerate: Bool) {
+    if !decelerate { flushSkipped(scroll) }
+  }
+  func scrollViewDidEndDecelerating(_ scroll: UIScrollView) { flushSkipped(scroll) }
+  private func flushSkipped(_ scroll: UIScrollView) {
+    let id = UInt32(clamping: scroll.tag)
+    if (reports.skipped.remove(id) != nil) || (reports.settle.remove(id) != nil) {
+      enqueueScroll(scroll, allowQuiet: false)
     }
-    let header = snapshot.header
-    let target = ExactSceneTarget(revision: header.revision, node: id, generation: node.generation)
+  }
+  private func enqueueScroll(_ scroll: UIScrollView, allowQuiet: Bool) {
+    let id = UInt32(clamping: scroll.tag)
+    guard views[id] === scroll, let snapshot, let node = snapshot.node(id) else { return }
+    let (header, offset) = (snapshot.header, mainAxis(scroll).offset)
+    if allowQuiet, let session {
+      var q = reports.quiet[id]
+      if q?.revision != header.revision || q?.bounds != scroll.bounds.size {
+        var (lo, hi) = (0.0, 0.0)
+        let ok = exact_session_scroll_quiet(session, id, &lo, &hi)
+        q = (header.revision, scroll.bounds.size, ok ? lo : 1, ok ? hi : -1)
+        reports.quiet[id] = q
+      }
+      if let q, offset >= q.lo && offset <= q.hi {
+        reports.skipped.insert(id)
+        return
+      }
+    }
+    reports.skipped.remove(id)
+    if allowQuiet { reports.settle.insert(id) } else { reports.settle.remove(id) }
     reports.pending[id] = ScrollReport(
       view: scroll, session: header.session, publicationGeneration: header.generation,
-      target: target,
-      offset: mainAxis(scroll).offset)
+      target: ExactSceneTarget(revision: header.revision, node: id, generation: node.generation),
+      offset: offset, interactive: allowQuiet)
     guard reports.observer == nil else { return }
     let observer = CFRunLoopObserverCreateWithHandler(
-      nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max - 2
+      nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 1_000_000
     ) { [weak self] _, _ in self?.flushReports() }
     reports.observer = observer
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
@@ -79,24 +109,45 @@ extension SessionView: UIScrollViewDelegate {
         views[id] === scroll || seeded("scroll-ignores-replaced-view")
       else { continue }
       var target = report.target
-      let offset = report.offset
       #if DEVELOPMENT
         if seeded("scroll-restamps-target"), let snapshot = snapshot {
           target.revision = snapshot.header.revision
         }
-        if seeded("reports-only-at-end"), offset < mainAxis(scroll).maximum - 0.5 { continue }
+        if seeded("reports-only-at-end"), report.offset < mainAxis(scroll).maximum - 0.5 {
+          continue
+        }
         if seeded("reports-reset-offset") {
           _ = postScroll(session, report.session, report.publicationGeneration, &target, 0)
         }
       #endif
       sent = true
-      if !postScroll(session, report.session, report.publicationGeneration, &target, offset) {
+      exact_session_scroll_interactive(session, report.interactive)
+      if !postScroll(session, report.session, report.publicationGeneration, &target, report.offset)
+      {
         refuse(sessionError())
       }
     }
+    exact_session_scroll_interactive(session, false)
     if sent { take() }
   }
-
+  func resetRenewedViews(_ touched: Set<UInt32>) {
+    guard let session else { return }
+    var ids: [UInt32] = []
+    withUnsafeMutablePointer(to: &ids) { ptr in
+      exact_session_take_renewed(session, ptr) {
+        $0?.assumingMemoryBound(to: [UInt32].self).pointee.append($1)
+      }
+    }
+    for id in ids {
+      if let s = views[id] as? UIScrollView, s.contentOffset != .zero {
+        (s.delegate, s.contentOffset) = (nil, .zero)
+        s.delegate = self
+      }
+      #if IMAGES
+        if touched.contains(id) { (views[id] as? SceneImageView)?.renewed = true }
+      #endif
+    }
+  }
   private func postScroll(
     _ session: UnsafeMutableRawPointer, _ identity: UInt64, _ publicationGeneration: UInt32,
     _ target: inout ExactSceneTarget, _ offset: Double
@@ -105,17 +156,14 @@ extension SessionView: UIScrollViewDelegate {
       reports.posted += 1
     #endif
     #if RESIDENT
-      if argument("--host-seed") == "uses-core-scroll-target" {
-        return exact_session_scrolled(session, identity, publicationGeneration, &target, offset)
+      if argument("--host-seed") != "uses-core-scroll-target" {
+        return exact_host_scrolled(session, identity, publicationGeneration, &target, offset)
       }
-      return exact_host_scrolled(session, identity, publicationGeneration, &target, offset)
     #elseif IMAGE_REPORTS
-      if seeded("uses-core-scroll-target") {
-        return exact_session_scrolled(session, identity, publicationGeneration, &target, offset)
+      if !seeded("uses-core-scroll-target") {
+        return exact_images_scrolled(session, identity, &target, offset)
       }
-      return exact_images_scrolled(session, identity, &target, offset)
-    #else
-      return exact_session_scrolled(session, identity, publicationGeneration, &target, offset)
     #endif
+    return exact_session_scrolled(session, identity, publicationGeneration, &target, offset)
   }
 }

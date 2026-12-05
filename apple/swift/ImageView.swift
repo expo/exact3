@@ -16,8 +16,9 @@ final class SceneImageView: UIImageView {
   private weak var loader: ImageLoader?
   private var interest: (URL, UUID)?
   private var identity = UUID()
-  private var source = "", kind: UInt32 = 0, fit: UInt32 = 0
+  private var source = "", label: String?, kind: UInt32 = 0, fit: UInt32 = 0
   private var pixels = CGSize.zero, natural = CGSize.zero
+  var renewed = false
   #if ACCEPTANCE
     weak var mountProbe: AnyObject?
   #endif
@@ -68,9 +69,7 @@ final class SceneImageView: UIImageView {
   }
   func cancelImage() {
     cancelImageRequest()
-    image = nil
-    pixels = .zero
-    natural = .zero
+    (source, image, pixels, natural) = ("", nil, .zero, .zero)
   }
   #if BACK_GUARDS
     func retireImage(keepingDisplay: Bool) {
@@ -100,18 +99,23 @@ final class SceneImageView: UIImageView {
       self.seed = seed
     #endif
     self.fit = fit
-    accessibilityLabel = label
-    isAccessibilityElement = !label.isEmpty || seeded("image-decorative-accessible")
-    accessibilityTraits = .image
+    if self.label != label {
+      self.label = label
+      accessibilityLabel = label
+      isAccessibilityElement = !label.isEmpty || seeded("image-decorative-accessible")
+      accessibilityTraits = .image
+    }
     authoredTint = tint
     #if !COLOUR_SCOPES
-      tintColor = kind == 2 || image?.renderingMode == .alwaysTemplate ? tint : nil
+      let nextTint = kind == 2 || image?.renderingMode == .alwaysTemplate ? tint : nil
+      if tintColor != nextTint { tintColor = nextTint }
     #endif
-    let changed = self.source != source || self.kind != kind
+    let (changed, wasRenewed) = (self.source != source || self.kind != kind, renewed)
+    renewed = false
     if changed {
       let previous = image
       let previousSize = natural
-      let retain = !source.isEmpty && self.kind != 2 && kind != 2
+      let retain = !wasRenewed && !source.isEmpty && self.kind != 2 && kind != 2
       cancelImage()
       self.source = source
       self.kind = kind
@@ -147,16 +151,19 @@ final class SceneImageView: UIImageView {
   }
   private func updateMode() {
     let chosen = seeded("image-fit-swapped") ? (fit == 2 ? 3 : fit == 3 ? 2 : fit) : fit
+    let mode: UIView.ContentMode
     switch chosen {
-    case 2: contentMode = .scaleAspectFit
-    case 3: contentMode = .scaleAspectFill
-    case 4: contentMode = .center
+    case 2: mode = .scaleAspectFit
+    case 3: mode = .scaleAspectFill
+    case 4: mode = .center
     case 5:
-      contentMode =
+      mode =
         natural.width <= bounds.width && natural.height <= bounds.height ? .center : .scaleAspectFit
-    default: contentMode = .scaleToFill
+    default: mode = .scaleToFill
     }
-    clipsToBounds = chosen == 3 || chosen == 4
+    if contentMode != mode { contentMode = mode }
+    let clip = chosen == 3 || chosen == 4
+    if clipsToBounds != clip { clipsToBounds = clip }
   }
   private func requestIfSized(_ changed: Bool, in points: CGSize) {
     guard let loader = loader, !source.isEmpty else { return }
@@ -188,8 +195,7 @@ final class SceneImageView: UIImageView {
         #endif
         self.natural = loaded.natural
         self.decodedOnMain = loaded.decodedOnMain
-        self.updateMode()
-        self.setNeedsDisplay()
+        if self.fit == 5 { self.updateMode() }
         self.onNatural?(loaded.natural)
       case .failure(let error):
         #if DEVELOPMENT

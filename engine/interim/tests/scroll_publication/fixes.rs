@@ -438,3 +438,182 @@ pub(super) fn natural_size_scroll<const STAMP: bool, const STALE: bool>(
 fn old_geometry_fails_the_natural_size_clamp_check() {
     natural_size_scroll::<true, true>();
 }
+
+#[test]
+fn quiet_interval_bounds_list_buffers_edge_handlers_and_scroll_views() {
+    let source = "component App
+  state count = 200
+  action more
+    count = count
+  action onScroll(scrollLeft: number, scrollTop: number)
+    count = count
+  view
+    column
+      list virtualized=true height=200 width=300 estimated-item-height=40 testId=\"plain-list\"
+        for i in range(count) key=i
+          view height=40
+            text `Row ${i}`
+      list virtualized=true height=200 width=300 estimated-item-height=40 reachend=more reach-margin=\"0px 50%\" testId=\"edge-list\"
+        for i in range(count) key=i
+          view height=40
+            text `Edge ${i}`
+      scroll height=100 width=300 testId=\"plain-scroll\"
+        view height=600
+      scroll height=100 width=300 scroll=onScroll testId=\"handled-scroll\"
+        view height=600
+";
+    let mut engine = image_fixture(source);
+    let plain_list = node(&mut engine, "plain-list");
+    let edge_list = node(&mut engine, "edge-list");
+    let plain_scroll = node(&mut engine, "plain-scroll");
+    let handled_scroll = node(&mut engine, "handled-scroll");
+    assert!(publish::<true>(&mut engine, None).is_some());
+
+    // Plain ScrollView without a scroll handler never needs mid-gesture reports;
+    // a ScrollView with a scroll handler disables quiet filtering.
+    let (s_lo, s_hi) = engine.engine.scroll_quiet_interval(plain_scroll).unwrap();
+    assert!(s_lo.is_infinite() && s_lo.is_sign_negative());
+    assert!(s_hi.is_infinite() && s_hi.is_sign_positive());
+    assert_eq!(engine.engine.scroll_quiet_interval(handled_scroll), None);
+
+    // Move into the middle of the list so both sides have mounted rows.
+    assert_eq!(
+        scroll(&mut engine, plain_list, ScrollMotion::Offset(1600.0)),
+        Verdict::Accepted
+    );
+    assert!(publish::<true>(&mut engine, None).is_some());
+    let (lo, hi) = engine.engine.scroll_quiet_interval(plain_list).unwrap();
+    assert!(lo < 1600.0 && 1600.0 < hi, "expected 1600 in ({lo}, {hi})");
+
+    // Near the end of a list with a reachend handler, the quiet upper bound stays
+    // conservatively below the reach threshold.
+    assert_eq!(
+        scroll(&mut engine, edge_list, ScrollMotion::Offset(7000.0)),
+        Verdict::Accepted
+    );
+    assert!(publish::<true>(&mut engine, None).is_some());
+    if let Some((e_lo, e_hi)) = engine.engine.scroll_quiet_interval(edge_list) {
+        assert!(e_lo < e_hi);
+        assert!(e_hi < 7960.0 - 200.0 - 100.0);
+    }
+}
+
+#[test]
+fn definite_image_size_report_and_row_reuse_renewed_views() {
+    let source = "component App
+  view
+    list virtualized=true height=160 width=300 estimated-item-height=40 testId=\"list\"
+      for i in range(200) key=i
+        column height=40
+          image `https://example.invalid/${i}.png` width=\"100%\" height=40
+";
+    let mut engine = image_fixture(source);
+    engine.engine.set_row_reuse(true);
+    engine.engine.open("/").unwrap();
+    let list = node(&mut engine, "list");
+    assert!(publish::<true>(&mut engine, None).is_some());
+    let shown = engine.scene.producer.snapshot();
+    let (img_node, url) = shown
+        .tables()
+        .items
+        .iter()
+        .find_map(|item| {
+            shown
+                .row::<scene::ImageSource>(item.node.node)
+                .map(|(_, source)| (item.node, source.clone()))
+        })
+        .expect("mounted image");
+
+    // Definite-box image size report updates kernel intrinsic size without forcing a new revision.
+    let size = ImageSize {
+        session: SESSION,
+        revision: shown.header.revision,
+        node: img_node.node,
+        generation: img_node.generation,
+        source: url,
+        width: 600.0,
+        height: 200.0,
+    };
+    assert_eq!(engine.image_sizes(&[size]), Verdict::Accepted);
+    assert!(publish::<true>(&mut engine, None).is_none());
+
+    // Scrolling rebinds retiring rows and reports their renewed image view IDs once.
+    assert_eq!(
+        scroll(&mut engine, list, ScrollMotion::Offset(800.0)),
+        Verdict::Accepted
+    );
+    assert!(publish::<true>(&mut engine, None).is_some());
+    let renewed = engine.engine.take_renewed_views();
+    assert!(
+        !renewed.is_empty(),
+        "row reuse must report renewed image views"
+    );
+    assert!(
+        engine.engine.take_renewed_views().is_empty(),
+        "renewed views are drained once per commit epoch"
+    );
+}
+
+#[test]
+fn interactive_scroll_bounds_jump_work_and_settles_quiet_interval() {
+    let source = "component App
+  view
+    list virtualized=true height=160 width=300 estimated-item-height=40 testId=\"list\"
+      for i in range(200) key=i
+        column height=40
+          image `https://example.invalid/${i}.png` width=\"100%\" height=40
+";
+    let mut engine = image_fixture(source);
+    engine.engine.set_row_reuse(true);
+    let list = node(&mut engine, "list");
+    assert!(publish::<true>(&mut engine, None).is_some());
+
+    // A settled scroll at 2000 mounts the full viewport plus overscan on both sides (~12 rows).
+    assert_eq!(
+        scroll(&mut engine, list, ScrollMotion::Offset(2000.0)),
+        Verdict::Accepted
+    );
+    let _ = engine.engine.take_renewed_views();
+    assert!(engine.engine.scroll_quiet_interval(list).is_some());
+
+    // A settled jump to 3600 rebinds the whole overscan window (visible + both buffers).
+    assert_eq!(
+        scroll(&mut engine, list, ScrollMotion::Offset(3600.0)),
+        Verdict::Accepted
+    );
+    let full_rebound = engine.engine.take_renewed_views().len();
+    assert!(
+        full_rebound >= 10,
+        "settled jump rebinds full window: {full_rebound}"
+    );
+
+    // An interactive jump (>1.5 viewports) rebinds only the visible rows (~4) and leaves
+    // off-screen overscan pending until the gesture settles.
+    engine.engine.set_scroll_interactive(true);
+    assert_eq!(
+        scroll(&mut engine, list, ScrollMotion::Offset(5600.0)),
+        Verdict::Accepted
+    );
+    let jump_rebound = engine.engine.take_renewed_views().len();
+    assert!(
+        jump_rebound > 0 && jump_rebound < full_rebound,
+        "interactive jump must rebind only visible rows: {jump_rebound} vs {full_rebound}"
+    );
+    assert!(
+        engine.engine.scroll_quiet_interval(list).is_none(),
+        "pending overscan disables quiet interval until settled"
+    );
+
+    // Settling after interaction fills the remaining overscan and restores the quiet interval.
+    engine.engine.set_scroll_interactive(false);
+    assert_eq!(
+        scroll(&mut engine, list, ScrollMotion::Offset(5600.0)),
+        Verdict::Accepted
+    );
+    let settle_rebound = engine.engine.take_renewed_views().len();
+    assert!(
+        settle_rebound > 0,
+        "settling after interactive jump fills remaining overscan"
+    );
+    assert!(engine.engine.scroll_quiet_interval(list).is_some());
+}

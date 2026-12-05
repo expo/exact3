@@ -31,6 +31,8 @@ const uint8_t *exact_snapshot_name(void *, uint32_t, size_t *);
 uint32_t exact_snapshot_role(const void *, uint32_t);
 bool exact_snapshot_inert(const void *, uint32_t);
 const uint32_t *exact_snapshot_order(const void *, size_t *);
+bool exact_snapshot_has_modal(const void *);
+void exact_snapshot_scroll_extent(const void *, uint32_t, float *, float *);
 const ExactSceneEntry *exact_snapshot_entries(const void *, size_t *);
 const uint8_t *exact_snapshot_error(const void *, size_t *);
 void exact_snapshot_free(void *);
@@ -46,6 +48,9 @@ int64_t exact_snapshot_place(const void *, uint32_t);
 
 bool exact_session_development_sites(void *, const uint8_t *, size_t);
 bool exact_session_scrolled(void *, uint64_t, uint32_t, const ExactSceneTarget *, double);
+bool exact_session_scroll_quiet(void *, uint32_t, double *, double *);
+void exact_session_scroll_interactive(void *, bool);
+void exact_session_take_renewed(void *, void *, void (*)(void *, uint32_t));
 typedef double (*ExactNow)(void);
 typedef struct ExactArmedDeadline ExactArmedDeadline;
 typedef struct ExactShownIdentity ExactShownIdentity;

@@ -1,0 +1,920 @@
+//! Android hybrid host session over the shared Exact engine and scene (LLP 1207 D5, Q2).
+//!
+//! Draws layout boxes, borders, text, images, and lists through HWUI `RenderNode`s while
+//! delegating text input, accessibility, scroll physics, and networking to native Android
+//! platform primitives. Every mutable state hangs off [`Session`] (P12).
+
+#[cfg(exact_native)]
+use exact_engine_api::InsetViewport;
+use exact_engine_api::{
+    Acknowledgement, Engine, Event, FailureKind, Measurement, Metrics, Reply, SafeAreaInsets,
+    ScrollMotion, StyledPlatform, Verdict, Viewport,
+};
+use exact_engine_images::Imaged;
+use exact_engine_interim::{Interim, Links};
+use exact_kernel::{generated::StyleId, ColorValue, ObjectFit, PropId, TextAlign};
+use exact_loader::{Exchange, Loader, Request, Transport};
+use exact_plan::launch_set::LaunchSet;
+use exact_plan::Plan;
+use exact_scene::{
+    flag, ClipRect, Font, Heading, ImageSource, ImageStyle, Kind, Label, Paint, Revision, Role,
+    Snapshot, Table, Target, Text, TextColour,
+};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+#[cfg(target_os = "android")]
+mod jni;
+
+/// Maximum accepted HTTP response body size (16 MiB).
+pub const BODY_CEILING: usize = 16 * 1024 * 1024;
+
+/// Maximum cached styled text measurement entries per session.
+const MEASURE_CACHE_CAP: usize = 4096;
+
+/// Platform text measurer passed from Android (or a hostless test double).
+pub trait AndroidMeasure: 'static {
+    fn measure(
+        &self,
+        text: &str,
+        font_size: f32,
+        font_weight: u16,
+        line_height: f32,
+        tabular_nums: bool,
+        max_width: f32,
+    ) -> Metrics;
+}
+
+/// Deterministic fallback measurer for hostless unit tests.
+pub struct FixedMeasure;
+
+impl AndroidMeasure for FixedMeasure {
+    fn measure(
+        &self,
+        text: &str,
+        font_size: f32,
+        _font_weight: u16,
+        line_height: f32,
+        _tabular_nums: bool,
+        max_width: f32,
+    ) -> Metrics {
+        let natural = text.chars().count() as f32 * font_size * 0.55;
+        let line_h = if line_height > 0.0 {
+            line_height
+        } else {
+            font_size * 1.25
+        };
+        if max_width.is_finite() && max_width > 0.0 && natural > max_width {
+            let lines = (natural / max_width).ceil().max(1.0);
+            Metrics {
+                width: max_width,
+                height: lines * line_h,
+                baseline: font_size,
+            }
+        } else {
+            Metrics {
+                width: if max_width.is_finite() {
+                    natural.min(max_width.max(0.0))
+                } else {
+                    natural
+                },
+                height: line_h,
+                baseline: font_size,
+            }
+        }
+    }
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct MeasureKey {
+    text: String,
+    size_bits: u32,
+    weight: u16,
+    line_bits: u32,
+    tabular: bool,
+    width_bits: u32,
+}
+
+struct CachedMeasure<M: AndroidMeasure> {
+    inner: M,
+    cache: RefCell<HashMap<MeasureKey, Metrics>>,
+}
+
+impl<M: AndroidMeasure> CachedMeasure<M> {
+    fn new(inner: M) -> Self {
+        Self {
+            inner,
+            cache: RefCell::new(HashMap::with_capacity(512)),
+        }
+    }
+}
+
+impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let mut combined = String::new();
+        for run in r.runs {
+            combined.push_str(&run.text);
+        }
+        let style = r.runs.first().map_or(r.paragraph.strut, |run| run.style);
+        let font_size = style.font_size;
+        let font_weight = style.font_weight;
+        let line_height = style.line_height.unwrap_or(0.0);
+        let tabular = u32::from(style.font_variant_numeric) & 1 != 0;
+        let max_width = match r.width {
+            exact_kernel::AxisOffer::Definite(w) => w,
+            exact_kernel::AxisOffer::MinContent => 0.0,
+            exact_kernel::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let key = MeasureKey {
+            text: combined,
+            size_bits: font_size.to_bits(),
+            weight: font_weight,
+            line_bits: line_height.to_bits(),
+            tabular,
+            width_bits: max_width.to_bits(),
+        };
+        if let Some(&cached) = self.cache.borrow().get(&key) {
+            return cached;
+        }
+        let metrics = self.inner.measure(
+            &key.text,
+            font_size,
+            font_weight,
+            line_height,
+            tabular,
+            max_width,
+        );
+        let mut map = self.cache.borrow_mut();
+        if map.len() >= MEASURE_CACHE_CAP {
+            map.clear();
+        }
+        map.insert(key, metrics);
+        metrics
+    }
+}
+
+/// Outbound HTTP request emitted by the engine loader for Android's transport.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingHttp {
+    pub id: u64,
+    pub method: String,
+    pub url: String,
+}
+
+struct QueueTransport {
+    next_id: u64,
+    exchanges: BTreeMap<u64, Exchange>,
+    started: Vec<PendingHttp>,
+    aborted: Vec<u64>,
+}
+
+impl QueueTransport {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            exchanges: BTreeMap::new(),
+            started: Vec::new(),
+            aborted: Vec::new(),
+        }
+    }
+}
+
+impl Transport for QueueTransport {
+    fn start(&mut self, exchange: Exchange, request: &Request) {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.exchanges.insert(id, exchange);
+        self.started.push(PendingHttp {
+            id,
+            method: request.method.clone(),
+            url: request.url.clone(),
+        });
+    }
+
+    fn abort(&mut self, exchange: &Exchange) {
+        let ticket = exchange.info().ticket;
+        if let Some((&id, _)) = self
+            .exchanges
+            .iter()
+            .find(|(_, ex)| ex.info().ticket == ticket)
+        {
+            self.exchanges.remove(&id);
+            self.aborted.push(id);
+        }
+    }
+}
+
+/// Derive unconditional launch `GET` URLs directly from a compiled plan before boot.
+pub fn launch_urls(plan_bytes: &[u8], url: &str) -> Vec<String> {
+    let Ok(plan) = Plan::decode(plan_bytes) else {
+        return Vec::new();
+    };
+    let set = LaunchSet::derive(&plan);
+    let mut out = Vec::new();
+    for row in &set.rows {
+        if let Some(req) = exact_loader::launch::resolve(&plan, row, url) {
+            if req.method.eq_ignore_ascii_case("GET") && !out.contains(&req.url) {
+                out.push(req.url);
+            }
+        }
+    }
+    out
+}
+
+/// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
+pub struct Session {
+    imaged: Imaged,
+    loader: Loader<<Interim as Engine>::Capability>,
+    transport: QueueTransport,
+    snapshot: Snapshot,
+    roots: Vec<u32>,
+    prev_inert: BTreeSet<u32>,
+    delta_buf: Vec<u8>,
+    error: String,
+    #[cfg(test)]
+    seed_drop_quiet_interval: bool,
+}
+
+impl Session {
+    /// Boot a compiled plan with the initial viewport, safe-area insets, and text measurer.
+    pub fn boot<M: AndroidMeasure>(
+        plan: &[u8],
+        session_id: u64,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+    ) -> Result<Self, String> {
+        let links = Interim::required_links(plan).unwrap_or(Links::ALL);
+        let mut engine = Interim::from_styled_plan(
+            plan,
+            session_id,
+            Box::new(CachedMeasure::new(measure)),
+            viewport,
+            links,
+        )?;
+        engine.set_row_reuse(true);
+        #[cfg(exact_native)]
+        if insets != SafeAreaInsets::default() {
+            let _ = engine.resize_with_insets(viewport, insets);
+        }
+        #[cfg(not(exact_native))]
+        let _ = insets;
+        engine
+            .open("/")
+            .map_err(|error| format!("open /: {error:?}"))?;
+        let imaged = Imaged::new(engine, session_id)?;
+        let mut out = Self {
+            imaged,
+            loader: Loader::new(BODY_CEILING),
+            transport: QueueTransport::new(),
+            snapshot: Snapshot::default(),
+            roots: Vec::new(),
+            prev_inert: BTreeSet::new(),
+            delta_buf: Vec::with_capacity(16 * 1024),
+            error: String::new(),
+            #[cfg(test)]
+            seed_drop_quiet_interval: false,
+        };
+        out.pump_loader(0);
+        Ok(out)
+    }
+
+    pub fn last_error(&self) -> &str {
+        &self.error
+    }
+
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    pub fn roots(&self) -> &[u32] {
+        &self.roots
+    }
+
+    fn pump_loader(&mut self, now_ms: u64) {
+        let _ = self
+            .loader
+            .pump(&mut self.imaged.engine, &mut self.transport, now_ms);
+        let _ = self
+            .imaged
+            .engine
+            .forget_turns(self.imaged.engine.next_turn_index());
+    }
+
+    /// Take newly issued HTTP requests queued by the loader since the previous call.
+    pub fn take_http_requests(&mut self) -> Vec<PendingHttp> {
+        std::mem::take(&mut self.transport.started)
+    }
+
+    /// Deliver an HTTP response for a previously issued request.
+    pub fn complete_http(
+        &mut self,
+        id: u64,
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+        now_ms: u64,
+    ) -> bool {
+        let Some(exchange) = self.transport.exchanges.remove(&id) else {
+            return false;
+        };
+        let verdict = self.loader.complete(
+            &exchange,
+            Reply::Response {
+                status,
+                headers,
+                body,
+            },
+            now_ms,
+        );
+        self.pump_loader(now_ms);
+        matches!(verdict, Verdict::Queued | Verdict::Accepted)
+    }
+
+    /// Deliver an HTTP transport failure for a previously issued request.
+    pub fn fail_http(&mut self, id: u64, now_ms: u64) -> bool {
+        let Some(exchange) = self.transport.exchanges.remove(&id) else {
+            return false;
+        };
+        let verdict = self.loader.complete(
+            &exchange,
+            Reply::Failed {
+                kind: FailureKind::Network,
+                message: "network error".into(),
+            },
+            now_ms,
+        );
+        self.pump_loader(now_ms);
+        matches!(verdict, Verdict::Queued | Verdict::Accepted)
+    }
+
+    /// Post and run a press interaction against a displayed node.
+    pub fn press(&mut self, revision: u64, node: u32, generation: u32, now_ms: u64) -> bool {
+        if !self
+            .snapshot
+            .accepts_target(&Target::new(revision, node, generation))
+        {
+            return false;
+        }
+        if self.imaged.engine.post(Event::Press { node }) != Verdict::Queued {
+            return false;
+        }
+        let v = self.imaged.engine.run();
+        self.pump_loader(now_ms);
+        matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
+    }
+
+    /// Post and run a text edit against a displayed input node.
+    pub fn text(
+        &mut self,
+        revision: u64,
+        node: u32,
+        generation: u32,
+        value: String,
+        now_ms: u64,
+    ) -> bool {
+        if !self
+            .snapshot
+            .accepts_target(&Target::new(revision, node, generation))
+        {
+            return false;
+        }
+        if self.imaged.engine.post(Event::Text { node, text: value }) != Verdict::Queued {
+            return false;
+        }
+        let v = self.imaged.engine.run();
+        self.pump_loader(now_ms);
+        matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
+    }
+
+    /// Post and run a scroll offset update for a scroll or list container.
+    pub fn scroll(&mut self, node: u32, offset_y: f64, now_ms: u64) -> bool {
+        let event = Event::Scroll {
+            node,
+            motion: ScrollMotion::Offset(offset_y),
+            position: None,
+        };
+        if self.imaged.engine.post(event) != Verdict::Queued {
+            return false;
+        }
+        let v = self.imaged.engine.run();
+        self.pump_loader(now_ms);
+        matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
+    }
+
+    /// Post and run a back navigation event.
+    pub fn back(&mut self, now_ms: u64) -> bool {
+        if self.imaged.engine.post(Event::Back) != Verdict::Queued {
+            return false;
+        }
+        let v = self.imaged.engine.run();
+        self.pump_loader(now_ms);
+        matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
+    }
+
+    /// Update viewport dimensions and safe-area insets.
+    pub fn resize(&mut self, viewport: Viewport, insets: SafeAreaInsets, now_ms: u64) -> bool {
+        #[cfg(exact_native)]
+        let v = self.imaged.engine.resize_with_insets(viewport, insets);
+        #[cfg(not(exact_native))]
+        let v = {
+            let _ = insets;
+            self.imaged.engine.resize(viewport)
+        };
+        self.pump_loader(now_ms);
+        v == Verdict::Accepted
+    }
+
+    /// Query the quiet scroll interval `[lo, hi]` where scroll reports need not wake the engine.
+    pub fn quiet_interval(&self, node: u32) -> Option<(f32, f32)> {
+        #[cfg(test)]
+        if self.seed_drop_quiet_interval {
+            return None;
+        }
+        self.imaged
+            .engine
+            .scroll_quiet_interval(node)
+            .map(|(lo, hi)| (lo as f32, hi as f32))
+    }
+
+    /// Take the next pending scene revision, apply it in place, acknowledge it, and encode the
+    /// incremental binary delta for Android's HWUI canvas renderer.
+    pub fn take_delta(&mut self) -> Option<&[u8]> {
+        let rev = match self.imaged.take_revision() {
+            Ok(Some(rev)) => rev,
+            Ok(None) => return None,
+            Err(err) => {
+                self.error = err;
+                return None;
+            }
+        };
+        if let Err(err) = self.snapshot.apply(&rev) {
+            self.error = err;
+            let _ = self.imaged.scene.refuse(Acknowledgement::new(
+                rev.header.session,
+                rev.header.revision,
+                rev.header.generation,
+            ));
+            return None;
+        }
+        let ack = Acknowledgement::new(
+            rev.header.session,
+            rev.header.revision,
+            rev.header.generation,
+        );
+        let _ = self.imaged.acknowledge(ack);
+        let renewed = self.imaged.engine.take_renewed_views();
+        self.encode_delta(&rev, &renewed);
+        Some(&self.delta_buf)
+    }
+
+    fn encode_delta(&mut self, rev: &Revision, renewed: &[u32]) {
+        let whole = rev.header.whole != 0;
+        let removed: Vec<u32> = rev
+            .removals
+            .iter()
+            .filter(|r| r.table == Table::Node as u32)
+            .map(|r| r.key as u32)
+            .collect();
+
+        // Track inert entry roots whose covered state flipped so hidden routes never paint through.
+        let mut now_inert = BTreeSet::new();
+        for (entry, _) in self.snapshot.entries() {
+            if entry.node != 0 && self.snapshot.inert(entry.node) {
+                now_inert.insert(entry.node);
+            }
+        }
+        let mut extra_ids: BTreeSet<u32> = BTreeSet::new();
+        if !whole {
+            for &id in self.prev_inert.symmetric_difference(&now_inert) {
+                if self.snapshot.item(id).is_some() {
+                    extra_ids.insert(id);
+                }
+            }
+            for &id in renewed {
+                if self.snapshot.item(id).is_some() {
+                    extra_ids.insert(id);
+                }
+            }
+            // Refresh scroll containers' extents and quiet intervals after list/content updates.
+            for id in self.imaged.engine.scrollable() {
+                if self.snapshot.item(id).is_some() {
+                    extra_ids.insert(id);
+                }
+            }
+            // Include nodes touched only by side-table upserts (e.g. text/paint/image changes).
+            for row in &rev.images {
+                if self.snapshot.item(row.node).is_some() {
+                    extra_ids.insert(row.node);
+                }
+            }
+            for row in &rev.imagery {
+                if self.snapshot.item(row.node).is_some() {
+                    extra_ids.insert(row.node);
+                }
+            }
+            for row in &rev.texts {
+                if self.snapshot.item(row.node).is_some() {
+                    extra_ids.insert(row.node);
+                }
+            }
+            for row in &rev.paints {
+                if self.snapshot.item(row.node).is_some() {
+                    extra_ids.insert(row.node);
+                }
+            }
+            for row in &rev.colours {
+                if self.snapshot.item(row.node).is_some() {
+                    extra_ids.insert(row.node);
+                }
+            }
+            for row in &rev.fonts {
+                if self.snapshot.item(row.node).is_some() {
+                    extra_ids.insert(row.node);
+                }
+            }
+            for row in &rev.labels {
+                if self.snapshot.item(row.node).is_some() {
+                    extra_ids.insert(row.node);
+                }
+            }
+            for row in &rev.clips {
+                if self.snapshot.item(row.node).is_some() {
+                    extra_ids.insert(row.node);
+                }
+            }
+            for row in &rev.headings {
+                if self.snapshot.item(row.node).is_some() {
+                    extra_ids.insert(row.node);
+                }
+            }
+        }
+        self.prev_inert = now_inert;
+
+        self.roots.clear();
+        let root_count = (rev.header.roots as usize).min(rev.children.len());
+        self.roots.extend_from_slice(&rev.children[..root_count]);
+
+        let mut node_ids: Vec<u32> = Vec::with_capacity(rev.nodes.len() + extra_ids.len());
+        let mut seen: BTreeSet<u32> = BTreeSet::new();
+        if whole {
+            let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
+            while let Some(id) = stack.pop() {
+                if seen.insert(id) {
+                    node_ids.push(id);
+                    if let Some(item) = self.snapshot.item(id) {
+                        for &c in item.children.iter().rev() {
+                            stack.push(c);
+                        }
+                    }
+                }
+            }
+        } else {
+            for n in &rev.nodes {
+                if seen.insert(n.node) && self.snapshot.item(n.node).is_some() {
+                    node_ids.push(n.node);
+                }
+            }
+            for id in extra_ids {
+                if seen.insert(id) {
+                    node_ids.push(id);
+                }
+            }
+        }
+
+        let mut buf = std::mem::take(&mut self.delta_buf);
+        buf.clear();
+        push_u64(&mut buf, rev.header.revision);
+        push_u32(&mut buf, rev.header.generation);
+        buf.push(u8::from(whole));
+
+        push_u32(&mut buf, self.roots.len() as u32);
+        for &r in &self.roots {
+            push_u32(&mut buf, r);
+        }
+
+        push_u32(&mut buf, removed.len() as u32);
+        for &id in &removed {
+            push_u32(&mut buf, id);
+        }
+
+        push_u32(&mut buf, renewed.len() as u32);
+        for &id in renewed {
+            push_u32(&mut buf, id);
+        }
+
+        push_u32(&mut buf, node_ids.len() as u32);
+        let kernel = self.imaged.engine.kernel();
+        for id in node_ids {
+            let Some(item) = self.snapshot.item(id) else {
+                continue;
+            };
+            let n = &item.node;
+            let role = self.snapshot.role(id).unwrap_or(Role::None) as u8;
+            let parent = self.snapshot.parent(id).unwrap_or(0);
+
+            push_u32(&mut buf, id);
+            push_u32(&mut buf, n.generation);
+            buf.push(n.kind as u8);
+            buf.push(role);
+            push_u32(&mut buf, n.flags);
+            push_u32(&mut buf, parent);
+            push_f32(&mut buf, n.x);
+            push_f32(&mut buf, n.y);
+            push_f32(&mut buf, n.width);
+            push_f32(&mut buf, n.height);
+
+            if let Some((p, _)) = self.snapshot.row::<Paint>(id) {
+                push_u32(&mut buf, rgba_to_argb(p.background_light));
+                push_f32(&mut buf, p.top);
+                push_f32(&mut buf, p.right);
+                push_f32(&mut buf, p.bottom);
+                push_f32(&mut buf, p.left);
+                push_u32(&mut buf, rgba_to_argb(p.top_light));
+                push_u32(&mut buf, rgba_to_argb(p.right_light));
+                push_u32(&mut buf, rgba_to_argb(p.bottom_light));
+                push_u32(&mut buf, rgba_to_argb(p.left_light));
+                push_f32(&mut buf, p.top_left_x);
+                push_f32(&mut buf, p.top_right_x);
+                push_f32(&mut buf, p.bottom_right_x);
+                push_f32(&mut buf, p.bottom_left_x);
+            } else {
+                push_u32(&mut buf, 0);
+                for _ in 0..4 {
+                    push_f32(&mut buf, 0.0);
+                }
+                for _ in 0..4 {
+                    push_u32(&mut buf, 0);
+                }
+                for _ in 0..4 {
+                    push_f32(&mut buf, 0.0);
+                }
+            }
+
+            let mut text_color = self
+                .snapshot
+                .row::<TextColour>(id)
+                .map_or(0u32, |(c, _)| rgba_to_argb(c.light));
+            let mut font_size = self
+                .snapshot
+                .row::<Font>(id)
+                .map(|(f, _)| f.size)
+                .or_else(|| self.snapshot.row::<Heading>(id).map(|(h, _)| h.size))
+                .unwrap_or(0.0);
+            let mut font_weight: u16 = self
+                .snapshot
+                .row::<Heading>(id)
+                .map_or(400, |(h, _)| h.weight as u16);
+            let mut line_height = 0.0f32;
+            let mut text_align = 0u8;
+            let mut tabular_nums = 0u8;
+            let mut opacity = 1.0f32;
+            let mut object_fit = self
+                .snapshot
+                .row::<ImageStyle>(id)
+                .map_or(0u8, |(s, _)| s.fit.saturating_sub(1) as u8);
+            let mut test_id = "";
+            let mut image_url = self
+                .snapshot
+                .row::<ImageSource>(id)
+                .map_or("", |(_, s)| s.as_str());
+            let mut placeholder = "";
+
+            if let Some(kn) = kernel.and_then(|k| k.node(id)) {
+                let s = kn.style;
+                if font_size <= 0.0 && s.font_size > 0.0 {
+                    font_size = s.font_size;
+                }
+                if s.font_weight != 0 {
+                    font_weight = s.font_weight;
+                }
+                if let Some(lh) =
+                    s.line_height
+                        .resolve(if font_size > 0.0 { font_size } else { 14.0 })
+                {
+                    line_height = lh;
+                }
+                text_align = match s.text_align {
+                    TextAlign::Center => 1,
+                    TextAlign::Right | TextAlign::End => 2,
+                    _ => 0,
+                };
+                if u32::from(s.font_variant_numeric) & 1 != 0 {
+                    tabular_nums = 1;
+                }
+                if s.mask.has(StyleId::Opacity) {
+                    opacity = s.opacity;
+                }
+                object_fit = match s.object_fit {
+                    ObjectFit::Contain => 1,
+                    ObjectFit::Cover => 2,
+                    ObjectFit::None => 3,
+                    ObjectFit::ScaleDown => 4,
+                    ObjectFit::Fill => 0,
+                };
+                if text_color == 0 {
+                    if let ColorValue::Fixed(c) | ColorValue::LightDark(c, _) = kn.text_color() {
+                        text_color = rgba_to_argb(c.0);
+                    }
+                }
+                if let Some(tid) = kn.props.str(PropId::TestId) {
+                    test_id = tid;
+                }
+                if let Some(src) = kn.props.str(PropId::ImageSource) {
+                    image_url = src;
+                }
+                if let Some(ph) = kn.props.str(PropId::Placeholder) {
+                    placeholder = ph;
+                }
+            }
+            if text_color == 0 && (n.kind == Kind::Text as u32 || n.kind == Kind::Field as u32) {
+                text_color = 0xFF0F172A;
+            }
+
+            push_u32(&mut buf, text_color);
+            push_f32(&mut buf, font_size);
+            push_u16(&mut buf, font_weight);
+            push_f32(&mut buf, line_height);
+            buf.push(text_align);
+            buf.push(tabular_nums);
+            push_f32(&mut buf, opacity);
+            buf.push(object_fit);
+
+            if let Some((clip, _)) = self.snapshot.row::<ClipRect>(id) {
+                buf.push(1);
+                push_f32(&mut buf, clip.x);
+                push_f32(&mut buf, clip.y);
+                push_f32(&mut buf, clip.width);
+                push_f32(&mut buf, clip.height);
+            } else {
+                buf.push(0);
+                for _ in 0..4 {
+                    push_f32(&mut buf, 0.0);
+                }
+            }
+
+            let (content_w, content_h, quiet_lo, quiet_hi) = if n.flags & flag::SCROLLS != 0 {
+                let (ew, eh) = scroll_extent(&self.snapshot, &item.children, 0.0, 0.0);
+                let (lo, hi) = self
+                    .quiet_interval(id)
+                    .unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+                (ew.max(n.width), eh.max(n.height), lo, hi)
+            } else {
+                (0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY)
+            };
+            push_f32(&mut buf, content_w);
+            push_f32(&mut buf, content_h);
+            push_f32(&mut buf, quiet_lo);
+            push_f32(&mut buf, quiet_hi);
+            buf.push(u8::from(self.snapshot.inert(id)));
+
+            push_u32(&mut buf, item.children.len() as u32);
+            for &c in &item.children {
+                push_u32(&mut buf, c);
+            }
+
+            let text = self
+                .snapshot
+                .row::<Text>(id)
+                .map_or("", |(_, s)| s.as_str());
+            let label = self
+                .snapshot
+                .row::<Label>(id)
+                .map_or("", |(_, s)| s.as_str());
+            push_str(&mut buf, text);
+            push_str(&mut buf, label);
+            push_str(&mut buf, test_id);
+            push_str(&mut buf, image_url);
+            push_str(&mut buf, placeholder);
+        }
+        self.delta_buf = buf;
+    }
+}
+
+fn scroll_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
+    let mut mw = 0.0f32;
+    let mut mh = 0.0f32;
+    for &id in ids {
+        let Some(item) = snap.item(id) else {
+            continue;
+        };
+        let x = ox + item.node.x;
+        let y = oy + item.node.y;
+        mw = mw.max(x + item.node.width);
+        mh = mh.max(y + item.node.height);
+        if item.node.flags & flag::SCROLLS == 0 && !item.children.is_empty() {
+            let (iw, ih) = scroll_extent(snap, &item.children, x, y);
+            mw = mw.max(iw);
+            mh = mh.max(ih);
+        }
+    }
+    (mw, mh)
+}
+
+#[inline]
+fn rgba_to_argb(rgba: u32) -> u32 {
+    if rgba == 0 {
+        0
+    } else {
+        ((rgba & 0xFF) << 24) | (rgba >> 8)
+    }
+}
+
+#[inline]
+fn push_u16(buf: &mut Vec<u8>, v: u16) {
+    buf.extend_from_slice(&v.to_le_bytes());
+}
+
+#[inline]
+fn push_u32(buf: &mut Vec<u8>, v: u32) {
+    buf.extend_from_slice(&v.to_le_bytes());
+}
+
+#[inline]
+fn push_u64(buf: &mut Vec<u8>, v: u64) {
+    buf.extend_from_slice(&v.to_le_bytes());
+}
+
+#[inline]
+fn push_f32(buf: &mut Vec<u8>, v: f32) {
+    buf.extend_from_slice(&v.to_le_bytes());
+}
+
+#[inline]
+fn push_str(buf: &mut Vec<u8>, s: &str) {
+    let bytes = s.as_bytes();
+    push_u32(buf, bytes.len() as u32);
+    buf.extend_from_slice(bytes);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn find_scroll(snap: &Snapshot, id: u32) -> Option<u32> {
+        let item = snap.item(id)?;
+        if item.node.flags & flag::SCROLLS != 0 {
+            return Some(id);
+        }
+        for &c in &item.children {
+            if let Some(found) = find_scroll(snap, c) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn seeded_dropped_quiet_interval_is_detected() {
+        let src = r##"
+shape Row
+  id: string
+  title: string
+
+source fetchRows() as shape Row[200]
+  url "http://127.0.0.1:8787/rows"
+
+component App
+  resource rows = fetchRows() as shape Row[200] else empty()
+  view
+    column width="100%" height="100%"
+      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=48
+        for row in rows key=row.id
+          column width="100%" height=48
+            text row.title
+"##;
+        let plan = contract::compile(src).unwrap().encode();
+        let viewport = Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        };
+        let mut session =
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        let _ = session.take_delta();
+        let reqs = session.take_http_requests();
+        let rows: Vec<String> = (1..=100)
+            .map(|i| format!(r#"{{"id":"r-{i}","title":"Item #{i}"}}"#))
+            .collect();
+        let body = format!("[{}]", rows.join(",")).into_bytes();
+        assert!(session.complete_http(
+            reqs[0].id,
+            200,
+            vec![("content-type".into(), "application/json".into())],
+            body,
+            10,
+        ));
+        let _ = session.take_delta();
+        let list_id = session
+            .roots()
+            .iter()
+            .copied()
+            .find_map(|root| find_scroll(session.snapshot(), root))
+            .expect("list node");
+        assert!(session.scroll(list_id, 1.0, 15));
+        let _ = session.take_delta();
+        assert!(session.quiet_interval(list_id).is_some());
+        session.seed_drop_quiet_interval = true;
+        assert!(session.quiet_interval(list_id).is_none());
+    }
+}

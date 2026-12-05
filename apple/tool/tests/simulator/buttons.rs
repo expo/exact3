@@ -148,6 +148,7 @@ final class Snapshot {
 final class SessionView: UIView {
     var snapshot: Snapshot? = Snapshot()
     var views: [UInt32: UIView] = [:]
+    var typographyCache: AnyObject?
     func seeded(_ name: String) -> Bool { false }
     func platformFont(_ id: UInt32) -> UIFont { .preferredFont(forTextStyle: .body) }
 }

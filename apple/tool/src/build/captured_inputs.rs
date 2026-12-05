@@ -147,6 +147,19 @@ impl CapturedInputs {
             "void *, uint64_t, uint32_t, const ExactSceneTarget *, double",
         );
         emit(
+            reports,
+            "scroll_quiet",
+            "bool",
+            "void *, uint32_t, double *, double *",
+        );
+        emit(reports, "scroll_interactive", "void", "void *, bool");
+        emit(
+            reports,
+            "take_renewed",
+            "void",
+            "void *, void *, void (*)(void *, uint32_t)",
+        );
+        emit(
             native && self.shown,
             "native",
             "bool",

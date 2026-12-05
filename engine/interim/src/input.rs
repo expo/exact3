@@ -22,6 +22,7 @@ pub(super) struct ScrollReports {
     #[cfg(exact_native)]
     pub(super) layout: ScrollLayout,
     pub(super) offsets_epoch: u64,
+    pub(super) interactive: bool,
     #[cfg(test)]
     pub(super) retirement_visits: usize,
     #[cfg(test)]
@@ -258,10 +259,18 @@ impl<S: Answering> Interim<S> {
     fn move_scroll(&mut self, node: Node, motion: ScrollMotion) -> Verdict {
         let mut layout = self.report_layout();
         let mut committed_offset = None;
+        let previous = self.scroll_offset(node);
         let result = self
-            .scroll_position(node, motion, self.scroll_offset(node), &mut layout)
+            .scroll_position(node, motion, previous, &mut layout)
             .and_then(|position| {
-                self.scroll(node, motion, position, &mut layout, &mut committed_offset)
+                self.scroll(
+                    node,
+                    motion,
+                    previous,
+                    position,
+                    &mut layout,
+                    &mut committed_offset,
+                )
             });
         if let Some(offset) = committed_offset {
             self.accept_scroll(node, offset);
@@ -377,15 +386,17 @@ impl<S: Answering> Interim<S> {
         &mut self,
         node: Node,
         motion: ScrollMotion,
+        previous: f64,
         position: ScrollPosition,
         layout: &mut ScrollLayout,
         committed_offset: &mut Option<Option<f64>>,
     ) -> Result<(), Verdict> {
         let mut offset = position.offset;
+        let delta = offset - previous;
         // A report can mount a new window. Lay it out and report its actual rows
         // before returning; estimates alone cannot re-arm a measured edge.
         // The position read has already laid out the rows for each report.
-        for _ in 0..10000 {
+        for step in 0..10000 {
             let mut report = None;
             self.geometry(node, Some((offset, &mut report)))?;
             let Some(feedback) = report else {
@@ -393,8 +404,9 @@ impl<S: Answering> Interim<S> {
                 return Ok(());
             };
             let before = feedback.padding[0];
+            let fill = self.scroll_fill(delta, feedback.port_main, step);
             let r = self.runner.as_mut().expect("open");
-            let (committed, error) = match r.collection_feedback(feedback) {
+            let (committed, error) = match r.collection_feedback_filled(feedback, fill) {
                 Ok(advanced) => {
                     let error = advanced.error;
                     let committed = r.collection_scroll_settlement(node);

@@ -46,6 +46,56 @@ pub unsafe extern "C" fn exact_session_scrolled(
     s.post(Event::Observed { record, value }) && exact_session_run(raw)
 }
 
+/// # Safety
+/// Session is live and exclusive; `min` and `max` are writable.
+#[cfg(any(not(target_os = "ios"), exact_apple_canvas))]
+#[cfg_attr(exact_apple_canvas, no_mangle)]
+pub unsafe extern "C" fn exact_session_scroll_quiet(
+    raw: *mut c_void,
+    node: u32,
+    min: *mut f64,
+    max: *mut f64,
+) -> bool {
+    let s = &mut *raw.cast::<Session>();
+    let Some((lo, hi)) = s
+        .engine()
+        .ok()
+        .and_then(|e| e.engine.scroll_quiet_interval(node))
+    else {
+        return false;
+    };
+    *min = lo;
+    *max = hi;
+    true
+}
+
+/// # Safety
+/// Session is live and exclusive.
+#[cfg(any(not(target_os = "ios"), exact_apple_canvas))]
+#[cfg_attr(exact_apple_canvas, no_mangle)]
+pub unsafe extern "C" fn exact_session_scroll_interactive(raw: *mut c_void, active: bool) {
+    let s = &mut *raw.cast::<Session>();
+    if let Ok(e) = s.engine() {
+        e.engine.set_scroll_interactive(active);
+    }
+}
+
+/// # Safety
+/// Session is live and exclusive; `emit` may be called for each renewed node id.
+#[cfg(any(not(target_os = "ios"), exact_apple_canvas))]
+#[cfg_attr(exact_apple_canvas, no_mangle)]
+pub unsafe extern "C" fn exact_session_take_renewed(
+    raw: *mut c_void,
+    context: *mut c_void,
+    emit: extern "C" fn(*mut c_void, u32),
+) {
+    let s = &mut *raw.cast::<Session>();
+    let Ok(e) = s.engine() else { return };
+    for id in e.engine.take_renewed_views() {
+        emit(context, id);
+    }
+}
+
 /// The wake to arm for a deadline read at `now`: when, on the host's clock, and how late it
 /// may come. The leeway is the timers' declared tolerance, or a tenth of the wait (the
 /// platform's guidance for timer tolerance), whichever is larger.

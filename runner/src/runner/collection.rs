@@ -96,6 +96,27 @@ impl<D: DataSource> Runner<D> {
             .mounted_collection(self.tree.as_ref()?, view)?;
         Some(collection.scroll_settlement())
     }
+    /// Whether `view` has an authored scroll event listener.
+    pub fn has_scroll_handler(&self, view: ViewId) -> bool {
+        self.find(view).is_some_and(|(node, _)| {
+            self.plan
+                .node(node)
+                .handlers
+                .iter()
+                .any(|h| self.plan.handler(h).event == EventKind::Scroll)
+        })
+    }
+    /// Safe quiet-scroll interval along `view`'s main axis when it holds a mounted list.
+    pub fn collection_quiet_interval(&self, view: ViewId) -> Option<(f64, f64)> {
+        if self.has_scroll_handler(view) {
+            return None;
+        }
+        let collection = self
+            .links
+            .lists?
+            .mounted_collection(self.tree.as_ref()?, view)?;
+        collection.quiet_interval()
+    }
     /// The committed roots in layout order.
     pub fn layout_inputs(&mut self) -> (&[ViewId], &mut Kernel) {
         (

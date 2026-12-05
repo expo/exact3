@@ -111,6 +111,16 @@ impl Kernel {
         self.publication.serial
     }
 
+    /// Attach producer-renewed keys (LLP 1078) to the retained receipt at `epoch`.
+    pub fn record_renewed(&mut self, epoch: u64, renewed: &[NodeKey]) {
+        if renewed.is_empty() {
+            return;
+        }
+        if let Some(last) = self.receipts.iter_mut().rev().find(|r| r.epoch() == epoch) {
+            last.set_renewed(renewed);
+        }
+    }
+
     /// Commit receipts newer than `epoch`, without decoding older receipts. `None`
     /// means coverage expired; rebuild from the settled kernel before advancing a reader.
     pub fn receipts_since(&self, epoch: u64) -> Option<impl Iterator<Item = CommitReceipt> + '_> {

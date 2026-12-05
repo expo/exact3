@@ -151,7 +151,7 @@ impl Reuse {
 pub(super) const HOLD: usize = 4;
 
 /// Which way an item would likely steer its row's `if` and `match` arms:
-/// per field, whether an option is present, a flag set, a list empty.
+/// per field, whether an option is present, a flag set, a string or list non-empty.
 pub(super) fn steer(item: Option<&Value>) -> u64 {
     let Some(Value::Record(fields)) = item else {
         return 0;
@@ -162,21 +162,23 @@ pub(super) fn steer(item: Option<&Value>) -> u64 {
             Value::Option(o) => o.is_some(),
             Value::Bool(b) => *b,
             Value::List(l) => !l.is_empty(),
-            _ => false,
+            _ => field.as_str().is_some_and(|s| !s.is_empty()),
         };
         bits |= u64::from(on) << i;
     }
     bits
 }
 
-/// The spare to rebind to `item`: the latest whose item steers its arms as
-/// `item` does, so the fewest views are destroyed and built, else the latest.
+/// The spare to rebind to `item`: the latest whose item steers its arms closest
+/// to `item`, so the fewest views are destroyed and built.
 pub(super) fn take_spare(spares: &mut Vec<Mounted>, item: &Value) -> Option<Mounted> {
     let want = steer(Some(item));
     let at = spares
         .iter()
-        .rposition(|m| steer(m.row.frame.item.as_ref()) == want)
-        .or(spares.len().checked_sub(1))?;
+        .enumerate()
+        .rev()
+        .min_by_key(|(_, m)| (steer(m.row.frame.item.as_ref()) ^ want).count_ones())
+        .map(|(i, _)| i)?;
     Some(spares.remove(at))
 }
 
@@ -388,3 +390,48 @@ impl Collection {
 
 #[cfg(test)]
 include!("../../../tests/txn_refusal/collection_reuse.rs");
+
+#[cfg(test)]
+mod steer_tests {
+    use super::*;
+    use exact_plan::Items;
+
+    #[test]
+    fn steer_distinguishes_empty_and_nonempty_strings() {
+        let plain = Value::Record(Items::from(vec![
+            Value::from("card"),
+            Value::from("Title"),
+            Value::from(""),
+            Value::from("tag"),
+        ]));
+        let with_media = Value::Record(Items::from(vec![
+            Value::from("card"),
+            Value::from("Title"),
+            Value::from("https://example.invalid/a.png"),
+            Value::from("tag"),
+        ]));
+        let with_media_2 = Value::Record(Items::from(vec![
+            Value::from("card"),
+            Value::from("Different Title"),
+            Value::from("https://example.invalid/b.png"),
+            Value::from("other"),
+        ]));
+        let header = Value::Record(Items::from(vec![
+            Value::from("header"),
+            Value::from("Section"),
+            Value::from(""),
+            Value::from(""),
+        ]));
+        assert_eq!(steer(Some(&with_media)), steer(Some(&with_media_2)));
+        assert_ne!(steer(Some(&plain)), steer(Some(&with_media)));
+        assert_ne!(steer(Some(&plain)), steer(Some(&header)));
+        assert_eq!(
+            (steer(Some(&plain)) ^ steer(Some(&with_media))).count_ones(),
+            1
+        );
+        assert_eq!(
+            (steer(Some(&header)) ^ steer(Some(&with_media))).count_ones(),
+            2
+        );
+    }
+}

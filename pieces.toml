@@ -85,6 +85,7 @@ grow = [
   [122, "Add opt-in Apple Swift IbexCarrierHost and Links.swift hooks per LLP 1208 S1."],
   [2, "Mirror UIView semanticContentAttribute from SceneFlag.layoutRtl (LLP 1209.006 D1)."],
   [449, "Enable core-admitted Apple apps and no_std core Hello runtime (LLP 1190 C8)."],
+  [371, "Add interactive scroll slicing, view-apply, typography, and image cache fast paths in the Apple host."],
 ]
 
 [[piece]]
@@ -111,6 +112,7 @@ grow = [
   [47, "Defer native caption summaries until the text becomes a measured leaf."],
   [258, "Integrate Core 1190 stepped turns with staged text-write cleanup and 2D windowing after merging main."],
   [5, "Verify raw block text scan selection in engine/core-link link-map checks."],
+  [170, "Add interactive list window slicing and quiet-interval caching in engine/interim."],
 ]
 
 [[piece]]
@@ -710,6 +712,13 @@ seeded = "cargo test -p exact-android-session seeded_"
 interface = "android/session/src/lib.rs"
 ceiling = 900
 grow = [[38, "Count production Java sources in android/session under the piece-table Java extension rule."]]
+
+[[piece]]
+path = "android/hybrid"
+check = "cargo test -p exact-android"
+seeded = "cargo test -p exact-android"
+interface = "engine/api/src/lib.rs"
+ceiling = 1400
 
 [[piece]]
 path = "android/tool"

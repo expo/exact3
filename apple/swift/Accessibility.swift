@@ -97,6 +97,7 @@ import UIKit
       return true
     }
     private func clearContainerElements(_ object: NSObject) {
+      guard containerAccess.remove(ObjectIdentifier(object)) != nil else { return }
       object.accessibilityElements = nil
       #if TEST_IDENTIFIERS
         setContainerElements(object, nil, forAutomation: true)
@@ -128,7 +129,13 @@ import UIKit
       if n.flags & SceneFlag.disabled != 0 && !seeded("drops-disabled-trait") {
         traits.insert(.notEnabled)
       }
-      let name = snapshot.name(id)
+      var cachedName: String?
+      func resolvedName() -> String {
+        if let cachedName { return cachedName }
+        let value = snapshot.name(id)
+        cachedName = value
+        return value
+      }
       if let bar = view as? UIProgressView {
         if !(seeded("progress-keeps-value") && bar.progress != 0) {
           bar.setProgress(accessValue(id), animated: false)
@@ -136,6 +143,7 @@ import UIKit
       } else if let spinner = view as? UIActivityIndicatorView {
         // UIKit's own name, "In progress", where the author gave none; no trait.
         traits = []
+        let name = resolvedName()
         spinner.accessibilityLabel = name.isEmpty ? nil : name
         if !spinner.isAnimating { spinner.startAnimating() }
       }
@@ -143,20 +151,25 @@ import UIKit
       view.semanticContentAttribute =
         n.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .unspecified
       #if STATUS_ANNOUNCEMENTS
-        if role == .status && name.isEmpty { view.accessibilityLabel = snapshot.text(id) }
+        if role == .status && resolvedName().isEmpty { view.accessibilityLabel = snapshot.text(id) }
       #endif
       if let access = role.access, !access.element {
         let silent = access.container == .none && access.traits.isEmpty && !access.modal
-        let active = !silent && !(access.named && name.isEmpty)
+        let active = !silent && !(access.named && resolvedName().isEmpty)
         view.isAccessibilityElement = active ? seeded("container-swallows") : false
         view.accessibilityContainerType = active ? access.container : .none
-        view.accessibilityViewIsModal =
-          active && access.modal && !seeded("dialog-behind-reachable")
-        if !active { clearContainerElements(view) }
+        view.accessibilityViewIsModal = active && access.modal && !seeded("dialog-behind-reachable")
+        if !active {
+          clearContainerElements(view)
+        } else {
+          containerAccess.insert(ObjectIdentifier(view))
+        }
       } else {
-        view.accessibilityContainerType = .none
-        view.accessibilityViewIsModal = false
-        clearContainerElements(view)
+        if containerAccess.contains(ObjectIdentifier(view)) {
+          view.accessibilityContainerType = .none
+          view.accessibilityViewIsModal = false
+          clearContainerElements(view)
+        }
       }
       #if !ACCESSIBILITY_HIDDEN
         view.accessibilityElementsHidden =
@@ -212,6 +225,7 @@ import UIKit
             if let view = views[id] {
               if view.accessibilityViewIsModal { modal = view }
               let kids = modalScoped(children())
+              containerAccess.insert(ObjectIdentifier(view))
               #if TEST_IDENTIFIERS
                 setContainerElements(view, kids, forAutomation: forAutomation)
               #else
@@ -302,7 +316,7 @@ import UIKit
       return element
     }
     func announceModal() {
-      guard let snapshot = snapshot else { return }
+      guard let snapshot = snapshot, openModal != nil || snapshot.hasModal else { return }
       let open = snapshot.order.last {
         snapshot.role($0).access?.modal == true && accessReachable($0, in: snapshot)
       }

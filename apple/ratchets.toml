@@ -1,8 +1,8 @@
 # Raise a formatted source-line ceiling in steps of 500 and give a reason.
 # Row recycling (RowRecycle.swift and the six reset surfaces, linked only by list plans) takes applier lines from 6,898 to 7,023.
 applier_lines = 7500
-# The origin startup owner is linked only into a product with an origin collection.
-swift_lines = 9500
+# The origin startup owner, interactive scroll reporting, and typography/image caches take total Swift lines to 9,595.
+swift_lines = 10000
 
 [device.hello]
 owed = 3781968

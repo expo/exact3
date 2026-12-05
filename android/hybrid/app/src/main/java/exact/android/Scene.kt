@@ -1,0 +1,490 @@
+package exact.android
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.RenderNode
+import android.text.StaticLayout
+import android.util.LruCache
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+const val KIND_BOX = 0
+const val KIND_TEXT = 1
+const val KIND_PRESSABLE = 2
+const val KIND_BUTTON = 3
+const val KIND_FIELD = 4
+const val KIND_SCROLL = 5
+const val KIND_IMAGE = 6
+
+const val FLAG_PRESSABLE = 1 shl 0
+const val FLAG_EDITABLE = 1 shl 1
+const val FLAG_FOCUSABLE = 1 shl 2
+const val FLAG_SCROLLS = 1 shl 3
+const val FLAG_DISABLED = 1 shl 4
+
+const val FIT_FILL = 0
+const val FIT_CONTAIN = 1
+const val FIT_COVER = 2
+const val FIT_NONE = 3
+const val FIT_SCALE_DOWN = 4
+
+class SceneNode(val id: Int) {
+    var generation: Int = 0
+    var kind: Int = KIND_BOX
+    var role: Int = 0
+    var flags: Int = 0
+    var parentId: Int = 0
+    var x: Float = 0f
+    var y: Float = 0f
+    var width: Float = 0f
+    var height: Float = 0f
+
+    var bgColor: Int = 0
+    var borderTop: Float = 0f
+    var borderRight: Float = 0f
+    var borderBottom: Float = 0f
+    var borderLeft: Float = 0f
+    var borderColorTop: Int = 0
+    var borderColorRight: Int = 0
+    var borderColorBottom: Int = 0
+    var borderColorLeft: Int = 0
+    var radiusTL: Float = 0f
+    var radiusTR: Float = 0f
+    var radiusBR: Float = 0f
+    var radiusBL: Float = 0f
+
+    var textColor: Int = 0
+    var fontSize: Float = 0f
+    var fontWeight: Int = 400
+    var lineHeight: Float = 0f
+    var textAlign: Int = 0
+    var tabularNums: Boolean = false
+    var opacity: Float = 1f
+    var objectFit: Int = FIT_FILL
+
+    var clipEnabled: Boolean = false
+    var clipX: Float = 0f
+    var clipY: Float = 0f
+    var clipW: Float = 0f
+    var clipH: Float = 0f
+
+    var contentWidth: Float = 0f
+    var contentHeight: Float = 0f
+    var quietLo: Float = Float.POSITIVE_INFINITY
+    var quietHi: Float = Float.NEGATIVE_INFINITY
+    var inert: Boolean = false
+
+    var children: IntArray = EMPTY_INTS
+    var text: String = ""
+    var label: String = ""
+    var testId: String = ""
+    var imageUrl: String = ""
+    var placeholder: String = ""
+
+    // Platform-owned scroll state for scrollable containers.
+    var scrollY: Float = 0f
+
+    // Cached HWUI display list for list rows and static panels.
+    var renderNode: RenderNode? = null
+    var renderDirty: Boolean = true
+
+    // Cached StaticLayout for text nodes.
+    var cachedLayout: StaticLayout? = null
+    var cachedLayoutWidthPx: Int = -1
+
+    val isScrollable: Boolean get() = (flags and FLAG_SCROLLS) != 0
+    val isPressable: Boolean get() = (flags and FLAG_PRESSABLE) != 0
+    val isEditable: Boolean get() = (flags and FLAG_EDITABLE) != 0 || kind == KIND_FIELD
+    val isDisabled: Boolean get() = (flags and FLAG_DISABLED) != 0
+    val maxScrollY: Float get() = (contentHeight - height).coerceAtLeast(0f)
+
+    companion object {
+        val EMPTY_INTS = IntArray(0)
+    }
+}
+
+class SceneState {
+    var revision: Long = 0L
+    var generation: Int = 0
+    var roots: IntArray = SceneNode.EMPTY_INTS
+    val nodes = HashMap<Int, SceneNode>(512)
+    val imageNodesByUrl = HashMap<String, MutableSet<Int>>(128)
+    val editableIds = HashSet<Int>(8)
+    val scrollableIds = HashSet<Int>(8)
+    val scrollAncestors = HashSet<Int>(32)
+
+    private val dirtyVisual = ArrayList<Int>(64)
+    private val dirtyPos = ArrayList<Int>(64)
+
+    fun applyDelta(bytes: ByteArray) {
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        revision = buf.long
+        generation = buf.int
+        val whole = buf.get().toInt() != 0
+
+        val rootCount = buf.int
+        roots = IntArray(rootCount) { buf.int }
+
+        val removedCount = buf.int
+        val removedIds = IntArray(removedCount) { buf.int }
+
+        val renewedCount = buf.int
+        val renewedIds = IntArray(renewedCount) { buf.int }
+
+        if (whole) {
+            nodes.clear()
+            imageNodesByUrl.clear()
+            editableIds.clear()
+            scrollableIds.clear()
+            scrollAncestors.clear()
+        } else {
+            for (id in removedIds) {
+                val old = nodes.remove(id)
+                editableIds.remove(id)
+                scrollableIds.remove(id)
+                if (old != null && old.imageUrl.isNotEmpty()) {
+                    imageNodesByUrl[old.imageUrl]?.remove(id)
+                }
+            }
+        }
+
+        dirtyVisual.clear()
+        dirtyPos.clear()
+
+        for (id in renewedIds) {
+            val node = nodes[id]
+            if (node != null) {
+                if (node.isScrollable) node.scrollY = 0f
+                node.renderDirty = true
+                dirtyVisual.add(id)
+            }
+        }
+
+        val nodeCount = buf.int
+        for (i in 0 until nodeCount) {
+            val id = buf.int
+            val existing = nodes[id]
+            val isNew = existing == null
+            val node = existing ?: SceneNode(id).also { nodes[id] = it }
+
+            val oldKind = node.kind
+            val oldFlags = node.flags
+            val oldX = node.x
+            val oldY = node.y
+            val oldW = node.width
+            val oldH = node.height
+            val oldBg = node.bgColor
+            val oldBT = node.borderTop
+            val oldBR = node.borderRight
+            val oldBB = node.borderBottom
+            val oldBL = node.borderLeft
+            val oldBCT = node.borderColorTop
+            val oldBCR = node.borderColorRight
+            val oldBCB = node.borderColorBottom
+            val oldBCL = node.borderColorLeft
+            val oldRTL = node.radiusTL
+            val oldRTR = node.radiusTR
+            val oldRBR = node.radiusBR
+            val oldRBL = node.radiusBL
+            val oldTextColor = node.textColor
+            val oldFontSize = node.fontSize
+            val oldFontWeight = node.fontWeight
+            val oldLineHeight = node.lineHeight
+            val oldTextAlign = node.textAlign
+            val oldTabular = node.tabularNums
+            val oldOpacity = node.opacity
+            val oldObjectFit = node.objectFit
+            val oldClipEnabled = node.clipEnabled
+            val oldClipX = node.clipX
+            val oldClipY = node.clipY
+            val oldClipW = node.clipW
+            val oldClipH = node.clipH
+            val oldInert = node.inert
+            val oldChildren = node.children
+            val oldText = node.text
+            val oldUrl = node.imageUrl
+
+            node.generation = buf.int
+            node.kind = buf.get().toInt() and 0xFF
+            node.role = buf.get().toInt() and 0xFF
+            node.flags = buf.int
+            node.parentId = buf.int
+            node.x = buf.float
+            node.y = buf.float
+            node.width = buf.float
+            node.height = buf.float
+
+            node.bgColor = buf.int
+            node.borderTop = buf.float
+            node.borderRight = buf.float
+            node.borderBottom = buf.float
+            node.borderLeft = buf.float
+            node.borderColorTop = buf.int
+            node.borderColorRight = buf.int
+            node.borderColorBottom = buf.int
+            node.borderColorLeft = buf.int
+            node.radiusTL = buf.float
+            node.radiusTR = buf.float
+            node.radiusBR = buf.float
+            node.radiusBL = buf.float
+
+            node.textColor = buf.int
+            node.fontSize = buf.float
+            node.fontWeight = buf.short.toInt() and 0xFFFF
+            node.lineHeight = buf.float
+            node.textAlign = buf.get().toInt() and 0xFF
+            node.tabularNums = buf.get().toInt() != 0
+            node.opacity = buf.float
+            node.objectFit = buf.get().toInt() and 0xFF
+
+            node.clipEnabled = buf.get().toInt() != 0
+            node.clipX = buf.float
+            node.clipY = buf.float
+            node.clipW = buf.float
+            node.clipH = buf.float
+
+            node.contentWidth = buf.float
+            node.contentHeight = buf.float
+            node.quietLo = buf.float
+            node.quietHi = buf.float
+            node.inert = buf.get().toInt() != 0
+
+            val childCount = buf.int
+            val newChildren = if (childCount == 0) {
+                SceneNode.EMPTY_INTS
+            } else {
+                IntArray(childCount) { buf.int }
+            }
+            val childrenChanged = isNew || !oldChildren.contentEquals(newChildren)
+            if (childrenChanged) {
+                node.children = newChildren
+            }
+
+            node.text = readUtf8(buf)
+            node.label = readUtf8(buf)
+            node.testId = readUtf8(buf)
+            node.imageUrl = readUtf8(buf)
+            node.placeholder = readUtf8(buf)
+
+            if (node.isEditable) editableIds.add(id) else editableIds.remove(id)
+            if (node.isScrollable) {
+                scrollableIds.add(id)
+                node.scrollY = node.scrollY.coerceIn(0f, node.maxScrollY)
+            } else {
+                scrollableIds.remove(id)
+            }
+
+            if (isNew ||
+                oldText != node.text ||
+                oldFontSize != node.fontSize ||
+                oldFontWeight != node.fontWeight ||
+                oldLineHeight != node.lineHeight ||
+                oldTextAlign != node.textAlign ||
+                oldTabular != node.tabularNums ||
+                oldTextColor != node.textColor ||
+                oldW != node.width
+            ) {
+                node.cachedLayout = null
+            }
+
+            if (oldUrl != node.imageUrl) {
+                if (oldUrl.isNotEmpty()) imageNodesByUrl[oldUrl]?.remove(id)
+                if (node.imageUrl.isNotEmpty()) {
+                    imageNodesByUrl.getOrPut(node.imageUrl) { HashSet() }.add(id)
+                }
+            }
+
+            val visualChanged = isNew ||
+                oldKind != node.kind ||
+                oldFlags != node.flags ||
+                oldW != node.width ||
+                oldH != node.height ||
+                oldBg != node.bgColor ||
+                oldBT != node.borderTop ||
+                oldBR != node.borderRight ||
+                oldBB != node.borderBottom ||
+                oldBL != node.borderLeft ||
+                oldBCT != node.borderColorTop ||
+                oldBCR != node.borderColorRight ||
+                oldBCB != node.borderColorBottom ||
+                oldBCL != node.borderColorLeft ||
+                oldRTL != node.radiusTL ||
+                oldRTR != node.radiusTR ||
+                oldRBR != node.radiusBR ||
+                oldRBL != node.radiusBL ||
+                oldTextColor != node.textColor ||
+                oldFontSize != node.fontSize ||
+                oldFontWeight != node.fontWeight ||
+                oldLineHeight != node.lineHeight ||
+                oldTextAlign != node.textAlign ||
+                oldTabular != node.tabularNums ||
+                oldOpacity != node.opacity ||
+                oldObjectFit != node.objectFit ||
+                oldClipEnabled != node.clipEnabled ||
+                oldClipX != node.clipX ||
+                oldClipY != node.clipY ||
+                oldClipW != node.clipW ||
+                oldClipH != node.clipH ||
+                oldInert != node.inert ||
+                (childrenChanged && !node.isScrollable) ||
+                oldText != node.text ||
+                oldUrl != node.imageUrl
+
+            if (visualChanged) {
+                node.renderDirty = true
+                dirtyVisual.add(id)
+            } else if (oldX != node.x || oldY != node.y) {
+                dirtyPos.add(id)
+            }
+        }
+
+        // Maintain the tiny set of ancestors above any scrollable node so static chrome panels
+        // outside scrollable branches can safely reuse their HWUI RenderNodes across scroll frames.
+        scrollAncestors.clear()
+        for (sid in scrollableIds) {
+            var cur = nodes[sid]?.parentId ?: 0
+            var steps = 0
+            while (cur != 0 && steps < 64) {
+                if (!scrollAncestors.add(cur)) break
+                cur = nodes[cur]?.parentId ?: 0
+                steps++
+            }
+        }
+
+        for (i in 0 until dirtyVisual.size) {
+            markEnclosingRowDirty(dirtyVisual[i])
+        }
+        for (i in 0 until dirtyPos.size) {
+            val node = nodes[dirtyPos[i]] ?: continue
+            val pid = node.parentId
+            if (pid != 0) {
+                val parent = nodes[pid]
+                if (parent != null && !parent.isScrollable) {
+                    markEnclosingRowDirty(pid)
+                }
+            }
+        }
+    }
+
+    fun markEnclosingRowDirty(startId: Int) {
+        var cur = nodes[startId] ?: return
+        var steps = 0
+        while (steps < 64) {
+            cur.renderDirty = true
+            val pid = cur.parentId
+            if (pid == 0) break
+            val parent = nodes[pid] ?: break
+            if (parent.isScrollable) break
+            cur = parent
+            steps++
+        }
+    }
+
+    fun descendantText(node: SceneNode, sb: StringBuilder) {
+        if (node.text.isNotEmpty()) {
+            if (sb.isNotEmpty()) sb.append(' ')
+            sb.append(node.text)
+        }
+        for (cid in node.children) {
+            val child = nodes[cid] ?: continue
+            if (!child.inert) descendantText(child, sb)
+        }
+    }
+
+    private fun readUtf8(buf: ByteBuffer): String {
+        val len = buf.int
+        if (len <= 0) return ""
+        val bytes = ByteArray(len)
+        buf.get(bytes)
+        return String(bytes, StandardCharsets.UTF_8)
+    }
+}
+
+/**
+ * Bounded async image loader with target-size downsampling, RGB_565 opaque decode,
+ * background prepareToDraw(), and per-frame coalesced UI notifications.
+ */
+class ImageStore(private val onBatchReady: () -> Unit) {
+    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    }
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+    private val pendingUrls = ConcurrentLinkedQueue<String>()
+    private val notifyScheduled = AtomicBoolean(false)
+    private val pool = Executors.newFixedThreadPool(4)
+
+    fun drainReadyUrls(out: MutableList<String>) {
+        notifyScheduled.set(false)
+        while (true) {
+            val url = pendingUrls.poll() ?: break
+            out.add(url)
+        }
+    }
+
+    fun getOrFetch(url: String, reqWidthPx: Int, reqHeightPx: Int): Bitmap? {
+        cache.get(url)?.let { return it }
+        if (!inFlight.add(url)) return null
+        val targetW = reqWidthPx.coerceIn(32, 1080)
+        val targetH = reqHeightPx.coerceIn(32, 1080)
+        pool.execute {
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = 4000
+                conn.readTimeout = 4000
+                conn.useCaches = true
+                val bytes = conn.inputStream.use { input ->
+                    val out = ByteArrayOutputStream(16 * 1024)
+                    val tmp = ByteArray(8192)
+                    while (true) {
+                        val n = input.read(tmp)
+                        if (n <= 0) break
+                        out.write(tmp, 0, n)
+                    }
+                    out.toByteArray()
+                }
+                conn.disconnect()
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    while ((bounds.outWidth / (sample * 2)) >= targetW &&
+                        (bounds.outHeight / (sample * 2)) >= targetH
+                    ) {
+                        sample *= 2
+                    }
+                }
+                val isOpaqueJpeg = bounds.outMimeType == "image/jpeg"
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = if (isOpaqueJpeg) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+                }
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                if (bmp != null) {
+                    bmp.prepareToDraw()
+                    cache.put(url, bmp)
+                    pendingUrls.add(url)
+                    if (notifyScheduled.compareAndSet(false, true)) {
+                        onBatchReady()
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                inFlight.remove(url)
+            }
+        }
+        return null
+    }
+
+    fun shutdown() {
+        pool.shutdownNow()
+        cache.evictAll()
+    }
+}

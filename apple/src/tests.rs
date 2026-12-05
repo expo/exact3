@@ -689,3 +689,85 @@ fn fixed_session_forgets_through_inspection_and_fixtures() {
         });
     }
 }
+
+#[test]
+fn snapshot_tracks_modals_scroll_extent_and_lazy_order() {
+    let source = "component App
+  state open = false
+  action toggle
+    open = not open
+  view
+    column
+      button press=toggle
+        text \"Toggle\"
+      scroll height=100 width=200
+        column height=350 width=200
+          text \"Tall\"
+      if open
+        view role=\"alertdialog\" aria-label=\"Confirm\"
+          text \"Sure?\"
+";
+    let plan = contract::compile(source).unwrap();
+    let mut session = Session::boot::<true>(
+        &plan.encode(),
+        901,
+        390.,
+        700.,
+        17.,
+        Box::new(Measured),
+        Links::ALL,
+    )
+    .unwrap();
+    let snap = unsafe { exact_snapshot_create() };
+    let rev1 = presented(&mut session);
+    assert!(unsafe { exact_snapshot_apply(snap, (&rev1 as *const Revision).cast()) });
+    assert!(!unsafe { exact_snapshot_has_modal(snap) });
+
+    // Scroll extent returns the nested child height in one FFI call.
+    let scroll_id = rev1
+        .nodes
+        .iter()
+        .find(|n| n.flags & exact_scene::flag::SCROLLS != 0)
+        .expect("scroll node")
+        .node;
+    let (mut w, mut h) = (0.0f32, 0.0f32);
+    unsafe { exact_snapshot_scroll_extent(snap, scroll_id, &mut w, &mut h) };
+    assert!(
+        (w - 200.0).abs() < 0.5 && (h - 350.0).abs() < 0.5,
+        "got ({w}, {h})"
+    );
+
+    // Lazy reading order populates on demand.
+    let mut order_len = 0usize;
+    let order_ptr = unsafe { exact_snapshot_order(snap, &mut order_len) };
+    assert!(!order_ptr.is_null() && order_len >= 3);
+
+    // Toggling the modal sets and clears exact_snapshot_has_modal.
+    let (btn_id, btn_gen) = rev1
+        .nodes
+        .iter()
+        .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
+        .map(|n| (n.node, n.generation))
+        .expect("button node");
+    assert!(session.post(Event::Shown {
+        revision: rev1.header.revision,
+        generation: btn_gen,
+        input: Box::new(Event::Press { node: btn_id }),
+    }));
+    assert_eq!(session.engine().unwrap().run(), Verdict::Accepted);
+    let rev2 = presented(&mut session);
+    assert!(unsafe { exact_snapshot_apply(snap, (&rev2 as *const Revision).cast()) });
+    assert!(unsafe { exact_snapshot_has_modal(snap) });
+
+    assert!(session.post(Event::Shown {
+        revision: rev2.header.revision,
+        generation: btn_gen,
+        input: Box::new(Event::Press { node: btn_id }),
+    }));
+    assert_eq!(session.engine().unwrap().run(), Verdict::Accepted);
+    let rev3 = presented(&mut session);
+    assert!(unsafe { exact_snapshot_apply(snap, (&rev3 as *const Revision).cast()) });
+    assert!(!unsafe { exact_snapshot_has_modal(snap) });
+
+    unsafe { exact_snapshot_free(snap) };
+}

@@ -274,11 +274,13 @@ fn encode_ledger(
         presented,
         refusal,
         scrolls,
+        row_reuse,
+        renewed_epoch,
         #[cfg(debug_assertions)]
         scroll_work,
     } = at;
 
-    let _ = (files, refusal);
+    let _ = (files, refusal, row_reuse, renewed_epoch);
     #[cfg(debug_assertions)]
     let _ = (input_seed, scroll_work);
     #[cfg(test)]
@@ -384,11 +386,13 @@ fn encode_scroll_reports(
         #[cfg(exact_native)]
         layout,
         offsets_epoch,
+        interactive,
         #[cfg(test)]
         retirement_visits,
         #[cfg(test)]
         force_retirement,
     } = reports;
+    let _ = interactive;
     #[cfg(exact_native)]
     let _ = layout;
     #[cfg(test)]

@@ -175,7 +175,13 @@ impl ImageScene {
         access: Option<scene::Access>,
     ) -> Result<Option<scene::Revision>, String> {
         #[cfg(any(feature = "reports", debug_assertions))]
-        let report = STAMP && self.settled.get_mut().is_some();
+        let prev_settled = self
+            .settled
+            .get_mut()
+            .as_ref()
+            .map(|s| (s.turn, s.viewport));
+        #[cfg(any(feature = "reports", debug_assertions))]
+        let report = STAMP && prev_settled.is_some();
         let access_changed = !same_access(self.access, access);
         let reader_changed = access_changed;
         #[cfg(debug_assertions)]
@@ -279,7 +285,24 @@ impl ImageScene {
         engine.field_publication_taken();
         #[cfg(any(feature = "reports", debug_assertions))]
         if revision.is_some() || access_changed {
-            *self.settled.get_mut() = None;
+            let (viewport, turn, scroll) = engine.scroll_publication_inputs();
+            let keep = prev_settled.is_some_and(|(prev_turn, prev_viewport)| {
+                turn > prev_turn
+                    && viewport.width == prev_viewport.width
+                    && viewport.height == prev_viewport.height
+                    && viewport.font == prev_viewport.font
+            }) && !access_changed
+                && STAMP
+                && revision.is_some()
+                && scroll
+                && access.is_none_or(|a| same_access(Some(a), Some(scene::access::read)));
+            *self.settled.get_mut() = if keep {
+                engine.image_read(|kernel, _, _| {
+                    Settled::capture(kernel, engine, access, &self.producer)
+                })
+            } else {
+                None
+            };
         }
         Ok(revision)
     }
