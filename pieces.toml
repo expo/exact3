@@ -397,6 +397,7 @@ ceiling = 30500
 grow = [
   [250, "Wire unified IBSL v1 TypedSlab viewport projection and tests into store/collection-host per LLP 1208 D6."],
   [57, "Add sole-copy durability class, permanent field-number validation, directional FormatRange, and Web OPFS sole-copy refusal (LLP 1209.000 D1/D3)."],
+  [65, "Separate canonical and projected collection Wasm builds, retire pending cancels and refused canonical open leases, and guard canonical frames against projected envelopes (LLP 1208 D6)."],
 ]
 
 [[piece]]

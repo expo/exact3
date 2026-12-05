@@ -6,7 +6,8 @@ readings_ms = [34, 33, 35, 35, 36]
 gate = true
 
 builds = "Bun executes the Web TypedSlab unit suite directly without compiling a Cargo product."
+exclusive = ["build-directory"]
 
-paths = ["host/web-js/typed-slab.js", "host/web-js/typed-slab.test.mjs"]
+paths = ["host/web-js/typed-slab.js", "host/web-js/typed-slab.test.mjs", "js/value/tests/it/typed-slab-v1.json", "package.json", "bun.lock"]
 
-reason = "Verifies unified IBSL v1 TypedSlab wire parity across ibex-seam, exact-js-value, and web JS, including UTF-8/UTF-16 batched string decoding and seeded corruption refusal."
+reason = "Verifies native IBSL v1 wire parity, UTF-8/UTF-16 batched string decoding, and seeded corruption refusal."

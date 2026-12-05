@@ -1,132 +1,92 @@
-use exact_js_value::slab::{
-    decode_rows, encode_rows, encode_rows_into, encode_rows_with_meta, ColumnKind, RowMeta,
-    SlabLayout, SlabView, StringOffsetUnit, FLAG_ASCII_ONLY, FLAG_HAS_NULL_MASK,
-    FLAG_STR_OFFS_UTF16, SLAB_HEADER_BYTES, SLAB_MAGIC,
+use exact_js_value::{
+    slab::{
+        decode_rows, encode_rows, encode_rows_into, encode_rows_into_with_meta,
+        encode_rows_with_meta, ColumnKind, RowMeta, SlabLayout, SlabView, StringOffsetUnit,
+        FLAG_HAS_NULL_MASK, FLAG_STR_OFFS_UTF16, JS_MAX_SAFE_INT, JS_MIN_SAFE_INT,
+        SLAB_DIR_ENTRY_BYTES, SLAB_HEADER_BYTES,
+    },
+    Shape,
 };
-use exact_js_value::Shape;
 use exact_plan::Value;
 use std::rc::Rc;
 
-const IBSL_UTF8_HEX: &str = concat!(
-    "4942534c010000000100c0e0000000002a000000000000000200000038000000",
-    "040000004000000070000000e00000002c000000000000001001000000000000",
-    "e9030000000000000a000000000000000000000000000000ea03000000000000",
-    "0b00000000000000030000000000000040000000000000000000000002000000",
-    "020000001b000000006cf78e930100000000000000e058400400000001000000",
-    "000000000000000000000000000000001d000000020000001f0000000b000000",
-    "d6ffffffffffffff000000000000f43f00000000000000002a00000002000000",
-    "6d3148656c6c6f20f09f9a8020636166c3a920e697a5e69cace8aa9e216d3270",
-    "6c61696e2061736369696d3100000000"
-);
-
-const IBSL_UTF16_HEX: &str = concat!(
-    "4942534c010000000100c0e0000000002a000000000000000200000038000000",
-    "060000004000000070000000e00000002c000000230000001001000000000000",
-    "e9030000000000000a000000000000000000000000000000ea03000000000000",
-    "0b00000000000000030000000000000040000000000000000000000002000000",
-    "0200000012000000006cf78e930100000000000000e058400400000001000000",
-    "000000000000000000000000000000001400000002000000160000000b000000",
-    "d6ffffffffffffff000000000000f43f00000000000000002100000002000000",
-    "6d3148656c6c6f20f09f9a8020636166c3a920e697a5e69cace8aa9e216d3270",
-    "6c61696e2061736369696d3100000000"
-);
-
-fn message_shape() -> Shape {
-    Shape::Record(vec![
-        ("id".into(), Shape::Number),
-        ("channelId".into(), Shape::Number),
-        ("authorName".into(), Shape::String),
-        ("text".into(), Shape::String),
-        ("pinned".into(), Shape::Bool),
-        ("editedAt".into(), Shape::Option(Box::new(Shape::Number))),
-        ("badge".into(), Shape::Option(Box::new(Shape::String))),
-        ("muted".into(), Shape::Option(Box::new(Shape::Bool))),
-        ("marker".into(), Shape::Unit),
-    ])
+#[test]
+fn repeated_column_names_are_refused() {
+    let columns = vec![
+        ("x".into(), ColumnKind::Number, false),
+        ("x".into(), ColumnKind::Number, false),
+    ];
+    assert_eq!(
+        SlabLayout::with_schema(1, columns).unwrap_err(),
+        "duplicate TypedSlab column `x`",
+    );
 }
 
-fn sample_rows() -> Vec<Value> {
-    vec![
-        Value::record(vec![
-            Value::Number(1001.0),
-            Value::Number(7.0),
-            Value::str("author_1"),
-            Value::str("Hello café 🚀 日本語!"),
-            Value::Bool(true),
-            Value::Option(Some(Rc::new(Value::Number(1_735_689_645_000.0)))),
-            Value::Option(Some(Rc::new(Value::str("mod ✅")))),
-            Value::Option(Some(Rc::new(Value::Bool(false)))),
-            Value::Unit,
-        ]),
-        Value::record(vec![
-            Value::Number(1002.0),
-            Value::Number(7.0),
-            Value::str("author_2"),
-            Value::str("Plain ASCII reply"),
-            Value::Bool(false),
-            Value::Option(None),
-            Value::Option(None),
-            Value::Option(None),
-            Value::Unit,
-        ]),
-        Value::record(vec![
-            Value::Number(1003.0),
-            Value::Number(12.0),
-            Value::str(""),
-            Value::str("🚀"),
-            Value::Bool(true),
-            Value::Option(Some(Rc::new(Value::Number(0.0)))),
-            Value::Option(Some(Rc::new(Value::str("")))),
-            Value::Option(Some(Rc::new(Value::Bool(true)))),
-            Value::Unit,
-        ]),
+fn native_layout() -> SlabLayout {
+    use ColumnKind::*;
+    SlabLayout::from_fields(
+        Some(0xe0c0_0001),
+        [
+            ("id", String, false),
+            ("body", String, false),
+            ("timestamp", I64, false),
+            ("score", F64, false),
+            ("reactions", U32, false),
+            ("edited", Bool, false),
+            ("replyTo", String, true),
+        ]
+        .map(|(name, kind, nullable)| (name.into(), kind, nullable))
+        .to_vec(),
+    )
+    .unwrap()
+}
+
+fn rows() -> Vec<Value> {
+    [
+        (
+            "m1",
+            "Hello 🚀 café 日本語!",
+            1733270400000.,
+            99.5,
+            4.,
+            true,
+            None,
+        ),
+        ("m2", "plain ascii", -42., 1.25, 0., false, Some("m1")),
     ]
+    .map(|(id, body, stamp, score, reactions, edited, reply)| {
+        Value::record(vec![
+            Value::str(id),
+            Value::str(body),
+            Value::Number(stamp),
+            Value::Number(score),
+            Value::Number(reactions),
+            Value::Bool(edited),
+            Value::Option(reply.map(|text| Rc::new(Value::str(text)))),
+        ])
+    })
+    .to_vec()
 }
 
-fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+fn native_wire(mode: &str) -> Vec<u8> {
+    let fixtures: serde_json::Value =
+        serde_json::from_str(include_str!("typed-slab-v1.json")).unwrap();
+    fixtures[mode]
+        .as_str()
+        .unwrap()
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
 }
 
 #[test]
-fn ibsl_v1_golden_wire_parity_with_ibex_seam_and_web() {
-    // Matches ibex-seam::TypedSlabBuilder and host/web-js/typed-slab.test.mjs byte-for-byte.
-    let layout = SlabLayout::from_fields(
-        Some(0xe0c0_0001),
-        vec![
-            ("id".into(), ColumnKind::String, false),
-            ("body".into(), ColumnKind::String, false),
-            ("timestamp".into(), ColumnKind::I64, false),
-            ("score".into(), ColumnKind::F64, false),
-            ("reactions".into(), ColumnKind::U32, false),
-            ("edited".into(), ColumnKind::Bool, false),
-            ("replyTo".into(), ColumnKind::String, true),
-        ],
-    )
-    .unwrap();
-    assert_eq!(layout.row_stride(), 56);
+fn typed_slab_matches_native_wire_in_both_offset_modes() {
+    let layout = native_layout();
+    assert_eq!(layout.schema_id(), 0xe0c0_0001);
     assert!(layout.has_null_mask());
-
-    let rows = vec![
-        Value::record(vec![
-            Value::str("m1"),
-            Value::str("Hello 🚀 café 日本語!"),
-            Value::Number(1_733_270_400_000.0),
-            Value::Number(99.5),
-            Value::Number(4.0),
-            Value::Bool(true),
-            Value::Option(None),
-        ]),
-        Value::record(vec![
-            Value::str("m2"),
-            Value::str("plain ascii"),
-            Value::Number(-42.0),
-            Value::Number(1.25),
-            Value::Number(0.0),
-            Value::Bool(false),
-            Value::Option(Some(Rc::new(Value::str("m1")))),
-        ]),
-    ];
-    let metas = [
+    let rows = rows();
+    let directory = [
         RowMeta {
             key_hash: 1001,
             row_rev: 10,
@@ -138,200 +98,283 @@ fn ibsl_v1_golden_wire_parity_with_ibex_seam_and_web() {
             flags: 3,
         },
     ];
-
-    let utf8 = encode_rows_with_meta(
-        &rows,
-        Some(&metas),
-        42,
-        &layout,
-        StringOffsetUnit::Utf8Bytes,
-    )
-    .unwrap();
-    let utf16 = encode_rows_with_meta(
-        &rows,
-        Some(&metas),
-        42,
-        &layout,
-        StringOffsetUnit::Utf16CodeUnits,
-    )
-    .unwrap();
-
-    assert_eq!(utf8.len(), 272);
-    assert_eq!(utf16.len(), 272);
-    assert_eq!(to_hex(&utf8), IBSL_UTF8_HEX);
-    assert_eq!(to_hex(&utf16), IBSL_UTF16_HEX);
-
-    for raw in [&utf8, &utf16] {
-        let view = SlabView::open(raw, &layout).unwrap();
+    let mut reused = vec![255; 512];
+    for (mode, unit, expected_units) in [
+        ("utf8", StringOffsetUnit::Utf8Bytes, 0),
+        ("utf16", StringOffsetUnit::Utf16CodeUnits, 35),
+    ] {
+        let wire = native_wire(mode);
+        assert_eq!(
+            encode_rows_with_meta(&rows, Some(&directory), 42, &layout, unit).unwrap(),
+            wire
+        );
+        encode_rows_into_with_meta(&rows, Some(&directory), 42, &layout, unit, &mut reused)
+            .unwrap();
+        assert_eq!(reused, wire);
+        let view = SlabView::open(&wire, &layout).unwrap();
         assert_eq!(view.slab_id(), 42);
-        assert_eq!(view.row_meta(0).unwrap(), metas[0]);
-        assert_eq!(view.row_meta(1).unwrap(), metas[1]);
-        assert_eq!(decode_rows(raw, &layout).unwrap(), rows);
+        assert_eq!(view.string_offset_unit(), unit);
+        assert_eq!(view.pool_utf16_len(), expected_units);
+        assert_eq!(
+            view.flags(),
+            FLAG_HAS_NULL_MASK
+                | if expected_units == 0 {
+                    0
+                } else {
+                    FLAG_STR_OFFS_UTF16
+                }
+        );
+        assert_eq!(view.row_meta(0).unwrap(), directory[0]);
+        assert_eq!(view.row_meta(1).unwrap(), directory[1]);
+        assert!(view.row_meta(2).is_err());
+        assert!(view.is_null(0, 6).unwrap());
+        assert!(!view.is_null(1, 6).unwrap());
+        assert_eq!(view.decode_row(1).unwrap(), rows[1]);
+        assert_eq!(view.f64_at(1, 2).unwrap(), Some(-42.));
+        assert_eq!(view.str_at(0, 1).unwrap(), Some("Hello 🚀 café 日本語!"));
+        assert_eq!(view.bool_at(0, 5).unwrap(), Some(true));
+        assert_eq!(view.str_at(0, 6).unwrap(), None);
+        assert_eq!(view.decode_all().unwrap(), rows);
     }
 }
 
 #[test]
-fn typed_slab_roundtrip_utf8_and_utf16_offsets_with_unicode_and_options() {
-    let layout = SlabLayout::compile(&message_shape()).unwrap();
-    assert!(layout.has_null_mask());
-    assert_eq!(layout.row_stride(), 72);
-
-    let rows = sample_rows();
+fn typed_slab_empty_and_large_contract_batches() {
+    let shape = Shape::Record(vec![
+        ("number".into(), Shape::Number),
+        ("str".into(), Shape::Option(Box::new(Shape::String))),
+        ("bool".into(), Shape::Bool),
+    ]);
+    let layout = SlabLayout::compile(&shape).unwrap();
+    assert_eq!(layout.opt_count(), 1);
+    assert_eq!(layout.schema_hash(), 0x547c_2fb9_d0d4_b800);
+    let empty = encode_rows(&[], &layout, StringOffsetUnit::Utf8Bytes).unwrap();
+    assert_eq!(empty.len(), SLAB_HEADER_BYTES);
+    assert!(SlabView::open(&empty, &layout).unwrap().is_empty());
+    let rows: Vec<_> = (0..4096)
+        .map(|row| {
+            Value::record(vec![
+                Value::Number(f64::from(row) / 2.),
+                Value::Option((row % 2 == 0).then(|| Rc::new(Value::str("\u{feff}🚀 café")))),
+                Value::Bool(row % 3 == 0),
+            ])
+        })
+        .collect();
+    let mut bytes = Vec::new();
     for unit in [
         StringOffsetUnit::Utf8Bytes,
         StringOffsetUnit::Utf16CodeUnits,
     ] {
-        let bytes = encode_rows(&rows, &layout, unit).unwrap();
-        assert_eq!(
-            u32::from_le_bytes(bytes[0..4].try_into().unwrap()),
-            SLAB_MAGIC
-        );
-        let flags = u32::from_le_bytes(bytes[32..36].try_into().unwrap());
-        assert_eq!(
-            flags,
-            match unit {
-                StringOffsetUnit::Utf8Bytes => FLAG_HAS_NULL_MASK,
-                StringOffsetUnit::Utf16CodeUnits => FLAG_HAS_NULL_MASK | FLAG_STR_OFFS_UTF16,
-            }
-        );
-
+        encode_rows_into(&rows, &layout, unit, &mut bytes).unwrap();
         let view = SlabView::open(&bytes, &layout).unwrap();
-        assert_eq!(view.len(), 3);
-        assert_eq!(view.f64_at(0, 0).unwrap(), Some(1001.0));
-        assert_eq!(view.str_at(0, 2).unwrap(), Some("author_1"));
-        assert_eq!(view.str_at(0, 3).unwrap(), Some("Hello café 🚀 日本語!"));
-        assert_eq!(view.bool_at(0, 4).unwrap(), Some(true));
-        assert_eq!(view.f64_at(0, 5).unwrap(), Some(1_735_689_645_000.0));
-        assert_eq!(view.str_at(0, 6).unwrap(), Some("mod ✅"));
-        assert_eq!(view.bool_at(0, 7).unwrap(), Some(false));
-        assert_eq!(view.f64_at(1, 5).unwrap(), None);
-        assert_eq!(view.str_at(1, 6).unwrap(), None);
-        assert_eq!(view.bool_at(1, 7).unwrap(), None);
-        assert_eq!(view.str_at(2, 2).unwrap(), Some(""));
-        assert_eq!(view.str_at(2, 3).unwrap(), Some("🚀"));
-
-        let decoded = decode_rows(&bytes, &layout).unwrap();
-        assert_eq!(decoded, rows);
+        assert_eq!(
+            view.uses_utf16_offsets(),
+            unit == StringOffsetUnit::Utf16CodeUnits
+        );
+        assert_eq!(view.decode_all().unwrap(), rows);
     }
+    let prior = bytes.clone();
+    assert!(encode_rows_into(
+        &[Value::Unit],
+        &layout,
+        StringOffsetUnit::Utf8Bytes,
+        &mut bytes
+    )
+    .is_err());
+    assert_eq!(bytes, prior);
 }
 
 #[test]
-fn typed_slab_empty_and_large_4096_batch_reusing_buffer() {
-    let layout = SlabLayout::compile(&message_shape()).unwrap();
-    let mut buf = Vec::new();
-    encode_rows_into(&[], &layout, StringOffsetUnit::Utf16CodeUnits, &mut buf).unwrap();
-    assert_eq!(buf.len(), SLAB_HEADER_BYTES);
-    let view = SlabView::open(&buf, &layout).unwrap();
-    assert_eq!(
-        view.flags(),
-        FLAG_ASCII_ONLY | FLAG_STR_OFFS_UTF16 | FLAG_HAS_NULL_MASK
-    );
-    assert_eq!(decode_rows(&buf, &layout).unwrap(), Vec::<Value>::new());
-
-    let mut rows = Vec::with_capacity(4096);
-    for i in 0..4096u32 {
-        rows.push(Value::record(vec![
-            Value::Number(i as f64),
-            Value::Number((i % 16) as f64),
-            Value::str(&format!("user_{}", i % 100)),
-            Value::str(if i % 7 == 0 {
-                "emoji 🚀 café"
-            } else {
-                "plain ascii payload"
-            }),
-            Value::Bool((i & 1) == 0),
-            if i % 3 == 0 {
-                Value::Option(Some(Rc::new(Value::Number(i as f64 + 0.5))))
-            } else {
-                Value::Option(None)
-            },
-            if i % 5 == 0 {
-                Value::Option(Some(Rc::new(Value::str("vip"))))
-            } else {
-                Value::Option(None)
-            },
-            Value::Option(Some(Rc::new(Value::Bool((i & 2) != 0)))),
-            Value::Unit,
-        ]));
+fn typed_slab_refuses_named_corruptions() {
+    let layout = native_layout();
+    let wire = native_wire("utf16");
+    for (at, bytes, reason) in [
+        (0, &[0][..], "magic"),
+        (4, &[2], "version"),
+        (8, &[0], "schema hash"),
+        (28, &[57], "row stride"),
+        (32, &[128], "flags"),
+        (36, &[65], "directory"),
+        (40, &[104], "section bounds"),
+        (44, &[216], "section bounds"),
+        (48, &[250], "section bounds"),
+        (52, &[45], "UTF-16 pool length"),
+        (56, &[8], "section bounds"),
+        (112, &[65], "null mask"),
+        (132, &[7], "splits a character"),
+        (136, &i64::MAX.to_le_bytes(), "safe range"),
+        (144, &f64::INFINITY.to_le_bytes(), "non-finite"),
+        (156, &[2], "boolean"),
+        (224, &[255], "invalid UTF-8"),
+    ] {
+        let mut bad = wire.clone();
+        bad[at..at + bytes.len()].copy_from_slice(bytes);
+        let error = decode_rows(&bad, &layout).unwrap_err();
+        assert!(error.contains(reason), "{at}: {error}");
     }
-    encode_rows_into(&rows, &layout, StringOffsetUnit::Utf16CodeUnits, &mut buf).unwrap();
-    assert_eq!(decode_rows(&buf, &layout).unwrap(), rows);
-}
-
-#[test]
-fn typed_slab_refuses_nested_shapes_and_seeded_corruptions() {
-    let nested = Shape::Record(vec![("tags".into(), Shape::List(Box::new(Shape::String)))]);
-    assert!(SlabLayout::compile(&nested).is_err());
-    assert!(SlabLayout::compile(&Shape::Number).is_err());
-
-    let layout = SlabLayout::compile(&message_shape()).unwrap();
-    let rows = sample_rows();
-
-    // Seeded: non-finite number refused on encode.
-    let mut bad_rows = rows.clone();
-    bad_rows[0] = Value::record(vec![
-        Value::Number(f64::NAN),
-        Value::Number(1.0),
-        Value::str("a"),
-        Value::str("b"),
+    assert!(decode_rows(&wire[..63], &layout)
+        .unwrap_err()
+        .contains("truncated"));
+    let mut invalid = rows();
+    invalid[0] = Value::record(vec![
+        Value::str("m1"),
+        Value::str("body"),
+        Value::Number(9007199254740992.),
+        Value::Number(1.),
+        Value::Number(0.),
         Value::Bool(false),
         Value::Option(None),
-        Value::Option(None),
-        Value::Option(None),
-        Value::Unit,
     ]);
-    assert!(encode_rows(&bad_rows, &layout, StringOffsetUnit::Utf8Bytes).is_err());
+    assert!(encode_rows(&invalid, &layout, StringOffsetUnit::Utf8Bytes)
+        .unwrap_err()
+        .contains("timestamp"));
+    let nested = Shape::Record(vec![("items".into(), Shape::List(Box::new(Shape::Number)))]);
+    assert!(SlabLayout::compile(&nested).is_err());
+}
 
-    let valid = encode_rows(&rows, &layout, StringOffsetUnit::Utf8Bytes).unwrap();
-    let rows_off = u32::from_le_bytes(valid[40..44].try_into().unwrap()) as usize;
+#[test]
+fn default_slab_matches_the_pinned_writer() {
+    let layout = SlabLayout::from_fields(
+        None,
+        vec![
+            ("number".into(), ColumnKind::F64, false),
+            ("str".into(), ColumnKind::String, true),
+            ("bool".into(), ColumnKind::Bool, false),
+        ],
+    )
+    .unwrap();
+    assert_eq!(layout.schema_id(), 0x547c_2fb9_d0d4_b800);
+    assert_eq!(
+        (JS_MIN_SAFE_INT, JS_MAX_SAFE_INT),
+        (-(1_i64 << 53) + 1, (1_i64 << 53) - 1)
+    );
+    let rows = vec![
+        Value::record(vec![
+            Value::Number(7.5),
+            Value::Option(Some(Rc::new(Value::str("café 🚀")))),
+            Value::Bool(true),
+        ]),
+        Value::record(vec![
+            Value::Number(-2.0),
+            Value::Option(None),
+            Value::Bool(false),
+        ]),
+    ];
+    let mut wire = native_wire("default");
+    assert_eq!(
+        encode_rows(&rows, &layout, StringOffsetUnit::Utf8Bytes).unwrap(),
+        wire
+    );
+    assert_eq!(
+        &wire[SLAB_HEADER_BYTES..SLAB_HEADER_BYTES + 2 * SLAB_DIR_ENTRY_BYTES],
+        &[0; 48]
+    );
+    assert_eq!(decode_rows(&wire, &layout).unwrap(), rows);
+    wire[36..40].fill(0);
+    assert!(decode_rows(&wire, &layout)
+        .unwrap_err()
+        .contains("directory"));
+}
 
-    // Seeded 1: bad magic.
-    let mut corrupt = valid.clone();
-    corrupt[0] ^= 0xFF;
-    assert!(decode_rows(&corrupt, &layout).is_err());
+#[test]
+fn typed_slab_unit_occupies_no_cell() {
+    let fields = vec![
+        ("10".into(), Shape::Number),
+        ("marker".into(), Shape::Unit),
+        ("2".into(), Shape::Bool),
+    ];
+    let layout = SlabLayout::compile(&Shape::Record(fields)).unwrap();
+    assert_eq!(layout.schema_hash(), 0xa630_d3ae_771e_eb43);
+    assert_eq!(layout.row_stride(), 16);
+    assert_eq!(layout.columns()[2].byte_offset, 8);
+    let rows = [Value::record(vec![
+        Value::Number(3.5),
+        Value::Unit,
+        Value::Bool(true),
+    ])];
+    let wire = encode_rows(&rows, &layout, StringOffsetUnit::Utf8Bytes).unwrap();
+    assert_eq!(decode_rows(&wire, &layout).unwrap(), rows);
+    let wrong = [Value::record(vec![
+        Value::Number(3.5),
+        Value::Bool(false),
+        Value::Bool(true),
+    ])];
+    assert!(encode_rows(&wrong, &layout, StringOffsetUnit::Utf8Bytes)
+        .unwrap_err()
+        .contains("marker"));
+}
 
-    // Seeded 2: unknown flags bit.
-    let mut corrupt = valid.clone();
-    corrupt[32..36].copy_from_slice(&(1u32 << 15).to_le_bytes());
-    assert!(decode_rows(&corrupt, &layout).is_err());
+/// One string row of "a": directory at 64, row at 88 and a one-byte pool at 96.
+fn unpadded_tail_wire() -> Vec<u8> {
+    let layout =
+        SlabLayout::with_schema(1, vec![("text".into(), ColumnKind::String, false)]).unwrap();
+    let rows = [Value::record(vec![Value::str("a")])];
+    let mut wire = encode_rows(&rows, &layout, StringOffsetUnit::Utf8Bytes).unwrap();
+    let word = |at: usize| u32::from_le_bytes(wire[at..at + 4].try_into().unwrap());
+    assert_eq!(
+        (wire.len(), word(36), word(40), word(44), word(48)),
+        (104, 64, 88, 96, 1)
+    );
+    wire.truncate(97);
+    wire[56..64].copy_from_slice(&97u64.to_le_bytes());
+    wire
+}
 
-    // Seeded 3: schema_id mismatch.
-    let mut corrupt = valid.clone();
-    corrupt[8] ^= 1;
-    assert!(decode_rows(&corrupt, &layout).is_err());
+#[test]
+fn aligned_sections_may_end_in_an_unpadded_tail() {
+    let layout =
+        SlabLayout::with_schema(1, vec![("text".into(), ColumnKind::String, false)]).unwrap();
+    let wire = unpadded_tail_wire();
+    let view = SlabView::open(&wire, &layout).unwrap();
+    assert_eq!((view.len(), view.str_at(0, 0).unwrap()), (1, Some("a")));
+    let mut moved = wire.clone();
+    moved[44..48].copy_from_slice(&97u32.to_le_bytes());
+    moved[48..52].copy_from_slice(&0u32.to_le_bytes());
+    assert!(decode_rows(&moved, &layout)
+        .unwrap_err()
+        .contains("alignment"));
+    let mut short = wire;
+    short[56..64].copy_from_slice(&98u64.to_le_bytes());
+    assert!(decode_rows(&short, &layout)
+        .unwrap_err()
+        .contains("section bounds"));
+}
 
-    // Seeded 4: truncated buffer.
-    assert!(decode_rows(&valid[..valid.len() - 1], &layout).is_err());
-    assert!(decode_rows(&valid[..12], &layout).is_err());
+#[test]
+fn explicit_nullable_unit_preserves_absent_and_present_values() {
+    let layout =
+        SlabLayout::from_fields(Some(1), vec![("marker".into(), ColumnKind::Unit, true)]).unwrap();
+    let rows = [
+        Value::record(vec![Value::Option(None)]),
+        Value::record(vec![Value::Option(Some(Rc::new(Value::Unit)))]),
+    ];
+    let wire = encode_rows(&rows, &layout, StringOffsetUnit::Utf8Bytes).unwrap();
+    // The Web writer must emit these bytes for `{marker: undefined}` then `{marker: null}`.
+    assert_eq!(wire, native_wire("nullableUnit"));
+    let view = SlabView::open(&wire, &layout).unwrap();
+    assert_eq!(layout.row_stride(), 8);
+    assert!(view.is_null(0, 0).unwrap());
+    assert!(!view.is_null(1, 0).unwrap());
+    assert_eq!(decode_rows(&wire, &layout).unwrap(), rows);
+}
 
-    // Seeded 5: non-finite number injected into row slot.
-    let mut corrupt = valid.clone();
-    let num_off = rows_off + layout.columns()[0].byte_offset;
-    corrupt[num_off..num_off + 8].copy_from_slice(&f64::INFINITY.to_le_bytes());
-    assert!(decode_rows(&corrupt, &layout).is_err());
-
-    // Seeded 6: invalid bool tag (2).
-    let mut corrupt = valid.clone();
-    let bool_off = rows_off + layout.columns()[4].byte_offset;
-    corrupt[bool_off..bool_off + 4].copy_from_slice(&2u32.to_le_bytes());
-    assert!(decode_rows(&corrupt, &layout).is_err());
-
-    // Seeded 7: out-of-bounds string slice length.
-    let mut corrupt = valid.clone();
-    let str_off = rows_off + layout.columns()[3].byte_offset;
-    corrupt[str_off + 4..str_off + 8].copy_from_slice(&999_999u32.to_le_bytes());
-    assert!(decode_rows(&corrupt, &layout).is_err());
-
-    // Seeded 8: invalid UTF-8 byte in string pool.
-    let mut corrupt = valid.clone();
-    let pool_off = u32::from_le_bytes(corrupt[44..48].try_into().unwrap()) as usize;
-    corrupt[pool_off] = 0xFF;
-    assert!(decode_rows(&corrupt, &layout).is_err());
-
-    // Seeded 9: UTF-16 slice splitting a surrogate pair ("🚀" is 2 UTF-16 code units).
-    let mut utf16 = encode_rows(&rows, &layout, StringOffsetUnit::Utf16CodeUnits).unwrap();
-    let utf16_rows_off = u32::from_le_bytes(utf16[40..44].try_into().unwrap()) as usize;
-    let row2_text = utf16_rows_off + 2 * layout.row_stride() + layout.columns()[3].byte_offset;
-    utf16[row2_text + 4..row2_text + 8].copy_from_slice(&1u32.to_le_bytes());
-    assert!(decode_rows(&utf16, &layout).is_err());
+#[test]
+fn typed_slab_checks_column_kinds_even_when_a_cell_is_null() {
+    let layout = native_layout();
+    let wire = native_wire("utf8");
+    let view = SlabView::open(&wire, &layout).unwrap();
+    assert_eq!(view.str_at(0, 6).unwrap(), None);
+    assert!(view.bool_at(0, 6).unwrap_err().contains("not boolean"));
+    assert!(view.f64_at(0, 6).unwrap_err().contains("not numeric"));
+    let layout =
+        SlabLayout::with_schema(1, vec![("optional_bool".into(), ColumnKind::Bool, true)]).unwrap();
+    let wire = encode_rows(
+        &[Value::record(vec![Value::Option(None)])],
+        &layout,
+        StringOffsetUnit::Utf8Bytes,
+    )
+    .unwrap();
+    let view = SlabView::open(&wire, &layout).unwrap();
+    assert_eq!(view.bool_at(0, 0).unwrap(), None);
+    assert!(view.str_at(0, 0).unwrap_err().contains("not a string"));
 }

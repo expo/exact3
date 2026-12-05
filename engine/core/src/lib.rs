@@ -24,6 +24,7 @@ pub mod style_ir;
 pub mod table_work;
 pub mod vm;
 pub mod window;
+pub mod window2d;
 
 use alloc::{collections::TryReserveError, string::String, vec::Vec};
 use door::{CapabilityRecord, Completion, CompletionDoor, DoorVerdict};

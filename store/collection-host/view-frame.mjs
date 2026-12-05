@@ -1,187 +1,229 @@
-function header(bytes) {
-  const layout = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (layout.getUint16(0) !== 0x0108) throw TypeError('expected a binary collection receipt');
-  const [grant, lease, generation, base, next, head] = [2, 10, 18, 26, 34, 42].map(offset => layout.getBigUint64(offset));
-  return {grant, lease, generation, base, next, head};
+export const wireView = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+function malformed(field) {
+  throw TypeError(`invalid receipt ${field}`);
 }
 
-function snapshot(bytes, record, prior) {
-  const layout = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+export function snapshot(bytes, record, prior, body) {
+  const layout = wireView(bytes);
   let cursor = 54;
-  function take(count) {
-    const start = cursor;
-    cursor += count;
-    if (cursor > bytes.length) throw TypeError('truncated collection receipt');
-    return start;
+  function take(size) {
+    cursor += size;
+    if (cursor > bytes.length) malformed('length');
+    return cursor - size;
   }
-  const byte = () => layout.getUint8(take(1));
+  const byte = () => bytes[take(1)];
   const count = () => layout.getUint32(take(4));
   function key() {
-    for (let left = count(); left; left--) {
-      switch (byte()) {
-        case 0: break;
-        case 1: case 2: case 3: take(8); break;
-        case 4: take(1); break;
-        case 5: case 6: take(count()); break;
-        default: throw TypeError('unknown collection value');
-      }
+    for (let n = count(); n--;) {
+      const tag = byte();
+      if (tag > 6) malformed('key value');
+      if (tag) take(tag > 4 ? count() : tag === 4 ? 1 : 8);
     }
-  }
-  const since = start => bytes.subarray(start, cursor);
-  function identity() {
-    const start = cursor;
-    take(4);
-    key();
-    return since(start);
   }
   function position() {
     key();
     key();
   }
-  function located() {
-    const start = cursor;
-    const length = identity().length;
-    position();
-    const at = since(start).slice();
-    return {at, identity: at.subarray(0, length)};
-  }
-  function optionalAnchor() {
-    const start = cursor, tag = byte();
-    if (tag === 1) {
-      identity();
-      position();
-    } else if (tag !== 0) throw TypeError('unknown collection anchor option');
-    return since(start).slice();
-  }
+  const copy = start => record && bytes.slice(start, cursor);
   function edge() {
     const start = cursor, state = byte(), cut = byte();
-    if (state > 4 || cut > 3) throw TypeError('unknown collection edge');
+    if (state > 4 || cut > 3) malformed('edge');
     if (cut === 1 || cut === 2) position();
-    return since(start).slice();
-  }
-  function row() {
-    const at = located(), start = cursor;
-    take(8);
-    take(count());
-    return {...at, body: since(start).slice()};
+    return copy(start);
   }
   key();
-  const anchor = optionalAnchor(), low = edge(), high = edge(), changes = byte();
-  if (changes > 1 || (changes === 1 && !prior)) throw TypeError('receipt needs a base run');
-  const rows = changes === 0 ? [] : prior.rows.slice();
-  function check(index, id) {
-    const found = rows[index]?.identity;
-    if (!found || found.length !== id.length || !found.every((value, offset) => value === id[offset])) {
-      throw TypeError('receipt index names a different identity');
-    }
+  const start = cursor, tag = byte();
+  if (tag > 1) malformed('anchor');
+  if (tag) {
+    take(4);
+    key();
+    position();
   }
-  for (let left = count(); left; left--) {
-    if (changes === 0) {
-      rows.push(row());
+  const anchor = copy(start), low = edge(), high = edge();
+  const changes = byte(), size = count();
+  if (changes > 1 || (record && changes && !prior)) malformed('base run');
+  const rows = record && (changes ? prior.rows.slice() : []);
+  for (let i = 0; i < size; i++) {
+    const kind = changes && byte();
+    if (kind > 3) malformed('edit');
+    const index = changes ? count() : i, dest = kind === 2 ? count() : index;
+    const start = take(4);
+    key();
+    const length = cursor - start, old = kind && rows?.[index];
+    if (rows && kind && (old?.identity.length !== length ||
+        old.identity.some((value, i) => bytes[start + i] !== value))) malformed('edit identity');
+    if (kind === 1) {
+      rows?.splice(index, 1);
       continue;
     }
-    const edit = byte(), index = count();
-    if (edit === 0) {
-      if (index > rows.length) throw TypeError('invalid insert index');
-      rows.splice(index, 0, row());
-    } else if (edit === 1) {
-      check(index, identity());
-      rows.splice(index, 1);
-    } else if (edit === 2) {
-      const to = count(), at = located();
-      check(index, at.identity);
-      if (to >= rows.length) throw TypeError('invalid move destination');
-      const [previous] = rows.splice(index, 1);
-      rows.splice(to, 0, {...at, body: previous.body});
-    } else if (edit === 3) {
-      const updated = row();
-      check(index, updated.identity);
-      rows[index] = updated;
-    } else throw TypeError('unknown collection receipt edit');
+    position();
+    const at = copy(start);
+    const entry = at && {...(kind === 2 && old), at, identity: at.subarray(0, length)};
+    if (kind === 0 || kind === 3) {
+      const start = take(8);
+      take(count());
+      if (!body && cursor - start === 12) malformed('row body');
+      if (!body?.(entry, start, cursor) && entry) entry.body = copy(start);
+    }
+    if (!rows) continue;
+    if (kind === 2) rows.splice(index, 1);
+    if (dest > rows.length) malformed('edit destination');
+    rows.splice(dest, kind === 3 ? 1 : 0, entry);
   }
   if (cursor !== bytes.length) throw TypeError('trailing collection receipt bytes');
-  return {...record, anchor, low, high, rows, receipt: bytes};
+  if (rows) return {...record, anchor, low, high, rows, receipt: bytes};
 }
 
-const oversize = bytes => bytes?.[0] === 1 && bytes[1] === 7 && bytes[2] === 22;
+const bare = ({slab, projectionRefusal, lease}) =>
+  slab === undefined && lease === undefined && projectionRefusal === undefined;
+const oversize = reply => bare(reply) && isBytes(reply.value) && reply.value.length === 27 &&
+  reply.value[0] === 1 && reply.value[1] === 7 && reply.value[2] === 22;
+const scalars = ['n', 'b', 's', 'i64', 'u32'];
+const typedArray = Object.getOwnPropertyDescriptors(Object.getPrototypeOf(Uint8Array.prototype));
+const type = typedArray[Symbol.toStringTag].get, buffer = typedArray.buffer.get;
+const byteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
+const isBytes = bytes => type.call(bytes) === 'Uint8Array';
 
-function answer(reply) {
-  if (!reply.ok) throw Error(reply.refusal?.reason ?? 'regain the collection view grant');
-  const bytes = reply.value;
-  if (oversize(bytes)) {
-    const layout = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const before = layout.getUint32(19), after = layout.getUint32(23);
-    const error = new RangeError(`ask for a smaller visible window (${before} before, ${after} after)`);
-    error.record = bytes;
-    throw error;
+function demandBytes(demand, deferred) {
+  if (!isBytes(demand)) throw TypeError('expected Uint8Array');
+  if (!deferred) {
+    try {
+      byteLength.call(buffer.call(demand));
+      return demand;
+    } catch {}
   }
-  return bytes;
+  return new Uint8Array(demand);
 }
 
-export function viewFrame(source) {
-  let lease, flight, presented, opening, seen = 0n, base = 0n, generation = 0n;
-  function clear() {
-    lease = flight = presented = opening = undefined;
-    seen = base = generation = 0n;
+function refused({refusal}, fix) {
+  throw Object.assign(Error(fix ?? refusal?.reason ?? 'regain the view grant'), refusal, fix && {reason: fix});
+}
+
+export function viewFrame(source, projection) {
+  let latest, flight, presented, opening, closing, lease, base = 0n, retry = 0;
+  function receive(reply, mode, requested) {
+    const bytes = reply.value, active = latest?.lease;
+    if (!reply.ok && !mode && active) invalid(active);
+    if (!reply.ok) refused(reply);
+    if (oversize(reply)) {
+      const layout = wireView(bytes);
+      throw Object.assign(RangeError(`use a smaller window (${layout.getUint32(19)} before, ${layout.getUint32(23)} after)`), {record: bytes});
+    }
+    if (!active && !mode) return null;
+    function accept(capture, read = snapshot, slabLease) {
+      if (bytes === null && mode && active && bare(reply)) return null;
+      if (!isBytes(bytes)) malformed('envelope');
+      if (bytes.length < 18) malformed('length');
+      const layout = wireView(bytes), grant = channel.key;
+      if (layout.getUint16(0) !== 0x0108) malformed('header');
+      const u64 = offset => layout.getBigUint64(offset);
+      const currentGrant = u64(2) === grant, lease = u64(10);
+      if (!currentGrant || (active && lease !== active))
+        return mode || slabLease === active || (currentGrant && (!lease || lease > active)) ? malformed('binding') : null;
+      capture?.(lease);
+      if (!(channel.read || bare(reply))) malformed('envelope');
+      if (mode === 'close') return lease;
+      if (bytes.length < 50) malformed('length');
+      const generation = u64(18), next = u64(34), head = u64(42);
+      if (generation < latest?.generation || next <= (latest?.next ?? 0n))
+        return mode && requested === latest?.next ? malformed('stale revision') : null;
+      if (u64(26) !== base) malformed('base differs');
+      if (head < latest?.head) malformed('head moved backward');
+      const record = {grant, lease, generation, base, next, head};
+      flight = read(bytes, record, presented);
+      latest = record;
+      return bytes;
+    }
+    let owned = active;
+    try {
+      return channel.read ? channel.read(accept, reply, active, mode, invalid) :
+        accept(id => { if (mode === 'open' && id) owned = id; });
+    } catch (error) {
+      if (owned) invalid(owned);
+      throw error;
+    }
   }
-  function receive(reply, open = false) {
-    const bytes = answer(reply);
-    if (bytes === null) return null;
-    const record = header(bytes);
-    if (record.grant !== channel.key || (!open && record.lease !== lease) ||
-        record.generation < generation || record.next <= seen) return null;
-    if (record.base !== base || record.next <= base) throw TypeError('receipt base differs');
-    flight = snapshot(bytes, record, presented);
-    seen = record.next;
-    generation = record.generation;
-    lease = record.lease;
-    return bytes;
+  const declared = projection?.fields;
+  const snapshotType = type => Array.isArray(type) ? type.length === 2 && [type[0], type[1]] : type;
+  const fields = declared?.length <= 64 && declared.map(({slot, name, type}) => ({slot, name, type: snapshotType(type)}));
+  const flat = fields && fields.every(({type}) => type === 'u' || scalars.includes(type) ||
+    (Array.isArray(type) && type[0] === '?' && scalars.includes(type[1])));
+  if (flat) projection = structuredClone({collection: projection.collection, shape: projection.shape, version: projection.version, fields});
+  let channel = flat ? undefined : source.view(receive, clear);
+  function clear(retiring, keepOpening) {
+    if (!keepOpening) opening = undefined;
+    lease = retiring;
+    latest = flight = presented = undefined;
+    base = 0n;
+    if (keepOpening) retire().catch(() => {});
   }
-  const channel = source.view(receive, clear);
+  const invalid = owned => clear(owned, true);
+  function retire(pending) {
+    return closing ??= (async () => {
+      try {
+        const reply = pending && await pending;
+        if (reply) lease = receive(reply, 'close') || lease;
+      } finally {
+        if (lease) {
+          const reply = await channel.call('close', {lease});
+          if (!reply.ok) refused(reply, reply.refusal?.kind === 'Full' ? 'retry close' : undefined);
+          lease = undefined;
+        }
+      }
+      return null;
+    })().finally(() => { closing = undefined; });
+  }
   return {
     async open(demand) {
-      if (opening || lease !== undefined) throw Error('close the current lease before opening another');
-      const pending = opening = channel.call('open', {demand});
-      const reply = await pending;
-      if (opening !== pending) return null;
-      opening = undefined;
-      return receive(reply, true);
+      if (opening || latest) throw Error('close the lease');
+      demand = demandBytes(demand, closing || lease || !channel);
+      const pending = opening = (async () => {
+        if (closing || lease) {
+          await closing?.catch(() => {});
+          if (opening === pending && lease) await retire();
+          if (opening !== pending) return;
+        }
+        channel ??= (await import(retry ? `./projected-view.mjs?r=${retry}` : './projected-view.mjs')).selectView(source, projection, receive, clear);
+        return channel.call('open', {demand});
+      })();
+      try {
+        const reply = await pending;
+        return opening === pending ? receive(reply, 'open') : null;
+      } catch (error) {
+        if (!channel) retry++;
+        throw error;
+      } finally {
+        if (opening === pending) opening = undefined;
+      }
     },
     async moveTo(demand) {
-      const active = lease;
-      if (active === undefined) throw Error('open a view lease first');
-      const reply = await channel.call('move_to', {lease: active, demand});
-      return active === lease ? receive(reply) : null;
+      if (!latest) throw Error('open the view');
+      const {lease, next} = latest;
+      const reply = await channel.call('move_to', {lease, demand: demandBytes(demand)});
+      return lease === latest?.lease ? receive(reply, 'move', next) : null;
     },
     current() { return flight ?? presented; },
-    async returnCredit(presentedBase = (flight ?? presented)?.next) {
-      const offered = flight;
-      if (!offered) return null;
-      if (typeof presentedBase !== 'bigint' || presentedBase < 0n || presentedBase > 0xffffffffffffffffn) {
-        throw TypeError('expected an unsigned view revision');
-      }
-      const active = lease;
-      const precedingBase = base, precedingRun = presented;
-      if (presentedBase === offered.next) presented = offered;
-      else if (presentedBase !== base) presented = undefined;
+    async returnCredit(presentedBase = flight?.next) {
+      if (!flight) return null;
+      if (typeof presentedBase !== 'bigint' || presentedBase >> 64n) throw TypeError('expected a u64');
+      const {lease} = latest, offered = flight;
+      const previous = [base, presented, offered];
+      presented = presentedBase === offered.next ? offered : presentedBase === base ? presented : undefined;
       base = presentedBase;
       flight = undefined;
-      const reply = await channel.call('return_credit', {lease: active, base});
-      if (active !== lease) return null;
-      if (!reply.ok || oversize(reply.value)) {
-        base = precedingBase;
-        presented = precedingRun;
-        flight = offered;
-      }
-      const bytes = receive(reply);
-      if (!bytes && !flight && base !== offered.next && offered.base === base) flight = offered;
+      const reply = await channel.call('return_credit', {lease, base});
+      if (lease !== latest?.lease) return null;
+      const superseded = latest.next !== offered.next;
+      if (!superseded && (!reply.ok || oversize(reply))) [base, presented, flight] = previous;
+      const bytes = receive(reply, 'credit', offered.next);
+      if (bytes === null && !superseded && presentedBase !== offered.next) [base, presented, flight] = previous;
       return bytes;
     },
-    async close() {
-      const active = lease, pending = opening;
-      clear();
-      const id = pending ? header(answer(await pending)).lease : active;
-      return id === undefined ? null : answer(await channel.call('close', {lease: id}));
+    close() {
+      const pending = opening;
+      clear(latest?.lease ?? lease);
+      if (pending || lease) return retire(pending);
+      return closing ?? Promise.resolve(null);
     },
   };
 }

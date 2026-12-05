@@ -11,8 +11,6 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 exact-collection = { path = "../collection" }
 exact-collection-api = { path = "../collection-api" }
-exact-js-value = { path = "../../js/value" }
-exact-plan = { path = "../../plan" }
 exact-store-api = { path = "../api" }
 exact-store-files = { path = "../files" }
 exact-store-web = { path = "../web" }
@@ -26,3 +24,9 @@ exact-store-memory = { path = "../memory" }
 [[example]]
 name = "collection-browser-schedules"
 path = "tests/reference/schedules.rs"
+
+# The projected collection Wasm; the library's cdylib is the canonical one.
+[[example]]
+name = "projected-collection"
+path = "src/slab.rs"
+crate-type = ["cdylib"]

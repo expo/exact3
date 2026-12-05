@@ -58,7 +58,6 @@ if (query.has('trap')) {
       const step = collection_step(handle);
       if (!armed && (step === 1 || step === 4) && debt(collection_raw(handle), 0) === 1) {
         armed = true;
-        self.postMessage({notice: 'armed'});
       }
       return step;
     };
@@ -66,7 +65,9 @@ if (query.has('trap')) {
   };
   MessagePort.prototype.postMessage = function (message, transfer) {
     if (armed && !trip && !gate && message === null) {
+      // The pump can refresh its files between arming and holding this turn.
       gate = () => post.call(this, message, transfer);
+      self.postMessage({notice: 'armed'});
       return;
     }
     if (query.has('closed') && message?.refusal?.reason?.includes('maintenance trap')) {
@@ -269,31 +270,40 @@ if (['offWindow', 'doubleCredit', 'oldAfterNew', 'nextPort'].includes(viewSeed))
 
 if (query.has('view-queue')) {
   const instantiate = WebAssembly.instantiateStreaming, post = MessagePort.prototype.postMessage;
-  let armed = false, gate, pointer, length, heavy, delayed;
+  let armed = false, holdTurn = false, resumeTicket, gate, request, pointer, heavy, delayed;
   WebAssembly.instantiateStreaming = async (...args) => {
     const {instance, module} = await instantiate(...args), exports = {...instance.exports};
-    const {input, memory, collection_raw, collection_push, collection_step, collection_ticket} = exports;
-    exports.input = (raw, size) => {
-      length = size;
-      return pointer = input(raw, size);
+    const {collection_input, memory, collection_push, collection_step, collection_ticket} = exports;
+    exports.collection_input = (...fields) => {
+      request = fields;
+      return pointer = collection_input(...fields);
     };
     exports.collection_push = (handle, ticket) => {
-      const bytes = new Uint8Array(memory.buffer, pointer >>> 0, length);
-      const op = bytes[0];
+      const [, op, , , length] = request;
       if (gate) self.postMessage({queued: op});
       if (gate && op === 2) heavy = ticket;
       if (gate && op === 7 && viewSeed === 'demandBehindApply') {
-        delayed = {ticket, bytes: bytes.slice()};
+        const bytes = new Uint8Array(memory.buffer, pointer >>> 0, length).slice();
+        delayed = {ticket, request, bytes};
         return 0;
       }
-      return collection_push(handle, ticket);
+      const result = collection_push(handle, ticket);
+      if (!result && armed && op === 0) {
+        armed = false;
+        resumeTicket = ticket;
+      }
+      return result;
     };
     exports.collection_step = handle => {
       const step = collection_step(handle);
+      if (step === 2 && resumeTicket === collection_ticket(handle)) {
+        resumeTicket = undefined;
+        holdTurn = true;
+      }
       if (delayed && (step === 2 || step === 4) && collection_ticket(handle) === heavy) {
-        const {ticket, bytes} = delayed;
+        const {ticket, request, bytes} = delayed;
         delayed = undefined;
-        const pointer = input(collection_raw(handle), bytes.length);
+        const pointer = collection_input(...request);
         new Uint8Array(memory.buffer, pointer >>> 0, bytes.length).set(bytes);
         if (collection_push(handle, ticket) !== 0) throw Error('could not enqueue the delayed view demand');
       }
@@ -302,8 +312,8 @@ if (query.has('view-queue')) {
     return {instance: {exports}, module};
   };
   MessagePort.prototype.postMessage = function (message, transfer) {
-    if (armed && message === null) {
-      armed = false;
+    if (holdTurn && message === null) {
+      holdTurn = false;
       gate = () => {
         gate = undefined;
         post.call(this, message, transfer);
@@ -345,4 +355,177 @@ if (query.has('reclaim')) {
         new DataView(reply.buffer, reply.byteOffset, reply.byteLength).getBigUint64(3) === 2n) marked = true;
     return post.call(this, message, transfer);
   };
+}
+
+export function installSlabFixture(snapshot) {
+  const slabSeed = query.get('slab');
+  const idOnly = ['idOnly', 'idOnlyCopy', 'initialCodecNonce'].includes(slabSeed);
+  let receiptBorrowed;
+  let growingKey;
+  if (slabSeed.startsWith('growingLookup')) {
+    const shared = new WebAssembly.Memory({initial: 1, maximum: 1, shared: true}).buffer;
+    const handler = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
+    Object.defineProperty(MessagePort.prototype, 'onmessage', {...handler, set(receive) {
+      handler.set.call(this, function (event) {
+        const {data} = event;
+        if (data?.op === 'lookup') {
+          const {key} = data;
+          growingKey = new Uint8Array(new shared.constructor(key.length, {maxByteLength: key.length + 1}));
+          growingKey.set(key);
+          data.key = growingKey;
+        }
+        return receive.call(this, event);
+      });
+    }});
+  }
+  let refuseClose = false, cancelFull = false;
+  if (slabSeed !== null && slabSeed !== 'credit') {
+    const instantiate = WebAssembly.instantiateStreaming;
+    WebAssembly.instantiateStreaming = async (...args) => {
+      const {instance, module} = await instantiate(...args), exports = {...instance.exports};
+      const {collection_input, collection_result, collection_raw, details, input, memory} = exports;
+      if (idOnly) {
+        exports.collection_result = handle => {
+          const status = collection_result(handle);
+          if (status) return status;
+          const [ptr, length] = new BigUint64Array(memory.buffer, details(collection_raw(handle)) >>> 0, 2);
+          globalThis.checkSlabReceipt = receipt => {
+            receiptBorrowed = receipt?.buffer === memory.buffer &&
+              receipt.byteOffset === Number(ptr) && receipt.byteLength === Number(length);
+          };
+          return status;
+        };
+        return {instance: {exports}, module};
+      }
+      let copy, truncated = false;
+      const copies = [];
+      exports.collection_result = handle => {
+        const status = collection_result(handle);
+        if (growingKey) {
+          if (copy) Uint8Array.prototype.set = copy;
+          self.postMessage({lookupCopies: copies});
+          growingKey = undefined;
+        }
+        if (status) return status;
+        const fields = new BigUint64Array(memory.buffer, details(collection_raw(handle)) >>> 0, 3);
+        const [address, length] = fields;
+        if (!address) return status;
+        const bytes = new Uint8Array(memory.buffer, Number(address), Number(length));
+        if (bytes[1] !== 8) return status;
+        if (slabSeed === 'shortWasmOpen' && !truncated) {
+          truncated = true;
+          // Remove the lease tail before the result used by the worker is read.
+          bytes[17] = 0;
+          const damaged = collection_result(handle);
+          fields[1] = 17n;
+          return damaged;
+        }
+        const wire = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        if (slabSeed.startsWith('overrunWasmOpen') && !truncated && fields[2] === 1n) {
+          truncated = true;
+          // Wasm confirmed lease 1; its receipt now ends past linear memory.
+          fields[1] = BigInt(memory.buffer.byteLength);
+        }
+        if (slabSeed === 'zeroWasmLease' && !truncated && fields[2] === 1n) {
+          truncated = true;
+          fields[2] = 0n;
+        }
+        if (slabSeed === 'packedWrongLease' && !truncated) {
+          truncated = true;
+          wire.setBigUint64(10, 2n);
+        }
+        if (slabSeed === 'zeroWasmPushLease' && wire.getBigUint64(26) === 1n &&
+            wire.getBigUint64(34) === 2n && wire.getBigUint64(10) === 1n) {
+          wire.setBigUint64(10, 0n);
+        }
+        // The reference schema stores an opaque body. Expose its fixture suffix as two slots.
+        snapshot(bytes, undefined, undefined, (at, start, end) => {
+          const opaque = start + 26;
+          if (wire.getUint32(start + 12) !== 2 || wire.getUint32(opaque) !== end - opaque - 4 || end - opaque < 14) {
+            throw Error('slab fixture needs an opaque body with a scalar and Unit suffix');
+          }
+          wire.setUint32(start + 12, 4);
+          wire.setUint32(opaque, end - opaque - 14);
+        });
+        return status;
+      };
+      exports.collection_input = (raw, op, ...fields) => {
+        if (refuseClose && op === 9) {
+          refuseClose = false;
+          return 0;
+        }
+        // The queue is full once, when the worker first cancels the overrun open's lease.
+        if (slabSeed.startsWith('overrunWasmOpenFull') && op === 11 && !cancelFull) {
+          cancelFull = true;
+          return 0;
+        }
+        const canonical = slabSeed === 'canonicalInvocation' && (op === 7 || op === 12);
+        const header = canonical ? input(raw, fields[2] + 9) : 0;
+        const ptr = collection_input(raw, op, ...fields);
+        if (canonical && (op !== 7 || !header || ptr - header !== 1)) {
+          throw Error('canonical open must reserve only its operation byte before demand');
+        }
+        if (op === 1 && growingKey) {
+          growingKey.buffer.grow(growingKey.length + 1);
+          const length = fields[2];
+          copy = Uint8Array.prototype.set;
+          Uint8Array.prototype.set = function (source, offset) {
+            if (this.buffer === memory.buffer && this.byteOffset === (ptr >>> 0)) {
+              copies.push([length, source.length, this.length]);
+            }
+            return copy.call(this, source, offset);
+          };
+        }
+        return ptr;
+      };
+      return {instance: {exports}, module};
+    };
+  }
+  if (slabSeed !== null) {
+    const post = MessagePort.prototype.postMessage;
+    let seeded = false;
+    MessagePort.prototype.postMessage = function (message, transfer) {
+      if (slabSeed === 'explicitFull' && !seeded && message?.value?.[1] === 8) {
+        seeded = true;
+        refuseClose = true;
+      }
+      const slab = message?.slab;
+      if (!(slab instanceof ArrayBuffer)) return post.call(this, message, transfer);
+      const {buffer: metadata} = message.value;
+      const header = new DataView(slab, 16), rows = header.getUint32(24, true);
+      const slabBytes = slab.byteLength, metadataBytes = metadata.byteLength;
+      let used = transfer;
+      if (slabSeed === 'copied' || slabSeed === 'metadataCopied') {
+        const copied = slabSeed === 'copied' ? slab : metadata;
+        used = transfer.filter(buffer => buffer !== copied);
+      }
+      if ((slabSeed === 'corrupt' && !seeded) ||
+          (['live', 'full'].includes(slabSeed) && message.id === undefined)) {
+        header.setBigUint64(8, 0n, true);
+        refuseClose = slabSeed === 'full';
+      }
+      if (slabSeed === 'extra' && !seeded) {
+        seeded = true;
+        const stride = header.getUint32(28, true), directoryEntry = 24;
+        const rowsStart = header.getUint32(40, true), poolStart = header.getUint32(44, true);
+        const bigger = new Uint8Array(slabBytes + directoryEntry + stride);
+        const layout = new DataView(bigger.buffer, 16), original = new Uint8Array(slab);
+        bigger.set(original.subarray(0, 16 + rowsStart));
+        bigger.set(original.subarray(16 + rowsStart, 16 + poolStart), 16 + rowsStart + directoryEntry);
+        bigger.set(original.subarray(16 + poolStart), 16 + poolStart + directoryEntry + stride);
+        layout.setUint32(24, rows + 1, true);
+        layout.setUint32(40, rowsStart + directoryEntry, true);
+        layout.setUint32(44, poolStart + directoryEntry + stride, true);
+        layout.setBigUint64(56, BigInt(bigger.length - 16), true);
+        return post.call(this, {...message, slab: bigger.buffer}, [message.value.buffer, bigger.buffer]);
+      }
+      const work = globalThis.viewportCodecWork;
+      const result = post.call(this, message, used);
+      self.postMessage({slabReceipt: {rows, slabBytes, metadataBytes, work, receiptBorrowed,
+        slabRemaining: slab.byteLength, metadataRemaining: metadata.byteLength, isolated: self.crossOriginIsolated}});
+      if (work) Object.assign(work, {captured: 0, validated: 0, written: 0});
+      seeded = true;
+      return result;
+    };
+  }
 }

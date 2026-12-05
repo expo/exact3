@@ -1105,8 +1105,6 @@ version = "0.1.0"
 dependencies = [
  "exact-collection",
  "exact-collection-api",
- "exact-js-value",
- "exact-plan",
  "exact-store-api",
  "exact-store-files",
  "exact-store-memory",

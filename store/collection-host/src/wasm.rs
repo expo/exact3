@@ -16,7 +16,9 @@ use crate::{
     source::{
         self, Commit, Source, SourceStore, APPLY, BEGIN_PAGE, CANCEL_PAGE, COVERAGE, LOOKUP, RESUME,
     },
-    view::{ViewPort, CLOSE_VIEW, MOVE_VIEW, OPEN_VIEW, RETURN_CREDIT},
+    view::{
+        ViewPort, CANCEL_VIEW, CLOSE_VIEW, MOVE_VIEW, OPEN_PROJECTED_VIEW, OPEN_VIEW, RETURN_CREDIT,
+    },
 };
 use exact_store_api::{Batch, Range, Space};
 use std::{
@@ -26,29 +28,35 @@ use std::{
 
 const BARRIER: u8 = 3;
 
+enum Payload {
+    Bytes(Option<Vec<u8>>),
+    Projected(Box<(Option<Vec<u8>>, u64)>),
+}
+
 #[derive(Default)]
 struct Reply {
-    result: Option<Result<Option<Vec<u8>>, Refusal>>,
+    result: Option<Result<Payload, Refusal>>,
     preparation: Option<Refusal>,
 }
 
 impl Reply {
-    fn new(result: Result<Option<Vec<u8>>, Refusal>) -> Self {
+    fn new(result: Result<Payload, Refusal>) -> Self {
         Self {
             result: Some(result),
-            preparation: None,
+            ..Self::default()
         }
     }
 
     fn source(result: source::Answer) -> Self {
-        Self::collection(result.map(Some))
+        Self::collection(result.map(|bytes| Payload::Bytes(Some(bytes))))
     }
 
-    fn collection(result: Result<Option<Vec<u8>>, &'static str>) -> Self {
+    fn collection(result: Result<Payload, &'static str>) -> Self {
         Self::new(result.map_err(|reason| Refusal::HostFailure(reason.into())))
     }
 }
 
+#[derive(Default)]
 struct Backend {
     raw: Carrier,
     source: Option<Source<Carrier>>,
@@ -63,11 +71,8 @@ struct Backend {
 impl Backend {
     fn poll_view(&mut self) {
         if let Some(source) = &mut self.source {
-            self.receipt = self
-                .view
-                .take(source.engine())
-                .transpose()
-                .map(Reply::source);
+            let receipt = self.view.take(source.engine());
+            self.receipt = receipt.transpose().map(Reply::source);
         }
     }
 
@@ -89,6 +94,16 @@ impl Backend {
 
 #[derive(Clone)]
 struct Carrier(Rc<Shared>);
+
+impl Default for Carrier {
+    fn default() -> Self {
+        Self(Rc::new(Shared {
+            session: RefCell::new(*session_new()),
+            refresh: Cell::default(),
+            commit: Cell::default(),
+        }))
+    }
+}
 
 struct Shared {
     session: RefCell<Session>,
@@ -165,22 +180,30 @@ impl crate::queue::Store for Backend {
     type Reply = Reply;
 
     fn read(&mut self, request: &[u8]) -> Reply {
-        let response = match (&mut self.source, request.split_first()) {
-            (Some(source), Some((&op, bytes))) => match op {
-                COVERAGE => source.coverage(bytes).map(Some),
-                BEGIN_PAGE => source.begin_page(self.grant, bytes).map(Some),
-                CANCEL_PAGE => source.cancel_page(self.grant, bytes).map(|()| None),
-                OPEN_VIEW | MOVE_VIEW | CLOSE_VIEW | RETURN_CREDIT => {
-                    self.view.read(source.engine(), self.grant, op, bytes)
-                }
-                _ => source.read(op, bytes).map(Some),
-            },
-            _ => Err("open the collection store first"),
+        let (Some(source), Some((&op, bytes))) = (&mut self.source, request.split_first()) else {
+            return Reply::collection(Err("open the collection store first"));
         };
-        if response.is_ok() && matches!(request[0], BEGIN_PAGE | CANCEL_PAGE) {
+        let response = match op {
+            COVERAGE => source.coverage(bytes).map(Some),
+            BEGIN_PAGE => source.begin_page(self.grant, bytes).map(Some),
+            CANCEL_PAGE => source.cancel_page(self.grant, bytes).map(|()| None),
+            OPEN_PROJECTED_VIEW | CANCEL_VIEW if crate::PROJECTED => {
+                let prior = self.view.lease();
+                // A correlated operation installs or retires one lease.
+                let result = self.view.read(source.engine(), self.grant, op, bytes);
+                return self.finish(Reply::collection(result.map(|bytes| {
+                    Payload::Projected(Box::new((bytes, prior ^ self.view.lease())))
+                })));
+            }
+            OPEN_VIEW | MOVE_VIEW | CLOSE_VIEW | RETURN_CREDIT => {
+                self.view.read(source.engine(), self.grant, op, bytes)
+            }
+            _ => source.read(op, bytes).map(Some),
+        };
+        if response.is_ok() && matches!(op, BEGIN_PAGE | CANCEL_PAGE) {
             self.poll_view();
         }
-        self.finish(Reply::collection(response))
+        self.finish(Reply::collection(response.map(Payload::Bytes)))
     }
 
     fn barrier(&mut self, _: &[u8]) -> Result<Reply, Reply> {
@@ -188,7 +211,7 @@ impl crate::queue::Store for Backend {
         self.raw.take_commit();
         let busy = result == Err(Refusal::Busy);
         self.record_step();
-        let reply = self.finish(Reply::new(result.map(|()| None)));
+        let reply = self.finish(Reply::new(result.map(|()| Payload::Bytes(None))));
         if busy {
             Err(reply)
         } else {
@@ -255,6 +278,7 @@ impl crate::queue::Store for Backend {
     }
 }
 
+#[derive(Default)]
 pub struct Combined {
     backend: Backend,
     queue: Queue<Reply>,
@@ -264,25 +288,7 @@ pub struct Combined {
 
 #[no_mangle]
 pub extern "C" fn collection_new() -> Box<Combined> {
-    Box::new(Combined {
-        backend: Backend {
-            raw: Carrier(Rc::new(Shared {
-                session: RefCell::new(*session_new()),
-                refresh: Cell::new(false),
-                commit: Cell::new(Commit::None),
-            })),
-            source: None,
-            grant: 0,
-            view: ViewPort::default(),
-            receipt: None,
-            uncertain: false,
-            reclaim_due: false,
-            preparation: None,
-        },
-        queue: Queue::default(),
-        reply: Reply::default(),
-        ticket: 0,
-    })
+    Box::default()
 }
 
 #[no_mangle]
@@ -314,6 +320,57 @@ pub extern "C" fn collection_open(session: &mut Combined, epoch: u64) -> u32 {
     }
 }
 
+/// Reserve a request and write its wire header. The worker fills only the returned body.
+#[no_mangle]
+pub extern "C" fn collection_input(
+    session: &mut Session,
+    op: u8,
+    prefix: u64,
+    base: u64,
+    length: usize,
+) -> *mut u8 {
+    let width = match op {
+        RESUME | LOOKUP | COVERAGE | BEGIN_PAGE => 4,
+        MOVE_VIEW | CLOSE_VIEW => 8,
+        OPEN_PROJECTED_VIEW | CANCEL_VIEW if crate::PROJECTED => 8,
+        RETURN_CREDIT => 16,
+        _ => 0,
+    };
+    let total = length.checked_add(width + 1);
+    if total.is_none_or(|total| input(session, total).is_null()) {
+        return std::ptr::null_mut();
+    }
+    // A 4-byte header is the low half of `prefix`; a wider one is `prefix`, then `base`.
+    let id = (u128::from(prefix) << 64 | u128::from(base)).to_be_bytes();
+    let id = if width == 4 { &id[4..8] } else { &id[..width] };
+    let (header, body) = session.input.split_at_mut(width + 1);
+    header[0] = op;
+    header[1..].copy_from_slice(id);
+    body.as_mut_ptr()
+}
+
+/// The JSON template of a refusal code: its address in the high 32 bits, its length in
+/// the low. The worker replaces 0 with a number, 1 and 2 with the u64 detail fields, and
+/// 3 with the reason they address.
+#[no_mangle]
+pub extern "C" fn collection_refusal(code: usize) -> u64 {
+    static TEMPLATES: [&str; 11] = [
+        r#"{"kind":"HostFailure","reason":"publish matching Wasm"}"#,
+        r#"{"kind":"KeyOutOfBounds","bytes":0}"#,
+        r#"{"kind":"ReservedKey"}"#,
+        r#"{"kind":"BatchOutOfBounds"}"#,
+        r#"{"kind":"Superseded","requested":1,"recorded":2}"#,
+        r#"{"kind":"Busy"}"#,
+        r#"{"kind":"Full"}"#,
+        r#"{"kind":"HostFailure","reason":3}"#,
+        r#"{"kind":"NotAByteStore"}"#,
+        r#"{"kind":"UnsupportedFormat","version":0}"#,
+        r#"{"kind":"CannotRecover","reason":3}"#,
+    ];
+    let template = TEMPLATES.get(code).unwrap_or(&TEMPLATES[0]);
+    (template.as_ptr() as u64) << 32 | template.len() as u64
+}
+
 #[no_mangle]
 pub extern "C" fn collection_push(session: &mut Combined, ticket: u32) -> u32 {
     let mut raw = session.backend.raw.0.session.borrow_mut();
@@ -322,6 +379,7 @@ pub extern "C" fn collection_push(session: &mut Combined, ticket: u32) -> u32 {
             RESUME | LOOKUP | COVERAGE | BEGIN_PAGE | CANCEL_PAGE | OPEN_VIEW | MOVE_VIEW
             | CLOSE_VIEW | RETURN_CREDIT,
         ) => Kind::Read,
+        Some(CANCEL_VIEW | OPEN_PROJECTED_VIEW) if crate::PROJECTED => Kind::Read,
         Some(APPLY) => Kind::Apply,
         Some(BARRIER) if raw.input[1..] == [0; 4] => Kind::Barrier,
         _ => return raw.status(Err(invalid())),
@@ -362,16 +420,14 @@ pub extern "C" fn collection_step(session: &mut Combined) -> u32 {
     }
     match step {
         Step::Idle => 0,
-        Step::Progress => {
-            if let Some((ticket, reply)) = session.queue.held_mut() {
-                if reply.result.is_some() {
-                    session.ticket = *ticket;
-                    session.reply = std::mem::take(reply);
-                    return 4;
-                }
+        Step::Progress => match session.queue.held_mut() {
+            Some((ticket, reply)) if reply.result.is_some() => {
+                session.ticket = *ticket;
+                session.reply = std::mem::take(reply);
+                4
             }
-            1
-        }
+            _ => 1,
+        },
         Step::MaintenanceRefused => {
             session.backend.raw.0.refresh.set(false);
             5
@@ -401,21 +457,20 @@ pub extern "C" fn collection_receipt(session: &mut Combined) -> bool {
 #[no_mangle]
 pub extern "C" fn collection_result(session: &mut Combined) -> u32 {
     let mut raw = session.backend.raw.0.session.borrow_mut();
-    match &session.reply.result {
-        Some(Ok(value)) => {
-            let [ptr, len] = value
-                .as_ref()
-                .map_or([0, 0], |bytes| [bytes.as_ptr() as u64, bytes.len() as u64]);
-            raw.report(Ok([ptr, len, 0]))
-        }
-        Some(Err(error)) => raw.status(Err(error.clone())),
-        None => raw.status(Err(invalid())),
-    }
+    let (bytes, lease) = match &session.reply.result {
+        Some(Ok(Payload::Bytes(bytes))) => (bytes, 0),
+        Some(Ok(Payload::Projected(reply))) => (&reply.0, reply.1),
+        Some(Err(error)) => return raw.status(Err(error.clone())),
+        None => return raw.status(Err(invalid())),
+    };
+    let fields = bytes.as_deref().map_or([0, 0, lease], |bytes| {
+        [bytes.as_ptr() as u64, bytes.len() as u64, lease]
+    });
+    raw.report(Ok(fields))
 }
 
 #[no_mangle]
 pub extern "C" fn collection_preparation(session: &mut Combined) -> u32 {
     let result = session.reply.preparation.take().map_or(Ok(()), Err);
-    let mut raw = session.backend.raw.0.session.borrow_mut();
-    raw.status(result)
+    session.backend.raw.0.session.borrow_mut().status(result)
 }

@@ -115,6 +115,13 @@ export async function regrant(prefix, name, seed = '') {
     const resumed = await wait(second.call('resume', {source: 1}), 'second source grant');
     check(resumed.ok && head(resumed) === 1, 'the open worker refused its next source grant');
     value(await ask(worker, 'close'));
+    const stale = await ask(worker, 'open', {name, epoch: 0n});
+    const {refusal} = stale;
+    check(!stale.ok && refusal?.kind === 'Superseded' && refusal.requested === 0n &&
+      refusal.recorded === 1n && refusal.duringRepair === false, 'the stale open reply lost its epoch fields');
+    value(await ask(worker, 'open', {name, epoch: 1n}));
+    check(await resume(sourceGrant(worker)) === 1, 'a stale open changed the committed head');
+    value(await ask(worker, 'close'));
   } finally { worker.terminate(); }
 }
 

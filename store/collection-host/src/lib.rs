@@ -1,5 +1,4 @@
 pub mod queue;
-pub mod slab;
 
 #[cfg(any(test, target_arch = "wasm32"))]
 mod schema;
@@ -12,6 +11,11 @@ mod view;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;
+/// Whether this link root selects the request-correlated view operations. The library is
+/// the canonical collection Wasm; `src/slab.rs`, the `projected-collection` example,
+/// includes this file as the projected one. Each is its own link unit, without a feature.
+#[cfg(target_arch = "wasm32")]
+const PROJECTED: bool = matches!(module_path!().as_bytes(), b"projected_collection");
 
 #[cfg(target_arch = "wasm32")]
 #[path = "../../web-host/src/debt.rs"]

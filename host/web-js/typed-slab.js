@@ -1,207 +1,113 @@
-// Unified Contract-derived packed binary slab (`TypedSlab` / `IBSL` v1) shared
-// across native `ibex-seam`, Rust WebAssembly (`exact-js-value`), and Web JS
-// (`wasmMemory.buffer` and Transferable `ArrayBuffer` worker boundaries) (LLP 1208 D6).
-//
-// Layout (little-endian, 8-byte aligned):
-// - 64-byte header: magic ("IBSL"), version (1), schemaId (u64), slabId (u64),
-//   rowCount (u32), rowStride (u32), flags (u32), dirOffset (u32), rowsOffset (u32),
-//   poolOffset (u32), poolLen (u32), poolUtf16Len (u32), totalBytes (u64).
-// - Row directory (rowCount * 24 bytes): (keyHash: u64, rowRev: u64, flags: u32, reserved: u32).
-// - Fixed-stride 8-byte-aligned rows: optional 8-byte u64 null bitmap at offset 0
-//   (bit i == 1 => field i is null), then fields in declared order with natural alignment
-//   (f64/i64: align 8 size 8; u32/bool: align 4 size 4; str: align 4 size 8 (off, len);
-//   unit: align 1 size 0), padded to a positive multiple of 8.
-// - Contiguous UTF-8 string pool: Rust -> Web sets FLAG_STR_OFFS_UTF16 so JS runs
-//   one batched `TextDecoder.decode(pool)` per slab and slices each string in O(1);
-//   Web -> Rust emits UTF-8 byte offsets using an ASCII `charCodeAt` fast-path.
+// IBSL v1, shared by native, Rust and Web (LLP 1208 D6).
 
-export const SLAB_MAGIC = 0x4c534249; // "IBSL" little-endian
-export const SLAB_VERSION = 1;
-export const SLAB_HEADER_BYTES = 64;
-export const SLAB_DIR_ENTRY_BYTES = 24;
-export const FLAG_ASCII_ONLY = 1 << 0;
-export const FLAG_STR_OFFS_UTF16 = 1 << 1;
-export const FLAG_HAS_NULL_MASK = 1 << 2;
+export const IBSL_MAGIC = 0x4c534249;
+export const IBSL_VERSION = 1;
+export const IBSL_HEADER_BYTES = 64;
+export const IBSL_DIR_ENTRY_BYTES = 24;
+export const IBSL_FLAG_ASCII_ONLY = 1 << 0;
+export const IBSL_FLAG_STR_OFFS_UTF16 = 1 << 1;
+export const IBSL_FLAG_HAS_NULL_MASK = 1 << 2;
 
-const KIND_F64 = 1;
-const KIND_I64 = 2;
-const KIND_U32 = 3;
-const KIND_BOOL = 4;
-const KIND_STR = 5;
-const KIND_UNIT = 6;
+export {
+  IBSL_MAGIC as SLAB_MAGIC,
+  IBSL_VERSION as SLAB_VERSION,
+  IBSL_HEADER_BYTES as SLAB_HEADER_BYTES,
+  IBSL_DIR_ENTRY_BYTES as SLAB_DIR_ENTRY_BYTES,
+  IBSL_FLAG_ASCII_ONLY as FLAG_ASCII_ONLY,
+  IBSL_FLAG_STR_OFFS_UTF16 as FLAG_STR_OFFS_UTF16,
+  IBSL_FLAG_HAS_NULL_MASK as FLAG_HAS_NULL_MASK,
+  compileIbslSchema as compileSlabSchema,
+};
 
-const JS_MAX_SAFE_INT = 9007199254740991;
-const JS_MAX_SAFE_INT_BIG = 9007199254740991n;
-const JS_MIN_SAFE_INT_BIG = -9007199254740991n;
-const FNV_OFFSET_64 = 0xcbf29ce484222325n;
-const FNV_PRIME_64 = 0x00000100000001b3n;
-const U64_MASK = 0xffffffffffffffffn;
+const IBSL_KIND_F64 = 1;
+const IBSL_KIND_I64 = 2;
+const IBSL_KIND_U32 = 3;
+const IBSL_KIND_BOOL = 4;
+const IBSL_KIND_STR = 5;
+const IBSL_KIND_UNIT = 6;
 
-const fatalDecoder = new TextDecoder('utf-8', { fatal: true });
+const fatalDecoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+export const decodeSlabUtf8 = bytes => fatalDecoder.decode(bytes);
 const textEncoder = new TextEncoder();
+const isSharedBuffer = buffer => typeof SharedArrayBuffer !== 'undefined' && buffer instanceof SharedArrayBuffer;
 
-function isSharedBuffer(buffer) {
-  return typeof SharedArrayBuffer !== 'undefined' && buffer instanceof SharedArrayBuffer;
-}
-
-function fieldMetaForKind(kind) {
-  switch (kind) {
-    case KIND_F64:
-    case KIND_I64:
-      return { align: 8, size: 8 };
-    case KIND_U32:
-    case KIND_BOOL:
-      return { align: 4, size: 4 };
-    case KIND_STR:
-      return { align: 4, size: 8 };
-    case KIND_UNIT:
-      return { align: 1, size: 0 };
-    default:
-      throw new TypeError(`unsupported TypedSlab column kind ${kind}`);
+function ibslFieldMeta(kindName) {
+  switch (kindName) {
+    case 'n': case 'f64': return [IBSL_KIND_F64, 8, 8];
+    case 'i64': return [IBSL_KIND_I64, 8, 8];
+    case 'u32': return [IBSL_KIND_U32, 4, 4];
+    case 'b': case 'bool': return [IBSL_KIND_BOOL, 4, 4];
+    case 's': case 'str': return [IBSL_KIND_STR, 4, 8];
+    case 'u': case 'unit': return [IBSL_KIND_UNIT, 1, 0];
   }
+  throw new TypeError(`unsupported IBSL scalar kind \`${kindName}\``);
 }
 
-function parseDescriptorField(descriptor, fieldName) {
-  if (descriptor === 'n' || descriptor === 'f64') return { kind: KIND_F64, nullable: false };
-  if (descriptor === 'i64') return { kind: KIND_I64, nullable: false };
-  if (descriptor === 'u32') return { kind: KIND_U32, nullable: false };
-  if (descriptor === 'b' || descriptor === 'bool') return { kind: KIND_BOOL, nullable: false };
-  if (descriptor === 's' || descriptor === 'str') return { kind: KIND_STR, nullable: false };
-  if (descriptor === 'u' || descriptor === 'unit') return { kind: KIND_UNIT, nullable: false };
-  if (Array.isArray(descriptor) && descriptor[0] === '?') {
-    const inner = descriptor[1];
-    if (inner === 'n' || inner === 'f64') return { kind: KIND_F64, nullable: true };
-    if (inner === 'i64') return { kind: KIND_I64, nullable: true };
-    if (inner === 'u32') return { kind: KIND_U32, nullable: true };
-    if (inner === 'b' || inner === 'bool') return { kind: KIND_BOOL, nullable: true };
-    if (inner === 's' || inner === 'str') return { kind: KIND_STR, nullable: true };
-    throw new TypeError(`field \`${fieldName}\` uses nested option type not supported in flat TypedSlab`);
+/** Compile an IBSL schema from ordered {name, kind, nullable} columns. */
+export function compileIbslSchema(schemaId, fields) {
+  const count = Array.isArray(fields) ? fields.length : Infinity;
+  if (count > 64) {
+    throw new TypeError('IBSL schema requires an array of at most 64 fields');
   }
-  throw new TypeError(`field \`${fieldName}\` uses nested type not supported in flat TypedSlab`);
-}
-
-function fnvMixBytes64(h, bytes) {
-  for (let i = 0; i < bytes.length; i++) {
-    h = ((h ^ BigInt(bytes[i])) * FNV_PRIME_64) & U64_MASK;
-  }
-  return h;
-}
-
-function fnvMixU32_64(h, val) {
-  const buf = [val & 0xff, (val >>> 8) & 0xff, (val >>> 16) & 0xff, (val >>> 24) & 0xff];
-  return fnvMixBytes64(h, buf);
-}
-
-function computeSchemaId(fields) {
-  let h = FNV_OFFSET_64;
-  h = fnvMixU32_64(h, fields.length);
-  for (let i = 0; i < fields.length; i++) {
-    const f = fields[i];
-    h = fnvMixBytes64(h, [f.kind, f.nullable ? 1 : 0]);
-    const nameBytes = textEncoder.encode(f.name);
-    h = fnvMixU32_64(h, nameBytes.length);
-    h = fnvMixBytes64(h, nameBytes);
-  }
-  return h;
-}
-
-function buildLayout(fieldSpecs, explicitSchemaId) {
-  if (fieldSpecs.length > 64) {
-    throw new TypeError('TypedSlab schema exceeds 64-field limit');
-  }
-  const hasNullMask = fieldSpecs.some((f) => f.nullable);
+  const names = new Set();
+  let nullableMask = 0n, optCount = 0;
+  const declared = Array.from({length: count}, (_, index) => {
+    const {name, kind, nullable} = fields[index] ?? {};
+    if (typeof name !== 'string') throw new TypeError(`IBSL field ${index} missing string name`);
+    if (names.has(name)) throw new TypeError(`duplicate TypedSlab column \`${name}\``);
+    names.add(name);
+    if (nullable) {
+      nullableMask |= 1n << BigInt(index);
+      optCount++;
+    }
+    return {name, kind, nullable: Boolean(nullable)};
+  });
+  const hasNullMask = nullableMask !== 0n;
   let cursor = hasNullMask ? 8 : 0;
-  let hasProtoField = false;
-  const fields = new Array(fieldSpecs.length);
-
-  for (let i = 0; i < fieldSpecs.length; i++) {
-    const spec = fieldSpecs[i];
-    if (spec.name === '__proto__') hasProtoField = true;
-    const meta = fieldMetaForKind(spec.kind);
-    cursor = (cursor + (meta.align - 1)) & ~(meta.align - 1);
-    const byteOffset = spec.kind === KIND_UNIT ? 0 : cursor;
-    fields[i] = Object.freeze({
-      name: spec.name,
-      kind: spec.kind,
-      nullable: spec.nullable,
-      byteOffset,
-    });
-    cursor += meta.size;
-  }
+  const compiled = declared.map(({name, kind, nullable}) => {
+    if (!name.isWellFormed()) throw new TypeError('TypedSlab field name contains an unpaired surrogate');
+    const [tag, align, size] = ibslFieldMeta(kind);
+    cursor = (cursor + align - 1) & -align;
+    const byteOffset = size ? cursor : 0;
+    cursor += size;
+    return Object.freeze({name, kind: tag, nullable, byteOffset});
+  });
+  const idBig = schemaId == null ? computeSchemaId(compiled) : BigInt(schemaId);
+  if (BigInt.asUintN(64, idBig) !== idBig) throw new RangeError('TypedSlab schema ID exceeds u64');
   const rowStride = Math.max(8, (cursor + 7) & ~7);
-  const schemaId =
-    explicitSchemaId !== undefined && explicitSchemaId !== null
-      ? typeof explicitSchemaId === 'bigint'
-        ? explicitSchemaId
-        : BigInt(explicitSchemaId)
-      : computeSchemaId(fields);
-
+  Object.freeze(compiled);
   return Object.freeze({
-    schemaId,
-    fields: Object.freeze(fields),
+    schemaId: idBig,
+    schemaHash: idBig,
+    fields: compiled,
+    columns: compiled,
+    optCount,
     hasNullMask,
+    nullableMask,
     rowStride,
-    hasProtoField,
+    hasProtoField: names.has('__proto__'),
   });
 }
 
-/**
- * Compile a flat JS type descriptor (`{ field: 'n'|'b'|'s'|'u'|['?','n'|'b'|'s'] }`)
- * into the canonical `IBSL` v1 layout matching `exact_js_value::slab::SlabLayout`.
- */
-export function compileSlabLayout(descriptor, explicitSchemaId = null) {
-  if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor)) {
-    throw new TypeError('TypedSlab requires a flat record descriptor');
+function validateIbslHeader(buffer, byteOffset, byteLength, schema) {
+  if (!Number.isSafeInteger(byteOffset) || byteOffset % 8 !== 0) {
+    throw new RangeError('IBSL byteOffset must be 8-byte aligned');
   }
-  const keys = Object.keys(descriptor);
-  const specs = new Array(keys.length);
-  for (let i = 0; i < keys.length; i++) {
-    const name = keys[i];
-    const parsed = parseDescriptorField(descriptor[name], name);
-    specs[i] = { name, kind: parsed.kind, nullable: parsed.nullable };
+  if (!Number.isSafeInteger(byteLength) || byteLength < IBSL_HEADER_BYTES || byteOffset < 0 || byteOffset + byteLength > buffer.byteLength) {
+    throw new RangeError('truncated IBSL header');
   }
-  return buildLayout(specs, explicitSchemaId);
-}
-
-/**
- * Compile an explicit `IBSL` v1 field array matching `ibex_seam::TypedSlabSchema::new`.
- * `fields` is an array of `{ name, kind: 'f64'|'i64'|'u32'|'bool'|'str'|'unit', nullable?: boolean }`.
- */
-export function compileSlabSchema(schemaId, fields) {
-  if (!Array.isArray(fields) || fields.length > 64) {
-    throw new TypeError('TypedSlab schema requires an array of at most 64 fields');
-  }
-  const specs = new Array(fields.length);
-  for (let i = 0; i < fields.length; i++) {
-    const f = fields[i];
-    if (!f || typeof f.name !== 'string') {
-      throw new TypeError(`TypedSlab field ${i} missing string name`);
-    }
-    const parsed = parseDescriptorField(f.kind, f.name);
-    specs[i] = { name: f.name, kind: parsed.kind, nullable: Boolean(f.nullable) };
-  }
-  return buildLayout(specs, schemaId);
-}
-
-function validateHeader(buffer, byteOffset, byteLength, layout) {
-  if ((byteOffset & 7) !== 0) {
-    throw new RangeError('TypedSlab byteOffset must be 8-byte aligned');
-  }
-  if (byteLength < SLAB_HEADER_BYTES || byteOffset < 0 || byteOffset + byteLength > buffer.byteLength) {
-    throw new RangeError('truncated TypedSlab header');
-  }
-  const dv = new DataView(buffer, byteOffset, SLAB_HEADER_BYTES);
+  const dv = new DataView(buffer, byteOffset, IBSL_HEADER_BYTES);
   const magic = dv.getUint32(0, true);
-  if (magic !== SLAB_MAGIC) {
-    throw new TypeError(`invalid TypedSlab magic 0x${magic.toString(16)}`);
+  if (magic !== IBSL_MAGIC) {
+    throw new TypeError(`invalid IBSL magic 0x${magic.toString(16)}`);
   }
   const version = dv.getUint32(4, true);
-  if (version !== SLAB_VERSION) {
-    throw new TypeError(`unsupported TypedSlab version ${version}`);
+  if (version !== IBSL_VERSION) {
+    throw new TypeError(`unsupported IBSL version ${version}`);
   }
   const schemaId = dv.getBigUint64(8, true);
-  if (schemaId !== layout.schemaId) {
-    throw new TypeError(`TypedSlab schemaId mismatch: got ${schemaId}, expected ${layout.schemaId}`);
+  if (schemaId !== schema.schemaId) {
+    throw new TypeError(`IBSL schemaId mismatch: got ${schemaId}, expected ${schema.schemaId}`);
   }
   const slabId = dv.getBigUint64(16, true);
   const rowCount = dv.getUint32(24, true);
@@ -214,74 +120,69 @@ function validateHeader(buffer, byteOffset, byteLength, layout) {
   const poolUtf16Len = dv.getUint32(52, true);
   const totalBytesBig = dv.getBigUint64(56, true);
 
-  if ((flags & ~(FLAG_ASCII_ONLY | FLAG_STR_OFFS_UTF16 | FLAG_HAS_NULL_MASK)) !== 0) {
-    throw new TypeError(`unsupported TypedSlab flags 0x${flags.toString(16)}`);
+  if ((flags & ~(IBSL_FLAG_ASCII_ONLY | IBSL_FLAG_STR_OFFS_UTF16 | IBSL_FLAG_HAS_NULL_MASK)) !== 0) {
+    throw new TypeError(`unsupported IBSL flags 0x${flags.toString(16)}`);
   }
-  const hasNullFlag = (flags & FLAG_HAS_NULL_MASK) !== 0;
-  if (hasNullFlag !== layout.hasNullMask) {
-    throw new TypeError('TypedSlab null-mask flag does not match layout');
+  const hasNullFlag = (flags & IBSL_FLAG_HAS_NULL_MASK) !== 0;
+  if (hasNullFlag !== schema.hasNullMask) {
+    throw new TypeError('IBSL null-mask flag does not match schema');
   }
-  if (rowStride !== layout.rowStride || (rowStride & 7) !== 0) {
-    throw new TypeError(`TypedSlab row stride mismatch: got ${rowStride}, expected ${layout.rowStride}`);
+  if (rowStride !== schema.rowStride || (rowStride & 7) !== 0) {
+    throw new TypeError(`IBSL row stride mismatch: got ${rowStride}, expected ${schema.rowStride}`);
   }
-  const totalBytes = Number(totalBytesBig);
-  if (totalBytes !== byteLength) {
-    throw new RangeError(`TypedSlab length mismatch: header declares ${totalBytes}, buffer has ${byteLength}`);
+  if (totalBytesBig !== BigInt(byteLength)) {
+    throw new RangeError(`IBSL length mismatch: header declares ${totalBytesBig}, buffer has ${byteLength}`);
   }
-  const dirEnd = dirOffset + rowCount * SLAB_DIR_ENTRY_BYTES;
+  const dirEnd = dirOffset + rowCount * IBSL_DIR_ENTRY_BYTES;
   const rowsEnd = rowsOffset + rowCount * rowStride;
   const poolEnd = poolOffset + poolLen;
   if (
-    dirOffset < SLAB_HEADER_BYTES ||
-    (dirOffset & 7) !== 0 ||
-    (rowsOffset & 7) !== 0 ||
-    (poolOffset & 7) !== 0 ||
+    dirOffset < IBSL_HEADER_BYTES ||
+    ((dirOffset | rowsOffset | poolOffset) & 7) !== 0 ||
     dirEnd > rowsOffset ||
     rowsEnd > poolOffset ||
-    poolEnd > totalBytes
+    poolEnd > byteLength
   ) {
-    throw new RangeError('TypedSlab section bounds invalid or overlapping');
+    throw new RangeError('IBSL section bounds invalid or overlapping');
   }
-
   return {
     slabId,
+    totalBytes: byteLength,
     rowCount,
     rowStride,
     flags,
-    asciiOnly: (flags & FLAG_ASCII_ONLY) !== 0,
-    utf16Offsets: (flags & FLAG_STR_OFFS_UTF16) !== 0,
+    asciiOnly: (flags & IBSL_FLAG_ASCII_ONLY) !== 0,
+    utf16Offsets: (flags & IBSL_FLAG_STR_OFFS_UTF16) !== 0,
     dirOffset,
     rowsOffset,
     poolOffset,
     poolLen,
     poolUtf16Len,
-    totalBytes,
   };
 }
 
-/**
- * Zero-materialization view over a canonical `IBSL` v1 `TypedSlab` buffer.
- */
+/** Borrow an IBSL slab and decode its string pool on demand. */
 export class TypedSlabView {
-  constructor(buffer, layout, byteOffset = 0, byteLength = buffer.byteLength - byteOffset) {
-    const meta = validateHeader(buffer, byteOffset, byteLength, layout);
-    this.buffer = buffer;
-    this.layout = layout;
-    this.byteOffset = byteOffset;
-    this.slabId = meta.slabId;
-    this.rowCount = meta.rowCount;
-    this.rowStride = meta.rowStride;
-    this.flags = meta.flags;
-    this.asciiOnly = meta.asciiOnly;
-    this.utf16Offsets = meta.utf16Offsets;
-    this.dirOffset = meta.dirOffset;
-    this.rowsOffset = meta.rowsOffset;
-    this.poolOffset = meta.poolOffset;
-    this.poolLen = meta.poolLen;
-    this.poolUtf16Len = meta.poolUtf16Len;
-    this._dv = new DataView(buffer, byteOffset, meta.totalBytes);
-    this._poolBytes = null;
-    this._decodedPool = null;
+  #pool;
+
+  constructor(buffer, schema, byteOffset = 0, byteLength = buffer.byteLength - byteOffset) {
+    Object.assign(this, {buffer, schema, layout: schema, byteOffset}, validateIbslHeader(buffer, byteOffset, byteLength, schema));
+    this._dv = new DataView(buffer, byteOffset, byteLength);
+    this._nullable = schema.fields.reduce((mask, {nullable}, index) => nullable ? mask | 1n << BigInt(index) : mask, 0n);
+  }
+
+  _readPool() {
+    if (this.#pool !== undefined) return this.#pool;
+    const region = new Uint8Array(this.buffer, this.byteOffset + this.poolOffset, this.poolLen);
+    const bytes = isSharedBuffer(this.buffer) ? region.slice() : region;
+    if (this.asciiOnly && bytes.some(byte => byte >= 0x80)) {
+      throw new TypeError('IBSL ASCII_ONLY pool contains non-ASCII byte');
+    }
+    const text = decodeSlabUtf8(bytes);
+    if ((this.utf16Offsets ? text.length : 0) !== this.poolUtf16Len) {
+      throw new RangeError('IBSL UTF-16 pool length does not match header');
+    }
+    return this.#pool = this.utf16Offsets || this.asciiOnly ? text : bytes;
   }
 
   get length() {
@@ -289,34 +190,14 @@ export class TypedSlabView {
   }
 
   _checkRow(row) {
-    if (row < 0 || row >= this.rowCount) {
+    if (!Number.isInteger(row) || row < 0 || row >= this.rowCount) {
       throw new RangeError(`row index ${row} out of bounds (len ${this.rowCount})`);
-    }
-  }
-
-  _ensurePool() {
-    if (this._decodedPool === null) {
-      const poolView = new Uint8Array(this.buffer, this.byteOffset + this.poolOffset, this.poolLen);
-      const src = isSharedBuffer(this.buffer) ? poolView.slice() : poolView;
-      if (this.asciiOnly) {
-        for (let i = 0; i < src.length; i++) {
-          if (src[i] >= 0x80) {
-            throw new TypeError('TypedSlab ASCII_ONLY pool contains non-ASCII byte');
-          }
-        }
-      }
-      const decoded = fatalDecoder.decode(src);
-      if (this.utf16Offsets && decoded.length !== this.poolUtf16Len) {
-        throw new RangeError('TypedSlab UTF-16 pool length does not match header');
-      }
-      this._poolBytes = src;
-      this._decodedPool = decoded;
     }
   }
 
   rowMeta(row) {
     this._checkRow(row);
-    const off = this.dirOffset + row * SLAB_DIR_ENTRY_BYTES;
+    const off = this.dirOffset + row * IBSL_DIR_ENTRY_BYTES;
     return {
       keyHash: this._dv.getBigUint64(off, true),
       rowRev: this._dv.getBigUint64(off + 8, true),
@@ -326,318 +207,253 @@ export class TypedSlabView {
 
   isNull(row, fieldIdx) {
     this._checkRow(row);
-    const f = this.layout.fields[fieldIdx];
-    if (!f.nullable) return false;
-    const rowBase = this.rowsOffset + row * this.rowStride;
-    const mask = this._dv.getBigUint64(rowBase, true);
-    return ((mask >> BigInt(fieldIdx)) & 1n) !== 0n;
+    if (!this.schema.fields[fieldIdx]) throw new RangeError(`field index ${fieldIdx} out of bounds`);
+    if (!this.schema.hasNullMask) return false;
+    const mask = this._dv.getBigUint64(this.rowsOffset + row * this.rowStride, true);
+    if ((mask & ~this._nullable) !== 0n) throw new TypeError('TypedSlab null mask marks a required or unknown field');
+    return (mask & (1n << BigInt(fieldIdx))) !== 0n;
   }
 
   getNumber(row, fieldIdx) {
-    const f = this.layout.fields[fieldIdx];
-    if (this.isNull(row, fieldIdx)) return null;
-    const off = this.rowsOffset + row * this.rowStride + f.byteOffset;
-    if (f.kind === KIND_F64) {
-      const n = this._dv.getFloat64(off, true);
-      if (!Number.isFinite(n)) {
-        throw new TypeError(`row ${row} field \`${f.name}\`: non-finite number`);
-      }
-      return n;
-    }
-    if (f.kind === KIND_I64) {
-      const v = this._dv.getBigInt64(off, true);
-      if (v < JS_MIN_SAFE_INT_BIG || v > JS_MAX_SAFE_INT_BIG) {
-        throw new RangeError(`row ${row} field \`${f.name}\`: i64 outside JS safe integer range`);
-      }
-      return Number(v);
-    }
-    if (f.kind === KIND_U32) {
-      return this._dv.getUint32(off, true);
-    }
-    throw new TypeError(`field \`${f.name}\` is not numeric`);
+    return this.#readField(row, fieldIdx, IBSL_KIND_F64, IBSL_KIND_U32);
   }
 
   getBool(row, fieldIdx) {
-    const f = this.layout.fields[fieldIdx];
-    if (f.kind !== KIND_BOOL) throw new TypeError(`field \`${f.name}\` is not bool`);
-    if (this.isNull(row, fieldIdx)) return null;
-    const off = this.rowsOffset + row * this.rowStride + f.byteOffset;
-    const raw = this._dv.getUint32(off, true);
-    if (raw === 0) return false;
-    if (raw === 1) return true;
-    throw new TypeError(`row ${row} field \`${f.name}\`: invalid bool tag ${raw}`);
+    return this.#readField(row, fieldIdx, IBSL_KIND_BOOL);
   }
 
   getString(row, fieldIdx) {
-    const f = this.layout.fields[fieldIdx];
-    if (f.kind !== KIND_STR) throw new TypeError(`field \`${f.name}\` is not string`);
-    if (this.isNull(row, fieldIdx)) return null;
-    this._ensurePool();
+    return this.#readField(row, fieldIdx, IBSL_KIND_STR);
+  }
+
+  getField(row, fieldIdx) {
+    return this.#readField(row, fieldIdx);
+  }
+
+  #readField(row, fieldIdx, firstKind, lastKind = firstKind) {
+    this._checkRow(row);
+    const f = this.schema.fields[fieldIdx];
+    if (!f) throw new RangeError(`field index ${fieldIdx} out of bounds`);
+    if (firstKind !== undefined && (f.kind < firstKind || f.kind > lastKind)) {
+      throw new TypeError(`TypedSlab column \`${f.name}\` has the wrong kind`);
+    }
+    if (this.isNull(row, fieldIdx)) return f.kind === IBSL_KIND_UNIT ? undefined : null;
     const off = this.rowsOffset + row * this.rowStride + f.byteOffset;
-    const sOff = this._dv.getUint32(off, true);
-    const sLen = this._dv.getUint32(off + 4, true);
-    if (this.utf16Offsets) {
-      const end = sOff + sLen;
-      if (end > this._decodedPool.length) {
-        throw new RangeError(`row ${row} field \`${f.name}\`: UTF-16 string slice out of bounds`);
-      }
-      if (sLen > 0) {
-        const first = this._decodedPool.charCodeAt(sOff);
-        const last = this._decodedPool.charCodeAt(end - 1);
-        if ((first >= 0xdc00 && first <= 0xdfff) || (last >= 0xd800 && last <= 0xdbff)) {
-          throw new TypeError(`row ${row} field \`${f.name}\`: UTF-16 slice splits surrogate pair`);
+    switch (f.kind) {
+      case IBSL_KIND_UNIT:
+        return null;
+      case IBSL_KIND_F64: {
+        const n = this._dv.getFloat64(off, true);
+        if (!Number.isFinite(n)) {
+          throw new TypeError(`row ${row} field \`${f.name}\`: non-finite f64`);
         }
+        return n;
       }
-      return this._decodedPool.slice(sOff, end);
+      case IBSL_KIND_I64: {
+        const v = Number(this._dv.getBigInt64(off, true));
+        if (!Number.isSafeInteger(v)) {
+          throw new RangeError(`row ${row} field \`${f.name}\`: i64 outside JS safe integer range`);
+        }
+        return v;
+      }
+      case IBSL_KIND_U32:
+        return this._dv.getUint32(off, true);
+      case IBSL_KIND_BOOL: {
+        const b = this._dv.getUint32(off, true);
+        if (b !== 0 && b !== 1) {
+          throw new TypeError(`row ${row} field \`${f.name}\`: invalid bool tag ${b}`);
+        }
+        return b === 1;
+      }
+      case IBSL_KIND_STR: {
+        const pool = this._readPool();
+        const sOff = this._dv.getUint32(off, true);
+        const sEnd = sOff + this._dv.getUint32(off + 4, true);
+        if (sEnd > pool.length) {
+          throw new RangeError(`row ${row} field \`${f.name}\`: string slice out of bounds`);
+        }
+        if (typeof pool === 'string') {
+          const insidePair = (index) => {
+            const unit = pool.charCodeAt(index);
+            return unit >= 0xdc00 && unit <= 0xdfff;
+          };
+          if (insidePair(sOff) || insidePair(sEnd)) {
+            throw new TypeError(`row ${row} field \`${f.name}\`: UTF-16 slice splits surrogate pair`);
+          }
+          return pool.slice(sOff, sEnd);
+        }
+        if ((pool[sOff] & 0xc0) === 0x80 || (pool[sEnd] & 0xc0) === 0x80) {
+          throw new TypeError(`row ${row} field \`${f.name}\`: UTF-8 slice splits a code point`);
+        }
+        return decodeSlabUtf8(pool.subarray(sOff, sEnd));
+      }
     }
-    const end = sOff + sLen;
-    if (end > this._poolBytes.length) {
-      throw new RangeError(`row ${row} field \`${f.name}\`: UTF-8 string slice out of bounds`);
-    }
-    return fatalDecoder.decode(this._poolBytes.subarray(sOff, end));
+  }
+
+  rowObject(row) {
+    this._checkRow(row);
+    const {fields, hasProtoField} = this.schema;
+    const result = hasProtoField ? Object.create(null) : {};
+    for (let index = 0; index < fields.length; index++) result[fields[index].name] = this.getField(row, index);
+    return result;
   }
 
   getRowObject(row) {
-    this._checkRow(row);
-    const fields = this.layout.fields;
-    const obj = this.layout.hasProtoField ? Object.create(null) : {};
-    for (let i = 0; i < fields.length; i++) {
-      const f = fields[i];
-      let val;
-      if (f.kind === KIND_F64 || f.kind === KIND_I64 || f.kind === KIND_U32) {
-        val = this.getNumber(row, i);
-      } else if (f.kind === KIND_BOOL) {
-        val = this.getBool(row, i);
-      } else if (f.kind === KIND_STR) {
-        val = this.getString(row, i);
-      } else {
-        val = null;
-      }
-      obj[f.name] = val;
-    }
-    return obj;
+    return this.rowObject(row);
   }
 }
 
-/**
- * Materialize every row of a canonical `IBSL` v1 `TypedSlab` into plain JS objects.
- */
-export function decodeSlabObjects(buffer, layout, byteOffset = 0, byteLength = buffer.byteLength - byteOffset) {
-  const view = new TypedSlabView(buffer, layout, byteOffset, byteLength);
-  const out = new Array(view.rowCount);
-  for (let i = 0; i < view.rowCount; i++) {
-    out[i] = view.getRowObject(i);
-  }
-  return out;
+export function decodeSlabObjects(buffer, schema, byteOffset = 0, byteLength = buffer.byteLength - byteOffset) {
+  const view = new TypedSlabView(buffer, schema, byteOffset, byteLength);
+  view._readPool();
+  return Array.from({length: view.length}, (_, row) => view.rowObject(row));
 }
 
-/**
- * Encode an array of plain JS objects into a canonical `IBSL` v1 `TypedSlab` (`UTF-8` offsets).
- * When `destBuffer` is omitted, allocates and returns a tightly sized Transferable `ArrayBuffer`.
- * When `destBuffer` is provided (e.g. `wasmMemory.buffer`), writes at 8-byte-aligned `byteOffset`
- * and returns `totalBytes`.
- */
-export function encodeSlabObjects(
-  rows,
-  layout,
-  destBuffer = null,
-  byteOffset = 0,
-  maxBytes = destBuffer ? destBuffer.byteLength - byteOffset : 0,
-  options = null,
-) {
-  const fields = layout.fields;
-  const rowCount = rows.length;
-  const rowStride = layout.rowStride;
-  const dirOffset = SLAB_HEADER_BYTES;
-  const rowsOffset = dirOffset + rowCount * SLAB_DIR_ENTRY_BYTES;
-  const poolOffset = rowsOffset + rowCount * rowStride;
-  const slabId = options && options.slabId !== undefined ? BigInt(options.slabId) : 0n;
-  const metas = options && options.metas ? options.metas : null;
+export {TypedSlabView as IbslSlabView, decodeSlabObjects as decodeIbslObjects};
 
-  if (metas && metas.length !== rowCount) {
-    throw new RangeError(`metas length ${metas.length} does not match row count ${rowCount}`);
+/** Compile a record descriptor or an explicitly ordered list of [name, type] pairs. */
+export function compileSlabLayout(descriptor, schemaId) {
+  if (!Array.isArray(descriptor)) {
+    if (!descriptor || typeof descriptor !== 'object') throw new TypeError('expected a TypedSlab record descriptor');
+    descriptor = Object.entries(descriptor);
   }
+  const length = descriptor.length;
+  if (length > 64) throw new TypeError('IBSL schema requires at most 64 fields');
+  const fields = Array.from({length}, (_, index) => {
+    const entry = descriptor[index];
+    if (!Array.isArray(entry) || entry.length !== 2) throw new TypeError('expected [name, type] pairs');
+    const [name, type] = entry;
+    const nullable = Array.isArray(type) && type[0] === '?' && type.length === 2;
+    return {name, kind: nullable ? type[1] : type, nullable};
+  });
+  return compileIbslSchema(schemaId, fields);
+}
 
-  let estPoolBytes = 0;
-  for (let i = 0; i < rowCount; i++) {
-    const r = rows[i];
-    if (!r || typeof r !== 'object') {
-      throw new TypeError(`row ${i} is not an object`);
-    }
-    for (let c = 0; c < fields.length; c++) {
-      const f = fields[c];
-      if (f.kind === KIND_STR) {
-        const v = r[f.name];
-        if (v === null || v === undefined) {
-          if (!f.nullable) throw new TypeError(`row ${i} field \`${f.name}\`: expected string`);
-        } else if (typeof v === 'string') {
-          estPoolBytes += v.length * 3;
-        } else {
-          throw new TypeError(`row ${i} field \`${f.name}\`: expected string`);
-        }
+function computeSchemaId(fields) {
+  let hash = 0xcbf29ce484222325n;
+  const mix = byte => { hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n); };
+  const mixU32 = value => {
+    for (let shift = 0; shift < 32; shift += 8) mix((value >>> shift) & 255);
+  };
+  mixU32(fields.length);
+  for (const {name, kind, nullable} of fields) {
+    const bytes = textEncoder.encode(name);
+    mix(kind);
+    mix(Number(nullable));
+    mixU32(bytes.length);
+    for (const byte of bytes) mix(byte);
+  }
+  return hash;
+}
+
+function snapshotSlabRows(rows, schema, utf16Offsets) {
+  let poolLength = 0, poolUnits = 0, ascii = true;
+  const data = rows.map((row, index) => {
+    return schema.fields.map(field => {
+      const value = row[field.name];
+      if (field.kind === IBSL_KIND_UNIT && value == null) return field.nullable && value === undefined ? null : 0;
+      if (value == null && field.nullable) return null;
+      if (field.kind === IBSL_KIND_STR && typeof value === 'string' && value.isWellFormed()) {
+        const bytes = textEncoder.encode(value);
+        poolLength += bytes.length;
+        if (utf16Offsets) poolUnits += value.length;
+        ascii &&= bytes.length === value.length;
+        return {bytes, units: value.length};
       }
-    }
+      if ((field.kind === IBSL_KIND_F64 && Number.isFinite(value)) ||
+          (field.kind === IBSL_KIND_I64 && Number.isSafeInteger(value)) ||
+          (field.kind === IBSL_KIND_U32 && Number.isInteger(value) && value >= 0 && value <= 0xffffffff) ||
+          (field.kind === IBSL_KIND_BOOL && typeof value === 'boolean')) return value;
+      throw new TypeError(`row ${index} field \`${field.name}\`: invalid TypedSlab value for its column`);
+    });
+  });
+  return {data, poolLength, poolUnits, ascii};
+}
+
+/** Encode with UTF-8 byte offsets by default. */
+export function encodeSlabObjects(rows, schema, destination, byteOffset = 0,
+    byteCapacity = destination ? destination.byteLength - byteOffset : undefined, options) {
+  const {slabId: id = 0n, metas, directory = metas, utf16Offsets = false} = options ?? {};
+  const slabId = BigInt(id);
+  if (!Array.isArray(rows)) throw TypeError('TypedSlab rows must be an array');
+  const count = rows.length, snapshot = new Array(count);
+  if (directory != null && directory.length !== count) throw RangeError('TypedSlab directory count differs from row count');
+  for (let index = 0; index < count; index++) {
+    const row = Object.hasOwn(rows, index) && rows[index];
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw TypeError(`TypedSlab row ${index} must be a record`);
+    snapshot[index] = row;
   }
-
-  const allocate = destBuffer === null;
-  const isSab = !allocate && isSharedBuffer(destBuffer);
-  let workBuf;
-  let workOff;
-  let workCap;
-  if (allocate) {
-    workCap = ((poolOffset + estPoolBytes + 7) & ~7) || SLAB_HEADER_BYTES;
-    workBuf = new ArrayBuffer(workCap);
-    workOff = 0;
-  } else {
-    if ((byteOffset & 7) !== 0) {
-      throw new RangeError('TypedSlab destination byteOffset must be 8-byte aligned');
+  const {data, poolLength, poolUnits, ascii} = snapshotSlabRows(snapshot, schema, utf16Offsets);
+  const rowsOffset = IBSL_HEADER_BYTES + count * IBSL_DIR_ENTRY_BYTES;
+  const poolOffset = rowsOffset + count * schema.rowStride;
+  const total = Math.ceil((poolOffset + poolLength) / 8) * 8;
+  if (poolOffset > 0xffffffff || poolLength > 0xffffffff) throw new RangeError('TypedSlab section exceeds u32');
+  if (BigInt.asUintN(64, slabId) !== slabId) throw new RangeError('TypedSlab slab ID exceeds u64');
+  const metadata = directory == null ? undefined : Array.from({length: count}, (_, index) => {
+    const {keyHash: key = 0n, rowRev: revision = 0n, flags = 0} = directory[index];
+    const keyHash = BigInt(key), rowRev = BigInt(revision);
+    if (BigInt.asUintN(64, keyHash) !== keyHash || BigInt.asUintN(64, rowRev) !== rowRev ||
+        !Number.isInteger(flags) || flags < 0 || flags > 0xffffffff) {
+      throw new RangeError('invalid TypedSlab directory entry');
     }
-    if (byteOffset < 0 || maxBytes < poolOffset || byteOffset + maxBytes > destBuffer.byteLength) {
-      throw new RangeError('TypedSlab destination buffer too small');
-    }
-    if (isSab) {
-      workCap = maxBytes;
-      workBuf = new ArrayBuffer(workCap);
-      workOff = 0;
-    } else {
-      workCap = maxBytes;
-      workBuf = destBuffer;
-      workOff = byteOffset;
-    }
+    return {keyHash, rowRev, flags};
+  });
+  if (!Number.isSafeInteger(byteOffset) || byteOffset < 0 || byteOffset % 8 ||
+      (destination != null && (!Number.isSafeInteger(byteCapacity) || byteCapacity < total ||
+      byteOffset + byteCapacity > destination.byteLength))) {
+    throw new RangeError('TypedSlab destination bounds or alignment are invalid');
   }
-
-  const u8 = new Uint8Array(workBuf, workOff, workCap);
-  u8.fill(0, 0, poolOffset);
-  const dv = new DataView(workBuf, workOff, workCap);
-
-  if (metas) {
-    for (let i = 0; i < rowCount; i++) {
-      const m = metas[i];
-      const off = dirOffset + i * SLAB_DIR_ENTRY_BYTES;
-      dv.setBigUint64(off, BigInt(m.keyHash ?? 0), true);
-      dv.setBigUint64(off + 8, BigInt(m.rowRev ?? 0), true);
-      dv.setUint32(off + 16, m.flags ?? 0, true);
+  const buffer = destination ?? new ArrayBuffer(byteOffset + total);
+  const bytes = new Uint8Array(buffer, byteOffset, total), dv = new DataView(buffer, byteOffset, total);
+  bytes.fill(0);
+  const put32 = (at, value) => dv.setUint32(at, value, true);
+  const put64 = (at, value) => dv.setBigUint64(at, value, true);
+  let flags = (ascii ? IBSL_FLAG_ASCII_ONLY : 0) | (schema.hasNullMask ? IBSL_FLAG_HAS_NULL_MASK : 0);
+  if (utf16Offsets) flags |= IBSL_FLAG_STR_OFFS_UTF16;
+  put32(0, IBSL_MAGIC);
+  put32(4, IBSL_VERSION);
+  put64(8, schema.schemaId);
+  put64(16, slabId);
+  put32(24, count);
+  put32(28, schema.rowStride);
+  put32(32, flags);
+  put32(36, IBSL_HEADER_BYTES);
+  put32(40, rowsOffset);
+  put32(44, poolOffset);
+  put32(48, poolLength);
+  put32(52, poolUnits);
+  put64(56, BigInt(total));
+  let poolCursor = 0, unitCursor = 0;
+  for (let row = 0; row < count; row++) {
+    if (metadata) {
+      const at = IBSL_HEADER_BYTES + row * IBSL_DIR_ENTRY_BYTES;
+      const meta = metadata[row];
+      put64(at, meta.keyHash);
+      put64(at + 8, meta.rowRev);
+      put32(at + 16, meta.flags);
     }
-  }
-
-  let poolCursor = 0;
-  let asciiOnly = true;
-
-  for (let i = 0; i < rowCount; i++) {
-    const r = rows[i];
-    const rowBase = rowsOffset + i * rowStride;
-    let nullMask = 0n;
-
-    for (let c = 0; c < fields.length; c++) {
-      const f = fields[c];
-      const v = r[f.name];
-      if (f.kind === KIND_UNIT) {
-        if (v !== null && v !== undefined) {
-          throw new TypeError(`row ${i} field \`${f.name}\`: expected null/undefined for unit`);
-        }
+    const rowAt = rowsOffset + row * schema.rowStride;
+    let mask = 0n;
+    for (let index = 0; index < schema.fields.length; index++) {
+      const field = schema.fields[index], at = rowAt + field.byteOffset, value = data[row][index];
+      if (value === null && field.nullable) {
+        mask |= 1n << BigInt(index);
         continue;
       }
-      if (v === null || v === undefined) {
-        if (!f.nullable) {
-          throw new TypeError(`row ${i} field \`${f.name}\`: missing required field`);
-        }
-        nullMask |= 1n << BigInt(c);
-        continue;
-      }
-
-      const cellOff = rowBase + f.byteOffset;
-      if (f.kind === KIND_F64) {
-        if (typeof v !== 'number' || !Number.isFinite(v)) {
-          throw new TypeError(`row ${i} field \`${f.name}\`: expected finite number`);
-        }
-        dv.setFloat64(cellOff, v, true);
-      } else if (f.kind === KIND_I64) {
-        if (typeof v !== 'number' || !Number.isInteger(v) || Math.abs(v) > JS_MAX_SAFE_INT) {
-          throw new TypeError(`row ${i} field \`${f.name}\`: expected safe integer`);
-        }
-        dv.setBigInt64(cellOff, BigInt(v), true);
-      } else if (f.kind === KIND_U32) {
-        if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 0xffffffff) {
-          throw new TypeError(`row ${i} field \`${f.name}\`: expected u32`);
-        }
-        dv.setUint32(cellOff, v, true);
-      } else if (f.kind === KIND_BOOL) {
-        if (typeof v !== 'boolean') {
-          throw new TypeError(`row ${i} field \`${f.name}\`: expected boolean`);
-        }
-        dv.setUint32(cellOff, v ? 1 : 0, true);
-      } else if (f.kind === KIND_STR) {
-        if (typeof v !== 'string') {
-          throw new TypeError(`row ${i} field \`${f.name}\`: expected string`);
-        }
-        const sLen = v.length;
-        const start = poolCursor;
-        let isAscii = true;
-        if (poolOffset + poolCursor + sLen > workCap) {
-          throw new RangeError('TypedSlab destination buffer overflow in string pool');
-        }
-        for (let k = 0; k < sLen; k++) {
-          const ch = v.charCodeAt(k);
-          if (ch >= 0x80) {
-            isAscii = false;
-            break;
-          }
-          u8[poolOffset + poolCursor + k] = ch;
-        }
-        let written;
-        if (isAscii) {
-          written = sLen;
-        } else {
-          asciiOnly = false;
-          const res = textEncoder.encodeInto(v, u8.subarray(poolOffset + poolCursor));
-          if (res.read !== sLen) {
-            throw new RangeError('TypedSlab destination buffer overflow in UTF-8 string pool');
-          }
-          written = res.written;
-        }
-        poolCursor += written;
-        dv.setUint32(cellOff, start, true);
-        dv.setUint32(cellOff + 4, written, true);
+      switch (field.kind) {
+        case IBSL_KIND_F64: dv.setFloat64(at, value, true); break;
+        case IBSL_KIND_I64: dv.setBigInt64(at, BigInt(value), true); break;
+        case IBSL_KIND_U32: case IBSL_KIND_BOOL: put32(at, Number(value)); break;
+        case IBSL_KIND_STR:
+          put32(at, utf16Offsets ? unitCursor : poolCursor);
+          put32(at + 4, utf16Offsets ? value.units : value.bytes.length);
+          bytes.set(value.bytes, poolOffset + poolCursor);
+          poolCursor += value.bytes.length;
+          unitCursor += value.units;
+          break;
       }
     }
-
-    if (layout.hasNullMask) {
-      dv.setBigUint64(rowBase, nullMask, true);
-    }
+    if (schema.hasNullMask) put64(rowAt, mask);
   }
-
-  const rawEnd = poolOffset + poolCursor;
-  const totalBytes = (rawEnd + 7) & ~7;
-  if (totalBytes > workCap) {
-    throw new RangeError('TypedSlab destination buffer too small for 8-byte padding');
-  }
-  if (totalBytes > rawEnd) {
-    u8.fill(0, rawEnd, totalBytes);
-  }
-
-  let flags = 0;
-  if (asciiOnly) flags |= FLAG_ASCII_ONLY;
-  if (layout.hasNullMask) flags |= FLAG_HAS_NULL_MASK;
-
-  dv.setUint32(0, SLAB_MAGIC, true);
-  dv.setUint32(4, SLAB_VERSION, true);
-  dv.setBigUint64(8, layout.schemaId, true);
-  dv.setBigUint64(16, slabId, true);
-  dv.setUint32(24, rowCount, true);
-  dv.setUint32(28, rowStride, true);
-  dv.setUint32(32, flags, true);
-  dv.setUint32(36, dirOffset, true);
-  dv.setUint32(40, rowsOffset, true);
-  dv.setUint32(44, poolOffset, true);
-  dv.setUint32(48, poolCursor, true);
-  dv.setUint32(52, 0, true);
-  dv.setBigUint64(56, BigInt(totalBytes), true);
-
-  if (allocate) {
-    return workBuf.slice(0, totalBytes);
-  }
-  if (isSab) {
-    new Uint8Array(destBuffer, byteOffset, totalBytes).set(new Uint8Array(workBuf, 0, totalBytes));
-  }
-  return totalBytes;
+  return destination ? total : buffer;
 }
