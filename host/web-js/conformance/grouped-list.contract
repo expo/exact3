@@ -51,9 +51,9 @@ component GroupedListRows
     section
       button press=tap testId="profile"
         row width=56 height=56 border-radius=28 background-color="#5b8def" align-items="center" justify-content="center" margin-top=10 margin-bottom=10
-          text "MC" color="#ffffff" font-size=22 font-weight=600
+          text "TU" color="#ffffff" font-size=22 font-weight=600
         column flex-grow=1 margin-left=8 min-width=0
-          text "Maya Chen" font-size=22
+          text "Test User" font-size=22
           text "+1 415 555 0134" color="-exact-secondary-label" font-size=15
         image "symbol:forward-chevron" width=10 height=14 object-fit="contain" font-weight=600 color="-exact-tertiary-label"
     section
