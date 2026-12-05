@@ -1,6 +1,15 @@
 use crate::model::refuse;
 use crate::*;
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 fn has_fragment(v: &Location) -> bool {
     v.fragment.is_some() || v.outlets.values().any(has_fragment)

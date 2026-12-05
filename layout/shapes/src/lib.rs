@@ -1,6 +1,16 @@
 //! Logical exclusion-band geometry (LLP 1186 E4, §5.5).
 #![forbid(unsafe_code)]
-
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 mod geometry;
 mod polygon;
 
@@ -109,8 +119,8 @@ impl PlacedShape {
                     return;
                 }
                 let pixel = f64::from(SCALE);
-                let first = ((band.top - margin) / pixel).floor() as usize;
-                let end = (((band.bottom + margin) / pixel).ceil() as usize)
+                let first = exact_layout_unit::f64_floor((band.top - margin) / pixel) as usize;
+                let end = (exact_layout_unit::f64_ceil((band.bottom + margin) / pixel) as usize)
                     .min(*height)
                     .min(data.len().div_ceil(*width));
                 for row in first..end {
@@ -232,7 +242,10 @@ pub fn free_inline_segments(
                 WrapFlow::End => (0., right),
                 WrapFlow::Clear => (0., width),
             };
-            excluded.push((left.floor() as i32, right.ceil() as i32));
+            excluded.push((
+                exact_layout_unit::f64_floor(left) as i32,
+                exact_layout_unit::f64_ceil(right) as i32,
+            ));
         });
     }
     excluded.sort_unstable();
@@ -256,7 +269,7 @@ pub fn next_band_y(y: LayoutUnit, shapes: &[PlacedShape]) -> Option<LayoutUnit> 
     let mut next = None;
     for shape in shapes {
         shape.block_edges(|edge| {
-            let edge = LayoutUnit::from_raw(edge.ceil() as i32);
+            let edge = LayoutUnit::from_raw(exact_layout_unit::f64_ceil(edge) as i32);
             if edge > y && next.is_none_or(|previous| edge < previous) {
                 next = Some(edge);
             }

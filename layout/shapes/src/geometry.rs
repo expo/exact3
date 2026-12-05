@@ -1,3 +1,12 @@
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 use exact_layout_unit::{LayoutRect, LayoutSize, LayoutUnit};
 
 pub(crate) type Span = (f64, f64);
@@ -23,7 +32,7 @@ pub(crate) fn raw(v: LayoutUnit) -> f64 {
 }
 
 pub(crate) fn chord(radius: f64, distance: f64) -> f64 {
-    ((radius - distance) * (radius + distance)).max(0.).sqrt()
+    exact_layout_unit::f64_sqrt(((radius - distance) * (radius + distance)).max(0.))
 }
 
 /// The projected half-width rounded outward on the raw-unit lattice.

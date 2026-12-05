@@ -1,5 +1,14 @@
 use super::*;
-use std::collections::BTreeSet;
+use alloc::collections::BTreeSet;
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 fn paths_intersecting(table: &Routes) -> (bool, bool) {
     // Add an ordinary route at an already derived context/resource path.

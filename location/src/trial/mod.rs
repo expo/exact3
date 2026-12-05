@@ -1,3 +1,12 @@
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 mod cases;
 mod grouped;
 mod nested;
@@ -10,7 +19,7 @@ mod tie;
 
 use crate::*;
 use cases::*;
-use std::fmt::Write;
+use core::fmt::Write;
 
 fn candidates() -> Vec<Box<dyn Spelling>> {
     vec![

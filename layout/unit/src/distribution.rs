@@ -1,4 +1,13 @@
 use super::{narrow, LayoutUnit, UnitDiagnostic};
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DistributionRule {

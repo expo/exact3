@@ -1,7 +1,16 @@
 use crate::codec::{decode_destination, join_query, split_query, unescape};
 use crate::model::{parts, refuse};
 use crate::*;
-use std::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet};
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 /// Context and resource patterns concatenate; each query key has one route owner.
 pub struct Nested;

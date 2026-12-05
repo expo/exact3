@@ -1,6 +1,15 @@
 use crate::codec::{escape, join_query, split_query, unescape};
 use crate::model::refuse;
 use crate::*;
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 /// Outlets use one parenthesized path group, with escaped recursive locations.
 pub struct Grouped;

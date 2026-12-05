@@ -1,6 +1,17 @@
 #![forbid(unsafe_code)]
 //! Pure URL canonicalization, typed location values, static redirects, and cold projection.
 //! No navigation history or mutable singleton is part of this crate (LLP 1177.006, LLP 1209 D1).
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 mod codec;
 mod declared;
 mod model;

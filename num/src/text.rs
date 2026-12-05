@@ -12,8 +12,17 @@
 //! half to even, as core does. The tests hold every text to core's.
 
 use crate::{Big, Format, F32, F64};
-use std::cmp::Ordering;
-use std::fmt::{self, Write};
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+use core::cmp::Ordering;
+use core::fmt::{self, Write};
 
 /// An `f64` as `{}` writes it: `format!("{}", Shortest(v)) == format!("{v}")`.
 /// Width, fill and sign flags are not read.
@@ -200,7 +209,7 @@ pub(crate) fn ascii(mut v: u64, buf: &mut [u8; 20]) -> &str {
             break;
         }
     }
-    std::str::from_utf8(&buf[i..]).unwrap_or_default()
+    core::str::from_utf8(&buf[i..]).unwrap_or_default()
 }
 
 fn zeros(n: usize, out: &mut dyn Write) -> fmt::Result {

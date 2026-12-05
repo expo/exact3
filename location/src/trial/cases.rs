@@ -1,5 +1,14 @@
 use crate::*;
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 const DOC: Param = Param {
     name: "document",
@@ -370,8 +379,8 @@ pub fn exhaustive() -> Vec<(Routes<'static>, Location)> {
         }
     }
     for primary in &docs {
-        for secondary in std::iter::once(None).chain(docs.iter().map(Some)) {
-            for inspector in std::iter::once(None).chain(inspectors.iter().map(Some)) {
+        for secondary in core::iter::once(None).chain(docs.iter().map(Some)) {
+            for inspector in core::iter::once(None).chain(inspectors.iter().map(Some)) {
                 for preview in [None, Some(false), Some(true)] {
                     for context in [None, Some(dest(&d, "workbench", &[]))] {
                         let mut outlets = Vec::new();

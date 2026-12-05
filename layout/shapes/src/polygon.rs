@@ -1,4 +1,13 @@
 use crate::geometry::{chord, raw, Band, Span};
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 use exact_layout_unit::LayoutPoint;
 
 #[derive(Clone, Copy)]
@@ -54,7 +63,7 @@ impl Edge {
         let slope = direction * self.dx() / self.dy();
         // Each extremum is at a slab endpoint, a band edge, or a
         // tangent to a margin disk on one side of the band.
-        let tangent = margin * (slope / slope.hypot(1.));
+        let tangent = margin * (slope / exact_layout_unit::f64_hypot(slope, 1.));
         let candidates = [
             low,
             high,

@@ -5,7 +5,16 @@
 
 use crate::text::ascii;
 use crate::{Shortest, Shortest32};
-use std::rc::Rc;
+use alloc::rc::Rc;
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 /// A value that appends its `{}` text to a `String`.
 pub trait Piece {

@@ -3,6 +3,15 @@
 //! declares, then the declared query names, all text. Both engines and the web emitter
 //! open URLs through this one rule (LLP 1209 D1).
 use crate::*;
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 /// One declared route row.
 #[derive(Clone, Copy, Debug)]
@@ -109,11 +118,11 @@ pub fn match_route_names(
     rows: &[Declared<'_>],
     params: &[&str],
     queries: &[&str],
-    addresses: &std::collections::BTreeSet<String>,
-) -> Result<std::collections::BTreeSet<String>, Refusal> {
+    addresses: &alloc::collections::BTreeSet<String>,
+) -> Result<alloc::collections::BTreeSet<String>, Refusal> {
     with_table(rows, params, queries, |table, _, _| {
         let fallback = rows.iter().find(|r| r.notfound).map(|r| r.name);
-        let mut matched = std::collections::BTreeSet::new();
+        let mut matched = alloc::collections::BTreeSet::new();
         for raw in addresses {
             match table.open(raw) {
                 Ok(value) => {

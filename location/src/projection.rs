@@ -1,5 +1,14 @@
 use crate::*;
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Width {
@@ -84,7 +93,7 @@ impl Routes<'_> {
             let boundary = presentation == Presentation::Modal
                 || (width == Width::Phone && presentation == Presentation::ModalOnPhone);
             if boundary {
-                Self::place_segment(width, &address, out, modal, std::mem::take(&mut segment));
+                Self::place_segment(width, &address, out, modal, core::mem::take(&mut segment));
                 modal = true;
             }
             segment.push(destination);

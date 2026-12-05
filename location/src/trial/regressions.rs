@@ -1,5 +1,14 @@
 use super::*;
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 fn pane(address: &[&str], stack: Vec<Destination>) -> Pane {
     Pane {

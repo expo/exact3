@@ -13,4 +13,8 @@ publish = false
 name = "exact_num"
 crate-type = ["rlib"]
 
+[features]
+default = ["std"]
+std = []
+
 [dependencies]

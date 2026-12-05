@@ -3,6 +3,15 @@
 
 use crate::model::refuse;
 use crate::{Reason, Refusal};
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 /// The browser's `pathname + search` for `https://x` plus an absolute path.
 /// A missing leading slash is prefixed before parsing; fragments disappear,

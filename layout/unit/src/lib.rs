@@ -1,6 +1,16 @@
 //! Fixed-point box geometry and its conversion boundaries (LLP 1186 §1).
 #![forbid(unsafe_code)]
-
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 mod distribution;
 pub use distribution::*;
 
@@ -53,16 +63,99 @@ impl LayoutUnit {
         }
         let raw = v * f64::from(SCALE);
         let rounded = match r {
-            Rounding::Trunc => raw.trunc(),
-            Rounding::Floor => raw.floor(),
-            Rounding::Ceil => raw.ceil(),
-            Rounding::NearestAway => raw.round(),
+            Rounding::Trunc => f64_trunc(raw),
+            Rounding::Floor => f64_floor(raw),
+            Rounding::Ceil => f64_ceil(raw),
+            Rounding::NearestAway => f64_round(raw),
         };
         Ok(narrow(rounded as i128))
     }
     pub fn to_f64(self) -> f64 {
         f64::from(self.0) / f64::from(SCALE)
     }
+}
+
+/// Pure `no_std` IEEE-754 truncation toward zero.
+pub fn f64_trunc(x: f64) -> f64 {
+    let bits = x.to_bits();
+    let exp = ((bits >> 52) & 0x7ff) as i32 - 1023;
+    if exp >= 52 {
+        return x;
+    }
+    if exp < 0 {
+        return f64::from_bits(bits & (1u64 << 63));
+    }
+    let mask = !((1u64 << (52 - exp)) - 1);
+    f64::from_bits(bits & mask)
+}
+
+/// Pure `no_std` IEEE-754 floor toward negative infinity.
+pub fn f64_floor(x: f64) -> f64 {
+    let t = f64_trunc(x);
+    if x < t {
+        t - 1.0
+    } else {
+        t
+    }
+}
+
+/// Pure `no_std` IEEE-754 ceil toward positive infinity.
+pub fn f64_ceil(x: f64) -> f64 {
+    let t = f64_trunc(x);
+    if x > t {
+        t + 1.0
+    } else {
+        t
+    }
+}
+
+/// Pure `no_std` IEEE-754 round half away from zero (matching `f64::round`).
+pub fn f64_round(x: f64) -> f64 {
+    if !x.is_finite() {
+        return x;
+    }
+    let abs = x.abs();
+    if abs >= 4_503_599_627_370_496.0 {
+        return x;
+    }
+    let t = f64_trunc(abs);
+    let rounded = if abs - t >= 0.5 { t + 1.0 } else { t };
+    if x.is_sign_negative() {
+        -rounded
+    } else {
+        rounded
+    }
+}
+
+/// Pure `no_std` IEEE-754 square root.
+pub fn f64_sqrt(x: f64) -> f64 {
+    if x.is_nan() || x < 0.0 {
+        return f64::NAN;
+    }
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    let bits = x.to_bits();
+    let mut g = f64::from_bits((bits >> 1) + (0x3ff0_0000_0000_0000u64 >> 1));
+    for _ in 0..8 {
+        g = 0.5 * (g + x / g);
+    }
+    g
+}
+
+/// Pure `no_std` Euclidean hypotenuse avoiding overflow/underflow.
+pub fn f64_hypot(x: f64, y: f64) -> f64 {
+    let ax = x.abs();
+    let ay = y.abs();
+    if ax.is_infinite() || ay.is_infinite() {
+        return f64::INFINITY;
+    }
+    let (hi, lo) = if ax >= ay { (ax, ay) } else { (ay, ax) };
+    if hi == 0.0 {
+        return 0.0;
+    }
+    let r = lo / hi;
+    hi * f64_sqrt(1.0 + r * r)
 }
 impl core::ops::Add for LayoutUnit {
     type Output = Self;

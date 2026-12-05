@@ -1,6 +1,15 @@
 use crate::codec::{escape, split_query, unescape};
 use crate::model::refuse;
 use crate::*;
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 /// Context uses a framed path prefix; outlets retain the query spelling.
 pub struct Prefix;

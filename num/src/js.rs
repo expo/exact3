@@ -10,6 +10,15 @@
 //! differential run (semantics/README.md).
 
 use crate::{parse_f64, Exponent, Fixed};
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 /// [`push_js`] into a new string.
 pub fn js(n: f64) -> String {
@@ -63,14 +72,14 @@ fn layout(digits: &str, exponent: i32, out: &mut String) {
     let point = exponent + 1;
     if k <= point && point <= 21 {
         out.push_str(digits);
-        out.extend(std::iter::repeat_n('0', (point - k) as usize));
+        out.extend(core::iter::repeat_n('0', (point - k) as usize));
     } else if 0 < point && point <= 21 {
         out.push_str(&digits[..point as usize]);
         out.push('.');
         out.push_str(&digits[point as usize..]);
     } else if -6 < point && point <= 0 {
         out.push_str("0.");
-        out.extend(std::iter::repeat_n('0', (-point) as usize));
+        out.extend(core::iter::repeat_n('0', (-point) as usize));
         out.push_str(digits);
     } else {
         out.push_str(&digits[..1]);

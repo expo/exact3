@@ -8,7 +8,16 @@
 use crate::codec::{escape, unescape};
 use crate::model::{identifier, parts, refuse};
 use crate::{Location, Reason, Refusal, Routes};
-use std::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet};
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 /// One unconditional redirect rule from a retired or aliased pattern to a declared target route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

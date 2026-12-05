@@ -135,20 +135,45 @@ fn owned_tables_generate_root_and_detail_round_trips() {
 #[test]
 fn parameter_names_and_unbounded_text_round_trip() {
     for name in ["MixedCase", "snake_case", "a b", "é", "\u{feff}key", "\0"] {
-        let params = [Param { name, kind: Kind::Text, required: false }];
-        let rows = [Route { params: &params, ..root() }];
+        let params = [Param {
+            name,
+            kind: Kind::Text,
+            required: false,
+        }];
+        let rows = [Route {
+            params: &params,
+            ..root()
+        }];
         let table = Routes::new(&rows).unwrap();
-        for text in ["\0\u{1}\n\t\u{7f}\u{85}".to_owned(), "x".repeat(257), "é".repeat(32768)] {
-            let destination = table.destination("root", [(name.into(), Parameter::Text(text))].into()).unwrap();
-            let value = table.location(destination, None, Default::default()).unwrap();
+        for text in [
+            "\0\u{1}\n\t\u{7f}\u{85}".to_owned(),
+            "x".repeat(257),
+            "é".repeat(32768),
+        ] {
+            let destination = table
+                .destination("root", [(name.into(), Parameter::Text(text))].into())
+                .unwrap();
+            let value = table
+                .location(destination, None, Default::default())
+                .unwrap();
             let url = table.url(&value).unwrap();
             assert_eq!(table.open(&url).unwrap(), value);
-            assert_eq!(table.restore(&value.serialize(&table).unwrap()).unwrap(), value);
+            assert_eq!(
+                table.restore(&value.serialize(&table).unwrap()).unwrap(),
+                value
+            );
         }
     }
     for name in ["", "_reserved"] {
-        let params = [Param { name, kind: Kind::Text, required: false }];
-        let rows = [Route { params: &params, ..root() }];
+        let params = [Param {
+            name,
+            kind: Kind::Text,
+            required: false,
+        }];
+        let rows = [Route {
+            params: &params,
+            ..root()
+        }];
         assert_eq!(Routes::new(&rows).unwrap_err().reason, Reason::Table);
     }
 }
