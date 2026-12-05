@@ -2,9 +2,11 @@
 //! (zero `exact-runner` dependency; LLP 1210.003 D1).
 
 use exact_collection_api::{
-    digest_id, Collection, CollectionId, Descriptor, Field, Holding, Projection, Scalar, Source,
-    SourceId,
+    self as records, digest_id, Collection, CollectionId, Descriptor, Field, Holding, Projection,
+    Row, Scalar, Source, SourceId,
 };
+use exact_collection_door::Write;
+use exact_engine_api::door::{CapturedField, CapturedPoint};
 use exact_plan::collection::{CollectionPlan, Declaration};
 use exact_plan::{Plan, TypeKind};
 
@@ -12,9 +14,39 @@ use exact_plan::{Plan, TypeKind};
 pub const SOURCE: SourceId = 1;
 const SHAPE_VERSION: u32 = 1;
 
-/// Convert a 1-based plan field index into a `u32` collection field number.
-pub fn field_number(index: usize) -> u32 {
-    u32::try_from(index).expect("field number fits u32")
+/// Convert a 0-based plan field place into a 1-based `u32` collection field number.
+pub const fn field_number(place: u32) -> u32 {
+    place + 1
+}
+
+/// Convert a captured edit point (0-based field places) into a collection door [`Write`].
+pub fn port_write(shape: u32, point: &CapturedPoint) -> Write {
+    let key = |k: &String| vec![records::Value::Text(k.clone())];
+    let row = |fields: &[CapturedField]| Row {
+        shape,
+        version: SHAPE_VERSION,
+        fields: fields.iter().map(port_value).collect(),
+    };
+    match point {
+        CapturedPoint::Add(fields) => Write::Add(row(fields)),
+        CapturedPoint::Put(fields) => Write::Put(row(fields)),
+        CapturedPoint::Set { key: k, fields } => Write::Set {
+            key: key(k),
+            fields: fields
+                .iter()
+                .map(|(place, value)| (field_number(*place), port_value(value)))
+                .collect(),
+        },
+        CapturedPoint::Remove(k) => Write::Remove(key(k)),
+    }
+}
+
+fn port_value(field: &CapturedField) -> records::Value {
+    match field {
+        CapturedField::Text(s) => records::Value::Text(s.clone()),
+        CapturedField::Number(n) => records::Value::Number(*n),
+        CapturedField::Bool(b) => records::Value::Boolean(*b),
+    }
 }
 
 struct FieldSpec {
@@ -109,7 +141,7 @@ pub fn catalog(
     let mut fields = Vec::with_capacity(specs.len());
     let mut primary_num = None;
     for (idx, (fid, spec)) in field_ids.iter().zip(specs.iter()).enumerate() {
-        let num = field_number(idx + 1);
+        let num = field_number(u32::try_from(idx).expect("field place fits u32"));
         if *fid == decl.key {
             primary_num = Some(num);
         }
@@ -131,7 +163,7 @@ pub fn catalog(
     let start = inner.type_(decl.shape).fields.start;
     let order_vec: Vec<Projection> = match decl.projected_order() {
         Some((fid, descending)) => vec![Projection {
-            field: field_number((fid.0 - start) as usize + 1),
+            field: field_number(fid.0 - start),
             descending,
         }],
         None => vec![Projection {
