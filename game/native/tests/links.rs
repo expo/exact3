@@ -51,7 +51,11 @@ fn linked(example: &str, wgpu: bool) -> Result<(String, String, PathBuf), String
             "--example",
             example,
         ])
-        .args((!wgpu).then_some("--no-default-features"))
+        .args(if wgpu {
+            &["--features", "wgpu"][..]
+        } else {
+            &["--no-default-features"][..]
+        })
         .arg("--manifest-path")
         .arg(&manifest)
         .arg("--target-dir")

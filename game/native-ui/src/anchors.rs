@@ -92,8 +92,7 @@ impl AnchorTable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ContractSession;
-    use exact_kernel::MonospaceMeasurer;
+    use crate::{ContractSession, MonospaceMeasurer};
 
     fn ortho_view_proj(cam_x: f32, cam_y: f32) -> [f32; 16] {
         // Maps [-10..10] x [-10..10] x [0..10] to NDC [-1..1] x [-1..1] x [0..1].

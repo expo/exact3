@@ -8,10 +8,12 @@
 //!
 //! Uses only Apple public AppKit, QuartzCore, Foundation, and CoreGraphics APIs.
 
-use crate::session::{ContractSession, PaintKind, PaintNode};
+use crate::session::{
+    apple_symbol_name, AxisOffer, ContractSession, PaintKind, PaintNode, TextMeasureRequest,
+    TextMeasurer, TextMetrics, ViewId,
+};
 use exact_game_core::data;
 use exact_game_native::Overlay;
-use exact_kernel::{AxisOffer, TextMeasureRequest, TextMeasurer, TextMetrics, ViewId};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{
@@ -108,7 +110,7 @@ fn lift_rgba(rgba: Option<[f32; 4]>, delta: f32) -> [f32; 4] {
     }
 }
 
-/// Real AppKit SF Pro text measurer plugged into `exact_kernel::Kernel`.
+/// Real AppKit SF Pro text measurer plugged into `ContractSession`.
 pub struct AppKitTextMeasurer;
 
 impl TextMeasurer for AppKitTextMeasurer {
@@ -338,7 +340,7 @@ impl ExactHudImageView {
 
 fn resolve_ns_image(source: &str) -> Option<Retained<NSImage>> {
     if let Some(rest) = source.strip_prefix("symbol:") {
-        let sf_name = exact_kernel::apple_symbol_name(rest);
+        let sf_name = apple_symbol_name(rest);
         if sf_name.is_empty() {
             return None;
         }

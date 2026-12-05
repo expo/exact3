@@ -237,6 +237,23 @@ pub fn run_with<E: Executor, G: Game<Args: Send>>(options: Options<G>) -> ExitCo
     ended(command.and_then(|command| run_command::<E, G>(options, command, started, None)))
 }
 
+/// Runs a game on the platform's direct GPU screen (Metal on macOS, Vulkan on
+/// Linux, or wgpu where enabled).
+pub fn run_native<G: Game<Args: Send>>(options: Options<G>) -> ExitCode {
+    #[cfg(target_os = "macos")]
+    {
+        metal::run(options)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        vulkan::run(options)
+    }
+    #[cfg(all(feature = "wgpu", not(any(target_os = "macos", target_os = "linux"))))]
+    {
+        run_with::<Wgpu, G>(options)
+    }
+}
+
 /// Runs a game on executor `E` with a main-thread UI overlay (e.g. Exact Contract UI).
 pub fn run_with_overlay<E: Executor, G: Game<Args: Send>>(
     options: Options<G>,
@@ -377,7 +394,6 @@ pub(crate) fn report(note: Note, started: Instant) -> Result<(), String> {
 /// once each; `tell` carries the world's notes to the window's thread. A start's
 /// consumer is made there too, served by the world's loop, and woken by `wake`.
 #[doc(hidden)]
-#[cfg(feature = "wgpu")]
 pub fn spawn<G: Game<Args: Send>>(
     options: Options<G>,
     command: &Command,
@@ -386,7 +402,9 @@ pub fn spawn<G: Game<Args: Send>>(
     wake: Option<Wake>,
     tell: impl Fn(Note) + Send + 'static,
 ) -> Result<std::thread::JoinHandle<()>, String> {
-    spawn_with::<Wgpu, G>(options, command, display, events, wake, tell)
+    let display = move |pixels, _: Option<()>| display(pixels);
+    let tell = move |told: Told| tell(told.unwrap_or_else(Note::Stopped));
+    spawn_by::<G, ()>(options, command, display, events, wake, tell, None, None)
 }
 
 /// Starts the world thread as `spawn` does, for a binary on executor `E`.

@@ -2,9 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod channel;
-mod executor;
 mod forecast;
-pub use executor::*;
+pub use exact_gpu_device::pacing::{FrameExecutor, NoticeWake, TargetKind, Wait};
 mod host;
 mod ledger;
 mod record;

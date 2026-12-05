@@ -8,7 +8,7 @@ fn main() -> std::process::ExitCode {
         eprintln!("fix: set EASEL_BAKED to the directory the bake wrote");
         return std::process::ExitCode::from(2);
     };
-    exact_game_native::run(exact_game_easel::window(baked.into()))
+    exact_game_native::run_native(exact_game_easel::window(baked.into()))
 }
 
 #[cfg(target_arch = "wasm32")]

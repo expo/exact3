@@ -16,7 +16,3 @@ exact-game-durable = { path = "../../game/durable" }
 exact-game-foresight = { path = "../../game/foresight" }
 exact-game-math = { path = "../../game/math" }
 exact-game-ui = { path = "../../game/native-ui" }
-exact-kernel = { path = "../../kernel" }
-
-[patch.crates-io]
-taffy = { path = "../../vendor/taffy" }

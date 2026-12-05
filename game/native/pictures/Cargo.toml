@@ -16,7 +16,7 @@ exact-game-belfry = { path = "../../fixtures/belfry" }
 exact-game-core = { workspace = true }
 exact-game-easel = { path = "../../fixtures/easel" }
 exact-game-guide = { path = "../../guide" }
-exact-game-native = { workspace = true }
+exact-game-native = { workspace = true, features = ["wgpu"] }
 exact-game-web = { workspace = true }
 exact-gpu-device = { workspace = true }
 

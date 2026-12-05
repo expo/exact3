@@ -5,9 +5,9 @@
 mod common;
 
 use common::*;
+use exact_game_native::Presented;
 use exact_game_native::{Display, Event, Next, Note, Seed, Side, World, VIEW};
 use exact_gpu_device::{Command as Do, Frame, Handle, Kind, PresentTarget, SurfaceId};
-use exact_gpu_wgpu::Presented;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 

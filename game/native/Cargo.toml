@@ -46,23 +46,20 @@ exact-game-replay.workspace = true
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake" }
 
-# The default entry holds both screens on macOS and Linux. A game built
-# without wgpu starts with metal::run or vulkan::run.
+# Direct GPU screens (metal::run / vulkan::run) are the default; wgpu is an
+# optional reference test oracle (LLP 1210.006 D3).
 [features]
-default = ["wgpu"]
+default = []
 wgpu = ["dep:exact-gpu-wgpu"]
 
 [[example]]
 name = "drift"
-required-features = ["wgpu"]
 
 [[example]]
 name = "lantern-field"
-required-features = ["wgpu"]
 
 [[example]]
 name = "wharf"
-required-features = ["wgpu"]
 
 # The default entry's driver, a check's and no game's example: Wharf started
 # through `run` with its bundle beside the executable. It is built as an
@@ -73,7 +70,13 @@ name = "default-entry"
 path = "tests/driver/default_entry.rs"
 required-features = ["wgpu"]
 
+# Reference oracle checks that compare Metal/Vulkan output against wgpu.
+[[test]]
+name = "gpu"
+required-features = ["wgpu"]
+
 # A window's checks run on the main thread, which owns the window.
 [[test]]
 name = "metal_window"
 harness = false
+required-features = ["wgpu"]

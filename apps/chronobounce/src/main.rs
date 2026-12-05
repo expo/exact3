@@ -4,9 +4,9 @@
 use chronobounce::{hud_json, send_cmd, Args, ChronoBounce, IDENTITY_V2};
 use exact_game_core::Sim;
 use exact_game_ui::{
-    audit_contract_matrix, check_surface_keys, ContractSession, STANDARD_VIEWPORTS,
+    audit_contract_matrix, check_surface_keys, ContractSession, MonospaceMeasurer,
+    STANDARD_VIEWPORTS,
 };
-use exact_kernel::MonospaceMeasurer;
 
 const CONTRACT_SOURCE: &str = include_str!("../app.contract");
 

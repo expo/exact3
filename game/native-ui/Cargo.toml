@@ -5,24 +5,55 @@ name = "exact-game-ui"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Reusable native Contract UI overlay host for exact3 games (AppKit over Metal + live .contract hot-reload)"
+description = "Reusable native Contract UI overlay host for exact3 games (exact-layout + exactSurface/postMessage)"
 publish = false
 
+[features]
+default = []
+# Dev-only live .contract + TypeScript/ibex3 compiler hot-reload (pulls contract/cli and oxc).
+dev-hot-reload = [
+    "dep:contract",
+    "dep:exact-js-api",
+    "dep:exact-js-ibex",
+    "dep:exact-js-ibex-compile",
+]
+# Dev-only macOS AppKit local preview overlay (rules/DEFERRED.md keeps macOS hosts deferred).
+dev-preview = [
+    "dep:exact-game-native",
+    "dep:raw-window-handle",
+    "dep:winit",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
+    "dep:objc2-quartz-core",
+    "dep:objc2-core-foundation",
+    "dep:objc2-core-graphics",
+]
+
 [dependencies]
-contract = { path = "../../contract/cli" }
-exact-kernel = { path = "../../kernel" }
+contract-syntax = { path = "../../contract/syntax" }
+exact-color = { path = "../../color" }
+exact-layout = { path = "../../layout/api" }
+exact-layout-block = { path = "../../layout/block" }
+exact-layout-flex = { path = "../../layout/flex" }
+exact-layout-grid = { path = "../../layout/grid" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }
-exact-js-api = { path = "../../js/api" }
-exact-js-ibex = { path = "../../js/ibex" }
-exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 exact-game-core = { path = "../../game/core" }
 exact-game-durable = { path = "../../game/durable" }
-exact-game-native = { path = "../../game/native", default-features = false }
 exact-store-api = { path = "../../store/api" }
 exact-collection-api = { path = "../../store/collection-api" }
-raw-window-handle = "0.6.2"
-winit = "0.30.13"
+serde_json = "1"
+
+# Optional dev-hot-reload compiler & JS data-source crates (not enabled by default).
+contract = { path = "../../contract/cli", optional = true }
+exact-js-api = { path = "../../js/api", optional = true }
+exact-js-ibex = { path = "../../js/ibex", optional = true }
+exact-js-ibex-compile = { path = "../../js/ibex-compile", optional = true }
+
+# Optional dev-preview window host crates (not enabled by default).
+exact-game-native = { path = "../../game/native", default-features = false, optional = true }
+raw-window-handle = { version = "0.6.2", optional = true }
+winit = { version = "0.30.13", optional = true }
 
 [dev-dependencies]
 exact-store-memory = { path = "../../store/memory" }
@@ -31,8 +62,8 @@ exact-collection = { path = "../../store/collection" }
 exact-game-drift = { path = "../../game/fixtures/drift" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+objc2 = { version = "0.6.5", optional = true }
+objc2-app-kit = { version = "0.3.2", default-features = false, optional = true, features = [
     "std", "NSAccessibility", "NSAccessibilityConstants", "NSApplication", "NSAttributedString",
     "NSBitmapImageRep", "NSCell", "NSClipView", "NSColor", "NSControl", "NSCursor", "NSEvent",
     "NSFont", "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageCell", "NSImageRep",
@@ -40,19 +71,16 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSTextField", "NSTrackingArea", "NSView", "NSWindow",
     "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
 ] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = [
+objc2-foundation = { version = "0.3.2", default-features = false, optional = true, features = [
     "std", "NSArray", "NSAttributedString", "NSData", "NSDictionary", "NSGeometry",
     "NSNotification", "NSObject", "NSString",
 ] }
-objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+objc2-quartz-core = { version = "0.3.2", default-features = false, optional = true, features = [
     "CALayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics",
 ] }
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+objc2-core-foundation = { version = "0.3.2", default-features = false, optional = true, features = [
     "CFCGTypes",
 ] }
-objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+objc2-core-graphics = { version = "0.3.2", default-features = false, optional = true, features = [
     "CGColor", "CGColorSpace",
 ] }
-
-[patch.crates-io]
-taffy = { path = "../../vendor/taffy" }

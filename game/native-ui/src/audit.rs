@@ -3,14 +3,14 @@
 //!
 //! Runs strictly on [`ContractSession::set_viewport`] and [`ContractSession::layout`]
 //! with no OS window required. Callers choose either the hostless approximate
-//! [`exact_kernel::MonospaceMeasurer`] (0.6 em per glyph, cross-platform CI) or
-//! exact platform glyph metrics (`AppKitTextMeasurer` on macOS).
+//! [`crate::MonospaceMeasurer`] (0.6 em per glyph, cross-platform CI) or
+//! exact platform glyph metrics (`AppKitTextMeasurer` on macOS with `dev-preview`).
 
 use crate::{ContractSession, PaintKind, PaintNode};
-use exact_plan::{Opcode, Plan, StrId, TypeKind, TypesId};
-use std::collections::BTreeSet;
+use contract_syntax::{Expr, ShapeDecl, TypeExpr};
+use std::collections::{BTreeMap, BTreeSet};
 
-/// Default conservative hostless width estimator matching [`exact_kernel::MonospaceMeasurer`]
+/// Default conservative hostless width estimator matching [`crate::MonospaceMeasurer`]
 /// (`0.6 em` per glyph).
 pub fn monospace_width(text: &str, font_size: f32, _font_weight: u16) -> f32 {
     text.chars().count() as f32 * font_size * 0.6
@@ -300,57 +300,56 @@ impl SurfaceKeyReport {
     }
 }
 
-fn surface_resource_name<'a>(plan: &'a Plan, row: &exact_plan::ResourcesRow) -> Option<&'a str> {
-    if plan.str(row.source) != "exactSurface" || row.args.len != 1 {
-        return None;
-    }
-    let code = plan
-        .read_code(plan.code(plan.arg(row.args.iter().next()?).expr))
-        .0;
-    if code.len() != 6 || code[0] != Opcode::Str as u8 || code[5] != Opcode::Return as u8 {
-        return None;
-    }
-    Some(plan.str(StrId(u32::from_le_bytes(code[1..5].try_into().ok()?))))
-}
-
-fn collect_plan_record_paths(plan: &Plan, ty: TypesId, prefix: &str, out: &mut BTreeSet<String>) {
-    let t = plan.type_(ty);
-    match t.kind {
-        TypeKind::Record => {
-            for fid in t.fields.iter() {
-                let f = plan.field(fid);
-                let name = plan.str(f.name);
-                // `presented` is host-injected by Exact's runner, never game JSON.
-                if prefix.is_empty() && name == "presented" {
-                    continue;
-                }
-                let path = if prefix.is_empty() {
-                    name.to_string()
-                } else {
-                    format!("{prefix}.{name}")
-                };
-                let ft = plan.type_(f.ty);
-                match ft.kind {
-                    TypeKind::Record => collect_plan_record_paths(plan, f.ty, &path, out),
-                    TypeKind::List => {
-                        out.insert(path.clone());
-                        if let Some(elem) = ft.elem {
-                            if plan.type_(elem).kind == TypeKind::Record {
-                                collect_plan_record_paths(plan, elem, &format!("{path}[]"), out);
+fn collect_shape_paths(
+    shapes: &BTreeMap<String, ShapeDecl>,
+    ty: &TypeExpr,
+    prefix: &str,
+    out: &mut BTreeSet<String>,
+) {
+    match ty {
+        TypeExpr::Named(name, _) => {
+            if let Some(shape) = shapes.get(name) {
+                for f in &shape.fields {
+                    // `presented` is host-injected by Exact's runtime, never game JSON.
+                    if prefix.is_empty() && f.name == "presented" {
+                        continue;
+                    }
+                    let path = if prefix.is_empty() {
+                        f.name.clone()
+                    } else {
+                        format!("{prefix}.{}", f.name)
+                    };
+                    match &f.ty {
+                        TypeExpr::Named(n, _) if shapes.contains_key(n) => {
+                            collect_shape_paths(shapes, &f.ty, &path, out);
+                        }
+                        TypeExpr::List(elem, _) | TypeExpr::BoundedList(elem, _, _) => {
+                            out.insert(path.clone());
+                            if let TypeExpr::Named(n, _) = elem.as_ref() {
+                                if shapes.contains_key(n) {
+                                    collect_shape_paths(shapes, elem, &format!("{path}[]"), out);
+                                }
                             }
                         }
-                    }
-                    _ => {
-                        out.insert(path);
+                        TypeExpr::Option(inner, _) => {
+                            if let TypeExpr::Named(n, _) = inner.as_ref() {
+                                if shapes.contains_key(n) {
+                                    collect_shape_paths(shapes, inner, &path, out);
+                                } else {
+                                    out.insert(path);
+                                }
+                            } else {
+                                out.insert(path);
+                            }
+                        }
+                        _ => {
+                            out.insert(path);
+                        }
                     }
                 }
             }
         }
-        TypeKind::Option => {
-            if let Some(elem) = t.elem {
-                collect_plan_record_paths(plan, elem, prefix, out);
-            }
-        }
+        TypeExpr::Option(elem, _) => collect_shape_paths(shapes, elem, prefix, out),
         _ => {}
     }
 }
@@ -510,13 +509,23 @@ pub fn check_surface_keys(
     surface_name: &str,
     surface_json: &str,
 ) -> Result<SurfaceKeyReport, String> {
-    let plan = contract::compile(contract_source).map_err(|e| format!("contract compile: {e}"))?;
+    let file =
+        contract_syntax::parse(contract_source).map_err(|e| format!("contract parse: {e:?}"))?;
+    let mut shapes = BTreeMap::new();
+    for s in file.shapes {
+        shapes.insert(s.name.clone(), s);
+    }
     let mut expected = BTreeSet::new();
     let mut found_surface = false;
-    for row in &plan.resources {
-        if surface_resource_name(&plan, row) == Some(surface_name) {
-            found_surface = true;
-            collect_plan_record_paths(&plan, row.ty, "", &mut expected);
+    for comp in &file.components {
+        for res in &comp.resources {
+            if res.source == "exactSurface"
+                && res.args.len() == 1
+                && matches!(res.args.first(), Some(Expr::Str(name, _)) if name == surface_name)
+            {
+                found_surface = true;
+                collect_shape_paths(&shapes, &res.shape, "", &mut expected);
+            }
         }
     }
     if !found_surface {
@@ -559,7 +568,7 @@ pub fn check_surface_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_kernel::MonospaceMeasurer;
+    use crate::MonospaceMeasurer;
 
     const SAMPLE_CONTRACT: &str = r#"
 shape Hud

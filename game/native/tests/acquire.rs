@@ -8,8 +8,8 @@
 mod common;
 
 use common::*;
+use exact_game_native::Presented;
 use exact_game_native::{Event, Note, Seed, Summary, World, VIEW};
-use exact_gpu_wgpu::Presented;
 use std::sync::mpsc;
 use std::time::Duration;
 

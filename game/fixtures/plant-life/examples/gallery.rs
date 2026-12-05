@@ -78,7 +78,7 @@ mod gallery {
                 return std::process::ExitCode::FAILURE;
             }
         };
-        exact_game_native::run(exact_game_native::Options {
+        exact_game_native::run_native(exact_game_native::Options {
             title: "Plant Life: every crop",
             start,
             bindings: Some(exact_game_plant_life::drawn::bindings()),

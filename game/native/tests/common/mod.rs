@@ -3,12 +3,12 @@
 #![allow(dead_code)]
 
 use exact_game_core::{Game, Player};
-use exact_game_native::{shared, Command, Display, Event, Gpu, Note, Options};
+use exact_game_native::{shared, Command, Display, Event, Gpu, Note, Options, Presented};
 use exact_game_native::{Renderer, Renewal, Screen, Seed, Shared, Shown, Start, Time};
 use exact_gpu_device::{Capabilities, Command as Do, Device, Frame, PresentTarget, Reply};
 use exact_gpu_device::{ReplyBody, Span, SubmissionId};
-use exact_gpu_wgpu::Presented;
 use std::collections::VecDeque;
+#[cfg(feature = "wgpu")]
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -638,6 +638,7 @@ pub fn scratch(name: &str) -> PathBuf {
 /// A GPU device made by `make`, or `None` when this machine has no adapter, in
 /// which case the test says it is not run. Only the absence of an adapter skips:
 /// any other failure to make the device fails the test.
+#[cfg(feature = "wgpu")]
 pub fn gpu_or_skip(
     test: &str,
     make: impl FnOnce() -> Result<exact_game_native::Gpu, String>,
@@ -656,6 +657,7 @@ pub fn gpu_or_skip(
 }
 
 /// The name of this machine's GPU adapter; `None` only where it has none.
+#[cfg(feature = "wgpu")]
 pub fn gpu_adapter() -> Option<String> {
     let future = std::pin::pin!(exact_gpu_wgpu::find_adapter());
     let ready = future.poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
@@ -666,6 +668,7 @@ pub fn gpu_adapter() -> Option<String> {
 }
 
 /// Whether this machine has a GPU adapter; a test without one says it is not run.
+#[cfg(feature = "wgpu")]
 pub fn adapter(test: &str) -> bool {
     gpu_or_skip(test, || exact_game_native::Gpu::offscreen([4, 4])).is_some()
 }

@@ -4,14 +4,14 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
-    use exact_game_native::{run, Options, Start};
+    use exact_game_native::{run_native, Options, Start};
     use exact_game_starter_2d::{bindings, Args, TheGame, IDENTITY, SEED};
     use exact_game_web::WebGame;
 
     let start = Start::new(IDENTITY, Args::default())
         .seed(SEED)
         .producers(<TheGame as WebGame>::producers);
-    run::<TheGame>(Options {
+    run_native::<TheGame>(Options {
         title: "Starter 2D",
         start,
         bindings: Some(bindings()),

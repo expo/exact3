@@ -38,9 +38,9 @@ use exact_game_math::{Pose, Quat, Vec3};
 use exact_game_plant_life::contract_hud::{hud_json_from_sim, ContractWindowed, SAY};
 use exact_game_plant_life::{Args as PlantArgs, IDENTITY as PLANT_ID, SEED as PLANT_SEED};
 use exact_game_ui::{
-    audit_contract_matrix, check_surface_keys, AnchorTable, ContractSession, STANDARD_VIEWPORTS,
+    audit_contract_matrix, check_surface_keys, AnchorTable, ContractSession, MonospaceMeasurer,
+    STANDARD_VIEWPORTS,
 };
-use exact_kernel::MonospaceMeasurer;
 
 /// Atomic directory-backed durable store for showcase autosaves (`exact_game_durable::Store`).
 struct LocalDirStore {

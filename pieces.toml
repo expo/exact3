@@ -346,6 +346,7 @@ check = "cargo test --manifest-path game/core/Cargo.toml"
 seeded = "cargo test --manifest-path game/core/Cargo.toml seeded_"
 interface = "game/Cargo.toml"
 ceiling = 155300
+grow = [[1300, "LLP 1210.006 D1 native-ui decoupling off kernel+runner+taffy and convergence tests"]]
 
 [[piece]]
 path = "game/physics"

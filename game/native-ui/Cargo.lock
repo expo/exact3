@@ -898,8 +898,10 @@ name = "exact-game-ui"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-syntax",
  "exact-collection",
  "exact-collection-api",
+ "exact-color",
  "exact-game-core",
  "exact-game-drift",
  "exact-game-durable",
@@ -907,9 +909,11 @@ dependencies = [
  "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
- "exact-kernel",
+ "exact-layout",
+ "exact-layout-block",
+ "exact-layout-flex",
+ "exact-layout-grid",
  "exact-plan",
- "exact-runner",
  "exact-store-api",
  "exact-store-memory",
  "exact-store-sqlite",
@@ -920,6 +924,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
  "raw-window-handle",
+ "serde_json",
  "winit",
 ]
 
@@ -1043,6 +1048,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-layout"
+version = "0.1.0"
+dependencies = [
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-block"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+ "exact-text",
+]
+
+[[package]]
+name = "exact-layout-flex"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-block",
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-grid"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-unit"
+version = "0.1.0"
+
+[[package]]
 name = "exact-location"
 version = "0.1.0"
 dependencies = [
@@ -1095,6 +1137,7 @@ name = "exact-runner"
 version = "0.1.0"
 dependencies = [
  "exact-canvas",
+ "exact-engine-api",
  "exact-grants",
  "exact-js-value",
  "exact-kernel",
@@ -1156,6 +1199,19 @@ dependencies = [
 
 [[package]]
 name = "exact-svg-filter"
+version = "0.1.0"
+
+[[package]]
+name = "exact-text"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+ "exact-text-tables",
+]
+
+[[package]]
+name = "exact-text-tables"
 version = "0.1.0"
 
 [[package]]
@@ -1714,17 +1770,6 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "layout-protocol-grid-engine"
-version = "0.14.0"
-dependencies = [
- "arrayvec",
- "cssparser",
- "serde",
- "slotmap",
- "smallvec",
 ]
 
 [[package]]
@@ -3138,10 +3183,11 @@ dependencies = [
 [[package]]
 name = "taffy"
 version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "639627c87f43b9181c811f40a6296409e093a17bc761214cba3c15df74f86b99"
 dependencies = [
  "arrayvec",
  "cssparser",
- "layout-protocol-grid-engine",
  "serde",
  "slotmap",
  "smallvec",

@@ -8,6 +8,11 @@ license = "MIT"
 description = "Plant Life on exact3: Direct Metal 3D garden with live Exact Contract UI"
 publish = false
 
+[features]
+default = []
+# Dev-only macOS AppKit local preview overlay (rules/DEFERRED.md).
+dev-preview = ["exact-game-ui/dev-preview"]
+
 [dependencies]
 exact-game-audio = { path = "../../game/audio" }
 exact-game-cairn = { path = "../../game/fixtures/cairn" }
@@ -18,10 +23,6 @@ exact-game-math = { path = "../../game/math" }
 exact-game-native = { path = "../../game/native", default-features = false }
 exact-game-plant-life = { path = "../../game/fixtures/plant-life" }
 exact-game-ui = { path = "../../game/native-ui" }
-exact-kernel = { path = "../../kernel" }
-
-[patch.crates-io]
-taffy = { path = "../../vendor/taffy" }
 
 [profile.release]
 opt-level = 3

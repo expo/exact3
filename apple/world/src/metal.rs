@@ -1,223 +1,203 @@
-//! Frame-thread Metal renderer bound to a UIKit `CAMetalLayer` via
-//! `exact-gpu-metal` (`HostLayer` + `MetalDevice::for_host`, LLP 1187.000 A1).
+//! Direct Metal [`FrameHost`] over [`exact_gpu_metal::HostLayer`] and
+//! [`exact_gpu_metal::MetalFrameExecutor`] (LLP 1187.000 A1, LLP 1210.006 D2).
 //!
 //! Main constructs [`HostLayer`] on `WorldView`'s `CAMetalLayer` and resizes it
-//! on `layoutSubviews`. The dedicated world frame thread owns [`MetalHostRenderer`]
-//! (`!Send`), creates `MetalDevice::for_host`, attaches the layer, encodes a
-//! live `BGRA8Unorm` render pass driven by simulation state, and presents to the
-//! layer's drawable pool without touching the main thread.
+//! on `layoutSubviews`. The dedicated world frame thread creates [`MetalDevice`]
+//! (`!Send`), drives it through [`exact_game_mount::Mount`] + [`MetalFrameExecutor`],
+//! and never touches the UIKit main thread.
 
-use crate::WorldRenderer;
-use exact_game_core::Sim;
-use exact_gpu_device::{
-    Capabilities, ColorAttachment, ColorLoad, Command, Device, Frame, Handle, Kind, PassDesc,
-    PresentTarget, ReplyBody, SampleCount, Scalar, Size, Store, SubmissionId, SurfaceId, Texture,
-    TextureDesc, TextureUsage, TextureView,
+use crate::{
+    AppleEvent, AppleMount, AppleWindow, Closure, FrameHost, HostTime, Make, Output, Reading,
+    Refusal, ViewFacts, WallTime,
 };
-use exact_gpu_metal::{HostLayer, MetalDevice, MetalSurfaceConfig, WINDOW_FORMAT};
+use exact_gpu_device::{Capabilities, Format, SurfaceId};
+use exact_gpu_metal::{
+    HostLayer, MetalDevice, MetalFrameExecutor, MetalSurfaceConfig, WINDOW_FORMAT,
+};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const SURFACE: SurfaceId = SurfaceId(1);
 const MAX_EXTENT: u32 = 8_192;
 
-/// Frame-thread Metal executor bound to one `CAMetalLayer` (`!Send`).
-pub struct MetalHostRenderer {
-    device: MetalDevice,
+/// Frame-thread Metal host implementing [`exact_game_mount::FrameHost<MetalDevice>`].
+pub struct MetalFrameHost {
+    executor: MetalFrameExecutor,
+    epoch_wall_ns: u64,
     size: [u32; 2],
-    tex_gen: u32,
-    tex: Handle<Texture>,
-    view: Handle<TextureView>,
-    submission: u64,
-    visible: bool,
+    standalone_fallback: bool,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    frames_presented: Arc<AtomicU64>,
+    saved: Option<Vec<u8>>,
+    aside: Option<Vec<u8>>,
 }
 
-impl MetalHostRenderer {
-    /// Creates `MetalDevice::for_host` on the calling frame thread and attaches
-    /// `host_layer` at `pixels`.
-    pub fn attach(host_layer: &HostLayer, pixels: [u32; 2]) -> Result<Self, String> {
-        let clamped = clamp_pixels(pixels);
-        let mut device = MetalDevice::for_host(host_layer, Capabilities::default())?;
-        device.attach_host_layer(SURFACE, host_layer, clamped, true)?;
-        Self::finish_init(device, clamped)
+impl MetalFrameHost {
+    pub fn new(
+        host_layer: Option<HostLayer>,
+        standalone_fallback: bool,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        frames_presented: Arc<AtomicU64>,
+    ) -> Self {
+        let mut executor = MetalFrameExecutor::new(SURFACE, Capabilities::default());
+        if let Some(layer) = host_layer {
+            executor = executor.with_host_layer(layer);
+        }
+        let epoch_wall_ns = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| u64::try_from(d.as_nanos()).ok())
+            .unwrap_or(0);
+        Self {
+            executor,
+            epoch_wall_ns,
+            size: [1, 1],
+            standalone_fallback,
+            wake,
+            frames_presented,
+            saved: None,
+            aside: None,
+        }
     }
 
-    /// Attaches a standalone `CAMetalLayer` on the calling frame thread for
-    /// headless macOS / Simulator GPU verification without a UIKit window.
-    pub fn attach_standalone(pixels: [u32; 2]) -> Result<Self, String> {
-        let clamped = clamp_pixels(pixels);
-        let mut device = MetalDevice::new(Capabilities::default())?;
-        let layer = objc2_quartz_core::CAMetalLayer::new();
-        device.attach_metal_layer(
-            SURFACE,
-            layer,
-            MetalSurfaceConfig {
-                width: clamped[0],
-                height: clamped[1],
-                format: WINDOW_FORMAT,
-                allows_next_drawable_timeout: true,
-            },
-        )?;
-        Self::finish_init(device, clamped)
+    /// Last saved envelope written by `Mount`.
+    pub fn saved(&self) -> Option<&[u8]> {
+        self.saved.as_deref()
+    }
+}
+
+impl FrameHost<MetalDevice> for MetalFrameHost {
+    type Executor = MetalFrameExecutor;
+    type Window = AppleWindow;
+
+    fn executor(&mut self) -> &mut Self::Executor {
+        &mut self.executor
     }
 
-    fn finish_init(device: MetalDevice, clamped: [u32; 2]) -> Result<Self, String> {
-        let tex = Handle::new(0, 1);
-        let view = Handle::new(0, 1);
-        let mut renderer = Self {
-            device,
-            size: clamped,
-            tex_gen: 1,
-            tex,
-            view,
-            submission: 0,
-            visible: true,
-        };
-        renderer.allocate_target(clamped, None)?;
-        Ok(renderer)
+    fn format(&self) -> Format {
+        WINDOW_FORMAT
     }
 
-    fn next_submission(&mut self) -> SubmissionId {
-        self.submission += 1;
-        SubmissionId(self.submission)
+    fn monotonic(&self) -> HostTime {
+        HostTime(self.executor.now_ns())
     }
 
-    fn allocate_target(
+    fn wall(&self) -> WallTime {
+        WallTime(self.epoch_wall_ns.saturating_add(self.executor.now_ns()))
+    }
+
+    fn attach(
         &mut self,
-        size: [u32; 2],
-        old: Option<(Handle<Texture>, Handle<TextureView>)>,
-    ) -> Result<(), String> {
-        let mut commands = Vec::with_capacity(4);
-        if let Some((old_tex, old_view)) = old {
-            commands.push(Command::Destroy(
-                Kind::TextureView,
-                Handle::new(old_view.index, old_view.generation),
-            ));
-            commands.push(Command::Destroy(
-                Kind::Texture,
-                Handle::new(old_tex.index, old_tex.generation),
+        d: &mut MetalDevice,
+        window: &Self::Window,
+        pixels: [u32; 2],
+    ) -> Result<SurfaceId, Refusal> {
+        let clamped = clamp_pixels(pixels);
+        if let Some(ref layer) = window.host_layer {
+            d.attach_host_layer(SURFACE, layer, clamped, true)
+                .map_err(Refusal)?;
+        } else if self.standalone_fallback {
+            let layer = objc2_quartz_core::CAMetalLayer::new();
+            d.attach_metal_layer(
+                SURFACE,
+                layer,
+                MetalSurfaceConfig {
+                    width: clamped[0],
+                    height: clamped[1],
+                    format: WINDOW_FORMAT,
+                    allows_next_drawable_timeout: true,
+                },
+            )
+            .map_err(Refusal)?;
+        } else {
+            return Err(Refusal(
+                "missing Metal HostLayer; fix: pass HostLayer from main or enable standalone fallback"
+                    .into(),
             ));
         }
-        let desc = TextureDesc {
-            size: Size {
-                width: size[0],
-                height: size[1],
-            },
-            samples: SampleCount::One,
-            usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
-            format: WINDOW_FORMAT,
-            layers: 0,
-        };
-        commands.push(Command::CreateTexture(self.tex, desc));
-        commands.push(Command::CreateTextureView(self.view, self.tex));
-        let sub = self.next_submission();
-        self.device.submit(
-            sub,
-            &Frame {
-                commands,
-                bytes: Vec::new(),
-            },
-        );
-        self.drain_replies(sub)
+        self.size = clamped;
+        Ok(SURFACE)
     }
 
-    fn drain_replies(&mut self, sub: SubmissionId) -> Result<(), String> {
-        for reply in self.device.poll() {
-            if reply.submission != sub {
-                continue;
-            }
-            match reply.body {
-                ReplyBody::Refused(r) => return Err(r.reason),
-                ReplyBody::Fault { reason, .. } => return Err(reason),
-                _ => {}
-            }
+    fn resize(&mut self, d: &mut MetalDevice, pixels: [u32; 2]) -> Result<(), Refusal> {
+        let clamped = clamp_pixels(pixels);
+        if clamped != self.size {
+            d.resize_metal_layer(SURFACE, clamped[0], clamped[1])
+                .map_err(Refusal)?;
+            self.size = clamped;
         }
         Ok(())
     }
-}
 
-impl WorldRenderer for MetalHostRenderer {
-    fn resize(&mut self, pixels: [u32; 2], _scale: f32) {
-        let clamped = clamp_pixels(pixels);
-        if clamped == self.size {
-            return;
-        }
-        if self
-            .device
-            .resize_metal_layer(SURFACE, clamped[0], clamped[1])
-            .is_err()
-        {
-            return;
-        }
-        let old = (self.tex, self.view);
-        self.tex_gen = self.tex_gen.wrapping_add(1).max(1);
-        self.tex = Handle::new(self.tex_gen, 1);
-        self.view = Handle::new(self.tex_gen, 1);
-        self.size = clamped;
-        let _ = self.allocate_target(clamped, Some(old));
+    fn fits(&mut self, _d: &mut MetalDevice, pixels: [u32; 2]) -> bool {
+        clamp_pixels(pixels) == self.size
     }
 
-    fn set_visible(&mut self, visible: bool) {
-        self.visible = visible;
-        let _ = self.device.set_surface_visible(SURFACE, visible);
+    fn detach(&mut self, d: &mut MetalDevice) -> Result<Closure, Refusal> {
+        if d.is_lost() {
+            d.detach_surface(SURFACE);
+            return Ok(Closure::DeviceLost);
+        }
+        d.detach_surface(SURFACE);
+        Ok(Closure::Released)
     }
 
-    fn render(&mut self, sim: &Sim) -> bool {
-        if !self.visible {
-            return false;
+    fn close_lost(&mut self, device: &mut MetalDevice) {
+        device.detach_surface(SURFACE);
+    }
+
+    fn envelope(&mut self, bytes: &[u8], aside: Option<&Refusal>) -> Result<(), Refusal> {
+        if aside.is_some() {
+            self.aside = Some(bytes.to_vec());
+        } else {
+            self.saved = Some(bytes.to_vec());
         }
-        let phase = (sim.tick().0 % 240) as f32 / 240.0;
-        let clear = [
-            Scalar::new(0.08 + 0.06 * phase),
-            Scalar::new(0.14 + 0.08 * (1.0 - phase)),
-            Scalar::new(0.11 + 0.05 * phase),
-            Scalar::new(1.0_f32),
-        ];
-        let pass = PassDesc {
-            pass: 0,
-            colors: vec![ColorAttachment {
-                view: self.view,
-                resolve: None,
-                load: ColorLoad::Clear(clear),
-                store: Store::Store,
-            }],
-            depth: None,
-            reads: Vec::new(),
-        };
-        let frame = Frame {
-            commands: vec![
-                Command::BeginRenderPass(pass),
-                Command::EndRenderPass,
-                Command::Present {
-                    target: PresentTarget::Surface {
-                        surface: SURFACE,
-                        texture: self.tex,
-                    },
-                },
-            ],
-            bytes: Vec::new(),
-        };
-        let sub = self.next_submission();
-        self.device.submit(sub, &frame);
-        let mut ok = true;
-        for reply in self.device.poll() {
-            if reply.submission == sub
-                && matches!(
-                    reply.body,
-                    ReplyBody::Refused(_)
-                        | ReplyBody::Fault { .. }
-                        | ReplyBody::PresentSkipped { .. }
-                )
-            {
-                ok = false;
+        Ok(())
+    }
+
+    fn output(&mut self, value: Output) {
+        match value {
+            Output::RecordReady => (self.wake)(),
+            Output::Reading(Reading::Picture { .. }) => {
+                self.frames_presented.fetch_add(1, Ordering::Relaxed);
             }
+            _ => {}
         }
-        ok
     }
 }
 
-impl Drop for MetalHostRenderer {
-    fn drop(&mut self) {
-        self.device.detach_surface(SURFACE);
-    }
+/// Opens an [`AppleMount`] driven by [`MetalDevice`] + [`MetalFrameExecutor`] on its
+/// dedicated frame thread (LLP 1187.000 A1).
+pub fn open_metal_mount(
+    surface_name: impl Into<String>,
+    make: Make<AppleEvent>,
+    args: impl Into<String>,
+    facts: ViewFacts,
+    window: AppleWindow,
+    standalone_fallback: bool,
+    wake: Arc<dyn Fn() + Send + Sync>,
+) -> Result<AppleMount, String> {
+    let frames_presented = Arc::new(AtomicU64::new(0));
+    let frames_for_host = frames_presented.clone();
+    let layer_for_thread = window.host_layer.clone();
+    AppleMount::spawn_mount(
+        surface_name.into(),
+        make,
+        args.into(),
+        facts,
+        window,
+        frames_presented,
+        move || {
+            let device = match &layer_for_thread {
+                Some(layer) => MetalDevice::for_host(layer, Capabilities::default())?,
+                None => MetalDevice::new(Capabilities::default())?,
+            };
+            let host =
+                MetalFrameHost::new(layer_for_thread, standalone_fallback, wake, frames_for_host);
+            Ok((host, device))
+        },
+    )
 }
 
 fn clamp_pixels(pixels: [u32; 2]) -> [u32; 2] {

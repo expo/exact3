@@ -1,7 +1,7 @@
 //! Session GPU commands are owned data. Validation precedes execution on every backend.
 #![forbid(unsafe_code)]
 mod lifecycle;
-mod pacing;
+pub mod pacing;
 mod shader;
 mod types;
 mod validate;

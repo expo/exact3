@@ -17,7 +17,7 @@ async function run(args) {
   const p = Bun.spawn(args, { stdout: 'inherit', stderr: 'inherit', env: { ...process.env, CARGO_BUILD_JOBS: '4', CARGO_ENCODED_RUSTFLAGS: flags, ...(checked ? { CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: 'true', CARGO_TARGET_DIR: resolve('gpu/target/web-check') } : {}) } });
   assert.equal(await p.exited, 0, args.join(' '));
 }
-await run(['cargo', 'build', '--manifest-path', 'gpu/Cargo.toml', '-p', 'exact-gpu-web', '--target', 'wasm32-unknown-unknown', '--release', '--locked']);
+await run(['cargo', 'build', '--manifest-path', 'gpu/Cargo.toml', '-p', 'exact-gpu-web', '--features', 'wgpu-oracle', '--target', 'wasm32-unknown-unknown', '--release', '--locked']);
 await run(['wasm-bindgen', `gpu/target/${checked ? 'web-check/' : ''}wasm32-unknown-unknown/release/exact_gpu_web.wasm`, '--target', 'web', '--out-dir', dist, '--no-typescript']);
 if (!checked) {
   await mkdir(`${dist}/shared`, { recursive: true });

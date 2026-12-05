@@ -37,11 +37,7 @@ fn load_contract_source(watch_path: Option<&Path>) -> String {
     EMBEDDED_CONTRACT.to_string()
 }
 
-#[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
-    use exact_game_plant_life::contract_hud::{hud_json_from_sim, ContractWindowed, SAY};
-    use exact_game_ui::AppKitContractOverlay;
-
     let args: Vec<String> = std::env::args().collect();
     let watch_path = resolve_contract_path(&args);
     let source = load_contract_source(watch_path.as_deref());
@@ -102,77 +98,83 @@ fn main() -> std::process::ExitCode {
         };
     }
 
-    if args.len() >= 3 && args[1] == "--audit-hud-png" {
-        let mut sim = match exact_game_core::Sim::new::<ContractWindowed>(
-            exact_game_plant_life::Args::default(),
-            exact_game_plant_life::SEED,
-            exact_game_plant_life::IDENTITY,
-        ) {
-            Ok(s) => s,
-            Err(err) => {
-                eprintln!("sim boot failed: {err:?}");
-                return std::process::ExitCode::FAILURE;
-            }
-        };
-        sim.step(1);
-        let json = hud_json_from_sim(&sim, "Planted Carrot — click Shop to buy more seeds");
-        let overlay = match AppKitContractOverlay::new("world", SAY, &source) {
-            Ok(o) => o,
-            Err(err) => {
-                eprintln!("failed to boot Contract UI: {err}");
-                return std::process::ExitCode::FAILURE;
-            }
-        };
-        let states = [
-            ("hud-default", None),
-            ("hud-shop", Some("tab-shop")),
-            ("hud-bag", Some("tab-bag")),
-            ("hud-market", Some("tab-market")),
-            ("hud-garden", Some("tab-garden")),
-        ];
-        match overlay.audit_hud_pngs(
-            &json,
-            [1200.0, 760.0],
-            [0.36, 0.56, 0.34, 1.0],
-            &states,
-            Path::new(&args[2]),
-        ) {
-            Ok(reports) => {
-                if reports.iter().any(|r| r.truncated_labels > 0) {
+    #[cfg(all(target_os = "macos", feature = "dev-preview"))]
+    {
+        use exact_game_plant_life::contract_hud::{hud_json_from_sim, ContractWindowed, SAY};
+        use exact_game_ui::AppKitContractOverlay;
+
+        if args.len() >= 3 && args[1] == "--audit-hud-png" {
+            let mut sim = match exact_game_core::Sim::new::<ContractWindowed>(
+                exact_game_plant_life::Args::default(),
+                exact_game_plant_life::SEED,
+                exact_game_plant_life::IDENTITY,
+            ) {
+                Ok(s) => s,
+                Err(err) => {
+                    eprintln!("sim boot failed: {err:?}");
                     return std::process::ExitCode::FAILURE;
                 }
-                return std::process::ExitCode::SUCCESS;
+            };
+            sim.step(1);
+            let json = hud_json_from_sim(&sim, "Planted Carrot — click Shop to buy more seeds");
+            let overlay = match AppKitContractOverlay::new("world", SAY, &source) {
+                Ok(o) => o,
+                Err(err) => {
+                    eprintln!("failed to boot Contract UI: {err}");
+                    return std::process::ExitCode::FAILURE;
+                }
+            };
+            let states = [
+                ("hud-default", None),
+                ("hud-shop", Some("tab-shop")),
+                ("hud-bag", Some("tab-bag")),
+                ("hud-market", Some("tab-market")),
+                ("hud-garden", Some("tab-garden")),
+            ];
+            match overlay.audit_hud_pngs(
+                &json,
+                [1200.0, 760.0],
+                [0.36, 0.56, 0.34, 1.0],
+                &states,
+                Path::new(&args[2]),
+            ) {
+                Ok(reports) => {
+                    if reports.iter().any(|r| r.truncated_labels > 0) {
+                        return std::process::ExitCode::FAILURE;
+                    }
+                    return std::process::ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    eprintln!("audit failed: {err}");
+                    return std::process::ExitCode::FAILURE;
+                }
             }
+        }
+
+        let mut overlay = match AppKitContractOverlay::new("world", SAY, &source) {
+            Ok(o) => o,
             Err(err) => {
-                eprintln!("audit failed: {err}");
+                eprintln!("failed to boot Plant Life Contract UI: {err}");
                 return std::process::ExitCode::FAILURE;
             }
+        };
+        if let Some(path) = watch_path {
+            overlay = overlay.with_hot_reload(path);
         }
+        return match exact_game_plant_life::contract_hud::contract_window() {
+            Ok(options) => exact_game_native::metal::run_with_overlay(options, Box::new(overlay)),
+            Err(refused) => {
+                eprintln!("{refused}");
+                std::process::ExitCode::FAILURE
+            }
+        };
     }
 
-    let mut overlay = match AppKitContractOverlay::new("world", SAY, &source) {
-        Ok(o) => o,
-        Err(err) => {
-            eprintln!("failed to boot Plant Life Contract UI: {err}");
-            return std::process::ExitCode::FAILURE;
-        }
-    };
-    if let Some(path) = watch_path {
-        overlay = overlay.with_hot_reload(path);
+    #[cfg(not(all(target_os = "macos", feature = "dev-preview")))]
+    {
+        eprintln!("plant-life-contract desktop preview requires macOS with `--features dev-preview` (use --check-hud, --demo-reel, --save-moment, or --load-moment headlessly)");
+        std::process::ExitCode::FAILURE
     }
-    match exact_game_plant_life::contract_hud::contract_window() {
-        Ok(options) => exact_game_native::metal::run_with_overlay(options, Box::new(overlay)),
-        Err(refused) => {
-            eprintln!("{refused}");
-            std::process::ExitCode::FAILURE
-        }
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn main() -> std::process::ExitCode {
-    eprintln!("plant-life-contract currently launches the macOS Direct Metal + AppKit overlay");
-    std::process::ExitCode::FAILURE
 }
 
 #[cfg(test)]
@@ -181,8 +183,7 @@ mod tests {
     use exact_game_core::{data, Inbound, InputEvent, InputKind, Player, Sim};
     use exact_game_plant_life::contract_hud::{hud_json_from_sim, ContractWindowed, SAY};
     use exact_game_plant_life::{Args, IDENTITY, SEED};
-    use exact_game_ui::{ContractSession, PaintKind, PaintNode};
-    use exact_kernel::MonospaceMeasurer;
+    use exact_game_ui::{ContractSession, MonospaceMeasurer, PaintKind, PaintNode};
 
     fn find_by_test_id<'a>(nodes: &'a [PaintNode], id: &str) -> &'a PaintNode {
         nodes

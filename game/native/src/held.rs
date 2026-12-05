@@ -194,9 +194,19 @@ impl Display for () {
 /// the script, drawing at each `draw` and at phase 1 after the last tick. The
 /// picture is drawn on the GPU when a screenshot or a report asks for it. A world
 /// that stays paused is refused with how to resume it.
-#[cfg(feature = "wgpu")]
 pub fn run<G: Game>(options: &Options<G>, command: &Command) -> Result<(World, Drawn), String> {
-    run_with::<crate::Wgpu, G>(options, command)
+    #[cfg(feature = "wgpu")]
+    {
+        run_with::<crate::Wgpu, G>(options, command)
+    }
+    #[cfg(all(not(feature = "wgpu"), target_os = "macos"))]
+    {
+        run_with::<crate::metal::Metal, G>(options, command)
+    }
+    #[cfg(all(not(feature = "wgpu"), target_os = "linux"))]
+    {
+        run_with::<crate::vulkan::Vulkan, G>(options, command)
+    }
 }
 
 /// Runs as `run` does, drawing offscreen on executor `E`.
@@ -211,14 +221,24 @@ pub fn run_with<E: crate::Executor, G: Game>(
 /// The script supplies input. A close ends a pending draw. Otherwise the held
 /// ticks wait up to ten seconds by `time` for the window to show the frame,
 /// retrying when a replacement surface arrives. Its picture is of a frame shown.
-#[cfg(feature = "wgpu")]
 pub fn run_on<G: Game>(
     options: &Options<G>,
     command: &Command,
     window: Option<(Box<dyn Display>, &Receiver<Event>)>,
     time: &mut dyn Time,
 ) -> Result<(World, Drawn), String> {
-    run_on_with::<crate::Wgpu, G>(options, command, window, time)
+    #[cfg(feature = "wgpu")]
+    {
+        run_on_with::<crate::Wgpu, G>(options, command, window, time)
+    }
+    #[cfg(all(not(feature = "wgpu"), target_os = "macos"))]
+    {
+        run_on_with::<crate::metal::Metal, G>(options, command, window, time)
+    }
+    #[cfg(all(not(feature = "wgpu"), target_os = "linux"))]
+    {
+        run_on_with::<crate::vulkan::Vulkan, G>(options, command, window, time)
+    }
 }
 
 /// Runs as `run_on` does, drawing offscreen on executor `E` where no window is given.

@@ -21,6 +21,8 @@ macro_rules! lap {
 mod cache;
 mod convert;
 mod encode;
+mod executor;
+pub use executor::{VulkanFrameExecutor, VulkanUpdateBinding};
 mod ffi;
 pub use cache::{PIPELINE_CACHE_LIMIT, PipelineCacheReport, read_saved_pipeline_cache};
 pub use ffi::VulkanAdapter;

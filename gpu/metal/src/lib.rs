@@ -3,6 +3,8 @@
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 mod archive;
+mod executor;
+pub use executor::{MetalFrameExecutor, MetalUpdateBinding};
 mod feedback;
 mod ffi;
 mod host;
