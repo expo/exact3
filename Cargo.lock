@@ -770,12 +770,15 @@ name = "exact-android-session"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-engine-worker",
  "exact-location",
  "exact-plan",
  "exact-scene",
+ "exact-text",
  "getrandom 0.3.4",
  "jni",
 ]

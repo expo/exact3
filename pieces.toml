@@ -585,6 +585,7 @@ check = "cargo test -p exact-android-session"
 seeded = "cargo test -p exact-android-session seeded_"
 interface = "android/session/src/lib.rs"
 ceiling = 900
+grow = [[150, "LLP 1210.000 D4 cut android/session onto engine/core with exact-text UAX #14/#9 shaping"]]
 
 [[piece]]
 path = "android/tool"

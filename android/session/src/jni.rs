@@ -1,5 +1,6 @@
 //! Support for the entry points instantiated by a product's shared library.
 use crate::handles::{Kind, Shell};
+pub use crate::Links;
 use crate::{app_create, App, BorrowedRange, Drain, Session};
 pub use ::jni::errors::{Result, ThrowRuntimeExAndDefault};
 pub use ::jni::objects::{JByteArray, JClass, JIntArray, JObject, JString};
@@ -7,7 +8,6 @@ use ::jni::objects::{JByteBuffer, JValue};
 use ::jni::strings::JNIString;
 pub use ::jni::sys::{jboolean, jint, jlong, jobject};
 pub use ::jni::{jni_sig, jni_str, Env, EnvUnowned};
-pub use exact_engine_interim::Links;
 pub use exact_scene::Array;
 use std::io::Write;
 use std::sync::Arc;
@@ -157,7 +157,7 @@ fn read_only(env: &mut Env<'_>, direct: &JByteBuffer<'_>) -> Result<jobject> {
 }
 
 /// Export the Android JNI entry points from a product's cdylib.
-/// Pass the product's build-selected `exact_engine_interim::Links` value.
+/// Pass the product's build-selected `exact_android_session::Links` value.
 #[macro_export]
 macro_rules! android_jni {
     ($links:expr) => {

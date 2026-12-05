@@ -1,7 +1,7 @@
-use crate::boot::{Boot, Measured};
-use crate::{App, RevisionView};
+use crate::boot::{Boot, Measured, ANDROID_BODY_FONT};
+use crate::{App, Links, RevisionView};
+use exact_core_engine::Capability;
 use exact_engine_api::{Acknowledgement, Event, Verdict, Viewport};
-use exact_engine_interim::Links;
 use exact_engine_worker::{Notification, Published, Sequence, Worker};
 use exact_scene::{Header, Revision, Snapshot};
 use std::sync::{Arc, Mutex};
@@ -105,10 +105,15 @@ pub fn session_create(
     _palette: [u32; 24],
     wake: impl Fn() + Send + Sync + 'static,
 ) -> Result<Session, String> {
+    let font = if font_scale.is_finite() && font_scale > 0. {
+        ((ANDROID_BODY_FONT * font_scale) * 64.).round() / 64.
+    } else {
+        f32::NAN
+    };
     let viewport = Viewport {
         width: width / density,
         height: height / density,
-        font: exact_engine_interim::DEFAULT_VIEWPORT.font * font_scale,
+        font,
     };
     if ![density, viewport.width, viewport.height, viewport.font]
         .into_iter()
@@ -137,7 +142,7 @@ pub fn session_drain(session: &mut Session) -> Result<Drain, String> {
 }
 
 impl State {
-    fn receive(&mut self, published: Published<exact_engine_interim::Capability>) -> Drain {
+    fn receive(&mut self, published: Published<Capability>) -> Drain {
         let revision = if !published.work.is_empty() || !published.cancelled.is_empty() {
             Err("this Android session cannot deliver capability replies".into())
         } else {

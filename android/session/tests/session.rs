@@ -1,6 +1,5 @@
 use exact_android_session::*;
 use exact_engine_api::Verdict;
-use exact_engine_interim::Links;
 use exact_engine_worker::{Notification, Sequence};
 use exact_scene::{flag, Array, Node, Text};
 use std::path::Path;
@@ -256,10 +255,8 @@ fn swapping_tickets_leaves_both_loans_readable() {
     counter.wakes.recv_timeout(DEADLINE).unwrap();
     let h = present(&mut hello.session);
     let c = present(&mut counter.session);
-    assert_eq!(
-        (h.header.revision, h.header.generation),
-        (c.header.revision, c.header.generation)
-    );
+    assert_eq!(h.header.revision, c.header.revision);
+    assert_ne!(h.header.generation, c.header.generation);
     for (session, ticket, own, text) in [
         (&mut hello.session, c.ticket, h, "Hello world"),
         (&mut counter.session, h.ticket, c, "hi: 0 (0)"),

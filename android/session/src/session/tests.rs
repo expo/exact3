@@ -92,9 +92,7 @@ fn text(s: &Session, needle: &str) -> bool {
         .any(|row| state.snapshot.row::<Text>(row.node).unwrap().1 == needle)
 }
 
-fn wrong_base(
-    receive: impl FnOnce(&mut State, Published<exact_engine_interim::Capability>) -> Drain,
-) {
+fn wrong_base(receive: impl FnOnce(&mut State, Published<Capability>) -> Drain) {
     let (mut s, wakes) = counter(8);
     let first = present(&mut s);
     let node = node(&s);
@@ -406,10 +404,7 @@ component App
         .expect("boot selected a router the product omitted");
     assert!(refusal.contains("router"), "{refusal}");
 
-    let links = Links {
-        router: Some(exact_engine_interim::checked_router),
-        ..Links::CORE
-    };
+    let links = Links::ROUTED;
     let (wake, wakes) = channel();
     let mut s = session_create(&app, links, 17, 390., 720., 1., 1., [0; 24], move || {
         let _ = wake.send(());

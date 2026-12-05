@@ -102,6 +102,8 @@ impl Sizes {
 }
 
 #[cfg(test)]
+mod applier_tests;
+#[cfg(test)]
 mod modules_tests;
 #[cfg(test)]
 mod sdk_tests;

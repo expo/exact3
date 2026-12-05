@@ -3,6 +3,7 @@
 
 use exact_plan::Plan;
 mod boot;
+pub use boot::{measure_android_text, AndroidStyledPlatform, Links, Measured};
 pub mod modules;
 #[cfg(test)]
 mod modules_tests;
@@ -19,7 +20,6 @@ pub mod jni;
 /// Application state shared by its handles.
 pub struct App {
     plan: Plan,
-    bytes: Box<[u8]>,
     files_dir: PathBuf,
     cache_dir: PathBuf,
 }
@@ -48,7 +48,6 @@ pub fn app_create(
         Plan::decode(bytes).map_err(|error| format!("load the app's baked plan: {error}"))?;
     Ok(Arc::new(App {
         plan,
-        bytes: bytes.into(),
         files_dir,
         cache_dir,
     }))
