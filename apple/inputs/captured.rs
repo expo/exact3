@@ -5,27 +5,18 @@ use exact_apple_session::links::Registry;
 use exact_apple_session::SessionLoader;
 #[cfg(not(exact_apple_canvas))]
 use exact_apple_session::{Measure, PlatformMeasure, PlatformStyledMeasure, StyledMeasure};
+use exact_core_engine::CoreEngine;
 use exact_engine_api::*;
-#[cfg(not(exact_apple_canvas))]
-use exact_engine_interim::SelectedLinks;
-use exact_engine_interim::{Answering, Calling};
 use exact_loader::Exchange;
 use exact_scene::Target;
 use serde_json::json;
 use std::{ffi::c_void, ptr, slice};
 
-#[cfg(not(exact_app_calls))]
-pub type SelectedSource<const CLOCK: bool, const SHOWN: bool> =
-    exact_engine_interim::CapturedInputs<CLOCK, SHOWN>;
-#[cfg(exact_app_calls)]
-pub type SelectedSource<const CLOCK: bool, const SHOWN: bool> =
-    exact_engine_interim::CapturedAppSources<CLOCK, SHOWN>;
-pub type Selected<const CLOCK: bool, const SHOWN: bool> = Calling<SelectedSource<CLOCK, SHOWN>>;
+pub type Selected<const CLOCK: bool, const SHOWN: bool> = CoreEngine;
 pub type Now = unsafe extern "C" fn() -> f64;
 
-type Source = SelectedSource<{ !cfg!(feature = "shown-archive") }, true>;
 #[cfg(not(exact_apple_canvas))]
-pub type ArchiveRegistry = Registry<Source>;
+pub type ArchiveRegistry = Registry;
 #[cfg(exact_apple_canvas)]
 pub type ArchiveRegistry = exact_apple_session::links::FixedRegistry;
 
@@ -64,7 +55,7 @@ pub unsafe extern "C" fn exact_links_list_seek(raw: *mut c_void) {
 }
 
 #[cfg(not(exact_apple_canvas))]
-fn create<S: Answering>(engine: Result<Calling<S>, String>, open: bool) -> *mut c_void {
+fn create(engine: Result<CoreEngine, String>, open: bool) -> *mut c_void {
     let session = engine
         .and_then(|engine| Session::prepare(engine, open))
         .unwrap_or_else(Session::failed);
@@ -72,12 +63,12 @@ fn create<S: Answering>(engine: Result<Calling<S>, String>, open: bool) -> *mut 
 }
 
 #[cfg(not(exact_apple_canvas))]
-unsafe fn engine_from_plan<S: Answering, E>(
+unsafe fn engine_from_plan<E>(
     (bytes, len): (*const u8, usize),
     links: *mut c_void,
-    construct: impl FnOnce(&[u8], SelectedLinks<S>) -> Result<E, String>,
+    construct: impl FnOnce(&[u8], Registry) -> Result<E, String>,
 ) -> Result<E, String> {
-    let links = Registry::<S>::take(links).selected();
+    let links = Registry::take(links);
     if bytes.is_null() || len == 0 {
         Err("empty plan; embed a compiled plan".into())
     } else {
@@ -88,21 +79,21 @@ unsafe fn engine_from_plan<S: Answering, E>(
 /// # Safety
 /// Plan bytes and callback are live. Links transfers exactly once.
 #[cfg(not(exact_apple_canvas))]
-pub unsafe fn unstyled_engine<S: Answering, const SCROLL: bool>(
+pub unsafe fn unstyled_engine<const SCROLL: bool>(
     plan: (*const u8, usize),
     id: u64,
     viewport: Viewport,
     measure: Option<Measure>,
     links: *mut c_void,
-) -> Result<Calling<S>, String> {
+) -> Result<CoreEngine, String> {
     engine_from_plan(plan, links, |bytes, links| {
         let measure = measure.ok_or("missing text measurer; supply the platform callback")?;
-        Calling::from_plan_selected::<SCROLL>(
+        CoreEngine::from_plan_selected_plain(
             bytes,
             id,
             Box::new(PlatformMeasure(measure)),
             viewport,
-            links,
+            links.core_links(),
         )
     })
 }
@@ -110,20 +101,20 @@ pub unsafe fn unstyled_engine<S: Answering, const SCROLL: bool>(
 /// # Safety
 /// Plan bytes and callback are live. Links transfers exactly once.
 #[cfg(not(exact_apple_canvas))]
-pub unsafe fn styled_engine<S: Answering, const SCROLL: bool>(
+pub unsafe fn styled_engine<const SCROLL: bool>(
     plan: (*const u8, usize),
     id: u64,
     viewport: Viewport,
     measure: StyledMeasure,
     links: *mut c_void,
-) -> Result<Calling<S>, String> {
+) -> Result<CoreEngine, String> {
     engine_from_plan(plan, links, |bytes, links| {
-        Calling::from_styled_plan_selected::<SCROLL>(
+        CoreEngine::from_styled_plan_selected(
             bytes,
             id,
             Box::new(PlatformStyledMeasure(measure)),
             viewport,
-            links,
+            links.core_links(),
         )
     })
 }
@@ -189,18 +180,18 @@ pub fn deadline<E: Deadlines>(
     Box::into_raw(Box::new(arm))
 }
 
-pub fn run_captured<S: Answering>(
-    session: &mut Session<Calling<S>>,
-    run: impl FnOnce(&mut SessionLoader<Calling<S>>) -> Verdict,
+pub fn run_captured<E: Engine>(
+    session: &mut Session<E>,
+    run: impl FnOnce(&mut SessionLoader<E>) -> Verdict,
 ) -> Result<(Verdict, bool), String> {
     let settle = session.settler();
     Ok(run_recorded(session.engine()?, settle, run))
 }
 
-pub fn run_recorded<S: Answering>(
-    loaded: &mut SessionLoader<Calling<S>>,
-    settle: impl FnOnce(&mut SessionLoader<Calling<S>>),
-    run: impl FnOnce(&mut SessionLoader<Calling<S>>) -> Verdict,
+pub fn run_recorded<E: Engine>(
+    loaded: &mut SessionLoader<E>,
+    settle: impl FnOnce(&mut SessionLoader<E>),
+    run: impl FnOnce(&mut SessionLoader<E>) -> Verdict,
 ) -> (Verdict, bool) {
     let before = loaded.engine.next_turn_index();
     let verdict = run(loaded);
@@ -212,10 +203,7 @@ pub fn run_recorded<S: Answering>(
 }
 
 /// Handle one queued clock or shown input at a time, leaving settlement to the session.
-pub fn drain<S: Answering>(
-    session: &mut Session<Calling<S>>,
-    ran: &mut bool,
-) -> Result<(), String> {
+pub fn drain<E: Engine>(session: &mut Session<E>, ran: &mut bool) -> Result<(), String> {
     loop {
         let (verdict, recorded) = run_captured(session, Engine::run)?;
         *ran |= recorded;
@@ -231,15 +219,12 @@ pub fn drain<S: Answering>(
     }
 }
 
-pub fn run_wake<S: Answering>(
-    session: &mut Session<Calling<S>>,
+pub fn run_wake<E: Engine + Deadlines>(
+    session: &mut Session<E>,
     arm: ArmedDeadline,
     now: f64,
     ran: &mut bool,
-) -> bool
-where
-    Calling<S>: Deadlines,
-{
+) -> bool {
     let result = (|| {
         let verdict = session.engine()?.engine.post_deadline(arm, now);
         let verdict = if verdict == Verdict::Queued {
@@ -304,14 +289,8 @@ pub unsafe extern "C" fn exact_shown_identity_same(
 }
 
 #[cfg(exact_native)]
-pub fn live_alert_target<S: Answering>(engine: &Calling<S>, target: Target) -> bool {
-    engine
-        .image_read(|kernel, _, _| {
-            kernel
-                .node(target.node)
-                .is_some_and(|node| node.key.generation == target.generation)
-        })
-        .unwrap_or(false)
+pub fn live_alert_target(engine: &CoreEngine, target: Target) -> bool {
+    engine.node_live(target.node, target.generation)
 }
 
 #[cfg(not(exact_apple_canvas))]
@@ -333,8 +312,8 @@ macro_rules! constructors {
                 measure: $measure,
                 links: *mut c_void,
             ) -> *mut c_void {
-                let open = (*links.cast::<Registry<Source>>()).open_at_creation;
-                create($factory::<Source, $scroll>(
+                let open = links.is_null() || (*links.cast::<Registry>()).open_at_creation;
+                create($factory::<$scroll>(
                     (bytes, len), id, Viewport { width, height, font }, measure, links,
                 )$(.and_then($select))?, open)
             }
@@ -508,8 +487,7 @@ macro_rules! host {
     ($module:ident, $prefix:literal, $clock:literal, $shown:literal; $($extra:ident $(($flag:literal))?),*) => {
         pub mod $module {
             use super::*;
-            pub type Source = SelectedSource<$clock, $shown>;
-            pub type E = Calling<Source>;
+            pub type E = CoreEngine;
             exact_apple_session::core_entries!($prefix, E);
             host_entries!($prefix, E);
             exact_apple_session::drive_entries!($prefix, E);
@@ -616,7 +594,7 @@ pub fn deliver_dialog_commands(
 }
 
 #[cfg(exact_native)]
-pub fn select_dialog_carrier<S: Answering>(mut engine: Calling<S>) -> Result<Calling<S>, String> {
+pub fn select_dialog_carrier(mut engine: CoreEngine) -> Result<CoreEngine, String> {
     engine.select_dialog_commands()?;
     Ok(engine)
 }
@@ -641,12 +619,16 @@ pub(crate) mod dialogs {
                 measure: $measure,
                 links: *mut c_void,
             ) -> *mut c_void {
-                let open = (*links.cast::<ArchiveRegistry>()).open_at_creation;
+                let open = links.is_null() || (*links.cast::<ArchiveRegistry>()).open_at_creation;
                 create(
-                    $factory::<SelectedSource<{ !cfg!(feature = "shown-archive") }, true>, $scroll>(
+                    $factory::<$scroll>(
                         (bytes, len),
                         id,
-                        Viewport { width, height, font },
+                        Viewport {
+                            width,
+                            height,
+                            font,
+                        },
                         measure,
                         links,
                     )
@@ -719,9 +701,7 @@ pub(crate) mod dialogs {
     }
 }
 
-pub fn select_back_guard_carrier<S: Answering>(
-    mut engine: Calling<S>,
-) -> Result<Calling<S>, String> {
+pub fn select_back_guard_carrier(mut engine: CoreEngine) -> Result<CoreEngine, String> {
     engine.select_back_guards()?;
     Ok(engine)
 }
@@ -729,7 +709,6 @@ pub fn select_back_guard_carrier<S: Answering>(
 #[cfg(not(exact_apple_canvas))]
 mod back_guards {
     use super::*;
-    type Source = SelectedSource<{ !cfg!(feature = "shown-archive") }, true>;
 
     constructors!("exact_clock_shown_",
         plain: "create_back_guards", unstyled_engine, Option<Measure>, false, select_back_guard_carrier;

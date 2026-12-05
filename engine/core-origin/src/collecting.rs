@@ -24,8 +24,8 @@ use exact_plan::collection::{
     Admission, CollectionPlan, Declaration, Operation, WriteSite, SERVED,
 };
 use exact_plan::{
-    ActionsId, ActionsRow, Code, EventKind, Opcode, Plan, SlotsId, SlotsRow, TypeKind, TypesId,
-    TypesRow, Value, WritesRange, WritesRow,
+    ActionsId, ActionsRow, Code, EventKind, Plan, SlotsId, SlotsRow, TypeKind, TypesId, TypesRow,
+    Value, WritesRange, WritesRow,
 };
 use exact_style_api::metrics::Column as StyleColumn;
 use std::collections::{BTreeMap, VecDeque};
@@ -260,25 +260,32 @@ fn wire_window(plan: &mut Plan, declaration: &Declaration) -> Result<(SlotsId, A
         late: false,
         persist: false,
     });
+    let mut subj_asm = exact_plan::asm::Asm::new();
+    subj_asm.load_slot(slot);
+    let subj_bytes = subj_asm.finish();
     let code = plan.code.to_mut();
     let subj_offset = code.len() as u32;
-    code.push(Opcode::LoadSlot as u8);
-    code.extend(slot.0.to_le_bytes());
-    code.push(Opcode::Return as u8);
+    code.extend_from_slice(&subj_bytes);
     plan.regions[region].subject = Code {
         offset: subj_offset,
-        len: 6,
+        len: subj_bytes.len() as u32,
     };
+    let mut act_asm = exact_plan::asm::Asm::new();
+    act_asm.load_param(0).store_slot(slot);
+    let act_bytes = act_asm.finish();
     let act_offset = code.len() as u32;
-    code.push(Opcode::LoadParam as u8);
-    code.extend(0u32.to_le_bytes());
-    code.push(Opcode::StoreSlot as u8);
-    code.extend(slot.0.to_le_bytes());
-    code.push(Opcode::Return as u8);
+    code.extend_from_slice(&act_bytes);
     let act_code = Code {
         offset: act_offset,
-        len: 11,
+        len: act_bytes.len() as u32,
     };
+    let param_name = exact_plan::StrId(plan.strings.len() as u32);
+    plan.strings.push("rows".to_string());
+    let param_start = plan.params.len() as u32;
+    plan.params.push(exact_plan::ParamsRow {
+        name: param_name,
+        ty: list_ty,
+    });
     let write_start = plan.writes.len() as u32;
     plan.writes.push(WritesRow { slot });
     let act_name = exact_plan::StrId(plan.strings.len() as u32);
@@ -287,7 +294,10 @@ fn wire_window(plan: &mut Plan, declaration: &Declaration) -> Result<(SlotsId, A
     let action_id = ActionsId(plan.actions.len() as u32);
     plan.actions.push(ActionsRow {
         name: act_name,
-        params: exact_plan::ParamsRange::default(),
+        params: exact_plan::ParamsRange {
+            start: param_start,
+            len: 1,
+        },
         writes: WritesRange {
             start: write_start,
             len: 1,

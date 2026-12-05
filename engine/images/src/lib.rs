@@ -190,6 +190,7 @@ impl ImageScene {
         if let Some(ref rev) = revision {
             self.producer.in_flight = true;
             self.last_revision = rev.header.revision;
+            engine.mark_companion_published();
         }
         self.access = access;
         Ok(revision)
@@ -445,11 +446,18 @@ impl ImageScene {
     where
         CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
     {
+        let current = engine.shown_identity();
+        if current.construction.session != identity.construction.session {
+            return Verdict::WrongSession;
+        }
+        if current != identity {
+            return Verdict::StaleGeneration;
+        }
         let held = scene::Target::new(target.revision, target.node, target.generation);
         if self.producer.snapshot().resolve(&held).is_err() {
             return Verdict::Dropped;
         }
-        let posted = engine.post_shown(identity, target.revision, target.generation, event);
+        let posted = engine.post(event);
         if posted == Verdict::Queued {
             engine.run()
         } else {

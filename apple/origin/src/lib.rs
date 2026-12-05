@@ -13,18 +13,17 @@ use directory::Directory;
 
 use exact_apple_session::links::Registry;
 use exact_collection_door::{CollectionReply, CollectionWork, Collections};
-use exact_engine_api::{StyledPlatform, Verdict, Viewport};
-use exact_engine_interim::SelectedLinks;
-use exact_engine_origin::{
-    descriptor, Collecting, CollectionCapability, CollectionLinks, Origin, OriginSource,
+use exact_core_origin::{
+    descriptor, Collecting, CollectionCapability, CollectionLinks, Draws, Origin,
+    SelectedCollection,
 };
+use exact_engine_api::{StyledPlatform, Verdict, Viewport};
 use exact_origin_start::{Collection, Launched, StartRefused, Starting, Why};
 use exact_plan::collection::{Admission, CollectionPlan};
-use exact_runner::runner::Draws;
 use exact_store_file_host::{collection_partition, NativeDirectory};
 use std::{ffi::c_void, path::PathBuf, time::Duration};
 
-type OriginRegistry = Registry<OriginSource>;
+type OriginRegistry = Registry;
 
 extern "C" {
     fn exact_apple_origin_product_links() -> *mut c_void;
@@ -147,12 +146,20 @@ fn start_with_registry(
     probe.begin();
     let plan = CollectionPlan::decode_flat(&envelope, Admission::Open)
         .map_err(|error| StartRefused::envelope(&path, error))?;
-    let links = registry().selected();
-    links.check(&plan).map_err(|reason| StartRefused {
-        name: plan.declaration().name.clone(),
-        path: path.clone(),
-        why: Why::Engine(reason),
-    })?;
+    let links = registry();
+    if !links.lists
+        && plan
+            .plan()
+            .nodes
+            .iter()
+            .any(|n| n.node_type == exact_scene::NodeType::List as u8)
+    {
+        return Err(StartRefused {
+            name: plan.declaration().name.clone(),
+            path: path.clone(),
+            why: Why::Engine("plan requires lists".into()),
+        });
+    }
     let partition = collection_partition(&plan.plan().app_id, &plan.declaration().name);
     exact_origin_start::start(
         CollectionLinks::FLAT,
@@ -167,19 +174,16 @@ fn start_with_registry(
         descriptor,
         silent,
         wake,
-        move |launched, selection| {
-            open_styled(selection, session, platform, viewport, links, launched)
-        },
+        move |launched, selection| open_styled(selection, session, platform, viewport, launched),
     )
 }
 
 #[inline(never)]
 fn open_styled(
-    selection: exact_engine_origin::SelectedCollection,
+    selection: SelectedCollection,
     session: u64,
     platform: Box<dyn StyledPlatform>,
     viewport: Viewport,
-    links: SelectedLinks<OriginSource>,
     launched: Launched,
 ) -> Result<OriginEngine, String> {
     let origin = Origin {
@@ -194,7 +198,7 @@ fn open_styled(
             key
         })),
     };
-    Collecting::from_styled_selection::<true>(selection, session, platform, viewport, links, origin)
+    Collecting::from_styled_selection::<true>(selection, session, platform, viewport, origin)
         .map(OriginEngine)
 }
 

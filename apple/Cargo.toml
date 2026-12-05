@@ -11,10 +11,16 @@ crate-type = ["staticlib", "rlib"]
 
 [features]
 captured-archive = []
-canvas-draw = ["dep:exact-engine-carrier", "dep:exact-canvas", "dep:exact-plan", "dep:exact-text"]
+canvas-draw = ["dep:exact-engine-carrier", "dep:exact-canvas", "dep:exact-text"]
 
 [dependencies]
-exact-plan = { path = "../plan", optional = true }
+exact-core-engine = { path = "../engine/core-engine" }
+exact-core-plan = { path = "../engine/core-plan" }
+exact-core-layout = { path = "../engine/core-layout" }
+exact-core-eval = { path = "../engine/core-eval" }
+exact-core-fetch = { path = "../engine/core-fetch" }
+exact-core-link = { path = "../engine/core-link" }
+exact-plan = { path = "../plan" }
 exact-scene-schema = { path = "../scene/schema" }
 exact-style-api = { path = "../engine/style/api" }
 exact-text = { path = "../text/engine", optional = true }
@@ -25,27 +31,9 @@ exact-loader = { path = "../loader" }
 exact-scene = { path = "../scene" }
 serde_json = "1"
 
-# Interim engine & kernel remain linked only for non-core archives while companion
-# seams (captured inputs, image companion, development, canvas) finish cutting over.
-[target.'cfg(not(exact_core_product))'.dependencies]
-exact-kernel = { path = "../kernel" }
-exact-engine-interim = { path = "../engine/interim" }
-
-# A product on the incremental core (LLP 1190 C8) links the core in place of the current
-# engine. The tool states the choice for that one product's archive with this cfg.
-[target.'cfg(exact_core_product)'.dependencies]
-exact-core-engine = { path = "../engine/core-engine" }
-exact-core-plan = { path = "../engine/core-plan" }
-exact-core-layout = { path = "../engine/core-layout" }
-exact-core-eval = { path = "../engine/core-eval" }
-exact-core-fetch = { path = "../engine/core-fetch" }
-exact-plan = { path = "../plan" }
-
-[target.'cfg(exact_core_product)'.dev-dependencies]
-exact-engine-interim = { path = "../engine/interim" }
-
 [dev-dependencies]
 contract = { path = "../contract/cli" }
+exact-style-api = { path = "../engine/style/api", features = ["css"] }
 toml = "0.8"
 
 [lints.rust]

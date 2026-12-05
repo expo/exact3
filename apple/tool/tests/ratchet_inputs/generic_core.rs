@@ -1,4 +1,3 @@
-use exact_engine_interim::Selected;
-type Interim = Selected<INPUTS>;
+use exact_core_engine::CoreEngine as Interim;
 const INPUTS: bool = false;
 include!("host.rs");

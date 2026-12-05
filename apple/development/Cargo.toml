@@ -15,15 +15,18 @@ exact-style = { path = "../../engine/style" }
 exact-style-api = { path = "../../engine/style/api" }
 exact-apple-session = { path = ".." }
 exact-apple-images = { path = "../images", features = ["reports"] }
-exact-engine-api = { path = "../../engine/api" }
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-engine-api = { path = "../../engine/api", features = ["host-seams"] }
 exact-scene = { path = "../../scene" }
 exact-session-host = { path = "../../session/host" }
 exact-loader = { path = "../../loader" }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = "1"
-exact-engine-interim = { path = "../../engine/interim", features = ["state-schema"] }
 exact-plan = { path = "../../plan" }
 sha2 = "0.10"
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_app_calls)', 'cfg(exact_canvas_draw)', 'cfg(exact_apple_canvas)', 'cfg(exact_canvas_field_events)'] }

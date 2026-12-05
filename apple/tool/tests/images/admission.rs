@@ -18,7 +18,7 @@ fn image_fixture_selects_its_native_sources_and_styles() {
 #[test]
 fn image_catalogue_owns_refusals_and_a_successful_turn_clears_them() {
     use exact_apple_images::*;
-    use exact_engine_interim::Interim;
+    use exact_core_engine::CoreEngine;
     unsafe extern "C" fn measure(
         _: *const u8,
         _: usize,
@@ -32,7 +32,7 @@ fn image_catalogue_owns_refusals_and_a_successful_turn_clears_them() {
         contract::compile_path(&root().join("apple/tool/tests/ratchet_inputs/images.contract"))
             .unwrap()
             .encode();
-    assert!(!Interim::required_inputs(&plan).unwrap());
+    assert!(!CoreEngine::required_inputs(&plan).unwrap());
     type ErrorReader = unsafe extern "C" fn(*mut std::ffi::c_void, *mut usize) -> *const u8;
     let read_error: ErrorReader = captured::both::exact_session_error;
     assert!(
@@ -51,7 +51,7 @@ fn image_catalogue_owns_refusals_and_a_successful_turn_clears_them() {
             844.,
             17.,
             Some(measure),
-            exact_apple_session::links::Registry::<captured::both::Source>::core().into_raw(),
+            exact_apple_session::links::Registry::core().into_raw(),
         );
         assert!(!raw.is_null());
         assert!(!exact_images_sizes(

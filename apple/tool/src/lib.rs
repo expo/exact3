@@ -4,7 +4,7 @@ pub mod failure;
 pub mod interactive;
 pub mod launch;
 pub mod ledger;
-pub(crate) mod plan_uses;
+pub mod plan_uses;
 pub mod ratchets;
 pub mod selection;
 pub mod simulator;

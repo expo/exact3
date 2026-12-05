@@ -32,9 +32,9 @@ toml = "0.8"
 [dev-dependencies]
 exact-collection-api = { path = "../../store/collection-api" }
 exact-collection-door = { path = "../../engine/api/collections" }
+exact-core-engine = { path = "../../engine/core-engine" }
 exact-core-origin = { path = "../../engine/core-origin" }
-exact-engine-interim = { path = "../../engine/interim" }
-exact-kernel = { path = "../../kernel" }
+exact-style-api = { path = "../../engine/style/api", features = ["css"] }
 exact-partition-writer = { path = "../../engine/partition-writer" }
 exact-store-file-host = { path = "../../store/file-host" }
 exact-image-api = { path = "../../engine/api/images" }

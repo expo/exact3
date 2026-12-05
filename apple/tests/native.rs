@@ -21,7 +21,7 @@ fn boot(source: &str) -> Session {
         844.,
         17.,
         Box::new(Measure),
-        exact_engine_interim::Links::ALL,
+        exact_apple_session::links::Registry::all(),
     )
     .unwrap();
     assert!(s.open("/"));
@@ -32,7 +32,7 @@ fn target(s: &mut Session, id: &str) -> Target {
     let Answered::Node(Some(node)) = e.sync(Question::Find { test_id: id.into() }).unwrap() else {
         panic!("target {id}")
     };
-    let tables = e.engine.walk().unwrap().unwrap();
+    let tables = e.engine.resolved_tables().unwrap().unwrap();
     let n = tables
         .items
         .iter()

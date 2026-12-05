@@ -1,15 +1,14 @@
+use exact_core_engine::{monospace_host, CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::{Acknowledgement, Answered, Engine, Question, Reply, Verdict, Viewport};
 use exact_engine_images::ImageScene;
-use exact_engine_interim::Interim;
-use exact_scene_images::{Chrome, Facts, PresentedStack, Side};
+use exact_scene_images::{Chrome, Side};
 
 #[test]
 fn the_paging_companion_keeps_its_late_nested_scroll_target() {
-    let mut engine = Interim::new(
-        &super::root().join("apple/tool/tests/nested_paging/app.contract"),
-        7,
-    )
-    .unwrap();
+    let plan =
+        contract::compile_path(&super::root().join("apple/tool/tests/nested_paging/app.contract"))
+            .unwrap();
+    let mut engine = CoreEngine::new(plan, 7, monospace_host(DEFAULT_VIEWPORT)).unwrap();
     engine.open("/records").unwrap();
     assert_eq!(
         engine.resize(Viewport {
@@ -20,7 +19,7 @@ fn the_paging_companion_keeps_its_late_nested_scroll_target() {
         Verdict::Accepted
     );
     let mut image = ImageScene::new(7).unwrap();
-    let present = |engine: &mut Interim, image: &mut ImageScene| {
+    let present = |engine: &mut CoreEngine, image: &mut ImageScene| {
         let revision = image.take(engine).unwrap().unwrap();
         let h = revision.header;
         assert_eq!(
@@ -48,27 +47,13 @@ fn the_paging_companion_keeps_its_late_nested_scroll_target() {
     let entry = shown.entries().last().unwrap().0.node;
     let scroller = shown.item(node).unwrap().node;
     assert!(!shown.inert(node));
-    let facts = engine.scene_facts();
-    let live = engine
-        .image_read(|kernel, _, _| {
-            exact_scene_images::walk(
-                kernel,
-                &Facts {
-                    visits: facts.visits,
-                    routes: facts.routes,
-                    presented: facts.presented.map(|s| PresentedStack {
-                        route: s.route,
-                        visits: s.visits,
-                        roots: s.roots,
-                    }),
-                    ..Facts::default()
-                },
-            )
-        })
-        .unwrap()
-        .unwrap();
+    let live = engine.resolved_tables().unwrap().unwrap();
     let retained = shown.row::<Chrome>(entry).unwrap().0.scroll;
-    let rebuilt = Chrome::of(&live.sides)[&u64::from(entry)].0.scroll;
+    let rebuilt = live
+        .sides
+        .chrome
+        .get(&u64::from(entry))
+        .map_or(0, |(c, _)| c.scroll);
     eprintln!("revision={} entry={entry} list={node} generation={} flags={} retained={retained} rebuilt={rebuilt}",
         shown.header.revision,scroller.generation,scroller.flags);
     assert_eq!(

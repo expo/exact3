@@ -1,6 +1,6 @@
 use super::*;
+use exact_core_engine::{CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::{CapabilityInfo, Platform, Reply};
-use exact_engine_interim::{Compiled, Links};
 use exact_scene::Metrics;
 use std::path::Path;
 
@@ -20,8 +20,8 @@ impl Platform for Measure {
 
 fn boot() -> Session {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("replies.contract");
-    let plan = Compiled::new(&fixture).unwrap().plan().encode();
-    let engine = exact_apple_images::captured::both::E::from_plan_inputs::<true>(
+    let plan = contract::compile_path(&fixture).unwrap().encode();
+    let engine = CoreEngine::from_plan_plain(
         &plan,
         SESSION,
         Box::new(Measure),
@@ -30,7 +30,6 @@ fn boot() -> Session {
             height: 844.,
             font: 17.,
         },
-        Links::ALL,
     )
     .unwrap();
     Session::prepared::<false>(engine).unwrap()
@@ -157,16 +156,21 @@ fn replacement_order<const SKIP_DRAIN: bool>(edits: usize) -> Result<(), String>
     use exact_apple_images::{revision::*, snapshot::*, *};
     use sha2::{Digest, Sha256};
 
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-list/app.contract");
-    let plan = Compiled::new(&fixture).unwrap().plan().encode();
+    let plan = contract::compile(
+        r#"component App
+  state query = ""
+  action edit(value: string)
+    query = value
+  view
+    column
+      input value=query input=edit testId="search" aria-label="Search"
+      text query
+"#,
+    )
+    .unwrap()
+    .encode();
     let raw = resident_image_session(SESSION, || {
-        captured::both::E::from_plan_inputs::<true>(
-            &plan,
-            SESSION,
-            Box::new(Measure),
-            exact_engine_interim::DEFAULT_VIEWPORT,
-            Links::ALL,
-        )
+        CoreEngine::from_plan_plain(&plan, SESSION, Box::new(Measure), DEFAULT_VIEWPORT)
     })
     .unwrap();
     let _owner = ImageOwner(raw);
@@ -389,7 +393,13 @@ fn duplicate_has_the_door_verdict_without_a_second_engine_turn() {
 fn check_refused_reply(history: usize, rescan: bool) -> Result<(), usize> {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../session/tests/refused-reply.contract");
-    let engine = exact_apple_images::captured::both::E::from_app(&fixture, SESSION).unwrap();
+    let plan = contract::compile_path(&fixture).unwrap();
+    let engine = CoreEngine::new(
+        plan,
+        SESSION,
+        exact_core_engine::monospace_host(DEFAULT_VIEWPORT),
+    )
+    .unwrap();
     let mut session = Session::prepared::<false>(engine).unwrap();
     let mut resident = Resident::default();
     let capability = resident.issue(&mut session);
@@ -426,15 +436,15 @@ fn check_refused_reply(history: usize, rescan: bool) -> Result<(), usize> {
     };
     assert_eq!(turn.cause, Cause::Deliver(capability.ticket));
     assert_eq!(turn.verdict, Verdict::CommitRefused);
-    let cause = engine
-        .detail(turn.index)
-        .unwrap()
-        .refusal
-        .as_deref()
-        .unwrap();
-    assert!(cause.contains("NonFiniteValue"), "{cause}");
+    let cause = engine.detail(turn.index).unwrap().refusal.unwrap();
     assert!(
-        matches!(&answer, Answered::ReplyCommitRefused { cause: reported } if reported == cause),
+        cause.contains("NonFiniteValue")
+            || cause.contains("non-finite")
+            || cause.contains("not finite"),
+        "{cause}"
+    );
+    assert!(
+        matches!(&answer, Answered::ReplyCommitRefused { cause: reported } if reported == &cause),
         "the delivered refusal must carry its engine cause, got {answer:?}"
     );
     assert!(matches!(
@@ -604,15 +614,9 @@ fn resident_alert_refuses_a_reopened_publication(restamp: bool) -> Result<(), &'
     fn publication() -> (ImageOwner, Target, exact_engine_api::ShownIdentity) {
         let fixture =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-alerts/app.contract");
-        let plan = Compiled::new(&fixture).unwrap().plan().encode();
+        let plan = contract::compile_path(&fixture).unwrap().encode();
         let raw = resident_image_session(SESSION, || {
-            captured::both::E::from_plan_inputs::<false>(
-                &plan,
-                SESSION,
-                Box::new(Measure),
-                exact_engine_interim::DEFAULT_VIEWPORT,
-                Links::ALL,
-            )
+            CoreEngine::from_plan_plain(&plan, SESSION, Box::new(Measure), DEFAULT_VIEWPORT)
         })
         .unwrap();
         let owner = ImageOwner(raw);

@@ -5,8 +5,8 @@
 //! through a resize that breaks the label and back (LLP 1190 C8, C10).
 #![cfg(exact_core_product)]
 use exact_apple_session::Session;
+use exact_core_engine::CoreEngine;
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Linked, Links, WALK};
 use exact_scene::Snapshot;
 
 /// A plain measurer whose answer depends on the size and the offered width: half the size
@@ -85,22 +85,20 @@ fn on_core(measure: Box<dyn Platform>) -> Vec<String> {
     script(session.engine().unwrap())
 }
 
-/// The script on the current engine, as the session constructs it for the default product.
-fn on_interim() -> Vec<String> {
-    let links = Linked(Links::CORE, WALK);
-    let mut interim =
-        Interim::from_plan_inputs::<false>(&plan(), 1, Box::new(Measured), viewport(390.), links)
-            .unwrap();
-    assert_eq!(interim.open("/").unwrap(), "/");
-    script(&mut interim)
+/// The script on the dynamic core engine for comparison against the generated-links product.
+fn on_dynamic() -> Vec<String> {
+    let mut dynamic =
+        CoreEngine::from_plan_plain(&plan(), 1, Box::new(Measured), viewport(390.)).unwrap();
+    assert_eq!(dynamic.open("/").unwrap(), "/");
+    script(&mut dynamic)
 }
 
 #[test]
 fn hello_on_the_core_presents_what_the_current_engine_presents() {
-    let (core, interim) = (on_core(Box::new(Measured)), on_interim());
-    assert_eq!(core.len(), interim.len());
-    for (n, (core, interim)) in core.iter().zip(&interim).enumerate() {
-        assert_eq!(core, interim, "observation {n}");
+    let (core, dynamic) = (on_core(Box::new(Measured)), on_dynamic());
+    assert_eq!(core.len(), dynamic.len());
+    for (n, (core, dynamic)) in core.iter().zip(&dynamic).enumerate() {
+        assert_eq!(core, dynamic, "observation {n}");
     }
     // The first frame holds the label, the press reaches no handler, and the narrow offer
     // breaks the label into another scene.
@@ -136,5 +134,5 @@ impl Platform for Wide {
 /// platform measures wider presents another first frame than the current engine's.
 #[test]
 fn a_session_measured_wider_presents_another_frame() {
-    assert_ne!(on_core(Box::new(Wide))[1], on_interim()[1]);
+    assert_ne!(on_core(Box::new(Wide))[1], on_dynamic()[1]);
 }

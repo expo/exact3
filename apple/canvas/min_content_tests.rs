@@ -1,8 +1,6 @@
 use super::*;
-use exact_kernel::{
-    text::{Paragraph, TextRun, TextStyle},
-    AxisOffer, StyleProps,
-};
+use exact_scene::text::{AxisOffer, Paragraph, TextRun, TextStyle};
+use exact_style_api::{StyleProps, WhiteSpace};
 
 fn sample(words: usize, repetitions: usize, wraps: bool) -> (f32, usize, std::time::Duration) {
     let text = "aa ".repeat(words);
@@ -15,7 +13,7 @@ fn sample(words: usize, repetitions: usize, wraps: bool) -> (f32, usize, std::ti
     }];
     let mut paragraph = Paragraph::from_style(&style);
     if !wraps {
-        paragraph.white_space = exact_kernel::WhiteSpace::Nowrap;
+        paragraph.white_space = WhiteSpace::Nowrap;
     }
     let request = Measurement {
         runs: &source,

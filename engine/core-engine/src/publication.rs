@@ -523,7 +523,39 @@ impl<const SELECT: u16> Sites<SELECT> {
             (true, Some(columns)) => {
                 let bits = [exact_scene::flag::FOCUSABLE, exact_scene::flag::DISABLED];
                 let flags = (columns.flags)(&row.properties, flags, bits);
-                (flags, (columns.state)(&row.properties))
+                let mut state = (columns.state)(&row.properties);
+                if kind == Kind::Progress && state.0 & exact_scene::state::VALUED == 0 {
+                    if let Ok(Some(raw)) = row.properties.owned(StringProperty::Value) {
+                        let value = raw
+                            .trim()
+                            .parse::<f32>()
+                            .ok()
+                            .filter(|v| v.is_finite())
+                            .unwrap_or(0.);
+                        let max = row
+                            .properties
+                            .carried()
+                            .and_then(
+                                |set| match set.get(exact_scene_schema::PropId::Max as u16) {
+                                    Some(exact_core::scene_delta::columns::Value::Str(s)) => {
+                                        s.try_string().ok()
+                                    }
+                                    _ => None,
+                                },
+                            )
+                            .and_then(|s| s.trim().parse::<f32>().ok())
+                            .filter(|m| m.is_finite() && *m > 0.)
+                            .unwrap_or(1.);
+                        let fraction = value.clamp(0., max) / max;
+                        state = (
+                            (state.0 & !exact_scene::state::BUSY) | exact_scene::state::VALUED,
+                            (f64::from(fraction) * 1e6 + 0.5) as u32,
+                        );
+                    } else {
+                        state.0 |= exact_scene::state::BUSY;
+                    }
+                }
+                (flags, state)
             }
             _ => (flags, (0, 0)),
         };

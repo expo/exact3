@@ -3,22 +3,12 @@ use crate::calls_wire::{
     AppCallExchange, AppCallInspection, AppCallRecord, AppCallRequest,
     AppCalls as AppCallRequestWire,
 };
-#[cfg(exact_apple_canvas)]
-use exact_apple_session::canvas::Interim as CallEngine;
+use exact_core_engine::CoreEngine;
 use exact_engine_api::{Call, Calls as _, Reply, Turn};
-use exact_engine_interim::Calling;
-#[cfg(exact_apple_canvas)]
-type Source = exact_apple_session::canvas::InputSource;
-#[cfg(not(exact_apple_canvas))]
-type Source = super::ResidentSource;
-#[cfg(not(exact_apple_canvas))]
-type CallEngine = Calling<Source>;
+type CallEngine = CoreEngine;
 type Capability = <CallEngine as Engine>::Capability;
 
-fn calling(engine: &CallEngine) -> &Calling<Source> {
-    #[cfg(exact_apple_canvas)]
-    return engine.calling();
-    #[cfg(not(exact_apple_canvas))]
+fn calling(engine: &CallEngine) -> &CoreEngine {
     engine
 }
 use std::collections::BTreeMap;
@@ -269,17 +259,16 @@ pub(super) trait PressTurns {
 impl PressTurns for exact_apple_session::SessionLoader<CallEngine> {
     fn latest_press_verdict(&self) -> Verdict {
         calling(&self.engine)
-            .latest_turn()
+            .call_turn_heads(0)
+            .last()
             .map_or(Verdict::Idle, |turn| turn.verdict)
     }
 }
 
 #[cfg(all(test, not(exact_apple_canvas)))]
 #[test]
-fn resident_app_calls_keep_their_captured_input_source() {
-    use exact_engine_interim::CapturedAppSources;
-
-    let _: fn(&CallEngine) -> &Calling<CapturedAppSources<true, true>> = calling;
+fn resident_app_calls_use_core_engine() {
+    let _: fn(&CallEngine) -> &CoreEngine = calling;
 }
 
 #[cfg(all(test, not(exact_apple_canvas)))]
@@ -289,7 +278,13 @@ fn a_mistyped_call_reply_keeps_its_cause_in_inspection() {
 
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../session/ios/tests/call-fixture/app.contract");
-    let engine = CallEngine::from_app(&fixture, 7).unwrap();
+    let plan = contract::compile_path(&fixture).unwrap();
+    let engine = CoreEngine::new(
+        plan,
+        7,
+        exact_core_engine::monospace_host(exact_core_engine::DEFAULT_VIEWPORT),
+    )
+    .unwrap();
     let mut session = Session::prepared::<true>(engine).unwrap();
     let mut listener = AppCalls::default();
     let [call] = listener

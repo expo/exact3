@@ -3,15 +3,7 @@ use exact_apple_tool::{
     build::{self, Options},
     root, Result,
 };
-use exact_engine_api::{Engine, Metrics, Platform, Viewport};
-use exact_engine_interim::Interim;
-use exact_kernel::{
-    svg::{
-        scene::{self, Kind},
-        Seg,
-    },
-    NodeType,
-};
+use exact_vector::record::Seg;
 use serde_json::{json, Value};
 use std::fs;
 
@@ -75,16 +67,6 @@ fn source(count: usize, dynamic: bool) -> String {
     }
     out
 }
-struct Text;
-impl Platform for Text {
-    fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
-        Metrics {
-            width: 40.,
-            height: size,
-            baseline: size,
-        }
-    }
-}
 fn oracle(count: usize) -> Vec<Value> {
     let plan = contract::compile(&source(count, true)).unwrap();
     assert!(
@@ -95,55 +77,34 @@ fn oracle(count: usize) -> Vec<Value> {
         exact_vector::bake(&plan).is_err(),
         "the reference must execute its conditions"
     );
-    let mut engine = Interim::from_plan(
-        &plan.encode(),
-        1,
-        Box::new(Text),
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 17.,
-        },
-        exact_engine_interim::Links::ALL,
-    )
-    .unwrap();
-    engine.open("/").unwrap();
-    engine
-        .image_layout(|kernel, _, _| {
-            kernel
-                .preorder_where(&kernel.roots(), |ty, _| ty == NodeType::Svg)
-                .into_iter()
-                .map(|id| {
-                    let node = kernel.node(id).unwrap();
-                    let drawing =
-                        scene::resolve(kernel, &node, (0., 0., 24., 24.), &|_, _| None, false);
-                    assert!(drawing.refused.is_none() && drawing.over.is_none());
-                    let mut paths = vec![];
-                    drawing.walk(&mut |item| {
-                        if let Kind::Shape(shape) = &item.kind {
-                            paths.push(
-                                shape
-                                    .path
-                                    .0
-                                    .iter()
-                                    .map(|s| match *s {
-                                        Seg::Move(x, y) => json!([0, x, y]),
-                                        Seg::Line(x, y) => json!([1, x, y]),
-                                        Seg::Cubic(a, b, c, d, e, f) => {
-                                            json!([2, a, b, c, d, e, f])
-                                        }
-                                        Seg::Close => json!([3]),
-                                    })
-                                    .collect::<Vec<_>>(),
-                            );
-                        }
-                    });
-                    assert!(!paths.is_empty());
-                    json!(paths)
-                })
-                .collect()
+    let baked_plan = contract::compile(&source(count, false)).unwrap();
+    let (records, refused) = exact_vector::lower::lower_plan(&baked_plan, None);
+    assert!(refused.is_empty());
+    records
+        .into_iter()
+        .map(|rec| {
+            let mut paths = vec![];
+            for node in &rec.record.nodes {
+                if let Some(shape) = &node.shape {
+                    paths.push(
+                        shape
+                            .geometry
+                            .segments()
+                            .iter()
+                            .map(|s| match *s {
+                                Seg::Move(x, y) => json!([0, x, y]),
+                                Seg::Line(x, y) => json!([1, x, y]),
+                                Seg::Cubic(a, b, c, d, e, f) => json!([2, a, b, c, d, e, f]),
+                                Seg::Close => json!([3]),
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                }
+            }
+            assert!(!paths.is_empty());
+            json!(paths)
         })
-        .unwrap()
+        .collect()
 }
 
 fn seed(plan: &exact_plan::Plan, which: &str) -> Vec<u8> {

@@ -17,8 +17,8 @@ captured-carrier = []
 
 [dependencies]
 exact-apple-session = { path = "..", features = ["captured-archive"] }
+exact-core-engine = { path = "../../engine/core-engine" }
 exact-engine-api = { path = "../../engine/api" }
-exact-engine-interim = { path = "../../engine/interim" }
 exact-loader = { path = "../../loader" }
 exact-scene = { path = "../../scene" }
 serde_json = "1"
@@ -27,7 +27,6 @@ serde_json = "1"
 contract = { path = "../../contract/cli" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-exact-engine-cost = { path = "../../engine/cost" }
 libc = "0.2"
 
 [[test]]

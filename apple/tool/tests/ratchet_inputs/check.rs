@@ -265,7 +265,7 @@ pub fn check() {
     ] {
         let plan = contract::compile_path(&root().join(app)).unwrap();
         assert_eq!(
-            exact_engine_interim::Interim::required_inputs(&plan.encode()).unwrap(),
+            exact_core_engine::CoreEngine::required_inputs(&plan.encode()).unwrap(),
             app == "apps/web-fixture/clock/app.contract" || app.ends_with("scroll.contract")
         );
         let delivered = out.join(format!("{name}-{event}.plan"));

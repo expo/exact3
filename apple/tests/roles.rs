@@ -17,7 +17,9 @@ impl Platform for Measured {
     }
 }
 /// The fixture, booted with the selection its generated registry makes: walk, with state.
-fn boot(select: Option<unsafe extern "C" fn(*mut std::ffi::c_void)>) -> Session {
+fn try_boot(
+    select: Option<unsafe extern "C" fn(*mut std::ffi::c_void)>,
+) -> Result<Session, String> {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../apps/product-tabs/app.contract"
@@ -28,7 +30,7 @@ fn boot(select: Option<unsafe extern "C" fn(*mut std::ffi::c_void)>) -> Session 
         if let Some(select) = select {
             select(raw);
         }
-        exact_apple_session::links::Registry::<exact_engine_interim::Declared>::take(raw).linked
+        exact_apple_session::links::Registry::take(raw)
     };
     Session::boot::<true>(
         &plan.encode(),
@@ -39,7 +41,9 @@ fn boot(select: Option<unsafe extern "C" fn(*mut std::ffi::c_void)>) -> Session 
         Box::new(Measured),
         links,
     )
-    .unwrap()
+}
+fn boot(select: Option<unsafe extern "C" fn(*mut std::ffi::c_void)>) -> Session {
+    try_boot(select).unwrap()
 }
 /// The next revision, applied by the Apple consumer and acknowledged as presented.
 fn presented(s: &mut Session, held: &mut Snapshot) -> Revision {
@@ -169,11 +173,12 @@ fn screen(selection: unsafe extern "C" fn(*mut std::ffi::c_void)) {
     press(&mut s, &mut held, "Delete item");
     assert_eq!(role(&held, "Delete item?"), Some(Role::Alertdialog));
 }
-/// Seed: without the selection the reader of state is not linked, and no state is carried.
+/// Seed: without the selection the carried state reader is not linked, so a plan using
+/// accessibility states is refused at admission.
 #[test]
 fn seeded_an_app_without_the_selection_carries_no_state() {
-    let (mut s, mut held) = (boot(None), Snapshot::default());
-    presented(&mut s, &mut held);
-    assert_eq!(row(&held, named(&held, "Details")).0.state, 0);
-    assert_eq!(held.role(named(&held, "Details")), Some(Role::Tab));
+    assert!(
+        try_boot(None).is_err(),
+        "an app with accessibility states must require the accessibility selection"
+    );
 }

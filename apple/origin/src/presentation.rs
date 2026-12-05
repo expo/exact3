@@ -65,7 +65,7 @@ impl Presentation {
     }
 
     #[cfg(feature = "startup-probe")]
-    pub(crate) fn probe_engine(&self) -> &exact_engine_origin::Collecting {
+    pub(crate) fn probe_engine(&self) -> &exact_core_origin::Collecting {
         &self.started.engine.0
     }
 
@@ -91,7 +91,7 @@ impl Presentation {
 
     fn call<T>(
         &mut self,
-        f: impl FnOnce(&mut exact_engine_origin::Collecting) -> Result<T, String>,
+        f: impl FnOnce(&mut exact_core_origin::Collecting) -> Result<T, String>,
     ) -> Option<T> {
         let result = f(&mut self.started.engine.0);
         self.post_released();
@@ -107,7 +107,7 @@ impl Presentation {
     fn verdict(
         &mut self,
         remedy: &str,
-        f: impl FnOnce(&mut exact_engine_origin::Collecting) -> Verdict,
+        f: impl FnOnce(&mut exact_core_origin::Collecting) -> Verdict,
         accepted: &[Verdict],
     ) -> bool {
         self.call(|engine| {
@@ -169,9 +169,7 @@ entry!(exact_origin_view_take(s) -> *mut c_void {
 });
 
 entry!(exact_origin_view_identifiers(s, cursor: *mut Cursor, context: *mut c_void, receive: Receive) -> *mut Cursor {
-    s.started.engine.0.runner().map_or(cursor, |runner| {
-        identifiers::read_kernel(runner.kernel(), cursor, context, receive)
-    })
+    identifiers::read(s.started.engine.0.core(), cursor, context, receive)
 });
 
 entry!(exact_origin_view_error(s, len: *mut usize) -> *const u8 {
@@ -228,7 +226,7 @@ entry!(exact_origin_view_text(s, target: *const Target, bytes: *const u8, len: u
 });
 
 entry!(exact_origin_view_field_edit_queued(s, node: u32, generation: u32) -> bool {
-    s.started.engine.0.interim().field_edit_queued(Target::new(0, node, generation))
+    s.started.engine.0.core().field_edit_queued(Target::new(0, node, generation))
 });
 
 /// # Safety

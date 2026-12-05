@@ -1,5 +1,4 @@
 use exact_apple_images::*;
-use exact_engine_interim::{Linked, Links};
 use exact_scene_images as scene;
 use std::ffi::c_void;
 
@@ -26,11 +25,7 @@ unsafe fn states(take: unsafe extern "C" fn(*mut c_void) -> *mut c_void) -> Vec<
         844.,
         17.,
         Some(measure),
-        exact_apple_session::links::Registry::<captured::both::Source>::new(Linked(
-            Links::CORE,
-            exact_apple_session::accessibility::ACCESSIBLE_WALK,
-        ))
-        .into_raw(),
+        exact_apple_session::links::Registry::all().into_raw(),
     );
     let mut snapshot = scene::Snapshot::default();
     let mut result = vec![];

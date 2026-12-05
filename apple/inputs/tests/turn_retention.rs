@@ -44,7 +44,7 @@ fn run_press(raw: *mut c_void) {
 
 fn check_captured_retention(steps: u64, expected: u64, prepare: impl FnOnce(&mut SelectedSession)) {
     let plan = contract::compile(COUNTER).unwrap().encode();
-    let engine = E::from_plan_inputs::<false>(
+    let engine = E::from_plan_plain(
         &plan,
         3,
         Box::new(Measured),
@@ -53,7 +53,6 @@ fn check_captured_retention(steps: u64, expected: u64, prepare: impl FnOnce(&mut
             height: 700.,
             font: 17.,
         },
-        Interim::required_links(&plan).unwrap(),
     )
     .unwrap();
     let mut session = Session::prepared::<true>(engine).unwrap();
@@ -69,7 +68,7 @@ fn check_captured_retention(steps: u64, expected: u64, prepare: impl FnOnce(&mut
     let target = press_target(&mut session, &revision);
     let engine = &mut session.engine().unwrap().engine;
     let shown = engine.shown_identity();
-    let first = engine.call_turns(0).next().unwrap().index;
+    let first = engine.call_turn_heads(0).next().unwrap().index;
     let start = engine.next_turn_index();
     assert_eq!(start, first + 1);
     prepare(&mut session);
@@ -79,7 +78,7 @@ fn check_captured_retention(steps: u64, expected: u64, prepare: impl FnOnce(&mut
         run_press(raw);
     }
     let engine = &session.engine().unwrap().engine;
-    let retained: Vec<_> = engine.call_turns(0).map(|turn| turn.index).collect();
+    let retained: Vec<_> = engine.call_turn_heads(0).map(|turn| turn.index).collect();
     eprintln!(
         "captured {steps} presses: {} records in {:?}",
         retained.len(),

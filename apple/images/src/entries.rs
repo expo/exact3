@@ -18,9 +18,10 @@ macro_rules! constructor {
             measure: $measure,
             links: *mut c_void,
         ) -> *mut c_void {
-            let open = (*links.cast::<exact_apple_session::links::Registry<Source>>()).open_at_creation;
+            let open = links.is_null()
+                || (*links.cast::<exact_apple_session::links::Registry>()).open_at_creation;
             SelectedSession::build_with_open(id, || {
-                captured::$factory::<Source, $scroll>(
+                captured::$factory::<$scroll>(
                     (bytes, len),
                     id,
                     Viewport {
@@ -38,12 +39,11 @@ macro_rules! constructor {
 }
 
 macro_rules! companion {
-    ($module:ident, $prefix:literal, $source:ty, $dispatch:expr; $($extra:ident),*) => {
+    ($module:ident, $prefix:literal, $dispatch:expr; $($extra:ident),*) => {
         pub mod $module {
             use super::*;
-            type Source = $source;
-            type SelectedSession = ImageSession<Source>;
-            const DISPATCH: Option<Dispatch<Source>> = $dispatch;
+            type SelectedSession = ImageSession;
+            const DISPATCH: Option<Dispatch> = $dispatch;
 
             constructor!($prefix, exact_images_create, "create", unstyled_engine, Option<Measure>, false);
             constructor!($prefix, exact_images_create_styled, "create_styled", styled_engine, StyledMeasure, false);
@@ -153,7 +153,7 @@ macro_rules! companion {
             pub unsafe extern "C" fn scroll(
                 raw: *mut c_void, session: u64, target: *const Target, offset: f64,
             ) -> bool {
-                scroll_input::<Source, 0>(&mut *raw.cast::<SelectedSession>(), DISPATCH, session, target, offset)
+                scroll_input::<0>(&mut *raw.cast::<SelectedSession>(), DISPATCH, session, target, offset)
             }
 
             $(entry!($extra, $prefix);)*
@@ -362,17 +362,12 @@ macro_rules! entry {
     };
 }
 
-#[cfg(exact_app_calls)]
-use exact_engine_interim::CapturedAppSources as SourceInputs;
-#[cfg(not(exact_app_calls))]
-use exact_engine_interim::CapturedInputs as SourceInputs;
-
 #[cfg(not(feature = "shown-archive"))]
-companion!(selected, "exact_images_clock_shown_", SourceInputs<true, true>, Some(dispatch_shown); shown, clock, resident, dialogs);
+companion!(selected, "exact_images_clock_shown_", Some(dispatch_shown); shown, clock, resident, dialogs);
 #[cfg(feature = "shown-archive")]
-companion!(selected, "exact_images_clock_shown_", SourceInputs<false, true>, Some(dispatch_shown); shown, dialogs);
+companion!(selected, "exact_images_clock_shown_", Some(dispatch_shown); shown, dialogs);
 
-type FieldSession = ImageSession<SourceInputs<{ !cfg!(feature = "shown-archive") }, true>>;
+type FieldSession = ImageSession;
 
 /// # Safety
 /// Session is live and exclusive.
@@ -431,8 +426,7 @@ pub(super) unsafe extern "C" fn exact_images_clock_shown_submit(
 
 mod back_guards {
     use super::*;
-    type Source = SourceInputs<{ !cfg!(feature = "shown-archive") }, true>;
-    type SelectedSession = ImageSession<Source>;
+    type SelectedSession = ImageSession;
 
     constructor!(@entry "exact_images_clock_shown_", create, "create_back_guards", unstyled_engine, Option<Measure>, false, captured::select_back_guard_carrier);
     constructor!(@entry "exact_images_clock_shown_", create_inputs, "create_inputs_back_guards", unstyled_engine, Option<Measure>, true, captured::select_back_guard_carrier);
@@ -508,14 +502,12 @@ mod field_completion_tests {
 
     fn field(source: &str) -> (FieldSession, Acknowledgement, Target, ShownIdentity) {
         let plan = contract::compile(source).unwrap().encode();
-        let links = exact_engine_interim::Interim::required_links(&plan).unwrap();
         let mut session = FieldSession::build::<true>(7, || {
-            let mut engine = Calling::from_plan_inputs::<false>(
+            let mut engine = CoreEngine::from_plan_plain(
                 &plan,
                 7,
                 Box::new(Measured),
-                exact_engine_interim::DEFAULT_VIEWPORT,
-                links,
+                exact_core_engine::DEFAULT_VIEWPORT,
             )?;
             engine.install_field_policy();
             Ok(engine)

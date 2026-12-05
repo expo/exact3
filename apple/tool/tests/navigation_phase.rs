@@ -15,8 +15,8 @@ use exact_apple_tool::{
     simulator::Simulator,
     Result,
 };
+use exact_core_engine::CoreEngine;
 use exact_engine_api::*;
-use exact_engine_interim::Interim;
 use paint_capture::{read_presented_pixels, rgb, Screenshot};
 use serde_json::{json, Value};
 use std::{
@@ -85,7 +85,7 @@ fn oracle(source: &Path, cold: &str, steps: &[Value]) -> Vec<Value> {
     let plan = contract::compile_path_source(source, &probe)
         .unwrap()
         .encode();
-    let mut engine = Interim::from_plan(
+    let mut engine = CoreEngine::from_plan_plain(
         &plan,
         1,
         Box::new(Measure),
@@ -94,7 +94,6 @@ fn oracle(source: &Path, cold: &str, steps: &[Value]) -> Vec<Value> {
             height: 844.,
             font: 17.,
         },
-        exact_engine_interim::Links::ALL,
     )
     .unwrap();
     engine.open(cold).unwrap();
@@ -872,7 +871,9 @@ fn visit_dialog_follows_its_tab_and_session_dialog_stays_presented() -> Result<(
             assert_eq!(actual["walk"][1]["alert"], alert, "{control}");
             for (index, row) in actual["walk"].as_array().unwrap().iter().enumerate() {
                 if let Err(why) = check_dialog_count(row, [0; 3]) {
-                    findings.push(format!("development={development}, {control}, checkpoint {index}: {why}"));
+                    findings.push(format!(
+                        "development={development}, {control}, checkpoint {index}: {why}"
+                    ));
                 }
                 let expected_work = if index == 3 { 2 } else { 0 };
                 let work = dialog_retirement_work(row);
@@ -892,7 +893,8 @@ fn visit_dialog_follows_its_tab_and_session_dialog_stays_presented() -> Result<(
                     "keeps-inactive-dialog",
                     |_| false,
                 )?;
-                let why = check_dialog(&seed, expected, dialogs).expect_err("keeps-inactive-dialog seed");
+                let why =
+                    check_dialog(&seed, expected, dialogs).expect_err("keeps-inactive-dialog seed");
                 assert!(
                     why.to_string().contains("[false, true, true, true, true]"),
                     "{why}"
@@ -910,17 +912,38 @@ fn visit_dialog_follows_its_tab_and_session_dialog_stays_presented() -> Result<(
                 |_| false,
             )?;
             let work = dialog_retirement_work(&seed["walk"][1]);
-            assert!(work > 2, "dialog-retirement-extra-work escaped: {work} checks");
-            eprintln!("dialog-retirement-extra-work refused at {dialogs} dialogs: {work} checks exceed 2");
+            assert!(
+                work > 2,
+                "dialog-retirement-extra-work escaped: {work} checks"
+            );
+            eprintln!(
+                "dialog-retirement-extra-work refused at {dialogs} dialogs: {work} checks exceed 2"
+            );
         }
         for (journey, steps) in [
-            ("unopened", vec![json!({"open":"/second"}), json!({"open":"/"})]),
-            ("removed", vec![json!({"press":"Open visit sheet"}), json!({"open":"/second/detail"}), json!({"open":"/"})]),
+            (
+                "unopened",
+                vec![json!({"open":"/second"}), json!({"open":"/"})],
+            ),
+            (
+                "removed",
+                vec![
+                    json!({"press":"Open visit sheet"}),
+                    json!({"open":"/second/detail"}),
+                    json!({"open":"/"}),
+                ],
+            ),
         ] {
             let actual = walk_capturing(&mut device, &product, "/", &steps, "", |_| false)?;
             if journey == "removed" {
-                assert_eq!(actual["walk"][1]["modal"], true, "sheet was open before removal");
-                assert_eq!(actual["walk"][2]["dialogCoverage"].as_array().map(Vec::len), Some(dialogs - 1));
+                assert_eq!(
+                    actual["walk"][1]["modal"], true,
+                    "sheet was open before removal"
+                );
+                assert_eq!(
+                    actual["walk"][2]["dialogCoverage"].as_array().map(Vec::len),
+                    Some(dialogs - 1)
+                );
             }
             let last = &actual["walk"][steps.len()];
             if let Err(why) = check_dialog_count(last, [0; 3]) {
@@ -1407,12 +1430,27 @@ fn nested_dialog_retirements_deliver_each_close_once() -> Result<()> {
             check_reopen(&reopened)?;
             eprintln!("development={development}: full-queue retirement posted no close or label and the reopened sheet kept Draft");
             if development {
-                let old = walk_capturing(&mut device, &product, "/", &steps, "dialog-retries-refused-retirement", |_| false)?;
-                let error = check_reopen(&old).expect_err("an old deferred close reached the new sheet");
+                let old = walk_capturing(
+                    &mut device,
+                    &product,
+                    "/",
+                    &steps,
+                    "dialog-retries-refused-retirement",
+                    |_| false,
+                )?;
+                let error =
+                    check_reopen(&old).expect_err("an old deferred close reached the new sheet");
                 assert!(error.to_string().contains("Closes: 1, 0, 0"), "{error}");
                 assert_eq!(old["walk"][3]["edit"]["text"], "", "{old}");
                 eprintln!("dialog-retries-refused-retirement refused: {error}");
-                let old = walk_capturing(&mut device, &product, "/", &steps, "dialog-labels-retirement-refusal", |_| false)?;
+                let old = walk_capturing(
+                    &mut device,
+                    &product,
+                    "/",
+                    &steps,
+                    "dialog-labels-retirement-refusal",
+                    |_| false,
+                )?;
                 let error = check_reopen(&old).expect_err("a retirement refusal showed a label");
                 assert!(
                     error.to_string().contains("retirement showed")
@@ -1422,9 +1460,15 @@ fn nested_dialog_retirements_deliver_each_close_once() -> Result<()> {
                 eprintln!("dialog-labels-retirement-refusal refused: {error}");
             }
             let disposed = walk_capturing(
-                &mut device, &product, "/",
-                &[json!({"press":"Open visit sheet"}), json!({"dispose-secure-field":"yes"})],
-                "", |_| false,
+                &mut device,
+                &product,
+                "/",
+                &[
+                    json!({"press":"Open visit sheet"}),
+                    json!({"dispose-secure-field":"yes"}),
+                ],
+                "",
+                |_| false,
             )?;
             assert_eq!(disposed["walk"][1]["disposedField"], true);
         }
@@ -1436,14 +1480,20 @@ fn nested_dialog_retirements_deliver_each_close_once() -> Result<()> {
     deleted
 }
 
-
 #[test]
 #[ignore = "closes a presented UIKit controller while its node has a different projected generation"]
 fn dialog_close_delivers_to_the_presented_generation() -> Result<()> {
     prepare_native()?;
-    let source = source_with(include_str!("navigation/visit_dialog.contract"), "dialog-generation", "", false, false);
+    let source = source_with(
+        include_str!("navigation/visit_dialog.contract"),
+        "dialog-generation",
+        "",
+        false,
+        false,
+    );
     let mut revision = serde_json::to_value(exact_scene::Revision::default()).unwrap();
-    let schema: Value = serde_json::from_str(include_str!("../../../scene/tables/scene.json")).unwrap();
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../scene/tables/scene.json")).unwrap();
     let plan = contract::compile_path(&source).unwrap();
     let images = exact_apple_tool::selection::native(&plan, "Image");
     for table in schema["tables"].as_array().unwrap() {
@@ -1456,12 +1506,29 @@ fn dialog_close_delivers_to_the_presented_generation() -> Result<()> {
     let result = (|| -> Result<()> {
         for development in [true, false] {
             let product = build::build_app_from(
-                Options { simulator: true, development, reference: false }, "phase-dialog-generation", &source,
+                Options {
+                    simulator: true,
+                    development,
+                    reference: false,
+                },
+                "phase-dialog-generation",
+                &source,
             )?;
-            let steps = [json!({"press":"Open visit sheet"}), json!({"replace-dialog-generation":revision.to_string()})];
+            let steps = [
+                json!({"press":"Open visit sheet"}),
+                json!({"replace-dialog-generation":revision.to_string()}),
+            ];
             if development {
-                let seeded = walk_capturing(&mut device, &product, "/", &steps, "dialog-reuses-current-generation", |_| false)?;
-                let error = check_dialog_count(&seeded["walk"][2], [1, 0, 0]).expect_err("the replacement generation must refuse the old close");
+                let seeded = walk_capturing(
+                    &mut device,
+                    &product,
+                    "/",
+                    &steps,
+                    "dialog-reuses-current-generation",
+                    |_| false,
+                )?;
+                let error = check_dialog_count(&seeded["walk"][2], [1, 0, 0])
+                    .expect_err("the replacement generation must refuse the old close");
                 assert!(error.to_string().contains("Closes: 0, 0, 0"), "{error}");
                 eprintln!("dialog-reuses-current-generation refused: {error}");
             }

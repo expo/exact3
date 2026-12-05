@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::{ffi::c_void, ptr, slice};
 // The plain and styled constructors use the same archive selection.
 macro_rules! boot_selected {
-    ($links:ident, $inputs:path, $selected:path, ($($arg:ident),+)) => {{
+    ($links:ident, $factory:path, ($($arg:ident),+)) => {{
         #[cfg(exact_apple_canvas)]
         {
             let _ = ($links, $($arg),+);
@@ -25,10 +25,7 @@ macro_rules! boot_selected {
         #[cfg(not(any(exact_apple_canvas, exact_core_product)))]
         {
             let open = $links.open_at_creation;
-            #[cfg(exact_app_calls)]
-            let engine = $inputs($($arg),+, $links.linked)?;
-            #[cfg(not(exact_app_calls))]
-            let engine = $selected($($arg),+, $links.selected())?;
+            let engine = $factory($($arg),+, $links.core_links())?;
             Self::prepare(engine, open)
         }
     }};
@@ -109,7 +106,7 @@ impl Session {
         height: f32,
         font: f32,
         measure: Box<dyn Platform>,
-        links: impl Into<exact_engine_interim::Linked>,
+        links: crate::links::Registry,
     ) -> Result<Self, String> {
         Self::boot_inputs::<OPEN, true>(bytes, id, width, height, font, measure, links)
     }
@@ -121,7 +118,7 @@ impl Session {
         height: f32,
         font: f32,
         measure: Box<dyn Platform>,
-        links: impl Into<exact_engine_interim::Linked>,
+        links: crate::links::Registry,
     ) -> Result<Self, String> {
         #[cfg(exact_apple_canvas)]
         {
@@ -129,7 +126,7 @@ impl Session {
             Err("create this product with its selected canvas constructor".into())
         }
         #[cfg(not(exact_apple_canvas))]
-        Self::prepared::<OPEN>(Interim::from_plan_inputs::<INPUTS>(
+        Self::prepared::<OPEN>(Interim::from_plan_selected_plain(
             bytes,
             id,
             measure,
@@ -138,7 +135,7 @@ impl Session {
                 height,
                 font,
             },
-            links,
+            links.core_links(),
         )?)
     }
 
@@ -184,8 +181,7 @@ impl Session {
     ) -> Result<Self, String> {
         boot_selected!(
             links,
-            Interim::from_plan_inputs::<INPUTS>,
-            Interim::from_plan_selected::<INPUTS>,
+            Interim::from_plan_selected_plain,
             (bytes, id, measure, viewport)
         )
     }
@@ -526,7 +522,9 @@ mod exact_engine_selected;
 #[path = "core_product.rs"]
 mod exact_engine_selected;
 #[cfg(not(any(exact_app_calls, exact_apple_canvas, exact_core_product)))]
-use exact_engine_interim as exact_engine_selected;
+mod exact_engine_selected {
+    pub(super) type Interim = exact_core_engine::CoreEngine;
+}
 #[cfg(exact_apple_canvas)]
 #[path = "../canvas/session.rs"]
 pub mod canvas;

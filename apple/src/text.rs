@@ -121,7 +121,7 @@ impl Session {
         height: f32,
         font: f32,
         measure: Box<dyn StyledPlatform>,
-        links: impl Into<exact_engine_interim::Linked>,
+        links: crate::links::Registry,
     ) -> Result<Self, String> {
         Self::boot_styled_inputs::<OPEN, true>(bytes, id, width, height, font, measure, links)
     }
@@ -132,7 +132,7 @@ impl Session {
         height: f32,
         font: f32,
         measure: Box<dyn StyledPlatform>,
-        links: impl Into<exact_engine_interim::Linked>,
+        links: crate::links::Registry,
     ) -> Result<Self, String> {
         #[cfg(exact_apple_canvas)]
         {
@@ -140,7 +140,7 @@ impl Session {
             Err("create this product with its selected canvas constructor".into())
         }
         #[cfg(not(exact_apple_canvas))]
-        Self::prepared::<OPEN>(Interim::from_styled_plan_inputs::<INPUTS>(
+        Self::prepared::<OPEN>(Interim::from_styled_plan_selected(
             bytes,
             id,
             measure,
@@ -149,7 +149,7 @@ impl Session {
                 height,
                 font,
             },
-            links,
+            links.core_links(),
         )?)
     }
     fn boot_styled_selected<const INPUTS: bool>(
@@ -161,8 +161,7 @@ impl Session {
     ) -> Result<Self, String> {
         boot_selected!(
             links,
-            Interim::from_styled_plan_inputs::<INPUTS>,
-            Interim::from_styled_plan_selected::<INPUTS>,
+            Interim::from_styled_plan_selected,
             (bytes, id, measure, viewport)
         )
     }

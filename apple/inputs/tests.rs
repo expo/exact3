@@ -3,8 +3,8 @@ use captured::both::{
     exact_session_acknowledge, exact_session_free, exact_session_run, fire, read_deadline, E,
 };
 use exact_apple_session::captured_session::Session;
+use exact_core_engine::DEFAULT_VIEWPORT;
 use exact_engine_api::*;
-use exact_engine_interim::Interim;
 use exact_scene::{Metrics, Target};
 use std::{cell::Cell, ffi::c_void, rc::Rc};
 type SelectedSession = Session<E>;
@@ -23,8 +23,7 @@ fn list() -> (*mut c_void, Rc<Cell<f64>>) {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-list/app.contract");
     let plan = contract::compile_path(&path).unwrap().encode();
-    let links = Interim::required_links(&plan).unwrap();
-    let engine = E::from_plan_inputs::<true>(
+    let engine = E::from_plan_plain(
         &plan,
         3,
         Box::new(Measured),
@@ -33,7 +32,6 @@ fn list() -> (*mut c_void, Rc<Cell<f64>>) {
             height: 700.,
             font: 17.,
         },
-        links,
     )
     .unwrap();
     let mut session = Session::prepared::<true>(engine).unwrap();
@@ -138,14 +136,7 @@ fn captured_order(dispatch: Dispatch, presses: usize) -> (Vec<RecordedInput>, Op
     ))
     .unwrap()
     .encode();
-    let engine = E::from_plan_inputs::<false>(
-        &plan,
-        3,
-        Box::new(Measured),
-        exact_engine_interim::DEFAULT_VIEWPORT,
-        Interim::required_links(&plan).unwrap(),
-    )
-    .unwrap();
+    let engine = E::from_plan_plain(&plan, 3, Box::new(Measured), DEFAULT_VIEWPORT).unwrap();
     let mut session = Session::prepared::<true>(engine).unwrap();
     let clock = fixture_clock(&mut session, 0.);
     let frame = session.take().unwrap();
@@ -953,14 +944,7 @@ fn scroll_session(
     assert_eq!(source.matches(range).count(), 1);
     let source = source.replacen(range, &format!("range({rows})"), 1);
     let plan = contract::compile(&source).unwrap().encode();
-    let mut engine = E::from_plan_inputs::<true>(
-        &plan,
-        3,
-        Box::new(Measured),
-        exact_engine_interim::DEFAULT_VIEWPORT,
-        Interim::required_links(&plan).unwrap(),
-    )
-    .unwrap();
+    let mut engine = E::from_plan_plain(&plan, 3, Box::new(Measured), DEFAULT_VIEWPORT).unwrap();
     assert_eq!(engine.select_dialog_commands().unwrap(), dialogs);
     let mut session = Session::prepared::<true>(engine).unwrap();
     let revision = session.take().unwrap();
@@ -1282,7 +1266,6 @@ fn scroll_observation_uses_active_dialog_generation() {
 #[cfg(all(exact_apple_canvas, exact_canvas_seek, exact_canvas_field_events))]
 fn canvas_wake_drains_queued_input_without_owner_gone_refusal() {
     use exact_apple_session::canvas::Interim as CanvasEngine;
-    use exact_engine_interim::{Calling, Drawing, Links};
     extern "C" {
         fn exact_canvas_shown_identity(raw: *mut c_void) -> *mut c_void;
         fn exact_canvas_shown_identity_release(raw: *mut c_void);
@@ -1316,21 +1299,17 @@ fn canvas_wake_drains_queued_input_without_owner_gone_refusal() {
     .encode();
 
     for use_live_clock in [true, false] {
-        let core =
-            Calling::<exact_engine_interim::CapturedInputs<true, true>>::from_plan_inputs::<true>(
-                &plan,
-                11,
-                Box::new(Measured),
-                Viewport {
-                    width: 390.,
-                    height: 700.,
-                    font: 17.,
-                },
-                Links::ALL,
-            )
-            .unwrap();
-        let engine: CanvasEngine =
-            Drawing::new(core, DrawSession::new(11).advance(), &["tile"], 1.).unwrap();
+        let engine: CanvasEngine = CoreEngine::from_plan_plain(
+            &plan,
+            11,
+            Box::new(Measured),
+            Viewport {
+                width: 390.,
+                height: 700.,
+                font: 17.,
+            },
+        )
+        .unwrap();
         let mut session = exact_apple_session::Session::prepared::<true>(engine).unwrap();
         let now_ms = Rc::new(Cell::new(1_000.0));
         if use_live_clock {

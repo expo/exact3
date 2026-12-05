@@ -2,9 +2,9 @@
 mod fixture;
 
 use crate::{captured, transport};
+use exact_core_engine::{CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Lifecycle, DEFAULT_VIEWPORT};
-use fixture::{foreign_reply, held_reply, links, measure, request, Measure};
+use fixture::{foreign_reply, held_reply, measure, request, Measure};
 use std::ffi::c_void;
 
 extern "C" {
@@ -32,7 +32,7 @@ fn requests_use_the_source_of_the_archive_allocator() {
 
     assert_eq!(
         TypeId::of::<crate::ArchiveRegistry>(),
-        TypeId::of::<exact_apple_session::links::Registry<captured::both::Source>>(),
+        TypeId::of::<exact_apple_session::links::Registry>(),
         "the requests writer and allocator must agree under --no-default-features"
     );
 }
@@ -70,7 +70,7 @@ fn captured_carrier_refuses_a_foreign_ticket_without_spending_the_owners_ticket(
         let links = captured::exact_links_create();
         transport::requests::exact_links_requests(links);
         let owner = make(7, links);
-        let other = make(8, fixture::raw_links::<Source>(&bytes));
+        let other = make(8, fixture::raw_links(&bytes));
         foreign_reply(
             owner,
             other,
@@ -99,7 +99,7 @@ fn transport_refuses_a_foreign_ticket_without_spending_the_owners_ticket() {
             100.,
             17.,
             Some(measure),
-            fixture::raw_links::<exact_engine_interim::Declared>(&bytes),
+            fixture::raw_links(&bytes),
         );
         show(raw, exact_session_take, exact_session_acknowledge);
         raw
@@ -130,27 +130,15 @@ fn present(engine: &mut impl Engine) {
 #[test]
 fn transport_keeps_a_suspended_reply_until_resume() {
     let bytes = request(false);
-    let engine = Interim::from_plan_inputs::<false>(
-        &bytes,
-        7,
-        Box::new(Measure),
-        DEFAULT_VIEWPORT,
-        links(&bytes),
-    )
-    .unwrap();
-    held_reply(Lifecycle::select(engine), present);
+    let engine =
+        CoreEngine::from_plan_plain(&bytes, 7, Box::new(Measure), DEFAULT_VIEWPORT).unwrap();
+    held_reply(engine, present);
 }
 
 #[test]
 fn captured_carrier_keeps_a_suspended_reply_until_resume() {
     let bytes = request(false);
-    let engine = captured::both::E::from_plan_inputs::<false>(
-        &bytes,
-        7,
-        Box::new(Measure),
-        DEFAULT_VIEWPORT,
-        links(&bytes),
-    )
-    .unwrap();
-    held_reply(Lifecycle::select(engine), present);
+    let engine =
+        CoreEngine::from_plan_plain(&bytes, 7, Box::new(Measure), DEFAULT_VIEWPORT).unwrap();
+    held_reply(engine, present);
 }

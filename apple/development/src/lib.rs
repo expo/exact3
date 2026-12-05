@@ -12,8 +12,6 @@ use exact_style_api::StyleId;
 use serde_json::{json, Value};
 use std::{ffi::c_void, slice};
 mod selections;
-#[cfg(not(exact_apple_canvas))]
-type ResidentSource = exact_apple_images::captured::both::Source;
 #[derive(Default)]
 struct Listener {
     record: Option<Record>,
@@ -229,7 +227,9 @@ impl Listener {
             Record::State(read) => {
                 let engine = &s.engine()?.engine;
                 if self.state_schema.is_none() {
-                    self.state_schema = Some(engine.state_schema()?);
+                    self.state_schema = Some(exact_engine_api::host_seams::persist::state_schema(
+                        engine.plan(),
+                    )?);
                 }
                 Answered::State(
                     read.check_schema(
@@ -325,7 +325,8 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
             let old = (&mut *session.cast::<Session>())
                 .engine()?
                 .engine
-                .read_development(|_, plan, _| Ok(plan.encode()))?;
+                .plan()
+                .encode();
             let (table, _) = l.bound_selections(&old, &bytes, false)?;
             #[cfg(not(exact_apple_canvas))]
             if !cfg!(test) || !SKIP_DRAIN {
@@ -471,10 +472,9 @@ macro_rules! session_constructor {
             measure: exact_apple_session::$measure,
             links: *mut c_void,
         ) -> *mut c_void {
-            let links =
-                exact_apple_session::links::Registry::<ResidentSource>::take(links).selected();
-            let result = exact_apple_images::resident_image_session::<ResidentSource>(id, || {
-                let engine = exact_apple_images::captured::both::E::$boot::<true>(
+            let links = exact_apple_session::links::Registry::take(links).core_links();
+            let result = exact_apple_images::resident_image_session(id, || {
+                let engine = exact_core_engine::CoreEngine::$boot(
                     slice::from_raw_parts(bytes, len),
                     id,
                     Box::new(exact_apple_session::$platform(measure)),
@@ -503,7 +503,7 @@ session_constructor!(
     exact_host_session,
     Measure,
     PlatformMeasure,
-    from_plan_selected
+    from_plan_selected_plain
 );
 session_constructor!(
     exact_host_styled_session,

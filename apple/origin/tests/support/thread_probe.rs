@@ -1,7 +1,7 @@
 //! The simulator probe counts at the byte-store boundary, including teardown.
 use crate::{attempt::Attempt, directory::Directory, presentation::Presentation};
 use exact_collection_door::CollectionOp;
-use exact_engine_origin::CollectionCapability;
+use exact_core_origin::CollectionCapability;
 use exact_origin_start::{Door, Writer};
 use exact_partition_writer::{NotPosted, Posted, Refused};
 use exact_store_api::{

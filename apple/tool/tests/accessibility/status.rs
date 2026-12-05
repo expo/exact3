@@ -125,10 +125,10 @@ fn inert_descendants(scene: &exact_scene::Snapshot) -> Result<(u32, u32)> {
 
 #[test]
 fn authored_inert_in_the_scene() -> Result<()> {
+    use exact_core_engine::CoreEngine;
     use exact_engine_api::{
         Acknowledgement, Answered, Engine, Event, Metrics, Platform, Question, Verdict, Viewport,
     };
-    use exact_engine_interim::{Interim, Links};
     use exact_scene::{Entry, Snapshot, Table, Text};
 
     struct Measure;
@@ -150,7 +150,7 @@ fn authored_inert_in_the_scene() -> Result<()> {
             binding.kind == exact_plan::BindingKind::Prop
                 && binding.id == exact_scene_schema::PropId::Inert as u16
         }));
-        let mut engine = Interim::from_plan(
+        let mut engine = CoreEngine::from_plan_plain(
             &plan.encode(),
             1,
             Box::new(Measure),
@@ -159,7 +159,6 @@ fn authored_inert_in_the_scene() -> Result<()> {
                 height: 844.,
                 font: 17.,
             },
-            Links::ALL,
         )?;
         engine.open("/").map_err(|error| error.detail)?;
         let revision = engine
@@ -207,7 +206,7 @@ fn authored_inert_in_the_scene() -> Result<()> {
     let ancestor = scene
         .parent(intermediate)
         .ok_or("missing inert container")?;
-    let find = |engine: &mut Interim, test_id: &str| match engine.sync(Question::Find {
+    let find = |engine: &mut CoreEngine, test_id: &str| match engine.sync(Question::Find {
         test_id: test_id.into(),
     }) {
         Ok(Answered::Node(Some(node))) => node,

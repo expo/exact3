@@ -1,5 +1,4 @@
 use super::*;
-use exact_engine_interim::Links;
 use std::path::Path;
 
 const SCROLL_ENTRY: unsafe extern "C" fn(*mut c_void, u64, *const Target, f64) -> bool = scroll;
@@ -17,16 +16,14 @@ impl Platform for Measure {
     }
 }
 
-type Source = captured::both::Source;
-
 struct Host(*mut c_void);
 
-fn engine() -> Result<Calling<Source>, String> {
+fn engine() -> Result<CoreEngine, String> {
     engine_for(&fixture(true))
 }
 
-fn engine_for(plan: &[u8]) -> Result<Calling<Source>, String> {
-    Calling::from_plan_inputs::<true>(
+fn engine_for(plan: &[u8]) -> Result<CoreEngine, String> {
+    CoreEngine::from_plan_plain(
         plan,
         SESSION,
         Box::new(Measure),
@@ -35,7 +32,6 @@ fn engine_for(plan: &[u8]) -> Result<Calling<Source>, String> {
             height: 844.,
             font: 17.,
         },
-        Links::ALL,
     )
 }
 
@@ -60,7 +56,7 @@ fn the_owner_reopens_the_core_and_companion_together() {
     let old_identity = first.session().shown.unwrap();
     drop(first);
 
-    let owner = ImageSession::<Source>::build::<true>(SESSION, engine).unwrap();
+    let owner = ImageSession::build::<true>(SESSION, engine).unwrap();
     let mut next = Host(owner.into_raw());
     next.publish();
     let target = next.target("replace");
@@ -106,8 +102,8 @@ unsafe fn scroll_checked<const SEED: u8>(
     t: *const Target,
     offset: f64,
 ) -> bool {
-    scroll_input::<Source, SEED>(
-        &mut *raw.cast::<ImageSession<Source>>(),
+    scroll_input::<SEED>(
+        &mut *raw.cast::<ImageSession>(),
         Some(dispatch_shown),
         session,
         t,
@@ -127,8 +123,8 @@ impl Host {
         host
     }
 
-    fn session(&mut self) -> &mut ImageSession<Source> {
-        unsafe { &mut *self.0.cast::<ImageSession<Source>>() }
+    fn session(&mut self) -> &mut ImageSession {
+        unsafe { &mut *self.0.cast::<ImageSession>() }
     }
 
     fn publish(&mut self) {
@@ -240,13 +236,7 @@ fn replaced_rows<const SEED: u8>(publish_first: bool) -> Result<(), &'static str
         host.target("first")
     } else {
         let engine = &host.session().base.engine().unwrap().engine;
-        assert!(engine
-            .image_read(|kernel, _, _| {
-                kernel
-                    .node(first.node)
-                    .is_some_and(|node| node.key.generation == first.generation)
-            })
-            .unwrap());
+        assert!(engine.node_live(first.node, first.generation));
         first
     };
     assert_eq!(
@@ -294,7 +284,7 @@ fn core_also_drops_the_middle_offset_after_rows_are_replaced() {
         844.,
         17.,
         Box::new(Measure),
-        Links::ALL,
+        exact_apple_session::links::Registry::all(),
     )
     .unwrap();
     let raw = (&mut base as *mut PlainSession).cast();
@@ -444,14 +434,7 @@ fn queued_input<const SEED: u8>(earlier: usize, later: usize) -> Result<(), &'st
     assert!(dropped(turns.last().unwrap(), removed));
     assert_eq!(host.edges(edges), ["First: 0 Second: 0"]);
     assert!(host.session().pending.is_empty());
-    assert!(host
-        .session()
-        .base
-        .engine()
-        .unwrap()
-        .engine
-        .posted()
-        .is_empty());
+    assert!(host.session().base.engine().unwrap().engine.posted_len() == 0);
     Ok(())
 }
 
@@ -506,10 +489,10 @@ fn companion_edit_refuses_a_full_engine_queue_at_post() {
     .unwrap();
     let seed = check_full_queue(|host, target, text| {
         let session = host.session();
-        let mut queued = session.base.engine().unwrap().engine.posted();
+        let queued = session.base.engine().unwrap().engine.drain_posted();
         session
             .pending
-            .extend(queued.drain(..).map(Pending::Engine));
+            .extend(queued.into_iter().map(Pending::Engine));
         session.pending.push_back(Pending::Shown(
             session.shown.unwrap(),
             target,
@@ -536,7 +519,7 @@ fn check_full_queue(
     let engine = session.base.engine().unwrap();
     let event = Event::Press { node: target.node };
     while engine.post(event.clone()) == Verdict::Queued {}
-    let count = engine.engine.posted().len();
+    let count = engine.engine.posted_len();
     assert_eq!(count, 16);
     if edit(&mut host, target, b"Refused") {
         return Err("the companion accepted an edit at capacity");
@@ -544,7 +527,7 @@ fn check_full_queue(
     let session = host.session();
     assert!(session.base.image_error().contains("QueueFull"));
     assert!(session.pending.is_empty());
-    assert_eq!(session.base.engine().unwrap().engine.posted().len(), count);
+    assert_eq!(session.base.engine().unwrap().engine.posted_len(), count);
     unsafe { drain_input(host.0) }.expect("the companion drains its full queue");
     assert_eq!(host.turns().len() - before, count);
     Ok(())
@@ -588,7 +571,7 @@ fn stale_press_with_a_full_queue<const SEED: bool>(
     let before = host.turns().len();
     let engine = host.session().base.engine().unwrap();
     while engine.post(Event::Press { node: control.node }) == Verdict::Queued {}
-    let count = engine.engine.posted().len();
+    let count = engine.engine.posted_len();
     assert_eq!(count, 16);
     let session = host.session();
     let held = session.images.producer.snapshot();
@@ -618,7 +601,7 @@ fn stale_press_with_a_full_queue<const SEED: bool>(
         shown_revision
     );
     assert!(session.pending.is_empty());
-    assert_eq!(session.base.engine().unwrap().engine.posted().len(), count);
+    assert_eq!(session.base.engine().unwrap().engine.posted_len(), count);
     assert!(!unsafe { exact_images_press(host.0, &control, &shown, &mut queued) });
     assert!(host.session().base.image_error().contains("QueueFull"));
     Ok(nodes)
@@ -701,13 +684,7 @@ fn covered_scroll<const SEED: u8>() -> Result<(), &'static str> {
     let s = host.session();
     assert!(s.base.open("/detail"));
     let engine = &s.base.engine().unwrap().engine;
-    assert!(engine
-        .image_read(|kernel, _, _| {
-            kernel
-                .node(first.node)
-                .is_some_and(|node| node.key.generation == first.generation)
-        })
-        .unwrap());
+    assert!(engine.node_live(first.node, first.generation));
     let before = host.turns().len();
     host.seeded_report::<SEED>(first);
     let turns = host.turns();

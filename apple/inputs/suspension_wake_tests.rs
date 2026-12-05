@@ -1,7 +1,7 @@
 use super::Measured;
-use crate::{captured, entries};
+use crate::entries;
+use exact_core_engine::{CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::*;
-use exact_engine_interim::{Calling, Declared, Lifecycle, Links, DEFAULT_VIEWPORT};
 
 pub(crate) const TIMER: &str = r#"component App
   state fired = -1
@@ -25,15 +25,8 @@ fn present(engine: &mut impl Engine) {
 #[test]
 fn captured_receiver_keeps_the_arm_and_uses_the_resume_reading() {
     let bytes = contract::compile(TIMER).unwrap().encode();
-    let core = captured::both::E::from_plan_inputs::<false>(
-        &bytes,
-        7,
-        Box::new(Measured),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    let mut engine = Lifecycle::select(core);
+    let mut engine =
+        CoreEngine::from_plan_plain(&bytes, 7, Box::new(Measured), DEFAULT_VIEWPORT).unwrap();
     engine.open("/").unwrap();
     present(&mut engine);
     let arm = engine.armed_deadline().unwrap();
@@ -79,22 +72,15 @@ fn captured_receiver_keeps_the_arm_and_uses_the_resume_reading() {
 #[ignore = "awaits a wake entry that does not post a legacy interval while suspended"]
 fn legacy_wake_refusal_does_not_leave_a_stale_interval() {
     let bytes = contract::compile(TIMER).unwrap().encode();
-    let core = Calling::<Declared>::from_plan_inputs::<true>(
-        &bytes,
-        7,
-        Box::new(Measured),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    let mut engine = Lifecycle::select(core);
+    let mut engine =
+        CoreEngine::from_plan_plain(&bytes, 7, Box::new(Measured), DEFAULT_VIEWPORT).unwrap();
     engine.open("/").unwrap();
     present(&mut engine);
 
     // The legacy entry has no token. It reads the clock, posts an interval
     // and then asks the session to run. Use the engine door that a selected
     // session would lend to those operations.
-    let legacy_wake = |engine: &mut Lifecycle<Calling<Declared>>, now: f64| {
+    let legacy_wake = |engine: &mut CoreEngine, now: f64| {
         let from = engine.deadline().expect("scheduled wake").now_ms;
         let posted = engine.post(Event::Clock {
             by_ms: Some((now - from).max(0.)),

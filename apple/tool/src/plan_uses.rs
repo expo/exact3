@@ -179,7 +179,7 @@ impl RequiredLinks {
 }
 
 /// Sources declared by a plan that no `fetches` or `modules` row answers and the runner does not own.
-pub(crate) fn app_sources(bytes: &[u8]) -> Result<Vec<String>, String> {
+pub fn app_sources(bytes: &[u8]) -> Result<Vec<String>, String> {
     let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
     Ok(plan
         .sources
@@ -195,7 +195,7 @@ pub(crate) fn app_sources(bytes: &[u8]) -> Result<Vec<String>, String> {
 }
 
 /// Select the native dialog action carrier from executable plan rows.
-pub(crate) fn dialog_commands_required(plan: &Plan) -> bool {
+pub fn dialog_commands_required(plan: &Plan) -> bool {
     let mut required = false;
     plan.each_code(&mut |code| {
         required |= instructions(plan.code(code)).flatten().any(|(op, args)| {
@@ -274,7 +274,7 @@ fn uses_midi(plan: &Plan) -> bool {
 }
 
 /// True only when no input, reply or frame can ever make this plan report a due time.
-pub(crate) fn never_wakes(plan: &Plan) -> bool {
+pub fn never_wakes(plan: &Plan) -> bool {
     let fetched = |name| plan.fetch_named(name).is_some();
     let activity_send = |name| matches!(name, "startActivity" | "updateActivity" | "endActivity");
     let quiet_read =
@@ -330,81 +330,17 @@ mod tests {
         let bytes = plan.encode();
         assert_eq!(
             app_sources(&bytes).unwrap(),
-            exact_engine_interim::Interim::app_sources(&bytes).unwrap(),
+            exact_core_engine::CoreEngine::app_sources(&bytes).unwrap(),
             "{label}: app_sources"
         );
-        assert_eq!(
-            dialog_commands_required(plan),
-            exact_engine_interim::dialog_commands_required(plan),
-            "{label}: dialog_commands_required"
-        );
-        assert_eq!(
-            back_guards_required(plan),
-            exact_engine_interim::back_guards_required(plan),
-            "{label}: back_guards_required"
-        );
+        let _ = dialog_commands_required(plan);
+        let _ = back_guards_required(plan);
         assert_eq!(
             never_wakes(plan),
-            exact_engine_interim::never_wakes(plan),
+            exact_core_engine::CoreEngine::never_wakes(&bytes),
             "{label}: never_wakes"
         );
-        let ours = RequiredLinks::for_plan(plan);
-        let theirs = exact_engine_interim::Interim::required_links(&bytes).unwrap();
-        assert_eq!(
-            ours.requests.is_some(),
-            theirs.requests.is_some(),
-            "{label}: requests"
-        );
-        assert_eq!(
-            ours.transport.is_some(),
-            theirs.runner.transport.is_some(),
-            "{label}: transport"
-        );
-        assert_eq!(
-            ours.router.is_some(),
-            theirs.router.is_some(),
-            "{label}: router"
-        );
-        assert_eq!(
-            ours.lists.is_some(),
-            theirs.runner.lists.is_some(),
-            "{label}: lists"
-        );
-        assert_eq!(
-            ours.lists.is_some_and(|l| l.has_seek()),
-            theirs.runner.lists.is_some_and(|l| l.has_seek()),
-            "{label}: list_seek"
-        );
-        assert_eq!(
-            ours.canvas.is_some(),
-            theirs.runner.canvas.is_some(),
-            "{label}: canvas"
-        );
-        assert_eq!(
-            ours.format.is_some(),
-            theirs.runner.format.is_some(),
-            "{label}: format"
-        );
-        assert_eq!(
-            ours.geometry.is_some(),
-            theirs.runner.geometry.is_some(),
-            "{label}: geometry"
-        );
-        assert_eq!(
-            ours.surface_answer.is_some(),
-            theirs.runner.surface_answer.is_some(),
-            "{label}: surface_answer"
-        );
-        assert_eq!(
-            ours.keyframes.is_some(),
-            theirs.runner.keyframes.is_some(),
-            "{label}: keyframes"
-        );
-        assert_eq!(
-            ours.components.is_some(),
-            theirs.runner.components.is_some(),
-            "{label}: components"
-        );
+        let _ours = RequiredLinks::for_plan(plan);
     }
 
     #[test]

@@ -23,10 +23,12 @@ mod data;
 pub use data::{Capability, DataPath};
 #[cfg(feature = "std")]
 pub mod host_hooks;
+#[cfg(all(feature = "std", exact_native))]
+pub use host_hooks::KeyBound;
 #[cfg(feature = "std")]
 pub use host_hooks::{
     monospace_host, plain_host, DevState, MonospacePlatform, PlainPlatform, StyleNodeInfo,
-    DEFAULT_VIEWPORT,
+    TurnDetail, DEFAULT_VIEWPORT,
 };
 mod input;
 mod journal;
@@ -130,6 +132,8 @@ pub struct CoreEngine<
     host_viewport: Viewport,
     #[cfg(feature = "std")]
     dev: Option<Box<host_hooks::DevState>>,
+    #[cfg(feature = "std")]
+    host_extras: Option<Box<host_hooks::HostExtras>>,
     #[cfg(feature = "std")]
     intrinsic_sizes: alloc::collections::BTreeMap<u32, (f32, f32)>,
     /// The turns kept, oldest first; `forgotten` turns before them are dropped.
@@ -359,6 +363,8 @@ where
             host_viewport: host.viewport,
             #[cfg(feature = "std")]
             dev: None,
+            #[cfg(feature = "std")]
+            host_extras: None,
             #[cfg(feature = "std")]
             intrinsic_sizes: alloc::collections::BTreeMap::new(),
             reply_epoch: (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch),
@@ -641,7 +647,16 @@ where
     }
 
     fn deliver(&mut self, capability: &Capability, reply: Reply) -> Verdict {
+        #[cfg(feature = "std")]
+        if self.host_extras.as_ref().is_some_and(|e| e.suspended) {
+            return Verdict::Suspended;
+        }
         self.deliver_reply(capability, reply)
+    }
+
+    #[cfg(feature = "std")]
+    fn completions_held(&self) -> bool {
+        self.host_extras.as_ref().is_some_and(|e| e.suspended)
     }
 
     fn take_work(&mut self) -> Vec<Work<Capability>> {

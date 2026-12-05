@@ -1,39 +1,46 @@
-#[cfg(exact_apple_canvas)]
-use crate::canvas::InputSource as RegistrySource;
-#[cfg(not(exact_apple_canvas))]
-use exact_engine_interim::Declared as RegistrySource;
-use exact_engine_interim::{
-    Answering, Linked, Links, ListFeedbackEntry, ReplyEntry, SeekDriver, SelectedLinks,
-    LISTS_WITHOUT_SEEK, RECEIPTS, ROW_PAIRS, WALK,
-};
+//! Link registry for Apple session archives over [`exact_core_engine::CoreEngine`].
+use exact_core_plan::Links;
+use exact_style_api::metrics::Column;
 use std::ffi::c_void;
+
 #[cfg(not(exact_core_product))]
 include!("../link_table.rs");
-/// Each archive constructs and consumes a registry for one engine source.
+
+/// Selection flags constructed by an archive's generated registry and consumed once at boot.
 #[repr(C)]
-pub struct Registry<S: Answering = RegistrySource> {
-    pub linked: Linked,
+#[derive(Clone, Copy, Debug)]
+pub struct Registry {
     pub open_at_creation: bool,
-    reply: Option<ReplyEntry<S>>,
-    seek: Option<SeekDriver<S>>,
-    lists: Option<ListFeedbackEntry<S>>,
+    pub access_state: bool,
+    pub requests: bool,
+    pub transport: bool,
+    pub lists: bool,
+    pub seek: bool,
 }
 
 pub type FixedRegistry = Registry;
 
-impl<S: Answering> Registry<S> {
-    pub fn new(linked: Linked) -> Self {
+impl Registry {
+    pub fn core() -> Self {
         Self {
-            linked,
             open_at_creation: true,
-            reply: None,
-            seek: None,
-            lists: None,
+            access_state: false,
+            requests: false,
+            transport: false,
+            lists: false,
+            seek: false,
         }
     }
 
-    pub fn core() -> Self {
-        Self::new(Linked(Links::CORE, WALK))
+    pub fn all() -> Self {
+        Self {
+            open_at_creation: true,
+            access_state: true,
+            requests: true,
+            transport: true,
+            lists: true,
+            seek: true,
+        }
     }
 
     pub fn into_raw(self) -> *mut c_void {
@@ -41,59 +48,55 @@ impl<S: Answering> Registry<S> {
     }
 
     /// # Safety
-    /// The pointer owns a live registry for this archive's source and transfers once.
+    /// The pointer owns a live registry from this archive and transfers once.
     pub unsafe fn take(raw: *mut c_void) -> Self {
-        *Box::from_raw(raw.cast())
+        if raw.is_null() {
+            Self::core()
+        } else {
+            *Box::from_raw(raw.cast())
+        }
     }
 
-    pub fn selected(mut self) -> SelectedLinks<S> {
-        self.keep_selected_entries();
-        SelectedLinks::from_registry(self.linked, self.reply, self.seek, self.lists)
-    }
-
-    fn keep_selected_entries(&mut self) {
-        if self.reply.is_some() && self.linked.0.requests.is_none() {
-            self.reply = None;
+    pub fn core_links(self) -> Links {
+        let mut links = exact_core_link::dynamic(Column::Web);
+        if !self.access_state {
+            links.columns = None;
         }
-        if self.seek.is_some() && !self.linked.0.lists.is_some_and(|lists| lists.has_seek()) {
-            self.seek = None;
-        }
+        links
     }
 
     pub fn select_requests(&mut self) {
-        self.linked.0.requests = SELECTED.requests;
-        self.reply = Some(ReplyEntry::LINKED);
+        self.requests = true;
     }
 
     pub fn select_lists(&mut self) {
-        self.linked.0.lists = Some(&LISTS_WITHOUT_SEEK);
-        self.linked.1 = ROW_PAIRS;
-        self.lists = Some(SelectedLinks::<S>::LIST_FEEDBACK);
+        self.lists = true;
     }
 
     pub fn select_seek(&mut self) {
-        self.select_lists();
-        self.linked.0.lists = SELECTED.lists;
-        self.seek = Some(SelectedLinks::<S>::SEEK);
+        self.lists = true;
+        self.seek = true;
     }
 
-    /// Select the transport link on any archive registry (shared first field `Linked`).
+    /// Select the transport link on any archive registry.
     ///
     /// # Safety
     /// Selection is live and exclusive, before transfer to create.
     pub unsafe fn select_transport_raw(raw: *mut c_void) {
-        let selection = &mut *raw.cast::<Linked>();
-        selection.0.transport = Links::ALL.transport;
+        if !raw.is_null() {
+            (*raw.cast::<Registry>()).transport = true;
+        }
     }
 }
 
-/// The core links, publishing by walking.
-///
-/// A product on the incremental core has no registry, so its archive exports no row of one:
-/// an exported row would compile the current engine into the archive.
-///
+impl Default for Registry {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
 /// # Safety
-/// Transfer the returned link selection once to exact_session_create.
+/// Transfer the returned link selection once to `exact_session_create`.
 #[cfg(not(exact_core_product))]
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_links_create() -> *mut c_void {
@@ -109,14 +112,7 @@ pub unsafe extern "C" fn exact_links_create_deferred() -> *mut c_void {
     links.open_at_creation = false;
     links.into_raw()
 }
-/// What each optional link selects: the runner's, except the router, which is the engine's
-/// checked router (a URL the location table refuses is a refused turn).
-const SELECTED: Links = Links {
-    router: Some(exact_engine_interim::checked_router),
-    ..Links::ALL
-};
-// The registry has no row for the publisher yet, so each optional link selects receipts with
-// it; a plan that changes its screen with the core alone publishes by walking until it does.
+
 #[cfg(not(exact_core_product))]
 macro_rules! exports {
     (@one request requests => requests) => {
@@ -133,14 +129,12 @@ macro_rules! exports {
         pub mod $name {
             use super::*;
             pub unsafe fn select(raw: *mut c_void) {
-                let selection = &mut *raw.cast::<Linked>();
-                selection.0.$field = SELECTED.$field;
+                Registry::select_transport_raw(raw);
             }
         }
     };
     (@one core lists => lists) => { exports!(@list lists select_lists); };
     (@one core list_seek => lists) => { exports!(@list list_seek select_seek); };
-    // A list row installs typed entries, so each archive exports its own for its source.
     (@list $name:ident $select:ident) => {
         pub mod $name {
             use super::*;
@@ -161,11 +155,7 @@ macro_rules! exports {
             /// # Safety
             /// Selection is live and exclusive, before transfer to create.
             #[export_name = concat!("exact_links_", stringify!($name))]
-            pub unsafe extern "C" fn select(raw: *mut c_void) {
-                // Every archive registry has Linked as its first field.
-                let selection = &mut *raw.cast::<Linked>();
-                (selection.0.$field, selection.1) = (SELECTED.$field, RECEIPTS);
-            }
+            pub unsafe extern "C" fn select(_raw: *mut c_void) {}
         }
     };
     ($($name:ident => $field:ident [$catalogue:ident $(if $requires:ident)?]),*) => {
@@ -187,65 +177,14 @@ mod tests {
     }
 
     #[test]
-    fn the_final_list_row_selects_the_seek_entry() {
-        for seek_last in [true, false] {
-            let raw = FixedRegistry::core().into_raw();
-            unsafe {
-                if seek_last {
-                    lists::select(raw);
-                    list_seek::select(raw);
-                } else {
-                    list_seek::select(raw);
-                    lists::select(raw);
-                }
-                let mut registry = FixedRegistry::take(raw);
-                registry.keep_selected_entries();
-                assert!(registry.lists.is_some(), "a list row installs its feedback");
-                assert_eq!(
-                    registry.seek.is_some(),
-                    seek_last,
-                    "seek row last: {seek_last}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn the_final_request_record_selects_the_reply_entry() {
-        let clear = |registry: &mut Registry| registry.linked.0.requests = None;
-        for requests_last in [true, false] {
-            let mut registry = FixedRegistry::core();
-            if requests_last {
-                clear(&mut registry);
-                registry.select_requests();
-            } else {
-                registry.select_requests();
-                clear(&mut registry);
-            }
-            registry.keep_selected_entries();
-            assert_eq!(
-                registry.reply.is_some(),
-                requests_last,
-                "requests row last: {requests_last}"
-            );
-        }
-    }
-
-    #[test]
-    fn select_lists_after_core_links_installs_row_pairs() {
-        // The generator selects list rows after every core row, which selects receipts.
+    fn list_and_seek_rows_record_selection() {
         let raw = FixedRegistry::core().into_raw();
         unsafe {
-            format::select(raw);
             lists::select(raw);
+            list_seek::select(raw);
             let registry = FixedRegistry::take(raw);
-            assert!(std::ptr::fn_addr_eq(registry.linked.1, ROW_PAIRS));
-        }
-        let plain = FixedRegistry::core().into_raw();
-        unsafe {
-            format::select(plain);
-            let registry = FixedRegistry::take(plain);
-            assert!(std::ptr::fn_addr_eq(registry.linked.1, RECEIPTS));
+            assert!(registry.lists);
+            assert!(registry.seek);
         }
     }
 }

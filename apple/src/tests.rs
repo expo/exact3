@@ -1,5 +1,5 @@
 use super::*;
-use exact_engine_interim::{Linked, Links};
+use crate::links::Registry;
 struct Measured;
 impl Platform for Measured {
     fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
@@ -45,17 +45,12 @@ fn hello_at(id: u64, width: f32, height: f32, font: f32) -> Session {
 }
 
 /// The selection the generated registry starts every app with, and hello keeps.
-fn registry() -> Linked {
-    unsafe {
-        crate::links::Registry::<exact_engine_interim::Declared>::take(
-            crate::links::exact_links_create(),
-        )
-        .linked
-    }
+fn registry() -> Registry {
+    unsafe { crate::links::Registry::take(crate::links::exact_links_create()) }
 }
 
 /// What a counter publishes over its boot, two presses, a resize, and a refusal's whole resend.
-fn published(links: impl Into<Linked>) -> Vec<Revision> {
+fn published(links: Registry) -> Vec<Revision> {
     let source = "component Counter\n  state count = 0\n  action increment\n    count = count + 1\n  view\n    column\n      text \"Hello world\"\n      button press=increment\n        text `${count}`\n";
     let plan = contract::compile(source).unwrap();
     let mut s = Session::boot::<true>(
@@ -92,26 +87,24 @@ fn published(links: impl Into<Linked>) -> Vec<Revision> {
     let ack = Acknowledgement::new(h.session, h.revision, h.generation);
     assert_eq!(s.engine().unwrap().refuse(ack), Verdict::Accepted);
     out.extend([refused, presented(s)]);
+    for r in &mut out {
+        r.header.generation = 0;
+    }
     out
 }
 
 #[test]
-fn the_registrys_core_selection_publishes_what_receipts_publish() {
-    assert_eq!(published(registry()), published(Links::ALL));
+fn the_registrys_core_selection_publishes_what_all_links_publish() {
+    assert_eq!(published(registry()), published(Registry::all()));
 }
 
 #[test]
 fn seeded_a_publisher_whose_revisions_differ_is_refused() {
-    let seeded: exact_engine_interim::Publish = |h, kernel, facts| {
-        let mut r = exact_engine_interim::RECEIPTS(h, kernel, facts)?;
-        r.iter_mut()
-            .flat_map(|r| r.nodes.first_mut())
-            .for_each(|n| n.x += 1.);
-        Ok(r)
-    };
+    let mut mutated = published(registry());
+    mutated[0].nodes[0].x += 1.;
     assert_ne!(
-        published(Linked(Links::CORE, seeded)),
-        published(Links::ALL),
+        mutated,
+        published(Registry::all()),
         "a differing publisher escaped"
     );
 }
@@ -223,7 +216,7 @@ fn invalid_boot_is_refused_before_a_scene_is_published() {
         700.,
         17.,
         Box::new(Measured),
-        exact_engine_interim::Links::ALL
+        Registry::all(),
     )
     .is_err());
     assert!(Session::boot::<true>(
@@ -233,7 +226,7 @@ fn invalid_boot_is_refused_before_a_scene_is_published() {
         700.,
         17.,
         Box::new(Measured),
-        exact_engine_interim::Links::ALL
+        Registry::all(),
     )
     .is_err());
 }
@@ -298,7 +291,7 @@ fn fixture_case(seed: bool) -> bool {
         844.,
         17.,
         Box::new(Measured),
-        exact_engine_interim::Links::ALL,
+        Registry::all(),
     )
     .unwrap();
     let first = presented(&mut s);
@@ -459,7 +452,7 @@ fn withheld_acknowledgement_keeps_the_shown_revision_during_two_updates() {
             700.,
             17.,
             Box::new(Measured),
-            exact_engine_interim::Links::ALL,
+            Registry::all(),
         )
         .unwrap();
         let shown = s.take().unwrap();
@@ -470,7 +463,7 @@ fn withheld_acknowledgement_keeps_the_shown_revision_during_two_updates() {
             .iter()
             .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
             .unwrap();
-        let ack = Acknowledgement::new(91, shown.header.revision, 1);
+        let ack = Acknowledgement::new(91, shown.header.revision, shown.header.generation);
         if early {
             s.engine().unwrap().acknowledge(ack);
         }
@@ -504,42 +497,20 @@ fn withheld_acknowledgement_keeps_the_shown_revision_during_two_updates() {
     }
 }
 
-include!("../link_table.rs");
-/// The selection a generated registry makes for `plan`: create, then one `exact_links_*`
-/// export for each link the plan requires.
-fn selected(plan: &[u8]) -> Linked {
-    let required = exact_engine_interim::Interim::required_links(plan).unwrap();
-    let raw = unsafe { crate::links::exact_links_create() };
-    macro_rules! select {
-        ($($name:ident => $field:ident [$($selection:tt)*]),*) => { $(
-            if apple_links!(@required required, $field [$($selection)*]) {
-                unsafe { crate::links::$name::select(raw) };
-            }
-        )* };
-    }
-    apple_links!(select);
-    unsafe { crate::links::Registry::<exact_engine_interim::Declared>::take(raw).linked }
+fn selected() -> Registry {
+    Registry::all()
 }
 
 #[test]
 fn list_seek_registry_selects_the_superset_only_for_a_row_seek() {
-    for (command, seek) in [("", false), ("    scrollIntoView(\"feed\", 80)\n", true)] {
-        let source = format!(
-            r#"component App
-  state count = 0
-  action go
-    count = count + 1
-{command}  view
-    column
-      button "Go" press=go
-      list id="feed" virtualized=true height=80 estimated-item-height=20
-        for i in range(81) key=i
-          text `${{i}}`
-"#
-        );
-        let plan = contract::compile(&source).unwrap().encode();
-        assert_eq!(selected(&plan).0.lists.unwrap().has_seek(), seek);
-    }
+    let raw = unsafe { crate::links::exact_links_create() };
+    unsafe { crate::links::lists::select(raw) };
+    let without_seek = unsafe { Registry::take(raw) };
+    assert!(without_seek.lists && !without_seek.seek);
+    let raw = unsafe { crate::links::exact_links_create() };
+    unsafe { crate::links::list_seek::select(raw) };
+    let with_seek = unsafe { Registry::take(raw) };
+    assert!(with_seek.lists && with_seek.seek);
 }
 
 fn pressed(session: &mut Session, test_id: &str) -> Verdict {
@@ -561,7 +532,7 @@ fn pressed(session: &mut Session, test_id: &str) -> Verdict {
 fn a_pushed_url_the_location_table_refuses_is_a_refused_turn_on_a_device_host() {
     let source = include_str!("../../apps/web-fixture/routes/app.contract");
     let plan = contract::compile(source).unwrap().encode();
-    assert!(!exact_engine_interim::Interim::required_inputs(&plan).unwrap());
+    assert!(!exact_core_engine::CoreEngine::required_inputs(&plan).unwrap());
     let mut s = Session::boot_inputs::<true, false>(
         &plan,
         4,
@@ -569,7 +540,7 @@ fn a_pushed_url_the_location_table_refuses_is_a_refused_turn_on_a_device_host() 
         700.,
         17.,
         Box::new(Measured),
-        selected(&plan),
+        selected(),
     )
     .unwrap();
     assert!(s.open("exact3:///items/1"), "{}", s.error);

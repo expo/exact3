@@ -1,5 +1,5 @@
 use super::*;
-use exact_engine_interim::Linked;
+use exact_core_engine::DEFAULT_VIEWPORT;
 
 extern "C" {
     fn exact_clock_shown_back(raw: *mut c_void) -> bool;
@@ -36,10 +36,8 @@ struct Host {
 
 impl Host {
     fn new() -> Self {
-        let plan = contract::compile(ROUTED_IMAGE).unwrap();
-        let links: Linked = Links::required(&plan).into();
-        let plan = plan.encode();
-        let v = exact_engine_interim::DEFAULT_VIEWPORT;
+        let plan = contract::compile(ROUTED_IMAGE).unwrap().encode();
+        let v = DEFAULT_VIEWPORT;
         let raw = unsafe {
             exact_images_create(
                 plan.as_ptr(),
@@ -49,7 +47,7 @@ impl Host {
                 v.height,
                 v.font,
                 Some(measure),
-                exact_apple_session::links::Registry::<Source>::new(links).into_raw(),
+                exact_apple_session::links::Registry::all().into_raw(),
             )
         };
         assert!(!raw.is_null());
@@ -59,7 +57,7 @@ impl Host {
         }
     }
 
-    fn session(&mut self) -> &mut ImageSession<Source> {
+    fn session(&mut self) -> &mut ImageSession {
         unsafe { &mut *self.raw.cast() }
     }
 

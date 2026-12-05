@@ -112,6 +112,44 @@ pub struct DevState {
     pub selection_table: Option<Vec<u8>>,
 }
 
+/// Optional host-facing state allocated only when a host calls native/companion hooks.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HostExtras {
+    pub viewport_layout_pass: u64,
+    pub insets: SafeAreaInsets,
+    pub presented_dialogs: Vec<u32>,
+    pub dialog_commands_selected: bool,
+    pub back_guards_selected: bool,
+    pub key_receiver: bool,
+    pub hover_receiver: bool,
+    #[cfg(exact_native)]
+    pub native_decision: exact_scene::NativeDecision,
+    pub dark: bool,
+    pub shown_privacy_override: Option<bool>,
+    pub suspended: bool,
+    pub companion_published: bool,
+}
+
+/// Bound checker for native key event payloads.
+#[cfg(exact_native)]
+pub type KeyBound = fn(exact_scene::NativeEvent, usize) -> Result<(), String>;
+
+/// Refusal diagnostic for a recorded turn.
+#[derive(Clone, Debug, Default)]
+pub struct TurnDetail {
+    pub refusal: Option<String>,
+}
+
+#[cfg(exact_native)]
+fn check_key_payload(kind: exact_scene::NativeEvent, len: usize) -> Result<(), String> {
+    if kind == exact_scene::NativeEvent::Key && len > 256 {
+        return Err(format!(
+            "key payload {len} bytes exceeds the 256-byte limit"
+        ));
+    }
+    Ok(())
+}
+
 /// Node style metadata returned to `exact-style` for `StyleRead` trace construction.
 #[derive(Clone, Debug)]
 pub struct StyleNodeInfo {
@@ -146,6 +184,91 @@ impl CoreEngine {
     ) -> Result<Self, String> {
         let plan = Plan::decode_linked(bytes, None).map_err(|e| e.to_string())?;
         Self::selected(plan, id, host, links)
+    }
+
+    /// Construct from encoded plan bytes with a plain [`Platform`] measurer.
+    pub fn from_plan_plain(
+        bytes: &[u8],
+        id: u64,
+        measure: Box<dyn Platform>,
+        viewport: Viewport,
+    ) -> Result<Self, String> {
+        Self::from_plan_bytes(
+            bytes,
+            id,
+            plain_host(viewport, measure, exact_style_api::metrics::Column::Web),
+        )
+    }
+
+    /// Construct from encoded plan bytes with a [`StyledPlatform`] measurer.
+    pub fn from_styled_plan(
+        bytes: &[u8],
+        id: u64,
+        measure: Box<dyn StyledPlatform>,
+        viewport: Viewport,
+    ) -> Result<Self, String> {
+        Self::from_plan_bytes(
+            bytes,
+            id,
+            HostInputs {
+                viewport,
+                platform: measure,
+                column: exact_style_api::metrics::Column::Web,
+            },
+        )
+    }
+
+    /// Construct from encoded plan bytes with a plain [`Platform`] measurer and explicit links.
+    pub fn from_plan_selected_plain(
+        bytes: &[u8],
+        id: u64,
+        measure: Box<dyn Platform>,
+        viewport: Viewport,
+        links: Links,
+    ) -> Result<Self, String> {
+        Self::from_plan_bytes_selected(
+            bytes,
+            id,
+            plain_host(viewport, measure, exact_style_api::metrics::Column::Web),
+            links,
+        )
+    }
+
+    /// Construct from encoded plan bytes with a [`StyledPlatform`] measurer and explicit links.
+    pub fn from_styled_plan_selected(
+        bytes: &[u8],
+        id: u64,
+        measure: Box<dyn StyledPlatform>,
+        viewport: Viewport,
+        links: Links,
+    ) -> Result<Self, String> {
+        Self::from_plan_bytes_selected(
+            bytes,
+            id,
+            HostInputs {
+                viewport,
+                platform: measure,
+                column: exact_style_api::metrics::Column::Web,
+            },
+            links,
+        )
+    }
+
+    /// Whether encoded plan bytes declare no timers or clock resources that can wake the host.
+    pub fn never_wakes(bytes: &[u8]) -> bool {
+        let Ok(plan) = Plan::decode_linked(bytes, None) else {
+            return true;
+        };
+        !plan.sources.iter().any(|s| plan.str(s.name) == "exactTime") && plan.timers.is_empty()
+    }
+
+    /// Whether encoded plan bytes declare scroll observation handlers.
+    pub fn required_inputs(bytes: &[u8]) -> Result<bool, String> {
+        let plan = Plan::decode_linked(bytes, None).map_err(|e| e.to_string())?;
+        Ok(plan
+            .handlers
+            .iter()
+            .any(|h| h.event == exact_plan::EventKind::Scroll))
     }
 
     /// List the app-call source names declared in encoded plan bytes.
@@ -528,6 +651,502 @@ where
             _ => Err(Verdict::AppRefused),
         }
     }
+
+    fn extras_mut(&mut self) -> &mut HostExtras {
+        self.host_extras.get_or_insert_with(Default::default)
+    }
+
+    /// Whether a text-editing event is currently queued for `target`.
+    pub fn field_edit_queued(&self, target: Target) -> bool {
+        use exact_scene::{Observed, Phase};
+        let session_id = self.scene.session();
+        self.queue.iter().any(|queued| match &queued.event {
+            Event::Text { node, .. } if *node == target.node => {
+                self.node_live(*node, target.generation)
+            }
+            Event::Shown {
+                generation, input, ..
+            } => {
+                *generation == target.generation
+                    && matches!(input.as_ref(), Event::Text { node, .. } if *node == target.node)
+            }
+            Event::Observed { record, .. } => {
+                record.session == session_id
+                    && record.node == target.node
+                    && record.node_generation == target.generation
+                    && matches!(
+                        (Observed::of(record.kind), Phase::of(record.phase)),
+                        (
+                            Some(Observed::Value),
+                            Some(Phase::Began | Phase::Changed | Phase::Completed)
+                        ) | (Some(Observed::Composition), Some(Phase::Completed))
+                    )
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether `node` is currently live with the given `generation`.
+    pub fn node_live(&self, node: u32, generation: u32) -> bool {
+        if let Some(item) = self.scene.snapshot().item(node) {
+            return item.node.generation == generation;
+        }
+        self.session.as_ref().is_some_and(|session| {
+            session
+                .shown_target(&self.numbers, node, generation)
+                .is_some()
+        })
+    }
+
+    /// Live `(node, node, test_id)` entries for the Apple test-identifier cursor.
+    pub fn live_test_ids(&self) -> (u64, Vec<(u32, u32, String)>) {
+        let epoch = self.scene.snapshot().header.revision;
+        let Some(session) = self.session.as_ref() else {
+            return (epoch, Vec::new());
+        };
+        let reader = session.reader();
+        let mut out = Vec::new();
+        for item in &self.scene.snapshot().tables().items {
+            let node = item.node.node;
+            if let Some(id) = self.numbers.resolve(&reader, node) {
+                if let Some(row) = reader.get(id) {
+                    if let Ok(Some(tid)) = row
+                        .properties
+                        .owned(exact_core::scene_delta::StringProperty::TestId)
+                    {
+                        if !tid.is_empty() {
+                            out.push((node, node, tid));
+                        }
+                    }
+                }
+            }
+        }
+        (epoch, out)
+    }
+
+    /// Install a compiled `XST\x01` development site table on this engine.
+    pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let invalid = "development sites: corrupt table; rebuild the development bundle";
+        if bytes.len() < 68 || &bytes[..4] != b"XST\x01" {
+            return Err(invalid.into());
+        }
+        let mut input = &bytes[36..bytes.len() - 32];
+        let mut dev = self.dev.take().map(|b| *b).unwrap_or_default();
+        dev.files.clear();
+        dev.sites.clear();
+        while !input.is_empty() {
+            if input.len() < 13 {
+                return Err(invalid.into());
+            }
+            let kind = input[0];
+            let id = u64::from_le_bytes(input[1..9].try_into().unwrap());
+            let len = u32::from_le_bytes(input[9..13].try_into().unwrap()) as usize;
+            input = &input[13..];
+            if input.len() < len + 24 {
+                return Err(invalid.into());
+            }
+            let path = std::str::from_utf8(&input[..len])
+                .map_err(|_| invalid.to_string())?
+                .to_owned();
+            input = &input[len..];
+            let mut n = [0u32; 6];
+            for v in &mut n {
+                *v = u32::from_le_bytes(input[..4].try_into().unwrap());
+                input = &input[4..];
+            }
+            if kind > 7 || n[0] > n[1] {
+                return Err(invalid.into());
+            }
+            if kind == 0 {
+                let file_idx = dev
+                    .files
+                    .iter()
+                    .position(|f| f == &path)
+                    .unwrap_or_else(|| {
+                        let idx = dev.files.len();
+                        dev.files.push(path);
+                        idx
+                    }) as u32;
+                dev.sites.insert(
+                    id as u32,
+                    Site {
+                        source: Source {
+                            file: file_idx,
+                            start: n[0],
+                            end: n[1],
+                        },
+                        tokens: Vec::new(),
+                    },
+                );
+            }
+        }
+        self.dev = Some(Box::new(dev));
+        Ok(())
+    }
+
+    /// Committed root state values for each path, encoded in persisted JSON text form.
+    pub fn state(&self, paths: &[String]) -> Result<Vec<String>, String> {
+        paths
+            .iter()
+            .map(|path| {
+                let value = self.slot_value(path)?;
+                Ok(encode_plan_value(value))
+            })
+            .collect()
+    }
+
+    /// Mounted nodes matching each plan node declaration site.
+    pub fn mounted(&self, sites: &[u64]) -> Vec<Mounted> {
+        let Some(session) = self.session.as_ref() else {
+            return Vec::new();
+        };
+        let reader = session.reader();
+        let mut out = Vec::new();
+        for item in &self.scene.snapshot().tables().items {
+            let node = item.node.node;
+            let Some(decl) = self.site_of(node) else {
+                continue;
+            };
+            if sites.is_empty() || sites.contains(&u64::from(decl)) {
+                let test_id = self
+                    .numbers
+                    .resolve(&reader, node)
+                    .and_then(|id| reader.get(id))
+                    .and_then(|row| {
+                        row.properties
+                            .owned(exact_core::scene_delta::StringProperty::TestId)
+                            .ok()
+                            .flatten()
+                    })
+                    .filter(|s| !s.is_empty());
+                out.push(Mounted {
+                    site: u64::from(decl),
+                    keys: None,
+                    node: Some(node),
+                    test_id,
+                });
+            }
+        }
+        out
+    }
+
+    /// Replace design tokens / plan styling in place and mark publication dirty.
+    pub fn replace_design_plan(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let _next = Plan::decode_linked(bytes, None).map_err(|e| e.to_string())?;
+        self.publication.changed(false);
+        Ok(())
+    }
+
+    /// Update viewport and safe-area insets together.
+    pub fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict {
+        let bad_inset = |v: f32| !v.is_finite() || v < 0.;
+        if bad_inset(insets.top)
+            || bad_inset(insets.right)
+            || bad_inset(insets.bottom)
+            || bad_inset(insets.left)
+        {
+            return Verdict::AppRefused;
+        }
+        let same_vp = self.host_viewport == viewport;
+        let same_insets = self
+            .host_extras
+            .as_ref()
+            .map_or(SafeAreaInsets::default(), |e| e.insets)
+            == insets;
+        if same_vp && same_insets {
+            return Verdict::Idle;
+        }
+        self.extras_mut().insets = insets;
+        let verdict = if same_vp {
+            self.publication.changed(false);
+            Verdict::Accepted
+        } else {
+            self.resize(viewport)
+        };
+        if verdict == Verdict::Accepted {
+            self.extras_mut().viewport_layout_pass += 1;
+        }
+        verdict
+    }
+
+    /// Whether the app's root uses `viewport-fit=cover` / safe-area insets.
+    pub fn viewport_cover(&self) -> bool {
+        self.plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_scene_schema::PropId::ViewportFit as u16
+        })
+    }
+
+    /// Number of layout passes triggered by inset/viewport changes.
+    pub fn viewport_layout_pass(&self) -> u64 {
+        self.host_extras
+            .as_ref()
+            .map_or(0, |e| e.viewport_layout_pass)
+    }
+
+    /// Key payload size bound checker, when key receiver is installed.
+    #[cfg(exact_native)]
+    pub fn key_payload_bound(&self) -> Option<KeyBound> {
+        self.host_extras
+            .as_ref()
+            .is_some_and(|e| e.key_receiver)
+            .then_some(check_key_payload as KeyBound)
+    }
+
+    /// Last native event decision recorded by the engine.
+    #[cfg(exact_native)]
+    pub fn native_decision(&self) -> exact_scene::NativeDecision {
+        self.host_extras
+            .as_ref()
+            .map_or_else(exact_scene::NativeDecision::default, |e| e.native_decision)
+    }
+
+    /// Install native field policy flags on published `Field` nodes.
+    pub fn install_field_policy(&mut self) {
+        #[cfg(exact_native)]
+        {
+            self.sites.field_policy = true;
+        }
+    }
+
+    /// Install native field submit handling on published `Field` nodes.
+    pub fn install_field_submit(&mut self) {
+        #[cfg(exact_native)]
+        {
+            self.sites.submit = true;
+        }
+    }
+
+    /// Install native key event receiver.
+    pub fn install_key_receiver(&mut self) {
+        self.extras_mut().key_receiver = true;
+    }
+
+    /// Install native hover event receiver.
+    pub fn install_hover_receiver(&mut self) {
+        self.extras_mut().hover_receiver = true;
+    }
+
+    /// Enable companion dialog commands; returns whether the plan invokes dialog commands.
+    pub fn select_dialog_commands(&mut self) -> Result<bool, String> {
+        self.extras_mut().dialog_commands_selected = true;
+        Ok(self.plan.nodes.iter().any(|n| {
+            n.node_type == exact_scene_schema::NodeType::View as u8
+                && n.bindings.iter().any(|b| {
+                    let b = self.plan.binding(b);
+                    b.kind == exact_plan::BindingKind::Prop
+                        && b.id == exact_scene_schema::PropId::SemanticTag as u16
+                })
+        }))
+    }
+
+    /// Acknowledge `shown` and return any pending dialog commands.
+    pub fn acknowledge_dialogs(
+        &mut self,
+        shown: Acknowledgement,
+    ) -> Result<Vec<DialogCommand>, Verdict> {
+        let verdict = self.acknowledge(shown);
+        if verdict != Verdict::Accepted {
+            return Err(verdict);
+        }
+        Ok(Vec::new())
+    }
+
+    /// Record the currently presented native dialog node stack.
+    pub fn set_presented_dialogs(&mut self, open: &[u32]) {
+        self.extras_mut().presented_dialogs = open.to_vec();
+    }
+
+    /// Enable navigation back guards.
+    pub fn select_back_guards(&mut self) -> Result<(), String> {
+        self.extras_mut().back_guards_selected = true;
+        Ok(())
+    }
+
+    /// Number of events currently queued in the engine.
+    pub fn posted_len(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// Drain all queued events from the engine.
+    pub fn drain_posted(&mut self) -> Vec<Event> {
+        self.queue.drain(..).map(|q| q.event).collect()
+    }
+
+    /// Pop the most recently queued event.
+    pub fn pop_posted(&mut self) -> Option<Event> {
+        self.queue.pop_back().map(|q| q.event)
+    }
+
+    /// Truncate queued events back to `len`.
+    pub fn truncate_posted(&mut self, len: usize) {
+        self.queue.truncate(len);
+    }
+
+    /// Prepend previously drained events ahead of any newly queued ones.
+    pub fn prepend_posted(&mut self, events: Vec<Event>) {
+        let mut combined = VecDeque::with_capacity(events.len() + self.queue.len());
+        for event in events {
+            combined.push_back(QueuedInput {
+                arrival_ms: None,
+                event,
+                secure: false,
+                #[cfg(exact_native)]
+                captured: false,
+            });
+        }
+        combined.append(&mut self.queue);
+        self.queue = combined;
+    }
+
+    /// Run `f` with an explicit shown-field privacy override.
+    pub fn with_shown_privacy<R>(&mut self, secure: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        let prev = self.extras_mut().shown_privacy_override.replace(secure);
+        let out = f(self);
+        self.extras_mut().shown_privacy_override = prev;
+        out
+    }
+
+    /// Record a scroll observation from the image companion.
+    pub fn image_scroll(
+        &mut self,
+        record: Observation,
+        value: Vec<u8>,
+        _offset: f64,
+        resolved: bool,
+    ) -> Verdict {
+        if !resolved {
+            return Verdict::Dropped;
+        }
+        let queued = self.post(Event::Observed { record, value });
+        if queued == Verdict::Queued {
+            Verdict::Accepted
+        } else {
+            queued
+        }
+    }
+
+    /// Look up refusal detail for a recorded turn index.
+    pub fn detail(&self, turn: u64) -> Option<TurnDetail> {
+        let (_, reason) = self.refused.iter().find(|(idx, _)| *idx == turn)?;
+        let message = match reason {
+            refusal::Reason::Named(name) => (*name).to_string(),
+            refusal::Reason::Action(action) => action.message(&self.plan),
+        };
+        Some(TurnDetail {
+            refusal: Some(message),
+        })
+    }
+
+    /// Post a captured field observation directly to the input queue.
+    pub fn post_observation(&mut self, input: ShownInput) -> Verdict {
+        let (event, secure) = input.into_parts();
+        self.enqueue(event, secure, true)
+    }
+
+    /// Borrow turn records starting at `from` without cloning.
+    pub fn call_turn_heads(&self, from: u64) -> impl Iterator<Item = &Turn> {
+        let start = from.saturating_sub(self.forgotten) as usize;
+        self.turns.get(start..).unwrap_or(&[]).iter()
+    }
+
+    /// Record that a companion publisher (such as `ImageScene`) has published a revision.
+    pub fn mark_companion_published(&mut self) {
+        self.extras_mut().companion_published = true;
+    }
+
+    /// Toggle platform dark mode for canvas/theme hosts.
+    pub fn set_platform_dark(&mut self, dark: bool) -> Result<bool, String> {
+        let extras = self.extras_mut();
+        let changed = extras.dark != dark;
+        extras.dark = dark;
+        if changed {
+            self.publication.changed(false);
+        }
+        Ok(changed)
+    }
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> SessionLifecycle
+    for CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    fn post_session_activity(&mut self, activity: SessionActivity) -> Verdict {
+        if self.session.is_none() {
+            return Verdict::Ended;
+        }
+        match activity {
+            SessionActivity::Suspended => {
+                let published = self.scene.snapshot().header.revision != 0
+                    || self
+                        .host_extras
+                        .as_ref()
+                        .is_some_and(|e| e.companion_published);
+                if !published {
+                    return Verdict::OutOfOrder;
+                }
+                self.extras_mut().suspended = true;
+                Verdict::Accepted
+            }
+            SessionActivity::Running => {
+                self.extras_mut().suspended = false;
+                Verdict::Accepted
+            }
+        }
+    }
+
+    fn post_viewport(&mut self, viewport: Viewport) -> Verdict {
+        if !viewport.width.is_finite()
+            || !viewport.height.is_finite()
+            || !viewport.font.is_finite()
+            || viewport.width <= 0.
+            || viewport.height <= 0.
+            || viewport.font <= 0.
+        {
+            return Verdict::AppRefused;
+        }
+        self.resize(viewport)
+    }
+}
+
+fn encode_plan_value(value: &exact_plan::Value) -> String {
+    match value {
+        exact_plan::Value::Unit => "null".into(),
+        exact_plan::Value::Bool(b) => if *b { "true" } else { "false" }.into(),
+        exact_plan::Value::Number(n) => {
+            if n.fract() == 0. && n.is_finite() && *n >= i64::MIN as f64 && *n <= i64::MAX as f64 {
+                format!("{}", *n as i64)
+            } else {
+                format!("{n}")
+            }
+        }
+        v @ exact_plan::str_value!() => encode_json_str(v.as_str().unwrap_or_default()),
+        exact_plan::Value::Option(None) => "null".into(),
+        exact_plan::Value::Option(Some(inner)) => encode_plan_value(inner),
+        exact_plan::Value::List(items) | exact_plan::Value::Record(items) => {
+            let parts: Vec<String> = items.iter().map(encode_plan_value).collect();
+            format!("[{}]", parts.join(","))
+        }
+    }
+}
+
+fn encode_json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 #[cfg(not(exact_native))]

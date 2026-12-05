@@ -1,11 +1,12 @@
 use exact_apple_images::{
-    captured::both::{exact_session_resize, Source, E},
-    exact_images_acknowledge, exact_images_create, exact_images_free, exact_images_take, revision,
+    captured::both::exact_session_resize, exact_images_acknowledge, exact_images_create,
+    exact_images_free, exact_images_take, revision,
 };
+use exact_core_engine::CoreEngine;
 use exact_engine_api::*;
 use exact_engine_images::ImageScene;
 
-use super::suspension_reply_fixture::{links, measure, raw_links, Measure};
+use super::suspension_reply_fixture::{measure, raw_links, Measure};
 
 const DEFAULT_VIEWPORT: Viewport = Viewport {
     width: 390.,
@@ -32,7 +33,7 @@ fn image_publisher_settles_the_same_committed_revision_while_suspended() {
             viewport.height,
             viewport.font,
             Some(measure),
-            raw_links::<Source>(&bytes),
+            raw_links(&bytes),
         );
         assert!(!raw.is_null());
         let show = || {
@@ -57,21 +58,16 @@ fn image_publisher_settles_the_same_committed_revision_while_suspended() {
         next
     };
 
-    let core = E::from_plan_inputs::<false>(&bytes, 7, Box::new(Measure), viewport, links(&bytes))
-        .unwrap();
-    let mut engine = ImageScene::new(7)
-        .unwrap()
-        .with_lifecycle(core, None)
-        .unwrap();
+    let mut engine = CoreEngine::from_plan_plain(&bytes, 7, Box::new(Measure), viewport).unwrap();
+    let mut images = ImageScene::new(7).unwrap();
     engine.open("/").unwrap();
     assert_eq!(
         engine.post_session_activity(SessionActivity::Suspended),
         Verdict::OutOfOrder
     );
-    assert!(engine.session_records().is_empty());
-    let initial = engine.take_publication().unwrap().unwrap().header;
+    let initial = images.take(&mut engine).unwrap().unwrap().header;
     assert_eq!(
-        engine.acknowledge(Acknowledgement::new(
+        images.acknowledge(Acknowledgement::new(
             initial.session,
             initial.revision,
             initial.generation
@@ -88,11 +84,10 @@ fn image_publisher_settles_the_same_committed_revision_while_suspended() {
         Verdict::Accepted
     );
     let before = engine.turns(0);
-    let records = engine.session_records().to_vec();
-    let held = engine.take_publication().unwrap().unwrap().header;
+    let held = images.take(&mut engine).unwrap().unwrap().header;
     assert_eq!(held.revision, shown_by_apple);
     assert_eq!(
-        engine.acknowledge(Acknowledgement::new(
+        images.acknowledge(Acknowledgement::new(
             held.session,
             held.revision,
             held.generation
@@ -100,7 +95,6 @@ fn image_publisher_settles_the_same_committed_revision_while_suspended() {
         Verdict::Accepted
     );
     assert_eq!(engine.turns(0), before);
-    assert_eq!(engine.session_records(), records);
-    assert!(engine.take_publication().unwrap().is_none());
+    assert!(images.take(&mut engine).unwrap().is_none());
     assert!(engine.take_work().is_empty());
 }

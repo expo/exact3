@@ -1,6 +1,6 @@
-use exact_apple_session::{captured_session, Session, BODY_CEILING};
+use exact_apple_session::{captured_session, links::Registry, Session, BODY_CEILING};
+use exact_core_engine::{CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::{Answered, Engine, Event, Metrics, Platform, Question, Reply, Verdict};
-use exact_engine_interim::{Calling, CapturedInputs, Interim, Links, DEFAULT_VIEWPORT};
 use exact_loader::{faults::Faults, Exchange, Loaded};
 use std::time::Instant;
 
@@ -67,18 +67,11 @@ component App
     let viewport = DEFAULT_VIEWPORT;
     let mut copies = [[0; 3]; 2];
     for (index, retained) in RETAINED.into_iter().enumerate() {
-        let engine = Calling::<CapturedInputs<true, true>>::new(
-            &plan,
-            2,
-            Box::new(Measure),
-            viewport,
-            Links::ALL,
-        )
-        .unwrap();
+        let engine = CoreEngine::from_plan_plain(&plan, 2, Box::new(Measure), viewport).unwrap();
         let [plain, captured] = &mut copies;
         if cloning {
             let plain_engine =
-                Interim::from_plan(&plan, 1, Box::new(Measure), viewport, Links::ALL).unwrap();
+                CoreEngine::from_plan_plain(&plan, 1, Box::new(Measure), viewport).unwrap();
             // The seed counts turns by cloning the retained records.
             let mut plain_loader =
                 Loaded::with_turn_count(plain_engine, Faults::default(), BODY_CEILING, |engine| {
@@ -101,7 +94,7 @@ component App
                 viewport.height,
                 viewport.font,
                 Box::new(Measure),
-                Links::ALL,
+                Registry::all(),
             )
             .unwrap();
             let mut captured_session = captured_session::Session::prepared::<true>(engine).unwrap();
