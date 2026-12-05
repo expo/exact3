@@ -11,24 +11,120 @@ use std::time::{Duration, Instant};
 include!("../../../link_table.rs");
 
 /// Every row, reading accessibility through scene receipts; a host that may open a list
-/// (`lists`) pairs its rows, and one that cannot links no list row.
-pub(super) fn links(lists: bool) -> (String, String) {
+/// (`lists`) pairs its rows, and one that cannot links no list row. `prefix` is a zero-cost
+/// symbol prefix (LLP 1210.000 D3 item 3; empty for the default single-app ABI).
+pub(super) fn links_prefixed(lists: bool, prefix: &str) -> (String, String) {
     macro_rules! emit {
         ($($name:ident => $field:ident [$catalogue:ident $($selection:tt)*]),*) => {{
-            let mut header = "void *exact_links_create(void);\nvoid *exact_links_create_deferred(void);\n".to_string();
-            let mut swift = "import UIKit\nfunc appLinks(_ openAtCreation: Bool = true) -> UnsafeMutableRawPointer {\n let links = (openAtCreation ? exact_links_create() : exact_links_create_deferred())!\n".to_string();
+            let mut header = format!(
+                "void *{prefix}exact_links_create(void);\nvoid *{prefix}exact_links_create_deferred(void);\n"
+            );
+            let mut swift = format!(
+                "import UIKit\nfunc appLinks(_ openAtCreation: Bool = true) -> UnsafeMutableRawPointer {{\n let links = (openAtCreation ? {prefix}exact_links_create() : {prefix}exact_links_create_deferred())!\n"
+            );
             $(if lists || !matches!(stringify!($name), "lists" | "list_seek") {
-                header += concat!("void exact_links_", stringify!($name), "(void *);\n");
-                swift += concat!(" exact_links_", stringify!($name), "(links)\n");
+                header += &format!("void {prefix}exact_links_{}(void *);\n", stringify!($name));
+                swift += &format!(" {prefix}exact_links_{}(links)\n", stringify!($name));
             })*
             let publisher = if lists { "row_pairs" } else { "receipts" };
-            header += &format!("void exact_links_accessibility_{publisher}(void *);\n");
-            swift += &format!(" exact_links_accessibility_{publisher}(links)\n");
+            header += &format!("void {prefix}exact_links_accessibility_{publisher}(void *);\n");
+            swift += &format!(" {prefix}exact_links_accessibility_{publisher}(links)\n");
             swift += " return links\n}\n";
             (header, swift)
         }};
     }
     apple_links!(emit)
+}
+
+pub(super) fn links(lists: bool) -> (String, String) {
+    links_prefixed(lists, "")
+}
+
+/// Verified prebuilt iOS archive pack resolved with zero `cargo` or `rustc` invocations
+/// (LLP 1210.007 D3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrebuiltPack {
+    pub root: PathBuf,
+    pub core_archive: PathBuf,
+    pub swift_objects: Vec<PathBuf>,
+    pub core_sha256: String,
+}
+
+#[derive(serde::Deserialize)]
+struct PackFileEntry {
+    sha256: String,
+    bytes: u64,
+}
+
+#[derive(serde::Deserialize)]
+struct PackManifest {
+    part: String,
+    files: BTreeMap<String, PackFileEntry>,
+}
+
+/// Verify and load a prebuilt `ios-arm64` archive pack without invoking `cargo` or `rustc`.
+pub fn load_prebuilt_pack(pack_dir: &Path) -> Result<PrebuiltPack> {
+    let manifest_path = pack_dir.join("pack-manifest.json");
+    let raw = fs::read_to_string(&manifest_path).map_err(|e| {
+        format!(
+            "prebuilt pack missing manifest {}: {e}",
+            manifest_path.display()
+        )
+    })?;
+    let manifest: PackManifest = serde_json::from_str(&raw).map_err(|e| {
+        format!(
+            "invalid prebuilt pack manifest {}: {e}",
+            manifest_path.display()
+        )
+    })?;
+    if manifest.part != "ios-arm64" {
+        return Err(format!(
+            "prebuilt pack part mismatch: expected ios-arm64, found {}",
+            manifest.part
+        )
+        .into());
+    }
+    let mut core_archive = None;
+    let mut core_sha256 = String::new();
+    let mut swift_objects = Vec::new();
+    for (rel, entry) in &manifest.files {
+        if rel.contains("..") || Path::new(rel).is_absolute() {
+            return Err(format!("prebuilt pack entry escapes root: {rel}").into());
+        }
+        let path = pack_dir.join(rel);
+        let bytes = fs::read(&path)
+            .map_err(|e| format!("prebuilt pack missing file {}: {e}", path.display()))?;
+        if bytes.len() as u64 != entry.bytes {
+            return Err(format!(
+                "prebuilt pack size mismatch for {rel}: expected {}, got {}",
+                entry.bytes,
+                bytes.len()
+            )
+            .into());
+        }
+        let actual = digest(&bytes);
+        if actual != entry.sha256 {
+            return Err(format!(
+                "prebuilt pack sha256 mismatch for {rel}: expected {}, got {actual}",
+                entry.sha256
+            )
+            .into());
+        }
+        if rel == "libexact_core.a" || rel.ends_with("/libexact_core.a") {
+            core_archive = Some(path);
+            core_sha256 = actual;
+        } else if rel.ends_with(".o") || rel.ends_with(".a") {
+            swift_objects.push(path);
+        }
+    }
+    let core_archive = core_archive
+        .ok_or_else(|| "prebuilt ios-arm64 pack is missing libexact_core.a".to_string())?;
+    Ok(PrebuiltPack {
+        root: pack_dir.to_path_buf(),
+        core_archive,
+        swift_objects,
+        core_sha256,
+    })
 }
 
 /// The registry source and whether it links the router. A resident host opens plans it has
@@ -55,6 +151,42 @@ fn list_seek_registry_resident_selects_both_rows_in_order() {
     assert!(header.contains("void exact_links_lists(void *);\nvoid exact_links_list_seek(void *);"));
     assert!(swift.contains(" exact_links_lists(links)\n exact_links_list_seek(links)"));
     assert!(swift.ends_with(" exact_links_accessibility_row_pairs(links)\n return links\n}\n"));
+}
+
+#[cfg(test)]
+#[test]
+fn prefixed_registry_and_zero_cargo_prebuilt_pack_verify_and_fail_closed() {
+    let (header, swift) = links_prefixed(false, "notes_");
+    assert!(header.contains("void *notes_exact_links_create(void);"));
+    assert!(swift.contains(" notes_exact_links_router(links)\n"));
+    let dir = std::env::temp_dir().join(format!("exact-prebuilt-pack-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let archive = b"!<arch>\nfake-core-archive";
+    let archive_path = dir.join("libexact_core.a");
+    fs::write(&archive_path, archive).unwrap();
+    let hash = digest(archive);
+    fs::write(
+        dir.join("pack-manifest.json"),
+        serde_json::json!({
+            "part": "ios-arm64",
+            "files": {
+                "libexact_core.a": { "sha256": hash, "bytes": archive.len() }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let loaded = load_prebuilt_pack(&dir).unwrap();
+    assert_eq!(loaded.core_sha256, hash);
+    // Seeded tampering must fail closed.
+    fs::write(&archive_path, b"!<arch>\ntampered-archive!").unwrap();
+    let err = load_prebuilt_pack(&dir).unwrap_err().to_string();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        err.contains("mismatch"),
+        "expected digest/size mismatch refusal, got: {err}"
+    );
 }
 
 #[cfg(test)]

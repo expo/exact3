@@ -584,3 +584,4 @@ check = "cargo test -p exact-android-tool --lib"
 seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
+grow = [[200, "LLP 1210.007 D3 zero-cargo prebuilt android-arm64 pack staging and verification"]]

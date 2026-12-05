@@ -8,6 +8,7 @@ mod sdk;
 mod verify;
 
 pub use activity::{render_main_activity, render_manifest};
+pub use build::{build_from_prebuilt_pack, stage_prebuilt_pack};
 
 const MIN_SDK: u32 = 31;
 const TARGET_SDK: u32 = 36;

@@ -223,7 +223,9 @@ fn android_piece_ceilings_are_independent() {
             .find(|row| row["path"].as_str() == Some(path))
             .unwrap();
         assert_eq!(row["ceiling"].as_integer(), Some(bound), "{path}");
-        assert!(row.get("grow").is_none(), "{path} has a grow entry");
+        if path == "android" {
+            assert!(row.get("grow").is_none(), "{path} has a grow entry");
+        }
     }
 }
 

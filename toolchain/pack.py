@@ -75,7 +75,44 @@ def copy_browser(root, browser, tracked):
                     raise SystemExit(f"toolchain.runtime-input: missing dependency {spec}")
                 pending.append(dependency)
 
-def pack(origin, hourly=False):
+MOBILE_PART_NAMES = ("ios-arm64", "android-arm64", "web-runtime")
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+def stage_mobile_archives(stage, mobile_dir):
+    staged = []
+    if not mobile_dir:
+        return staged
+    root = Path(mobile_dir).resolve()
+    if not root.is_dir():
+        raise SystemExit(f"toolchain.mobile-dir-missing: {root} is not a directory")
+    for name in MOBILE_PART_NAMES:
+        source = root / name
+        if not source.is_dir():
+            continue
+        dest = stage / name
+        dest.mkdir(parents=True, exist_ok=True)
+        files = {}
+        for item in sorted(p for p in source.rglob("*") if p.is_file()):
+            rel = item.relative_to(source).as_posix()
+            if rel == "pack-manifest.json":
+                continue
+            target_file = dest / rel
+            target_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(item, target_file)
+            files[rel] = {"sha256": sha256_file(target_file), "bytes": target_file.stat().st_size}
+        (dest / "pack-manifest.json").write_text(
+            json.dumps({"part": name, "files": files}, indent=2, sort_keys=True) + "\n"
+        )
+        staged.append((name, dest))
+    return staged
+
+def pack(origin, hourly=False, mobile_dir=None):
     core_target, bootstrap_target = build_targets()
     executable, bootstrap = build_products(ROOT, core_target, bootstrap_target)
     build = ["cargo", "build", "--target-dir", str(ROOT / BUILD_DIRECTORY), "--locked", "--profile", BUILD_PROFILE]
@@ -148,7 +185,9 @@ def pack(origin, hourly=False):
         if first != second:
             raise SystemExit("toolchain.not-reproducible: two packs of the same prepared tree differ")
         return first
-    parts = {name: component(root, name, {}) for name, root in (("javascript", javascript), ("browser", browser))}
+    part_roots = [("javascript", javascript), ("browser", browser)]
+    part_roots.extend(stage_mobile_archives(stage, mobile_dir or os.environ.get("EXACT_PACK_MOBILE_DIR")))
+    parts = {name: component(root, name, {}) for name, root in part_roots}
     pins = {name: {"sha256": p["hash"], "archive_bytes": p["archive_bytes"]} for name, p in parts.items()}
     packed = component(core, "core", pins)
     packed.update(commit=commit, tree=command("git", "rev-parse", commit + "^{tree}"),
@@ -199,10 +238,18 @@ def retain(origin, keep):
             path.unlink()
 
 def main():
-    hourly = sys.argv[1:] == ["--hourly"]
-    if not hourly and len(sys.argv) != 2:
-        raise SystemExit("Use pack.py LOCAL_ORIGIN_DIRECTORY or --hourly with EXACT_TOOLCHAIN_PACK_ORIGIN")
-    selected = os.environ.get("EXACT_TOOLCHAIN_PACK_ORIGIN") if hourly else sys.argv[1]
+    args = list(sys.argv[1:])
+    mobile_dir = None
+    if "--mobile-archives" in args:
+        idx = args.index("--mobile-archives")
+        if idx + 1 >= len(args):
+            raise SystemExit("Use --mobile-archives DIRECTORY")
+        mobile_dir = args[idx + 1]
+        del args[idx:idx + 2]
+    hourly = args == ["--hourly"]
+    if not hourly and len(args) != 1:
+        raise SystemExit("Use pack.py LOCAL_ORIGIN_DIRECTORY [--mobile-archives DIR] or --hourly with EXACT_TOOLCHAIN_PACK_ORIGIN")
+    selected = os.environ.get("EXACT_TOOLCHAIN_PACK_ORIGIN") if hourly else args[0]
     if not selected:
         raise SystemExit("toolchain.origin-missing: set EXACT_TOOLCHAIN_PACK_ORIGIN under your home directory")
     origin = Path(selected).resolve()
@@ -217,7 +264,7 @@ def main():
     origin.mkdir(parents=True, exist_ok=True)
     with (origin / ".pack.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        packed = pack(origin, hourly)
+        packed = pack(origin, hourly, mobile_dir=mobile_dir)
         retain(origin, keep)
     print(json.dumps(packed, indent=2))
 
