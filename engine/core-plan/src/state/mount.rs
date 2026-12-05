@@ -305,8 +305,8 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
             let id = order[index];
             let bindings = &mut fields[index];
             let node = p.node(id);
-            let control = (node.node_type == exact_kernel::NodeType::Control as u8)
-                .then(|| crate::sites::literal_prop(p, &node, exact_kernel::PropId::Type))
+            let control = (node.node_type == exact_scene_schema::NodeType::Control as u8)
+                .then(|| crate::sites::literal_prop(p, &node, exact_scene_schema::PropId::Type))
                 .flatten();
             mounted.mount(p, site, id, control)?;
             for (field, value, body, reads, forms, binding) in bindings.drain(..) {

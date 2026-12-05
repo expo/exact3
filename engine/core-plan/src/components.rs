@@ -10,11 +10,11 @@
 //! local state and cancels all in-flight owned resource requests (`OwnerGone`).
 
 use exact_core_eval::{check_value, run, ResourcePart, Scope, Step, Trap};
-use exact_kernel::PropId;
 use exact_plan::{
     ActionsId, ArmsId, BindingKind, ComponentDefsId, ComponentUsesId, EventKind, NodesId, Plan,
     RegionKind, ResourcesId, SlotsId, Value,
 };
+use exact_scene_schema::PropId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 

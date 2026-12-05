@@ -10,8 +10,9 @@ pub(super) fn lookup(key: &str) -> Option<Lower> {
         .map(|row| row.1)
 }
 
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, Plan, RegionKind, Value};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 #[path = "../../../runner/src/instance/collection/margin.rs"]
 mod margin;
 use margin::Margin;

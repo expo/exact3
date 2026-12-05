@@ -1,8 +1,9 @@
 //! Layout supplied by a view's semantic tag. The descriptor carries the kernel's
 //! fixed defaults as implied rules, below the plan's style bindings.
 use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleRule, StyleValue as V};
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, NodesRow, Opcode, Plan, StrId};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 
 fn literal<'p>(p: &'p Plan, b: &BindingsRow) -> Option<&'p str> {
     crate::direct(p.code(b.expr), Opcode::Str).map(|id| p.str(StrId(id)))

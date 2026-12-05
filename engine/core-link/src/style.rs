@@ -114,7 +114,8 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
     if let Some(field) = super::paint::field(id.name()) {
         return paint_values::parse(plan, binding, id, field, value).map(Declaration::Paint);
     }
-    let box_property = super::style_operand(id).filter(|&p| box_values::supports(p));
+    let style_id = exact_style_api::StyleId::from_bit(id as u32)?;
+    let box_property = super::style_operand(style_id).filter(|&p| box_values::supports(p));
     if box_property.is_none()
         && !matches!(
             id,
@@ -249,7 +250,7 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
 /// base length an author names, as that column has it. A product embeds only the
 /// representable answers for its own literals, one for each column that has one.
 pub fn metric(plan: &Plan, b: &BindingsRow, value: &Value, column: Column) -> Option<StyleValue> {
-    super::style_operand(exact_kernel::StyleId::from_bit(u32::from(b.id))?)?;
+    super::style_operand(exact_style_api::StyleId::from_bit(u32::from(b.id))?)?;
     let written = in_column(plan, b, value, column)?;
     // Enum variants have compound Rust constructors. The metric product table
     // contains only the scalar operands.

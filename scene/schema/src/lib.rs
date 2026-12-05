@@ -209,3 +209,25 @@ impl NodeType {
         })
     }
 }
+
+/// Whether `prop` is an SVG attribute-only length (LLP 1055.000 D4, D11).
+pub const fn is_svg_attribute_length(prop: PropId) -> bool {
+    matches!(
+        prop,
+        PropId::TextX
+            | PropId::TextY
+            | PropId::TextDx
+            | PropId::TextDy
+            | PropId::X1
+            | PropId::Y1
+            | PropId::X2
+            | PropId::Y2
+            | PropId::Fx
+            | PropId::Fy
+            | PropId::Fr
+            | PropId::MarkerWidth
+            | PropId::MarkerHeight
+            | PropId::RefX
+            | PropId::RefY
+    )
+}

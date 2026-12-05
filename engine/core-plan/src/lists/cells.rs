@@ -25,8 +25,8 @@ fn defaults(p: &Plan, id: NodesId, column: StyleColumn) -> Vec<(P, Value)> {
     {
         return Vec::new();
     }
-    let Some(inset) = exact_kernel::style::metrics::length_in(
-        exact_kernel::metric::LIST_ROW_INSET,
+    let Some(inset) = exact_style_api::metrics::length_in(
+        exact_style_api::metric::LIST_ROW_INSET,
         column,
         0.,
         0.,

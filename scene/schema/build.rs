@@ -2,6 +2,7 @@
 //! and `CONTROLS` from `kernel/tables/schema.json` (P15 single table; LLP 1210.000 D1).
 
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
@@ -398,6 +399,63 @@ fn generate(schema: &Schema) -> String {
     o
 }
 
+fn strip_prose(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.into_iter()
+                .filter(|(k, _)| !k.starts_with('_') && k != "hosts" && k != "refused")
+                .map(|(k, v)| (k, strip_prose(v)))
+                .collect(),
+        ),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(strip_prose).collect())
+        }
+        other => other,
+    }
+}
+
+fn schema_digest(manifest: &std::path::Path, raw: &str) -> u64 {
+    const CODEC_PATHS: [&str; 12] = [
+        "../vendor/taffy/src/style/grid.rs",
+        "../vendor/taffy/src/style/grid/tracks.rs",
+        "build.rs",
+        "build/codec.rs",
+        "src/style/calc/wire.rs",
+        "src/style/calc/parse.rs",
+        "src/style/relative.rs",
+        "src/style/relative/wire.rs",
+        "src/style/grid.rs",
+        "src/style/grid/parse.rs",
+        "src/wire/codec.rs",
+        "src/wire/ops.rs",
+    ];
+    let value: serde_json::Value = serde_json::from_str(raw).expect("valid schema.json");
+    let canonical = serde_json::to_string(&strip_prose(value)).expect("canonical schema");
+    let mut hasher = Sha256::new();
+    hasher.update(b"exact-kernel-schema-v1\0");
+    hasher.update(canonical.as_bytes());
+    let kernel_dir = manifest.join("../../kernel");
+    for path in CODEC_PATHS {
+        let full = kernel_dir.join(path);
+        if let Ok(source) = fs::read_to_string(&full) {
+            println!("cargo:rerun-if-changed={}", full.display());
+            hasher.update(b"\0wire-codec\0");
+            hasher.update(path.as_bytes());
+            hasher.update(b"\0");
+            hasher.update(
+                source
+                    .split_once("\n#[cfg(test)]\n")
+                    .map_or(source.as_str(), |(production, _)| production)
+                    .as_bytes(),
+            );
+        }
+    }
+    let bytes = hasher.finalize();
+    let mut first = [0u8; 8];
+    first.copy_from_slice(&bytes[..8]);
+    u64::from_le_bytes(first)
+}
+
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let schema_path = manifest.join(SCHEMA_PATH);
@@ -406,6 +464,9 @@ fn main() {
     let raw = fs::read_to_string(&schema_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", schema_path.display()));
     let schema: Schema = serde_json::from_str(&raw).expect("valid schema.json");
+    let digest = schema_digest(&manifest, &raw);
+    let mut generated = generate(&schema);
+    writeln!(generated, "pub const SCHEMA_DIGEST: u64 = {digest:#018x};").unwrap();
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("scene_schema.rs");
-    fs::write(out, generate(&schema)).unwrap();
+    fs::write(out, generated).unwrap();
 }

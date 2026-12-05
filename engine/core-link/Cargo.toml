@@ -12,6 +12,7 @@ exact-core = { path = "../core" }
 exact-kernel = { path = "../../kernel" }
 exact-runner = { path = "../../runner" }
 exact-core-plan = { path = "../core-plan" }
+exact-style-api = { path = "../style/api" }
 exact-core-eval = { path = "../core-eval" }
 exact-plan = { path = "../../plan" }
 

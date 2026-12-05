@@ -301,7 +301,7 @@ pub(super) fn declared_solvers<const SELECT: u16>(p: &Plan) -> (bool, bool) {
 /// rows. No direction is a row.
 pub fn flex_columns(p: &Plan) -> bool {
     let row = |v: &Value| matches!(v.as_str(), Some("row" | "row-reverse"));
-    let direction = exact_kernel::StyleId::FlexDirection as u16;
+    let direction = exact_style_api::StyleId::FlexDirection as u16;
     let kind = exact_plan::BindingKind::Style;
     crate::lists::uses_window(p)
         || p.nodes.iter().any(|node| {
@@ -338,7 +338,7 @@ fn node_display<const SELECT: u16>(
     node: &exact_plan::NodesRow,
     word: &mut impl FnMut(&str),
 ) -> Option<()> {
-    let display = exact_kernel::StyleId::Display as u16;
+    let display = exact_style_api::StyleId::Display as u16;
     for b in node.bindings.iter().map(|id| p.binding(id)) {
         if b.kind != exact_plan::BindingKind::Style || b.id != display {
             continue;

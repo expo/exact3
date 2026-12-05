@@ -96,7 +96,7 @@ impl crate::Links {
         if SELECT & self.property_mask & crate::LISTS != 0
             && p.nodes
                 .iter()
-                .any(|n| n.node_type == exact_kernel::NodeType::List as u8)
+                .any(|n| n.node_type == exact_scene_schema::NodeType::List as u8)
         {
             region.shape = check::<true, SELECT>;
             region.lower = lower::<true, SELECT>;

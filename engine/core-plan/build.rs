@@ -1,6 +1,7 @@
 //! The plan schema owns row names and header presence. The kernel schema owns
 //! the ordinals inside node and binding rows. Only their names enter this crate.
-use exact_kernel::{NodeType, PropId, StyleId, SCHEMA_DIGEST};
+use exact_scene_schema::{is_svg_attribute_length, NodeType, PropId, SCHEMA_DIGEST};
+use exact_style_api::StyleId;
 use serde_json::Value;
 use std::{env, fmt::Write, fs, path::PathBuf};
 
@@ -22,7 +23,7 @@ macro_rules! admission {
                     p if native && [$(PropId::$shown),*].contains(&p) => continue,
                     // The kernel's table of attribute lengths: a value outside a
                     // property's grammar is unset by the current engine.
-                    p if exact_kernel::svg::length::AttributeLength::of(p).is_some() => continue,
+                    p if is_svg_attribute_length(p) => continue,
                     p => {
                         carried.insert(p as u16, p.kind() as u8);
                         continue;

@@ -17,8 +17,8 @@ use exact_engine_api::{
     Acknowledgement, Answered as Asked, Cause, Engine, Event, Metrics, Question, StyledPlatform,
     Ticket, Viewport,
 };
-use exact_kernel::style::metrics::Column;
 use exact_scene::{Side, Snapshot, TextColour};
+use exact_style_api::metrics::Column;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

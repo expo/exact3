@@ -36,31 +36,7 @@ use crate::generated::{Metric, MetricKind, MetricValue, StyleCodec, StyleId, MET
 use crate::style::{roles, StyleValue};
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// The metric table's columns: a platform or a look whose shapes Exact draws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Column {
-    /// The `web` column (LLP 1116 D1's first look): read only by a process
-    /// that says no column (headless and test runs), and as Material's
-    /// fallback for a row it lacks. The browser reads [`Column::Neutral`]
-    /// (every web build throws the neutral switch); the base scale has no
-    /// web column and reads the neutral cell here (`style::scale`).
-    Web,
-    /// iOS's (and tvOS's, visionOS's and watchOS's, which draw as it does).
-    Ios,
-    /// The Mac's.
-    Mac,
-    /// The neutral look's (LLP 1115.000 D4 part B, D17): the browser's (every
-    /// web build), and a host's that paints its own controls.
-    Neutral,
-    /// Android's Material look (LLP 1115.001.001 D2.4), which Android's
-    /// reader reads: Compose Material 3's values at the pinned version, and
-    /// the `web` column's where a row has none of its own.
-    Material,
-    /// The terminal's (LLP 1121 stage 11 B), which its host says: the `web`
-    /// column's in every metric (as it read before it had a column), and
-    /// its own in the base scale (cells; no corners).
-    Terminal,
-}
+pub use exact_style_api::metrics::Column;
 
 /// The column this process said. One platform a process, so one switch.
 static COLUMN: AtomicU8 = AtomicU8::new(0);

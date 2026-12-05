@@ -164,7 +164,9 @@ mod tests {
                 assert_ne!(bytes[0] & 0x80, 0);
                 assert!(bytes.ends_with(b"after"));
                 assert!(matches!(
-                    crate::carried_kind(exact_kernel::PropId::AccessibilityKeyShortcuts as u16),
+                    crate::carried_kind(
+                        exact_scene_schema::PropId::AccessibilityKeyShortcuts as u16
+                    ),
                     Some(Kind::Str)
                 ));
                 // A refused turn leaves the column and publishes nothing.

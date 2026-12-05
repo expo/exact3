@@ -2,8 +2,8 @@
 //! `contain-intrinsic-height`: a product holds a row only where its plan declares it, the
 //! dynamic loader holds every one, and nothing reads the literal of either.
 use exact_core_plan::{Declaration, Links, StyleColumn, StyleUnit};
-use exact_kernel::StyleId;
 use exact_plan::{BindingsRow, Plan, Value};
+use exact_style_api::StyleId;
 use std::cell::RefCell;
 
 /// Each row as an author writes it, with a value, and its ordinal in the kernel schema.

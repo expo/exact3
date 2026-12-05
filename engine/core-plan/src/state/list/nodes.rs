@@ -1,7 +1,7 @@
 use super::*;
 use exact_core::layout_seam::LayoutKind;
 use exact_core::style_ir::StylePropId as P;
-use exact_kernel::PropId;
+use exact_scene_schema::PropId;
 
 pub(super) fn view(list: &List, child: Child, children: Vec<Node<Value>>) -> Node<Value> {
     let mut fields = Vec::new();

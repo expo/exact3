@@ -486,14 +486,14 @@ fn style_entries(p: &Plan, painted_edges: &mut BTreeSet<u16>, unread: u16) -> Op
                 b.id, b.written
             ));
         };
-        let id = exact_kernel::StyleId::from_bit(u32::from(b.id))?;
+        let id = exact_style_api::StyleId::from_bit(u32::from(b.id))?;
         if exact_core_plan::unread_style(id) {
             continue;
         }
         styled = true;
         borders |= style_operand(id).is_some_and(|p| p.border_style_side().is_some());
         let paint =
-            paint::field(id.name()).is_some() || id == exact_kernel::StyleId::PlaceholderColor;
+            paint::field(id.name()).is_some() || id == exact_style_api::StyleId::PlaceholderColor;
         // A literal a metric column decides has an answer for each column that gives it
         // one, and none from the column this process shows.
         if let Some(v) = exact_core_plan::literal_value(p, &b) {
@@ -517,7 +517,7 @@ fn style_entries(p: &Plan, painted_edges: &mut BTreeSet<u16>, unread: u16) -> Op
             baked = true;
             continue;
         }
-        if paint || id == exact_kernel::StyleId::BoxShadow {
+        if paint || id == exact_style_api::StyleId::BoxShadow {
             if let Some(v) = exact_core_plan::literal_value(p, &b) {
                 let declaration = parse_style(p, &b, &v)?;
                 paints |= paint && !matches!(declaration, Declaration::EmptyShadow);
