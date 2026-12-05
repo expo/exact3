@@ -459,6 +459,24 @@ where
     }
 
     fn record(&mut self, cause: Cause, verdict: Verdict, writes: Vec<Write>) {
+        // Assign deterministic host node numbers to remounted slots at commit time
+        // so replay produces identical node IDs independent of Find/publication order
+        // (LLP 1190, `1190/replay-identity`).
+        #[cfg(test)]
+        let skip_eager = self.sites.defects.misnumbered;
+        #[cfg(not(test))]
+        let skip_eager = false;
+        if verdict == Verdict::Accepted && !skip_eager {
+            if let Some(session) = self.session.as_ref() {
+                if let Some(change) = session.core().pending_change() {
+                    for &id in &change.created {
+                        if id.generation > 0 {
+                            let _ = self.numbers.number(id);
+                        }
+                    }
+                }
+            }
+        }
         let effects = self.work_events();
         let index = self.recorded();
         journal::record(
