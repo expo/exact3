@@ -9,6 +9,9 @@ pub(crate) mod literal;
 mod local_delivery;
 #[path = "press_rows.rs"]
 mod press;
+#[path = "region_scale.rs"]
+mod scale;
+pub(crate) use scale::GuardMatcher;
 #[path = "scalar_region.rs"]
 mod scalar;
 use press::{press_rows, PressRows};
@@ -22,6 +25,7 @@ pub(crate) struct Document {
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
     pub sites: BTreeMap<exact_plan::NodesId, bool>,
+    pub visible: Vec<(exact_plan::NodesId, bool)>,
     pub covered: bool,
     pub pattern_shell: bool,
     /// The page links early control activation. The kernel adopting the live
@@ -30,6 +34,7 @@ pub(crate) struct Document {
     pub early_controls: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct Edit {
     range: std::ops::Range<usize>,
     source: String,
@@ -409,6 +414,12 @@ fn writes_router(plan: &Plan, op: &vm::Instruction) -> bool {
     op.op == Opcode::StoreSlot && plan.router.is_some_and(|id| u64::from(id.0) == op.args[0])
 }
 
+pub(crate) fn visible_sites(
+    runner: &Runner<()>,
+) -> Result<Vec<(exact_plan::NodesId, bool)>, String> {
+    scalar::visible_sites(runner)
+}
+
 /// One cold document owns a region; the continuation owns navigation thereafter.
 pub(crate) fn split(
     plan: &Plan,
@@ -438,62 +449,12 @@ pub(crate) fn split(
         .get(document.view.clone())
         .ok_or("Document view range")?;
     let mut region_files = Files::new();
-    let mut raw_templates = BTreeMap::new();
-    let mut selections = BTreeMap::new();
     let table = plan.route_table();
-    for row in &plan.routes {
-        let name = plan.str(row.name).to_string();
-        let sample = documents
-            .iter()
-            .find(|(url, _)| table.matches(url).is_some_and(|r| r.name == name))
-            .ok_or_else(|| format!("No cold sample for route {name}"))?;
-        let runner =
-            projection::boot(exact_plan::Plan::clone(plan), &sample.0).map_err(|d| d.message)?;
-        let selected = selection(plan, &runner);
-        let mut selected_plan = Plan::new(plan);
-        crate::control::admission::hand(plan, &selected_plan);
-        let mut template_arms = selected.clone();
-        if !literal_build {
-            // Preserve the delivered request template addresses.
-            for &(id, short_circuit) in name_guards(plan) {
-                if short_circuit {
-                    template_arms.remove(&(id as u32));
-                }
-            }
-        }
-        selected_plan.facts.route_arms = Some(template_arms);
-        // Continuation templates need a target for every declared route-frame marker.
-        if selected_plan.nodes.iter().any(|node| {
-            crate::routes::entry_frame(&selected_plan, &node)
-                && !included(&selected_plan, node.parent, node.arm)
-        }) {
-            return Ok(outcome);
-        }
-        selected_plan
-            .facts
-            .authored_tab_keys
-            .clone_from(&plan.facts.authored_tab_keys);
-        let mut local = Census::default();
-        local.length_stops = census.length_stops.clone();
-        local.literal_regions = literal_build;
-        local.member_tables = (!literal_build).then(String::new);
-        local.row_markup.clone_from(&census.row_markup);
-        local.mixed = true;
-        local.scheme_cookie = census.scheme_cookie.clone();
-        let mut page = projection::Page::default();
-        crate::routes::script(&selected_plan, &mut page, &mut local)?;
-        if !local.refusals.is_empty() {
-            return Err(format!("Route {name} region: {:?}", local.refusals));
-        }
-        let view = &page.activation[page.activation_view.ok_or("selected route view")?];
-        let helpers = page.view_helpers.definitions(false, false)?;
-        let row_tables = crate::markup::row::tables(&mut local);
-        let tables = local.member_tables.as_deref().unwrap_or_default();
-        let code = &local.region_view_code;
-        let view = format!("(()=>{{{tables}{row_tables}{helpers}{code}return ({view});}})()");
-        raw_templates.insert(name.clone(), view);
-        selections.insert(name, selected);
-    }
+    let Some((raw_templates, selections)) =
+        scale::emit_templates(plan, literal_build, documents, census)?
+    else {
+        return Ok(outcome);
+    };
     let mut hints = BTreeSet::new();
     let redirects = navigation(plan, &mut hints);
     let hints = if hints.is_empty() {
@@ -585,43 +546,71 @@ pub(crate) fn split(
     let mut cold_documents = Vec::new();
     let mut carries_timers = false;
     let joined = crate::routes::joined(plan);
+    let whole_stack_views = stack_views(plan);
+    let no_route_needs_router = plan.timers.is_empty()
+        && whole_stack_views.is_empty()
+        && !needs_router(plan, &[], &whole_stack_views);
+    let unsettled_regions = GuardMatcher::for_plan(plan).unsettled_regions(plan);
     for (url, file) in documents {
         let Some(document) = scripts.get(file) else {
             continue;
         };
-        let original = String::from_utf8(files[file].clone()).map_err(|e| e.to_string())?;
         let start = document
             .activation
             .start
             .checked_sub(document.shape_bytes)
             .ok_or("Document shape table range")?;
         let activation = start..document.activation.end;
-        let before = &original[..start];
-        let after = &original[document.activation.end..];
-        let runner = projection::boot(exact_plan::Plan::clone(plan), url).map_err(|d| d.message)?;
-        let Value::Record(fields) = top(plan, &runner)? else {
-            return Err("region entry".into());
+        let mut booted_runner: Option<Runner<()>> = None;
+        let name = if let Some(found) = scale::route_name_for_url(plan, url) {
+            found.to_string()
+        } else {
+            let runner =
+                projection::boot(exact_plan::Plan::clone(plan), url).map_err(|d| d.message)?;
+            let Value::Record(fields) = top(plan, &runner)? else {
+                return Err("region entry".into());
+            };
+            let found = fields
+                .get(1)
+                .and_then(Value::as_str)
+                .ok_or("region name")?
+                .to_string();
+            booted_runner = Some(runner);
+            found
         };
-        let name = fields
-            .get(1)
-            .and_then(Value::as_str)
-            .ok_or("region name")?
-            .to_string();
-        let mut selected_plan = Plan::new(plan);
-        crate::control::admission::hand(plan, &selected_plan);
-        selected_plan.facts.route_arms = Some(selections[&name].clone());
-        selected_plan
-            .facts
-            .authored_tab_keys
-            .clone_from(&plan.facts.authored_tab_keys);
+        let selected_plan = plan.fork_for_route(selections[&name].clone());
         let dynamic_url = document.pattern_shell;
-        let timers = cold_timers(&selected_plan, &runner, dynamic_url);
-        let stack_views = stack_views(&selected_plan);
+        let timers = if plan.timers.is_empty() {
+            Vec::new()
+        } else {
+            if booted_runner.is_none() {
+                booted_runner = Some(
+                    projection::boot(exact_plan::Plan::clone(plan), url).map_err(|d| d.message)?,
+                );
+            }
+            cold_timers(&selected_plan, booted_runner.as_ref().unwrap(), dynamic_url)
+        };
+        let stack_views = if whole_stack_views.is_empty() {
+            BTreeSet::new()
+        } else {
+            whole_stack_views
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    let r = plan.region(exact_plan::RegionsId(id as u32));
+                    included(&selected_plan, r.parent, r.arm)
+                })
+                .collect()
+        };
         // A shared address can settle a different entry than the baked panes.
         if !stack_views.is_empty() && (dynamic_url || !plan.query_params.is_empty()) {
             continue;
         }
-        let needs_entry = needs_router(&selected_plan, &timers, &stack_views);
+        let needs_entry = if no_route_needs_router {
+            false
+        } else {
+            needs_router(&selected_plan, &timers, &stack_views)
+        };
         if literal_build && (dynamic_url || needs_entry) {
             return Err("The document needs the full route entry".into());
         }
@@ -630,9 +619,14 @@ pub(crate) fn split(
         }
         let press = links.get(file).is_some_and(|hrefs| {
             hrefs.iter().any(|href| {
-                table
-                    .matches_pattern(href)
-                    .is_some_and(|route| route.name != name)
+                scale::route_name_for_url(plan, href).map_or_else(
+                    || {
+                        table
+                            .matches_pattern(href)
+                            .is_some_and(|route| route.name != name)
+                    },
+                    |route_name| route_name != name,
+                )
             })
         });
         let source = press.then(|| {
@@ -640,28 +634,36 @@ pub(crate) fn split(
                 .get_or_insert_with(|| press_rows(plan, &templates, redirects))
                 .sources[&name]
         });
-        let emit_dynamic = |dynamic_url| {
+        let cold = if dynamic_url {
+            None
+        } else {
+            scalar::script_from_visible(
+                &selected_plan,
+                &document.visible,
+                Some(&unsettled_regions),
+                booted_runner.as_ref(),
+                Some(url),
+                !timers.is_empty(),
+                Some(&document.sites),
+                literal_build,
+                document.cold.press,
+            )?
+        };
+        let mut emit_dynamic = |dynamic_url| -> Result<String, String> {
+            if booted_runner.is_none() {
+                booted_runner = Some(
+                    projection::boot(exact_plan::Plan::clone(plan), url).map_err(|d| d.message)?,
+                );
+            }
             dynamic(
                 &selected_plan,
-                &runner,
+                booted_runner.as_ref().unwrap(),
                 dynamic_url,
                 &timers,
                 census,
                 press,
                 document,
             )
-        };
-        let cold = if dynamic_url {
-            None
-        } else {
-            scalar::script(
-                &selected_plan,
-                &runner,
-                !timers.is_empty(),
-                Some(&document.sites),
-                literal_build,
-                document.cold.press,
-            )?
         };
         if cold.is_none() && !stack_views.is_empty() {
             continue;
@@ -703,7 +705,7 @@ pub(crate) fn split(
             let code = emit_dynamic(true)?;
             carries_timers |= !timers.is_empty();
             outcome.shells.push((file.clone(), shell.clone()));
-            files.insert(shell.clone(), original.clone().into_bytes());
+            files.insert(shell.clone(), files[file].clone());
             cold_documents.push((shell.clone(), activation.clone(), code, source, false));
             let mut rows: Vec<serde_json::Value> =
                 serde_json::from_slice(&files["routes.json"]).map_err(|e| e.to_string())?;
@@ -733,7 +735,12 @@ pub(crate) fn split(
             cold_documents.push((file.clone(), activation, code, source, needs_cover));
         } else {
             outcome.stripped.insert(file.clone());
-            files.insert(file.clone(), format!("{before}{after}").into_bytes());
+            let bytes = files.get_mut(file).ok_or("Missing cold document")?;
+            if document.activation.end == bytes.len() {
+                bytes.truncate(start);
+            } else {
+                bytes.drain(start..document.activation.end);
+            }
         }
     }
     if !cold_documents.is_empty() {
@@ -783,6 +790,7 @@ pub(crate) fn split(
         if literal_build && literal::overlaps(&region_files, files) {
             return Err("A generated region overlaps an authored artifact".into());
         }
+        let map_tag = format!("<script type=\"importmap\">{map}</script>");
         for (file, activation, mut code, source, needs_cover) in cold_documents {
             if covering && needs_cover {
                 code.push_str("regionState.needsCover=true;");
@@ -796,16 +804,22 @@ pub(crate) fn split(
                 ),
                 None => load(None)?,
             };
-            let html = &mut files.get_mut(&file).ok_or("Missing cold document")?;
+            let html = files.get_mut(&file).ok_or("Missing cold document")?;
             // The map follows the boot: one parsed before it lost input typed before activation.
             // The door takes no navigation and the press warms nothing until the document is
             // parsed, so no import precedes the map; WebKit stops parsing a document once a
             // navigation starts, so a press made earlier is left to the browser.
-            let map = format!("<script type=\"importmap\">{map}</script>");
-            html.splice(
-                activation,
-                format!("{code}{loader}}})();</script>{map}").bytes(),
-            );
+            let tail = "})();</script>";
+            if activation.end == html.len() {
+                html.truncate(activation.start);
+                html.reserve(code.len() + loader.len() + tail.len() + map_tag.len());
+                html.extend_from_slice(code.as_bytes());
+                html.extend_from_slice(loader.as_bytes());
+                html.extend_from_slice(tail.as_bytes());
+                html.extend_from_slice(map_tag.as_bytes());
+            } else {
+                html.splice(activation, format!("{code}{loader}{tail}{map_tag}").bytes());
+            }
             outcome.scripted.push(file);
         }
         let urls: BTreeMap<_, _> = templates
@@ -879,18 +893,22 @@ pub(crate) fn top(plan: &Plan, runner: &Runner<()>) -> Result<Value, String> {
 }
 
 fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a [(usize, bool)] {
-    plan.facts.name_guards.get_or_init(|| {
-        plan.regions
-            .iter()
-            .enumerate()
-            .filter_map(|(id, r)| {
-                if r.kind != RegionKind::When {
-                    return None;
-                }
-                route_name_guard(plan, r.subject).map(|short_circuit| (id, short_circuit))
-            })
-            .collect()
-    })
+    plan.facts
+        .shared
+        .name_guards
+        .get_or_init(|| {
+            plan.regions
+                .iter()
+                .enumerate()
+                .filter_map(|(id, r)| {
+                    if r.kind != RegionKind::When {
+                        return None;
+                    }
+                    route_name_guard(plan, r.subject).map(|short_circuit| (id, short_circuit))
+                })
+                .collect()
+        })
+        .as_slice()
 }
 
 pub(crate) fn route_name_guard(plan: &Plan, code: Code) -> Option<bool> {
@@ -921,6 +939,12 @@ pub(crate) fn route_name_guard(plan: &Plan, code: Code) -> Option<bool> {
 }
 
 pub(crate) fn selection(plan: &Plan, runner: &Runner<()>) -> BTreeMap<u32, usize> {
+    let matcher = GuardMatcher::for_plan(plan);
+    if let Ok(Value::Record(fields)) = top(plan, runner) {
+        if let Some(name) = fields.get(1).and_then(Value::as_str) {
+            return matcher.select(plan, name, Some(runner));
+        }
+    }
     let mut selected = BTreeMap::new();
     for &(id, _) in name_guards(plan) {
         // The cold entry has no component frames. Select only what it can prove.
@@ -1444,6 +1468,11 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
                 && !plan
                     .baked_arms()
                     .contains_key(&exact_plan::RegionsId(id as u32))
+                && !plan
+                    .facts
+                    .route_arms
+                    .as_ref()
+                    .is_some_and(|arms| arms.contains_key(&(id as u32)))
             {
                 codes.push(region.subject);
             }

@@ -2,24 +2,32 @@
   "apps/web-fixture/routes/links": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 1304,
+        "sha256": "0c766cd72a30bbb1c573abb852efd4d4878f16fef78013dbde6e7471270fa172"
       },
       "about/index.html": {
-        "raw": 32489,
-        "sha256": "c4681286b1bea494456bbc132d81e9d3e45e6ec22f1e36b5ad792945f0bc1f38"
+        "raw": 32687,
+        "sha256": "88dc5c8ec0b1d87e4f76a8ed56290bda690044202e0a251f67be132fcdc20b76"
+      },
+      "csp.json": {
+        "raw": 565,
+        "sha256": "5281b201c09f3e4cd4ba8cc4ec31bc1b1c677f8410ad0c896e2a8f26a408bd87"
       },
       "index.html": {
-        "raw": 32488,
-        "sha256": "fb9a56e41e4558320a42d85c11433868cdab5e8ae5ac99cfe7bb90f5e56712d9"
+        "raw": 32686,
+        "sha256": "1d42d140db440aa6c0135c0dc690d93861a4b3a20b219acb7e3fc8ff9e26f683"
       },
       "routes.json": {
         "raw": 238,
         "sha256": "d05f6a0986f5099e3e597c1cef46e29aa79d2158b154ebb494cef085456f22a8"
       },
       "routes/1.html": {
-        "raw": 32488,
-        "sha256": "136f2c65ec546ec27529567993450b7a136f3ac9263047312ce0044f6eb66146"
+        "raw": 32686,
+        "sha256": "4b89c5915a7842d923a8f423887e276ddc86082baf48ac34a90e30f96fcf2cca"
       }
     },
     "inputs_sha256": "e1e0097be50e11ef3bb4bf05cb6dd4d5c1fdbcef644d885793bca435cbdf73b6"

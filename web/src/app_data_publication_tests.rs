@@ -110,9 +110,15 @@ fn app_data_publication_specializes_equal_arguments() {
         let html = fs::read_to_string(out.join("answer/index.html")).unwrap();
         assert!(answer_is(&html, 6), "{html}");
         let files = result.result["files"].as_array().unwrap();
-        let mut expected = vec!["404.html", "answer/index.html", "index.html"];
+        let mut expected = vec![
+            "404.html",
+            "_headers",
+            "answer/index.html",
+            "csp.json",
+            "index.html",
+        ];
         if development {
-            expected.insert(3, "provenance.json");
+            expected.push("provenance.json");
         }
         assert_eq!(
             files

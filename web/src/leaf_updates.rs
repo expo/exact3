@@ -21,7 +21,7 @@ pub(crate) fn flat_controls(plan: &Plan) -> bool {
         })
 }
 pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
-    plan.facts.leaf_slots.get_or_init(|| {
+    plan.facts.shared.leaf_slots.get_or_init(|| {
         let flat = flat_controls(plan);
         let mut eligible = active::writable(plan)
             .iter()

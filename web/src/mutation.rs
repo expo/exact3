@@ -741,18 +741,7 @@ pub(crate) fn script(
     row_hooks
         .attrs
         .insert_str(0, crate::bindings::data_attr_step(plan));
-    row_hooks.settle_cancelled_input = !routed;
     row_hooks.route_blur = crate::routes::commit_blurs(plan);
-    row_hooks.unbound_multi_input = !routed
-        && multi
-        && plan.view_nodes().any(|(_, node)| {
-            node.node_type == exact_kernel::NodeType::TextInput as u8
-                && node
-                    .handlers
-                    .iter()
-                    .any(|id| plan.handler(id).event == exact_plan::EventKind::Input)
-                && !crate::projection::nodes::supplies_value(plan, &node)
-        });
     let (mut event_helpers, dom) = events::row_wire(
         &kinds,
         cold,

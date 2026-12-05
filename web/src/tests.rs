@@ -52,7 +52,8 @@ fn source_to_document_and_provenance() {
             .len(),
         64
     );
-    assert_eq!(result.artifacts.len(), 3);
+    // index.html, 404.html, provenance.json, csp.json, _headers
+    assert_eq!(result.artifacts.len(), 5);
 }
 
 #[test]

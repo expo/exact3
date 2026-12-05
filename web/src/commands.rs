@@ -82,7 +82,7 @@ pub(crate) fn handler_body(
 }
 
 pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
-    plan.facts.commands.get_or_init(|| {
+    plan.facts.shared.commands.get_or_init(|| {
         let mut seen = Selection::default();
         let codes = if plan.facts.cold_region.is_some() {
             crate::regions::codes(plan)
@@ -156,8 +156,8 @@ pub(crate) fn prove_row_ids(plan: &Plan) {
     plan.facts
         .dialog_row_ids
         .replace(proof.facts.dialog_row_ids.into_inner());
-    if let Some(copies) = proof.facts.dialog_copies.into_inner() {
-        plan.facts.dialog_copies.get_or_init(|| copies);
+    if let Some(copies) = proof.facts.shared.dialog_copies.get().cloned() {
+        plan.facts.shared.dialog_copies.get_or_init(|| copies);
     }
 }
 

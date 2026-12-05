@@ -1,6 +1,8 @@
 {
   "apps/web-fixture/src3-constructors": {
-    "404.html": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265",
-    "index.html": "2a0b124e5e4b2a4110eb63bf611d4afc06a26130d361bf4b2d1ce678996af46a"
+    "404.html": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3",
+    "_headers": "588a80ced7deee91d9f70fd4f7e09684ab9c3fa36f0407204146451a54e9d574",
+    "csp.json": "6567dfea67641ea3eb26253da16de80332deda4663affe8383b9de115939214a",
+    "index.html": "a713d48197f62030b10fad7e23bbfe25cd412117c8aa65860de01641fe8e82c9"
   }
 }

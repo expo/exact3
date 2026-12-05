@@ -34,6 +34,7 @@ fn seeded_final_continuation_checks_omitted_identifiers() {
             view: start + "const view=".len()..start + definition.len(),
             edits: Vec::new(),
             sites: BTreeMap::new(),
+            visible: Vec::new(),
             covered: false,
             pattern_shell: false,
             early_controls: false,

@@ -2,12 +2,20 @@
   "apps/web-fixture/viewport-pointer": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 568,
+        "sha256": "1c5423b5cecb86cf8c7c9032c101040aea9c2dfc3a08b1e07f0f073908334dd6"
+      },
+      "csp.json": {
+        "raw": 236,
+        "sha256": "fce132dc1c872f877265322b8397c3f524b95810d47c6aa016bff455cd17d669"
       },
       "index.html": {
-        "raw": 18178,
-        "sha256": "67753958bd5b67c69d1e72c06a6e46521c54cc3f32c66bc5db56a7221041e71c"
+        "raw": 18376,
+        "sha256": "929f97af89b0585bb52b6ef3807fe29bf9bd5e7de69201b5a47733d1a0332d1b"
       }
     },
     "inputs_sha256": "1069cd1499d4af850b2473354053d17cebc6dc88675f12f19c0eeb7d7adf55a1"

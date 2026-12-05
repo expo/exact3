@@ -283,12 +283,15 @@ fn reads_given_facts(lower: impl Fn(&crate::plan::Plan, &mut census::Census)) ->
     let plan = crate::plan::Plan::new(&compiled);
     let mut census = census::Census::default();
     lower(&plan, &mut census);
-    let (slots, writable) = (plan.facts.slots.get(), plan.facts.writable.get());
+    let (slots, writable) = (
+        plan.facts.shared.slots.get(),
+        plan.facts.shared.writable.get(),
+    );
     slots.is_some_and(|s| std::ptr::eq(crate::resource::slots(&plan), s.as_slice()))
         && writable.is_some_and(|w| std::ptr::eq(crate::active::writable(&plan), w))
         && plan.facts.transactional.get().is_some()
-        && plan.facts.joined.get().is_some()
-        && plan.facts.indexed.get().is_some()
+        && plan.facts.shared.joined.get().is_some()
+        && plan.facts.shared.indexed.get().is_some()
 }
 #[test]
 #[ignore = "hourly: lowering reads plan facts computed once"]

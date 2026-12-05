@@ -7,6 +7,7 @@
 # Route publications omit unused instance and visit-frame code.
 # Resource replies preserve the original commit verdict after settlement.
 # Notes' route document sends its launch rows from a script before its route script; the route script keeps its limit.
+# O(1) tab lookup (routeTabIndex/routeTab in route-session.js) adds ~70-120 B Brotli on multi-tab scripts (LLP 1210.004 D3).
 [route_redo_scripts.base]
 "member-deep-second-test-dev" = [19094]
 "member-deep-second-test-release" = [11309]
@@ -95,43 +96,43 @@
 # A request reply checks its mount before changing the ticket or any row.
 # The general editor retains the starting value and binding through composition. Refusing calls keep evaluation order.
 # Routed pane visibility and unused tab captures change the compressed scoped scripts.
-"member-deep-second-test-dev" = [20871] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-deep-stack-dev" = [294, 22879] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-deep-tab-dev" = [20868] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-deep-second-test-dev" = [20959]
+"member-deep-stack-dev" = [294, 23002]
+"member-deep-tab-dev" = [20973]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-deep-tabs-twice-dev" = [20902]
-"member-equal-dev" = [19374] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-deep-tabs-twice-dev" = [20991]
+"member-equal-dev" = [19478]
 # +109 / +30 Brotli bytes by script for the selected root observer and the activation code that drains it; +27 Brotli bytes in hostStyleSchema for content-visibility and contain-intrinsic-height.
-"member-gates-1-dev" = [109, 16554]
+"member-gates-1-dev" = [109, 16695]
 # +109 / +39 Brotli bytes by script for the selected root observer and the activation code that drains it; +44 Brotli bytes in hostStyleSchema for content-visibility and contain-intrinsic-height.
-"member-gates-16-dev" = [109, 18168]
-"member-ordinary-panels-dev" = [20196]
-"member-owned-version-64-dev" = [17874]
-"member-owned-version-8-dev" = [17890]
-"member-replace-dev" = [16944]
+"member-gates-16-dev" = [109, 18314]
+"member-ordinary-panels-dev" = [20332]
+"member-owned-version-64-dev" = [17993]
+"member-owned-version-8-dev" = [18010]
+"member-replace-dev" = [17051]
 # Development retains frame records in these request publications.
-"member-request-dev" = [19224] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-request-dev" = [19321]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-request-distinct-dev" = [19366]
-"member-request-extra-dev" = [19437] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-request-group-dev" = [19248] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-request-distinct-dev" = [19472]
+"member-request-extra-dev" = [19631]
+"member-request-group-dev" = [19364]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-retire-resource-dev" = [19664]
+"member-retire-resource-dev" = [19775]
 "member-retire-window-dev" = [294, 21652] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-routed-count-dev" = [21073] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-routed-dev" = [20902] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-scroller-dev" = [20351] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-selector-12-dev" = [18430]
-"member-selector-3-dev" = [17195]
-"member-selector-array-dev" = [17455]
-"member-selector-distinct-16-dev" = [20045]
-"member-selector-distinct-2-dev" = [17089]
-"member-shared-dev" = [20799] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-shared-equal-dev" = [20846] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-shared-scroller-dev" = [21801] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-shared-window-dev" = [294, 22810] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-routed-count-dev" = [21148]
+"member-routed-dev" = [21011]
+"member-scroller-dev" = [20445]
+"member-selector-12-dev" = [18504]
+"member-selector-3-dev" = [17276]
+"member-selector-array-dev" = [17561]
+"member-selector-distinct-16-dev" = [20107]
+"member-selector-distinct-2-dev" = [17211]
+"member-shared-dev" = [20913]
+"member-shared-equal-dev" = [20914]
+"member-shared-scroller-dev" = [21894]
+"member-shared-window-dev" = [294, 22884]
 "member-window-dev" = [294, 21319] # The script checks arguments in bytecode order and settles cancelled edits.
-"members-dev" = [19377] # The script checks arguments in bytecode order and settles cancelled edits.
+"members-dev" = [19457]
 # The note editor settles cancelled composition and keeps ordered argument checks.
 "notes/404.html-dev" = [19325]
 # The note editor settles cancelled composition and keeps ordered argument checks.
@@ -140,15 +141,15 @@
 # The start-up fixture publishes the full list with no window helper.
 # Reusing the authored router input changes the compressed development script by +45 bytes.
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/404.html-dev" = [101, 21598]
+"web-fixture/turn-startup/8/404.html-dev" = [101, 21747]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/cart/index.html-dev" = [101, 21598]
+"web-fixture/turn-startup/8/cart/index.html-dev" = [101, 21747]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/collection/index.html-dev" = [101, 21598]
+"web-fixture/turn-startup/8/collection/index.html-dev" = [101, 21747]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/index.html-dev" = [101, 21598]
+"web-fixture/turn-startup/8/index.html-dev" = [101, 21747]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/search/index.html-dev" = [101, 21598]
+"web-fixture/turn-startup/8/search/index.html-dev" = [101, 21747]
 
 # Routed release scripts include scoped redo and corrective receipts. Eligible visit slots add kept rows and turn rollback.
 # The resource and member publications carry the shared writer, with no kept-row helper.
@@ -163,59 +164,59 @@
 # Routed pane visibility and unused tab captures change the compressed scoped scripts.
 # Scoped resource inputs keep independent retained visits outside reply evaluation.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-deep-second-test-release" = [13029]
+"member-deep-second-test-release" = [13097]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-deep-stack-release" = [294, 14895]
-"member-deep-tab-release" = [12998] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-deep-stack-release" = [294, 14917]
+"member-deep-tab-release" = [13071]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-deep-tabs-twice-release" = [13032]
+"member-deep-tabs-twice-release" = [13114]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-equal-release" = [11778]
+"member-equal-release" = [11853]
 # +109 / +0 Brotli bytes by script for the selected root observer and the activation code that drains it.
-"member-gates-1-release" = [109, 9162]
+"member-gates-1-release" = [109, 9258]
 # +109 / -32 Brotli bytes by script for the selected root observer and the activation code that drains it.
-"member-gates-16-release" = [109, 10103]
+"member-gates-16-release" = [109, 10260]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-ordinary-panels-release" = [12379]
+"member-ordinary-panels-release" = [12479]
 "member-owned-version-64-release" = [10778]
 "member-owned-version-8-release" = [10753]
 "member-replace-release" = [9945]
 # Keyed stack views keep their baked panes and the start document carries the region loader.
-"member-request-distinct-release" = [1353, 240] # The request door guard and its template address change Brotli size. The import map follows the boot as a second script: it maps the bare regions/ prefix and names each chunk's integrity. The map names the press loader the documents share.
-"member-request-extra-release" = [1350, 231] # The request door guard and its template address change Brotli size. The import map follows the boot as a second script: it maps the bare regions/ prefix and names each chunk's integrity. The map names the press loader the documents share.
+"member-request-distinct-release" = [1353, 243]
+"member-request-extra-release" = [1350, 244]
 "member-request-group-release" = [1349, 238] # The request door guard and its template address change Brotli size. The import map follows the boot as a second script: it maps the bare regions/ prefix and names each chunk's integrity. The map names the press loader the documents share.
-"member-request-release" = [1355, 245] # The request door guard and its template address change Brotli size. The import map follows the boot as a second script: it maps the bare regions/ prefix and names each chunk's integrity. The map names the press loader the documents share.
-"member-retire-resource-release" = [12050] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-request-release" = [1355, 253]
+"member-retire-resource-release" = [12122]
 "member-retire-window-release" = [294, 13896] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-routed-count-release" = [13190]
-"member-routed-release" = [13033] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-scroller-release" = [12773] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-routed-count-release" = [13263]
+"member-routed-release" = [13117]
+"member-scroller-release" = [12836]
 "member-selector-12-release" = [10723]
 "member-selector-3-release" = [10073]
-"member-selector-array-release" = [10326]
+"member-selector-array-release" = [10327]
 "member-selector-distinct-16-release" = [11500]
 "member-selector-distinct-2-release" = [9980]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-shared-equal-release" = [12929]
-"member-shared-release" = [12974] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-shared-scroller-release" = [13943] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-shared-window-release" = [294, 14820] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-shared-equal-release" = [13034]
+"member-shared-release" = [13060]
+"member-shared-scroller-release" = [14022]
+"member-shared-window-release" = [294, 14875]
 "member-window-release" = [294, 13604] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"members-release" = [11781]
+"members-release" = [11880]
 # The note editor settles cancelled composition and keeps ordered argument checks.
 "notes/404.html-release" = [11826]
 # The note editor settles cancelled composition and keeps ordered argument checks.
 "notes/routes/1.html-release" = [2222, 11826]
 # The start-up fixture publishes the full list with no window helper.
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/404.html-release" = [101, 13521]
+"web-fixture/turn-startup/8/404.html-release" = [101, 13617]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/cart/index.html-release" = [101, 13521]
+"web-fixture/turn-startup/8/cart/index.html-release" = [101, 13617]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/collection/index.html-release" = [101, 13521]
+"web-fixture/turn-startup/8/collection/index.html-release" = [101, 13617]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/index.html-release" = [101, 13521]
+"web-fixture/turn-startup/8/index.html-release" = [101, 13617]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/search/index.html-release" = [101, 13521]
+"web-fixture/turn-startup/8/search/index.html-release" = [101, 13617]

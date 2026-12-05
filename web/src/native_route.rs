@@ -157,6 +157,11 @@ fn is_candidate(plan: &Plan, url: &str) -> bool {
     if plan.router.is_none() {
         return false;
     }
+    let path = url.split_once('?').map_or(url, |(p, _)| p);
+    if let Some(index) = plan.literal_route_index(path) {
+        let r = &plan.routes[index];
+        return r.render == RenderPolicy::Build && !plan.str(r.pattern).contains(':');
+    }
     let table = plan.route_table();
     let Some(selected) = table.matches(url) else {
         return false;
@@ -229,6 +234,16 @@ fn visible(plan: &Plan, runner: &Runner<()>) -> Vec<ViewId> {
 }
 
 pub(crate) fn prove(plan: &Plan, map: &contract::SourceMap, app: &Path, url: &str) -> Proof {
+    prove_with_runner(plan, None, map, app, url)
+}
+
+pub(crate) fn prove_with_runner(
+    plan: &Plan,
+    existing_runner: Option<&Runner<()>>,
+    map: &contract::SourceMap,
+    app: &Path,
+    url: &str,
+) -> Proof {
     if plan.router.is_none() {
         return Proof::NotCandidate;
     }
@@ -256,8 +271,15 @@ pub(crate) fn prove(plan: &Plan, map: &contract::SourceMap, app: &Path, url: &st
     if !is_candidate(plan, url) {
         return Proof::NotCandidate;
     }
-    let Ok(runner) = crate::projection::boot(exact_plan::Plan::clone(plan), url) else {
-        return Proof::Refused(Reason::BootFailed);
+    let owned_runner;
+    let runner = if let Some(r) = existing_runner {
+        r
+    } else {
+        let Ok(r) = crate::projection::boot(exact_plan::Plan::clone(plan), url) else {
+            return Proof::Refused(Reason::BootFailed);
+        };
+        owned_runner = r;
+        &owned_runner
     };
     if runner.timer_due_ms().is_some() {
         let task = runner
@@ -277,7 +299,7 @@ pub(crate) fn prove(plan: &Plan, map: &contract::SourceMap, app: &Path, url: &st
         return Proof::Refused(Reason::PendingRequest { resource });
     }
     let (mut owners, mut targets) = (BTreeSet::new(), BTreeSet::new());
-    for id in visible(plan, &runner) {
+    for id in visible(plan, runner) {
         let Some((site, _)) = runner.site_of(id) else {
             return Proof::Refused(Reason::UnmappedNode);
         };
@@ -325,7 +347,6 @@ pub(crate) fn prove(plan: &Plan, map: &contract::SourceMap, app: &Path, url: &st
         .filter(|(i, _)| plan.router != Some(exact_plan::SlotsId(*i as u32)))
         .map(|(_, s)| (plan.str(s.name), runner.slot(plan.str(s.name)).cloned()))
         .collect::<Vec<_>>();
-    drop(runner);
     for owner in owners {
         for target in &targets {
             let Ok(mut runner) = crate::projection::boot(exact_plan::Plan::clone(plan), url) else {

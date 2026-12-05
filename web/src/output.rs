@@ -27,6 +27,12 @@ pub(crate) fn document_sheet(css: &str) -> String {
     format!("{css}{DOCUMENT_BASE_CSS}")
 }
 
+pub(crate) fn default_not_found(lang: &str) -> Vec<u8> {
+    let mut page = Page::default();
+    page.html.push_str("<h1>Not found</h1>");
+    (open_document("Not found", lang, &page, ("", ""), "", false) + DOCUMENT_END).into_bytes()
+}
+
 pub(crate) fn open_document(
     title: &str,
     lang: &str,
@@ -106,7 +112,57 @@ pub(crate) fn publish_recorded(
         })?;
     let mut artifacts = Vec::new();
     let mut measured = Vec::new();
-    let names: std::collections::BTreeSet<_> = files.keys().chain(assets.keys()).cloned().collect();
+    let names: Vec<String> = files
+        .keys()
+        .chain(assets.keys())
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    // Precompute Brotli measurements and SHA-256 digests in parallel for large builds.
+    let mut precomputed: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let uncached: Vec<(&String, &Vec<u8>)> = files
+        .iter()
+        .filter(|(name, _)| !assets.contains_key(*name))
+        .collect();
+    if uncached.len() >= 16 {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .min(uncached.len());
+        if workers > 1 {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let uncached_slice = uncached.as_slice();
+            let mut results: Vec<Result<Vec<(String, (usize, String))>, Box<Diagnostic>>> =
+                Vec::with_capacity(workers);
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers);
+                for _ in 0..workers {
+                    handles.push(scope.spawn(|| {
+                        let mut local = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(&(name, bytes)) = uncached_slice.get(i) else {
+                                break;
+                            };
+                            let brotli = brotli_bytes(bytes)?;
+                            let digest = format!("{:x}", Sha256::digest(bytes));
+                            local.push((name.clone(), (brotli, digest)));
+                        }
+                        Ok::<_, Box<Diagnostic>>(local)
+                    }));
+                }
+                for handle in handles {
+                    results.push(handle.join().expect("brotli worker panicked"));
+                }
+            });
+            for batch in results {
+                for (name, entry) in batch? {
+                    precomputed.insert(name, entry);
+                }
+            }
+        }
+    }
     for name in &names {
         let path = stage.path().join(name);
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| {
@@ -126,12 +182,17 @@ pub(crate) fn publish_recorded(
         let published = out.join(name);
         let asset = assets.get_mut(name);
         let (raw, brotli, revision) = if let Some(bytes) = files.get(name) {
-            let brotli = brotli_bytes(bytes)?;
+            let (brotli, revision) = if let Some((b, rev)) = precomputed.remove(name) {
+                (b, rev)
+            } else {
+                let brotli = brotli_bytes(bytes)?;
+                let revision = asset.as_ref().map_or_else(
+                    || format!("{:x}", Sha256::digest(bytes)),
+                    |asset| asset.digest.clone(),
+                );
+                (brotli, revision)
+            };
             std::fs::write(&path, bytes).map_err(write_refusal)?;
-            let revision = asset.as_ref().map_or_else(
-                || format!("{:x}", Sha256::digest(bytes)),
-                |asset| asset.digest.clone(),
-            );
             (bytes.len() as u64, brotli, revision)
         } else {
             let asset = asset
@@ -243,7 +304,8 @@ mod tests {
             });
             assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
             let files = result.result["files"].as_array().unwrap();
-            assert_eq!(files.len(), if app == "hello" { 2 } else { 4 });
+            // Static builds include the per-build CSP manifest (csp.json) and portable _headers.
+            assert_eq!(files.len(), if app == "hello" { 4 } else { 6 });
             for file in files {
                 assert!(file["brotli"].as_u64().unwrap() > 0, "{app}: {file}");
             }

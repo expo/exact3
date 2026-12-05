@@ -1,6 +1,8 @@
 {
   "apps/web-fixture/list-default": {
-    "404.html": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265",
-    "index.html": "ce9a2edf8ba67eda0aa3d7ecbb5c416723f36ddd3f9e55704543741a4bbf8ed6"
+    "404.html": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3",
+    "_headers": "e60836d38e970168d0ee603f00bbb6452bf94711a32d8a882b411c9e1ec68e15",
+    "csp.json": "5387fc6f0b52ea135dbc616d78a9b40f507a7b5c295af3b9f01453b4a63fa230",
+    "index.html": "5465d7c6aaa13ee53c618921886f1bf99757f8232a414f879b35c6178e17e99e"
   }
 }

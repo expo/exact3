@@ -982,6 +982,21 @@ fn nested(
         rows.push((node.order, row));
     }
     for (id, region) in plan.regions_at(parent, arm) {
+        if let Some(&branch) = plan
+            .facts
+            .route_arms
+            .as_ref()
+            .and_then(|arms| arms.get(&(id as u32)))
+        {
+            let empty = region
+                .arms
+                .iter()
+                .nth(branch)
+                .is_none_or(|arm| plan.children(None, Some(arm)) == (&[][..], &[][..]));
+            if empty {
+                continue;
+            }
+        }
         let baked_row = crate::markup::row::subject(census, id as u32);
         let reader = baked_row.is_some();
         let subject = if let Some(subject) = baked_row {
@@ -1186,7 +1201,10 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a [u32] {
     if let Some(cold) = &plan.facts.cold_region {
         &cold.slots
     } else {
-        plan.facts.slots.get_or_init(|| active::reached(plan))
+        plan.facts
+            .shared
+            .slots
+            .get_or_init(|| active::reached(plan))
     }
 }
 pub(crate) const RUNTIME: &str = include_str!("resource.js");

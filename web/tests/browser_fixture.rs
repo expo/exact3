@@ -759,7 +759,7 @@ fn seeded_delivered_bytes() {
         || {
             check_bytes("hello", &bytes, &ratchets);
         },
-        "hello.raw changed: write 287",
+        "hello.raw changed: write 377",
     );
 }
 

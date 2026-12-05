@@ -2,20 +2,28 @@
   "apps/web-fixture/routes/gates": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 593,
+        "sha256": "4f6ea4988986288be27aab8f4615a2e290255fe093e3fb1ec48011966cbf6bde"
+      },
+      "csp.json": {
+        "raw": 291,
+        "sha256": "910876c910821a4d45c8536da3add640cf0ec09b8dbae6f12591afd3f55eb980"
       },
       "index.html": {
-        "raw": 27947,
-        "sha256": "8406164f0c3791a7817a8d36fcf1c3ff6dcec5ee6e56e2feac885ae02a5fd9d8"
+        "raw": 28091,
+        "sha256": "716ea3342921d3bfd638a9a9fb8f60eeb634548330cc2ac7523ba03938dc9af4"
       },
       "routes.json": {
         "raw": 93,
         "sha256": "e3fbdaad9f88fdda90883403ae435e5fbadb078c7b1580cae4ed605cf8f32ce3"
       },
       "routes/1.html": {
-        "raw": 27964,
-        "sha256": "2ea248bd749ebbc3e1595a05336ad993dc579e3bc96d10817b00a8f835ceafaf"
+        "raw": 28108,
+        "sha256": "d3cb2b767b840969efb123d4b3f2b3912b27deb7179cc0c8578eac541215886d"
       }
     },
     "inputs_sha256": "040d3501d86796aa7da89e0de707cc02463bd02bf008d4d614e31a2dc75daa2b"

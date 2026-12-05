@@ -31,7 +31,7 @@ pub(crate) fn fragment_link(plan: &Plan, code: exact_plan::Code) -> bool {
                 return true;
             }
             pending.push((None, slot.init));
-            let writes = plan.facts.href_writes.get_or_init(|| {
+            let writes = plan.facts.shared.href_writes.get_or_init(|| {
                 let mut writes = BTreeMap::<_, Vec<_>>::new();
                 for action in &plan.actions {
                     for slot in crate::active::access(plan, action.body, Opcode::StoreSlot) {

@@ -545,6 +545,43 @@ export function planRouteTable(bytes) {
   return routes;
 }
 const servedRoutePlans = new Map();
+const servedCspManifests = new Map();
+/** Reads the per-build `csp.json` manifest (LLP 1210.004 D3), cached by file identity. */
+async function readCspManifest(dist) {
+  const key = resolve(dist), identity = routeFileIdentity(dist, ['csp.json', webRootPath]);
+  if (!identity) return null;
+  const cached = servedCspManifests.get(key);
+  if (cached?.identity === identity) return cached.policies;
+  let policies = null;
+  try {
+    let text = null;
+    const was = buildRoot(dist);
+    if (was) {
+      const at = resolve(was.root, 'csp.json');
+      if (existsSync(at) && realpathSync(at) === at && statSync(at).isFile()) text = readFileSync(at, 'utf8');
+    }
+    if (text === null) {
+      const found = await readStaticFileAsync(dist, '/csp.json');
+      if (found) text = found.body.toString('utf8');
+    }
+    const parsed = text !== null ? JSON.parse(text) : null;
+    if (parsed && typeof parsed.policies === 'object' && parsed.policies !== null) {
+      policies = Object.create(null);
+      for (const [doc, value] of Object.entries(parsed.policies)) {
+        if (typeof value === 'string' && !/[\r\n]/.test(value)) policies[doc] = value;
+      }
+    }
+  } catch { /* absent or invalid csp.json */ }
+  if (servedCspManifests.size >= 32) servedCspManifests.delete(servedCspManifests.keys().next().value);
+  servedCspManifests.set(key, { identity, policies });
+  return policies;
+}
+function cspHeaderFor(policies, route) {
+  if (!policies || typeof route !== 'string') return {};
+  const clean = route.replace(/^\/+/, '');
+  const policy = policies[clean] ?? (clean === '' ? policies['index.html'] : clean.endsWith('/') ? policies[`${clean}index.html`] : policies[`${clean}/index.html`]);
+  return policy ? { 'content-security-policy': policy } : {};
+}
 function routeFileIdentity(dist, files) {
   const was = buildRoot(dist);
   if (!was) return null;
@@ -870,7 +907,8 @@ export async function serveBuildTree(dist, req, res, { pinned = null, pages = nu
       res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end('This page could not be rendered.\n'); return;
     }
     if (page) {
-      const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': page.cacheControl, ...(page.acceptCH ? { 'accept-ch': page.acceptCH } : {}), ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}) };
+      const csp = cspHeaderFor(await readCspManifest(dist), target.pathname);
+      const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': page.cacheControl, ...csp, ...(page.acceptCH ? { 'accept-ch': page.acceptCH } : {}), ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}) };
       // A page made for this request is compressed as it goes: brotli at quality 5 takes a few milliseconds for a
       // page and is a tenth of its size, which the reader's first paint waits on (LLP 1048.007 D6).
       const accepted = compression ? acceptedEncodings(req.headers['accept-encoding']) : new Set();
@@ -900,8 +938,9 @@ export async function serveBuildTree(dist, req, res, { pinned = null, pages = nu
   }
   if (!r.body) { res.writeHead(r.status, { 'cache-control': 'no-store', ...(r.status === 503 ? { 'retry-after': '1' } : {}) }); res.end(); return; }
   const type = webContentType(r.route);
+  const csp = type.startsWith('text/html') ? cspHeaderFor(await readCspManifest(dist), r.route) : {};
   const region = REGION_TEMPLATE.test(r.route);
-  if (r.status !== 200 || (!compression && !region)) { sendStaticBody(req, res, r.body, { 'content-type': type, 'cache-control': 'no-store', ...(negotiated ? { vary: 'Accept' } : {}) }, r.status); return; }
+  if (r.status !== 200 || (!compression && !region)) { sendStaticBody(req, res, r.body, { 'content-type': type, 'cache-control': 'no-store', ...csp, ...(negotiated ? { vary: 'Accept' } : {}) }, r.status); return; }
   const body = Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body), digest = bodyDigest(body);
   const compressed = compression && COMPRESSIBLE.has(type);
   let encoding = null;
@@ -910,7 +949,7 @@ export async function serveBuildTree(dist, req, res, { pinned = null, pages = nu
     encoding = ['br', 'gzip'].find(name => accepted.has(name) && compression.get(digest, name)) ?? null;
     void compression.warm(digest, body);
   }
-  const headers = { 'content-type': type, 'cache-control': region ? webCacheControl(r, body) : 'no-cache',
+  const headers = { 'content-type': type, 'cache-control': region ? webCacheControl(r, body) : 'no-cache', ...csp,
     etag: `"${digest}${encoding ? `-${encoding}` : ''}"`,
     ...(compressed || negotiated ? { vary: [negotiated && 'Accept', compressed && 'Accept-Encoding'].filter(Boolean).join(', ') } : {}), ...(encoding ? { 'content-encoding': encoding } : {}) };
   if (matchesETag(req.headers['if-none-match'], headers.etag)) {
@@ -1129,7 +1168,8 @@ export async function serveStatic(dist, req, res, listener, compression = null) 
     void compression.warm(digest, body);
   }
   const vary = [index && 'Accept', compressed && 'Accept-Encoding'].filter(Boolean).join(', ');
-  const headers = { 'content-type': type, 'cache-control': webCacheControl(found, body), etag: `"${digest}${encoding ? `-${encoding}` : ''}"`,
+  const csp = type.startsWith('text/html') ? cspHeaderFor(await readCspManifest(dist), found.route) : {};
+  const headers = { 'content-type': type, 'cache-control': webCacheControl(found, body), etag: `"${digest}${encoding ? `-${encoding}` : ''}"`, ...csp,
     ...(vary ? { vary } : {}), ...(encoding ? { 'content-encoding': encoding } : {}),
     ...(found.route.startsWith(AUTH_CALLBACK) ? { 'referrer-policy': 'no-referrer' } : {}) };
   if (matchesETag(req.headers['if-none-match'], headers.etag)) {

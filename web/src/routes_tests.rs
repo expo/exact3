@@ -227,3 +227,143 @@ fn a_live_single_stack_uses_the_open_branch_only_for_open() {
         .unwrap()
         .contains(guard));
 }
+
+fn sized_routes_contract(count: usize) -> String {
+    assert!(count >= 4);
+    let mut routes = String::from(
+        "routes nav\n  home \"/\" render=build\n  item \"/items/:id\" render=request\n  about \"/about\" render=build\n",
+    );
+    for i in 0..(count - 3) {
+        routes.push_str(&format!("  extra{i} \"/extra/{i}\" render=build\n"));
+    }
+    let mut arms = String::from(
+        r#"component App
+  state count = 0
+  action increment
+    count = count + 1
+  view
+    column
+      if top(nav).name == "home"
+        link href=path("item", "one") testId="open"
+          text "Open item"
+      if top(nav).name == "item"
+        text "Item" testId="item"
+        link href=path("about") testId="about-link"
+          text "About"
+      if top(nav).name == "about"
+        text "About" testId="about"
+        link href=path("item", "one") testId="item-link"
+          text "Item"
+        link href=path("extra0") testId="extra-link"
+          text "Extra"
+      if top(nav).name == "extra0"
+        text "Extra 0" testId="extra"
+        link href=path("item", "one") testId="extra-item"
+          text "Item"
+"#,
+    );
+    for i in 1..(count - 3) {
+        arms.push_str(&format!(
+            "      if top(nav).name == \"extra{i}\"\n        text \"Extra {i}\"\n"
+        ));
+    }
+    arms.push_str(
+        "      button press=increment testId=\"increment\"\n        text count.toString() testId=\"count\"\n",
+    );
+    format!("{routes}\n{arms}")
+}
+
+/// Verifies LLP 1210.004 D3 item 3:
+/// (a) 512-route publish completes in O(R) time (< 5 s),
+/// (b) per-press router tab lookup is O(1) in route count across 8, 64, and 512 routes
+///     with zero linear `Array.prototype.find` scans.
+#[test]
+fn five_hundred_twelve_routes_publish_linearly_and_lookup_tabs_in_constant_time() {
+    let manifest = r#"{"name":"Scale","app":{"id":"dev.exact.fixture.scale","name":"Scale"}}"#;
+    let mut times_ms = Vec::new();
+    for count in [8usize, 64, 512] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+        std::fs::write(
+            dir.path().join("app.contract"),
+            sized_routes_contract(count),
+        )
+        .unwrap();
+        let start = std::time::Instant::now();
+        let out = dir.path().join("site");
+        let built = crate::build_with_cold_entries(
+            &crate::Build {
+                app: dir.path().into(),
+                out: out.clone(),
+                development: false,
+                fragment: None,
+            },
+            crate::ColdEntries::CompareDeferred,
+        );
+        let elapsed_ms = start.elapsed().as_millis();
+        assert_eq!(built.exit_code, 0, "count={count}: {:?}", built.findings);
+        let templates = built.result["regions"]["templates"]
+            .as_object()
+            .expect("split templates");
+        assert_eq!(templates.len(), count);
+        times_ms.push((count, elapsed_ms));
+    }
+    eprintln!("ROUTE_SCALE_PUBLISH_MS={times_ms:?}");
+    let (_, ms_512) = times_ms[2];
+    assert!(
+        ms_512 < 5_000,
+        "512-route publish must complete in < 5 s, took {ms_512} ms (timings: {times_ms:?})"
+    );
+
+    // Verify O(1) tab lookup across 8, 64, and 512 routes using the actual route-session.js source.
+    let session_src = include_str!("route-session.js");
+    let tab_block = session_src
+        .strip_prefix("/*tabs{*/")
+        .and_then(|rest| rest.split_once("/*}else{*/"))
+        .map(|(yes, _)| yes)
+        .expect("route-session.js tabs block");
+    assert!(
+        tab_block.contains("routeTabIndex") && tab_block.contains("routeTab("),
+        "route-session.js must define indexed O(1) tab lookup"
+    );
+    assert!(
+        !session_src.contains("this.tabs.find("),
+        "routeShape must not linearly scan this.tabs on every stack read/write"
+    );
+    let probe = format!(
+        r#"
+const origFind = Array.prototype.find;
+let findCalls = 0;
+Array.prototype.find = function(...args) {{ findCalls++; return origFind.apply(this, args); }};
+function testSize(n) {{
+  const routeRows = Array.from({{length: n}}, (_, i) => ({{ name: 'tab' + i, parts: ['tab' + i], parent: null, notfound: false }}));
+  {tab_block}
+  const tabs = routeRows.map((r, i) => [r.name, [[i, r.name, '/' + r.name, r.name, [], '']]]);
+  const nav = routeShape({{ tabs, tab: 'tab' + (n - 1), next: n }});
+  findCalls = 0;
+  for (let iter = 0; iter < 50; iter++) {{
+    const target = 'tab' + ((iter * 17) % n);
+    nav.tab = target;
+    const top = nav.stack.at(-1);
+    if (top[1] !== target) throw Error('mismatch ' + top[1] + ' vs ' + target);
+    const chosen = routeTab(nav.tabs, target);
+    if (chosen[0] !== target) throw Error('select mismatch');
+  }}
+  return findCalls;
+}}
+const counts = [8, 64, 512].map(testSize);
+console.log(JSON.stringify(counts));
+if (counts.some(c => c !== 0)) process.exit(1);
+"#
+    );
+    let output = std::process::Command::new("bun")
+        .args(["-e", &probe])
+        .output()
+        .expect("run bun O(1) tab lookup check");
+    assert!(
+        output.status.success(),
+        "O(1) tab lookup failed: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

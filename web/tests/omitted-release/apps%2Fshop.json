@@ -2,34 +2,42 @@
   "apps/shop": {
     "files": {
       "404.html": {
-        "raw": 276446,
-        "sha256": "e434737a2c941fdf0f47df9bea0ff9b414b8606e824a152924b0f0dc13e4c5e0"
+        "raw": 277144,
+        "sha256": "4b3928613344667e7e11083cab4aa87b761ba8c15500c0af55b3a697f450b2e3"
+      },
+      "_headers": {
+        "raw": 2148,
+        "sha256": "5d55eef7473eafe1a32c393c322c333e5b1d0be8caa0c1440acec2d5ccd793d6"
       },
       "cart/index.html": {
-        "raw": 273771,
-        "sha256": "89d172bfabfb2c0b3a51fa8527f55439f6005a670c94b1d2540d9f0bd213e1a2"
+        "raw": 274469,
+        "sha256": "f39619cade332dcf90a7486b2de33418df0a37ac966925437e86aa0702945681"
+      },
+      "csp.json": {
+        "raw": 1002,
+        "sha256": "ddbecbf43db97a039e1dd32f488729b7634ec21d36d096b86453ee81cad51154"
       },
       "index.html": {
-        "raw": 274884,
-        "sha256": "c626960963028cfb6a9e0aa8731075ba6ea97822889a6a1382dbb5c3423a243a"
+        "raw": 275582,
+        "sha256": "2a6cae7a692923e0480a6f2ec6133f48290809963e80161ab22f112b03fbf5e4"
       },
       "routes.json": {
         "raw": 450,
         "sha256": "d0299c6e2d68b0bda1da45d5d4ebcad2338769edbc7ee4104ad20023cc2b1876"
       },
       "routes/1.html": {
-        "raw": 283984,
-        "sha256": "7d7b26172fd5906a54e4232069e962236e494df18c3f9a831f04298a16f71e97"
+        "raw": 284682,
+        "sha256": "1109b22cbb3c1371de97ef0bae73b45057bf1588b3dcf938a60570aa7674fbfe"
       },
       "routes/2.html": {
-        "raw": 276671,
-        "sha256": "cb377a63925098d1a33d44abc6afc12017c2802be78b2f39893517ab716685de"
+        "raw": 277369,
+        "sha256": "582154f395609752721982582f89cb93fe36930641ebe193164f9e009239cc35"
       },
       "search/index.html": {
-        "raw": 275053,
-        "sha256": "cac3c9fba741901739cbc5b9367267b61d0eec7b875c46d9b675eaa4b6efad16"
+        "raw": 275751,
+        "sha256": "768d86b1205f4d92d7c080add4c7f802c0dbe2114b43dd8013a3741c81bdea33"
       }
     },
-    "inputs_sha256": "cfcd9ac2d2d99e08b4e25556e53de6051379bb4a9a9158cf415a5ff046979c55"
+    "inputs_sha256": "10af15e79901a71bd14667f7ad25503bd7978f165e3db528c5388f319b771fcc"
   }
 }

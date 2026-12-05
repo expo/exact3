@@ -2,12 +2,20 @@
   "apps/web-fixture/value-projections": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 352,
+        "sha256": "b3b8993edbda3a7ed36bdd7e2711aebaafe6d1485366e9f2461b8e6d9200850b"
+      },
+      "csp.json": {
+        "raw": 128,
+        "sha256": "ef3153feadb5bef641ef33132f2a37daf6c4f078561d30d8f7eb47f107703399"
       },
       "index.html": {
-        "raw": 562,
-        "sha256": "66a03dcfc2cf25fdf1ddcd788dc7af4efe7206c5beaa272f696edac7f99feba9"
+        "raw": 652,
+        "sha256": "1b2d3df66fd205fe6e81f534e997285c677001eb1305806aeb580c1b72b3d0c3"
       }
     },
     "inputs_sha256": "983a4bfdf318713ef7c30b50d95d455ecaeff4da9704192547d4a444767a3b29"

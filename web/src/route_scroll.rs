@@ -75,7 +75,7 @@ pub(crate) fn path_rules(plan: &Plan) -> Option<String> {
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    *plan.facts.scroll_retention.get_or_init(|| {
+    *plan.facts.shared.scroll_retention.get_or_init(|| {
         plan.facts.cold_region.is_none()
             && crate::routes::joined(plan)
             && (crate::routes::split::selected(plan) || !crate::regions::eligible(plan))

@@ -352,7 +352,7 @@ fn can_pin(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
-    plan.facts.list_windows.get_or_init(|| {
+    plan.facts.shared.list_windows.get_or_init(|| {
         plan.nodes
             .iter()
             .enumerate()

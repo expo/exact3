@@ -2,12 +2,20 @@
   "apps/web-fixture/form/items": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 352,
+        "sha256": "b3b8993edbda3a7ed36bdd7e2711aebaafe6d1485366e9f2461b8e6d9200850b"
+      },
+      "csp.json": {
+        "raw": 128,
+        "sha256": "ef3153feadb5bef641ef33132f2a37daf6c4f078561d30d8f7eb47f107703399"
       },
       "index.html": {
-        "raw": 464,
-        "sha256": "1a1010a71c06c7ba5645eeee3f271e0be6f7c7b75920ad5f29f4fe0ea517610e"
+        "raw": 554,
+        "sha256": "cbedd8bb39524d8025fb968123b2e57e8ab967736825d65c4501b9e9724ae841"
       }
     },
     "inputs_sha256": "f524bb0bc26134f19bbc8fed0b1cdaa03177f9f3d19f5d311db7c1cd1d091cb6"

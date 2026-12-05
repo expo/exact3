@@ -2,12 +2,20 @@
   "apps/web-fixture/wprops": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 568,
+        "sha256": "574b3209821ed8c772b8dd00816489c089ff96b929dfa53db1e27e40e31a39a9"
+      },
+      "csp.json": {
+        "raw": 236,
+        "sha256": "d25cc21702d63d56ffb9af3a97e57eec8d88610444d147e879b64ba2c4e8b451"
       },
       "index.html": {
-        "raw": 10206,
-        "sha256": "cdfbeb1a74c7e5f604efdc40ffe5fcea29fa3fd37bc95bb800ae1dc0c61bca8a"
+        "raw": 10404,
+        "sha256": "c7d3b356ab2e7d2bae4130238d6173ffa6d49d1f88c19a7d1ce17dc5f0f754f4"
       }
     },
     "inputs_sha256": "65dc90943d571f86448cd9d378f496833896e9e1f95b7d1269d22e42740da856"

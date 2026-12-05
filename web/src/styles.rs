@@ -21,8 +21,7 @@ pub(crate) enum HtmlCss {
 pub(crate) fn html_css(css: &str, context: HtmlCss) -> Cow<'_, str> {
     match context {
         HtmlCss::Attribute => super::escape(css).into(),
-        HtmlCss::StyleElement if css.contains('<') => css.replace('<', "\\3c ").into(),
-        HtmlCss::StyleElement => css.into(),
+        HtmlCss::StyleElement => crate::sanitize::escape_css_lt(css),
     }
 }
 
@@ -635,12 +634,7 @@ fn stack(plan: &crate::plan::Plan, handle: usize) -> Option<String> {
                 let family = &plan.families[family.0 as usize];
                 family.faces.is_empty().then(|| {
                     let name = plan.str(family.name);
-                    format!(
-                        "\"{}\"",
-                        name.replace('\\', "\\\\")
-                            .replace('"', "\\\"")
-                            .replace('<', "\\3c ")
-                    )
+                    format!("\"{}\"", crate::sanitize::escape_css_string(name))
                 })
             }
             (K::Family, None) => None,

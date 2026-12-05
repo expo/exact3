@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 /// Each region is a frame, including branches that bind no row index.
 pub(crate) fn indexed(plan: &Plan) -> bool {
-    *plan.facts.indexed.get_or_init(|| indexed_fact(plan))
+    *plan.facts.shared.indexed.get_or_init(|| indexed_fact(plan))
 }
 fn indexed_fact(plan: &Plan) -> bool {
     crate::active::walk(

@@ -562,7 +562,7 @@ fn list_free_release_route_keeps_its_bytes_and_development_can_open_detail() {
                     file.file_type().unwrap().is_file()
                         && !matches!(
                             file.file_name().to_str(),
-                            Some("routes.json" | "provenance.json")
+                            Some("routes.json" | "provenance.json" | "_headers" | "csp.json")
                         )
                 })
                 .map(|file| (file.file_name(), std::fs::read(file.path()).unwrap()))

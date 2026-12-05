@@ -7,10 +7,10 @@
 [feed]
 # A decoded record is checked to be a plain object with its own fields: document and script
 # +207 raw, +70 / +50 Brotli. The page has no control and links no control writer.
-# +444 raw for the observation and delivery code selected for this publication.
-raw = 8383
+# Static <meta http-equiv="Content-Security-Policy"> adds +198 raw / +134 Brotli document bytes (LLP 1210.004 D3).
+raw = 8581
 # +170 brotli for the observation and delivery code selected for this publication.
-brotli = 2445
+brotli = 2579
 # +427 script for the observation and delivery code selected for this publication.
 script = 7225
 # +171 script_brotli for the observation and delivery code selected for this publication.

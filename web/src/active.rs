@@ -111,7 +111,7 @@ fn in_region(plan: &Plan, mut node: exact_plan::NodesRow) -> bool {
 
 /// A form may stay independent when its turns use only the scalar emitter.
 pub(crate) fn form(plan: &Plan) -> bool {
-    *plan.facts.direct_form.get_or_init(|| {
+    *plan.facts.shared.direct_form.get_or_init(|| {
         if plan.router.is_some()
             || !plan.handlers.iter().any(|h| {
                 h.event == EventKind::Submit
@@ -949,7 +949,7 @@ pub(crate) fn resource_inputs<'a>(
         .map(|id| plan.arg(id).expr)
 }
 pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
-    plan.facts.writable.get_or_init(|| written(plan))
+    plan.facts.shared.writable.get_or_init(|| written(plan))
 }
 fn written(plan: &Plan) -> BTreeSet<u32> {
     plan.view_handlers()

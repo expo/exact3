@@ -1,8 +1,9 @@
 # Build-rendered static routes beside live routes in one component.
 # Each document keeps its exact raw and Brotli bytes at quality 11 and window 22.
 # The live routes send their launch rows from their documents.
+# Static <meta http-equiv="Content-Security-Policy"> updates ceilings (LLP 1210.004 D3).
 [words_beside_live]
-"404.html" = { raw = 37083, brotli = 10234 }
-"about/index.html" = { raw = 37094, brotli = 10217 }
-"index.html" = { raw = 38990, brotli = 10722 }
-"routes/2.html" = { raw = 39944, brotli = 11007 }
+"404.html" = { raw = 37227, brotli = 10341 }
+"about/index.html" = { raw = 37238, brotli = 10314 }
+"index.html" = { raw = 39188, brotli = 10858 }
+"routes/2.html" = { raw = 40196, brotli = 11197 }

@@ -2,12 +2,20 @@
   "apps/web-fixture/shadow": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 460,
+        "sha256": "3edc908c37fb48f83874ad9e791e6feb8cac7c73afd4a0f5238ebfdb490e984c"
+      },
+      "csp.json": {
+        "raw": 182,
+        "sha256": "d5dada417c3b79342924092f38d29238bb6f1d56b539a3b1e4c826e8684b1d2e"
       },
       "index.html": {
-        "raw": 3982,
-        "sha256": "bfd3941a47e3b4b2fda1dbcbfcc26fdd573f71e6277e6eeea62e2962803026c1"
+        "raw": 4126,
+        "sha256": "65693809e72f343d6e425433c6a0e50456a67536862cd335239c39804c356af9"
       }
     },
     "inputs_sha256": "a0b7b1b1ca9fb80a93f6ea78baa370cfc7e8cc63a7c3444ecfab3afa7c90dddc"

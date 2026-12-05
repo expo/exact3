@@ -2,12 +2,20 @@
   "apps/web-fixture/long-list": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 460,
+        "sha256": "671b1a5811987c434cd90b49bc67c9a1f002c22fb879f5ed08b634e4fc8984c7"
+      },
+      "csp.json": {
+        "raw": 182,
+        "sha256": "59052c4229873fca2ad699e1cde59d10fda03431098516a763dede7234a24d7c"
       },
       "index.html": {
-        "raw": 29785,
-        "sha256": "06b9297c770b5d266f8e5c57b9018e861a57468e9f0b0d21617276d7a55f7e14"
+        "raw": 29929,
+        "sha256": "381166a89cd6716e44be66ab1d67dbe73220110f12bf1ae55dc410795cb1d880"
       }
     },
     "inputs_sha256": "033f0149a4912a93b46db1fa7a044d5a41476d1f7a635f2b7277ac3ddbf42cde"

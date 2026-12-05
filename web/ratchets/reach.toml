@@ -9,7 +9,7 @@
 # Mounted row content publishes in the accepted event task.
 # A key change also places the accepted mounted band in that task.
 # The page resource preserves its original commit refusal after settlement.
-raw = 26139
-brotli = 7777
-script = 25534
-script_brotli = 7624
+raw = 26248
+brotli = 7863
+script = 25499
+script_brotli = 7614

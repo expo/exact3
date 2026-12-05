@@ -2,12 +2,20 @@
   "apps/forma-starter": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 568,
+        "sha256": "3049f489806a12aee65bfb77ed8dfb793cea721927f206a7f0e888244ec3f4f9"
+      },
+      "csp.json": {
+        "raw": 236,
+        "sha256": "8864d8b50c7ab02a3ee24f01a66e79f799d80a8eb030810d9cf3cf2833bcab65"
       },
       "index.html": {
-        "raw": 22609,
-        "sha256": "f737e442f504b31ed29ad466813ec605b6f214501ef045607a1d44542a7d0f27"
+        "raw": 22807,
+        "sha256": "0b47667691c36badd98f2473ed149479da1f1a4f8dcdd0e6f5e5ef859a0deab9"
       },
       "routes.json": {
         "raw": 41,

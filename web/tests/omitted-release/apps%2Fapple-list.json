@@ -2,12 +2,20 @@
   "apps/apple-list": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 460,
+        "sha256": "d5576a51240362a001fa232fd0f2331bdc7947f4037d2dc2f345232962a69554"
+      },
+      "csp.json": {
+        "raw": 182,
+        "sha256": "56058fb939f65582a93663e3b5179c27a82010fd8c5de808b1f9c3827e1ea2f7"
       },
       "index.html": {
-        "raw": 33138,
-        "sha256": "7db159413579c25401c60727c4e95ec1b739a30acab306a926b88e2eade2f073"
+        "raw": 33282,
+        "sha256": "f2a97b16c7c29b8354e957a6348c00db212a5c377001f760b375d250a94b0b34"
       }
     },
     "inputs_sha256": "359694677e7a92fc049f45d13bda7a6b3211d2b2aeff84399e3dae86ed7cb13d"

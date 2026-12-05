@@ -2,16 +2,24 @@
   "apps/web-fixture/turn-journey": {
     "files": {
       "404.html": {
-        "raw": 44031,
-        "sha256": "118c4b8c94d53d7a51cfc5b289d7446dcf802a458cd966821a2ab6bc811c5d64"
+        "raw": 44569,
+        "sha256": "a791a443aab3f86d3c5f87bb8214a875bbf4cbb4d16d4f35949c8d1185cf2f25"
+      },
+      "_headers": {
+        "raw": 898,
+        "sha256": "53d7e3101abc40a2f53e8928134969722bc3016bf940680a0c25cbdc6e31e47d"
       },
       "cart/index.html": {
-        "raw": 43923,
-        "sha256": "91e5fd62f9a4d23fa736ec888550e5417972225a369b618839e80bcb1d0e2d96"
+        "raw": 44461,
+        "sha256": "2845b887e9eb2da80ca43535c831fad6258bf9ed63799034ae6a43a7b0c41d14"
+      },
+      "csp.json": {
+        "raw": 347,
+        "sha256": "4b4b4c5fd80aa9ecdfbd99620c039cac40518ec9f1a3835c4ffb535df0501df9"
       },
       "index.html": {
-        "raw": 43923,
-        "sha256": "83dc7d5ca7b059d6a3bfcb5f16f877561ddd31b5b841a5eddc092c3f296226b1"
+        "raw": 44461,
+        "sha256": "493608c486ccae9133a13dded4b3bd52373eba5531c29d4a24c4f4bb5a02200c"
       },
       "routes.json": {
         "raw": 179,

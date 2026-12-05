@@ -5,7 +5,11 @@ use super::*;
 pub(crate) fn guarded(plan: &Plan, root: Option<exact_plan::Code>) -> bool {
     match root {
         Some(_) => arithmetic(plan, root),
-        None => *plan.facts.guarded.get_or_init(|| arithmetic(plan, None)),
+        None => *plan
+            .facts
+            .shared
+            .guarded
+            .get_or_init(|| arithmetic(plan, None)),
     }
 }
 

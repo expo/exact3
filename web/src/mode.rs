@@ -30,7 +30,7 @@ fn literal(plan: &Plan, code: Code) -> Option<String> {
 }
 
 pub(crate) fn changing(plan: &Plan) -> bool {
-    *plan.facts.changing_mode.get_or_init(|| {
+    *plan.facts.shared.changing_mode.get_or_init(|| {
         plan.bindings
             .iter()
             .any(|b| pin(&b) && literal(plan, b.expr).is_none())

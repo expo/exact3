@@ -961,3 +961,253 @@ fn every_page_without_retirement_holds_its_controls_unconditionally() {
         "{published} {judged} {kept}"
     );
 }
+
+fn find_direct_dom_control_writes_in_js(js: &str) -> Vec<String> {
+    const NON_DOM_VALUE_RECEIVERS: &[&str] = &[
+        "resource",
+        "row",
+        "mutation",
+        "local",
+        "link",
+        "f",
+        "routeLocal(slot,key)",
+    ];
+    let bytes = js.as_bytes();
+    let mut findings = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if bytes[i] != b'.' {
+            i += 1;
+            continue;
+        }
+        let rest = &js[i + 1..];
+        let prop = ["selectedIndex", "checked", "value"].into_iter().find(|p| {
+            rest.starts_with(p)
+                && !rest
+                    .as_bytes()
+                    .get(p.len())
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
+        });
+        let Some(prop) = prop else {
+            i += 1;
+            continue;
+        };
+        let mut after = i + 1 + prop.len();
+        while after < bytes.len() && bytes[after].is_ascii_whitespace() {
+            after += 1;
+        }
+        let is_write = match bytes.get(after) {
+            Some(b'=') => bytes.get(after + 1) != Some(&b'='),
+            Some(b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|' | b'^') => {
+                bytes.get(after + 1) == Some(&b'=')
+                    || bytes.get(after + 1) == bytes.get(after)
+                        && bytes.get(after + 2) == Some(&b'=')
+            }
+            Some(b'?') => bytes.get(after + 1..after + 3) == Some(b"?="),
+            _ => false,
+        };
+        if is_write {
+            let prefix = js[..i].trim_end();
+            let allowed_non_dom = prop == "value"
+                && NON_DOM_VALUE_RECEIVERS.iter().any(|recv| {
+                    prefix.ends_with(recv)
+                        && (prefix.len() == recv.len()
+                            || !(prefix.as_bytes()[prefix.len() - recv.len() - 1]
+                                .is_ascii_alphanumeric()
+                                || matches!(
+                                    prefix.as_bytes()[prefix.len() - recv.len() - 1],
+                                    b'_' | b'$'
+                                )))
+                });
+            if !allowed_non_dom {
+                let start = i.saturating_sub(24);
+                let end = (after + 16).min(js.len());
+                findings.push(format!(".{prop} write near {:?}", &js[start..end]));
+            }
+        }
+        i += 1;
+    }
+    findings
+}
+
+fn extract_rust_string_literals(src: &str) -> Vec<String> {
+    let bytes = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            let mut depth = 1usize;
+            while i + 1 < bytes.len() && depth > 0 {
+                if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if bytes[i] == b'r'
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        {
+            let mut j = i + 1;
+            while bytes.get(j) == Some(&b'#') {
+                j += 1;
+            }
+            if bytes.get(j) == Some(&b'"') {
+                let hashes = j - (i + 1);
+                let start = j + 1;
+                j = start;
+                while j < bytes.len() {
+                    if bytes[j] == b'"'
+                        && bytes.get(j + 1..j + 1 + hashes) == Some(&vec![b'#'; hashes][..])
+                    {
+                        out.push(src[start..j].to_owned());
+                        i = j + 1 + hashes;
+                        break;
+                    }
+                    j += 1;
+                }
+                if j >= bytes.len() {
+                    break;
+                }
+                continue;
+            }
+        }
+        if bytes[i] == b'"' {
+            i += 1;
+            let mut s = String::new();
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    if let Some(&next) = bytes.get(i + 1) {
+                        s.push(match next {
+                            b'n' => '\n',
+                            b'r' => '\r',
+                            b't' => '\t',
+                            other => other as char,
+                        });
+                        i += 2;
+                        continue;
+                    }
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                let ch = src[i..].chars().next().unwrap();
+                s.push(ch);
+                i += ch.len_utf8();
+            }
+            out.push(s);
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn lint_no_direct_dom_control_writes(path: &std::path::Path, text: &str) -> Result<(), String> {
+    let findings = if path.extension().and_then(|e| e.to_str()) == Some("js") {
+        find_direct_dom_control_writes_in_js(text)
+    } else {
+        extract_rust_string_literals(text)
+            .into_iter()
+            .flat_map(|lit| find_direct_dom_control_writes_in_js(&lit))
+            .collect()
+    };
+    if findings.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{}: {}", path.display(), findings.join("; ")))
+    }
+}
+
+/// Source-contract lint (LLP 1210.004 D1): no emitted JS outside `web/src/control/`
+/// may directly assign `.value =`, `.checked =`, or `.selectedIndex =` on a DOM control.
+#[test]
+fn seeded_no_direct_dom_control_writes_outside_control_dir() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let control_dir = src.join("control");
+    let mut violations = Vec::new();
+    fn walk(dir: &std::path::Path, control_dir: &std::path::Path, violations: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path == control_dir {
+                continue;
+            }
+            if path.is_dir() {
+                walk(&path, control_dir, violations);
+                continue;
+            }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.ends_with("_tests.rs") || name == "tests.rs" {
+                continue;
+            }
+            if !matches!(path.extension().and_then(|e| e.to_str()), Some("rs" | "js")) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            if let Err(err) = lint_no_direct_dom_control_writes(&path, &text) {
+                violations.push(err);
+            }
+        }
+    }
+    walk(&src, &control_dir, &mut violations);
+    assert!(
+        violations.is_empty(),
+        "Direct DOM control writes found outside web/src/control/:\n{}",
+        violations.join("\n")
+    );
+    // Negative seeds: direct DOM value/checked/selectedIndex writes must be refused.
+    for (name, bad) in [
+        ("events_seed.rs", r#"const X: &str = "n.value=n.model";"#),
+        ("raw_value.js", "node.value = '';"),
+        ("raw_checked.js", "el.checked = true;"),
+        ("raw_selected_index.rs", r#"let s = "n.selectedIndex=i;";"#),
+    ] {
+        assert!(
+            lint_no_direct_dom_control_writes(std::path::Path::new(name), bad).is_err(),
+            "negative seed {name} must fail lint"
+        );
+    }
+    // Positive seeds: non-DOM state cells and comparisons remain allowed.
+    for (name, ok) in [
+        ("resource_cell.js", "if(!kind)resource.value=value;"),
+        ("route_cell.js", "routeLocal(slot,key).value=value;"),
+        (
+            "compare_only.js",
+            "if(n.value===n.model&&n.checked==false)return;",
+        ),
+    ] {
+        assert!(
+            lint_no_direct_dom_control_writes(std::path::Path::new(name), ok).is_ok(),
+            "positive seed {name} must pass lint"
+        );
+    }
+}

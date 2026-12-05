@@ -1,7 +1,8 @@
 # Script closure is zero; raw/Brotli count the separately delivered document.
 # The navigation root adds 18 raw bytes of position CSS for native replay parity.
+# Static <meta http-equiv="Content-Security-Policy"> adds +90 raw bytes (LLP 1210.004 D3).
 [products]
 script = 0
 closure = 0
-raw = 1091
-brotli = 294
+raw = 1181
+brotli = 339

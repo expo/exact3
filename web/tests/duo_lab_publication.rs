@@ -299,9 +299,11 @@ fn a_literal_popover_fits_its_byte_ceiling() {
 "#,
     )
     .unwrap();
+    // Static <meta http-equiv="Content-Security-Policy"> adds +90 raw / +17 Brotli on release
+    // and +198 raw / +160 Brotli on development (LLP 1210.004 D3).
     for (mode, development, max_raw, max_brotli) in [
-        ("release", false, 518, 222),
-        ("development", true, 35717, 10086),
+        ("release", false, 608, 239),
+        ("development", true, 35920, 10250),
     ] {
         let out = temp.path().join(mode);
         let result = build(&Build {

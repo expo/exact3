@@ -2,16 +2,24 @@
   "apps/web-fixture/clock": {
     "files": {
       "404.html": {
-        "raw": 25663,
-        "sha256": "b5770d902bc26bd0448e0a99aad369b0427dbd1647f9448cd0200b01d33180c5"
+        "raw": 25807,
+        "sha256": "678fa0e7b10a96e35f31dd44056c4217ae6a8bf9602f0dc4ff2c9f3400c54343"
+      },
+      "_headers": {
+        "raw": 898,
+        "sha256": "8dd2323b1ed9edc36344f85598f90090b1b1f02d6800628aaea5c371f0f62c99"
       },
       "away/index.html": {
-        "raw": 25709,
-        "sha256": "8919915550bb0ca50bb7f2b87b53e739e5d313f6b75be947f45681e3c83e7901"
+        "raw": 25853,
+        "sha256": "eedbac1565d4bcd0f98e6aa7df7d5920565b9970d8e49b62b0405d637d5b8c62"
+      },
+      "csp.json": {
+        "raw": 347,
+        "sha256": "2c3695c59785615a950a139222d9ae04c092ea8335c2fbfb4bd6fa0bf07ca452"
       },
       "index.html": {
-        "raw": 27354,
-        "sha256": "1f5eee594fd2cd09fb7df08c07dea43103f8595399ef693ac736f8b5f5da7c92"
+        "raw": 27498,
+        "sha256": "0b4e51690bc98a68df54f023df9e66d337dcc1354ff17effad3f5fd1fad93fc0"
       },
       "routes.json": {
         "raw": 179,

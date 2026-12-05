@@ -2,20 +2,28 @@
   "apps/notes": {
     "files": {
       "404.html": {
-        "raw": 41892,
-        "sha256": "3e0ea4fb9c88c368f47b67d53489c2cc1693a558705a288b944d7c2f85f6c3f4"
+        "raw": 42036,
+        "sha256": "94a03eaa53b7c346fb89886f8d44427a1ba83462f057a9ac304ade66b2390738"
+      },
+      "_headers": {
+        "raw": 809,
+        "sha256": "0ded128b5d4e657616eaf268042fca960ed64f65d8f3d4567e67befdb6d039be"
+      },
+      "csp.json": {
+        "raw": 453,
+        "sha256": "9b3c245b1b7437761440c8ad56cd7503ed3dc74e50f2f832339438fc2f0cd6e0"
       },
       "index.html": {
-        "raw": 43306,
-        "sha256": "7c5c73595d2a6ed3cf14f1fb04788d2707e1958ee2acf234db1514feb1a38d0a"
+        "raw": 43504,
+        "sha256": "7e77e516a87e501b822a225e91adc840703a715a328df0f1316bb5b312bf48e9"
       },
       "routes.json": {
         "raw": 93,
         "sha256": "6245e74a9b66704fa1d908488b520305ef7b5e4636217bdded1a487b440ac627"
       },
       "routes/1.html": {
-        "raw": 45103,
-        "sha256": "15cbeb9425961f78c9ab8a8c626b3ea83ace1ff275b363cce1153b60c94fff92"
+        "raw": 45301,
+        "sha256": "7c69814dde0546b3e6e0a78c9b6460bb48e32baa2bc27286d8e90b3a19fc74af"
       }
     },
     "inputs_sha256": "e6cc9959fe5dade0fe71b7ab7ba0ad233a399d133aba63a72ef829e1e69d1250"

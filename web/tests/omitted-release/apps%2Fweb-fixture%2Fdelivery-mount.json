@@ -2,20 +2,28 @@
   "apps/web-fixture/delivery-mount": {
     "files": {
       "404.html": {
-        "raw": 47572,
-        "sha256": "7aff214eef9ffb08064c3915bb4ed8d21fd41fd77c8aa0b7ad24408091128918"
+        "raw": 48170,
+        "sha256": "5d9e05857ccd17d9c6e89e232ba1ec9222b76f17b4f4a540183ed59d20e41ea0"
+      },
+      "_headers": {
+        "raw": 1951,
+        "sha256": "3c37db45a0c15c7ecf4f3876c5552f1cb080174d2fda20274e21849864dca400"
+      },
+      "csp.json": {
+        "raw": 735,
+        "sha256": "0d26f514a8f8b823e6e4671d5366147399fee2c5257ac4c95d8a94db4d6b0e21"
       },
       "detail/index.html": {
-        "raw": 49722,
-        "sha256": "4d58ada51e1d8784857da55ee6696a4debd0b3de9b06986ba5e74db6398c8b01"
+        "raw": 50374,
+        "sha256": "49c8e7b187ca4def280be8bd8b484aef4f462f44d8a35fe7628a6dd716734156"
       },
       "elsewhere/index.html": {
-        "raw": 47464,
-        "sha256": "0a14d2fce71bc45cf3a00610291405e6e5b6db84173922f2a405ae0a9dd83906"
+        "raw": 48062,
+        "sha256": "1c0e40e9f61e4fc122d627bddc18268b2f75b1e9e001e8921254a781b5d0c2ed"
       },
       "index.html": {
-        "raw": 47464,
-        "sha256": "b6981bbd0d5b2a6fe36e52e1e2aa00e111b22b2c7f35f2adfd88431472034f07"
+        "raw": 48062,
+        "sha256": "439b96ab3857aff5ac7c8be8cc3b6c563ca0f861e49ab9723478567d4e5412fe"
       },
       "routes.json": {
         "raw": 366,

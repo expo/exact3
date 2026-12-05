@@ -1,6 +1,6 @@
 //! A scalar region has no structural dependency on a write it can make.
 use super::*;
-use exact_kernel::{PropId, ViewId};
+use exact_kernel::PropId;
 use exact_plan::{BindingKind, EventKind, NodesId, SlotsId};
 
 fn reads_frame(op: &vm::Instruction) -> bool {
@@ -10,7 +10,7 @@ fn reads_frame(op: &vm::Instruction) -> bool {
     )
 }
 
-fn visible(runner: &Runner<()>) -> Vec<ViewId> {
+pub(super) fn visible_sites(runner: &Runner<()>) -> Result<Vec<(NodesId, bool)>, String> {
     let mut pending = runner.kernel().roots().to_vec();
     let mut nodes = vec![];
     while let Some(id) = pending.pop() {
@@ -19,13 +19,40 @@ fn visible(runner: &Runner<()>) -> Vec<ViewId> {
         }
         let n = runner.kernel().node(id).unwrap();
         pending.extend(n.child_nodes().map(|c| c.id));
-        nodes.push(id);
+        let site = runner.site_of(id).ok_or("region site")?.0;
+        let has_href = n.props.str(PropId::Href).is_some();
+        nodes.push((site, has_href));
     }
-    nodes
+    Ok(nodes)
 }
 pub(super) fn script(
     plan: &Plan,
     runner: &Runner<()>,
+    has_timers: bool,
+    emitted: Option<&BTreeMap<NodesId, bool>>,
+    literal_build: bool,
+    presses: bool,
+) -> Result<Option<String>, String> {
+    let visible = visible_sites(runner)?;
+    script_from_visible(
+        plan,
+        &visible,
+        None,
+        Some(runner),
+        None,
+        has_timers,
+        emitted,
+        literal_build,
+        presses,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) fn script_from_visible(
+    plan: &Plan,
+    visible: &[(NodesId, bool)],
+    unsettled_regions: Option<&[usize]>,
+    runner: Option<&Runner<()>>,
+    url: Option<&str>,
     has_timers: bool,
     emitted: Option<&BTreeMap<NodesId, bool>>,
     literal_build: bool,
@@ -36,29 +63,15 @@ pub(super) fn script(
     }
     let mut handlers = vec![];
     let mut written = BTreeSet::new();
-    let visible = visible(runner);
     let unique = |site| emitted.is_none_or(|sites| sites.get(&site) == Some(&true));
-    for &view in &visible {
-        let site = runner.site_of(view).ok_or("region site")?.0;
+    for &(site, has_href) in visible {
         let node = plan.node(site);
         if projection::nodes::unread_control(plan, site.0 as usize, &node) {
             return Ok(None);
         }
         for id in node.handlers.iter() {
             let h = plan.handler(id);
-            if h.event == EventKind::Navigate
-                || crate::snapshot::navigation(
-                    plan,
-                    site,
-                    runner
-                        .kernel()
-                        .node(view)
-                        .unwrap()
-                        .props
-                        .str(PropId::Href)
-                        .is_some(),
-                )
-            {
+            if h.event == EventKind::Navigate || crate::snapshot::navigation(plan, site, has_href) {
                 continue;
             }
             if h.event != EventKind::Press || h.args.len != 0 || !unique(site) {
@@ -75,26 +88,40 @@ pub(super) fn script(
             handlers.push((site, action));
         }
     }
-    let reads_url = visible.iter().any(|&view| {
-        let site = runner.site_of(view).unwrap().0;
+    let settled = |id: usize| {
+        plan.facts
+            .route_arms
+            .as_ref()
+            .is_some_and(|arms| arms.contains_key(&(id as u32)))
+    };
+    let region_indices = |f: &dyn Fn(usize, &exact_plan::RegionsRow) -> bool| -> bool {
+        if let Some(ids) = unsettled_regions {
+            ids.iter().any(|&id| {
+                let r = &plan.regions[id];
+                !settled(id) && included(plan, r.parent, r.arm) && f(id, r)
+            })
+        } else {
+            plan.regions
+                .iter()
+                .enumerate()
+                .any(|(id, r)| !settled(id) && included(plan, r.parent, r.arm) && f(id, r))
+        }
+    };
+    let reads_url = visible.iter().any(|&(site, _)| {
         plan.node(site)
             .bindings
             .iter()
             .any(|id| crate::url_inputs::reads(plan, plan.binding(id).expr, false).is_some())
-    }) || plan
-        .regions
-        .iter()
-        .filter(|r| included(plan, r.parent, r.arm))
-        .any(|r| {
-            [r.subject, r.key]
-                .into_iter()
-                .any(|code| crate::url_inputs::reads(plan, code, false).is_some())
-        });
+    }) || region_indices(&|_, r| {
+        [r.subject, r.key]
+            .into_iter()
+            .any(|code| crate::url_inputs::reads(plan, code, false).is_some())
+    });
     if handlers.is_empty() {
         if reads_url && plan.query_params.is_empty() {
             return Ok(None);
         }
-        return Ok(native_navigation(plan, runner)?.then(String::new));
+        return Ok(native_navigation_lazy(plan, runner, url)?.then(String::new));
     }
     if plan.derives.iter().any(|derive| {
         derive.owner.is_none()
@@ -109,25 +136,20 @@ pub(super) fn script(
         return Ok(None);
     }
     // Only a structural dependency on a local write needs the DOM transaction.
-    for r in plan
-        .regions
-        .iter()
-        .filter(|r| included(plan, r.parent, r.arm))
-    {
-        if [r.subject, r.key].into_iter().any(|code| {
+    if region_indices(&|_, r| {
+        [r.subject, r.key].into_iter().any(|code| {
             !active::access(plan, code, Opcode::LoadSlot).is_disjoint(&written)
                 || crate::url_inputs::reads(plan, code, false).is_some()
-        }) {
-            return Ok(None);
-        }
+        })
+    }) {
+        return Ok(None);
     }
     let mut bindings = vec![];
     let mut reached = written.clone();
     for (_, action) in &handlers {
         reached.extend(active::access(plan, action.body, Opcode::LoadSlot));
     }
-    for &view in &visible {
-        let site = runner.site_of(view).unwrap().0;
+    for &(site, _) in visible {
         for id in plan.node(site).bindings.iter() {
             let b = plan.binding(id);
             let reads = active::access(plan, b.expr, Opcode::LoadSlot);
@@ -157,8 +179,7 @@ pub(super) fn script(
     scope.ordered = literal_build;
     let mut js = String::new();
     let mut urls = Vec::new();
-    for view in visible {
-        let site = runner.site_of(view).unwrap().0;
+    for &(site, _) in visible {
         for id in plan.node(site).bindings.iter() {
             let binding = plan.binding(id);
             if crate::url_inputs::reads(plan, binding.expr, false).is_none() {
@@ -280,7 +301,12 @@ pub(super) fn script(
     Ok(Some(format!("{finite}{helpers}{encoder}{maximum}{js}")))
 }
 
-fn native_navigation(plan: &Plan, runner: &Runner<()>) -> Result<bool, String> {
+fn native_navigation_lazy(
+    plan: &Plan,
+    runner: Option<&Runner<()>>,
+    url: Option<&str>,
+) -> Result<bool, String> {
+    let mut owned: Option<Runner<()>> = None;
     for handler in plan
         .handlers
         .iter()
@@ -306,7 +332,22 @@ fn native_navigation(plan: &Plan, runner: &Runner<()>) -> Result<bool, String> {
                 Opcode::Str => Value::str(plan.str(exact_plan::StrId(previous.args[0] as u32))),
                 _ => return Ok(false),
             };
-            if evaluate(plan, runner, plan.slots[op.args[0] as usize].init)? != value {
+            let active = match runner {
+                Some(r) => r,
+                None => {
+                    if owned.is_none() {
+                        let Some(url) = url else {
+                            return Ok(false);
+                        };
+                        owned = Some(
+                            projection::boot(exact_plan::Plan::clone(plan), url)
+                                .map_err(|d| d.message)?,
+                        );
+                    }
+                    owned.as_ref().unwrap()
+                }
+            };
+            if evaluate(plan, active, plan.slots[op.args[0] as usize].init)? != value {
                 return Ok(false);
             }
         }

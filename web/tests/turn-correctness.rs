@@ -584,22 +584,22 @@ fn covered_members_fixture_publishes() {
                 false,
             );
         }
-        // Brotli document ceilings include mount admission and refusal settlement, and
-        // the single control writer the bound search field links (LLP 1172.011.000 §7).
+        // Brotli document ceilings include mount admission, refusal settlement, the single control
+        // writer (LLP 1172.011.000 §7), static <meta> CSP, and O(1) tab lookup (LLP 1210.004 D3).
         for (name, source, release, dev) in [
-            ("member-shared", shared, 13448, 21321),
-            ("member-shared-window", &shared_window, 15367, 23390),
-            ("member-shared-scroller", &shared_scroller, 14453, 22303), // Task placement adds 12 Brotli bytes.
+            ("member-shared", shared, 13645, 21537),
+            ("member-shared-window", &shared_window, 15556, 23584),
+            ("member-shared-scroller", &shared_scroller, 14623, 22565), // Task placement adds 12 Brotli bytes.
             // Only the held field listens for its release: +5 development.
-            ("member-shared-equal", &shared_equal, 13443, 21327),
+            ("member-shared-equal", &shared_equal, 13620, 21501),
             (
                 "member-routed",
                 include_str!("fixtures/covered-routed.contract"),
-                13530, // Visit slots retain their accepted values and roll back edited cells.
-                21404,
+                13708, // Visit slots retain their accepted values and roll back edited cells.
+                21586,
             ),
-            ("member-selector-3", &small_selector, 10367, 17753),
-            ("member-selector-12", &large_selector, 11081, 19032),
+            ("member-selector-3", &small_selector, 10412, 17753),
+            ("member-selector-12", &large_selector, 11173, 19032),
         ] {
             let site = publish(&format!("{name}-{mode}"), source, development);
             let document = site.result["files"]
@@ -610,8 +610,8 @@ fn covered_members_fixture_publishes() {
                 .unwrap();
             if name == "member-routed" && !development {
                 let raw = document["raw"].as_u64().unwrap();
-                if raw > 55_782 {
-                    document_failures.push(format!("{name}-{mode}: {raw} raw B exceeds 55782 B"));
+                if raw > 56_067 {
+                    document_failures.push(format!("{name}-{mode}: {raw} raw B exceeds 56067 B"));
                 }
             }
             let actual = document["brotli"].as_u64().unwrap();

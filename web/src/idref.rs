@@ -230,7 +230,7 @@ pub(crate) struct Declarations {
 }
 
 fn declarations<'a>(plan: &'a Plan) -> &'a Declarations {
-    plan.facts.id_declarations.get_or_init(|| {
+    plan.facts.shared.id_declarations.get_or_init(|| {
         let proof = Plan::new(plan);
         let mut declarations = Declarations::default();
         for site in 0..plan.nodes.len() {
@@ -376,7 +376,7 @@ pub(crate) struct ComponentCopy {
 }
 
 fn component_copies<'a>(plan: &'a Plan<'_>) -> Result<&'a std::rc::Rc<[ComponentCopy]>, String> {
-    if let Some(copies) = plan.facts.dialog_copies.get() {
+    if let Some(copies) = plan.facts.shared.dialog_copies.get() {
         return Ok(copies);
     }
     #[derive(serde::Deserialize)]
@@ -388,13 +388,20 @@ fn component_copies<'a>(plan: &'a Plan<'_>) -> Result<&'a std::rc::Rc<[Component
         .ok_or("showModal needs mapped component copies")?;
     let copies: Sites = serde_json::from_str(&map.json(&plan.encode()))
         .map_err(|why| format!("showModal needs mapped component copies: {why}"))?;
-    Ok(plan.facts.dialog_copies.get_or_init(|| copies.nodes.into()))
+    Ok(plan
+        .facts
+        .shared
+        .dialog_copies
+        .get_or_init(|| copies.nodes.into()))
 }
 
 pub(crate) fn share_dialog_copies(plan: &Plan, authored: &Plan) -> Result<(), String> {
     if authored.idref_sources.is_some() {
         let copies = component_copies(authored)?;
-        plan.facts.dialog_copies.get_or_init(|| copies.clone());
+        plan.facts
+            .shared
+            .dialog_copies
+            .get_or_init(|| copies.clone());
     }
     Ok(())
 }
@@ -419,9 +426,9 @@ pub(crate) fn command_target(
     let outside = || {
         format!("{subject} is outside the handler's dialog copy. Put the dialog in the component that opens it.")
     };
-    let Some(source) =
-        source.filter(|_| plan.idref_sources.is_some() || plan.facts.dialog_copies.get().is_some())
-    else {
+    let Some(source) = source.filter(|_| {
+        plan.idref_sources.is_some() || plan.facts.shared.dialog_copies.get().is_some()
+    }) else {
         let target = target_site(plan, None, name)?;
         if !matches_tag(target) {
             return Err(non_dialog());

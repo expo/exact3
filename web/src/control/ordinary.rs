@@ -96,7 +96,7 @@ impl Hooks {
                 ("finally-repair", &finally_repair),
         ])).transpose()?.unwrap_or_default();
         #[rustfmt::skip]
-        let choices = self.select.then(|| compact_parts(include_str!("../select.js"), &[
+        let choices = self.select.then(|| compact_parts(include_str!("select.js"), &[
                 ("default", pick(self.select_default, "if(!o.disabled&&!c.has())c.set(undefined,i);")),
                 ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined?0:")),
                 ("shown", shown),

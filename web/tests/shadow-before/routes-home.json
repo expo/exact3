@@ -1,6 +1,6 @@
 {
   "routes-home": {
-    "development": "c787b1bce114244fee6e855ee14289edba13062f21a56b396016a10caf0d7122",
-    "release": "9be460451b3516ea0ada4bacf42025a99966f7580f88c7bcced532ac7b0f28c6"
+    "development": "d7e2fea2c98474aca32e37c31767eaf5350b32f6b4c76737ca51f6854ead6460",
+    "release": "0847b57d37221798f6d505bf72dbe4011f046d9d30af6f36e8ccbca0eb0fcfb4"
   }
 }

@@ -347,6 +347,84 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool) -> DocumentResult {
     }
     Ok((documents, serde_json::to_vec(&rows).unwrap(), shells))
 }
+pub(crate) fn static_documents(
+    plan: &Plan,
+) -> Result<Vec<(String, String)>, Box<exact_diag::Diagnostic>> {
+    if plan.routes.is_empty() {
+        return Ok(vec![("/".into(), "index.html".into())]);
+    }
+    let mut routes = Vec::new();
+    let mut seen_files = BTreeSet::new();
+    let patterns: BTreeSet<&str> = plan
+        .routes
+        .iter()
+        .filter(|r| !r.notfound)
+        .map(|r| plan.str(r.pattern))
+        .collect();
+    for route in &plan.routes {
+        let url = plan.str(route.pattern);
+        if route.notfound {
+            if route.render != exact_plan::RenderPolicy::Build || !plan.str(route.pages).is_empty()
+            {
+                return Err(refusal(
+                    STATIC,
+                    "Authored notfound route needs build-time rendering",
+                    "Declare notfound with render=build and a static view",
+                )
+                .into());
+            }
+            let mut missing = "/__exact_notfound".to_string();
+            while patterns.contains(missing.as_str()) {
+                missing.push('_');
+            }
+            if !seen_files.insert("404.html".to_owned()) {
+                return Err(refusal(
+                    crate::diagnostic::INPUT,
+                    "The notfound route repeats an output",
+                    "Declare one notfound route",
+                )
+                .into());
+            }
+            routes.push((missing, "404.html".into()));
+            continue;
+        }
+        if route.render != exact_plan::RenderPolicy::Build
+            || !plan.str(route.pages).is_empty()
+            || !url.starts_with('/')
+            || (url != "/"
+                && url.split('/').skip(1).any(|s| {
+                    s.is_empty()
+                        || s == "."
+                        || s == ".."
+                        || !s
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                }))
+        {
+            return Err(refusal(
+                STATIC,
+                format!("Route {url} needs request-time route enumeration"),
+                "Declare a literal path with render=build",
+            )
+            .into());
+        }
+        let file = if url == "/" {
+            "index.html".into()
+        } else {
+            format!("{}/index.html", url.trim_matches('/'))
+        };
+        if !seen_files.insert(file.clone()) {
+            return Err(refusal(
+                crate::diagnostic::INPUT,
+                format!("Route {url} repeats an output"),
+                "Give each route a unique path",
+            )
+            .into());
+        }
+        routes.push((url.to_string(), file));
+    }
+    Ok(routes)
+}
 pub(crate) fn pane_attr(plan: &Plan, site: usize, covered: &str) -> String {
     if crate::projection::props::has_prop(plan, site, exact_kernel::PropId::Inert) {
         format!("'data-route-pane':({covered}?'':null)")
@@ -687,7 +765,7 @@ pub(crate) fn call(
 }
 
 pub(crate) fn joined(plan: &Plan) -> bool {
-    *plan.facts.joined.get_or_init(|| joined_fact(plan))
+    *plan.facts.shared.joined.get_or_init(|| joined_fact(plan))
 }
 fn joined_fact(plan: &Plan) -> bool {
     let retained = plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
@@ -1153,6 +1231,10 @@ fn client(plan: &Plan) -> bool {
             .resources
             .iter()
             .any(|r| plan.type_(r.ty).kind == exact_plan::TypeKind::Record)
+}
+
+pub(crate) fn scalar_session_public(plan: &Plan) -> bool {
+    scalar_session(plan)
 }
 
 // A scalar routed document still needs a session to handle authored navigation.

@@ -2,16 +2,24 @@
   "apps/web-fixture/counter": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 907,
+        "sha256": "f8563c5f8177173fec93bb764ff4aae8c65ab240505878b4e132b7f3b2ff9deb"
       },
       "counter/index.html": {
-        "raw": 1321,
-        "sha256": "6d16bc31e17dffc252f0555d779d2b7ec2b9e9e5f535862585e35a4fd81b5274"
+        "raw": 1519,
+        "sha256": "b5371c64ff54ec423671ef28b4272f46b08f1b41a5734cacbe80282a8ac67f2a"
+      },
+      "csp.json": {
+        "raw": 296,
+        "sha256": "3bb1cf818f3ea62e52985173ef4e0281da22db289ff09137368b4f8dc5bbc8d2"
       },
       "index.html": {
-        "raw": 437,
-        "sha256": "53f6d11b57fbbb301071320e5c009122f578b9e83057693477bea3654a7d1871"
+        "raw": 527,
+        "sha256": "3642fac241cf05f9babd68bc8420d06ba81491ec0977a43a2b0f8ef94d1697d9"
       }
     },
     "inputs_sha256": "380906b5fab2e774cc9452d61646420bb9ea44cdc3d9720e39e6510fdd17f871"

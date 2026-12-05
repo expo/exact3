@@ -225,13 +225,6 @@ pub(crate) fn needs_control(
             ))
 }
 
-pub(crate) fn supplies_value(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
-    node.bindings.iter().any(|id| {
-        let binding = plan.binding(id);
-        binding.kind == exact_plan::BindingKind::Prop && binding.id == PropId::Value as u16
-    })
-}
-
 pub(crate) fn bound_value(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
     node.bindings.iter().any(|id| {
         let binding = plan.binding(id);
@@ -288,7 +281,7 @@ fn turned_textarea(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
 /// Whether the page links the control writer: it has a control that writes.
 /// The writer is then the only code that assigns a control's value.
 pub(crate) fn controlled(plan: &crate::plan::Plan) -> bool {
-    *plan.facts.controlled.get_or_init(|| {
+    *plan.facts.shared.controlled.get_or_init(|| {
         plan.view_nodes().any(|(site, node)| {
             crate::regions::included(plan, node.parent, node.arm)
                 && (needs_control(plan, site, &node)

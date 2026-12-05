@@ -3,6 +3,7 @@
 # Own-property validation in field() adds 10 raw / 6 Brotli bytes.
 [src3_constructors]
 # Replies check the connected mount before the ticket changes.
-raw = 12150
+# Static <meta http-equiv="Content-Security-Policy"> adds +198 raw / +143 Brotli document bytes (LLP 1210.004 D3).
+raw = 12348
 # +53 brotli for the observation and delivery code selected for this publication.
-brotli = 3962
+brotli = 4105

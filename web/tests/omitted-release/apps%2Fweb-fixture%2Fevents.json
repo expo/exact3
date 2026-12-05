@@ -2,12 +2,20 @@
   "apps/web-fixture/events": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 460,
+        "sha256": "2bc9ce064e511b3fbc05579b72690a592d94ca67984349b661c1f20489a16ec1"
+      },
+      "csp.json": {
+        "raw": 182,
+        "sha256": "f93a1fd9a4680970f0f0bef173a1e04cb7aa07dd380a13483d4f8eb4475f32c5"
       },
       "index.html": {
-        "raw": 22859,
-        "sha256": "89266ca2d6b0b9d1b9e0bc4c1c0119f0ae9430cb94ad6454d5ac245e3cab9a75"
+        "raw": 23003,
+        "sha256": "87a286dd90f717bc73ac31b7208def7ebf32932f98b7fe842f4d50755ff3a72f"
       }
     },
     "inputs_sha256": "0c0f9fc61974770c70a2a7abce8e83755ecc9301a3f285b9ab1a21bce3632cda"

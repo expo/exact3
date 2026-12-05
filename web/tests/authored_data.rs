@@ -293,10 +293,19 @@ fn hatch_without_a_web_adapter_preserves_the_document_and_refuses_if_web_is_decl
             let result = build(&request);
             assert_eq!(result.exit_code, 0, "{result:?}");
             let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-            // Source ranges include the hatch's spelling in a development publication.
+            // Source ranges include the hatch's spelling in a development publication
+            // (which also changes the development inline script's CSP digest).
             let comparable = if let Some((prefix, mapped)) = html.split_once("let hostSites=") {
                 let (_, suffix) = mapped.split_once(";const hostStyles=").unwrap();
-                format!("{prefix};const hostStyles={suffix}")
+                let mut text = format!("{prefix};const hostStyles={suffix}");
+                if let Some((before, rest)) =
+                    text.split_once("<meta http-equiv=\"Content-Security-Policy\"")
+                {
+                    if let Some((_, after)) = rest.split_once('>') {
+                        text = format!("{before}{after}");
+                    }
+                }
+                text
             } else {
                 html
             };
@@ -1144,16 +1153,19 @@ fn snapshot_constant_data_preserves_delivery() {
                 .collect::<Vec<_>>(),
         );
     }
-    let markup = "404.html eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265";
-    let document = "index.html a3f15afb84e41103be4114a43033291ff68fe688da1728813c9821036ebee0ad";
+    // Static builds include <meta http-equiv="Content-Security-Policy">, csp.json, and _headers (LLP 1210.004 D3).
+    let markup = "404.html da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3";
+    let headers = "_headers aa30a73fd0dd1f9b63b4ee65aee7fc2307c0c6beb0b879c64d977ee9a11d1e72";
+    let csp = "csp.json e8c1b4ca901aabbe8272bfcb290d2c571ed9b8ec46e668bf9215ad1bca1763af";
+    let document = "index.html b14e4aa621351a7244049f79a0c98c6d41c71a045ec1543155b19b3cc1974729";
     let routes = "routes.json 1705165c75dd510aa390b77336353efa49e02e699055f4b4690d81c93a49af8a";
     let provenance =
         "provenance.json 532a48f7bd6b7a3aa3e87e0146ab7191cb16068d7c5f7581c97c33b1a6966327";
     assert_eq!(
         observed,
         [
-            vec![markup, document, routes],
-            vec![markup, document, provenance, routes]
+            vec![markup, headers, csp, document, routes],
+            vec![markup, headers, csp, document, provenance, routes]
         ],
     );
 }

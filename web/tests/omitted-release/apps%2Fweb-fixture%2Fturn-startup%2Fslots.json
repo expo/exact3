@@ -2,12 +2,20 @@
   "apps/web-fixture/turn-startup/slots": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 460,
+        "sha256": "46c201922072f889abb35c0e6648b427469701e2e381b04ab793b9bc5c82251b"
+      },
+      "csp.json": {
+        "raw": 182,
+        "sha256": "d2042d1787dd805f98a8238529438087478ac4caf8297a7f3cff099445ba3c8b"
       },
       "index.html": {
-        "raw": 21013,
-        "sha256": "f4f6999ebbfaff2c2cb85e3d85c0c851a402ef07b42b2656869b26be577949fa"
+        "raw": 21157,
+        "sha256": "7ba40b157f0547ba05e59476998169b0a66dd857fd21e8c131c0abf91efc4138"
       }
     },
     "inputs_sha256": "ce2cbb6ca293aa7cc9f0fbb6cd369bb9ed88fa596755564b8c4f0e6e4d7a598b"

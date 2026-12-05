@@ -1,6 +1,8 @@
 {
   "apps/hello": {
-    "404.html": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265",
-    "index.html": "1b505d8423e461b2cda5ff2b4399579b8d153c9f496e790a19f3391fc96c6070"
+    "404.html": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3",
+    "_headers": "b3b8993edbda3a7ed36bdd7e2711aebaafe6d1485366e9f2461b8e6d9200850b",
+    "csp.json": "ef3153feadb5bef641ef33132f2a37daf6c4f078561d30d8f7eb47f107703399",
+    "index.html": "d027962ab007fb52a14bc45e45d805b3f09cb3909003ed58b36ca7350b9be1d6"
   }
 }

@@ -23,7 +23,7 @@ pub(crate) fn live_length(plan: &Plan, binding: &exact_plan::BindingsRow) -> boo
 }
 
 fn length_writes<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
-    plan.facts.length_writes.get_or_init(|| {
+    plan.facts.shared.length_writes.get_or_init(|| {
         let scheduled = plan
             .timers
             .iter()
@@ -351,7 +351,7 @@ fn skipped_runtime_binding(plan: &Plan, binding: &exact_plan::BindingsRow) -> bo
 
 pub(crate) fn runtime_id(plan: &Plan, id: BindingsId) -> usize {
     let index = id.0 as usize;
-    let skipped = plan.facts.hatch_bindings.get_or_init(|| {
+    let skipped = plan.facts.shared.hatch_bindings.get_or_init(|| {
         plan.bindings
             .iter()
             .enumerate()

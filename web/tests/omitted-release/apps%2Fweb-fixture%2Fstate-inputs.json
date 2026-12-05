@@ -2,12 +2,20 @@
   "apps/web-fixture/state-inputs": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 460,
+        "sha256": "5912285f93545bd9e4f363e77bd43b9717981f733c4956ff7731b9c72cce9f20"
+      },
+      "csp.json": {
+        "raw": 182,
+        "sha256": "21ea26844675a803a821ff91d4916e1f1f60c20b52fc5f0b3feafa19f8eca0d6"
       },
       "index.html": {
-        "raw": 19984,
-        "sha256": "7c74b5091f73e30fd9585802c7de60750999d1e82e7294ffeb4e6b60d42b3bdf"
+        "raw": 20128,
+        "sha256": "31a864f46fccb48e49453f61d21a9ecc0cc7b3ecc0060d9800b13bb2229ac527"
       }
     },
     "inputs_sha256": "754ef0d233d4952a2a291a6439548a00ae678d3dc92029ba2338f9aef7eedd33"

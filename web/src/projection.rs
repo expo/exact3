@@ -23,11 +23,7 @@ pub(crate) mod styles;
 #[path = "styles_tests.rs"]
 mod styles_tests;
 pub(crate) fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
+    crate::sanitize::escape_html(text)
 }
 
 #[derive(Default)]
@@ -46,7 +42,7 @@ pub(crate) struct Page {
     pub control_needs: crate::control::Needs,
     pub(crate) cold_control: Option<bool>,
     pub(crate) cold: crate::control::ColdControls,
-    cold_unread: Vec<u32>,
+    pub(crate) cold_unread: Vec<u32>,
     pub(crate) inline_press: bool,
     pub(crate) rebind_controls: bool,
     pub control_hooks: Option<crate::control::Hooks>,
@@ -240,6 +236,29 @@ fn pattern_key_is_stable(plan: &crate::plan::Plan, site: NodesId) -> bool {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn project_with_plan(
+    shared: &crate::plan::Plan,
+    runner: &Runner<()>,
+    map: &contract::SourceMap,
+    app: &Path,
+    routes: &[(String, String)],
+    census: &mut crate::census::Census,
+    live: bool,
+    style_candidate: bool,
+) -> Result<Page, Box<Diagnostic>> {
+    project_plan(
+        shared.fork_shared(),
+        runner,
+        map,
+        app,
+        routes,
+        census,
+        (live, style_candidate),
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn project(
     runner: &Runner<()>,
     map: &contract::SourceMap,
@@ -296,7 +315,11 @@ fn project_plan<'p>(
             runner.kernel().roots().iter().any(|root| {
                 mounted_live_shadow(runner.kernel().node(*root).unwrap(), runner, &plan)
             });
-        plan.facts.live_length = crate::bindings::reachable_length(&plan);
+        plan.facts.live_length = *plan
+            .facts
+            .full
+            .reachable_length
+            .get_or_init(|| crate::bindings::reachable_length(&plan));
     }
     census.live_style |= plan.facts.local_style_turn();
     let live = live || plan.facts.local_style_turn();
@@ -414,18 +437,53 @@ fn project_plan<'p>(
         };
     } else {
         let fragment = context.census.fragment.is_some();
-        let facts = crate::control::Hooks::for_plan(plan, plan, false, fragment);
-        page.cold.cut(plan, &facts);
+        let slot = if fragment {
+            &plan.facts.full.control_hooks_fragment
+        } else {
+            &plan.facts.full.control_hooks_page
+        };
+        let facts =
+            slot.get_or_init(|| crate::control::Hooks::for_plan(plan, plan, false, fragment));
+        page.cold.cut(plan, facts);
     }
     if live {
         let (ink, unreachable) = props::destructive::live(plan, runner);
         page.destructive_ink |= ink;
         context.census.unreachable_destructive = unreachable;
         if context.census.route_launch {
-            let set = exact_plan::launch_set::LaunchSet::derive(plan);
+            let set = plan
+                .facts
+                .full
+                .launch_set
+                .get_or_init(|| exact_plan::launch_set::LaunchSet::derive(plan));
             page.request_head =
-                crate::routes::requests::document(plan, runner, &set).map_err(unsupported)?;
-            page.initial_read = crate::routes::requests::initial_read(plan, runner, &set);
+                crate::routes::requests::document(plan, runner, set).map_err(unsupported)?;
+            page.initial_read = crate::routes::requests::initial_read(plan, runner, set);
+        }
+        let cacheable = !context.census.development
+            && context.census.refusals.is_empty()
+            && context.census.edit_scripts.is_none()
+            && context.census.paint.is_none()
+            && page.request_head.html.is_empty()
+            && page.request_head.sources.is_empty()
+            && !page.initial_read
+            && !page.window_baked;
+        let cache_key = cacheable.then(|| crate::census::CachedActivationKey {
+            plan_ptr: std::ptr::from_ref(plan.raw()) as usize,
+            style_candidate,
+            native: context.census.native,
+            pattern_cover: context.census.pattern_cover,
+            defer_cover: context.census.defer_cover,
+            cold: page.cold,
+            cold_control: page.cold_control,
+            covered: page.covered,
+            authored_tab_keys: context.census.authored_tab_keys.clone(),
+        });
+        if let (Some(key), Some(cached)) = (&cache_key, &context.census.live_activation_cache) {
+            if cached.key == *key {
+                cached.apply(plan, &mut page, &mut context.census.local_insets);
+                return Ok(page);
+            }
         }
         if !context.census.emitted_live || context.census.refusals.is_empty() {
             context.census.emitted_live = true;
@@ -454,6 +512,12 @@ fn project_plan<'p>(
             }
             crate::markup::row::finish(context.census, &mut page);
         }
+        if let Some(key) = cache_key {
+            if context.census.refusals.is_empty() && !page.viewport_activation {
+                context.census.live_activation_cache =
+                    Some(crate::census::CachedActivation::capture(key, plan, &page));
+            }
+        }
     } else if literal_mode.is_none() {
         page.activation = page
             .active
@@ -461,12 +525,17 @@ fn project_plan<'p>(
             .map_err(unsupported)?;
     }
     let before = page.html.len();
+    let retain_focus = *plan
+        .facts
+        .full
+        .retain_focus
+        .get_or_init(|| crate::control::retain_focus(plan));
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
         &page.cold_unread,
         !page.activation.is_empty() || page.inline_press,
-        crate::control::retain_focus(plan),
+        retain_focus,
     );
     // The cold doors write only scripts.
     page.has_inline_script |= page.html.len() > before;

@@ -1,7 +1,8 @@
 # All three documents for either checked data language. The answer adds no script.
 # The quiet route and fallback
 # compare byte-for-byte with the source-free publication.
+# Static builds include <meta http-equiv="Content-Security-Policy">, csp.json, and _headers (LLP 1210.004 D3).
 [app_data]
 script = 0
-raw = 1396
-brotli = 580
+raw = 2433
+brotli = 934

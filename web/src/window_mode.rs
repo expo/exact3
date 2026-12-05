@@ -47,7 +47,7 @@ fn late_effects(plan: &Plan) -> bool {
 }
 
 pub(crate) fn managed_pins(plan: &Plan) -> bool {
-    *plan.facts.window_pins.get_or_init(|| {
+    *plan.facts.shared.window_pins.get_or_init(|| {
         floating_pins(plan)
             || enabled(plan)
                 && mode::changing(plan)

@@ -12,7 +12,8 @@
 # nodes/live.contract: 7673/2378 -> 7752/2408; Blocked and each Row label.
 # events/paging.contract: 17434/5171 -> 17818/5268; nine event field labels.
 # wprops/state.contract: 1725/626 -> 1751/631; Image source labels the editor.
+# Static <meta http-equiv="Content-Security-Policy"> adds +90 raw / +43 Brotli bytes (LLP 1210.004 D3).
 [hello]
 script = 0
-raw = 286
-brotli = 118
+raw = 376
+brotli = 161

@@ -9,6 +9,8 @@ pub(crate) mod gesture_values;
 mod ordinary;
 #[path = "control/text.rs"]
 mod text;
+#[path = "control/writer.rs"]
+mod writer;
 
 use crate::control_emission::{owned, parts, RowHooks};
 use crate::plan::Plan;
@@ -56,7 +58,7 @@ pub(crate) fn retain_focus(plan: &Plan) -> bool {
 
 /// What a document's recorder and drain carry. The default cuts nothing: the three facts
 /// `cut` takes are each false where the part is shipped.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ColdControls {
     pub routed: bool,
     pub press: bool,
@@ -113,9 +115,7 @@ impl ColdControls {
             initial.push_str("return (n.querySelector('option[selected]')??n.querySelector('option:not(:disabled)'))?.value??'';");
         }
         if range {
-            initial.push_str(
-                "const copy=n.cloneNode();copy.value=copy.defaultValue;return copy.value;",
-            );
+            initial.push_str(writer::RANGE_INITIAL);
         }
         format!("const choice=n=>{choice};const initial=n=>{{{initial}}};")
     }
@@ -355,7 +355,7 @@ pub(crate) fn cold_doors(
     }
 }
 
-#[derive(Default, serde::Serialize)]
+#[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct Needs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) early_input: Option<admission::Decision>,
@@ -458,7 +458,7 @@ pub(crate) fn readonly(plan: &Plan, site: usize, node: &exact_plan::NodesRow) ->
             || crate::list_window::contains_node(plan, node))
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Hooks {
     selected: bool,
     retired_events: bool,
@@ -766,14 +766,9 @@ impl Hooks {
         );
         let invalidate = pick(self.range, "n._painted=undefined;");
         #[rustfmt::skip]
-        let checked = pick(self.checked, "if(n.type==='checkbox'){if(write||n.checked!==n.model){n.checked=n.model;n._shown=null;}return}");
+        let checked = pick(self.checked, writer::CHECKED_REPAIR);
         let shown = pick(!text_only, "n._shown=null;");
         let bound = pick(self.unbound_text, "n.model!==undefined&&");
-        let write_value = if self.textarea_writer {
-            "if(n.localName==='textarea')writeTextarea(n,n.model);else n.value=n.model;"
-        } else {
-            "n.value=n.model;"
-        };
         let readonly_adopt = self.routed && self.text_rows && !self.text && !self.editable;
         let force = match (self.text_rows, self.range) {
             (true, _) if readonly_adopt => "write||",
@@ -786,20 +781,18 @@ impl Hooks {
         } else {
             pick(self.text, "n._ending=false;")
         };
-        let paint = if !self.other_rows {
-            if self.textarea_writer {
-                let unbound = pick(self.unbound_text, "if(n.model===undefined)return;");
-                format!("{unbound}if(n.value!==n.model){{{clear_end}{write_value}}}")
-            } else if readonly_adopt {
-                format!("if({bound}(write&&n.readOnly||n.value!==n.model)){{n.value=n.model;}}")
-            } else {
-                format!("if({bound}n.value!==n.model){{{clear_end}n.value=n.model;}}")
-            }
-        } else if values {
-            format!("if({bound}({force}n.value!==(n._painted??n.model))){{{clear_end}{write_value}{range}{shown}}}")
-        } else {
-            String::new()
-        };
+        let paint = writer::paint_value(
+            self.other_rows,
+            values,
+            self.textarea_writer,
+            self.unbound_text,
+            readonly_adopt,
+            bound,
+            clear_end,
+            force,
+            range,
+            shown,
+        );
         #[rustfmt::skip]
         let supersede = if text_offer && !input_writes {
             let text_field = pick(self.other_rows, "n._control===2&&");
@@ -875,7 +868,7 @@ impl Hooks {
                 ("finally-repair", &self.present_repair(text_only, pick(self.change, "&&!(n._offer&&!run)"))),
         ])).transpose()?.unwrap_or_default();
         #[rustfmt::skip]
-        let choices = self.select.then(|| compact_parts(include_str!("select.js"), &[
+        let choices = self.select.then(|| compact_parts(include_str!("control/select.js"), &[
                 ("default", pick(self.select_default, "if(!o.disabled&&!c.has())c.set(undefined,i);")),
                 ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined?0:")),
                 ("shown", shown),

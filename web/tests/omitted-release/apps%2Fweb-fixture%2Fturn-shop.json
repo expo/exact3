@@ -2,36 +2,44 @@
   "apps/web-fixture/turn-shop": {
     "files": {
       "404.html": {
-        "raw": 48173,
-        "sha256": "ee33c66cf1718a6553d840865a4b0668046a7abee64b38a3fd7291026b9b8ad7"
+        "raw": 48711,
+        "sha256": "e0f612ff62a00ec3590f274c4bc719b90319908d210cb695dec6ad6415b4b530"
+      },
+      "_headers": {
+        "raw": 2643,
+        "sha256": "ab73b9cc2d4522810f62edb255368a3940d7ab0091a8c5feb9bc82ae7cbefff6"
       },
       "cart/index.html": {
-        "raw": 50153,
-        "sha256": "ec97e37fa1d671f04b8b86afb34f16b300f63e43d3d307036be000e0d0abe7e9"
+        "raw": 50745,
+        "sha256": "d5a8f78c96c80ebc09704299b6a1826029f218ed3386492bb68f7cb37fb4b5eb"
+      },
+      "csp.json": {
+        "raw": 1114,
+        "sha256": "db5d8a671d2244a2f0933bf2b1c0832a3893ffabbf3555cd1397751866a87eca"
       },
       "index.html": {
-        "raw": 50153,
-        "sha256": "7644a4b6d79cbabec25a6839f67c02d5efc61def4350cf759209cdc5f4b9e762"
+        "raw": 50745,
+        "sha256": "a5d35f953771f460671e8b75c7605a39677b9a1cea12e6c755bec4be0637bc13"
       },
       "other/index.html": {
-        "raw": 50155,
-        "sha256": "3fa7c08044c094275a9a78831d26f70d185c3915a6f5202b3564d366e849b676"
+        "raw": 50747,
+        "sha256": "6696980c0e22a9c7f5bd15d873c19ff6fa2581545dd651ce1b3558029e5ea5f4"
       },
       "routes.json": {
         "raw": 597,
         "sha256": "2b6e6d4e6d7fbaca6f0dcae96dde410a4ab233a6a7e61c6cc35dfb94b9cc1634"
       },
       "routes/1.html": {
-        "raw": 50165,
-        "sha256": "fded6ac8ad4af06db8772a0732767728dd9ac1bc12371023ec820ee0167e0424"
+        "raw": 50757,
+        "sha256": "eb5a5c79f659f6aa476e2994abcfce774906a4d763d03681781911b453706520"
       },
       "routes/2.html": {
-        "raw": 50309,
-        "sha256": "7381ae6b9c348203ea78782d65a0b71c044d2294f236489969a0f35480b1f6e0"
+        "raw": 50901,
+        "sha256": "7ccc90d50f2db361a033536e620a942509d5105309ef8d4eb41a5963e5c1b252"
       },
       "search/index.html": {
-        "raw": 50157,
-        "sha256": "6310d66aac661379b50f9ed52b1f5931758dd02f40ebd695e8476203bb30ff0b"
+        "raw": 50749,
+        "sha256": "6d0c56ac9d2dbc85e12d08cfa472ed59e184e8a6ef1a02f0820470b6005bf709"
       }
     },
     "inputs_sha256": "4ba3421559ee726befdbe5e3b2067691ef9abe67c50b8f9d88e02ed7a37e479c"

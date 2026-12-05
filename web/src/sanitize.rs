@@ -9,6 +9,40 @@ pub use contract_types::url::{
     UrlSink, RASTER_DATA_IMAGE_PATTERN,
 };
 
+/// Escapes HTML text and attribute values (`&`, `<`, `>`, `"`, `'`).
+pub fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+/// Escapes a double-quoted HTML attribute value (`&`, `<`, `>`, `"`), keeping `'` unescaped
+/// so CSP single-quoted source expressions (`'self'`, `'sha256-...'`) stay compact and readable.
+pub fn escape_html_attr(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Escapes `<` in CSS embedded inside a `<style>` element using the CSS hex escape `\3c `.
+pub fn escape_css_lt(css: &str) -> std::borrow::Cow<'_, str> {
+    if css.contains('<') {
+        css.replace('<', "\\3c ").into()
+    } else {
+        css.into()
+    }
+}
+
+/// Escapes a double-quoted CSS string body (`\`, `"`, `<`) safely for `<style>` emission.
+pub fn escape_css_string(raw: &str) -> String {
+    raw.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('<', "\\3c ")
+}
+
 /// Escapes inline `<script>` data safely against `</script>`, `<script`, `<!--`, `-->`,
 /// and JavaScript line terminators (`\u{2028}`, `\u{2029}`).
 pub fn escape_inline_script(raw: &str) -> String {

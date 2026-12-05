@@ -2,16 +2,24 @@
   "apps/web-fixture/data": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 580,
+        "sha256": "339065809620e83a27c27df01fccaae33602f8c862e4d0742cfdcb10073b1ffb"
       },
       "answer/index.html": {
-        "raw": 571,
-        "sha256": "2cdce96c42e2742e72a9144a38ab3540cf9251989c8a7ee7fa4b8276609fbc97"
+        "raw": 661,
+        "sha256": "69d07461a23a42340c951047d906773dc8f86b400a8fdaa4eff099535e85f936"
+      },
+      "csp.json": {
+        "raw": 187,
+        "sha256": "59d6eb5d68052343d08ccc69b0f238579128b45bfbcfd5cbce1f6413b0bb6af0"
       },
       "index.html": {
-        "raw": 539,
-        "sha256": "8775f03128dce731a11236a82af5b7fa79a80f782c1fc0e6cb2ff828ddc773e0"
+        "raw": 629,
+        "sha256": "df00733884acc5aeeaf2c1df3aad2c8cb2f7ed5efa2d2112a9bb178281148421"
       }
     },
     "inputs_sha256": "e73dc3ca4a39caa17a117ad61d9c3ec52bf81702011529a53102b254799c4757"

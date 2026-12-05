@@ -2,12 +2,20 @@
   "apps/studio": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 568,
+        "sha256": "5681ade8b67e0b7223b88c7388da5f8da74dcf94274f4e3e88903113df52f0ee"
+      },
+      "csp.json": {
+        "raw": 236,
+        "sha256": "b0b4366b8416600db2d22d16c09f6a137d2c198f69a205b4e46d101a119cef28"
       },
       "index.html": {
-        "raw": 37088,
-        "sha256": "e032582dba0a9bce1b10fae08e259e0e8d8abc48c78d7d11cf44279378425df8"
+        "raw": 37286,
+        "sha256": "9cb2cda1218a2040ff5c6d951e4887d7d57baccf0b2c5545b4e776da4150ab9a"
       }
     },
     "inputs_sha256": "18c5ea9b7371b039e9baa442eea0f64a7e77e25c774e6fd1e237561cf1d9a62f"

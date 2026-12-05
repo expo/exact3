@@ -5,6 +5,97 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct CachedActivationKey {
+    pub(crate) plan_ptr: usize,
+    pub(crate) style_candidate: bool,
+    pub(crate) native: bool,
+    pub(crate) pattern_cover: bool,
+    pub(crate) defer_cover: bool,
+    pub(crate) cold: crate::control::ColdControls,
+    pub(crate) cold_control: Option<bool>,
+    pub(crate) covered: bool,
+    pub(crate) authored_tab_keys: BTreeSet<u32>,
+}
+
+pub(crate) struct CachedActivation {
+    pub(crate) key: CachedActivationKey,
+    pub(crate) activation: String,
+    pub(crate) activation_view: Option<std::ops::Range<usize>>,
+    pub(crate) region_edits: Vec<crate::regions::Edit>,
+    pub(crate) shape_data: String,
+    pub(crate) view_helpers: crate::expr::Helpers,
+    pub(crate) root_height: bool,
+    pub(crate) paired_paint: bool,
+    pub(crate) destructive_ink: bool,
+    pub(crate) drag_style: String,
+    pub(crate) control_needs: crate::control::Needs,
+    pub(crate) control_hooks: Option<crate::control::Hooks>,
+    pub(crate) local_insets: bool,
+}
+
+impl CachedActivation {
+    pub(crate) fn apply(
+        &self,
+        plan: &Plan,
+        page: &mut crate::projection::Page,
+        local_insets: &mut bool,
+    ) {
+        page.activation.clone_from(&self.activation);
+        page.activation_view = self.activation_view.clone();
+        page.region_edits = self.region_edits.clone();
+        page.shape_data.clone_from(&self.shape_data);
+        page.view_helpers = self.view_helpers;
+        page.root_height |= self.root_height;
+        page.paired_paint |= self.paired_paint;
+        page.destructive_ink |= self.destructive_ink;
+        page.drag_style.clone_from(&self.drag_style);
+        page.control_hooks = self.control_hooks.clone();
+        let before = page.html.len();
+        let retain_focus = *plan
+            .facts
+            .full
+            .retain_focus
+            .get_or_init(|| crate::control::retain_focus(plan));
+        crate::control::cold_doors(
+            &mut page.html,
+            page.cold,
+            &page.cold_unread,
+            !page.activation.is_empty() || page.inline_press,
+            retain_focus,
+        );
+        page.has_inline_script |= page.html.len() > before;
+        if !page.shape_data.is_empty() {
+            page.html.push_str(&page.shape_data);
+        }
+        page.html.push_str(&page.activation);
+        page.control_needs = self.control_needs.clone();
+        *local_insets |= self.local_insets;
+    }
+
+    pub(crate) fn capture(
+        key: CachedActivationKey,
+        plan: &Plan,
+        page: &crate::projection::Page,
+    ) -> Self {
+        Self {
+            key,
+            activation: page.activation.clone(),
+            activation_view: page.activation_view.clone(),
+            region_edits: page.region_edits.clone(),
+            shape_data: page.shape_data.clone(),
+            view_helpers: page.view_helpers,
+            root_height: page.root_height,
+            paired_paint: page.paired_paint,
+            destructive_ink: page.destructive_ink,
+            drag_style: page.drag_style.clone(),
+            control_needs: crate::control::needs(plan),
+            control_hooks: page.control_hooks.clone(),
+            local_insets: plan.facts.local_insets.get(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Census {
     pub(crate) address_refusals: Vec<exact_diag::Diagnostic>,
@@ -33,6 +124,7 @@ pub(crate) struct Census {
     pub emitted_live: bool,
     pub live_style: bool,
     pub refusals: BTreeMap<(String, String), exact_diag::Diagnostic>,
+    pub(crate) live_activation_cache: Option<CachedActivation>,
     pub native: bool,
     pub fragment_mode: Option<String>,
     pub title: String,

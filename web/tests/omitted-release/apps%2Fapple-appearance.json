@@ -2,12 +2,20 @@
   "apps/apple-appearance": {
     "files": {
       "404.html": {
-        "raw": 286,
-        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+        "raw": 376,
+        "sha256": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3"
+      },
+      "_headers": {
+        "raw": 460,
+        "sha256": "5574a18dfe5d481fa02d1f55ef76867d7cf6fb6b3404e0c36d0d78ddcb386c87"
+      },
+      "csp.json": {
+        "raw": 182,
+        "sha256": "7bc64b4565a1250c00cbec659f581bf5b1ae3ab91728ef86ac685e81b27fdf3c"
       },
       "index.html": {
-        "raw": 26663,
-        "sha256": "23c65dcea7404f5495d0ef92622e30399975545056f60c0783ee06bd85760a06"
+        "raw": 26807,
+        "sha256": "d9f5241ef6b9ff2321a1f10956617a65b399801715bee9d5f612250d56a08e46"
       },
       "routes.json": {
         "raw": 41,

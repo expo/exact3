@@ -1,11 +1,13 @@
 {
   "apps/web-fixture/products": {
-    "404.html": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265",
-    "index.html": "0b7e8e0e4f5d9fc5742f3d84488eb230729b4264d56b9e2cf775456c3dcb0e1c",
-    "products/index.html": "0b7e8e0e4f5d9fc5742f3d84488eb230729b4264d56b9e2cf775456c3dcb0e1c",
+    "404.html": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3",
+    "_headers": "b81126ab4c36eb6ce0b39561e0c352885c3f31a990e7b3b6d0e269b01eb42d26",
+    "csp.json": "250a32985b9e5bac4d428a4967f662697a616d964b8ba26f2e5d2f2736f8537c",
+    "index.html": "ededa0ec8486a7c980b0da33dff2136b3f4b3d803040cdbcb979b22ff75b0adb",
+    "products/index.html": "ededa0ec8486a7c980b0da33dff2136b3f4b3d803040cdbcb979b22ff75b0adb",
     "routes.json": "be26b21d74efd1481a1a8bd656488c7242efa09ed6b7d6e855b92f736ab68023",
-    "snapshots/2.html": "4bc09ab106dcc2c94157d5f73591a28f84d8af6e1e42e81e0faeb4da29173714",
-    "snapshots/3.html": "bcffd67460403fd034c4692c6f7aa486e88a1bf5a2dc80a9cf07f46149434afd",
-    "snapshots/4.html": "428d159e32259b755f4041ff2174eaecb6e2b95be94187d11ea859c397a0d06c"
+    "snapshots/2.html": "e213983fae217fdab4b303971cb89fb45182eb9ce5e292ac9c5b6b1f0cbfebf1",
+    "snapshots/3.html": "f7495fce62ba3e94e70772ef5abd248646ea9ebfdf1113c135ff9c8f99a012f8",
+    "snapshots/4.html": "5b558ce8fe2d5a21b9995d9a5c463234560dc6ece13be45adf4a5da5f80b5b02"
   }
 }

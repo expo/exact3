@@ -16,14 +16,62 @@ pub(crate) struct Plan<'p> {
 type Children = (Vec<usize>, Vec<usize>);
 type ChildrenIndex = BTreeMap<(Option<u32>, Option<u32>), Children>;
 
+/// Plan-wide facts that are invariant across route documents and `route_arms` selections.
+/// Shared in O(1) via `Rc` across `fork_shared` and `fork_for_route`.
 #[derive(Default)]
-pub(crate) struct Facts {
-    pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
-    pub(crate) drawings: crate::drawing::Drawings,
-    pub(crate) development: bool,
+pub(crate) struct SharedFacts {
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) dialog_copies:
         OnceCell<std::rc::Rc<[crate::projection::props::idref::ComponentCopy]>>,
+    pub(crate) leaf_slots: OnceCell<BTreeSet<u32>>,
+    pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
+    children: OnceCell<ChildrenIndex>,
+    baked_arms: OnceCell<BTreeMap<exact_plan::RegionsId, usize>>,
+    route_table: OnceCell<exact_route::Table>,
+    /// Guard membership is invariant across route documents.
+    pub(crate) name_guards: OnceCell<Vec<(usize, bool)>>,
+    /// Pre-parsed simple `top(nav).name == / != "literal"` guard matcher (O(R) build, O(1) per route).
+    pub(crate) guard_matcher: OnceCell<crate::regions::GuardMatcher>,
+    /// Literal route pattern -> index in `plan.routes` for O(1) static route lookup.
+    route_by_pattern: OnceCell<std::collections::HashMap<String, usize>>,
+    pub(crate) href_writes: OnceCell<BTreeMap<u32, Vec<exact_plan::Code>>>,
+    /// Slots the page reads or writes, in id order (`resource::slots`).
+    pub(crate) slots: OnceCell<Vec<u32>>,
+    /// Slots a handler's action writes (`active::writable`).
+    pub(crate) writable: OnceCell<BTreeSet<u32>>,
+    pub(crate) length_writes: OnceCell<BTreeSet<u32>>,
+    /// Whether any reachable code does arithmetic (`resource::guarded`).
+    pub(crate) guarded: OnceCell<bool>,
+    pub(crate) commands: OnceCell<crate::commands::Selection>,
+    pub(crate) controlled: OnceCell<bool>,
+    pub(crate) direct_form: OnceCell<bool>,
+    pub(crate) changing_mode: OnceCell<bool>,
+    pub(crate) window_pins: OnceCell<bool>,
+    pub(crate) list_windows: OnceCell<BTreeMap<usize, crate::list_window::Window>>,
+    pub(crate) joined: OnceCell<bool>,
+    pub(crate) scroll_retention: OnceCell<bool>,
+    pub(crate) indexed: OnceCell<bool>,
+    pub(crate) has_destructive: OnceCell<bool>,
+    pub(crate) has_each_region: OnceCell<bool>,
+}
+
+/// Whole-plan (`route_arms == None`) facts shared across per-route projections in O(1).
+#[derive(Default)]
+pub(crate) struct FullPlanFacts {
+    pub(crate) reachable_length: OnceCell<bool>,
+    pub(crate) retain_focus: OnceCell<bool>,
+    pub(crate) launch_set: OnceCell<exact_plan::launch_set::LaunchSet>,
+    pub(crate) control_hooks_page: OnceCell<crate::control::Hooks>,
+    pub(crate) control_hooks_fragment: OnceCell<crate::control::Hooks>,
+}
+
+#[derive(Default)]
+pub(crate) struct Facts {
+    pub(crate) shared: std::rc::Rc<SharedFacts>,
+    pub(crate) full: std::rc::Rc<FullPlanFacts>,
+    pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
+    pub(crate) drawings: crate::drawing::Drawings,
+    pub(crate) development: bool,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
     pub(crate) scoped_dialog: Cell<bool>,
@@ -44,15 +92,8 @@ pub(crate) struct Facts {
     pub(crate) member_collection: Cell<bool>,
     pub(crate) member_version: Cell<bool>,
     pub(crate) visit_resource_inputs: Cell<bool>,
-    pub(crate) leaf_slots: OnceCell<BTreeSet<u32>>,
     pub(crate) binding_graph: Cell<bool>,
-    pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,
-    children: OnceCell<ChildrenIndex>,
-    baked_arms: OnceCell<BTreeMap<exact_plan::RegionsId, usize>>,
-    route_table: OnceCell<exact_route::Table>,
-    /// Guard membership is invariant across route documents.
-    pub(crate) name_guards: OnceCell<Vec<(usize, bool)>>,
     pub(crate) route_handlers: OnceCell<usize>,
     /// A route-name-only guard's selected arm; URL parameters stay live.
     pub(crate) route_arms: Option<std::collections::BTreeMap<u32, usize>>,
@@ -61,25 +102,11 @@ pub(crate) struct Facts {
     pub(crate) route_href: Cell<bool>,
     pub(crate) fragment_href: Cell<bool>,
     pub(crate) route_encode: Cell<bool>,
-    pub(crate) href_writes: OnceCell<BTreeMap<u32, Vec<exact_plan::Code>>>,
-    /// Slots the page reads or writes, in id order (`resource::slots`).
-    pub(crate) slots: OnceCell<Vec<u32>>,
-    /// Slots a handler's action writes (`active::writable`).
-    pub(crate) writable: OnceCell<BTreeSet<u32>>,
-    pub(crate) length_writes: OnceCell<BTreeSet<u32>>,
     pub(crate) length_stops: OnceCell<crate::bindings::stops::Stops>,
     pub(crate) fixed_lengths: RefCell<BTreeMap<(u32, u32), Option<exact_plan::Value>>>,
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
-    /// Whether any reachable code does arithmetic (`resource::guarded`).
-    pub(crate) guarded: OnceCell<bool>,
-    pub(crate) commands: OnceCell<crate::commands::Selection>,
-    pub(crate) controlled: OnceCell<bool>,
-    pub(crate) direct_form: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
     pub(crate) dynamic_setter: Cell<bool>,
-    pub(crate) changing_mode: OnceCell<bool>,
-    pub(crate) window_pins: OnceCell<bool>,
-    pub(crate) list_windows: OnceCell<BTreeMap<usize, crate::list_window::Window>>,
     pub(crate) ink_boundaries: OnceCell<Result<Vec<crate::mode::Ink>, String>>,
     pub(crate) live_shadow: bool,
     pub(crate) live_length: bool,
@@ -88,9 +115,6 @@ pub(crate) struct Facts {
     pub(crate) transition_css: Cell<bool>,
     pub(crate) local_insets: Cell<bool>,
     pub(crate) transactional: OnceCell<bool>,
-    pub(crate) joined: OnceCell<bool>,
-    pub(crate) scroll_retention: OnceCell<bool>,
-    pub(crate) indexed: OnceCell<bool>,
 }
 
 impl Facts {
@@ -114,24 +138,122 @@ impl<'p> Plan<'p> {
             facts: Facts::default(),
         }
     }
-    pub(crate) fn route_table(&self) -> &exact_route::Table {
-        self.facts.route_table.get_or_init(|| exact_route::Table {
-            routes: self
-                .routes
+    pub(crate) fn raw(&self) -> &'p exact_plan::Plan {
+        self.plan
+    }
+
+    pub(crate) fn has_each_region(&self) -> bool {
+        *self.facts.shared.has_each_region.get_or_init(|| {
+            self.regions
                 .iter()
-                .map(|r| exact_route::Route {
-                    name: self.str(r.name).into(),
-                    pattern: self.str(r.pattern).into(),
-                    parent: r.parent.map(|p| p.0 as usize),
-                    tab: r.tab,
-                    notfound: r.notfound,
-                })
-                .collect(),
+                .any(|r| r.kind == exact_plan::RegionKind::Each)
         })
     }
 
+    pub(crate) fn has_destructive(&self) -> bool {
+        *self.facts.shared.has_destructive.get_or_init(|| {
+            self.nodes.iter().enumerate().any(|(site, _)| {
+                crate::projection::props::binding(self, site, exact_kernel::PropId::Destructive)
+                    .is_some()
+            })
+        })
+    }
+
+    /// Forks a fresh per-route `Plan` (`route_arms == None`) sharing all plan-invariant
+    /// and whole-plan `OnceCell` caches in O(1).
+    pub(crate) fn fork_shared(&self) -> Self {
+        let forked = Plan {
+            plan: self.plan,
+            idref_sources: self.idref_sources,
+            facts: Facts {
+                shared: std::rc::Rc::clone(&self.facts.shared),
+                full: std::rc::Rc::clone(&self.facts.full),
+                ..Facts::default()
+            },
+        };
+        crate::control::admission::hand(self, &forked);
+        if let Some(dead) = self.facts.dead_length_arms.get() {
+            let _ = forked.facts.dead_length_arms.set(dead.clone());
+        }
+        if let Some(&t) = self.facts.transactional.get() {
+            let _ = forked.facts.transactional.set(t);
+        }
+        if let Some(&d) = self.facts.derive_transaction.get() {
+            let _ = forked.facts.derive_transaction.set(d);
+        }
+        forked
+    }
+
+    /// Forks a route-specific view of `self` with `route_arms` while sharing every
+    /// plan-invariant cache in O(1).
+    pub(crate) fn fork_for_route(&self, route_arms: BTreeMap<u32, usize>) -> Self {
+        let mut forked = Plan {
+            plan: self.plan,
+            idref_sources: self.idref_sources,
+            facts: Facts {
+                shared: std::rc::Rc::clone(&self.facts.shared),
+                ..Facts::default()
+            },
+        };
+        crate::control::admission::hand(self, &forked);
+        if let Some(dead) = self.facts.dead_length_arms.get() {
+            if dead.is_empty() {
+                let _ = forked.facts.dead_length_arms.set(BTreeSet::new());
+            }
+        }
+        if let Some(None) = self.facts.height_drag.get() {
+            let _ = forked.facts.height_drag.set(None);
+        }
+        if self.facts.derive_transaction.get() == Some(&false) {
+            let _ = forked.facts.derive_transaction.set(false);
+        }
+        if self.facts.transactional.get() == Some(&false) {
+            let _ = forked.facts.transactional.set(false);
+        }
+        forked
+            .facts
+            .authored_tab_keys
+            .clone_from(&self.facts.authored_tab_keys);
+        forked.facts.route_arms = Some(route_arms);
+        forked
+    }
+    pub(crate) fn route_table(&self) -> &exact_route::Table {
+        self.facts
+            .shared
+            .route_table
+            .get_or_init(|| exact_route::Table {
+                routes: self
+                    .routes
+                    .iter()
+                    .map(|r| exact_route::Route {
+                        name: self.str(r.name).into(),
+                        pattern: self.str(r.pattern).into(),
+                        parent: r.parent.map(|p| p.0 as usize),
+                        tab: r.tab,
+                        notfound: r.notfound,
+                    })
+                    .collect(),
+            })
+    }
+    /// O(1) lookup of a literal (non-parameterized) route pattern -> index in `self.routes`.
+    pub(crate) fn literal_route_index(&self, path: &str) -> Option<usize> {
+        let map = self.facts.shared.route_by_pattern.get_or_init(|| {
+            let mut m = std::collections::HashMap::with_capacity(self.routes.len());
+            for (i, r) in self.routes.iter().enumerate() {
+                if !r.notfound {
+                    let pat = self.str(r.pattern);
+                    if !pat.contains(':') {
+                        m.entry(pat.to_owned()).or_insert(i);
+                    }
+                }
+            }
+            m
+        });
+        map.get(path).copied()
+    }
+
     pub(crate) fn baked_arms(&self) -> &BTreeMap<exact_plan::RegionsId, usize> {
-        self.facts.baked_arms.get_or_init(|| {
+        self.facts.shared.baked_arms.get_or_init(|| {
             self.regions
                 .iter()
                 .enumerate()
@@ -204,6 +326,7 @@ impl<'p> Plan<'p> {
             return (&[], &[]);
         }
         self.facts
+            .shared
             .children
             .get_or_init(|| {
                 let mut index = ChildrenIndex::new();

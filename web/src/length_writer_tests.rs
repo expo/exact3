@@ -30,6 +30,7 @@ fn asynchronous_writers_keep_length_choices_live() {
 
             let plan = Plan::new(runner.plan());
             plan.facts
+                .shared
                 .length_writes
                 .set(active::writable(&plan).clone())
                 .expect("seed the handler-only writer inventory");

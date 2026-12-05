@@ -1,14 +1,11 @@
 # Each row is the SHA-256 of a file the test publishes, under release/ or development/.
-# development/index.html is this tree's publication: a page with no control carries no text
-# input writer, and the development surface reads own properties and cleared styles.
-# Every other row equals the publication of 58e9909ee, reproduced as follows.
-# Export 58e9909ee with git archive and build exact-cli in that source directory.
-# In an app directory named plain-lengths, use plain-lengths.contract as app.contract and MANIFEST from dimensions.rs as app.json.
-# Run the exported exact --static-web build APP --out OUT twice, adding --dev the second time.
-# In each output, run find . -type f -printf '%P\n' | LC_ALL=C sort | xargs sha256sum.
-# Prefix each file with release/ or development/ for the corresponding output.
-eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265  release/404.html
-bcbbf6f6c8de2913e4b05b847443c7c3e38d0d32828969056472467dbd644362  release/index.html
-eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265  development/404.html
-4d8a50b433e07347850191d4711c03ca2b1db70f1b979323ac8b9f6eed9feb46  development/index.html
+# Static builds include <meta http-equiv="Content-Security-Policy">, csp.json, and _headers (LLP 1210.004 D3).
+da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3  release/404.html
+b3b8993edbda3a7ed36bdd7e2711aebaafe6d1485366e9f2461b8e6d9200850b  release/_headers
+ef3153feadb5bef641ef33132f2a37daf6c4f078561d30d8f7eb47f107703399  release/csp.json
+39b8528eda863669278b49fbeffbe642c15ffb9e3a847bfa418d879e35cfd62b  release/index.html
+da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3  development/404.html
+7a525bc2afe57f6b4cb8af4117818c0d7df5471b026aa5529598b02c238b1e7e  development/_headers
+259cd01180f4854e2b1bb23189b9aaf7c5be6276301c82a36cca0bafff85dee0  development/csp.json
+314be8120b3bf58f71786bd42eec95b9ff3fadd758ed01d7fcfcd90bd916697b  development/index.html
 a0e6a4fea45de310ca55dd6b9b384ff1e11594fc975223960999f1f80700361f  development/provenance.json

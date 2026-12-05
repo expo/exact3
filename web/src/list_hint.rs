@@ -39,6 +39,9 @@ pub(crate) fn collect(
     file: &str,
     out: &mut BTreeMap<String, Hint>,
 ) {
+    if !plan.has_each_region() {
+        return;
+    }
     let selected = crate::regions::selection(plan, runner);
     for (idx, region) in plan.regions.iter().enumerate() {
         if region.kind != RegionKind::Each {

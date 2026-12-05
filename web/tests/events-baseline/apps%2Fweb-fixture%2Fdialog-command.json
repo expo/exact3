@@ -1,6 +1,8 @@
 {
   "apps/web-fixture/dialog-command": {
-    "404.html": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265",
-    "index.html": "3f033e99e5c40f8551e5b303d5b7a7817bafbf56a029539868676ebe1b46b2c4"
+    "404.html": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3",
+    "_headers": "a0b8084910cbd41c360614728f4fc28fd218eaf0a2e4d3e78048e1c015cbc405",
+    "csp.json": "abacb9c5f29a93f9e6c39fc6476024a73f3ff172958e36ac9d59f9a69d05aa1a",
+    "index.html": "4d37fd314abc31944d3be12b12ff025783aff70bfade3f93742a3bccf1189b2d"
   }
 }

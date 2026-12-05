@@ -66,6 +66,19 @@ fn seeded_script_and_style_breakout_escaped_preserving_css_combinators() {
     );
     assert!(st.contains("div > p") && st.contains("<😀😀"));
     assert!(!st.to_ascii_lowercase().contains("</style") && !st.contains("<!--"));
+    assert_eq!(
+        escape_html(r#"<script>&"'</script>"#),
+        "&lt;script&gt;&amp;&quot;&#39;&lt;/script&gt;"
+    );
+    assert_eq!(escape_css_lt("color:red"), "color:red");
+    assert_eq!(
+        escape_css_lt("content:'</style>'"),
+        "content:'\\3c /style>'"
+    );
+    assert_eq!(
+        escape_css_string(r#"A\"<B"#),
+        r#"A\\\"\\3c B"#.replace("\\\\3c", "\\3c")
+    );
 }
 
 fn is_ident_byte(b: u8) -> bool {
@@ -655,6 +668,17 @@ fn lint_publisher_source(path: &std::path::Path, text: &str) -> Result<(), Strin
     if path.extension().and_then(|e| e.to_str()) != Some("rs") {
         return Ok(());
     }
+    for (lineno, line) in text.lines().enumerate() {
+        let code = line.split("//").next().unwrap_or("");
+        let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        if compact.contains(".replace('<'") || compact.contains(".replace(\"<\"") {
+            return Err(format!(
+                "{}:{}: raw `<` replacement outside sanitize.rs: {line}",
+                path.display(),
+                lineno + 1
+            ));
+        }
+    }
 
     let clean = strip_rust_comments(text)
         .ok_or_else(|| format!("{}: unterminated string or comment", path.display()))?;
@@ -805,6 +829,22 @@ fn publisher_lint_has_zero_unguarded_href_or_raw_script_or_style_writes() {
         resource_rs.contains("crate::sanitize::escape_inline_script"),
         "resource::quote must delegate to sanitize::escape_inline_script"
     );
+    let projection_rs = std::fs::read_to_string(src.join("projection.rs")).unwrap();
+    assert!(
+        projection_rs.contains("crate::sanitize::escape_html"),
+        "projection::escape must delegate to sanitize::escape_html"
+    );
+    let styles_rs = std::fs::read_to_string(src.join("styles.rs")).unwrap();
+    assert!(
+        styles_rs.contains("crate::sanitize::escape_css_lt")
+            && styles_rs.contains("crate::sanitize::escape_css_string"),
+        "styles.rs must delegate `<` escaping to sanitize"
+    );
+    let viewport_pointer_rs = std::fs::read_to_string(src.join("viewport_pointer.rs")).unwrap();
+    assert!(
+        viewport_pointer_rs.contains("crate::sanitize::escape_css_lt"),
+        "viewport_pointer.rs must delegate `<` escaping to sanitize::escape_css_lt"
+    );
     let shapes_rs = std::fs::read_to_string(src.join("shapes.rs")).unwrap();
     let seeded_shapes = shapes_rs.replace("crate::sanitize::escape_inline_script(", "(");
     assert_ne!(seeded_shapes, shapes_rs);
@@ -921,6 +961,14 @@ fn publisher_lint_has_zero_unguarded_href_or_raw_script_or_style_writes() {
             "format!(\"<p>{x:.*}</p><script>{}</script>\", 0, raw, x = \"hi\");",
         ),
         ("raw_href.js", "node['href'] = userUrl;"),
+        (
+            "raw_lt_html_replace.rs",
+            "fn esc(s: &str) -> String { s.replace('<', \"&lt;\") }",
+        ),
+        (
+            "raw_lt_css_replace.rs",
+            "fn esc(s: &str) -> String { s.replace('<', \"\\\\3c \") }",
+        ),
     ] {
         let path = if name == "explicit_allowlist_override.rs" {
             std::path::Path::new("route_requests.rs")

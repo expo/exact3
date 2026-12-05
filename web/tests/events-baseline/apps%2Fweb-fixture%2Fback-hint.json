@@ -1,6 +1,8 @@
 {
   "apps/web-fixture/back-hint": {
-    "404.html": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265",
-    "index.html": "f901a0c72e5bc38a4226e08a95a8454875136543a4414fae0c913c26e7736efd"
+    "404.html": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3",
+    "_headers": "b3b8993edbda3a7ed36bdd7e2711aebaafe6d1485366e9f2461b8e6d9200850b",
+    "csp.json": "ef3153feadb5bef641ef33132f2a37daf6c4f078561d30d8f7eb47f107703399",
+    "index.html": "d27e5c44885342f20f4e0bf052873fde6285db18650786b1566cf84c5959d022"
   }
 }

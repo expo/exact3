@@ -37,6 +37,7 @@ pub(crate) enum Transport {
 pub(crate) struct Drawings {
     by_name: BTreeMap<String, Drawer>,
     carrier: String,
+    transport: Option<Transport>,
 }
 
 impl Drawings {
@@ -144,11 +145,16 @@ impl Drawings {
         Ok(Self {
             by_name: drawings,
             carrier: format!("/{address}"),
+            transport: Some(transport),
         })
     }
 
     pub(crate) fn enabled(&self) -> bool {
         !self.by_name.is_empty()
+    }
+
+    pub(crate) fn uses_worker(&self) -> bool {
+        self.enabled() && matches!(self.transport, Some(Transport::Worker))
     }
 
     pub(crate) fn on_route(&self, plan: &Plan, runner: &exact_runner::Runner<()>) -> bool {

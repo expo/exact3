@@ -1,6 +1,8 @@
 {
   "apps/web-fixture/finite-values": {
-    "404.html": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265",
-    "index.html": "d0026765001534a928d231db63559e6bff9f6fc5f50b4d481aaa7227a65d539a"
+    "404.html": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3",
+    "_headers": "bf5738ce36958369926b8eda0f1786457a8c75ec46465d8e8ece954fa6056aec",
+    "csp.json": "ac48c2cfa647a1c2ea2f0f5d8652e0c7d4fa06662557838b277e5fc2989fc67c",
+    "index.html": "4cdd8fa250a9d0384069c350b09a15ee6fc0b2645c9b1134fc4028ea814acfdb"
   }
 }

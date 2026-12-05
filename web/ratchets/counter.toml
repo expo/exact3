@@ -2,10 +2,10 @@
 # One press stops at its innermost handler.
 # Finite write preflight buys whole-turn refusal: +36 raw/+19 Brotli document, +36/+23 script.
 [counter]
-# +312 raw for the observation and delivery code selected for this publication.
-raw = 1321
+# Static <meta http-equiv="Content-Security-Policy"> adds +198 raw / +131 Brotli document bytes (LLP 1210.004 D3).
+raw = 1519
 # +119 brotli for the observation and delivery code selected for this publication.
-brotli = 494
+brotli = 625
 # +295 script for the observation and delivery code selected for this publication.
 script = 555
 # +125 script_brotli for the observation and delivery code selected for this publication.

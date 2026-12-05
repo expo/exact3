@@ -98,11 +98,12 @@ fn window_mode_script_bytes() {
             }
             let document_delta = documents[1] - documents[0];
             println!("window document fixture={kind} development={development} brotli={documents:?} delta={document_delta}");
-            // The dynamic pin also exposes a button before the mode handler is ready.
+            // The dynamic pin also exposes a button before the mode handler is ready,
+            // and carries an inline script hash in its static <meta> CSP (LLP 1210.004 D3).
             let document_limit = if !development && kind == "static" {
-                271
+                363
             } else if !development && kind == "changing-pin" {
-                505
+                565
             } else {
                 limit
             };

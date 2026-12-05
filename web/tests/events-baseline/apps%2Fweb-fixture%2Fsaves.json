@@ -1,6 +1,8 @@
 {
   "apps/web-fixture/saves": {
-    "404.html": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265",
-    "index.html": "863aa5750523496781868b97bc6a8af7f814dbef82ae96b38aa233fd2b1ddcc5"
+    "404.html": "da11b7cfd2e8adbb43e21c6cfc3fed857995fcdb5695a8ac6f976d3c1fe470f3",
+    "_headers": "cf9d35ddcdc075775ca020855d7f76ede9077c7e807f74a14cedda70a3a2bb02",
+    "csp.json": "3c00e591d350a372924742494c2c2ccb4a395f10dc6edac69e2280969bb67a43",
+    "index.html": "eaaba5db4ed6249ba162aff2574c0769dc5996997617f6eb2be7079e070aef8a"
   }
 }

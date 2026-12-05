@@ -65,8 +65,6 @@ pub(crate) struct RowHooks {
     pub window_margin: (bool, Option<crate::events::reach::EdgeMargin>),
     pub contained_reach: bool,
     pub(crate) row_input: bool,
-    pub(crate) unbound_multi_input: bool,
-    pub(crate) settle_cancelled_input: bool,
     pub(crate) text_input: bool,
     /// An admitted document's rows (LLP 1172.011.000 §9); otherwise the reference bodies.
     pub(crate) ordered: bool,
@@ -101,8 +99,6 @@ impl Default for RowHooks {
             window_margin: (false, None),
             contained_reach: true,
             row_input: true,
-            unbound_multi_input: false,
-            settle_cancelled_input: false,
             text_input: false,
             ordered: false,
             route_blur: false,

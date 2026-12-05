@@ -1,5 +1,6 @@
+# Static <meta http-equiv="Content-Security-Policy"> adds +90 raw bytes (LLP 1210.004 D3).
 [products_storage]
 script = 0
 closure = 0
-raw = 962
-brotli = 278
+raw = 1052
+brotli = 316
