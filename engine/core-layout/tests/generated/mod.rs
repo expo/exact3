@@ -75,8 +75,8 @@ pub const DRIVER: [&str; 7] = [
 /// What the generated turns produced, counted.
 #[derive(Default, Clone)]
 pub struct Coverage {
-    pub kinds: [usize; 8],
-    pub roots: [usize; 8],
+    pub kinds: [usize; LayoutKind::ALL.len()],
+    pub roots: [usize; LayoutKind::ALL.len()],
     pub edits: [usize; EDITS.len()],
     pub driver: [usize; DRIVER.len()],
     pub properties: BTreeMap<StylePropId, usize>,
@@ -792,7 +792,7 @@ pub fn generate(
             alive.iter().copied().filter(|&i| want(&after[i])).collect()
         };
         let roots = of(&|item| item.parent.is_none() && item.width != 0);
-        let holders = of(&|item| !item.kind.is_text() && !item.holder);
+        let holders = of(&|item| !item.kind.is_leaf() && !item.holder);
         let keyed = of(&|item| item.holder);
         let rows = of(&|item| item.row.is_some());
         let texts = of(&|item| item.kind.is_text());
@@ -806,7 +806,7 @@ pub fn generate(
         let mut made = None;
         let op = match choice {
             0 if roots.len() < 3 => {
-                let kind = LayoutKind::ALL[bits.next(8)];
+                let kind = LayoutKind::ALL[bits.next(LayoutKind::ALL.len())];
                 made = Some(Item {
                     kind,
                     style: declarations(bits, table, coverage, true),
@@ -821,7 +821,7 @@ pub fn generate(
                 Some(Op::Add(after.len()))
             }
             0..=3 => pick(&holders, bits).map(|parent| {
-                let kind = LayoutKind::ALL[bits.next(8)];
+                let kind = LayoutKind::ALL[bits.next(LayoutKind::ALL.len())];
                 let caption = after[parent].kind == LayoutKind::Button;
                 coverage.edits[usize::from(caption)] += 1;
                 made = Some(Item {

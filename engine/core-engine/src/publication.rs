@@ -571,7 +571,7 @@ impl<const SELECT: u16> Sites<SELECT> {
         // A carried `focusable` or `disabled` is the node's flag, as the current engine's
         // walk reads the property, and a carried accessibility state is a bit of its
         // authored row; a product without carried columns reads none of them.
-        let (flags, state) = match (SELECT & exact_core_plan::CARRIED != 0, self.columns) {
+        let (flags, mut state) = match (SELECT & exact_core_plan::CARRIED != 0, self.columns) {
             (true, Some(columns)) => {
                 let bits = [exact_scene::flag::FOCUSABLE, exact_scene::flag::DISABLED];
                 let flags = (columns.flags)(&row.properties, flags, bits);
@@ -579,6 +579,31 @@ impl<const SELECT: u16> Sites<SELECT> {
             }
             _ => (flags, (0, 0)),
         };
+        if kind == Kind::Progress && SELECT & exact_core_plan::PROPERTY_WORDS != 0 {
+            state.0 &= !exact_scene::state::VALUED;
+            state.1 = 0;
+            if let Some(value) = row.properties.owned(StringProperty::Value).map_err(fault)? {
+                let value = value.trim().parse::<f32>().ok().filter(|v| v.is_finite());
+                let max = row
+                    .properties
+                    .carried()
+                    .and_then(
+                        |set| match set.get(exact_core_plan::vocab::PropId::Max as u16) {
+                            Some(exact_core::scene_delta::columns::Value::Str(text)) => {
+                                text.try_string().ok().and_then(|t| {
+                                    t.trim().parse::<f32>().ok().filter(|v| v.is_finite())
+                                })
+                            }
+                            _ => None,
+                        },
+                    )
+                    .filter(|m| *m > 0.)
+                    .unwrap_or(1.);
+                let fraction = value.unwrap_or(0.).clamp(0., max) / max;
+                state.0 |= exact_scene::state::VALUED;
+                state.1 = (f64::from(fraction * 1e6) + 0.5) as u32;
+            }
+        }
         if flags & exact_scene::flag::SCROLLS != 0 && site.clips && !host.children.is_empty() {
             let layout = row.layout.ok_or("missing scrollport layout")?;
             let p = layout.scroll_port(extended);

@@ -143,6 +143,143 @@ fn a_checkbox_control_is_refused_until_its_mark_is_sized() {
     }
 }
 
+/// Indeterminate (`20×20`) and determinate (`10em×1em`, border-box) progress controls lay
+/// out identically on the core and the current engine, both at authored sizes (`product-tabs`)
+/// and at automatic intrinsic sizes across font sizes.
+#[test]
+fn product_tabs_and_progress_controls_agree_with_the_current_engine() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/product-tabs/app.contract");
+    let plan = contract::compile_path(&source).unwrap();
+    assert!(
+        exact_core_link::admit(&plan).unwrap().missing.is_empty(),
+        "apps/product-tabs should be admitted whole"
+    );
+    let (mut core, mut interim) = hosts(&plan, false).unwrap();
+    core.engine.open("/").unwrap();
+    interim.engine.open("/").unwrap();
+    let mut run = Run::default();
+    run.checkpoint("product-tabs boot", &mut core, &mut interim);
+    assert!(run.other.is_none(), "{:?}", run.other);
+    let press_by_text = |core: &mut Host<CoreEngine>, interim: &mut Host<Interim>, label: &str| {
+        let find_button = |scene: &exact_scene::Snapshot| {
+            let tables = scene.tables();
+            tables
+                .items
+                .iter()
+                .find_map(|item| {
+                    let has_label = item.children.iter().any(|&c| {
+                        tables
+                            .sides
+                            .texts
+                            .get(&u64::from(c))
+                            .is_some_and(|(_, t)| t == label)
+                    });
+                    has_label.then_some((item.node.node, item.node.generation))
+                })
+                .unwrap_or_else(|| panic!("missing button `{label}`"))
+        };
+        let (cn, cg) = find_button(&core.scene);
+        let (in_, ig) = find_button(&interim.scene);
+        assert_eq!(
+            core.send(Event::Shown {
+                revision: core.scene.header.revision,
+                generation: cg,
+                input: Box::new(Event::Press { node: cn }),
+            }),
+            interim.send(Event::Shown {
+                revision: interim.scene.header.revision,
+                generation: ig,
+                input: Box::new(Event::Press { node: in_ }),
+            }),
+            "press `{label}`"
+        );
+    };
+    for label in ["Reviews", "Upload more", "Delete item", "Cancel"] {
+        press_by_text(&mut core, &mut interim, label);
+        run.checkpoint(label, &mut core, &mut interim);
+        assert!(run.other.is_none(), "{label}: {:?}", run.other);
+    }
+
+    let auto_plan = contract::compile(
+        r#"component App
+  state v = "0.5"
+  action bump
+    v = "0.9"
+  view
+    column width=360 height=400
+      progress align-self="start" aria-label="Spin" testId="spin"
+      progress aria-label="SpinStretch" testId="spin_stretch"
+      progress value=v aria-label="Bar16" font-size=16 testId="bar16"
+      progress value=v width="auto" align-self="start" aria-label="BarAuto24" font-size=24 testId="bar24"
+      progress value=v width="auto" aria-label="BarStretch" font-size=16 testId="bar_stretch"
+      button press=bump testId="bump"
+        text "Bump"
+"#,
+    )
+    .unwrap();
+    let (mut core, mut interim) = hosts(&auto_plan, false).unwrap();
+    core.engine.open("/").unwrap();
+    interim.engine.open("/").unwrap();
+    let mut run = Run::default();
+    run.checkpoint("auto progress boot", &mut core, &mut interim);
+    assert!(run.other.is_none(), "{:?}", run.other);
+    let find = |host: &mut Host<CoreEngine>, id: &str| match host
+        .engine
+        .sync(Question::Find { test_id: id.into() })
+        .unwrap()
+    {
+        Answered::Node(Some(node)) => node,
+        other => panic!("{id}: {other:?}"),
+    };
+    for (id, expected) in [
+        ("spin", (20., 20.)),
+        ("spin_stretch", (360., 20.)),
+        ("bar16", (360., 16.)),
+        ("bar24", (240., 24.)),
+        ("bar_stretch", (360., 16.)),
+    ] {
+        let node = find(&mut core, id);
+        let item = core.scene.item(node).unwrap();
+        assert_eq!(
+            (item.node.width, item.node.height),
+            expected,
+            "{id}: {:?}",
+            item.node
+        );
+    }
+    let press_for = |host: &mut Host<CoreEngine>, id: &str| {
+        let node = find(host, id);
+        let generation = host.scene.item(node).unwrap().node.generation;
+        host.send(Event::Shown {
+            revision: host.scene.header.revision,
+            generation,
+            input: Box::new(Event::Press { node }),
+        })
+    };
+    let press_interim = |host: &mut Host<Interim>, id: &str| {
+        let Answered::Node(Some(node)) = host
+            .engine
+            .sync(Question::Find { test_id: id.into() })
+            .unwrap()
+        else {
+            panic!("missing {id}");
+        };
+        let generation = host.scene.item(node).unwrap().node.generation;
+        host.send(Event::Shown {
+            revision: host.scene.header.revision,
+            generation,
+            input: Box::new(Event::Press { node }),
+        })
+    };
+    assert_eq!(
+        press_for(&mut core, "bump"),
+        press_interim(&mut interim, "bump")
+    );
+    run.checkpoint("auto progress bump", &mut core, &mut interim);
+    assert!(run.other.is_none(), "{:?}", run.other);
+}
+
 #[cfg(exact_native)]
 mod native {
     use super::*;

@@ -103,6 +103,59 @@ pub(super) fn button(p: &Plan, n: &exact_plan::NodesRow) -> bool {
     n.node_type == NodeType::Control as u8
         && literal_prop(p, n, PropId::Type).is_some_and(|id| p.str(id) == "button")
 }
+/// Whether a `Control` with `type="progress"` has a statically fixed progress kind:
+/// `Progress` when neither `value` nor `start` is bound, `ProgressBar` when one is bound
+/// without `Opcode::None` (so it cannot toggle between determinate and indeterminate at
+/// runtime).
+pub(super) fn progress(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutKind> {
+    if n.node_type != NodeType::Control as u8
+        || !literal_prop(p, n, PropId::Type).is_some_and(|id| p.str(id) == "progress")
+    {
+        return None;
+    }
+    let mut determinate = false;
+    for b in n.bindings.iter().map(|id| p.binding(id)) {
+        if b.kind == BindingKind::Prop
+            && (b.id == PropId::Value as u16 || b.id == PropId::Start as u16)
+        {
+            if may_emit_none(p.code(b.expr)) {
+                return None;
+            }
+            determinate = true;
+        }
+    }
+    Some(if determinate {
+        LayoutKind::ProgressBar
+    } else {
+        LayoutKind::Progress
+    })
+}
+
+fn may_emit_none(mut code: &[u8]) -> bool {
+    use exact_plan::Operand;
+    while let Some((&tag, rest)) = code.split_first() {
+        let Some(op) = Opcode::from_wire(tag) else {
+            return true;
+        };
+        if op == Opcode::None {
+            return true;
+        }
+        code = rest;
+        for operand in op.operands() {
+            let width = match operand {
+                Operand::U8 | Operand::Enum(_) => 1,
+                Operand::U16 => 2,
+                Operand::U32 | Operand::Str | Operand::Idx(_) => 4,
+                Operand::F64 => 8,
+            };
+            if code.len() < width {
+                return true;
+            }
+            code = &code[width..];
+        }
+    }
+    false
+}
 
 /// Whether the node's clipping needs the clip lowering: a scroll view, or an
 /// overflow declaration on any node.
@@ -166,6 +219,9 @@ pub(super) fn selected_layout_kind<const LISTS: bool>(
 ) -> Option<LayoutKind> {
     if crate::sites::button(p, n) {
         return Some(LayoutKind::Button);
+    }
+    if let Some(kind) = crate::sites::progress(p, n) {
+        return Some(kind);
     }
     if crate::sites::button_box(p, n) {
         return Some(LayoutKind::ButtonBox);

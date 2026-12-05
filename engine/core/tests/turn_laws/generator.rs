@@ -1105,7 +1105,7 @@ impl Turns {
                     };
                     t.mount_collection(id, SCHEMA, RowBinding::text(1))
                 });
-                let container = kind.is_some_and(|k| !k.is_text());
+                let container = kind.is_some_and(|k| !k.is_leaf());
                 self.stats.mounts_refused += usize::from(!container);
                 ((!container).then_some(CoreFault::TypeMismatch), got)
             }

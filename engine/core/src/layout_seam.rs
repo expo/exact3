@@ -235,10 +235,14 @@ pub enum LayoutKind {
     Scroll,
     /// CSS button container (Pressable without href), laid out via `ButtonFrame`.
     ButtonBox,
+    /// Indeterminate progress control (`type="progress"` without value/start): 20×20 points.
+    Progress,
+    /// Determinate progress bar (`type="progress"` with value/start): 10em×1em, border-box.
+    ProgressBar,
 }
 impl LayoutKind {
     /// Every kind a plan or a wire can mount, in wire order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Container,
         Self::Text,
         Self::Field,
@@ -247,12 +251,18 @@ impl LayoutKind {
         Self::TextArea,
         Self::Scroll,
         Self::ButtonBox,
+        Self::Progress,
+        Self::ProgressBar,
     ];
     pub fn is_text(self) -> bool {
         matches!(
             self,
             Self::Text | Self::Field | Self::AbsentText | Self::TextArea
         )
+    }
+    /// Whether boxes of this kind cannot hold layout children.
+    pub fn is_leaf(self) -> bool {
+        self.is_text() || matches!(self, Self::Progress | Self::ProgressBar)
     }
     pub(crate) fn wire(n: u32) -> Option<Self> {
         Self::ALL.get(n as usize).copied()
@@ -667,7 +677,7 @@ impl LayoutSeam {
         }
     }
     pub(crate) fn require_container(&self, id: SlotId) -> Result<(), CoreFault> {
-        if self.row(id)?.kind.is_text() {
+        if self.row(id)?.kind.is_leaf() {
             return Err(CoreFault::TypeMismatch);
         }
         Ok(())
@@ -706,7 +716,7 @@ impl LayoutSeam {
         let (mut state, mut prev) = (SelectorState::default(), None);
         if let Some(p) = parent {
             let parent = self.row(p)?;
-            if parent.kind.is_text() {
+            if parent.kind.is_leaf() {
                 return Err(CoreFault::TypeMismatch);
             }
             prev = parent.last;

@@ -64,6 +64,39 @@ impl MeasureLeaf for CoreLeaf {
                 };
                 return Ok(m);
             }
+            LayoutKind::Progress => {
+                // Indeterminate progress indicator: 20 × 20 points in every column.
+                let [w, h] = [20 * 64, 20 * 64];
+                let mut m =
+                    LeafMetrics::fixed([known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))]);
+                m.baseline = Some(u(h).min(m.size[1]));
+                m.contributions[0] = MinMaxSizes {
+                    min_content: u(w),
+                    max_content: u(w),
+                };
+                m.contributions[1] = MinMaxSizes {
+                    min_content: u(h),
+                    max_content: u(h),
+                };
+                return Ok(m);
+            }
+            LayoutKind::ProgressBar => {
+                // Determinate progress bar: 10em × 1em of the node's own font size.
+                let h = self.font.units.max(0);
+                let w = h.saturating_mul(10);
+                let mut m =
+                    LeafMetrics::fixed([known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))]);
+                m.baseline = Some(u(h).min(m.size[1]));
+                m.contributions[0] = MinMaxSizes {
+                    min_content: u(w),
+                    max_content: u(w),
+                };
+                m.contributions[1] = MinMaxSizes {
+                    min_content: u(h),
+                    max_content: u(h),
+                };
+                return Ok(m);
+            }
             LayoutKind::AbsentText => {
                 let measurer = self.measurer.borrow();
                 if measurer.point_geometry() {

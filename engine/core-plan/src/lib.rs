@@ -1217,10 +1217,12 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
                 mapped("layout.overflow-axis".into(), 1);
             }
         }
-        // The core sizes no control mark; only a native button has its fixed face.
+        // The core sizes native buttons and progress controls; other control marks
+        // (checkbox, radio, switch, range, select, date/time) are still refused here.
         let button = sites::button(p, &n);
+        let progress = sites::progress(p, &n).is_some();
         let button_box = sites::button_box(p, &n);
-        if name == Some("Control") && !button {
+        if name == Some("Control") && !button && !progress {
             mapped("layout.control-metrics".into(), 1);
         }
         // A pressable without a destination is a button box and one with a destination
@@ -1469,44 +1471,6 @@ pub fn translate(plan: &Plan, space: Constraints, links: Links) -> Result<Vec<u8
     )
 }
 
-#[cfg(test)]
-#[path = "../../core-link/src/style.rs"]
-mod dynamic_style;
-/// The dynamic loader's links, for this crate's own tests.
-#[cfg(test)]
-const DYNAMIC: Links = Links {
-    product: None,
-    opcodes: exact_core_eval::supports,
-    property_mask: PROPERTY_WORDS | LISTS | UNREAD_ROWS | GUARD_CALLS | NATIVE_BAR | TABS,
-    style_column: Some(StyleColumn::Web),
-    layout: Some(exact_core_layout::driver_all_without_inline),
-    body: exact_core_eval::lower,
-    run: Some(exact_core_eval::run),
-    styles: Some(&StyleUnit {
-        borders: Some(exact_core::layout_seam::read_border),
-        named: Some(NAMED_STYLES),
-        metric: Some(dynamic_style::metric),
-        baked: Some(baked::prepare_guarded),
-        paint: Some(const { &paint::bound_with::<UNREAD_ROWS>() }),
-        parse: dynamic_style::parse,
-        bind: Some(bind_painted_style),
-    }),
-    routes: Some(ROUTES),
-    regions: Some(KEYED_REGIONS),
-    clips: Some(CLIPS),
-    data: Some(&SOURCES.with_members().with_viewport()),
-    fetches: None,
-    theme: Some(THEME),
-    columns: Some(&COLUMNS),
-};
-#[cfg(test)]
-fn admit(plan: &Plan) -> Result<Admission, String> {
-    DYNAMIC.admit(plan)
-}
-#[cfg(test)]
-fn boot(plan: &Plan, session_id: u64, space: Constraints) -> Result<Session, String> {
-    boot_selected(plan, session_id, space, "/", 0.0, DYNAMIC)
-}
 mod tabs;
 #[cfg(test)]
 mod tests;
@@ -1516,3 +1480,5 @@ pub use state::{
     DeliveredRegion, DELIVERED,
 };
 pub use tabs::{tab_panels, tab_regions_with, TAB_REGIONS};
+#[cfg(test)]
+use tests::{admit, boot, DYNAMIC};

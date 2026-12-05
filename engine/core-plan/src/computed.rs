@@ -347,7 +347,13 @@ fn node_display<const SELECT: u16>(
             continue;
         }
         if crate::sites::selected_layout_kind::<false>(p, node).is_some_and(|kind| {
-            kind.is_text() || kind == exact_core::layout_seam::LayoutKind::Button
+            kind.is_text()
+                || matches!(
+                    kind,
+                    exact_core::layout_seam::LayoutKind::Button
+                        | exact_core::layout_seam::LayoutKind::Progress
+                        | exact_core::layout_seam::LayoutKind::ProgressBar
+                )
         }) {
             continue;
         }
