@@ -6,4 +6,7 @@ license.workspace = true
 
 [dependencies]
 exact-route = { path = "../route" }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)'] }

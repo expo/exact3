@@ -1,5 +1,8 @@
 //! One fault transport for tests, drives and verification (LLP 1172.000 E16).
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 #[derive(Clone, Debug)]
 pub enum Action {
@@ -92,17 +95,17 @@ impl Faults {
         self.rows.iter().map(|e| e.hits).collect()
     }
     pub fn take_started(&mut self) -> Vec<Work<Exchange>> {
-        std::mem::take(&mut self.started)
+        rust_core::mem::take(&mut self.started)
     }
     pub fn take_aborted(&mut self) -> Vec<Exchange> {
-        std::mem::take(&mut self.aborted)
+        rust_core::mem::take(&mut self.aborted)
     }
     /// Complete only what is due at `now`; a parked answer never advances the clock.
     pub fn settle(&mut self, now: Time) -> Settled {
         self.now = now;
         let mut result = Settled::default();
         let mut waiting = vec![];
-        for p in std::mem::take(&mut self.pending) {
+        for p in rust_core::mem::take(&mut self.pending) {
             if let Some(failed) = p.exchange.failure() {
                 result.completed.push((p.exchange, failed));
             } else if !p.exchange.live() {

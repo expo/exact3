@@ -1,9 +1,12 @@
 //! Fixed declarations are shared by every mount of their plan node. An operation names
 //! its reader directly, so a product links only the readers its declarations use.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use crate::{Declaration, StyleLink};
+use alloc::collections::{BTreeMap, BTreeMap as HashMap};
 use exact_core::table_work::TableWork;
 use exact_plan::{BindingKind, Plan};
-use std::collections::{BTreeMap, HashMap};
 
 pub use crate::paint_field::{field, PaintField};
 
@@ -403,7 +406,7 @@ fn prepare<const BOUND: bool, const ROWS: u16>(p: &Plan, parse: StyleLink) -> Op
 /// The core and the fixed operands shared by its mounted rows. A snapshot holds its
 /// own bound choices, so reading it can never observe a later edit's operand.
 pub struct Reader<'a> {
-    pub(crate) list_generations: Option<&'a std::collections::BTreeMap<exact_core::SlotId, u32>>,
+    pub(crate) list_generations: Option<&'a alloc::collections::BTreeMap<exact_core::SlotId, u32>>,
     pub(crate) core: &'a exact_core::CoreSession,
     pub(crate) paint: Option<&'a PaintRows>,
 }

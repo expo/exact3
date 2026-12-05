@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_plan::{SlotsId, Value};
 
 pub(super) fn initial_writes<const DATA: bool, const SELECT: u16>(

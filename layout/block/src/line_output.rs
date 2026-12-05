@@ -1,6 +1,9 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use exact_layout::no_std_collections::HashMap;
 use exact_text::lines::{Line, PlacedInline, PlacedTextRange, Prepared};
-use std::collections::HashMap;
 /// Installed by the first inline line. Block flow without inline content
 /// has no line allocator, interner or coordinate translation to link.
 pub(super) trait PendingLines {
@@ -32,7 +35,7 @@ pub(super) struct Pending {
     gather: Option<(Vec<LineRecord>, Gathered)>,
     lookup: Option<LineIntern>,
 }
-type Gathered = std::iter::Flatten<std::vec::IntoIter<Vec<LineRecord>>>;
+type Gathered = core::iter::Flatten<alloc::vec::IntoIter<Vec<LineRecord>>>;
 impl Pending {
     fn len(&self) -> usize {
         let last = self.chunks.last().map_or(0, Vec::len);
@@ -100,7 +103,7 @@ impl PendingLines for Pending {
             } else {
                 let lines = self.len();
                 let (list, rest) = self.gather.get_or_insert_with(|| {
-                    let rest = std::mem::take(&mut self.chunks).into_iter().flatten();
+                    let rest = core::mem::take(&mut self.chunks).into_iter().flatten();
                     (Vec::with_capacity(lines), rest)
                 });
                 if list.len() < list.capacity() {
@@ -119,7 +122,7 @@ impl PendingLines for Pending {
         arena.poll_lines(self.lookup.as_mut().unwrap(), budget)
     }
     fn retire(&mut self, arena: &FragmentArena) {
-        arena.retire_values(std::mem::take(&mut self.chunks).into_iter().flatten());
+        arena.retire_values(core::mem::take(&mut self.chunks).into_iter().flatten());
         if let Some((list, rest)) = self.gather.take() {
             arena.retire_values(list);
             arena.retire_values(rest);
@@ -273,7 +276,7 @@ impl LineOutput {
         placeholders: bool,
         direction: Direction,
     ) -> Self {
-        let ranges = std::mem::take(&mut line.text_ranges);
+        let ranges = core::mem::take(&mut line.text_ranges);
         let phantom = line.empty_inline_line || placeholders;
         if placeholders {
             line.height = Z;

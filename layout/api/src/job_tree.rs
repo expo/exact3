@@ -1,4 +1,7 @@
 //! Optional mutation services. A read-only layout tree supplies its document directly.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
 
 /// The writes of one session advance epochs and journal removed nodes.

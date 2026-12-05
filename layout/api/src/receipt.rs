@@ -1,9 +1,10 @@
 //! A scene transition between two immutable roots in the same arena.
+use crate::no_std_collections::HashMap;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
-use std::{
-    collections::{BinaryHeap, HashMap},
-    rc::Rc,
-};
+use alloc::{collections::BinaryHeap, rc::Rc};
 pub type SceneKey = (NodeKey, u32);
 fn key(f: &Fragment) -> SceneKey {
     (f.node, f.index)
@@ -124,7 +125,7 @@ impl Operations {
 
     fn push(&mut self, op: ReceiptOp) {
         if self.tail.len() == Self::CHUNK {
-            self.chunks.push(std::mem::replace(
+            self.chunks.push(core::mem::replace(
                 &mut self.tail,
                 Vec::with_capacity(Self::CHUNK),
             ));
@@ -134,19 +135,19 @@ impl Operations {
 
     fn collect_one(&mut self) -> Option<Vec<ReceiptOp>> {
         if self.chunks.is_empty() {
-            return Some(std::mem::take(&mut self.tail));
+            return Some(core::mem::take(&mut self.tail));
         }
         if self.next == 0 {
             self.collected
                 .reserve_exact(self.chunks.len() * Self::CHUNK + self.tail.len());
         }
         if let Some(chunk) = self.chunks.get_mut(self.next) {
-            self.collected.append(&mut std::mem::take(chunk));
+            self.collected.append(&mut core::mem::take(chunk));
             self.next += 1;
             return None;
         }
         self.collected.append(&mut self.tail);
-        Some(std::mem::take(&mut self.collected))
+        Some(core::mem::take(&mut self.collected))
     }
 }
 
@@ -388,7 +389,7 @@ impl ReceiptDiffJob {
     /// as a list it has not finished, and `kept` returns it.
     pub(crate) fn keep(&mut self, receipt: LayoutReceipt) {
         self.arena
-            .retire_values(std::mem::take(&mut self.ops.chunks));
+            .retire_values(core::mem::take(&mut self.ops.chunks));
         self.ops.tail = receipt.ops;
         self.finished = false;
     }
@@ -398,7 +399,7 @@ impl ReceiptDiffJob {
         LayoutReceipt {
             base_root: self.base,
             new_root: self.root,
-            ops: std::mem::take(&mut self.ops.tail),
+            ops: core::mem::take(&mut self.ops.tail),
         }
     }
     fn step_patched(
@@ -436,10 +437,10 @@ impl ReceiptDiffJob {
 impl Drop for ReceiptDiffJob {
     fn drop(&mut self) {
         if !self.finished {
-            self.arena.retire_values(std::mem::take(&mut self.lists));
-            std::mem::take(&mut self.unmatched).retire(&self.arena);
+            self.arena.retire_values(core::mem::take(&mut self.lists));
+            core::mem::take(&mut self.unmatched).retire(&self.arena);
             self.arena
-                .retire_values(std::mem::take(&mut self.ops.chunks));
+                .retire_values(core::mem::take(&mut self.ops.chunks));
         }
         if let Some(id) = self.base {
             self.arena.release(id)

@@ -2,6 +2,7 @@
 //! LLP 1190 C9): the same plans, inputs, measurer and counter `engine/cost` uses on the
 //! current engine, through `engine/api`.
 #![forbid(unsafe_code)]
+pub mod calibrate;
 pub mod classes;
 pub mod drive;
 pub mod judge;
@@ -90,6 +91,16 @@ pub mod product {
                 >;
                 pub fn core(plan: &Rc<Plan>) -> Core {
                     Core::product(plan, 7, host(), LINKS).unwrap()
+                }
+                pub fn core_with_layout(
+                    plan: &Rc<Plan>,
+                    layout: exact_core::layout_seam::LayoutDriverFactory,
+                ) -> Core {
+                    let links = exact_core_plan::Links {
+                        layout: Some(layout),
+                        ..LINKS
+                    };
+                    Core::product(plan, 7, host(), links).unwrap()
                 }
             }
         };

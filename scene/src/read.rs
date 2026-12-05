@@ -1,5 +1,8 @@
 //! What a consumer may ask of the last revision it applied. Each answer is derived here from
 //! the records, once, so no host decides it again.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
 
 /// Each scroller's live offset, which the platform owns while it scrolls.
@@ -36,7 +39,7 @@ impl StackEntry<'_> {
 }
 
 impl Ord for StackEntry<'_> {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
         #[cfg(all(test, exact_native))]
         if let Some(comparisons) = self.1 {
             comparisons.update(|n| n + 1);
@@ -46,7 +49,7 @@ impl Ord for StackEntry<'_> {
 }
 
 impl PartialOrd for StackEntry<'_> {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
@@ -111,7 +114,7 @@ impl Snapshot {
             .collect();
         #[cfg(not(exact_native))]
         if !entries.is_sorted() {
-            entries = std::collections::BinaryHeap::from(entries).into_sorted_vec();
+            entries = alloc::collections::BinaryHeap::from(entries).into_sorted_vec();
         }
         #[cfg(exact_native)]
         if let Some(split) = entries.windows(2).position(|pair| pair[0] > pair[1]) {
@@ -126,7 +129,7 @@ impl Snapshot {
             if rotate {
                 entries[prefix..].rotate_left(middle - prefix);
             } else {
-                entries = std::collections::BinaryHeap::from(entries).into_sorted_vec();
+                entries = alloc::collections::BinaryHeap::from(entries).into_sorted_vec();
             }
         }
         entries.into_iter().map(|ordered| ordered.0).collect()
@@ -179,7 +182,7 @@ impl Snapshot {
 
     #[cfg(debug_assertions)]
     #[doc(hidden)]
-    pub fn counted_inert(&self, node: u32, work: &std::cell::Cell<[usize; 3]>) -> bool {
+    pub fn counted_inert(&self, node: u32, work: &core::cell::Cell<[usize; 3]>) -> bool {
         let facts = Facts { work: Some(work), ..Facts::default() };
         self.inert_reading(node, Some(&facts), self.has_authored_inert())
     }
@@ -511,7 +514,8 @@ impl Snapshot {
             if self.inert(row.node) {
                 continue;
             }
-            let depth = std::iter::successors(self.parent(row.node), |&id| self.parent(id)).count();
+            let depth =
+                core::iter::successors(self.parent(row.node), |&id| self.parent(id)).count();
             if depth > deepest {
                 deepest = depth;
                 winners.clear();

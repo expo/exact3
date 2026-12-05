@@ -1,4 +1,5 @@
 //! `Math.round`, `Math.max`, `Math.min` and the strict numeral `parseNumber` reads.
+use alloc::{string::String, vec::Vec};
 
 /// `Math.round` (ECMA-262): the integer nearest `x`, a tie toward +∞, and -0
 /// for a negative `x` that rounds to zero; NaN and the infinities are their
@@ -10,7 +11,10 @@ pub fn js_round(x: f64) -> f64 {
     if !x.is_finite() {
         return x;
     }
+    #[cfg(not(exact_core_no_std))]
     let f = x.floor();
+    #[cfg(exact_core_no_std)]
+    let f = libm::floor(x);
     let r = if x - f >= 0.5 { f + 1.0 } else { f };
     if r == 0.0 && x.is_sign_negative() {
         -0.0
@@ -160,7 +164,14 @@ fn short_numeral(b: &[u8], mantissa_end: usize) -> String {
 /// one counted from the end, and `None` where JavaScript answers undefined.
 #[inline]
 pub fn at_index(len: usize, index: f64) -> Option<usize> {
+    #[cfg(not(exact_core_no_std))]
     let i = if index.is_nan() { 0.0 } else { index.trunc() };
+    #[cfg(exact_core_no_std)]
+    let i = if index.is_nan() {
+        0.0
+    } else {
+        libm::trunc(index)
+    };
     let len = len as f64;
     let at = if i < 0.0 { len + i } else { i };
     (0.0..len).contains(&at).then_some(at as usize)
@@ -170,7 +181,11 @@ pub fn at_index(len: usize, index: f64) -> Option<usize> {
 /// whether `n` is not finite.
 #[inline]
 pub fn range_count(n: f64) -> Result<usize, bool> {
-    if n.is_finite() && n.fract() == 0.0 && n >= 0.0 {
+    #[cfg(not(exact_core_no_std))]
+    let is_whole = n.is_finite() && n.fract() == 0.0 && n >= 0.0;
+    #[cfg(exact_core_no_std)]
+    let is_whole = n.is_finite() && libm::trunc(n) == n && n >= 0.0;
+    if is_whole {
         // A count past `usize` saturates.
         Ok(n as usize)
     } else {

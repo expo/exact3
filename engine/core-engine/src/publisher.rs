@@ -3,10 +3,13 @@
 //! acknowledged; a whole revision carries the projection. Nothing is compared or copied
 //! beyond what the delta names. The shown snapshot, which input acceptance reads, applies
 //! the deltas when it is read, as one change.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use alloc::collections::BTreeMap;
+use core::cell::{Ref, RefCell};
 use exact_scene::{each_side, Header, Item, Removal, Revision, Side, Sides, Snapshot, Table};
 use exact_scene::{Entry, Node, Tables, Visit};
-use std::cell::{Ref, RefCell};
-use std::collections::BTreeMap;
 
 /// Deltas published and not yet applied to the shown snapshot, at most.
 const BEHIND: usize = 64;
@@ -90,7 +93,7 @@ impl Behind {
     /// removed, one they leave present is published as they last had it, a node at another
     /// generation replacing the one held, and one they made and removed again is not named.
     fn folded(&mut self, snapshot: &mut Snapshot) -> Result<(), String> {
-        let parts = std::mem::take(&mut self.parts);
+        let parts = core::mem::take(&mut self.parts);
         let [.., last] = parts.as_slice() else {
             return Ok(());
         };
@@ -274,7 +277,7 @@ impl Publisher {
             return Ok(None);
         }
         #[cfg(test)]
-        if std::mem::take(&mut self.refuse) {
+        if core::mem::take(&mut self.refuse) {
             return Err("seeded: the change is refused".into());
         }
         self.publish(roots, change, false).map(Some)
@@ -380,7 +383,7 @@ fn compare<'a>(held: &Tables, tables: &'a Tables) -> Change<'a> {
             .is_none_or(|n| n.0.node.generation != i.node.generation)
     };
     let gone: Vec<&Item> = held.items.iter().filter(gone).collect();
-    let wiped: std::collections::BTreeSet<u32> = gone.iter().map(|i| i.node.node).collect();
+    let wiped: alloc::collections::BTreeSet<u32> = gone.iter().map(|i| i.node.node).collect();
     let mut removals: Vec<Removal> = gone
         .iter()
         .map(|i| Removal::new(i.node.key(), Table::Node as u32))
@@ -407,12 +410,12 @@ fn compare<'a>(held: &Tables, tables: &'a Tables) -> Change<'a> {
 }
 
 /// Each node's record and parent, by id.
-fn placed(t: &Tables) -> std::collections::BTreeMap<u32, (&Item, Option<u32>)> {
+fn placed(t: &Tables) -> alloc::collections::BTreeMap<u32, (&Item, Option<u32>)> {
     let parents = t
         .items
         .iter()
         .flat_map(|i| i.children.iter().map(|&c| (c, i.node.node)));
-    let parents: std::collections::BTreeMap<u32, u32> = parents.collect();
+    let parents: alloc::collections::BTreeMap<u32, u32> = parents.collect();
     t.items
         .iter()
         .map(|i| (i.node.node, (i, parents.get(&i.node.node).copied())))
@@ -422,7 +425,7 @@ fn placed(t: &Tables) -> std::collections::BTreeMap<u32, (&Item, Option<u32>)> {
 struct Diff<'a> {
     old: &'a Sides,
     new: &'a Sides,
-    wiped: &'a std::collections::BTreeSet<u32>,
+    wiped: &'a alloc::collections::BTreeSet<u32>,
     rows: Sides,
     removals: Vec<Removal>,
 }

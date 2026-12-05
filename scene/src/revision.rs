@@ -22,10 +22,10 @@ pub(crate) fn spelled(all: &str, name: &str) -> Option<u32> {
 }
 
 /// A set of node ids.
-type Ids = std::collections::BTreeSet<u32>;
+type Ids = alloc::collections::BTreeSet<u32>;
 
 /// A table keyed by node or visit, beside the node table. Generated for each from the table.
-pub trait Side: Copy + PartialEq + std::fmt::Debug + Default {
+pub trait Side: Copy + PartialEq + core::fmt::Debug + Default {
     const TABLE: Table;
     /// Keyed by node: removing the node removes its row.
     const BY_NODE: bool;
@@ -83,6 +83,7 @@ fn len32(n: usize) -> Refused<u32> {
     u32::try_from(n).map_err(|_| "a revision table exceeds u32; split the screen".into())
 }
 
+#[cfg(not(exact_core_no_std))]
 fn entry_order(n: usize) -> Refused<u32> {
     let order = len32(n)?;
     if order >= Entry::BACK_GUARDED {
@@ -103,6 +104,7 @@ fn dimensions_entry_order_leaves_room_for_the_back_guard() {
 struct Pack<const T: u32>(Revision);
 
 /// What hello's records need: the node, text and font tables, which nearly every app uses.
+#[cfg(not(exact_core_no_std))]
 const CORE: u32 = 1 << Table::Text as u32 | 1 << Table::Font as u32;
 
 impl<const T: u32> Sink for Pack<T> {
@@ -174,6 +176,7 @@ impl Revision {
 
     /// A whole snapshot of the settled kernel that follows revision `base` (0 for the first),
     /// in generation 1, carrying the core tables only. A [`Producer`] sends changes.
+    #[cfg(not(exact_core_no_std))]
     pub fn after(kernel: &exact_kernel::Kernel, session: u64, base: u64) -> Refused<Self> {
         if session == 0 {
             return Err("session identity is zero; supply a nonzero session identity".into());

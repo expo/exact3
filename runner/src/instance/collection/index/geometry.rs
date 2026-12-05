@@ -1,6 +1,12 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
+#[cfg(exact_core_no_std)]
+use alloc::collections::BTreeMap as HashMap;
+use alloc::rc::Rc;
+use core::ops::Range;
+#[cfg(not(exact_core_no_std))]
 use std::collections::HashMap;
-use std::ops::Range;
-use std::rc::Rc;
 
 #[cfg(test)]
 pub(crate) mod work {
@@ -50,8 +56,8 @@ pub enum IndexError {
     GenerationExhausted,
 }
 
-impl std::fmt::Display for IndexError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for IndexError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::InvalidHeight => f.write_str("row height must be finite and nonnegative"),
             Self::InvalidGeometry => f.write_str("scroll geometry must be finite and nonnegative"),
@@ -64,7 +70,7 @@ impl std::fmt::Display for IndexError {
     }
 }
 
-impl std::error::Error for IndexError {}
+impl core::error::Error for IndexError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// The layout epoch and row generation a measured size answers.
@@ -187,7 +193,10 @@ impl SizeIndex {
         if same_order(&self.order, &keys) {
             return Ok(());
         }
+        #[cfg(not(exact_core_no_std))]
         let mut positions = HashMap::with_capacity(keys.len());
+        #[cfg(exact_core_no_std)]
+        let mut positions = HashMap::new();
         for (i, key) in keys.iter().enumerate() {
             if positions.insert(key.clone(), i).is_some() {
                 return Err(IndexError::DuplicateKey(key.to_string()));
@@ -231,10 +240,10 @@ impl SizeIndex {
         let tree = SumTree::new(&rows)?;
         // The rebuilt buffers already exist. Keep the old buffers until the turn commits.
         let old = (
-            std::mem::replace(&mut self.order, Rc::from(keys)),
-            std::mem::replace(&mut self.positions, positions.into()),
-            std::mem::replace(&mut self.rows, rows.into()),
-            std::mem::replace(&mut self.tree, tree),
+            core::mem::replace(&mut self.order, Rc::from(keys)),
+            core::mem::replace(&mut self.positions, positions.into()),
+            core::mem::replace(&mut self.rows, rows.into()),
+            core::mem::replace(&mut self.tree, tree),
         );
         if let Some(journal) = &mut self.journal {
             journal.undo.push(Undo::Membership(Box::new(old)));
@@ -265,7 +274,7 @@ impl SizeIndex {
         self.note_whole();
         // Per old middle position, its new position if its key survives.
         let mut moved: Vec<Option<usize>> = vec![None; end - start];
-        let mut fresh = std::collections::BTreeSet::new();
+        let mut fresh = alloc::collections::BTreeSet::new();
         // Middle keys new to the index, which `positions` must gain.
         let mut added = Vec::new();
         let mut generation = self.next_generation;
@@ -1141,7 +1150,7 @@ impl SumTree {
         len.max(1)
             .checked_next_power_of_two()
             .and_then(|base| base.checked_mul(2))
-            .filter(|&capacity| capacity <= isize::MAX as usize / std::mem::size_of::<f64>())
+            .filter(|&capacity| capacity <= isize::MAX as usize / core::mem::size_of::<f64>())
             .ok_or(IndexError::CapacityOverflow)
     }
 

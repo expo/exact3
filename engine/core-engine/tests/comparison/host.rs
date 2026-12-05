@@ -70,9 +70,11 @@ impl<P: Platform> StyledPlatform for SizeOnly<P> {
 }
 
 /// What an engine states, under test, of where its nodes come from in the plan (LLP 1190
-/// C10): for each of `nodes` it holds, its place. No host asks this.
+/// C10): for each of `nodes` it holds, its place, and each windowed-list child the engine
+/// itself owns. No host asks this.
 trait Placed {
     fn places(&self, nodes: &[u32]) -> Vec<(u32, scene::Place)>;
+    fn owned(&self, nodes: &[u32]) -> Vec<(u32, scene::Owned)>;
     /// The router it holds, where it states one.
     fn visits(&self) -> Option<scrolled::Visits> {
         None
@@ -95,6 +97,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
         };
         nodes.iter().filter_map(place).collect()
     }
+
+    fn owned(&self, nodes: &[u32]) -> Vec<(u32, scene::Owned)> {
+        self.windowed_children(nodes)
+            .into_iter()
+            .map(|(node, list, kind)| {
+                let owned = match kind {
+                    Ok(row) => scene::Owned::Holder(list, scene::normalize_row(&row)),
+                    Err(gap) => scene::Owned::Gap(list, gap),
+                };
+                (node, owned)
+            })
+            .collect()
+    }
 }
 
 impl<S: exact_engine_interim::Answering> Placed for Interim<S> {
@@ -109,6 +124,20 @@ impl<S: exact_engine_interim::Answering> Placed for Interim<S> {
         };
         stated.filter(|s| asked.contains(&s.0)).map(place).collect()
     }
+    fn owned(&self, nodes: &[u32]) -> Vec<(u32, scene::Owned)> {
+        let asked: std::collections::BTreeSet<u32> = nodes.iter().copied().collect();
+        self.selected_windowed_children()
+            .into_iter()
+            .filter(|(node, _, _)| asked.contains(node))
+            .map(|(node, list, kind)| {
+                let owned = match kind {
+                    Ok((key, repeat)) => scene::Owned::Holder(list, scene::row(&key, repeat)),
+                    Err(gap) => scene::Owned::Gap(list, gap),
+                };
+                (node, owned)
+            })
+            .collect()
+    }
     fn visits(&self) -> Option<scrolled::Visits> {
         scrolled::Visits::of(self.scroll_router_value()?)
     }
@@ -117,6 +146,9 @@ impl<S: exact_engine_interim::Answering> Placed for Interim<S> {
 impl<S: exact_engine_interim::Answering> Placed for exact_engine_interim::Calling<S> {
     fn places(&self, nodes: &[u32]) -> Vec<(u32, scene::Place)> {
         Placed::places(&**self, nodes)
+    }
+    fn owned(&self, nodes: &[u32]) -> Vec<(u32, scene::Owned)> {
+        Placed::owned(&**self, nodes)
     }
     fn visits(&self) -> Option<scrolled::Visits> {
         Placed::visits(&**self)
@@ -127,6 +159,8 @@ struct Host<E: Engine> {
     engine: E,
     /// What the engine states of its nodes' places (`Placed`).
     placed: fn(&E, &[u32]) -> Vec<(u32, scene::Place)>,
+    /// What the engine itself owns as windowed-list row holders and gaps (`Placed`).
+    owned: fn(&E, &[u32]) -> Vec<(u32, scene::Owned)>,
     /// What the engine states of its router (`Placed`), and the plan's declared tabs.
     visits: fn(&E) -> Option<scrolled::Visits>,
     tabs: std::collections::BTreeSet<String>,
@@ -134,7 +168,7 @@ struct Host<E: Engine> {
     /// of the engine at every revision taken.
     asked: std::collections::BTreeSet<u32>,
     /// The engine's answer at each revision this host took and has not applied.
-    answers: BTreeMap<scene::At, Vec<(u32, scene::Place)>>,
+    answers: BTreeMap<scene::At, scene::Answer>,
     /// The engine's reader held alone at every answer this host's scene, or a copy of
     /// it, came to hold (`scene::Alone`).
     alone: scene::Alone,
@@ -167,6 +201,7 @@ impl<E: Engine + Deadlines + Placed> Host<E> {
         Self {
             engine,
             placed: E::places,
+            owned: E::owned,
             visits: E::visits,
             tabs: (plan.routes.iter().filter(|r| r.tab))
                 .map(|r| plan.str(r.name).to_owned())
@@ -221,7 +256,11 @@ impl<E: Engine + Deadlines> Host<E> {
     /// comes from in the plan: its answer at the revision `at`.
     fn place(&mut self, at: scene::At) {
         let asked: Vec<u32> = self.asked.iter().copied().collect();
-        self.answers.insert(at, (self.placed)(&self.engine, &asked));
+        let answer = scene::Answer {
+            places: (self.placed)(&self.engine, &asked),
+            owned: (self.owned)(&self.engine, &asked),
+        };
+        self.answers.insert(at, answer);
     }
 
     /// Hold the engine's reader, alone, to the answer this host's scene now holds.
@@ -632,7 +671,7 @@ fn observe<E: Engine + Deadlines>(host: &mut Host<E>, published: bool) -> classi
             test_id: name.clone(),
         }) {
             Ok(Answered::Node(Some(node))) => {
-                finds.insert(name.clone(), host.identities.get(node));
+                finds.insert(name.clone(), host.identities.found(&host.scene, node));
             }
             other => {
                 misses.insert(name.clone(), format!("{other:?}"));

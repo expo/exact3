@@ -1,14 +1,12 @@
-//! The laws of correspondence (LLP 1190 C10). Two the verdict once passed by run with the
-//! suite, each with the seed that shows it: an authored node both engines omit from their
-//! places under an eager list, and one live node an engine states at two places.
+//! The laws of correspondence (LLP 1190 C10). All four run with the suite, each with
+//! the seed that shows it:
 //!
-//! Two more are known limits, which the verdict and the readers' own tests do not refuse:
-//! two nodes `Find` resolves before their host is shown either, which read as one, and a
-//! reader that exchanges the places of a windowed list, a row's holder and the row's
-//! view, which its own test takes at its word. Each `known_limit_` test holds today's
-//! outcome of one, so that a repair turns it over, and each ignored test beside it is the
-//! law the repair must meet. `1190/turn-equivalence` is not `holds` while either stands:
-//! the two ignored laws are the row's command, and fail.
+//! - an authored node both engines omit from their places under an eager list;
+//! - one live node an engine states at two places;
+//! - two nodes `Find` resolves before their host is shown either, each keeping a distinct
+//!   unseen name bound to the node later published under its id;
+//! - a reader that shifts a windowed list, its row holder and its row view, refused on
+//!   each engine by itself because ownership comes from the engine and not the reader.
 use super::*;
 
 /// An eager list (`virtualized=false`) with an authored view that holds nothing as its
@@ -278,37 +276,12 @@ fn found_as_one(exchanged: bool) -> (Vec<Read>, Vec<Read>) {
     (sound, seeded)
 }
 
-/// A KNOWN LIMIT, kept so that the law below stays the failure it records and its repair
-/// has a test to turn over. Each assertion is today's outcome. A host reads the node
-/// `Find` resolves by the name of the handle its scene holds for the id, and an id no
-/// scene has shown by no name. So two distinct nodes an engine resolves before its host
-/// is shown either read as one: a core that answers both lookups with one unseen node,
-/// and one that answers each with the other's, agree on every turn of the schedule, with
-/// every count as it was.
-#[test]
-fn known_limit_two_nodes_found_before_their_publication_read_as_one() {
-    for exchanged in [false, true] {
-        let (sound, seeded) = found_as_one(exchanged);
-        assert_eq!(
-            seeded, sound,
-            "a turn or a count moved (exchanged: {exchanged}): the limit is repaired"
-        );
-        println!(
-            "known limit\ttwo nodes found before their publication, answered {}, agree in {} of {} turns, each count as it was",
-            if exchanged { "crosswise" } else { "as one node" },
-            seeded.len(),
-            sound.len()
-        );
-    }
-}
-
 /// The law (LLP 1190 C10, clause 1: the whole answer to each authored string asked as a
 /// test identifier): two nodes an engine resolves before its host is shown either keep
 /// distinct names, each bound to the node later published under its id. A core that
 /// answers both lookups with one unseen node differs in the held turn, by the lookup;
 /// one that answers each with the other's node differs by the node a name is bound to.
 #[test]
-#[ignore = "awaited: a node `Find` resolves before its host is shown it is read by no name, so two such nodes read as one and neither is held to its later publication"]
 fn nodes_found_before_their_publication_keep_distinct_names() {
     for exchanged in [false, true] {
         let (_, seeded) = found_as_one(exchanged);
@@ -322,6 +295,10 @@ fn nodes_found_before_their_publication_keep_distinct_names() {
         assert!(
             exchanged || (step.contains("Open(\"/detail\")") && detail.contains("Find")),
             "the held turn, by the lookup: {step}: {detail}"
+        );
+        assert!(
+            !exchanged || detail.contains("named unseen"),
+            "bound to the published node: {step}: {detail}"
         );
     }
 }
@@ -357,62 +334,12 @@ fn shifted_alone(engine: usize) -> (scene::Alone, scene::Alone) {
     (sound, seeded)
 }
 
-/// A KNOWN LIMIT, kept so that the law below stays the failure it records and its repair
-/// has a test to turn over. Each assertion is today's outcome. A reader's own test learns
-/// which node is a windowed list from the place that reader states for it, and which
-/// child is a row's holder from the rows that reader states for the child's children. So
-/// a reader that states the list at the view's place, the holder at the list's and the
-/// view at none passes its own test on each engine, every count as it was: the holder is
-/// read as the list, the view as its row's holder, and the list as an authored node. Two
-/// readers that do so pass the paired verdict, every count as it was.
-#[test]
-fn known_limit_a_reader_that_shifts_a_list_its_holder_and_a_view_passes_alone() {
-    for engine in 0..2 {
-        let (sound, seeded) = shifted_alone(engine);
-        assert!(
-            seeded.broken.is_empty(),
-            "the reader is refused on engine {engine}: the limit is repaired: {:?}",
-            seeded.broken
-        );
-        let counts = |read: &scene::Alone| [read.answers, read.placed, read.holders, read.gaps];
-        assert_eq!(counts(&seeded), counts(&sound), "a count moved");
-        println!(
-            "known limit\ta reader that shifts a list, its holder and a view passes alone on engine {engine}\t{:?}",
-            counts(&seeded)
-        );
-    }
-    let (subject, shifted) = one_row();
-    let read = |turn: turns::Judged| (turn.class, turn.placed);
-    let as_it_is = turns::run(&subject.plan, "schedule", &[], &|core| core, &|interim| {
-        interim
-    });
-    let sound: Vec<_> = as_it_is.judged.into_iter().map(read).collect();
-    let fired = Rc::new(Cell::new(0));
-    let core = |core| Seeded::new(core, shifted, fired.clone());
-    let beside = |interim| Seeded::new(interim, shifted, fired.clone());
-    let both = turns::run(&subject.plan, "schedule", &[], &core, &beside);
-    let seeded: Vec<_> = both.judged.into_iter().map(read).collect();
-    assert!(fired.get() >= 2, "each reader shifted the three");
-    let differing = |turn: &(Class, [usize; 4])| matches!(turn.0, Class::Differs(_));
-    assert!(!sound.iter().any(differing), "without a seed");
-    assert_eq!(
-        seeded, sound,
-        "the paired verdict moved: the limit is repaired"
-    );
-    println!(
-        "known limit\ttwo readers that shift a list, its holder and a view agree in {} of {} turns\t{:?}",
-        seeded.len(),
-        sound.len(),
-        seeded[0].1
-    );
-}
-
 /// The law (LLP 1190 C10): which node is a windowed list's row holder or gap is decided
 /// from what the engine itself holds of who owns the node, and not from the places its
 /// reader states. A reader that states the list at the view's place, the holder at the
-/// list's and the view at none is refused on each engine by itself.
+/// list's and the view at none is refused on each engine by itself, and two such readers
+/// are refused by the paired verdict as well.
 #[test]
-#[ignore = "awaited: a reader's own test learns the windowed list and its row holders from the places that reader states, so a reader that shifts a list, its holder and a view passes it"]
 fn a_reader_that_shifts_a_list_its_holder_and_a_view_is_refused_alone() {
     for engine in 0..2 {
         let (_, seeded) = shifted_alone(engine);
@@ -421,4 +348,16 @@ fn a_reader_that_shifts_a_list_its_holder_and_a_view_is_refused_alone() {
             "a reader that shifts a list, its holder and a view passes alone on engine {engine}: {seeded:?}"
         );
     }
+    let (subject, shifted) = one_row();
+    let fired = Rc::new(Cell::new(0));
+    let core = |core| Seeded::new(core, shifted, fired.clone());
+    let beside = |interim| Seeded::new(interim, shifted, fired.clone());
+    let both = turns::run(&subject.plan, "schedule", &[], &core, &beside);
+    assert!(fired.get() >= 2, "each reader shifted the three");
+    assert!(
+        both.judged
+            .iter()
+            .any(|turn| matches!(turn.class, Class::Differs(_))),
+        "two readers that shift a list, its holder and a view passed the paired verdict"
+    );
 }

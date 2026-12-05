@@ -1,9 +1,14 @@
 //! Engine selected by a product whose plan the incremental core admits whole (LLP 1190
 //! C8): the core, with the links the tool generated for that plan, in place of the current
 //! engine. The tool states the choice when it builds the product's archive.
+#[cfg(exact_core_no_std)]
+use alloc::{
+    boxed::Box,
+    string::{String, ToString},
+};
 use exact_core_engine::HostInputs;
+use exact_core_plan::StyleColumn as Column;
 use exact_engine_api::{Metrics, Platform, Viewport};
-use exact_kernel::style::metrics::Column;
 use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
 
 /// The links the tool generated for this product's plan.
@@ -27,7 +32,11 @@ pub(super) const COLUMN: Column = Column::Web;
 struct Plain(Box<dyn Platform>);
 impl StyledPlatform for Plain {
     fn measure(&self, request: &Measurement<'_>) -> Metrics {
-        let text: String = request.runs.iter().map(|run| run.text.as_ref()).collect();
+        let text: String = request
+            .runs
+            .iter()
+            .map(|run| AsRef::<str>::as_ref(&run.text))
+            .collect();
         let width = match request.width {
             AxisOffer::Definite(width) => width,
             AxisOffer::MinContent => 0.,

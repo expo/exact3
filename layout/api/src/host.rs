@@ -1,4 +1,7 @@
 //! A host-sized containing block, separate from its subtree's authored parent.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
 type U = LayoutUnit;
 
@@ -102,7 +105,7 @@ impl HostBlock {
             rect.x + rect.width + end_margin[0],
             rect.y + rect.height + end_margin[1],
         ];
-        std::array::from_fn(|a| match self.axes[a] {
+        core::array::from_fn(|a| match self.axes[a] {
             HostAxis::Definite => self.extent[a],
             HostAxis::Maximum => end[a].max(U::ZERO).min(self.extent[a]),
             HostAxis::Fit => end[a].max(U::ZERO),
@@ -113,7 +116,7 @@ impl HostBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use core::cell::Cell;
 
     struct Source<'a>(&'a Cell<usize>, Result<LeafMetrics, LeafFailure>);
     impl MeasureLeaf for Source<'_> {
@@ -132,7 +135,7 @@ mod tests {
                 let start = std::time::Instant::now();
                 for _ in 0..n {
                     if seed {
-                        std::hint::black_box(HostBlock::measure(&good, axes).unwrap());
+                        core::hint::black_box(HostBlock::measure(&good, axes).unwrap());
                     }
                     let block = HostBlock::measure(&good, axes).unwrap();
                     assert_eq!(

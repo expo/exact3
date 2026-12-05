@@ -296,6 +296,10 @@ impl<E: Engine + Placed> Placed for Seeded<E> {
         self.fired.set(self.fired.get() + usize::from(acted));
         stated
     }
+
+    fn owned(&self, nodes: &[u32]) -> Vec<(u32, scene::Owned)> {
+        self.engine.owned(nodes)
+    }
 }
 
 impl<E: Engine> Engine for Seeded<E> {

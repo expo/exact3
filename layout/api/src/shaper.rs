@@ -1,6 +1,9 @@
 //! Host shaping boundary. All ranges and cluster offsets address paragraph UTF-8 bytes.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::{Epoch, FontStyle, NodeKey};
-use std::ops::Range;
+use core::ops::Range;
 crate::types::id_types! {
     FeatureSetId: u32, Script: u32, Lang: u32, BidiLevel: u8,
 }
@@ -51,7 +54,7 @@ pub struct FontMetrics {
 }
 /// Shared UTF-8 text and its lookup hash, accumulated as the paragraph is written.
 #[derive(Clone)]
-pub struct ShapeParagraph(std::rc::Rc<ParagraphBytes>);
+pub struct ShapeParagraph(alloc::rc::Rc<ParagraphBytes>);
 #[derive(Clone)]
 struct ParagraphBytes {
     text: String,
@@ -59,19 +62,19 @@ struct ParagraphBytes {
 }
 impl ShapeParagraph {
     pub fn with_capacity(capacity: usize) -> Self {
-        Self(std::rc::Rc::new(ParagraphBytes {
+        Self(alloc::rc::Rc::new(ParagraphBytes {
             text: String::with_capacity(capacity),
             hash: 0,
         }))
     }
     pub fn push(&mut self, ch: char) {
-        let bytes = std::rc::Rc::make_mut(&mut self.0);
+        let bytes = alloc::rc::Rc::make_mut(&mut self.0);
         bytes.text.push(ch);
         bytes.hash = bytes.hash.wrapping_mul(0x100000001b3) ^ u64::from(ch);
     }
     /// Whether the two are one allocation: equal without a comparison.
     pub fn ptr_eq(&self, other: &Self) -> bool {
-        std::rc::Rc::ptr_eq(&self.0, &other.0)
+        alloc::rc::Rc::ptr_eq(&self.0, &other.0)
     }
     /// The lookup hash, which equal texts share.
     pub fn hash(&self) -> u64 {
@@ -100,11 +103,11 @@ impl From<String> for ShapeParagraph {
         let hash = text
             .chars()
             .fold(0u64, |h, ch| h.wrapping_mul(0x100000001b3) ^ u64::from(ch));
-        Self(std::rc::Rc::new(ParagraphBytes { text, hash }))
+        Self(alloc::rc::Rc::new(ParagraphBytes { text, hash }))
     }
 }
-impl std::fmt::Debug for ShapeParagraph {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for ShapeParagraph {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.as_str().fmt(f)
     }
 }
@@ -113,7 +116,7 @@ impl AsRef<str> for ShapeParagraph {
         self.as_str()
     }
 }
-impl std::ops::Deref for ShapeParagraph {
+impl core::ops::Deref for ShapeParagraph {
     type Target = str;
     fn deref(&self) -> &str {
         self.as_str()
@@ -121,7 +124,7 @@ impl std::ops::Deref for ShapeParagraph {
 }
 impl PartialEq for ShapeParagraph {
     fn eq(&self, other: &Self) -> bool {
-        std::rc::Rc::ptr_eq(&self.0, &other.0)
+        alloc::rc::Rc::ptr_eq(&self.0, &other.0)
             || self.0.hash == other.0.hash && self.as_str() == other.as_str()
     }
 }
@@ -131,8 +134,8 @@ impl PartialEq<&str> for ShapeParagraph {
     }
 }
 impl Eq for ShapeParagraph {}
-impl std::hash::Hash for ShapeParagraph {
-    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+impl core::hash::Hash for ShapeParagraph {
+    fn hash<H: core::hash::Hasher>(&self, h: &mut H) {
         h.write_u64(self.0.hash)
     }
 }
@@ -193,7 +196,7 @@ pub struct ShapeInput {
     pub metric_revision: u64,
 }
 impl Ord for ShapeInput {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
         let key = |r: &ShapeInput| {
             (
                 r.target.start,
@@ -210,15 +213,15 @@ impl Ord for ShapeInput {
         };
         key(self).cmp(&key(other)).then_with(|| {
             let (a, b) = (&self.paragraph.0, &other.paragraph.0);
-            if std::rc::Rc::ptr_eq(a, b) {
-                return std::cmp::Ordering::Equal;
+            if alloc::rc::Rc::ptr_eq(a, b) {
+                return core::cmp::Ordering::Equal;
             }
             a.hash.cmp(&b.hash).then_with(|| a.text.cmp(&b.text))
         })
     }
 }
 impl PartialOrd for ShapeInput {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
@@ -287,7 +290,7 @@ pub struct ShapeBatch {
 pub trait CollectShapes {
     fn reserve(&mut self, runs: usize);
     fn collect(&mut self, request: &ShapeRequest<'_>);
-    fn poll_batch(&mut self) -> std::task::Poll<()>;
+    fn poll_batch(&mut self) -> core::task::Poll<()>;
 }
 pub trait Shaper {
     fn collector(&mut self) -> Option<&mut dyn CollectShapes> {
@@ -295,14 +298,14 @@ pub trait Shaper {
     }
     fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun;
     /// A paragraph retaining its preparation can wait for the requested run.
-    fn poll_shape(&mut self, req: &ShapeRequest<'_>) -> std::task::Poll<ShapedRun> {
-        std::task::Poll::Ready(self.shape(req))
+    fn poll_shape(&mut self, req: &ShapeRequest<'_>) -> core::task::Poll<ShapedRun> {
+        core::task::Poll::Ready(self.shape(req))
     }
     /// A paragraph shows its text before it asks for a run of it. A shaper that holds
     /// runs of an equal text under another allocation answers with that one, which the
     /// paragraph then asks by; it may compare the two a part a poll.
-    fn poll_text(&mut self, _text: &ShapeParagraph) -> std::task::Poll<Option<ShapeParagraph>> {
-        std::task::Poll::Ready(None)
+    fn poll_text(&mut self, _text: &ShapeParagraph) -> core::task::Poll<Option<ShapeParagraph>> {
+        core::task::Poll::Ready(None)
     }
     fn metrics(&mut self, font: FontId) -> FontMetrics;
     fn fallback(

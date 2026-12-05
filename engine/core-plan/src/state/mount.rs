@@ -1,5 +1,8 @@
 //! A stateful mount builds the graph and installs its first settled transaction.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 
 #[inline(never)]
 pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
@@ -305,8 +308,8 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
             let id = order[index];
             let bindings = &mut fields[index];
             let node = p.node(id);
-            let control = (node.node_type == exact_kernel::NodeType::Control as u8)
-                .then(|| crate::sites::literal_prop(p, &node, exact_kernel::PropId::Type))
+            let control = (node.node_type == crate::vocab::NodeType::Control as u8)
+                .then(|| crate::sites::literal_prop(p, &node, crate::vocab::PropId::Type))
                 .flatten();
             mounted.mount(p, site, id, control)?;
             for (field, value, body, reads, forms, binding) in bindings.drain(..) {

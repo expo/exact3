@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
 
 pub type State = BTreeMap<u16, i64>;
 pub type OwnerId = u64;

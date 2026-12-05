@@ -127,6 +127,43 @@ impl Tree {
     pub fn rows_all<F: FnMut(ViewId, NodesId, &[(Value, u32)])>(&self, mut each: F) {
         rows_in(&self.children, &mut Vec::new(), &mut each);
     }
+
+    /// Each row holder and spacer owned by a windowed collection in the tree, as the tree
+    /// itself holds them (`Collection::windowed_children`). Generic in its reader, so only
+    /// a caller's build holds it.
+    pub fn windowed_children_all<F: FnMut(ViewId, ViewId, Result<(&Value, u32), usize>)>(
+        &self,
+        mut each: F,
+    ) {
+        windowed_in(&self.children, &mut each);
+    }
+}
+
+fn windowed_in<F: FnMut(ViewId, ViewId, Result<(&Value, u32), usize>)>(
+    list: &[Child],
+    each: &mut F,
+) {
+    for c in list {
+        match c {
+            Child::Node(n) => {
+                windowed_in(&n.children, each);
+                if let Some(c) = n.collection() {
+                    c.windowed_children(each);
+                    for (_, row) in c.mounted_rows() {
+                        windowed_in(&row.roots, each);
+                    }
+                }
+            }
+            Child::Region(r) => match &r.active {
+                Active::Arm { roots, .. } => windowed_in(roots, each),
+                Active::Rows { rows, .. } => {
+                    for row in rows {
+                        windowed_in(&row.roots, each);
+                    }
+                }
+            },
+        }
+    }
 }
 
 fn rows_in<F: FnMut(ViewId, NodesId, &[(Value, u32)])>(

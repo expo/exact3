@@ -2,6 +2,9 @@
 //! discarded overflow rectangle does uncounted duplicate work unless the
 //! fold is counted. The scroll work law refuses it at two sizes.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 /// After each step, folds every newly placed child a second time into the
 /// rectangle a scroll container discards.
@@ -21,7 +24,7 @@ impl SolverFrame for Duplicate {
         }
         self.folded = self.folded.max(self.frame.children.len());
         budget.layout_work.scroll_rectangles +=
-            std::mem::take(&mut self.frame.unused_overflow_folds);
+            core::mem::take(&mut self.frame.unused_overflow_folds);
         step
     }
 }

@@ -24,13 +24,14 @@ pub enum Bound {
 }
 
 /// The counters in the order the laws name them.
-pub const NAMES: [&str; 14] = [
+pub const NAMES: [&str; 15] = [
     "rows_rendered",
     "rows_reconciled",
     "bindings_run",
     "keys_compared",
     "rows_visited",
     "sites_projected",
+    "pending_projected",
     "entries_compared",
     "commit_reclaims",
     "acknowledgement_visits",
@@ -48,6 +49,7 @@ fn field(c: &TableCounters, name: &str) -> u64 {
         "keys_compared" => c.keys_compared,
         "rows_visited" => c.rows_visited,
         "sites_projected" => c.sites_projected,
+        "pending_projected" => c.pending_projected,
         "entries_compared" => c.entries_compared,
         "commit_reclaims" => c.commit_reclaims,
         "acknowledgement_visits" => c.acknowledgement_visits,
@@ -67,6 +69,7 @@ fn minus(a: TableCounters, b: TableCounters) -> TableCounters {
         keys_compared: a.keys_compared - b.keys_compared,
         rows_visited: a.rows_visited - b.rows_visited,
         sites_projected: a.sites_projected - b.sites_projected,
+        pending_projected: a.pending_projected - b.pending_projected,
         entries_compared: a.entries_compared - b.entries_compared,
         commit_reclaims: a.commit_reclaims - b.commit_reclaims,
         acknowledgement_visits: a.acknowledgement_visits - b.acknowledgement_visits,
@@ -88,6 +91,7 @@ pub fn laws(op: &str) -> Vec<(&'static str, Bound)> {
             ("rows_reconciled", AtMost(reconciled)),
             ("bindings_run", Flat),
             ("sites_projected", AtMost(projected)),
+            ("pending_projected", AtMost(0)),
             ("entries_compared", Flat),
             ("acknowledgement_visits", Flat),
             ("bytes_copied", Flat),
@@ -157,23 +161,17 @@ pub fn laws(op: &str) -> Vec<(&'static str, Bound)> {
             v.push(("rows_visited", AtMost(0)));
             v
         }
-        // A row is added, removed or moved: the region touches that row alone, and the
-        // revision is built from the nodes it changes: the row, its parent's child list and
-        // the rows whose place or frame the edit moves. A routed plan whose rows carry a
-        // navigation key obeys the same laws. Each is held to the kept occurrences its own
-        // fixture reads (`structural`).
-        "insert-head" => structural(1, 1, 0, 2, 2),
-        "insert-middle" => structural(1, 1, 0, 5, 2),
-        "insert-tail" => structural(1, 1, 0, 8, 0),
-        "remove-head" => structural(0, 1, 0, 2, 1),
-        "remove-middle" => structural(0, 1, 0, 5, 1),
-        "remove-tail" => structural(0, 1, 0, 6, -3),
+        // A row is added, removed or moved: the decoder aligns surviving runs and the
+        // region touches only the affected row(s), with zero visits to unchanged survivors.
+        "insert-head" | "insert-middle" | "insert-tail" => structural(1, 1, 0, 0, 4),
+        "remove-head" | "remove-middle" | "remove-tail" => structural(0, 1, 0, 1, 2),
         // The moved row is taken out of the run and placed again: two order edits. The
         // parent keeps its length, so the turn composes its splices again to learn whether
         // its order changed: two edits and the moved row compared.
-        "move-head-to-tail" => structural(0, 2, 3, 2, 2),
-        // The same reply into a windowed list, at a row in view: the row at the named position
-        // is the one read. Placing a mounted row compares its wrapper's key with the row's own.
+        "move-head-to-tail" => structural(0, 2, 3, 1, 1),
+        // The same reply into a windowed list: the row at the named position is the one
+        // read. Placing a mounted row compares its wrapper's key with the row's own; a
+        // changed row outside the window renders nothing.
         "window-reply-one-head" | "window-reply-one-middle" | "window-reply-one-tail" => {
             let mut v = selective(1, 1, 2);
             v.push(("keys_compared", AtMost(7)));
@@ -228,35 +226,23 @@ pub fn laws(op: &str) -> Vec<(&'static str, Bound)> {
     }
 }
 
-/// The laws of an order edit, with the kept occurrences its fixture reads: `per_two` for
-/// every two rows and `fixed`.
+/// The laws of an order edit: run-based reply matching visits only the affected row(s)
+/// (`visited`) and compares keys only for the inserted/affected row (`keys`).
 fn structural(
     rendered: u64,
     reconciled: u64,
     recomposed: u64,
-    per_two: u64,
-    fixed: i64,
+    visited: u64,
+    keys: u64,
 ) -> Vec<(&'static str, Bound)> {
     use Bound::*;
     vec![
         ("rows_rendered", AtMost(rendered)),
         ("rows_reconciled", AtMost(reconciled)),
         ("orders_recomposed", AtMost(recomposed)),
-        // Owed: a reply that changes the order is read at the decoder's positions up to the
-        // first whose key is not the kept one, and then matched whole. It compares the item of
-        // every survivor, and reads each occurrence its key loop finds standing before the
-        // edit, once more to number the keys from the first that differs, and once more to
-        // copy it, where C9 allows no read of an unchanged one (`cost.reply-matching` is
-        // awaited for it). Held at what each fixture reads, so that none grows into another's.
-        ("rows_visited", PerTwo { per_two, fixed }),
+        ("rows_visited", AtMost(visited)),
         ("bindings_run", Flat),
-        (
-            "keys_compared",
-            PerRow {
-                per_row: 2,
-                fixed: 16,
-            },
-        ),
+        ("keys_compared", AtMost(keys)),
         // Each rebuilt node compares its record and its 13 side tables; a created one is
         // published without comparison; the entries are compared once each.
         ("sites_projected", Changed { per: 1, fixed: 2 }),
@@ -449,6 +435,7 @@ fn the_laws_refuse_each_seeded_excess() {
         keys_compared: 2,
         rows_visited: 0,
         sites_projected: 1,
+        pending_projected: 0,
         entries_compared: 9,
         commit_reclaims: 0,
         acknowledgement_visits: 9,
@@ -500,6 +487,13 @@ fn the_laws_refuse_each_seeded_excess() {
             "sites_projected",
             TableCounters {
                 sites_projected: 10_000,
+                ..small
+            },
+        ),
+        (
+            "pending_projected",
+            TableCounters {
+                pending_projected: 10_000,
                 ..small
             },
         ),
@@ -582,24 +576,24 @@ fn the_laws_refuse_each_seeded_excess() {
             "{refused:?}"
         );
     }
-    // A reply that changes every row reads each kept occurrence once, and one that changes
-    // the order what its own fixture reads. One more is refused of each, and so is each
-    // shape that comes to read what a longer one does: a head edit every key loop's read of
-    // a survivor, a middle one the whole loop, a removal what an insert copies.
-    for (op, kept, seeds) in [
-        ("reply-all", 10_000, [10_001, 20_000]),
-        ("insert-head", 10_002, [10_003, 20_002]),
-        ("remove-head", 10_001, [10_002, 20_000]),
-        ("move-head-to-tail", 10_002, [10_003, 20_000]),
-        ("insert-middle", 25_002, [25_003, 40_000]),
-        ("remove-middle", 25_001, [25_002, 29_997]),
-        ("insert-tail", 40_000, [40_001, 50_000]),
-        ("remove-tail", 29_997, [29_998, 40_000]),
-        ("keyed-insert-middle", 25_002, [25_003, 40_000]),
+    // A reply that changes every row reads each kept occurrence once; order-changing
+    // replies visit only the affected row(s) (0 for inserts, 1 for removals and moves),
+    // and any extra visit is refused.
+    for (op, kept, seeds, keys) in [
+        ("reply-all", 10_000, [10_001, 20_000], 2),
+        ("insert-head", 0, [1, 10_002], 3),
+        ("remove-head", 1, [2, 10_001], 1),
+        ("move-head-to-tail", 1, [2, 10_002], 0),
+        ("insert-middle", 0, [1, 25_002], 3),
+        ("remove-middle", 1, [2, 25_001], 1),
+        ("insert-tail", 0, [1, 40_000], 3),
+        ("remove-tail", 1, [2, 29_997], 1),
+        ("keyed-insert-middle", 0, [1, 25_002], 3),
     ] {
         let read = |rows_visited| {
             let small = TableCounters {
                 rows_rendered: 0,
+                keys_compared: keys,
                 bytes_copied: 0,
                 ..small
             };
@@ -721,6 +715,7 @@ fn the_laws_refuse_each_seeded_excess() {
     // A move whose turn composes its parent's splices a second time over.
     let moved = TableCounters {
         rows_rendered: 0,
+        keys_compared: 0,
         orders_recomposed: 3,
         ..insert
     };

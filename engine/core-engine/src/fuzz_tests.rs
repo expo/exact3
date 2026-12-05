@@ -361,6 +361,7 @@ fn minus(a: TableCounters, b: TableCounters) -> TableCounters {
         keys_compared: a.keys_compared - b.keys_compared,
         rows_visited: a.rows_visited - b.rows_visited,
         sites_projected: a.sites_projected - b.sites_projected,
+        pending_projected: a.pending_projected - b.pending_projected,
         entries_compared: a.entries_compared - b.entries_compared,
         commit_reclaims: a.commit_reclaims - b.commit_reclaims,
         acknowledgement_visits: a.acknowledgement_visits - b.acknowledgement_visits,

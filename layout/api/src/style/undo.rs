@@ -1,5 +1,8 @@
 //! A node's fields and a removed node, captured for a turn's undo records.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 impl SimpleTree {
     /// O(1) snapshot of one node's own mutable fields for transactional rollback.
@@ -31,7 +34,7 @@ impl SimpleTree {
         let child_vert =
             node.unsupported_boxes - unsupported_box(&node.style, &node.text, &node.text_style);
         node.style = snap.style;
-        node.anonymous = std::cell::OnceCell::new();
+        node.anonymous = core::cell::OnceCell::new();
         node.text_style = snap.text_style;
         node.text = snap.text;
         node.paragraph_limit = snap.paragraph_limit;
@@ -199,10 +202,10 @@ impl SimpleTree {
 }
 
 pub(crate) struct NodeFieldsSnapshot {
-    style: std::rc::Rc<BoxStyle>,
-    text_style: std::rc::Rc<TextStyle>,
+    style: alloc::rc::Rc<BoxStyle>,
+    text_style: alloc::rc::Rc<TextStyle>,
     text: String,
-    paragraph_limit: Option<std::num::NonZeroU32>,
+    paragraph_limit: Option<core::num::NonZeroU32>,
     epoch: Epoch,
     has_leaf: bool,
 }

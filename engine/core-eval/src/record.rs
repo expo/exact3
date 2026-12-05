@@ -1,3 +1,6 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_plan::Value;
 
 /// A value as the current engine's record writes it: records positional, an integral
@@ -7,7 +10,7 @@ pub fn untyped(value: &Value, out: &mut String) {
     use exact_num::Piece;
     match value {
         Value::Number(n) if !n.is_finite() => out.push_str("null"),
-        Value::Number(n) if *n == n.trunc() && n.abs() < 1e15 => (*n as i64).push_to(out),
+        Value::Number(n) if n.abs() < 1e15 && *n == (*n as i64) as f64 => (*n as i64).push_to(out),
         Value::Number(n) => exact_num::Shortest(*n).push_to(out),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         s @ exact_plan::str_value!() => quote(s.text(), out),

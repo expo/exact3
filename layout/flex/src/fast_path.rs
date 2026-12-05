@@ -2,6 +2,9 @@
 use crate::distribution::{factor, PhaseShares, Target};
 use crate::geometry::*;
 use crate::item::Item;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_layout::*;
 
 /// The node owning the computed declaration and its physical CSS property.

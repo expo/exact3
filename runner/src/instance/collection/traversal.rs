@@ -51,6 +51,25 @@ impl Collection {
     pub(in crate::instance) fn mounted_rows(&self) -> impl Iterator<Item = (usize, &Row)> {
         self.mounted.iter().map(|m| (m.position, &m.row))
     }
+    /// Each row holder and spacer this collection owns: `(child, list, Ok((key, dup)))`
+    /// for a mounted row's wrapper and `(spacer, list, Err(ordinal))` (1-based) for a spacer.
+    pub(in crate::instance) fn windowed_children<
+        F: FnMut(ViewId, ViewId, Result<(&Value, u32), usize>),
+    >(
+        &self,
+        each: &mut F,
+    ) {
+        for (i, &(spacer, _)) in self.spacers.iter().enumerate() {
+            each(spacer, self.view, Err(i + 1));
+        }
+        for mounted in &self.mounted {
+            each(
+                mounted.wrapper,
+                self.view,
+                Ok((&mounted.row.key, mounted.row.dup)),
+            );
+        }
+    }
     /// Row `position`, realized for reading only.
     pub(in crate::instance) fn logical_row(
         &self,

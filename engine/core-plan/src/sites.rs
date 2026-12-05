@@ -1,7 +1,10 @@
 //! Static publications in the same mount order as the session.
 use crate::catalog;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
+use crate::vocab::{NodeType, PropId};
 use exact_core::layout_seam::LayoutKind;
-use exact_kernel::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, StrId};
 
 /// A site's enclosing node: its parent, else the parent of its arm's region.
@@ -52,7 +55,7 @@ impl Site {
                 .map(|id| p.binding(id))
                 .filter(|b| {
                     b.kind == BindingKind::Style
-                        && b.id == exact_kernel::StyleId::PlaceholderColor as u16
+                        && b.id == crate::vocab::StyleId::PlaceholderColor as u16
                 })
                 .last()
                 .and_then(|b| {
@@ -104,7 +107,7 @@ pub(super) fn button(p: &Plan, n: &exact_plan::NodesRow) -> bool {
 /// Whether the node's clipping needs the clip lowering: a scroll view, or an
 /// overflow declaration on any node.
 pub fn needs_clips(p: &Plan, n: &exact_plan::NodesRow) -> bool {
-    use exact_kernel::{NodeType, StyleId};
+    use crate::vocab::{NodeType, StyleId};
     NodeType::ALL
         .iter()
         .any(|ty| *ty as u16 == u16::from(n.node_type) && ty.scrolls_by_default())
@@ -125,7 +128,7 @@ pub(super) fn axes(
 
 /// Resolve the two authored axes with the kernel rule and the scroll node's default.
 pub(super) fn clip_axes(p: &Plan, n: &exact_plan::NodesRow) -> [bool; 2] {
-    use exact_kernel::{NodeType, Overflow, StyleId};
+    use crate::vocab::{NodeType, Overflow, StyleId};
     let scroll = NodeType::from_wire(n.node_type).is_some_and(|ty| ty.scrolls_by_default());
     let mut axes = [
         Overflow::Visible,

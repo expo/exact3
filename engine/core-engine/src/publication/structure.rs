@@ -4,15 +4,18 @@
 //! walking it. The projection's items stay in preorder: each changed parent's run of
 //! changed children is one splice of the items, and the rows after it move by its length.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::scene_delta::PendingChange;
 use exact_core::scene_names::{StagedNumbers, StagedOrigins};
 use exact_scene::{Entry, Removal, Rows, Sides, Table};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// Where an item of a splice's new run comes from.
 enum Part {
     /// Held items, a moved child's whole subtree.
-    Held(std::ops::Range<usize>),
+    Held(core::ops::Range<usize>),
     /// The created item at this index.
     Fresh(usize),
 }
@@ -40,9 +43,9 @@ struct Run {
 
 /// A part of a run before its created children are projected.
 enum Slot {
-    Held(std::ops::Range<usize>),
+    Held(core::ops::Range<usize>),
     Created(SlotId),
-    Fresh(std::ops::Range<usize>),
+    Fresh(core::ops::Range<usize>),
 }
 
 /// A created node: its row and published frame, its item and its side rows.
@@ -65,7 +68,7 @@ pub(crate) struct Built {
     removed: Vec<(usize, u32, u64)>,
     entries: Rows<Entry>,
     /// Each node that becomes, stays or stops being a keyed node below an outlet.
-    keyed: std::collections::BTreeMap<u32, Option<(u64, u32)>>,
+    keyed: alloc::collections::BTreeMap<u32, Option<(u64, u32)>>,
     /// Each created or removed node with a back action.
     backs: Vec<(u32, bool)>,
     /// The held records the revision carries, each with its place.
@@ -178,7 +181,7 @@ impl Built {
             keys.push((self.place(*i), Some(j), 0));
         }
         keys.sort_unstable_by_key(|k| k.0);
-        let mut rows = std::mem::take(&mut self.rows);
+        let mut rows = core::mem::take(&mut self.rows);
         for f in &self.fresh {
             #[cfg(test)]
             if self.defects.drop_fresh_side {
@@ -196,7 +199,7 @@ impl Built {
         let mut order = Order(Vec::new());
         exact_scene::each_side(&mut order);
         let rank = |table: u32| order.0.iter().position(|&t| t == table);
-        let mut sides = std::mem::take(&mut self.removals);
+        let mut sides = core::mem::take(&mut self.removals);
         sides.sort_by_key(|r| (rank(r.table), r.key));
         let node = Table::Node as u32;
         let held: Vec<Removal> = (self.removed.iter())
@@ -250,7 +253,7 @@ impl Built {
             };
         }
         let mut fresh: Vec<Option<Fresh>> = self.fresh.into_iter().map(Some).collect();
-        let mut placed = std::collections::BTreeMap::new();
+        let mut placed = alloc::collections::BTreeMap::new();
         // A child moved within its parent can leave one splice for another: every splice
         // takes its items before any splice moves them.
         let mut taken = Vec::with_capacity(self.splices.len());
@@ -259,7 +262,7 @@ impl Built {
             for p in &s.parts {
                 match p {
                     Part::Held(r) => {
-                        run.extend(r.clone().map(|j| std::mem::take(&mut tables.items[j])))
+                        run.extend(r.clone().map(|j| core::mem::take(&mut tables.items[j])))
                     }
                     Part::Fresh(f) => {
                         let f = fresh[*f].take().expect("each created item is placed once");
@@ -291,17 +294,17 @@ impl Built {
             if shift == 0 {
                 (start, cursor) = (s.at, s.at);
             }
-            region.extend(tables.items[cursor..s.at].iter_mut().map(std::mem::take));
+            region.extend(tables.items[cursor..s.at].iter_mut().map(core::mem::take));
             shift += run.len() as isize - (s.end - s.at) as isize;
             cursor = s.end;
             region.extend(run);
             if shift == 0 {
-                regions.push((start, cursor, std::mem::take(&mut region)));
+                regions.push((start, cursor, core::mem::take(&mut region)));
             }
         }
         if shift != 0 {
             let end = tables.items.len();
-            region.extend(tables.items[cursor..].iter_mut().map(std::mem::take));
+            region.extend(tables.items[cursor..].iter_mut().map(core::mem::take));
             regions.push((start, end, region));
         }
         let mut moved = 0;
@@ -522,14 +525,14 @@ impl<const SELECT: u16> Sites<SELECT> {
             }
             runs.push(run);
         }
-        let mut spans: Vec<(usize, std::cmp::Reverse<usize>, usize)> = (runs.iter())
-            .flat_map(|r| (r.splices.iter()).map(|&(a, e, _)| (a, std::cmp::Reverse(r.depth), e)))
+        let mut spans: Vec<(usize, core::cmp::Reverse<usize>, usize)> = (runs.iter())
+            .flat_map(|r| (r.splices.iter()).map(|&(a, e, _)| (a, core::cmp::Reverse(r.depth), e)))
             .collect();
         spans.sort_unstable();
         // Of two runs at one place, the first must be an insertion at the end of a deeper
         // parent's children, whose subtree ends where the other run begins; any other pair
         // at one place, or overlapping, only a walk orders.
-        let unordered = |w: &[(usize, std::cmp::Reverse<usize>, usize)]| {
+        let unordered = |w: &[(usize, core::cmp::Reverse<usize>, usize)]| {
             w[0].2 > w[1].0 || (w[0].0 == w[1].0 && (w[0].2 != w[0].0 || w[0].1 >= w[1].1))
         };
         if spans.windows(2).any(unordered) {
@@ -570,7 +573,7 @@ impl<const SELECT: u16> Sites<SELECT> {
                 }
             }
         }
-        let mut parents = std::collections::BTreeMap::new();
+        let mut parents = alloc::collections::BTreeMap::new();
         for (_, r, part) in events {
             let run = &mut runs[r];
             let Some((si, j)) = part else {
@@ -606,7 +609,7 @@ impl<const SELECT: u16> Sites<SELECT> {
         }
         built
             .splices
-            .sort_by_key(|s| (s.at, std::cmp::Reverse(s.depth)));
+            .sort_by_key(|s| (s.at, core::cmp::Reverse(s.depth)));
         built.index_held();
         // Every held item a splice drops is a removed node, and every removed node is one.
         let replaced: usize = built.splices.iter().map(|s| s.end - s.at).sum();
@@ -636,9 +639,10 @@ impl<const SELECT: u16> Sites<SELECT> {
             .staged(&reader, change.updated, frame, fresh)
             .map_err(fault)?;
         built.origins = origins;
-        let mut rows: std::collections::BTreeMap<SlotId, (usize, TextNode)> = (changes.into_iter())
-            .map(|(i, row)| (row.id, (i, row)))
-            .collect();
+        let mut rows: alloc::collections::BTreeMap<SlotId, (usize, TextNode)> = (changes
+            .into_iter())
+        .map(|(i, row)| (row.id, (i, row)))
+        .collect();
         for (&x, _) in &parents {
             if !rows.contains_key(&x) {
                 let row = reader.get(x).ok_or("a changed parent is not mounted")?;
@@ -712,7 +716,7 @@ impl<const SELECT: u16> Sites<SELECT> {
         id: SlotId,
         n: u32,
         built: &mut Built,
-    ) -> Result<Option<std::ops::Range<usize>>, String> {
+    ) -> Result<Option<core::ops::Range<usize>>, String> {
         let reader = core.reader();
         let start = built.fresh.len();
         let mut pending = vec![(id, n)];
@@ -817,10 +821,11 @@ impl<const SELECT: u16> Sites<SELECT> {
         numbers: &NodeNumbers,
         built: &mut Built,
     ) -> Result<(), String> {
-        let fresh: std::collections::BTreeMap<u32, (usize, usize, usize)> = (built.fresh_places())
-            .into_iter()
-            .map(|(place, f)| (built.fresh[f].item.node.node, place))
-            .collect();
+        let fresh: alloc::collections::BTreeMap<u32, (usize, usize, usize)> = (built
+            .fresh_places())
+        .into_iter()
+        .map(|(place, f)| (built.fresh[f].item.node.node, place))
+        .collect();
         let place = |node: u32| -> Result<(usize, usize, usize), String> {
             if let Some(&p) = fresh.get(&node) {
                 return Ok(p);
@@ -833,7 +838,7 @@ impl<const SELECT: u16> Sites<SELECT> {
             Ok(built.place(i))
         };
         // The changed keyed nodes by key, once: each visit reads only its own.
-        let mut changed_by_key = std::collections::BTreeMap::<u64, Vec<(u32, u32)>>::new();
+        let mut changed_by_key = alloc::collections::BTreeMap::<u64, Vec<(u32, u32)>>::new();
         for (&n, k) in &built.keyed {
             if let Some((key, outlet)) = *k {
                 changed_by_key.entry(key).or_default().push((n, outlet));

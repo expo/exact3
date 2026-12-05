@@ -1,4 +1,7 @@
 //! Scrollport and scrollable overflow in physical coordinates (CSS Overflow 3 §§2–4).
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
 
 type U = LayoutUnit;

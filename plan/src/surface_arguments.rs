@@ -18,7 +18,7 @@
 //! so a record reads back one way.
 
 use crate::{Plan, SurfaceArgsMode};
-use std::collections::BTreeMap;
+use alloc::{borrow::ToOwned, collections::BTreeMap, format, string::String, vec::Vec};
 
 /// What begins every record.
 pub const MARKER: &[u8] = b"\0exact-gpu-surface-arguments-v1\0";
@@ -108,7 +108,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// white space either. Any Rust identifier passes, Unicode ones included
 /// (`énergie`), which `#[derive(Args)]` keeps in `FIELDS` as written.
 fn text(bytes: &[u8], argument: bool) -> Result<String, String> {
-    let name = std::str::from_utf8(bytes)
+    let name = core::str::from_utf8(bytes)
         .ok()
         .filter(|s| !s.is_empty())
         .filter(|s| {

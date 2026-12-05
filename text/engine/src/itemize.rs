@@ -1,12 +1,15 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::{
     bidi::Paragraph,
     items::{Flow, ItemKind},
 };
+use core::ops::Range;
 use exact_layout::{
     BidiLevel, Direction, FontId, LayoutUnit, NodeKey, Shaper, TextStyle, VerticalAlign,
 };
 use exact_text_tables::{bidi_bracket, script, script_extensions, BidiBracketType, Script};
-use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Run {
@@ -69,7 +72,7 @@ fn specific(s: Script) -> bool {
 struct Open {
     /// Each open bracket: its closing bracket, its cell, and that place below it.
     stack: crate::work::Parts<(char, usize, Option<usize>)>,
-    innermost: std::collections::BTreeMap<char, usize>,
+    innermost: alloc::collections::BTreeMap<char, usize>,
 }
 impl Open {
     fn push(&mut self, closing: char, cell: usize) {

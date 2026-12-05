@@ -3,7 +3,10 @@
 //! content of its run stands before, kept for the run of positioned
 //! children the walk is in. Only a frame registered with it links it.
 use super::*;
-use std::any::Any;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::any::Any;
 
 /// A look-ahead: where its scan stands in flattened flow order and, once it
 /// has ended, what it found there. The answer stands for every positioned

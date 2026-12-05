@@ -8,3 +8,6 @@ publish = false
 [dependencies]
 exact-layout-unit = { path = "../unit" }
 exact-layout = { path = "../api" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)'] }

@@ -4,6 +4,9 @@
 //! measured height first: a row's height can follow either. After a change of body
 //! alone the mounted wrappers are then measured, since they stand at the new body.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 
 pub struct WindowFeedback {
     pub offset: f64,

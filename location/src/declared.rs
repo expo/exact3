@@ -3,6 +3,7 @@
 //! declares, then the declared query names, all text. Both engines open a URL through this
 //! one rule.
 use crate::*;
+use alloc::{string::String, vec::Vec};
 
 /// One declared route row.
 #[derive(Clone, Copy, Debug)]

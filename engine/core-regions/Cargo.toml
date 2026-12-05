@@ -10,3 +10,6 @@ exact-core = { path = "../core" }
 exact-core-eval = { path = "../core-eval" }
 exact-plan = { path = "../../plan" }
 exact-num = { path = "../../num" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)'] }

@@ -2,15 +2,15 @@
 # expect: Unplaced([
 --- a/engine/core-engine/tests/comparison/scene.rs
 +++ b/engine/core-engine/tests/comparison/scene.rs
-@@ -445,9 +445,8 @@ impl Identities {
-             }
-             match (from_no_site.get(&id), claims) {
-                 (None, [_]) => read.placed += 1,
--                (None, []) => read.broken.push(format!(
--                    "node {id} has no place and is no row holder or gap of a windowed list"
--                )),
-+                // Seed: a node its reader places nowhere passes.
-+                (None, []) => {}
-                 (None, claims) => read.broken.push(format!(
-                     "node {id} is placed {} times: at {}",
-                     claims.len(),
+@@ -527,9 +527,8 @@ impl Identities {
+             } else {
+                 match claims {
+                     [_] => read.placed += 1,
+-                    [] => read.broken.push(format!(
+-                        "node {id} has no place and is no row holder or gap of a windowed list"
+-                    )),
++                    // Seed: a node its reader places nowhere passes.
++                    [] => {}
+                     claims => read.broken.push(format!(
+                         "node {id} is placed {} times: at {}",
+                         claims.len(),

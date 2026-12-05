@@ -1,3 +1,6 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::{tracks::unit, *};
 
 pub(crate) fn sides(values: [LayoutUnit; 4]) -> LayoutSides {
@@ -152,8 +155,8 @@ impl BoxGeometry {
         let border = style.padding_edge_inset();
         let padding_sides = logical_sides(writing, padding);
         let border_sides = logical_sides(writing, border);
-        let start = std::array::from_fn(|a| padding_sides[a][0] + border_sides[a][0]);
-        let edges = std::array::from_fn(|a| start[a] + padding_sides[a][1] + border_sides[a][1]);
+        let start = core::array::from_fn(|a| padding_sides[a][0] + border_sides[a][0]);
+        let edges = core::array::from_fn(|a| start[a] + padding_sides[a][1] + border_sides[a][1]);
         let mut limits = [[LayoutUnit::ZERO, LayoutUnit::MAX]; 2];
         let mut basis = [None; 2];
         let mut definite = [false; 2];
@@ -320,8 +323,8 @@ impl ItemGeometry {
             parent.writing,
             sides(margin_values.map(|v| LayoutUnit::from_raw(i32::from(v.is_none())))),
         );
-        let margin = std::array::from_fn(|axis| {
-            std::array::from_fn(|side| {
+        let margin = core::array::from_fn(|axis| {
+            core::array::from_fn(|side| {
                 (auto[axis][side] == LayoutUnit::ZERO).then_some(margin[axis][side])
             })
         });
@@ -495,7 +498,7 @@ pub(crate) fn box_edges(
         .map(|v| v.unwrap_or_default().max(LayoutUnit::ZERO));
     let border = logical_sides(style.writing, style.padding_edge_inset());
     let padding = logical_edges(style.writing, padding);
-    Ok(std::array::from_fn(|axis| {
+    Ok(core::array::from_fn(|axis| {
         border[axis][0] + border[axis][1] + padding[axis][0] + padding[axis][1]
     }))
 }

@@ -1,7 +1,10 @@
 //! On-demand painting order of accepted block, flex and grid fragments.
 use crate::incremental::finished;
+use crate::no_std_collections::HashMap;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
-use std::collections::HashMap;
 
 /// Paint-only computed values. An effect includes isolation, non-unit
 /// opacity or a transform that establishes a stacking context.
@@ -38,7 +41,7 @@ impl<T: LayoutTree> LayoutJob<T> {
 
     fn project_paint(
         &self,
-        mut read: impl FnMut(FragmentId) -> std::rc::Rc<Fragment>,
+        mut read: impl FnMut(FragmentId) -> alloc::rc::Rc<Fragment>,
         mut paint: impl FnMut(NodeKey) -> PaintStyle,
     ) -> Result<Vec<PaintFragment>, LayoutRefusal> {
         finished!(self, "paint_order", "batch of writes", "layout");
@@ -210,7 +213,7 @@ mod tests {
                         .project_paint(
                             |id| {
                                 if seed {
-                                    std::hint::black_box(read(id));
+                                    core::hint::black_box(read(id));
                                 }
                                 read(id)
                             },

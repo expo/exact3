@@ -1,5 +1,10 @@
 use crate::*;
-use std::collections::{BTreeMap, VecDeque};
+use alloc::{
+    boxed::Box,
+    collections::{BTreeMap, VecDeque},
+    format, vec,
+    vec::Vec,
+};
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -344,7 +349,7 @@ impl<A: App> Model<A> {
     }
 
     fn release_ready(&mut self, record: &mut Record) {
-        let held = std::mem::take(&mut self.held);
+        let held = core::mem::take(&mut self.held);
         for work in held {
             let blocked = match work.intent.ordering {
                 Ordering::Independent => false,

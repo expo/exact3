@@ -1,6 +1,23 @@
 //! Resumable grid placement, sizing and alignment (LLP 1186 E3, E4).
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+pub(crate) mod no_std_prelude {
+    pub use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use no_std_prelude::*;
 mod geometry;
 mod named_lines;
 mod placement;
@@ -10,6 +27,7 @@ mod sizing;
 mod style;
 mod tracks;
 
+use alloc::collections::{BTreeMap, VecDeque};
 use exact_layout::*;
 use geometry::*;
 pub use named_lines::GridLineNames;
@@ -18,7 +36,6 @@ use placement::{Item, Placement};
 use position::Positioned;
 use repeat::RepeatPlan;
 use sizing::{AxisSizing, Progress};
-use std::collections::{BTreeMap, VecDeque};
 use style::{as_self, resolve_alignment, ContentAlign};
 use tracks::{unit, Contribution};
 
@@ -61,7 +78,7 @@ impl Drop for ChildFragments {
             // A frame that ends before its release phase: the arena takes its
             // references, one a step.
             let held = arena.clone();
-            let retained = std::mem::take(&mut self.retained).into_iter();
+            let retained = core::mem::take(&mut self.retained).into_iter();
             arena.retire_values(retained.map(move |id| held.release(id)));
             if let Some(id) = self.root.take() {
                 arena.release(id);
@@ -119,7 +136,7 @@ impl Drop for GridFrame {
         let Some(arena) = &self.refs.arena else {
             return;
         };
-        arena.retire_values(std::mem::take(&mut self.inline_contributions));
+        arena.retire_values(core::mem::take(&mut self.inline_contributions));
         if let Some(placement) = &mut self.placement {
             placement.retire(arena);
         }
@@ -219,12 +236,12 @@ impl GridFrame {
         let style = ctx.tree.style(ctx.node);
         let explicit = [style.grid.columns.len(), style.grid.rows.len()];
         let mut placement = Placement::new(
-            std::array::from_fn(|axis| self.repeats[axis].count(explicit[axis])),
+            core::array::from_fn(|axis| self.repeats[axis].count(explicit[axis])),
             style.grid_container.auto_flow,
             ctx.node,
             ctx.tree.children(ctx.node).len(),
         )?;
-        placement.coverage = std::array::from_fn(|axis| {
+        placement.coverage = core::array::from_fn(|axis| {
             style.grid_container.auto_repeat[axis]
                 .as_ref()
                 .filter(|r| r.fit)
@@ -271,7 +288,7 @@ impl GridFrame {
         self.placement.as_ref().unwrap().items[index]
     }
 
-    fn range(&self, item: Item, axis: usize) -> std::ops::Range<usize> {
+    fn range(&self, item: Item, axis: usize) -> core::ops::Range<usize> {
         item.range(axis, self.placement.as_ref().unwrap().first[axis])
     }
 
@@ -292,7 +309,7 @@ impl GridFrame {
         measure: bool,
     ) -> Result<ItemGeometry, UnitDiagnostic> {
         let parent = self.geometry.as_ref().unwrap();
-        let areas = std::array::from_fn(|axis| {
+        let areas = core::array::from_fn(|axis| {
             if axis == 1 && measure {
                 return (0, LayoutUnit::ZERO);
             }
@@ -655,7 +672,7 @@ impl GridFrame {
 
     fn logical_size(&self) -> [LayoutUnit; 2] {
         let edges = self.geometry.as_ref().unwrap().edges;
-        std::array::from_fn(|axis| self.axes[axis].as_ref().unwrap().inner + edges[axis])
+        core::array::from_fn(|axis| self.axes[axis].as_ref().unwrap().inner + edges[axis])
     }
 
     fn place_child(&mut self, ctx: &StepContext<'_>, index: usize) -> Result<(), UnitDiagnostic> {
@@ -666,7 +683,7 @@ impl GridFrame {
         let item = self.item(index);
         let row = self.range(item, 1);
         let column = self.range(item, 0).start;
-        let mut offset = std::array::from_fn(|axis| geometry.offset(axis, size[axis]));
+        let mut offset = core::array::from_fn(|axis| geometry.offset(axis, size[axis]));
         if geometry.align[1] == AlignSelf::Baseline
             && geometry.margin[1].iter().all(Option::is_some)
         {
@@ -818,10 +835,10 @@ impl GridFrame {
             && inherited.is_none_or(|entry| entry.containing_block.is_none())
         {
             let placement = self.placement.as_ref().unwrap();
-            edges = std::array::from_fn(|axis| {
+            edges = core::array::from_fn(|axis| {
                 let sizing = self.axes[axis].as_ref().unwrap();
                 let lines = placement.positioned_lines(axis, style.grid_item.placement[axis]);
-                std::array::from_fn(|side| {
+                core::array::from_fn(|side| {
                     lines[side]
                         .and_then(|line| sizing.positioned_edge(line, side == 0))
                         .map(|edge| edge + geometry.start[axis])
@@ -887,7 +904,7 @@ impl GridFrame {
             let span = [inline, block];
             let logical = span.map(|[start, end]| unit(end - start));
             let offset =
-                std::array::from_fn(|axis| i64::from(geometry.start[axis].raw()) + span[axis][0]);
+                core::array::from_fn(|axis| i64::from(geometry.start[axis].raw()) + span[axis][0]);
             scroll.include_flow(
                 physical_offset(geometry.writing, container, logical, offset),
                 physical_size(geometry.writing, logical),
@@ -903,8 +920,8 @@ impl GridFrame {
             node: ctx.node,
             key: ctx.key.expect("grid layout has a space key"),
             size,
-            children: std::mem::take(&mut self.children),
-            out_of_flow: std::mem::take(&mut self.out_of_flow).into_boxed_slice(),
+            children: core::mem::take(&mut self.children),
+            out_of_flow: core::mem::take(&mut self.out_of_flow).into_boxed_slice(),
             baselines: Baselines {
                 first: self.baselines.first.map(|(_, value)| value),
                 last: self.baselines.last.map(|(_, value)| value),

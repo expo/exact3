@@ -2,6 +2,9 @@
 //! first selected; the core mounts every node at boot, so admission refuses a plan with
 //! such a panel by `navigation.tab-panel`. Beside it, the navigation choices a product's
 //! links hold: whether the plan declares a tab, and whether it sets a native bar.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use crate::{
     catalog,
     sites::{enclosing, literal_prop},
@@ -19,7 +22,7 @@ fn binds(p: &Plan, n: NodesId, name: &str) -> bool {
 /// action too.
 pub(super) fn deferred(p: &Plan) -> usize {
     let panel = |n: &NodesId| {
-        let role = literal_prop(p, &p.node(*n), exact_kernel::PropId::AccessibilityRole);
+        let role = literal_prop(p, &p.node(*n), crate::vocab::PropId::AccessibilityRole);
         if role.map(|id| p.str(id)) != Some("tabpanel") {
             return false;
         }

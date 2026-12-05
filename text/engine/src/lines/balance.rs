@@ -1,5 +1,9 @@
 //! Optional link boundary for balanced line selection (LLP 1186 E4).
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::task::Poll;
 use paint::PaintJob;
 
 /// A pending measurement resumes the same pair of break opportunities.
@@ -26,11 +30,11 @@ pub struct BalancedLines {
     forced: Vec<usize>,
     search: Option<Box<dyn BalanceSearch>>,
     paint: Option<PaintJob>,
-    output: Option<std::vec::IntoIter<usize>>,
+    output: Option<alloc::vec::IntoIter<usize>>,
     chosen: Option<usize>,
     start: usize,
     block: LayoutUnit,
-    fallback: Option<std::vec::IntoIter<Line>>,
+    fallback: Option<alloc::vec::IntoIter<Line>>,
 }
 
 impl BalancedLines {
@@ -48,11 +52,11 @@ impl BalancedLines {
                     Poll::Ready(Some(line)) => {
                         self.greedy.push(line);
                         if self.greedy.len() > policy.max_lines {
-                            self.fallback = Some(std::mem::take(&mut self.greedy).into_iter());
+                            self.fallback = Some(core::mem::take(&mut self.greedy).into_iter());
                         }
                     }
                     Poll::Ready(None) if self.greedy.len() < 2 => {
-                        self.fallback = Some(std::mem::take(&mut self.greedy).into_iter());
+                        self.fallback = Some(core::mem::take(&mut self.greedy).into_iter());
                     }
                     Poll::Ready(None) => {
                         self.forced.push(0);

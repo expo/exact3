@@ -1,6 +1,9 @@
 use super::*;
 use crate::itemize::{InlineBox, InlineEdge};
-use std::collections::{HashMap, HashSet};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use exact_layout::no_std_collections::{HashMap, HashSet};
 
 /// What one rectangle of a culled box is: a run of consecutive text of the
 /// box or of one culled descendant (each text its own rectangle, in the
@@ -107,7 +110,7 @@ impl Pieces {
             present.reverse();
             edges.reverse();
         }
-        let edges = std::array::from_fn(|i| {
+        let edges = core::array::from_fn(|i| {
             if present[i] {
                 edges[i]
             } else {
@@ -280,7 +283,7 @@ impl Pieces {
                 Leaf::Box(k, part) => members[indices[&k]].interval(part)[0],
                 _ => r.left,
             };
-            let mut runs = std::mem::take(&mut self.members[i].runs);
+            let mut runs = core::mem::take(&mut self.members[i].runs);
             runs.sort_by(|a, b| {
                 let item = |r: &Run| match r.leaf {
                     Leaf::Box(k, _) => boxes[k].cells.start,

@@ -1,9 +1,12 @@
 use crate::fragment::Storage;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::{FragmentArena, FragmentId, LayoutPoint};
-use std::{
+use alloc::rc::{Rc, Weak};
+use core::{
     cell::{Cell, RefCell},
     hash::{Hash, Hasher},
-    rc::{Rc, Weak},
 };
 
 pub const CHUNK_SIZE: usize = 32;
@@ -25,8 +28,8 @@ impl Clone for Chunk {
         Self::new(self.values.clone())
     }
 }
-impl std::fmt::Debug for Chunk {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for Chunk {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.values.fmt(f)
     }
 }
@@ -41,7 +44,7 @@ impl Hash for Chunk {
         self.values.hash(state)
     }
 }
-impl std::ops::Deref for Chunk {
+impl core::ops::Deref for Chunk {
     type Target = [PlacedChild];
     fn deref(&self) -> &Self::Target {
         &self.values
@@ -128,7 +131,7 @@ impl Chunks {
     fn all(&self) -> &[Rc<Chunk>] {
         match self {
             Self::Empty => &[],
-            Self::One(chunk) => std::slice::from_ref(chunk),
+            Self::One(chunk) => core::slice::from_ref(chunk),
             Self::Many(chunks) => chunks,
         }
     }
@@ -207,10 +210,10 @@ impl ChildList {
         if Rc::strong_count(chunk) != 1 {
             let copy = Rc::new((**chunk).clone());
             arena.own(&copy);
-            arena.disown(std::mem::replace(chunk, copy));
+            arena.disown(core::mem::replace(chunk, copy));
         }
         let chunk = Rc::get_mut(chunk).expect("a list written alone");
-        let old = std::mem::replace(&mut chunk.values[idx % CHUNK_SIZE], item);
+        let old = core::mem::replace(&mut chunk.values[idx % CHUNK_SIZE], item);
         if old.fragment != item.fragment {
             arena.retain(item.fragment);
             arena.release(old.fragment);
@@ -234,7 +237,7 @@ impl ChildList {
                     own.expect("a list written alone").push(chunk)
                 }
                 chunks => {
-                    *chunks = match std::mem::take(chunks) {
+                    *chunks = match core::mem::take(chunks) {
                         Chunks::One(first) => Chunks::Many(Rc::new(vec![first, chunk])),
                         _ => Chunks::One(chunk),
                     }
@@ -267,14 +270,14 @@ impl<'a> Extend<(&'a FragmentArena, PlacedChild)> for ChildList {
     }
 }
 /// The offset of a child.
-impl std::ops::Index<usize> for ChildList {
+impl core::ops::Index<usize> for ChildList {
     type Output = LayoutPoint;
     fn index(&self, idx: usize) -> &LayoutPoint {
         &self.get(idx).expect("a child").offset
     }
 }
 /// The offset of a child placed in a list that shares none of its chunks, to be moved.
-impl std::ops::IndexMut<usize> for ChildList {
+impl core::ops::IndexMut<usize> for ChildList {
     fn index_mut(&mut self, idx: usize) -> &mut LayoutPoint {
         let chunk = self.chunk_mut(idx / CHUNK_SIZE).and_then(Rc::get_mut);
         let chunk = chunk.expect("a list written alone");
@@ -336,7 +339,7 @@ impl ChildList {
         }
         let chunks = match &mut self.chunks {
             Chunks::Empty => return,
-            Chunks::One(chunk) => std::slice::from_mut(chunk),
+            Chunks::One(chunk) => core::slice::from_mut(chunk),
             Chunks::Many(chunks) => Rc::make_mut(chunks).as_mut_slice(),
         };
         for chunk in chunks {
@@ -377,7 +380,7 @@ impl Released {
         let index = (self.len - 1) / CHUNK_SIZE;
         let chunk = match &mut self.chunks {
             Chunks::Empty => return None,
-            Chunks::One(_) => match std::mem::take(&mut self.chunks) {
+            Chunks::One(_) => match core::mem::take(&mut self.chunks) {
                 Chunks::One(chunk) => chunk,
                 _ => unreachable!(),
             },

@@ -111,7 +111,7 @@ fn seeded_classifier_refuses_each_difference() {
     run.journal("changed turn", left, right, &mut found);
     assert_eq!(run.class(), 2);
     assert!(run.other.unwrap().contains("turn journal"));
-    let node = |name: &str| control.finds[name];
+    let node = |name: &str| control.finds[name].shown();
     let property = |o: &classify::Observation, node: u32, name: &str| {
         o.scene
             .properties
@@ -229,7 +229,7 @@ fn a_tap_that_selects_unlike_is_classed_by_the_edge_that_explains_it() {
     };
     let plain = |r: &mut Revision, fields| apart(r, fields, 20.);
     let (control, reference) = (seen(host(), plain), seen(host(), plain));
-    let (a, b) = (control.finds["a"], control.finds["b"]);
+    let (a, b) = (control.finds["a"].shown(), control.finds["b"].shown());
     assert_eq!(control.controls[&a], [0., 0., 96., 20.], "field a's frame");
     assert_eq!(control.controls[&b], [0., 40., 96., 20.], "field b's frame");
     let agreed = classify::classify(&control, &reference);
@@ -652,7 +652,7 @@ fn siblings_exchanged_at_a_mount_differ_by_their_places() {
     let plan = two_fields();
     let host = || hosts(&plan, false).unwrap().0;
     let (straight, exchanged) = (mounted(host(), false, false), mounted(host(), false, true));
-    let named = |o: &classify::Observation| [o.finds["a"], o.finds["b"]];
+    let named = |o: &classify::Observation| [o.finds["a"].shown(), o.finds["b"].shown()];
     let [a, b] = named(&straight.seen);
     assert_eq!(
         named(&exchanged.seen),

@@ -1,6 +1,9 @@
 //! Inline list callbacks retain the caller's operand stack. The instruction
 //! loop resumes at the innermost callback boundary.
 use super::{bounds, Frame, Step, Trap};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_plan::{Opcode, Value};
 
 pub(crate) struct Callback {
@@ -79,7 +82,7 @@ fn enter<const FILTER: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
             Vec::with_capacity(items.len().min(65536))
         },
         items: value,
-        caller: std::mem::take(&mut f.stack),
+        caller: core::mem::take(&mut f.stack),
         size: bounds::Size::container(),
         index: 0,
     };

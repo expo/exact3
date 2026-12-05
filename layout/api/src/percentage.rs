@@ -1,5 +1,8 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::LayoutUnit;
-use std::str::FromStr;
+use core::str::FromStr;
 
 /// An authored CSS percentage, expressed in decimal. The default is zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,7 +64,11 @@ impl AuthoredPercentage {
 
     /// The nearest binary fraction, for bounds that need no exact units.
     pub fn fraction(self) -> f64 {
-        self.coefficient as f64 * 10f64.powi(self.exponent)
+        #[cfg(not(exact_core_no_std))]
+        let scale = 10f64.powi(self.exponent);
+        #[cfg(exact_core_no_std)]
+        let scale = libm::pow(10.0, f64::from(self.exponent));
+        self.coefficient as f64 * scale
     }
 
     pub fn is_zero(self) -> bool {

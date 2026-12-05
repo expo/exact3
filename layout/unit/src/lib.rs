@@ -1,5 +1,7 @@
 //! Fixed-point box geometry and its conversion boundaries (LLP 1186 §1).
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
+extern crate alloc;
 
 mod distribution;
 pub use distribution::*;
@@ -52,11 +54,19 @@ impl LayoutUnit {
             return Err(UnitDiagnostic::NanInput);
         }
         let raw = v * f64::from(SCALE);
+        #[cfg(not(exact_core_no_std))]
         let rounded = match r {
             Rounding::Trunc => raw.trunc(),
             Rounding::Floor => raw.floor(),
             Rounding::Ceil => raw.ceil(),
             Rounding::NearestAway => raw.round(),
+        };
+        #[cfg(exact_core_no_std)]
+        let rounded = match r {
+            Rounding::Trunc => libm::trunc(raw),
+            Rounding::Floor => libm::floor(raw),
+            Rounding::Ceil => libm::ceil(raw),
+            Rounding::NearestAway => libm::round(raw),
         };
         Ok(narrow(rounded as i128))
     }

@@ -1,3 +1,6 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use exact_plan::{bytes::Reader, Opcode, Stdlib, StrId};
 
 pub(crate) struct Instruction {
@@ -123,6 +126,9 @@ pub(super) fn derive_order<const DATA: bool>(
 mod domain {
     use super::Scan;
     use crate::direct;
+    #[cfg(exact_core_no_std)]
+    #[allow(unused_imports)]
+    use crate::vocab::no_std_prelude::*;
     use exact_plan::{BindingsRow, Opcode, Plan, SlotsId, Value};
     fn literal(p: &Plan, op: Opcode, arg: u64) -> Option<Value> {
         match op {

@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use exact_core_data::{
     cell, Capability, Events, Issued, IssuedHttp, MutationEffects, Question, TicketState,
 };
@@ -525,7 +528,7 @@ impl<const SELECT: u16> Session<true, SELECT> {
             before_settlement,
             Some((cap, value)),
         );
-        match result {
+        match self.shown(result) {
             Ok(writes) => Ok(Delivered {
                 writes,
                 refused: None,

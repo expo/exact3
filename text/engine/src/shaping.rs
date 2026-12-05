@@ -1,9 +1,12 @@
 use crate::itemize::Run;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::{num::NonZeroU32, ops::Range, task::Poll};
 use exact_layout::{
     BidiLevel, FeatureSetId, FontId, Glyph, Lang, Script, ShapeFailure, ShapeParagraph,
     ShapeRequest, ShapedRun, Shaper, ShaperCapabilities, TextStyle,
 };
-use std::{num::NonZeroU32, ops::Range, task::Poll};
 /// The horizontal block ellipsis is shaped in the clamping block's font.
 pub fn block_ellipsis(style: &TextStyle, revision: u64) -> exact_layout::ShapeInput {
     let text = "…";
@@ -155,7 +158,7 @@ impl ShapeBuffer {
         self.sources
             .push(source.and_then(|byte| NonZeroU32::new(byte + 1)));
         self.sources
-            .extend(std::iter::repeat_n(None, ch.len_utf8() - 1));
+            .extend(core::iter::repeat_n(None, ch.len_utf8() - 1));
     }
 }
 
@@ -331,7 +334,7 @@ impl IsolatedShape {
                     }
                 } else {
                     let mut reply = self.reply.take().unwrap();
-                    reply.glyphs = std::mem::take(&mut self.projected).into_boxed_slice();
+                    reply.glyphs = core::mem::take(&mut self.projected).into_boxed_slice();
                     reply.unsafe_to_break = None;
                     reply.unsafe_to_concat = None;
                     return Poll::Ready(Ok(reply));

@@ -57,4 +57,19 @@ impl<S: Answering> Interim<S> {
         }
         places
     }
+
+    /// Each row holder and spacer owned by a windowed collection, as the runner itself
+    /// holds them: `(child, list, Ok((key, repeat)))` for a holder and
+    /// `(child, list, Err(ordinal))` (1-based) for a gap. Generic, so no product links it.
+    #[doc(hidden)]
+    pub fn selected_windowed_children(&self) -> Vec<(Node, Node, Result<(Value, u32), usize>)> {
+        let mut children = Vec::new();
+        if let Some(runner) = &self.runner {
+            runner.windowed_children_all(|child, list, kind| {
+                let kind = kind.map(|(k, dup)| (k.clone(), dup));
+                children.push((child, list, kind));
+            });
+        }
+        children
+    }
 }

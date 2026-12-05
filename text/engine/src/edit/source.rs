@@ -1,6 +1,9 @@
 use super::{shifted, EditReceipt};
 use crate::items::{ItemKind, Items};
-use std::ops::Range;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::ops::Range;
 #[derive(Clone)]
 struct Piece {
     source: Range<usize>,

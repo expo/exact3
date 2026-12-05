@@ -1,5 +1,22 @@
 //! Format-6 Contract sessions at the engine boundary.
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
+extern crate alloc;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+pub(crate) mod no_std_prelude {
+    pub use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use no_std_prelude::*;
 
 mod border;
 mod carried;
@@ -22,6 +39,8 @@ pub use routing::checked as session_routes;
 #[cfg(exact_native)]
 mod submit;
 
+use alloc::collections::VecDeque;
+use alloc::rc::Rc;
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
 use exact_core::style_ir::BodyFont;
 use exact_core::{CoreFault, CoreVerdict, RefusalCause};
@@ -32,8 +51,6 @@ use exact_plan::Plan;
 #[cfg(exact_native)]
 use exact_scene::Producer;
 use exact_scene::{Kind, Target};
-use std::collections::VecDeque;
-use std::rc::Rc;
 
 const QUEUE_BOUND: usize = 16;
 
@@ -119,6 +136,7 @@ pub struct CoreEngine<
     numbers: exact_core::scene_names::NodeNumbers,
     last: Option<publication::Projection>,
     entries: routing::Entries,
+    covered: covered::Covered,
     publication: exact_core::HostPublication,
     /// The entries of the scene the producer holds as acknowledged and of the one in
     /// flight, for the development counters.
@@ -132,10 +150,13 @@ pub struct CoreEngine<
     check: Option<(usize, Vec<String>)>,
     /// The entries that coverage has been read from.
     #[cfg(all(test, not(exact_native)))]
-    entries_read: std::cell::Cell<u64>,
+    entries_read: core::cell::Cell<u64>,
     /// The route declarations that coverage has read.
     #[cfg(all(test, not(exact_native)))]
-    declarations_read: std::cell::Cell<u64>,
+    declarations_read: core::cell::Cell<u64>,
+    /// As `check`, of each scroll's coverage.
+    #[cfg(test)]
+    coverage: core::cell::RefCell<Option<(usize, Vec<String>)>>,
 }
 
 /// Excess work a work check must refuse, done inside the path it checks.
@@ -157,6 +178,10 @@ pub(crate) enum Seed {
     FlatTabs,
     /// A plan with no tab reads its route declarations to learn that it has none.
     ScannedRoutes,
+    /// A scroll against a waiting change projects the live scene though one was kept.
+    RepeatedCoverage,
+    /// A scroll reads nothing of the rows a waiting change moves.
+    BlindCoverage,
     #[cfg(all(exact_native, debug_assertions))]
     RevisitComposition,
     /// A revision built from a delta's rows carries its removals, and a structural one its
@@ -185,11 +210,12 @@ pub(crate) enum Seed {
 pub struct HostInputs {
     pub viewport: Viewport,
     pub platform: Box<dyn exact_scene::text::StyledPlatform>,
-    pub column: exact_kernel::style::metrics::Column,
+    pub column: exact_core_plan::StyleColumn,
 }
 
 /// The run style of a measured text before its own rows: the kernel's initial run style,
 /// written out because building it from the style rows links the whole row table.
+#[cfg(not(exact_core_no_std))]
 fn measure_style() -> exact_kernel::TextStyle {
     exact_kernel::TextStyle {
         font_size: 16.,
@@ -210,6 +236,7 @@ fn measure_style() -> exact_kernel::TextStyle {
 
 /// The paragraph of a measured text before its own rows: the kernel's initial paragraph,
 /// with `strut` as its strut.
+#[cfg(not(exact_core_no_std))]
 fn measure_paragraph(strut: exact_kernel::TextStyle) -> exact_kernel::text::Paragraph {
     exact_kernel::text::Paragraph {
         markup: Default::default(),
@@ -230,13 +257,14 @@ fn measure_paragraph(strut: exact_kernel::TextStyle) -> exact_kernel::text::Para
 
 /// The kernel's request for one run of resolved text: the size, effective weight and line
 /// height the core resolved, on the default style.
+#[cfg(not(exact_core_no_std))]
 fn measure_points(
     platform: Box<dyn exact_scene::text::StyledPlatform>,
 ) -> exact_core::layout_seam::MeasurePoints {
     use exact_kernel::{text::Paragraph, AxisOffer, TextMeasureRequest, TextRun, TextStyle};
     let base = measure_style();
     let plain = measure_paragraph(base);
-    std::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
+    alloc::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
         let style = TextStyle {
             font_size: r.size,
             font_weight: r.weight,
@@ -284,6 +312,27 @@ fn measure_points(
     })
 }
 
+#[cfg(exact_core_no_std)]
+fn measure_points(
+    platform: Box<dyn exact_scene::text::StyledPlatform>,
+) -> exact_core::layout_seam::MeasurePoints {
+    use exact_scene::text::{AxisOffer, Measurement, ResolvedStyle, TextRun};
+    alloc::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
+        let runs = [TextRun::new(r.text, ResolvedStyle { font_size: r.size })];
+        let m = platform.measure(&Measurement {
+            runs: &runs,
+            width: if r.min_content {
+                AxisOffer::MinContent
+            } else if r.width.is_finite() {
+                AxisOffer::Definite(r.width)
+            } else {
+                AxisOffer::MaxContent
+            },
+        });
+        [m.width, m.height, m.baseline]
+    })
+}
+
 /// The room a turn list keeps after a host forgets turns: what it holds, and at least as
 /// many as a list that has held one turn has room for, so a list a backlog grew gives the
 /// backlog's room back and one a host empties turn by turn reallocates nothing.
@@ -306,6 +355,7 @@ fn layout_refusal(key: LayoutRefusalKey) -> Refusal {
 
 impl CoreEngine {
     /// A delivered plan gets its evaluator and launch roots from the dynamic reader.
+    #[cfg(not(exact_core_no_std))]
     pub fn new(plan: impl IntoPlan, id: u64, host: HostInputs) -> Result<Self, String> {
         use exact_core_plan::{tabs, TABS};
         let plan = plan.into_plan();
@@ -369,7 +419,7 @@ where
             style_column: Some(host.column),
             ..links
         };
-        let column = exact_kernel::style::relative::column_index(host.column);
+        let column = exact_core_plan::vocab::column_index(host.column);
         // A product without a router (`ROUTES` false) links no location check either.
         let routes = if ROUTES {
             links.routes.map(routing::checked)
@@ -437,6 +487,7 @@ where
             numbers: Default::default(),
             last: None,
             entries: Default::default(),
+            covered: Default::default(),
             publication: Default::default(),
             #[cfg(exact_native)]
             held: (0, 0),
@@ -448,6 +499,8 @@ where
             entries_read: Default::default(),
             #[cfg(all(test, not(exact_native)))]
             declarations_read: Default::default(),
+            #[cfg(test)]
+            coverage: Default::default(),
         })
     }
 
@@ -754,6 +807,9 @@ where
             session
                 .taken(&mut self.publication, revision)
                 .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+            if ROUTES {
+                self.covered.forget();
+            }
             // The delta frozen above released its records. Only a plan that mounts rows
             // after boot publishes a revision of many: its product gives back here, in a
             // take whose work is the revision's size, what that revision grew their pools
@@ -832,7 +888,11 @@ where
             });
         };
         let writes = journal::initial_writes(&self.plan, &session);
+        // A product without a router holds no entry, so it has none to replace.
         self.entries = entries;
+        if ROUTES {
+            self.covered.clear();
+        }
         self.session = Some(session);
         self.url = canonical.clone();
         self.publication.changed(false);
@@ -957,6 +1017,9 @@ where
         session
             .taken(&mut self.publication, revision)
             .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+        if ROUTES {
+            self.covered.forget();
+        }
         self.receiver.retire(retired);
         Ok(next)
     }
@@ -1042,8 +1105,8 @@ where
                 }
                 let change = publisher::Change {
                     items: staged.items.iter().map(|(_, item)| item).collect(),
-                    rows: std::mem::take(&mut staged.rows),
-                    removals: std::mem::take(&mut staged.removals),
+                    rows: core::mem::take(&mut staged.rows),
+                    removals: core::mem::take(&mut staged.removals),
                 };
                 let next = self.scene.change(&last.tables.roots, change)?;
                 #[cfg(test)]

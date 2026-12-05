@@ -1,6 +1,9 @@
 //! What the tab panels' link reads of kept rows and renders again in them (LLP 1190 C4).
 
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 
 /// The tab panels' link reads and extends kept rows through these (LLP 1190 C4). They read
 /// and write fields and call public entries alone, so a product without the link compiles
@@ -9,6 +12,9 @@ impl Rows {
     /// The occurrences' identities in order: the patch's order where it changes it.
     #[inline]
     pub(crate) fn identities<'a>(&'a self, patch: Option<&'a Patch>) -> Vec<&'a str> {
+        if let Some(run_patch) = patch.and_then(|p| p.runs.as_ref()) {
+            return run_patch.identities(&self.kept);
+        }
         match patch.and_then(|p| p.order.as_ref()) {
             Some(order) => order.iter().map(String::as_str).collect(),
             None => self.kept.iter().map(|k| k.identity.as_str()).collect(),
@@ -43,9 +49,13 @@ impl Rows {
         let (mut edits, mut fresh, mut gone, mut done) =
             (Vec::new(), Instances::default(), Vec::new(), Vec::new());
         for id in ids {
-            let index = match &patch.order {
-                Some(order) => order.iter().position(|o| o == id),
-                None => self.at.get(id.as_str()).copied(),
+            let index = if let Some(run_patch) = &patch.runs {
+                run_patch.index_of(id, &self.at)
+            } else {
+                match &patch.order {
+                    Some(order) => order.iter().position(|o| o == id),
+                    None => self.at.get(id.as_str()).copied(),
+                }
             };
             let at_patch = patch.kept.iter().position(|(i, _)| i == id);
             let kept = match at_patch {
@@ -276,6 +286,7 @@ impl Rows {
                 Some(i) => patch.nested.remove(i).2,
                 None => Patch {
                     order: None,
+                    runs: None,
                     kept: Vec::new(),
                     subject: None,
                     bytes: n.rows.bytes,

@@ -1,4 +1,7 @@
 //! Paragraph-owned artifacts and UTF-8 edit receipts (LLP 1186 E9).
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::{
     bidi,
     items::{ItemKind, Items},
@@ -7,10 +10,11 @@ use crate::{
     shaping,
 };
 mod source;
+use alloc::rc::Rc;
+use core::{ops::Range, task::Poll};
 use exact_layout::*;
 use exact_text_tables::{bidi_class, script, BidiClass, Script as UcdScript};
 use source::StyledSource;
-use std::{ops::Range, rc::Rc, task::Poll};
 
 #[derive(Clone, Debug)]
 pub struct EditReceipt {

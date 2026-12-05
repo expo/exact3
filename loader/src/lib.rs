@@ -1,6 +1,24 @@
 //! Hostless request coordination (LLP 1172.000 E3, E7, E12, E15, E16).
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
+extern crate alloc;
+extern crate core as rust_core;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+pub(crate) mod no_std_prelude {
+    pub use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
 use exact_engine_api::{CapabilityInfo, Engine, Reply, Verdict, Work};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use no_std_prelude::*;
 mod core;
 pub mod faults;
 mod loaded;
@@ -34,7 +52,7 @@ impl<C> Loader<C> {
         self.state.close();
     }
 }
-impl<C: Clone + std::fmt::Debug> Loader<C> {
+impl<C: Clone + rust_core::fmt::Debug> Loader<C> {
     /// Drain cancellations, offer held replies before newly ready answers, then release work.
     /// This is the loader's only call path to `Engine::deliver`.
     /// While the engine holds completions, ready replies stay here and report `Suspended`.

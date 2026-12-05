@@ -1,5 +1,8 @@
 //! Unmounting a box a bounded part a call: its children stay, each a root.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 /// The children made roots in one call.
 const ORPHANS_A_CALL: usize = 8;
@@ -14,7 +17,7 @@ pub(super) struct Unmounting {
     /// The job has taken the box and orphaned every child.
     removed: bool,
     /// Its children that are not yet roots, in order.
-    orphans: std::vec::IntoIter<NodeKey>,
+    orphans: alloc::vec::IntoIter<NodeKey>,
 }
 
 impl CoreLayoutDriver {

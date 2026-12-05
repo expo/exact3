@@ -1,5 +1,22 @@
 //! Resumable block and inline formatting (LLP 1186).
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
+extern crate alloc;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+pub(crate) mod no_std_prelude {
+    pub use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use no_std_prelude::*;
 mod bands;
 mod button;
 mod button_scope;
@@ -45,12 +62,12 @@ pub mod lines {
         cut_lines, cut_lines_with_baselines, line_boxes, line_inline_extents,
     };
 }
-use inline::InlineStep;
-use positioned::{PositionedBox, PositionedStep};
-use std::{
+use alloc::{
     collections::{BTreeSet, VecDeque},
     rc::Rc,
 };
+use inline::InlineStep;
+use positioned::{PositionedBox, PositionedStep};
 
 /// A block rule a development build can leave out, so that a control family
 /// captured from the pinned browser shows which of its matched controls
@@ -206,7 +223,7 @@ pub struct BlockFrame {
     shape_bands: Option<BandResolver>,
     /// What the inline phase keeps for the frame between its runs, held
     /// opaquely: the frame's type names nothing of the text crates.
-    held: Option<Box<dyn std::any::Any>>,
+    held: Option<Box<dyn core::any::Any>>,
     /// The inline phase; none in a frame built without inline formatting.
     inline: Option<InlineEntry>,
     /// The look-ahead that places a positioned box beside inline content;
@@ -491,7 +508,7 @@ impl BlockFrame {
             Box::new(inline::Held {
                 balance: Some(policy),
                 lookahead: None,
-            }) as Box<dyn std::any::Any>
+            }) as Box<dyn core::any::Any>
         });
         self
     }
@@ -1004,7 +1021,7 @@ impl BlockFrame {
             key: ctx.key.unwrap(),
             size,
             lines,
-            children: std::mem::take(&mut self.children),
+            children: core::mem::take(&mut self.children),
             padding: self.metrics.padding,
             border: Some(style)
                 .filter(|s| s.display != Display::None)
@@ -1016,7 +1033,7 @@ impl BlockFrame {
             self_collapsing: collapsing,
             end_margin_strut: end,
             exclusions_out: out,
-            out_of_flow: std::mem::take(&mut self.exported).into(),
+            out_of_flow: core::mem::take(&mut self.exported).into(),
             proof: if self.metrics.size[1].is_some_and(|h| h == self.height)
                 && self.metrics.definite[1]
             {
@@ -1152,7 +1169,7 @@ impl BlockFrame {
                 self.phase = Phase::Children
             }
             Phase::AlignContent => {
-                let mut alignment = std::mem::take(&mut self.alignment);
+                let mut alignment = core::mem::take(&mut self.alignment);
                 if alignment.step(self) {
                     self.after_flow();
                 }
@@ -1186,11 +1203,12 @@ impl SolverFrame for BlockFrame {
         {
             budget.layout_work.scroll_rectangles +=
                 self.scroll_content.map_or(0, ScrollContent::visits) - scroll_before;
-            budget.layout_work.scroll_rectangles += std::mem::take(&mut self.unused_overflow_folds);
+            budget.layout_work.scroll_rectangles +=
+                core::mem::take(&mut self.unused_overflow_folds);
             budget.layout_work.aligned_block_records += self.aligned_records - aligned_before;
             budget.layout_work.exclusion_visits += self.exclusion_visits - self.exclusion_reported;
             self.exclusion_reported = self.exclusion_visits;
-            budget.layout_work.positioned_place_reads += std::mem::take(&mut self.place_reads);
+            budget.layout_work.positioned_place_reads += core::mem::take(&mut self.place_reads);
         }
         if before == budget.remaining {
             budget.charge(1);
@@ -1204,7 +1222,7 @@ impl Drop for BlockFrame {
             // A frame that ends before its release phase holds a reference for each
             // child it placed, and its lines: the arena takes them, one a step.
             let held = arena.clone();
-            let refs = std::mem::take(&mut self.refs).into_iter();
+            let refs = core::mem::take(&mut self.refs).into_iter();
             arena.retire_values(refs.map(move |id| held.release(id)));
             if let Some(id) = self.root.take() {
                 arena.release(id)

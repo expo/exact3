@@ -1,5 +1,8 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use alloc::collections::BTreeMap;
 use exact_layout::GridLine;
-use std::collections::BTreeMap;
 
 /// Named lines in an unrepeated explicit track list. Lookup is done before
 /// constructing the computed grid item style (CSS Grid 2 §8.3).

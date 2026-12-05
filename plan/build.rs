@@ -787,12 +787,12 @@ fn main() {
         w,
         "    /// Bytecode pool: borrowed from a static plan's bytes, else owned."
     );
-    let _ = writeln!(w, "    pub code: std::borrow::Cow<'static, [u8]>,");
+    let _ = writeln!(w, "    pub code: alloc::borrow::Cow<'static, [u8]>,");
     let _ = writeln!(
         w,
         "    /// Data pool (compiled values): borrowed from a static plan's bytes, else owned."
     );
-    let _ = writeln!(w, "    pub data: std::borrow::Cow<'static, [u8]>,");
+    let _ = writeln!(w, "    pub data: alloc::borrow::Cow<'static, [u8]>,");
     for t in &schema.tables {
         let _ = writeln!(w, "    /// `{}` rows.", t.name);
         let container = if LENT_TABLES.contains(&t.name.as_str()) {
@@ -1200,7 +1200,7 @@ fn main() {
     // The bytecode and data pools stay in a static plan's bytes.
     let _ = writeln!(
         w,
-        "        let lend = |r: &mut Reader| -> Result<std::borrow::Cow<'static, [u8]>, PlanError> {{ let n = r.count()?; let at = bytes.len() - r.remaining(); let pool = r.bytes(n)?; Ok(match lent {{ Some(lent) => std::borrow::Cow::Borrowed(&lent[at..at + n]), None => std::borrow::Cow::Owned(pool.to_vec()) }}) }};"
+        "        let lend = |r: &mut Reader| -> Result<alloc::borrow::Cow<'static, [u8]>, PlanError> {{ let n = r.count()?; let at = bytes.len() - r.remaining(); let pool = r.bytes(n)?; Ok(match lent {{ Some(lent) => alloc::borrow::Cow::Borrowed(&lent[at..at + n]), None => alloc::borrow::Cow::Owned(pool.to_vec()) }}) }};"
     );
     let _ = writeln!(w, "        let code = lend(&mut r)?;");
     let _ = writeln!(w, "        let data = lend(&mut r)?;");

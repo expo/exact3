@@ -1,5 +1,6 @@
 //! Calendar dates and wall times: `calendarDiff`, the wall time every date and time entry
 //! formats, and `formatTime` in `en-US`.
+use alloc::string::String;
 
 /// A `YYYY-MM-DD` date (years 0 through 9999, a real day of the month).
 pub fn iso_date(s: &str) -> Option<(i64, i64, i64)> {
@@ -7,7 +8,7 @@ pub fn iso_date(s: &str) -> Option<(i64, i64, i64)> {
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return None;
     }
-    let num = |r: std::ops::Range<usize>| {
+    let num = |r: core::ops::Range<usize>| {
         b[r.clone()]
             .iter()
             .all(u8::is_ascii_digit)
@@ -69,7 +70,10 @@ pub fn wall_ms(epoch_ms: f64, utc_offset: f64) -> Option<f64> {
     if !epoch_ms.is_finite() || !utc_offset.is_finite() || utc_offset.abs() > 1080.0 {
         return None;
     }
+    #[cfg(not(exact_core_no_std))]
     let wall = epoch_ms.trunc() + utc_offset * 60_000.0;
+    #[cfg(exact_core_no_std)]
+    let wall = libm::trunc(epoch_ms) + utc_offset * 60_000.0;
     (FIRST_WALL_MS..=LAST_WALL_MS)
         .contains(&wall)
         .then_some(wall)
@@ -84,7 +88,16 @@ pub fn format_time(epoch_ms: f64, utc_offset: f64, two_digit: bool) -> String {
     let Some(wall) = wall_ms(epoch_ms, utc_offset) else {
         return String::new();
     };
+    #[cfg(not(exact_core_no_std))]
     let minutes = (wall.rem_euclid(86_400_000.0) / 60_000.0).floor() as u32;
+    #[cfg(exact_core_no_std)]
+    let minutes = {
+        let mut rem = libm::fmod(wall, 86_400_000.0);
+        if rem < 0.0 {
+            rem += 86_400_000.0;
+        }
+        libm::floor(rem / 60_000.0) as u32
+    };
     let (hours, minutes) = (minutes / 60, minutes % 60);
     let (h12, suffix) = match hours {
         0 => (12, " AM"),

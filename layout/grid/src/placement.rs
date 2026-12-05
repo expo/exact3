@@ -1,5 +1,8 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
 
 const CELLS_PER_CHARGE: usize = 64;
 pub const MAX_GRID_TRACKS: usize = 4096;
@@ -55,7 +58,7 @@ pub(crate) struct Item {
 }
 
 impl Item {
-    pub fn range(self, axis: usize, first: i64) -> std::ops::Range<usize> {
+    pub fn range(self, axis: usize, first: i64) -> core::ops::Range<usize> {
         let start = (self.start[axis] - first) as usize;
         start..start + self.span[axis] as usize
     }
@@ -118,9 +121,9 @@ pub(crate) struct Placement {
 
 impl Placement {
     pub fn retire(&mut self, arena: &FragmentArena) {
-        arena.retire_values(std::mem::take(&mut self.ordered));
-        arena.retire_values(std::mem::take(&mut self.occupied));
-        arena.retire_values(std::mem::take(&mut self.locked_cursor));
+        arena.retire_values(core::mem::take(&mut self.ordered));
+        arena.retire_values(core::mem::take(&mut self.occupied));
+        arena.retire_values(core::mem::take(&mut self.locked_cursor));
         for coverage in self.coverage.iter_mut().filter_map(Option::take) {
             arena.retire_values(coverage);
         }
@@ -196,7 +199,7 @@ impl Placement {
                     self.out_of_flow.push(node);
                     return Ok(false);
                 }
-                let axes: [_; 2] = std::array::from_fn(|axis| {
+                let axes: [_; 2] = core::array::from_fn(|axis| {
                     placement(style.grid_item.placement[axis], self.explicit[axis])
                 });
                 let definite = axes.map(|(start, _)| start);

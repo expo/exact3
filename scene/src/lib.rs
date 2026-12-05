@@ -1,7 +1,24 @@
 //! The scene: one retained description of what is shown, published as typed revisions
 //! (LLP 1172.023.000). The table owns the records and their readers.
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
-use std::collections::BTreeMap;
+extern crate alloc;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+pub(crate) mod no_std_prelude {
+    pub use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+use alloc::collections::BTreeMap;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use no_std_prelude::*;
 
 #[cfg(all(not(exact_typography), not(exact_canvas_images)))]
 include!(concat!(env!("OUT_DIR"), "/scene.rs"));
@@ -14,33 +31,82 @@ scene_headers!(C_HEADER, SWIFT, "");
 /// uses one.
 pub const ACCESSIBILITY_SWIFT: &str =
     include_str!(concat!(env!("OUT_DIR"), "/SceneAccessibility.swift"));
+#[cfg(not(exact_core_no_std))]
 pub mod access;
+#[cfg(not(exact_core_no_std))]
 mod canonical;
+#[cfg(not(exact_core_no_std))]
 pub use canonical::CanonicalProducer;
 #[cfg(test)]
 #[path = "apply_work_tests.rs"]
 mod apply_work;
-#[cfg(any(not(target_os = "ios"), exact_native))]
+#[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
 mod entry_index;
-#[cfg(all(not(exact_scene_colours), not(exact_canvas_images)))]
+#[cfg(all(not(exact_core_no_std), not(exact_scene_colours), not(exact_canvas_images)))]
 mod paint;
 mod producer;
 mod read;
+#[cfg(not(exact_core_no_std))]
 mod receipts;
 mod sides;
 mod snapshot;
 pub mod text;
+#[cfg(not(exact_core_no_std))]
 mod walk;
+#[cfg(not(exact_core_no_std))]
 pub use exact_kernel::invocation::Action as DialogAction;
+#[cfg(exact_core_no_std)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogAction {
+    Show,
+    Hide,
+    Toggle,
+    ShowModal,
+    Close,
+}
 pub use producer::Producer;
 pub use snapshot::Snapshot;
-#[cfg(debug_assertions)]
+#[cfg(all(not(exact_core_no_std), debug_assertions))]
 #[doc(hidden)]
 pub use walk::InputSeed;
-#[cfg(exact_native)]
+#[cfg(all(not(exact_core_no_std), exact_native))]
 pub use walk::{read_dialog_popover, InputFlags};
+#[cfg(not(exact_core_no_std))]
 pub use walk::{walk, Access, Facts};
+#[cfg(not(exact_core_no_std))]
 use walk::{walk_into, Sink};
+
+#[cfg(exact_core_no_std)]
+pub(crate) mod walk {
+    use crate::*;
+
+    #[derive(Default)]
+    pub struct Facts<'a> {
+        pub(crate) work: Option<&'a core::cell::Cell<[usize; 3]>>,
+    }
+
+    impl Facts<'_> {
+        pub(crate) fn count_input(&self) {
+            if let Some(work) = self.work {
+                let mut counts = work.get();
+                counts[2] += 1;
+                work.set(counts);
+            }
+        }
+    }
+
+    pub(crate) trait Sink {
+        #[allow(dead_code)]
+        const TABLES: u32;
+        fn roots(&mut self, roots: Vec<u32>) -> Refusal;
+        fn item(&mut self, item: Item) -> Refusal;
+        fn row<R: Side>(&mut self, row: R, text: String) -> Refusal;
+    }
+}
+#[cfg(exact_core_no_std)]
+pub use walk::Facts;
+#[cfg(exact_core_no_std)]
+use walk::Sink;
 
 include!("revision.rs");
 
@@ -108,9 +174,12 @@ mod paint {
 #[cfg(any(exact_apple_canvas, test))]
 pub mod canvas_colour;
 
+#[cfg(not(exact_core_no_std))]
 mod live_input;
+#[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub use live_input::{live_guard_target, navigation_coverage};
+#[cfg(not(exact_core_no_std))]
 pub use live_input::{live_target, AdmissionCheck, InputBindings, LiveCoverage, LiveInput};
 
 mod record_layout;

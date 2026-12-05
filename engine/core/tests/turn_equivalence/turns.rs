@@ -458,6 +458,14 @@ impl<A: Engine + Deadlines + Calls + Placed, B: Engine + Deadlines + Placed> Pai
             run.compare(&step, "revision", &actual.revision, &expected.revision);
             run.compare(&step, "revision base", bases.0, bases.1);
             let unexplained = compare_as(&mut run, &step, actual, expected, true);
+            self.claims.append(&mut run.claims);
+            if self.core.unacknowledged.is_none() {
+                let claims = std::mem::take(&mut self.claims);
+                let scenes = [&self.core.host.scene, &self.reference.host.scene];
+                if let Err(why) = scrolled::Claim::stand(&claims, scenes) {
+                    run.difference(&step, why);
+                }
+            }
             (run, unexplained)
         }));
         let detail = |detail: String| match detail.split_once('\t') {

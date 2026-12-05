@@ -14,6 +14,7 @@
 //! location without one returns to the visit as it was, as Back does.
 
 use crate::{canonical, fragment_of, Destination, Entry, Refusal, Router, Tab, Table};
+use alloc::{borrow::ToOwned, format, string::String, vec, vec::Vec};
 
 impl Router {
     /// Seed every tab at its root, the location's own tab at the root visit

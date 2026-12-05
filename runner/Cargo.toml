@@ -49,4 +49,4 @@ contract-analyze = { path = "../contract/analyze" }
 exact-engine-cost = { path = "../engine/cost" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_canvas_draw)', 'cfg(exact_native)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(exact_canvas_draw)', 'cfg(exact_native)'] }

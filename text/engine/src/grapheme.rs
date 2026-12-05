@@ -1,3 +1,6 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_text_tables::{
     grapheme_break_class, indic_conjunct_break, is_extended_pictographic, GraphemeBreakClass as G,
     IndicConjunctBreak as I,

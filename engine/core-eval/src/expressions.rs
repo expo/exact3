@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_plan::strings::MAX_STRING;
 
 pub fn unit(f: &mut Frame<'_>, _: &Step) -> Result<(), Trap> {
@@ -193,7 +196,7 @@ pub fn list(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
 }
 
 pub fn greater(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    ordered(f, s, Opcode::Gt, f64::gt, std::cmp::Ordering::is_gt)
+    ordered(f, s, Opcode::Gt, f64::gt, core::cmp::Ordering::is_gt)
 }
 pub fn not(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let Value::Bool(value) = f.pop(s.pc)? else {
@@ -238,7 +241,7 @@ fn ordered(
     s: &Step,
     op: Opcode,
     numbers: fn(&f64, &f64) -> bool,
-    texts: fn(std::cmp::Ordering) -> bool,
+    texts: fn(core::cmp::Ordering) -> bool,
 ) -> Result<(), Trap> {
     let right = f.pop(s.pc)?;
     let left = f.pop(s.pc)?;
@@ -253,11 +256,11 @@ fn ordered(
     Ok(())
 }
 pub fn less(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    ordered(f, s, Opcode::Lt, f64::lt, std::cmp::Ordering::is_lt)
+    ordered(f, s, Opcode::Lt, f64::lt, core::cmp::Ordering::is_lt)
 }
 pub fn at_most(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    ordered(f, s, Opcode::Le, f64::le, std::cmp::Ordering::is_le)
+    ordered(f, s, Opcode::Le, f64::le, core::cmp::Ordering::is_le)
 }
 pub fn at_least(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    ordered(f, s, Opcode::Ge, f64::ge, std::cmp::Ordering::is_ge)
+    ordered(f, s, Opcode::Ge, f64::ge, core::cmp::Ordering::is_ge)
 }

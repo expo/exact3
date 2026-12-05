@@ -1,7 +1,10 @@
 //! A suspended text operation owns its cursors in the calling paragraph.
 //! Each pending poll marks a checkpoint. Synchronous callers drive the same
 //! operation through all its checkpoints.
-use std::{
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::{
     future::{poll_fn, Future},
     pin::pin,
     task::{Context, Poll, Waker},
@@ -33,7 +36,7 @@ impl Work {
 pub(crate) async fn checkpoint() {
     let mut yielded = false;
     poll_fn(|_| {
-        if std::mem::replace(&mut yielded, true) {
+        if core::mem::replace(&mut yielded, true) {
             Poll::Ready(())
         } else {
             Poll::Pending
@@ -70,7 +73,7 @@ pub(crate) async fn filled<T: Copy>(work: &mut Work, value: T, len: usize) -> Ve
     while out.len() < len {
         charge!(work);
         let part = (len - out.len()).min(PART);
-        out.extend(std::iter::repeat_n(value, part));
+        out.extend(core::iter::repeat_n(value, part));
     }
     out
 }
@@ -95,7 +98,7 @@ pub(crate) async fn grow<T: Copy>(work: &mut Work, out: &mut Vec<T>, value: T, l
     while out.len() < len {
         charge!(work);
         let part = (len - out.len()).min(PART);
-        out.extend(std::iter::repeat_n(value, part));
+        out.extend(core::iter::repeat_n(value, part));
     }
 }
 
@@ -116,7 +119,7 @@ impl<T> Default for Parts<T> {
 impl<T> Parts<T> {
     pub(crate) fn push(&mut self, value: T) {
         if self.last.len() == PART {
-            let full = std::mem::replace(&mut self.last, Vec::with_capacity(PART));
+            let full = core::mem::replace(&mut self.last, Vec::with_capacity(PART));
             self.full.push(full);
         }
         self.last.push(value);
@@ -151,7 +154,7 @@ impl<T> Parts<T> {
         let mut out = Vec::with_capacity(self.len());
         // A part is `PART` elements whatever their size: a charge for each 16 bytes of
         // one, so a poll gathers about a megabyte.
-        let charges = std::mem::size_of::<T>().div_ceil(16).max(1);
+        let charges = core::mem::size_of::<T>().div_ceil(16).max(1);
         for part in self.full.into_iter().chain([self.last]) {
             for _ in 0..charges {
                 charge!(work);

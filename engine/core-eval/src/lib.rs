@@ -1,5 +1,22 @@
 //! Selected Contract instructions. Evaluation only visits function pointers in the body.
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
+extern crate alloc;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+pub(crate) mod no_std_prelude {
+    pub use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use no_std_prelude::*;
 mod bounds;
 mod callback;
 pub mod calls;
@@ -317,7 +334,7 @@ pub trait Scope {
         Err(Trap::Malformed { pc })
     }
     /// A derive's lowered body, which the scope that owns the plan's derives holds.
-    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>>;
+    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>>;
     /// The frame depth a region's owner sits at; `None` region names the root.
     fn cut(&self, region: Option<u32>) -> Option<u16>;
     fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
@@ -360,7 +377,7 @@ pub trait Scope {
     fn refuse(&mut self, _intent: &str, _message: &str) {}
     /// The cells this scope's reads are recorded in, for a scope that records them; a
     /// nested scope answers with its outer scope's.
-    fn reads(&mut self) -> Option<&mut std::collections::BTreeSet<usize>> {
+    fn reads(&mut self) -> Option<&mut alloc::collections::BTreeSet<usize>> {
         None
     }
 }
@@ -701,7 +718,7 @@ pub fn lower(bytes: &[u8]) -> Result<Vec<Step>, String> {
 /// A compiler emits the selected roots as a Rust expression. A product
 /// evaluates the resulting slice directly, without linking the resolver.
 pub fn linked_body(bytes: &[u8]) -> Result<String, String> {
-    use std::fmt::Write;
+    use core::fmt::Write;
     let mut source = String::from("&[\n");
     for (step, name) in resolve(bytes)? {
         writeln!(

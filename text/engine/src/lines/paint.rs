@@ -1,7 +1,10 @@
 use super::pieces::{Leaf, Pieces};
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::shaping::{Edges, IsolatedShape, LineSource};
-use std::ops::Range;
+use core::ops::Range;
 mod alignment;
 mod ends;
 use alignment::{Alignment, Attachment, Extent};
@@ -28,7 +31,11 @@ fn extents(m: FontMetrics, s: &TextStyle) -> Extent {
     let leading = s.used_line_height().map_or(f64::from(m.line_gap), |h| {
         h.to_f64() - f64::from(m.ascent + m.descent)
     });
-    let above = f64::from(m.ascent) + (leading * 0.5).floor();
+    #[cfg(not(exact_core_no_std))]
+    let half = (leading * 0.5).floor();
+    #[cfg(exact_core_no_std)]
+    let half = libm::floor(leading * 0.5);
+    let above = f64::from(m.ascent) + half;
     Extent {
         above,
         below: height(m, s) - above,
@@ -423,11 +430,11 @@ impl PaintJob {
             Phase::Width => self.start_visual(p),
             Phase::Visual(order) => {
                 if order.step(&p.bidi) {
-                    self.order = std::mem::take(&mut order.result.order);
+                    self.order = core::mem::take(&mut order.result.order);
                     self.phase = if p.itemization.boxes.is_empty() {
                         Phase::Emit
                     } else {
-                        self.order_levels = std::mem::take(&mut order.result.levels);
+                        self.order_levels = core::mem::take(&mut order.result.levels);
                         Phase::Observe
                     };
                 }

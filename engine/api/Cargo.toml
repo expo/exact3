@@ -9,10 +9,10 @@ publish = false
 exact-model = { path = "../../model" }
 exact-scene = { path = "../../scene" }
 exact-location = { path = "../../location" }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_canvas_draw)', 'cfg(exact_canvas_field_events)', 'cfg(exact_native)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(exact_canvas_draw)', 'cfg(exact_canvas_field_events)', 'cfg(exact_native)'] }
 
 [dev-dependencies]
 exact-session = { path = "../../session" }

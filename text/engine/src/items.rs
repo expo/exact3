@@ -1,5 +1,8 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::{cell::OnceCell, ops::Range};
 use exact_layout::{Direction, LayoutUnit, NodeKey, TextStyle, UnicodeBidi, VerticalAlign};
-use std::{cell::OnceCell, ops::Range};
 #[derive(Clone, Debug, PartialEq)]
 pub enum ItemKind {
     Text,

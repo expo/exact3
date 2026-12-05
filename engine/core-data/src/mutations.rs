@@ -1,7 +1,10 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use alloc::collections::{BTreeSet, VecDeque};
+use alloc::rc::Rc;
 use exact_plan::{MutationMode, SlotsId};
-use std::collections::{BTreeSet, VecDeque};
-use std::rc::Rc;
 
 mod due;
 pub(super) use due::Deadlines;
@@ -165,7 +168,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
     }
 
     pub(crate) fn set_follow(&mut self, index: usize, armed: bool, now: f64) {
-        let mut row = std::mem::take(&mut self.mutations[index]);
+        let mut row = core::mem::take(&mut self.mutations[index]);
         row.follow = armed;
         self.install_row(index, row, now);
     }

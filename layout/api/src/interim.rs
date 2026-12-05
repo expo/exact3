@@ -1,6 +1,9 @@
 //! Root-only transport for a solver that publishes an entire tree in one call.
+use crate::no_std_collections::HashMap;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
-use std::collections::HashMap;
 
 impl ConstraintSpace {
     pub fn root(available: [Available; 2], env: EnvRevision) -> Self {
@@ -79,7 +82,7 @@ where
         let mut root = None;
         for (idx, row) in rows.into_iter().enumerate().rev() {
             let mut f = row.fragment;
-            let mut placed = std::mem::take(&mut children[idx]);
+            let mut placed = core::mem::take(&mut children[idx]);
             placed.reverse();
             f.children = placed.into();
             let root_space = (idx == 0).then(|| {
