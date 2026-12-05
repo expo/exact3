@@ -1,5 +1,7 @@
 #![cfg(exact_native)]
+use exact_engine_api::host_seams::web_runtime::{WebDom, WebRunner};
 use exact_scene::*;
+use exact_scene_schema::dom::Offer;
 #[test]
 fn inherited_pointer_eligibility_matches_the_kernel_and_refuses_a_mutated_record() {
     let Effect { node: _, opacity: _, interactive: _, disabled_styled: _ } = Effect::default();
@@ -12,19 +14,10 @@ fn inherited_pointer_eligibility_matches_the_kernel_and_refuses_a_mutated_record
     )
     .unwrap();
     let plan = contract::compile(&source).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let mut runner =
+        WebRunner::boot(plan, (), WebDom::with_monospace(), Default::default(), "/").unwrap();
     for root in runner.roots() {
-        runner
-            .kernel_mut()
-            .compute_layout(root, exact_kernel::Offer::definite(390., 844.))
-            .unwrap();
+        runner.kernel_mut().compute_layout(root, Offer::definite(390., 844.)).unwrap();
     }
     let tables = walk(runner.kernel(), &Facts::default()).unwrap();
     let named = |name| {
@@ -32,7 +25,12 @@ fn inherited_pointer_eligibility_matches_the_kernel_and_refuses_a_mutated_record
             .items
             .iter()
             .find(|i| {
-                runner.kernel().node(i.node.node).unwrap().props.str(exact_kernel::PropId::TestId)
+                runner
+                    .kernel()
+                    .node(i.node.node)
+                    .unwrap()
+                    .props
+                    .str(exact_scene_schema::PropId::TestId)
                     == Some(name)
             })
             .unwrap()

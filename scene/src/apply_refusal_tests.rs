@@ -11,25 +11,24 @@ fn delta_header(revision: u64, base: u64, whole: u32) -> Header {
 
 #[test]
 fn receipt_publication_refuses_removal_of_an_entry_node_or_outlet() {
-    use exact_kernel::{Kernel, NodeType, Offer, Op, PropId};
+    use crate::test_dom::TestDom as WebDom;
+    use exact_engine_api::host_seams::web_runtime::DomOp as Op;
+    use exact_scene_schema::dom::Offer;
+    use exact_scene_schema::{NodeType, PropId};
 
     for (remove, delta_publication) in [(2, false), (5, true)] {
-        let mut kernel = Kernel::with_monospace();
+        let mut kernel = WebDom::with_monospace();
         kernel
-            .apply(
-                0,
-                0,
-                &[
-                    Op::CreateView { id: 1, node_type: NodeType::View },
-                    Op::CreateView { id: 2, node_type: NodeType::View },
-                    Op::CreateView { id: 5, node_type: NodeType::View },
-                    Op::SetProp { id: 2, prop: PropId::NavigationBack, value: "back".into() },
-                    Op::SetProp { id: 5, prop: PropId::NavigationKey, value: "7".into() },
-                    Op::SetChildren { id: 1, children: vec![2] },
-                    Op::SetChildren { id: 2, children: vec![5] },
-                    Op::AttachRoot { id: 1 },
-                ],
-            )
+            .commit(&[
+                Op::CreateView { id: 1, node_type: NodeType::View },
+                Op::CreateView { id: 2, node_type: NodeType::View },
+                Op::CreateView { id: 5, node_type: NodeType::View },
+                Op::SetProp { id: 2, prop: PropId::NavigationBack, value: "back".into() },
+                Op::SetProp { id: 5, prop: PropId::NavigationKey, value: "7".into() },
+                Op::SetChildren { id: 1, children: vec![2] },
+                Op::SetChildren { id: 2, children: vec![5] },
+                Op::AttachRoot { id: 1 },
+            ])
             .unwrap();
         kernel.compute_layout(1, Offer::definite(200., 300.)).unwrap();
         let mut producer = Producer::new(7, 2).unwrap();

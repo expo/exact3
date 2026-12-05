@@ -2,8 +2,11 @@
 #[path = "navigation/presented_stack.rs"]
 mod presented_stack;
 
-use exact_kernel::{Kernel, NodeType, Op, PropId};
+use exact_engine_api::host_seams::web_runtime::{
+    DomOp as Op, WebDom as Kernel, WebRunner as Runner,
+};
 use exact_scene::*;
+use exact_scene_schema::{NodeType, PropId};
 fn tables(attrs: &str, children: &str) -> Result<Tables, String> {
     route_tables("column", attrs, children)
 }
@@ -18,14 +21,7 @@ component App
 {children}"#
     );
     let plan = contract::compile(&source).map_err(|e| format!("{e:?}"))?;
-    let r = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let r = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
     walk(r.kernel(), &Facts::default())
 }
 
@@ -99,11 +95,7 @@ fn navigation_scroll_without_a_mounted_match_has_no_target() {
 fn a_live_node_zero_does_not_supply_an_absent_navigation_scroll() {
     let mut kernel = scroll_fixture(0, 0);
     kernel
-        .apply(
-            0,
-            2,
-            &[Op::CreateView { id: 0, node_type: NodeType::ScrollView }, children(1, &[2, 0])],
-        )
+        .commit(&[Op::CreateView { id: 0, node_type: NodeType::ScrollView }, children(1, &[2, 0])])
         .unwrap();
     let tables = walk(&kernel, &Facts::default()).unwrap();
     assert!(tables.items.iter().any(|item| item.node.node == 0));
@@ -165,7 +157,7 @@ fn scroll_fixture(other_routes: u32, filler: u32) -> Kernel {
         prop(4, PropId::Id, "elsewhere"),
         prop(6, PropId::Id, "body"),
     ]);
-    kernel.apply(0, 1, &ops).unwrap();
+    kernel.commit(&ops).unwrap();
     kernel
 }
 
@@ -193,23 +185,19 @@ fn changing_an_unmatched_id_publishes_no_rows_under_a_projected_header() {
     let facts = Facts::default();
     let mut kernel = scroll_fixture(1, 0);
     kernel
-        .apply(
-            0,
-            2,
-            &[
-                Op::CreateView { id: 8, node_type: NodeType::View },
-                Op::CreateView { id: 9, node_type: NodeType::Text },
-                children(2, &[8, 3]),
-                children(8, &[9]),
-                prop(8, PropId::SemanticTag, "header"),
-                prop(9, PropId::AccessibilityRole, "heading"),
-                prop(9, PropId::Text, "Title"),
-                // A route has a navigation key and an outlet that names Back holds it, as the
-                // compiler names the root's; its header is the bar's.
-                prop(1, PropId::NavigationBack, "back"),
-                prop(2, PropId::NavigationKey, "1"),
-            ],
-        )
+        .commit(&[
+            Op::CreateView { id: 8, node_type: NodeType::View },
+            Op::CreateView { id: 9, node_type: NodeType::Text },
+            children(2, &[8, 3]),
+            children(8, &[9]),
+            prop(8, PropId::SemanticTag, "header"),
+            prop(9, PropId::AccessibilityRole, "heading"),
+            prop(9, PropId::Text, "Title"),
+            // A route has a navigation key and an outlet that names Back holds it, as the
+            // compiler names the root's; its header is the bar's.
+            prop(1, PropId::NavigationBack, "back"),
+            prop(2, PropId::NavigationKey, "1"),
+        ])
         .unwrap();
     let mut producer = Producer::new(1, 1).unwrap();
     let mut held = Snapshot::default();
@@ -217,14 +205,14 @@ fn changing_an_unmatched_id_publishes_no_rows_under_a_projected_header() {
     acknowledge(&mut producer, &mut held, &first);
     assert!(held.row::<Covered>(8).is_some());
 
-    kernel.apply(0, 3, &[prop(4, PropId::Id, "still-unmatched")]).unwrap();
+    kernel.commit(&[prop(4, PropId::Id, "still-unmatched")]).unwrap();
     let publication = producer.publish(&kernel, &facts).unwrap();
     let covered = publication.as_ref().map_or(0, |revision| revision.covered.len());
     assert_eq!((usize::from(publication.is_some()), covered), (0, 0));
     assert_eq!(producer.snapshot().tables(), walk(&kernel, &facts).unwrap());
 
     for (stamp, mode, covered) in [(4, "none", false), (5, "auto", true)] {
-        kernel.apply(0, stamp, &[prop(2, PropId::NavigationBar, mode)]).unwrap();
+        kernel.commit(&[prop(2, PropId::NavigationBar, mode)]).unwrap();
         let revision = producer.publish(&kernel, &facts).unwrap().unwrap();
         acknowledge(&mut producer, &mut held, &revision);
         assert_eq!(held.row::<Covered>(8).is_some(), covered);
@@ -250,7 +238,7 @@ fn acknowledged_navigation_scroll_matches_the_fresh_walk_after_each_change() {
         ] {
             let mut kernel = scroll_fixture(routes, filler);
             if let Some(op) = setup {
-                kernel.apply(0, 2, &[op]).unwrap();
+                kernel.commit(&[op]).unwrap();
             }
             let mut producer = Producer::new(1, 1).unwrap();
             let mut held = Snapshot::default();
@@ -258,7 +246,7 @@ fn acknowledged_navigation_scroll_matches_the_fresh_walk_after_each_change() {
             acknowledge(&mut producer, &mut held, &first);
             same_scroll(&held, &walk(&kernel, &facts).unwrap(), old_target).unwrap();
 
-            let receipt = kernel.apply(0, 3, &[update]).unwrap();
+            let receipt = kernel.commit(&[update]).unwrap();
             assert!(!receipt.touched.contains(&kernel.node(2).unwrap().key), "{stage}");
             let fresh = walk(&kernel, &facts).unwrap();
             let mut seed = held.clone();
@@ -283,7 +271,7 @@ fn acknowledged_navigation_scroll_matches_the_fresh_walk_after_each_change() {
 fn a_refused_or_aborted_scroll_publication_preserves_the_presented_target() {
     let facts = Facts::default();
     let mut kernel = scroll_fixture(1, 0);
-    kernel.apply(0, 2, &[prop(4, PropId::Id, "body")]).unwrap();
+    kernel.commit(&[prop(4, PropId::Id, "body")]).unwrap();
     let mut producer = Producer::new(1, 1).unwrap();
     let mut held = Snapshot::default();
     let first = producer.publish(&kernel, &facts).unwrap().unwrap();
@@ -291,13 +279,13 @@ fn a_refused_or_aborted_scroll_publication_preserves_the_presented_target() {
     let before = held.tables();
     let header = producer.snapshot().header;
 
-    kernel.apply(0, 3, &[children(3, &[4, 5])]).unwrap();
+    kernel.commit(&[children(3, &[4, 5])]).unwrap();
     let error = producer.publish(&kernel, &facts).unwrap_err();
     assert!(error.contains("navigationScroll `body` names 2 nodes"), "{error}");
     assert_eq!(producer.snapshot().tables(), before);
     assert_eq!(producer.snapshot().header, header);
 
-    kernel.apply(0, 4, &[children(3, &[4]), prop(4, PropId::Id, "elsewhere")]).unwrap();
+    kernel.commit(&[children(3, &[4]), prop(4, PropId::Id, "elsewhere")]).unwrap();
     let mut rejected = producer.publish(&kernel, &facts).unwrap().unwrap();
     rejected.header.base = 0;
     assert!(held.apply(&rejected).unwrap_err().contains("does not follow the held"));

@@ -1,7 +1,11 @@
-use exact_kernel::{Kernel, NodeType, Offer, Op, PropId, StyleId, StyleProps, StyleValue};
+use exact_engine_api::host_seams::web_runtime::{DomOp as Op, WebDom as Kernel};
 use exact_scene::{walk, Acknowledgement, Facts, Producer, Snapshot};
+use exact_scene_schema::dom::{Offer, PropValue};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::{StyleProps, StyleValue};
+use exact_style_api::StyleId;
 
-fn prop(id: u32, prop: PropId, value: impl Into<exact_kernel::PropValue>) -> Op {
+fn prop(id: u32, prop: PropId, value: impl Into<PropValue>) -> Op {
     Op::SetProp { id, prop, value: value.into() }
 }
 
@@ -27,7 +31,7 @@ fn tree(retained: u32) -> Kernel {
         Op::SetStyle { id: 4, patch: Box::new(size) },
         Op::AttachRoot { id: 1 },
     ]);
-    k.apply(0, 1, &ops).unwrap();
+    k.commit(&ops).unwrap();
     k.compute_layout(1, Offer::definite(320., 480.)).unwrap();
     k
 }
@@ -80,7 +84,7 @@ fn receipt(retained: u32) {
 
     let clear = Op::ClearProp { id: 2, prop: PropId::Inert };
     let bad_batch = [clear.clone(), Op::AttachRoot { id: u32::MAX }];
-    assert!(k.apply(0, 2, &bad_batch).is_err());
+    assert!(k.commit(&bad_batch).is_err());
     producer.acknowledge(&Acknowledgement::new(7, first.header.revision, 1)).unwrap();
     assert!(producer.publish(&k, &facts).unwrap().is_none());
     inherits(producer.snapshot());
@@ -88,7 +92,7 @@ fn receipt(retained: u32) {
     producer.refused();
     let first = producer.publish(&k, &facts).unwrap().unwrap();
     applied.apply(&first).unwrap();
-    k.apply(0, 3, &[clear]).unwrap();
+    k.commit(&[clear]).unwrap();
     assert!(producer.publish(&k, &facts).unwrap().is_none());
     inherits(producer.snapshot());
     producer.acknowledge(&Acknowledgement::new(7, first.header.revision, 1)).unwrap();
@@ -115,17 +119,13 @@ fn receipt(retained: u32) {
 #[test]
 fn authored_inert_starts_again_inside_the_open_modal() {
     let mut k = tree(0);
-    k.apply(
-        0,
-        2,
-        &[
-            prop(1, PropId::NavigationBack, "back"),
-            prop(2, PropId::NavigationKey, "1"),
-            prop(2, PropId::NavigationBack, "back"),
-            prop(3, PropId::NavigationKey, "2"),
-            prop(3, PropId::NavigationPresentation, "modal"),
-        ],
-    )
+    k.commit(&[
+        prop(1, PropId::NavigationBack, "back"),
+        prop(2, PropId::NavigationKey, "1"),
+        prop(2, PropId::NavigationBack, "back"),
+        prop(3, PropId::NavigationKey, "2"),
+        prop(3, PropId::NavigationPresentation, "modal"),
+    ])
     .unwrap();
     let visits = [(1, "/".into()), (2, "/modal".into())];
     let facts = Facts { visits: &visits, ..Facts::default() };
@@ -142,25 +142,21 @@ fn authored_inert_starts_again_inside_the_open_modal() {
     let (x, y, w, h) = open.window_frame(4).unwrap();
     let hit = |s: &Snapshot| s.hit(x + w / 2., y + h / 2., &|_| (0., 0.));
     assert_eq!(hit(&open), Some(4));
-    for (batch, id) in [(3, 6), (5, 3)] {
-        k.apply(0, batch, &[prop(id, PropId::Inert, true)]).unwrap();
+    for (_batch, id) in [(3, 6), (5, 3)] {
+        k.commit(&[prop(id, PropId::Inert, true)]).unwrap();
         let scene = fresh(&k);
         assert_eq!(scene.inert(3), id == 3);
         assert!(scene.inert(6));
         assert!(scene.inert(4));
         assert_ne!(hit(&scene), Some(4));
-        k.apply(0, batch + 1, &[Op::ClearProp { id, prop: PropId::Inert }]).unwrap();
+        k.commit(&[Op::ClearProp { id, prop: PropId::Inert }]).unwrap();
     }
-    k.apply(0, 20, &[prop(3, PropId::NavigationPresentation, "")]).unwrap();
+    k.commit(&[prop(3, PropId::NavigationPresentation, "")]).unwrap();
     assert_eq!([2, 3, 4].map(|id| fresh(&k).inert(id)), [true, true, true]);
-    k.apply(
-        0,
-        21,
-        &[
-            prop(3, PropId::NavigationPresentation, "modal"),
-            Op::ClearProp { id: 2, prop: PropId::NavigationBack },
-        ],
-    )
+    k.commit(&[
+        prop(3, PropId::NavigationPresentation, "modal"),
+        Op::ClearProp { id: 2, prop: PropId::NavigationBack },
+    ])
     .unwrap();
     let covered = fresh(&k);
     assert_eq!([2, 3, 4].map(|id| covered.inert(id)), [true, true, true]);
@@ -181,21 +177,17 @@ fn a_head_record_carries_its_kernel_inert_flag() {
 
     let mut kernel = tree(0);
     kernel
-        .apply(
-            0,
-            2,
-            &[
-                Op::CreateView { id: 7, node_type: NodeType::Head },
-                Op::SetChildren { id: 1, children: vec![2, 5, 7] },
-            ],
-        )
+        .commit(&[
+            Op::CreateView { id: 7, node_type: NodeType::Head },
+            Op::SetChildren { id: 1, children: vec![2, 5, 7] },
+        ])
         .unwrap();
     let facts = Facts::default();
     let mut producer = Producer::new(7, 1).unwrap();
     let first = producer.publish(&kernel, &facts).unwrap().unwrap();
     producer.acknowledge(&Acknowledgement::new(7, first.header.revision, 1)).unwrap();
     assert!(!producer.snapshot().inert(7));
-    kernel.apply(0, 3, &[prop(7, PropId::Inert, true)]).unwrap();
+    kernel.commit(&[prop(7, PropId::Inert, true)]).unwrap();
     assert_eq!(kernel.node(7).unwrap().props.bool(PropId::Inert), Some(true));
     let delta = producer.publish(&kernel, &facts).unwrap();
     let mut cold = Producer::new(7, 1).unwrap();

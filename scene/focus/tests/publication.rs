@@ -1,9 +1,22 @@
-use exact_kernel::{Kernel, Op, PropId, PropValue, StyleId, StyleProps, StyleValue};
-use exact_runner::Runner;
+#[path = "support/dom_focus.rs"]
+#[allow(dead_code)]
+mod dom_focus;
+use dom_focus::{
+    DomFocusExt, FocusHistory, FocusOrder, FocusQuery, NodeFocusExt, RoleStep, RoleStop,
+};
+use exact_engine_api::host_seams::web_runtime::{
+    DomOp as Op, WebDom as Kernel, WebEvent, WebRunner as Runner,
+};
+use exact_scene::dom::{FocusMembers, FocusPolicy, SceneDom};
 use exact_scene::{Acknowledgement, Facts, Producer};
 use exact_scene_focus::{
     find, Applied, Arrow, Direction, Key, Publication, Publisher, Query, Snapshot, Target,
 };
+use exact_scene_schema::controls::ControlKind;
+use exact_scene_schema::dom::{PropValue, ViewId};
+use exact_scene_schema::{NodeType, PropId, RoleAxis, RoleKeys, ROLE_KEYS};
+use exact_style_api::css::{StyleProps, StyleValue};
+use exact_style_api::{Direction as CssDirection, Display, StyleId, StyleMask, Visibility};
 use std::time::Instant;
 
 #[path = "publication/fixture.rs"]
@@ -56,17 +69,13 @@ type VisitStack = Vec<(u64, String)>;
 fn selected_state(kernel: &mut Kernel) -> (VisitStack, VisitStack) {
     let (outlet, page, sheet) = (id(kernel, "outlet"), id(kernel, "page"), id(kernel, "sheet"));
     kernel
-        .apply(
-            0,
-            0,
-            &[
-                prop(outlet, PropId::NavigationBack, "back"),
-                prop(page, PropId::NavigationKey, "1"),
-                prop(page, PropId::NavigationPresentation, ""),
-                prop(sheet, PropId::NavigationKey, "2"),
-                prop(sheet, PropId::NavigationPresentation, "modal"),
-            ],
-        )
+        .commit(&[
+            prop(outlet, PropId::NavigationBack, "back"),
+            prop(page, PropId::NavigationKey, "1"),
+            prop(page, PropId::NavigationPresentation, ""),
+            prop(sheet, PropId::NavigationKey, "2"),
+            prop(sheet, PropId::NavigationPresentation, "modal"),
+        ])
         .unwrap();
     let home = vec![(1, "/".to_owned())];
     let mut covered = home.clone();
@@ -89,7 +98,7 @@ fn changes(kernel: &Kernel) -> [Vec<Op>; 6] {
             prop(id(kernel, "tab2"), PropId::AccessibilitySelected, true),
         ],
         vec![
-            Op::CreateView { id: INSERTED, node_type: exact_kernel::NodeType::Pressable },
+            Op::CreateView { id: INSERTED, node_type: NodeType::Pressable },
             prop(INSERTED, PropId::AccessibilityRole, "tab"),
             Op::SetChildren { id: tabs, children: members },
         ],
@@ -143,7 +152,7 @@ fn updates_are_sparse_and_keep_the_active_kernel_entry() {
             .chain([(vec![], 0)])
             .enumerate()
         {
-            runner.kernel_mut().apply(0, 0, &ops).unwrap();
+            runner.kernel_mut().commit(&ops).unwrap();
             let kernel = runner.kernel();
             let cover = turn == 6;
             let facts = Facts { visits: if cover { &covered } else { &home }, ..Facts::default() };
@@ -201,14 +210,10 @@ fn updates_are_sparse_and_keep_the_active_kernel_entry() {
         let kernel = runner.kernel_mut();
         let rank = id(kernel, "rank");
         assert!(kernel
-            .apply(
-                0,
-                0,
-                &[
-                    prop(rank, PropId::TabIndex, PropValue::Int(17)),
-                    Op::SetChildren { id: rank, children: vec![rank] },
-                ]
-            )
+            .commit(&[
+                prop(rank, PropId::TabIndex, PropValue::Int(17)),
+                Op::SetChildren { id: rank, children: vec![rank] },
+            ])
             .is_err());
         let facts = Facts { visits: &covered, ..Facts::default() };
         assert!(publisher.publish(kernel, &facts).unwrap().is_none());
@@ -241,11 +246,7 @@ fn button_projection_matches_the_base_publication() {
             let kernel = runner.kernel_mut();
             let button = id(kernel, "button");
             kernel
-                .apply(
-                    0,
-                    turn,
-                    &[prop(button, PropId::AccessibilityLabel, format!("Press {turn}"))],
-                )
+                .commit(&[prop(button, PropId::AccessibilityLabel, format!("Press {turn}"))])
                 .unwrap();
         }
         let facts = Facts::default();
@@ -295,7 +296,7 @@ fn seeded_stale_member_order_and_rank_fail_distinct_assertions() {
     let facts = Facts { visits: &home, ..Facts::default() };
     let operations = changes(runner.kernel());
     for index in [2, 3] {
-        runner.kernel_mut().apply(0, 0, &operations[index]).unwrap();
+        runner.kernel_mut().commit(&operations[index]).unwrap();
         let received = producer.publish(runner.kernel(), &facts).unwrap().unwrap();
         let owner = key(runner.kernel(), id(runner.kernel(), "tabs"));
         if index == 3 {
@@ -315,7 +316,7 @@ fn seeded_stale_member_order_and_rank_fail_distinct_assertions() {
     let rank = key(runner.kernel(), id(runner.kernel(), "rank"));
     let before = first(runner.kernel(), &facts);
     let flags = before.scene.nodes.iter().find(|node| node.key() == rank).unwrap().flags;
-    runner.kernel_mut().apply(0, 0, &operations[5]).unwrap();
+    runner.kernel_mut().commit(&operations[5]).unwrap();
     let mut seed = producer.publish(runner.kernel(), &facts).unwrap().unwrap();
     seed.scene.nodes.iter_mut().find(|node| node.key() == rank).unwrap().flags = flags;
     applied.apply(&seed).unwrap();
@@ -332,7 +333,7 @@ fn seeded_rebuilding_rank_view_exceeds_the_update_bound() {
         let (mut producer, mut applied, home, _) = initial(&mut runner);
         let facts = Facts { visits: &home, ..Facts::default() };
         let [rank_change, ..] = changes(runner.kernel());
-        runner.kernel_mut().apply(0, 0, &rank_change).unwrap();
+        runner.kernel_mut().commit(&rank_change).unwrap();
         let incremental = producer.publish(runner.kernel(), &facts).unwrap().unwrap();
         let mut rebuilt = first(runner.kernel(), &facts);
         rebuilt.scene.header.revision = incremental.scene.header.revision;
@@ -345,7 +346,6 @@ fn seeded_rebuilding_rank_view_exceeds_the_update_bound() {
 
 #[test]
 fn an_aborted_action_and_a_refused_apply_keep_the_held_projection() {
-    use exact_runner::runner::Event;
     let mut runner = boot(concat!(
         "component App\n",
         "  state rank = 2\n",
@@ -365,12 +365,12 @@ fn an_aborted_action_and_a_refused_apply_keep_the_held_projection() {
     let id = id(runner.kernel(), "rank");
     let owner = key(runner.kernel(), id);
     let epoch = runner.kernel().epoch();
-    assert!(runner.dispatch(id, Event::Press).is_err());
+    assert!(runner.dispatch(id, WebEvent::Press).is_err());
     assert_eq!(runner.kernel().epoch(), epoch);
     assert!(publisher.publish(runner.kernel(), &facts).unwrap().is_none());
     assert_eq!(applied.node(owner).unwrap().tab_index, 2);
 
-    runner.kernel_mut().apply(0, 0, &[prop(id, PropId::TabIndex, PropValue::Int(7))]).unwrap();
+    runner.kernel_mut().commit(&[prop(id, PropId::TabIndex, PropValue::Int(7))]).unwrap();
     let mut refused = publisher.publish(runner.kernel(), &facts).unwrap().unwrap();
     refused.scene.header.base = 0;
     assert!(applied.apply(&refused).unwrap_err().contains("does not follow the held"));
@@ -414,7 +414,7 @@ fn rank_ties_move_with_a_subtree_and_dormant_ranks_reactivate() {
         (vec![prop(right, PropId::Inert, true)], vec![one, end]),
         (vec![Op::ClearProp { id: right, prop: PropId::Inert }], vec![two, one, end]),
     ] {
-        runner.kernel_mut().apply(0, 0, &ops).unwrap();
+        runner.kernel_mut().commit(&ops).unwrap();
         let r = publisher.publish(runner.kernel(), &facts).unwrap().unwrap();
         applied.apply(&r).unwrap();
         publisher.acknowledge(&ack(&r)).unwrap();
@@ -440,12 +440,12 @@ fn one_focus_only_flight_coalesces_to_the_latest_accepted_rank() {
     applied.apply(&initial).unwrap();
     publisher.acknowledge(&ack(&initial)).unwrap();
     let rank = |n| [prop(id, PropId::TabIndex, PropValue::Int(n))];
-    runner.kernel_mut().apply(0, 0, &rank(3)).unwrap();
+    runner.kernel_mut().commit(&rank(3)).unwrap();
     let first = publisher.publish(runner.kernel(), &facts).unwrap().unwrap();
     assert!(first.scene.nodes.is_empty());
     assert_eq!(first.focus.len(), 32);
     for next in [4, 5] {
-        runner.kernel_mut().apply(0, 0, &rank(next)).unwrap();
+        runner.kernel_mut().commit(&rank(next)).unwrap();
         assert!(publisher.publish(runner.kernel(), &facts).unwrap().is_none());
         assert_eq!(applied.node(key).unwrap().tab_index, 2);
     }
@@ -475,13 +475,9 @@ fn a_tab_selected_while_its_toolbar_is_hidden_is_the_entry_after_showing() {
             prop(tab0, PropId::AccessibilitySelected, false),
             prop(tab2, PropId::AccessibilitySelected, true),
         ],
-        vec![Op::ClearStyle {
-            id: toolbar,
-            mask: exact_kernel::StyleMask::of(StyleId::Display),
-            written: false,
-        }],
+        vec![Op::ClearStyle { id: toolbar, mask: StyleMask::of(StyleId::Display), written: false }],
     ] {
-        runner.kernel_mut().apply(0, 0, &ops).unwrap();
+        runner.kernel_mut().commit(&ops).unwrap();
         let r = publisher.publish(runner.kernel(), &facts).unwrap().unwrap();
         applied.apply(&r).unwrap();
         publisher.acknowledge(&ack(&r)).unwrap();

@@ -1,23 +1,16 @@
 #![cfg(exact_native)]
+use exact_engine_api::host_seams::web_runtime::{WebDom, WebRunner};
 use exact_scene::*;
+use exact_scene_schema::dom::Offer;
 #[test]
 fn dialog_fixture_carries_shape_parts_and_invokers() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/apple-alerts/app.contract");
     let plan = contract::compile_path(&path).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let mut runner =
+        WebRunner::boot(plan, (), WebDom::with_monospace(), Default::default(), "/").unwrap();
     for root in runner.roots() {
-        runner
-            .kernel_mut()
-            .compute_layout(root, exact_kernel::Offer::definite(390., 844.))
-            .unwrap();
+        runner.kernel_mut().compute_layout(root, Offer::definite(390., 844.)).unwrap();
     }
     let pressed = |id| runner.handlers_of(id).contains(&exact_plan::EventKind::Press);
     let t = walk(runner.kernel(), &Facts { pressed: Some(&pressed), ..Facts::default() }).unwrap();
@@ -47,14 +40,8 @@ fn popover_commands_are_refused_by_name() {
     ] {
         let source=format!("component App\n  view\n    column\n      button commandfor=\"target\" command=\"{command}\"\n        text \"Open\"\n      dialog id=\"target\"\n        text \"Body\"\n");
         let plan = contract::compile(&source).unwrap();
-        let runner = exact_runner::Runner::boot(
-            plan,
-            (),
-            exact_kernel::Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
+        let runner =
+            WebRunner::boot(plan, (), WebDom::with_monospace(), Default::default(), "/").unwrap();
         let error = walk(runner.kernel(), &Facts::default()).unwrap_err();
         assert!(error.contains("popover commands are not presented by UIKit"), "{error}");
     }

@@ -1,9 +1,20 @@
 //! A publication covers receipts after the last published stamp. In flight, no stamp
 //! advances. Refusal preserves the retained rows and forces a whole revision. Expired
 //! history rebuilds the rows; a failed record never advances coverage.
+#[cfg(exact_native)]
+use crate::dom::SceneInvocation;
+use crate::dom::{SceneDom, SceneNode};
 use crate::*;
-use exact_kernel::id::IdMap;
-use exact_kernel::{paint_order as po, Kernel, PropId};
+#[cfg(any(exact_native, exact_typography))]
+use exact_scene_schema::controls::ControlKind;
+use exact_scene_schema::dom::IdMap;
+use exact_scene_schema::PropId;
+use exact_style_api::css::paint_order as po;
+#[cfg(exact_native)]
+use exact_style_api::css::RowValue;
+#[cfg(exact_native)]
+use exact_style_api::{ScrollSnapAlign, ScrollSnapType};
+use exact_style_api::{StyleId, WrapFlow};
 #[path = "receipts/slots.rs"]
 mod slots;
 use slots::Slots;
@@ -90,7 +101,7 @@ impl Receipts {
     }
     pub fn publish(
         &mut self,
-        kernel: &Kernel,
+        kernel: &dyn SceneDom,
         facts: &Facts,
         composing: &BTreeMap<u32, (u32, u32, String)>,
         reader_changed: bool,
@@ -191,7 +202,7 @@ impl Receipts {
                         .str(PropId::Commandfor)
                         .or_else(|| n.props.str(PropId::Popovertarget));
                     let target_now = name
-                        .and_then(|name| exact_kernel::invocation::element(kernel, name))
+                        .and_then(|name| SceneInvocation::element(kernel, name))
                         .and_then(|key| kernel.node_by_key(key))
                         .map(|t| t.id);
                     if target_now != Some(old_row.target)
@@ -334,10 +345,7 @@ impl Receipts {
                     let old = self.decorations.get(&id).copied().unwrap_or(0);
                     if now != old {
                         decoration_updates.push((id, now));
-                        let kind = kind_of(
-                            n.node_type,
-                            exact_kernel::ControlKind::of(n.node_type, &n.props),
-                        );
+                        let kind = kind_of(n.node_type, ControlKind::of(n.node_type, &n.props));
                         if matches!(kind, Some(Kind::Text | Kind::Field)) {
                             dirty.insert(id);
                         }
@@ -426,7 +434,7 @@ impl Receipts {
                 let known = if rebuild || invalid.contains(&id) {
                     None
                 } else {
-                    kernel.arena().key_of(id).and_then(|key| self.slots.potentials(id, key))
+                    kernel.key_of(id).and_then(|key| self.slots.potentials(id, key))
                 };
                 #[cfg(test)]
                 if known.is_none() {
@@ -606,7 +614,7 @@ impl Receipts {
         }
         for item in &delta.items {
             let id = item.node.node;
-            let key = kernel.arena().key_of(id).unwrap();
+            let key = kernel.key_of(id).unwrap();
             self.slots.put(id, key).paint = Some(paint_signature(kernel, id));
         }
         for item in delta.items {
@@ -680,7 +688,7 @@ impl Receipts {
             }
             let row = match self.slots.get_mut(id) {
                 Some(row) => row,
-                None => self.slots.put(id, kernel.arena().key_of(id).unwrap()),
+                None => self.slots.put(id, kernel.key_of(id).unwrap()),
             };
             row.potentials = Some(potentials);
         }
@@ -779,7 +787,7 @@ fn sort_item_paths(items: &mut [&Item], path: &dyn Fn(u32) -> Vec<usize>) {
     items.sort_by_cached_key(|item| path(item.node.node));
 }
 
-fn attached(k: &Kernel, mut id: u32, scene: bool) -> bool {
+fn attached(k: &dyn SceneDom, mut id: u32, scene: bool) -> bool {
     while let Some(n) = k.node(id) {
         if scene && n.is_inline_run() {
             return false;
@@ -792,13 +800,13 @@ fn attached(k: &Kernel, mut id: u32, scene: bool) -> bool {
     }
     false
 }
-fn ancestors(k: &Kernel, mut id: u32, ids: &mut Ids) {
+fn ancestors(k: &dyn SceneDom, mut id: u32, ids: &mut Ids) {
     while ids.insert(id) {
         let Some(p) = k.node(id).and_then(|n| n.parent) else { break };
         id = p;
     }
 }
-fn paint_signature(k: &Kernel, id: u32) -> (po::Own, bool, bool, usize) {
+fn paint_signature(k: &dyn SceneDom, id: u32) -> (po::Own, bool, bool, usize) {
     let n = k.node(id).unwrap();
     let own = po::own_from(po::Facts {
         style: n.style,
@@ -812,12 +820,15 @@ fn paint_signature(k: &Kernel, id: u32) -> (po::Own, bool, bool, usize) {
     // Flow and transition rows can change sibling policy without changing own stacking.
     (
         own,
-        n.style.wrap_flow == exact_kernel::generated::WrapFlow::Both,
-        n.style.mask.has(exact_kernel::StyleId::LayoutTransition),
+        n.style.wrap_flow == WrapFlow::Both,
+        n.style.mask.has(StyleId::LayoutTransition),
         n.children().len(),
     )
 }
-pub(crate) fn navigation_binding(k: &Kernel, id: u32) -> Refused<Option<(u64, u32, Presentation)>> {
+pub(crate) fn navigation_binding(
+    k: &dyn SceneDom,
+    id: u32,
+) -> Refused<Option<(u64, u32, Presentation)>> {
     let n = k.node(id).unwrap();
     let Some(visit) = n.props.str(PropId::NavigationKey).and_then(|s| s.parse::<u64>().ok()) else {
         return Ok(None);
@@ -912,7 +923,7 @@ fn projected_headers<'a>(chrome: &'a Rows<Chrome>, ids: &'a Ids) -> impl Iterato
 }
 
 #[inline(always)]
-fn dirty_commit(_kernel: &Kernel, node: &exact_kernel::NodeRef<'_>, dirty: &mut Ids) {
+fn dirty_commit(_kernel: &dyn SceneDom, node: &SceneNode<'_>, dirty: &mut Ids) {
     dirty.insert(node.id);
     // Structural receipts name the source and destination parents, including on destroy.
     #[cfg(exact_native)]
@@ -934,7 +945,7 @@ fn dirty_commit(_kernel: &Kernel, node: &exact_kernel::NodeRef<'_>, dirty: &mut 
 
 #[cfg(exact_native)]
 pub(crate) fn dirty_scroll_routes<const SKIP_ABSENT: bool>(
-    kernel: &Kernel,
+    kernel: &dyn SceneDom,
     mut at: Option<u32>,
     dirty: &mut Ids,
     mut visit: impl FnMut(),
@@ -970,12 +981,7 @@ impl Receipts {
         self.acknowledged
     }
 
-    fn dirty_native_ancestors(
-        &self,
-        kernel: &Kernel,
-        node: &exact_kernel::NodeRef<'_>,
-        dirty: &mut Ids,
-    ) {
+    fn dirty_native_ancestors(&self, kernel: &dyn SceneDom, node: &SceneNode<'_>, dirty: &mut Ids) {
         let has_dialogs = !self.snapshot.sides.dialogs.is_empty();
         let has_chrome = !self.snapshot.sides.chrome.is_empty();
         if !has_dialogs && !has_chrome {
@@ -1008,30 +1014,27 @@ impl Receipts {
 }
 
 #[cfg(exact_native)]
-fn is_snap_aligned(n: &exact_kernel::NodeRef<'_>) -> bool {
-    match n.computed(exact_kernel::StyleId::ScrollSnapAlign) {
-        exact_kernel::RowValue::Enum(s) => exact_kernel::ScrollSnapAlign::from_css(s)
-            .is_some_and(|a| a != exact_kernel::ScrollSnapAlign::None),
+fn is_snap_aligned(n: &SceneNode<'_>) -> bool {
+    match n.computed(StyleId::ScrollSnapAlign) {
+        RowValue::Enum(s) => {
+            ScrollSnapAlign::from_css(s).is_some_and(|a| a != ScrollSnapAlign::None)
+        }
         _ => false,
     }
 }
 
 #[cfg(exact_native)]
-fn nearest_snap_owner(kernel: &Kernel, id: u32) -> Option<u32> {
+fn nearest_snap_owner(kernel: &dyn SceneDom, id: u32) -> Option<u32> {
     let mut at = kernel.node(id)?.parent;
     while let Some(pid) = at {
         let parent = kernel.node(pid)?;
-        let kind = kind_of(
-            parent.node_type,
-            exact_kernel::ControlKind::of(parent.node_type, &parent.props),
-        );
+        let kind = kind_of(parent.node_type, ControlKind::of(parent.node_type, &parent.props));
         if kind.is_some_and(|k| k.flags() & flag::SCROLLS != 0) {
-            let axes = match parent.computed(exact_kernel::StyleId::ScrollSnapType) {
-                exact_kernel::RowValue::Enum(s) => exact_kernel::ScrollSnapType::from_css(s)
-                    .is_some_and(|t| {
-                        let (x, y) = t.axes();
-                        x || y
-                    }),
+            let axes = match parent.computed(StyleId::ScrollSnapType) {
+                RowValue::Enum(s) => ScrollSnapType::from_css(s).is_some_and(|t| {
+                    let (x, y) = t.axes();
+                    x || y
+                }),
                 _ => false,
             };
             return axes.then_some(pid);

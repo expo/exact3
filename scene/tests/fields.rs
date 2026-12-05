@@ -1,6 +1,5 @@
 #![cfg(exact_native)]
-use exact_kernel::Kernel;
-use exact_runner::Runner;
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebRunner as Runner};
 use exact_scene::*;
 fn tables(attributes: &str) -> Result<Tables, String> {
     let source =
@@ -56,7 +55,7 @@ fn publication_projects_field_policy_flags() {
         let plan = contract::compile(&source).unwrap();
         let runner =
             Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-        let policy = |_: &exact_kernel::NodeRef<'_>, flags| {
+        let policy = |_: &exact_scene::dom::SceneNode<'_>, flags| {
             if flags & flag::EDITABLE == 0 {
                 return 0;
             }

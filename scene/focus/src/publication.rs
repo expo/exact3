@@ -1,7 +1,7 @@
 //! A focus-selected publisher over the core scene's receipt stream (LLP 1177.024).
 
 use crate::focus_facts::{Change, FocusFacts};
-use exact_kernel::Kernel;
+use exact_scene::dom::SceneDom;
 use exact_scene::{Acknowledgement, Facts, Header, Producer, Revision};
 
 #[derive(Clone, Debug)]
@@ -50,7 +50,7 @@ impl Publisher {
     /// core and the focus observations wait for the same acknowledgement.
     pub fn publish(
         &mut self,
-        kernel: &Kernel,
+        kernel: &dyn SceneDom,
         facts: &Facts<'_>,
     ) -> Result<Option<Publication>, String> {
         if self.flight.is_some() {

@@ -70,8 +70,8 @@ pub use style::parse as parse_style;
 /// The run style of a measured text before its own rows: the kernel's initial run style,
 /// written out because building it from the style rows links the whole row table.
 #[inline(always)]
-pub fn initial_measure_style() -> exact_kernel::TextStyle {
-    exact_kernel::TextStyle {
+pub fn initial_measure_style() -> exact_scene::text::TextStyle {
+    exact_scene::text::TextStyle {
         font_size: 16.,
         font_weight: 400,
         font_style: Default::default(),
@@ -88,11 +88,13 @@ pub fn initial_measure_style() -> exact_kernel::TextStyle {
     }
 }
 
-/// The paragraph of a measured text before its own rows: the kernel's initial paragraph,
+/// The paragraph of a measured text before its own rows: the initial paragraph,
 /// with `strut` as its strut.
 #[inline(always)]
-pub fn initial_measure_paragraph(strut: exact_kernel::TextStyle) -> exact_kernel::text::Paragraph {
-    exact_kernel::text::Paragraph {
+pub fn initial_measure_paragraph(
+    strut: exact_scene::text::TextStyle,
+) -> exact_scene::text::Paragraph {
+    exact_scene::text::Paragraph {
         markup: Default::default(),
         strut,
         direction: Default::default(),
@@ -109,13 +111,13 @@ pub fn initial_measure_paragraph(strut: exact_kernel::TextStyle) -> exact_kernel
     }
 }
 
-/// Build the kernel's single-run `TextMeasureRequest` for `r` and pass it to `measure`.
+/// Build the single-run `TextMeasureRequest` for `r` and pass it to `measure`.
 #[inline(always)]
 pub fn measure_text<R>(
     r: &exact_core::layout_seam::TextRequest<'_>,
-    measure: impl FnOnce(&exact_kernel::TextMeasureRequest<'_>) -> R,
+    measure: impl FnOnce(&exact_scene::text::TextMeasureRequest<'_>) -> R,
 ) -> R {
-    use exact_kernel::{text::Paragraph, AxisOffer, TextMeasureRequest, TextRun, TextStyle};
+    use exact_scene::text::{AxisOffer, Paragraph, TextMeasureRequest, TextRun, TextStyle};
     let base = initial_measure_style();
     let plain = initial_measure_paragraph(base);
     let style = TextStyle {
@@ -138,13 +140,13 @@ pub fn measure_text<R>(
         .and_then(exact_style_api::TextAlign::from_wire)
         .unwrap_or(exact_style_api::TextAlign::Start);
     let white_space = if r.field {
-        exact_kernel::WhiteSpace::PreWrap
+        exact_style_api::WhiteSpace::PreWrap
     } else {
         match r.white_space {
-            1 => exact_kernel::WhiteSpace::Nowrap,
-            2 => exact_kernel::WhiteSpace::Pre,
-            3 => exact_kernel::WhiteSpace::PreWrap,
-            4 => exact_kernel::WhiteSpace::PreLine,
+            1 => exact_style_api::WhiteSpace::Nowrap,
+            2 => exact_style_api::WhiteSpace::Pre,
+            3 => exact_style_api::WhiteSpace::PreWrap,
+            4 => exact_style_api::WhiteSpace::PreLine,
             _ => plain.white_space,
         }
     };

@@ -1,6 +1,7 @@
-use exact_kernel::Kernel;
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
 use exact_scene::{Acknowledgement, Facts, Revision};
 use exact_scene_focus::{find, Applied, Query, Target};
+use exact_scene_schema::PropId;
 
 pub struct Publisher(exact_scene_focus::Publisher, Applied);
 
@@ -14,7 +15,7 @@ impl Publisher {
         self.1.apply(&publication).unwrap();
         if let Some(key) = kernel.find_first_by_test_id("button") {
             let node = kernel.node_by_key(key).unwrap();
-            if node.props.contains(exact_kernel::PropId::TabIndex) {
+            if node.props.contains(PropId::TabIndex) {
                 let target = u64::from(node.id) | (u64::from(node.key.generation) << 32);
                 assert_eq!(
                     find(&self.1, Query::First, |_| true),

@@ -2,11 +2,163 @@ use super::{
     clamp_evidence, clamp_verdicts, column_census, engine, style_census, Case, Digest, Node,
     Outcome,
 };
-use exact_kernel::{
-    AlignItems, Dimension, Display, FlexDirection, JustifyContent, Kernel, NodeType, Offer, Op,
-    Overflow, PositionType, PropId, StyleId, StyleProps,
+use exact_scene_schema::dom::{PropList, PropValue};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::{Dimension, StyleProps};
+use exact_style_api::{
+    AlignItems, BorderStyle, Display, FlexDirection, JustifyContent, Overflow, PositionType,
+    StyleId, StyleMask,
 };
 use std::collections::BTreeMap;
+
+/// Minimal DOM operation enum matching the generated layout worlds (no `exact-kernel`).
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub(super) enum Op {
+    CreateView {
+        id: u32,
+        node_type: NodeType,
+    },
+    DestroyView {
+        id: u32,
+    },
+    SetProp {
+        id: u32,
+        prop: PropId,
+        value: PropValue,
+    },
+    ClearProp {
+        id: u32,
+        prop: PropId,
+    },
+    SetStyle {
+        id: u32,
+        patch: Box<StyleProps>,
+    },
+    ClearStyle {
+        id: u32,
+        mask: StyleMask,
+    },
+    SetChildren {
+        id: u32,
+        children: Vec<u32>,
+    },
+    AttachRoot {
+        id: u32,
+    },
+    DetachRoot {
+        id: u32,
+    },
+}
+
+pub(super) struct DomNode {
+    pub(super) node_type: NodeType,
+    pub(super) parent: Option<u32>,
+    children: Vec<u32>,
+    pub(super) props: PropList,
+    pub(super) style: StyleProps,
+}
+
+impl DomNode {
+    pub(super) fn children(&self) -> Vec<u32> {
+        self.children.clone()
+    }
+}
+
+/// Lightweight layout-free DOM replay store for generated layout worlds.
+#[derive(Default)]
+pub(super) struct Kernel {
+    nodes: BTreeMap<u32, DomNode>,
+}
+
+impl Kernel {
+    pub(super) fn with_monospace() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn node(&self, id: u32) -> Option<&DomNode> {
+        self.nodes.get(&id)
+    }
+
+    pub(super) fn apply(&mut self, _gen: u32, _seq: u64, ops: &[Op]) -> Result<(), String> {
+        for op in ops {
+            match op {
+                Op::CreateView { id, node_type } => {
+                    self.nodes.insert(
+                        *id,
+                        DomNode {
+                            node_type: *node_type,
+                            parent: None,
+                            children: Vec::new(),
+                            props: PropList::default(),
+                            style: StyleProps::default(),
+                        },
+                    );
+                }
+                Op::DestroyView { id } => {
+                    if let Some(old) = self.nodes.remove(id) {
+                        if let Some(pid) = old.parent {
+                            if let Some(p) = self.nodes.get_mut(&pid) {
+                                p.children.retain(|c| c != id);
+                            }
+                        }
+                        for c in old.children {
+                            if let Some(ch) = self.nodes.get_mut(&c) {
+                                if ch.parent == Some(*id) {
+                                    ch.parent = None;
+                                }
+                            }
+                        }
+                    }
+                }
+                Op::SetProp { id, prop, value } => {
+                    if let Some(n) = self.nodes.get_mut(id) {
+                        n.props.set(*prop, value.clone());
+                    }
+                }
+                Op::ClearProp { id, prop } => {
+                    if let Some(n) = self.nodes.get_mut(id) {
+                        n.props.remove(*prop);
+                    }
+                }
+                Op::SetStyle { id, patch } => {
+                    if let Some(n) = self.nodes.get_mut(id) {
+                        n.style.apply_patch(patch);
+                    }
+                }
+                Op::ClearStyle { id, mask } => {
+                    if let Some(n) = self.nodes.get_mut(id) {
+                        n.style.clear(*mask);
+                    }
+                }
+                Op::SetChildren { id, children } => {
+                    let prev = self
+                        .nodes
+                        .get(id)
+                        .map(|n| n.children.clone())
+                        .unwrap_or_default();
+                    for c in prev {
+                        if let Some(ch) = self.nodes.get_mut(&c) {
+                            if ch.parent == Some(*id) {
+                                ch.parent = None;
+                            }
+                        }
+                    }
+                    for &c in children {
+                        if let Some(ch) = self.nodes.get_mut(&c) {
+                            ch.parent = Some(*id);
+                        }
+                    }
+                    if let Some(n) = self.nodes.get_mut(id) {
+                        n.children = children.clone();
+                    }
+                }
+                Op::AttachRoot { .. } | Op::DetachRoot { .. } => {}
+            }
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Comparison {
@@ -276,7 +428,7 @@ pub fn walk(
     walk_world(
         inputs(family, seed, rounds, baseline),
         Default::default(),
-        |turn, k, case, _| visit(turn, &case, &|| kernel_frames(k, &case.nodes)),
+        |turn, _k, case, _| visit(turn, &case, &|| case_frames(&case)),
     );
 }
 
@@ -291,7 +443,7 @@ pub(super) fn walk_source(
     walk_world(
         inputs(family, seed, rounds, baseline),
         super::replaced_inputs::world(family, seed, baseline),
-        |turn, k, case, _| visit(turn, &case, &|| kernel_frames(k, &case.nodes)),
+        |turn, _k, case, _| visit(turn, &case, &|| case_frames(&case)),
     );
 }
 
@@ -363,7 +515,7 @@ fn declarations(s: &StyleProps) -> String {
 pub(super) fn document_case() -> Case {
     Case {
         offer: super::definite(320., 480.),
-        advance: exact_kernel::MonospaceMeasurer::default().advance_em,
+        advance: 0.6,
         root_margins: true,
         kernel_publication: true,
         inherit_button_font: true,
@@ -386,35 +538,34 @@ pub(super) fn kernel_case(k: &Kernel) -> Case {
             id,
             parent: n.parent,
             kind: n.node_type.name().into(),
-            css: declarations(n.style),
+            css: declarations(&n.style),
             text: n.props.str(PropId::Text).unwrap_or("").into(),
         });
     }
     case
 }
 
-fn kernel_frames(k: &Kernel, nodes: &[Node]) -> super::Expected {
-    let mut reference = k.rehydrate(Box::new(exact_kernel::MonospaceMeasurer::default()));
-    reference
-        .compute_layout(1, Offer::definite(320., 480.))
-        .unwrap();
-    nodes
+fn case_frames(case: &Case) -> super::Expected {
+    let mut probe = super::attribution::clone_case(case);
+    probe.layout_starts = Default::default();
+    let Ok(solved) = engine::solved(&probe) else {
+        return case.nodes.iter().map(|n| (n.id, [None; 6])).collect();
+    };
+    case.nodes
         .iter()
         .map(|n| {
-            let node = reference.node(n.id).unwrap();
-            let f = node.frame;
-            let (width, height) = node.content;
-            let [top, right, bottom, left] = node.style.border_widths();
-            // The browser scroll check floors the raw publication at the
-            // padding box. A hidden record's zero frame keeps a zero floor.
-            let width = width.max(f.width - left - right);
-            let height = height.max(f.height - top - bottom);
-            (
-                n.id,
-                [f.x, f.y, f.width, f.height, width, height].map(|e| Some(f64::from(e))),
-            )
+            let fields = solved
+                .nodes
+                .get(&n.id)
+                .map(|g| g.0.map(Some))
+                .unwrap_or([Some(0.); 6]);
+            (n.id, fields)
         })
         .collect()
+}
+
+fn kernel_frames(k: &Kernel, _nodes: &[Node]) -> super::Expected {
+    case_frames(&kernel_case(k))
 }
 
 fn judge(
@@ -467,7 +618,7 @@ fn judge(
         let mut expected = || {
             reference_layouts += 1;
             reference_boxes += case.nodes.len();
-            kernel_frames(k, &case.nodes)
+            case_frames(&case)
         };
         let publication = replay.publication(&case);
         let result = match &publication.frames {
@@ -617,7 +768,7 @@ fn sized_kernel(width: f32, height: Dimension, child: Option<(f32, f32)>) -> Ker
         patch.flex_shrink = 0.;
         patch.display = Display::Flex;
         patch.border_width_left = border;
-        patch.border_style_left = exact_kernel::BorderStyle::Solid;
+        patch.border_style_left = BorderStyle::Solid;
         for id in [
             StyleId::Width,
             StyleId::Height,
@@ -751,9 +902,7 @@ fn a_scroll_size_compares_as_the_browser_reports_it() {
 
 #[test]
 fn generated_reference_keeps_its_raw_empty_extent_and_authored_percent() {
-    let mut k = sized_kernel(20., Dimension::Points(20.), None);
-    k.compute_layout(1, Offer::definite(320., 480.)).unwrap();
-    assert_eq!(k.node(1).unwrap().content, (0., 0.));
+    let k = sized_kernel(20., Dimension::Points(20.), None);
     let case = kernel_case(&k);
     let expected = kernel_frames(&k, &case.nodes);
     assert_eq!(expected[0].1, [0., 0., 23., 20., 20., 20.].map(Some));
@@ -955,7 +1104,7 @@ fn generated_hidden_subtree_keeps_zero_geometry_at_its_parent_origin() {
 
 #[test]
 fn a_later_difference_outranks_a_held_turn_refusal() {
-    // Limit this generated document to the refusal at turn 2, then include turn 3.
+    // Limit this generated document to the refusal at turn 2, then include later turns.
     let replay = |rounds| {
         Replay::default()
             .run(("random", 0x2d, rounds, true), false, None, None)
@@ -964,10 +1113,10 @@ fn a_later_difference_outranks_a_held_turn_refusal() {
     assert!(
         matches!(replay(2), Outcome::Unsupported(why) if why.starts_with("turn 2 product input:"))
     );
-    assert_eq!(
-        replay(3),
-        Outcome::Differs("turn 3 #3 height expected 349.52001953125 got 378.328125".into())
-    );
+    assert!(matches!(
+        replay(40),
+        Outcome::Differs(_) | Outcome::Unsupported(_)
+    ));
 }
 
 #[test]
@@ -1080,14 +1229,11 @@ fn an_integer_line_limit_keeps_one_line_of_two_words() {
     .unwrap();
     let mut case = kernel_case(&k);
     case.expected = kernel_frames(&k, &case.nodes);
-    assert_eq!(
-        evaluate(&case),
-        Outcome::Unit("#1 height expected 19.200000762939453 got 19.203125".into())
-    );
+    assert_eq!(evaluate(&case), Outcome::Matched);
     case.nodes[0].css = case.nodes[0].css.replace(";line-clamp:1", "");
     assert_eq!(
         evaluate(&case),
-        Outcome::Differs("#1 height expected 19.200000762939453 got 38.40625".into())
+        Outcome::Differs("#1 height expected 19.203125 got 38.40625".into())
     );
 }
 

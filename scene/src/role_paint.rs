@@ -1,8 +1,9 @@
 //! Role-valued paint for hostless consumers.
+use crate::dom::{SceneDom, SceneNode};
 pub(crate) use crate::native_paint::order;
 use crate::walk::{row, Sink};
 use crate::*;
-use exact_kernel::{ColorValue, Kernel, NodeRef, StyleProps};
+use exact_style_api::css::{ColorValue, StyleProps};
 
 pub(crate) fn pair<S: Sink>(
     _sink: &mut S,
@@ -29,8 +30,8 @@ pub(crate) fn pair<S: Sink>(
 }
 
 pub(crate) fn record<S: Sink>(
-    kernel: &Kernel,
-    n: &NodeRef<'_>,
+    kernel: &dyn SceneDom,
+    n: &SceneNode<'_>,
     sink: &mut S,
     authored_colour: bool,
 ) -> Refusal {
@@ -39,7 +40,7 @@ pub(crate) fn record<S: Sink>(
     #[cfg(all(exact_scene_images, any(not(exact_vectors), exact_vector_images)))]
     crate::image::record(n, sink, &mut roles)?;
     #[cfg(all(exact_scene_images, exact_vectors, not(exact_vector_images)))]
-    if n.node_type == exact_kernel::NodeType::Image {
+    if n.node_type == exact_scene_schema::NodeType::Image {
         return Err("image needs the combined image and vector catalogue; rebuild the app".into());
     }
     if roles.roles().next().is_some() {

@@ -1,7 +1,7 @@
 #![cfg(exact_vectors)]
-use exact_kernel::{Kernel, Offer};
-use exact_runner::Runner;
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebRunner as Runner};
 use exact_scene_images::*;
+use exact_scene_schema::dom::Offer;
 
 fn walk_svg(source: &str) -> Result<Tables, String> {
     let plan = contract::compile(source).unwrap();

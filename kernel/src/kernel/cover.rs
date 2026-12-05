@@ -38,21 +38,7 @@ use crate::layout::LayoutMirror;
 use crate::style::{Dimension, Edge, Region};
 
 /// A host container's claim on one box.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum HostCover {
-    /// Points the container's bars cover at the top, right, bottom and left
-    /// edges, added to the box's padding.
-    Edges([f32; 4]),
-    /// Replaced by a native control: the box takes no space.
-    Whole,
-    /// A scroller the platform insets by these points at its top and bottom
-    /// edges: subtracted from its content box's height for layout, never
-    /// moving the content, and left out of its published extent.
-    Inset([f32; 2]),
-    /// Space occupied by native scrollers on the right and bottom edges.
-    /// Overlay scrollers report zero; authored padding stays unchanged.
-    Gutter([f32; 2]),
-}
+pub use exact_scene::dom::HostCover;
 
 impl Kernel {
     /// The bottom padding `key`'s cover adds to its layout as it is applied

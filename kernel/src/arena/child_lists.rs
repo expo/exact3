@@ -15,6 +15,16 @@ pub struct ChildListRevision {
 }
 
 impl ChildListRevision {
+    /// Opaque owner token for `SceneDom` child-list watches.
+    pub(crate) fn owner_token(&self) -> usize {
+        Rc::as_ptr(&self.owner) as usize
+    }
+
+    /// Opaque owner token for `arena`'s current watch table.
+    pub(crate) fn arena_owner_token(arena: &NodeArena) -> usize {
+        arena.child_lists.0.borrow().as_ptr() as usize
+    }
+
     /// Whether this revision came from the arena's current allocation namespace.
     pub fn belongs_to(&self, arena: &NodeArena) -> bool {
         std::ptr::eq(

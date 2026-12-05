@@ -20,7 +20,7 @@ fn padding_boxes_match_chromium() {
         for (r, _) in tables.sides.clips.values() {
             let (x, y, _, _) = s.window_frame(r.node).unwrap();
             let n = runner.kernel().node(r.node).unwrap();
-            let id = n.props.str(exact_kernel::PropId::TestId).unwrap();
+            let id = n.props.str(exact_scene_schema::PropId::TestId).unwrap();
             clips.push(json!([id, [x + r.x, y + r.y, r.width, r.height]]));
         }
         let status = Command::new("cargo")

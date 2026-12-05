@@ -1,7 +1,7 @@
 //! The producer: the revision its consumer acknowledged, the one published since, and the next.
+use crate::dom::SceneDom;
 use crate::sides::Diff;
 use crate::*;
-use exact_kernel::Kernel;
 
 /// Makes each revision against the last one its consumer acknowledged, and publishes nothing
 /// new while one is in flight: what changes meanwhile coalesces into one change, made when the
@@ -40,29 +40,29 @@ impl Producer {
         })
     }
 
-    /// [`Producer::next`] for the settled kernel.
-    pub fn publish(&mut self, kernel: &Kernel, facts: &Facts) -> Refused<Option<Revision>> {
-        self.publish_keeping(kernel, facts, &BTreeMap::new())
+    /// [`Producer::next`] for the settled DOM.
+    pub fn publish(&mut self, dom: &dyn SceneDom, facts: &Facts) -> Refused<Option<Revision>> {
+        self.publish_keeping(dom, facts, &BTreeMap::new())
     }
 
     /// Publish while retaining platform composition values for the named generations.
     pub fn publish_keeping(
         &mut self,
-        kernel: &Kernel,
+        dom: &dyn SceneDom,
         facts: &Facts,
         composing: &BTreeMap<u32, (u32, u32, String)>,
     ) -> Refused<Option<Revision>> {
-        self.receipt_state()?.publish(kernel, facts, composing, false)
+        self.receipt_state()?.publish(dom, facts, composing, false)
     }
 
     /// Publish after the caller changes its reader of retained scene rows.
     #[doc(hidden)]
     pub fn publish_reader_change(
         &mut self,
-        kernel: &Kernel,
+        dom: &dyn SceneDom,
         facts: &Facts,
     ) -> Refused<Option<Revision>> {
-        self.receipt_state()?.publish(kernel, facts, &BTreeMap::new(), true)
+        self.receipt_state()?.publish(dom, facts, &BTreeMap::new(), true)
     }
 
     #[inline(always)]
@@ -267,11 +267,11 @@ impl Producer {
     #[inline]
     pub fn publish_paired(
         &mut self,
-        kernel: &Kernel,
+        dom: &dyn SceneDom,
         facts: &Facts,
         composing: &BTreeMap<u32, (u32, u32, String)>,
     ) -> Refused<Option<Revision>> {
-        self.receipt_state()?.publish_paired(kernel, facts, composing)
+        self.receipt_state()?.publish_paired(dom, facts, composing)
     }
 
     /// The index probes row pairs' publication made so far; development builds count.

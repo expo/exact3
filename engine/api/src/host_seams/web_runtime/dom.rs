@@ -1,12 +1,16 @@
 //! Layout-free DOM node arena for web projection and evaluation (LLP 1210.004 D4).
 
 use crate::host_seams::head::{head_of, inactive_of, Head, HeadNode};
-use exact_scene_schema::dom::{IdMap, NodeKey, PropList, PropValue, ViewId};
+use exact_scene::dom::{DomCommit, HostCover};
+use exact_scene::text::TextMetrics;
+use exact_scene_schema::dom::{Frame, IdMap, NodeKey, PropList, PropValue, ViewId};
 use exact_scene_schema::{NodeType, PropId};
 use exact_style_api::css::bars;
 use exact_style_api::css::paint_order::{self, Child, Own, Placed, Potentials};
 use exact_style_api::css::{Env, NodeFacts, StyleProps};
 use exact_style_api::{Display, StyleId, StyleMask, Visibility};
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// Mutation operation applied to a [`WebDom`].
 #[derive(Debug, Clone)]
@@ -90,6 +94,10 @@ pub(crate) struct WebNode {
     pub(crate) style: StyleProps,
     pub(crate) looks: Vec<(u8, StyleProps)>,
     pub(crate) is_root: bool,
+    pub(crate) frame: Frame,
+    pub(crate) cover: Option<HostCover>,
+    pub(crate) child_list_clock: Rc<Cell<u64>>,
+    pub(crate) text_measurement: Option<TextMetrics>,
 }
 
 /// Borrowed view of a live node inside [`WebDom`].
@@ -109,6 +117,8 @@ pub struct WebNodeRef<'a> {
     pub props: &'a PropList,
     /// Style rows.
     pub style: &'a StyleProps,
+    /// Computed frame box.
+    pub frame: Frame,
     /// Whether this node is a root.
     pub is_root: bool,
 }
@@ -245,7 +255,6 @@ impl<'a> WebNodeRef<'a> {
     /// (LLP 1121 stage 9 B, D10).
     pub fn symbol_color_said(&self) -> bool {
         if self.node_type != NodeType::Image
-            || self.style.mask.has(StyleId::TintColor)
             || !self
                 .props
                 .str(PropId::ImageSource)
@@ -303,13 +312,43 @@ pub struct Choice {
 }
 
 /// Layout-free DOM node arena shared by web projection and [`super::WebRunner`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct WebDom {
-    slots: Vec<Option<WebNode>>,
-    generations: Vec<u32>,
-    by_id: IdMap<ViewId, u32>,
-    roots: Vec<ViewId>,
-    env: Env,
+    pub(crate) slots: Vec<Option<WebNode>>,
+    pub(crate) generations: Vec<u32>,
+    pub(crate) by_id: IdMap<ViewId, u32>,
+    pub(crate) id_generations: IdMap<ViewId, u32>,
+    pub(crate) roots: Vec<ViewId>,
+    pub(crate) env: Env,
+    pub(crate) incarnation: u64,
+    pub(crate) epoch: u64,
+    pub(crate) publication_serial: u64,
+    pub(crate) receipts: Vec<DomCommit>,
+    pub(crate) layouts: Vec<(u64, Vec<NodeKey>)>,
+    pub(crate) replaced: Vec<(u64, Vec<(NodeKey, NodeKey)>)>,
+    pub(crate) owner_token: Rc<()>,
+    pub(crate) layout_offers: IdMap<ViewId, exact_scene_schema::dom::Offer>,
+}
+
+impl Default for WebDom {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            generations: Vec::new(),
+            by_id: IdMap::default(),
+            id_generations: IdMap::default(),
+            roots: Vec::new(),
+            env: Env::default(),
+            incarnation: 1,
+            epoch: 0,
+            publication_serial: 0,
+            receipts: Vec::new(),
+            layouts: Vec::new(),
+            replaced: Vec::new(),
+            owner_token: Rc::new(()),
+            layout_offers: IdMap::default(),
+        }
+    }
 }
 
 impl WebDom {
@@ -328,59 +367,196 @@ impl WebDom {
         Self::default()
     }
 
-    /// Apply a batch of DOM operations.
+    /// Apply a batch of DOM operations, recording a commit receipt.
     pub fn apply(&mut self, ops: &[WebOp]) -> Result<(), String> {
+        self.commit_web_ops(ops).map(|_| ())
+    }
+
+    /// Apply a batch of DOM operations and return the commit receipt.
+    pub fn commit_web_ops(&mut self, ops: &[WebOp]) -> Result<DomCommit, String> {
+        use std::collections::HashSet;
+        let mut created: Vec<NodeKey> = Vec::new();
+        let mut created_set: HashSet<NodeKey> = HashSet::new();
+        let mut destroyed: Vec<NodeKey> = Vec::new();
+        let mut touched: Vec<NodeKey> = Vec::new();
+        let mut touched_set: HashSet<NodeKey> = HashSet::new();
+        let mut display_changed: Vec<NodeKey> = Vec::new();
+        let mut display_set: HashSet<NodeKey> = HashSet::new();
+        let mut layout_invalidated = false;
+
+        macro_rules! mark_touched {
+            ($key:expr) => {{
+                let k = $key;
+                if !created_set.contains(&k) && touched_set.insert(k) {
+                    touched.push(k);
+                }
+            }};
+        }
+
         for op in ops {
             match op {
                 WebOp::CreateView { id, node_type } => {
-                    self.create_view(*id, *node_type);
+                    let key = self.create_view(*id, *node_type);
+                    if created_set.insert(key) {
+                        created.push(key);
+                    }
+                    layout_invalidated = true;
                 }
                 WebOp::DestroyView { id } => {
-                    self.destroy_view(*id);
+                    let (removed, parents) = self.destroy_view_collecting(*id);
+                    for k in removed {
+                        created_set.remove(&k);
+                        touched_set.remove(&k);
+                        destroyed.push(k);
+                    }
+                    for pk in parents {
+                        mark_touched!(pk);
+                    }
+                    layout_invalidated = true;
                 }
                 WebOp::SetProp { id, prop, value } => {
                     if let Some(n) = self.node_mut(*id) {
+                        let key = n.key;
                         n.props.set(*prop, value.clone());
+                        mark_touched!(key);
+                        if matches!(
+                            prop,
+                            PropId::Text
+                                | PropId::Value
+                                | PropId::Placeholder
+                                | PropId::ImageSource
+                                | PropId::NavigationKey
+                                | PropId::NavigationBack
+                                | PropId::NavigationBar
+                                | PropId::NavigationScroll
+                        ) {
+                            layout_invalidated = true;
+                        }
                     }
                 }
                 WebOp::ClearProp { id, prop } => {
                     if let Some(n) = self.node_mut(*id) {
+                        let key = n.key;
                         n.props.remove(*prop);
+                        mark_touched!(key);
+                        layout_invalidated = true;
                     }
                 }
                 WebOp::SetStyle { id, patch } => {
                     if let Some(n) = self.node_mut(*id) {
+                        let key = n.key;
+                        let old_display = n.style.display;
+                        let accent_changed = patch.mask.has(StyleId::AccentColor)
+                            && n.style.accent_color != patch.accent_color;
                         n.style.apply_patch(patch);
+                        if n.style.display != old_display && display_set.insert(key) {
+                            display_changed.push(key);
+                        }
+                        mark_touched!(key);
+                        if accent_changed {
+                            let mut stack = self.node(*id).map_or_else(Vec::new, |n| n.children());
+                            while let Some(cid) = stack.pop() {
+                                if let Some(cn) = self.node(cid) {
+                                    let stops = cn.style.mask.has(StyleId::AccentColor)
+                                        && !matches!(
+                                            cn.style.accent_color,
+                                            Some(exact_style_api::css::ColorValue::Role(r))
+                                                if exact_style_api::css::roles::is_tint_role(r)
+                                        );
+                                    if !stops {
+                                        mark_touched!(cn.key);
+                                        stack.extend(cn.children());
+                                    }
+                                }
+                            }
+                        }
+                        layout_invalidated = true;
                     }
                 }
                 WebOp::ClearStyle { id, mask } => {
                     if let Some(n) = self.node_mut(*id) {
+                        let key = n.key;
+                        let old_display = n.style.display;
                         n.style.clear(*mask);
+                        if n.style.display != old_display && display_set.insert(key) {
+                            display_changed.push(key);
+                        }
+                        mark_touched!(key);
+                        layout_invalidated = true;
                     }
                 }
                 WebOp::SetLooks { id, looks } => {
                     if let Some(n) = self.node_mut(*id) {
+                        let key = n.key;
                         n.looks = looks.clone();
+                        mark_touched!(key);
                     }
                 }
                 WebOp::SetChildren { parent, children } => {
+                    let old_parents: Vec<NodeKey> = children
+                        .iter()
+                        .filter_map(|c| self.node(*c).and_then(|n| n.parent))
+                        .filter(|p| p != parent)
+                        .filter_map(|p| self.node(p).map(|n| n.key))
+                        .collect();
                     self.set_children(*parent, children);
+                    if let Some(k) = self.node(*parent).map(|n| n.key) {
+                        mark_touched!(k);
+                    }
+                    for pk in old_parents {
+                        mark_touched!(pk);
+                    }
+                    layout_invalidated = true;
                 }
                 WebOp::AttachRoot { id } => {
                     self.attach_root(*id);
+                    if let Some(k) = self.node(*id).map(|n| n.key) {
+                        mark_touched!(k);
+                    }
+                    layout_invalidated = true;
                 }
                 WebOp::DetachRoot { id } => {
                     self.detach_root(*id);
+                    if let Some(k) = self.node(*id).map(|n| n.key) {
+                        mark_touched!(k);
+                    }
+                    layout_invalidated = true;
                 }
             }
         }
-        Ok(())
+
+        created.retain(|k| created_set.contains(k));
+        touched.retain(|k| touched_set.contains(k));
+        self.epoch += 1;
+        let receipt = DomCommit {
+            epoch: self.epoch,
+            created,
+            destroyed,
+            touched,
+            renewed: Vec::new(),
+            display_changed,
+            layout_invalidated,
+        };
+        const MAX_RECEIPTS: usize = 64;
+        if self.receipts.len() >= MAX_RECEIPTS {
+            self.receipts.remove(0);
+        }
+        self.receipts.push(receipt.clone());
+        Ok(receipt)
     }
 
     /// Create or reset a node with wire id `id`.
     pub fn create_view(&mut self, id: ViewId, node_type: NodeType) -> NodeKey {
+        let gen = self
+            .id_generations
+            .get(&id)
+            .copied()
+            .unwrap_or(0)
+            .wrapping_add(1)
+            .max(1);
+        self.id_generations.insert(id, gen);
         if let Some(&slot) = self.by_id.get(&id) {
-            let gen = self.generations[slot as usize];
+            self.generations[slot as usize] = gen;
             let key = NodeKey {
                 index: slot,
                 generation: gen,
@@ -395,14 +571,18 @@ impl WebDom {
                 style: StyleProps::default(),
                 looks: Vec::new(),
                 is_root: false,
+                frame: Frame::default(),
+                cover: None,
+                child_list_clock: Rc::new(Cell::new(0)),
+                text_measurement: None,
             });
             return key;
         }
         let slot = self.slots.len() as u32;
-        self.generations.push(1);
+        self.generations.push(gen);
         let key = NodeKey {
             index: slot,
-            generation: 1,
+            generation: gen,
         };
         self.slots.push(Some(WebNode {
             id,
@@ -414,6 +594,10 @@ impl WebDom {
             style: StyleProps::default(),
             looks: Vec::new(),
             is_root: false,
+            frame: Frame::default(),
+            cover: None,
+            child_list_clock: Rc::new(Cell::new(0)),
+            text_measurement: None,
         }));
         self.by_id.insert(id, slot);
         key
@@ -421,32 +605,51 @@ impl WebDom {
 
     /// Destroy a node and detach it from its parent/roots.
     pub fn destroy_view(&mut self, id: ViewId) {
-        self.roots.retain(|&r| r != id);
-        let Some(slot) = self.by_id.remove(&id) else {
-            return;
-        };
-        if let Some(node) = self.slots[slot as usize].take() {
-            if let Some(parent) = node.parent {
-                if let Some(p) = self.node_mut(parent) {
-                    p.children.retain(|&c| c != id);
-                }
-            }
-            for child in node.children {
-                if let Some(c) = self.node_mut(child) {
-                    if c.parent == Some(id) {
-                        c.parent = None;
+        let _ = self.destroy_view_collecting(id);
+    }
+
+    fn destroy_view_collecting(&mut self, id: ViewId) -> (Vec<NodeKey>, Vec<NodeKey>) {
+        let mut destroyed = Vec::new();
+        let mut touched_parents = Vec::new();
+        let mut stack = vec![id];
+        while let Some(cur) = stack.pop() {
+            self.roots.retain(|&r| r != cur);
+            let Some(slot) = self.by_id.remove(&cur) else {
+                continue;
+            };
+            if let Some(node) = self.slots[slot as usize].take() {
+                destroyed.push(node.key);
+                if let Some(parent) = node.parent {
+                    if let Some(p) = self.node_mut(parent) {
+                        p.children.retain(|&c| c != cur);
+                        p.child_list_clock.set(p.child_list_clock.get() + 1);
+                        touched_parents.push(p.key);
                     }
                 }
+                for child in node.children {
+                    if let Some(c) = self.node_mut(child) {
+                        if c.parent == Some(cur) {
+                            c.parent = None;
+                        }
+                    }
+                    stack.push(child);
+                }
             }
+            self.generations[slot as usize] = self.generations[slot as usize].wrapping_add(1);
         }
-        self.generations[slot as usize] = self.generations[slot as usize].wrapping_add(1);
+        (destroyed, touched_parents)
     }
 
     /// Set a parent's ordered children and update child parent pointers.
     pub fn set_children(&mut self, parent: ViewId, children: &[ViewId]) {
         let old = self
             .node_mut(parent)
-            .map(|n| std::mem::replace(&mut n.children, children.to_vec()))
+            .map(|n| {
+                if n.children != children {
+                    n.child_list_clock.set(n.child_list_clock.get() + 1);
+                }
+                std::mem::replace(&mut n.children, children.to_vec())
+            })
             .unwrap_or_default();
         for c in old {
             if !children.contains(&c) {
@@ -458,9 +661,18 @@ impl WebDom {
             }
         }
         for &c in children {
+            let prev_parent = self.node(c).and_then(|n| n.parent);
+            if let Some(prev) = prev_parent.filter(|&p| p != parent) {
+                if let Some(pn) = self.node_mut(prev) {
+                    pn.children.retain(|&x| x != c);
+                    pn.child_list_clock.set(pn.child_list_clock.get() + 1);
+                }
+            }
             if let Some(cn) = self.node_mut(c) {
                 cn.parent = Some(parent);
+                cn.is_root = false;
             }
+            self.roots.retain(|&r| r != c);
         }
     }
 
@@ -506,6 +718,7 @@ impl WebDom {
             parent: node.parent,
             props: &node.props,
             style: &node.style,
+            frame: node.frame,
             is_root: node.is_root,
         })
     }
@@ -522,6 +735,7 @@ impl WebDom {
             parent: node.parent,
             props: &node.props,
             style: &node.style,
+            frame: node.frame,
             is_root: node.is_root,
         })
     }
@@ -678,6 +892,16 @@ impl WebDom {
     /// Set the CSS `env(...)` environment.
     pub fn set_env(&mut self, env: Env) {
         self.env = env;
+    }
+
+    /// Set the root font size (`rem`) in the environment.
+    pub fn set_root_font_size(&mut self, px: f32) {
+        self.env.root_font_size = px;
+    }
+
+    /// Root font size (`rem`).
+    pub fn root_font_size(&self) -> f32 {
+        self.env.root_font_size
     }
 
     /// Environment as seen at `id`.

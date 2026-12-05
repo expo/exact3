@@ -1,6 +1,5 @@
-use exact_kernel::id::IdMap;
-use exact_kernel::paint_order as po;
-use exact_kernel::NodeKey;
+use exact_scene_schema::dom::{IdMap, NodeKey};
+use exact_style_api::css::paint_order as po;
 
 pub(super) type Paint = (po::Own, bool, bool, usize);
 

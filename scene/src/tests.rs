@@ -1,8 +1,8 @@
 use super::*;
 
 fn refuses_policy(node: &str) {
-    use exact_kernel::Kernel;
-    use exact_runner::{DataError, DataSource, Runner};
+    use exact_engine_api::host_seams::source::{DataError, DataSource};
+    use exact_engine_api::host_seams::web_runtime::{WebDom, WebRunner};
     struct NoData;
     impl DataSource for NoData {
         fn query(
@@ -15,14 +15,16 @@ fn refuses_policy(node: &str) {
     }
     let plan =
         contract::compile(&format!("component Policy\n  view\n    box\n      {node}\n")).unwrap();
-    let r = Runner::boot(plan, NoData, Kernel::with_monospace(), Default::default(), "/").unwrap();
-    let k = r.kernel();
+    let r =
+        WebRunner::boot(plan, NoData, WebDom::with_monospace(), Default::default(), "/").unwrap();
+    let k = crate::test_dom::TestDomRef(r.kernel());
     let child = k.node(k.roots()[0]).unwrap().children()[0];
     assert!(k.paint_order().iter().any(|(id, p)| *id == child && p.policy));
     let mut sink = Pack::<{ !(1 << Table::PaintOrder as u32) }>(Revision::default());
-    let refusal = crate::paint::record(k, &k.node(child).unwrap(), &mut sink, false).unwrap_err();
+    let scene_node = crate::dom::SceneDom::node(&k, child).unwrap();
+    let refusal = crate::paint::record(&k, &scene_node, &mut sink, false).unwrap_err();
     assert!(refusal.contains("PaintOrder") && refusal.contains("producer"), "{refusal}");
-    assert!(Revision::after(k, 1, 0).unwrap_err().contains("PaintOrder"));
+    assert!(Revision::after(&k, 1, 0).unwrap_err().contains("PaintOrder"));
 }
 
 #[test]
@@ -31,7 +33,25 @@ fn a_sink_without_stacking_refuses_canvas_policy() {
 }
 #[test]
 fn a_sink_without_stacking_refuses_modal_policy() {
-    refuses_policy("box navigationKey=\"1\" navigationPresentation=\"modal\"");
+    use crate::test_dom::TestDom;
+    use exact_engine_api::host_seams::web_runtime::DomOp as Op;
+    use exact_scene_schema::{NodeType, PropId};
+    let mut k = TestDom::with_monospace();
+    k.commit(&[
+        Op::CreateView { id: 1, node_type: NodeType::View },
+        Op::CreateView { id: 2, node_type: NodeType::View },
+        Op::SetProp { id: 2, prop: PropId::NavigationKey, value: "1".into() },
+        Op::SetProp { id: 2, prop: PropId::NavigationPresentation, value: "modal".into() },
+        Op::SetChildren { id: 1, children: vec![2] },
+        Op::AttachRoot { id: 1 },
+    ])
+    .unwrap();
+    assert!(k.paint_order().iter().any(|(id, p)| *id == 2 && p.policy));
+    let mut sink = Pack::<{ !(1 << Table::PaintOrder as u32) }>(Revision::default());
+    let scene_node = crate::dom::SceneDom::node(&k, 2).unwrap();
+    let refusal = crate::paint::record(&k, &scene_node, &mut sink, false).unwrap_err();
+    assert!(refusal.contains("PaintOrder") && refusal.contains("producer"), "{refusal}");
+    assert!(Revision::after(&k, 1, 0).unwrap_err().contains("PaintOrder"));
 }
 #[test]
 fn a_sink_without_stacking_refuses_symbol_policy() {
@@ -70,7 +90,8 @@ fn schema_owns_tiering_roles_and_debug_fields() {
     assert_eq!(Presentation::from_kernel("modal-on-compact"), Some(Presentation::ModalOnCompact));
     assert_eq!(Presentation::from_kernel("modalOnCompact"), Some(Presentation::ModalOnCompact));
     assert_eq!(Presentation::from_kernel("drawer"), None);
-    use exact_kernel::{ControlKind, NodeType};
+    use exact_scene_schema::controls::ControlKind;
+    use exact_scene_schema::NodeType;
     assert_eq!(kind_of(NodeType::Control, Some(ControlKind::Button)), Some(Kind::Button));
     assert_eq!(kind_of(NodeType::Control, Some(ControlKind::Switch)), Some(Kind::Switch));
     assert_eq!(kind_of(NodeType::SvgPath, None), Some(Kind::SvgPart));

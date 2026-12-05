@@ -1,15 +1,22 @@
 mod support;
-use exact_engine_api::{Answered, Engine, Event, Question, Reply, Viewport};
-use exact_kernel::{generated::StyleId, Kernel, PropId};
+use exact_engine_api::host_seams::web_runtime::{DomOp as Op, WebDom as Kernel};
+use exact_engine_api::{Answered, Engine, Event, Question, Reply};
 use exact_painted::{Accessible, Read};
+use exact_scene::dom::SceneDom;
 use exact_scene::*;
+use exact_scene_schema::controls::ControlKind;
+use exact_scene_schema::dom::Offer;
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::paint_order::Placed;
+use exact_style_api::css::{ColorValue, StyleProps, StyleValue};
+use exact_style_api::{BorderStyle, StyleId};
 use support::*;
 
 fn oracle_order(k: &Kernel) -> Vec<u32> {
     let ranks: std::collections::BTreeMap<_, _> = k.paint_order().into_iter().collect();
     fn descend(
         k: &Kernel,
-        ranks: &std::collections::BTreeMap<u32, exact_kernel::paint_order::Placed>,
+        ranks: &std::collections::BTreeMap<u32, Placed>,
         id: u32,
         out: &mut Vec<u32>,
     ) {
@@ -38,9 +45,7 @@ fn owner(k: &Kernel, node: u32) -> Option<u32> {
     let mut owner = None;
     while let Some(id) = at {
         let n = k.node(id).unwrap();
-        if exact_kernel::ControlKind::of(n.node_type, n.props).is_some()
-            || n.node_type == exact_kernel::NodeType::TextInput
-        {
+        if ControlKind::of(n.node_type, n.props).is_some() || n.node_type == NodeType::TextInput {
             owner = Some(id);
         }
         at = n.parent;
@@ -83,10 +88,11 @@ fn check_covered(k: &Kernel, output: &Read, covered: &[u32]) -> Result<(), Strin
         }
         let s = n.style;
         let env = k.env_of(n.id);
+        let sn = SceneDom::node(k, d.node).unwrap();
         let bg = if s.background_color.is_some() || s.mask.has(StyleId::BackgroundColor) {
-            s.background_color.unwrap_or_else(|| n.text_color())
+            s.background_color.unwrap_or_else(|| sn.text_color())
         } else {
-            exact_kernel::ColorValue::default()
+            ColorValue::default()
         };
         let radii = [
             &s.border_radius_top_left,
@@ -126,7 +132,7 @@ fn check_covered(k: &Kernel, output: &Read, covered: &[u32]) -> Result<(), Strin
             for ((width, c), got) in s
                 .border_widths_in(&env)
                 .into_iter()
-                .zip(s.border_colors(n.text_color()))
+                .zip(s.border_colors(sn.text_color()))
                 .zip(colours)
             {
                 let expected = if width > 0. {
@@ -152,15 +158,11 @@ fn check_covered(k: &Kernel, output: &Read, covered: &[u32]) -> Result<(), Strin
             (None, None) => {}
             (Some(level), Some(h))
                 if i64::from(h.level) == level
-                    && h.size == n.text_style().font_size
-                    && h.weight == u32::from(n.text_style().font_weight) => {}
+                    && h.size == sn.text_style().font_size
+                    && h.weight == u32::from(sn.text_style().font_weight) => {}
             _ => return Err("heading text style differs".into()),
         }
-        let kind = kind_of(
-            n.node_type,
-            exact_kernel::ControlKind::of(n.node_type, n.props),
-        )
-        .unwrap();
+        let kind = kind_of(n.node_type, ControlKind::of(n.node_type, n.props)).unwrap();
         let textual = matches!(kind, Kind::Text | Kind::Field);
         let mut at = Some(n);
         let mut colour_authored = false;
@@ -172,19 +174,19 @@ fn check_covered(k: &Kernel, output: &Read, covered: &[u32]) -> Result<(), Strin
         }
         let expected_colour = (textual && colour_authored).then(|| {
             (
-                n.text_color().resolve(false).0,
-                n.text_color().resolve(true).0,
+                sn.text_color().resolve(false).0,
+                sn.text_color().resolve(true).0,
             )
         });
         if d.colour.map(|r| (r.light, r.dark)) != expected_colour {
             return Err("text colour differs".into());
         }
-        let expected_size = (textual && size_authored).then(|| n.text_style().font_size);
+        let expected_size = (textual && size_authored).then(|| sn.text_style().font_size);
         if d.font.map(|r| r.size) != expected_size {
             return Err("font size differs".into());
         }
         let text = match kind {
-            Kind::Text => n
+            Kind::Text => sn
                 .text_runs()
                 .iter()
                 .map(|r| r.text.as_ref())
@@ -193,8 +195,9 @@ fn check_covered(k: &Kernel, output: &Read, covered: &[u32]) -> Result<(), Strin
             Kind::Button => {
                 fn labels(k: &Kernel, id: u32, out: &mut Vec<String>) {
                     let n = k.node(id).unwrap();
-                    if n.node_type == exact_kernel::NodeType::Text {
-                        out.push(n.text_runs().iter().map(|r| r.text.as_ref()).collect());
+                    if n.node_type == NodeType::Text {
+                        let sn = SceneDom::node(k, id).unwrap();
+                        out.push(sn.text_runs().iter().map(|r| r.text.as_ref()).collect());
                     }
                     for child in n.children() {
                         labels(k, child, out);
@@ -215,11 +218,9 @@ fn check_covered(k: &Kernel, output: &Read, covered: &[u32]) -> Result<(), Strin
 fn check_roles(k: &Kernel, output: &Read) -> Result<(), String> {
     for d in &output.display {
         let n = k.node(d.node).unwrap();
-        let role = if exact_kernel::ControlKind::of(n.node_type, n.props)
-            == Some(exact_kernel::ControlKind::Button)
-        {
+        let role = if ControlKind::of(n.node_type, n.props) == Some(ControlKind::Button) {
             Some(Role::Button)
-        } else if n.node_type == exact_kernel::NodeType::TextInput {
+        } else if n.node_type == NodeType::TextInput {
             Some(Role::Textbox)
         } else {
             None
@@ -248,11 +249,7 @@ fn check_roles(k: &Kernel, output: &Read) -> Result<(), String> {
 fn names(k: &Kernel, nodes: &[Accessible]) -> Result<(), String> {
     for a in nodes {
         let n = k.node(a.node).unwrap();
-        let kind = kind_of(
-            n.node_type,
-            exact_kernel::ControlKind::of(n.node_type, n.props),
-        )
-        .unwrap();
+        let kind = kind_of(n.node_type, ControlKind::of(n.node_type, n.props)).unwrap();
         let role = n
             .props
             .str(PropId::AccessibilityRole)
@@ -274,8 +271,10 @@ fn names(k: &Kernel, nodes: &[Accessible]) -> Result<(), String> {
             if n.is_inline_run() {
                 return;
             }
-            let text = if n.node_type == exact_kernel::NodeType::Text {
-                n.text_runs()
+            let text = if n.node_type == NodeType::Text {
+                SceneDom::node(k, id)
+                    .unwrap()
+                    .text_runs()
                     .iter()
                     .map(|r| r.text.as_ref())
                     .collect::<String>()
@@ -335,21 +334,7 @@ fn order_rectangles_and_paint_equal_the_kernel() {
 #[test]
 fn notes_names_roles_order_and_bounds_have_goldens() {
     let mut r = boot("apps/notes/app.contract");
-    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes");
-    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
-    let mut engine = exact_engine_interim::Interim::from_plan(
-        &plan.encode(),
-        1,
-        Box::new(Mono),
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 17.,
-        },
-        exact_engine_interim::Links::ALL,
-    )
-    .unwrap();
-    engine.open("/").unwrap();
+    let mut producer = Producer::new(1, 1).unwrap();
     let mut applied = Snapshot::default();
     let mut visits = r.take_router_change().unwrap().visits;
     reply(&mut r, "list", "notes.json");
@@ -359,36 +344,24 @@ fn notes_names_roles_order_and_bounds_have_goldens() {
             visits = r.take_router_change().unwrap().visits;
             reply(&mut r, "detail", "note-2.json");
         }
-        if detail {
-            let Answered::Node(Some(node)) = engine
-                .sync(Question::Find {
-                    test_id: "row-2".into(),
-                })
-                .unwrap()
-            else {
-                panic!("row is present")
-            };
-            engine.post(Event::Press { node });
-            engine.run();
-        }
-        let target = if detail { "detail" } else { "list" };
-        let work = engine
-            .take_work()
-            .into_iter()
-            .find(|w| w.target == target)
+        let revision = producer
+            .publish(
+                r.kernel(),
+                &Facts {
+                    visits: &visits,
+                    ..Facts::default()
+                },
+            )
+            .unwrap()
             .unwrap();
-        let data = if detail { "note-2.json" } else { "notes.json" };
-        engine.deliver(
-            &work.capability,
-            Reply::Response {
-                status: 200,
-                headers: vec![],
-                body: std::fs::read(app.join("data").join(data)).unwrap(),
-            },
-        );
-        let revision = engine.take_revision().unwrap().unwrap();
         applied.apply(&revision).unwrap();
-        engine.acknowledge(Acknowledgement::new(1, revision.header.revision, 1));
+        producer
+            .acknowledge(&Acknowledgement::new(
+                revision.header.session,
+                revision.header.revision,
+                revision.header.generation,
+            ))
+            .unwrap();
         let forest = exact_painted::read_accessibility(&applied).unwrap();
         let oracle = snapshot(r.kernel(), &visits);
         assert_eq!(forest, exact_painted::read_accessibility(&oracle).unwrap());
@@ -477,7 +450,7 @@ fn raised_earlier_button_takes_the_painted_hit() {
     let top = oracle_order(k).into_iter().rev().find(|&id| {
         let n = k.node(id).unwrap();
         let f = n.frame;
-        n.node_type == exact_kernel::NodeType::Pressable
+        n.node_type == NodeType::Pressable
             && 50. >= f.x
             && 50. < f.x + f.width
             && 50. >= f.y
@@ -531,10 +504,7 @@ fn covered_button_entry_keeps_its_content_name() {
 fn style_only_border_uses_the_kernel_medium_width() {
     let r = source("component Border\n  view\n    box width=100 height=50 border-top-style=\"solid\" border-top-color=\"#123456\"\n");
     let n = r.kernel().node(r.roots()[0]).unwrap();
-    assert_eq!(
-        n.style.border_style_top,
-        exact_kernel::generated::BorderStyle::Solid
-    );
+    assert_eq!(n.style.border_style_top, BorderStyle::Solid);
     assert!(!n.style.mask.has(StyleId::BorderWidthTop));
     assert_eq!(
         n.style.border_widths_in(&r.kernel().env_of(n.id)),
@@ -663,10 +633,7 @@ fn native_label_is_drawn_by_its_control() {
 
 #[test]
 fn native_controls_are_marked_for_role_drawing() {
-    for kind in [
-        exact_kernel::NodeType::Control,
-        exact_kernel::NodeType::TextInput,
-    ] {
+    for kind in [NodeType::Control, NodeType::TextInput] {
         let k = native_control(kind);
         let output = exact_painted::read(&snapshot(&k, &[])).unwrap();
         let mark = output.display[0].drawn_by_role.unwrap();
@@ -676,8 +643,7 @@ fn native_controls_are_marked_for_role_drawing() {
     }
 }
 
-fn native_control(kind: exact_kernel::NodeType) -> Kernel {
-    use exact_kernel::{Op, StyleProps, StyleValue};
+fn native_control(kind: NodeType) -> Kernel {
     let mut k = Kernel::with_monospace();
     let mut style = StyleProps::default();
     style
@@ -686,40 +652,35 @@ fn native_control(kind: exact_kernel::NodeType) -> Kernel {
     style
         .set_dynamic(StyleId::Height, &StyleValue::Number(34.))
         .unwrap();
-    k.apply(
-        0,
-        1,
-        &[
-            Op::CreateView {
-                id: 1,
-                node_type: kind,
-            },
-            Op::SetProp {
-                id: 1,
-                prop: PropId::Type,
-                value: "button".into(),
-            },
-            Op::SetProp {
-                id: 1,
-                prop: PropId::Disabled,
-                value: true.into(),
-            },
-            Op::SetStyle {
-                id: 1,
-                patch: Box::new(style),
-            },
-            Op::AttachRoot { id: 1 },
-        ],
-    )
+    k.commit(&[
+        Op::CreateView {
+            id: 1,
+            node_type: kind,
+        },
+        Op::SetProp {
+            id: 1,
+            prop: PropId::Type,
+            value: "button".into(),
+        },
+        Op::SetProp {
+            id: 1,
+            prop: PropId::Disabled,
+            value: true.into(),
+        },
+        Op::SetStyle {
+            id: 1,
+            patch: Box::new(style),
+        },
+        Op::AttachRoot { id: 1 },
+    ])
     .unwrap();
-    k.compute_layout(1, exact_kernel::Offer::definite(390., 844.))
-        .unwrap();
+    k.compute_layout(1, Offer::definite(390., 844.)).unwrap();
     k
 }
 
 #[test]
 fn seeded_unmarked_native_control_is_refused() {
-    let k = native_control(exact_kernel::NodeType::Control);
+    let k = native_control(NodeType::Control);
     let mut output = exact_painted::read(&snapshot(&k, &[])).unwrap();
     check(&k, &output).unwrap();
     assert!(output.display[0].drawn_by_role.take().is_some());
@@ -728,7 +689,7 @@ fn seeded_unmarked_native_control_is_refused() {
 
 #[test]
 fn seeded_wrong_role_state_is_refused() {
-    let k = native_control(exact_kernel::NodeType::Control);
+    let k = native_control(NodeType::Control);
     let mut output = exact_painted::read(&snapshot(&k, &[])).unwrap();
     check(&k, &output).unwrap();
     output.display[0].drawn_by_role.as_mut().unwrap().flags &= !flag::DISABLED;
@@ -737,7 +698,7 @@ fn seeded_wrong_role_state_is_refused() {
 
 #[test]
 fn seeded_missing_platform_name_mark_is_refused() {
-    let k = native_control(exact_kernel::NodeType::Control);
+    let k = native_control(NodeType::Control);
     let mut output = exact_painted::read(&snapshot(&k, &[])).unwrap();
     names(&k, &output.accessibility).unwrap();
     output.accessibility[0].platform_name = false;

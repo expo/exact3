@@ -97,6 +97,8 @@ pub(crate) enum PendingReq {
 pub(crate) struct TimerState {
     pub(crate) next_ms: f64,
     pub(crate) active: bool,
+    pub(crate) last_key: Option<Value>,
+    pub(crate) fired_once: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -166,7 +168,14 @@ pub struct WebRunner<D: DataSource> {
     pub(crate) place: Place,
     pub(crate) store_writes: Vec<StoreWrite>,
     pub(crate) timers: Vec<TimerState>,
-    pub(crate) pending_then: VecDeque<(ActionsId, Vec<Value>)>,
+    pub(crate) pending_then: VecDeque<super::timed::PendingThen>,
+    pub(crate) queued_mutations: Vec<VecDeque<(String, Vec<Value>)>>,
+    pub(crate) pending_queue_steps: VecDeque<super::timed::PendingQueueStep>,
+    pub(crate) held: VecDeque<super::timed::HeldInput>,
+    pub(crate) trace: Option<Vec<String>>,
+    pub(crate) mutation_requests: u64,
+    pub(crate) module_target: String,
+    pub(crate) persist_oversized: HashMap<usize, String>,
     next_view: ViewId,
     pub(crate) views: HashMap<ViewId, ViewMeta>,
     pub(crate) view_order: Vec<ViewId>,
@@ -184,7 +193,37 @@ impl<D: DataSource> WebRunner<D> {
         viewport: Viewport,
         launch: &str,
     ) -> Result<Self, WebError> {
-        Self::boot_with_options(plan, data, dom, viewport, launch, None, Delivery::default())
+        Self::boot_with_options(
+            plan,
+            data,
+            dom,
+            Vec::new(),
+            viewport,
+            launch,
+            None,
+            Delivery::default(),
+        )
+    }
+
+    /// Boot `plan` with an initial device store snapshot (LLP 1116 D5).
+    pub fn boot_stored(
+        plan: Plan,
+        data: D,
+        dom: WebDom,
+        store_snapshot: Vec<(String, Vec<u8>)>,
+        viewport: Viewport,
+        launch: &str,
+    ) -> Result<Self, WebError> {
+        Self::boot_with_options(
+            plan,
+            data,
+            dom,
+            store_snapshot,
+            viewport,
+            launch,
+            None,
+            Delivery::default(),
+        )
     }
 
     /// Boot `plan` carrying prior state (`Carried`).
@@ -200,6 +239,7 @@ impl<D: DataSource> WebRunner<D> {
             plan,
             data,
             dom,
+            Vec::new(),
             viewport,
             launch,
             Some(carried),
@@ -216,13 +256,24 @@ impl<D: DataSource> WebRunner<D> {
         launch: &str,
         delivery: Delivery,
     ) -> Result<Self, WebError> {
-        Self::boot_with_options(plan, data, dom, viewport, launch, None, delivery)
+        Self::boot_with_options(
+            plan,
+            data,
+            dom,
+            Vec::new(),
+            viewport,
+            launch,
+            None,
+            delivery,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn boot_with_options(
         plan: Plan,
         data: D,
         dom: WebDom,
+        store_snapshot: Vec<(String, Vec<u8>)>,
         viewport: Viewport,
         launch: &str,
         carried: Option<Carried>,
@@ -240,12 +291,15 @@ impl<D: DataSource> WebRunner<D> {
         let timers = plan
             .timers
             .iter()
-            .map(|t| TimerState {
-                next_ms: f64::from(t.interval_ms),
-                active: true,
+            .map(|_| TimerState {
+                next_ms: 0.0,
+                active: false,
+                last_key: None,
+                fired_once: false,
             })
             .collect();
         let window_tuple = carried.as_ref().map_or(0, |c| c.window_tuple);
+        let store = Store::new(data.grants(), store_snapshot);
         let mut runner = Self {
             plan,
             data,
@@ -268,18 +322,25 @@ impl<D: DataSource> WebRunner<D> {
             pending_mut: vec![false; num_mutations],
             failed_mut: vec![None; num_mutations],
             window_tuple,
-            now_ms: 0.0,
-            wall_time: WallTime::default(),
+            now_ms: crate::host_seams::time::launch_clock(),
+            wall_time: crate::host_seams::time::launch_time(),
             delivery,
             requests: Vec::new(),
             in_flight: BTreeMap::new(),
             next_ticket: 1,
             commands: Vec::new(),
-            store: Store::default(),
-            place: Place::default(),
+            store,
+            place: crate::host_seams::time::launch_place().unwrap_or_default(),
             store_writes: Vec::new(),
             timers,
             pending_then: VecDeque::new(),
+            queued_mutations: vec![VecDeque::new(); num_mutations],
+            pending_queue_steps: VecDeque::new(),
+            held: VecDeque::new(),
+            trace: None,
+            mutation_requests: 0,
+            module_target: String::new(),
+            persist_oversized: HashMap::new(),
             next_view: 0,
             views: HashMap::new(),
             view_order: Vec::new(),
@@ -295,10 +356,10 @@ impl<D: DataSource> WebRunner<D> {
             for i in deferred {
                 let row = runner.plan.slots[i].clone();
                 match runner.eval_expr(row.init, &[], &[]) {
-                    Ok(v) => runner.slots[i] = v,
+                    Ok(v) => runner.slots[i] = runner.restore_persisted(i, v),
                     Err(WebError::Trap(vm::Trap::Pending { .. })) => {
                         if let Some(z) = crate::host_seams::zero(&runner.plan, row.ty) {
-                            runner.slots[i] = z;
+                            runner.slots[i] = runner.restore_persisted(i, z);
                         }
                     }
                     Err(e) => return Err(e),
@@ -306,6 +367,8 @@ impl<D: DataSource> WebRunner<D> {
             }
             runner.settle_and_build()?;
         }
+        runner.persist_slots();
+        runner.sync_timers();
         Ok(runner)
     }
 
@@ -343,10 +406,19 @@ impl<D: DataSource> WebRunner<D> {
                 continue;
             }
             match self.eval_expr(row.init, &[], &[]) {
-                Ok(v) => self.slots[i] = v,
+                Ok(v) => {
+                    let v = self.restore_persisted(i, v);
+                    super::events::check_finite(self.plan.str(row.name), &v)?;
+                    if !v.conforms(&self.plan, row.ty) {
+                        return Err(WebError::SlotType {
+                            slot: self.plan.str(row.name).to_owned(),
+                        });
+                    }
+                    self.slots[i] = v;
+                }
                 Err(WebError::Trap(vm::Trap::Pending { .. })) => {
                     if let Some(z) = crate::host_seams::zero(&self.plan, row.ty) {
-                        self.slots[i] = z;
+                        self.slots[i] = self.restore_persisted(i, z);
                     }
                     deferred.push(i);
                 }
@@ -461,6 +533,9 @@ impl<D: DataSource> WebRunner<D> {
                 match self.eval_expr(row.body, &[], &[]) {
                     Ok(v) => {
                         super::events::check_finite(&name, &v)?;
+                        if !v.conforms(&self.plan, row.ty) {
+                            return Err(WebError::DeriveType { derive: name });
+                        }
                         self.derives[i] = Some(v);
                         progress = true;
                     }
@@ -629,13 +704,14 @@ impl<D: DataSource> WebRunner<D> {
     }
 
     fn rebuild_dom(&mut self) -> Result<(), WebError> {
-        let env = self.dom.env().clone();
-        self.dom = WebDom::new();
-        self.dom.set_env(env);
+        let mut prev_by_key: HashMap<String, ViewId> = HashMap::with_capacity(self.views.len());
+        for (&id, meta) in &self.views {
+            prev_by_key.insert(format!("{:?}:{:?}", meta.site, meta.path), id);
+        }
+        let prev_roots = self.dom.roots().to_vec();
         self.views.clear();
         self.view_order.clear();
         self.themed_rows.clear();
-        self.next_view = 0;
 
         let around = Around {
             tuple: self.window_tuple,
@@ -643,11 +719,35 @@ impl<D: DataSource> WebRunner<D> {
         };
         let root_sites: Vec<(u32, Site)> = self.site_index.children(None, None).to_vec();
         let mut root_ids = Vec::new();
+        let mut ops = Vec::new();
         for (_, site) in root_sites {
-            self.realize_site(site, &[], &[], &around, &mut root_ids)?;
+            self.realize_site(
+                site,
+                &[],
+                &[],
+                &around,
+                &mut prev_by_key,
+                &mut ops,
+                &mut root_ids,
+            )?;
         }
-        for id in root_ids {
-            self.dom.attach_root(id);
+        for old_r in &prev_roots {
+            if !root_ids.contains(old_r) {
+                ops.push(super::scene_dom::DomOp::DetachRoot { id: *old_r });
+            }
+        }
+        let mut stale: Vec<ViewId> = prev_by_key.into_values().collect();
+        stale.sort_unstable();
+        for id in stale {
+            ops.push(super::scene_dom::DomOp::DestroyView { id });
+        }
+        for &r in &root_ids {
+            if !prev_roots.contains(&r) {
+                ops.push(super::scene_dom::DomOp::AttachRoot { id: r });
+            }
+        }
+        if !ops.is_empty() || self.dom.epoch() == 0 {
+            let _ = self.dom.commit(&ops);
         }
         Ok(())
     }
@@ -657,24 +757,27 @@ impl<D: DataSource> WebRunner<D> {
         self.next_view
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn realize_site(
         &mut self,
         site: Site,
         frames: &[Frame],
         path: &[InstanceStep],
         around: &Around,
+        prev_by_key: &mut HashMap<String, ViewId>,
+        ops: &mut Vec<super::scene_dom::DomOp>,
         out: &mut Vec<ViewId>,
     ) -> Result<(), WebError> {
         match site {
             Site::Node(node_id) => {
-                let id = self.realize_node(node_id, frames, path, around)?;
+                let id = self.realize_node(node_id, frames, path, around, prev_by_key, ops)?;
                 out.push(id);
             }
             Site::Region(region_id) => {
-                self.realize_region(region_id, frames, path, around, out)?;
+                self.realize_region(region_id, frames, path, around, prev_by_key, ops, out)?;
             }
             Site::Component(use_id) => {
-                self.realize_component(use_id, frames, path, around, out)?;
+                self.realize_component(use_id, frames, path, around, prev_by_key, ops, out)?;
             }
         }
         Ok(())
@@ -686,11 +789,39 @@ impl<D: DataSource> WebRunner<D> {
         frames: &[Frame],
         path: &[InstanceStep],
         around: &Around,
+        prev_by_key: &mut HashMap<String, ViewId>,
+        ops: &mut Vec<super::scene_dom::DomOp>,
     ) -> Result<ViewId, WebError> {
         let row = self.plan.node(site);
         let node_type = NodeType::from_wire(row.node_type).unwrap_or(NodeType::View);
-        let id = self.alloc_view();
-        self.dom.create_view(id, node_type);
+        let instance_key = format!("{site:?}:{path:?}");
+        let (id, is_new) = match prev_by_key.remove(&instance_key) {
+            Some(existing)
+                if self
+                    .dom
+                    .node(existing)
+                    .is_some_and(|n| n.node_type == node_type) =>
+            {
+                (existing, false)
+            }
+            Some(existing) => {
+                ops.push(super::scene_dom::DomOp::DestroyView { id: existing });
+                let fresh = self.alloc_view();
+                ops.push(super::scene_dom::DomOp::CreateView {
+                    id: fresh,
+                    node_type,
+                });
+                (fresh, true)
+            }
+            None => {
+                let fresh = self.alloc_view();
+                ops.push(super::scene_dom::DomOp::CreateView {
+                    id: fresh,
+                    node_type,
+                });
+                (fresh, true)
+            }
+        };
 
         // Compute node mode tuple from any Mode style binding.
         let mut next_around = around.clone();
@@ -718,6 +849,7 @@ impl<D: DataSource> WebRunner<D> {
         let prev_tuple = bridge::set_tuple(tuple);
         let table = bridge::theme_table_at(&self.plan, tuple);
         let _theme_guard = theme::bind(&table);
+        let mut props = exact_scene_schema::dom::PropList::new();
         let mut style = StyleProps::default();
         let mut written_styles = Vec::new();
         for b_id in row.bindings.iter() {
@@ -732,9 +864,7 @@ impl<D: DataSource> WebRunner<D> {
             match b.kind {
                 BindingKind::Prop => {
                     if let Ok((prop, pv)) = bridge::prop_value(b.id, &val) {
-                        if let Some(node) = self.dom.node_mut(id) {
-                            node.props.set(prop, pv);
-                        }
+                        props.set(prop, pv);
                     }
                 }
                 BindingKind::Style => {
@@ -754,8 +884,9 @@ impl<D: DataSource> WebRunner<D> {
                     });
                     if res.is_ok() {
                         if let Some(sid) = StyleId::from_bit(b.id as u32) {
-                            style.written.set(sid);
-                            written_styles.push(sid);
+                            if b.written {
+                                written_styles.push(sid);
+                            }
                             if !read.is_empty() {
                                 let names = self.token_names(read);
                                 self.themed_rows.insert(
@@ -764,7 +895,7 @@ impl<D: DataSource> WebRunner<D> {
                                         names,
                                         text: val.clone(),
                                         tuple,
-                                        implied: false,
+                                        implied: !b.written,
                                     },
                                 );
                                 if let Some(pos) = INHERITED_COLORS.iter().position(|&c| c == sid) {
@@ -809,8 +940,53 @@ impl<D: DataSource> WebRunner<D> {
         if style.mask.has(StyleId::Animation) {
             self.keyframes.resolve(&mut style.animation);
         }
-        if let Some(node) = self.dom.node_mut(id) {
-            node.style = style;
+        if is_new {
+            for (prop, value) in props.iter() {
+                ops.push(super::scene_dom::DomOp::SetProp {
+                    id,
+                    prop,
+                    value: value.clone(),
+                });
+            }
+            if !style.mask.is_empty() || !style.written.is_empty() {
+                ops.push(super::scene_dom::DomOp::SetStyle {
+                    id,
+                    patch: Box::new(style),
+                });
+            }
+        } else if let Some(existing) = self.dom.node(id) {
+            let old_props = existing.props;
+            for (prop, _) in old_props.iter() {
+                if !props.contains(prop) {
+                    ops.push(super::scene_dom::DomOp::ClearProp { id, prop });
+                }
+            }
+            for (prop, value) in props.iter() {
+                if old_props.get(prop) != Some(value) {
+                    ops.push(super::scene_dom::DomOp::SetProp {
+                        id,
+                        prop,
+                        value: value.clone(),
+                    });
+                }
+            }
+            let old_style = existing.style;
+            if *old_style != style {
+                let removed = old_style.mask.minus(style.mask);
+                if !removed.is_empty() {
+                    ops.push(super::scene_dom::DomOp::ClearStyle {
+                        id,
+                        mask: removed,
+                        written: false,
+                    });
+                }
+                if !style.mask.is_empty() || !style.written.is_empty() {
+                    ops.push(super::scene_dom::DomOp::SetStyle {
+                        id,
+                        patch: Box::new(style),
+                    });
+                }
+            }
         }
         drop(_theme_guard);
         bridge::set_tuple(prev_tuple);
@@ -830,18 +1006,41 @@ impl<D: DataSource> WebRunner<D> {
         let child_sites: Vec<(u32, Site)> = self.site_index.children(Some(site), node_arm).to_vec();
         let mut child_ids = Vec::new();
         for (_, child) in child_sites {
-            self.realize_site(child, frames, path, &next_around, &mut child_ids)?;
+            self.realize_site(
+                child,
+                frames,
+                path,
+                &next_around,
+                prev_by_key,
+                ops,
+                &mut child_ids,
+            )?;
         }
-        self.dom.set_children(id, &child_ids);
+        let children_changed = if is_new {
+            !child_ids.is_empty()
+        } else {
+            self.dom
+                .node(id)
+                .is_none_or(|n| n.child_ids() != child_ids.as_slice())
+        };
+        if children_changed {
+            ops.push(super::scene_dom::DomOp::SetChildren {
+                id,
+                children: child_ids,
+            });
+        }
         Ok(id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn realize_region(
         &mut self,
         region_id: RegionsId,
         frames: &[Frame],
         path: &[InstanceStep],
         around: &Around,
+        prev_by_key: &mut HashMap<String, ViewId>,
+        ops: &mut Vec<super::scene_dom::DomOp>,
         out: &mut Vec<ViewId>,
     ) -> Result<(), WebError> {
         let region_kind = self.plan.region(region_id).kind;
@@ -877,7 +1076,15 @@ impl<D: DataSource> WebRunner<D> {
                         let sites: Vec<(u32, Site)> =
                             self.site_index.children(None, Some(arm)).to_vec();
                         for (_, child) in sites {
-                            self.realize_site(child, &next_frames, &next_path, around, out)?;
+                            self.realize_site(
+                                child,
+                                &next_frames,
+                                &next_path,
+                                around,
+                                prev_by_key,
+                                ops,
+                                out,
+                            )?;
                         }
                     }
                 }
@@ -906,7 +1113,15 @@ impl<D: DataSource> WebRunner<D> {
                         let sites: Vec<(u32, Site)> =
                             self.site_index.children(None, Some(arm)).to_vec();
                         for (_, child) in sites {
-                            self.realize_site(child, &next_frames, &next_path, around, out)?;
+                            self.realize_site(
+                                child,
+                                &next_frames,
+                                &next_path,
+                                around,
+                                prev_by_key,
+                                ops,
+                                out,
+                            )?;
                         }
                     }
                 }
@@ -937,7 +1152,15 @@ impl<D: DataSource> WebRunner<D> {
                     probe_frames.last_mut().unwrap().key = Some(Box::new(key));
                     probe_frames.last_mut().unwrap().row = Some(row_slots);
                     for (_, child) in &sites {
-                        self.realize_site(*child, &probe_frames, &next_path, around, out)?;
+                        self.realize_site(
+                            *child,
+                            &probe_frames,
+                            &next_path,
+                            around,
+                            prev_by_key,
+                            ops,
+                            out,
+                        )?;
                     }
                 }
             }
@@ -945,12 +1168,15 @@ impl<D: DataSource> WebRunner<D> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn realize_component(
         &mut self,
         use_id: ComponentUsesId,
         frames: &[Frame],
         path: &[InstanceStep],
         around: &Around,
+        prev_by_key: &mut HashMap<String, ViewId>,
+        ops: &mut Vec<super::scene_dom::DomOp>,
         out: &mut Vec<ViewId>,
     ) -> Result<(), WebError> {
         let arm = component::arm(&self.plan, use_id);
@@ -970,7 +1196,15 @@ impl<D: DataSource> WebRunner<D> {
         });
         let sites: Vec<(u32, Site)> = self.site_index.children(None, Some(arm)).to_vec();
         for (_, child) in sites {
-            self.realize_site(child, &next_frames, &next_path, around, out)?;
+            self.realize_site(
+                child,
+                &next_frames,
+                &next_path,
+                around,
+                prev_by_key,
+                ops,
+                out,
+            )?;
         }
         Ok(())
     }

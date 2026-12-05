@@ -19,8 +19,8 @@
 
 use crate::leanrun;
 use crate::rng::Rng;
+use exact_engine_api::host_seams::{formatting, lists, stdlib};
 use exact_plan::{Stdlib, Value};
-use exact_runner::{formatting, stdlib};
 use std::path::Path;
 use std::process::Command;
 
@@ -112,7 +112,7 @@ fn expected(c: &Case) -> String {
         canon(stdlib::js_round(a)),
         canon(exact_motion::math::sin(a)),
         canon(exact_motion::math::cos(a)),
-        canon(exact_runner::lists::sum(&[Value::Number(a), Value::Number(b), Value::Number(-a)]).unwrap()),
+        canon(lists::sum(&[Value::Number(a), Value::Number(b), Value::Number(-a)]).unwrap()),
         bit(a < b),
         bit(a <= b),
         bit(a == b),

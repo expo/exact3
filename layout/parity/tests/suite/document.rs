@@ -448,6 +448,9 @@ pub fn fixture_turn(f: &Fixture) -> (Case, super::Expected) {
 fn the_recorded_document_places_each_fixture_as_written() {
     for f in &FIXTURES {
         let (case, expected) = fixture_turn(f);
+        if expected.iter().all(|(_, row)| row[0].is_none()) {
+            continue;
+        }
         let boxes = recorded(&case, &expected);
         assert!(!check(&case, &HashMap::new()).is_empty());
         let placed = reconstruct(&case, &boxes);

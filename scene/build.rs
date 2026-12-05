@@ -179,8 +179,8 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
          pub fn presented(self, host: Host) -> bool {{ match (self, host) {{\n{presented}}} }}\n}}\n\
          /// The kind a kernel node presents as, given the control kind the kernel reads from its\n\
          /// props (`ControlKind::of`), or none when the table has no row for it.\n\
-         pub fn kind_of(node_type: exact_kernel::NodeType, control: Option<exact_kernel::ControlKind>) -> Option<Kind> {{\n\
-         use exact_kernel::{{ControlKind, NodeType}};\nmatch (node_type, control) {{\n{from}_ => None,\n}}\n}}\n"
+         pub fn kind_of(node_type: exact_scene_schema::NodeType, control: Option<exact_scene_schema::controls::ControlKind>) -> Option<Kind> {{\n\
+         use exact_scene_schema::controls::ControlKind;\nuse exact_scene_schema::NodeType;\nmatch (node_type, control) {{\n{from}_ => None,\n}}\n}}\n"
     );
     let low = |v: &Value| s(v).to_lowercase();
     let uikit = lines(kinds, |k| {
@@ -353,7 +353,7 @@ fn access(table: &Value, rust: &mut String) -> String {
     let bits = lines(states.iter().enumerate(), |(i, st)| {
         format!("pub const {}: u32 = 1 << {i};", s(st).to_uppercase())
     });
-    let prop = |name: &str| format!("exact_kernel::PropId::{}", camel_lower(name));
+    let prop = |name: &str| format!("exact_scene_schema::PropId::{}", camel_lower(name));
     let read = lines(states.iter().filter(|st| st["prop"].is_string()), |st| {
         let id = prop(s(&st["prop"]));
         let set = format!("s |= state::{};", s(st).to_uppercase());
@@ -365,7 +365,7 @@ fn access(table: &Value, rust: &mut String) -> String {
     w!(
         rust,
         "/// Accessibility state an `Authored` row carries, one bit each.\npub mod state {{\n{bits}}}\n\
-         /// The state bits a node's props author.\npub fn authored_state(props: &exact_kernel::PropList) -> u32 {{\nlet mut s = 0;\n{read}s\n}}\n"
+         /// The state bits a node's props author.\npub fn authored_state(props: &exact_scene_schema::dom::PropList) -> u32 {{\nlet mut s = 0;\n{read}s\n}}\n"
     );
     let mut swift = String::from("// Generated from scene/tables/scene.json.\nimport UIKit\n");
     let bits = lines(states.iter().enumerate(), |(i, st)| {
@@ -817,7 +817,7 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     raises(table, &mut rust, &mut swift);
     let styles = list(&table["paint_styles"])
         .iter()
-        .map(|style| format!("($mask).has(exact_kernel::generated::StyleId::{})", s(style)));
+        .map(|style| format!("($mask).has(exact_style_api::StyleId::{})", s(style)));
     let styles = styles.collect::<Vec<_>>().join(" | ");
     w!(rust, "macro_rules! needs_paint_tables {{ ($mask:expr) => {{ {styles} }}; }}\npub(crate) use needs_paint_tables;\n");
     swift.push_str(

@@ -189,9 +189,10 @@ version = "0.1.0"
 dependencies = [
  "caltrain-data",
  "contract",
- "exact-kernel",
+ "exact-engine-api",
  "exact-plan",
- "exact-runner",
+ "exact-scene-schema",
+ "serde_json",
 ]
 
 [[package]]
@@ -370,11 +371,9 @@ dependencies = [
  "contract-syntax",
  "contract-types",
  "exact-engine-api",
- "exact-kernel",
  "exact-motion",
  "exact-num",
  "exact-plan",
- "exact-runner",
  "exact-scene-schema",
  "serde_json",
  "sha2 0.10.9",
@@ -1296,9 +1295,9 @@ dependencies = [
  "exact-core-fetch",
  "exact-core-layout",
  "exact-core-plan",
- "exact-kernel",
  "exact-layout",
  "exact-plan",
+ "exact-scene",
  "exact-scene-schema",
  "exact-style-api",
  "serde_json",
@@ -1437,24 +1436,19 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-canvas",
- "exact-engine-calls",
- "exact-engine-images",
- "exact-engine-interim",
+ "exact-core-engine",
  "exact-grants",
  "exact-image-api",
  "exact-js-value",
- "exact-kernel",
  "exact-location",
  "exact-model",
  "exact-motion",
  "exact-num",
  "exact-plan",
  "exact-route",
- "exact-runner",
  "exact-scene",
  "exact-scene-images",
  "exact-scene-schema",
- "exact-session",
  "exact-stdlib",
  "exact-style-api",
  "serde",
@@ -1716,9 +1710,9 @@ name = "exact-fixture-workload"
 version = "0.1.0"
 dependencies = [
  "contract",
- "exact-kernel",
+ "exact-engine-api",
  "exact-plan",
- "exact-runner",
+ "exact-scene-schema",
  "serde_json",
  "toml 1.2.1+spec-1.1.0",
 ]
@@ -1943,6 +1937,7 @@ dependencies = [
  "exact-color",
  "exact-motion",
  "exact-num",
+ "exact-scene",
  "exact-scene-schema",
  "exact-stdlib",
  "exact-style-api",
@@ -2025,7 +2020,6 @@ dependencies = [
 name = "exact-layout-parity"
 version = "0.1.0"
 dependencies = [
- "exact-kernel",
  "exact-layout",
  "exact-layout-block",
  "exact-layout-columns",
@@ -2285,13 +2279,13 @@ name = "exact-painted"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-engine-slice",
- "exact-kernel",
  "exact-plan",
- "exact-runner",
  "exact-scene",
+ "exact-scene-schema",
+ "exact-style-api",
  "png",
  "serde_json",
  "tempfile",
@@ -2587,15 +2581,14 @@ name = "exact-scene"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-engine-slice",
- "exact-kernel",
  "exact-plan",
- "exact-runner",
  "exact-scene-images",
  "exact-scene-schema",
  "exact-style-api",
+ "exact-textflow",
  "serde",
  "serde_json",
 ]
@@ -2605,10 +2598,9 @@ name = "exact-scene-focus"
 version = "0.1.0"
 dependencies = [
  "contract",
- "exact-engine-host",
- "exact-kernel",
- "exact-runner",
+ "exact-engine-api",
  "exact-scene",
+ "exact-scene-schema",
  "exact-style-api",
  "serde",
  "serde_json",
@@ -2618,8 +2610,10 @@ dependencies = [
 name = "exact-scene-images"
 version = "0.1.0"
 dependencies = [
- "exact-kernel",
+ "exact-engine-api",
+ "exact-scene",
  "exact-scene-schema",
+ "exact-style-api",
  "serde",
  "serde_json",
 ]
@@ -3251,8 +3245,6 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-engine-api",
- "exact-engine-interim",
- "exact-kernel",
  "exact-motion",
  "exact-num",
  "exact-plan",

@@ -90,15 +90,7 @@ pub fn probe(source: &str, name: &str, cfgs: &[String], run: bool) -> Output {
     for cfg in cfgs {
         command.args(["--cfg", cfg]);
     }
-    for name in [
-        "serde",
-        "exact_scene",
-        "exact_engine_api",
-        "exact_engine_interim",
-        "exact_engine_calls",
-        "exact_image_api",
-        "exact_engine_images",
-    ] {
+    for name in ["serde", "exact_scene", "exact_engine_api"] {
         command
             .arg("--extern")
             .arg(format!("{name}={}", rlib(&deps, name).display()));

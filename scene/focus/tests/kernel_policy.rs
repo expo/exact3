@@ -1,9 +1,15 @@
+#[path = "support/dom_focus.rs"]
+#[allow(dead_code)]
+mod dom_focus;
 #[path = "support/tree.rs"]
 #[allow(dead_code)]
 mod tree;
 
-use exact_kernel::{Kernel, MonospaceMeasurer, NodeType, Op, PropId, PropValue, ViewId};
+use dom_focus::DomFocusExt;
+use exact_engine_api::host_seams::web_runtime::{DomOp as Op, WebDom as Kernel};
 use exact_scene_focus::{find, Arrow, Axis, Composite, Direction, Node, Query, Target};
+use exact_scene_schema::dom::{PropValue, ViewId};
+use exact_scene_schema::{NodeType, PropId};
 use std::cell::Cell;
 use tree::{control, key, mounted, Reader, Seed, Tree};
 
@@ -45,8 +51,8 @@ fn tabs(members: u32, named: u32, disabled: u32, aria_disabled: Option<u32>) -> 
     ops.push(Op::SetChildren { id: 1, children: (2..members + 2).rev().collect() });
     ops.push(Op::SetChildren { id: ROOT, children: vec![BEFORE, 1, AFTER] });
     ops.push(Op::AttachRoot { id: ROOT });
-    let mut kernel = Kernel::new(Box::new(MonospaceMeasurer::default()));
-    kernel.apply(0, 1, &ops).unwrap();
+    let mut kernel = Kernel::with_monospace();
+    kernel.commit(&ops).unwrap();
     kernel
 }
 

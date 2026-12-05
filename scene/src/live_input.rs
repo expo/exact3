@@ -1,14 +1,19 @@
 //! Live target admission uses committed kernel records and sparse navigation bindings.
+use crate::dom::{ChildListRevision, SceneDom, SceneNode};
+#[cfg(exact_native)]
+use crate::dom::{HostCover, SceneInvocation};
 use crate::read::{inert_at, input_read, takes};
 use crate::{flag, kind_of, Entry, Facts, Ids, Observed, Presentation, Snapshot, Target, Text};
-use exact_kernel::{Kernel, NodeKey, NodeRef, PropId};
+use exact_scene_schema::controls::ControlKind;
+use exact_scene_schema::dom::NodeKey;
+use exact_scene_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The reads made by one admission, over its held and live records.
 #[doc(hidden)]
 pub struct InputReader<'a> {
     held: &'a Snapshot,
-    kernel: &'a exact_kernel::Kernel,
+    kernel: &'a dyn SceneDom,
     facts: &'a Facts<'a>,
     authored: bool,
 }
@@ -20,7 +25,7 @@ impl Snapshot {
     #[doc(hidden)]
     pub fn admission<'a>(
         &'a self,
-        kernel: &'a Kernel,
+        kernel: &'a dyn SceneDom,
         facts: &'a Facts<'a>,
         authored: bool,
     ) -> InputReader<'a> {
@@ -32,9 +37,8 @@ impl<'a> InputReader<'a> {
     fn target(&self, target: Target, flags: bool) -> Option<InputNode> {
         #[cfg(debug_assertions)]
         if self.seed() == crate::walk::InputSeed::ReadArena {
-            let arena = self.kernel.arena();
-            for slot in arena.iter_live() {
-                std::hint::black_box(self.read(|| arena.slot_of(arena.local_id(slot))));
+            for slot in self.kernel.live_slots() {
+                std::hint::black_box(self.read(|| self.kernel.slot_of(self.kernel.slot_id(slot))));
             }
         }
         let node = self.read(|| self.kernel.node(target.node))?;
@@ -42,9 +46,7 @@ impl<'a> InputReader<'a> {
             .then_some(InputNode(node.key.index))
     }
 
-    fn takes_live(&self, node: &exact_kernel::NodeRef<'_>) -> bool {
-        use exact_kernel::{ControlKind, PropId};
-
+    fn takes_live(&self, node: &SceneNode<'_>) -> bool {
         let Some(kind) = kind_of(node.node_type, ControlKind::of(node.node_type, node.props))
         else {
             return false;
@@ -55,7 +57,8 @@ impl<'a> InputReader<'a> {
         }
         #[cfg(exact_native)]
         {
-            use exact_kernel::{RowValue, StyleId};
+            use exact_style_api::css::RowValue;
+            use exact_style_api::StyleId;
 
             if node.props.link().is_some() {
                 flags |= flag::PRESSABLE | flag::FOCUSABLE;
@@ -137,7 +140,8 @@ impl<'a> InputReader<'a> {
             return false;
         };
         candidate_node(&route)
-            && self.read(|| route.child_nodes().next().is_some_and(|first| first.id == id))
+            && self
+                .read(|| route.child_nodes().into_iter().next().is_some_and(|first| first.id == id))
             && covered_header(self.kernel, &route, self.facts, &mut |_| {}) == Some(id)
     }
 
@@ -185,7 +189,7 @@ pub enum AdmissionCheck {
 pub trait LiveCoverage: std::fmt::Debug {
     fn retain(
         &mut self,
-        kernel: &Kernel,
+        kernel: &dyn SceneDom,
         facts: &Facts,
         since: Option<u64>,
         check: AdmissionCheck,
@@ -236,7 +240,7 @@ struct Candidate {
 #[derive(Debug)]
 struct Dependency {
     candidates: BTreeSet<NodeKey>,
-    children: exact_kernel::arena::ChildListRevision,
+    children: ChildListRevision,
     placement: Placement,
     visit: Option<u64>,
     #[cfg(exact_native)]
@@ -251,13 +255,13 @@ struct Dependency {
 
 /// Whether the page shows `n`: its computed `visibility` is `visible`, as layout's bar reads it.
 #[cfg(exact_native)]
-fn shown(n: &NodeRef<'_>, _facts: Option<&Facts>) -> bool {
+fn shown(n: &SceneNode<'_>, _facts: Option<&Facts>) -> bool {
     #[cfg(debug_assertions)]
     if _facts.is_some_and(|f| f.input_seed == Facts::HEADER_FACTS) {
         return true;
     }
-    n.computed_row(exact_kernel::StyleId::Visibility, |s| s.visibility)
-        == exact_kernel::Visibility::Visible
+    n.computed_row(exact_style_api::StyleId::Visibility, |s| s.visibility)
+        == exact_style_api::Visibility::Visible
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -269,7 +273,7 @@ struct Placement {
 }
 
 impl Placement {
-    fn of(node: &NodeRef<'_>) -> Self {
+    fn of(node: &SceneNode<'_>) -> Self {
         Self {
             parent: node.parent,
             root: node.is_root,
@@ -280,7 +284,7 @@ impl Placement {
 }
 
 impl Dependency {
-    fn new(n: &NodeRef<'_>) -> Self {
+    fn new(n: &SceneNode<'_>) -> Self {
         Self {
             candidates: BTreeSet::new(),
             children: n.watch_child_list(),
@@ -295,7 +299,13 @@ impl Dependency {
         }
     }
 
-    fn changed(&mut self, _kernel: &Kernel, n: &NodeRef<'_>, _facts: &Facts, layout: bool) -> bool {
+    fn changed(
+        &mut self,
+        _kernel: &dyn SceneDom,
+        n: &SceneNode<'_>,
+        _facts: &Facts,
+        layout: bool,
+    ) -> bool {
         let placement = Placement::of(n);
         let mut changed = placement != self.placement;
         self.placement = placement;
@@ -333,24 +343,24 @@ impl HeaderInputs {
 
     /// The facts layout's bar reads of `n` ([`NodeRef::bar_facts`]), its computed
     /// `visibility` among them.
-    fn flags(kernel: &Kernel, n: &NodeRef<'_>, facts: &Facts) -> u32 {
+    fn flags(kernel: &dyn SceneDom, n: &SceneNode<'_>, facts: &Facts) -> u32 {
         let press = facts.pressed.is_some_and(|pressed| pressed(n.id));
-        let opens = exact_kernel::Invocation::of(kernel, n).is_some_and(|i| i.opens());
+        let opens = SceneInvocation::of(kernel, n).is_some_and(|i| i.opens());
         #[cfg(debug_assertions)]
         if facts.input_seed == Facts::HEADER_FACTS {
-            return exact_kernel::bars::fact::of(&n.facts(), press, opens, None);
+            return exact_style_api::css::bars::fact::of(&n.facts(), press, opens, None);
         }
         n.bar_facts(press, opens, None)
     }
 
-    fn new(kernel: &Kernel, n: &NodeRef<'_>, facts: &Facts) -> Self {
+    fn new(kernel: &dyn SceneDom, n: &SceneNode<'_>, facts: &Facts) -> Self {
         Self {
             flags: Self::flags(kernel, n, facts),
             props: Self::PROPS.map(|prop| n.props.str(prop).map(str::to_owned)),
         }
     }
 
-    fn update(&mut self, kernel: &Kernel, n: &NodeRef<'_>, facts: &Facts) -> bool {
+    fn update(&mut self, kernel: &dyn SceneDom, n: &SceneNode<'_>, facts: &Facts) -> bool {
         let flags = Self::flags(kernel, n, facts);
         if flags == self.flags
             && Self::PROPS
@@ -381,8 +391,7 @@ impl InputBindings {
         self.scroll_roots_dirty = self.scroll_roots.is_some();
     }
 
-    fn refresh_bindings(&mut self, kernel: &Kernel, facts: &Facts, since: Option<u64>) {
-        let arena = kernel.arena();
+    fn refresh_bindings(&mut self, kernel: &dyn SceneDom, facts: &Facts, since: Option<u64>) {
         let navigation = (kernel.has_prop(PropId::NavigationBack)
             && kernel.has_prop(PropId::NavigationKey))
             || (cfg!(exact_native)
@@ -451,9 +460,10 @@ impl InputBindings {
                 }
             }
             if layout {
-                let current = arena.roots().iter().map(|&slot| arena.key(slot));
+                let root_slots = kernel.root_slots();
+                let current = root_slots.iter().map(|&slot| kernel.slot_key(slot));
                 for (rank, root) in self.roots.iter().enumerate() {
-                    let now = arena.roots().get(rank).map(|&slot| arena.key(slot));
+                    let now = root_slots.get(rank).map(|&slot| kernel.slot_key(slot));
                     if now.as_ref() != Some(root) {
                         if let Some(watched) = self.dependencies.get(root) {
                             dirty.extend(&watched.candidates);
@@ -473,11 +483,11 @@ impl InputBindings {
             }
         } else {
             self.clear_bindings();
-            dirty.extend(arena.iter_live().filter_map(|slot| {
-                let key = arena.key(slot);
+            dirty.extend(kernel.live_slots().into_iter().filter_map(|slot| {
+                let key = kernel.slot_key(slot);
                 kernel.node_by_key(key).as_ref().filter(|n| candidate_node(n)).map(|_| key)
             }));
-            self.roots.extend(arena.roots().iter().map(|&slot| arena.key(slot)));
+            self.roots.extend(kernel.root_slots().into_iter().map(|slot| kernel.slot_key(slot)));
         }
         self.scroll_roots_dirty |= !dirty.is_empty();
         for key in dirty {
@@ -486,7 +496,7 @@ impl InputBindings {
         self.tracks_navigation = true;
     }
 
-    fn replace(&mut self, kernel: &Kernel, key: NodeKey, facts: &Facts) {
+    fn replace(&mut self, kernel: &dyn SceneDom, key: NodeKey, facts: &Facts) {
         let mut previous_order = Vec::new();
         if let Some(old) = self.candidates.remove(&key) {
             previous_order = old.order;
@@ -590,7 +600,7 @@ fn ranks(path: &[(NodeKey, usize)]) -> Vec<usize> {
 impl LiveCoverage for InputBindings {
     fn retain(
         &mut self,
-        kernel: &Kernel,
+        kernel: &dyn SceneDom,
         facts: &Facts,
         since: Option<u64>,
         check: AdmissionCheck,
@@ -598,7 +608,7 @@ impl LiveCoverage for InputBindings {
         let since = since.filter(|_| {
             self.dependencies
                 .first_key_value()
-                .is_none_or(|(_, dependency)| dependency.children.belongs_to(kernel.arena()))
+                .is_none_or(|(_, dependency)| dependency.children.belongs_to(kernel))
         });
         let (records_publish, publishable) = match check {
             AdmissionCheck::Mounted => {
@@ -751,7 +761,7 @@ impl crate::Sink for ValidateInputRecord {
 
 /// Validate the changed records with the scene writer. A failed local check or a
 /// row that depends on another branch requires the complete publication oracle.
-fn admission_records_publish(kernel: &Kernel, facts: &Facts, since: Option<u64>) -> bool {
+fn admission_records_publish(kernel: &dyn SceneDom, facts: &Facts, since: Option<u64>) -> bool {
     #[cfg(exact_native)]
     if [PropId::Commandfor, PropId::NavigationScroll, PropId::Popover, PropId::AlertPart]
         .into_iter()
@@ -793,14 +803,14 @@ fn admission_records_publish(kernel: &Kernel, facts: &Facts, since: Option<u64>)
             .is_ok()
     };
     match since.and_then(|epoch| kernel.receipts_since(epoch)) {
-        Some(mut receipts) => {
-            receipts.all(|r| r.created.into_iter().chain(r.touched).all(&mut valid))
+        Some(receipts) => {
+            receipts.into_iter().all(|r| r.created.into_iter().chain(r.touched).all(&mut valid))
         }
-        None => kernel.arena().iter_live().map(|slot| kernel.arena().key(slot)).all(valid),
+        None => kernel.live_slots().into_iter().map(|slot| kernel.slot_key(slot)).all(valid),
     }
 }
 
-fn candidate_node(n: &NodeRef<'_>) -> bool {
+fn candidate_node(n: &SceneNode<'_>) -> bool {
     visit(n).is_some()
         || (cfg!(exact_native)
             && [PropId::NavigationKey, PropId::NavigationBar, PropId::NavigationScroll]
@@ -808,26 +818,26 @@ fn candidate_node(n: &NodeRef<'_>) -> bool {
                 .any(|id| n.props.contains(id)))
 }
 
-fn visit(n: &NodeRef<'_>) -> Option<u64> {
+fn visit(n: &SceneNode<'_>) -> Option<u64> {
     n.props.str(PropId::NavigationKey)?.parse().ok()
 }
 
 #[cfg(exact_native)]
 fn covered_header(
-    kernel: &Kernel,
-    route: &NodeRef<'_>,
+    kernel: &dyn SceneDom,
+    route: &SceneNode<'_>,
     facts: &Facts,
-    visit: &mut dyn FnMut(&NodeRef<'_>),
+    visit: &mut dyn FnMut(&SceneNode<'_>),
 ) -> Option<u32> {
-    use exact_kernel::{bars, Invocation};
+    use exact_style_api::css::bars;
     use std::cell::RefCell;
 
     struct Header<'a, 'b> {
-        kernel: &'a Kernel,
+        kernel: &'a dyn SceneDom,
         route: u32,
         back: Option<&'a str>,
         facts: &'a Facts<'a>,
-        visit: RefCell<&'b mut dyn FnMut(&NodeRef<'_>)>,
+        visit: RefCell<&'b mut dyn FnMut(&SceneNode<'_>)>,
     }
     impl bars::Tree for Header<'_, '_> {
         type Node = u32;
@@ -836,7 +846,7 @@ fn covered_header(
             self.facts.count_input();
             let Some(node) = self.kernel.node(id) else { return 0 };
             (self.visit.borrow_mut())(&node);
-            let opens = Invocation::of(self.kernel, &node).is_some_and(|i| i.opens());
+            let opens = SceneInvocation::of(self.kernel, &node).is_some_and(|i| i.opens());
             node.bar_facts(self.facts.pressed.is_some_and(|pressed| pressed(id)), opens, self.back)
         }
 
@@ -869,17 +879,17 @@ fn covered_header(
 }
 
 /// Inline runs and metadata's children have no separate scene record.
-pub(crate) fn lists_children(n: &NodeRef<'_>) -> bool {
+pub(crate) fn lists_children(n: &SceneNode<'_>) -> bool {
     exports_children(n.node_type)
 }
 
-fn exports_children(kind: exact_kernel::NodeType) -> bool {
+fn exports_children(kind: NodeType) -> bool {
     !(cfg!(exact_scene_admission) && kind.is_metadata())
 }
 
 fn attached_outlet<'a>(
-    kernel: &'a Kernel,
-    mut n: NodeRef<'a>,
+    kernel: &'a dyn SceneDom,
+    mut n: SceneNode<'a>,
     dependencies: &mut BTreeSet<NodeKey>,
 ) -> Result<u32, Option<NodeKey>> {
     let mut outlet = 0;
@@ -901,19 +911,19 @@ fn attached_outlet<'a>(
 }
 
 fn order_path(
-    kernel: &Kernel,
-    node: NodeRef<'_>,
+    kernel: &dyn SceneDom,
+    node: SceneNode<'_>,
     previous: &[(NodeKey, usize)],
     facts: &Facts,
 ) -> Vec<(NodeKey, usize)> {
-    let arena = kernel.arena();
     let mut path = Vec::new();
     let mut at = Some(node.key.index);
     let mut old = previous.iter().rev();
     while let Some(slot) = at {
-        let key = arena.key(slot);
-        at = arena.parent(slot);
-        let siblings = at.map_or_else(|| arena.roots(), |parent| arena.children(parent));
+        let key = kernel.slot_key(slot);
+        at = kernel.slot_parent(slot);
+        let siblings =
+            at.map_or_else(|| kernel.root_slots(), |parent| kernel.slot_children(parent));
         facts.count_input();
         let index = match old.next() {
             Some(&(before, index)) if key == before && siblings.get(index) == Some(&slot) => index,
@@ -1073,8 +1083,7 @@ pub fn live_target(
     let Some(n) = reader.target(target, flags) else { return false };
     #[cfg(debug_assertions)]
     if seed == crate::walk::InputSeed::IgnoreAncestry {
-        let arena = reader.kernel.arena();
-        return arena.is_root(n.0) || arena.parent(n.0).is_some();
+        return reader.kernel.slot_is_root(n.0) || reader.kernel.slot_parent(n.0).is_some();
     }
 
     #[cfg(debug_assertions)]
@@ -1093,7 +1102,7 @@ pub fn live_target(
 /// Check a named Back control against the same live ancestry as ordinary input.
 #[doc(hidden)]
 pub fn live_guard_target(
-    kernel: &Kernel,
+    kernel: &dyn SceneDom,
     node: NodeKey,
     facts: &Facts,
     roots: &Ids,
@@ -1118,22 +1127,22 @@ fn attached(
     covered: impl Fn(u32) -> bool,
     active: impl Fn(u32) -> bool,
 ) -> bool {
-    let arena = reader.kernel.arena();
+    let kernel = reader.kernel;
     let mut inherits = reader.authored
         && !matches!(input, LiveInput::Observation | LiveInput::Control { authored: false, .. });
     loop {
-        let id = || arena.local_id(slot);
+        let id = || kernel.slot_id(slot);
         if covered(id()) {
             return false;
         }
         #[cfg(exact_native)]
         if matches!(input, LiveInput::Control { host_cover: true, .. })
-            && arena.cover(slot) == Some(exact_kernel::HostCover::Whole)
+            && kernel.slot_cover(slot) == Some(HostCover::Whole)
         {
             return false;
         }
         if inherits {
-            let props = arena.props(slot);
+            let props = kernel.slot_props(slot);
             let own = reader.read(|| props.bool(PropId::Inert) == Some(true));
             #[cfg(debug_assertions)]
             let own = own && reader.seed() != crate::walk::InputSeed::IgnoreAuthoredInert;
@@ -1158,14 +1167,14 @@ fn attached(
                 None => {}
             }
         }
-        if arena.is_root(slot) {
+        if kernel.slot_is_root(slot) {
             return true;
         }
-        if arena.is_inline_run(slot) {
+        if kernel.slot_is_inline_run(slot) {
             return false;
         }
-        let Some(parent) = arena.parent(slot) else { return false };
-        if !reader.read(|| exports_children(arena.node_type(parent))) {
+        let Some(parent) = kernel.slot_parent(slot) else { return false };
+        if !reader.read(|| exports_children(kernel.slot_node_type(parent))) {
             return false;
         }
         slot = parent;
@@ -1175,21 +1184,22 @@ fn attached(
 #[cfg(test)]
 #[test]
 fn dependency_capture_copies_no_retained_children() {
-    use exact_kernel::{NodeType, Op};
+    use crate::test_dom::TestDom as WebDom;
+    use exact_engine_api::host_seams::web_runtime::DomOp as Op;
     for seed in [false, true] {
         let counts = [10, 1_000, 10_000].map(|rows| {
-            let mut k = Kernel::with_monospace();
+            let mut k = WebDom::with_monospace();
             let mut ops: Vec<_> =
                 (1..=rows + 1).map(|id| Op::CreateView { id, node_type: NodeType::View }).collect();
             ops.extend([
                 Op::SetChildren { id: 1, children: (2..=rows + 1).collect() },
                 Op::SetProp { id: 1, prop: PropId::NavigationBack, value: "back".into() },
             ]);
-            k.apply(0, 1, &ops).unwrap();
+            k.commit(&ops).unwrap();
             let start = std::time::Instant::now();
-            let node = k.node(1).unwrap();
+            let node = SceneDom::node(&k, 1).unwrap();
             let mut row = Dependency::new(&node);
-            let copied = seed.then(|| k.arena().children(node.key.index).to_vec());
+            let copied = seed.then(|| k.slot_children(node.key.index));
             let copies = copied.as_ref().map_or(0, Vec::len);
             assert!(!row.changed(&k, &node, &Facts::default(), true));
             eprintln!("dependency capture {rows}: {copies} copied ids in {:?}", start.elapsed());
@@ -1202,9 +1212,10 @@ fn dependency_capture_copies_no_retained_children() {
 #[cfg(test)]
 #[test]
 fn retained_binding_reads_the_rehydrated_child_order() {
-    use exact_kernel::{MonospaceMeasurer, NodeType, Op};
+    use crate::test_dom::TestDom as WebDom;
+    use exact_engine_api::host_seams::web_runtime::DomOp as Op;
 
-    let mut kernel = Kernel::with_monospace();
+    let mut kernel = WebDom::with_monospace();
     let initial = [
         Op::CreateView { id: 1, node_type: NodeType::View },
         Op::CreateView { id: 2, node_type: NodeType::View },
@@ -1215,15 +1226,15 @@ fn retained_binding_reads_the_rehydrated_child_order() {
         Op::SetChildren { id: 1, children: vec![2, 3] },
         Op::AttachRoot { id: 1 },
     ];
-    kernel.apply(0, 1, &initial).unwrap();
+    kernel.commit(&initial).unwrap();
     let facts = Facts::default();
     let mut bindings = InputBindings::default();
     bindings.retain(&kernel, &facts, None, AdmissionCheck::Mounted);
     assert_eq!(bindings.visit_binding(7), Some((2, 1)));
     let epoch = kernel.epoch();
-    let mut copy = kernel.rehydrate(Box::new(MonospaceMeasurer::default()));
-    copy.apply(0, 2, &[Op::SetChildren { id: 1, children: vec![3, 2] }]).unwrap();
-    assert!(copy.receipts_since(epoch).is_some());
+    let mut copy = kernel.rehydrated();
+    copy.commit(&[Op::SetChildren { id: 1, children: vec![3, 2] }]).unwrap();
+    assert!(SceneDom::receipts_since(&copy, epoch).is_some());
     let mut fresh = InputBindings::default();
     fresh.retain(&copy, &facts, None, AdmissionCheck::Mounted);
     assert_eq!(fresh.visit_binding(7), Some((3, 1)));
@@ -1234,8 +1245,8 @@ fn retained_binding_reads_the_rehydrated_child_order() {
     assert_eq!(bindings.visit_binding(7), Some((2, 1)));
 
     copy.reset();
-    copy.apply(0, 3, &initial).unwrap();
-    copy.apply(0, 4, &[Op::SetChildren { id: 1, children: vec![3, 2] }]).unwrap();
+    copy.commit(&initial).unwrap();
+    copy.commit(&[Op::SetChildren { id: 1, children: vec![3, 2] }]).unwrap();
     bindings.retain(&copy, &facts, Some(copy.epoch()), AdmissionCheck::Mounted);
     assert_eq!(bindings.visit_binding(7), Some((3, 1)));
 }
@@ -1243,22 +1254,19 @@ fn retained_binding_reads_the_rehydrated_child_order() {
 #[cfg(test)]
 #[test]
 fn clearing_navigation_releases_binding_dependencies() {
-    use exact_kernel::{NodeType, Op};
+    use crate::test_dom::TestDom as WebDom;
+    use exact_engine_api::host_seams::web_runtime::DomOp as Op;
 
-    let mut kernel = Kernel::with_monospace();
+    let mut kernel = WebDom::with_monospace();
     kernel
-        .apply(
-            0,
-            1,
-            &[
-                Op::CreateView { id: 1, node_type: NodeType::View },
-                Op::CreateView { id: 2, node_type: NodeType::View },
-                Op::SetProp { id: 1, prop: PropId::NavigationBack, value: "back".into() },
-                Op::SetProp { id: 2, prop: PropId::NavigationKey, value: "7".into() },
-                Op::SetChildren { id: 1, children: vec![2] },
-                Op::AttachRoot { id: 1 },
-            ],
-        )
+        .commit(&[
+            Op::CreateView { id: 1, node_type: NodeType::View },
+            Op::CreateView { id: 2, node_type: NodeType::View },
+            Op::SetProp { id: 1, prop: PropId::NavigationBack, value: "back".into() },
+            Op::SetProp { id: 2, prop: PropId::NavigationKey, value: "7".into() },
+            Op::SetChildren { id: 1, children: vec![2] },
+            Op::AttachRoot { id: 1 },
+        ])
         .unwrap();
     let mut bindings = InputBindings::default();
     let facts = Facts::default();
@@ -1267,14 +1275,10 @@ fn clearing_navigation_releases_binding_dependencies() {
     assert_eq!(bindings.dependencies.len(), 2);
     let epoch = kernel.epoch();
     kernel
-        .apply(
-            0,
-            2,
-            &[
-                Op::ClearProp { id: 1, prop: PropId::NavigationBack },
-                Op::ClearProp { id: 2, prop: PropId::NavigationKey },
-            ],
-        )
+        .commit(&[
+            Op::ClearProp { id: 1, prop: PropId::NavigationBack },
+            Op::ClearProp { id: 2, prop: PropId::NavigationKey },
+        ])
         .unwrap();
     bindings.retain(&kernel, &facts, Some(epoch), AdmissionCheck::Mounted);
     assert_eq!(bindings.visit_binding(7), None);

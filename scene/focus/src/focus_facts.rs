@@ -4,9 +4,10 @@ use crate::{
     wire::{self, group_key, node_flags, policy, Fact, Group, GroupKey, HeldGroup, Owners},
     Key,
 };
-use exact_kernel::{ControlKind, FocusMembers, FocusPolicy, Kernel, NodeRef};
+use exact_scene::dom::{FocusMembers, FocusPolicy, SceneDom, SceneNode};
 use exact_scene::{NodeType, PropId, RoleAxis, ROLE_KEYS};
 use exact_scene::{Producer, Revision, Snapshot, Table};
+use exact_scene_schema::controls::ControlKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -86,7 +87,7 @@ struct InputValue {
 }
 
 impl InputValue {
-    fn new(node: &NodeRef<'_>, flags: u32) -> Self {
+    fn new(node: &SceneNode<'_>, flags: u32) -> Self {
         let props = node.props;
         let control = ControlKind::of(node.node_type, props);
         Self {
@@ -134,7 +135,7 @@ fn edited_children<'a>(old: &[u32], new: &'a [u32], work: &mut GroupWork) -> Opt
 impl FocusFacts {
     pub(crate) fn collect(
         &self,
-        kernel: &Kernel,
+        kernel: &dyn SceneDom,
         core: &Producer,
         revision: Option<&Revision>,
     ) -> Result<Change, String> {
@@ -296,7 +297,7 @@ impl FocusFacts {
                 if node.focus_policy().is_some() {
                     owners.insert(k);
                 }
-                branches.extend(node.child_nodes().map(|node| node.id));
+                branches.extend(node.child_nodes().into_iter().map(|node| node.id));
             }
         }
 
@@ -310,7 +311,7 @@ impl FocusFacts {
             if kernel.node(owner as u32).and_then(|node| node.focus_policy()).is_some() {
                 work.call();
                 let answer = kernel
-                    .role_focus_members(owner as u32, || work.count(0, 1))
+                    .role_focus_members(owner as u32, &mut || work.count(0, 1))
                     .expect("mounted role owner");
                 self.diff(scene, answer, false, whole, &mut groups);
             } else if was_role {
@@ -364,7 +365,7 @@ impl FocusFacts {
 
     fn radio_edits(
         &self,
-        kernel: &Kernel,
+        kernel: &dyn SceneDom,
         scene: &Snapshot,
         names: BTreeMap<String, BTreeSet<Key>>,
         whole: bool,
@@ -392,7 +393,8 @@ impl FocusFacts {
                 .peekable();
             let Some(&first) = candidates.peek() else { continue };
             work.call();
-            let members = kernel.radio_group_from(first, candidates.inspect(|_| work.count(0, 1)));
+            let mut inspected = candidates.inspect(|_| work.count(0, 1));
+            let members = kernel.radio_group_from(first, &mut inspected);
             if let Some(answer) = kernel.radio_focus_members(members) {
                 if let Some(item) = scene.item(answer.owner) {
                     after.insert(item.node.key());
@@ -552,7 +554,7 @@ fn is_role_owner(role: &str) -> bool {
     role == "toolbar" || ROLE_KEYS.iter().any(|row| row.role == role)
 }
 
-fn mark_role_owners(kernel: &Kernel, id: u32, owners: &mut BTreeSet<Key>) {
+fn mark_role_owners(kernel: &dyn SceneDom, id: u32, owners: &mut BTreeSet<Key>) {
     for owner in [kernel.role_focus_owner(id), kernel.role_focus_fallback(id)].into_iter().flatten()
     {
         if let Some(owner) = kernel.node(owner) {
@@ -561,7 +563,7 @@ fn mark_role_owners(kernel: &Kernel, id: u32, owners: &mut BTreeSet<Key>) {
     }
 }
 
-fn nearest_descendant_role(kernel: &Kernel, mut at: Option<u32>) -> Option<Key> {
+fn nearest_descendant_role(kernel: &dyn SceneDom, mut at: Option<u32>) -> Option<Key> {
     while let Some(node) = at.and_then(|id| kernel.node(id)) {
         if ROLE_KEYS.iter().any(|row| {
             row.descendants && node.props.str(PropId::AccessibilityRole) == Some(row.role)
@@ -573,7 +575,7 @@ fn nearest_descendant_role(kernel: &Kernel, mut at: Option<u32>) -> Option<Key> 
     None
 }
 
-fn nearest_role(kernel: &Kernel, mut at: Option<u32>) -> Option<Key> {
+fn nearest_role(kernel: &dyn SceneDom, mut at: Option<u32>) -> Option<Key> {
     while let Some(node) = at.and_then(|id| kernel.node(id)) {
         if node.focus_policy().is_some() {
             return Some(key(&node));
@@ -595,7 +597,7 @@ fn held(scene: &Snapshot, owner: Key) -> bool {
     scene.item(owner as u32).is_some_and(|item| item.node.key() == owner)
 }
 
-fn key(node: &NodeRef<'_>) -> Key {
+fn key(node: &SceneNode<'_>) -> Key {
     u64::from(node.id) | (u64::from(node.key.generation) << 32)
 }
 
@@ -607,7 +609,7 @@ fn bit(on: bool, flag: u32) -> u32 {
     }
 }
 
-fn gates(node: &NodeRef<'_>, tab_index: Option<i64>) -> u32 {
+fn gates(node: &SceneNode<'_>, tab_index: Option<i64>) -> u32 {
     bit(node.focus_preferred(), node_flags::PREFERRED)
         | bit(node.props.contains(PropId::Popover), node_flags::SCOPE)
         | bit(node.focus_hidden(), node_flags::HIDDEN)

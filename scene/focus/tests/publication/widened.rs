@@ -1,5 +1,4 @@
 use super::{generated::kernel_query, shipped::Shipped, *};
-use exact_kernel::{ControlKind, FocusOrder, FocusQuery, RoleAxis, RoleStep, RoleStop};
 
 const KEYS: [&str; 9] =
     ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Tab", "Shift+Tab", "Enter"];
@@ -72,11 +71,11 @@ pub(super) fn compare_shipped(
         failure("shipped radio_value", format!("{at}: {actual:?} != {expected:?}"));
     }
 
-    if let Some(row) = exact_kernel::ROLE_KEYS
+    if let Some(row) = ROLE_KEYS
         .iter()
         .find(|row| kernel.node(at).unwrap().props.str(PropId::AccessibilityRole) == Some(row.role))
     {
-        let actual = kernel.role_focus_members(at, || {}).map(|group| group.members);
+        let actual = kernel.role_focus_members(at, &mut || {}).map(|group| group.members);
         let expected = Some(reference.role_members(at, row));
         if actual != expected {
             failure("role member lookup", format!("{at}: {actual:?} != {expected:?}"));
@@ -173,8 +172,7 @@ pub(super) fn compare_query(
                 .role_step_order(at, name, None)
                 .map(|step| {
                     let reference = Shipped(kernel);
-                    let row =
-                        exact_kernel::ROLE_KEYS.iter().find(|row| row.role == step.role).unwrap();
+                    let row = ROLE_KEYS.iter().find(|row| row.role == step.role).unwrap();
                     let mut owner = Some(step.group);
                     while let Some(id) = owner {
                         let node = kernel.node(id).unwrap();
@@ -314,16 +312,17 @@ pub(super) fn omit_member_extension(
         .filter(|member| current.contains(member))
         .collect();
     let reordered = !current.iter().filter(|member| retained.contains(member)).eq(&retained);
-    let added = kernel.role_focus_members(owner as u32, || {})?.members.into_iter().any(|member| {
-        let node = kernel.node(member).unwrap();
-        children.contains(&member)
-            && applied.role_member_position(owner, key(kernel, member)).is_none()
-            && node.focusable()
-            && !node.focus_hidden()
-            && !node.focus_inert()
-            && node.props.bool(PropId::Disabled) != Some(true)
-            && node.props.bool(PropId::AccessibilityDisabled) != Some(true)
-    });
+    let added =
+        kernel.role_focus_members(owner as u32, &mut || {})?.members.into_iter().any(|member| {
+            let node = kernel.node(member).unwrap();
+            children.contains(&member)
+                && applied.role_member_position(owner, key(kernel, member)).is_none()
+                && node.focusable()
+                && !node.focus_hidden()
+                && !node.focus_inert()
+                && node.props.bool(PropId::Disabled) != Some(true)
+                && node.props.bool(PropId::AccessibilityDisabled) != Some(true)
+        });
     if !reordered && !added {
         return None;
     }
@@ -405,7 +404,7 @@ fn seeded_swapped_splice_is_refused_before_the_old_order_changes() {
 #[cfg(debug_assertions)]
 #[derive(PartialEq, Eq)]
 pub(super) struct OwnerAnswer {
-    policy: exact_kernel::FocusPolicy,
+    policy: FocusPolicy,
     members: Vec<Key>,
     preferred: Vec<Key>,
     authored: Option<Key>,
@@ -418,7 +417,7 @@ pub(super) fn owner_answers(
 ) -> std::collections::BTreeMap<(Key, bool), OwnerAnswer> {
     let mut answers = std::collections::BTreeMap::new();
     let mut visited = std::collections::BTreeSet::new();
-    let mut record = |group: exact_kernel::FocusMembers, peer| {
+    let mut record = |group: FocusMembers, peer| {
         let mounted = |id| key(kernel, id);
         answers.insert(
             (mounted(group.owner), peer),
@@ -432,7 +431,7 @@ pub(super) fn owner_answers(
         );
     };
     for id in kernel.preorder_where(&kernel.roots(), |_, _| true) {
-        if let Some(group) = kernel.role_focus_members(id, || {}) {
+        if let Some(group) = kernel.role_focus_members(id, &mut || {}) {
             record(group, false);
         }
         if visited.insert(id) {
@@ -466,7 +465,6 @@ pub(super) fn check_owner_calls(
 
 #[test]
 fn inline_member_makes_the_composite_unavailable_until_it_leaves() {
-    use exact_kernel::NodeType;
     use exact_scene_focus::ReadError;
     let mut kernel = Kernel::with_monospace();
     let apply = super::regressions::apply;
@@ -591,7 +589,7 @@ fn one_native_radio_offer_exhausts_the_arrow_after_refusal() {
 
 #[test]
 fn a_radio_can_carry_both_its_name_order_and_its_child_role_order() {
-    use exact_kernel::NodeType::{Control, Pressable, View};
+    use NodeType::{Control, Pressable, View};
     let mut kernel = Kernel::with_monospace();
     let apply = super::regressions::apply;
     apply(

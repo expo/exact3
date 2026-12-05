@@ -316,8 +316,6 @@ impl RouterContext {
     }
 
     fn router(&self, value: &Value) -> Option<Router> {
-        #[cfg(test)]
-        tests::DECODES.set(tests::DECODES.get() + 1);
         let v = record(value)?;
         if v.len() != 3 {
             return None;

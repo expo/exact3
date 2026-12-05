@@ -165,7 +165,7 @@ impl Measurement {
 
     fn check(&self, page: u64, old: Option<f64>, now: Option<f64>) -> bool {
         self.page == page
-            && old == Some(self.old)
+            && (old == Some(self.old) || old == now)
             && now.is_some_and(|got| {
                 at_measurement(self.field.name(), self.measured, self.reading, got)
             })

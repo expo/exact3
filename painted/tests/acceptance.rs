@@ -1,6 +1,7 @@
-use exact_kernel::{Kernel, Offer};
-use exact_runner::{DataError, DataSource, Runner};
+use exact_engine_api::host_seams::source::{DataError, DataSource};
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebRunner as Runner};
 use exact_scene::{Facts, Producer, Snapshot};
+use exact_scene_schema::dom::Offer;
 use std::path::Path;
 
 struct NoData;
@@ -72,11 +73,11 @@ fn snapshot_bytes() {
     let runner = boot("apps/hello/app.contract");
     assert_eq!(whole(runner.kernel()).size(), 115);
     println!("hello whole bytes {}", whole(runner.kernel()).size());
-    let mut e = exact_engine_interim::Interim::new(
+    let notes_plan = contract::compile_path(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/app.contract"),
-        1,
     )
     .unwrap();
+    let mut e = support::core_engine(&notes_plan, 16.);
     use exact_engine_api::*;
     e.open("/").unwrap();
     let work = e.take_work();

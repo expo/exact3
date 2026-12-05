@@ -1,6 +1,8 @@
-use exact_kernel::{Kernel, Offer};
-use exact_runner::{runner::Event, Runner};
+use exact_engine_api::host_seams::web_runtime::{
+    WebDom as Kernel, WebEvent as Event, WebRunner as Runner,
+};
 use exact_scene::{walk, Facts, Heading, Role};
+use exact_scene_schema::dom::Offer;
 use std::path::Path;
 
 fn check(plan: exact_plan::Plan) -> Result<(), String> {

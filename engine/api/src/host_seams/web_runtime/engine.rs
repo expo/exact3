@@ -13,6 +13,8 @@ use crate::{
     Question, Refusal, Reply, Revision, Source, Ticket, Turn, Verdict, Viewport, Work,
 };
 use exact_plan::{Plan, Value};
+use exact_scene::{Facts, Producer, Tables};
+use exact_scene_schema::dom::Offer;
 use exact_scene_schema::PropId;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -65,6 +67,7 @@ pub struct WebEngine {
     consumed_tickets: HashSet<u64>,
     cancelled_tickets: Vec<Ticket>,
     turns: Vec<Turn>,
+    producer: Producer,
 }
 
 impl WebEngine {
@@ -97,7 +100,34 @@ impl WebEngine {
             consumed_tickets: HashSet::new(),
             cancelled_tickets: Vec::new(),
             turns: Vec::new(),
+            producer: Producer::new(session.max(1), 1).expect("nonzero session"),
         }
+    }
+
+    fn layout_current(&mut self) {
+        let offer = Offer::definite(self.viewport.width as f32, self.viewport.height as f32);
+        if let Some(runner) = self.runner.as_mut() {
+            let roots = runner.kernel().roots();
+            for root in roots {
+                let _ = runner.kernel_mut().compute_layout(root, offer);
+            }
+        }
+    }
+
+    /// Walk the current settled DOM as full [`Tables`] (matching `Interim::walk`).
+    pub fn walk(&mut self) -> Result<Option<Tables>, String> {
+        self.layout_current();
+        let Some(runner) = self.runner.as_ref() else {
+            return Ok(None);
+        };
+        let visits = runner.router_visits();
+        let routes = runner.router_routes();
+        let facts = Facts {
+            visits: &visits,
+            routes: &routes,
+            ..Facts::default()
+        };
+        exact_scene::walk(runner.kernel(), &facts).map(Some)
     }
 
     /// Attach the app directory (for development provenance lookups).
@@ -362,16 +392,31 @@ impl Engine for WebEngine {
         Verdict::Accepted
     }
 
-    fn acknowledge(&mut self, _shown: Acknowledgement) -> Verdict {
-        Verdict::Accepted
+    fn acknowledge(&mut self, shown: Acknowledgement) -> Verdict {
+        match self.producer.acknowledge(&shown) {
+            Ok(()) => Verdict::Accepted,
+            Err(_) => Verdict::AppRefused,
+        }
     }
 
     fn refuse(&mut self, _shown: Acknowledgement) -> Verdict {
+        self.producer.refused();
         Verdict::Accepted
     }
 
     fn take_revision(&mut self) -> Result<Option<Revision>, String> {
-        Ok(None)
+        self.layout_current();
+        let Some(runner) = self.runner.as_ref() else {
+            return Ok(None);
+        };
+        let visits = runner.router_visits();
+        let routes = runner.router_routes();
+        let facts = Facts {
+            visits: &visits,
+            routes: &routes,
+            ..Facts::default()
+        };
+        self.producer.publish(runner.kernel(), &facts)
     }
 
     fn open(&mut self, url: &str) -> Result<String, Refusal> {

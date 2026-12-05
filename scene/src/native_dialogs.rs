@@ -1,13 +1,15 @@
 //! Native presentation shape and invoker destinations are resolved on the scene's walk.
+use crate::dom::{SceneDom, SceneInvocation, SceneNode};
 use crate::walk::{row, Sink};
 use crate::*;
-use exact_kernel::{ControlKind, Kernel, NodeRef, NodeType, PropId};
-fn alert_popover(n: &NodeRef<'_>) -> bool {
+use exact_scene_schema::controls::ControlKind;
+use exact_scene_schema::{NodeType, PropId};
+fn alert_popover(n: &SceneNode<'_>) -> bool {
     n.props.contains(PropId::Popover)
         && n.props.str(PropId::AccessibilityRole) == Some("alertdialog")
 }
 
-fn hides_popover(n: &NodeRef<'_>) -> bool {
+fn hides_popover(n: &SceneNode<'_>) -> bool {
     n.props
         .str(PropId::Popovertargetaction)
         .is_some_and(|action| action.eq_ignore_ascii_case("hide"))
@@ -15,26 +17,26 @@ fn hides_popover(n: &NodeRef<'_>) -> bool {
 
 /// Resolve the additional native forms selected by action dialog commands.
 #[doc(hidden)]
-pub fn read_dialog_popover(kernel: &Kernel, node: &NodeRef<'_>) -> (bool, Option<u32>) {
+pub fn read_dialog_popover(kernel: &dyn SceneDom, node: &SceneNode<'_>) -> (bool, Option<u32>) {
     let closes = node
         .props
         .str(PropId::Popovertarget)
         .filter(|_| !node.props.contains(PropId::Commandfor) && hides_popover(node))
-        .and_then(|name| exact_kernel::invocation::element(kernel, name))
+        .and_then(|name| SceneInvocation::element(kernel, name))
         .and_then(|key| kernel.node_by_key(key))
         .filter(alert_popover)
         .map(|target| target.id);
     (alert_popover(node), closes)
 }
 
-fn dialog(n: &NodeRef<'_>) -> bool {
+fn dialog(n: &SceneNode<'_>) -> bool {
     n.props.str(PropId::SemanticTag) == Some("dialog")
         || n.props.contains(PropId::Popover)
         || n.props.str(PropId::AccessibilityRole) == Some("alertdialog")
 }
 pub(crate) fn record<S: Sink>(
-    kernel: &Kernel,
-    n: &NodeRef<'_>,
+    kernel: &dyn SceneDom,
+    n: &SceneNode<'_>,
     facts: &Facts,
     sink: &mut S,
 ) -> Refusal {
@@ -54,7 +56,7 @@ pub(crate) fn record<S: Sink>(
     if let Some(target) = popover_close {
         row(sink, Invocation::new(n.id, target, native_command("close")?), String::new)?;
     } else if let Some(name) = n.props.str(PropId::Commandfor) {
-        let target = exact_kernel::invocation::element(kernel, name).ok_or_else(|| {
+        let target = SceneInvocation::element(kernel, name).ok_or_else(|| {
             format!("commandfor `{name}` has no target; give the dialog or popover that id")
         })?;
         let command = n.props.str(PropId::Command).unwrap_or("");
@@ -151,7 +153,7 @@ pub(crate) fn record<S: Sink>(
     }
     let texts: Vec<_> = lines.iter().map(|(_, t)| t.clone()).collect();
     let label = n.props.str(PropId::AccessibilityLabel);
-    let (title, _) = exact_kernel::confirmation::alert_text(label, &texts);
+    let (title, _) = exact_style_api::confirmation::alert_text(label, &texts);
     for (i, (id, _)) in lines.iter().enumerate() {
         if !parts.iter().any(|p| p.node == *id) {
             parts.push(DialogPart::new(

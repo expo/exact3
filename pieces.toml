@@ -77,6 +77,7 @@ grow = [
   [600, "Extract NodeType, PropId, OpCode, ARIA_ROLES, ROLE_KEYS, and CONTROLS from retiring kernel into scene/schema (LLP 1210.000 D1)."],
   [300, "Extract pure no_std ControlKind and header-bar projection rules into scene/schema to decouple exact-core-engine from exact-kernel (LLP 1210.000 D1)."],
   [600, "Extract pure DOM PropList, PropValue, Range, ViewId, and SortedMap/SortedSet types from kernel into scene/schema behind the dom feature (LLP 1210.004 D4)."],
+  [450, "Define pure SceneDom trait, text measurement types, and local test DOM directly in exact-scene to decouple scene/ and engine/core-link/ off exact-kernel (LLP 1210.000 D1)."],
 ]
 
 [[piece]]
@@ -113,6 +114,7 @@ grow = [
   [450, "Decouple engine/core* crates off exact-kernel, exact-runner, and exact-engine-interim onto exact-style-api/css, exact-scene-schema, and exact-core-eval (LLP 1210.000 D1)."],
   [30600, "Extract remaining pure CSS/style modules into engine/style/api behind css, pure VM/plan/bridge/router/formatting/capability seams into engine/api/src/host_seams behind host-seams, and layout-free WebDom/WebRunner/WebEngine for web decoupling (LLP 1210.004 D4)."],
   [100, "Resolve mounted arm context for screen-owned timers and commit-time remount numbering in engine/core-plan and engine/core-engine (LLP 1210.000 D2, 1210.002)."],
+  [600, "Add SceneDom implementation, deterministic layout, and timed/held-input runner methods to exact-engine-api host-seams to decouple scene, focus, painted, and difftest off exact-kernel and exact-runner (LLP 1210.000 D1)."],
 ]
 
 [[piece]]

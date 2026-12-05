@@ -1,6 +1,7 @@
 //! The fresh walk: the settled kernel as the scene's tables. It records facts (kind, flags,
 //! frame, child list, and the side rows a node has) and nothing a consumer derives from
 //! them (tier, name, hit region, inertness).
+use crate::dom::{SceneDom, SceneNode};
 use crate::*;
 #[cfg(exact_native)]
 #[path = "native_dialogs.rs"]
@@ -8,7 +9,7 @@ mod native_dialogs;
 #[cfg(exact_native)]
 pub use native_dialogs::read_dialog_popover;
 #[cfg(exact_native)]
-type DialogPopoverReader = fn(&Kernel, &NodeRef<'_>) -> (bool, Option<u32>);
+pub type DialogPopoverReader = fn(&dyn SceneDom, &SceneNode<'_>) -> (bool, Option<u32>);
 #[cfg(exact_native)]
 #[path = "native_effects.rs"]
 mod native_effects;
@@ -21,14 +22,15 @@ pub(crate) mod native_navigation;
 #[cfg(exact_vectors)]
 #[path = "vector.rs"]
 mod vector;
-use exact_kernel::generated::StyleId;
-use exact_kernel::StylePropsTaffyExt;
-use exact_kernel::{ControlKind, Kernel, NodeRef, PropId, StyleMask, TextAlign};
+use exact_scene_schema::controls::ControlKind;
+use exact_scene_schema::dom::{PropList, PropValue};
+use exact_scene_schema::PropId;
+use exact_style_api::{Appearance, Overflow, StyleId, StyleMask, TextAlign};
 use scroll_work::text;
 /// The selected reader of a node's accessibility state and progress (R11).
-pub type Access = fn(&exact_kernel::PropList, Kind) -> Refused<(u32, u32)>;
+pub type Access = fn(&PropList, Kind) -> Refused<(u32, u32)>;
 #[cfg(exact_native)]
-pub type InputFlags<'a> = dyn Fn(&NodeRef<'_>, u32) -> u32 + 'a;
+pub type InputFlags<'a> = dyn Fn(&SceneNode<'_>, u32) -> u32 + 'a;
 #[cfg(debug_assertions)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum InputSeed {
@@ -181,8 +183,8 @@ pub(crate) trait Sink {
     #[cfg(all(test, exact_scene_colours))]
     fn read_colour(
         &mut self,
-        read: impl Fn() -> exact_kernel::ColorValue,
-    ) -> exact_kernel::ColorValue {
+        read: impl Fn() -> exact_style_api::css::ColorValue,
+    ) -> exact_style_api::css::ColorValue {
         read()
     }
 }
@@ -209,8 +211,8 @@ pub(crate) fn row<S: Sink, R: Side>(
 /// Authored presence and nearest alignment, in one walk for all inherited text rows.
 /// Compiler-implied rows (`!written`) and native control/link boundaries stop inheritance
 /// from enclosing containers so platform controls keep their platform defaults.
-fn text_authors(kernel: &Kernel, n: &NodeRef<'_>) -> (StyleMask, TextAlign) {
-    use exact_kernel::{Appearance, NodeType};
+fn text_authors(kernel: &dyn SceneDom, n: &SceneNode<'_>) -> (StyleMask, TextAlign) {
+    use exact_scene_schema::NodeType;
     let control_rows = StyleMask::of(StyleId::TextColor)
         .union(StyleMask::of(StyleId::FontSize))
         .union(StyleMask::of(StyleId::FontWeight))
@@ -247,8 +249,8 @@ fn text_authors(kernel: &Kernel, n: &NodeRef<'_>) -> (StyleMask, TextAlign) {
     (authored, alignment)
 }
 pub(crate) fn record_node<S: Sink>(
-    kernel: &Kernel,
-    n: &NodeRef<'_>,
+    kernel: &dyn SceneDom,
+    n: &SceneNode<'_>,
     facts: &Facts,
     authored_inert: bool,
     sink: &mut S,
@@ -317,7 +319,7 @@ pub(crate) fn record_node<S: Sink>(
     }
     if let Some(default) = props.heading() {
         let level = match props.get(PropId::AccessibilityHeadingLevel) {
-            Some(exact_kernel::PropValue::Int(level)) => *level,
+            Some(PropValue::Int(level)) => *level,
             None => default,
             _ => {
                 return Err("heading aria-level is not an integer; publish an integer level".into());
@@ -393,7 +395,7 @@ pub(crate) fn record_node<S: Sink>(
         row(sink, Text::new(node), || text)?;
     }
     if flags & (flag::PRESSABLE | flag::EDITABLE) != 0 {
-        let [top, right, bottom, left] = n.style.hit_slop(kernel.arena().env());
+        let [top, right, bottom, left] = n.style.hit_slop(&kernel.env());
         if [top, right, bottom, left] != [0.; 4] {
             row(sink, Slop::new(node, top, right, bottom, left), String::new)?;
         }
@@ -403,9 +405,13 @@ pub(crate) fn record_node<S: Sink>(
     }
     if flags & flag::SCROLLS != 0 && !n.children().is_empty() {
         let env = kernel.env_of(node);
-        let overflow = n.style.to_taffy(n.node_type, &env).overflow;
-        // The kernel's solver default is visible; Clip also clips without scrolling.
-        let clips = [overflow.x, overflow.y].map(|v| v != Default::default());
+        let y = if !n.style.mask.has(StyleId::OverflowY) && n.node_type.scrolls_by_default() {
+            Overflow::Auto
+        } else {
+            n.style.overflow_y
+        };
+        let x = n.style.overflow_x;
+        let clips = [x.computed(y), y.computed(x)].map(|v| v != Overflow::Visible);
         if clips[0] != clips[1] {
             return Err(format!(
                 "node {node} has one-axis overflow clipping; add an axis-aware clip record before publishing it"
@@ -427,8 +433,8 @@ pub(crate) fn record_node<S: Sink>(
     Ok(Node::new(node, n.key.generation, kind as u32, flags, x, y, f.width, f.height))
 }
 pub(crate) fn record<S: Sink>(
-    kernel: &Kernel,
-    n: &NodeRef<'_>,
+    kernel: &dyn SceneDom,
+    n: &SceneNode<'_>,
     facts: &Facts,
     authored_inert: bool,
     sink: &mut S,
@@ -439,8 +445,8 @@ pub(crate) fn record<S: Sink>(
     Ok(Item { node: record, children })
 }
 
-/// The settled kernel's tables, in preorder.
-pub fn walk(kernel: &Kernel, facts: &Facts) -> Refused<Tables> {
+/// The settled DOM's tables, in preorder.
+pub fn walk(kernel: &dyn SceneDom, facts: &Facts) -> Refused<Tables> {
     let header = Header { whole: 1, ..Header::default() };
     let mut pack = Pack::<{ !0 }>(Revision { header, ..Revision::default() });
     walk_into(kernel, facts, &mut pack)?;
@@ -449,7 +455,7 @@ pub fn walk(kernel: &Kernel, facts: &Facts) -> Refused<Tables> {
 
 /// The walk into a sink. Entries are the router's visits, each bound to the node that
 /// realises it by carrying its navigation key below an outlet (a node naming a Back).
-pub(crate) fn walk_into<S: Sink>(kernel: &Kernel, facts: &Facts, sink: &mut S) -> Refusal {
+pub(crate) fn walk_into<S: Sink>(kernel: &dyn SceneDom, facts: &Facts, sink: &mut S) -> Refusal {
     crate::paint::order(kernel, sink)?;
     let roots = kernel.roots();
     let entries = takes::<S, Entry>();
@@ -482,7 +488,7 @@ pub(crate) fn walk_into<S: Sink>(kernel: &Kernel, facts: &Facts, sink: &mut S) -
     )
 }
 #[cfg(exact_typography)]
-pub(crate) fn text_decoration(kernel: &Kernel, node: u32) -> u32 {
+pub(crate) fn text_decoration(kernel: &dyn SceneDom, node: u32) -> u32 {
     // Decoration propagates through ancestors even when the child specifies none.
     let mut at = Some(node);
     let mut lines = 0;
@@ -500,8 +506,8 @@ pub(crate) use record as record_selected;
 
 #[cfg(exact_scene_admission)]
 pub(crate) fn record_selected<S: Sink>(
-    kernel: &Kernel,
-    n: &NodeRef<'_>,
+    kernel: &dyn SceneDom,
+    n: &SceneNode<'_>,
     facts: &Facts,
     authored_inert: bool,
     sink: &mut S,
@@ -543,7 +549,7 @@ impl Facts<'_> {
 }
 
 impl Facts<'_> {
-    pub(crate) fn read_authored_inert(&self, kernel: &Kernel) -> bool {
+    pub(crate) fn read_authored_inert(&self, kernel: &dyn SceneDom) -> bool {
         self.authored_inert.unwrap_or_else(|| kernel.has_prop(PropId::Inert))
     }
 

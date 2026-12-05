@@ -1,7 +1,5 @@
-use exact_engine_host::Host;
-use exact_kernel::Kernel;
-use exact_runner::Runner;
-use exact_scene::Facts;
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebRunner as Runner};
+use exact_scene::{Facts, Producer};
 use exact_scene_focus::{find, Applied, Publication, Query, Target};
 
 #[test]
@@ -17,7 +15,7 @@ fn awaited_host_publishes_authored_focus_order() {
     let kernel = runner.kernel();
     let second = kernel.node_by_key(kernel.find_first_by_test_id("second").unwrap()).unwrap();
     let second = u64::from(second.id) | (u64::from(second.key.generation) << 32);
-    let scene = Host::new(7).unwrap().next(kernel, &Facts::default()).unwrap().unwrap();
+    let scene = Producer::new(7, 1).unwrap().publish(kernel, &Facts::default()).unwrap().unwrap();
     let mut applied = Applied::default();
     applied.apply(&Publication { scene, focus: vec![], focus_extent: 0 }).unwrap();
     // The hourly tier counts this row as awaited only when a whole output line is the diagnostic,

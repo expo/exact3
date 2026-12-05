@@ -9,7 +9,8 @@
 //! both. A whole revision carries none. Folding indexes the pairs by their created key, and
 //! the change's removals are indexed once, so publishing N pairs is linear in N.
 use super::*;
-use exact_kernel::NodeKey;
+use crate::dom::SceneDom;
+use exact_scene_schema::dom::NodeKey;
 use std::collections::{HashMap, HashSet};
 
 type Pair = (NodeKey, NodeKey);
@@ -23,7 +24,7 @@ impl Receipts {
     #[inline]
     pub(crate) fn publish_paired(
         &mut self,
-        kernel: &Kernel,
+        kernel: &dyn SceneDom,
         facts: &Facts,
         composing: &BTreeMap<u32, (u32, u32, String)>,
     ) -> Refused<Option<Revision>> {
@@ -61,11 +62,11 @@ impl Receipts {
     /// and whose `to` it does not hold at its generation, and whose held subtree holds no
     /// field: each as the removal key the change must carry, the held node, the node and
     /// generation the change must create, and the held subtree's shape.
-    fn held_pairs(&self, kernel: &Kernel) -> Vec<(u64, u32, (u32, u32), Vec<(u32, usize)>)> {
+    fn held_pairs(&self, kernel: &dyn SceneDom) -> Vec<(u64, u32, (u32, u32), Vec<(u32, usize)>)> {
         let Some(since) = self.stamp.map(|s| s.1) else {
             return Vec::new();
         };
-        let mut recorded = kernel.replaced_since(since).peekable();
+        let mut recorded = kernel.replaced_since(since).into_iter().peekable();
         if recorded.peek().is_none() {
             return Vec::new();
         }
@@ -79,7 +80,7 @@ impl Receipts {
             while recorded.next_if(|(e, _)| *e < r.epoch).is_some() {}
             if let Some((_, made)) = recorded.next_if(|(e, _)| *e == r.epoch) {
                 self.probed(2 * made.len());
-                for &(from, to) in made {
+                for (from, to) in made {
                     let at = by_to.remove(&from).unwrap_or_else(|| {
                         pairs.push(((from, to), true));
                         pairs.len() - 1

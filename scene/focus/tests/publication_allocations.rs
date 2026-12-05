@@ -2,11 +2,15 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
+#[allow(dead_code)]
+#[path = "support/dom_focus.rs"]
+mod dom_focus;
 #[path = "publication/fixture.rs"]
 mod fixture;
 #[allow(dead_code)]
 #[path = "publication/shipped.rs"]
 mod shipped;
+use dom_focus::DomFocusExt;
 use fixture::{boot, id};
 use shipped::Shipped;
 

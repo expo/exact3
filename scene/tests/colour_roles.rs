@@ -1,7 +1,11 @@
-use exact_kernel::{generated::COLOR_ROLES, Kernel, Offer, Op, StyleId, StyleProps, StyleValue};
+use exact_engine_api::host_seams::web_runtime::{
+    DomOp as Op, WebDom as Kernel, WebRunner as Runner,
+};
 use exact_plan::Plan;
-use exact_runner::Runner;
 use exact_scene_images::*;
+use exact_scene_schema::dom::Offer;
+use exact_style_api::css::{StyleProps, StyleValue};
+use exact_style_api::{StyleId, COLOR_ROLES};
 
 fn settled(plan: Plan) -> Runner<()> {
     let mut runner =
@@ -119,7 +123,7 @@ fn role_changes_removal_refusal_and_abort_keep_a_coherent_scene() {
         ("AccentColor", Some(ColourRole::AccentColor)),
         ("blue", None),
     ] {
-        kernel.apply(0, 0, &[paint(node, value)]).unwrap();
+        kernel.commit(&[paint(node, value)]).unwrap();
         let revision = producer.publish(kernel, &facts).unwrap().unwrap();
         if expected == Some(ColourRole::AccentColor) {
             assert_eq!(revision.header.tables, 1 << Table::ColourRoles as u32);
@@ -133,9 +137,9 @@ fn role_changes_removal_refusal_and_abort_keep_a_coherent_scene() {
     let was = shown.tables();
     let header = producer.snapshot().header;
     let aborted = [paint(node, "-exact-fill"), Op::SetChildren { id: node, children: vec![node] }];
-    assert!(kernel.apply(0, 0, &aborted).is_err());
+    assert!(kernel.commit(&aborted).is_err());
     assert!(producer.publish(kernel, &facts).unwrap().is_none());
-    kernel.apply(0, 0, &[paint(node, "color(display-p3 1 0 0)")]).unwrap();
+    kernel.commit(&[paint(node, "color(display-p3 1 0 0)")]).unwrap();
     let refusal = producer.publish(kernel, &facts).unwrap_err();
     assert!(
         refusal.contains(&format!("node {node} has an unsupported colour for background-color")),
@@ -143,7 +147,7 @@ fn role_changes_removal_refusal_and_abort_keep_a_coherent_scene() {
     );
     assert_eq!(producer.snapshot().tables(), was);
     assert_eq!(producer.snapshot().header, header);
-    kernel.apply(0, 0, &[paint(node, "-exact-fill")]).unwrap();
+    kernel.commit(&[paint(node, "-exact-fill")]).unwrap();
     let recovered = producer.publish(kernel, &facts).unwrap().unwrap();
     assert_eq!(recovered.header.revision, header.revision + 1);
     shown.apply(&recovered).unwrap();

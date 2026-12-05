@@ -7,9 +7,9 @@ publish = false
 build = "../build.rs"
 
 [dependencies]
-exact-kernel = { path = "../../kernel" }
 exact-scene = { path = ".." }
-exact-style-api = { path = "../../engine/style/api" }
+exact-scene-schema = { path = "../schema", features = ["dom"] }
+exact-style-api = { path = "../../engine/style/api", features = ["css"] }
 serde = { version = "1", features = ["derive"] }
 
 [build-dependencies]
@@ -17,6 +17,5 @@ serde_json = "1"
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
-exact-runner = { path = "../../runner" }
-exact-engine-host = { path = "../../engine/host" }
+exact-engine-api = { path = "../../engine/api", features = ["host-seams"] }
 serde_json = "1"

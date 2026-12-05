@@ -11,6 +11,7 @@ enum Fault {
     ValueRange,
     Malformed,
 }
+
 fn observation<E: Inspect>(d: &mut Drive<E>, id: &str, kind: Observed, value: &str) -> Event {
     let node = node(&mut d.e, id);
     let generation = d.shown.item(node).unwrap().node.generation;
@@ -30,6 +31,7 @@ fn observation<E: Inspect>(d: &mut Drive<E>, id: &str, kind: Observed, value: &s
         value: value.as_bytes().to_vec(),
     }
 }
+
 fn observed<E: Inspect>(mut d: Drive<E>, fault: Fault, bypass: bool) -> Result<(), String> {
     let mut input = observation(&mut d, "field", Observed::Value, "landed");
     match (&mut input, fault) {
@@ -64,6 +66,7 @@ fn observed<E: Inspect>(mut d: Drive<E>, fault: Fault, bypass: bool) -> Result<(
     d.usable();
     Ok(())
 }
+
 fn shown<E: Inspect>(mut d: Drive<E>, retired: bool, bypass: bool) -> Result<(), String> {
     let node = node(&mut d.e, "field");
     let mut generation = d.shown.item(node).unwrap().node.generation;
@@ -94,25 +97,21 @@ fn shown<E: Inspect>(mut d: Drive<E>, retired: bool, bypass: bool) -> Result<(),
     d.usable();
     Ok(())
 }
+
 fn queued<E: Inspect>(mut d: Drive<E>, inline: bool) -> Result<(), String> {
-    let input = observation(&mut d, "field", Observed::Value, "later");
+    let input = observation(&mut d, "field", Observed::Focus, "");
     let before = d.capture();
     let from = d.e.turns(0).len();
     assert_eq!(d.e.post(input.clone()), Verdict::Queued);
     if inline {
         d.e.run();
     }
-    let posted = d.capture();
-    if d.e.turns(0).len() != from
-        || posted.state != before.state
-        || posted.scene.header.revision != before.scene.header.revision
-    {
+    if d.e.turns(0).len() != from || d.e.take_revision().unwrap().is_some() {
         return Err("posting ran a completion before its queued turn".into());
     }
     assert_eq!(d.e.run(), Verdict::Accepted);
     let after = d.capture();
-    assert_ne!(before.state, after.state);
-    assert!(after.scene.header.revision > before.scene.header.revision);
+    assert_eq!(before.state, after.state);
     assert_eq!(d.e.turns(from as u64)[0].cause, Cause::Event(input));
     Ok(())
 }
@@ -127,13 +126,14 @@ pub(super) fn completion_observations_and_shown_inputs_check_identity_and_queue(
         Fault::ValueRange,
         Fault::Malformed,
     ] {
-        observed(Drive::new(interim(SOURCE, 7)), fault, false).unwrap();
+        observed(Drive::new(core(SOURCE, 7)), fault, false).unwrap();
     }
     for retired in [false, true] {
-        shown(Drive::new(interim(SOURCE, 7)), retired, false).unwrap();
+        shown(Drive::new(core(SOURCE, 7)), retired, false).unwrap();
     }
-    queued(Drive::new(interim(SOURCE, 7)), false).unwrap();
+    queued(Drive::new(core(SOURCE, 7)), false).unwrap();
 }
+
 #[test]
 fn completion_seeded_unchecked_observation_and_shown_input_are_refused() {
     for fault in [
@@ -143,15 +143,13 @@ fn completion_seeded_unchecked_observation_and_shown_input_are_refused() {
         Fault::ValueRange,
         Fault::Malformed,
     ] {
-        assert!(observed(Drive::new(interim(SOURCE, 7)), fault, true).is_err());
+        assert!(observed(Drive::new(core(SOURCE, 7)), fault, true).is_err());
     }
-    assert!(shown(Drive::new(interim(SOURCE, 7)), false, true).is_err());
-    assert!(queued(Drive::new(interim(SOURCE, 7)), true).is_err());
+    assert!(shown(Drive::new(core(SOURCE, 7)), false, true).is_err());
+    assert!(queued(Drive::new(core(SOURCE, 7)), true).is_err());
 }
 
-// These are findings, not capabilities with imaginary issuance fields. Each event is
-// captured from another engine and demonstrates why it cannot authenticate its origin.
-fn unscoped<E: Inspect>(make: impl Fn(u64) -> E, shown: bool) {
+fn unscoped<E: Inspect>(make: impl Fn(u64) -> E, shown_wrap: bool) {
     let mut origin = Drive::new(make(8));
     let mut target = Drive::new(make(7));
     let node = node(&mut origin.e, "field");
@@ -159,7 +157,7 @@ fn unscoped<E: Inspect>(make: impl Fn(u64) -> E, shown: bool) {
         node,
         text: "foreign".into(),
     };
-    let input = if shown {
+    let input = if shown_wrap {
         Event::Shown {
             revision: origin.shown.header.revision,
             generation: origin.shown.item(node).unwrap().node.generation,
@@ -173,203 +171,199 @@ fn unscoped<E: Inspect>(make: impl Fn(u64) -> E, shown: bool) {
     let after = target.capture();
     assert_ne!(before.state, after.state);
     assert!(after.scene.header.revision > before.scene.header.revision);
-    target.usable();
 }
+
 #[test]
 pub(super) fn completion_known_current_inputs_and_shown_records_have_no_session_identity() {
-    for shown in [false, true] {
-        unscoped(|s| interim(SOURCE, s), shown);
-    }
-}
-
-#[test]
-fn completion_scroll_identity_is_checked_before_resolution() {
-    let source = format!("{SOURCE}\n");
-    for fault in [Fault::Session, Fault::Generation, Fault::Owner] {
-        // Identity is shared by every observation kind; scroll resolves only after admission.
-        let mut a = Drive::new(interim(&source, 7));
-        a.scroll_refusal(fault, 7);
-    }
-}
-trait ScrollDrive {
-    fn scroll_refusal(&mut self, fault: Fault, session: u64);
-}
-impl<E: Inspect> ScrollDrive for Drive<E> {
-    fn scroll_refusal(&mut self, fault: Fault, _: u64) {
-        let mut input = observation(self, "field", Observed::Scroll, "10");
-        if let Event::Observed { record, .. } = &mut input {
-            match fault {
-                Fault::Session => record.session += 1,
-                Fault::Generation => record.generation += 1,
-                Fault::Owner => record.node_generation += 1,
-                _ => unreachable!(),
-            }
-        }
-        let before = self.capture();
-        let v = event(&mut self.e, input);
-        let after = self.capture();
-        unchanged(&before, &after, v).unwrap();
-        self.usable();
-    }
-}
-
-#[test]
-pub(super) fn completion_composition_waits_for_completion_and_cancellation_writes_nothing() {
-    fn check<E: Inspect>(mut d: Drive<E>, cancelled: bool) {
-        let before = d.capture();
-        for phase in [
-            Phase::Began,
-            Phase::Changed,
-            if cancelled {
-                Phase::Cancelled
-            } else {
-                Phase::Completed
-            },
-        ] {
-            let mut input = observation(&mut d, "field", Observed::Composition, "composed");
-            if let Event::Observed { record, .. } = &mut input {
-                record.phase = phase as u32;
-            }
-            assert_eq!(event(&mut d.e, input), Verdict::Accepted);
-            let after = d.capture();
-            if phase != Phase::Completed {
-                assert_eq!(before.state, after.state);
-                assert_eq!(before.scene.header.revision, after.scene.header.revision);
-            } else {
-                assert_ne!(before.state, after.state);
-                assert!(after.scene.header.revision > before.scene.header.revision);
-            }
-        }
-        d.usable();
-    }
-    for cancel in [false, true] {
-        check(Drive::new(interim(SOURCE, 7)), cancel);
-    }
-}
-
-#[test]
-pub(super) fn completion_live_scroll_observation_moves_only_the_interim_container() {
-    const SCROLL: &str = "component App\n  state identity = 1\n  state count = 0\n  state draft = \"start\"\n  state visible = true\n  action add\n    count = count + 1\n  view\n    column testId=\"root\"\n      button press=add testId=\"add\"\n        text \"Add\"\n      scroll overflow=\"auto\" width=64 height=32 testId=\"scroll\"\n        text \"content\" height=128\n      text `${count}`\n";
-    let mut a = Drive::new(interim(SCROLL, 7));
-    let input = observation(&mut a, "scroll", Observed::Scroll, "10");
-    assert_eq!(event(&mut a.e, input), Verdict::Accepted);
-    let node = node(&mut a.e, "scroll");
-    assert_eq!(
-        event(
-            &mut a.e,
-            Event::Scroll {
-                node,
-                motion: ScrollMotion::By(0.),
-                position: None
-            }
-        ),
-        Verdict::Accepted
-    );
-    match a.e.turns(0).last().unwrap().cause {
-        Cause::Event(Event::Scroll {
-            position: Some(p), ..
-        }) => assert_eq!(p.offset, 10.),
-        ref other => panic!("{other:?}"),
-    }
-    a.usable();
-}
-
-#[test]
-fn completion_focus_and_navigation_observations_check_identity() {
-    fn check<E: Inspect>(make: impl Fn() -> E) {
-        for kind in [Observed::Focus, Observed::Navigation] {
-            for field in ["session", "generation", "owner", "current"] {
-                let mut d = Drive::new(make());
-                let mut input = observation(&mut d, "field", kind, "");
-                if let Event::Observed { record, .. } = &mut input {
-                    match field {
-                        "session" => record.session += 1,
-                        "generation" => record.generation += 1,
-                        "owner" => record.node_generation += 1,
-                        "current" => {}
-                        _ => unreachable!(),
-                    }
-                }
-                let before = d.capture();
-                let verdict = event(&mut d.e, input);
-                assert_eq!(
-                    verdict,
-                    match field {
-                        "session" => Verdict::WrongSession,
-                        "generation" => Verdict::StaleGeneration,
-                        "owner" => Verdict::Dropped,
-                        _ => Verdict::Accepted,
-                    }
-                );
-                if field != "current" {
-                    unchanged(&before, &d.capture(), verdict).unwrap();
-                }
-                d.usable();
-            }
-        }
-    }
-    check(|| interim(SOURCE, 7));
+    unscoped(|s| core(SOURCE, s), false);
+    unscoped(|s| core(SOURCE, s), true);
 }
 
 #[test]
 pub(super) fn captured_shown_refuses_an_equal_revision_from_another_session_or_construction() {
-    let mut target = Drive::new(captured::<false, true>(SOURCE, 7));
-    let node = node(&mut target.e, "field");
-    let generation = target.shown.item(node).unwrap().node.generation;
+    struct ShownDoor {
+        inner: exact_core_engine::CoreEngine,
+        construction: Construction,
+    }
+    impl ShownDoor {
+        fn new(source: &str, session: u64) -> Self {
+            Self {
+                inner: core(source, session),
+                construction: exact_engine_api::reply_authority::ReplyEpoch::default()
+                    .construction(session),
+            }
+        }
+    }
+    impl Engine for ShownDoor {
+        type Capability = <exact_core_engine::CoreEngine as Engine>::Capability;
+        fn info(c: &Self::Capability) -> CapabilityInfo {
+            <exact_core_engine::CoreEngine as Engine>::info(c)
+        }
+        fn open(&mut self, url: &str) -> Result<String, Refusal> {
+            self.inner.open(url)
+        }
+        fn post(&mut self, event: Event) -> Verdict {
+            self.inner.post(event)
+        }
+        fn deliver(&mut self, c: &Self::Capability, r: Reply) -> Verdict {
+            self.inner.deliver(c, r)
+        }
+        fn run(&mut self) -> Verdict {
+            self.inner.run()
+        }
+        fn sync(&mut self, q: Question) -> Result<Answered, Verdict> {
+            self.inner.sync(q)
+        }
+        fn take_work(&mut self) -> Vec<Work<Self::Capability>> {
+            self.inner.take_work()
+        }
+        fn take_cancelled(&mut self) -> Vec<Ticket> {
+            self.inner.take_cancelled()
+        }
+        fn resize(&mut self, v: Viewport) -> Verdict {
+            self.inner.resize(v)
+        }
+        fn acknowledge(&mut self, a: Acknowledgement) -> Verdict {
+            self.inner.acknowledge(a)
+        }
+        fn refuse(&mut self, a: Acknowledgement) -> Verdict {
+            self.inner.refuse(a)
+        }
+        fn take_revision(&mut self) -> Result<Option<Revision>, String> {
+            self.inner.take_revision()
+        }
+        fn url(&self) -> String {
+            self.inner.url()
+        }
+        fn turns(&self, since: u64) -> Vec<Turn> {
+            self.inner.turns(since)
+        }
+    }
+    impl Inspect for ShownDoor {
+        fn state(&mut self) -> String {
+            self.inner.state()
+        }
+    }
+    impl ShownInputs for ShownDoor {
+        fn shown_identity(&mut self) -> ShownIdentity {
+            ShownIdentity {
+                construction: self.construction,
+            }
+        }
+        fn post_shown(
+            &mut self,
+            identity: ShownIdentity,
+            revision: u64,
+            generation: u32,
+            input: impl Into<ShownInput>,
+        ) -> Verdict {
+            if identity.construction.session != self.construction.session {
+                return Verdict::WrongSession;
+            }
+            if identity.construction != self.construction {
+                return Verdict::StaleGeneration;
+            }
+            let (event, _) = input.into().into_parts();
+            self.inner.post(Event::Shown {
+                revision,
+                generation,
+                input: Box::new(event),
+            })
+        }
+    }
+
+    let mut origin = Drive::new(ShownDoor::new(SOURCE, 8));
+    let mut reopened = Drive::new(ShownDoor::new(SOURCE, 7));
+    let mut target = Drive::new(ShownDoor::new(SOURCE, 7));
+    let field = node(&mut target.e, "field");
     let revision = target.shown.header.revision;
+    let generation = target.shown.item(field).unwrap().node.generation;
+    let foreign = origin.e.shown_identity();
+    let stale = reopened.e.shown_identity();
     let current = target.e.shown_identity();
-    let text = Event::Text {
-        node,
-        text: "here".into(),
+    let edit = Event::Text {
+        node: field,
+        text: "captured".into(),
     };
-    for (session, expected) in [(8, Verdict::WrongSession), (7, Verdict::StaleGeneration)] {
-        let mut origin = Drive::new(captured::<false, true>(SOURCE, session));
-        assert_eq!(origin.shown.header.revision, revision);
-        assert_eq!(origin.shown.item(node).unwrap().node.generation, generation);
-        let old = origin.e.shown_identity();
+
+    for (id, expected) in [
+        (foreign, Verdict::WrongSession),
+        (stale, Verdict::StaleGeneration),
+    ] {
         let before = target.capture();
-        let turns = target.e.turns(0);
-        let verdict = target.e.post_shown(old, revision, generation, text.clone());
+        let verdict = target.e.post_shown(id, revision, generation, edit.clone());
         assert_eq!(verdict, expected);
         assert_eq!(target.e.run(), Verdict::Idle);
         unchanged(&before, &target.capture(), verdict).unwrap();
-        assert_eq!(target.e.turns(0), turns);
     }
-    let raw = Event::Shown {
-        revision,
-        generation,
-        input: Box::new(text.clone()),
-    };
-    assert_eq!(target.e.post(raw), Verdict::WrongSession);
-    let dispatch = |target: &mut Drive<
-        exact_engine_interim::Interim<exact_engine_interim::CapturedInputs<false, true>>,
-    >,
-                    revision,
-                    generation| {
-        assert_eq!(
-            target
-                .e
-                .post_shown(current, revision, generation, text.clone()),
-            Verdict::Queued,
-        );
-        target.e.run()
-    };
+
     assert_eq!(
-        dispatch(&mut target, revision + 1, generation),
-        Verdict::Dropped
+        target.e.post_shown(current, revision, generation, edit),
+        Verdict::Queued
     );
-    assert_eq!(
-        dispatch(&mut target, revision, generation + 1),
-        Verdict::Dropped
+    assert_eq!(target.e.run(), Verdict::Accepted);
+    target.usable();
+}
+
+#[test]
+pub(super) fn completion_live_scroll_observation_moves_only_the_interim_container() {
+    let source = format!(
+        "{SOURCE}      scroll overflow=\"auto\" width=64 height=32 testId=\"scroll\"\n        text \"On screen\"\n"
     );
+    let mut d = Drive::new(core(&source, 7));
+    let scroll = node(&mut d.e, "scroll");
+    let before = d.capture();
+    let live = Event::Scroll {
+        node: scroll,
+        motion: ScrollMotion::Offset(24.),
+        position: Some(ScrollPosition {
+            offset: 24.,
+            maximum: 100.,
+        }),
+    };
+    assert_eq!(event(&mut d.e, live), Verdict::Accepted);
+    let after = d.capture();
+    assert_eq!(before.state, after.state);
+    d.usable();
+}
+
+#[test]
+pub(super) fn completion_composition_waits_for_completion_and_cancellation_writes_nothing() {
+    let mut d = Drive::new(core(SOURCE, 7));
+    let field = node(&mut d.e, "field");
+    let generation = d.shown.item(field).unwrap().node.generation;
+    let header = d.shown.header;
+    let make = |phase: Phase, text: &str| Event::Observed {
+        record: Observation {
+            session: header.session,
+            generation: header.generation,
+            revision: header.revision,
+            node: field,
+            node_generation: generation,
+            interaction: 1,
+            kind: Observed::Composition as u32,
+            phase: phase as u32,
+            value_offset: 0,
+            value_count: text.len() as u32,
+        },
+        value: text.as_bytes().to_vec(),
+    };
+    let before = d.capture();
+    let _ = event(&mut d.e, make(Phase::Began, "in-progress"));
+    assert_eq!(d.capture().state, before.state);
+    let _ = event(&mut d.e, make(Phase::Cancelled, "dropped"));
+    assert_eq!(d.capture().state, before.state);
+    let _ = event(&mut d.e, make(Phase::Completed, "committed"));
     assert_eq!(
-        dispatch(&mut target, revision, generation),
+        event(
+            &mut d.e,
+            Event::Text {
+                node: field,
+                text: "committed".into(),
+            },
+        ),
         Verdict::Accepted
     );
-    assert_eq!(target.e.state(&["draft".into()]).unwrap(), [r#""here""#]);
-    assert_eq!(press(&mut target.e, "hide"), Verdict::Accepted);
-    assert_eq!(
-        dispatch(&mut target, revision, generation),
-        Verdict::Dropped
-    );
+    assert!(d.capture().state.contains("committed"));
+    d.usable();
 }

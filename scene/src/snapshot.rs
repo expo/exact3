@@ -2,7 +2,7 @@
 //! revision whole or not at all; `read.rs` answers from what it applied.
 use crate::sides::{decode, Pass};
 use crate::*;
-use exact_kernel::id::IdMap;
+use exact_scene_schema::dom::IdMap;
 
 /// Test-only mutation seeds for W1 (refusal isolation) and W10 (excess work).
 #[cfg(test)]
@@ -773,12 +773,15 @@ mod snapshot_reference;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_kernel::{Kernel, NodeType, Offer, Op, PropId};
+    use crate::test_dom::TestDom as WebDom;
+    use exact_engine_api::host_seams::web_runtime::DomOp as Op;
+    use exact_scene_schema::dom::Offer;
+    use exact_scene_schema::{NodeType, PropId};
 
     #[test]
     fn an_effect_only_apply_copies_no_retained_rows() {
         for rows in [8, 64] {
-            let mut kernel = Kernel::with_monospace();
+            let mut kernel = WebDom::with_monospace();
             let children: Vec<_> = (2..=rows + 1).collect();
             let mut ops = vec![Op::CreateView { id: 1, node_type: NodeType::View }];
             for &id in &children {
@@ -788,7 +791,7 @@ mod tests {
                 ]);
             }
             ops.extend([Op::SetChildren { id: 1, children }, Op::AttachRoot { id: 1 }]);
-            kernel.apply(0, 0, &ops).unwrap();
+            kernel.commit(&ops).unwrap();
             kernel.compute_layout(1, Offer::definite(300., 500.)).unwrap();
             let mut producer = Producer::new(1, 1).unwrap();
             let initial = producer.publish(&kernel, &Facts::default()).unwrap().unwrap();

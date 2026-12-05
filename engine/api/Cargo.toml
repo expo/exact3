@@ -47,16 +47,12 @@ sha2 = { version = "0.10", optional = true }
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_canvas_draw)', 'cfg(exact_canvas_field_events)', 'cfg(exact_native)'] }
 
 [dev-dependencies]
-exact-session = { path = "../../session" }
 tempfile = "3"
 toml = "0.8"
 serde_json = "1"
-exact-engine-interim = { path = "../interim" }
-exact-engine-calls = { path = "../calls" }
-exact-engine-images = { path = "../images" }
+exact-core-engine = { path = "../core-engine" }
 exact-image-api = { path = "images" }
 exact-scene-images = { path = "../../scene/images" }
-exact-runner = { path = "../../runner" }
+exact-style-api = { path = "../style/api", features = ["css"] }
 exact-plan = { path = "../../plan" }
-exact-kernel = { path = "../../kernel" }
 contract = { path = "../../contract/cli" }

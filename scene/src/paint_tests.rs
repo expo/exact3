@@ -1,5 +1,10 @@
 use super::*;
-use exact_kernel::{NodeType, Offer, Op, StyleId, StyleValue};
+use crate::test_dom::TestDom as WebDom;
+use exact_engine_api::host_seams::web_runtime::DomOp as Op;
+use exact_scene_schema::dom::Offer;
+use exact_scene_schema::NodeType;
+use exact_style_api::css::StyleValue;
+use exact_style_api::StyleId;
 use std::time::Instant;
 
 struct Count<const REPEAT: bool> {
@@ -32,7 +37,7 @@ impl<const REPEAT: bool> Sink for Count<REPEAT> {
 }
 
 fn check<const REPEAT: bool>(rows: u32, value: &str) -> Refusal {
-    let mut kernel = Kernel::with_monospace();
+    let mut kernel = WebDom::with_monospace();
     let mut patch = StyleProps::default();
     patch.set_dynamic(StyleId::BackgroundColor, &StyleValue::Text(value.into())).unwrap();
     let mut ops = vec![Op::CreateView { id: 1, node_type: NodeType::View }];
@@ -42,7 +47,7 @@ fn check<const REPEAT: bool>(rows: u32, value: &str) -> Refusal {
     }
     ops.push(Op::SetChildren { id: 1, children: (2..=rows + 1).collect() });
     ops.push(Op::AttachRoot { id: 1 });
-    kernel.apply(0, 0, &ops).unwrap();
+    kernel.commit(&ops).unwrap();
     kernel.compute_layout(1, Offer::definite(390., 844.)).unwrap();
     let mut sink = Count::<REPEAT> { pack: Pack(Revision::default()), reads: 0 };
     let start = Instant::now();

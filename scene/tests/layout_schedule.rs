@@ -1,9 +1,11 @@
 //! A scheduled pass has the same publication bytes as an unconditional pass.
 #[allow(dead_code)]
-#[path = "../../engine/host/tests/support/receipt_reference.rs"]
+#[path = "support/receipt_reference.rs"]
 mod reference;
-use exact_kernel::{Kernel, NodeType, Offer, Op, PropId};
+use exact_engine_api::host_seams::web_runtime::{DomOp as Op, WebDom as Kernel};
 use exact_scene::{Acknowledgement, Facts, Producer};
+use exact_scene_schema::dom::Offer;
+use exact_scene_schema::{NodeType, PropId};
 
 fn compare(skip_needed: bool) {
     let mut actual = Kernel::with_monospace();
@@ -32,8 +34,8 @@ fn compare(skip_needed: bool) {
     .into_iter()
     .enumerate()
     {
-        actual.apply(0, turn as u64, &ops).unwrap();
-        oracle.apply(0, turn as u64, &ops).unwrap();
+        actual.commit(&ops).unwrap();
+        oracle.commit(&ops).unwrap();
         let before = actual.retained_fingerprint();
         let needed = actual.needs_layout(1, offer).unwrap();
         assert_eq!(actual.retained_fingerprint(), before, "the question is read-only");

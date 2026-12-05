@@ -1,11 +1,13 @@
 //! Input traits are resolved once; the host only assigns their typed UIKit projections.
+use crate::dom::{SceneDom, SceneNode};
 use crate::walk::{row, Sink};
 use crate::*;
-use exact_kernel::{generated::StyleId, Kernel, NodeRef, PropId};
-pub(crate) fn record<S: Sink>(kernel: &Kernel, n: &NodeRef<'_>, sink: &mut S) -> Refusal {
-    if kind_of(n.node_type, exact_kernel::ControlKind::of(n.node_type, &n.props))
-        != Some(Kind::Field)
-    {
+use exact_scene_schema::controls::ControlKind;
+use exact_scene_schema::PropId;
+use exact_style_api::css::{ColorValue, RowValue};
+use exact_style_api::StyleId;
+pub(crate) fn record<S: Sink>(kernel: &dyn SceneDom, n: &SceneNode<'_>, sink: &mut S) -> Refusal {
+    if kind_of(n.node_type, ControlKind::of(n.node_type, &n.props)) != Some(Kind::Field) {
         return Ok(());
     }
     let p = &n.props;
@@ -57,7 +59,7 @@ pub(crate) fn record<S: Sink>(kernel: &Kernel, n: &NodeRef<'_>, sink: &mut S) ->
     };
     let coloured = n.style.mask.has(StyleId::PlaceholderColor);
     let (light, dark) = if coloured {
-        match n.computed(StyleId::PlaceholderColor) { exact_kernel::RowValue::ColorValue(value) => match value { exact_kernel::ColorValue::Fixed(c) => (c.0,c.0), exact_kernel::ColorValue::LightDark(l,d) => (l.0,d.0), _ => return Err("placeholder colour needs fixed or light-dark colours; use the sRGB colour space".into()) }, _ => unreachable!("placeholder colour has a colour codec") }
+        match n.computed(StyleId::PlaceholderColor) { RowValue::ColorValue(value) => match value { ColorValue::Fixed(c) => (c.0,c.0), ColorValue::LightDark(l,d) => (l.0,d.0), _ => return Err("placeholder colour needs fixed or light-dark colours; use the sRGB colour space".into()) }, _ => unreachable!("placeholder colour has a colour codec") }
     } else {
         (0, 0)
     };

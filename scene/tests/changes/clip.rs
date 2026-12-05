@@ -297,8 +297,8 @@ fn seeded_clip_readers_are_refused() {
 
 #[test]
 fn visible_scroll_without_clip_rect_hits_overflowing_child() {
-    use exact_kernel::{Kernel, Offer};
-    use exact_runner::Runner;
+    use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebRunner as Runner};
+    use exact_scene_schema::dom::Offer;
 
     for (overflow, expected_hit) in [("visible", true), ("scroll", false)] {
         let source = format!(

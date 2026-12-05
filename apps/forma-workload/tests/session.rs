@@ -1,6 +1,6 @@
 mod support;
-use exact_kernel::PropId;
-use exact_runner::Event;
+use exact_engine_api::host_seams::web_runtime::WebEvent as Event;
+use exact_scene_schema::PropId;
 use support::*;
 
 #[test]

@@ -1,10 +1,25 @@
-use exact_kernel::{Kernel, Op, PropId};
+use exact_engine_api::host_seams::web_runtime::{
+    DomOp as Op, WebDom as Kernel, WebRunner as Runner,
+};
 use exact_plan::Plan;
-use exact_runner::Runner;
+use exact_scene::dom::SceneDom;
 use exact_scene::Acknowledgement;
+use exact_scene_schema::{NodeType, PropId};
 use std::io::{self, Write};
 
 mod publisher;
+
+fn first_text(kernel: &Kernel) -> u32 {
+    let mut stack: Vec<u32> = SceneDom::roots(kernel).into_iter().rev().collect();
+    while let Some(id) = stack.pop() {
+        let Some(node) = kernel.node(id) else { continue };
+        if node.node_type == NodeType::Text {
+            return id;
+        }
+        stack.extend(node.children().into_iter().rev());
+    }
+    panic!("no text node")
+}
 
 fn main() {
     let plan = Plan::decode(include_bytes!("fixture.plan")).unwrap();
@@ -17,10 +32,7 @@ fn main() {
         if turn == 1 {
             let kernel = app.kernel_mut();
             let (id, prop) = if subject == "hello" {
-                let node = kernel.preorder_where(&kernel.roots(), |kind, _| {
-                    kind == exact_kernel::NodeType::Text
-                })[0];
-                (node, PropId::Text)
+                (first_text(kernel), PropId::Text)
             } else {
                 let node =
                     kernel.node_by_key(kernel.find_first_by_test_id("button").unwrap()).unwrap();
@@ -38,7 +50,7 @@ fn main() {
                     value: "Updated".into(),
                 });
             }
-            kernel.apply(0, 0, &ops).unwrap();
+            kernel.commit(&ops).unwrap();
         }
         let (scene, focus) = publisher.next(app.kernel());
         let header = scene.header;

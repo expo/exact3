@@ -534,7 +534,7 @@ impl Snapshot {
     /// A posted input can arrive before the scene has published an earlier navigation turn.
     pub fn reader_visits_match(
         &self,
-        kernel: &exact_kernel::Kernel,
+        kernel: &dyn crate::dom::SceneDom,
         visits: &[(u64, String)],
         presented: Option<PresentedStack<'_>>,
     ) -> bool {

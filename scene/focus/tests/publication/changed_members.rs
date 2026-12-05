@@ -1,5 +1,4 @@
 use super::*;
-use exact_kernel::NodeType;
 
 fn missing_edit(insert: bool, shifted: bool, retained: u32) -> (Applied, Key, std::time::Duration) {
     let mut runner = page(0, 4, 0, false, 0);

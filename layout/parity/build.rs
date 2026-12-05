@@ -44,6 +44,7 @@ fn main() {
         required.is_empty(),
         "missing kernel generator definitions {required:?}"
     );
+    let code = code.replace("exact_kernel ::", "exact_style_api ::");
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("generators.rs"),
         code,

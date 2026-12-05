@@ -16,9 +16,13 @@ fn a_scroll_descendant_carries_its_clip() {
     );
 }
 
-fn check_clips(kernel: &exact_kernel::Kernel, output: &exact_painted::Read) -> Result<(), String> {
-    use exact_kernel::NodeType;
+fn check_clips(
+    kernel: &exact_engine_api::host_seams::web_runtime::WebDom,
+    output: &exact_painted::Read,
+) -> Result<(), String> {
     use exact_painted::Clip;
+    use exact_scene_schema::NodeType;
+    use exact_style_api::{BorderStyle, Overflow, StyleId};
     for item in &output.display {
         let mut at = kernel.node(item.node).unwrap().parent;
         let mut bounds = Vec::new();
@@ -26,14 +30,13 @@ fn check_clips(kernel: &exact_kernel::Kernel, output: &exact_painted::Read) -> R
             let n = kernel.node(parent).unwrap();
             if matches!(n.node_type, NodeType::ScrollView | NodeType::List) {
                 let style = n.style;
-                let y = if !style.mask.has(exact_kernel::generated::StyleId::OverflowY) {
-                    exact_kernel::Overflow::Auto
+                let y = if !style.mask.has(StyleId::OverflowY) {
+                    Overflow::Auto
                 } else {
                     style.overflow_y
                 };
                 let x = style.overflow_x;
-                let clips =
-                    [x.computed(y), y.computed(x)].map(|v| v != exact_kernel::Overflow::Visible);
+                let clips = [x.computed(y), y.computed(x)].map(|v| v != Overflow::Visible);
                 assert_eq!(
                     clips[0], clips[1],
                     "one-axis fixture must be refused before reading"
@@ -42,7 +45,7 @@ fn check_clips(kernel: &exact_kernel::Kernel, output: &exact_painted::Read) -> R
                     // Reference: runner geometry intersection's padding_box rule,
                     // inset the kernel border box by borders except none and hidden.
                     let border = |width, style| match style {
-                        exact_kernel::BorderStyle::None | exact_kernel::BorderStyle::Hidden => 0.,
+                        BorderStyle::None | BorderStyle::Hidden => 0.,
                         _ => width,
                     };
                     let left = border(style.border_width_left, style.border_style_left);
@@ -278,8 +281,8 @@ fn long_notes_list_keeps_offscreen_rows_with_their_clip() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/app.contract");
     let input = std::fs::read_to_string(&path).unwrap();
     let input = input.replace(
-        "column navigationKey=`${e.id}` position=\"absolute\" inset=0 testId=\"list\"",
-        "scroll navigationKey=`${e.id}` position=\"absolute\" inset=0 testId=\"list\"",
+        "column position=\"absolute\" inset=0 testId=\"list\"",
+        "scroll position=\"absolute\" inset=0 testId=\"list\"",
     );
     let mut runner = start(contract::compile_path_source(&path, &input).unwrap());
     let request = runner.take_requests().remove(0);
@@ -293,11 +296,13 @@ fn long_notes_list_keeps_offscreen_rows_with_their_clip() {
     runner
         .fulfill(
             request.ticket,
-            exact_runner::Outcome::Response(exact_runner::Response {
-                status: 200,
-                headers: vec![],
-                body: body.into_bytes(),
-            }),
+            exact_engine_api::host_seams::request::Outcome::Response(
+                exact_engine_api::host_seams::request::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: body.into_bytes(),
+                },
+            ),
         )
         .unwrap();
     layout(&mut runner);
@@ -328,7 +333,10 @@ fn long_notes_list_keeps_offscreen_rows_with_their_clip() {
         for root in runner.roots() {
             runner
                 .kernel_mut()
-                .compute_layout(root, exact_kernel::Offer::definite(width, height))
+                .compute_layout(
+                    root,
+                    exact_scene_schema::dom::Offer::definite(width, height),
+                )
                 .unwrap();
         }
         let tables = walk(runner.kernel(), &Facts::default()).unwrap();
@@ -383,28 +391,26 @@ fn disjoint_ancestor_clips_remain_an_empty_rectangle() {
 
 #[test]
 fn a_sink_without_clips_refuses_them_by_name() {
-    use exact_kernel::{Kernel, NodeType, Offer, Op};
+    use exact_engine_api::host_seams::web_runtime::{DomOp as Op, WebDom as Kernel};
+    use exact_scene_schema::dom::Offer;
+    use exact_scene_schema::NodeType;
     let mut kernel = Kernel::with_monospace();
     kernel
-        .apply(
-            0,
-            1,
-            &[
-                Op::CreateView {
-                    id: 1,
-                    node_type: NodeType::ScrollView,
-                },
-                Op::CreateView {
-                    id: 2,
-                    node_type: NodeType::View,
-                },
-                Op::SetChildren {
-                    id: 1,
-                    children: vec![2],
-                },
-                Op::AttachRoot { id: 1 },
-            ],
-        )
+        .commit(&[
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::ScrollView,
+            },
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::View,
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2],
+            },
+            Op::AttachRoot { id: 1 },
+        ])
         .unwrap();
     kernel
         .compute_layout(1, Offer::definite(100., 50.))

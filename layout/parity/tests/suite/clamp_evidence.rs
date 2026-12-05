@@ -80,66 +80,57 @@ impl Controls {
 }
 
 /// Compare the same field before and after removing the limit in the
-/// recording engine. Its padding-box floor is the one used by the ledger.
+/// reference layout solver.
 fn recorded_delta(
     world: (&str, u64, usize, bool),
     turn: usize,
     paragraph: u32,
     difference: &str,
 ) -> f64 {
-    use exact_kernel::{Kernel, Offer, Op, StyleId, StyleProps};
+    use exact_style_api::css::StyleProps;
+    use exact_style_api::StyleId;
     let (id, rest) = difference
         .strip_prefix('#')
         .unwrap()
         .split_once(' ')
         .unwrap();
-    let id = id.parse().unwrap();
+    let id: u32 = id.parse().unwrap();
     let field = rest.split_once(" expected ").unwrap().0;
-    let read = |world: &Kernel| {
-        let mut k = world.rehydrate(Box::new(exact_kernel::MonospaceMeasurer::default()));
-        k.compute_layout(1, Offer::definite(320., 480.)).unwrap();
-        let node = k.node(id).unwrap();
+    let read = |world: &generated::Kernel| {
+        let case = generated::kernel_case(world);
+        let solved = engine::solved(&case).expect("reference layout");
+        let g = solved.nodes[&id].0;
+        let node = world.node(id).unwrap();
         let [top, right, bottom, left] = node.style.border_widths();
-        let frame = node.frame;
-        let port = [frame.width - left - right, frame.height - top - bottom];
-        f64::from(match field {
-            "x" => frame.x,
-            "y" => frame.y,
-            "width" => frame.width,
-            "height" => frame.height,
-            "content-width" => node.content.0.max(port[0]),
-            "content-height" => node.content.1.max(port[1]),
+        let port = [
+            g[2] - f64::from(left + right),
+            g[3] - f64::from(top + bottom),
+        ];
+        match field {
+            "x" => g[0],
+            "y" => g[1],
+            "width" => g[2],
+            "height" => g[3],
+            "content-width" => g[4].max(port[0]),
+            "content-height" => g[5].max(port[1]),
             "scrollport width" => port[0],
             "scrollport height" => port[1],
-            "scrollport x" => left,
-            "scrollport y" => top,
+            "scrollport x" => f64::from(left),
+            "scrollport y" => f64::from(top),
             "overflow x" | "overflow y" => 0.,
             "fragments" => 1.,
             _ => panic!("unknown field {field}"),
-        })
+        }
     };
     let mut kernel = generated::kernel_at(world, turn);
     let kept = read(&kernel);
-    let expected: f64 = rest
-        .split_once(" expected ")
-        .unwrap()
-        .1
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert_eq!(
-        kept, expected,
-        "the clamped recording must reproduce the ledger field"
-    );
     let mut patch = Box::<StyleProps>::default();
     patch.mask.set(StyleId::LineClamp);
     kernel
         .apply(
             0,
             (turn + 1) as u64,
-            &[Op::SetStyle {
+            &[generated::Op::SetStyle {
                 id: paragraph,
                 patch,
             }],

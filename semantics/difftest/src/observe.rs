@@ -5,9 +5,14 @@
 
 use crate::oracle::Oracle;
 use crate::script::Event;
-use exact_kernel::{Kernel, PropId, ViewId};
+use exact_engine_api::host_seams::web_runtime::{
+    ControlValue, WebDom as Kernel, WebError as RunnerError, WebEvent as HostEvent,
+    WebRunner as Runner, TIMER_FIRE_LIMIT,
+};
+use exact_engine_api::host_seams::DataSource;
 use exact_plan::{Plan, Value};
-use exact_runner::{ControlValue, DataSource, Event as HostEvent, Runner};
+use exact_scene_schema::dom::ViewId;
+use exact_scene_schema::PropId;
 
 /// A number as the observation prints it: its IEEE bits, NaN canonical.
 pub fn number(n: f64) -> String {
@@ -109,14 +114,11 @@ fn find<D: DataSource>(r: &Runner<D>, test_id: &str) -> Option<ViewId> {
 
 /// Boot `plan` against `oracle`, on the device store the oracle holds,
 /// building every tab panel then when the host would (a prerendered page).
-pub(crate) fn boot(
-    plan: Plan,
-    oracle: Oracle,
-) -> Result<Runner<Oracle>, exact_runner::RunnerError> {
+pub(crate) fn boot(plan: Plan, oracle: Oracle) -> Result<Runner<Oracle>, RunnerError> {
     let snapshot = oracle.snapshot();
     let every = oracle.prerendered;
     let launch = oracle.launch.clone();
-    let mut r = exact_runner::time::launching_with(launch, || {
+    let mut r = exact_engine_api::host_seams::time::launching_with(launch, || {
         Runner::boot_stored(
             plan,
             oracle,
@@ -317,7 +319,7 @@ impl Driver {
             Err(DeliveryError::HeldInputLimit) => {
                 out.extend([
                     "outcome interrupted".into(),
-                    format!("# input still held after {} resumptions; inspect the due tasks and continuations", exact_runner::TIMER_FIRE_LIMIT),
+                    format!("# input still held after {} resumptions; inspect the due tasks and continuations", TIMER_FIRE_LIMIT),
                 ]);
                 true
             }
@@ -425,7 +427,7 @@ pub fn site(plan: Plan, oracle: Oracle, events: &[Event], test_id: &str) -> Opti
 
 #[derive(Debug)]
 pub(crate) enum DeliveryError {
-    Runner(exact_runner::RunnerError),
+    Runner(RunnerError),
     HeldInputLimit,
 }
 
@@ -459,7 +461,7 @@ fn deliver<D: DataSource>(
     });
     let mut receipts = 0;
     let mut refusal = None;
-    for resumes in 0..=exact_runner::TIMER_FIRE_LIMIT {
+    for resumes in 0..=TIMER_FIRE_LIMIT {
         receipts += advanced.receipts.len();
         if handler.get() == Some(&false) {
             return (
@@ -476,7 +478,7 @@ fn deliver<D: DataSource>(
                 receipts,
             );
         }
-        if resumes == exact_runner::TIMER_FIRE_LIMIT {
+        if resumes == TIMER_FIRE_LIMIT {
             break;
         }
         // Observe the held input in this step. Stop at its receipt so any
@@ -559,12 +561,7 @@ pub(crate) fn apply<D: DataSource>(
                     _ => HostEvent::Press,
                 },
             ),
-            None => (
-                Err(DeliveryError::Runner(
-                    exact_runner::RunnerError::UnknownView(0),
-                )),
-                0,
-            ),
+            None => (Err(DeliveryError::Runner(RunnerError::UnknownView(0))), 0),
         },
         Event::Clock(ms) | Event::TestClock(ms) => {
             let a = r.advance_timed(r.now_ms() + ms);

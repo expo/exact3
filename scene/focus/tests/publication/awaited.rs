@@ -1,5 +1,4 @@
 use super::*;
-use exact_kernel::{FocusQuery, NodeType};
 
 #[test]
 #[ignore = "the scoped order and the applied reader disagree at an entry root"]

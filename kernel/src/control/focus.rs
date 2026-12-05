@@ -3,40 +3,7 @@
 use super::{ControlKind, Kernel, NodeRef, PropId, StyleId, ViewId};
 use crate::{Display, NodeType, PropValue, RoleAxis, RoleKeys, Visibility, ROLE_KEYS};
 
-/// Keyboard and entry policy of a focus owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FocusPolicy {
-    /// Axes whose arrows the owner handles.
-    pub axis: RoleAxis,
-    /// Whether arrows wrap past an end.
-    pub wraps: bool,
-    /// Whether the owner handles Home and End.
-    pub ends: bool,
-    /// Whether an accepted arrow also activates its destination.
-    pub press: bool,
-    /// Whether aria-disabled members remain discoverable by arrows.
-    pub discoverable: bool,
-    /// Whether the order also handles keys declined by a nearer owner.
-    pub fallback: bool,
-    /// Whether the platform keeps focus on the owner itself.
-    pub container: bool,
-}
-
-/// An owner's settled order and sequential preferences.
-pub struct FocusMembers {
-    /// The owner or the structural radio that carries the order.
-    pub owner: ViewId,
-    /// Members in kernel tree order.
-    pub members: Vec<ViewId>,
-    /// Eligible preferred entries in kernel tree order.
-    pub preferred: Vec<ViewId>,
-    /// The first authored preference when the entry is gated.
-    pub authored: Option<ViewId>,
-    /// Keys the owner handles.
-    pub policy: FocusPolicy,
-    /// Whether a nonmember structural child can take focus independently.
-    pub structural: bool,
-}
+pub use exact_scene::dom::{FocusMembers, FocusPolicy};
 
 fn role(node: &NodeRef<'_>) -> Option<&'static RoleKeys> {
     let role = node.props.str(PropId::AccessibilityRole)?;

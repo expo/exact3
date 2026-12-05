@@ -1,8 +1,15 @@
 #![allow(dead_code)]
-use exact_kernel::{Kernel, Offer};
-use exact_runner::{DataError, DataSource, Runner};
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::host_seams::request::{Outcome, Response};
+use exact_engine_api::host_seams::source::{DataError, DataSource};
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebEvent, WebRunner as Runner};
+use exact_engine_api::{Metrics, StyledPlatform, Viewport};
 use exact_scene::{Facts, Producer, Snapshot};
+use exact_scene_schema::controls::ControlKind;
+use exact_scene_schema::dom::Offer;
+use exact_scene_schema::PropId;
 use std::path::Path;
+
 pub struct NoData;
 impl DataSource for NoData {
     fn query(
@@ -46,7 +53,7 @@ pub fn layout(r: &mut Runner<NoData>) {
 pub fn press(r: &mut Runner<NoData>, test_id: &str) {
     let n = r.kernel().find_first_by_test_id(test_id).unwrap();
     let id = r.kernel().node_by_key(n).unwrap().id;
-    r.dispatch(id, exact_runner::runner::Event::Press).unwrap();
+    r.dispatch(id, WebEvent::Press).unwrap();
     layout(r);
 }
 pub fn reply(r: &mut Runner<NoData>, target: &str, file: &str) {
@@ -60,7 +67,7 @@ pub fn reply(r: &mut Runner<NoData>, target: &str, file: &str) {
     .unwrap();
     r.fulfill(
         request.ticket,
-        exact_runner::Outcome::Response(exact_runner::Response {
+        Outcome::Response(Response {
             status: 200,
             headers: vec![],
             body,
@@ -85,31 +92,45 @@ pub fn snapshot(k: &Kernel, visits: &[(u64, String)]) -> Snapshot {
     s.apply(&revision).unwrap();
     s
 }
+
 pub struct Mono;
-impl exact_engine_api::Platform for Mono {
-    fn measure(&self, text: &str, size: f32, width: f32) -> exact_scene::Metrics {
-        use exact_kernel::{AxisOffer, TextMeasureRequest, TextMeasurer, TextRun, TextStyle};
-        let runs = [TextRun::new(
-            text,
-            TextStyle {
-                font_size: size,
-                ..TextStyle::from_style(&Default::default())
-            },
-        )];
-        let m = exact_kernel::MonospaceMeasurer::default().measure(&TextMeasureRequest {
-            runs: &runs,
-            paragraph: exact_kernel::text::Paragraph::from_style(&Default::default()),
-            width: if width.is_finite() {
-                AxisOffer::Definite(width)
-            } else {
-                AxisOffer::MaxContent
-            },
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        });
-        exact_scene::Metrics::new(m.width, m.height, m.first_baseline.unwrap_or(0.))
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let width = match r.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let size = r.runs.first().map_or(17.0, |run| run.style.font_size);
+        let chars = text.chars().count() as f32;
+        let cw = chars * size * 0.6;
+        let lh = size * 1.2;
+        let box_w = cw.min(width.max(0.0));
+        let lines = if box_w > 0.0 && cw > box_w {
+            (cw / box_w).ceil().max(1.0)
+        } else {
+            1.0
+        };
+        Metrics::new(box_w, lines * lh, size * 0.8)
     }
+}
+
+pub fn core_engine(plan: &exact_plan::Plan, font: f32) -> CoreEngine {
+    CoreEngine::new(
+        plan,
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font,
+            },
+            platform: Box::new(Mono),
+            column: exact_style_api::metrics::Column::Ios,
+        },
+    )
+    .unwrap()
 }
 
 pub fn check_gates(
@@ -117,7 +138,6 @@ pub fn check_gates(
     visits: &[(u64, String)],
     nodes: &[exact_painted::Accessible],
 ) -> Result<(), String> {
-    use exact_kernel::PropId;
     let top = visits.last().map(|v| v.0);
     for a in nodes {
         let mut at = k.node(a.node);
@@ -131,11 +151,8 @@ pub fn check_gates(
         }
         let reachable = entry.is_none() || entry == top;
         let n = k.node(a.node).unwrap();
-        let kind = exact_scene::kind_of(
-            n.node_type,
-            exact_kernel::ControlKind::of(n.node_type, n.props),
-        )
-        .unwrap();
+        let kind =
+            exact_scene::kind_of(n.node_type, ControlKind::of(n.node_type, n.props)).unwrap();
         let input = reachable
             && n.props.bool(PropId::Disabled) != Some(true)
             && kind.flags() & (exact_scene::flag::PRESSABLE | exact_scene::flag::EDITABLE) != 0;

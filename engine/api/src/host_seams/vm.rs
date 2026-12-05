@@ -270,8 +270,6 @@ impl Extents {
 /// Count `v`, `depth` below where the walk began, into `total`; stops at the
 /// first bound passed, so neither its time nor its recursion outgrows them.
 fn measure(v: &Value, depth: u32, total: &mut Extent, pc: usize) -> Result<(), Trap> {
-    #[cfg(test)]
-    MEASURED.with(|m| m.set(m.get() + 1));
     total.depth = total.depth.max(depth);
     // A `Some` is not a value of its own (LLP 1090 D2), only a level.
     if let Value::Option(Some(inner)) = v {

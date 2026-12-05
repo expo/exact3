@@ -32,6 +32,9 @@ pub(crate) fn check_finite(name: &str, v: &Value) -> Result<(), WebError> {
     }
 }
 
+/// Maximum timer/continuation fires before reporting `TimerFireLimit`.
+pub const TIMER_FIRE_LIMIT: usize = 4096;
+
 /// Error returned by [`WebRunner`] operations.
 pub enum WebError {
     /// Plan decoding or structural error.
@@ -99,6 +102,8 @@ pub enum WebError {
     },
     /// Error while evaluating handler arguments.
     HandlerArguments {
+        /// Action name.
+        action: String,
         /// Underlying error.
         error: Box<WebError>,
     },
@@ -114,10 +119,20 @@ pub enum WebError {
         /// Slot name.
         slot: String,
     },
+    /// Derive value did not conform to declared type.
+    DeriveType {
+        /// Derive name.
+        derive: String,
+    },
     /// Queue mutation exceeded `QUEUE_BOUND`.
     QueueFull {
         /// Mutation name.
         mutation: String,
+    },
+    /// Due timer/continuation firings exceeded `TIMER_FIRE_LIMIT`.
+    TimerFireLimit {
+        /// Fire limit reached.
+        limit: usize,
     },
 }
 
@@ -183,14 +198,23 @@ impl std::fmt::Debug for WebError {
                 .debug_struct("NonFiniteValue")
                 .field("name", name)
                 .finish(),
-            Self::HandlerArguments { error } => f
+            Self::HandlerArguments { action, error } => f
                 .debug_struct("HandlerArguments")
+                .field("action", action)
                 .field("error", error)
                 .finish(),
             Self::SlotType { slot } => f.debug_struct("SlotType").field("slot", slot).finish(),
+            Self::DeriveType { derive } => f
+                .debug_struct("DeriveType")
+                .field("derive", derive)
+                .finish(),
             Self::QueueFull { mutation } => f
                 .debug_struct("QueueFull")
                 .field("mutation", mutation)
+                .finish(),
+            Self::TimerFireLimit { limit } => f
+                .debug_struct("TimerFireLimit")
+                .field("limit", limit)
                 .finish(),
         }
     }
@@ -211,11 +235,15 @@ pub struct WebCommand {
     pub args: Vec<Value>,
 }
 
-/// Result of [`WebRunner::land_then`] / [`WebRunner::advance`].
+/// Result of [`WebRunner::land_then`] / [`WebRunner::advance`] / [`WebRunner::advance_timed`].
 #[derive(Debug, Default)]
 pub struct Advanced {
     /// Number of commits performed.
     pub commits: usize,
+    /// Commit receipts recorded during this advance.
+    pub receipts: Vec<usize>,
+    /// Whether a change task or single-step advance yielded for receipt application.
+    pub needs_apply: bool,
     /// First error encountered, if any.
     pub error: Option<WebError>,
 }
@@ -406,14 +434,20 @@ impl<D: DataSource> WebRunner<D> {
                 event: event.name(),
             });
         };
+        let action = self.plan.action(handler.action);
+        let action_name = self.plan.str(action.name).to_owned();
+        let expected = action.params.len as usize;
         let mut args = Vec::new();
         for arg_id in handler.args.iter() {
             let arg = self.plan.arg(arg_id);
-            let v = self.eval_expr(arg.expr, &[], &frames)?;
+            let v =
+                self.eval_expr(arg.expr, &[], &frames)
+                    .map_err(|e| WebError::HandlerArguments {
+                        action: action_name.clone(),
+                        error: Box::new(e),
+                    })?;
             args.push(v);
         }
-        let action = self.plan.action(handler.action);
-        let expected = action.params.len as usize;
         if let Some(payload) = event.payload() {
             if args.len() < expected {
                 args.push(payload);
@@ -563,73 +597,17 @@ impl<D: DataSource> WebRunner<D> {
 
     /// Advance the runner clock to `now_ms`, firing any due timers.
     pub fn advance(&mut self, now_ms: f64) -> Advanced {
-        if !now_ms.is_finite() || now_ms < self.now_ms {
-            return Advanced {
-                commits: 0,
-                error: Some(WebError::NonFiniteClock),
-            };
-        }
-        self.now_ms = now_ms;
-        let mut commits = 0usize;
-        for _ in 0..1024 {
-            let mut due_idx = None;
-            let mut due_at = f64::INFINITY;
-            for (i, t) in self.timers.iter().enumerate() {
-                if t.active && t.next_ms <= self.now_ms && t.next_ms < due_at {
-                    due_at = t.next_ms;
-                    due_idx = Some(i);
-                }
-            }
-            let Some(i) = due_idx else { break };
-            let timer_row = self.plan.timers[i].clone();
-            if timer_row.interval_ms > 0 {
-                self.timers[i].next_ms = due_at + f64::from(timer_row.interval_ms);
-            } else {
-                self.timers[i].active = false;
-            }
-            match self.run_action(timer_row.action, &[], &[]) {
-                Ok(()) => commits += 1,
-                Err(e) => {
-                    return Advanced {
-                        commits,
-                        error: Some(e),
-                    };
-                }
-            }
-        }
-        Advanced {
-            commits,
-            error: None,
-        }
+        self.advance_timed(now_ms)
     }
 
     /// Run pending `then` continuations on fulfilled requests.
     pub fn land_then(&mut self) -> Advanced {
-        let mut commits = 0usize;
-        while let Some((action, args)) = self.pending_then.pop_front() {
-            match self.run_action(action, &args, &[]) {
-                Ok(()) => commits += 1,
-                Err(e) => {
-                    return Advanced {
-                        commits,
-                        error: Some(e),
-                    };
-                }
-            }
-        }
-        Advanced {
-            commits,
-            error: None,
-        }
+        self.land_then_steps()
     }
 
-    /// Earliest active timer due time in ms, if any.
+    /// Earliest active timer or held-input due time in ms, if any.
     pub fn timer_due_ms(&self) -> Option<f64> {
-        self.timers
-            .iter()
-            .filter(|t| t.active)
-            .map(|t| t.next_ms)
-            .min_by(|a, b| a.total_cmp(b))
+        self.next_due_ms()
     }
 
     pub(crate) fn run_action(
@@ -670,10 +648,17 @@ impl<D: DataSource> WebRunner<D> {
         let saved_window = self.window_tuple;
         let mut saved_rows: Vec<(vm::RowSlots, u32, Option<Value>)> = Vec::new();
         for (slot, value) in &outcome.writes {
-            let slot_name = self.plan.str(self.plan.slots[*slot as usize].name);
+            let row = &self.plan.slots[*slot as usize];
+            let slot_name = self.plan.str(row.name);
             if let Err(e) = check_finite(slot_name, value) {
                 self.slots = saved_slots;
                 return Err(e);
+            }
+            if !value.conforms(&self.plan, row.ty) {
+                self.slots = saved_slots;
+                return Err(WebError::SlotType {
+                    slot: slot_name.to_owned(),
+                });
             }
             if value.as_str().is_some_and(|s| s.len() > vm::MAX_STRING) {
                 self.slots = saved_slots;
@@ -717,20 +702,32 @@ impl<D: DataSource> WebRunner<D> {
         for (mut_idx, source, sargs) in outcome.sends {
             let m = mut_idx as usize;
             let mode = self.plan.mutations[m].mode;
-            if mode == MutationMode::Queue && self.in_flight.len() >= crate::host_seams::QUEUE_BOUND
-            {
-                self.slots = saved_slots;
-                for (rs, slot, prev) in saved_rows.into_iter().rev() {
-                    if let Some(v) = prev {
-                        rs.borrow_mut().insert(slot, v);
-                    } else {
-                        rs.borrow_mut().remove(&slot);
+            if mode == MutationMode::Queue {
+                let waiting = self.queued_mutations[m].len()
+                    + self
+                        .pending_queue_steps
+                        .iter()
+                        .filter(|s| s.mutation == m)
+                        .count();
+                if waiting >= crate::host_seams::QUEUE_BOUND {
+                    self.slots = saved_slots;
+                    for (rs, slot, prev) in saved_rows.into_iter().rev() {
+                        if let Some(v) = prev {
+                            rs.borrow_mut().insert(slot, v);
+                        } else {
+                            rs.borrow_mut().remove(&slot);
+                        }
                     }
+                    return Err(WebError::QueueFull {
+                        mutation: self.plan.str(self.plan.mutations[m].name).to_owned(),
+                    });
                 }
-                return Err(WebError::QueueFull {
-                    mutation: self.plan.str(self.plan.mutations[m].name).to_owned(),
-                });
+                if self.pending_mut[m] {
+                    self.queued_mutations[m].push_back((source, sargs));
+                    continue;
+                }
             }
+            self.mutation_requests += 1;
             let target = Target::Mutation(m);
             let answer = if let Some(fetch) = self.plan.fetch_named(&source) {
                 match request_of(&self.plan, fetch, &source, &sargs, |_| None) {
@@ -743,10 +740,22 @@ impl<D: DataSource> WebRunner<D> {
             };
             match answer {
                 Ok(Answer::Now(v)) => {
-                    self.pending_mut[m] = false;
                     self.failed_mut[m] = None;
                     if let Some(then_action) = self.plan.mutations[m].then {
-                        self.pending_then.push_back((then_action, vec![v]));
+                        let then_args = if self.plan.action(then_action).params.len == 0 {
+                            Vec::new()
+                        } else {
+                            vec![v]
+                        };
+                        self.pending_mut[m] = mode == MutationMode::Queue;
+                        self.pending_then.push_back(super::timed::PendingThen {
+                            mutation: (mode == MutationMode::Queue).then_some(m),
+                            action: then_action,
+                            args: then_args,
+                            due_ms: self.now_ms,
+                        });
+                    } else {
+                        self.pending_mut[m] = false;
                     }
                 }
                 Ok(Answer::Later(req)) => {
@@ -794,6 +803,8 @@ impl<D: DataSource> WebRunner<D> {
             }
             return Err(e);
         }
+        self.persist_slots();
+        self.sync_timers();
         Ok(())
     }
 }

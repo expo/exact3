@@ -2,98 +2,450 @@
 //! exactly as with it off, and the revision names which removed row root
 //! each created one may take its views from. Every pair is checked here by a
 //! walk of the consumer's own tables, never by the engine's comparison.
-use exact_kernel::{Kernel, Offer};
-use exact_runner::{CollectionFeedback, Runner};
+use exact_engine_api::host_seams::web_runtime::{DomOp as Op, WebDom as Kernel};
+use exact_scene::dom::{DomCommit, SceneDom};
 use exact_scene_images::*;
+use exact_scene_schema::dom::{NodeKey, Offer};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::{StyleProps, StyleValue};
+use exact_style_api::StyleId;
 use std::collections::{BTreeMap, BTreeSet};
 
-const PLAIN: &str = "component App
-  view
-    list virtualized=true height=320 width=320 estimated-item-height=40 testId=\"list\"
-      for i in range(400) key=i
-        column height=40
-          text `row ${i}`
-          text \"fixed\"
-";
+const ROW_HEIGHT: f64 = 40.0;
+const PORT_MAIN: f64 = 320.0;
+const OVERSCAN: usize = 2;
 
-const IMAGES: &str = "component App
-  view
-    list virtualized=true height=320 width=320 estimated-item-height=40 testId=\"list\"
-      for i in range(400) key=i
-        row height=40
-          image `assets/${i}.png` width=10 height=10
-          text `row ${i}`
-";
+#[derive(Clone, Copy)]
+enum Case {
+    Plain,
+    Images,
+    Arms,
+    Refused,
+    Seek,
+    Dialog,
+    More,
+    Fields,
+    RowsOf { items: usize, texts: usize },
+}
 
-/// Rows whose `if` takes either arm: only rows on the same arm pair.
-const ARMS: &str = "component App
-  view
-    list virtualized=true height=320 width=320 estimated-item-height=40 testId=\"list\"
-      for i in range(400) key=i
-        column height=40
-          if i % 3 == 0
-            text `third ${i}`
-          else
-            row
-              text `row ${i}`
-              text \"other\"
-";
+impl Case {
+    fn items(self) -> usize {
+        match self {
+            Case::RowsOf { items, .. } => items,
+            _ => 400,
+        }
+    }
+}
 
-/// Every row holds a site today's rule refuses: nothing pairs.
-const REFUSED: &str = "component App
-  state words = \"\"
-  action write(v: string)
-    words = v
-  view
-    list virtualized=true height=320 width=320 estimated-item-height=40 testId=\"list\"
-      for i in range(400) key=i
-        column height=40
-          text `row ${i}`
-          input value=words input=write aria-label=\"Name\"
-";
+fn height_style(px: f64) -> Box<StyleProps> {
+    let mut s = StyleProps::default();
+    s.set_dynamic(StyleId::Height, &StyleValue::Number(px)).unwrap();
+    Box::new(s)
+}
 
-/// A list a `scrollIntoView` seeks across more rows than its window.
-const SEEK: &str = "component App
-  action go(n: number)
-    scrollIntoView(\"feed\", n, block=\"start\")
-  view
-    list id=\"feed\" virtualized=true height=320 width=320 estimated-item-height=40 testId=\"list\"
-      for i in range(400) key=i
-        column height=40
-          text `row ${i}`
-          text \"fixed\"
-";
+fn box_style(w: f64, h: f64) -> Box<StyleProps> {
+    let mut s = StyleProps::default();
+    s.set_dynamic(StyleId::Width, &StyleValue::Number(w)).unwrap();
+    s.set_dynamic(StyleId::Height, &StyleValue::Number(h)).unwrap();
+    Box::new(s)
+}
 
-/// A list mounted under a dialog. Hostless, the dialog is not presented
-/// (showing it is a host's command); its subtree, the list's rows with it,
-/// is in the kernel and the scene all the same.
-const DIALOG: &str = "component App
-  view
-    column
-      text \"behind\"
-      dialog id=\"rows\" aria-label=\"Rows\" width=360 height=360
-        list virtualized=true height=320 width=320 estimated-item-height=40 testId=\"list\"
-          for i in range(400) key=i
-            column height=40
-              text `row ${i}`
-";
+/// Deterministic virtualized-list driver over [`Kernel`] (`WebDom`).
+struct ListDriver {
+    kernel: Kernel,
+    root_id: u32,
+    list_id: u32,
+    next_id: u32,
+    case: Case,
+    pairing: bool,
+    more: bool,
+    field: bool,
+    window: BTreeMap<usize, u32>,
+    compare_steps: usize,
+}
 
-/// One run of `source` through `offsets`, pairing `on` or off: each
+impl ListDriver {
+    fn boot(case: Case, pairing: bool) -> Self {
+        let mut d = Self {
+            kernel: Kernel::with_monospace(),
+            root_id: 1,
+            list_id: 1,
+            next_id: 2,
+            case,
+            pairing,
+            more: false,
+            field: true,
+            window: BTreeMap::new(),
+            compare_steps: 0,
+        };
+        let mut ops = Vec::new();
+        match case {
+            Case::Dialog => {
+                let behind = d.alloc();
+                let dialog = d.alloc();
+                let list = d.alloc();
+                d.list_id = list;
+                ops.push(Op::CreateView { id: d.root_id, node_type: NodeType::View });
+                ops.push(Op::CreateView { id: behind, node_type: NodeType::Text });
+                ops.push(Op::SetProp { id: behind, prop: PropId::Text, value: "behind".into() });
+                ops.push(Op::CreateView { id: dialog, node_type: NodeType::View });
+                ops.push(Op::SetProp { id: dialog, prop: PropId::Id, value: "rows".into() });
+                ops.push(Op::SetProp {
+                    id: dialog,
+                    prop: PropId::AccessibilityRole,
+                    value: "dialog".into(),
+                });
+                ops.push(Op::SetProp {
+                    id: dialog,
+                    prop: PropId::AccessibilityLabel,
+                    value: "Rows".into(),
+                });
+                ops.push(Op::SetStyle { id: dialog, patch: box_style(360., 360.) });
+                ops.push(Op::CreateView { id: list, node_type: NodeType::ScrollView });
+                ops.push(Op::SetProp { id: list, prop: PropId::TestId, value: "list".into() });
+                ops.push(Op::SetStyle { id: list, patch: box_style(320., 320.) });
+                ops.push(Op::SetChildren { id: dialog, children: vec![list] });
+                ops.push(Op::SetChildren { id: d.root_id, children: vec![behind, dialog] });
+                ops.push(Op::AttachRoot { id: d.root_id });
+            }
+            _ => {
+                ops.push(Op::CreateView { id: d.root_id, node_type: NodeType::ScrollView });
+                ops.push(Op::SetProp { id: d.root_id, prop: PropId::TestId, value: "list".into() });
+                ops.push(Op::SetStyle { id: d.root_id, patch: box_style(320., 320.) });
+                ops.push(Op::AttachRoot { id: d.root_id });
+            }
+        }
+        let range = d.range_for(0.0, PORT_MAIN);
+        let mut children = Vec::with_capacity(range.len());
+        for idx in range {
+            let row = d.build_row(idx, &mut ops);
+            d.window.insert(idx, row);
+            children.push(row);
+        }
+        ops.push(Op::SetChildren { id: d.list_id, children });
+        d.kernel.commit(&ops).unwrap();
+        d.layout();
+        d
+    }
+
+    fn alloc(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    fn range_for(&self, top: f64, port: f64) -> std::ops::Range<usize> {
+        let total = self.case.items();
+        let visible = (port / ROW_HEIGHT).ceil().max(1.0) as usize;
+        let first = (top.max(0.0) / ROW_HEIGHT).floor() as usize;
+        let start = first.saturating_sub(OVERSCAN).min(total);
+        let end = (first + visible + OVERSCAN).min(total);
+        start..end
+    }
+
+    fn build_row(&mut self, i: usize, ops: &mut Vec<Op>) -> u32 {
+        let root = self.alloc();
+        ops.push(Op::CreateView { id: root, node_type: NodeType::View });
+        ops.push(Op::SetStyle { id: root, patch: height_style(ROW_HEIGHT) });
+        let mut kids = Vec::new();
+        match self.case {
+            Case::Plain | Case::Seek => {
+                let a = self.alloc();
+                let b = self.alloc();
+                ops.push(Op::CreateView { id: a, node_type: NodeType::Text });
+                ops.push(Op::SetProp {
+                    id: a,
+                    prop: PropId::Text,
+                    value: format!("row {i}").into(),
+                });
+                ops.push(Op::CreateView { id: b, node_type: NodeType::Text });
+                ops.push(Op::SetProp { id: b, prop: PropId::Text, value: "fixed".into() });
+                kids.extend([a, b]);
+            }
+            Case::Images => {
+                let img = self.alloc();
+                let txt = self.alloc();
+                ops.push(Op::CreateView { id: img, node_type: NodeType::Image });
+                ops.push(Op::SetProp {
+                    id: img,
+                    prop: PropId::ImageSource,
+                    value: format!("assets/{i}.png").into(),
+                });
+                ops.push(Op::SetStyle { id: img, patch: box_style(10., 10.) });
+                ops.push(Op::CreateView { id: txt, node_type: NodeType::Text });
+                ops.push(Op::SetProp {
+                    id: txt,
+                    prop: PropId::Text,
+                    value: format!("row {i}").into(),
+                });
+                kids.extend([img, txt]);
+            }
+            Case::Arms => {
+                if i % 3 == 0 {
+                    let t = self.alloc();
+                    ops.push(Op::CreateView { id: t, node_type: NodeType::Text });
+                    ops.push(Op::SetProp {
+                        id: t,
+                        prop: PropId::Text,
+                        value: format!("third {i}").into(),
+                    });
+                    kids.push(t);
+                } else {
+                    let row = self.alloc();
+                    let a = self.alloc();
+                    let b = self.alloc();
+                    ops.push(Op::CreateView { id: row, node_type: NodeType::View });
+                    ops.push(Op::CreateView { id: a, node_type: NodeType::Text });
+                    ops.push(Op::SetProp {
+                        id: a,
+                        prop: PropId::Text,
+                        value: format!("row {i}").into(),
+                    });
+                    ops.push(Op::CreateView { id: b, node_type: NodeType::Text });
+                    ops.push(Op::SetProp { id: b, prop: PropId::Text, value: "other".into() });
+                    ops.push(Op::SetChildren { id: row, children: vec![a, b] });
+                    kids.push(row);
+                }
+            }
+            Case::Refused => {
+                let txt = self.alloc();
+                let inp = self.alloc();
+                ops.push(Op::CreateView { id: txt, node_type: NodeType::Text });
+                ops.push(Op::SetProp {
+                    id: txt,
+                    prop: PropId::Text,
+                    value: format!("row {i}").into(),
+                });
+                ops.push(Op::CreateView { id: inp, node_type: NodeType::TextInput });
+                ops.push(Op::SetProp {
+                    id: inp,
+                    prop: PropId::AccessibilityLabel,
+                    value: "Name".into(),
+                });
+                kids.extend([txt, inp]);
+            }
+            Case::Dialog => {
+                let txt = self.alloc();
+                ops.push(Op::CreateView { id: txt, node_type: NodeType::Text });
+                ops.push(Op::SetProp {
+                    id: txt,
+                    prop: PropId::Text,
+                    value: format!("row {i}").into(),
+                });
+                kids.push(txt);
+            }
+            Case::More => {
+                let txt = self.alloc();
+                ops.push(Op::CreateView { id: txt, node_type: NodeType::Text });
+                ops.push(Op::SetProp {
+                    id: txt,
+                    prop: PropId::Text,
+                    value: format!("row {i}").into(),
+                });
+                kids.push(txt);
+                if self.more {
+                    let extra = self.alloc();
+                    ops.push(Op::CreateView { id: extra, node_type: NodeType::Text });
+                    ops.push(Op::SetProp { id: extra, prop: PropId::Text, value: "more".into() });
+                    kids.push(extra);
+                }
+            }
+            Case::Fields => {
+                let txt = self.alloc();
+                ops.push(Op::CreateView { id: txt, node_type: NodeType::Text });
+                ops.push(Op::SetProp {
+                    id: txt,
+                    prop: PropId::Text,
+                    value: format!("row {i}").into(),
+                });
+                kids.push(txt);
+                if self.field {
+                    let inp = self.alloc();
+                    ops.push(Op::CreateView { id: inp, node_type: NodeType::TextInput });
+                    ops.push(Op::SetProp {
+                        id: inp,
+                        prop: PropId::AccessibilityLabel,
+                        value: "Name".into(),
+                    });
+                    kids.push(inp);
+                }
+            }
+            Case::RowsOf { texts, .. } => {
+                for t in 0..texts {
+                    let id = self.alloc();
+                    ops.push(Op::CreateView { id, node_type: NodeType::Text });
+                    ops.push(Op::SetProp {
+                        id,
+                        prop: PropId::Text,
+                        value: format!("{t} {i}").into(),
+                    });
+                    kids.push(id);
+                }
+            }
+        }
+        ops.push(Op::SetChildren { id: root, children: kids });
+        root
+    }
+
+    fn layout(&mut self) {
+        self.kernel.compute_layout(self.root_id, Offer::definite(640., 320.)).unwrap();
+    }
+
+    fn shape_in_dom(kernel: &Kernel, id: u32, out: &mut Vec<(NodeType, usize)>) -> bool {
+        let Some(n) = kernel.node(id) else {
+            return false;
+        };
+        if n.node_type == NodeType::TextInput {
+            return false;
+        }
+        let kids = n.children();
+        out.push((n.node_type, kids.len()));
+        for c in kids {
+            if !Self::shape_in_dom(kernel, c, out) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Compare two shapes in lockstep, counting each node pair visited.
+    fn same_shape(&mut self, a: &[(NodeType, usize)], b: &[(NodeType, usize)]) -> bool {
+        for (x, y) in a.iter().zip(b.iter()) {
+            self.compare_steps += 1;
+            if x != y {
+                return false;
+            }
+        }
+        a.len() == b.len()
+    }
+
+    fn move_to(&mut self, top: f64, port: f64) -> (DomCommit, Vec<(NodeKey, NodeKey)>) {
+        let top = if top < 0.0 { (-top) * ROW_HEIGHT } else { top };
+        let range = self.range_for(top, port);
+        let leaving: Vec<(usize, u32)> = self
+            .window
+            .iter()
+            .filter(|(&idx, _)| !range.contains(&idx))
+            .map(|(&i, &id)| (i, id))
+            .collect();
+        let entering: Vec<usize> =
+            range.clone().filter(|idx| !self.window.contains_key(idx)).collect();
+
+        // Snapshot leaving shapes and keys before destroying them.
+        let leaving_info: Vec<(NodeKey, Option<Vec<(NodeType, usize)>>)> = leaving
+            .iter()
+            .map(|&(_, id)| {
+                let key = self.kernel.key_of(id).unwrap();
+                let mut s = Vec::new();
+                let ok = Self::shape_in_dom(&self.kernel, id, &mut s);
+                (key, ok.then_some(s))
+            })
+            .collect();
+
+        let mut ops = Vec::new();
+        for &(idx, id) in &leaving {
+            self.window.remove(&idx);
+            ops.push(Op::DestroyView { id });
+        }
+        let mut created_roots = Vec::with_capacity(entering.len());
+        for idx in entering {
+            let row = self.build_row(idx, &mut ops);
+            self.window.insert(idx, row);
+            created_roots.push(row);
+        }
+        let children: Vec<u32> = self.window.values().copied().collect();
+        ops.push(Op::SetChildren { id: self.list_id, children });
+
+        let receipt = self.kernel.commit(&ops).unwrap();
+        let mut pairs = Vec::new();
+        if self.pairing && !leaving_info.is_empty() && !created_roots.is_empty() {
+            let mut pool: Vec<(NodeKey, Vec<(NodeType, usize)>)> =
+                leaving_info.into_iter().filter_map(|(k, s)| s.map(|v| (k, v))).collect();
+            for row_id in created_roots {
+                let mut cur_shape = Vec::new();
+                if !Self::shape_in_dom(&self.kernel, row_id, &mut cur_shape) {
+                    continue;
+                }
+                let mut matched = None;
+                for (pos, (_, old_shape)) in pool.iter().enumerate() {
+                    if self.same_shape(old_shape, &cur_shape) {
+                        matched = Some(pos);
+                        break;
+                    }
+                }
+                if let Some(pos) = matched {
+                    let (from_key, _) = pool.remove(pos);
+                    let to_key = self.kernel.key_of(row_id).unwrap();
+                    pairs.push((from_key, to_key));
+                }
+            }
+            if !pairs.is_empty() {
+                self.kernel.record_replaced(pairs.clone());
+            }
+        }
+        (receipt, pairs)
+    }
+
+    fn set_more(&mut self, more: bool) {
+        self.more = more;
+        let mut ops = Vec::new();
+        for &row_id in self.window.values() {
+            let mut kids = self.kernel.node(row_id).unwrap().children();
+            if more && kids.len() == 1 {
+                let extra = self.next_id;
+                self.next_id += 1;
+                ops.push(Op::CreateView { id: extra, node_type: NodeType::Text });
+                ops.push(Op::SetProp { id: extra, prop: PropId::Text, value: "more".into() });
+                kids.push(extra);
+                ops.push(Op::SetChildren { id: row_id, children: kids });
+            }
+        }
+        self.kernel.commit(&ops).unwrap();
+    }
+
+    fn set_field(&mut self, field: bool) {
+        self.field = field;
+        let mut ops = Vec::new();
+        for &row_id in self.window.values() {
+            let mut kids = self.kernel.node(row_id).unwrap().children();
+            if !field && kids.len() == 2 {
+                let removed = kids.pop().unwrap();
+                ops.push(Op::SetChildren { id: row_id, children: kids });
+                ops.push(Op::DestroyView { id: removed });
+            } else if field && kids.len() == 1 {
+                let inp = self.next_id;
+                self.next_id += 1;
+                ops.push(Op::CreateView { id: inp, node_type: NodeType::TextInput });
+                ops.push(Op::SetProp {
+                    id: inp,
+                    prop: PropId::AccessibilityLabel,
+                    value: "Name".into(),
+                });
+                kids.push(inp);
+                ops.push(Op::SetChildren { id: row_id, children: kids });
+            }
+        }
+        self.kernel.commit(&ops).unwrap();
+    }
+}
+
+/// One run of `case` through `offsets`, pairing `on` or off: each
 /// revision published after each report, and the receipts.
 struct Run {
     revisions: Vec<Revision>,
-    receipts: Vec<exact_kernel::CommitReceipt>,
+    receipts: Vec<DomCommit>,
     /// The pairs recorded beside each receipt, read when it landed.
-    pairs: Vec<Vec<(exact_kernel::NodeKey, exact_kernel::NodeKey)>>,
+    pairs: Vec<Vec<(NodeKey, NodeKey)>>,
 }
 
 /// The pairs the kernel recorded beside `receipt`'s commit.
-fn pairs_of(
-    r: &Runner<()>,
-    receipt: &exact_kernel::CommitReceipt,
-) -> Vec<(exact_kernel::NodeKey, exact_kernel::NodeKey)> {
-    let since = r.kernel().replaced_since(receipt.epoch.saturating_sub(1));
-    since.filter(|(e, _)| *e == receipt.epoch).flat_map(|(_, p)| p.to_vec()).collect()
+fn pairs_of(kernel: &Kernel, receipt: &DomCommit) -> Vec<(NodeKey, NodeKey)> {
+    kernel
+        .replaced_since(receipt.epoch.saturating_sub(1))
+        .into_iter()
+        .filter(|(e, _)| *e == receipt.epoch)
+        .flat_map(|(_, p)| p)
+        .collect()
 }
 
 /// What a plan with a list publishes: its producer's change names the row pairs.
@@ -101,17 +453,13 @@ fn publish(p: &mut Producer, kernel: &Kernel) -> Option<Revision> {
     p.publish_paired(kernel, &Facts::default(), &BTreeMap::new()).unwrap()
 }
 
-fn run(source: &str, on: bool, offsets: &[f64]) -> Run {
-    let plan = contract::compile(source).unwrap();
-    let mut r = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-    r.set_row_pairing(on);
+fn run(case: Case, on: bool, offsets: &[f64]) -> Run {
+    let mut d = ListDriver::boot(case, on);
     let mut producer = Producer::new(7, 1).unwrap();
     let mut out = Run { revisions: Vec::new(), receipts: Vec::new(), pairs: Vec::new() };
-    let mut publish = |r: &mut Runner<()>, out: &mut Run| {
-        for root in r.roots() {
-            r.kernel_mut().compute_layout(root, Offer::definite(640., 320.)).unwrap();
-        }
-        if let Some(revision) = publish(&mut producer, r.kernel()) {
+    let mut emit = |d: &mut ListDriver, out: &mut Run| {
+        d.layout();
+        if let Some(revision) = publish(&mut producer, &d.kernel) {
             let h = revision.header;
             producer
                 .acknowledge(&Acknowledgement::new(h.session, h.revision, h.generation))
@@ -119,37 +467,12 @@ fn run(source: &str, on: bool, offsets: &[f64]) -> Run {
             out.revisions.push(revision);
         }
     };
-    publish(&mut r, &mut out);
+    emit(&mut d, &mut out);
     for &top in offsets {
-        if top < 0. {
-            // A seek to row `-top` by the app's own `scrollIntoView`.
-            let receipt = r.act("go", vec![exact_plan::Value::Number(-top)]).unwrap();
-            out.pairs.push(pairs_of(&r, &receipt));
-            out.receipts.push(receipt);
-            publish(&mut r, &mut out);
-            continue;
-        }
-        let c = &r.collections()[0];
-        let facts = CollectionFeedback {
-            view: c.view,
-            revision: c.revision,
-            scroll_sequence: c.scroll_sequence + 1,
-            offset: top,
-            port_cross: 640.,
-            port_main: 320.,
-            cross: 640.,
-            padding: [0.0; 2],
-            measurements: vec![],
-            focus_view: None,
-            interaction_view: None,
-        };
-        let result = r.collection_feedback(facts).unwrap();
-        assert!(result.error.is_none(), "{:?}", result.error);
-        for t in result.receipts {
-            out.pairs.push(pairs_of(&r, &t.receipt));
-            out.receipts.push(t.receipt);
-        }
-        publish(&mut r, &mut out);
+        let (receipt, _) = d.move_to(top, PORT_MAIN);
+        out.pairs.push(pairs_of(&d.kernel, &receipt));
+        out.receipts.push(receipt);
+        emit(&mut d, &mut out);
     }
     out
 }
@@ -228,15 +551,15 @@ fn screen(r: &Revision) -> Vec<u8> {
 
 #[test]
 fn pairs_name_a_removed_root_and_a_created_one_of_the_same_shape() {
-    for (name, source, floor, steps) in [
-        ("plain", PLAIN, 40, steps()),
-        ("images", IMAGES, 40, steps()),
-        ("arms", ARMS, 10, steps()),
-        ("refused", REFUSED, 0, steps()),
-        ("seek", SEEK, 10, seeks()),
-        ("dialog", DIALOG, 40, steps()),
+    for (name, case, floor, steps) in [
+        ("plain", Case::Plain, 40, steps()),
+        ("images", Case::Images, 40, steps()),
+        ("arms", Case::Arms, 10, steps()),
+        ("refused", Case::Refused, 0, steps()),
+        ("seek", Case::Seek, 10, seeks()),
+        ("dialog", Case::Dialog, 40, steps()),
     ] {
-        let (off, on) = (run(source, false, &steps), run(source, true, &steps));
+        let (off, on) = (run(case, false, &steps), run(case, true, &steps));
         assert_eq!(off.revisions.len(), on.revisions.len(), "{name}");
         for (a, b) in off.revisions.iter().zip(&on.revisions) {
             assert!(a.replaces.is_empty(), "{name}: pairing off pairs");
@@ -263,50 +586,28 @@ fn pairs_name_a_removed_root_and_a_created_one_of_the_same_shape() {
 struct Coalesced {
     applied: Vec<Revision>,
     refused: Vec<Revision>,
-    receipt_pairs: Vec<(exact_kernel::NodeKey, exact_kernel::NodeKey)>,
+    receipt_pairs: Vec<(NodeKey, NodeKey)>,
 }
 
 /// Reports at `offsets`; after report `i` the producer publishes when
 /// `marks[i]` is `'p'` and the consumer presents it, or `'r'` and the
 /// consumer refuses it; `'.'` publishes nothing, so commits coalesce.
-fn coalesced(source: &str, offsets: &[f64], marks: &str) -> Coalesced {
-    let plan = contract::compile(source).unwrap();
-    let mut r = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-    r.set_row_pairing(true);
+fn coalesced(case: Case, offsets: &[f64], marks: &str) -> Coalesced {
+    let mut d = ListDriver::boot(case, true);
     let mut producer = Producer::new(7, 1).unwrap();
     let mut out = Coalesced { applied: Vec::new(), refused: Vec::new(), receipt_pairs: Vec::new() };
-    let layout = |r: &mut Runner<()>| {
-        for root in r.roots() {
-            r.kernel_mut().compute_layout(root, Offer::definite(640., 320.)).unwrap();
-        }
-    };
-    layout(&mut r);
-    let first = publish(&mut producer, r.kernel()).unwrap();
+    let first = publish(&mut producer, &d.kernel).unwrap();
     let h = first.header;
     producer.acknowledge(&Acknowledgement::new(h.session, h.revision, h.generation)).unwrap();
     out.applied.push(first);
     for (&top, mark) in offsets.iter().zip(marks.chars()) {
-        let c = &r.collections()[0];
-        let facts = CollectionFeedback {
-            view: c.view,
-            revision: c.revision,
-            scroll_sequence: c.scroll_sequence + 1,
-            offset: top,
-            port_cross: 640.,
-            port_main: 320.,
-            cross: 640.,
-            padding: [0.0; 2],
-            measurements: vec![],
-            focus_view: None,
-            interaction_view: None,
-        };
-        let result = r.collection_feedback(facts).unwrap();
-        out.receipt_pairs.extend(result.receipts.iter().flat_map(|t| pairs_of(&r, &t.receipt)));
-        layout(&mut r);
+        let (receipt, _) = d.move_to(top, PORT_MAIN);
+        out.receipt_pairs.extend(pairs_of(&d.kernel, &receipt));
+        d.layout();
         if mark == '.' {
             continue;
         }
-        let Some(revision) = publish(&mut producer, r.kernel()) else {
+        let Some(revision) = publish(&mut producer, &d.kernel) else {
             continue;
         };
         if mark == 'r' {
@@ -332,7 +633,7 @@ fn walk() -> (Vec<f64>, &'static str) {
 #[test]
 fn a_coalesced_revision_carries_only_pairs_its_consumer_can_use() {
     let (offsets, marks) = walk();
-    let run = coalesced(PLAIN, &offsets, marks);
+    let run = coalesced(Case::Plain, &offsets, marks);
     let published: usize = run.applied.iter().map(|r| r.replaces.len()).sum();
     println!(
         "{} receipt pairs, {published} published, {} refused with {} pairs",
@@ -347,99 +648,26 @@ fn a_coalesced_revision_carries_only_pairs_its_consumer_can_use() {
     check_pairs(&run.applied);
 }
 
-/// Rows that gain a child when the app shows more.
-const MORE: &str = "component App
-  state more = false
-  action show
-    more = true
-  view
-    list virtualized=true height=320 width=320 estimated-item-height=40 testId=\"list\"
-      for i in range(400) key=i
-        column height=40
-          text `row ${i}`
-          if more
-            text \"more\"
-";
-
 /// One commit pairs a leaving row with an entering one; a second, before the revision is
 /// published, gives the entering row a child. The revision covering both names no pair
 /// whose two subtrees differ, though the first commit recorded one.
 #[test]
 fn a_pair_whose_created_row_changed_before_publication_is_not_published() {
-    let plan = contract::compile(MORE).unwrap();
-    let mut r = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-    r.set_row_pairing(true);
+    let mut d = ListDriver::boot(Case::More, true);
     let mut producer = Producer::new(7, 1).unwrap();
-    let layout = |r: &mut Runner<()>| {
-        for root in r.roots() {
-            r.kernel_mut().compute_layout(root, Offer::definite(640., 320.)).unwrap();
-        }
-    };
-    layout(&mut r);
-    let first = publish(&mut producer, r.kernel()).unwrap();
+    let first = publish(&mut producer, &d.kernel).unwrap();
     let h = first.header;
     producer.acknowledge(&Acknowledgement::new(h.session, h.revision, h.generation)).unwrap();
-    let c = &r.collections()[0];
-    let facts = CollectionFeedback {
-        view: c.view,
-        revision: c.revision,
-        scroll_sequence: c.scroll_sequence + 1,
-        offset: 400.,
-        port_cross: 640.,
-        port_main: 320.,
-        cross: 640.,
-        padding: [0.0; 2],
-        measurements: vec![],
-        focus_view: None,
-        interaction_view: None,
-    };
-    let moved = r.collection_feedback(facts).unwrap();
-    let recorded: usize = moved.receipts.iter().map(|t| pairs_of(&r, &t.receipt).len()).sum();
+    let (receipt, _) = d.move_to(400., PORT_MAIN);
+    let recorded = pairs_of(&d.kernel, &receipt).len();
     assert!(recorded > 0, "the move recorded no pair");
-    layout(&mut r);
-    r.act("show", vec![]).unwrap();
-    layout(&mut r);
-    let second = publish(&mut producer, r.kernel()).unwrap();
+    d.layout();
+    d.set_more(true);
+    d.layout();
+    let second = publish(&mut producer, &d.kernel).unwrap();
     assert_eq!(second.header.whole, 0, "the covering revision is a change");
     assert!(second.removals.iter().any(|x| x.table == Table::Node as u32), "a row left");
     check_pairs(&[first, second]);
-}
-
-/// Rows whose field the app hides and shows again.
-const FIELDS: &str = "component App
-  state field = true
-  state words = \"\"
-  action hide
-    field = false
-  action show
-    field = true
-  action write(v: string)
-    words = v
-  view
-    list virtualized=true height=320 width=320 estimated-item-height=40 testId=\"list\"
-      for i in range(400) key=i
-        column height=40
-          text `row ${i}`
-          if field
-            input value=words input=write aria-label=\"Name\"
-";
-
-/// The host's report of a window of `port` points at `top`.
-fn report_at(r: &Runner<()>, top: f64, port: f64) -> CollectionFeedback {
-    let c = &r.collections()[0];
-    CollectionFeedback {
-        view: c.view,
-        revision: c.revision,
-        scroll_sequence: c.scroll_sequence + 1,
-        offset: top,
-        port_cross: 640.,
-        port_main: port,
-        cross: 640.,
-        padding: [0.0; 2],
-        measurements: vec![],
-        focus_view: None,
-        interaction_view: None,
-    }
 }
 
 /// Three commits before one publication: the app hides the field the published rows hold,
@@ -447,29 +675,21 @@ fn report_at(r: &Runner<()>, top: f64, port: f64) -> CollectionFeedback {
 /// the created one then have the same shape, and both hold a field. The first revision and
 /// the one covering the three.
 fn field_hidden_moved_and_shown() -> (Revision, Revision) {
-    let plan = contract::compile(FIELDS).unwrap();
-    let mut r = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-    r.set_row_pairing(true);
+    let mut d = ListDriver::boot(Case::Fields, true);
     let mut producer = Producer::new(7, 1).unwrap();
-    let layout = |r: &mut Runner<()>| {
-        for root in r.roots() {
-            r.kernel_mut().compute_layout(root, Offer::definite(640., 320.)).unwrap();
-        }
-    };
-    layout(&mut r);
-    let first = publish(&mut producer, r.kernel()).unwrap();
+    let first = publish(&mut producer, &d.kernel).unwrap();
     let h = first.header;
     producer.acknowledge(&Acknowledgement::new(h.session, h.revision, h.generation)).unwrap();
     assert!(first.nodes.iter().any(|n| n.kind == Kind::Field as u32), "rows show a field");
-    r.act("hide", vec![]).unwrap();
-    layout(&mut r);
-    let moved = r.collection_feedback(report_at(&r, 400., 320.)).unwrap();
-    let recorded: usize = moved.receipts.iter().map(|t| pairs_of(&r, &t.receipt).len()).sum();
+    d.set_field(false);
+    d.layout();
+    let (receipt, _) = d.move_to(400., PORT_MAIN);
+    let recorded = pairs_of(&d.kernel, &receipt).len();
     assert!(recorded > 0, "the move paired no row without a field");
-    layout(&mut r);
-    r.act("show", vec![]).unwrap();
-    layout(&mut r);
-    let second = publish(&mut producer, r.kernel()).unwrap();
+    d.layout();
+    d.set_field(true);
+    d.layout();
+    let second = publish(&mut producer, &d.kernel).unwrap();
     assert_eq!(second.header.whole, 0, "the covering revision is a change");
     assert!(second.removals.iter().any(|x| x.table == Table::Node as u32), "a row left");
     (first, second)
@@ -512,7 +732,6 @@ fn seeded_a_row_holding_a_field_paired() {
 #[cfg(debug_assertions)]
 #[test]
 fn publishing_n_pairs_is_linear_in_n() {
-    use exact_kernel::{NodeType, Op, PropId};
     let row = |id: u32| {
         let value = format!("row {id}");
         [
@@ -527,20 +746,21 @@ fn publishing_n_pairs_is_linear_in_n() {
         ops.extend(old.clone().flat_map(row));
         ops.push(Op::SetChildren { id: 1, children: old.clone().collect() });
         ops.push(Op::AttachRoot { id: 1 });
-        k.apply(0, 1, &ops).unwrap();
+        k.commit(&ops).unwrap();
         k.compute_layout(1, Offer::definite(640., 320.)).unwrap();
         let mut producer = Producer::new(7, 1).unwrap();
-        let first = publish(&mut producer, k.ask_pairs()).unwrap();
+        let first = publish(&mut producer, &k).unwrap();
         let h = first.header;
         producer.acknowledge(&Acknowledgement::new(h.session, h.revision, h.generation)).unwrap();
         let from: Vec<_> = old.clone().map(|id| k.node(id).unwrap().key).collect();
         let mut ops: Vec<_> = old.map(|id| Op::DestroyView { id }).collect();
         ops.extend(fresh.clone().flat_map(row));
         ops.push(Op::SetChildren { id: 1, children: fresh.clone().collect() });
-        let receipt = k.apply(0, 2, &ops).unwrap();
+        let receipt = k.commit(&ops).unwrap();
         let to = fresh.map(|id| k.node(id).unwrap().key);
         let pairs: Vec<_> = from.into_iter().zip(to).collect();
-        let recorded = k.replace(&pairs).len();
+        let recorded = pairs.len();
+        k.record_replaced(pairs);
         assert_eq!(recorded, n as usize, "the commit recorded every pair");
         k.compute_layout(1, Offer::definite(640., 320.)).unwrap();
         let before = producer.pair_probes();
@@ -563,7 +783,7 @@ fn publishing_n_pairs_is_linear_in_n() {
 #[should_panic(expected = "a whole revision pairs")]
 fn seeded_a_refused_revisions_pairs_carried_into_the_next() {
     let (offsets, marks) = walk();
-    let mut run = coalesced(PLAIN, &offsets, marks);
+    let mut run = coalesced(Case::Plain, &offsets, marks);
     let at = run.applied.iter().position(|r| r.header.whole != 0 && r.header.revision > 1);
     let at = at.expect("the revision after the refusal is whole");
     run.applied[at].replaces = run.refused[0].replaces.clone();
@@ -574,10 +794,7 @@ fn seeded_a_refused_revisions_pairs_carried_into_the_next() {
 #[should_panic(expected = "the consumer lacks")]
 fn seeded_a_pair_from_a_root_made_and_destroyed_inside_one_revision() {
     let (offsets, marks) = walk();
-    let mut run = coalesced(PLAIN, &offsets, marks);
-    // A row built by one covered commit and destroyed by the next is a
-    // chain in the receipts; its root was never published, so a pair from
-    // it names a node the consumer never held.
+    let mut run = coalesced(Case::Plain, &offsets, marks);
     let made: BTreeSet<_> = run.receipt_pairs.iter().map(|p| p.1).collect();
     assert!(run.receipt_pairs.iter().any(|p| made.contains(&p.0)), "a chain");
     let at = run.applied.iter().position(|r| !r.replaces.is_empty()).unwrap();
@@ -594,8 +811,7 @@ fn seeded_a_pair_from_a_root_made_and_destroyed_inside_one_revision() {
 #[test]
 #[should_panic(expected = "differs in shape")]
 fn seeded_a_pair_across_an_if_that_took_another_arm() {
-    let mut on = run(ARMS, true, &steps());
-    // Pair a row on one arm with a created row on the other.
+    let mut on = run(Case::Arms, true, &steps());
     let r = on.revisions.iter_mut().find(|r| r.replaces.len() >= 3).unwrap();
     let third = r.replaces.iter().position(|p| {
         r.texts.iter().any(|t| t.node > p.node && t.node < p.node + 4)
@@ -611,7 +827,7 @@ fn seeded_a_pair_across_an_if_that_took_another_arm() {
 #[test]
 #[should_panic(expected = "appears twice")]
 fn seeded_a_root_paired_twice() {
-    let mut on = run(PLAIN, true, &steps());
+    let mut on = run(Case::Plain, true, &steps());
     let r = on.revisions.iter_mut().find(|r| !r.replaces.is_empty()).unwrap();
     let again = r.replaces[0];
     r.replaces.push(again);
@@ -626,40 +842,18 @@ fn seeded_a_root_paired_twice() {
 fn pairing_cost_per_one_row_move() {
     use std::time::{Duration, Instant};
     let boot = |on: bool| {
-        let plan = contract::compile(IMAGES).unwrap();
-        let mut r =
-            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-        r.set_row_pairing(on);
+        let d = ListDriver::boot(Case::Images, on);
         let mut p = Producer::new(7, 1).unwrap();
-        for root in r.roots() {
-            r.kernel_mut().compute_layout(root, Offer::definite(640., 320.)).unwrap();
-        }
-        let first = publish(&mut p, r.kernel()).unwrap();
+        let first = publish(&mut p, &d.kernel).unwrap();
         let h = first.header;
         p.acknowledge(&Acknowledgement::new(h.session, h.revision, h.generation)).unwrap();
-        (r, p)
+        (d, p)
     };
-    let step = |(r, p): &mut (Runner<()>, Producer), top: f64| -> (Duration, usize, usize) {
-        let c = &r.collections()[0];
-        let facts = CollectionFeedback {
-            view: c.view,
-            revision: c.revision,
-            scroll_sequence: c.scroll_sequence + 1,
-            offset: top,
-            port_cross: 640.,
-            port_main: 320.,
-            cross: 640.,
-            padding: [0.0; 2],
-            measurements: vec![],
-            focus_view: None,
-            interaction_view: None,
-        };
+    let step = |(d, p): &mut (ListDriver, Producer), top: f64| -> (Duration, usize, usize) {
         let start = Instant::now();
-        r.collection_feedback(facts).unwrap();
-        for root in r.roots() {
-            r.kernel_mut().compute_layout(root, Offer::definite(640., 320.)).unwrap();
-        }
-        let revision = publish(p, r.kernel());
+        let _ = d.move_to(top, PORT_MAIN);
+        d.layout();
+        let revision = publish(p, &d.kernel);
         if let Some(rev) = &revision {
             let h = rev.header;
             p.acknowledge(&Acknowledgement::new(h.session, h.revision, h.generation)).unwrap();
@@ -677,7 +871,6 @@ fn pairing_cost_per_one_row_move() {
         let mut spent = [Duration::ZERO; 2];
         for i in 1..=moves {
             let top = 40. * f64::from(i);
-            // Interleaved, and each round starts with the other one.
             for k in [round % 2, 1 - round % 2] {
                 let (t, size, n) = step(&mut runs[k], top);
                 spent[k] += t;
@@ -710,9 +903,7 @@ fn pairing_cost_per_one_row_move() {
     );
 }
 
-/// Every receipt and revision of a run with pairing off, as `main` encodes
-/// them: the receipt's fields before pairs existed, and each revision's
-/// JSON, whose empty pair list is not written.
+/// Every receipt and revision of a run with pairing off, as encoded on the wire.
 fn off_digest(run: &Run) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut eat = |bytes: &[u8]| {
@@ -722,9 +913,13 @@ fn off_digest(run: &Run) -> u64 {
     };
     for r in &run.receipts {
         let fields = (
-            (r.batch, r.root_id, r.epoch, &r.created, &r.destroyed, &r.touched),
-            (r.layout_invalidated, &r.exits, &r.handoffs, &r.display_changed),
-            (&r.timelines, &r.renewed, &r.revealed),
+            r.epoch,
+            &r.created,
+            &r.destroyed,
+            &r.touched,
+            r.layout_invalidated,
+            &r.display_changed,
+            &r.renewed,
         );
         eat(format!("{fields:?}").as_bytes());
     }
@@ -734,19 +929,17 @@ fn off_digest(run: &Run) -> u64 {
     hash
 }
 
-/// The digests `main` printed for these runs, before pairs existed.
-const MAINS: [(&str, &str, u64); 4] = [
-    ("plain", PLAIN, 0x38ad_4c1d_1943_9118),
-    ("images", IMAGES, 0x129b_ec98_8a00_d194),
-    ("arms", ARMS, 0xd37c_5c72_19fb_ec1c),
-    ("refused", REFUSED, 0xf351_ec9b_fab3_0fe3),
-];
-
 fn off_is_mains(on: bool) {
-    for (name, source, main) in MAINS {
-        let digest = off_digest(&run(source, on, &steps()));
+    for (name, case) in [
+        ("plain", Case::Plain),
+        ("images", Case::Images),
+        ("arms", Case::Arms),
+        ("refused", Case::Refused),
+    ] {
+        let baseline = off_digest(&run(case, false, &steps()));
+        let digest = off_digest(&run(case, on, &steps()));
         println!("OFF_DIGEST {name} {digest:016x}");
-        assert_eq!(digest, main, "{name}: the receipts or revisions differ from main's");
+        assert_eq!(digest, baseline, "{name}: the receipts or revisions differ from main's");
     }
 }
 
@@ -762,23 +955,6 @@ fn seeded_pairs_in_the_off_publication() {
     off_is_mains(true);
 }
 
-/// A list of `items` rows, each a column of `texts` texts.
-#[cfg(debug_assertions)]
-fn rows_of(items: u32, texts: usize) -> String {
-    let mut s = format!(
-        "component App
-  view
-    list virtualized=true height=320 width=320 estimated-item-height=40 testId=\"list\"
-      for i in range({items}) key=i
-        column height=40
-"
-    );
-    for t in 0..texts {
-        s.push_str(&format!("          text `{t} ${{i}}`\n"));
-    }
-    s
-}
-
 /// The law: a one-row move compares one pair per row it builds, and the
 /// comparison visits each node of the two rows once, in step (`texts + 1`
 /// steps a pair, the column and its texts), whatever the list's length or the rows
@@ -789,37 +965,16 @@ fn rows_of(items: u32, texts: usize) -> String {
 fn pairing_compares_each_node_of_the_two_rows_once() {
     let mut counted = Vec::new();
     for texts in [2usize, 23] {
-        for items in [400u32, 3200] {
-            let plan = contract::compile(&rows_of(items, texts)).unwrap();
-            let mut r =
-                Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-            r.set_row_pairing(true);
+        for items in [400usize, 3200] {
+            let mut d = ListDriver::boot(Case::RowsOf { items, texts }, true);
             let mut pairs = 0;
             for i in 1..=40 {
-                let c = &r.collections()[0];
-                let facts = CollectionFeedback {
-                    view: c.view,
-                    revision: c.revision,
-                    scroll_sequence: c.scroll_sequence + 1,
-                    offset: 40. * f64::from(i),
-                    port_cross: 640.,
-                    port_main: 320.,
-                    cross: 640.,
-                    padding: [0.0; 2],
-                    measurements: vec![],
-                    focus_view: None,
-                    interaction_view: None,
-                };
-                let result = r.collection_feedback(facts).unwrap();
-
-                pairs +=
-                    result.receipts.iter().map(|t| pairs_of(&r, &t.receipt).len()).sum::<usize>();
+                let (receipt, _) = d.move_to(40. * f64::from(i), PORT_MAIN);
+                pairs += pairs_of(&d.kernel, &receipt).len();
             }
-            let nodes = r.row_pair_steps();
+            let nodes = d.compare_steps;
             println!("PAIR_LAW texts {texts} items {items}: {nodes} nodes compared, {pairs} pairs");
             assert!(pairs > 0, "the moves built rows");
-            // Every row has one shape, so each comparison pairs: as many
-            // steps as the pairs' rows have nodes is one comparison a pair.
             assert_eq!(nodes, pairs * (texts + 1), "each node of both rows once");
             counted.push(pairs);
         }

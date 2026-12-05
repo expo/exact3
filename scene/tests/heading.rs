@@ -1,6 +1,6 @@
-use exact_kernel::{Kernel, Offer};
-use exact_runner::Runner;
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebRunner as Runner};
 use exact_scene::*;
+use exact_scene_schema::dom::Offer;
 
 fn start(level: u32) -> Runner<()> {
     let plan = contract::compile(&format!(
@@ -21,7 +21,7 @@ fn agrees(runner: &Runner<()>, revision: &Revision) -> Result<(), String> {
     let mut snapshot = Snapshot::default();
     snapshot.apply(revision)?;
     for node in runner.kernel().roots() {
-        let n = runner.kernel().node(node).unwrap();
+        let n = exact_scene::dom::SceneDom::node(runner.kernel(), node).unwrap();
         let heading = snapshot.row::<Heading>(node).ok_or("missing heading level and style")?.0;
         if snapshot.role(node) != Some(Role::Heading)
             || Some(i64::from(heading.level)) != n.props.heading()
@@ -67,7 +67,7 @@ fn seeded_heading_level_style_and_role_changes_are_refused() {
 
 #[test]
 fn authored_direction_resolves_alignment_in_each_text_subtree() {
-    use exact_kernel::{Direction, TextAlign};
+    use exact_style_api::{Direction, TextAlign};
     let plan = contract::compile(
         "component App\n  view\n    column\n      text \"Platform\"\n      column direction=\"rtl\"\n        text \"RTL\"\n        column direction=\"ltr\"\n          text \"LTR\"\n",
     ).unwrap();
@@ -100,7 +100,7 @@ fn authored_direction_resolves_alignment_in_each_text_subtree() {
 
 #[test]
 fn implied_link_and_control_boundaries_preserve_platform_defaults() {
-    use exact_kernel::TextAlign;
+    use exact_style_api::TextAlign;
 
     let boot = |source: &str| {
         let plan = contract::compile(source).unwrap();

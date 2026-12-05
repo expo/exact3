@@ -1,10 +1,12 @@
 //! A screen laid out by the kernel, which the interim engine does not do: a scroller of
 //! rows, the first of which grows when pressed, moving every row below it.
 use super::{Check, Seed};
-use exact_kernel::{Kernel, Offer};
-use exact_runner::runner::Event as Raw;
-use exact_runner::{DataError, DataSource, Runner};
+use exact_engine_api::host_seams::source::{DataError, DataSource};
+use exact_engine_api::host_seams::web_runtime::{
+    WebDom as Kernel, WebEvent as Raw, WebRunner as Runner,
+};
 use exact_scene::*;
+use exact_scene_schema::dom::Offer;
 
 const APP: &str = r#"component Rows
   state first = "Short"
@@ -158,8 +160,8 @@ fn a_whole_snapshot_of_the_core_tables_refuses_a_fact_it_leaves_out() {
 
 #[test]
 fn hello_keeps_the_core_scene_bytes() {
-    use exact_engine_api::{Engine, Metrics, Platform};
-    use exact_engine_interim::{Interim, Links, DEFAULT_VIEWPORT};
+    use exact_engine_api::host_seams::web_runtime::{Links, WebEngine};
+    use exact_engine_api::{Engine, Metrics, Platform, Viewport};
 
     struct Measure;
     impl Platform for Measure {
@@ -168,12 +170,12 @@ fn hello_keeps_the_core_scene_bytes() {
         }
     }
     let plan = contract::compile(include_str!("../../../apps/hello/app.contract")).unwrap();
+    let viewport = Viewport { width: 390., height: 844., font: 16. };
     let mut engine =
-        Interim::from_plan(&plan.encode(), 7, Box::new(Measure), DEFAULT_VIEWPORT, Links::CORE)
-            .unwrap();
+        WebEngine::from_plan(&plan.encode(), 7, Box::new(Measure), viewport, Links::ALL).unwrap();
     engine.open("/").unwrap();
     let published = engine.take_revision().unwrap().unwrap();
-    let core = engine.image_read(|kernel, _, _| Revision::after(kernel, 7, 0)).unwrap().unwrap();
+    let core = Revision::after(engine.runner().unwrap().kernel(), 7, 0).unwrap();
     assert_eq!(serde_json::to_vec(&published).unwrap(), serde_json::to_vec(&core).unwrap());
 }
 

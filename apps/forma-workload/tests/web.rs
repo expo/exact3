@@ -1,6 +1,7 @@
 mod support;
-use exact_kernel::PropId;
-use exact_runner::{Event, Runner};
+use exact_engine_api::host_seams::web_runtime::{WebEvent as Event, WebRunner as Runner};
+use exact_engine_api::host_seams::Value;
+use exact_scene_schema::PropId;
 use support::*;
 
 fn navigate(r: &mut Runner<Answers>, url: &str) {
@@ -123,7 +124,8 @@ fn every_bar_target_exists_on_the_route_open_at_that_step() {
                         let predicate = step["predicate"].as_str().unwrap();
                         if target.starts_with("live-item-") {
                             let i: f64 = target.trim_start_matches("live-item-").parse().unwrap();
-                            r.advance((i + 1.0) * 1000.0).unwrap();
+                            let adv = r.advance((i + 1.0) * 1000.0);
+                            assert!(adv.error.is_none(), "{:?}", adv.error);
                         }
                         view(&r, &target);
                         if predicate.contains("before live-item-4 appears") {
@@ -186,20 +188,20 @@ fn every_bar_target_exists_on_the_route_open_at_that_step() {
 fn fresh_navigation_resets_in_its_commit_and_timer_retirement_keeps_progress() {
     let mut r = boot(web_plan(), "/live");
     assert_eq!(text(&r, "live-count"), "0 updates");
-    r.advance(1000.0).unwrap();
+    assert!(r.advance(1000.0).error.is_none());
     assert_eq!(text(&r, "live-count"), "1 update");
     let id = view(&r, "live-mark");
     r.dispatch(id, Event::Press).unwrap();
     assert_eq!(text(&r, "live-mark-state"), "Marked");
-    r.advance(5000.0).unwrap();
+    assert!(r.advance(5000.0).error.is_none());
     assert_eq!(text(&r, "live-count"), "5 updates");
     navigate(&mut r, "/counter");
-    r.advance(10000.0).unwrap();
-    assert_eq!(r.slot("tick"), Some(&exact_runner::Value::Number(5.0)));
+    assert!(r.advance(10000.0).error.is_none());
+    assert_eq!(r.slot("tick"), Some(&Value::Number(5.0)));
     navigate(&mut r, "/live");
     // Inspect before advancing or settling: no later reset may hide an old entry frame.
     assert_eq!(text(&r, "live-count"), "0 updates");
     assert_eq!(text(&r, "live-mark-state"), "Unmarked");
-    r.advance(11000.0).unwrap();
+    assert!(r.advance(11000.0).error.is_none());
     assert_eq!(text(&r, "live-count"), "1 update");
 }

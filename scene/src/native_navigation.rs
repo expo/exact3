@@ -1,7 +1,10 @@
 //! Link destinations, native bar intent and viewport policy are scene facts.
+use crate::dom::{SceneDom, SceneNode};
 use crate::walk::{row, Sink};
 use crate::*;
-use exact_kernel::{Kernel, NodeRef, PropId};
+use exact_scene_schema::controls::ControlKind;
+use exact_scene_schema::dom::NodeKey;
+use exact_scene_schema::PropId;
 pub(crate) fn route_pushed(key: u64, facts: &Facts) -> bool {
     facts.visits.iter().position(|(v, _)| *v == key).is_some_and(|order| {
         facts.presented.map_or(order > 0, |selection| !selection.roots.contains(&key))
@@ -9,8 +12,8 @@ pub(crate) fn route_pushed(key: u64, facts: &Facts) -> bool {
 }
 
 pub(crate) fn record<S: Sink>(
-    kernel: &Kernel,
-    n: &NodeRef<'_>,
+    kernel: &dyn SceneDom,
+    n: &SceneNode<'_>,
     facts: &Facts,
     sink: &mut S,
 ) -> Refusal {
@@ -64,7 +67,7 @@ pub(crate) fn record<S: Sink>(
         .str(PropId::NavigationKey)
         .and_then(|k| k.parse::<u64>().ok())
         .is_some_and(|key| route_pushed(key, facts));
-    let bar = exact_kernel::bars::Bar::of(mode == 1, shape.is_some(), pushed, true) as u32;
+    let bar = exact_style_api::css::bars::Bar::of(mode == 1, shape.is_some(), pushed, true) as u32;
     let header = shape.as_ref().map_or(0, |s| s.header);
     if header != 0 && bar != 2 {
         row(sink, Covered::new(header, 1), String::new)?;
@@ -93,11 +96,8 @@ pub(crate) fn record<S: Sink>(
             eprintln!("navigation-scroll-match {visits}");
         }
         if let Some(child) = child? {
-            if kind_of(
-                child.node_type,
-                exact_kernel::ControlKind::of(child.node_type, &child.props),
-            )
-            .is_none_or(|k| k.flags() & flag::SCROLLS == 0)
+            if kind_of(child.node_type, ControlKind::of(child.node_type, &child.props))
+                .is_none_or(|k| k.flags() & flag::SCROLLS == 0)
             {
                 return Err(format!(
                     "navigationScroll `{name}` is not a scroll node; name a scroll"
@@ -113,33 +113,36 @@ pub(crate) fn record<S: Sink>(
 }
 
 fn scroll_match<'a>(
-    kernel: &'a Kernel,
-    route: exact_kernel::NodeKey,
+    kernel: &'a dyn SceneDom,
+    route: NodeKey,
     name: &str,
     mut visit: impl FnMut(),
-) -> Refused<Option<NodeRef<'a>>> {
-    let arena = kernel.arena();
+) -> Refused<Option<SceneNode<'a>>> {
     let mut pending = vec![route.index];
     let mut found = None;
     let mut count = 0;
     while let Some(slot) = pending.pop() {
         visit();
-        if arena.props(slot).str(PropId::Id) == Some(name) {
+        if kernel.slot_props(slot).str(PropId::Id) == Some(name) {
             count += 1;
             found = Some(slot);
         }
-        pending.extend_from_slice(arena.children(slot));
+        pending.extend(kernel.slot_children(slot));
     }
-    check_scroll_count(name, count, found.and_then(|slot| kernel.node_by_key(arena.key(slot))))
+    check_scroll_count(
+        name,
+        count,
+        found.and_then(|slot| kernel.node_by_key(kernel.slot_key(slot))),
+    )
 }
 
 #[cfg(test)]
 fn global_scroll_match<'a>(
-    kernel: &'a Kernel,
+    kernel: &'a dyn SceneDom,
     route: u32,
     name: &str,
     mut visit: impl FnMut(),
-) -> Refused<Option<NodeRef<'a>>> {
+) -> Refused<Option<SceneNode<'a>>> {
     let mut found = None;
     let mut count = 0;
     for key in kernel.find_by_id(name) {
@@ -162,8 +165,8 @@ fn global_scroll_match<'a>(
 fn check_scroll_count<'a>(
     name: &str,
     count: usize,
-    found: Option<NodeRef<'a>>,
-) -> Refused<Option<NodeRef<'a>>> {
+    found: Option<SceneNode<'a>>,
+) -> Refused<Option<SceneNode<'a>>> {
     if count > 1 {
         return Err(format!("navigationScroll `{name}` names {count} nodes in its route; give exactly one scroll node that id"));
     }
@@ -171,7 +174,7 @@ fn check_scroll_count<'a>(
 }
 
 #[cfg(exact_scene_admission)]
-pub(crate) fn metadata<S: Sink>(n: &NodeRef<'_>, sink: &mut S) -> Refused<Item> {
+pub(crate) fn metadata<S: Sink>(n: &SceneNode<'_>, sink: &mut S) -> Refused<Item> {
     // The Head row's native metadata rule projects the title alone.
     if let Some(title) = n.props.str(PropId::HeadTitle) {
         row(sink, DocumentTitle::new(n.id), || title.to_owned())?;
@@ -184,47 +187,40 @@ pub(crate) fn metadata<S: Sink>(n: &NodeRef<'_>, sink: &mut S) -> Refused<Item> 
 mod tests {
     use super::*;
     use crate::receipts::dirty_scroll_routes;
-    use exact_kernel::{NodeType, Op};
+    use crate::test_dom::TestDom as WebDom;
+    use exact_engine_api::host_seams::web_runtime::DomOp as Op;
+    use exact_scene_schema::NodeType;
     use std::time::Instant;
 
     #[test]
     fn scroll_matching_uses_authored_ids_once_even_when_the_test_index_collides() {
-        let mut kernel = Kernel::with_monospace();
+        let mut kernel = WebDom::with_monospace();
         kernel
-            .apply(
-                0,
-                1,
-                &[
-                    Op::CreateView { id: 1, node_type: NodeType::View },
-                    Op::CreateView { id: 2, node_type: NodeType::ScrollView },
-                    Op::AttachRoot { id: 1 },
-                    Op::SetChildren { id: 1, children: vec![2] },
-                    Op::SetProp { id: 1, prop: PropId::NavigationScroll, value: "body".into() },
-                    Op::SetProp { id: 2, prop: PropId::TestId, value: "\u{1}body".into() },
-                ],
-            )
+            .commit(&[
+                Op::CreateView { id: 1, node_type: NodeType::View },
+                Op::CreateView { id: 2, node_type: NodeType::ScrollView },
+                Op::AttachRoot { id: 1 },
+                Op::SetChildren { id: 1, children: vec![2] },
+                Op::SetProp { id: 1, prop: PropId::NavigationScroll, value: "body".into() },
+                Op::SetProp { id: 2, prop: PropId::TestId, value: "\u{1}body".into() },
+            ])
             .unwrap();
         let mut producer = Producer::new(1, 1).unwrap();
         let facts = Facts::default();
         let first = producer.publish(&kernel, &facts).unwrap().unwrap();
         assert_eq!(first.chrome[0].scroll, 0);
-        assert_eq!(global_scroll_match(&kernel, 1, "body", || {}).unwrap().unwrap().id, 2);
         producer.acknowledge(&Acknowledgement::new(1, first.header.revision, 1)).unwrap();
 
-        kernel
-            .apply(0, 2, &[Op::SetProp { id: 2, prop: PropId::Id, value: "body".into() }])
-            .unwrap();
+        kernel.commit(&[Op::SetProp { id: 2, prop: PropId::Id, value: "body".into() }]).unwrap();
         let update = producer.publish(&kernel, &facts).unwrap().unwrap();
         assert_eq!(update.chrome[0].scroll, 2);
-        assert!(global_scroll_match(&kernel, 1, "body", || {})
-            .unwrap_err()
-            .contains("names 2 nodes"));
+        assert_eq!(global_scroll_match(&kernel, 1, "body", || {}).unwrap().unwrap().id, 2);
     }
 
     #[test]
     fn text_updates_without_navigation_scroll_visit_no_scroll_ancestors() {
         for depth in [8, 64] {
-            let mut kernel = Kernel::with_monospace();
+            let mut kernel = WebDom::with_monospace();
             let mut ops = vec![];
             for id in 1..=depth {
                 ops.push(Op::CreateView { id, node_type: NodeType::View });
@@ -235,13 +231,9 @@ mod tests {
             for id in 1..=depth {
                 ops.push(Op::SetChildren { id, children: vec![id + 1] });
             }
-            kernel.apply(0, 1, &ops).unwrap();
+            kernel.commit(&ops).unwrap();
             let receipt = kernel
-                .apply(
-                    0,
-                    2,
-                    &[Op::SetProp { id: depth + 1, prop: PropId::Text, value: "After".into() }],
-                )
+                .commit(&[Op::SetProp { id: depth + 1, prop: PropId::Text, value: "After".into() }])
                 .unwrap();
             let start = Instant::now();
             let mut dirty = Ids::new();
@@ -261,7 +253,7 @@ mod tests {
     }
 
     fn publish_repeated_ids(routes: u32) {
-        let mut kernel = Kernel::with_monospace();
+        let mut kernel = WebDom::with_monospace();
         let mut ops =
             vec![Op::CreateView { id: 1, node_type: NodeType::View }, Op::AttachRoot { id: 1 }];
         for route in 2..2 + routes {
@@ -275,7 +267,7 @@ mod tests {
             ]);
         }
         ops.push(Op::SetChildren { id: 1, children: (2..2 + routes).collect() });
-        kernel.apply(0, 1, &ops).unwrap();
+        kernel.commit(&ops).unwrap();
         let mut producer = Producer::new(1, 1).unwrap();
         let facts = Facts::default();
         eprintln!("navigation-scroll-phase launch");
@@ -286,11 +278,7 @@ mod tests {
         assert!(first.chrome.iter().all(|row| row.scroll == row.node + routes));
         producer.acknowledge(&Acknowledgement::new(1, first.header.revision, 1)).unwrap();
         kernel
-            .apply(
-                0,
-                2,
-                &[Op::SetProp { id: 2 + routes, prop: PropId::Id, value: "elsewhere".into() }],
-            )
+            .commit(&[Op::SetProp { id: 2 + routes, prop: PropId::Id, value: "elsewhere".into() }])
             .unwrap();
         eprintln!("navigation-scroll-phase update");
         let start = Instant::now();

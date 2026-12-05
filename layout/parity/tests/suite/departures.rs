@@ -19,7 +19,8 @@ use std::fmt::Write;
 /// Project just the limit row with the kernel web host. Display and overflow
 /// decide whether it can be emitted and retain their own declaration positions.
 pub(super) fn web_limit(css: &str, value: &str) -> String {
-    use exact_kernel::{StyleId, StyleProps, StyleValue};
+    use exact_style_api::css::{StyleProps, StyleValue};
+    use exact_style_api::StyleId;
     let mut context = StyleProps::default();
     for (name, value) in css.split(';').filter_map(|row| row.split_once(':')) {
         let ids: &[StyleId] = match name {

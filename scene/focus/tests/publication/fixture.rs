@@ -1,5 +1,4 @@
-use exact_kernel::Kernel;
-use exact_runner::Runner;
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebRunner as Runner};
 
 pub(super) fn boot(source: &str) -> Runner<()> {
     let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e:?}"));

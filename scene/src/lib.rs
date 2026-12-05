@@ -20,6 +20,7 @@ pub use canonical::CanonicalProducer;
 #[cfg(test)]
 #[path = "apply_work_tests.rs"]
 mod apply_work;
+pub mod dom;
 #[cfg(any(not(target_os = "ios"), exact_native))]
 mod entry_index;
 #[cfg(all(not(exact_scene_colours), not(exact_canvas_images)))]
@@ -31,7 +32,7 @@ mod sides;
 mod snapshot;
 pub mod text;
 mod walk;
-pub use exact_kernel::invocation::Action as DialogAction;
+pub use dom::DialogAction;
 pub use exact_scene_schema::*;
 pub use producer::Producer;
 pub use snapshot::Snapshot;
@@ -39,12 +40,14 @@ pub use snapshot::Snapshot;
 #[doc(hidden)]
 pub use walk::InputSeed;
 #[cfg(exact_native)]
-pub use walk::{read_dialog_popover, InputFlags};
+pub use walk::{read_dialog_popover, DialogPopoverReader, InputFlags};
 pub use walk::{walk, Access, Facts};
 use walk::{walk_into, Sink};
 
 include!("revision.rs");
 
+#[cfg(test)]
+mod test_dom;
 #[cfg(test)]
 mod tests;
 
@@ -96,12 +99,12 @@ mod native_paint {
 mod paint {
     pub(crate) use super::native_paint::order;
     pub(crate) fn record<S: crate::walk::Sink>(
-        kernel: &exact_kernel::Kernel,
-        node: &exact_kernel::NodeRef<'_>,
+        dom: &dyn crate::dom::SceneDom,
+        node: &crate::dom::SceneNode<'_>,
         sink: &mut S,
         colour: bool,
     ) -> crate::Refusal {
-        super::native_paint::record(kernel, node, sink, colour)?;
+        super::native_paint::record(dom, node, sink, colour)?;
         super::image::record(node, sink)
     }
 }

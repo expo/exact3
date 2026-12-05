@@ -1,10 +1,12 @@
 //! Image sources are resolved once; styles keep authored absence distinct from fill.
+use crate::dom::SceneNode;
 use crate::walk::{row, Sink};
 use crate::*;
-use exact_kernel::{generated::StyleId, NodeRef, NodeType, PropId};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 
 pub(crate) fn record<S: Sink>(
-    n: &NodeRef<'_>,
+    n: &SceneNode<'_>,
     sink: &mut S,
     #[cfg(exact_scene_colours)] roles: &mut ColourRoles,
 ) -> Refusal {
@@ -13,7 +15,7 @@ pub(crate) fn record<S: Sink>(
     }
     if let Some(source) = n.props.str(PropId::ImageSource) {
         let (kind, value) = if let Some(role) = source.strip_prefix("symbol:") {
-            (2, exact_kernel::apple_symbol_name(role))
+            (2, exact_style_api::symbol::apple_symbol_name(role))
         } else if source.starts_with("https://") || source.starts_with("http://") {
             (0, source)
         } else {

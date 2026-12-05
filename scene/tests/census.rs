@@ -1,9 +1,13 @@
 //! Hourly inventory of route-produced facts outside the scene vocabulary.
-use exact_kernel::ControlKind;
-use exact_kernel::{generated::StyleId, Kernel, Offer, PropId};
+use exact_engine_api::host_seams::source::{DataError, DataSource};
+use exact_engine_api::host_seams::web_runtime::{WebDom as Kernel, WebRunner as Runner};
 use exact_plan::Plan;
-use exact_runner::Runner;
 use exact_scene_images::{kind_of, Role};
+use exact_scene_schema::controls::ControlKind;
+use exact_scene_schema::dom::Offer;
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::ColorValue;
+use exact_style_api::StyleId;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -84,7 +88,7 @@ fn facts(kernel: &Kernel) -> Missing {
             let name = s.name();
             // Layout styles are already represented by the settled frame and child relation.
             // Paint and text styles require their own facts even when layout also reads them.
-            let represented = (n.node_type == exact_kernel::NodeType::Image
+            let represented = (n.node_type == NodeType::Image
                 && matches!(s, StyleId::ObjectFit | StyleId::TintColor))
                 || (n.props.heading().is_some() && s == StyleId::FontWeight)
                 || matches!(
@@ -144,21 +148,22 @@ fn facts(kernel: &Kernel) -> Missing {
                 add("paint fact", name.into());
             }
         }
-        if n.node_type == exact_kernel::NodeType::Text
-            && n.text_runs().iter().any(|r| r.inline.is_some() || r.style != n.text_style())
+        let sn = exact_scene::dom::SceneDom::node(kernel, id).unwrap();
+        if n.node_type == NodeType::Text
+            && sn.text_runs().iter().any(|r| r.inline.is_some() || r.style != sn.text_style())
         {
             add("side record", "styled text runs".into());
         }
         // The record carries named roles, fixed colours and light/dark pairs.
         let mut colours = vec![
-            n.style.mask.has(StyleId::TextColor).then(|| n.text_color()),
+            n.style.mask.has(StyleId::TextColor).then(|| sn.text_color()),
             n.style.background_color,
         ];
         for (width, colour) in n
             .style
             .border_widths_in(&kernel.env_of(id))
             .into_iter()
-            .zip(n.style.border_colors(n.text_color()))
+            .zip(n.style.border_colors(sn.text_color()))
         {
             if width != 0. {
                 colours.push(Some(colour));
@@ -167,9 +172,7 @@ fn facts(kernel: &Kernel) -> Missing {
         for colour in colours.into_iter().flatten() {
             if !matches!(
                 colour,
-                exact_kernel::ColorValue::Fixed(_)
-                    | exact_kernel::ColorValue::LightDark(_, _)
-                    | exact_kernel::ColorValue::Role(_)
+                ColorValue::Fixed(_) | ColorValue::LightDark(_, _) | ColorValue::Role(_)
             ) {
                 add("paint fact", format!("colour {colour:?}"));
             }
@@ -195,12 +198,12 @@ fn value(p: &Plan, ty: exact_plan::TypesId) -> exact_plan::Value {
         T::Record => V::record(t.fields.iter().map(|f| value(p, p.field(f).ty)).collect()),
     }
 }
-impl exact_runner::DataSource for Shapes {
+impl DataSource for Shapes {
     fn query(
         &mut self,
         name: &str,
         _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, exact_runner::DataError> {
+    ) -> Result<exact_plan::Value, DataError> {
         let ty = self
             .0
             .resources
@@ -208,7 +211,7 @@ impl exact_runner::DataSource for Shapes {
             .find(|r| self.0.str(r.source) == name)
             .map(|r| r.ty)
             .or_else(|| self.0.sources.iter().find(|s| self.0.str(s.name) == name).map(|s| s.ty))
-            .ok_or_else(|| exact_runner::DataError::UnknownSource(name.into()))?;
+            .ok_or_else(|| DataError::UnknownSource(name.into()))?;
         Ok(value(&self.0, ty))
     }
 }

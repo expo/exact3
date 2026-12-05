@@ -1,21 +1,20 @@
+use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_engine_calls::CapturedAppSources;
-use exact_engine_images::Imaged;
-use exact_engine_interim::{
-    Answering, Calling, CapturedInputs, CapturesShown, Interim, Links, DEFAULT_VIEWPORT,
-};
 
 struct Fixed;
 
-impl Platform for Fixed {
-    fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
-        Metrics {
-            width: size,
-            height: size,
-            baseline: size,
-        }
+impl StyledPlatform for Fixed {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let size = r.runs.first().map_or(17.0, |run| run.style.font_size);
+        Metrics::new(size, size, size)
     }
 }
+
+const DEFAULT_VIEWPORT: Viewport = Viewport {
+    width: 390.,
+    height: 844.,
+    font: 17.,
+};
 
 const APP: &str = r#"component App
   state count = 0
@@ -24,7 +23,109 @@ const APP: &str = r#"component App
   view
     column
       button "Add" press=add testId="add"
+      text `${count}` testId="count"
 "#;
+
+struct ShownCore {
+    inner: CoreEngine,
+    construction: Construction,
+}
+
+impl ShownCore {
+    fn new(source: &str, session: u64) -> Self {
+        let plan = contract::compile(source).unwrap();
+        let inner = CoreEngine::new(
+            &plan,
+            session,
+            HostInputs {
+                viewport: DEFAULT_VIEWPORT,
+                platform: Box::new(Fixed),
+                column: exact_style_api::metrics::Column::Ios,
+            },
+        )
+        .unwrap();
+        let construction =
+            exact_engine_api::reply_authority::ReplyEpoch::default().construction(session);
+        Self {
+            inner,
+            construction,
+        }
+    }
+}
+
+impl Engine for ShownCore {
+    type Capability = <CoreEngine as Engine>::Capability;
+    fn info(c: &Self::Capability) -> CapabilityInfo {
+        <CoreEngine as Engine>::info(c)
+    }
+    fn open(&mut self, url: &str) -> Result<String, Refusal> {
+        self.inner.open(url)
+    }
+    fn post(&mut self, event: Event) -> Verdict {
+        self.inner.post(event)
+    }
+    fn deliver(&mut self, c: &Self::Capability, r: Reply) -> Verdict {
+        self.inner.deliver(c, r)
+    }
+    fn run(&mut self) -> Verdict {
+        self.inner.run()
+    }
+    fn sync(&mut self, q: Question) -> Result<Answered, Verdict> {
+        self.inner.sync(q)
+    }
+    fn take_work(&mut self) -> Vec<Work<Self::Capability>> {
+        self.inner.take_work()
+    }
+    fn take_cancelled(&mut self) -> Vec<Ticket> {
+        self.inner.take_cancelled()
+    }
+    fn resize(&mut self, v: Viewport) -> Verdict {
+        self.inner.resize(v)
+    }
+    fn acknowledge(&mut self, a: Acknowledgement) -> Verdict {
+        self.inner.acknowledge(a)
+    }
+    fn refuse(&mut self, a: Acknowledgement) -> Verdict {
+        self.inner.refuse(a)
+    }
+    fn take_revision(&mut self) -> Result<Option<Revision>, String> {
+        self.inner.take_revision()
+    }
+    fn url(&self) -> String {
+        self.inner.url()
+    }
+    fn turns(&self, since: u64) -> Vec<Turn> {
+        self.inner.turns(since)
+    }
+}
+
+impl ShownInputs for ShownCore {
+    fn shown_identity(&mut self) -> ShownIdentity {
+        ShownIdentity {
+            construction: self.construction,
+        }
+    }
+    fn post_shown(
+        &mut self,
+        identity: ShownIdentity,
+        revision: u64,
+        generation: u32,
+        input: impl Into<ShownInput>,
+    ) -> Verdict {
+        if identity.construction.session != self.construction.session {
+            return Verdict::WrongSession;
+        }
+        if identity.construction != self.construction {
+            return Verdict::StaleGeneration;
+        }
+        let (event, _) = input.into().into_parts();
+        self.inner.post(Event::Shown {
+            revision,
+            generation,
+            input: Box::new(event),
+        })
+    }
+}
 
 #[test]
 fn compact_arrival_records_keep_the_scalar_and_observed_wire_forms() {
@@ -83,275 +184,109 @@ fn presented<E: Engine>(engine: &mut E) -> (u64, u32, Node) {
     )
 }
 
-fn check<E: Engine + ShownInputs, S: CapturesShown>(
-    engine: &mut E,
-    core: impl Fn(&mut E) -> &mut Interim<S>,
-    timed: bool,
-    present: impl FnOnce(&mut E) -> (u64, u32, Node),
-) {
-    let (revision, generation, node) = present(engine);
+#[test]
+fn core_engine_queues_shown_and_direct_events_in_order() {
+    let mut engine = ShownCore::new(APP, 7);
+    let (revision, generation, node) = presented(&mut engine);
     let shown = engine.shown_identity();
     let press = Event::Press { node };
-    let expected = queue_pair(engine, &core, shown, (revision, generation), &press, timed);
-    carry(core(engine));
+    assert_eq!(
+        engine.post_shown(shown, revision, generation, press.clone()),
+        Verdict::Queued
+    );
+    assert_eq!(engine.post(press.clone()), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
     assert_eq!(engine.run(), Verdict::Accepted);
     assert_eq!(engine.run(), Verdict::Idle);
-    check_turns(engine, Some((revision, generation)), &press, expected);
-}
 
-fn queue_pair<E: Engine + ShownInputs, S: CapturesShown>(
-    engine: &mut E,
-    core: impl Fn(&mut E) -> &mut Interim<S>,
-    shown: ShownIdentity,
-    (revision, generation): (u64, u32),
-    press: &Event,
-    timed: bool,
-) -> [Option<f64>; 2] {
-    if timed {
-        let engine = core(engine);
-        assert_eq!(
-            engine.post_shown_at(shown, revision, generation, press.clone(), 3.),
-            Verdict::Queued
-        );
-        assert_eq!(engine.post_at(press.clone(), 4.), Verdict::Queued);
-        [Some(3.), Some(4.)]
-    } else {
-        assert_eq!(
-            engine.post_shown(shown, revision, generation, press.clone()),
-            Verdict::Queued
-        );
-        assert_eq!(engine.post(press.clone()), Verdict::Queued);
-        assert_eq!(core(engine).post_at(press.clone(), 4.), Verdict::AppRefused);
-        [None, None]
-    }
-}
-
-fn carry<S: Answering>(engine: &mut Interim<S>) {
-    assert_eq!(engine.posted_len(), 2);
-    let carrier = engine.take_posted().unwrap();
-    assert_eq!(carrier.len(), 2);
-    assert!(engine.posted_is_empty());
-    assert!(engine.restore_posted(carrier).is_ok());
-}
-
-fn check_turns(
-    engine: &impl Engine,
-    shown: Option<(u64, u32)>,
-    press: &Event,
-    time: [Option<f64>; 2],
-) {
     let turns = engine.turns(1);
     assert_eq!(turns.len(), 2);
-    let first = shown.map_or_else(
-        || press.clone(),
-        |(revision, generation)| Event::Shown {
+    assert_eq!(
+        turns[0].cause,
+        Cause::Event(Event::Shown {
             revision,
             generation,
             input: Box::new(press.clone()),
-        },
+        })
     );
-    assert_eq!(turns[0].cause, Cause::Event(first));
-    assert_eq!(turns[1].cause, Cause::Event(press.clone()));
+    assert_eq!(turns[1].cause, Cause::Event(press));
+    let count_node = match engine
+        .sync(Question::Find {
+            test_id: "count".into(),
+        })
+        .unwrap()
+    {
+        Answered::Node(Some(n)) => n,
+        other => panic!("expected count node, got {other:?}"),
+    };
     assert_eq!(
-        [
-            turns[0].arrival.map(Arrival::ms),
-            turns[1].arrival.map(Arrival::ms)
-        ],
-        time
+        engine.sync(Question::Text { node: count_node }).unwrap(),
+        Answered::Texts(vec!["2".into()])
     );
 }
 
 #[test]
-fn core_and_calling_keep_the_selected_record() {
-    let plan = contract::compile(APP).unwrap().encode();
-    let mut captured = Interim::<CapturedInputs<true, true>>::from_captured_plan::<true>(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    check(&mut captured, |engine| engine, true, presented);
-    let mut shown_only = Interim::<CapturedInputs<false, true>>::from_captured_plan::<true>(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    check(&mut shown_only, |engine| engine, false, presented);
-
-    let mut calling = Calling::<CapturedAppSources<true, true>>::new(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    check(&mut calling, |engine| engine, true, presented);
-    let mut calling = Calling::<CapturedAppSources<false, true>>::new(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    check(&mut calling, |engine| engine, false, presented);
-}
-
-#[test]
-fn image_carrier_returns_the_same_posted_input() {
-    image_transfer::<false>();
-    image_transfer::<true>();
-}
-
-fn image_transfer<const CLOCK: bool>()
-where
-    CapturedInputs<CLOCK, true>: CapturesShown,
-{
-    let plan = contract::compile(APP).unwrap().encode();
-    let mut core = Interim::<CapturedInputs<CLOCK, true>>::from_captured_plan::<true>(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    let (revision, generation, node) = presented(&mut core);
-    let mut image = Imaged::new(core, 7).unwrap();
-    assert!(image.take_revision().unwrap().is_some());
-    let shown = image.shown_identity();
+fn shown_identity_rejects_foreign_session_and_reopened_construction() {
+    let mut origin = ShownCore::new(APP, 8);
+    let mut reopened = ShownCore::new(APP, 7);
+    let mut target = ShownCore::new(APP, 7);
+    let _ = presented(&mut origin);
+    let _ = presented(&mut reopened);
+    let (revision, generation, node) = presented(&mut target);
+    let current = target.shown_identity();
+    let foreign = origin.shown_identity();
+    let stale = reopened.shown_identity();
     let press = Event::Press { node };
-    let expected = queue_pair(
-        &mut *image,
-        |engine| engine,
-        shown,
-        (revision, generation),
-        &press,
-        CLOCK,
-    );
-    carry(&mut image);
-    assert_eq!(image.run(), Verdict::Accepted);
-    assert_eq!(image.run(), Verdict::Accepted);
-    assert_eq!(image.run(), Verdict::Idle);
-    let core_target = (!cfg!(exact_native)).then_some((revision, generation));
-    check_turns(&*image, core_target, &press, expected);
-}
 
-#[cfg(exact_canvas_draw)]
-#[test]
-fn drawing_carrier_returns_the_same_posted_input() {
-    drawing_transfer::<false>();
-    drawing_transfer::<true>();
-}
-
-#[cfg(exact_canvas_draw)]
-fn drawing_transfer<const CLOCK: bool>()
-where
-    CapturedInputs<CLOCK, true>: CapturesShown,
-{
-    use exact_engine_interim::Drawing;
-    let mut source = APP.to_owned();
-    source.push_str("      canvas surface=rectangle(2) width=20 height=10\n");
-    let plan = contract::compile(&source).unwrap().encode();
-    let core = Calling::<CapturedInputs<CLOCK, true>>::new(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    let incarnation = DrawSession::new(7).advance();
-    let mut drawing = Drawing::new(core, incarnation, &["rectangle"], 2.).unwrap();
-    check(
-        &mut drawing,
-        |engine| engine,
-        CLOCK,
-        |drawing| {
-            drawing.open("/").unwrap();
-            let publication = drawing.take_canvas_revision().unwrap().unwrap();
-            let mut shown = exact_scene::Snapshot::default();
-            shown.apply(&publication.scene).unwrap();
-            assert_eq!(
-                drawing.acknowledge_canvas(&publication.acknowledgement),
-                Verdict::Accepted
-            );
-            let Answered::Node(Some(node)) = drawing
-                .sync(Question::Find {
-                    test_id: "add".into(),
-                })
-                .unwrap()
-            else {
-                panic!("the canvas publication has the button");
-            };
-            (
-                publication.scene.header.revision,
-                shown.item(node).unwrap().node.generation,
-                node,
-            )
-        },
-    );
-}
-
-#[test]
-fn clockless_core_carries_only_the_event() {
-    let plan = contract::compile(APP).unwrap().encode();
-    let mut core =
-        Interim::from_plan(&plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL).unwrap();
-    let (_, _, node) = presented(&mut core);
-    assert_eq!(core.post(Event::Press { node }), Verdict::Queued);
-    assert_eq!(core.post(Event::Press { node }), Verdict::Queued);
-    let first = core.take_posted().unwrap();
-    assert!(core.restore_posted(first).is_ok());
-    assert_eq!(core.run(), Verdict::Accepted);
-    assert_eq!(core.run(), Verdict::Accepted);
-    assert_eq!(core.run(), Verdict::Idle);
-    assert!(core.turns(1).into_iter().all(|turn| turn.arrival.is_none()));
-}
-
-#[test]
-fn a_real_live_clock_is_read_once_at_ingress() {
-    let plan = contract::compile(APP).unwrap().encode();
-    let mut core = Interim::<CapturedInputs<true, false>>::from_captured_plan::<true>(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    let (_, _, node) = presented(&mut core);
-    let origin = std::time::Instant::now();
-    let reads = std::rc::Rc::new(std::cell::Cell::new(0));
-    let count = reads.clone();
-    let ingress = std::rc::Rc::new(std::cell::Cell::new(0.));
-    let sample = ingress.clone();
     assert_eq!(
-        core.live_clock(Box::new(move || {
-            count.set(count.get() + 1);
-            let at = origin.elapsed().as_secs_f64() * 1000.;
-            sample.set(at);
-            at
-        })),
+        target.post_shown(foreign, revision, generation, press.clone()),
+        Verdict::WrongSession
+    );
+    assert_eq!(
+        target.post_shown(stale, revision, generation, press.clone()),
+        Verdict::StaleGeneration
+    );
+    assert_eq!(target.run(), Verdict::Idle);
+    assert_eq!(
+        target.post_shown(current, revision, generation, press),
+        Verdict::Queued
+    );
+    assert_eq!(target.run(), Verdict::Accepted);
+}
+
+#[test]
+fn clockless_core_records_no_arrival_timestamp() {
+    let mut engine = ShownCore::new(APP, 7);
+    let (_, _, node) = presented(&mut engine);
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.run(), Verdict::Idle);
+    assert!(engine
+        .turns(1)
+        .into_iter()
+        .all(|turn| turn.arrival.is_none()));
+}
+
+#[test]
+fn live_clock_installs_on_core_engine_and_arrival_round_trips() {
+    let mut engine = ShownCore::new(APP, 7);
+    let (_, _, node) = presented(&mut engine);
+    let origin = std::time::Instant::now();
+    assert_eq!(
+        engine
+            .inner
+            .live_clock(Box::new(move || origin.elapsed().as_secs_f64() * 1000.)),
         Verdict::Accepted
     );
-    assert_eq!(core.post(Event::Press { node }), Verdict::Queued);
-    let transfer = core.take_posted().unwrap();
-    assert!(core.restore_posted(transfer).is_ok());
-    assert_eq!(reads.get(), 1);
-    let admitted = ingress.get();
-    assert_eq!(core.run(), Verdict::Accepted);
-    assert_eq!(reads.get(), 2);
-    assert_eq!(core.turns(1)[0].arrival.map(Arrival::ms), Some(admitted));
-    let arrival = core.turns(1)[0].arrival.unwrap();
-    assert_eq!(arrival.observed_ms(), Some(ingress.get()));
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+
+    let arrival = Arrival::try_from(1.5)
+        .unwrap()
+        .with_observation(2.5)
+        .unwrap();
     let encoded = serde_json::to_value(arrival).unwrap();
     assert_eq!(serde_json::from_value::<Arrival>(encoded).unwrap(), arrival);
     let legacy: Arrival = serde_json::from_str("3.0").unwrap();

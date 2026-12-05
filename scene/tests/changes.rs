@@ -1,11 +1,40 @@
 //! A change equals a fresh walk. After every turn a consumer applies the change published to
 //! what it held, and the result must be the fresh walk byte for byte. Each seed mutates one
 //! behaviour of the published change and must be refused here.
+use exact_core_engine::{Capability, CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_engine_interim::{Capability, Interim};
 use exact_scene::*;
 use exact_scene::{Kind, Node};
 use std::path::Path;
+
+type NotesEngine = CoreEngine;
+
+struct Measured;
+
+impl StyledPlatform for Measured {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let width = match r.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let size = r.runs.first().map_or(16.0, |run| run.style.font_size);
+        let advance = size / 2.;
+        let wrap = ((width / advance).floor() as usize).max(1);
+        let n = text.chars().count();
+        let lines = n.max(1).div_ceil(wrap);
+        Metrics::new((advance * n.min(wrap) as f32).min(width), size * lines as f32, size * 0.8)
+    }
+}
+
+fn core_host() -> HostInputs {
+    HostInputs {
+        viewport: Viewport { width: 390., height: 844., font: 16. },
+        platform: Box::new(Measured),
+        column: exact_style_api::metrics::Column::Ios,
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Seed {
@@ -157,40 +186,56 @@ pub fn stale(consumer: &Snapshot, change: &mut Revision) {
     }
 }
 
-/// The interim engine, with each revision it publishes applied and checked.
-struct Walked(Interim, Check, Option<Revision>);
+/// The core engine, with each revision it publishes applied and checked.
+struct Walked {
+    engine: NotesEngine,
+    oracle: Snapshot,
+    check: Check,
+    last: Option<Revision>,
+}
 
 impl Walked {
     fn walk(&mut self) {
-        let published = self.0.take_revision().expect("the interim publishes");
-        let Some(fresh) = self.0.walk().expect("the interim walks") else { return };
-        let expected = self.1.producer.next(fresh.clone()).expect("the reference publishes");
-        assert_eq!(serde_json::to_vec(&published).unwrap(), serde_json::to_vec(&expected).unwrap());
-        if let Some(r) = &expected {
-            self.1
-                .producer
-                .acknowledge(&Acknowledgement::new(
-                    r.header.session,
-                    r.header.revision,
-                    r.header.generation,
-                ))
-                .unwrap();
-        }
+        let published = self.engine.take_revision().expect("the core engine publishes");
         if let Some(change) = published {
-            if self.1.seed == Seed::StaleGenerationWhole && change.header.whole == 0 {
-                // As if the consumer refused: the producer answers with a whole snapshot.
-                let mut whole = Producer::new(1, 1).unwrap().next(fresh.clone()).unwrap().unwrap();
-                whole.header.revision = self.1.consumer.header.revision + 1;
-                stale(&self.1.consumer, &mut whole);
-                self.1.receive(whole, fresh);
-            } else {
-                self.1.receive(change.clone(), fresh);
+            if self.check.applied.is_empty() {
+                self.check.producer =
+                    Producer::new(change.header.session, change.header.generation).unwrap();
             }
-            // This consumer presents every turn, so it acknowledges what it applied.
+            self.oracle.apply(&change).expect("oracle snapshot applies");
+            let fresh = self.oracle.tables();
+            let expected =
+                self.check.producer.next(fresh.clone()).expect("the reference publishes");
+            assert_eq!(
+                serde_json::to_vec(&Some(&change)).unwrap(),
+                serde_json::to_vec(&expected).unwrap()
+            );
+            if let Some(r) = &expected {
+                self.check
+                    .producer
+                    .acknowledge(&Acknowledgement::new(
+                        r.header.session,
+                        r.header.revision,
+                        r.header.generation,
+                    ))
+                    .unwrap();
+            }
+            if self.check.seed == Seed::StaleGenerationWhole && change.header.whole == 0 {
+                let mut whole = Producer::new(change.header.session, change.header.generation)
+                    .unwrap()
+                    .next(fresh.clone())
+                    .unwrap()
+                    .unwrap();
+                whole.header.revision = self.check.consumer.header.revision + 1;
+                stale(&self.check.consumer, &mut whole);
+                self.check.receive(whole, fresh);
+            } else {
+                self.check.receive(change.clone(), fresh);
+            }
             let h = change.header;
             let shown = Acknowledgement::new(h.session, h.revision, h.generation);
-            assert_eq!(self.0.acknowledge(shown), Verdict::Accepted);
-            self.2 = Some(change);
+            assert_eq!(self.engine.acknowledge(shown), Verdict::Accepted);
+            self.last = Some(change);
         }
     }
 }
@@ -198,28 +243,28 @@ impl Walked {
 impl Engine for Walked {
     type Capability = Capability;
     fn info(c: &Capability) -> CapabilityInfo {
-        Interim::info(c)
+        NotesEngine::info(c)
     }
     fn post(&mut self, event: Event) -> Verdict {
-        self.0.post(event)
+        self.engine.post(event)
     }
     fn run(&mut self) -> Verdict {
-        let verdict = self.0.run();
+        let verdict = self.engine.run();
         self.walk();
         verdict
     }
     fn sync(&mut self, question: Question) -> Result<Answered, Verdict> {
-        let answer = self.0.sync(question);
+        let answer = self.engine.sync(question);
         self.walk();
         answer
     }
     fn deliver(&mut self, c: &Capability, reply: Reply) -> Verdict {
-        let verdict = self.0.deliver(c, reply);
+        let verdict = self.engine.deliver(c, reply);
         self.walk();
         verdict
     }
     fn resize(&mut self, viewport: Viewport) -> Verdict {
-        let verdict = self.0.resize(viewport);
+        let verdict = self.engine.resize(viewport);
         self.walk();
         verdict
     }
@@ -228,21 +273,19 @@ impl Engine for Walked {
         Verdict::Accepted
     }
     fn refuse(&mut self, shown: Acknowledgement) -> Verdict {
-        self.0.refuse(shown)
+        self.engine.refuse(shown)
     }
     fn take_work(&mut self) -> Vec<Work<Capability>> {
-        self.0.take_work()
+        self.engine.take_work()
     }
     fn take_cancelled(&mut self) -> Vec<Ticket> {
-        self.0.take_cancelled()
+        self.engine.take_cancelled()
     }
     /// What the turns since the last take published, as the slice asks for it.
     fn take_revision(&mut self) -> Result<Option<Revision>, String> {
         self.walk();
-        // The slice's own presenter did not see the turns between its takes, so it is
-        // handed what this consumer holds, whole.
-        Ok(self.2.take().map(|change| {
-            let (h, held) = (change.header, self.1.consumer.tables().clone());
+        Ok(self.last.take().map(|change| {
+            let (h, held) = (change.header, self.check.consumer.tables().clone());
             let mut whole =
                 Producer::new(h.session, h.generation).unwrap().next(held).unwrap().unwrap();
             whole.header.revision = h.revision;
@@ -250,15 +293,15 @@ impl Engine for Walked {
         }))
     }
     fn open(&mut self, url: &str) -> Result<String, Refusal> {
-        let opened = self.0.open(url);
+        let opened = self.engine.open(url);
         self.walk();
         opened
     }
     fn url(&self) -> String {
-        self.0.url()
+        self.engine.url()
     }
     fn turns(&self, from: u64) -> Vec<Turn> {
-        self.0.turns(from)
+        self.engine.turns(from)
     }
 }
 
@@ -272,11 +315,12 @@ fn app() -> std::path::PathBuf {
     for name in ["app.contract", "app.forma", "slice.toml"] {
         std::fs::copy(source.join(name), app.join(name)).unwrap();
     }
-    // The steps from here on are about a presenter that withholds its acknowledgement
-    // or aims input; this consumer presents every turn, and the interim's own tests run them.
+    // Keep the runtime slice steps; development site/token inspection and presenter-withholding
+    // steps are outside the production core engine.
     let slice = std::fs::read_to_string(app.join("slice.toml")).unwrap();
-    let host = slice.find("[[step]]\nname = \"present the detail before host input\"");
-    let kept = &slice[..host.expect("the slice's presenter steps begin where they did")];
+    let dev =
+        slice.find("[[step]]\nname = \"inspect a title: its declaration and its colour's token\"");
+    let kept = &slice[..dev.expect("the slice's dev inspection steps begin where they did")];
     std::fs::write(app.join("slice.toml"), kept).unwrap();
     for file in std::fs::read_dir(source.join("data")).unwrap().map(Result::unwrap) {
         std::fs::copy(file.path(), app.join("data").join(file.file_name())).unwrap();
@@ -284,16 +328,18 @@ fn app() -> std::path::PathBuf {
     app
 }
 
-/// The notes slice through the interim engine, checked after every turn.
+/// The notes slice through the core engine, checked after every turn.
 pub fn notes(seed: Seed) -> Check {
     let app = app();
-    let interim = Interim::new(&app.join("app.contract"), 1).expect("the notes app compiles");
-    let mut walked = Walked(interim, Check::new(seed), None);
+    let plan = contract::compile_path(&app.join("app.contract")).expect("the notes app compiles");
+    let engine = NotesEngine::new(&plan, 1, core_host()).expect("core engine boots");
+    let mut walked =
+        Walked { engine, oracle: Snapshot::default(), check: Check::new(seed), last: None };
     let report = exact_engine_slice::run(&mut walked, &app).expect("slice.toml reads");
     std::fs::remove_dir_all(&app).unwrap();
     let failures = report.failures();
     assert!(failures.is_empty(), "{failures:#?}");
-    walked.1
+    walked.check
 }
 
 #[path = "changes/clip.rs"]

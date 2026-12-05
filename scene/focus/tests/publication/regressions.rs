@@ -1,8 +1,7 @@
 use super::*;
-use exact_kernel::{Display, NodeType, Visibility};
 
 pub(super) fn apply(kernel: &mut Kernel, ops: &[Op]) {
-    kernel.apply(0, 0, ops).unwrap();
+    kernel.commit(ops).unwrap();
 }
 
 fn publish(publisher: &mut Publisher, kernel: &Kernel) -> Publication {
@@ -668,15 +667,11 @@ fn covered_route_header_buttons_are_pruned_from_focus_order() {
     };
     runner
         .kernel_mut()
-        .apply(
-            0,
-            1,
-            &[
-                prop(outlet, PropId::NavigationBack, "back"),
-                prop(route, PropId::NavigationKey, "1"),
-                prop(route, PropId::NavigationPresentation, ""),
-            ],
-        )
+        .commit(&[
+            prop(outlet, PropId::NavigationBack, "back"),
+            prop(route, PropId::NavigationKey, "1"),
+            prop(route, PropId::NavigationPresentation, ""),
+        ])
         .unwrap();
     let visits = vec![(1, "/".to_owned())];
     let pressed = |_: u32| true;
@@ -709,7 +704,7 @@ fn covered_route_header_buttons_are_pruned_from_focus_order() {
     );
 
     // Turning the native bar off removes Covered; header stops and positive ranks return.
-    runner.kernel_mut().apply(0, 2, &[prop(route, PropId::NavigationBar, "none")]).unwrap();
+    runner.kernel_mut().commit(&[prop(route, PropId::NavigationBar, "none")]).unwrap();
     step(&mut publisher, &mut applied, &mut scene, runner.kernel());
     assert!(scene.row::<exact_scene::Covered>(hdr).is_none());
     assert_eq!(find(&applied, Query::First, |_| true), Ok(Some(Target::Mounted(rank_key))));
@@ -719,7 +714,7 @@ fn covered_route_header_buttons_are_pruned_from_focus_order() {
     );
 
     // Turning the native bar back on re-covers the header and prunes its ranked stop again.
-    runner.kernel_mut().apply(0, 3, &[prop(route, PropId::NavigationBar, "auto")]).unwrap();
+    runner.kernel_mut().commit(&[prop(route, PropId::NavigationBar, "auto")]).unwrap();
     step(&mut publisher, &mut applied, &mut scene, runner.kernel());
     assert!(scene.row::<exact_scene::Covered>(hdr).is_some_and(|(r, _)| r.whole != 0));
     assert_eq!(find(&applied, Query::First, |_| true), Ok(Some(Target::Mounted(body_key))));

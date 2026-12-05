@@ -9,8 +9,12 @@ pub mod engine;
 pub mod eval;
 pub mod events;
 pub mod queries;
+pub mod scene_dom;
+pub mod timed;
 
 pub use dom::{Choice, WebDom, WebNodeRef, WebOp};
 pub use engine::{checked_router, Declared, Links, WebCapability, WebEngine};
 pub use eval::{Carried, Checkpoint, WebCollection, WebCollectionRow, WebRunner};
-pub use events::{Advanced, ControlValue, WebCommand, WebError, WebEvent};
+pub use events::{Advanced, ControlValue, WebCommand, WebError, WebEvent, TIMER_FIRE_LIMIT};
+pub use scene_dom::DomOp;
+pub use timed::CollectionHandle;

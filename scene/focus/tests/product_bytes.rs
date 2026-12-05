@@ -58,13 +58,14 @@ impl Scratch {
             "[profile.release.build-override]\nstrip = false\n",
             "[dependencies]\nserde_json = \"1\"\n",
         ));
+        manifest += &format!(
+            "exact-engine-api = {{ path = {:?}, features = [\"host-seams\"] }}\n",
+            self.root.join("engine/api")
+        );
         let mut deps = vec![
-            ("exact-engine-api", "engine/api"),
-            ("exact-engine-host", "engine/host"),
-            ("exact-kernel", "kernel"),
             ("exact-plan", "plan"),
-            ("exact-runner", "runner"),
             ("exact-scene", "scene"),
+            ("exact-scene-schema", "scene/schema"),
         ];
         if !matches!(focus, Focus::Absent) {
             deps.push(("exact-scene-focus", "scene/focus"));
@@ -72,10 +73,6 @@ impl Scratch {
         for (name, path) in deps {
             manifest += &format!("{name} = {{ path = {:?} }}\n", self.root.join(path));
         }
-        manifest += &format!(
-            "[patch.crates-io]\ntaffy = {{ path = {:?} }}\n",
-            self.root.join("vendor/taffy")
-        );
         manifest
     }
 

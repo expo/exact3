@@ -9,9 +9,9 @@ publish = false
 native_headers = []
 
 [dependencies]
-exact-kernel = { path = "../kernel" }
-exact-scene-schema = { path = "schema" }
-exact-style-api = { path = "../engine/style/api" }
+exact-scene-schema = { path = "schema", features = ["dom"] }
+exact-style-api = { path = "../engine/style/api", features = ["css"] }
+exact-textflow = { path = "../textflow" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -21,8 +21,7 @@ serde_json = "1"
 [dev-dependencies]
 exact-scene-images = { path = "images" }
 contract = { path = "../contract/cli" }
-exact-engine-api = { path = "../engine/api" }
-exact-engine-interim = { path = "../engine/interim" }
+exact-core-engine = { path = "../engine/core-engine" }
+exact-engine-api = { path = "../engine/api", features = ["host-seams"] }
 exact-engine-slice = { path = "../engine/slice" }
 exact-plan = { path = "../plan" }
-exact-runner = { path = "../runner" }

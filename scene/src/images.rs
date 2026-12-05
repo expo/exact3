@@ -8,6 +8,7 @@ scene_headers!(TYPOGRAPHY_C_HEADER, TYPOGRAPHY_SWIFT, "-images-typography");
 scene_headers!(C_HEADER, SWIFT, "-images");
 pub const ACCESSIBILITY_SWIFT: &str =
     include_str!(concat!(env!("OUT_DIR"), "/SceneAccessibility-images.swift"));
+pub use exact_scene::{dom, text};
 use std::collections::BTreeMap;
 #[path = "access.rs"]
 pub mod access;
@@ -37,7 +38,7 @@ mod walk;
 pub use producer::Producer;
 pub use snapshot::Snapshot;
 #[cfg(exact_native)]
-pub use walk::{read_dialog_popover, InputFlags};
+pub use walk::{read_dialog_popover, DialogPopoverReader, InputFlags};
 pub use walk::{walk, Access, Facts};
 use walk::{walk_into, Sink};
 include!(concat!(env!("OUT_DIR"), "/body-images.rs"));
@@ -45,12 +46,12 @@ include!(concat!(env!("OUT_DIR"), "/body-images.rs"));
 mod paint {
     pub(crate) use super::native_paint::order;
     pub(crate) fn record<S: super::Sink>(
-        kernel: &exact_kernel::Kernel,
-        node: &exact_kernel::NodeRef<'_>,
+        dom: &dyn crate::dom::SceneDom,
+        node: &crate::dom::SceneNode<'_>,
         sink: &mut S,
         colour: bool,
     ) -> super::Refusal {
-        super::native_paint::record(kernel, node, sink, colour)?;
+        super::native_paint::record(dom, node, sink, colour)?;
         #[cfg(any(not(exact_vectors), exact_vector_images))]
         {
             super::image::record(node, sink)
@@ -85,6 +86,11 @@ mod paint;
 
 #[cfg(any(exact_apple_canvas, test))]
 pub mod canvas_colour;
+
+#[cfg(test)]
+mod test_dom {
+    pub(crate) use exact_engine_api::host_seams::web_runtime::WebDom as TestDom;
+}
 
 #[cfg(test)]
 pub(crate) fn populate_images(sides: &mut Sides, node: u32) {

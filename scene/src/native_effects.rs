@@ -1,16 +1,18 @@
 //! CSS effects and snap geometry, resolved in the scene rather than on each host.
+use crate::dom::{SceneDom, SceneNode};
 use crate::walk::{row, Sink};
 use crate::*;
-use exact_kernel::{
-    generated::StyleId, Kernel, NodeRef, PropId, RowValue, ScrollSnapAlign, ScrollSnapType,
-};
-fn word<'a>(n: &NodeRef<'a>, id: StyleId) -> &'a str {
+use exact_scene_schema::PropId;
+use exact_style_api::css::RowValue;
+use exact_style_api::snap::SnapAlign;
+use exact_style_api::{ScrollSnapAlign, ScrollSnapType, StyleId};
+fn word<'a>(n: &SceneNode<'a>, id: StyleId) -> &'a str {
     match n.computed(id) {
         RowValue::Enum(s) => s,
         _ => unreachable!("enum style has an enum row"),
     }
 }
-pub(crate) fn record<S: Sink>(kernel: &Kernel, n: &NodeRef<'_>, sink: &mut S) -> Refusal {
+pub(crate) fn record<S: Sink>(kernel: &dyn SceneDom, n: &SceneNode<'_>, sink: &mut S) -> Refusal {
     let pointer = word(n, StyleId::PointerEvents);
     if !["auto", "none"].contains(&pointer) {
         return Err(format!(
@@ -60,7 +62,7 @@ pub(crate) fn record<S: Sink>(kernel: &Kernel, n: &NodeRef<'_>, sink: &mut S) ->
         let parent = kernel.node(id).ok_or("snap parent disappeared; publish after a commit")?;
         let kind = kind_of(
             parent.node_type,
-            exact_kernel::ControlKind::of(parent.node_type, &parent.props),
+            exact_scene_schema::controls::ControlKind::of(parent.node_type, &parent.props),
         );
         let captures = kind.is_some_and(|k| k.flags() & flag::SCROLLS != 0);
         if captures {
@@ -79,9 +81,9 @@ pub(crate) fn record<S: Sink>(kernel: &Kernel, n: &NodeRef<'_>, sink: &mut S) ->
                     lo
                 } else {
                     match align {
-                        exact_kernel::style::snap::SnapAlign::Start => lo,
-                        exact_kernel::style::snap::SnapAlign::Center => (lo + hi - port) / 2.,
-                        exact_kernel::style::snap::SnapAlign::End => hi - port,
+                        SnapAlign::Start => lo,
+                        SnapAlign::Center => (lo + hi - port) / 2.,
+                        SnapAlign::End => hi - port,
                     }
                 };
                 (position, if size > port { hi - port } else { position }, 1)
@@ -103,8 +105,13 @@ pub(crate) fn record<S: Sink>(kernel: &Kernel, n: &NodeRef<'_>, sink: &mut S) ->
 pub(super) use record as record_selected;
 
 #[cfg(exact_scene_admission)]
-pub(super) fn record_selected<S: Sink>(kernel: &Kernel, n: &NodeRef<'_>, sink: &mut S) -> Refusal {
-    use exact_kernel::{style::roles::is_tint_role, ColorScheme, ColorValue};
+pub(super) fn record_selected<S: Sink>(
+    kernel: &dyn SceneDom,
+    n: &SceneNode<'_>,
+    sink: &mut S,
+) -> Refusal {
+    use exact_style_api::css::roles::is_tint_role;
+    use exact_style_api::css::{ColorScheme, ColorValue};
     let s = n.style;
     let scheme = if s.mask.has(StyleId::ColorScheme) {
         match s.color_scheme {

@@ -180,9 +180,9 @@ impl Revision {
         }
     }
 
-    /// A whole snapshot of the settled kernel that follows revision `base` (0 for the first),
+    /// A whole snapshot of the settled DOM that follows revision `base` (0 for the first),
     /// in generation 1, carrying the core tables only. A [`Producer`] sends changes.
-    pub fn after(kernel: &exact_kernel::Kernel, session: u64, base: u64) -> Refused<Self> {
+    pub fn after(dom: &dyn crate::dom::SceneDom, session: u64, base: u64) -> Refused<Self> {
         if session == 0 {
             return Err("session identity is zero; supply a nonzero session identity".into());
         }
@@ -192,7 +192,7 @@ impl Revision {
         let header =
             Header { session, revision, base, schema, generation, whole, ..<_>::default() };
         let mut pack = Pack::<CORE>(Revision { header, ..Revision::default() });
-        walk_into(kernel, &Facts::default(), &mut pack)?;
+        walk_into(dom, &Facts::default(), &mut pack)?;
         Ok(pack.0)
     }
 }

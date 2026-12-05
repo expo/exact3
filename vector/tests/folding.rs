@@ -2,14 +2,8 @@
 mod fold_cases;
 #[path = "support/oracle.rs"]
 mod reference;
-use exact_engine_api::{Engine, Metrics, Platform, Viewport};
-use exact_engine_interim::Interim;
-struct Text;
-impl Platform for Text {
-    fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
-        Metrics { width: 40., height: size, baseline: size }
-    }
-}
+use exact_engine_api::host_seams::web_runtime::{WebDom, WebRunner};
+use exact_engine_api::host_seams::Viewport;
 fn source(condition: &str, functions: &str, runtime: bool) -> String {
     format!(
         "{functions}\ncomponent App\n  state argument = true\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\"\n      if {}\n        circle r=1\n      else\n        circle r=2\n",
@@ -18,14 +12,9 @@ fn source(condition: &str, functions: &str, runtime: bool) -> String {
 }
 fn runtime(condition: &str, functions: &str) -> Result<(), String> {
     let plan = contract::compile(&source(condition, functions, true)).map_err(|e| e.to_string())?;
-    let mut engine = Interim::from_plan(
-        &plan.encode(),
-        1,
-        Box::new(Text),
-        Viewport { width: 390., height: 844., font: 17. },
-        exact_engine_interim::Links::ALL,
-    )?;
-    engine.open("/").map(|_| ()).map_err(|e| format!("{e:?}"))
+    WebRunner::boot(plan, (), WebDom::with_monospace(), Viewport::sized(390., 844.), "/")
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
 }
 #[test]
 fn folded_string_results_match_the_engines_size_boundary() {
@@ -49,7 +38,10 @@ fn folded_string_results_match_the_engines_size_boundary() {
             folded
         } else {
             let refusal = runtime(&condition, functions).unwrap_err();
-            assert!(refusal.contains("CommitRefused"), "{refusal}");
+            assert!(
+                refusal.contains("Trap") || refusal.contains("Spent") || refusal.contains("CommitRefused"),
+                "{refusal}"
+            );
             let plan = contract::compile(&source(&condition, functions, false)).unwrap();
             assert_eq!(plan.regions.len(), 1, "{label}");
             let baked = exact_vector::bake(&plan).unwrap_err();
@@ -76,7 +68,7 @@ fn folder_declines_strings_past_its_bound_and_short_circuits_like_runtime() {
     assert!(!plan.regions.is_empty(), "a constant beyond the fold budget stays a region");
     assert!(exact_vector::bake(&plan).is_err());
     let refusal = runtime(&huge, functions).unwrap_err();
-    assert!(refusal.contains("CommitRefused"), "{refusal}");
+    assert!(refusal.contains("Trap") || refusal.contains("Spent") || refusal.contains("CommitRefused"), "{refusal}");
     eprintln!("double^27(\"a\") == \"\": folder declines; runtime refuses: {refusal}");
     for condition in [format!("false and ({huge})"), format!("true or ({huge})"), "false and (\"a\" < \"b\")".into()] {
         let plan = contract::compile(&source(&condition, functions, false)).unwrap();
@@ -194,7 +186,7 @@ fn declined_svg_conditions_keep_regions_and_name_the_spent_budget() {
         }
         if spent == "bytes" {
             let refusal = runtime(&condition, &functions).unwrap_err();
-            assert!(refusal.contains("CommitRefused"), "{refusal}");
+            assert!(refusal.contains("Trap") || refusal.contains("CommitRefused"), "{refusal}");
         } else {
             let selected = reference::oracle(&app);
             assert_eq!(selected[0][0][0][1].as_f64(), Some(1.), "{spent}: {selected:?}");

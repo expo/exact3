@@ -1,7 +1,6 @@
 use super::random::queries;
 use super::regressions::{apply, rank};
 use super::*;
-use exact_kernel::{FocusQuery, NodeType, StyleMask};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Seed {

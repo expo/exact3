@@ -43,7 +43,7 @@ pub struct Oracle {
     /// [`Case::prerendered`]: crate::script::Case::prerendered
     pub prerendered: bool,
     /// The fixed date and zone supplied before boot.
-    pub launch: exact_runner::time::Launch,
+    pub launch: exact_engine_api::host_seams::time::Launch,
     /// The app's grant lines, which admit a native module's calls; none
     /// unless a test sets them.
     pub grants: String,
@@ -118,7 +118,7 @@ impl Oracle {
             .iter()
             .map(|(name, _, v)| {
                 let mut text = String::new();
-                exact_runner::runner::persist::encode(v, &mut text);
+                exact_engine_api::host_seams::persist::encode(v, &mut text);
                 (
                     format!("{}{name}", exact_engine_api::host_seams::Store::STATE),
                     text.into_bytes(),

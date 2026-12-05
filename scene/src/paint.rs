@@ -1,9 +1,11 @@
 //! Sparse authored paint facts. Colours retain both appearances; unsupported colour
 //! spaces refuse rather than losing their gamut. Raster geometry is a later consumer.
+use crate::dom::{SceneDom, SceneNode};
 use crate::walk::{row, takes, Sink};
 use crate::*;
 #[allow(unused_imports)]
-use exact_kernel::{generated::StyleId, ColorValue, Kernel, NodeRef};
+use exact_style_api::css::ColorValue;
+use exact_style_api::StyleId;
 #[cfg(not(exact_scene_colours))]
 fn pair(c: ColorValue) -> Refused<(u32, u32)> {
     #[cfg(exact_apple_canvas)]
@@ -16,8 +18,8 @@ fn pair(c: ColorValue) -> Refused<(u32, u32)> {
 }
 
 pub(crate) fn record<S: Sink>(
-    kernel: &Kernel,
-    n: &NodeRef<'_>,
+    kernel: &dyn SceneDom,
+    n: &SceneNode<'_>,
     sink: &mut S,
     authored_colour: bool,
     #[cfg(exact_scene_colours)] roles: &mut ColourRoles,
@@ -26,9 +28,8 @@ pub(crate) fn record<S: Sink>(
     #[cfg(all(exact_apple_canvas, not(exact_scene_colours)))]
     let pair = |colour| pair(canvas_colour::scoped_tint(kernel, n, colour).unwrap_or(colour));
     if !takes::<S, PaintOrder>() && !n.is_root {
-        let slot =
-            kernel.arena().slot_of(node).ok_or("node disappeared; publish after the commit")?;
-        let own = exact_kernel::paint_order::own(kernel.arena(), slot);
+        let own =
+            kernel.paint_order_own(node).ok_or("node disappeared; publish after the commit")?;
         if own.positioned || own.stacks || own.z.is_some() {
             return Err(format!("node {node} needs PaintOrder, which these tables leave out; publish through a producer"));
         }
@@ -112,7 +113,7 @@ pub(crate) fn record<S: Sink>(
     row(sink, paint, String::new)
 }
 
-pub(crate) fn order<S: Sink>(kernel: &Kernel, sink: &mut S) -> Refusal {
+pub(crate) fn order<S: Sink>(kernel: &dyn SceneDom, sink: &mut S) -> Refusal {
     if !takes::<S, PaintOrder>() {
         return Ok(());
     }
@@ -142,7 +143,7 @@ pub(crate) use read_pair;
 
 #[cfg(all(exact_apple_canvas, not(exact_scene_colours)))]
 fn literal_apple_role(colour: ColorValue) -> ColorValue {
-    use exact_kernel::style::roles::{role_of, role_pair, Column};
+    use exact_style_api::css::roles::{role_of, role_pair, Column};
     match colour {
         ColorValue::Role(id) if role_of(id).is_some() => role_pair(id, Column::Apple),
         _ => colour,

@@ -1,6 +1,7 @@
-use exact_kernel::{Kernel, PropId};
+use exact_engine_api::host_seams::web_runtime::{WebDom, WebRunner};
+use exact_engine_api::host_seams::{DataError, DataSource, Value, Viewport};
 use exact_plan::Plan;
-use exact_runner::{DataError, DataSource, Runner, Value};
+use exact_scene_schema::PropId;
 use std::path::PathBuf;
 
 pub fn apps() -> PathBuf {
@@ -78,27 +79,27 @@ impl DataSource for Answers {
     }
 }
 
-pub fn boot(plan: Plan, url: &str) -> Runner<Answers> {
+pub fn boot(plan: Plan, url: &str) -> WebRunner<Answers> {
     // Encoding and decoding holds the check to the plan the executor receives.
     let plan = Plan::decode(&plan.encode()).unwrap();
     let plan = contract::bake(plan, Answers).unwrap();
-    Runner::boot(
+    WebRunner::boot(
         plan,
         Answers,
-        Kernel::with_monospace(),
-        exact_runner::Viewport::sized(1000.0, 800.0),
+        WebDom::with_monospace(),
+        Viewport::sized(1000.0, 800.0),
         url,
     )
     .unwrap()
 }
 
-pub fn view(r: &Runner<Answers>, target: &str) -> u32 {
+pub fn view(r: &WebRunner<Answers>, target: &str) -> u32 {
     let keys = r.kernel().find_by_test_id(target);
     assert_eq!(keys.len(), 1, "target {target}: {} matches", keys.len());
     r.kernel().node_by_key(keys[0]).unwrap().id
 }
 
-pub fn text(r: &Runner<Answers>, target: &str) -> String {
+pub fn text(r: &WebRunner<Answers>, target: &str) -> String {
     r.kernel()
         .node(view(r, target))
         .unwrap()

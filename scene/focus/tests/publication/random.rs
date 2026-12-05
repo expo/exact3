@@ -1,7 +1,6 @@
 use super::generated::{display_none, expect_radio, rows, show};
 use super::regressions::{apply, reading_order};
 use super::*;
-use exact_kernel::{FocusHistory, FocusOrder, NodeType};
 use std::collections::{BTreeMap, BTreeSet};
 
 const RANDOM_RANKS: [i64; 7] = [-7, -1, 0, 1, 2, 4_294_967_297, i64::MAX];
@@ -182,15 +181,13 @@ pub(super) fn random_edit(kernel: &Kernel, rng: &mut Random, next: &mut u32) -> 
         )],
         9 => vec![prop(at, PropId::Checked, node.props.bool(PropId::Checked) != Some(true))],
         10 => vec![prop(at, PropId::Disabled, node.props.bool(PropId::Disabled) != Some(true))],
-        11 if rng.pick(2) == 0 => vec![if node.style.display == exact_kernel::Display::None {
-            show(at)
-        } else {
-            display_none(at)
-        }],
+        11 if rng.pick(2) == 0 => {
+            vec![if node.style.display == Display::None { show(at) } else { display_none(at) }]
+        }
         11 => {
             let mut style = StyleProps::default();
-            let hidden = node.computed_row(StyleId::Visibility, |s| s.visibility)
-                != exact_kernel::Visibility::Visible;
+            let hidden =
+                node.computed_row(StyleId::Visibility, |s| s.visibility) != Visibility::Visible;
             style
                 .set_dynamic(
                     StyleId::Visibility,
@@ -226,13 +223,12 @@ pub(super) fn random_edit(kernel: &Kernel, rng: &mut Random, next: &mut u32) -> 
         20 => vec![prop(at, PropId::Popover, "manual")],
         21 => {
             let mut style = StyleProps::default();
-            let direction = if node.computed_row(StyleId::Direction, |s| s.direction)
-                == exact_kernel::Direction::Rtl
-            {
-                "ltr"
-            } else {
-                "rtl"
-            };
+            let direction =
+                if node.computed_row(StyleId::Direction, |s| s.direction) == CssDirection::Rtl {
+                    "ltr"
+                } else {
+                    "rtl"
+                };
             style.set_dynamic(StyleId::Direction, &StyleValue::Text(direction.into())).unwrap();
             vec![Op::SetStyle { id: at, patch: Box::new(style) }]
         }
@@ -306,7 +302,7 @@ pub(super) fn queries(kernel: &Kernel, roots: &[u32]) -> Vec<Query> {
                 .or_else(|| kernel.role_focus_owner(at))
                 .unwrap_or(at);
             let rtl = kernel.node(owner).unwrap().computed_row(StyleId::Direction, |s| s.direction)
-                == exact_kernel::Direction::Rtl;
+                == CssDirection::Rtl;
             queries.push(Query::Arrow(k, arrow, if rtl { Direction::Rtl } else { Direction::Ltr }));
         }
     }
@@ -482,7 +478,7 @@ fn random_publications(seeds: std::ops::RangeInclusive<u64>, turns: usize, retai
                         }
                     }
                     edits_seen.insert(kind);
-                    kernel.apply(0, 0, &ops).unwrap_or_else(|error| {
+                    kernel.commit(&ops).unwrap_or_else(|error| {
                         panic!("seed {seed}, publication {turn}, edit {kind}, {ops:?}: {error:?}")
                     });
                     edits.push(

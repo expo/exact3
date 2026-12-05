@@ -63,10 +63,12 @@ impl OrdinalProbe {
 
 #[test]
 fn back_receipt_ordinals_require_constant_probes() {
-    use exact_kernel::{NodeType, Op};
+    use crate::test_dom::TestDom as WebDom;
+    use exact_engine_api::host_seams::web_runtime::DomOp as Op;
+    use exact_scene_schema::NodeType;
     for seed in [false, true] {
         let counts = [10, 1_000, 10_000].map(|rows| {
-            let mut kernel = Kernel::with_monospace();
+            let mut kernel = WebDom::with_monospace();
             let list = rows + 2;
             let detail = rows + 3;
             let field = rows + 4;
@@ -81,7 +83,7 @@ fn back_receipt_ordinals_require_constant_probes() {
                 Op::SetChildren { id: 1, children: vec![list, detail] },
                 Op::AttachRoot { id: 1 },
             ]);
-            kernel.apply(0, 1, &ops).unwrap();
+            kernel.commit(&ops).unwrap();
             let visits = [(1, "/".into()), (2, "/detail".into())];
             let mut state = Receipts::new(1, 1);
             state.probe.legacy = seed.then(BTreeMap::new);
@@ -96,7 +98,7 @@ fn back_receipt_ordinals_require_constant_probes() {
                 .unwrap();
             assert_eq!(revision.entries.len(), 2);
             state.acknowledge(&Acknowledgement::new(1, revision.header.revision, 1)).unwrap();
-            kernel.apply(0, 2, &[Op::DestroyView { id: detail }]).unwrap();
+            kernel.commit(&[Op::DestroyView { id: detail }]).unwrap();
             let start = std::time::Instant::now();
             state.probe.work.set(0);
             let revision = state
@@ -124,8 +126,10 @@ fn back_receipt_ordinals_require_constant_probes() {
 
 #[test]
 fn published_slot_paths_agree_with_tree_order_after_generated_edits() {
-    use exact_kernel::{NodeType, Op, PropId};
-    let mut kernel = Kernel::with_monospace();
+    use crate::test_dom::TestDom as WebDom;
+    use exact_engine_api::host_seams::web_runtime::DomOp as Op;
+    use exact_scene_schema::{NodeType, PropId};
+    let mut kernel = WebDom::with_monospace();
     let mut state = Receipts::new(1, 1);
     let create = |id| Op::CreateView { id, node_type: NodeType::View };
     let initial = [
@@ -135,14 +139,14 @@ fn published_slot_paths_agree_with_tree_order_after_generated_edits() {
         Op::SetChildren { id: 1, children: vec![2, 3] },
         Op::AttachRoot { id: 1 },
     ];
-    kernel.apply(0, 0, &initial).unwrap();
-    let publish = |state: &mut Receipts, kernel: &Kernel| {
+    kernel.commit(&initial).unwrap();
+    let publish = |state: &mut Receipts, kernel: &WebDom| {
         state.publish(kernel, &Facts::default(), &BTreeMap::new(), false)
     };
     let accept = |state: &mut Receipts, revision: Revision| {
         state.acknowledge(&Acknowledgement::new(1, revision.header.revision, 1)).unwrap();
     };
-    let check = |state: &Receipts, kernel: &Kernel| {
+    let check = |state: &Receipts, kernel: &WebDom| {
         let mut todo = vec![];
         for (index, root) in state.snapshot.roots.iter().enumerate() {
             todo.push((*root, None, vec![index]));
@@ -151,7 +155,7 @@ fn published_slot_paths_agree_with_tree_order_after_generated_edits() {
         while let Some((id, parent, path)) = todo.pop() {
             seen += 1;
             let item = &state.snapshot.items[&id];
-            let key = kernel.arena().key_of(id).unwrap();
+            let key = kernel.key_of(id).unwrap();
             assert_eq!(item.node.generation, key.generation);
             assert_eq!(state.slots.by_key(key).map(|row| row.id), Some(id));
             assert_eq!(state.parent(id), parent);
@@ -182,64 +186,54 @@ fn published_slot_paths_agree_with_tree_order_after_generated_edits() {
         let parent = 2 + (random >> 45) as u32 % 2;
         for id in [a, b] {
             if kernel.node(id).is_none() {
-                kernel.apply(0, step, &[create(id)]).unwrap();
+                kernel.commit(&[create(id)]).unwrap();
             }
         }
         match step % 9 {
             0 | 1 => {
                 let children = if (random >> 40) & 1 == 0 { vec![a, b] } else { vec![b, a] };
-                kernel.apply(0, step, &[Op::SetChildren { id: parent, children }]).unwrap();
+                kernel.commit(&[Op::SetChildren { id: parent, children }]).unwrap();
             }
             2 => {
-                kernel.apply(0, step, &[Op::SetChildren { id: parent, children: vec![] }]).unwrap();
+                kernel.commit(&[Op::SetChildren { id: parent, children: vec![] }]).unwrap();
             }
             3 => {
-                kernel.apply(0, step, &[Op::DestroyView { id: a }, create(a)]).unwrap();
+                kernel.commit(&[Op::DestroyView { id: a }, create(a)]).unwrap();
             }
             4 => {
                 let prior = describe(&state);
                 let bad =
                     Op::SetProp { id: 2, prop: PropId::AccessibilityRole, value: "unknown".into() };
-                kernel.apply(0, step, &[bad]).unwrap();
+                kernel.commit(&[bad]).unwrap();
                 assert!(publish(&mut state, &kernel).is_err());
                 assert_eq!(describe(&state), prior);
-                kernel
-                    .apply(0, step, &[Op::ClearProp { id: 2, prop: PropId::AccessibilityRole }])
-                    .unwrap();
+                kernel.commit(&[Op::ClearProp { id: 2, prop: PropId::AccessibilityRole }]).unwrap();
             }
             5 => {
                 kernel.reset();
-                kernel.apply(0, step, &initial).unwrap();
+                kernel.commit(&initial).unwrap();
             }
             6 => {
                 let prior = describe(&state);
                 assert!(kernel
-                    .apply(
-                        0,
-                        step,
-                        &[
-                            Op::SetChildren { id: 2, children: vec![a] },
-                            Op::DestroyView { id: 1000 }
-                        ]
-                    )
+                    .commit(&[
+                        Op::SetChildren { id: 2, children: vec![a] },
+                        Op::DestroyView { id: 1000 }
+                    ])
                     .is_err());
                 assert_eq!(describe(&state), prior);
             }
             7 => {
-                kernel = kernel.rehydrate(Box::new(exact_kernel::MonospaceMeasurer::default()));
+                kernel = kernel.rehydrated();
             }
             _ => {
                 let children = kernel.node(2).unwrap().children();
                 kernel
-                    .begin_document_commit(
-                        0,
-                        step,
-                        &[Op::SetChildren { id: 2, children: vec![] }],
-                        None,
-                    )
+                    .commit(&[
+                        Op::SetChildren { id: 2, children: vec![] },
+                        Op::SetChildren { id: 2, children },
+                    ])
                     .unwrap();
-                kernel.continue_document_commit(&[Op::SetChildren { id: 2, children }]).unwrap();
-                kernel.finish_document_commit().unwrap();
             }
         }
         if let Some(revision) = publish(&mut state, &kernel).unwrap() {
@@ -247,11 +241,7 @@ fn published_slot_paths_agree_with_tree_order_after_generated_edits() {
             let prior = describe(&state);
             let pending = 1001 + step as u32;
             kernel
-                .apply(
-                    0,
-                    step,
-                    &[create(pending), Op::SetChildren { id: 2, children: vec![pending] }],
-                )
+                .commit(&[create(pending), Op::SetChildren { id: 2, children: vec![pending] }])
                 .unwrap();
             assert!(publish(&mut state, &kernel).unwrap().is_none());
             assert_eq!(describe(&state), prior);
@@ -265,11 +255,13 @@ fn published_slot_paths_agree_with_tree_order_after_generated_edits() {
 
 #[test]
 fn unrelated_publication_reuses_inline_subtree_paint() {
-    use exact_kernel::{NodeType, Op};
+    use crate::test_dom::TestDom as WebDom;
+    use exact_engine_api::host_seams::web_runtime::DomOp as Op;
+    use exact_scene_schema::NodeType;
 
     for seed in [false, true] {
         let counts = [1, 100, 1_000].map(|runs| {
-            let mut kernel = Kernel::with_monospace();
+            let mut kernel = WebDom::with_monospace();
             let mut state = Receipts::new(1, 1);
             state.probe.discard_inline_paint = seed;
             let text = |id| Op::CreateView { id, node_type: NodeType::Text };
@@ -280,9 +272,9 @@ fn unrelated_publication_reuses_inline_subtree_paint() {
                 Op::SetChildren { id: 1, children: vec![2] },
                 Op::AttachRoot { id: 1 },
             ]);
-            kernel.apply(0, 1, &ops).unwrap();
+            kernel.commit(&ops).unwrap();
             assert!(kernel.node(2).unwrap().is_inline_run());
-            let publish = |state: &mut Receipts, kernel: &Kernel| {
+            let publish = |state: &mut Receipts, kernel: &WebDom| {
                 let revision = state
                     .publish(kernel, &Facts::default(), &BTreeMap::new(), false)
                     .unwrap()
@@ -291,14 +283,10 @@ fn unrelated_publication_reuses_inline_subtree_paint() {
             };
             publish(&mut state, &kernel);
             kernel
-                .apply(
-                    0,
-                    2,
-                    &[
-                        Op::CreateView { id: 3, node_type: NodeType::View },
-                        Op::AttachRoot { id: 3 },
-                    ],
-                )
+                .commit(&[
+                    Op::CreateView { id: 3, node_type: NodeType::View },
+                    Op::AttachRoot { id: 3 },
+                ])
                 .unwrap();
             let start = std::time::Instant::now();
             state.probe.paint_entered = 0;
@@ -316,25 +304,27 @@ fn unrelated_publication_reuses_inline_subtree_paint() {
 
 #[test]
 fn receipt_storage_scales_with_published_nodes() {
-    use exact_kernel::{NodeType, Op};
+    use crate::test_dom::TestDom as WebDom;
+    use exact_engine_api::host_seams::web_runtime::DomOp as Op;
+    use exact_scene_schema::NodeType;
 
     let readings = [1, 10_000].map(|detached| {
-        let mut kernel = Kernel::with_monospace();
+        let mut kernel = WebDom::with_monospace();
         let mut state = Receipts::new(1, 1);
         let root = detached + 1;
         let mut ops: Vec<_> = (1..=root)
             .map(|id| Op::CreateView { id, node_type: NodeType::View })
             .collect();
         ops.push(Op::AttachRoot { id: root });
-        kernel.apply(0, 1, &ops).unwrap();
-        let publish = |state: &mut Receipts, kernel: &Kernel| {
+        kernel.commit(&ops).unwrap();
+        let publish = |state: &mut Receipts, kernel: &WebDom| {
             let revision = state.publish(kernel, &Facts::default(), &BTreeMap::new(), false)
                 .unwrap().unwrap();
             state.acknowledge(&Acknowledgement::new(1, revision.header.revision, 1)).unwrap();
         };
         publish(&mut state, &kernel);
         let first = state.slots.storage();
-        kernel.apply(0, 2, &[Op::DestroyView { id: root }]).unwrap();
+        kernel.commit(&[Op::DestroyView { id: root }]).unwrap();
         publish(&mut state, &kernel);
         let last = state.slots.storage();
         eprintln!("receipt storage {detached}: {first:?} published, {last:?} removed (rows, capacity, element bytes)");

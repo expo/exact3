@@ -504,7 +504,10 @@ fn a_polled_module_answer_that_moves_is_outside() {
     );
 }
 
-fn runner_target(runner: &exact_runner::Runner<Oracle>, test_id: &str) -> exact_kernel::ViewId {
+fn runner_target(
+    runner: &exact_engine_api::host_seams::web_runtime::WebRunner<Oracle>,
+    test_id: &str,
+) -> exact_scene_schema::dom::ViewId {
     let kernel = runner.kernel();
     let key = kernel.find_first_by_test_id(test_id).unwrap();
     kernel.node_by_key(key).unwrap().id
@@ -524,7 +527,9 @@ const REKEYING_TASK: &str = r#"component App
 
 #[test]
 fn the_runner_dispatches_a_press_after_the_due_fire_limit() {
-    use exact_runner::{Event, RunnerError, TIMER_FIRE_LIMIT};
+    use exact_engine_api::host_seams::web_runtime::{
+        WebError as RunnerError, WebEvent as Event, TIMER_FIRE_LIMIT,
+    };
 
     let refused = contract::compile(REKEYING_TASK).unwrap_err();
     assert!(refused
@@ -587,8 +592,10 @@ const DUE_RECEIPTS: &str = r#"component App
 #[test]
 #[ignore = "needs Lean (semantics/README.md)"]
 fn a_held_press_counts_due_receipts_across_refusals() {
+    use exact_engine_api::host_seams::web_runtime::{
+        WebError as RunnerError, WebEvent as Event, TIMER_FIRE_LIMIT,
+    };
     use exact_plan::Value;
-    use exact_runner::{Event, RunnerError, TIMER_FIRE_LIMIT};
 
     let plan = contract::compile(DUE_RECEIPTS).unwrap();
     let oracle = Oracle::new(&plan, 0);
@@ -681,8 +688,8 @@ const REARMING_REPLIES: &str = r#"component App
 #[test]
 #[ignore = "awaited: Lean runs the work still due after the refusal batch before the press"]
 fn a_press_waits_for_due_work_after_a_batch_of_refusals() {
+    use exact_engine_api::host_seams::web_runtime::{WebError as RunnerError, WebEvent as Event};
     use exact_plan::Value;
-    use exact_runner::{Event, RunnerError};
 
     let source = r#"component App
   state count = 0
@@ -770,7 +777,9 @@ def main : IO Unit := do
 
 #[test]
 fn the_runner_releases_a_press_behind_rearming_replies() {
-    use exact_runner::{Event, RunnerError, TIMER_FIRE_LIMIT};
+    use exact_engine_api::host_seams::web_runtime::{
+        WebError as RunnerError, WebEvent as Event, TIMER_FIRE_LIMIT,
+    };
 
     let plan = contract::compile(REARMING_REPLIES).unwrap();
     let oracle = Oracle::new(&plan, 0);
@@ -820,7 +829,7 @@ fn a_resumed_press_leaves_its_new_continuation_for_landing() {
 
 #[test]
 fn a_reply_cycle_reports_its_limit_and_dispatches_the_press() {
-    use exact_runner::TIMER_FIRE_LIMIT;
+    use exact_engine_api::host_seams::web_runtime::TIMER_FIRE_LIMIT;
 
     let plan = contract::compile(REARMING_REPLIES).unwrap();
     let oracle = Oracle::new(&plan, 0);
@@ -864,10 +873,16 @@ fn a_removed_site_stays_dead_even_when_recreated_before_the_press() {
     let oracle = Oracle::new(&plan, 0);
     let mut runner = observe::boot(plan, oracle).unwrap();
     let view = runner_target(&runner, "old");
-    let stepped = runner.dispatch_at(view, exact_runner::Event::Press, 2.0);
-    assert!(
-        matches!(stepped.error, Some(exact_runner::RunnerError::UnknownView(id)) if id == view)
+    let stepped = runner.dispatch_at(
+        view,
+        exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+        2.0,
     );
+    assert!(matches!(
+        stepped.error,
+        Some(exact_engine_api::host_seams::web_runtime::WebError::UnknownView(id))
+            if id == view
+    ));
     assert_ne!(runner_target(&runner, "old"), view);
     assert_eq!(runner.slot("hits"), Some(&exact_plan::Value::Number(0.0)));
 

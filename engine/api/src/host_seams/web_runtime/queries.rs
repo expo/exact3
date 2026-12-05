@@ -318,7 +318,15 @@ impl<D: DataSource> WebRunner<D> {
                             } else {
                                 vec![v]
                             };
-                            self.pending_then.push_back((then_action, then_args));
+                            self.pending_then.push_back(super::timed::PendingThen {
+                                mutation: (row.mode == exact_plan::MutationMode::Queue)
+                                    .then_some(mutation),
+                                action: then_action,
+                                args: then_args,
+                                due_ms: self.now_ms,
+                            });
+                        } else if row.mode == exact_plan::MutationMode::Queue {
+                            self.finish_queue_mutation(mutation);
                         }
                     }
                     Err(e) => {
@@ -350,6 +358,17 @@ impl<D: DataSource> WebRunner<D> {
         std::mem::take(&mut self.store_writes)
     }
 
+    /// Set the host root font size (`rem`) on the underlying DOM.
+    pub fn set_root_font_size(&mut self, px: f64) -> Result<(), WebError> {
+        if !(px.is_finite() && px > 0.0) {
+            return Err(WebError::Plan(
+                "root font size must be finite and positive".into(),
+            ));
+        }
+        self.dom.set_root_font_size(px as f32);
+        Ok(())
+    }
+
     /// Take the latest pending router change.
     pub fn take_router_change(&mut self) -> Option<RouterChange> {
         self.router.as_mut()?.take_change()
@@ -374,6 +393,50 @@ impl<D: DataSource> WebRunner<D> {
             slots,
             window_tuple: self.window_tuple,
         }
+    }
+
+    /// Retained router visits `(visit_id, canonical_url)` in stack order.
+    pub fn router_visits(&self) -> Vec<(u64, String)> {
+        let Some(router) = self.router.as_ref() else {
+            return Vec::new();
+        };
+        let Some(val) = self.slots.get(router.slot().0 as usize) else {
+            return Vec::new();
+        };
+        let Some(r) = router.read(val) else {
+            return Vec::new();
+        };
+        r.tabs
+            .iter()
+            .flat_map(|t| &t.stack)
+            .map(|e| (e.id, e.url.clone()))
+            .collect()
+    }
+
+    /// Retained router route indices `(visit_id, route_index_plus_one)`.
+    pub fn router_routes(&self) -> Vec<(u64, u32)> {
+        let Some(router) = self.router.as_ref() else {
+            return Vec::new();
+        };
+        let Some(val) = self.slots.get(router.slot().0 as usize) else {
+            return Vec::new();
+        };
+        let Some(r) = router.read(val) else {
+            return Vec::new();
+        };
+        r.tabs
+            .iter()
+            .flat_map(|t| &t.stack)
+            .map(|e| {
+                let idx = self
+                    .plan
+                    .routes
+                    .iter()
+                    .position(|rt| self.plan.str(rt.name) == e.name)
+                    .map_or(0, |i| i as u32 + 1);
+                (e.id, idx)
+            })
+            .collect()
     }
 
     /// Canonical location for visit `id`.
@@ -424,6 +487,19 @@ impl<D: DataSource> WebRunner<D> {
     /// Helper: canonical row key text for a value.
     pub fn key_text(v: &Value) -> Option<String> {
         key_text(v)
+    }
+
+    /// Event kinds handled by a single view `view`.
+    pub fn handlers_of(&self, view: ViewId) -> Vec<exact_plan::EventKind> {
+        let Some(meta) = self.views.get(&view) else {
+            return Vec::new();
+        };
+        self.plan
+            .node(meta.site)
+            .handlers
+            .iter()
+            .map(|h| self.plan.handler(h).event)
+            .collect()
     }
 
     /// Event kinds handled by every live view.
@@ -597,12 +673,21 @@ impl<D: DataSource> WebRunner<D> {
     pub(crate) fn time_record(&self, ty_id: exact_plan::TypesId) -> Result<Value, DataError> {
         let ty = self.plan.type_(ty_id);
         let mut fields = Vec::with_capacity(ty.fields.len as usize);
+        let format_locale = if self.place.format_locale.is_empty() {
+            self.place.locale.as_str()
+        } else {
+            self.place.format_locale.as_str()
+        };
         for f in ty.fields.iter() {
             let name = self.plan.str(self.plan.field(f).name);
             let value = match name {
+                "epochAtZero" => Value::Number(self.wall_time.epoch_at_zero),
+                "utcOffset" => Value::Number(self.wall_time.utc_offset),
                 "now" => Value::Number(self.wall_time.epoch_at_zero + self.now_ms),
-                "offsetMinutes" => Value::Number(f64::from(self.wall_time.utc_offset)),
+                "offsetMinutes" => Value::Number(self.wall_time.utc_offset),
                 "locale" => Value::str(&self.place.locale),
+                "formatLocale" => Value::str(format_locale),
+                "resolvedLocale" => Value::str(self.resolved_locale()),
                 "timeZone" => Value::str(&self.place.time_zone),
                 "seed" => Value::Number(self.place.seed),
                 _ => Value::Unit,

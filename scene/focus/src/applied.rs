@@ -6,7 +6,7 @@ use crate::{
     wire::{self, group_key, node_flags, policy, Fact, GroupKey, HeldGroup, Owners},
     Child, Key, Node, Position, Publication, Scope, Snapshot,
 };
-use exact_kernel::{resolve_focus_gaps, FocusGap, FormerFocusTree};
+use exact_scene::dom::{resolve_focus_gaps, FocusGap, FormerFocusTree};
 use exact_scene::ROLE_KEYS;
 use exact_scene::{flag, Header, Item, Kind, Revision, Role, Table};
 use std::collections::{BTreeMap, BTreeSet};

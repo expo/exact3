@@ -1,6 +1,12 @@
 //! Shipped kernel queries, with their original bodies (LLP 1177.024).
 
-use exact_kernel::{ControlKind, Kernel, NodeType, PropId, RoleStep, RoleStop, StyleId, ViewId};
+use super::dom_focus::{DomFocusExt, RoleStep, RoleStop};
+use exact_engine_api::host_seams::web_runtime::WebDom as Kernel;
+use exact_scene::dom::SceneDom;
+use exact_scene_schema::controls::ControlKind;
+use exact_scene_schema::dom::ViewId;
+use exact_scene_schema::{NodeType, PropId, RoleAxis, RoleKeys, ROLE_KEYS};
+use exact_style_api::{Direction, Display, StyleId, Visibility};
 use std::ops::Deref;
 
 pub(super) struct Shipped<'a>(pub &'a Kernel);
@@ -31,7 +37,7 @@ impl Shipped<'_> {
             return vec![view];
         }
         let mut group = Vec::new();
-        let mut stack: Vec<ViewId> = self.roots().into_iter().rev().collect();
+        let mut stack: Vec<ViewId> = SceneDom::roots(self.0).into_iter().rev().collect();
         while let Some(id) = stack.pop() {
             let Some(node) = self.node(id) else { continue };
             if ControlKind::of(node.node_type, node.props) == Some(ControlKind::Radio)
@@ -68,7 +74,7 @@ impl Shipped<'_> {
             })
     }
 
-    fn role_member(&self, view: ViewId, row: &exact_kernel::RoleKeys) -> bool {
+    fn role_member(&self, view: ViewId, row: &RoleKeys) -> bool {
         let Some(node) = self.node(view) else {
             return false;
         };
@@ -107,12 +113,12 @@ impl Shipped<'_> {
         &self,
         view: ViewId,
         children: bool,
-    ) -> Option<(ViewId, &'static exact_kernel::RoleKeys)> {
+    ) -> Option<(ViewId, &'static RoleKeys)> {
         let member = self.node(view)?;
         let mut at = member.parent;
         if children {
             let parent = at.and_then(|id| self.node(id))?;
-            return exact_kernel::ROLE_KEYS
+            return ROLE_KEYS
                 .iter()
                 .find(|r| {
                     !r.descendants
@@ -121,7 +127,7 @@ impl Shipped<'_> {
                 })
                 .map(|row| (parent.id, row));
         }
-        if exact_kernel::ROLE_KEYS
+        if ROLE_KEYS
             .iter()
             .any(|r| r.descendants && member.props.str(PropId::AccessibilityRole) == Some(r.role))
         {
@@ -129,7 +135,7 @@ impl Shipped<'_> {
         }
         while let Some(id) = at {
             let node = self.node(id)?;
-            if let Some(row) = exact_kernel::ROLE_KEYS.iter().find(|r| {
+            if let Some(row) = ROLE_KEYS.iter().find(|r| {
                 r.descendants && node.props.str(PropId::AccessibilityRole) == Some(r.role)
             }) {
                 return self.role_member(view, row).then_some((id, row));
@@ -139,7 +145,7 @@ impl Shipped<'_> {
         None
     }
 
-    pub(super) fn role_members(&self, group: ViewId, row: &exact_kernel::RoleKeys) -> Vec<ViewId> {
+    pub(super) fn role_members(&self, group: ViewId, row: &RoleKeys) -> Vec<ViewId> {
         let Some(node) = self.node(group) else {
             return Vec::new();
         };
@@ -166,7 +172,7 @@ impl Shipped<'_> {
         if node.props.bool(PropId::Disabled) == Some(true)
             || node.props.bool(PropId::AccessibilityDisabled) == Some(true)
             || node.computed_row(StyleId::Visibility, |s| s.visibility)
-                != exact_kernel::Visibility::Visible
+                != Visibility::Visible
         {
             return false;
         }
@@ -175,7 +181,7 @@ impl Shipped<'_> {
             let Some(node) = self.node(id) else {
                 return false;
             };
-            if node.style.display == exact_kernel::Display::None
+            if node.style.display == Display::None
                 || node.props.bool(PropId::Inert) == Some(true)
             {
                 return false;
@@ -193,7 +199,7 @@ impl Shipped<'_> {
         &self,
         view: ViewId,
         key: &str,
-        axis: Option<exact_kernel::RoleAxis>,
+        axis: Option<RoleAxis>,
         mut can_focus: impl FnMut(ViewId) -> bool,
     ) -> Option<(ViewId, bool)> {
         let step = self.role_step_order(view, key, axis)?;
@@ -211,9 +217,8 @@ impl Shipped<'_> {
         &self,
         view: ViewId,
         key: &str,
-        axis: Option<exact_kernel::RoleAxis>,
+        axis: Option<RoleAxis>,
     ) -> Option<RoleStep> {
-        use exact_kernel::{Direction, RoleAxis};
         let (group, row, forward) = [true, false].into_iter().find_map(|children| {
             let (group, row) = self.role_group(view, children)?;
             let node = self.node(group)?;

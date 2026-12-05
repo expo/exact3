@@ -2,7 +2,7 @@
 //! (LLP 1172.023.000 R4). Read only for an app whose registry selects it (R11), so an
 //! app that uses none links none of it.
 use crate::*;
-use exact_kernel::PropList;
+use exact_scene_schema::dom::PropList;
 use exact_scene_schema::PropId;
 
 /// The node's state bits and its progress value in millionths of its range (with the
