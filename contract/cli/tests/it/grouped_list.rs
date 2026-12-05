@@ -99,7 +99,7 @@ const SETTINGS: &str = "list listStyle=\"inset-grouped\" testId=\"list\" flex=1
         image \"symbol:checkmark\"
     button press=go testId=\"custom\"
       image \"avatar.png\" width=40 height=40
-      text \"Maya\"
+      text \"Contact\"
   section
     button press=go destructive=true testId=\"delete\"
       text \"Delete Account\"
@@ -367,7 +367,7 @@ fn a_plain_lists_sections_meet_and_a_label_is_one_text() {
 
 #[test]
 fn a_conditional_text_and_an_authors_column_are_styled_as_the_kernel_reads_them() {
-    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      if dark\n        text \"New\"\n      text \"Notifications\" testId=\"title\"\n    button press=go testId=\"card\"\n      row width=40 height=40\n      column testId=\"stack\"\n        text \"Maya\"\n        text \"+1 415\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      if dark\n        text \"New\"\n      text \"Notifications\" testId=\"title\"\n    button press=go testId=\"card\"\n      row width=40 height=40\n      column testId=\"stack\"\n        text \"Contact\"\n        text \"+1 415\"");
     let k = r.kernel();
     let list = k.grouped_list(id(&r, "list")).unwrap();
     assert_eq!(

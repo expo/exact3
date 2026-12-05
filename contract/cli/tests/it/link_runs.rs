@@ -221,3 +221,25 @@ fn a_terminal_entrys_block_link_keeps_inheriting() {
     assert_eq!(color(&r, "block"), page);
     assert_eq!(color(&r, "a"), ColorValue::Role(role("LinkText").unwrap()));
 }
+
+/// Emphasis is the link's words: a block `link` of a `strong` or an `em`
+/// run is link text, as one of plain `text` is, and the run inherits it.
+#[test]
+fn an_emphasised_link_is_link_text() {
+    let src = "component App
+  view
+    column color=\"#336699\"
+      link testId=\"strong\" href=\"/details\"
+        strong \"Details\" testId=\"strong-words\"
+      link testId=\"em\" href=\"/details\"
+        em \"Details\" testId=\"em-words\"
+      link testId=\"mixed\" href=\"/details\"
+        text \"Read the \"
+        em \"details\"
+";
+    let r = boot(contract::compile(src).unwrap_or_else(|e| panic!("{e}")));
+    let link = ColorValue::Role(role("LinkText").unwrap());
+    for id in ["strong", "strong-words", "em", "em-words", "mixed"] {
+        assert_eq!(color(&r, id), link, "{id}");
+    }
+}

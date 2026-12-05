@@ -16,17 +16,6 @@ fn corpus(name: &str) -> String {
         .join(name);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
-fn boot(src: &str) -> Runner<NoData> {
-    let plan = contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
-    Runner::boot(
-        plan,
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap()
-}
 #[test]
 fn a_class_applies_its_style_and_the_nodes_own_attribute_wins() {
     let r = boot(&corpus("styles.contract"));

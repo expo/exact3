@@ -1445,10 +1445,13 @@ impl crate::Lowerer<'_> {
         children: &[contract_syntax::Node],
     ) -> Option<contract_syntax::Expr> {
         use contract_syntax::{BinOp, Expr, Node, TemplatePart};
-        // Texts and images alone, an `if` or a `for` of them included.
+        // Texts, their emphasis and images alone, an `if` or a `for` of
+        // them included.
         fn words(node: &Node) -> bool {
             match node {
-                Node::Element { tag, .. } => paragraph(tag) || tag == "image",
+                Node::Element { tag, .. } => {
+                    paragraph(tag) || matches!(tag.as_str(), "strong" | "em" | "image")
+                }
                 Node::Use { .. } | Node::Children { .. } => false,
                 node => node.children().all(words),
             }

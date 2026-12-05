@@ -169,6 +169,25 @@ fn a_position_key_over_rows_that_hold_nothing_is_not_named() {
     );
 }
 
+/// A handler under its DOM name (`keydown`, whose event is the key's) is
+/// something to follow, as one under the event's own name is.
+#[test]
+fn a_position_key_over_rows_with_a_dom_named_handler_is_named() {
+    let keyed = |row: &str| -> Vec<u32> {
+        let src = format!("component App\n  state items = [\"a\", \"b\"]\n  action hear(k: string)\n  view\n    column\n      for item, i in items key=i\n        {row}\n          text item\n");
+        let (result, warnings) = contract::compile_warned(&src);
+        assert!(result.is_ok(), "a warning never fails a build: {result:?}");
+        warnings
+            .iter()
+            .filter(|w| w.id == "lower-key-position")
+            .map(|w| w.span.line)
+            .collect()
+    };
+    assert_eq!(keyed("row keydown=hear"), [6]);
+    assert_eq!(keyed("row keyup=hear"), [6]);
+    assert!(keyed("row").is_empty());
+}
+
 /// `lower-row-own-list` (LLP 1017.003 D3): a row whose binding walks the
 /// list its own `for` iterates, directly or through a `fn`, does work that
 /// grows with the list in every row, and past the list-step bound that

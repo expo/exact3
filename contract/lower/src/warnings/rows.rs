@@ -320,6 +320,10 @@ fn holding_attr(name: &str) -> bool {
     let name = name.strip_prefix("-exact-").unwrap_or(name);
     exact_plan::EventKind::from_name(name).is_some()
         || matches!(
+            crate::tags::attr(name),
+            Some(crate::tags::AttrTarget::Handler(_))
+        )
+        || matches!(
             name,
             "tabindex" | "contenteditable" | "autofocus" | "popover"
         )

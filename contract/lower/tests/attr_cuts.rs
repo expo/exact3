@@ -204,6 +204,14 @@ fn strong_and_em_compile_as_inline_runs_and_name_controls() {
             "text-box-trim",
             mapped,
         );
+        // A run nested in a run is the paragraph's run too.
+        for nested in [
+            "p\n      strong\n        text \"Words\" text-box-trim=\"trim-start\"",
+            "p\n      em\n        text \"Words\" text-box-trim=\"trim-start\"",
+            "p\n      strong \"Words\" text-box-trim=\"trim-start\"",
+        ] {
+            refused(nested, "on an inline `text` run", mapped);
+        }
         refused(
             "em\n      image \"/icon.png\"",
             "holds `text`, `strong`, `em` or `time` runs",

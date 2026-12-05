@@ -682,10 +682,15 @@ pub(crate) fn check_text_box(
             _ => {}
         }
     }
-    let Some(trim) = trim.filter(|_| crate::tags::paragraph(tag)) else {
+    let text = |tag: &str| {
+        crate::tags::tag(tag).is_some_and(|t| t.node_type == exact_kernel::NodeType::Text)
+    };
+    let Some(trim) = trim.filter(|_| text(tag)) else {
         return Ok(());
     };
-    if parent_tag.is_some_and(crate::tags::paragraph) {
+    // A node inside any text node (a paragraph, or its `strong` or `em`
+    // run) is a run of the paragraph.
+    if parent_tag.is_some_and(text) {
         return err(
             "lower-attr-tag",
             format!("`{}` on an inline `text` run: Exact trims a paragraph, not a run's own box; set it on the paragraph", trim.name),
