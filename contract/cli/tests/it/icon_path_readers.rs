@@ -109,7 +109,7 @@ const LINES: &[(&str, &str, &str)] = &[
     ("host/web-js/symbols.js", r#"if (rule !== "evenodd" || !d.trim() || d.includes(":")) return null;"#, "iconForm: a second colon is no icon"),
     ("host/web-js/dom.js", "set cssText(t) { this.map.clear(); for (const d of t.split(';')) { const i = d.indexOf(':'); if (i > 0) this.map.set(d.slice(0, i).trim(), d.slice(i + 1).trim()); } }", "the DOM shim's style declarations"),
     (
-        "host/web/navigation/routes.js",
+        "host/web/navigation/projection.js",
         r#"].join("|"))"#,
         "the sidebar's placement key, its styles joined",
     ),
@@ -468,7 +468,7 @@ fn the_scan_catches_each_bypass() {
         .0
         .is_empty());
     let (found, seen) = readers(
-        "host/web/navigation/routes.js",
+        "host/web/navigation/projection.js",
         "// data-symbol\n  ].join(\"|\"))\n",
     );
     assert!(found.is_empty(), "{found:?}");
