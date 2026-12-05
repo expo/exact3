@@ -50,6 +50,7 @@ ceiling = 46250
 grow = [
     [1750, "LLP 1210.004 D1/D3 single control writer, ChunkCapabilities CSP, and O(R)/O(1) 512-route scaling"],
     [350, "LLP 1210.002 compiled-once component execution, sibling hoisting span checks, and LLP 1210.004 D4 bytecode decoder"],
+    [400, "Combined line count after integrating LLP 1210.004 D2 route codec with LLP 1210.002 compiled-once components and vm_code decoupling"],
 ]
 
 [[piece]]
