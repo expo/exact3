@@ -447,6 +447,14 @@ pub trait Scope {
     ) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
+    fn command(
+        &mut self,
+        _name: exact_plan::StrId,
+        _args: Vec<Value>,
+        pc: usize,
+    ) -> Result<(), Trap> {
+        Err(Trap::Malformed { pc })
+    }
     /// Journal a refused intent; the caller keeps it only when its turn commits.
     fn refuse(&mut self, _intent: &str, _message: &str) {}
     /// The cells this scope's reads are recorded in, for a scope that records them; a
@@ -676,6 +684,20 @@ pub mod op {
         let args = f.stack.split_off(start);
         f.scope.send(index, source, args, s.pc)
     }
+    pub fn command(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let name = exact_plan::StrId((s.operand >> 16) as u32);
+        let arity = (s.operand & 0xffff) as usize;
+        if f.depth != 0 || name.0 as usize >= f.plan.strings.len() {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let start = f
+            .stack
+            .len()
+            .checked_sub(arity)
+            .ok_or(Trap::StackUnderflow { pc: s.pc })?;
+        let args = f.stack.split_off(start);
+        f.scope.command(name, args, s.pc)
+    }
     pub fn store_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let slot = f.index(s, f.plan.slots.len())?;
         if f.depth != 0 {
@@ -715,6 +737,7 @@ handlers! {
     LoadDerive => load_derive, StoreSlot => store_slot, Return => finish,
     LoadResource => load_resource, PendingResource => pending_resource, FailedResource => failed_resource, FailureResource => failure_resource,
     Refresh => refresh,
+    Command => command,
     Send => send, PendingMutation => pending_mutation, FailedMutation => failed_mutation, FailureMutation => failure_mutation,
     Unit => unit, Bool => boolean, Add => add, Sub => sub, Mul => mul, Div => div, Rem => rem, Neg => neg, Field => field, Concat => concat, Eq => equal, Ne => equal,
     Lt => less, Le => at_most, Gt => greater, Ge => at_least, Not => not, JumpIfNone => if_none, Pop => pop, Unwrap => unwrap,
@@ -769,6 +792,7 @@ fn resolve(bytes: &[u8]) -> Result<Vec<(Step, &'static str)>, String> {
                 (args[0] << 40) | (args[1] << 16) | args[2]
             }
             Opcode::Send => return Err("send.operand-range".into()),
+            Opcode::Command => (args[0] << 16) | (args[1] & 0xffff),
             _ => operand,
         };
         steps.push((Step { run, pc, operand }, name));

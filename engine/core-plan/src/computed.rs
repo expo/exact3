@@ -132,7 +132,7 @@ pub fn bind_painted_style(
 pub fn bind_border(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Box<dyn BoundStyle>> {
     Some(Box::new(BorderBinding(
         b.id,
-        alternatives::<0>(p, b, parse)?,
+        alternatives::<{ crate::GUARD_CALLS }>(p, b, parse)?,
     )))
 }
 
@@ -373,6 +373,7 @@ pub fn literal_value(p: &Plan, b: &BindingsRow) -> Option<Value> {
     )
 }
 
+#[allow(dead_code)]
 #[inline(never)]
 pub(crate) fn control_ancestors(p: &Plan) -> alloc::collections::BTreeSet<u32> {
     // Native controls can restart inherited text metrics and alignment. A computed

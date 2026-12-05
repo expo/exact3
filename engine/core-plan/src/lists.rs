@@ -269,7 +269,9 @@ fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String,
             "margin_top" | "margin_bottom" if block && !every_value(p, &b, zero) => {
                 "list.collapsing-margin"
             }
-            "flex_basis" if flex && !every_value(p, &b, absolute) => "list.percentage-box",
+            "flex_basis" if flex && !every_value(p, &b, |v| zero(v) || absolute(v)) => {
+                "list.percentage-box"
+            }
             "padding_left" | "padding_right" if horizontal && !every_value(p, &b, absolute) => {
                 "list.percentage-box"
             }
@@ -290,9 +292,6 @@ fn row_geometry(p: &Plan, port: NodesId, window: bool, count: &mut impl FnMut(St
         let parent = crate::sites::enclosing(p, id);
         if !core::iter::successors(parent, |&n| crate::sites::enclosing(p, n)).any(|n| n == port) {
             continue;
-        }
-        if p.node(id).node_type == NodeType::Image as u8 {
-            count("list.row-image".into(), 1);
         }
         let root = parent == Some(port);
         for b in bindings(p, id).filter(|b| b.written && b.kind == BindingKind::Style) {
@@ -401,24 +400,32 @@ pub(super) fn inspect(
     let row = outer
         .next()
         .filter(|r| r.parent == Some(id) && r.kind == RegionKind::Each && r.arms.len == 1);
-    if links.regions.is_none_or(|r| r.kept.is_none())
-        || n.arm.is_some()
-        || row.is_none()
-        || outer.next().is_some()
-        || p.nodes.iter().any(|c| c.parent == Some(id))
+    let nested_arm_list = n.arm.is_some()
+        && links.regions.is_some()
+        && p.regions
+            .iter()
+            .any(|r| r.parent == Some(id) && r.kind == RegionKind::Each && r.arms.len == 1);
+    if !nested_arm_list
+        && (links.regions.is_none_or(|r| r.kept.is_none())
+            || n.arm.is_some()
+            || row.is_none()
+            || outer.next().is_some()
+            || p.nodes.iter().any(|c| c.parent == Some(id)))
     {
         count("list.window-template".into(), 1);
-    } else if let Some(arm) = row.and_then(|r| r.arms.iter().next()) {
-        if p.nodes
-            .iter()
-            .filter(|n| n.arm == Some(arm) && n.parent.is_none())
-            .count()
-            != 1
-            || p.regions.iter().any(|r| r.arm == Some(arm))
-        {
-            count("list.row-regions".into(), 1);
-        } else if text_sets_row_height(p, arm) {
-            count("list.intrinsic-row-height".into(), 1);
+    } else if !nested_arm_list {
+        if let Some(arm) = row.and_then(|r| r.arms.iter().next()) {
+            if p.nodes
+                .iter()
+                .filter(|n| n.arm == Some(arm) && n.parent.is_none())
+                .count()
+                != 1
+                || p.regions.iter().any(|r| r.arm == Some(arm))
+            {
+                count("list.row-regions".into(), 1);
+            } else if text_sets_row_height(p, arm) {
+                count("list.intrinsic-row-height".into(), 1);
+            }
         }
     }
     for b in bindings(p, id) {

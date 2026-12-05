@@ -66,6 +66,23 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
             length: i32::from_le_bytes(bytes(input)?),
             basis_points: i32::from_le_bytes(bytes(input)?),
         }),
+        20 => V::SafeArea {
+            edge: byte(input)?,
+            offset: i32::from_le_bytes(bytes(input)?),
+        },
+        21 => V::Ratio([
+            u32::from_le_bytes(bytes(input)?),
+            u32::from_le_bytes(bytes(input)?),
+        ]),
+        22 => V::GridTracks([short(input)?, short(input)?, short(input)?, short(input)?]),
+        23 => V::GridRepeat(grid::GridRepeatSpec {
+            mode: byte(input)?,
+            count: byte(input)?,
+            min_kind: byte(input)?,
+            max_kind: byte(input)?,
+            min_val: short(input)?,
+            max_val: short(input)?,
+        }),
         _ => return Err(MalformedStyle),
     })
 }
@@ -164,6 +181,26 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.extend_from_slice(&[9, 1]);
             out.extend_from_slice(&c.length.to_le_bytes());
             out.extend_from_slice(&c.basis_points.to_le_bytes());
+        }
+        V::SafeArea { edge, offset } => {
+            out.extend_from_slice(&[20, edge]);
+            out.extend_from_slice(&offset.to_le_bytes());
+        }
+        V::Ratio([w, h]) => {
+            out.push(21);
+            out.extend_from_slice(&w.to_le_bytes());
+            out.extend_from_slice(&h.to_le_bytes());
+        }
+        V::GridTracks(t) => {
+            out.push(22);
+            for track in t {
+                out.extend_from_slice(&track.to_le_bytes());
+            }
+        }
+        V::GridRepeat(r) => {
+            out.extend_from_slice(&[23, r.mode, r.count, r.min_kind, r.max_kind]);
+            out.extend_from_slice(&r.min_val.to_le_bytes());
+            out.extend_from_slice(&r.max_val.to_le_bytes());
         }
     }
 }

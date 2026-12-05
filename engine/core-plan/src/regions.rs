@@ -30,11 +30,27 @@ fn shape<const LISTS: bool, const ROWS: u16>(
             match crate::rule_of(b, columns) {
                 Some(Lower::ControlType | Lower::PlaceholderColour) => Ok(None),
                 // A paint row's literal is the host's: an arm publishes none.
-                Some(Lower::Paint(_)) => {
+                // A computed paint row with closed alternatives publishes its choice index.
+                Some(Lower::Paint(id)) => {
                     if super::literal_value(p, b).is_some() {
                         Ok(None)
                     } else {
-                        Err("regions.style-binding.computed")
+                        let unit = unit.ok_or("regions.style-binding.computed")?;
+                        if unit.paint.and_then(|paint| paint.bind).is_none() {
+                            return Err("regions.style-binding.computed");
+                        }
+                        super::code::guarded_values::<ROWS>(p, b, |v| {
+                            let decl = (unit.parse)(p, b, &v)?;
+                            matches!(
+                                decl,
+                                crate::Declaration::Paint(_)
+                                    | crate::Declaration::Shadows(_)
+                                    | crate::Declaration::EmptyShadow
+                            )
+                            .then_some(())
+                        })
+                        .ok_or("regions.style-binding.computed")?;
+                        Ok(Some(Field::HostStyle(id)))
                     }
                 }
                 Some(rule) => {
@@ -100,7 +116,13 @@ impl crate::Links {
                 .any(|n| n.node_type == exact_scene_schema::NodeType::List as u8)
         {
             region.shape = check::<true, SELECT>;
-            region.lower = lower::<true, SELECT>;
+            region.lower = if SELECT & self.property_mask & crate::TABS != 0 {
+                |p, body, styles, columns| {
+                    crate::tabs::wrap(lower::<true, SELECT>(p, body, styles, columns)?, p, body)
+                }
+            } else {
+                lower::<true, SELECT>
+            };
         }
         Some(region)
     }

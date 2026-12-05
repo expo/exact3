@@ -189,34 +189,98 @@ fn notes_app_boots_loads_list_and_navigates_on_engine_core_material() {
 }
 
 #[test]
-fn shop_app_decodes_and_checks_engine_core_admission_honestly() {
+fn shop_app_boots_loads_catalog_and_navigates_on_engine_core_material() {
     let bytes = compile_app("../../apps/shop/app.contract");
     let app = app_create(&bytes, "files".into(), "cache".into()).unwrap();
     assert!(app.plan().router.is_some());
     assert!(!app.plan().nodes.is_empty());
-    // Verify engine/core admission on Material column: if Tier 2 admission is complete,
-    // boot and verify initial revision; otherwise verify it fails loudly with a diagnostic (P13).
-    match CoreEngine::new(app.plan(), 303, material_host()) {
-        Ok(mut engine) => {
-            assert_eq!(engine.open("/").unwrap(), "/");
-            let first = engine
-                .take_revision()
-                .unwrap()
-                .expect("initial shop revision");
-            assert_eq!(first.header.whole, 1);
-            println!(
-                "apps/shop booted on engine/core Material: revision={}, nodes={}",
-                first.header.revision,
-                first.nodes.len()
-            );
-        }
-        Err(reason) => {
-            println!("apps/shop engine/core admission status: {reason}");
-            assert!(
-                !reason.trim().is_empty(),
-                "shop admission refusal must carry diagnostic"
-            );
-        }
-    }
+
+    let mut engine = CoreEngine::new(app.plan(), 303, material_host())
+        .expect("apps/shop must boot on CoreEngine Material host");
+    assert_eq!(engine.open("/").unwrap(), "/");
+
+    let mut snap = Snapshot::default();
+    let first = engine
+        .take_revision()
+        .unwrap()
+        .expect("initial shop revision");
+    assert_eq!(first.header.whole, 1);
+    snap.apply(&first).unwrap();
+    assert!(
+        first
+            .utf8
+            .windows(b"Alder & Spindle".len())
+            .any(|w| w == b"Alder & Spindle"),
+        "initial shop revision must include brand title"
+    );
+    assert_eq!(
+        engine.acknowledge(Acknowledgement::new(
+            first.header.session,
+            first.header.revision,
+            first.header.generation
+        )),
+        Verdict::Accepted
+    );
+
+    let work = engine.take_work();
+    assert_eq!(work.len(), 1, "shop boot should issue homeRequest");
+    assert_eq!(work[0].method, "POST");
+    let reply = Reply::Response {
+        status: 200,
+        headers: vec![("content-type".into(), "application/json".into())],
+        body: br#"{
+            "data": {
+                "collections": {
+                    "nodes": [{
+                        "id": "gid://shop/Collection/1",
+                        "handle": "ceramics",
+                        "title": "Ceramics",
+                        "image": {"url": "https://cdn.example/ceramics.jpg", "altText": null}
+                    }]
+                },
+                "products": {
+                    "nodes": [{
+                        "id": "gid://shop/Product/1",
+                        "handle": "spindle-mug",
+                        "title": "Spindle Mug",
+                        "featuredImage": {"url": "https://cdn.example/mug.jpg", "altText": null},
+                        "priceRange": {"minVariantPrice": {"amount": "28.00", "currencyCode": "USD"}},
+                        "compareAtPriceRange": {"minVariantPrice": {"amount": "0.00", "currencyCode": "USD"}}
+                    }]
+                }
+            }
+        }"#
+        .to_vec(),
+    };
+    assert_eq!(
+        engine.deliver(&work[0].capability, reply),
+        Verdict::Accepted
+    );
+
+    let catalog = engine
+        .take_revision()
+        .unwrap()
+        .expect("revision after homeRequest reply");
+    snap.apply(&catalog).unwrap();
+    assert!(
+        catalog
+            .utf8
+            .windows(b"Spindle Mug".len())
+            .any(|w| w == b"Spindle Mug"),
+        "shop catalog should render delivered product"
+    );
+    assert_eq!(
+        engine.acknowledge(Acknowledgement::new(
+            catalog.header.session,
+            catalog.header.revision,
+            catalog.header.generation
+        )),
+        Verdict::Accepted
+    );
+
+    assert_eq!(engine.open("/cart").unwrap(), "/cart");
+    assert_eq!(engine.url(), "/cart");
+    assert_eq!(engine.open("/").unwrap(), "/");
+    assert_eq!(engine.url(), "/");
     app_destroy(app);
 }

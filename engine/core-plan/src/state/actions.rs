@@ -50,6 +50,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
                 journal: scope.journal,
                 refresh: scope.refresh,
                 sends: scope.sends,
+                commands: scope.commands,
                 head: None,
             })
         };

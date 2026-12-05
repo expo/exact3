@@ -91,7 +91,8 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
         }
         let state = self.state.as_ref().unwrap();
         let region = state.region.as_ref().unwrap();
-        let publish_row = crate::field::repeated::<SELECT>(state.columns::<SELECT>());
+        let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
+        let publish_row = crate::field::repeated::<SELECT>(state.columns::<SELECT>(), paint_rows);
         let program = rows::Program {
             member_questions: None,
             links: region.rows.as_ref().unwrap().0,

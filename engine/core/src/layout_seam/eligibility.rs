@@ -42,7 +42,7 @@ impl BoxStyle {
     /// Check declarations in wire order, before constructing the retained layout.
     pub fn inspect<'a>(
         kind: BoxKind,
-        direct_child: bool,
+        _direct_child: bool,
         bindings: impl Iterator<Item = BindingUse<'a>>,
         mut gap: impl FnMut(alloc::string::String),
     ) -> Self {
@@ -87,17 +87,9 @@ impl BoxStyle {
             if b.text && !kind.text {
                 gap("prop.text.non-text-node".into());
             }
-            if b.name == "prop.imageSource" {
-                if !kind.image {
-                    gap("prop.imageSource.non-image-node".into());
-                }
-                if !direct_child && kind.image {
-                    gap("layout.image-paint-order".into());
-                }
+            if b.name == "prop.imageSource" && !kind.image {
+                gap("prop.imageSource.non-image-node".into());
             }
-        }
-        if kind.image && !result.sized_image() {
-            gap("layout.image-intrinsics".into());
         }
         // The solvers lay out in sixty-fourths: a border between two of them is
         // painted at a width no box is laid out with.

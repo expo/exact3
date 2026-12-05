@@ -115,7 +115,20 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         return paint_values::parse(plan, binding, id, field, value).map(Declaration::Paint);
     }
     let style_id = exact_style_api::StyleId::from_bit(id as u32)?;
-    let box_property = super::style_operand(style_id).filter(|&p| box_values::supports(p));
+    let operand = super::style_operand(style_id);
+    if let Some(prop) = operand.filter(|p| p.0 >= exact_core::style_ir::StylePropId::ASPECT_RATIO.0)
+    {
+        if exact_runner::bridge::unsets(binding.id, value) {
+            return Some(Declaration::Clear);
+        }
+        let lit = match value {
+            Value::Bool(b) => exact_core::style_ir::literal::Literal::Bool(*b),
+            Value::Number(n) => exact_core::style_ir::literal::Literal::Number(*n),
+            v => exact_core::style_ir::literal::Literal::Str(v.as_str()?),
+        };
+        return exact_core::style_ir::literal::value(prop, lit).map(Declaration::Set);
+    }
+    let box_property = operand.filter(|&p| box_values::supports(p));
     if box_property.is_none()
         && !matches!(
             id,

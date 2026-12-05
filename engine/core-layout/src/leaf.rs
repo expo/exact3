@@ -62,6 +62,40 @@ impl MeasureLeaf for CoreLeaf {
                 };
                 return Ok(m);
             }
+            LayoutKind::Control => {
+                // Standard intrinsic control mark (e.g. progress spinner 20x20 pt).
+                let side = u(20 * 64);
+                let size = [known[0].unwrap_or(side), known[1].unwrap_or(side)];
+                let mut m = LeafMetrics::fixed(size);
+                m.baseline = Some(size[1]);
+                m.contributions[0] = MinMaxSizes {
+                    min_content: side,
+                    max_content: side,
+                };
+                m.contributions[1] = MinMaxSizes {
+                    min_content: side,
+                    max_content: side,
+                };
+                return Ok(m);
+            }
+            LayoutKind::Image => {
+                // Replaced image leaf: honors definite/percentage/aspect-ratio sizes.
+                let size = [
+                    known[0].unwrap_or(LayoutUnit::ZERO),
+                    known[1].unwrap_or(LayoutUnit::ZERO),
+                ];
+                let mut m = LeafMetrics::fixed(size);
+                m.baseline = Some(size[1]);
+                m.contributions[0] = MinMaxSizes {
+                    min_content: LayoutUnit::ZERO,
+                    max_content: size[0],
+                };
+                m.contributions[1] = MinMaxSizes {
+                    min_content: LayoutUnit::ZERO,
+                    max_content: size[1],
+                };
+                return Ok(m);
+            }
             LayoutKind::AbsentText => {
                 let measurer = self.measurer.borrow();
                 if measurer.point_geometry() {

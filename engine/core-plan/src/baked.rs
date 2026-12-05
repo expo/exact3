@@ -104,8 +104,12 @@ pub(crate) fn region_value(
         return Some(());
     }
     let unit = unit?;
+    let decl = (unit.parse)(p, b, v)?;
+    if matches!(decl, crate::Declaration::Clear) {
+        return Some(());
+    }
     unit.baked?;
-    selected_in(prop, v, &(unit.parse)(p, b, v)?, names).map(drop)
+    selected_in(prop, v, &decl, names).map(drop)
 }
 
 impl Values {
@@ -150,6 +154,9 @@ fn prepare_with<const SELECT: u16>(
 ) -> Option<Box<dyn exact_core::style_ir::literal::Baked>> {
     let mut table = Values::default();
     for node in p.nodes.iter() {
+        if p.is_inside_component_def(node.arm) {
+            continue;
+        }
         for b in node
             .bindings
             .iter()
@@ -165,9 +172,11 @@ fn prepare_with<const SELECT: u16>(
                 table.insert(prop, b.written, crate::literal_value(p, &b)?, typed)?;
             } else if node.arm.is_some() && crate::literal_value(p, &b).is_none() {
                 let unit = links.styles?;
-                for (v, d) in crate::guarded_forms::<SELECT>(p, &b, unit.parse)? {
-                    if let Some(typed) = selected_in(prop, &v, &d, unit.named) {
-                        table.insert(prop, b.written, v, typed)?;
+                if let Some(forms) = crate::guarded_forms::<SELECT>(p, &b, unit.parse) {
+                    for (v, d) in forms {
+                        if let Some(typed) = selected_in(prop, &v, &d, unit.named) {
+                            table.insert(prop, b.written, v, typed)?;
+                        }
                     }
                 }
             }

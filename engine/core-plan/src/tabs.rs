@@ -350,7 +350,11 @@ impl Sole for Holes<'_, '_> {
 }
 
 #[inline]
-fn wrap(program: Box<dyn Any>, p: &Plan, lower: crate::BodyLink) -> Result<Box<dyn Any>, String> {
+pub(crate) fn wrap(
+    program: Box<dyn Any>,
+    p: &Plan,
+    lower: crate::BodyLink,
+) -> Result<Box<dyn Any>, String> {
     let panels = panel_sites(p);
     let Some(span) = exact_core_regions::template::interval(p) else {
         return Ok(program);

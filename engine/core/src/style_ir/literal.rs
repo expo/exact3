@@ -95,7 +95,12 @@ pub fn value_in(
             Literal::Str(s) if s.ends_with('%') => {
                 return basis_points(s.strip_suffix('%')?).map(V::Percent);
             }
-            Literal::Str(s) => s.strip_suffix("px")?.parse().ok()?,
+            Literal::Str(s) => {
+                if let Some(sa) = super::grid::parse_safe_area_length(s) {
+                    return Some(sa);
+                }
+                s.strip_suffix("px")?.parse().ok()?
+            }
             Literal::Bool(_) => return None,
         };
         let magnitude = fixed(n.abs(), 64.)?;
@@ -205,7 +210,12 @@ pub fn value_in(
             | P::GAP
             | P::BORDER,
             Literal::Str(s),
-        ) => fixed(s.strip_suffix("px")?.parse().ok()?, 64.).map(V::Length),
+        ) => {
+            if let Some(sa) = super::grid::parse_safe_area_length(s) {
+                return Some(sa);
+            }
+            fixed(s.strip_suffix("px")?.parse().ok()?, 64.).map(V::Length)
+        }
         (P::COLOR, Literal::Str(s)) => {
             let hex = s.strip_prefix('#')?;
             if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -284,6 +294,132 @@ pub fn value_in(
             "baseline" => Align::Baseline,
             _ => return None,
         })),
+        (P::ASPECT_RATIO, Literal::Number(n)) if n.is_finite() && n > 0. => {
+            Some(V::Ratio([(n as f32).to_bits(), 1.0f32.to_bits()]))
+        }
+        (P::ASPECT_RATIO, Literal::Str(s)) => super::grid::parse_aspect_ratio(s),
+        (P::GRID_TEMPLATE_COLUMNS, Literal::Str(s)) => super::grid::parse_grid_template(s),
+        (P::LETTER_SPACING, Literal::Str("normal")) => Some(V::Auto),
+        (P::LETTER_SPACING, Literal::Number(n)) if (n as f32).is_finite() => {
+            Some(V::Points((n as f32).to_bits()))
+        }
+        (P::LETTER_SPACING, Literal::Str(s)) => {
+            let n: f32 = s
+                .trim()
+                .strip_suffix("px")
+                .unwrap_or(s.trim())
+                .parse()
+                .ok()?;
+            n.is_finite().then(|| V::Points(n.to_bits()))
+        }
+        (P::LINE_CLAMP, Literal::Str("none")) => Some(V::Keyword(0)),
+        (P::LINE_CLAMP, Literal::Number(n))
+            if (0.0..=255.0).contains(&n) && n == f64::from(n as u16) =>
+        {
+            Some(V::Keyword(n as u16))
+        }
+        (P::LINE_CLAMP, Literal::Str(s)) => s
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .filter(|&n| n <= 255)
+            .map(V::Keyword),
+        (P::TEXT_OVERFLOW, Literal::Str("clip")) => Some(V::Keyword(0)),
+        (P::TEXT_OVERFLOW, Literal::Str("ellipsis")) => Some(V::Keyword(1)),
+        (P::WHITE_SPACE, Literal::Str(s)) => ["normal", "nowrap", "pre", "pre-wrap", "pre-line"]
+            .iter()
+            .position(|&w| w == s)
+            .map(|i| V::Keyword(i as u16)),
+        (P::TEXT_DECORATION_LINE, Literal::Str(s)) => {
+            let s = s.trim();
+            if s == "none" {
+                return Some(V::Keyword(0));
+            }
+            let mut mask = 0u16;
+            for tok in s.split_ascii_whitespace() {
+                match tok {
+                    "underline" => mask |= 1,
+                    "overline" => mask |= 2,
+                    "line-through" => mask |= 4,
+                    _ => return None,
+                }
+            }
+            (mask != 0).then_some(V::Keyword(mask))
+        }
+        (P::OPACITY, Literal::Number(n)) if (0.0..=1.0).contains(&n) => {
+            Some(V::Factor((n as f32).to_bits()))
+        }
+        (P::OPACITY, Literal::Str(s)) => {
+            let n: f32 = s.trim().parse().ok()?;
+            (n.is_finite() && (0.0..=1.0).contains(&n)).then(|| V::Factor(n.to_bits()))
+        }
+        (P::POINTER_EVENTS, Literal::Str("auto")) => Some(V::Keyword(0)),
+        (P::POINTER_EVENTS, Literal::Str("none")) => Some(V::Keyword(1)),
+        (P::SCROLL_SNAP_TYPE, Literal::Str(s)) => {
+            let norm: &[&str] = &[
+                "none",
+                "x",
+                "y",
+                "both",
+                "x mandatory",
+                "y mandatory",
+                "both mandatory",
+                "x proximity",
+                "y proximity",
+                "both proximity",
+            ];
+            let s = s.trim();
+            norm.iter()
+                .position(|&w| w == s)
+                .map(|i| V::Keyword(i as u16))
+        }
+        (P::SCROLL_SNAP_ALIGN, Literal::Str(s)) => ["none", "start", "end", "center"]
+            .iter()
+            .position(|&w| w == s.trim())
+            .map(|i| V::Keyword(i as u16)),
+        (P::SVG_CX | P::SVG_CY | P::SVG_R | P::SVG_STROKE_WIDTH, Literal::Number(n))
+            if (n as f32).is_finite() =>
+        {
+            Some(V::Factor((n as f32).to_bits()))
+        }
+        (P::SVG_CX | P::SVG_CY | P::SVG_R | P::SVG_STROKE_WIDTH, Literal::Str(s)) => {
+            let s = s.trim();
+            if s == "auto" {
+                return Some(V::Auto);
+            }
+            if let Some(p) = s.strip_suffix('%') {
+                return basis_points(p).map(V::Percent);
+            }
+            let n: f32 = s.strip_suffix("px").unwrap_or(s).parse().ok()?;
+            n.is_finite().then(|| V::Factor(n.to_bits()))
+        }
+        (P::SVG_FILL | P::SVG_STROKE, Literal::Str(s)) => {
+            let s = s.trim();
+            if s.eq_ignore_ascii_case("none") {
+                return Some(V::Keyword(0));
+            }
+            if s.eq_ignore_ascii_case("currentColor") {
+                return Some(V::Keyword(1));
+            }
+            let hex = s.strip_prefix('#')?;
+            if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            let n = u32::from_str_radix(hex, 16).ok()?;
+            match hex.len() {
+                6 => Some(V::Color(n << 8 | 255)),
+                8 => Some(V::Color(n)),
+                _ => None,
+            }
+        }
+        (P::SVG_STROKE_LINECAP, Literal::Str(s)) => ["butt", "round", "square"]
+            .iter()
+            .position(|&w| w == s.trim())
+            .map(|i| V::Keyword(i as u16)),
+        (P::SVG_STROKE_LINEJOIN, Literal::Str(s)) => ["miter", "round", "bevel"]
+            .iter()
+            .position(|&w| w == s.trim())
+            .map(|i| V::Keyword(i as u16)),
         _ => None,
     }
 }

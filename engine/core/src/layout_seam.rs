@@ -86,13 +86,17 @@ pub(crate) fn point_units(v: f32) -> Result<i32, CoreFault> {
 pub struct FontSize {
     pub units: i32,
     point_bits: u32,
-    pub weight: u16,
-    pub direction: Direction,
-    pub alignment: u8,
-    pub field: bool,
     /// A named style's leading times the size; `None` is normal.
     leading_bits: u32,
     pub face: crate::style_ir::TextFace,
+    pub weight: u16,
+    /// Letter spacing in 1/100 px units (covers -327.68..+327.67 px).
+    letter_spacing_100: i16,
+    pub direction: Direction,
+    pub alignment: u8,
+    /// Bit 0: field, bits 1..=3: white_space (0..=4), bit 4: text_overflow (0=clip, 1=ellipsis).
+    flags: u8,
+    pub line_clamp: u8,
 }
 impl FontSize {
     pub fn points(self) -> f32 {
@@ -101,25 +105,44 @@ impl FontSize {
     pub fn leading(self) -> Option<f32> {
         (self.leading_bits != u32::MAX).then(|| f32::from_bits(self.leading_bits))
     }
+    pub fn field(self) -> bool {
+        self.flags & 1 != 0
+    }
+    pub fn white_space(self) -> u8 {
+        (self.flags >> 1) & 7
+    }
+    pub fn text_overflow(self) -> u8 {
+        (self.flags >> 4) & 1
+    }
+    pub fn letter_spacing(self) -> f32 {
+        f32::from(self.letter_spacing_100) / 100.0
+    }
 }
 const _: () = assert!(core::mem::size_of::<FontSize>() == 24);
 /// Resolve a node's host text measurement inputs from its kind and computed style.
 pub fn font_size(kind: LayoutKind, style: &ComputedStyle) -> FontSize {
     let points = style.text.size(style.font_size);
     let start = style.text.start;
+    let field = matches!(kind, LayoutKind::Field | LayoutKind::TextArea);
+    let ws = style.white_space().min(4);
+    let to = style.text_overflow().min(1);
+    let ls =
+        (style.letter_spacing() * 100.0).clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
     FontSize {
         units: style.font_size,
         point_bits: points.to_bits(),
-        direction: style.direction,
-        alignment: style.text.alignment,
-        field: matches!(kind, LayoutKind::Field | LayoutKind::TextArea),
+        leading_bits: start.line_height(points).map_or(u32::MAX, f32::to_bits),
+        face: style.text.face,
         weight: match (style.text.weight, start.weight) {
             (0, 0) => 400,
             (0, start) => start,
             (own, _) => own,
         },
-        leading_bits: start.line_height(points).map_or(u32::MAX, f32::to_bits),
-        face: style.text.face,
+        letter_spacing_100: ls,
+        direction: style.direction,
+        alignment: style.text.alignment,
+        flags: u8::from(field) | (ws << 1) | (to << 4),
+        line_clamp: style.line_clamp(),
     }
 }
 /// The host boundary of text measurement. Every method is the host's to answer; a hostless
@@ -235,10 +258,14 @@ pub enum LayoutKind {
     Scroll,
     /// CSS button container (Pressable without href), laid out via `ButtonFrame`.
     ButtonBox,
+    /// Replaced image leaf (supports definite, percentage, and `aspect-ratio` sizing).
+    Image,
+    /// Non-button native control leaf (e.g. progress, checkbox, radio, switch, range, select).
+    Control,
 }
 impl LayoutKind {
     /// Every kind a plan or a wire can mount, in wire order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Container,
         Self::Text,
         Self::Field,
@@ -247,6 +274,8 @@ impl LayoutKind {
         Self::TextArea,
         Self::Scroll,
         Self::ButtonBox,
+        Self::Image,
+        Self::Control,
     ];
     pub fn is_text(self) -> bool {
         matches!(

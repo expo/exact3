@@ -72,6 +72,10 @@ fn background(out: &mut PaintInputs, pair: [u32; 2], _: usize, _: Basis) {
 fn border(out: &mut PaintInputs, pair: [u32; 2], side: usize, _: Basis) {
     out.borders[side] = Some(pair);
 }
+fn border_current(out: &mut PaintInputs, _: [u32; 2], side: usize, _: Basis) {
+    out.borders[side] = None;
+    out.roles[side + 1] = 0;
+}
 fn colour_role(out: &mut PaintInputs, data: [u32; 2], slot: usize, _: Basis) {
     out.roles[slot] = data[0] as u8;
 }
@@ -106,6 +110,13 @@ impl PaintOp {
             field: PaintField::Border(side),
             value: PaintValue::Pair(pair),
             apply: border,
+        }
+    }
+    pub fn border_current(side: usize) -> Self {
+        Self {
+            field: PaintField::Border(side),
+            value: PaintValue::Current,
+            apply: border_current,
         }
     }
     pub fn role(field: PaintField, role: u8) -> Self {
@@ -220,6 +231,7 @@ pub struct PaintRows {
     /// A clear bit proves that the declaration has no paint. Collisions use the map.
     declarations: u64,
     entries: BTreeMap<u32, Box<[Source]>>,
+    choices: BTreeMap<(u32, u16), Choices>,
     read: for<'a> fn(
         &'a PaintRows,
         u32,
@@ -227,6 +239,21 @@ pub struct PaintRows {
         [f32; 2],
         &TableWork,
     ) -> Option<PaintInputs<'a>>,
+}
+impl PaintRows {
+    /// Look up the compiled choice index for a computed paint binding on a repeated node.
+    pub fn choice_index(
+        &self,
+        declaration: u32,
+        field: u16,
+        value: &exact_plan::Value,
+    ) -> Option<u32> {
+        let map = self.choices.get(&(declaration, field))?;
+        match value {
+            exact_plan::Value::Number(n) => map.numbers.get(&n.to_bits()).copied(),
+            s => s.as_str().and_then(|s| map.strings.get(s).copied()),
+        }
+    }
 }
 
 pub struct PaintUnit {
@@ -322,7 +349,7 @@ impl crate::BoundStyle for Choices {
 fn choices(p: &Plan, b: &exact_plan::BindingsRow, parse: StyleLink) -> Option<(Choices, Vec<Op>)> {
     let mut keys = Choices::default();
     let mut declarations = Vec::new();
-    for (v, d) in crate::forms(p, b, parse)? {
+    for (v, d) in crate::guarded_forms::<{ crate::GUARD_CALLS }>(p, b, parse)? {
         if !matches!(
             d,
             Declaration::Paint(_) | Declaration::Shadows(_) | Declaration::EmptyShadow
@@ -369,6 +396,7 @@ fn bind(
 /// [`crate::UNREAD_ROWS`] its product selects.
 fn prepare<const BOUND: bool, const ROWS: u16>(p: &Plan, parse: StyleLink) -> Option<PaintRows> {
     let mut rows = BTreeMap::new();
+    let mut choice_maps = BTreeMap::new();
     for (i, node) in p.nodes.iter().enumerate() {
         let mut winners = BTreeMap::new();
         for id in node.bindings.iter() {
@@ -381,7 +409,10 @@ fn prepare<const BOUND: bool, const ROWS: u16>(p: &Plan, parse: StyleLink) -> Op
             let source = if let Some(v) = crate::literal_value(p, &b) {
                 parse(p, &b, &v).and_then(Op::from).map(Source::Fixed)
             } else if BOUND {
-                choices(p, &b, parse).map(|(_, ops)| Source::Choice(b.id, ops))
+                choices(p, &b, parse).map(|(keys, ops)| {
+                    choice_maps.insert((i as u32, b.id), keys);
+                    Source::Choice(b.id, ops)
+                })
             } else {
                 None
             };
@@ -397,6 +428,7 @@ fn prepare<const BOUND: bool, const ROWS: u16>(p: &Plan, parse: StyleLink) -> Op
     (!rows.is_empty()).then(|| PaintRows {
         declarations: rows.keys().fold(0, |bits, &id| bits | declaration_bit(id)),
         entries: rows,
+        choices: choice_maps,
         read: read::<BOUND>,
     })
 }

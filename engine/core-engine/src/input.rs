@@ -177,7 +177,41 @@ where
                 }
                 // The record names the advance the clock settled, after rounding.
                 *by_ms = Some(session.now() - before);
-                Verdict::Accepted
+                match session.fire_due_timers() {
+                    Ok(changed) => {
+                        for slot in changed {
+                            writes.push(journal::write(
+                                &self.plan,
+                                slot,
+                                session.slot(slot).unwrap(),
+                            ));
+                            if Some(slot) == self.plan.router {
+                                routing::reproject::<DATA, ROUTES, SELECT>(
+                                    &self.plan,
+                                    session,
+                                    &mut self.url,
+                                    &mut self.entries,
+                                );
+                                self.publication.changed(true);
+                            }
+                        }
+                        if !writes.is_empty() {
+                            self.publication.changed(false);
+                        }
+                        Verdict::Accepted
+                    }
+                    Err(error) => {
+                        self.refused.push((
+                            self.forgotten + self.turns.len() as u64,
+                            refusal::Reason::Action(ActionRefusal {
+                                action: None,
+                                retry: false,
+                                error,
+                            }),
+                        ));
+                        Verdict::CommitRefused
+                    }
+                }
             }
             Event::Press { node } | Event::Text { node, .. } => {
                 use exact_plan::EventKind::{Input, Press};
@@ -372,6 +406,46 @@ where
             .numbers
             .scroll(session.core(), id, apply)
             .ok_or(Verdict::AppRefused)?;
+        let (has_scroll, has_reachend, frame) = {
+            let session = self.session.as_ref().unwrap();
+            let frame = session
+                .reader()
+                .node_at(id.slot)
+                .map_or([0.; 4], |r| session.core().host_frame(&r));
+            (
+                session.handler(id, exact_plan::EventKind::Scroll).is_some(),
+                session
+                    .handler(id, exact_plan::EventKind::Reachend)
+                    .is_some(),
+                frame,
+            )
+        };
+        if has_scroll {
+            let client_w = f64::from(frame[2]);
+            let client_h = f64::from(frame[3]);
+            let record = Value::record(vec![
+                Value::Number(0.0),
+                Value::Number(offset),
+                Value::Number(client_w),
+                Value::Number(client_h + maximum),
+                Value::Number(client_w),
+                Value::Number(client_h),
+                Value::NONE,
+                Value::Number(0.0),
+            ]);
+            let payload = Value::list(vec![Value::Number(0.0), Value::Number(offset), record]);
+            let verdict =
+                self.deliver_action(id, exact_plan::EventKind::Scroll, Some(payload), writes);
+            if verdict != Verdict::Accepted {
+                return Err(verdict);
+            }
+        }
+        if has_reachend && offset >= maximum {
+            let verdict = self.deliver_action(id, exact_plan::EventKind::Reachend, None, writes);
+            if verdict != Verdict::Accepted {
+                return Err(verdict);
+            }
+        }
         Ok(ScrollPosition { offset, maximum })
     }
 

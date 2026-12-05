@@ -71,6 +71,8 @@ pub(super) fn kind_of(node_type: NodeType, control: Option<ControlKind>) -> Opti
         (NodeType::ScrollView | NodeType::List, _) => Some(Kind::Scroll),
         #[cfg(exact_canvas_images)]
         (NodeType::Image, _) => Some(Kind::Image),
+        #[cfg(not(exact_canvas_images))]
+        (NodeType::Image, _) => Some(Kind::Box),
         (NodeType::Svg, _) => Some(Kind::Svg),
         (ty, _) if ty.is_svg_element() => Some(Kind::SvgPart),
         (NodeType::Control, Some(ControlKind::Checkbox)) => Some(Kind::Checkbox),

@@ -88,6 +88,9 @@ struct State {
     actions: Vec<Vec<Step>>,
     components: Option<crate::components::ComponentRuntime>,
     last_cancelled_tickets: Vec<u64>,
+    timers: timers::Timers,
+    open_modals: BTreeSet<String>,
+    commands: Vec<(String, Vec<Value>)>,
 }
 impl State {
     fn columns<const SELECT: u16>(&self) -> Option<&'static crate::ColumnLink> {
@@ -139,6 +142,7 @@ mod data;
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
+mod timers;
 mod turns;
 
 impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
@@ -211,6 +215,14 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
     }
     pub fn journal(&self) -> &[String] {
         &self.journal
+    }
+    /// Dialog IDs currently opened via `showModal(...)` commands.
+    pub fn open_modals(&self) -> Option<&BTreeSet<String>> {
+        Some(&self.state.as_ref()?.open_modals)
+    }
+    /// Commands executed by committed actions (`(name, args)`).
+    pub fn commands(&self) -> &[(String, Vec<Value>)] {
+        self.state.as_ref().map_or(&[], |s| s.commands.as_slice())
     }
     fn position(&self) -> Option<RegionPosition> {
         Some(self.state.as_ref()?.region.as_ref()?.position)
@@ -403,6 +415,7 @@ struct Prepared {
     runs: usize,
     lines: Vec<String>,
     work: Option<Box<dyn core::any::Any>>,
+    commands: Vec<(String, Vec<Value>)>,
 }
 
 #[derive(Default)]
@@ -411,6 +424,7 @@ struct ActionIntents {
     journal: Vec<String>,
     refresh: BTreeSet<usize>,
     sends: Vec<exact_core_data::Send>,
+    commands: Vec<(String, Vec<Value>)>,
     head: Option<usize>,
 }
 fn install<const DATA: bool>(
@@ -426,6 +440,18 @@ fn install<const DATA: bool>(
     }
     sites.names = prepared.names;
     journal.extend(prepared.lines);
+    for (name, args) in prepared.commands {
+        if name == "showModal" {
+            if let Some(id) = args.first().and_then(Value::as_str) {
+                state.open_modals.insert(id.to_owned());
+            }
+        } else if name == "close" {
+            if let Some(id) = args.first().and_then(Value::as_str) {
+                state.open_modals.remove(id);
+            }
+        }
+        state.commands.push((name, args));
+    }
     prepared.candidate.install(&mut state.graph);
     if let (true, Some(work)) = (DATA, prepared.work) {
         state
@@ -465,6 +491,7 @@ struct Image<'a, const DATA: bool> {
     writes: Vec<(SlotsId, Value)>,
     refresh: BTreeSet<usize>,
     sends: Vec<exact_core_data::Send>,
+    commands: Vec<(String, Vec<Value>)>,
 }
 impl<'a, const DATA: bool> Image<'a, DATA> {
     fn new(state: &'a State, changes: &'a BTreeMap<usize, Value>) -> Self {
@@ -481,6 +508,7 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
             writes: Vec::new(),
             refresh: BTreeSet::new(),
             sends: Vec::new(),
+            commands: Vec::new(),
         }
     }
 }
@@ -557,6 +585,18 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
             source,
             args,
         });
+        Ok(())
+    }
+    fn command(
+        &mut self,
+        name: exact_plan::StrId,
+        args: Vec<Value>,
+        pc: usize,
+    ) -> Result<(), Trap> {
+        let Some((plan, _)) = self.allowed else {
+            return Err(Trap::Malformed { pc });
+        };
+        self.commands.push((plan.str(name).to_owned(), args));
         Ok(())
     }
     fn refresh(&mut self, index: usize, pc: usize) -> Result<(), Trap> {

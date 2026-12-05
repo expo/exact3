@@ -21,7 +21,8 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
             return Err(ActionError::MissingRouter);
         }
         let state = self.state.as_mut().ok_or(ActionError::MissingRouter)?;
-        let publish_row = crate::field::repeated::<SELECT>(state.columns::<SELECT>());
+        let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
+        let publish_row = crate::field::repeated::<SELECT>(state.columns::<SELECT>(), paint_rows);
         let mut refusal = None;
         let mut refuse = |error, fault| {
             refusal = Some(error);
@@ -59,6 +60,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
                 mut journal,
                 mut refresh,
                 sends,
+                commands,
                 head,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             let (reply, mutation_reply, member_reply) = match (reply, target) {
@@ -444,6 +446,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
                     runs,
                     lines,
                     work,
+                    commands,
                 },
                 written,
             ))
@@ -487,6 +490,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
         }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
         install::<DATA>(state, &mut self.mounted, &mut self.journal, prepared);
+        let _ = timers::Timers::sync::<DATA>(&self.plan, state);
         if self.plan.router.is_some_and(|r| written.contains(&r)) {
             self.sync_route_components_after_commit();
         }

@@ -181,7 +181,9 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
             links.regions = Some(list::select(p, parent, link));
         }
     }
-    let publish_row = crate::field::repeated::<SELECT>(links.selected_columns::<SELECT>());
+    let paint_rows = session.styles.as_ref().and_then(|s| s.paint());
+    let publish_row =
+        crate::field::repeated::<SELECT>(links.selected_columns::<SELECT>(), paint_rows);
     let mut region = if let Some((parent, cut)) = marker {
         let link = links.regions.ok_or("link the declared region")?;
         let program = (link.lower)(p, lower, links.styles, links.selected_columns::<SELECT>())?;
@@ -433,6 +435,10 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u16>(
             }
         }
         state.components = Some(runtime);
+    }
+    if !p.timers.is_empty() {
+        state.timers = timers::Timers::new(p, lower)?;
+        timers::Timers::sync::<DATA>(p, &mut state).map_err(|e| format!("timers: {e:?}"))?;
     }
     session.state = MountedState(Some(Box::new(state)));
     session.mounted = mounted;

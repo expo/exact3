@@ -648,7 +648,11 @@ impl CoreLayoutDriver {
     }
 
     fn is_measured_leaf(kind: LayoutKind) -> bool {
-        kind.is_text() || kind == LayoutKind::Button
+        kind.is_text()
+            || matches!(
+                kind,
+                LayoutKind::Button | LayoutKind::Control | LayoutKind::Image
+            )
     }
 
     fn make_leaf(

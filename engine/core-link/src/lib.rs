@@ -94,6 +94,7 @@ pub fn measure_text<R>(
         font_family: r.face.family,
         font_variant_numeric: r.face.numeric,
         line_height: r.leading,
+        letter_spacing: r.letter_spacing,
         ..base
     };
     let direction = match r.direction {
@@ -105,6 +106,22 @@ pub fn measure_text<R>(
         .checked_sub(1)
         .and_then(exact_style_api::TextAlign::from_wire)
         .unwrap_or(exact_style_api::TextAlign::Start);
+    let white_space = if r.field {
+        exact_kernel::WhiteSpace::PreWrap
+    } else {
+        match r.white_space {
+            1 => exact_kernel::WhiteSpace::Nowrap,
+            2 => exact_kernel::WhiteSpace::Pre,
+            3 => exact_kernel::WhiteSpace::PreWrap,
+            4 => exact_kernel::WhiteSpace::PreLine,
+            _ => plain.white_space,
+        }
+    };
+    let text_overflow = if r.text_overflow == 1 {
+        exact_style_api::TextOverflow::Ellipsis
+    } else {
+        plain.text_overflow
+    };
     let runs = [TextRun::new(r.text, style)];
     measure(&TextMeasureRequest {
         runs: &runs,
@@ -112,11 +129,9 @@ pub fn measure_text<R>(
             strut: style,
             direction,
             text_align: alignment.physical(direction),
-            white_space: if r.field {
-                exact_kernel::WhiteSpace::PreWrap
-            } else {
-                plain.white_space
-            },
+            line_clamp: u32::from(r.line_clamp),
+            text_overflow,
+            white_space,
             ..plain
         },
         width: if r.min_content {
@@ -539,6 +554,9 @@ fn style_entries(p: &Plan, painted_edges: &mut BTreeSet<u16>, unread: u16) -> Op
                 Declaration::Set(StyleValue::Calc(c)) => {
                     format!("Set(Calc(exact_core::style_ir::{c:?}))")
                 }
+                Declaration::Set(StyleValue::GridRepeat(r)) => {
+                    format!("Set(GridRepeat(exact_core::style_ir::grid::{r:?}))")
+                }
                 Declaration::Set(v) => format!("Set({v:?})"),
                 Declaration::Paint(op) => {
                     use paint::{PaintField as F, PaintValue as V};
@@ -551,6 +569,7 @@ fn style_entries(p: &Plan, painted_edges: &mut BTreeSet<u16>, unread: u16) -> Op
                         }
                         (F::Background, V::Pair(c)) => format!("background({c:?})"),
                         (F::Border(i), V::Pair(c)) => format!("border({i}, {c:?})"),
+                        (F::Border(i), V::Current) => format!("border_current({i})"),
                         (F::Tint, V::Current) => {
                             "tint(exact_core_plan::paint::Tint::Current)".into()
                         }

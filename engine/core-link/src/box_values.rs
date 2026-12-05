@@ -75,7 +75,12 @@ pub(super) fn lower(
                 length: units(points, 64.)?,
                 basis_points: units(percent, 100.)?,
             }),
-            _ => return None,
+            _ => {
+                if let Some(s) = original.as_str() {
+                    return exact_core::style_ir::grid::parse_safe_area_length(s);
+                }
+                return None;
+            }
         },
         RowValue::Number(n)
             if p == P::SHRINK

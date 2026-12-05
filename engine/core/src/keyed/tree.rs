@@ -292,6 +292,12 @@ fn descend<V: Clone>(
     Ok(())
 }
 
+impl Turn<'_> {
+    pub fn declaration(&self, id: SlotId) -> Option<u32> {
+        self.session.declaration(id)
+    }
+}
+
 impl CoreSession {
     pub fn repeated_row(&self, id: SlotId) -> Option<&KeyedRow> {
         let parent = self.layout.output(id)?.parent?;

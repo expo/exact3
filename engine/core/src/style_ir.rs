@@ -63,7 +63,26 @@ impl StylePropId {
     pub const FONT_STYLE: Self = Self(54);
     pub const FONT_VARIANT_NUMERIC: Self = Self(55);
     pub const FONT_FAMILY: Self = Self(56);
-    const LAST: Self = Self::FONT_FAMILY;
+    pub const ASPECT_RATIO: Self = Self(57);
+    pub const GRID_TEMPLATE_COLUMNS: Self = Self(58);
+    pub const LETTER_SPACING: Self = Self(59);
+    pub const LINE_CLAMP: Self = Self(60);
+    pub const TEXT_OVERFLOW: Self = Self(61);
+    pub const WHITE_SPACE: Self = Self(62);
+    pub const TEXT_DECORATION_LINE: Self = Self(63);
+    pub const OPACITY: Self = Self(64);
+    pub const POINTER_EVENTS: Self = Self(65);
+    pub const SCROLL_SNAP_TYPE: Self = Self(66);
+    pub const SCROLL_SNAP_ALIGN: Self = Self(67);
+    pub const SVG_CX: Self = Self(68);
+    pub const SVG_CY: Self = Self(69);
+    pub const SVG_R: Self = Self(70);
+    pub const SVG_FILL: Self = Self(71);
+    pub const SVG_STROKE: Self = Self(72);
+    pub const SVG_STROKE_WIDTH: Self = Self(73);
+    pub const SVG_STROKE_LINECAP: Self = Self(74);
+    pub const SVG_STROKE_LINEJOIN: Self = Self(75);
+    const LAST: Self = Self::SVG_STROKE_LINEJOIN;
     pub fn margin_side(self) -> Option<usize> {
         self.0
             .checked_sub(Self::MARGIN_TOP.0)
@@ -137,6 +156,9 @@ impl StylePropId {
         use StyleValue::*;
         if let Em(bits) | Points(bits) = v {
             let n = f32::from_bits(bits);
+            if self == Self::LETTER_SPACING {
+                return matches!(v, Points(_)) && n.is_finite();
+            }
             let signed = self.margin_side().is_some()
                 || matches!(self, Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT);
             return self.font_relative_length() && n.is_finite() && (n >= 0. || signed);
@@ -162,13 +184,17 @@ impl StylePropId {
             | Self::MARGIN_TOP
             | Self::MARGIN_RIGHT
             | Self::MARGIN_BOTTOM
-            | Self::MARGIN_LEFT => matches!(v, Length(_) | Percent(_) | Auto | Calc(_)),
+            | Self::MARGIN_LEFT => {
+                matches!(v, Length(_) | Percent(_) | Auto | Calc(_) | SafeArea { .. })
+            }
             Self::WIDTH
             | Self::HEIGHT
             | Self::MIN_WIDTH
             | Self::MIN_HEIGHT
             | Self::MAX_WIDTH
-            | Self::MAX_HEIGHT => matches!(v, Length(_) | Percent(_) | Auto | Calc(_)),
+            | Self::MAX_HEIGHT => {
+                matches!(v, Length(_) | Percent(_) | Auto | Calc(_) | SafeArea { .. })
+            }
             Self::FONT_SIZE if matches!(v, NamedFont(id) if named::valid(id)) => true,
             Self::GAP
             | Self::ROW_GAP
@@ -180,7 +206,7 @@ impl StylePropId {
             | Self::PAD_LEFT
             | Self::BORDER
             | Self::FONT_SIZE => {
-                matches!(v, Length(_) | Percent(_) | Calc(_))
+                matches!(v, Length(_) | Percent(_) | Calc(_) | SafeArea { .. })
             }
             Self::COLOR => matches!(v, Color(_) | ColorPair(_) | ColorRole(1..)),
             Self::DISPLAY => matches!(v, Display(_)),
@@ -200,6 +226,32 @@ impl StylePropId {
             Self::APPEARANCE => matches!(v, Keyword(1..=2)),
             Self::POSITION => matches!(v, Keyword(0..=2)),
             Self::BOX_SIZING | Self::SHORTHAND => matches!(v, Keyword(0 | 1)),
+            Self::ASPECT_RATIO => matches!(v, Auto | Ratio(_)),
+            Self::GRID_TEMPLATE_COLUMNS => matches!(v, Auto | GridTracks(_) | GridRepeat(_)),
+            Self::LETTER_SPACING => {
+                matches!(v, Auto) || matches!(v, Points(bits) if f32::from_bits(bits).is_finite())
+            }
+            Self::LINE_CLAMP => matches!(v, Keyword(0..=255)),
+            Self::TEXT_OVERFLOW => matches!(v, Keyword(0..=1)),
+            Self::WHITE_SPACE => matches!(v, Keyword(0..=4)),
+            Self::TEXT_DECORATION_LINE => matches!(v, Keyword(0..=7)),
+            Self::OPACITY => {
+                matches!(v, Factor(bits) if {
+                    let f = f32::from_bits(bits);
+                    f.is_finite() && (0.0..=1.0).contains(&f)
+                })
+            }
+            Self::POINTER_EVENTS => matches!(v, Keyword(0..=1)),
+            Self::SCROLL_SNAP_TYPE => matches!(v, Keyword(0..=9)),
+            Self::SCROLL_SNAP_ALIGN => matches!(v, Keyword(0..=3)),
+            Self::SVG_CX | Self::SVG_CY | Self::SVG_R | Self::SVG_STROKE_WIDTH => {
+                matches!(v, Factor(bits) if f32::from_bits(bits).is_finite())
+                    || matches!(v, Length(_) | Percent(_) | Auto)
+            }
+            Self::SVG_FILL | Self::SVG_STROKE => {
+                matches!(v, Keyword(0..=1) | Color(_) | ColorPair(_) | ColorRole(1..))
+            }
+            Self::SVG_STROKE_LINECAP | Self::SVG_STROKE_LINEJOIN => matches!(v, Keyword(0..=2)),
             Self(id) => id >= 0x8000,
         }
     }
@@ -267,6 +319,13 @@ pub enum StyleValue {
     HeadingWeight,
     Em(u32),
     Points(u32),
+    SafeArea {
+        edge: u8,
+        offset: i32,
+    },
+    Ratio([u32; 2]),
+    GridTracks([u16; 4]),
+    GridRepeat(grid::GridRepeatSpec),
 }
 impl StyleValue {
     /// The scene identity of a closed border width or style, preserved at equal geometry.
@@ -294,6 +353,7 @@ impl StyleValue {
             .evaluate(basis)
             .map(Some),
             Self::Calc(c) => c.evaluate(basis).map(Some),
+            Self::SafeArea { offset, .. } => Ok(Some(offset)),
             _ => Err(MalformedStyle),
         }
     }
@@ -616,10 +676,12 @@ impl StyleSite {
                 StyleOperand::Var { token, fallback } => style.token(token).or(fallback),
             };
             if let Some(v) = value.filter(|&v| prop.accepts(v)) {
-                if matches!(op, StyleOperand::Implied(_)) {
-                    implied |= 1 << i;
-                } else {
-                    style.written |= 1 << i;
+                if i < 64 {
+                    if matches!(op, StyleOperand::Implied(_)) {
+                        implied |= 1 << i;
+                    } else {
+                        style.written |= 1 << i;
+                    }
                 }
                 if let StyleValue::Em(bits) = v {
                     relative.try_reserve(1)?;
@@ -955,6 +1017,8 @@ impl TextPresentation {
     }
 }
 
+pub use grid::ExtraStyle;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComputedStyle {
     pub text: TextPresentation,
@@ -965,12 +1029,12 @@ pub struct ComputedStyle {
     pub padding: [StyleValue; 4],
     pub margin: [StyleValue; 4],
     pub gap: [StyleValue; 2],
-    pub justify: u16,
-    pub align_content: u16,
-    pub align_self: u16,
-    pub overflow: [u16; 2],
+    pub justify: u8,
+    pub align_content: u8,
+    pub align_self: u8,
+    pub overflow: [u8; 2],
     pub border: StyleValue,
-    pub border_style: [u16; 4],
+    pub border_style: [u8; 4],
     pub border_width: [u32; 4],
     /// Literal RGBA or a one-based schema ordinal when the text has role ink.
     pub color: u32,
@@ -980,7 +1044,7 @@ pub struct ComputedStyle {
     pub display: Display,
     pub flex_direction: FlexDirection,
     pub align: Align,
-    pub wrap: u16,
+    pub wrap: u8,
     pub border_box: bool,
     pub relative: bool,
     pub position: u8,
@@ -993,6 +1057,7 @@ pub struct ComputedStyle {
     /// Whether the size starts from a named style, which is read at the session's body:
     /// the box depends on the body wherever it is mounted.
     pub(crate) named: bool,
+    pub extra: Option<Rc<ExtraStyle>>,
     tokens: Vec<(u16, Option<StyleValue>)>,
 }
 #[cfg(target_pointer_width = "64")]
@@ -1033,6 +1098,7 @@ impl Default for ComputedStyle {
             written: 0,
             inherits: 1023,
             named: false,
+            extra: None,
             tokens: Vec::new(),
         }
     }
@@ -1093,9 +1159,45 @@ impl ComputedStyle {
     }
     pub(crate) fn try_copy(&self) -> Result<Self, CoreFault> {
         Ok(Self {
+            extra: self.extra.clone(),
             tokens: copy_slice(&self.tokens)?,
             ..*self
         })
+    }
+    fn extra_mut(&mut self) -> &mut ExtraStyle {
+        Rc::make_mut(
+            self.extra
+                .get_or_insert_with(|| Rc::new(ExtraStyle::default())),
+        )
+    }
+    pub fn aspect_ratio(&self) -> Option<[f32; 2]> {
+        let [w, h] = self.extra.as_ref()?.aspect_ratio;
+        (w != 0 && h != 0).then(|| [f32::from_bits(w), f32::from_bits(h)])
+    }
+    pub fn grid_columns(&self) -> Option<grid::GridColumns> {
+        self.extra.as_ref()?.grid_columns
+    }
+    pub fn letter_spacing(&self) -> f32 {
+        self.extra
+            .as_ref()
+            .map_or(0.0, |e| f32::from_bits(e.letter_spacing))
+    }
+    pub fn white_space(&self) -> u8 {
+        self.extra.as_ref().map_or(0, |e| e.white_space)
+    }
+    pub fn line_clamp(&self) -> u8 {
+        self.extra.as_ref().map_or(0, |e| e.line_clamp)
+    }
+    pub fn text_overflow(&self) -> u8 {
+        self.extra.as_ref().map_or(0, |e| e.text_overflow)
+    }
+    pub fn opacity(&self) -> f32 {
+        self.extra
+            .as_ref()
+            .map_or(1.0, |e| f32::from_bits(e.opacity))
+    }
+    pub fn pointer_events_none(&self) -> bool {
+        self.extra.as_ref().is_some_and(|e| e.pointer_events == 1)
     }
     pub(crate) fn layout_equal(&self, other: &Self) -> bool {
         self.limits == other.limits
@@ -1128,6 +1230,7 @@ impl ComputedStyle {
             && self.insets == other.insets
             && self.wrap == other.wrap
             && self.align == other.align
+            && self.extra == other.extra
     }
     pub fn token(&self, k: u16) -> Option<StyleValue> {
         self.tokens
@@ -1184,7 +1287,7 @@ impl ComputedStyle {
             return true;
         }
         if let (Some(side), StyleValue::Keyword(k)) = (p.border_style_side(), v) {
-            self.border_style[side] = k;
+            self.border_style[side] = k as u8;
             return true;
         }
         if let (Some(side), StyleValue::Factor(bits)) = (p.border_width_side(), v) {
@@ -1206,17 +1309,25 @@ impl ComputedStyle {
             (P::GAP, v) => self.gap = [v; 2],
             (P::ROW_GAP, v) => self.gap[0] = v,
             (P::COLUMN_GAP, v) => self.gap[1] = v,
-            (P::JUSTIFY, StyleValue::Keyword(k)) => self.justify = k,
+            (P::JUSTIFY, StyleValue::Keyword(k)) => self.justify = k as u8,
             (P::OVERFLOW_X | P::OVERFLOW_Y, StyleValue::Keyword(k)) => {
-                self.overflow[usize::from(p == P::OVERFLOW_Y)] = k
+                self.overflow[usize::from(p == P::OVERFLOW_Y)] = k as u8
             }
-            (P::ALIGN_SELF, StyleValue::Keyword(k)) => self.align_self = k,
-            (P::ALIGN_CONTENT, StyleValue::Keyword(k)) => self.align_content = k,
+            (P::ALIGN_SELF, StyleValue::Keyword(k)) => self.align_self = k as u8,
+            (P::ALIGN_CONTENT, StyleValue::Keyword(k)) => self.align_content = k as u8,
             (P::BORDER, v) => self.border = v,
             (P::DISPLAY, StyleValue::Display(d)) => self.display = d,
             (P::FLEX_DIRECTION, StyleValue::FlexDirection(d)) => self.flex_direction = d,
-            (P::WRAP, StyleValue::Keyword(k)) => self.wrap = k,
+            (P::WRAP, StyleValue::Keyword(k)) => self.wrap = k as u8,
             (P::ALIGN, StyleValue::Align(a)) => self.align = a,
+            (P::ASPECT_RATIO, StyleValue::Auto) => self.extra_mut().aspect_ratio = [0; 2],
+            (P::ASPECT_RATIO, StyleValue::Ratio(pair)) => self.extra_mut().aspect_ratio = pair,
+            (P::GRID_TEMPLATE_COLUMNS, StyleValue::GridTracks(t)) => {
+                self.extra_mut().grid_columns = Some(grid::GridColumns::Tracks(t));
+            }
+            (P::GRID_TEMPLATE_COLUMNS, StyleValue::GridRepeat(r)) => {
+                self.extra_mut().grid_columns = Some(grid::GridColumns::Repeat(r));
+            }
             _ => return false,
         }
         true
@@ -1305,6 +1416,7 @@ impl ComputedStyle {
                 self.text.presence |= 4;
                 self.direction = d;
             }
+            _ if p.0 >= P::ASPECT_RATIO.0 && self.extra_mut().apply(p, v) => {}
             _ => return Err(MalformedStyle),
         }
         Ok(())
@@ -1312,6 +1424,7 @@ impl ComputedStyle {
 }
 
 pub mod admitted;
+pub mod grid;
 pub mod literal;
 pub mod named;
 pub mod range;

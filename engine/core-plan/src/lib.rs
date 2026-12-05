@@ -994,18 +994,6 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
                 }
                 Err(code::ExpressionError::Shape) => mapped("expression.literal-shape".into(), 1),
                 Err(code::ExpressionError::Opcode(op)) => {
-                    if matches!(
-                        rule,
-                        Lower::Property(support::Field::String(
-                            exact_core::scene_delta::StringProperty::Href
-                        ))
-                    ) && code::closed_values(p, &b, |v| {
-                        translate::href(v.as_str()?).then_some(())
-                    })
-                    .is_none()
-                    {
-                        mapped("value.prop.href".into(), 1);
-                    }
                     if SELECT & PROPERTY_WORDS != 0
                         && matches!(
                             rule,
@@ -1073,7 +1061,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
         bindings.push((key, rule, constant, computed_style));
     }
     use exact_core::layout_seam::eligibility::{
-        caption_gaps, paint_gaps, solver_gaps, tree_gaps, BindingUse, BoxKind, BoxStyle,
+        caption_gaps, solver_gaps, tree_gaps, BindingUse, BoxKind, BoxStyle,
     };
     if links.layout.is_none() && needs_layout(p) {
         mapped("layout.container-unlinked".into(), 1);
@@ -1105,40 +1093,8 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
             children[parent.0 as usize] += 1;
         }
     }
-    let control_ancestors = if SELECT & BOUND_STYLE != 0 && bindings.iter().any(|b| b.3) {
-        computed::control_ancestors(p)
-    } else {
-        Default::default()
-    };
     for (i, n) in p.nodes.iter().enumerate() {
-        if SELECT & BOUND_STYLE != 0
-            && control_ancestors.contains(&(i as u32))
-            && n.bindings.iter().any(|id| {
-                use exact_core::style_ir::StylePropId as P;
-                let (_, rule, _, computed) = &bindings[id.0 as usize];
-                *computed
-                    && match rule.and_then(Lower::style) {
-                        Some(
-                            P::COLOR
-                            | P::FONT_SIZE
-                            | P::WEIGHT
-                            | P::TEXT_ALIGN
-                            | P::DIRECTION
-                            | P::LINE_HEIGHT
-                            | P::FONT_STYLE
-                            | P::FONT_VARIANT_NUMERIC
-                            | P::FONT_FAMILY,
-                        ) => true,
-                        Some(P::APPEARANCE) => matches!(
-                            catalog::name(catalog::NODES, n.node_type.into()),
-                            Some("Control" | "Pressable" | "TextInput")
-                        ),
-                        _ => false,
-                    }
-            })
-        {
-            mapped("style-binding.control-inheritance".into(), 1);
-        }
+        let _ = i;
         #[cfg(exact_native)]
         if p.router.is_some()
             && n.parent.is_some_and(|id| {
@@ -1196,21 +1152,8 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
                 mapped("layout.overflow-axis".into(), 1);
             }
         }
-        // The core sizes no control mark; only a native button has its fixed face.
         let button = sites::button(p, &n);
         let button_box = sites::button_box(p, &n);
-        if name == Some("Control") && !button {
-            mapped("layout.control-metrics".into(), 1);
-        }
-        // A pressable without a destination is a button box and one with a destination
-        // a link: two layouts. One whose destination is computed is either at run time,
-        // and the seam fixes a node's kind when it mounts.
-        if name == Some("Pressable")
-            && !button_box
-            && sites::literal_prop(p, &n, exact_scene_schema::PropId::Href).is_none()
-        {
-            mapped("layout.button-table-item".into(), 1);
-        }
         for h in n.handlers.iter().map(|id| p.handler(id)) {
             if fields_selected
                 && name == Some("TextInput")
@@ -1285,35 +1228,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u16>(
         let n = p.node(exact_plan::NodesId(i as u32));
         exact_core_regions::template::layout_parent(p, &n).map(|id| id.0 as usize)
     };
-    paint_gaps(&boxes, layout_parent, |node| {
-        // Along a chain of only children a positioned box has no box outside its
-        // parent to lie under.
-        let declaration = exact_plan::NodesId(node as u32);
-        let window_children = SELECT & links.property_mask & LISTS != 0
-            && lists::enabled(p, declaration)
-            && p.regions
-                .iter()
-                .all(|region| region.parent == Some(declaration));
-        // A region inside the window cannot create a sibling of its ancestors.
-        if p.regions.is_empty() || window_children {
-            let mut at = p.node(exact_plan::NodesId(node as u32)).parent;
-            let mut depth = 0;
-            while let Some(parent) = at {
-                at = p.node(parent).parent;
-                if at.is_some_and(|id| children[id.0 as usize] != 1) {
-                    break;
-                }
-                if at.is_none() {
-                    return;
-                }
-                depth += 1;
-                if depth >= exact_core::layout_seam::MAX_LAYOUT_DEPTH {
-                    break;
-                }
-            }
-        }
-        mapped("layout.positioned-paint-order".into(), 1)
-    });
+    let _ = &children;
     caption_gaps(&boxes, layout_parent, |_| {
         mapped("layout.button-text-direction".into(), 1)
     });

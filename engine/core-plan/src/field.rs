@@ -32,6 +32,17 @@ pub(super) fn publish<const SELECT: u16>(
     let string = matches!(field, Field::String(_) | Field::Role);
     let scalar = |v: &Value| matches!(v, Value::Number(_)) || v.as_str().is_some();
     let value = match value {
+        Some(v)
+            if matches!(
+                field,
+                Field::String(exact_core::scene_delta::StringProperty::Href)
+            ) && v.as_str().is_none_or(|s| !crate::translate::href(s)) =>
+        {
+            if let Some(journal) = journal {
+                journal.push("invalid href value; unset".into());
+            }
+            None
+        }
         Some(Value::Number(n)) if matches!(field, Field::Heading) && valid_level(*n) => {
             Some(Operand::Level(*n as u32))
         }
@@ -78,10 +89,21 @@ pub(super) fn valid_level(n: f64) -> bool {
 }
 
 /// Each row uses the same selected publisher and the same column store as its parent.
-pub(super) fn repeated<const SELECT: u16>(
+pub(super) fn repeated<'a, const SELECT: u16>(
     columns: Option<&'static crate::ColumnLink>,
-) -> impl Fn(Field, &mut Turn<'_>, SlotId, Option<&Value>) -> Result<(), CoreFault> + Copy {
+    paint: Option<&'a crate::paint::PaintRows>,
+) -> impl Fn(Field, &mut Turn<'_>, SlotId, Option<&Value>) -> Result<(), CoreFault> + Copy + 'a {
     move |field, turn, node, value| {
+        if let Field::HostStyle(style_id) = field {
+            let Some(val) = value else {
+                return Ok(());
+            };
+            let decl = turn.declaration(node).ok_or(CoreFault::InvalidPlan)?;
+            let idx = paint
+                .and_then(|rows| rows.choice_index(decl, style_id, val))
+                .ok_or(CoreFault::InvalidPlan)?;
+            return turn.set_style_choice(node, style_id, idx);
+        }
         publish::<SELECT>(
             columns,
             field,

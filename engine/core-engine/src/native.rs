@@ -57,7 +57,11 @@ impl Navigation {
             back: None,
         });
         self.0
-            .visit(host, facts, node_type == NodeType::ScrollView)
+            .visit(
+                host,
+                facts,
+                matches!(node_type, NodeType::ScrollView | NodeType::List),
+            )
             .map_err(|e| match navigation_bar.as_deref() {
                 Some(mode)
                     if exact_core::scene_delta::Properties::navigation_mode(mode).is_err() =>
@@ -117,7 +121,10 @@ pub(super) fn dialog(host: &HostRow, dialogs: &mut Dialogs) -> Result<(), String
     let properties = &host.row.properties;
     let alert = properties
         .string(StringProperty::RoleTokens)
-        .is_some_and(|s| s == "alertdialog");
+        .is_some_and(|s| s == "alertdialog")
+        || properties
+            .string(StringProperty::SemanticTag)
+            .is_some_and(|s| s == "dialog");
     if alert {
         let label = properties
             .owned(StringProperty::Label)
@@ -188,13 +195,39 @@ pub(super) fn field(
             "password" => "current-password",
             _ => "on",
         };
+        let carried_str = |prop: PropId| -> Option<String> {
+            let set = source.properties.carried()?;
+            match set.get(prop as u16)? {
+                exact_core::scene_delta::columns::Value::Str(s) => s.try_string().ok(),
+                _ => None,
+            }
+        };
+        let cap = carried_str(PropId::Autocapitalize);
+        let content_hint = carried_str(PropId::Autocomplete);
+        let return_hint = carried_str(PropId::EnterKeyHint);
+        let input_mode = carried_str(PropId::InputMode);
+        let autocorrect = carried_str(PropId::Autocorrect);
+        let cap_word = cap
+            .as_deref()
+            .unwrap_or(if special { "none" } else { "sentences" });
+        let kb_word = input_mode.as_deref().unwrap_or(keyboard);
+        let ret_word =
+            return_hint
+                .as_deref()
+                .unwrap_or(if ty == "search" { "search" } else { "done" });
+        let content_word = content_hint.as_deref().unwrap_or(content);
+        let corr_off = autocorrect
+            .as_deref()
+            .map_or(special, |w| w.eq_ignore_ascii_case("off"));
         let row = FieldHints {
             node,
-            capitalization: field_capitalization(if special { "none" } else { "sentences" })?,
-            keyboard: field_keyboard(keyboard)?,
-            returnkey: field_returnkey(if ty == "search" { "search" } else { "done" })?,
-            content: field_content(content)?,
-            correction_off: special.into(),
+            capitalization: field_capitalization(cap_word)
+                .or_else(|_| field_capitalization(if special { "none" } else { "sentences" }))?,
+            keyboard: field_keyboard(kb_word).or_else(|_| field_keyboard(keyboard))?,
+            returnkey: field_returnkey(ret_word)
+                .or_else(|_| field_returnkey(if ty == "search" { "search" } else { "done" }))?,
+            content: field_content(content_word).or_else(|_| field_content(content))?,
+            correction_off: corr_off.into(),
             secure: u32::from(ty == "password"),
             coloured: site.placeholder_colour.is_some().into(),
             light: site.placeholder_colour.unwrap_or_default()[0],

@@ -19,6 +19,13 @@ pub(super) fn parse(
     } else {
         v
     };
+    if let PaintField::Border(i) = f {
+        if v.as_str()
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("currentcolor"))
+        {
+            return Some(PaintOp::border_current(i));
+        }
+    }
     if v.as_str().is_some_and(|s| {
         let s = s.trim().to_ascii_lowercase();
         (s.contains("-exact-") || s.contains("color(--") || exact_kernel::style::theme::names(&s))

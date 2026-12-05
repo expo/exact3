@@ -88,7 +88,7 @@ pub(super) fn inspect(p: &Plan, n: &NodesRow, missing: &mut impl FnMut(String, u
                 }
             }
             let refused = match word {
-                "dialog" => cfg!(exact_native),
+                "dialog" => false,
                 _ if n.node_type != NodeType::View as u8 => false,
                 "table" => true,
                 "tr" => table_row(p, n),

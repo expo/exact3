@@ -92,11 +92,17 @@ impl Sites {
             .collect::<Result<Vec<_>, _>>()
             .map_err(EventError::Argument)?;
         // A navigate handler passes the location only when its action takes one.
+        // A scroll handler receives `[x, y, ScrollEvent]` truncated to its action arity.
         let takes = p
             .actions
             .get(handler.action.0 as usize)
             .map_or(0, |a| a.params.len);
-        if kind != EventKind::Navigate || params.len() < takes as usize {
+        if kind == EventKind::Scroll {
+            if let Some(Value::List(items)) = payload {
+                let want = (takes as usize).saturating_sub(params.len());
+                params.extend(items.iter().take(want).cloned());
+            }
+        } else if kind != EventKind::Navigate || params.len() < takes as usize {
             params.extend(payload);
         }
         Ok((handler.action, params))

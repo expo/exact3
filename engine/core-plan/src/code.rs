@@ -152,28 +152,59 @@ mod domain {
                 steps.push((pc, op, args[0]));
             }
             let row = b;
-            let [guard @ .., (_, Opcode::JumpIfFalse, other), (_, a, x), (_, Opcode::Jump, end), (at, b, y), (ret, Opcode::Return, _)] =
+            let [guard @ .., (branch_pc, Opcode::JumpIfFalse, other), (_, a, x), (_, Opcode::Jump, end), (at, b, y), (ret, Opcode::Return, _)] =
                 steps.as_slice()
             else {
                 return None;
             };
-            // A straight-line predicate can select either arm. It cannot supply a third
-            // result or transfer control past either of the two proven literals.
+            // A pure guard expression whose internal jumps stay within the guard (or
+            // target `at`) can select only arm `a` or arm `b`.
             if other != at
                 || end != ret
                 || guard.is_empty()
                 || !guard.iter().all(|&(_, op, x)| {
+                    if matches!(
+                        op,
+                        Opcode::Jump
+                            | Opcode::JumpIfFalse
+                            | Opcode::JumpIfNone
+                            | Opcode::Filter
+                            | Opcode::Map
+                    ) {
+                        return x <= *branch_pc || x == *at;
+                    }
                     matches!(
                         op,
                         Opcode::LoadSlot
+                            | Opcode::LoadDerive
                             | Opcode::LoadItem
                             | Opcode::LoadIndex
+                            | Opcode::LoadBound
+                            | Opcode::LoadParam
+                            | Opcode::BindLocal
+                            | Opcode::LoadLocal
+                            | Opcode::DropLocal
                             | Opcode::Field
                             | Opcode::Str
                             | Opcode::Number
                             | Opcode::Bool
+                            | Opcode::List
+                            | Opcode::Record
+                            | Opcode::Some
+                            | Opcode::None
+                            | Opcode::Unwrap
+                            | Opcode::Pop
                             | Opcode::Eq
+                            | Opcode::Ne
+                            | Opcode::Lt
+                            | Opcode::Le
+                            | Opcode::Gt
+                            | Opcode::Ge
                             | Opcode::Not
+                            | Opcode::PendingResource
+                            | Opcode::FailedResource
+                            | Opcode::PendingMutation
+                            | Opcode::FailedMutation
                     ) || (const { SELECT & crate::GUARD_CALLS != 0 }
                         && super::guard_call(row, op, x))
                 })
@@ -182,6 +213,14 @@ mod domain {
             }
             if let [(_, Opcode::LoadSlot, slot)] = guard {
                 if p.type_(p.slot(SlotsId(*slot as u32)).ty).kind != exact_plan::TypeKind::Bool {
+                    return None;
+                }
+            }
+            if let [(_, Opcode::LoadDerive, derive)] = guard {
+                if p.type_(p.derive(exact_plan::DerivesId(*derive as u32)).ty)
+                    .kind
+                    != exact_plan::TypeKind::Bool
+                {
                     return None;
                 }
             }

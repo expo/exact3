@@ -316,17 +316,42 @@ impl Field {
                     _ => return Err(CoreFault::TypeMismatch),
                 };
                 let names = turn.session.layout.names();
-                let typed = literal::value_in(property, value, names)
+                match literal::value_in(property, value, names)
                     .or_else(|| turn.baked?.get(property, written, value))
-                    .ok_or(CoreFault::MalformedStyle)?;
-                if let Some(ordinal) = edge {
-                    turn.set_style_choice(
-                        id,
-                        ordinal,
-                        typed.edge_scalar().ok_or(CoreFault::TypeMismatch)?,
-                    )?;
+                {
+                    Some(typed) => {
+                        if let Some(ordinal) = edge {
+                            turn.set_style_choice(
+                                id,
+                                ordinal,
+                                typed.edge_scalar().ok_or(CoreFault::TypeMismatch)?,
+                            )?;
+                        }
+                        turn.set_style_value(
+                            id,
+                            property,
+                            Some(StyleOperand::binding(typed, written)),
+                        )
+                    }
+                    None if matches!(
+                        value,
+                        Literal::Str(s)
+                            if matches!(s.trim(), "" | "inherit" | "unset" | "initial")
+                    ) =>
+                    {
+                        if let Some(ordinal) = edge {
+                            turn.set_style_choice(id, ordinal, u32::MAX)?;
+                        }
+                        turn.set_style_value(id, property, None)
+                    }
+                    None => Err(CoreFault::MalformedStyle),
                 }
-                turn.set_style_value(id, property, Some(StyleOperand::binding(typed, written)))
+            }
+            (Self::Style(property, _), None) if STYLES => {
+                if let Some(ordinal) = edge {
+                    turn.set_style_choice(id, ordinal, u32::MAX)?;
+                }
+                turn.set_style_value(id, property, None)
             }
             (Self::Style(..), _)
             | (Self::Column(..), None)

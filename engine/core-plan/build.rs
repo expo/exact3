@@ -16,11 +16,14 @@ macro_rules! admission {
             // kind for it: its ordinal and kind, in ordinal order.
             let mut carried = std::collections::BTreeMap::new();
             for prop in PropId::ALL {
-                if prop == PropId::ImageSource && !image_nodes {continue;}
+                let _ = image_nodes;
                 let rule = match prop {
                     $(PropId::$prop => stringify!($rule),)*
                     p if [$(PropId::$no),*].contains(&p) => continue,
-                    p if native && [$(PropId::$shown),*].contains(&p) => continue,
+                    p if native && [$(PropId::$shown),*].contains(&p) => {
+                        carried.insert(p as u16, p.kind() as u8);
+                        continue;
+                    }
                     // The kernel's table of attribute lengths: a value outside a
                     // property's grammar is unset by the current engine.
                     p if is_svg_attribute_length(p) => continue,
@@ -46,9 +49,7 @@ macro_rules! admission {
                     writeln!(out, "(\"style.{name}\", Paint({})),", id as u16).unwrap();
                 }
             }
-            $(if image_nodes || $key != "node.Image" {
-                writeln!(out, "({:?}, {}),", $key, stringify!($lower)).unwrap();
-            })*
+            $(writeln!(out, "({:?}, {}),", $key, stringify!($lower)).unwrap();)*
             if native { $(writeln!(out,"({:?}, Metadata),",$native).unwrap();)* }
             if field_events { $(writeln!(out,"({:?}, Metadata),",$field).unwrap();)* }
             out.push_str("];\n");
