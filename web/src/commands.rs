@@ -118,7 +118,7 @@ fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str
         .filter(|i| i.op == Opcode::Command)
         .map(|i| plan.str(exact_plan::StrId(i.args[0] as u32)))
 }
-pub(crate) fn show_modal(plan: &Plan, i: &exact_runner::machine::Instruction) -> bool {
+pub(crate) fn show_modal(plan: &Plan, i: &crate::vm_code::Instruction) -> bool {
     i.op == Opcode::Command && plan.str(exact_plan::StrId(i.args[0] as u32)) == "showModal"
 }
 
@@ -162,7 +162,7 @@ pub(crate) fn prove_row_ids(plan: &Plan) {
 }
 
 fn body_shows_dialog(plan: &Plan, body: Code) -> bool {
-    exact_runner::vm::instructions(plan.code(body))
+    crate::vm_code::instructions(plan.code(body))
         .flatten()
         .any(|i| show_modal(plan, &i))
 }
@@ -334,7 +334,7 @@ fn stack(parts: &[(bool, &str)], popovers: bool) -> String {
 pub(crate) fn popovers(authored: &Plan, fragment: bool) -> bool {
     fragment
         || (0..authored.nodes.len())
-            .any(|site| props::has_prop(authored, site, exact_kernel::PropId::Popover))
+            .any(|site| props::has_prop(authored, site, exact_scene_schema::PropId::Popover))
 }
 
 const TURN_MARKERS: [&str; 7] = [

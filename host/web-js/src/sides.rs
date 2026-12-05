@@ -7,8 +7,9 @@
 use super::Em;
 use crate::code::Scope;
 use crate::style;
-use exact_kernel::{NodeType, StyleId};
 use exact_plan::{BindingsRow, NodesId};
+use exact_scene_schema::NodeType;
+use exact_style_api::StyleId;
 
 /// A style write: (CSS property, unit, map), as rows.rs writes them.
 type Write = (String, String, Option<String>);

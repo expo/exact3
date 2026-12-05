@@ -4,8 +4,9 @@ use crate::expr::{lower, Scope};
 use crate::mode;
 use crate::projection::props;
 use crate::{active, census::Census, plan::Plan, projection::Page};
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, Code, NodesId, RegionKind};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 type Checked<T> = Result<T, String>;
 #[path = "view-arms.rs"]
 mod view_arms;
@@ -13,7 +14,7 @@ pub(crate) fn quote(s: &str) -> String {
     crate::sanitize::escape_inline_script(&serde_json::to_string(s).unwrap())
 }
 pub(crate) fn link_color(plan: &Plan, b: &exact_plan::BindingsRow, tag: &str) -> bool {
-    b.id == exact_kernel::StyleId::TextColor as u16
+    b.id == StyleId::TextColor as u16
         && tag == "a"
         && !matches!(
             crate::lowering::lower(plan, b.expr).map(|e| e.value),
@@ -33,7 +34,8 @@ fn extended_events(plan: &Plan) -> bool {
     )
 }
 fn independent_turns(plan: &Plan) -> bool {
-    crate::list_window::enabled(plan)
+    crate::components::needs_live(plan)
+        || crate::list_window::enabled(plan)
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
         || props::live(plan)
@@ -76,7 +78,7 @@ pub(crate) fn transactional(plan: &Plan) -> bool {
         .get_or_init(|| transactional_fact(plan))
 }
 pub(crate) fn shadow_binding(b: &exact_plan::BindingsRow) -> bool {
-    b.kind == BindingKind::Style && b.id == exact_kernel::StyleId::BoxShadow as u16
+    b.kind == BindingKind::Style && b.id == StyleId::BoxShadow as u16
 }
 pub(crate) fn live_shadow_binding(plan: &Plan, b: &exact_plan::BindingsRow) -> bool {
     shadow_binding(b) && crate::active::reads_state(plan, b.expr)
@@ -100,7 +102,7 @@ fn transactional_fact(plan: &Plan) -> bool {
         || plan
             .slots
             .iter()
-            .any(|s| s.owner.is_some() && sources::delayed(plan, s))
+            .any(|s| plan.is_route_owned_slot(s) && sources::delayed(plan, s))
         || plan.view_handlers().any(|h| {
             matches!(
                 h.event,
@@ -139,7 +141,7 @@ pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool) -> bool {
             || plan
                 .slots
                 .iter()
-                .any(|s| s.owner.is_some() && (joined || sources::delayed(plan, s)))
+                .any(|s| plan.is_route_owned_slot(s) && (joined || sources::delayed(plan, s)))
     }
 }
 
@@ -223,6 +225,17 @@ pub(crate) fn pane_inputs(plan: &Plan, site: usize) -> Option<Code> {
     })
 }
 
+pub(crate) fn nested_in_component(
+    plan: &Plan,
+    parent: Option<NodesId>,
+    arm: Option<ArmsId>,
+    census: &mut Census,
+    scope: &Scope,
+    split: bool,
+) -> Checked<String> {
+    nested(plan, parent, arm, census, scope, split)
+}
+
 fn nested(
     plan: &Plan,
     parent: Option<NodesId>,
@@ -246,6 +259,15 @@ fn nested(
     let outlet = outlet_code.map_or(Ok(String::new()), |code| expr(plan, code))?;
     let document_root = crate::bindings::containing_node(plan, parent, arm).is_none();
     for (id, node) in plan.nodes_at(parent, arm) {
+        if let Some(def_id) = scope.component_def {
+            if crate::components::is_slot_placeholder(plan, def_id, NodesId(id as u32)) {
+                rows.push((
+                    node.order,
+                    format!("{{tag:'div',key:'n{id}'+k,attrs:{{}},children:$slots||[]}}"),
+                ));
+                continue;
+            }
+        }
         let shape = plan
             .facts
             .shapes
@@ -273,7 +295,11 @@ fn nested(
             element_result,
             ("div".into(), crate::projection::nodes::HTML),
         );
-        let heading = census.take(format!("node:{id}"), heading_tag(plan, &node, scope), None);
+        let heading = census.take(
+            format!("node:{id}"),
+            crate::projection::nodes::heading_tag(plan, &node, scope),
+            None,
+        );
         let tag = heading.as_deref().unwrap_or(&element);
         census.input |= (tag == "input" && node.node_type != NodeType::Control as u8
             || matches!(tag, "select" | "input")
@@ -664,6 +690,7 @@ fn nested(
             ) && !crate::control::gesture_values::slots(plan).is_empty();
             let mut action_scope = scope.clone();
             action_scope.gesture = gesture;
+            action_scope.component_derive_locals = false;
             let (mut body, captures_row) =
                 crate::commands::handler_body(plan, census, &action_scope, h, node_site, &site);
             use exact_plan::EventKind::{Intersect, Reachstart};
@@ -1085,7 +1112,10 @@ fn nested(
         } else {
             let arms = arms
                 .into_iter()
-                .map(|(body, _)| body.unwrap_or_else(|| "[]".into()))
+                .map(|(body, arm_scope)| match body {
+                    Some(b) => crate::components::hoist_arm_if_large(plan, census, &arm_scope, b),
+                    None => "[]".into(),
+                })
                 .collect::<Vec<_>>();
             let key = || key(&scope.with(Some(v.clone()), index.clone(), false));
             match (region.kind, arms.as_slice()) {
@@ -1155,6 +1185,11 @@ fn nested(
             region.order,
             crate::viewport_list::region(plan, id, scope, value, census)?,
         ));
+    }
+    for &use_idx in plan.component_uses_at(parent, arm) {
+        let order = plan.component_uses[use_idx].order;
+        let call = crate::components::emit_use(plan, use_idx, scope, census, split)?;
+        rows.push((order, call));
     }
     rows.sort_by_key(|r| r.0);
     let root = parent.is_none() && arm.is_none();
@@ -1400,40 +1435,6 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     );
     page.activation = crate::expr::script(plan, js, false, false, census)?;
     Ok(())
-}
-
-fn heading_tag(plan: &Plan, node: &exact_plan::NodesRow, scope: &Scope) -> Checked<Option<String>> {
-    let mut props = exact_kernel::PropList::default();
-    for id in node.bindings.iter() {
-        let b = plan.binding(id);
-        if b.kind != BindingKind::Prop
-            || ![
-                PropId::AccessibilityRole as u16,
-                PropId::AccessibilityHeadingLevel as u16,
-            ]
-            .contains(&b.id)
-        {
-            continue;
-        }
-        let value = match crate::lowering::lower(plan, b.expr).map(|body| body.value) {
-            Ok(crate::lowering::Expr::Number(n)) => exact_plan::Value::Number(n),
-            Ok(crate::lowering::Expr::Text(s)) => exact_plan::Value::str(&s),
-            _ if b.id == PropId::AccessibilityRole as u16 => {
-                let mut scope = scope.clone();
-                scope.finite_items = true;
-                crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
-                    Some(role) if role != "heading" => Ok(String::new()),
-                    _ => Err("A heading role needs constant heading metadata".into()),
-                })?;
-                continue;
-            }
-            _ => return Err("Heading levels need constant numbers".into()),
-        };
-        let (id, value) =
-            exact_runner::bridge::prop_value(b.id, &value).map_err(|e| format!("{e:?}"))?;
-        props.set(id, value);
-    }
-    crate::projection::heading_tag(&props)
 }
 
 #[cfg(test)]

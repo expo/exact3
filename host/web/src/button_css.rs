@@ -3,9 +3,10 @@
 pub(super) fn rows(
     style: &exact_kernel::StyleProps,
     out: &mut String,
-    authored: &dyn Fn(&mut String, exact_kernel::StyleId) -> bool,
+    authored: &dyn Fn(&mut String, exact_style_api::StyleId) -> bool,
 ) {
-    use exact_kernel::{FlexDirection, StyleId, TextAlign, WhiteSpace};
+    use exact_kernel::WhiteSpace;
+    use exact_style_api::{FlexDirection, StyleId, TextAlign};
     for (id, value, gap, space) in [
         (
             StyleId::ColumnGap,
@@ -71,7 +72,8 @@ pub(super) fn rows(
 
 /// Project a native button and its semantic face rows before browser layout.
 pub(super) fn face(node: &exact_kernel::NodeFacts<'_>, mut css: String) -> String {
-    use exact_kernel::{NodeType, PropId, StyleId};
+    use exact_scene_schema::{NodeType, PropId};
+    use exact_style_api::StyleId;
     if node.node_type == NodeType::Control && node.props.str(PropId::Type) == Some("button") {
         let authored_css = css.clone();
         rows(node.style, &mut css, &|out, id| {
@@ -91,7 +93,7 @@ pub(super) fn face(node: &exact_kernel::NodeFacts<'_>, mut css: String) -> Strin
             }
         });
         // Children are semantic face fields, arranged by the browser before paint.
-        if node.style.display != exact_kernel::Display::None {
+        if node.style.display != exact_style_api::Display::None {
             css.push_str("display:grid;");
         }
         if node.style.mask.has(StyleId::LineClamp) {
@@ -151,7 +153,8 @@ pub(super) fn face(node: &exact_kernel::NodeFacts<'_>, mut css: String) -> Strin
 mod tests {
     #[test]
     fn a_column_without_authored_gap_uses_a_font_line_box() {
-        use exact_kernel::{StyleId, StyleProps, StyleValue};
+        use exact_kernel::{StyleProps, StyleValue};
+        use exact_style_api::StyleId;
         let mut style = StyleProps::default();
         style
             .set_dynamic(StyleId::FlexDirection, &StyleValue::Text("column".into()))
@@ -174,7 +177,8 @@ mod tests {
 
     #[test]
     fn a_bare_button_copies_its_inline_padding_for_the_menu_mark() {
-        use exact_kernel::{NodeFacts, NodeType, PropList, StyleProps};
+        use exact_kernel::{NodeFacts, PropList, StyleProps};
+        use exact_scene_schema::NodeType;
         let style = StyleProps::default();
         let props = PropList::new();
         let node = |node_type| NodeFacts {

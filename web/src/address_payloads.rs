@@ -7,8 +7,8 @@ use crate::{
     projection::props,
     routes::split::literal_value,
 };
-use exact_kernel::{NodeType, PropId};
 use exact_plan::{Code, EventKind, HandlersRow, NodesId, NodesRow};
+use exact_scene_schema::{NodeType, PropId};
 use std::collections::BTreeMap;
 
 type Parameter = (usize, usize);

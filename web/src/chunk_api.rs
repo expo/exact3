@@ -155,24 +155,40 @@ fn close_with(
     let (bound, mut live) = session_names(session)?;
     let mut analysed = Vec::with_capacity(templates.len());
     for (name, template) in templates {
-        let free = analyse(template, &bound)?;
+        let (hoisted, source) = match template.strip_prefix("/*hoist-body*/") {
+            Some(inner) => (true, format!("()=>{{{inner}}}")),
+            None => (false, template.clone()),
+        };
+        let free = analyse(&source, &bound)?;
         live.extend(free.iter().filter(|(_, (w, _))| *w).map(|(n, _)| n.clone()));
-        analysed.push((name, template, free));
+        analysed.push((name, hoisted, source, free));
     }
     let (mut fields, mut modules) = (BTreeSet::new(), BTreeMap::new());
-    for (name, template, free) in analysed {
-        let (text, stable, rewritten) = close(template, free, &live);
+    for (name, hoisted, source, free) in analysed {
+        let (text, stable, rewritten) = close(&source, free, &live);
         let names: Vec<_> = stable.iter().map(String::as_str).collect();
-        modules.insert(
-            name.clone(),
+        let module_src = if hoisted {
+            let body = text
+                .strip_prefix("()=>{")
+                .and_then(|s| s.strip_suffix('}'))
+                .ok_or("hoisted template body wrapper")?;
+            match names.is_empty() {
+                true => format!("export default {CONTEXT}=>{{{body}}}"),
+                false => format!(
+                    "export default {CONTEXT}=>{{const{{{}}}={CONTEXT};{body}}}",
+                    names.join(",")
+                ),
+            }
+        } else {
             match names.is_empty() {
                 true => format!("export default {CONTEXT}=>{text}"),
                 false => format!(
                     "export default {CONTEXT}=>{{const{{{}}}={CONTEXT};return {text}}}",
                     names.join(",")
                 ),
-            },
-        );
+            }
+        };
+        modules.insert(name.clone(), module_src);
         fields.extend(stable);
         fields.extend(
             rewritten
@@ -530,6 +546,54 @@ pub fn check_chunk_ratchets(
         });
     }
     Ok(usize::try_from(lhs / denom).unwrap_or(usize::MAX))
+}
+
+/// Parses an emitted JS module or script with `oxc_parser` and measures every function and
+/// arrow-function body span for `check_chunk_ratchets` (`1191/sibling-closure-hoisting`).
+///
+/// Depth-0 functions and sibling `FunctionDeclaration`s directly inside a single outer module
+/// export or script IIFE wrapper are classified as `nested: false`; all other inner functions
+/// and closures are classified as `nested: true`.
+pub fn measure_chunk_spans(source: &str) -> Result<Vec<FunctionSpan>, String> {
+    module(source, |semantic| {
+        let mut spans = Vec::new();
+        for node in semantic.nodes().iter() {
+            let (body_bytes, is_decl) = match node.kind() {
+                AstKind::Function(f) => {
+                    let Some(body) = &f.body else { continue };
+                    (
+                        body.span.end.saturating_sub(body.span.start) as usize,
+                        f.is_declaration(),
+                    )
+                }
+                AstKind::ArrowFunctionExpression(a) => {
+                    let span = a.body.span();
+                    (span.end.saturating_sub(span.start) as usize, false)
+                }
+                _ => continue,
+            };
+            let enclosing_fns = semantic
+                .nodes()
+                .ancestor_kinds(node.id())
+                .filter(|k| {
+                    matches!(
+                        k,
+                        AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
+                    )
+                })
+                .count();
+            let nested = match enclosing_fns {
+                0 => false,
+                1 if is_decl => false,
+                _ => true,
+            };
+            spans.push(FunctionSpan {
+                nested,
+                bytes: body_bytes,
+            });
+        }
+        spans
+    })
 }
 
 fn is_strict_sha256_base64(s: &str) -> bool {

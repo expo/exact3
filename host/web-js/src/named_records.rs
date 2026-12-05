@@ -6,8 +6,8 @@
 
 use super::Em;
 use crate::code::Scope;
-use exact_kernel::PropId;
 use exact_plan::{BindingKind, BindingsRow};
+use exact_scene_schema::PropId;
 use std::fmt::Write as _;
 
 const NAMED: [(PropId, &str, &str); 2] = [
@@ -62,7 +62,7 @@ impl Em<'_> {
 /// which the colour map writes as the role's CSS.
 fn face_roles() -> String {
     use exact_kernel::style::roles;
-    let rows: Vec<String> = exact_kernel::COLOR_ROLES
+    let rows: Vec<String> = exact_style_api::COLOR_ROLES
         .iter()
         .map(|r| {
             let css = roles::is_css_system(r);
@@ -130,7 +130,7 @@ component App
     fn the_js_target_reads_a_role_as_the_kernel_does() {
         use exact_kernel::style::roles;
         let mut corpus: Vec<String> = Vec::new();
-        for r in exact_kernel::COLOR_ROLES.iter() {
+        for r in exact_style_api::COLOR_ROLES.iter() {
             let name = r.name;
             let mut spellings = vec![
                 name.to_string(),

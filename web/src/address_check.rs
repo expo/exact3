@@ -1,9 +1,9 @@
 //! Build-time address sinks for credential values (LLP 1172.007.000 D5).
 use crate::{diagnostic, plan::Plan, projection::props, provenance, visit_writes};
 use exact_diag::{Diagnostic, Range};
-use exact_kernel::PropId;
 use exact_plan::{Stdlib, StrId};
 use exact_runner::fetch_template::{self, Part};
+use exact_scene_schema::PropId;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,

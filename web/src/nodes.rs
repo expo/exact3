@@ -1,7 +1,9 @@
 //! Every generated kind has a web disposition. The element's namespace is
 //! data in both the static markup and the live row (LLP 1172.011 E3).
-use exact_kernel::{NodeType, PropId, PropList};
-use exact_plan::{EventKind, NodesRow};
+use exact_kernel::{ControlKind, PropList};
+use exact_plan::{BindingKind, EventKind, NodesRow};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 
 pub(crate) const SVG: &str = "http://www.w3.org/2000/svg";
 pub(crate) const HTML: &str = "http://www.w3.org/1999/xhtml";
@@ -69,15 +71,15 @@ pub(crate) fn is_void(tag: &str) -> bool {
 pub(crate) fn keep_style(tag: &str, id: u16, written: bool) -> bool {
     match (tag, written) {
         (_, true) => true,
-        ("option", false) => id != exact_kernel::StyleId::Display as u16,
+        ("option", false) => id != StyleId::Display as u16,
         ("hr", false) => false,
         _ => true,
     }
 }
 
 /// Native control selection is a row, shared by cold and live projection.
-pub(crate) const fn control_row(kind: exact_kernel::ControlKind) -> Disposition {
-    use exact_kernel::ControlKind::*;
+pub(crate) const fn control_row(kind: ControlKind) -> Disposition {
+    use ControlKind::*;
     use Disposition::*;
     match kind {
         Button => Element("button", HTML),
@@ -231,7 +233,7 @@ pub(crate) fn bound_value(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
         let property = PropId::from_wire(binding.id);
         binding.kind == exact_plan::BindingKind::Prop
             && matches!(property, Some(PropId::Value | PropId::Checked))
-            && !exact_runner::vm::is_literal(plan, plan.code(binding.expr))
+            && !crate::vm_code::is_literal(plan, plan.code(binding.expr))
     })
 }
 
@@ -405,7 +407,7 @@ pub(crate) fn runtime(
     let presence = plan.view_bindings().any(|b| {
         b.kind == exact_plan::BindingKind::Prop
             && PropId::from_wire(b.id).is_some_and(super::props::is_presence)
-            && (!exact_runner::vm::instructions(plan.code(b.expr)).all(|i| {
+            && (!crate::vm_code::instructions(plan.code(b.expr)).all(|i| {
                 i.is_ok_and(|i| {
                     matches!(i.op, exact_plan::Opcode::Bool | exact_plan::Opcode::Return)
                 })
@@ -479,8 +481,7 @@ pub(crate) fn plan_element(
         && props.str(PropId::ImageSource).is_none()
         && node.bindings.iter().any(|id| {
             let b = plan.binding(id);
-            b.kind == exact_plan::BindingKind::Style
-                && b.id == exact_kernel::StyleId::TintColor as u16
+            b.kind == exact_plan::BindingKind::Style && b.id == StyleId::TintColor as u16
         })
     {
         return Err(super::props::RASTER_TINT.into());
@@ -508,4 +509,52 @@ pub(crate) fn extra_attributes(
         .and_then(|id| kernel.select_chosen(id))
         .filter(|c| c.view == node.id)
         .map_or(String::new(), |_| " selected".into())
+}
+
+pub(crate) fn heading_tag(
+    plan: &crate::plan::Plan,
+    node: &NodesRow,
+    scope: &crate::expr::Scope,
+) -> Result<Option<String>, String> {
+    let mut is_heading = false;
+    let mut level: Option<u8> = None;
+    for id in node.bindings.iter() {
+        let b = plan.binding(id);
+        if b.kind != BindingKind::Prop
+            || ![
+                PropId::AccessibilityRole as u16,
+                PropId::AccessibilityHeadingLevel as u16,
+            ]
+            .contains(&b.id)
+        {
+            continue;
+        }
+        match crate::lowering::lower(plan, b.expr).map(|body| body.value) {
+            Ok(crate::lowering::Expr::Number(n))
+                if b.id == PropId::AccessibilityHeadingLevel as u16 =>
+            {
+                if !n.is_finite() || n.fract() != 0.0 || !(1.0..=6.0).contains(&n) {
+                    return Err("Heading level must be 1 to 6".into());
+                }
+                level = Some(n as u8);
+            }
+            Ok(crate::lowering::Expr::Text(s)) if b.id == PropId::AccessibilityRole as u16 => {
+                is_heading = s == "heading";
+            }
+            _ if b.id == PropId::AccessibilityRole as u16 => {
+                let mut scope = scope.clone();
+                scope.finite_items = true;
+                crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
+                    Some(role) if role != "heading" => Ok(String::new()),
+                    _ => Err("A heading role needs constant heading metadata".into()),
+                })?;
+            }
+            _ => return Err("Heading levels need constant numbers".into()),
+        }
+    }
+    Ok(if is_heading {
+        Some(format!("h{}", level.unwrap_or(2)))
+    } else {
+        level.map(|n| format!("h{n}"))
+    })
 }

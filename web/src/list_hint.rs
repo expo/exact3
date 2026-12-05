@@ -1,16 +1,19 @@
 //! Release-build hints for long page-scrolled lists whose rows declare a
 //! literal pixel height or min-height without `content-visibility`.
+use crate::vm_code as vm;
 use crate::{
     expr,
     plan::Plan,
     projection::{props, styles},
 };
-use exact_kernel::{Dimension, NodeType, RowValue, StyleId, StyleProps, StyleValue};
+use exact_kernel::{Dimension, RowValue, StyleProps, StyleValue};
 use exact_plan::{
     ArmsId, BindingKind, BindingsRow, Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId,
     Stdlib, StrId, TypeKind, TypesId, Value,
 };
-use exact_runner::{vm, Runner};
+use exact_runner::Runner;
+use exact_scene_schema::NodeType;
+use exact_style_api::StyleId;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},

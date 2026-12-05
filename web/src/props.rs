@@ -2,7 +2,8 @@
 //! live projection. Attribute rows name their value printer and element scope.
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
-use exact_kernel::{PropId, PropValue};
+use exact_kernel::PropValue;
+use exact_scene_schema::PropId;
 
 #[path = "destructive.rs"]
 pub(crate) mod destructive;
@@ -292,7 +293,7 @@ pub(crate) fn hatch(binding: &exact_plan::BindingsRow) -> bool {
 
 pub(crate) fn hatch_word(plan: &exact_plan::Plan, code: exact_plan::Code) -> Option<&str> {
     use exact_plan::{Opcode, StrId};
-    let mut ops = exact_runner::vm::instructions(plan.code(code));
+    let mut ops = crate::vm_code::instructions(plan.code(code));
     let word = ops.next()?.ok()?;
     let end = ops.next()?.ok()?;
     (word.op == Opcode::Str && end.op == Opcode::Return && ops.next().is_none())
@@ -781,7 +782,7 @@ pub(crate) fn expression_scoped(
     if id == PropId::Type
         && plan.router.is_some()
         && plan.node(exact_plan::NodesId(site as u32)).node_type
-            == exact_kernel::NodeType::TextInput as u8
+            == exact_scene_schema::NodeType::TextInput as u8
         && literal(plan, site, id).is_none()
     {
         let typ = binding(plan, site, id).ok_or("a changing input type needs a binding")?;
@@ -877,7 +878,7 @@ pub(crate) fn expression_scoped(
     if id == PropId::AccessibilityLabel
         && tag == "svg"
         && plan.node(exact_plan::NodesId(site as u32)).node_type
-            == exact_kernel::NodeType::Image as u8
+            == exact_scene_schema::NodeType::Image as u8
         && !has_prop(plan, site, PropId::AccessibilityRole)
         && !has_prop(plan, site, PropId::AccessibilityElementsHidden)
     {
@@ -999,7 +1000,7 @@ pub(crate) fn attribute_at(
         return Ok(String::new());
     }
     if id == PropId::ImageSource
-        && node.style.mask.has(exact_kernel::StyleId::TintColor)
+        && node.style.mask.has(exact_style_api::StyleId::TintColor)
         && !value.as_str().is_some_and(|s| s.starts_with("symbol:"))
     {
         return Err(RASTER_TINT.into());
@@ -1173,7 +1174,7 @@ pub(crate) fn range_min(plan: &Plan, site: usize, scope: &Scope) -> Result<Strin
     let value = lower(plan, binding.expr, scope)?;
     if let Ok(text) = serde_json::from_str::<String>(&value) {
         let mut props = exact_kernel::PropList::new();
-        props.set(PropId::Min, text.into());
+        props.set(exact_scene_schema::PropId::Min, text.into());
         return Ok(exact_kernel::Range::of(&props).min.to_string());
     }
     crate::expr::Helper::Number.require(plan);

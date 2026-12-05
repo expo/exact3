@@ -5,9 +5,9 @@
 //! lowers to (LLP 1061 D7, the input glue's important rule per painting node).
 
 use super::*;
-#[cfg(any(test, feature = "reference-host"))]
-use exact_kernel::StyleId;
 use exact_kernel::{StyleProps, LOOK_HOVER};
+#[cfg(any(test, feature = "reference-host"))]
+use exact_style_api::StyleId;
 
 /// Each look's declarations; a look with none is left out. `css` writes
 /// them ([`crate::css::css_text`], or the JS target's relative form).
@@ -281,7 +281,7 @@ mod tests {
         let mut hover = StyleProps::default().with_rows(|rows| {
             rows.opacity = 0.5;
         });
-        hover.mask.set(exact_kernel::StyleId::Opacity);
+        hover.mask.set(exact_style_api::StyleId::Opacity);
         let looks = [
             (LOOK_HOVER, hover.clone()),
             (exact_kernel::LOOK_FOCUS_VISIBLE, hover),

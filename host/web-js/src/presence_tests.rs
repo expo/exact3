@@ -1,6 +1,7 @@
 //! Computed presence declarations use the kernel’s values and paint policy.
-use exact_kernel::{NodeType, StyleId};
 use exact_plan::BindingKind;
+use exact_scene_schema::NodeType;
+use exact_style_api::StyleId;
 
 /// Values a binding can push: curves, a spring, `none`, a transition of no
 /// layout, and ones that clear the row (lowering refuses a literal the kernel

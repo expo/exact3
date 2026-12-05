@@ -1,13 +1,14 @@
 //! SVG attributes shared by the live host, documents and JS templates.
 
 use super::{dom_id, Resolve};
-use exact_kernel::{Kernel, NodeFacts, NodeRef, NodeType, PropId, SortedMap};
+use exact_kernel::{Kernel, NodeFacts, NodeRef, SortedMap};
+use exact_scene_schema::{NodeType, PropId};
 
 /// Nested viewports, use instances and paint servers do not consistently
 /// read geometry CSS across browsers. Project these rows as SVG attributes
 /// (LLP 1055.000 D4, D7).
-pub fn attribute_rows(t: NodeType) -> &'static [(exact_kernel::StyleId, &'static str)] {
-    use exact_kernel::StyleId::*;
+pub fn attribute_rows(t: NodeType) -> &'static [(exact_style_api::StyleId, &'static str)] {
+    use exact_style_api::StyleId::*;
     match t {
         NodeType::SvgViewport
         | NodeType::SvgUse

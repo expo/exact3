@@ -52,6 +52,7 @@ mod style;
 mod svg_lengths;
 mod symbols;
 mod timelines;
+mod vm_code;
 
 use std::process::ExitCode;
 
@@ -601,7 +602,10 @@ fn main() -> ExitCode {
             }
             // `orientationlock` (orientationlock.js, LLP 1133.029 D7).
             let _ = std::fs::remove_file(dir.join("orientationlock.flag"));
-            if exact_runner::wakelock::bound_prop(&plan, exact_kernel::PropId::Orientationlock) {
+            if exact_runner::wakelock::bound_prop(
+                &plan,
+                exact_scene_schema::PropId::Orientationlock,
+            ) {
                 let _ = std::fs::write(dir.join("orientationlock.flag"), "");
             }
             // Every portable symbol role, which symbols.js loads when a bound
@@ -716,7 +720,7 @@ fn at_source(refusal: &str, map: &contract::SourceMap) -> Option<contract::Compi
 
 fn dump_plan(plan: &exact_plan::Plan) {
     use crate::code::{Scope, Uses};
-    use exact_kernel::NodeType;
+    use exact_scene_schema::NodeType;
     let mut uses = Uses::default();
     let s = Scope::default();
     let f = |code: exact_plan::Code, uses: &mut Uses, scope: &Scope, params: usize| {

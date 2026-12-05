@@ -48,9 +48,10 @@ mod before;
 use before::Before;
 pub use before::HeroImage;
 use exact_kernel::paint_order::{self, Child, Facts};
-use exact_kernel::{NodeFacts, PropId, SortedMap, SortedSet, ViewId};
+use exact_kernel::{NodeFacts, SortedMap, SortedSet, ViewId};
 use exact_plan::EventKind;
 use exact_runner::{DataSource, DocTree, Runner};
+use exact_scene_schema::PropId;
 pub use markup::dataset;
 use markup::{markup_pieces, Json};
 pub use page::{
@@ -305,7 +306,7 @@ pub fn before_root(tree: &DocTree, plan: &exact_plan::Plan) -> (String, bool, Op
         // elements, which take every prop by its own name.
         scroll |= !matches!(
             node.node_type,
-            exact_kernel::NodeType::SvgFe | exact_kernel::NodeType::SvgFilter
+            exact_scene_schema::NodeType::SvgFe | exact_scene_schema::NodeType::SvgFilter
         ) && node.props.bool(PropId::ScrollDocument) == Some(true);
     }
     let before = Before::new(tree, tree.roots(), &tree.handlers(plan), &|id| {
@@ -457,15 +458,15 @@ fn isolation<S: Source>(src: &S, roots: &[ViewId]) -> SortedMap<ViewId, Child> {
         src: &S,
         id: ViewId,
         beside_exclusion: bool,
-        parent_display: Option<exact_kernel::Display>,
+        parent_display: Option<exact_style_api::Display>,
         out: &mut SortedMap<ViewId, Child>,
     ) -> Child {
         let node = src.facts(id).expect("live document node");
         let children = src.children(id);
         let exclusion = children.iter().any(|c| {
             src.facts(*c).is_some_and(|c| {
-                c.style.position_type == exact_kernel::PositionType::Absolute
-                    && c.style.wrap_flow == exact_kernel::WrapFlow::Both
+                c.style.position_type == exact_style_api::PositionType::Absolute
+                    && c.style.wrap_flow == exact_style_api::WrapFlow::Both
             })
         });
         let own = paint_order::own_from(Facts {
@@ -477,7 +478,7 @@ fn isolation<S: Source>(src: &S, roots: &[ViewId]) -> SortedMap<ViewId, Child> {
             beside_exclusion,
             holds_layout_transition: children.iter().any(|c| {
                 src.facts(*c)
-                    .is_some_and(|c| c.style.mask.has(exact_kernel::StyleId::LayoutTransition))
+                    .is_some_and(|c| c.style.mask.has(exact_style_api::StyleId::LayoutTransition))
             }),
         });
         let mut records: Vec<_> = children
@@ -695,7 +696,7 @@ impl<S: Source> Walk<'_, '_, S> {
             view: id,
             reason: reason.to_owned(),
         };
-        let font = if node.style.mask.has(exact_kernel::StyleId::FontSize) {
+        let font = if node.style.mask.has(exact_style_api::StyleId::FontSize) {
             node.style.font_size
         } else {
             inherited_font
@@ -785,7 +786,7 @@ impl<S: Source> Walk<'_, '_, S> {
             beside_exclusion: false,
             holds_layout_transition: children.iter().any(|c| {
                 src.facts(*c)
-                    .is_some_and(|c| c.style.mask.has(exact_kernel::StyleId::LayoutTransition))
+                    .is_some_and(|c| c.style.mask.has(exact_style_api::StyleId::LayoutTransition))
             }),
         });
         // Bits mirror paint.js's template facts, plus descendant potentials.
@@ -795,20 +796,24 @@ impl<S: Source> Walk<'_, '_, S> {
             | (u16::from(waiting.outside) << 3)
             | (u16::from(paint.potentials.z) << 4)
             | (u16::from(paint.potentials.level0) << 5)
-            | (u16::from(node.style.isolation == exact_kernel::Isolation::Isolate) << 6)
+            | (u16::from(node.style.isolation == exact_style_api::Isolation::Isolate) << 6)
             | (u16::from(node.is_root) << 7)
-            | (u16::from(node.style.mask.has(exact_kernel::StyleId::LayoutTransition)) << 8)
-            | (u16::from(node.style.position_type == exact_kernel::PositionType::Absolute) << 9)
-            | (u16::from(node.style.wrap_flow == exact_kernel::WrapFlow::Both) << 10)
-            | (u16::from(node.node_type == exact_kernel::NodeType::Text) << 11)
+            | (u16::from(
+                node.style
+                    .mask
+                    .has(exact_style_api::StyleId::LayoutTransition),
+            ) << 8)
+            | (u16::from(node.style.position_type == exact_style_api::PositionType::Absolute) << 9)
+            | (u16::from(node.style.wrap_flow == exact_style_api::WrapFlow::Both) << 10)
+            | (u16::from(node.node_type == exact_scene_schema::NodeType::Text) << 11)
             | (u16::from(matches!(
                 node.style.display,
-                exact_kernel::Display::Flex | exact_kernel::Display::Grid
+                exact_style_api::Display::Flex | exact_style_api::Display::Grid
             )) << 12);
         let z = node
             .style
             .mask
-            .has(exact_kernel::StyleId::ZIndex)
+            .has(exact_style_api::StyleId::ZIndex)
             .then_some(node.style.z_index)
             .flatten()
             .map(|z| z.clamp(-paint_order::Z_MAX, paint_order::Z_MAX));
@@ -1016,7 +1021,7 @@ impl<S: Source> Walk<'_, '_, S> {
         self.hidden += u32::from(route_hidden);
         let outer = chosen.map(|value| std::mem::replace(&mut self.select, value));
         let only = children.len() == 1;
-        let list = node.node_type == exact_kernel::NodeType::List
+        let list = node.node_type == exact_scene_schema::NodeType::List
             && node.props.bool(PropId::Virtualized) != Some(true);
         for child in children.iter().copied() {
             let item = if list {
@@ -1259,10 +1264,10 @@ const SURFACE_STYLE: &str =
 
 /// The neutral look's `symbol-scale`: the browser always shows that look.
 fn symbol_scale() -> f64 {
-    use exact_kernel::generated::{metric, METRICS};
-    use exact_kernel::style::metrics::{value, Column};
+    use exact_style_api::metrics::{value, Column};
+    use exact_style_api::{metric, METRICS};
     match value(&METRICS[metric::SYMBOL_SCALE], Column::Neutral) {
-        exact_kernel::MetricValue::Number(n) => n,
+        exact_style_api::MetricValue::Number(n) => n,
         _ => 1.0,
     }
 }
@@ -1321,7 +1326,7 @@ fn role_is(value: &str, wanted: &str) -> bool {
         return false;
     };
     let known = |word: &str| {
-        exact_kernel::ARIA_ROLES
+        exact_scene_schema::ARIA_ROLES
             .iter()
             .any(|r| r.eq_ignore_ascii_case(word))
     };

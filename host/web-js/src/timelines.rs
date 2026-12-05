@@ -2,8 +2,8 @@
 //! names can be drag timelines, which the motion piece resolves, or are all
 //! the browser's own.
 
-use exact_kernel::StyleId;
 use exact_plan::BindingKind;
+use exact_style_api::StyleId;
 
 /// In a plan with no drag timeline, every timeline is the browser's: a name
 /// as well as `scroll()` and `view()` is CSS's own row, paused only where the

@@ -43,7 +43,8 @@ pub(super) fn push(out: &mut String, id: StyleId, press: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use exact_kernel::{StyleId, StyleProps};
+    use exact_kernel::StyleProps;
+    use exact_style_api::StyleId;
 
     /// A cleared row unsets every property its value writes, so neither
     /// spelling of an authored class's font smoothing paints.

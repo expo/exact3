@@ -1,8 +1,8 @@
 //! Admission to ordered early input: a document whose every control and gesture target is
 //! plain (LLP 1172.011.000 §9). The verdict is a function of the authored plan alone.
 use crate::{active, plan::Plan, projection::props};
-use exact_kernel::{NodeType, PropId};
 use exact_plan::{ArmsId, BindingKind, Code, EventKind, HandlersRow, NodesId, NodesRow, Opcode};
+use exact_scene_schema::{NodeType, PropId};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -165,7 +165,7 @@ fn control(plan: &Plan, site: usize, node: &NodesRow) -> Option<Option<Kind>> {
 /// asks for the verdict.
 fn literal_type<'a>(plan: &'a Plan, site: usize) -> Option<&'a str> {
     let binding = props::binding(plan, site, PropId::Type)?;
-    let mut code = exact_runner::vm::instructions(plan.code(binding.expr));
+    let mut code = crate::vm_code::instructions(plan.code(binding.expr));
     let (text, end) = (code.next()?.ok()?, code.next()?.ok()?);
     (text.op == Opcode::Str && end.op == Opcode::Return && code.next().is_none())
         .then(|| plan.str(exact_plan::StrId(text.args[0] as u32)))
@@ -175,7 +175,7 @@ fn model(plan: &Plan, site: usize) -> Vec<exact_plan::BindingsRow> {
     [PropId::Checked, PropId::Value]
         .into_iter()
         .filter_map(|prop| props::binding(plan, site, prop))
-        .filter(|b| !exact_runner::vm::is_literal(plan, plan.code(b.expr)))
+        .filter(|b| !crate::vm_code::is_literal(plan, plan.code(b.expr)))
         .collect()
 }
 

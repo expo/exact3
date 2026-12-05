@@ -8,12 +8,12 @@
 //! the tag, props and CSS the live host would compute. A computed binding or
 //! a refused SVG length is left out and emitted as an effect instead.
 
-use exact_kernel::{
-    Kernel, NodeType, Op, PropId, PropKind, PropValue, StyleCodec, StyleId, ViewId,
-};
+use crate::vm_code::instructions;
+use exact_kernel::{Kernel, Op, PropValue, ViewId};
 use exact_plan::{BindingKind, Opcode, Plan};
 use exact_runner::bridge;
-use exact_runner::vm::instructions;
+use exact_scene_schema::{NodeType, PropId, PropKind};
+use exact_style_api::{StyleCodec, StyleId};
 use exact_web::host::template::{self, Parts};
 
 /// A canvas's explicit bitmap size (LLP 1056 D6 r3) and getContext settings
@@ -66,7 +66,7 @@ pub fn literal(plan: &Plan, code: &[u8]) -> Option<exact_plan::Value> {
 /// Whether a binding's code pushes a string `used` accepts: what it can be,
 /// as runner/src/uses.rs asks it.
 pub fn can_be(plan: &Plan, code: &[u8], used: &dyn Fn(&str) -> bool) -> bool {
-    exact_runner::vm::transitive_instructions(plan, code).any(|i| {
+    crate::vm_code::transitive_instructions(plan, code).any(|i| {
         i.is_ok_and(|i| i.op == Opcode::Str && used(plan.str(exact_plan::StrId(i.args[0] as u32))))
     })
 }
@@ -317,10 +317,9 @@ pub fn project(
         let child_may_fold = matches!(tree[i].as_slice(), [c] if may_fold[*c as usize]);
         let mut parts = template::parts_with(&kernel, plan, view(i), may_fold[i], child_may_fold)
             .ok_or("a view the kernel lost")?;
-        if kernel
-            .node(view(i))
-            .is_some_and(|n| n.style.rare.animation_trigger == exact_kernel::AnimationTrigger::None)
-        {
+        if kernel.node(view(i)).is_some_and(|n| {
+            n.style.rare.animation_trigger == exact_style_api::AnimationTrigger::None
+        }) {
             parts
                 .props
                 .insert("data-exact-animation-trigger".into(), "none".into());
@@ -445,7 +444,7 @@ pub fn prop_name(node_type: NodeType, prop: PropId) -> Result<String, String> {
         }
         k.apply(0, 1, &ops).map_err(|e| format!("{e:?}"))?;
         // The plan only matters for fonts, which a lone node has none of.
-        let plan = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1)
+        let plan = exact_plan::builder::PlanBuilder::new(exact_scene_schema::SCHEMA_DIGEST, 1)
             .finish()
             .map_err(|e| e.to_string())?;
         Ok(template::parts(&k, &plan, id)
@@ -486,7 +485,8 @@ pub struct Write {
 /// and an ident is matched whole, so `context-fill`, `--exact-label` and
 /// `url(label.png)` stay as written.
 pub static SYSTEM_COLOR_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    use exact_kernel::{ColorValue, COLOR_ROLES};
+    use exact_kernel::ColorValue;
+    use exact_style_api::COLOR_ROLES;
     // `main` sets the web's column before it emits; a test process does here,
     // so the map does not depend on which test builds it first.
     #[cfg(test)]
@@ -546,7 +546,7 @@ fn theme_map(plan: &Plan) -> Option<String> {
     for row in &plan.theme {
         let value = plan.str(row.value);
         let Some(colour) = exact_kernel::ColorValue::parse_light_dark(value)
-            .or_else(|| exact_kernel::Color::parse(value).map(exact_kernel::ColorValue::Fixed))
+            .or_else(|| exact_style_api::Color::parse(value).map(exact_kernel::ColorValue::Fixed))
         else {
             continue;
         };
@@ -626,9 +626,10 @@ const PLATFORM: &str = "-exact-platform-color(";
 /// nothing where the look has no row (`null`: the row unset). `None` when
 /// the code names none.
 pub fn metric_map(plan: &Plan, code: &[u8]) -> Option<String> {
-    use exact_kernel::style::metrics::{column, named, value};
+    use exact_kernel::style::metrics::column;
+    use exact_style_api::metrics::{named, value};
     let mut pairs: Vec<String> = Vec::new();
-    for i in exact_runner::vm::transitive_instructions(plan, code).flatten() {
+    for i in crate::vm_code::transitive_instructions(plan, code).flatten() {
         if i.op != Opcode::Str {
             continue;
         }
@@ -643,13 +644,13 @@ pub fn metric_map(plan: &Plan, code: &[u8]) -> Option<String> {
         }
         let Some(metric) = named(name) else { continue };
         let web = match value(metric, column()) {
-            exact_kernel::MetricValue::Number(n) => serde_json::json!(n),
-            exact_kernel::MetricValue::Text("unset") => serde_json::Value::Null,
-            exact_kernel::MetricValue::Text(t) => {
+            exact_style_api::MetricValue::Number(n) => serde_json::json!(n),
+            exact_style_api::MetricValue::Text("unset") => serde_json::Value::Null,
+            exact_style_api::MetricValue::Text(t) => {
                 serde_json::json!(ramp_rem(t).unwrap_or_else(|| t.to_string()))
             }
             // A `length` row's, which no sheet names.
-            exact_kernel::MetricValue::Em(_) | exact_kernel::MetricValue::Rem(_) => continue,
+            exact_style_api::MetricValue::Em(_) | exact_style_api::MetricValue::Rem(_) => continue,
         };
         let pair = format!("{}:{web}", serde_json::json!(name));
         if !pairs.contains(&pair) {
@@ -774,7 +775,7 @@ fn platform_css(text: &str) -> String {
 pub static TEXT_STYLE_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     use exact_kernel::style::relative::{Unit, MEDIUM};
     let mut pairs = Vec::new();
-    for (i, s) in exact_kernel::TEXT_STYLES.iter().enumerate() {
+    for (i, s) in exact_style_api::TEXT_STYLES.iter().enumerate() {
         let rem =
             Unit::TextStyle(i as u8).basis(MEDIUM, MEDIUM, 1.0, &exact_kernel::Env::default())
                 / MEDIUM;
@@ -794,10 +795,10 @@ pub static TEXT_STYLE_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::ne
 /// and the leading the web's column gives it, as the template writes a
 /// literal one's: `[weight, line-height]` maps, `null` for any other value.
 pub static TEXT_STYLE_ROWS: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock::new(|| {
-    use exact_kernel::style::metrics::Column;
     use exact_kernel::style::relative::{text_style_leading, text_style_weight};
+    use exact_style_api::metrics::Column;
     let (mut weights, mut leadings) = (Vec::new(), Vec::new());
-    for (i, s) in exact_kernel::TEXT_STYLES.iter().enumerate() {
+    for (i, s) in exact_style_api::TEXT_STYLES.iter().enumerate() {
         let weight = text_style_weight(i as u8, Column::Web).to_string();
         let leading = text_style_leading(i as u8, Column::Web).css();
         for name in [format!("-exact-{}", s.name), s.alias.to_string()] {

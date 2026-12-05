@@ -17,7 +17,7 @@ pub(crate) fn preserve_viewport_rows<T, E>(
     let declarations: std::collections::BTreeMap<_, _> = plan
         .resources
         .iter()
-        .filter(|row| plan.str(row.source) == exact_runner::viewport::SOURCE)
+        .filter(|row| plan.str(row.source) == exact_engine_api::viewport::SOURCE)
         .map(|row| (row.name, (row.initial, row.initial_args, row.reader)))
         .collect();
     let result = specialize(plan)?;
@@ -45,7 +45,7 @@ fn projected_viewport(plan: &Plan, reads: &Reads, gated: bool) -> bool {
 }
 
 fn sampled_fields(reads: &Reads) -> impl Iterator<Item = &'static str> + '_ {
-    exact_runner::viewport::FIELDS
+    exact_engine_api::viewport::FIELDS
         .iter()
         .copied()
         .filter(|name| reads.reads(name))
@@ -429,7 +429,7 @@ fn viewport_refresh_action(plan: &Plan) -> bool {
         .chain(plan.timers.iter().map(|timer| timer.action))
         .chain(plan.mutations.iter().filter_map(|mutation| mutation.then));
     actions.into_iter().any(|id| {
-        exact_runner::vm::instructions(plan.code(plan.action(id).body))
+        crate::vm_code::instructions(plan.code(plan.action(id).body))
             .flatten()
             .any(|i| {
                 i.op == exact_plan::Opcode::Refresh

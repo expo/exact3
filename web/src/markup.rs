@@ -7,8 +7,8 @@ use crate::{
     projection::{escape, record_region_link},
     resource::quote,
 };
-use exact_kernel::PropId;
 use exact_plan::{BindingKind, NodesId};
+use exact_scene_schema::PropId;
 use std::collections::BTreeMap;
 
 struct Node {

@@ -4,8 +4,8 @@
 //! the pieces its links, iframes, lists and buttons need.
 use crate::code::Uses;
 use crate::style;
-use exact_kernel::{NodeType, PropId};
 use exact_plan::{BindingKind, NodesId, Plan};
+use exact_scene_schema::{NodeType, PropId};
 use exact_web::host::template::Parts;
 use std::collections::BTreeSet;
 

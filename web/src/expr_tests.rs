@@ -14,8 +14,8 @@
 
 use super::expr::{function, opcode, Disposition};
 use exact_engine_api::{Answered, Engine, Metrics, Platform, Question, Reply, Viewport};
-use exact_kernel::PropId;
 use exact_plan::{BindingKind, Opcode, Stdlib};
+use exact_scene_schema::PropId;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
@@ -100,7 +100,9 @@ fn interpolated_lengths_check_each_reachable_string_once() {
         let code = plan
             .bindings
             .iter()
-            .find(|b| b.kind == BindingKind::Style && b.id == exact_kernel::StyleId::Width as u16)
+            .find(|b| {
+                b.kind == BindingKind::Style && b.id == exact_style_api::StyleId::Width as u16
+            })
             .unwrap()
             .expr;
         let mut scope = super::expr::Scope::default();

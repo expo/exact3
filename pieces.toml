@@ -47,7 +47,10 @@ check = "cargo test -p exact-static-web --lib"
 seeded = "cargo test -p exact-static-web seeded_"
 interface = "web/src/lib.rs"
 ceiling = 46250
-grow = [[1750, "LLP 1210.004 D1/D3 single control writer, ChunkCapabilities CSP, and O(R)/O(1) 512-route scaling"]]
+grow = [
+    [1750, "LLP 1210.004 D1/D3 single control writer, ChunkCapabilities CSP, and O(R)/O(1) 512-route scaling"],
+    [350, "LLP 1210.002 compiled-once component execution, sibling hoisting span checks, and LLP 1210.004 D4 bytecode decoder"],
+]
 
 [[piece]]
 path = "cli"

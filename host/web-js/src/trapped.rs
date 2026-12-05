@@ -6,8 +6,9 @@
 
 use super::Em;
 use crate::code::Scope;
-use exact_kernel::{PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow};
+use exact_scene_schema::PropId;
+use exact_style_api::StyleId;
 
 impl Em<'_> {
     /// Binding `b` of node `i` (element `e`) as a function. A body that

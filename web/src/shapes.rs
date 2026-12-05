@@ -1,7 +1,8 @@
 //! Explicit sibling sites share their three node functions (LLP 1172.011 §1a).
 use crate::{census::Census, plan::Plan};
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, EventKind, NodesId, Opcode, Stdlib};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::BTreeMap};
 
@@ -47,6 +48,10 @@ impl ViewFunctions {
         self.bodies
             .push(format!("function {name}({params}){{{body}}}"));
         name
+    }
+
+    pub fn push_raw(&mut self, decl: String) {
+        self.bodies.push(decl);
     }
 
     pub fn callback(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
@@ -139,7 +144,7 @@ struct ShapeKey {
 
 // Literal projection cannot register a helper in the page being inspected.
 fn literal(plan: &Plan, code: exact_plan::Code) -> Option<Value> {
-    if !exact_runner::vm::is_literal(plan, plan.code(code)) {
+    if !crate::vm_code::is_literal(plan, plan.code(code)) {
         return None;
     }
     serde_json::from_str(&crate::expr::expr(&Plan::new(plan), code).ok()?).ok()
@@ -212,7 +217,7 @@ fn column(plan: &Plan, census: &Census, id: usize) -> Option<Column> {
     }
     let binding = text_binding?;
     let expr = plan.binding(binding).expr;
-    let ops: Vec<_> = exact_runner::vm::instructions(plan.code(expr))
+    let ops: Vec<_> = crate::vm_code::instructions(plan.code(expr))
         .collect::<Result<_, _>>()
         .ok()?;
     let stringify = match ops.as_slice() {
@@ -462,7 +467,7 @@ fn in_list(plan: &Plan, mut parent: Option<NodesId>, mut arm: Option<ArmsId>) ->
             let Some(router) = plan.router else {
                 return true;
             };
-            let ops: Vec<_> = exact_runner::vm::instructions(plan.code(region.subject))
+            let ops: Vec<_> = crate::vm_code::instructions(plan.code(region.subject))
                 .map(Result::unwrap)
                 .collect();
             let [load, operation, ret] = ops.as_slice() else {

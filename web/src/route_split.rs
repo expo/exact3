@@ -1,7 +1,9 @@
 use crate::{plan::Plan, projection::props};
-use exact_kernel::{NodeRef, PropId};
+use exact_kernel::NodeRef;
+use exact_plan::Value;
 use exact_plan::{Opcode, StrId};
-use exact_runner::{Runner, Value};
+use exact_runner::Runner;
+use exact_scene_schema::PropId;
 
 const SPLIT_MINIMUM_PX: u16 = 900;
 
@@ -16,7 +18,7 @@ fn literal<'a>(plan: &'a Plan, site: usize, property: PropId) -> Option<&'a str>
 }
 
 pub(crate) fn literal_value(plan: &exact_plan::Plan, value: exact_plan::Code) -> Option<&str> {
-    let mut code = exact_runner::vm::instructions(plan.code(value));
+    let mut code = crate::vm_code::instructions(plan.code(value));
     let value = code.next()?.ok()?;
     let end = code.next()?.ok()?;
     (value.op == Opcode::Str && end.op == Opcode::Return && code.next().is_none())

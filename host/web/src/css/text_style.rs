@@ -1,8 +1,10 @@
 //! Text-style fills for a page without a kernel (LLP 1115.000 D12.2).
 
-use exact_kernel::style::metrics::Column;
 use exact_kernel::style::relative::{text_style_leading, text_style_weight, Unit};
-use exact_kernel::{NodeFacts, NodeType, PropId, StyleId, StyleProps};
+use exact_kernel::{NodeFacts, StyleProps};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::metrics::Column;
+use exact_style_api::StyleId;
 use std::fmt::Write;
 
 /// Presence, not the value: substituting an empty token makes the bare
@@ -46,9 +48,9 @@ pub fn fills(node: &NodeFacts<'_>, out: &mut String) {
         || matches!(
             kind,
             Some(ControlKind::Date | ControlKind::Time | ControlKind::DateTimeLocal)
-        ) && own.appearance == exact_kernel::Appearance::Auto;
-    let field =
-        node.node_type == NodeType::TextInput && own.appearance != exact_kernel::Appearance::None;
+        ) && own.appearance == exact_style_api::Appearance::Auto;
+    let field = node.node_type == NodeType::TextInput
+        && own.appearance != exact_style_api::Appearance::None;
     for (id, name) in ROWS {
         if own.mask.has(id) || own.written.has(id) {
             continue;

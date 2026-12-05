@@ -1,8 +1,8 @@
 //! The kernel’s CSS for computed presence declarations.
 
-use exact_kernel::StyleId;
+use crate::vm_code::transitive_instructions;
 use exact_plan::{Opcode, Plan};
-use exact_runner::vm::transitive_instructions;
+use exact_style_api::StyleId;
 
 /// Source literals parsed by the kernel for a bound presence declaration.
 /// A held value may write no CSS (`none`); an unset value clears its row.

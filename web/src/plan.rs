@@ -26,6 +26,7 @@ pub(crate) struct SharedFacts {
     pub(crate) leaf_slots: OnceCell<BTreeSet<u32>>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     children: OnceCell<ChildrenIndex>,
+    component_uses_index: OnceCell<BTreeMap<(Option<u32>, Option<u32>), Vec<usize>>>,
     baked_arms: OnceCell<BTreeMap<exact_plan::RegionsId, usize>>,
     route_table: OnceCell<exact_route::Table>,
     /// Guard membership is invariant across route documents.
@@ -154,8 +155,12 @@ impl<'p> Plan<'p> {
     pub(crate) fn has_destructive(&self) -> bool {
         *self.facts.shared.has_destructive.get_or_init(|| {
             self.nodes.iter().enumerate().any(|(site, _)| {
-                crate::projection::props::binding(self, site, exact_kernel::PropId::Destructive)
-                    .is_some()
+                crate::projection::props::binding(
+                    self,
+                    site,
+                    exact_scene_schema::PropId::Destructive,
+                )
+                .is_some()
             })
         })
     }
@@ -258,7 +263,10 @@ impl<'p> Plan<'p> {
             self.regions
                 .iter()
                 .enumerate()
-                .filter(|(_, region)| region.kind == exact_plan::RegionKind::When)
+                .filter(|(id, region)| {
+                    region.kind == exact_plan::RegionKind::When
+                        && !self.is_component_carrier_region(exact_plan::RegionsId(*id as u32))
+                })
                 .filter_map(|(id, region)| {
                     crate::baked_arms::branch(self, region.subject)
                         .map(|branch| (exact_plan::RegionsId(id as u32), branch))
@@ -339,6 +347,9 @@ impl<'p> Plan<'p> {
                         .push(i);
                 }
                 for (i, r) in self.regions.iter().enumerate() {
+                    if self.is_component_carrier_region(exact_plan::RegionsId(i as u32)) {
+                        continue;
+                    }
                     index
                         .entry((r.parent.map(|p| p.0), r.arm.map(|a| a.0)))
                         .or_default()
@@ -371,6 +382,34 @@ impl<'p> Plan<'p> {
             .1
             .iter()
             .map(|i| (*i, &self.regions[*i]))
+    }
+    pub(crate) fn is_route_owned_slot(&self, slot: &exact_plan::SlotsRow) -> bool {
+        slot.owner.is_some() && !self.is_inside_component_def(slot.owner)
+    }
+
+    pub(crate) fn component_uses_at(
+        &self,
+        parent: Option<exact_plan::NodesId>,
+        arm: Option<exact_plan::ArmsId>,
+    ) -> &[usize] {
+        if self.component_uses.is_empty() || arm.is_some_and(|id| !self.baked_arm(id)) {
+            return &[];
+        }
+        self.facts
+            .shared
+            .component_uses_index
+            .get_or_init(|| {
+                let mut index: BTreeMap<(Option<u32>, Option<u32>), Vec<usize>> = BTreeMap::new();
+                for (i, u) in self.component_uses.iter().enumerate() {
+                    index
+                        .entry((u.parent.map(|p| p.0), u.arm.map(|a| a.0)))
+                        .or_default()
+                        .push(i);
+                }
+                index
+            })
+            .get(&(parent.map(|p| p.0), arm.map(|a| a.0)))
+            .map_or(&[][..], Vec::as_slice)
     }
 }
 

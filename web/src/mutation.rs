@@ -1,5 +1,6 @@
 //! Transactional mutation lowering, compared with the runner (LLP 1172.011 E10).
 use crate::plan::Plan;
+use crate::vm_code::instructions;
 use crate::{
     census::Census,
     projection::Page,
@@ -7,7 +8,6 @@ use crate::{
     window_mode,
 };
 use exact_plan::{Opcode, TypeKind};
-use exact_runner::vm::instructions;
 type Checked<T> = Result<T, String>;
 
 const COLD_TRANSPORT_MIN_VIEW_ROWS: usize = 1200;
@@ -93,9 +93,9 @@ pub(crate) fn script(
     let instances = crate::bindings::scoped(plan)
         || authored.map_or_else(
             || {
-                plan.slots
-                    .iter()
-                    .any(|s| s.owner.is_some() && crate::resource::sources::delayed(plan, s))
+                plan.slots.iter().any(|s| {
+                    plan.is_route_owned_slot(s) && crate::resource::sources::delayed(plan, s)
+                })
             },
             crate::routes::expanded,
         );
@@ -387,6 +387,12 @@ pub(crate) fn script(
     let head_helpers = plan.facts.expr_helpers.take();
     census.mode_children = false;
     census.list_windows = Default::default();
+    let component_code = if plan.facts.route_arms.is_none() || plan.facts.cold_region.is_some() {
+        let split = census.fragment.is_none() && crate::routes::split::selected(plan);
+        crate::components::emit_definitions(plan, census, split, true)?
+    } else {
+        String::new()
+    };
     let view = view(plan, None, None, census, instances);
     page.view_helpers = plan.facts.expr_helpers.get();
     plan.facts
@@ -425,6 +431,7 @@ pub(crate) fn script(
         let template = crate::resource::request_mount(&template, plan)?;
         let template = crate::commands::turn_template(plan, &template, popovers)?;
         let template = late_checkpoint(&template, late)?;
+        let template = component_checkpoint(&template, crate::components::has_stateful(plan));
         transaction_with_requests(
             &template,
             local,
@@ -944,14 +951,14 @@ pub(crate) fn script(
         let css_names: std::collections::BTreeMap<_, _> = crate::projection::STYLES
             .iter()
             .filter(|(id, ..)| match id {
-                exact_kernel::StyleId::BoxShadow => false,
-                exact_kernel::StyleId::Transition => plan.facts.transition_css.get(),
+                exact_style_api::StyleId::BoxShadow => false,
+                exact_style_api::StyleId::Transition => plan.facts.transition_css.get(),
                 _ => true,
             })
             .map(|(id, css, _)| (id.name(), *css))
             .collect();
         let defaults = exact_kernel::StyleProps::default();
-        let schema = exact_kernel::StyleId::ALL
+        let schema = exact_style_api::StyleId::ALL
             .into_iter()
             .map(|id| {
                 let mut value = String::new();
@@ -1040,6 +1047,7 @@ pub(crate) fn script(
         edit.shift(maximum_start, maximum_code.len());
     }
     let view_code = shapes.runtime(reached.len(), detached) + &view_functions;
+    let definitions = definitions + &component_code;
     let view_start = shape_start + definitions.len();
     let shape_code = definitions + &view_code;
     head.insert_str(shape_start, &shape_code);
@@ -1077,12 +1085,20 @@ pub(crate) fn script(
     for edit in &mut page.region_edits {
         edit.shift(0, activation.len() - head_length);
     }
-    activation.push_str("const view=");
-    let start = activation.len();
-    activation.push_str("()=>");
-    activation.push_str(&view);
-    page.activation_view = Some(start..activation.len());
-    activation.push(';');
+    if view.len() >= crate::chunk_api::HOIST_THRESHOLD_BYTES && !census.split_regions {
+        activation.push_str(&format!("function $view(){{return {view};}}const view="));
+        let start = activation.len();
+        activation.push_str("$view");
+        page.activation_view = Some(start..activation.len());
+        activation.push(';');
+    } else {
+        activation.push_str("const view=");
+        let start = activation.len();
+        activation.push_str("()=>");
+        activation.push_str(&view);
+        page.activation_view = Some(start..activation.len());
+        activation.push(';');
+    }
     if census.split_regions {
         let end = activation.len() + js.len();
         if let Some(remove) = tail_remove {
@@ -1163,6 +1179,23 @@ fn late_checkpoint(template: &str, late: bool) -> Checked<String> {
         ("", "")
     };
     crate::control_emission::parts(template, &[("late-save", save), ("late-restore", restore)])
+}
+
+fn component_checkpoint(template: &str, stateful_components: bool) -> String {
+    if !stateful_components {
+        return template.to_owned();
+    }
+    template
+        .replacen(
+            "slots:read(),",
+            "slots:read(),cmps:structuredClone($cmps),",
+            1,
+        )
+        .replacen(
+            "restore(saved.slots);",
+            "restore(saved.slots);$cmps.clear();for(const [k,v]of saved.cmps)$cmps.set(k,v);",
+            1,
+        )
 }
 
 fn route_turn(plan: &Plan, mut runtime: String, visit: bool, local: bool) -> Checked<String> {

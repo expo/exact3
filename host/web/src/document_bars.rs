@@ -6,8 +6,10 @@
 //! instead ([`site_header`]), so it is drawn as written before then too.
 
 use super::Source;
-use exact_kernel::{NodeFacts, PropId, SortedMap, SortedSet, StyleId, ViewId, Visibility};
+use exact_kernel::{NodeFacts, SortedMap, SortedSet, ViewId};
 use exact_plan::EventKind;
+use exact_scene_schema::PropId;
+use exact_style_api::{StyleId, Visibility};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -53,7 +55,7 @@ impl<S: Source> exact_kernel::bars::Tree for BarTree<'_, S> {
             let name = props.str(prop).filter(|name| !name.is_empty())?;
             self.src.facts(self.src.resolve(id, name)?)
         };
-        let button = node.node_type == exact_kernel::NodeType::Pressable
+        let button = node.node_type == exact_scene_schema::NodeType::Pressable
             || exact_kernel::ControlKind::of(node.node_type, props)
                 == Some(exact_kernel::ControlKind::Button);
         let is = |prop, words: &[&str]| {

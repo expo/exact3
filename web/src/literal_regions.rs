@@ -1,12 +1,13 @@
 //! Admission for a literal document and its deferred route templates.
 use super::{codes_for, projection, selection, Files};
+use crate::vm_code::{instructions, Instruction};
 use crate::{active, census::Census, expr, plan::Plan};
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{
     ActivatePolicy, BindingKind, Code, EventKind, Opcode as Op, PaintPolicy, RegionKind,
     RenderPolicy, SlotsId, Stdlib, TypeKind,
 };
-use exact_runner::vm::{instructions, Instruction};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 use std::collections::BTreeSet;
 
 fn code(plan: &Plan, body: Code) -> Vec<Instruction> {
@@ -55,7 +56,7 @@ pub(crate) fn admitted(
     let Some(router) = plan.router else {
         return false;
     };
-    let literal = |body| exact_runner::vm::is_literal(plan, plan.code(body));
+    let literal = |body| crate::vm_code::is_literal(plan, plan.code(body));
     let path_segment = |segment: &str| {
         !segment.is_empty()
             && segment

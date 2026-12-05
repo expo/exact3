@@ -3,16 +3,19 @@
 
 use crate::plan::Plan;
 use exact_kernel::{
-    generated::MetricValue,
     style::{
-        metrics::{self, Column},
         relative::{self, Unit},
         roles,
     },
-    ColorValue, NodeType, PropId, StyleId,
+    ColorValue,
 };
 use exact_plan::{
     ArmsId, BindingKind, BindingsId, Code, NodesId, Opcode, RegionKind, StrId, Value,
+};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::{
+    metrics::{self, Column},
+    MetricValue, StyleId,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -78,7 +81,7 @@ pub(crate) fn neutral(plan: &mut exact_plan::Plan) {
 
 // Walk backwards from returns through the joins that carry a value. A
 // conditional jump consumes a condition, so its operands never reach here.
-fn result_operands(ops: &[exact_runner::vm::Instruction]) -> Vec<&exact_runner::vm::Instruction> {
+fn result_operands(ops: &[crate::vm_code::Instruction]) -> Vec<&crate::vm_code::Instruction> {
     let mut needed = HashSet::new();
     let mut operands = Vec::new();
     let mut next = usize::MAX;
@@ -108,7 +111,7 @@ fn specialize(
     code: Code,
     strings: &mut BTreeMap<StrId, StrId>,
 ) -> Option<Code> {
-    let ops = exact_runner::vm::instructions(plan.code(code))
+    let ops = crate::vm_code::instructions(plan.code(code))
         .collect::<Result<Vec<_>, _>>()
         .expect("compiled style bytecode");
     let changes = result_operands(&ops)
@@ -340,7 +343,7 @@ fn separator_color() -> String {
     let ColorValue::LightDark(light, dark) = roles::role_pair(role, roles::Column::Neutral) else {
         unreachable!("the separator has ink in both schemes");
     };
-    let ink = |color: exact_kernel::Color| {
+    let ink = |color: exact_style_api::Color| {
         let alpha = (color.0 & 255) as f64 * 100.0 / 255.0;
         format!("color-mix(in srgb,CanvasText {alpha:.3}%,transparent)")
     };
@@ -594,7 +597,7 @@ fn visibility(plan: &Plan, node: &exact_plan::NodesRow) -> (bool, bool) {
     }
     // Some presentation-only inputs are consumed by the pointer lowerer.
     // Direct literals at the value's joins still establish the alternatives.
-    let ops = exact_runner::vm::instructions(plan.code(display.expr))
+    let ops = crate::vm_code::instructions(plan.code(display.expr))
         .collect::<Result<Vec<_>, _>>()
         .expect("compiled display bytecode");
     let leaves = result_operands(&ops);

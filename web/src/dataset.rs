@@ -1,7 +1,7 @@
 use super::{collect, entry, known, lower_checked, quote, Checked, Entry, Helper};
 use crate::plan::Plan;
+use crate::vm_code::Instruction;
 use exact_plan::{Code, Opcode, Stdlib, Value};
-use exact_runner::vm::Instruction;
 use std::ops::Range;
 
 #[path = "dataset-format.rs"]
@@ -84,7 +84,7 @@ fn constant_dataset(plan: &Plan, code: Code) -> Option<Checked<String>> {
 pub(super) fn definitions() -> String {
     format!(
         "const $dataLimit={};{}",
-        exact_runner::vm::MAX_STRING,
+        crate::vm_code::MAX_STRING,
         Helper::Data.source()
     )
 }
@@ -335,7 +335,7 @@ fn infallible_status_recovery(plan: &Plan) -> bool {
         .view_bindings()
         .filter(|b| {
             b.kind != exact_plan::BindingKind::Prop
-                || b.id != exact_kernel::PropId::Text as u16
+                || b.id != exact_scene_schema::PropId::Text as u16
                 || !status_text(plan, b.expr)
         })
         .map(|b| b.expr)
@@ -359,7 +359,7 @@ fn status_text(plan: &Plan, code: Code) -> bool {
         BindLocal, Call, DropLocal, FailedResource, FailureResource, Field, Jump, JumpIfNone,
         LoadLocal, PendingResource, Pop, Return, Str, Unwrap,
     };
-    let mut instructions = exact_runner::vm::instructions(plan.code(code)).map(Result::unwrap);
+    let mut instructions = crate::vm_code::instructions(plan.code(code)).map(Result::unwrap);
     let Some(status) = instructions.next() else {
         return false;
     };

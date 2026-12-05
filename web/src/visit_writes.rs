@@ -1,12 +1,12 @@
 //! Sensitive controls and build-time value dependencies (LLP 1172.007.000 D5).
+use crate::vm_code::instructions;
 use crate::{
     address_check::{self, Sink},
     plan::Plan,
     projection::props,
 };
-use exact_kernel::{NodeType, PropId};
 use exact_plan::{Code, Opcode, RegionKind, Stdlib, StrId};
-use exact_runner::vm::instructions;
+use exact_scene_schema::{NodeType, PropId};
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, BTreeSet},

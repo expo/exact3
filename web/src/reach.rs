@@ -1,6 +1,6 @@
 //! Reach-end admission and selected browser geometry.
-use exact_kernel::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, Plan};
+use exact_scene_schema::{NodeType, PropId};
 const RUNTIME: &str = include_str!("reach.js");
 const MARGIN: &str = r#"parts=(n.getAttribute('data-exact-margin')||'100%').trim().split(/\s+/),px=s=>parseFloat(s)*(s.endsWith('%')?port/100:1),before=px(parts[0]),after=px(parts[1]||parts[0]),"#;
 

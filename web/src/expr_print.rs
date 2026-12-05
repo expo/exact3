@@ -193,7 +193,7 @@ pub(crate) fn event_arguments(
     )
 }
 
-pub(super) fn joins_strings(instruction: &exact_runner::vm::Instruction) -> bool {
+pub(super) fn joins_strings(instruction: &crate::vm_code::Instruction) -> bool {
     instruction.op == Opcode::Call && instruction.args[0] == Stdlib::Join as u64
 }
 
@@ -206,14 +206,11 @@ pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
     );
 }
 
-pub(super) fn ordered_instruction(
-    plan: &Plan,
-    instruction: &exact_runner::vm::Instruction,
-) -> bool {
+pub(super) fn ordered_instruction(plan: &Plan, instruction: &crate::vm_code::Instruction) -> bool {
     matches!(instruction.op, Opcode::Div | Opcode::Rem) || can_refuse(plan, instruction)
 }
 
-pub(super) fn can_refuse(plan: &Plan, instruction: &exact_runner::vm::Instruction) -> bool {
+pub(super) fn can_refuse(plan: &Plan, instruction: &crate::vm_code::Instruction) -> bool {
     let id = instruction.args[0] as usize;
     match instruction.op {
         Opcode::Concat | Opcode::Unwrap => true,

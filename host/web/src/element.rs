@@ -16,7 +16,9 @@ mod svg;
 mod symbol;
 use exact_kernel::svg::Paint;
 use exact_kernel::SortedMap;
-use exact_kernel::{Kernel, NodeFacts, NodeRef, NodeType, ObjectFit, PropId, PropValue, StyleId};
+use exact_kernel::{Kernel, NodeFacts, NodeRef, PropValue};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::{ObjectFit, StyleId};
 pub(super) use svg::svg_props;
 pub use svg::{attribute_rows, svg_props_of};
 
@@ -59,14 +61,14 @@ pub fn folds(
         && !text.has_looks
         && text.node_type == NodeType::Text
         && !text.is_inline_run()
-        && text.style.mask == exact_kernel::StyleMask::EMPTY
+        && text.style.mask == exact_style_api::StyleMask::EMPTY
         && text.props.iter().all(|(p, _)| p == PropId::Text)
         && matches!(parent.node_type, NodeType::View | NodeType::Pressable)
         && !parent.style.mask.has(StyleId::TextOverflow)
         && !parent.style.mask.has(StyleId::LineClamp)
         && lays_out_as_block(parent)
         && (parent.node_type != NodeType::Pressable
-            || parent.style.display == exact_kernel::Display::Block
+            || parent.style.display == exact_style_api::Display::Block
             || content_tall(parent, outer))
 }
 
@@ -74,7 +76,8 @@ pub fn folds(
 /// flex button becomes one only where its height is its content's: none of
 /// its own, nothing to grow into, and not stretched across a row by `outer`.
 fn content_tall(b: &NodeFacts<'_>, outer: Option<&NodeFacts<'_>>) -> bool {
-    use exact_kernel::{AlignItems, AlignSelf, Dimension, Display, FlexDirection, PositionType};
+    use exact_kernel::Dimension;
+    use exact_style_api::{AlignItems, AlignSelf, Display, FlexDirection, PositionType};
     let s = b.style;
     let Some(o) = outer.map(|o| o.style) else {
         return false;
@@ -101,7 +104,7 @@ fn content_tall(b: &NodeFacts<'_>, outer: Option<&NodeFacts<'_>>) -> bool {
 
 /// A box whose one anonymous child lays out as a block's would.
 fn lays_out_as_block(b: &NodeFacts<'_>) -> bool {
-    use exact_kernel::{AlignItems, Display, FlexDirection, JustifyContent};
+    use exact_style_api::{AlignItems, Display, FlexDirection, JustifyContent};
     let s = b.style;
     match s.display {
         Display::Block => true,
@@ -191,7 +194,7 @@ pub fn contents(css: String, folded: bool, touch_scoped: bool) -> String {
 /// other than `auto`, or what the page gives `touch-action: none` — a drag
 /// timeline's source, a game action, a reorder handle.
 pub fn restricts_touch(n: &NodeFacts<'_>) -> bool {
-    use exact_kernel::{StyleId, TouchAction};
+    use exact_style_api::{StyleId, TouchAction};
     (n.style.mask.has(StyleId::TouchAction) && n.style.touch_action != TouchAction::Auto)
         || n.style.mask.has(StyleId::DragTimeline)
         || n.props.str(PropId::Action).is_some()
@@ -309,7 +312,7 @@ pub fn host_css_of(
     }
     // @ref LLP 1074 T1 — a root is the containing block of every absolutely
     // positioned box no positioned ancestor holds, as the kernel's is.
-    if node.is_root && node.style.position_type == exact_kernel::PositionType::Static {
+    if node.is_root && node.style.position_type == exact_style_api::PositionType::Static {
         css.push_str("position:relative;");
     }
     // A raster image with a `-exact-tint-color` is a template (LLP 1011 §3): its
@@ -617,7 +620,7 @@ pub(super) fn with_style_rows<'a>(
     mut style: std::borrow::Cow<'a, exact_kernel::StyleProps>,
     node: &NodeRef<'_>,
 ) -> std::borrow::Cow<'a, exact_kernel::StyleProps> {
-    use exact_kernel::StyleId::{FontWeight, LineHeight};
+    use exact_style_api::StyleId::{FontWeight, LineHeight};
     if let Some(rows) = node.style_given(FontWeight) {
         let style = style.to_mut();
         style.font_weight = rows.font_weight;
@@ -642,8 +645,8 @@ pub fn css_style_of<'a>(
     // to the browser's menu, which a hidden `<option>` leaves out.
     if exact_kernel::control::is_option_node(node.node_type, node.props) {
         let mut style = node.style.clone();
-        let mut mask = exact_kernel::StyleMask::EMPTY;
-        mask.set(exact_kernel::StyleId::Display);
+        let mut mask = exact_style_api::StyleMask::EMPTY;
+        mask.set(exact_style_api::StyleId::Display);
         style.clear(mask);
         return std::borrow::Cow::Owned(style);
     }
@@ -664,7 +667,7 @@ pub fn css_style_of<'a>(
         return std::borrow::Cow::Borrowed(node.style);
     }
     let mut style = node.style.clone();
-    let mut mask = exact_kernel::StyleMask::EMPTY;
+    let mut mask = exact_style_api::StyleMask::EMPTY;
     for row in as_attributes {
         mask.set(row.0);
     }
@@ -753,7 +756,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
     // @ref LLP 1104 D8 — shared by live wasm batches, server documents and
     // the JS target's templates. Lowering keeps excluded editors bare.
     if node.node_type == NodeType::TextInput
-        && node.style.appearance != exact_kernel::Appearance::None
+        && node.style.appearance != exact_style_api::Appearance::None
     {
         out.insert("data-native".into(), String::new());
     }
@@ -761,7 +764,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
     // spin buttons: Firefox reads the CSS, Chrome and Safari need their
     // pseudo-elements told (index.html).
     if node.node_type == NodeType::TextInput
-        && node.style.appearance == exact_kernel::Appearance::Textfield
+        && node.style.appearance == exact_style_api::Appearance::Textfield
     {
         out.insert("data-exact-textfield".into(), String::new());
     }
@@ -771,7 +774,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
     if node.node_type == NodeType::WebView {
         out.insert("allow".into(), "fullscreen *".into());
     }
-    if node.style.wrap_flow == exact_kernel::WrapFlow::Both {
+    if node.style.wrap_flow == exact_style_api::WrapFlow::Both {
         out.insert("data-wrap-flow".into(), "both".into());
     }
     if node.node_type == NodeType::Text
@@ -1108,13 +1111,13 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
         // @ref LLP 1069.001 D1 — WebKit's `switch`, else drawn by index.html (LLP 1116 D1).
         if node.props.str(PropId::AccessibilityRole) == Some("switch") {
             out.insert("switch".into(), String::new());
-            if node.style.appearance == exact_kernel::Appearance::Auto {
+            if node.style.appearance == exact_style_api::Appearance::Auto {
                 out.insert("data-exact-switch".into(), String::new());
             }
         }
         // LLP 1116.001 D1: a date, time or local date-time control takes the
         // page's field look (index.html) while its appearance is the platform's.
-        if node.style.appearance == exact_kernel::Appearance::Auto
+        if node.style.appearance == exact_style_api::Appearance::Auto
             && matches!(
                 exact_kernel::ControlKind::of(node.node_type, node.props),
                 Some(
@@ -1136,12 +1139,12 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
         let written = &node.style.written;
         let said: Vec<&str> = [
             (
-                written.has(exact_kernel::StyleId::JustifyContent),
+                written.has(exact_style_api::StyleId::JustifyContent),
                 "justify-content",
             ),
             (
-                written.has(exact_kernel::StyleId::Appearance)
-                    && node.style.appearance == exact_kernel::Appearance::None,
+                written.has(exact_style_api::StyleId::Appearance)
+                    && node.style.appearance == exact_style_api::Appearance::None,
                 "appearance",
             ),
         ]
@@ -1161,9 +1164,10 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
     // a spinner's own `color`, a grouped list's own ground, and a button's
     // fill, which hovers in its own ink (LLP 1129 D1; a fill computed at run
     // time is not seen here).
-    use exact_kernel::{ControlKind, StyleId};
+    use exact_kernel::ControlKind;
+    use exact_style_api::StyleId;
     let kind = ControlKind::of(node.node_type, node.props);
-    if node.style.appearance == exact_kernel::Appearance::Auto
+    if node.style.appearance == exact_style_api::Appearance::Auto
         && matches!(
             kind,
             Some(
@@ -1266,8 +1270,8 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
     // as iOS projects none of it, and a Back control so written is the
     // route's Back, with none of the bar's beside it.
     if element(node) != "header"
-        && node.style.written.has(exact_kernel::StyleId::Appearance)
-        && node.style.appearance == exact_kernel::Appearance::None
+        && node.style.written.has(exact_style_api::StyleId::Appearance)
+        && node.style.appearance == exact_style_api::Appearance::None
     {
         let words = match out.get("data-exact-said") {
             Some(said) if !said.is_empty() => format!("{said} appearance"),
@@ -1368,7 +1372,7 @@ impl<D: exact_runner::DataSource> super::Host<D> {
                 continue;
             };
             if !node.style.animation.0.is_empty()
-                && node.style.rare.animation_trigger == exact_kernel::AnimationTrigger::View
+                && node.style.rare.animation_trigger == exact_style_api::AnimationTrigger::View
             {
                 changed.insert(id);
             }

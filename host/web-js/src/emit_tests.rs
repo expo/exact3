@@ -14,7 +14,7 @@ fn collection_edges_keep_the_compilers_refusal_for_a_plan_without_virtualization
             .iter_mut()
             .find(|b| {
                 b.kind == exact_plan::BindingKind::Prop
-                    && b.id == exact_kernel::PropId::Virtualized as u16
+                    && b.id == exact_scene_schema::PropId::Virtualized as u16
             })
             .unwrap();
         binding.expr = disabled;

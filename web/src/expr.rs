@@ -8,8 +8,8 @@
 use crate::plan::Plan;
 use crate::projection::props::idref::IdText;
 use crate::resource::{guarded, quote, slots, transactional};
+use crate::vm_code::instructions;
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
-use exact_runner::vm::instructions;
 use std::collections::BTreeMap;
 
 #[path = "expr_alternatives.rs"]
@@ -176,6 +176,9 @@ pub(crate) struct Scope {
     command_args: Option<exact_plan::ArgsRange>,
     authored_data: dataset::Scope,
     pub(crate) guarded_resource: bool,
+    pub(crate) component_def: Option<exact_plan::ComponentDefsId>,
+    pub(crate) component_derive_locals: bool,
+    pub(crate) component_literals: Option<std::rc::Rc<Vec<Option<Value>>>>,
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.
     shift: u32,
@@ -931,6 +934,14 @@ fn lower_checked(
                     Some(entry("nav".into(), false))
                 }
                 Opcode::LoadSlot => {
+                    if let Some((js, scalar, option)) =
+                        crate::components::load_slot(plan, scope, id)
+                    {
+                        return Ok(Some(Entry {
+                            option,
+                            ..entry(js, scalar)
+                        }));
+                    }
                     if scope.dimension_strings && crate::bindings::fixed_slot(plan, id) {
                         let init = plan.slots[id as usize].init;
                         if let Some(value) = constant(plan, init, &Scope::default()).and_then(known)
@@ -953,8 +964,20 @@ fn lower_checked(
                         ..entry(value, false)
                     })
                 }
+                Opcode::LoadDerive if crate::components::load_derive(plan, scope, id).is_some() => {
+                    match crate::components::load_derive(plan, scope, id).unwrap() {
+                        crate::components::ComponentDerive::Literal(v) => known(v),
+                        crate::components::ComponentDerive::Expr { js, scalar, option } => {
+                            Some(Entry {
+                                option,
+                                ..entry(js, scalar)
+                            })
+                        }
+                    }
+                }
                 Opcode::LoadDerive
                     if plan.facts.derive_cache.get()
+                        && scope.component_def.is_none()
                         && !scope.alternatives
                         && !capture_thunk(plan, &plan.derives[id as usize]) =>
                 {
@@ -1303,12 +1326,15 @@ fn lower_checked(
                     if !transactional && !statements.is_empty() {
                         return Err("resource action has several writes".into());
                     }
-                    let store = match transactional {
-                        _ if scope.instances && slot.owner.is_some() => {
-                            format!("routeWrite({},k,{value});", state()?)
-                        }
-                        false => format!("s{}={value};", state()?),
-                        true => format!("write({},{value});", state()?),
+                    let store = match crate::components::store_slot(plan, scope, id, &value) {
+                        Some(s) => s,
+                        None => match transactional {
+                            _ if scope.instances && slot.owner.is_some() => {
+                                format!("routeWrite({},k,{value});", state()?)
+                            }
+                            false => format!("s{}={value};", state()?),
+                            true => format!("write({},{value});", state()?),
+                        },
                     };
                     if defer_writes {
                         statements.push_str(&format!("$stores.push(()=>{{{store}}});"));

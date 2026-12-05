@@ -1,6 +1,7 @@
 //! The emitted program, both server documents and adoption run in Chrome.
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{builder::PlanBuilder, BindingKind, BindingsRow, Plan, Value};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 use std::collections::BTreeMap;
 
 fn bun_command() -> std::process::Command {
@@ -123,7 +124,7 @@ fn dynamic_backdrop_grammar_agrees_with_the_kernel() {
 }
 
 fn fixture_plan(root: &str, nodes: &str) -> Plan {
-    let mut builder = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let mut builder = PlanBuilder::new(exact_scene_schema::SCHEMA_DIGEST, 1);
     let mut ids = BTreeMap::new();
     let nodes = nodes.split(" & ").map(|node| {
         let mut parts = node.splitn(3, '>');
@@ -520,7 +521,7 @@ fn write_case(dir: &std::path::Path, plan: &Plan, steps: &[&str]) {
                         name.to_owned(),
                         if p.isolated
                             || p.policy
-                            || node.style.isolation == exact_kernel::Isolation::Isolate
+                            || node.style.isolation == exact_style_api::Isolation::Isolate
                         {
                             "isolate"
                         } else {

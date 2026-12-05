@@ -1,7 +1,9 @@
 //! Paint facts carried by templates and bindings. Isolation is always decided
 //! on the instance tree by paint.js, never on the flattened template tree.
-use exact_kernel::{paint_order, NodeFacts, NodeType, PropId, SortedMap, StyleId, StyleProps};
+use exact_kernel::{paint_order, NodeFacts, SortedMap, StyleProps};
 use exact_plan::{BindingKind, BindingsRow, Plan};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 
 /// The CSS value, with NaN for a value outside the row's grammar.
 pub const Z_INDEX: &str = r#"v=>{
@@ -119,25 +121,28 @@ pub fn attributes(node: &NodeFacts<'_>, attrs: &mut SortedMap<String, String>) {
     for (bit, yes) in [
         (
             POSITION,
-            node.is_root || s.position_type != exact_kernel::PositionType::Static,
+            node.is_root || s.position_type != exact_style_api::PositionType::Static,
         ),
         (STACK, own(&authored).stacks),
         (POLICY, host.policy),
         (OUTSIDE, host.outside),
-        (ISOLATION, s.isolation == exact_kernel::Isolation::Isolate),
+        (
+            ISOLATION,
+            s.isolation == exact_style_api::Isolation::Isolate,
+        ),
         (ROOT, node.is_root),
         (LAYOUT, s.mask.has(StyleId::LayoutTransition)),
         (
             ABSOLUTE,
-            s.position_type == exact_kernel::PositionType::Absolute,
+            s.position_type == exact_style_api::PositionType::Absolute,
         ),
-        (WRAP, s.wrap_flow == exact_kernel::WrapFlow::Both),
+        (WRAP, s.wrap_flow == exact_style_api::WrapFlow::Both),
         (TEXT, node.node_type == NodeType::Text),
         (
             FLEX,
             matches!(
                 s.display,
-                exact_kernel::Display::Flex | exact_kernel::Display::Grid
+                exact_style_api::Display::Flex | exact_style_api::Display::Grid
             ),
         ),
         (CONTROL, node.node_type == NodeType::Control),

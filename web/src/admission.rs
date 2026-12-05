@@ -84,8 +84,8 @@ pub(crate) fn snapshot_data(
 
 pub(crate) fn omit_native_hatch_props(plan: &mut exact_plan::Plan) {
     use crate::projection::props;
-    use exact_kernel::PropId;
     use exact_plan::BindingKind;
+    use exact_scene_schema::PropId;
 
     if plan.hatches.is_empty() {
         return;

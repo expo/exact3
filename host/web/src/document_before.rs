@@ -69,7 +69,7 @@ impl Before {
                 *root,
                 false,
                 false,
-                exact_kernel::Visibility::Visible,
+                exact_style_api::Visibility::Visible,
                 &mut Vec::new(),
                 &mut live,
             );
@@ -92,7 +92,7 @@ impl Before {
         id: ViewId,
         hidden: bool,
         covered: bool,
-        mut visibility: exact_kernel::Visibility,
+        mut visibility: exact_style_api::Visibility,
         path: &mut Vec<ViewId>,
         live: &mut Vec<Vec<ViewId>>,
     ) {
@@ -104,7 +104,7 @@ impl Before {
         if !hidden
             && !matches!(
                 node.node_type,
-                exact_kernel::NodeType::SvgFe | exact_kernel::NodeType::SvgFilter
+                exact_scene_schema::NodeType::SvgFe | exact_scene_schema::NodeType::SvgFilter
             )
             && node.props.bool(PropId::ScrollDocument) == Some(true)
         {
@@ -115,11 +115,11 @@ impl Before {
             || node.props.bool(PropId::Inert) == Some(true);
         // Unlike `inert`, CSS `visibility` is inherited, and a descendant may
         // set it back to `visible`.
-        if node.style.mask.has(exact_kernel::StyleId::Visibility) {
+        if node.style.mask.has(exact_style_api::StyleId::Visibility) {
             visibility = node.style.visibility;
         }
         if !covered
-            && visibility == exact_kernel::Visibility::Visible
+            && visibility == exact_style_api::Visibility::Visible
             && !self.hero_seen
             && tag_of(&node, false) == "img"
         {
@@ -158,7 +158,7 @@ impl Before {
         handlers: &SortedMap<ViewId, Vec<EventKind>>,
         node: &NodeFacts<'_>,
         children: &[ViewId],
-        visibility: exact_kernel::Visibility,
+        visibility: exact_style_api::Visibility,
     ) {
         if node.props.str(PropId::NavigationBack).is_none() {
             return;

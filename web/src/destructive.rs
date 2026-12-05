@@ -1,8 +1,10 @@
 //! The neutral destructive ink for buttons with no authored or grouped ink.
 use super::{binding, literal};
 use crate::plan::Plan;
-use exact_kernel::{style::roles, PropId, StyleId};
+use exact_kernel::style::roles;
 use exact_plan::{BindingKind, NodesId};
+use exact_scene_schema::PropId;
+use exact_style_api::StyleId;
 use std::collections::BTreeSet;
 
 pub(crate) fn uses_ink(plan: &Plan, site: usize) -> bool {

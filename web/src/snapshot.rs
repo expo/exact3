@@ -106,11 +106,9 @@ pub(crate) fn navigation(plan: &Plan, site: NodesId, anchor: bool) -> bool {
     let handler = plan.handler(node.handlers.iter().next().unwrap());
     match handler.event {
         exact_plan::EventKind::Press if handler.args.len == 1 && anchor => {
-            let Some(href) =
-                node.bindings.iter().map(|id| plan.binding(id)).find(|b| {
-                    b.kind == BindingKind::Prop && b.id == exact_kernel::PropId::Href as u16
-                })
-            else {
+            let Some(href) = node.bindings.iter().map(|id| plan.binding(id)).find(|b| {
+                b.kind == BindingKind::Prop && b.id == exact_scene_schema::PropId::Href as u16
+            }) else {
                 return false;
             };
             let arg = plan.arg(handler.args.iter().next().unwrap());

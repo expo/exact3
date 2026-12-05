@@ -33,7 +33,8 @@ pub(crate) fn input(plan: &Plan) -> bool {
             .iter()
             .any(|h| h.event == exact_plan::EventKind::Navigate)
             || plan.bindings.iter().any(|b| {
-                b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel::PropId::Href as u16
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_scene_schema::PropId::Href as u16
             }))
 }
 fn declared_rows<'a>(
@@ -433,7 +434,7 @@ pub(crate) fn static_documents(
     Ok(routes)
 }
 pub(crate) fn pane_attr(plan: &Plan, site: usize, covered: &str) -> String {
-    if crate::projection::props::has_prop(plan, site, exact_kernel::PropId::Inert) {
+    if crate::projection::props::has_prop(plan, site, exact_scene_schema::PropId::Inert) {
         format!("'data-route-pane':({covered}?'':null)")
     } else {
         "'data-route-pane':''".into()
@@ -495,7 +496,7 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
 pub(crate) fn admit(plan: &Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
     if scalar_session(plan)
         && plan.handlers.iter().any(|h| {
-            exact_runner::vm::instructions(plan.code(plan.action(h.action).body))
+            crate::vm_code::instructions(plan.code(plan.action(h.action).body))
                 .any(|i| i.is_ok_and(|i| i.op == exact_plan::Opcode::Refresh))
         })
     {
@@ -571,7 +572,7 @@ pub(crate) fn lowered_inputs(
                 && cold_handlers.as_ref().is_none_or(|ids| ids.contains(&i))
                 && !plan.nodes.iter().any(|n| {
                     (n.handlers.len > 1
-                        || !ordinary && n.node_type == exact_kernel::NodeType::Control as u8)
+                        || !ordinary && n.node_type == exact_scene_schema::NodeType::Control as u8)
                         && n.handlers.iter().any(|h| h.0 as usize == i)
                 })
             {
@@ -674,7 +675,14 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
     let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     js.push_str(&crate::resource::each_runtime(plan, &runtime, false)?);
+    let component_code = if plan.facts.route_arms.is_none() || plan.facts.cold_region.is_some() {
+        crate::components::emit_definitions(plan, census, false, false)?
+    } else {
+        String::new()
+    };
+    js.push_str(&component_code);
     let view = crate::resource::children(plan, None, None, census)?;
+    js.push_str(&census.view_functions.take());
     crate::list_maximum::route_helpers(plan, &mut js);
     if plan.facts.route_href.get() {
         js.push_str(&href_helper(plan)?);
@@ -760,7 +768,9 @@ fn joined_fact(plan: &Plan) -> bool {
 
 /// A visit frame and several roots are linked only by plans that use them.
 pub(crate) fn expanded(plan: &Plan) -> bool {
-    plan.slots.iter().any(|s| s.owner.is_some()) || multiple_roots(plan) || back_or_select(plan)
+    plan.slots.iter().any(|s| plan.is_route_owned_slot(s))
+        || multiple_roots(plan)
+        || back_or_select(plan)
 }
 fn multiple_roots(plan: &Plan) -> bool {
     let routes = plan.routes.iter();
@@ -801,8 +811,8 @@ pub(crate) fn session(
     startup: bool,
     kept_windows: (bool, bool),
 ) -> Result<String, String> {
-    use exact_kernel::PropId;
     use exact_plan::{BindingKind, Opcode, RoutesRow, Stdlib};
+    use exact_scene_schema::PropId;
     let (root, _) = plan
         .nodes_at(None, None)
         .next()
@@ -861,7 +871,7 @@ pub(crate) fn session(
         if back && replace && select && authored_shorten && saved_router && router_store {
             return;
         }
-        let instructions = exact_runner::vm::instructions(plan.code(code))
+        let instructions = crate::vm_code::instructions(plan.code(code))
             .flatten()
             .collect::<Vec<_>>();
         for op in &instructions {
@@ -1005,8 +1015,8 @@ pub(crate) fn wrap_direct_handlers(plan: &Plan, development: bool) -> bool {
 pub(crate) fn entry_frame(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
         b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_kernel::PropId::NavigationKey as u16
-            && exact_runner::vm::instructions(plan.code(b.expr))
+            && b.id == exact_scene_schema::PropId::NavigationKey as u16
+            && crate::vm_code::instructions(plan.code(b.expr))
                 .any(|i| i.is_ok_and(|i| i.op == exact_plan::Opcode::LoadItem && i.args[0] == 0))
     })
 }
@@ -1089,7 +1099,7 @@ pub(crate) fn instances(
     let delayed = plan
         .slots
         .iter()
-        .any(|s| s.owner.is_some() && crate::resource::sources::delayed(plan, s));
+        .any(|s| plan.is_route_owned_slot(s) && crate::resource::sources::delayed(plan, s));
     let runtime = kept::instances(plan, census.development, delayed, startup, slots);
     let own = slots.keeps();
     let runtime = if plan.facts.binding_graph.get() {
@@ -1124,7 +1134,7 @@ pub(crate) fn instances(
     let locals = !route_enabled
         || reached
             .iter()
-            .any(|&id| plan.slots[id as usize].owner.is_some());
+            .any(|&id| plan.is_route_owned_slot(&plan.slots[id as usize]));
     if locals {
         head.push_str(&format!("const routeDepth={};", json!(depths)));
     }
@@ -1191,7 +1201,7 @@ fn back_or_select(plan: &Plan) -> bool {
     use exact_plan::{Opcode, Stdlib};
     let calls = [Stdlib::Back as u64, Stdlib::Select as u64];
     plan.actions.iter().any(|action| {
-        exact_runner::vm::instructions(plan.code(action.body))
+        crate::vm_code::instructions(plan.code(action.body))
             .flatten()
             .any(|i| i.op == Opcode::Call && calls.contains(&i.args[0]))
     })

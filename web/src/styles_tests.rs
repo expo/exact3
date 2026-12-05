@@ -7,7 +7,7 @@
 //! the verdicts in `web/tests/styles-chrome.json`.
 
 use super::styles::{disposition, Disposition, Printer, STYLES};
-use exact_kernel::StyleId;
+use exact_style_api::StyleId;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
@@ -567,7 +567,7 @@ fn census_style_rows_have_printers() {
 }
 
 fn schema_inherits(id: StyleId) -> bool {
-    exact_kernel::StyleMask::INHERITED.has(id)
+    exact_style_api::StyleMask::INHERITED.has(id)
 }
 
 fn seed_css(css: &str, from: &str, to: &str) -> Result<String, &'static str> {

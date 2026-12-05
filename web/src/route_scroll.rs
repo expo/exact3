@@ -1,6 +1,6 @@
+use crate::vm_code::{instructions, Instruction};
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{Code, NodesId, Opcode, RegionKind, RegionsId, Stdlib};
-use exact_runner::{machine::Instruction, vm::instructions};
 
 fn projection(plan: &Plan, code: Code, op: Opcode, arg: u64) -> Option<Instruction> {
     let mut ops = instructions(plan.code(code));
@@ -174,7 +174,8 @@ r.addEventListener('load',()=>{if(routeScrollWaiting)routeScrollRestore(true);},
 "#;
 
 pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
-    use exact_kernel::{NodeType, StyleId};
+    use exact_scene_schema::NodeType;
+    use exact_style_api::StyleId;
     plan.nodes
         .iter()
         .enumerate()
@@ -239,7 +240,7 @@ fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> String {
         } else {
             selectors.push(format!(r#"[data-k=n{id}],[data-k^="n{id}["]"#));
         }
-        if crate::projection::props::has_prop(plan, id, exact_kernel::PropId::Markup) {
+        if crate::projection::props::has_prop(plan, id, exact_scene_schema::PropId::Markup) {
             selectors.push(format!("[data-k^=m{id}-]"));
         }
     }
@@ -321,7 +322,7 @@ pub(crate) fn scroll_session(
     let runtime = select_template(&runtime, "scroll-task", task);
     let svg = plan.nodes.iter().enumerate().any(|(site, node)| {
         crate::routes::split::pane(plan, site)
-            && exact_kernel::NodeType::from_wire(node.node_type).is_some_and(|kind| {
+            && exact_scene_schema::NodeType::from_wire(node.node_type).is_some_and(|kind| {
                 matches!(
                     crate::projection::nodes::disposition(kind),
                     crate::projection::nodes::Disposition::Element(

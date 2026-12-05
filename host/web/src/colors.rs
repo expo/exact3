@@ -3,7 +3,8 @@
 //! ink, is then what the page draws.
 
 use exact_kernel::style::roles;
-use exact_kernel::{Color, ColorValue};
+use exact_kernel::ColorValue;
+use exact_style_api::Color;
 
 /// The page's resolution of each role it holds, `[[name, dark, css colour], …]`, the names look.mjs gives
 /// (`--exact-apple-roles`); an entry naming no role or no colour is left out.

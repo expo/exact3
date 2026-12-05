@@ -12,8 +12,8 @@
 
 use super::Em;
 use crate::code::Scope;
+use crate::vm_code::instructions;
 use exact_plan::{BindingsRow, Opcode};
-use exact_runner::vm::instructions;
 use std::cell::Cell;
 use std::fmt::Write as _;
 
@@ -203,9 +203,10 @@ impl Em<'_> {
         if element == "time" {
             return Some(Refusal::GlueWritten);
         }
-        let svg =
-            exact_kernel::NodeType::from_wire(self.plan.node(exact_plan::NodesId(i)).node_type)
-                .is_none_or(|t| t == exact_kernel::NodeType::Svg || t.is_svg_element());
+        let svg = exact_scene_schema::NodeType::from_wire(
+            self.plan.node(exact_plan::NodesId(i)).node_type,
+        )
+        .is_none_or(|t| t == exact_scene_schema::NodeType::Svg || t.is_svg_element());
         (svg || self.is_motion_node(i) || self.in_symbol(i)).then_some(Refusal::SidePath)
     }
 
@@ -606,7 +607,7 @@ fn run(
     key: &mut Option<Vec<u8>>,
     lits: &mut Vec<Lit>,
 ) -> Result<Option<Lit>, Refusal> {
-    if exact_runner::vm::transitive_instructions(plan, code).any(|i| {
+    if crate::vm_code::transitive_instructions(plan, code).any(|i| {
         i.is_ok_and(|i| {
             i.op == Opcode::LoadDerive && plan.unsettled_body(i.args[0] as u32).is_some()
         })

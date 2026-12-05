@@ -4,7 +4,7 @@
 //! kernel's reading for the browser test; a difference between web and native that is meant
 //! is one row's `differs`, with its reason.
 
-use exact_kernel::PropId;
+use exact_scene_schema::PropId;
 
 /// A route's shapes: `ROUTE` is the keyed child's attributes, `BODY` its children.
 const PAGE: &str = r#"routes nav

@@ -11,12 +11,13 @@
 use crate::batch::Batch;
 use crate::css;
 use crate::motion::{Lowered, Motion, Still};
-use exact_kernel::{CommitReceipt, NodeKey, NodeType, PropId, ViewId};
+use exact_kernel::{CommitReceipt, NodeKey, ViewId};
 use exact_motion::{EngineError, HoldEnd, HoldStart, Property, Value as MotionValue};
 use exact_plan::{EventKind, Plan};
 use exact_runner::{
     Carried, DataSource, Event, FailureKind, Outcome, RequestOut, Runner, RunnerError, Timed,
 };
+use exact_scene_schema::{NodeType, PropId};
 use mode::mirror::Mirror;
 
 #[path = "auth.rs"]

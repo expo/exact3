@@ -21,7 +21,7 @@ pub(super) struct Membership {
 
 pub(super) fn visit(plan: &Plan, node: &NodesRow, scope: &Scope) -> Option<(RegionsId, u64)> {
     let key = node.bindings.iter().map(|id| plan.binding(id)).find(|b| {
-        b.kind == BindingKind::Prop && b.id == exact_kernel::PropId::NavigationKey as u16
+        b.kind == BindingKind::Prop && b.id == exact_scene_schema::PropId::NavigationKey as u16
     })?;
     let depth = crate::route_scroll::entry_depth(plan, key.expr)?;
     let region = scope.frame_region(depth)?;
@@ -122,7 +122,7 @@ fn visit_answer(
 
 fn visit_name(plan: &Plan, code: Code, scope: &Scope, visit: RegionsId) -> Option<(u64, String)> {
     use Opcode::{Eq, Field, LoadItem, Return, Str};
-    let ops = exact_runner::vm::instructions(plan.code(code))
+    let ops = crate::vm_code::instructions(plan.code(code))
         .map(Result::unwrap)
         .map(|i| (i.op, i.args[0]))
         .collect::<Vec<_>>();
@@ -144,7 +144,7 @@ fn visit_name(plan: &Plan, code: Code, scope: &Scope, visit: RegionsId) -> Optio
 // A guard with no members still runs in the existing walk. Ignore its inputs
 // only when evaluating it cannot refuse or register a local owner.
 fn simple_guard(plan: &Plan, code: Code) -> bool {
-    exact_runner::vm::instructions(plan.code(code)).all(|i| {
+    crate::vm_code::instructions(plan.code(code)).all(|i| {
         let i = i.unwrap();
         match i.op {
             Opcode::LoadSlot => plan.slots[i.args[0] as usize].owner.is_none(),

@@ -6,9 +6,10 @@ use crate::{
     projection::styles,
     resource::quote,
 };
-use exact_kernel::{StyleId, StyleProps};
+use exact_kernel::StyleProps;
 use exact_plan::{ArmsId, BindingKind, BindingsRow, Code, NodesId, Value};
 use exact_runner::bridge;
+use exact_style_api::StyleId;
 use std::collections::BTreeSet;
 
 pub(crate) type Tuples = BTreeSet<u32>;

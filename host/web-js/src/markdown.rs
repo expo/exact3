@@ -2,9 +2,9 @@
 
 use super::{Em, HOST_FACTS};
 use crate::style;
-use exact_kernel::PropId;
+use crate::vm_code::instructions;
 use exact_plan::{BindingKind, NodesId, Opcode, Plan, Value};
-use exact_runner::vm::instructions;
+use exact_scene_schema::PropId;
 use std::fmt::Write as _;
 
 fn resource_path(plan: &Plan, code: &[u8], depth: u8) -> Option<Vec<usize>> {

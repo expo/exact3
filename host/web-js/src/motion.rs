@@ -4,8 +4,9 @@
 use super::{value_js, Em};
 use crate::code::Scope;
 use crate::style;
-use exact_kernel::{PropId, StyleId};
 use exact_plan::{BindingKind, EventKind, NodesId, Value};
+use exact_scene_schema::PropId;
+use exact_style_api::StyleId;
 use std::fmt::Write as _;
 
 impl Em<'_> {

@@ -18,8 +18,8 @@ use crate::projection::{
     nodes::{bound_value, managed_text, needs_control, reads_control, textarea},
     props,
 };
-use exact_kernel::{NodeType, PropId};
 use exact_plan::EventKind::{Change, Input, Press, Submit};
+use exact_scene_schema::{NodeType, PropId};
 use std::{collections::BTreeSet, path::Path};
 
 /// A request kernel adopts the published models without replaying the source document's input.

@@ -4,9 +4,10 @@
 
 use super::Em;
 use crate::style;
-use exact_kernel::PropId;
-use exact_kernel::{NodeType, StyleId};
 use exact_plan::{BindingKind, BindingsRow, NodesId};
+use exact_scene_schema::NodeType;
+use exact_scene_schema::PropId;
+use exact_style_api::StyleId;
 use exact_web::host::template::Parts;
 use std::fmt::Write as _;
 
@@ -290,7 +291,7 @@ impl Em<'_> {
         // the literal path resolved in the kernel. And a CSS-text row that
         // may name one inside it. The plan's colour map: one module constant
         // every such site shares.
-        use exact_kernel::StyleCodec as C;
+        use exact_style_api::StyleCodec as C;
         let cm = matches!(
             id.codec(),
             C::ColorValue
@@ -1298,7 +1299,7 @@ mod tests {
                 .iter()
                 .find(|b| {
                     b.kind == exact_plan::BindingKind::Style
-                        && exact_kernel::StyleId::from_bit(b.id as u32)
+                        && exact_style_api::StyleId::from_bit(b.id as u32)
                             .is_some_and(|id| id.name() == row)
                         && crate::style::literal(&plan, plan.code(b.expr)).is_none()
                         && crate::style::metric_map(&plan, plan.code(b.expr)).is_some()
@@ -1388,7 +1389,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let page = dir.join("col.html");
         let cursor_writes =
-            crate::style::style_writes(exact_kernel::StyleId::Cursor as u16, false, true).unwrap();
+            crate::style::style_writes(exact_style_api::StyleId::Cursor as u16, false, true)
+                .unwrap();
         let cursor_map = cursor_writes[0].map.unwrap();
         let html = format!(
             r#"<!doctype html><meta charset="utf-8"><style>#flow{{column-count:3;width:320px}}button{{cursor:default}}</style><div id="flow">column</div><div style="cursor:grab"><button id="cursor">Cursor</button></div><pre id="out"></pre><script>
@@ -1464,7 +1466,7 @@ try {{
             js.contains("unset border-top-left-radius: ") && js.contains(",say,"),
             "{js}"
         );
-        let map = crate::style::corner_list(exact_kernel::StyleId::BorderRadiusTopLeft);
+        let map = crate::style::corner_list(exact_style_api::StyleId::BorderRadiusTopLeft);
         let script = format!(
             "const journal=[];const say=l=>journal.push(l);const m={map};console.log(JSON.stringify({{out:[\"10px 20px\",\"10px/20px\",\"calc(10px + 2px)\",\"12px\",8,null].map(m),journal:journal.length}}))"
         );

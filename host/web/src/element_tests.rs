@@ -1,6 +1,7 @@
 //! `props_of`, `tag_of` and `host_css_of` on single nodes: what the DOM is told.
 
-use exact_kernel::{NodeFacts, NodeType, PropId, PropKind, PropList, PropValue, StyleProps};
+use exact_kernel::{NodeFacts, PropList, PropValue, StyleProps};
+use exact_scene_schema::{NodeType, PropId, PropKind};
 
 fn written(
     node_type: NodeType,
@@ -167,7 +168,7 @@ fn a_progress_is_a_busy_progressbar_box_the_page_draws_a_ring_in() {
     assert!(css.contains("justify-self:start;"), "a block's: {css}");
     // A hidden one stays hidden: its grid is not written over `none`.
     let hidden_style = StyleProps::default().with_rows(|rows| {
-        rows.display = exact_kernel::Display::None;
+        rows.display = exact_style_api::Display::None;
     });
     let hidden = NodeFacts {
         style: &hidden_style,
@@ -176,7 +177,10 @@ fn a_progress_is_a_busy_progressbar_box_the_page_draws_a_ring_in() {
     let css = super::host_css_of(&hidden, None, String::new(), "div");
     assert!(!css.contains("display:grid"), "{css}");
     // In a grid or a flex container it stretches as the kernel's does.
-    for display in [exact_kernel::Display::Grid, exact_kernel::Display::Flex] {
+    for display in [
+        exact_style_api::Display::Grid,
+        exact_style_api::Display::Flex,
+    ] {
         let grid = StyleProps::default().with_rows(|rows| {
             rows.display = display;
         });
@@ -200,7 +204,8 @@ fn a_progress_is_a_busy_progressbar_box_the_page_draws_a_ring_in() {
 /// to canvases both in flow and absolutely positioned with automatic insets.
 #[test]
 fn a_progress_or_canvas_follows_the_parents_justify_items() {
-    use exact_kernel::{PositionType, StyleId, StyleValue};
+    use exact_kernel::StyleValue;
+    use exact_style_api::{PositionType, StyleId};
     let mut props = PropList::default();
     props.set(PropId::Type, PropValue::Str("progress".into()));
     let (parent_props, empty) = (PropList::default(), PropList::default());
@@ -279,7 +284,7 @@ fn a_date_or_time_control_takes_the_field_look_unless_the_author_has_it() {
         })
         .contains_key("data-exact-field")
     };
-    use exact_kernel::Appearance::{Auto, None};
+    use exact_style_api::Appearance::{Auto, None};
     for ty in ["date", "time", "datetime-local"] {
         assert!(marked(ty, Auto), "{ty}");
         assert!(!marked(ty, None), "{ty}, appearance none");
@@ -316,7 +321,7 @@ fn a_textfield_appearance_is_native_and_marked_for_the_page() {
             out.contains_key("data-exact-textfield"),
         )
     };
-    use exact_kernel::Appearance::{Auto, None, Textfield};
+    use exact_style_api::Appearance::{Auto, None, Textfield};
     assert_eq!(marks(Auto), (true, false));
     assert_eq!(marks(Textfield), (true, true));
     assert_eq!(marks(None), (false, false));
@@ -507,7 +512,8 @@ fn a_dataset_is_one_attribute_per_word() {
 
 #[test]
 fn svg_geometry_attributes_preserve_css_lengths() {
-    use exact_kernel::{StyleId, StyleValue};
+    use exact_kernel::StyleValue;
+    use exact_style_api::StyleId;
     let props = PropList::new();
     for (length, expected) in [
         ("0", "0"),
@@ -546,7 +552,8 @@ fn svg_geometry_attributes_preserve_css_lengths() {
 
 #[test]
 fn complex_svg_geometry_attributes_take_the_initial_value() {
-    use exact_kernel::{StyleId, StyleValue};
+    use exact_kernel::StyleValue;
+    use exact_style_api::StyleId;
     exact_kernel::link_segments();
     for (kind, row, name) in [
         (NodeType::SvgViewport, StyleId::Height, "height"),
@@ -596,7 +603,8 @@ fn complex_svg_geometry_attributes_take_the_initial_value() {
 /// and any calculation around it kept.
 #[test]
 fn a_layout_region_is_the_browsers_safe_area() {
-    use exact_kernel::{StyleId, StyleValue};
+    use exact_kernel::StyleValue;
+    use exact_style_api::StyleId;
     for (text, css) in [
         (
             "env(-exact-layout-margins-inset-left)",
@@ -636,7 +644,8 @@ fn a_layout_region_is_the_browsers_safe_area() {
 /// registered custom property it reads, alone or in a calculation.
 #[test]
 fn a_local_inset_is_the_browsers_custom_property() {
-    use exact_kernel::{StyleId, StyleValue};
+    use exact_kernel::StyleValue;
+    use exact_style_api::StyleId;
     for (text, css) in [
         (
             "var(--exact-safe-area-inset-top)",

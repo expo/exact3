@@ -3,8 +3,8 @@
 //! reference writer read the one rule here.
 use super::{pick, textarea, ColdControls, Hooks};
 use crate::plan::Plan;
-use exact_kernel::NodeType;
 use exact_plan::EventKind::{Change, Input};
+use exact_scene_schema::NodeType;
 
 /// Whether a node is mounted once and for the page's life: no region arm (`if`, `match`, `for`,
 /// a keyed region, a component instance under one) and no list window is among its ancestors.

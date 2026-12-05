@@ -18,8 +18,8 @@ pub(super) fn group_binding<D: DataSource>(
     handle: NodeKey,
     binding: Option<ReorderBinding>,
 ) -> String {
-    use exact_kernel::PropId;
     use exact_plan::EventKind;
+    use exact_scene_schema::PropId;
     let group = binding
         .and_then(|b| runner.kernel().node_by_key(b.list))
         .and_then(|n| {

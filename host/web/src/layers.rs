@@ -3,8 +3,9 @@
 
 use exact_kernel::id::IdMap;
 use exact_kernel::paint_order::{self, Child};
-use exact_kernel::{PositionType, StyleId, ViewId};
+use exact_kernel::ViewId;
 use exact_runner::DataSource;
+use exact_style_api::{PositionType, StyleId};
 
 use super::Host;
 use crate::batch::Batch;
@@ -45,7 +46,7 @@ impl<D: DataSource> Host<D> {
                     kernel.arena().children(parent.key.index).iter().any(|&c| {
                         let style = kernel.arena().style(c);
                         style.position_type == PositionType::Absolute
-                            && style.wrap_flow == exact_kernel::WrapFlow::Both
+                            && style.wrap_flow == exact_style_api::WrapFlow::Both
                     })
                 })
             });

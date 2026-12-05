@@ -1,8 +1,10 @@
 //! Plan facts shared by cold projection and the browser window.
 use crate::events::reach::EdgeMargin;
 use crate::plan::Plan;
-use exact_kernel::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
+use exact_kernel::{Dimension, RowValue, StyleProps, StyleValue};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, RegionsId, Value};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
@@ -97,7 +99,7 @@ fn fixed_pixels(value: Value) -> Option<f64> {
 fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     use StyleId::*;
     let constant = |binding: exact_plan::BindingsRow| {
-        let mut ops = exact_runner::vm::instructions(plan.code(binding.expr));
+        let mut ops = crate::vm_code::instructions(plan.code(binding.expr));
         let value = ops.next()?.ok()?;
         if ops.next()?.ok()?.op != Opcode::Return || ops.next().is_some() {
             return None;
@@ -271,7 +273,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
             )
             || node.bindings.iter().any(|id| {
                 let binding = plan.binding(id);
-                !exact_runner::vm::is_literal(plan, plan.code(binding.expr))
+                !crate::vm_code::is_literal(plan, plan.code(binding.expr))
             })
     };
     let patch_items = changing(&row, 0) || descendants(plan, parent, row.arm, 0, &changing);
@@ -342,9 +344,7 @@ fn can_pin(plan: &Plan, node: &NodesRow) -> bool {
     }) || kind == Some(NodeType::Text)
         && !matches!(
             binding(plan, node, BindingKind::Style, StyleId::UserSelect as u16)
-                .and_then(|b| exact_runner::vm::instructions(plan.code(b.expr))
-                    .next()?
-                    .ok())
+                .and_then(|b| crate::vm_code::instructions(plan.code(b.expr)).next()?.ok())
                 .filter(|instruction| instruction.op == Opcode::Str)
                 .map(|instruction| plan.str(exact_plan::StrId(instruction.args[0] as u32))),
             Some("none")

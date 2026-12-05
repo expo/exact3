@@ -9,9 +9,10 @@
 //! every row would.
 
 use exact_kernel::style::theme::Kind;
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, Plan, RegionsId};
 use exact_runner::instance::{RowDependencies, SiteIndex};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 use std::collections::{HashMap, HashSet};
 
 type Tokens = (Vec<(String, String)>, Vec<(String, StyleId, String)>);

@@ -9,7 +9,8 @@
 //! down a chain of them ([`alternates`]). Uses are inlined into the one tree `parents` is built
 //! over, so a component's root placed directly inside a canvas reads that canvas's names too; only
 //! a node with no parent in it (the root) reads the first names.
-use exact_kernel::{Display, JustifyItems, NodeRef, PositionType, StyleId};
+use exact_kernel::NodeRef;
+use exact_style_api::{Display, JustifyItems, PositionType, StyleId};
 use exact_web::host::template::Parts;
 
 /// The names a parent writes, by its place in the chain: (display, alignment).

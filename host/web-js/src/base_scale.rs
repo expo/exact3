@@ -23,8 +23,8 @@
 //! class to declare a second column under; one would add its rules here.
 
 use exact_kernel::style::{metrics, scale};
-use exact_kernel::StyleId;
 use exact_plan::{BindingKind, Opcode, Plan};
+use exact_style_api::StyleId;
 use std::collections::BTreeSet;
 
 /// The base names the sheet declares and the maps hold: every one the
@@ -324,7 +324,7 @@ fn frame_value(
 fn walk(plan: &Plan, code: &[u8], arm: Option<exact_plan::ArmsId>, nested: u8) -> Option<Value> {
     let (code, owner) = plan.read_code(code);
     let arm = owner.unwrap_or(arm);
-    let program: Vec<_> = exact_runner::vm::instructions(code)
+    let program: Vec<_> = crate::vm_code::instructions(code)
         .collect::<Result<_, _>>()
         .ok()?;
     let at = |pc: usize| program.iter().position(|i| i.pc == pc);

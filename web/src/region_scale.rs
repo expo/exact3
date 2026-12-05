@@ -153,7 +153,7 @@ impl GuardMatcher {
 fn simple_name_cmp(plan: &Plan, code: exact_plan::Code, router: u64) -> Option<(bool, String)> {
     let mut ops = [None; 7];
     let mut len = 0usize;
-    for inst in vm::instructions(plan.code(code)) {
+    for inst in crate::vm_code::instructions(plan.code(code)) {
         if len >= 7 {
             return None;
         }
@@ -168,7 +168,9 @@ fn simple_name_cmp(plan: &Plan, code: exact_plan::Code, router: u64) -> Option<(
         return None;
     }
     let is_eq = e.op == Opcode::Eq;
-    let is_top_name = |x: vm::Instruction, y: vm::Instruction, z: vm::Instruction| {
+    let is_top_name = |x: crate::vm_code::Instruction,
+                       y: crate::vm_code::Instruction,
+                       z: crate::vm_code::Instruction| {
         x.op == Opcode::LoadSlot
             && x.args[0] == router
             && y.op == Opcode::Call
@@ -284,9 +286,15 @@ pub(crate) fn fast_template_view(
     let helpers = view_helpers.definitions(false, false)?;
     let row_tables = crate::markup::row::tables(&mut local);
     let tables = local.member_tables.as_deref().unwrap_or_default();
+    let view_fns = local.view_functions.take();
     let code = &local.region_view_code;
+    let body = if view.len() >= crate::chunk_api::HOIST_THRESHOLD_BYTES {
+        format!("function $v(){{return {view};}}return $v;")
+    } else {
+        format!("return (()=>{view});")
+    };
     Ok(format!(
-        "(()=>{{{tables}{row_tables}{helpers}{code}return (()=>{view});}})()"
+        "/*hoist-body*/{tables}{row_tables}{helpers}{view_fns}{code}{body}"
     ))
 }
 
@@ -349,7 +357,7 @@ pub(crate) fn emit_templates(
         && route_inputs.is_empty()
         && entry_frames.is_empty()
         && !has_shapes
-        && !plan.slots.iter().any(|s| s.owner.is_some())
+        && !plan.slots.iter().any(|s| plan.is_route_owned_slot(s))
         && !crate::routes::wrap_direct_handlers(&lowered_base, false)
         && !crate::commands::enabled(plan)
         && !crate::routes::split::selected(plan)
@@ -410,11 +418,56 @@ pub(crate) fn emit_templates(
             let helpers = page.view_helpers.definitions(false, false)?;
             let row_tables = crate::markup::row::tables(&mut local);
             let tables = local.member_tables.as_deref().unwrap_or_default();
+            let view_fns = local.view_functions.take();
             let code = &local.region_view_code;
-            format!("(()=>{{{tables}{row_tables}{helpers}{code}return ({view});}})()")
+            let body = if view.len() >= crate::chunk_api::HOIST_THRESHOLD_BYTES {
+                let expr = view.strip_prefix("()=>").unwrap_or(view);
+                format!("function $v(){{return {expr};}}return $v;")
+            } else {
+                format!("return ({view});")
+            };
+            format!("/*hoist-body*/{tables}{row_tables}{helpers}{view_fns}{code}{body}")
         };
         raw_templates.insert(name.clone(), view);
         selections.insert(name, selected);
     }
     Ok(Some((raw_templates, selections)))
+}
+
+// A pattern document knows its route name even when its parameters and query
+// are supplied by the URL that opens it.
+pub(crate) fn only_route_names(plan: &Plan, gate: exact_plan::Code, router: u64) -> bool {
+    use exact_plan::{Opcode, Stdlib};
+    let is_top =
+        |op: crate::vm_code::Instruction| op.op == Opcode::Call && op.args[0] == Stdlib::Top as u64;
+    let is_router =
+        |op: crate::vm_code::Instruction| op.op == Opcode::LoadSlot && op.args[0] == router;
+    let is_name = |op: crate::vm_code::Instruction| op.op == Opcode::Field && op.args[0] == 1;
+    let instructions = |code| crate::vm_code::instructions(plan.code(code)).map(Result::unwrap);
+    let mut pending = vec![gate];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(body) = pending.pop() {
+        if !seen.insert((body.offset, body.len)) {
+            continue;
+        }
+        let mut ops = instructions(body).peekable();
+        while let Some(op) = ops.next() {
+            if is_router(op) && !(ops.next().is_some_and(is_top) && ops.next().is_some_and(is_name))
+            {
+                return false;
+            }
+            if op.op == Opcode::LoadDerive {
+                let body = plan.derives[op.args[0] as usize].body;
+                let mut derive = instructions(body);
+                let projects_name = ops.peek().copied().is_some_and(is_name)
+                    && derive.next().is_some_and(is_router)
+                    && derive.next().is_some_and(is_top)
+                    && derive.next().is_some_and(|op| op.op == Opcode::Return);
+                if !projects_name {
+                    pending.push(body);
+                }
+            }
+        }
+    }
+    true
 }

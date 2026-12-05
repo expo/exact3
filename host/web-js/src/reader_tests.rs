@@ -87,7 +87,7 @@ fn child_aliases_keep_static_values_tags_styles_and_image_priority() {
                         b.kind,
                         b.id,
                         crate::style::literal(&plan, plan.code(b.expr)),
-                        exact_runner::vm::is_literal(&plan, plan.code(b.expr)),
+                        crate::vm_code::is_literal(&plan, plan.code(b.expr)),
                     )
                 })
                 .collect();

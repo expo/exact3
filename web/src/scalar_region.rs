@@ -1,9 +1,9 @@
 //! A scalar region has no structural dependency on a write it can make.
 use super::*;
-use exact_kernel::PropId;
 use exact_plan::{BindingKind, EventKind, NodesId, SlotsId};
+use exact_scene_schema::PropId;
 
-fn reads_frame(op: &vm::Instruction) -> bool {
+fn reads_frame(op: &crate::vm_code::Instruction) -> bool {
     matches!(
         op.op,
         Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound | Opcode::LoadParam
@@ -58,7 +58,7 @@ pub(super) fn script_from_visible(
     literal_build: bool,
     presses: bool,
 ) -> Result<Option<String>, String> {
-    if has_timers {
+    if has_timers || crate::components::needs_live(plan) {
         return Ok(None);
     }
     let mut handlers = vec![];
@@ -312,7 +312,7 @@ fn native_navigation_lazy(
         .iter()
         .filter(|h| h.event == EventKind::Navigate)
     {
-        let ops = exact_runner::vm::instructions(plan.code(plan.action(handler.action).body))
+        let ops = crate::vm_code::instructions(plan.code(plan.action(handler.action).body))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("{e:?}"))?;
         if ops.iter().any(|op| super::writes_router(plan, op))

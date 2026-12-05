@@ -8,8 +8,8 @@
 
 use exact_kernel::style::relative::{self, Unit};
 use exact_kernel::style::theme::Kind;
-use exact_kernel::StyleId;
 use exact_plan::{BindingKind, Plan};
+use exact_style_api::StyleId;
 
 /// A theme row's kind, when this build knows it.
 pub fn kind(row: &exact_plan::ThemeRow) -> Option<Kind> {
@@ -123,7 +123,7 @@ pub fn row(id: StyleId) -> bool {
 pub fn inline_tokens(plan: &Plan) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for node in plan.nodes.iter() {
-        let attributes = exact_kernel::NodeType::from_wire(node.node_type)
+        let attributes = exact_scene_schema::NodeType::from_wire(node.node_type)
             .map_or(&[][..], exact_web::host::template::attribute_rows);
         for b in node.bindings.iter() {
             let b = plan.binding(b);

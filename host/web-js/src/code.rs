@@ -20,8 +20,8 @@
 //! sums its result's extent; a `Record`/`List` is `K`, a `Concat` `cc`, and
 //! the roster's string builders take their pc (budget.js).
 
+use crate::vm_code::{instructions, Instruction};
 use exact_plan::{Opcode, Plan, Stdlib};
-use exact_runner::vm::{instructions, Instruction};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What names a body may read, from where it is compiled.
@@ -148,7 +148,7 @@ fn metered(ins: &[Instruction]) -> bool {
 
 /// Whether `code` reads or writes a row slot.
 pub fn touches_rows(plan: &Plan, code: &[u8]) -> bool {
-    exact_runner::vm::transitive_instructions(plan, code)
+    crate::vm_code::transitive_instructions(plan, code)
         .flatten()
         .any(|i| {
             matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot)

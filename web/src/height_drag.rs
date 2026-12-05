@@ -1,8 +1,9 @@
 use crate::plan::Plan;
 use exact_diag::Diagnostic;
-use exact_kernel::{PropId, StyleId};
 use exact_motion::{Property, SpringConfig, TimingFunction, TransitionProperty, Transitions};
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, RegionKind, Value};
+use exact_scene_schema::PropId;
+use exact_style_api::StyleId;
 use std::fmt::Write;
 use std::path::Path;
 
@@ -118,7 +119,7 @@ fn shape(plan: &Plan) -> Result<Option<Shape>, Refusal> {
 }
 
 fn literal(plan: &Plan, code: exact_plan::Code) -> Option<String> {
-    let mut ops = exact_runner::vm::instructions(plan.code(code));
+    let mut ops = crate::vm_code::instructions(plan.code(code));
     let value = ops.next()?.ok()?;
     let end = ops.next()?.ok()?;
     (value.op == Opcode::Str && end.op == Opcode::Return && ops.next().is_none())
@@ -175,7 +176,7 @@ fn repeats(plan: &Plan, site: NodesId) -> bool {
             {
                 let scope = crate::projection::props::site_scope(plan, node.parent, node.arm);
                 visit_panes.extend(
-                    exact_runner::vm::instructions(plan.code(key.expr))
+                    crate::vm_code::instructions(plan.code(key.expr))
                         .flatten()
                         .filter(|op| op.op == Opcode::LoadItem)
                         .filter_map(|op| scope.frame_region(op.args[0])),

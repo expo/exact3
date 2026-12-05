@@ -42,10 +42,11 @@ pub(crate) fn can_refuse(function: Stdlib) -> bool {
 #[cfg(test)]
 #[test]
 fn runner_refusals_are_ordered_standard_calls() {
+    use crate::vm_code::MAX_LIST_STEPS;
     use exact_plan::{asm::Asm, builder::PlanBuilder, Value};
-    use exact_runner::vm::{self, Env, Trap, MAX_LIST_STEPS};
+    use exact_runner::vm::{self, Env, Trap};
 
-    let mut builder = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let mut builder = PlanBuilder::new(exact_scene_schema::SCHEMA_DIGEST, 1);
     let programs = Stdlib::ALL.map(|function| {
         let mut code = Asm::new();
         for i in 0..function.arity() {

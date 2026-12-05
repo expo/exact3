@@ -3,8 +3,8 @@
 pub(crate) mod events;
 use crate::lowering::{lower, parameters, Expr, Stage};
 use crate::plan::Plan;
-use exact_kernel::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, HandlersId, NodesId, Opcode, TypeKind, TypesId};
+use exact_scene_schema::{NodeType, PropId};
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
@@ -848,7 +848,7 @@ impl Active {
 pub(crate) fn walk(
     plan: &Plan,
     mut pending: Vec<exact_plan::Code>,
-) -> Vec<exact_runner::vm::Instruction> {
+) -> Vec<crate::vm_code::Instruction> {
     use exact_plan::{Opcode, Operand};
     let mut seen = BTreeSet::new();
     let mut result = vec![];
@@ -856,7 +856,7 @@ pub(crate) fn walk(
         if !seen.insert((code.offset, code.len)) {
             continue;
         }
-        for i in exact_runner::vm::instructions(plan.code(code)).map(Result::unwrap) {
+        for i in crate::vm_code::instructions(plan.code(code)).map(Result::unwrap) {
             if i.op == Opcode::LoadDerive {
                 pending.push(plan.derives[i.args[0] as usize].body);
             }
@@ -935,7 +935,10 @@ pub(crate) fn reached(plan: &Plan) -> Vec<u32> {
     }
     reached
         .into_iter()
-        .filter(|id| plan.router != Some(exact_plan::SlotsId(*id)))
+        .filter(|id| {
+            plan.router != Some(exact_plan::SlotsId(*id))
+                && !plan.is_inside_component_def(plan.slots[*id as usize].owner)
+        })
         .collect()
 }
 pub(crate) fn resource_inputs<'a>(

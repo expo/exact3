@@ -10,7 +10,8 @@
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
 use cssparser::{Parser, ParserInput, Token};
 use exact_kernel::style::env::{Edge, LOCAL_PREFIX};
-use exact_kernel::{Dimension, RowValue, StyleId, StyleMask, StyleProps};
+use exact_kernel::{Dimension, RowValue, StyleProps};
+use exact_style_api::{StyleId, StyleMask};
 use std::borrow::Cow;
 
 pub(crate) enum HtmlCss {

@@ -28,9 +28,9 @@
 //! the others inline, as before, byte for byte.
 
 use exact_kernel::style::theme::Kind;
-use exact_kernel::StyleId;
 use exact_plan::{BindingKind, Plan};
 use exact_runner::bridge;
+use exact_style_api::StyleId;
 use exact_web::host::template::Parts;
 use std::fmt::Write as _;
 
@@ -628,7 +628,7 @@ fn css_of(entry: &exact_kernel::style::theme::Entry) -> String {
     }
     let value = &*entry.value;
     let colour = exact_kernel::ColorValue::parse_light_dark(value)
-        .or_else(|| exact_kernel::Color::parse(value).map(exact_kernel::ColorValue::Fixed));
+        .or_else(|| exact_style_api::Color::parse(value).map(exact_kernel::ColorValue::Fixed));
     let mut text = String::new();
     match colour {
         Some(c) => exact_kernel::gradient::color_css(&mut text, c),

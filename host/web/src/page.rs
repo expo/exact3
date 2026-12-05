@@ -14,9 +14,10 @@
 //! wasm (D3).
 
 use super::{escape, navigable, Document, DocumentError, Json, Source};
-use exact_kernel::{PropId, ViewId};
+use exact_kernel::ViewId;
 use exact_plan::{Plan, RenderPolicy, Value};
 use exact_runner::{Checkpoint, DataSource, Runner};
+use exact_scene_schema::PropId;
 use std::fmt::Write as _;
 
 /// The manifest's name and production origin.
@@ -132,7 +133,7 @@ impl Document {
 /// the heading the page shows in the route's first `header`, none where that header is a
 /// `popover` (the top layer's) or is not shown.
 pub fn route_title(src: &impl Source, roots: &[ViewId]) -> Option<String> {
-    use exact_kernel::Visibility;
+    use exact_style_api::Visibility;
     let seen = |id, inherited| super::bars::visibility(src, id, inherited);
     // The first node in preorder under `roots` that `keep` keeps, and its effective
     // `visibility`, from `inherited`.

@@ -14,9 +14,10 @@ pub use decorations::{atom_faces, decoration_styles};
 pub use fonts::{font_alias, font_family_names, runtime_font_family};
 
 use exact_kernel::style::ColorValue;
-use exact_kernel::{Color, Dimension, Display, Overflow, RowValue, StyleId, StyleProps};
+use exact_kernel::{Dimension, RowValue, StyleProps};
 use exact_motion::{Easing, Property, TimingFunction, Transition, TransitionProperty, Transitions};
 use exact_num::{push_text, Piece, Shortest32};
+use exact_style_api::{Color, Display, Overflow, StyleId};
 use std::fmt::Write as _;
 
 /// Rows this host cannot lower, with the reason reported to the author.
@@ -420,12 +421,12 @@ fn css_text_in(
             (StyleId::FontVariantNumeric, _) => push_text!(
                 &mut out,
                 "font-variant-numeric:{};",
-                exact_kernel::FontVariantNumeric::css(style.font_variant_numeric)
+                exact_style_api::FontVariantNumeric::css(style.font_variant_numeric)
             ),
             (StyleId::FontVariantLigatures, _) => push_text!(
                 &mut out,
                 "font-variant-ligatures:{};",
-                exact_kernel::FontVariantLigatures::css(style.font_variant_ligatures)
+                exact_style_api::FontVariantLigatures::css(style.font_variant_ligatures)
             ),
             (StyleId::GridAutoFlow, RowValue::Enum(flow)) => {
                 out.push_str("grid-auto-flow:");

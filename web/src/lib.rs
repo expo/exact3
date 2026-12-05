@@ -15,6 +15,7 @@ pub mod build_record;
 pub(crate) mod census;
 pub mod chunk_api;
 pub(crate) mod commands;
+pub(crate) mod components;
 mod control;
 #[path = "control/emission.rs"]
 mod control_emission;
@@ -65,6 +66,7 @@ pub(crate) mod url_inputs;
 pub(crate) mod viewport_list;
 mod viewport_pointer;
 mod visit_writes;
+pub(crate) mod vm_code;
 mod window_mode;
 pub mod witness;
 
@@ -396,7 +398,7 @@ fn compile_publication(
     let development = census.development;
     #[cfg(test)]
     let development = development || census.seed_release_omissions;
-    let (plan, map) = contract::compile_path_mapped_with_omissions(entry, development)?;
+    let (plan, map) = components::compile_publication(entry, development)?;
     #[cfg(test)]
     {
         census.omitted_records += map.omitted_style_record_count();

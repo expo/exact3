@@ -379,7 +379,7 @@ fn a_bound_tint_clear_restores_the_symbol_role() {
 /// [`SYSTEM_COLOR_MAP`] is built in.
 pub(crate) fn role(name: &str) -> String {
     exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
-    let id = exact_kernel::COLOR_ROLES
+    let id = exact_style_api::COLOR_ROLES
         .iter()
         .position(|r| r.name == name)
         .unwrap();
@@ -667,7 +667,7 @@ fn a_bound_platform_color_is_admitted_only_as_a_plan_literal() {
 /// one only the sheet binds is that logical side still.
 #[test]
 fn a_bound_side_is_written_as_its_author_wrote_it() {
-    use exact_kernel::StyleId;
+    use exact_style_api::StyleId;
     for (row, name, sheets) in [
         (StyleId::MarginLeft, "margin-left", "margin-inline-start"),
         (StyleId::MarginRight, "margin-right", "margin-inline-end"),

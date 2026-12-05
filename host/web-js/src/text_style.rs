@@ -1,8 +1,8 @@
 //! Dynamic counterparts of the web template's text-style fills.
 
 use crate::style;
-use exact_kernel::StyleId;
 use exact_plan::{BindingKind, NodesRow, Plan};
+use exact_style_api::StyleId;
 use exact_web::host::template::Parts;
 
 type Writes = Vec<(String, String, Option<String>)>;

@@ -1,9 +1,10 @@
 //! Primary pointer presentation is a stylesheet; executable reads use the viewport carrier.
 use crate::{plan::Plan, projection::styles};
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::{ArmsId, BindingKind, Code, NodesId, Opcode as Op, RegionKind, TypeKind, Value};
 use exact_runner::{held::Held, vm, Pointer};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 use std::collections::{BTreeMap, BTreeSet};
 
 const POINTERS: [Pointer; 3] = [Pointer::Fine, Pointer::Coarse, Pointer::None];
@@ -15,7 +16,7 @@ pub(crate) fn declared(plan: &exact_plan::Plan) -> bool {
 
 fn field(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) -> Option<usize> {
     let ty = plan.type_(row.ty);
-    if plan.str(row.source) != exact_runner::viewport::SOURCE || ty.kind != TypeKind::Record {
+    if plan.str(row.source) != exact_engine_api::viewport::SOURCE || ty.kind != TypeKind::Record {
         return None;
     }
     ty.fields

@@ -255,15 +255,19 @@ fn supports_deferred_regions(plan: &Plan) -> bool {
         && plan.mutations.is_empty()
         && !crate::commands::browser(plan)
         && !crate::window_mode::enabled(plan)
-        && plan.slots.iter().all(|s| s.owner.is_none() && !s.persist)
+        && plan
+            .slots
+            .iter()
+            .all(|s| (s.owner.is_none() || plan.is_inside_component_def(s.owner)) && !s.persist)
         && plan.slots.iter().enumerate().all(|(i, s)| {
             plan.router == Some(exact_plan::SlotsId(i as u32))
+                || plan.is_inside_component_def(s.owner)
                 || matches!(
                     plan.type_(s.ty).kind,
                     exact_plan::TypeKind::Number
                         | exact_plan::TypeKind::String
                         | exact_plan::TypeKind::Bool
-                ) && exact_runner::vm::is_literal(plan, plan.code(s.init))
+                ) && crate::vm_code::is_literal(plan, plan.code(s.init))
         })
 }
 
@@ -376,7 +380,7 @@ fn needs_router(plan: &Plan, timers: &[usize], stack_views: &BTreeSet<usize>) ->
         })
 }
 
-fn uses_router_value(plan: &Plan, ops: &[vm::Instruction]) -> bool {
+fn uses_router_value(plan: &Plan, ops: &[crate::vm_code::Instruction]) -> bool {
     ops.iter().enumerate().any(|(index, op)| {
         router_operation(plan, op)
             || op.op == Opcode::LoadSlot
@@ -391,7 +395,7 @@ fn uses_router_value(plan: &Plan, ops: &[vm::Instruction]) -> bool {
     })
 }
 
-fn router_operation(plan: &Plan, op: &vm::Instruction) -> bool {
+fn router_operation(plan: &Plan, op: &crate::vm_code::Instruction) -> bool {
     writes_router(plan, op)
         || op.op == Opcode::Call
             && matches!(
@@ -408,7 +412,7 @@ fn router_operation(plan: &Plan, op: &vm::Instruction) -> bool {
             )
 }
 
-fn writes_router(plan: &Plan, op: &vm::Instruction) -> bool {
+fn writes_router(plan: &Plan, op: &crate::vm_code::Instruction) -> bool {
     op.op == Opcode::StoreSlot && plan.router.is_some_and(|id| u64::from(id.0) == op.args[0])
 }
 
@@ -473,13 +477,19 @@ pub(crate) fn split(
         if literal_build {
             return literal::continuation_view(paths, &factory);
         }
-        let view = if routed_press {
-            // A routed press can reach a view that a link has not requested.
-            format!("()=>{{const local=regionViews.get(routeTop()[1]);return local?local():({full_view})();}}")
+        let (full_decl, view) = if routed_press {
+            let body = full_view.strip_prefix("()=>").unwrap_or(full_view);
+            (
+                format!("function $fullView(){{return {body};}}"),
+                "()=>{const local=regionViews.get(routeTop()[1]);return local?local():$fullView();}",
+            )
         } else {
-            "()=>{const name=routeTop()[1];if(!regionViews.has(name))throw Error('Region not loaded: '+name);return regionViews.get(name)();}".into()
+            (
+                String::new(),
+                "()=>{const name=routeTop()[1];if(!regionViews.has(name))throw Error('Region not loaded: '+name);return regionViews.get(name)();}",
+            )
         };
-        format!("const regionPaths={paths},regionViews=new Map(),regionLoads=new Map();{factory}const view={view}")
+        format!("{full_decl}const regionPaths={paths},regionViews=new Map(),regionLoads=new Map();{factory}const view={view}")
     };
     let slots = resource::slots(plan);
     let excluded = if crate::routes::visit_state(plan) {
@@ -853,7 +863,7 @@ fn navigation(plan: &Plan, hints: &mut BTreeSet<String>) -> bool {
     let mut redirects = false;
     for handler in navigate_handlers(plan) {
         let body = plan.action(handler.action).body;
-        if vm::instructions(plan.code(body))
+        if crate::vm_code::instructions(plan.code(body))
             .flatten()
             .any(|op| writes_router(plan, &op))
         {
@@ -1021,41 +1031,6 @@ impl vm::Demand for TimerReads {
     }
 }
 
-// A pattern document knows its route name even when its parameters and query
-// are supplied by the URL that opens it.
-fn only_route_names(plan: &Plan, gate: Code, router: u64) -> bool {
-    let is_top = |op: vm::Instruction| op.op == Opcode::Call && op.args[0] == Stdlib::Top as u64;
-    let is_router = |op: vm::Instruction| op.op == Opcode::LoadSlot && op.args[0] == router;
-    let is_name = |op: vm::Instruction| op.op == Opcode::Field && op.args[0] == 1;
-    let instructions = |code| vm::instructions(plan.code(code)).map(Result::unwrap);
-    let mut pending = vec![gate];
-    let mut seen = BTreeSet::new();
-    while let Some(body) = pending.pop() {
-        if !seen.insert((body.offset, body.len)) {
-            continue;
-        }
-        let mut ops = instructions(body).peekable();
-        while let Some(op) = ops.next() {
-            if is_router(op) && !(ops.next().is_some_and(is_top) && ops.next().is_some_and(is_name))
-            {
-                return false;
-            }
-            if op.op == Opcode::LoadDerive {
-                let body = plan.derives[op.args[0] as usize].body;
-                let mut derive = instructions(body);
-                let projects_name = ops.peek().copied().is_some_and(is_name)
-                    && derive.next().is_some_and(is_router)
-                    && derive.next().is_some_and(is_top)
-                    && derive.next().is_some_and(|op| op.op == Opcode::Return);
-                if !projects_name {
-                    pending.push(body);
-                }
-            }
-        }
-    }
-    true
-}
-
 fn cold_timers(plan: &Plan, runner: &Runner<()>, dynamic_url: bool) -> Vec<usize> {
     if plan.timers.is_empty() {
         return Vec::new();
@@ -1097,7 +1072,7 @@ fn cold_timers(plan: &Plan, runner: &Runner<()>, dynamic_url: bool) -> Vec<usize
         .collect()
 }
 
-fn written_slots(ops: &[vm::Instruction]) -> BTreeSet<u32> {
+fn written_slots(ops: &[crate::vm_code::Instruction]) -> BTreeSet<u32> {
     ops.iter()
         .filter(|op| op.op == Opcode::StoreSlot)
         .map(|op| op.args[0] as u32)
@@ -1115,7 +1090,8 @@ fn false_gate_slots(
         return None;
     }
     let router = plan.router.map(|id| u64::from(id.0));
-    let stable_route = !varying_url || router.is_some_and(|id| only_route_names(plan, gate, id));
+    let stable_route =
+        !varying_url || router.is_some_and(|id| scale::only_route_names(plan, gate, id));
     let mut reads = BTreeSet::new();
     let mut track = |id| {
         if Some(id) == router {
@@ -1304,7 +1280,7 @@ fn dynamic(
         )
     } else {
         let mut entry = String::new();
-        exact_runner::instance::value_json(&top(plan, runner)?, &mut entry);
+        crate::vm_code::value_json(&top(plan, runner)?, &mut entry);
         let entry = crate::sanitize::escape_inline_script(&entry);
         if census.literal_regions {
             format!(
@@ -1320,7 +1296,10 @@ fn dynamic(
         .into_iter()
         .filter(|i| matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot))
         .map(|i| i.args[0] as u32)
-        .filter(|id| Some(exact_plan::SlotsId(*id)) != plan.router)
+        .filter(|id| {
+            Some(exact_plan::SlotsId(*id)) != plan.router
+                && !plan.is_inside_component_def(plan.slots[*id as usize].owner)
+        })
         .collect::<BTreeSet<_>>();
     let cold = cold_plan.facts.cold_region.as_mut().unwrap();
     cold.prelude = prelude;
@@ -1404,9 +1383,13 @@ pub(crate) fn included(
     }
 }
 pub(crate) fn handlers(plan: &Plan) -> Vec<exact_plan::EventKind> {
+    let hoisted_defs = plan.facts.route_arms.is_some() && plan.facts.cold_region.is_none();
     plan.nodes
         .iter()
-        .filter(|n| included(plan, n.parent, n.arm))
+        .filter(|n| {
+            !(hoisted_defs && plan.is_inside_component_def(n.arm))
+                && included(plan, n.parent, n.arm)
+        })
         .flat_map(|n| n.handlers.iter())
         .map(|h| plan.handler(h).event)
         .filter(|e| plan.facts.cold_region.is_none() || *e != exact_plan::EventKind::Navigate)

@@ -1,7 +1,8 @@
 //! A `decoration` declaration's rows as the body of its `::highlight()` rule
 //! (LLP 1114.007), through the same style parser and CSS writer as nodes.
 
-use exact_kernel::{StyleId, StyleProps, StyleValue};
+use exact_kernel::{StyleProps, StyleValue};
+use exact_style_api::StyleId;
 use serde_json::{Map, Value};
 
 /// Convert the compiler's per-field style table to named CSS declarations.

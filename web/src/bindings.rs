@@ -14,7 +14,7 @@ pub(crate) mod styles;
 pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
     use crate::projection::styles::{disposition, Disposition, Printer};
     binding.kind == exact_plan::BindingKind::Style
-        && exact_kernel::StyleId::from_bit(binding.id.into())
+        && exact_style_api::StyleId::from_bit(binding.id.into())
             .is_some_and(|id| disposition(id) == Disposition::Print(Printer::Length))
 }
 
@@ -146,7 +146,7 @@ pub(crate) fn containing_node(
 }
 
 pub(crate) fn reachable_length(plan: &Plan) -> bool {
-    use exact_kernel::NodeType;
+    use exact_scene_schema::NodeType;
     plan.nodes.iter().any(|node| {
         node.bindings
             .iter()
@@ -172,7 +172,7 @@ pub(crate) fn selection(plan: &Plan) -> (bool, bool) {
 pub(crate) fn graph_controls(plan: &Plan) -> bool {
     crate::projection::nodes::discrete_control(plan)
         || crate::projection::nodes::controlled(plan)
-            && plan.slots.iter().any(|s| s.owner.is_some())
+            && plan.slots.iter().any(|s| plan.is_route_owned_slot(s))
 }
 
 pub(crate) fn selection_by(plan: &Plan, controls: fn(&Plan) -> bool) -> (bool, bool) {
@@ -203,7 +203,7 @@ pub(crate) fn selection_by(plan: &Plan, controls: fn(&Plan) -> bool) -> (bool, b
 pub(crate) fn scoped(plan: &Plan) -> bool {
     plan.facts.cold_region.is_none()
         && plan.facts.binding_graph.get()
-        && (plan.slots.iter().any(|s| s.owner.is_some())
+        && (plan.slots.iter().any(|s| plan.is_route_owned_slot(s))
             || plan.regions.iter().any(|r| {
                 r.kind == exact_plan::RegionKind::Each
                     && crate::regions::included(plan, r.parent, r.arm)
@@ -340,10 +340,10 @@ fn skipped_runtime_binding(plan: &Plan, binding: &exact_plan::BindingsRow) -> bo
     crate::projection::props::hatch(binding)
         || (binding.kind == exact_plan::BindingKind::Style
             && matches!(
-                exact_kernel::StyleId::from_bit(u32::from(binding.id)),
+                exact_style_api::StyleId::from_bit(u32::from(binding.id)),
                 Some(
-                    exact_kernel::StyleId::ContentVisibility
-                        | exact_kernel::StyleId::ContainIntrinsicHeight
+                    exact_style_api::StyleId::ContentVisibility
+                        | exact_style_api::StyleId::ContainIntrinsicHeight
                 )
             )
             && !is_dynamic(plan, binding.expr))
@@ -369,7 +369,7 @@ pub(crate) fn value(
     value: String,
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
-    if !is_dynamic(plan, code) {
+    if !is_dynamic(plan, code) || scope.component_def.is_some() {
         return Ok(value);
     }
     let value = if census.development {
@@ -431,7 +431,7 @@ fn version_inputs(
         if !seen.insert((code.offset, code.len)) {
             continue;
         }
-        for i in exact_runner::vm::instructions(plan.code(code)).map(Result::unwrap) {
+        for i in crate::vm_code::instructions(plan.code(code)).map(Result::unwrap) {
             let id = i.args[0] as u32;
             if i.op == Opcode::LoadDerive && !crate::derive::validates(plan, id) {
                 pending.push(plan.derives[id as usize].body);
@@ -479,6 +479,9 @@ fn version_inputs(
                     continue;
                 }
                 Opcode::LoadSlot => {
+                    if plan.is_inside_component_def(plan.slots[id as usize].owner) {
+                        continue;
+                    }
                     let index = crate::resource::slots(plan)
                         .binary_search(&id)
                         .map_err(|_| "binding dependency slot")?;
@@ -595,7 +598,7 @@ fn codes_where(
         navigation |= node.bindings.iter().any(|b| {
             let b = plan.binding(b);
             b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel::PropId::NavigationKey as u16
+                && b.id == exact_scene_schema::PropId::NavigationKey as u16
         });
         let (child, nav) = codes_where(plan, Some(NodesId(id as u32)), arm, selected);
         all.extend(child);
@@ -626,6 +629,9 @@ pub(crate) fn keep(
     if scope.flat {
         let compute = census.view_functions.callback(plan, scope, body);
         format!("kept({id},k,{deps},{compute})")
+    } else if body.len() >= crate::chunk_api::HOIST_THRESHOLD_BYTES {
+        let hoisted = crate::components::hoist_arm_if_large(plan, census, scope, body.to_owned());
+        format!("kept({id},k,{deps},()=>{hoisted})")
     } else {
         format!("kept({id},k,{deps},()=>{body})")
     }
@@ -638,7 +644,7 @@ pub(crate) fn row(
     row: String,
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
-    if !plan.facts.binding_graph.get() {
+    if !plan.facts.binding_graph.get() || scope.component_def.is_some() {
         return Ok(row);
     }
     let node = plan.node(NodesId(id as u32));
@@ -665,7 +671,7 @@ pub(crate) fn row(
             || node.bindings.iter().any(|b| {
                 let b = plan.binding(b);
                 b.kind == exact_plan::BindingKind::Prop
-                    && b.id == exact_kernel::PropId::NavigationKey as u16
+                    && b.id == exact_scene_schema::PropId::NavigationKey as u16
             }))
     {
         let visibility = (!navigation)
@@ -694,6 +700,10 @@ pub(crate) fn row(
         let compute = census.view_functions.callback(plan, scope, &row);
         let env = crate::shapes::capture(plan, scope);
         format!("leaf({id},k,{version},{compute},[{slots}]{env})")
+    } else if row.len() >= crate::chunk_api::HOIST_THRESHOLD_BYTES {
+        let hoisted =
+            crate::components::hoist_arm_if_large(plan, census, scope, format!("({row})"));
+        format!("leaf({id},k,()=>{deps},()=>{hoisted},[{slots}])")
     } else {
         format!("leaf({id},k,()=>{deps},()=>({row}),[{slots}])")
     })
@@ -712,7 +722,7 @@ fn visit_visibility(plan: &Plan, site: NodesId, scope: &Scope) -> Option<String>
     let (visit, depth) = members::visit(plan, &plan.node(site), scope)?;
     crate::route_scroll::entry_tabs(plan, visit).flatten()?;
     let outlet = crate::resource::outlet_key(plan)?;
-    let ops = exact_runner::vm::instructions(plan.code(outlet))
+    let ops = crate::vm_code::instructions(plan.code(outlet))
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     let [load, top, id, text, end] = ops.as_slice() else {

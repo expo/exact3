@@ -299,7 +299,7 @@ component App
             .node_by_key(node)
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text),
+            .str(exact_scene_schema::PropId::Text),
         Some("Limited 202")
     );
 }

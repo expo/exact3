@@ -1,8 +1,8 @@
 //! Focus uses the same site and row identities as the DOM projection.
+use crate::vm_code as vm;
 use crate::{expr, plan::Plan, projection::props};
-use exact_kernel::PropId;
 use exact_plan::{Opcode, RegionKind, RegionsId, Stdlib, Value};
-use exact_runner::vm;
+use exact_scene_schema::PropId;
 
 pub(crate) fn reachable(plan: &Plan, site: usize) -> bool {
     let node = plan.node(exact_plan::NodesId(site as u32));

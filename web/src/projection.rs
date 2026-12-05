@@ -3,9 +3,11 @@ use crate::{
     provenance,
 };
 use exact_diag::{Diagnostic, Range};
-use exact_kernel::{Kernel, NodeRef, NodeType, PropId, StyleId};
+use exact_kernel::{Kernel, NodeRef};
 use exact_plan::{ArmsId, NodesId};
 use exact_runner::Runner;
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::StyleId;
 use std::{collections::BTreeMap, path::Path};
 #[cfg(test)]
 #[path = "length_writer_tests.rs"]
@@ -171,7 +173,7 @@ fn cold_route_row(
     if region.kind != RegionKind::Each {
         return None;
     }
-    let code = exact_runner::vm::instructions(plan.code(region.subject))
+    let code = crate::vm_code::instructions(plan.code(region.subject))
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     let [load, read, end] = code.as_slice() else {
@@ -630,8 +632,8 @@ fn viewport_empty_arms(
     sites: &std::collections::BTreeSet<NodesId>,
     active: &mut std::collections::BTreeSet<ArmsId>,
 ) -> Result<(), String> {
+    use exact_engine_api::viewport::FIELDS;
     use exact_plan::NodesRow;
-    use exact_runner::viewport::FIELDS;
     use exact_runner::viewport_reads::Reads;
     use std::collections::BTreeSet;
 
@@ -832,6 +834,15 @@ fn emit_checked(
         }
         page.html
             .push_str(&format!("<div data-k=\"n{}\"></div>", site.0));
+        return Ok(());
+    }
+    if crate::components::is_any_slot_placeholder(plan, site) {
+        if *live {
+            page.html
+                .push_str(&format!("<div data-k=\"n{}\"></div>", site.0));
+        } else {
+            page.html.push_str("<div></div>");
+        }
         return Ok(());
     }
     let range = provenance::range(map, site.0 as usize, app).map_err(unsupported)?;
@@ -1436,7 +1447,23 @@ fn styles(
     Ok(css)
 }
 
-pub(crate) fn boot(plan: exact_plan::Plan, route: &str) -> Result<Runner<()>, Box<Diagnostic>> {
+pub(crate) fn boot(mut plan: exact_plan::Plan, route: &str) -> Result<Runner<()>, Box<Diagnostic>> {
+    if !plan.component_slot_fills.is_empty() {
+        if let Some(dead_arm) = plan.component_defs.first().and_then(|d| {
+            let reg = plan.arm(d.arm).region;
+            plan.region(reg).arms.iter().nth(1)
+        }) {
+            let slot_regions: Vec<usize> = (0..plan.regions.len())
+                .filter(|&i| {
+                    let r = exact_plan::RegionsId(i as u32);
+                    plan.is_component_carrier_region(r) && !plan.is_component_region(r)
+                })
+                .collect();
+            for i in slot_regions {
+                plan.regions[i].arm = Some(dead_arm);
+            }
+        }
+    }
     Runner::boot(
         plan,
         (),

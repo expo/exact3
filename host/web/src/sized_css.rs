@@ -15,7 +15,8 @@ use exact_kernel::NodeFacts;
 /// sizes it as a `<canvas>` everywhere but a flex row's automatic minimum
 /// width, which would need the parent's direction (LLP 1001 §1).
 pub(super) fn canvas_css(node: &NodeFacts<'_>, parent: Option<&NodeFacts<'_>>, css: &mut String) {
-    use exact_kernel::{Dimension, PositionType, StyleId};
+    use exact_kernel::Dimension;
+    use exact_style_api::{PositionType, StyleId};
     let style = &node.style;
     let given = |id: StyleId, value: Dimension| style.mask.has(id) && value != Dimension::Auto;
     let (width, height) = (
@@ -63,10 +64,10 @@ pub(super) fn canvas_css(node: &NodeFacts<'_>, parent: Option<&NodeFacts<'_>>, c
 /// flex or grid container and between an absolute box's insets.
 pub(super) fn progress_css(node: &NodeFacts<'_>, parent: Option<&NodeFacts<'_>>, css: &mut String) {
     css.push_str("container-type:size;contain-intrinsic-size:20px 20px;");
-    if node.style.display != exact_kernel::Display::None {
+    if node.style.display != exact_style_api::Display::None {
         css.push_str("display:grid;");
     }
-    let block = |p: &NodeFacts<'_>| p.style.display == exact_kernel::Display::Block;
+    let block = |p: &NodeFacts<'_>| p.style.display == exact_style_api::Display::Block;
     if in_flow(node) && parent.is_none_or(|p| block(p) && !aligns(p)) {
         css.push_str("justify-self:start;");
     }
@@ -74,7 +75,7 @@ pub(super) fn progress_css(node: &NodeFacts<'_>, parent: Option<&NodeFacts<'_>>,
 
 /// Sticky is laid out as relative, in flow (kernel `style.rs`).
 fn in_flow(node: &NodeFacts<'_>) -> bool {
-    use exact_kernel::PositionType as P;
+    use exact_style_api::PositionType as P;
     matches!(
         node.style.position_type,
         P::Static | P::Relative | P::Sticky
@@ -84,6 +85,6 @@ fn in_flow(node: &NodeFacts<'_>) -> bool {
 /// An aligning parent's `justify-items` applies in block flow and to an
 /// absolute child's static position. The host leaves `justify-self` unset.
 fn aligns(parent: &NodeFacts<'_>) -> bool {
-    use exact_kernel::JustifyItems as J;
+    use exact_style_api::JustifyItems as J;
     !matches!(parent.style.justify_items, J::Normal | J::Stretch)
 }

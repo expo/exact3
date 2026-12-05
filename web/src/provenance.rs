@@ -174,7 +174,11 @@ pub(crate) fn sites(
     let table = exact_style::SelectionTable::read(&bytes, &encoded)?;
     let mut modes = serde_json::Map::new();
     if crate::mode::retained(plan) {
-        let count = exact_runner::bridge::tuples(plan);
+        let count: u32 = plan
+            .axes
+            .iter()
+            .map(|a| plan.str(a.values).split('|').count() as u32)
+            .product();
         for (id, token) in plan.theme.iter().enumerate() {
             let tuples = (0..count)
                 .filter_map(|n| {
@@ -213,12 +217,12 @@ pub(crate) fn sites(
                 .iter()
                 .any(|binding| crate::resource::shadow_binding(&plan.binding(binding)))
             {
-                let row = exact_kernel::StyleId::BoxShadow;
+                let row = exact_style_api::StyleId::BoxShadow;
                 site["style_css"] =
                     serde_json::json!({row.name(): crate::projection::styles::css_name(row)});
             }
             let mut selections = serde_json::Map::new();
-            for row in exact_kernel::StyleId::ALL {
+            for row in exact_style_api::StyleId::ALL {
                 if let Some(record) = table.selection(((id as u64) << 32) | row as u64) {
                     selections.insert(row.name().into(), record.clone());
                 }
@@ -260,7 +264,7 @@ fn style_origins(
     let range = |s: &contract::DevelopmentLocation| json!({"file":s.path,"start":s.range[0],"end":s.range[1],"line":s.position[0],"col":s.position[1],"end_line":s.position[2],"end_col":s.position[3]});
     let mut origins = serde_json::Map::new();
     let mut omitted = serde_json::Map::new();
-    for row in exact_kernel::StyleId::ALL {
+    for row in exact_style_api::StyleId::ALL {
         let key = (site << 32) | row as u64;
         match table.omitted(key) {
             Ok(Some(record)) => {

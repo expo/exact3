@@ -1,11 +1,11 @@
 //! Standalone expressions over kept scalar slots. The web expression table
 //! supplies the forms and helper definitions (LLP 1177.009).
+use crate::vm_code::Instruction;
 use crate::{
     expr::{self, Disposition, Helpers},
     plan::Plan,
 };
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, Value};
-use exact_runner::machine::Instruction;
 use std::{collections::BTreeSet, rc::Rc};
 
 type Args = Vec<Rc<Expr>>;
@@ -534,7 +534,7 @@ fn lower_at(
     let mut choices = Vec::<Choice>::new();
     let mut joins = Vec::<(usize, Rc<Expr>, Frame, (usize, usize))>::new();
     let mut writes = Vec::new();
-    let ops = exact_runner::vm::instructions(plan.code(code))
+    let ops = crate::vm_code::instructions(plan.code(code))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("{e:?}"))?;
     let routed = plan.router.is_some();

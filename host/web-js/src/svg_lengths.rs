@@ -1,8 +1,8 @@
 //! SVG attribute lengths use the kernel's units, lists and marker keywords.
 
 use exact_kernel::svg::length::{AttributeLength, Length, ATTRIBUTE_LENGTH_DIAGNOSTIC};
-use exact_kernel::PropId;
 use exact_runner::bridge::BridgeError;
+use exact_scene_schema::PropId;
 
 pub fn refused(error: &BridgeError) -> bool {
     matches!(error, BridgeError::PropKind { prop, .. } if AttributeLength::of(*prop).is_some())

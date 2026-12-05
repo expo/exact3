@@ -6,8 +6,8 @@ use crate::{
     plan::Plan,
     resource::quote,
 };
-use exact_kernel::NodeType;
 use exact_plan::{Code, NodesRow};
+use exact_scene_schema::NodeType;
 
 #[path = "drawing_module.rs"]
 mod module;
@@ -132,7 +132,10 @@ impl Drawings {
         for module in modules.values() {
             hash.update(Sha256::digest(module));
         }
-        let encoded = exact_runner::agent::base64(&hash.finalize()[..16]);
+        let encoded = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            &hash.finalize()[..16],
+        );
         let stem = encoded
             .trim_end_matches('=')
             .replace('+', "-")

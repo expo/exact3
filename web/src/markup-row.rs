@@ -1,9 +1,10 @@
 //! Lower a direct list field from an app-data answer into ordinary keyed rows.
 use super::{parse, text_binding, Content};
+use crate::vm_code as vm;
 use crate::{census::Census, expr::Scope, plan::Plan};
 use contract_syntax::{Component, Expr, File, Node, Span};
 use exact_plan::{ArmsId, BindingsRow, Code, NodesId, Opcode, RegionKind, RegionsId, Value};
-use exact_runner::{vm, Runner};
+use exact_runner::Runner;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -369,7 +370,7 @@ impl Bake {
                     contents.insert(source.into(), parse(source)?);
                 }
                 let mut key = String::new();
-                exact_runner::instance::value_json(field(item, &reader.key)?, &mut key);
+                crate::vm_code::value_json(field(item, &reader.key)?, &mut key);
                 let children = contents[source].data(site);
                 rows.push(format!("[{key},{children}]"));
             }
@@ -395,7 +396,7 @@ impl Bake {
 pub(crate) fn source_binding(reader: bool, binding: &BindingsRow) -> bool {
     reader
         && binding.kind == exact_plan::BindingKind::Prop
-        && binding.id == exact_kernel::PropId::Text as u16
+        && binding.id == exact_scene_schema::PropId::Text as u16
 }
 
 pub(crate) fn children(plan: &Plan, census: &Census, site: usize, scope: &Scope) -> Option<String> {
