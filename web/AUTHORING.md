@@ -119,20 +119,19 @@ The tables show how Contract elements and styles map to the web. Some properties
 | `label` | Contract spelling — a label is `text` beside its field, and the field is named by `aria-label` (or `aria-labelledby` with the text's `id`). |
 | `br` | Contract spelling — a line break is a new `text`, or `\n` in a string with `white-space="pre-line"`. |
 | `a` | Contract spelling — a link is `link`. |
-| `li`, `ol`, `ul` | Contract spelling — a list is `list` (or a `column` of rows). |
 | `meta`, `title` | Contract spelling — a page's title and description are `head title=… description=…`. |
 | `spacer` | Contract spelling — a spacer is `view flex=1` in a `row` or `column`. |
 | `icon` | Contract spelling — an icon is `image "symbol:<role>"`, or an `svg`. |
 | `img`, `picture` | Contract spelling — an image is `image`. |
 | `code`, `paragraph`, `pre`, `small`, `subtitle` | Contract spelling — text is `text`, styled by its attributes (`font-size`, `font-family`, `white-space`). |
-| `b`, `em`, `i`, `p`, `span`, `strong` | Contract spelling — text is `text`. |
+| `b`, `em`, `i`, `span`, `strong` | Contract spelling — text is `text`. |
 | `details`, `summary` | Contract spelling — there is no `details`: keep `open` in state, show the body `if open`, and toggle it from a `button`. |
 | `form` | Contract spelling — there is no `form`: a field's Enter is its `submit` (`input … submit=save`), and a `button`'s `press` acts. |
 | `head` | Document metadata |
 | `canvas` | Drawing only. Otherwise refused because a drawing surface needs its renderer and lifecycle. |
 | `article`, `aside`, `button`, `caption`, `dialog`, `footer`, `h1`, `h2`, `h3`, `h4`, `h5`, `h6` | HTML element of the same name |
-| `header`, `hr`, `input`, `main`, `nav`, `option`, `progress`, `section`, `select`, `table`, `tbody`, `td` | HTML element of the same name |
-| `textarea`, `tfoot`, `th`, `thead`, `tr` | HTML element of the same name |
+| `header`, `hr`, `input`, `li`, `main`, `nav`, `ol`, `option`, `progress`, `section`, `select`, `table` | HTML element of the same name |
+| `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead`, `tr`, `ul` | HTML element of the same name |
 | `feBlend`, `feColorMatrix`, `feComponentTransfer`, `feComposite`, `feConvolveMatrix`, `feDiffuseLighting`, `feDisplacementMap`, `feDistantLight`, `feDropShadow`, `feFlood`, `feFuncA`, `feFuncB` | Refused. SvgFe projection: filter primitives need their fe tag and lighting child cases. |
 | `feFuncG`, `feFuncR`, `feGaussianBlur`, `feMergeNode`, `feMerge`, `feMorphology`, `feOffset`, `fePointLight`, `feSpecularLighting`, `feSpotLight`, `feTile`, `feTurbulence` | Refused. SvgFe projection: filter primitives need their fe tag and lighting child cases. |
 | `audio`, `video` | Refused. Video projection: media needs its playback and completion policy. |
@@ -149,7 +148,7 @@ The tables show how Contract elements and styles map to the web. Some properties
 | `circle`, `clipPath`, `defs`, `ellipse`, `filter`, `foreignObject`, `g`, `line`, `linearGradient`, `marker`, `mask`, `path` | SVG element of the same name |
 | `pattern`, `polygon`, `polyline`, `radialGradient`, `rect`, `stop`, `svg`, `symbol`, `tspan`, `use` | SVG element of the same name |
 | `link` | `<a>` |
-| `box`, `column`, `list`, `row`, `scroll`, `text`, `view` | `<div>` |
+| `blockquote`, `box`, `column`, `list`, `p`, `row`, `scroll`, `text`, `view` | `<div>` |
 | `image` | `<img>` |
 | `input type="checkbox"`, `input type="range"` | `<input>` |
 

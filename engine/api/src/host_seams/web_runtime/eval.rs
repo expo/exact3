@@ -1181,15 +1181,16 @@ impl<D: DataSource> WebRunner<D> {
     ) -> Result<(), WebError> {
         let arm = component::arm(&self.plan, use_id);
         let region = self.plan.arm(arm).region;
+        let key = Value::str(&format!("{:x}:0", use_id.0));
         let mut next_path = path.to_vec();
-        next_path.push(InstanceStep::Arm {
+        next_path.push(InstanceStep::Row {
             region,
-            arm: Some(0),
+            key: key.clone(),
         });
         let row_slots = self.row_slots_for(&next_path, region);
         let mut next_frames = frames.to_vec();
         next_frames.push(Frame {
-            key: Some(Box::new(Value::str(&format!("{:x}:0", use_id.0)))),
+            key: Some(Box::new(key)),
             region: Some(region.0),
             row: Some(row_slots),
             ..Frame::default()

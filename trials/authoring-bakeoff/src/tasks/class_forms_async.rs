@@ -292,9 +292,9 @@ component NotesOffline
   action reloadList
     refresh list
   view
-    main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\"
+    main width=\"100%\" height=\"100%\"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` position=\"absolute\" inset=0 gap=8
+        column position=\"absolute\" inset=0 gap=8
           if e.name == \"notes\"
             column testId=\"list-screen\" gap=8
               if pending(list)
@@ -378,9 +378,9 @@ component NotesOffline() {
   }
 
   return (
-    <main navigationKey={`${top(nav).id}`} width=\"100%\" height=\"100%\">
+    <main width=\"100%\" height=\"100%\">
       {stack(nav).map((e) => (
-        <column key={e.id} navigationKey={`${e.id}`} position=\"absolute\" inset={0} gap={8}>
+        <column key={e.id} position=\"absolute\" inset={0} gap={8}>
           {e.name === \"notes\" && (
             <column testId=\"list-screen\" gap={8}>
               {pending(list) && (<text testId=\"loading\">Loading notes...</text>)}
