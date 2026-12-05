@@ -13,7 +13,6 @@ use exact_core_plan::Site;
 use exact_kernel::{ControlKind, PropList};
 use exact_scene::{ClipRect, Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
-#[cfg(not(exact_native))]
 mod structure;
 
 pub(super) struct Sites<const SELECT: u16> {
@@ -34,15 +33,15 @@ pub(super) struct Sites<const SELECT: u16> {
     #[cfg(all(test, not(exact_native)))]
     pub refuse_after_row: bool,
     /// Seed: a structural revision rebuilds every child of each changed parent.
-    #[cfg(all(test, not(exact_native)))]
+    #[cfg(test)]
     pub rebuild_siblings: bool,
     /// Seeds in the structural builder.
-    #[cfg(all(test, not(exact_native)))]
+    #[cfg(test)]
     pub defects: Defects,
 }
 
 /// Defects a structural revision can be seeded with.
-#[cfg(all(test, not(exact_native)))]
+#[cfg(test)]
 #[derive(Clone, Copy, Default)]
 pub(super) struct Defects {
     /// It leaves the kept place of each row a splice moved.
@@ -144,9 +143,9 @@ impl<const SELECT: u16> Sites<SELECT> {
             .any(|key| _uses.contains_key(*key)),
             #[cfg(all(test, not(exact_native)))]
             refuse_after_row: false,
-            #[cfg(all(test, not(exact_native)))]
+            #[cfg(test)]
             rebuild_siblings: false,
-            #[cfg(all(test, not(exact_native)))]
+            #[cfg(test)]
             defects: Defects::default(),
         })
     }
@@ -291,8 +290,8 @@ impl<const SELECT: u16> Sites<SELECT> {
             core.table_work().count(|c| c.sites_projected += 1);
         }
         #[cfg(exact_native)]
-        if let Some(tree) = navigation {
-            tree.publish(&mut tables.sides, &entries.pushed)?;
+        if let Some(tree) = &navigation {
+            tree.publish(&reader, numbers, &mut tables.sides, &entries.pushed)?;
         }
         #[cfg(exact_native)]
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && !dialogs.is_empty() {
@@ -305,18 +304,11 @@ impl<const SELECT: u16> Sites<SELECT> {
             tables,
             rows,
             keyed,
+            #[cfg(exact_native)]
+            nav: navigation,
+            #[cfg(exact_native)]
+            dialogs,
         })
-    }
-
-    /// Whether a revision can be built from the pending delta alone: no route, entry or
-    /// native navigation fact depends on rows the delta leaves out.
-    #[cfg(exact_native)]
-    pub(super) fn delta_only(&self, entries: &routing::Entries) -> bool {
-        #[cfg(exact_native)]
-        if self.navigation || self.dialogs {
-            return false;
-        }
-        entries.rows.is_empty()
     }
 
     /// The last projection with only the rows the pending delta updates in place rebuilt.
@@ -328,7 +320,9 @@ impl<const SELECT: u16> Sites<SELECT> {
         last: &Projection,
         updates: Vec<exact_core::scene_delta::TextNode>,
         frame: impl Fn(&exact_core::scene_delta::TextNode) -> [f32; 4],
+        entries: &routing::Entries,
     ) -> Result<Projection, String> {
+        let _ = entries;
         let mut next = last.clone();
         core.table_work()
             .count(|c| c.bytes_copied += extent(&last.tables).1);
@@ -339,8 +333,38 @@ impl<const SELECT: u16> Sites<SELECT> {
             let children = core::mem::take(&mut next.tables.items[at].children);
             remove_rows(&mut next.tables.sides, node);
             let host = HostRow::update(node, row, children).map_err(fault)?;
+            #[cfg(exact_native)]
+            if let Some(nav) = &mut next.nav {
+                let (_, site) = self.site(core, host.row.id).ok_or("missing mounted site")?;
+                let update = crate::native::Navigation::extract(
+                    &host,
+                    site,
+                    site.control(&self.plan).unwrap_or("text"),
+                    None,
+                )?;
+                nav.apply(node, update);
+            }
+            #[cfg(exact_native)]
+            if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+                match crate::native::dialog_entry(&host)? {
+                    Some(label) => {
+                        next.dialogs.insert(node, label);
+                    }
+                    None => {
+                        next.dialogs.remove(&node);
+                    }
+                }
+            }
             next.tables.items[at] = self.row(core, host, &mut next.tables.sides)?;
             core.table_work().count(|c| c.sites_projected += 1);
+        }
+        #[cfg(exact_native)]
+        if let Some(nav) = &next.nav {
+            nav.publish(&reader, numbers, &mut next.tables.sides, &entries.pushed)?;
+        }
+        #[cfg(exact_native)]
+        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+            crate::native::dialog_parts(&mut next.tables, &next.dialogs);
         }
         Ok(next)
     }
@@ -714,9 +738,7 @@ impl Staged {
     }
 }
 /// Move every row of the second tables into the first.
-#[cfg(not(exact_native))]
 struct Merge<'a>(&'a mut exact_scene::Sides, exact_scene::Sides);
-#[cfg(not(exact_native))]
 impl exact_scene::Visit for Merge<'_> {
     fn side<R: exact_scene::Side>(&mut self) {
         let rows = core::mem::take(R::of_mut(&mut self.1));
@@ -734,7 +756,6 @@ impl exact_scene::Visit for Order {
 }
 /// A rebuilt node's side rows against the ones it held: each changed row, and a removal
 /// for each it no longer has.
-#[cfg(not(exact_native))]
 struct Changed<'a> {
     key: u64,
     held: &'a exact_scene::Sides,
@@ -743,7 +764,6 @@ struct Changed<'a> {
     removals: &'a mut Vec<exact_scene::Removal>,
     compared: u64,
 }
-#[cfg(not(exact_native))]
 impl exact_scene::Visit for Changed<'_> {
     fn side<R: exact_scene::Side>(&mut self) {
         if !R::BY_NODE {
@@ -773,6 +793,10 @@ pub(super) struct Projection {
     pub(super) rows: exact_core::scene_names::PublishedRows,
     pub tables: Tables,
     pub keyed: Keyed,
+    #[cfg(exact_native)]
+    pub nav: Option<crate::native::Navigation>,
+    #[cfg(exact_native)]
+    pub dialogs: alloc::collections::BTreeMap<u32, Option<String>>,
 }
 
 /// The rows a navigation entry is read from: each node with a back action, and each node
@@ -786,7 +810,6 @@ pub(super) struct Keyed {
 }
 impl Keyed {
     /// Whether the node is held as keyed below an outlet or as having a back action.
-    #[cfg(not(exact_native))]
     pub fn holds(&self, node: u32) -> bool {
         self.nodes.contains_key(&node) || self.backs.contains(&node)
     }

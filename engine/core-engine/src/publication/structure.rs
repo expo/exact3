@@ -10,7 +10,9 @@ use crate::no_std_prelude::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::scene_delta::PendingChange;
 use exact_core::scene_names::{StagedNumbers, StagedOrigins};
-use exact_scene::{Entry, Removal, Rows, Sides, Table};
+#[cfg(not(exact_native))]
+use exact_scene::Table;
+use exact_scene::{Entry, Removal, Rows, Sides};
 
 /// Where an item of a splice's new run comes from.
 enum Part {
@@ -78,6 +80,12 @@ pub(crate) struct Built {
     /// Every held range a splice's run keeps, by its old place: start, end, the splice
     /// and the range's offset in that splice's run.
     held: Vec<(usize, usize, usize, usize)>,
+    #[cfg(exact_native)]
+    nav_updates: Vec<(u32, crate::native::NavUpdate)>,
+    #[cfg(exact_native)]
+    dialog_updates: Vec<(u32, Option<Option<String>>)>,
+    #[cfg(exact_native)]
+    has_dialogs: bool,
     #[cfg(test)]
     defects: Defects,
 }
@@ -172,6 +180,7 @@ impl Built {
     /// The revision's change: the records in the new preorder, the side rows, and the
     /// removals, nodes in held preorder first, then by table and key, as the comparison of
     /// whole projections orders them.
+    #[cfg(not(exact_native))]
     pub(crate) fn change(&mut self) -> publisher::Change<'_> {
         let mut keys: Vec<((usize, usize, usize), Option<usize>, usize)> = (self.fresh_places())
             .into_iter()
@@ -220,6 +229,7 @@ impl Built {
         core: &exact_core::CoreSession,
         numbers: &mut NodeNumbers,
         last: &mut Projection,
+        #[cfg(exact_native)] pushed: &BTreeSet<u64>,
     ) -> Result<(), String> {
         numbers.install(self.numbers).map_err(fault)?;
         last.rows.install(self.origins);
@@ -351,6 +361,34 @@ impl Built {
             // The places read, or the items moved where a splice moves more.
             c.positions_visited += visited.max(moved);
         });
+        #[cfg(exact_native)]
+        {
+            if let Some(nav) = &mut last.nav {
+                for &(_, node, _) in &self.removed {
+                    nav.remove(node);
+                }
+                for (node, update) in self.nav_updates {
+                    nav.apply(node, update);
+                }
+                nav.publish(&core.reader(), numbers, &mut last.tables.sides, pushed)?;
+            }
+            if self.has_dialogs {
+                for &(_, node, _) in &self.removed {
+                    last.dialogs.remove(&node);
+                }
+                for (node, entry) in self.dialog_updates {
+                    match entry {
+                        Some(label) => {
+                            last.dialogs.insert(node, label);
+                        }
+                        None => {
+                            last.dialogs.remove(&node);
+                        }
+                    }
+                }
+                crate::native::dialog_parts(&mut last.tables, &last.dialogs);
+            }
+        }
         Ok(())
     }
 }
@@ -413,6 +451,12 @@ impl<const SELECT: u16> Sites<SELECT> {
             rows: Sides::default(),
             removals: Vec::new(),
             held: Vec::new(),
+            #[cfg(exact_native)]
+            nav_updates: Vec::new(),
+            #[cfg(exact_native)]
+            dialog_updates: Vec::new(),
+            #[cfg(exact_native)]
+            has_dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs,
             #[cfg(test)]
             defects: self.defects,
         };
@@ -760,6 +804,23 @@ impl<const SELECT: u16> Sites<SELECT> {
                 outlet: None,
                 key: None,
             };
+            #[cfg(exact_native)]
+            if self.navigation {
+                let (_, site) = self.site(core, host.row.id).ok_or("missing mounted site")?;
+                let update = crate::native::Navigation::extract(
+                    &host,
+                    site,
+                    site.control(&self.plan).unwrap_or("text"),
+                    Some(host.children.clone()),
+                )?;
+                built.nav_updates.push((node, update));
+            }
+            #[cfg(exact_native)]
+            if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+                built
+                    .dialog_updates
+                    .push((node, crate::native::dialog_entry(&host)?));
+            }
             let mut sides = Sides::default();
             let item = self.row(core, host, &mut sides)?;
             core.table_work().count(|c| c.sites_projected += 1);
@@ -792,6 +853,23 @@ impl<const SELECT: u16> Sites<SELECT> {
         let stand_in = || held.children.first().map_or(Vec::new(), |&c| vec![c]);
         let read = children.clone().unwrap_or_else(stand_in);
         let host = HostRow::update(node, row, read).map_err(fault)?;
+        #[cfg(exact_native)]
+        if self.navigation {
+            let (_, site) = self.site(core, host.row.id).ok_or("missing mounted site")?;
+            let update = crate::native::Navigation::extract(
+                &host,
+                site,
+                site.control(&self.plan).unwrap_or("text"),
+                children.clone(),
+            )?;
+            built.nav_updates.push((node, update));
+        }
+        #[cfg(exact_native)]
+        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+            built
+                .dialog_updates
+                .push((node, crate::native::dialog_entry(&host)?));
+        }
         let mut fresh = Sides::default();
         let record = self.row(core, host, &mut fresh)?.node;
         core.table_work().count(|c| {

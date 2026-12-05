@@ -510,7 +510,9 @@ fn a_moved_row_republishes_only_the_rows_whose_published_frame_changes() {
                 };
                 let mut numbers = host.numbers.clone();
                 let last = host.last.as_ref().unwrap();
-                let next = host.sites.update(core, &mut numbers, last, updates, frame);
+                let next =
+                    host.sites
+                        .update(core, &mut numbers, last, updates, frame, &host.entries);
                 host.last = Some(next.unwrap());
             } else {
                 host.take_revision().unwrap().unwrap();
