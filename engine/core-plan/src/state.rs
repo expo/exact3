@@ -1,10 +1,15 @@
 //! The graph selects one of two typed value locations per root slot. New
 //! payloads travel with the turn until its graph and scene have committed.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use crate::{support, translate};
 use exact_core::demand::bindings::{Binding, Bindings, Candidate, Source};
 use exact_core::keyed::instances::{Context, Instances, LocalWrites};
 use exact_core::scene_names::RegionPosition;
 
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::rc::Rc;
 use exact_core::{
     demand::{CellId, Expr, RootKind},
     layout_seam::Constraints,
@@ -14,8 +19,6 @@ use exact_core::{
 use exact_core_eval::{check_value, ReadSite, Scope, Step, Trap};
 use exact_core_regions::mounted::{EventError, Sites};
 use exact_plan::{ActionsId, DerivesId, EventKind, Opcode, Plan, SlotsId, Value};
-use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 use support::Field;
 
 mod list;
@@ -46,11 +49,11 @@ struct MountedRegion {
     links: crate::RegionLinks,
     live: Instances<Value>,
     position: RegionPosition,
-    program: Box<dyn std::any::Any>,
+    program: Box<dyn core::any::Any>,
     reads: BTreeSet<usize>,
     /// The kept occurrences, when the region is the root's only content, behind the link
     /// that keeps them.
-    rows: Option<(crate::KeptLinks, Box<dyn std::any::Any>)>,
+    rows: Option<(crate::KeptLinks, Box<dyn core::any::Any>)>,
     positions: bool,
 }
 /// A turn's change to the mounted region, installed when the turn commits.
@@ -58,9 +61,9 @@ enum RegionChange {
     Whole {
         reads: BTreeSet<usize>,
         live: Instances<Value>,
-        rows: Option<(crate::KeptLinks, Box<dyn std::any::Any>)>,
+        rows: Option<(crate::KeptLinks, Box<dyn core::any::Any>)>,
     },
-    Rows(Box<dyn std::any::Any>),
+    Rows(Box<dyn core::any::Any>),
 }
 #[derive(Default)]
 struct State {
@@ -83,7 +86,7 @@ struct State {
     settled_ms: f64,
     graph: Bindings<Value, Vec<Step>, Destination>,
     derives: Vec<Option<Derived>>,
-    executable: BTreeMap<u32, std::rc::Rc<[Step]>>,
+    executable: BTreeMap<u32, alloc::rc::Rc<[Step]>>,
     actions: Vec<Vec<Step>>,
 }
 impl State {
@@ -99,7 +102,7 @@ impl State {
 /// Only the stateful mount installs a state and its destructor. A static session
 /// carries no concrete state through its own destruction or through a reader.
 #[derive(Default)]
-struct MountedState<const SELECT: u16>(Option<Box<dyn std::any::Any>>);
+struct MountedState<const SELECT: u16>(Option<Box<dyn core::any::Any>>);
 
 impl<const SELECT: u16> MountedState<SELECT> {
     fn as_ref(&self) -> Option<&State> {
@@ -144,7 +147,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
     #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub fn retained(&self) -> String {
-        use std::fmt::Write;
+        use core::fmt::Write;
         let mut out = String::new();
         let Some(state) = self.state.as_ref() else {
             return out;
@@ -218,6 +221,16 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
     }
     pub fn target(&self, name: &str) -> Option<SlotId> {
         self.mounted.names.target(&self.core, self.position(), name)
+    }
+    pub fn for_each_test_identifier(&self, mut f: impl FnMut(SlotId, &str)) {
+        for (id, name, _) in self.mounted.names.iter() {
+            f(id, name);
+        }
+        if let Some(region) = self.position() {
+            for (id, name, _) in exact_core::keyed::text::named(&self.core, region.parent) {
+                f(id, name);
+            }
+        }
     }
     pub fn handler(&self, target: SlotId, kind: EventKind) -> Option<ActionsId> {
         let site = self
@@ -366,7 +379,7 @@ impl MountedRegion {
         (
             Vec<exact_core::keyed::tree::Node<Value>>,
             Instances<Value>,
-            Option<(crate::KeptLinks, Box<dyn std::any::Any>)>,
+            Option<(crate::KeptLinks, Box<dyn core::any::Any>)>,
         ),
         Trap,
     > {
@@ -398,7 +411,7 @@ struct Prepared {
     #[cfg_attr(not(test), allow(dead_code))]
     runs: usize,
     lines: Vec<String>,
-    work: Option<Box<dyn std::any::Any>>,
+    work: Option<Box<dyn core::any::Any>>,
 }
 
 #[derive(Default)]
@@ -627,7 +640,7 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
             .map(|(_, i)| Value::Number(i as f64))
             .ok_or(Trap::BadScope { pc, depth })
     }
-    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
+    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
         self.state.executable.get(&id).cloned()
     }
     fn cut(&self, region: Option<u32>) -> Option<u16> {

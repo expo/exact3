@@ -288,6 +288,11 @@ pub(crate) fn record_node<S: Sink>(
     if authored_inert && props.bool(PropId::Inert) == Some(true) {
         flags |= flag::AUTHOREDINERT;
     }
+    if authored.has(StyleId::Direction)
+        && text!(facts, n.paragraph()).direction == exact_kernel::Direction::Rtl
+    {
+        flags |= flag::LAYOUTRTL;
+    }
     let role = props.str(PropId::AccessibilityRole).map(Role::authored).transpose()?.flatten();
     #[cfg(exact_native)]
     let role = role.or_else(|| props.link().map(|_| Role::Link));

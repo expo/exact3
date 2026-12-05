@@ -9,10 +9,18 @@ publish = false
 exact-core = { path = "../core" }
 exact-core-route = { path = "../core-route" }
 exact-plan = { path = "../../plan" }
-exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
 exact-stdlib = { path = "../stdlib" }
 exact-route = { path = "../../route" }
+
+[target.'cfg(not(exact_core_no_std))'.dependencies]
+exact-motion = { path = "../../motion" }
+
+[target.'cfg(exact_core_no_std)'.dependencies]
+libm = "=0.2.16"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)'] }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

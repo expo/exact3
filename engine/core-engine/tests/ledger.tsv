@@ -1,10 +1,11 @@
 script	equal	unit	differs	joint_refusal	key_refusal
 hello	0	1	0	0	0
 oracle	58	749	64	34	190
-plans	10	22	14	0	48
+plans	10	25	14	0	46
 hello	hello	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
 plan	hello/app	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
 plan	notes/app	equal	applied scenes agree
+plan	product-tabs/app	unit	open	node 29 height: core 19.203125, interim 19.200000762939453
 plan	web-fixture/back-hint/app	unit	open	node 1 height: core 19.203125, interim 19.200000762939453
 plan	web-fixture/counter/app	unit	open	node 1 height: core 38.40625, interim 38.400001525878906
 plan	web-fixture/delivery-turn/app	unit	open	node 1 height: core 121.203125, interim 121.19999694824219
@@ -142,6 +143,8 @@ plan	web-fixture/turn-startup/independent/app	unit	open	node 1 height: core 427.
 plan	web-fixture/turn-startup/owned-visit/app	equal	applied scenes agree
 plan	web-fixture/turn-startup/slots/app	unit	open	node 1 height: core 144.8125, interim 144.8000030517578
 plan	web-fixture/value-projections/app	unit	open	node 2 height: core 19.203125, interim 19.200000762939453
+plan	web-fixture/viewport-pointer/app	unit	open	node 1 height: core 38.40625, interim 38.400001525878906
+plan	web-fixture/viewport-pointer/style/app	unit	open	node 1 height: core 57.609375, interim 57.60000228881836
 plan	web-fixture/wprops/alerts.contract	equal	applied scenes agree
 plan	web-fixture/wprops/navigation.contract	unit	open	node 1 height: core 566.40625, interim 566.4000244140625
 plan	web-fixture/wprops/nested.contract	equal	applied scenes agree

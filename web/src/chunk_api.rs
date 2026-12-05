@@ -415,6 +415,47 @@ pub fn build_document_csp(
     }
 }
 
+/// Validates a strict single-origin `connect-src` token (no wildcards, whitespace, quotes,
+/// semicolons, paths, or unsafe schemes; `LLP 1209.001` D2).
+fn is_strict_connect_origin(origin: &str) -> bool {
+    let Some(rest) = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+        .or_else(|| origin.strip_prefix("wss://"))
+        .or_else(|| origin.strip_prefix("ws://"))
+    else {
+        return false;
+    };
+    !rest.is_empty()
+        && !rest.bytes().any(|b| {
+            b.is_ascii_whitespace()
+                || matches!(b, b'*' | b';' | b'\'' | b'"' | b'/' | b'?' | b'#' | b'\\')
+                || b.is_ascii_control()
+        })
+}
+
+/// Builds the full document Content-Security-Policy including grant-derived `connect-src`
+/// (`LLP 1209.001` D2). Rejects wildcards, unsafe schemes, paths, or directive injection.
+pub fn build_document_csp_with_connect(
+    inline_sha256_b64: &[&str],
+    caps: ChunkCapabilities,
+    connect_origins: &[&str],
+) -> Result<String, CspError> {
+    let base = build_document_csp(inline_sha256_b64, caps)?;
+    let mut connect = String::from("; connect-src 'self'");
+    let mut seen = BTreeSet::new();
+    for &origin in connect_origins {
+        if !is_strict_connect_origin(origin) {
+            return Err(CspError::InvalidDigest);
+        }
+        if seen.insert(origin) {
+            connect.push(' ');
+            connect.push_str(origin);
+        }
+    }
+    Ok(format!("{base}{connect}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,5 +635,44 @@ mod tests {
         );
         let script_directive = data_app.split(';').next().unwrap();
         assert!(!script_directive.contains("blob:"));
+
+        let with_grants = build_document_csp_with_connect(
+            &[digest],
+            ChunkCapabilities {
+                links_wasm: false,
+                links_verified_workers: true,
+            },
+            &[
+                "https://api.notes.example",
+                "wss://sync.notes.example",
+                "https://api.notes.example",
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            with_grants,
+            format!(
+                "script-src 'self' 'sha256-{digest}'; worker-src blob:; connect-src 'self' https://api.notes.example wss://sync.notes.example"
+            )
+        );
+        for bad_origin in [
+            "*",
+            "https://*",
+            "https://api.example; script-src 'unsafe-inline'",
+            "javascript:alert(1)",
+            "https://api.example/path",
+            "data:text/plain,hi",
+            "",
+        ] {
+            assert_eq!(
+                build_document_csp_with_connect(
+                    &[digest],
+                    ChunkCapabilities::default(),
+                    &[bad_origin]
+                ),
+                Err(CspError::InvalidDigest),
+                "must refuse unsafe connect-src origin: {bad_origin}"
+            );
+        }
     }
 }

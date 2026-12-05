@@ -17,9 +17,10 @@
 //! live ticks and the VM's map/join measured the same.
 
 use crate::Value;
-use std::borrow::Borrow;
-use std::fmt;
-use std::ops::Deref;
+use alloc::{string::String, vec::Vec};
+use core::borrow::Borrow;
+use core::fmt;
+use core::ops::Deref;
 
 /// Shared UTF-8 text: one thin pointer, cloned by count.
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -154,7 +155,7 @@ impl InlineStr {
     /// The text.
     #[inline]
     pub(crate) fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.bytes[..self.len as usize])
+        core::str::from_utf8(&self.bytes[..self.len as usize])
             .expect("inline text is UTF-8 by construction")
     }
 }
@@ -266,10 +267,10 @@ impl<const N: usize> From<[Value; N]> for Items {
     }
 }
 
-impl<'a> From<std::vec::Drain<'a, Value>> for Items {
+impl<'a> From<alloc::vec::Drain<'a, Value>> for Items {
     /// The drained values, moved in: no vector of their own.
     #[inline]
-    fn from(items: std::vec::Drain<'a, Value>) -> Items {
+    fn from(items: alloc::vec::Drain<'a, Value>) -> Items {
         Items(triomphe::ThinArc::from_header_and_iter((), items))
     }
 }
@@ -291,7 +292,7 @@ impl FromIterator<Value> for Items {
 
 impl<'a> IntoIterator for &'a Items {
     type Item = &'a Value;
-    type IntoIter = std::slice::Iter<'a, Value>;
+    type IntoIter = core::slice::Iter<'a, Value>;
     fn into_iter(self) -> Self::IntoIter {
         self.as_slice().iter()
     }

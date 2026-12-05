@@ -1,5 +1,8 @@
 use super::*;
-use std::collections::HashMap;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use exact_layout::no_std_collections::HashMap;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Extent {

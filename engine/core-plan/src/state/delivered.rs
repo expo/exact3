@@ -5,6 +5,9 @@
 //! holds; a source of the session keeps them with the two lists until a turn commits, and the
 //! turn that delivers the list shows them to its region.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use crate::{KeptLinks, RegionLinks, RegionOccurrences};
 use exact_core_data::{Answer, Capability, Target};
 use exact_core_regions::template::{delivered, Kept, Occurrences};
@@ -65,7 +68,7 @@ fn kept(p: &Plan) -> Vec<u32> {
             .parent
             .is_some_and(|at| panels.contains(&at.0))
     };
-    let reached = |r: u32| std::iter::successors(Some(r), |&r| around(r)).any(panel);
+    let reached = |r: u32| core::iter::successors(Some(r), |&r| around(r)).any(panel);
     if !keyed(root) || reached(root) {
         return Vec::new();
     }
@@ -79,10 +82,10 @@ fn kept(p: &Plan) -> Vec<u32> {
     let nested = |r: &u32| {
         sole(*r)
             && !reached(*r)
-            && !std::iter::successors(around(*r), |&r| around(r)).any(|r| r != root && sole(r))
+            && core::iter::successors(around(*r), |&r| around(r)).all(|r| r == root || sole(r))
     };
     let inner = (0..p.regions.len() as u32).filter(|r| *r != root);
-    std::iter::once(root).chain(inner.filter(nested)).collect()
+    core::iter::once(root).chain(inner.filter(nested)).collect()
 }
 
 /// A region a product's links name, as the product's own plan has it: its number, and the
@@ -143,7 +146,7 @@ pub const fn delivering(links: RegionLinks, occurrences: RegionOccurrences) -> R
 /// whose delivered list it matches at its places.
 #[inline]
 pub fn delivered_rows(
-    program: &dyn std::any::Any,
+    program: &dyn core::any::Any,
     p: &Plan,
     region: u32,
     scope: &mut dyn Scope,
@@ -155,7 +158,7 @@ pub fn delivered_rows(
 /// [`delivered_rows`] of a region of [`crate::TAB_REGIONS`].
 #[inline]
 pub fn delivered_tabs(
-    program: &dyn std::any::Any,
+    program: &dyn core::any::Any,
     p: &Plan,
     region: u32,
     scope: &mut dyn Scope,
@@ -178,7 +181,7 @@ impl<'a> Landing<'a> {
             return None;
         };
         match &landing[..] {
-            &[Value::List(ref reply), _, Value::List(ref held), Value::Number(resource)] => {
+            &[Value::List(ref reply), _, Value::List(ref held), Value::Number(resource), ..] => {
                 Some(Landing {
                     reply,
                     held,

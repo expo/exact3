@@ -1,6 +1,9 @@
 //! What the tab panels' link reads of kept rows and renders again in them (LLP 1190 C4).
 
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 
 /// The tab panels' link reads and extends kept rows through these (LLP 1190 C4). They read
 /// and write fields and call public entries alone, so a product without the link compiles
@@ -9,6 +12,9 @@ impl Rows {
     /// The occurrences' identities in order: the patch's order where it changes it.
     #[inline]
     pub(crate) fn identities<'a>(&'a self, patch: Option<&'a Patch>) -> Vec<&'a str> {
+        if let Some(run_patch) = patch.and_then(|p| p.runs.as_ref()) {
+            return run_patch.identities(&self.kept);
+        }
         match patch.and_then(|p| p.order.as_ref()) {
             Some(order) => order.iter().map(String::as_str).collect(),
             None => self.kept.iter().map(|k| k.identity.as_str()).collect(),
@@ -43,9 +49,13 @@ impl Rows {
         let (mut edits, mut fresh, mut gone, mut done) =
             (Vec::new(), Instances::default(), Vec::new(), Vec::new());
         for id in ids {
-            let index = match &patch.order {
-                Some(order) => order.iter().position(|o| o == id),
-                None => self.at.get(id.as_str()).copied(),
+            let index = if let Some(run_patch) = &patch.runs {
+                run_patch.index_of(id, &self.at)
+            } else {
+                match &patch.order {
+                    Some(order) => order.iter().position(|o| o == id),
+                    None => self.at.get(id.as_str()).copied(),
+                }
             };
             let at_patch = patch.kept.iter().position(|(i, _)| i == id);
             let kept = match at_patch {
@@ -239,15 +249,18 @@ impl Rows {
             let kept = self.at.get(id).map(|&i| &self.kept[i]).filter(|_| stays);
             let mut held = None;
             for (k, n) in kept.iter().flat_map(|kept| kept.nested.iter().enumerate()) {
-                let turned = patch.nested.iter().find(|(i, at, _)| i == id && *at == k);
-                let ids = n.rows.identities(turned.map(|(_, _, patch)| patch));
-                let found = ids.into_iter().find(|i| under(n.rows.address(i), site));
-                held = held.or(found.map(|i| (k, i.to_owned())));
+                let under_nested = site
+                    .strip_prefix(n.rows.path.as_str())
+                    .is_some_and(|t| t.starts_with(':'));
+                if under_nested {
+                    held = Some(k);
+                    break;
+                }
             }
             match held {
-                Some((k, i)) => match inner.iter_mut().find(|(o, at, _)| o == id && *at == k) {
-                    Some((_, _, ids)) => ids.push(i),
-                    None => inner.push((id.to_owned(), k, vec![i])),
+                Some(k) => match inner.iter_mut().find(|(o, at, _)| o == id && *at == k) {
+                    Some((_, _, sub)) => sub.push(site.clone()),
+                    None => inner.push((id.to_owned(), k, vec![site.clone()])),
                 },
                 None => own.push(id.to_owned()),
             }
@@ -262,8 +275,8 @@ impl Rows {
                 return Ok(false);
             }
         }
-        for (id, k, mut ids) in inner {
-            ids.dedup();
+        for (id, k, mut sub_sites) in inner {
+            sub_sites.dedup();
             let n = &self.kept[self.at[id.as_str()]].nested[k];
             let Some(at) = n.parent else {
                 return Ok(false);
@@ -276,6 +289,7 @@ impl Rows {
                 Some(i) => patch.nested.remove(i).2,
                 None => Patch {
                     order: None,
+                    runs: None,
                     kept: Vec::new(),
                     subject: None,
                     bytes: n.rows.bytes,
@@ -289,7 +303,7 @@ impl Rows {
             };
             let mut made = Ok(false);
             exact_core_regions::template::within(&n.frames, scope, &mut |scope| {
-                made = n.rows.remake(
+                made = n.rows.remake_at(
                     &mut nested,
                     program,
                     p,
@@ -298,7 +312,7 @@ impl Rows {
                     scope,
                     previous,
                     writes,
-                    &ids,
+                    &sub_sites,
                 );
                 Ok(())
             })
@@ -337,12 +351,16 @@ fn placed_under(turn: &Turn<'_>, parent: SlotId, slots: &[SlotId], nested: &mut 
                 }
             }
         }
-        let Some(c) = n.parent.and_then(|at| turn.collection(at)) else {
+        let Some(at) = n.parent else {
+            continue;
+        };
+        let Some(c) = turn.collection(at) else {
             continue;
         };
         let (mut slots, width) = (c.iter(), n.rows.width.unwrap_or(0));
         for kept in &mut n.rows.kept {
             kept.slots = slots.by_ref().take(width).collect();
+            placed_under(turn, at, &kept.slots, &mut kept.nested);
         }
     }
 }

@@ -1,12 +1,15 @@
 //! Closed style alternatives are parsed before mount. Settlement selects the retained
 //! declaration by its evaluated number or string and never parses CSS.
 use crate::code::guarded_values;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
+use alloc::collections::BTreeMap;
 use exact_core::{
     style_ir::{StyleOperand, StyleValue},
     CoreFault, SlotId, Turn,
 };
 use exact_plan::{BindingsRow, Plan, Value};
-use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Declaration {
@@ -268,8 +271,8 @@ pub fn guarded_forms<const SELECT: u16>(
 /// alternative of a computed one. `None` where a binding's domain is open, so that any
 /// keyword may arrive and a product links every solver. A measured leaf's display names
 /// no solver: a text, field or native button is laid out as a leaf whatever it says.
-pub fn display_forms(p: &Plan) -> Option<std::collections::BTreeSet<String>> {
-    let mut forms = std::collections::BTreeSet::new();
+pub fn display_forms(p: &Plan) -> Option<alloc::collections::BTreeSet<String>> {
+    let mut forms = alloc::collections::BTreeSet::new();
     each_display::<{ crate::GUARD_CALLS }>(p, |word| {
         forms.insert(word.to_owned());
     })?;
@@ -301,7 +304,7 @@ pub(super) fn declared_solvers<const SELECT: u16>(p: &Plan) -> (bool, bool) {
 /// rows. No direction is a row.
 pub fn flex_columns(p: &Plan) -> bool {
     let row = |v: &Value| matches!(v.as_str(), Some("row" | "row-reverse"));
-    let direction = exact_kernel::StyleId::FlexDirection as u16;
+    let direction = crate::vocab::StyleId::FlexDirection as u16;
     let kind = exact_plan::BindingKind::Style;
     crate::lists::uses_window(p)
         || p.nodes.iter().any(|node| {
@@ -338,13 +341,19 @@ fn node_display<const SELECT: u16>(
     node: &exact_plan::NodesRow,
     word: &mut impl FnMut(&str),
 ) -> Option<()> {
-    let display = exact_kernel::StyleId::Display as u16;
+    let display = crate::vocab::StyleId::Display as u16;
     for b in node.bindings.iter().map(|id| p.binding(id)) {
         if b.kind != exact_plan::BindingKind::Style || b.id != display {
             continue;
         }
         if crate::sites::selected_layout_kind::<false>(p, node).is_some_and(|kind| {
-            kind.is_text() || kind == exact_core::layout_seam::LayoutKind::Button
+            kind.is_text()
+                || matches!(
+                    kind,
+                    exact_core::layout_seam::LayoutKind::Button
+                        | exact_core::layout_seam::LayoutKind::Progress
+                        | exact_core::layout_seam::LayoutKind::ProgressBar
+                )
         }) {
             continue;
         }
@@ -373,10 +382,10 @@ pub fn literal_value(p: &Plan, b: &BindingsRow) -> Option<Value> {
 }
 
 #[inline(never)]
-pub(crate) fn control_ancestors(p: &Plan) -> std::collections::BTreeSet<u32> {
+pub(crate) fn control_ancestors(p: &Plan) -> alloc::collections::BTreeSet<u32> {
     // Native controls can restart inherited text metrics and alignment. A computed
     // declaration above one cannot use the ordinary text inheritance path.
-    let mut control_ancestors = std::collections::BTreeSet::new();
+    let mut control_ancestors = alloc::collections::BTreeSet::new();
     for (i, node) in p.nodes.iter().enumerate() {
         if matches!(
             crate::catalog::name(crate::catalog::NODES, node.node_type.into()),

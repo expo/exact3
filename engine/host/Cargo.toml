@@ -6,14 +6,16 @@ license.workspace = true
 publish = false
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(exact_native)'] }
 
 [dependencies]
 exact-plan = { path = "../../plan" }
 exact-location = { path = "../../location" }
 exact-engine-api = { path = "../api" }
-exact-kernel = { path = "../../kernel" }
 exact-scene = { path = "../../scene" }
+
+[target.'cfg(not(exact_core_no_std))'.dependencies]
+exact-kernel = { path = "../../kernel" }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

@@ -1,6 +1,9 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::any::Any;
 use exact_plan::SlotsId;
-use std::any::Any;
 
 pub struct MutationEffects {
     pub flags: Vec<(usize, bool, Option<Failure>)>,
@@ -142,7 +145,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
     }
     fn replace_viewport(&mut self, points: [f32; 2]) -> Option<[f32; 2]> {
         let view = self.viewport.as_mut()?;
-        (view.points != points).then(|| std::mem::replace(&mut view.points, points))
+        (view.points != points).then(|| core::mem::replace(&mut view.points, points))
     }
 
     fn stand_in(&self, index: usize) -> &Value {
@@ -359,7 +362,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         if !SENDS {
             return Ok(None);
         }
-        let assigned: std::collections::BTreeSet<_> = writes
+        let assigned: alloc::collections::BTreeSet<_> = writes
             .iter()
             .filter_map(|(id, _)| self.mutation_by_slot.get(id).copied())
             .collect();

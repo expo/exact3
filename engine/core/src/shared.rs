@@ -141,6 +141,27 @@ impl<T> Handle<T> {
     pub fn sole(&self) -> bool {
         self.held(|count, _| count.get() == 1)
     }
+    /// Take the value out of the pool if this is its only handle; otherwise drop this handle.
+    pub(crate) fn take_sole(self) -> Option<T> {
+        let taken = self.held_mut(|storage, slot| {
+            let next = storage.free;
+            let entry = Self::entry(storage, slot);
+            if entry.count.get() != 1 {
+                return None;
+            }
+            entry.count.set(usize::MAX);
+            let value = entry.value.take();
+            entry.next = next;
+            storage.free = Some(slot);
+            storage.live -= 1;
+            #[cfg(debug_assertions)]
+            {
+                storage.reclaims += 1;
+            }
+            value
+        });
+        taken
+    }
     /// Change the value where it is. Only the holder of its sole handle may: no other
     /// reader then sees the change. `f` neither reads nor releases from this pool.
     pub fn write<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {

@@ -312,7 +312,7 @@ fn whole_rule(h: &Host, node: u32) -> bool {
         };
         let reader = session.reader();
         let id = numbers.resolve(&reader, node).unwrap();
-        let mut number = |id| numbers.number(id).unwrap();
+        let mut number = |id| numbers.number(&reader, id).unwrap();
         reader.ancestor(id, |at| covered(number(at))).is_some()
     }
 }

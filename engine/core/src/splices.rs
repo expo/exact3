@@ -121,6 +121,29 @@ impl Rope {
         }
         Self::fork(a, b)
     }
+    pub(crate) async fn drop_async(mut self) {
+        let Some(root) = self.0.take() else {
+            return;
+        };
+        let mut stack = alloc::vec![root];
+        let mut dropped = 0usize;
+        while let Some(node) = stack.pop() {
+            if let Ok(node) = Rc::try_unwrap(node) {
+                if let Kind::Fork(mut l, mut r) = node.kind {
+                    if let Some(r) = r.0.take() {
+                        stack.push(r);
+                    }
+                    if let Some(l) = l.0.take() {
+                        stack.push(l);
+                    }
+                }
+                dropped += 1;
+                if dropped % 64 == 0 {
+                    crate::stepped::yield_checkpoint().await;
+                }
+            }
+        }
+    }
     fn join(a: Self, b: Self) -> Self {
         if a.height() > b.height() + 1 {
             let (l, r) = a.children();
@@ -198,6 +221,9 @@ impl Rope {
 #[derive(Default, Clone)]
 pub struct ChildOrder(Rope);
 impl ChildOrder {
+    pub(crate) async fn drop_async(self) {
+        self.0.drop_async().await;
+    }
     pub fn len(&self) -> u32 {
         self.0.len()
     }
@@ -281,6 +307,13 @@ pub struct PendingSplices {
     pub(crate) misnames: bool,
 }
 impl PendingSplices {
+    pub(crate) async fn drop_async(self) {
+        self.order.drop_async().await;
+        self.spans.drop_async().await;
+        if let Some(moved) = self.moved {
+            moved.drop_async().await;
+        }
+    }
     pub fn new(base: SceneBase, parent: SlotId, order: ChildOrder) -> Self {
         let base_len = order.len();
         Self {

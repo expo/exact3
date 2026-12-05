@@ -1,7 +1,10 @@
 //! A shared value contributes its full extent at each occurrence.
 use super::{Trap, Value};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use alloc::collections::BTreeMap as HashMap;
 use exact_plan::strings::MAX_STRING;
-use std::collections::HashMap;
 #[derive(Clone, Copy)]
 pub(crate) struct Size {
     nodes: u64,

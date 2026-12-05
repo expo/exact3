@@ -39,6 +39,7 @@
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+extern crate alloc;
 
 pub mod activation;
 pub mod agent;

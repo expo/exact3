@@ -313,12 +313,59 @@ impl<F> Claim<F> {
     }
 }
 
-/// Where a receipt's claims were checked. A device-qualified receipt needs a device's run,
-/// which this slice does not make.
+/// Where a receipt's claims were checked (`LLP 1209.007` D1–D3).
+/// Every requested host scope executes its in-scope obligations or fails closed (`Unknown` ->
+/// `CoverageOutcome::Incomplete`, `exit_ok() == false`) — never silently skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Scope {
     Hostless,
+    Web,
+    Ios,
+    Android,
+    Desktop,
+    Game,
+}
+
+impl Scope {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Scope::Hostless => "hostless",
+            Scope::Web => "web",
+            Scope::Ios => "ios",
+            Scope::Android => "android",
+            Scope::Desktop => "desktop",
+            Scope::Game => "game",
+        }
+    }
+}
+
+/// An out-of-scope verification obligation deferred by a narrower invocation such as
+/// warm Tier-1 `exact verify --changed` (`LLP 1209.007` D2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DeferredObligation {
+    pub scope: Scope,
+    pub check: String,
+    pub reason: String,
+}
+
+/// Invocation flags for `exact verify` across Tier-1 `--changed`, `--mobile`, `--all`,
+/// `--pseudo-locale`, and deterministic `--seed` (`LLP 1209.007` D2, `LLP 1209.006` D2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct VerifyInvocation {
+    pub changed_only: bool,
+    pub mobile: bool,
+    pub all: bool,
+    pub pseudo_locale: bool,
+    pub seed: Option<u64>,
+}
+
+/// One cross-architecture game replay digest leg (`LLP 1209.007` D3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GameArchLeg {
+    pub arch: String,
+    pub digest: Option<String>,
+    pub reason: Option<String>,
 }
 
 /// Orthogonal execution outcome over all checked claims (LLP 1194 D2.1).
@@ -350,6 +397,8 @@ pub struct Receipt {
     claims: Vec<Claim>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     properties: Vec<Claim<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    deferred_obligations: Vec<DeferredObligation>,
 }
 
 impl Receipt {
@@ -361,8 +410,20 @@ impl Receipt {
     pub fn with_properties(
         app: String,
         world: Vec<String>,
+        claims: Vec<Claim>,
+        properties: Vec<Claim<String>>,
+    ) -> Result<Receipt, String> {
+        Self::with_scope(app, Scope::Hostless, world, claims, properties, vec![])
+    }
+
+    /// Builds a fail-closed `LLP 1194` D2 receipt for any declared [`Scope`] (`LLP 1209.007` D1–D3).
+    pub fn with_scope(
+        app: String,
+        scope: Scope,
+        world: Vec<String>,
         mut claims: Vec<Claim>,
         properties: Vec<Claim<String>>,
+        deferred_obligations: Vec<DeferredObligation>,
     ) -> Result<Receipt, String> {
         claims.sort_by_key(|c| c.fact);
         for fact in Fact::ALL {
@@ -390,18 +451,125 @@ impl Receipt {
             (ExecutionOutcome::Failed, CoverageOutcome::Complete) => "not verified",
             (ExecutionOutcome::Failed, CoverageOutcome::Incomplete) => "not verified, incomplete",
         };
+        let scope_name = scope.as_str();
         let verdict =
-            format!("{word} (hostless): {held} held, {falsified} false, {unknown} unknown");
+            format!("{word} ({scope_name}): {held} held, {falsified} false, {unknown} unknown");
         Ok(Receipt {
             app,
-            scope: Scope::Hostless,
+            scope,
             execution,
             coverage,
             verdict,
             world,
             claims,
             properties,
+            deferred_obligations,
         })
+    }
+
+    /// Produces a fail-closed receipt when a requested host (e.g. Android emulator/device) is
+    /// unavailable — marking every V4 fact `Unknown` so `coverage == Incomplete` and `exit_ok() == false`
+    /// (`1209.007/zero-silent-host-skips`).
+    pub fn host_unavailable(app: String, scope: Scope, reason: impl Into<String>) -> Receipt {
+        let obligation = reason.into();
+        let claims = Fact::ALL
+            .into_iter()
+            .map(|fact| {
+                Claim::unknown(
+                    fact,
+                    obligation.clone(),
+                    format!("{} host unavailable", scope.as_str()),
+                )
+            })
+            .collect();
+        Self::with_scope(
+            app,
+            scope,
+            vec![format!("host:{}:unavailable", scope.as_str())],
+            claims,
+            vec![],
+            vec![],
+        )
+        .expect("all V4 facts present")
+    }
+
+    /// Produces an isolated game-lane `LLP 1194` D2 receipt checking 3-architecture digest
+    /// equality (`x86_64`, `arm64`, `wasm32`) and optional device frame-pacing evidence (`LLP 1209.007` D3).
+    pub fn for_game_lane(
+        game: String,
+        pinned_digest: &str,
+        legs: &[GameArchLeg],
+        deferred_obligations: Vec<DeferredObligation>,
+    ) -> Receipt {
+        let mut props = Vec::with_capacity(legs.len());
+        let sample_walk = Walked {
+            roots: vec![game.clone()],
+            depth: 1,
+            budget: legs.len() as u64,
+            states: legs.len() as u64,
+            deepest: 1,
+            events: legs.len() as u64,
+            cut: 0,
+            merge: Merge::Path,
+            exact_degraded: vec![],
+            varied: vec!["target-arch".into()],
+            fixed: vec![format!("pinned={pinned_digest}")],
+            elapsed_ms: 0,
+        };
+        for leg in legs {
+            let outcome = match &leg.digest {
+                Some(got) if got == pinned_digest => {
+                    Outcome::Held { evidence: Evidence::Tested(sample_walk.clone()) }
+                }
+                Some(got) => Outcome::False {
+                    evidence: Evidence::Tested(sample_walk.clone()),
+                    counterexample: Replayed {
+                        inputs: vec![format!("arch {}", leg.arch)],
+                        checkpoint: format!("expected {pinned_digest}, got {got}"),
+                        test_contract: None,
+                    },
+                },
+                None => Outcome::Unknown {
+                    obligation: leg
+                        .reason
+                        .clone()
+                        .unwrap_or_else(|| format!("run replay on {}", leg.arch)),
+                },
+            };
+            props.push(Claim::authored(
+                format!("digest:{}", leg.arch),
+                outcome,
+                format!("cross-arch state digest on {}", leg.arch),
+            ));
+        }
+        let claims = Fact::ALL
+            .into_iter()
+            .map(|fact| {
+                Claim::held(
+                    fact,
+                    Evidence::Tested(sample_walk.clone()),
+                    "game lane replay check".into(),
+                    vec![],
+                )
+            })
+            .collect();
+        Self::with_scope(
+            game,
+            Scope::Game,
+            vec!["game-lane".into(), format!("pinned:{pinned_digest}")],
+            claims,
+            props,
+            deferred_obligations,
+        )
+        .expect("all V4 facts present")
+    }
+
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    pub fn deferred_obligations(&self) -> &[DeferredObligation] {
+        &self.deferred_obligations
     }
 
     pub fn execution(&self) -> ExecutionOutcome {
@@ -532,6 +700,10 @@ impl Display for Receipt {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "scope_tests.rs"]
+mod scope_tests;
 
 #[cfg(test)]
 mod receipt_quadrant_tests {

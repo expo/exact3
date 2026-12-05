@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_core::door::DoorVerdict;
 use exact_core::CoreVerdict;
 use exact_core_plan::{ActionError, TicketState, WorkCapability};
@@ -150,6 +153,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16>
                                 session,
                                 &mut self.url,
                                 &mut self.entries,
+                                &self.covered,
                             );
                         }
                         self.publication.changed(routed);
@@ -393,6 +397,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16>
                 session,
                 &mut self.url,
                 &mut self.entries,
+                &self.covered,
             );
         }
         self.publication.changed(routed);

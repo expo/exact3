@@ -4,6 +4,7 @@ use crate::scene_delta::{Properties, StringProperty};
 use crate::CoreFault;
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
+#[derive(Clone)]
 struct Node {
     facts: u32,
     children: Vec<u32>,
@@ -12,6 +13,7 @@ struct Node {
     end: usize,
 }
 
+#[derive(Clone)]
 pub struct ChromeRoute {
     pub node: u32,
     pub key: Option<u64>,
@@ -20,11 +22,13 @@ pub struct ChromeRoute {
     pub scroll: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Navigation {
     nodes: BTreeMap<u32, Node>,
     order: Vec<u32>,
     names: BTreeMap<String, Vec<(usize, u32, bool)>>,
+    parents: BTreeMap<u32, u32>,
+    named_nodes: BTreeMap<String, BTreeMap<u32, bool>>,
     routes: Vec<(ChromeRoute, Option<String>)>,
 }
 impl Navigation {
@@ -57,6 +61,13 @@ impl Navigation {
                 .entry(id.clone())
                 .or_default()
                 .push((start, host.node, scrolls));
+            self.named_nodes
+                .entry(id.clone())
+                .or_default()
+                .insert(host.node, scrolls);
+        }
+        for &child in &host.children {
+            self.parents.insert(child, host.node);
         }
         self.nodes.insert(
             host.node,
@@ -68,6 +79,125 @@ impl Navigation {
                 end: start + 1,
             },
         );
+        Ok(())
+    }
+
+    /// Forget a removed node from the incremental navigation tree.
+    pub fn remove(&mut self, node: u32) {
+        if let Some(old) = self.nodes.remove(&node) {
+            if let Some(id) = &old.name {
+                if let Some(entries) = self.named_nodes.get_mut(id) {
+                    entries.remove(&node);
+                    if entries.is_empty() {
+                        self.named_nodes.remove(id);
+                    }
+                }
+            }
+            for child in old.children {
+                if self.parents.get(&child) == Some(&node) {
+                    self.parents.remove(&child);
+                }
+            }
+        }
+        self.parents.remove(&node);
+        self.routes.retain(|(r, _)| r.node != node);
+    }
+
+    /// Insert or replace one node in the incremental navigation tree without walking the scene.
+    pub fn upsert(&mut self, host: &HostRow, facts: u32, scrolls: bool) -> Result<(), CoreFault> {
+        let props = &host.row.properties;
+        let name = props.owned(StringProperty::Id)?;
+        let key = props.owned(StringProperty::NavigationKey)?;
+        let bar = props.owned(StringProperty::NavigationBar)?;
+        let scroll = props.owned(StringProperty::NavigationScroll)?;
+        let back = props.owned(StringProperty::NavigationBack)?;
+        let mode = Properties::navigation_mode(bar.as_deref().unwrap_or("auto"))?;
+        let existing_parent = self.parents.get(&host.node).copied();
+        self.remove(host.node);
+        if let Some(parent) = existing_parent {
+            self.parents.insert(host.node, parent);
+        }
+        if key.is_some() || bar.is_some() || scroll.is_some() {
+            self.routes.push((
+                ChromeRoute {
+                    node: host.node,
+                    key: key.and_then(|s| s.parse().ok()),
+                    back,
+                    mode,
+                    scroll: 0,
+                },
+                scroll,
+            ));
+        }
+        if let Some(id) = &name {
+            self.named_nodes
+                .entry(id.clone())
+                .or_default()
+                .insert(host.node, scrolls);
+        }
+        for &child in &host.children {
+            self.parents.insert(child, host.node);
+        }
+        self.nodes.insert(
+            host.node,
+            Node {
+                facts,
+                children: host.children.clone(),
+                name,
+                start: 0,
+                end: 0,
+            },
+        );
+        Ok(())
+    }
+
+    fn is_descendant(&self, ancestor: u32, mut node: u32) -> bool {
+        if node == ancestor {
+            return true;
+        }
+        let mut steps = 0;
+        while let Some(&parent) = self.parents.get(&node) {
+            if parent == ancestor {
+                return true;
+            }
+            node = parent;
+            steps += 1;
+            if steps > self.nodes.len() {
+                break;
+            }
+        }
+        false
+    }
+
+    /// Resolve every route's `navigationScroll` target against `named_nodes` and `parents`
+    /// without walking untouched subtrees.
+    pub fn resolve_incremental(&mut self) -> Result<(), String> {
+        let mut resolved = Vec::with_capacity(self.routes.len());
+        for (route, selector) in &self.routes {
+            let mut scroll_id = 0;
+            if let Some(name) = selector {
+                if let Some(ids) = self.named_nodes.get(name) {
+                    let mut found = ids
+                        .iter()
+                        .filter(|(&id, _)| self.is_descendant(route.node, id));
+                    if let Some((&id, &scrolls)) = found.next() {
+                        if found.next().is_some() {
+                            return Err(alloc::format!("navigationScroll `{name}` names multiple nodes in its route; give exactly one scroll node that id"));
+                        }
+                        if !scrolls {
+                            return Err(alloc::format!(
+                                "navigationScroll `{name}` is not a scroll node; name a scroll"
+                            ));
+                        }
+                        scroll_id = id;
+                    }
+                }
+            }
+            resolved.push(scroll_id);
+        }
+        for ((route, _), scroll_id) in self.routes.iter_mut().zip(resolved) {
+            route.scroll = scroll_id;
+        }
         Ok(())
     }
 

@@ -1,11 +1,12 @@
 //! A text, field or native button as the solvers' measured leaf: the host is asked
 //! through the session's text source, and each answer is kept until the leaf is replaced.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use alloc::rc::Rc;
+use core::cell::{Cell, RefCell};
 use exact_core::layout_seam::{native_button_size, FontSize, LayoutKind, Measurement, TextSource};
 use exact_layout::*;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
 
 pub(crate) struct CoreLeaf {
     kind: LayoutKind,
@@ -50,6 +51,39 @@ impl MeasureLeaf for CoreLeaf {
         match self.kind {
             LayoutKind::Button => {
                 let [w, h] = native_button_size();
+                let mut m =
+                    LeafMetrics::fixed([known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))]);
+                m.baseline = Some(u(h).min(m.size[1]));
+                m.contributions[0] = MinMaxSizes {
+                    min_content: u(w),
+                    max_content: u(w),
+                };
+                m.contributions[1] = MinMaxSizes {
+                    min_content: u(h),
+                    max_content: u(h),
+                };
+                return Ok(m);
+            }
+            LayoutKind::Progress => {
+                // Indeterminate progress indicator: 20 × 20 points in every column.
+                let [w, h] = [20 * 64, 20 * 64];
+                let mut m =
+                    LeafMetrics::fixed([known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))]);
+                m.baseline = Some(u(h).min(m.size[1]));
+                m.contributions[0] = MinMaxSizes {
+                    min_content: u(w),
+                    max_content: u(w),
+                };
+                m.contributions[1] = MinMaxSizes {
+                    min_content: u(h),
+                    max_content: u(h),
+                };
+                return Ok(m);
+            }
+            LayoutKind::ProgressBar => {
+                // Determinate progress bar: 10em × 1em of the node's own font size.
+                let h = self.font.units.max(0);
+                let w = h.saturating_mul(10);
                 let mut m =
                     LeafMetrics::fixed([known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))]);
                 m.baseline = Some(u(h).min(m.size[1]));
@@ -181,9 +215,10 @@ impl MeasureLeaf for CoreLeaf {
             if let Some(p) = pts {
                 // Ceil float unwrapped width onto the 1/64 px grid so a fit-content
                 // container never offers a rounded-down width that forces an extra wrap.
-                let ceiled = (f64::from(p[0]) * 64.).ceil();
-                if p[0] >= 0. && ceiled < f64::from(i32::MAX) + 1. {
-                    nat.width = nat.width.max(ceiled as i32);
+                if p[0] >= 0. {
+                    if let Ok(u) = LayoutUnit::from_f64(f64::from(p[0]), Rounding::Ceil) {
+                        nat.width = nat.width.max(u.raw());
+                    }
                 }
             }
             let min = measurer

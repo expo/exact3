@@ -1,7 +1,10 @@
 //! Incremental subtree boundary revalidation and O(touched) transactional rollback
 //! over `LayoutJob` (LLP 1190 / LLP 1186).
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
-use std::collections::BinaryHeap;
+use alloc::collections::BinaryHeap;
 
 mod children;
 pub(crate) use children::Bookmarks;
@@ -35,7 +38,7 @@ pub(crate) struct IntrinsicAnswer {
 }
 
 // A ceiling, read on a 64-bit target: a 32-bit one holds the pair in 16 bytes.
-const _: () = assert!(std::mem::size_of::<(Solver, ObservedAnswer)>() <= 24);
+const _: () = assert!(core::mem::size_of::<(Solver, ObservedAnswer)>() <= 24);
 
 impl ObservedAnswer {
     fn retain(&self, arena: &FragmentArena) {
@@ -282,7 +285,7 @@ impl<T> Chunked<T> {
     #[inline(never)]
     pub(crate) fn push(&mut self, value: T) {
         if self.top.len() == CHUNK {
-            let full = std::mem::replace(&mut self.top, Vec::with_capacity(CHUNK));
+            let full = core::mem::replace(&mut self.top, Vec::with_capacity(CHUNK));
             self.full.push(full);
         }
         self.top.push(value);
@@ -442,7 +445,7 @@ impl LayoutJob {
     /// which frees them a page a step: boxes whose keys share no page hold a page
     /// each, and no call frees them all (LLP 1186 §3.3).
     pub(crate) fn retire_isolated(&mut self) {
-        std::mem::take(&mut self.state.txn.isolated).retire(&self.state.arena);
+        core::mem::take(&mut self.state.txn.isolated).retire(&self.state.arena);
     }
     pub fn intern_calc(&mut self, expr: CalcExpression) -> CalcId {
         finished!(self, "intern_calc", "turn", "batch of writes", "layout");
@@ -518,7 +521,7 @@ impl LayoutJob {
         self.save_patched_for_txn(node);
         self.state.arena.retain(frag);
         if let Some((old_f, _)) = self.state.patched_live.get_mut(&node) {
-            let prev = std::mem::replace(old_f, frag);
+            let prev = core::mem::replace(old_f, frag);
             self.state.arena.release(prev);
             return;
         }
@@ -661,7 +664,7 @@ impl LayoutJob {
     }
 
     pub fn txn_insert(&mut self, parent: Option<NodeKey>, style: BoxStyle) -> NodeKey {
-        self.txn_insert_shared(parent, std::rc::Rc::new(style))
+        self.txn_insert_shared(parent, alloc::rc::Rc::new(style))
     }
 
     /// As [`Self::txn_insert`], the box sharing a style other boxes may hold: the rows
@@ -669,7 +672,7 @@ impl LayoutJob {
     pub fn txn_insert_shared(
         &mut self,
         parent: Option<NodeKey>,
-        style: std::rc::Rc<BoxStyle>,
+        style: alloc::rc::Rc<BoxStyle>,
     ) -> NodeKey {
         in_turn!(self, "txn_insert");
         self.ensure_txn_turn();
@@ -703,11 +706,11 @@ impl LayoutJob {
     }
 
     pub fn txn_set_style(&mut self, key: NodeKey, style: BoxStyle) {
-        self.txn_set_shared_style(key, std::rc::Rc::new(style));
+        self.txn_set_shared_style(key, alloc::rc::Rc::new(style));
     }
 
     /// As [`Self::txn_set_style`], the box sharing a style other boxes may hold.
-    pub fn txn_set_shared_style(&mut self, key: NodeKey, style: std::rc::Rc<BoxStyle>) {
+    pub fn txn_set_shared_style(&mut self, key: NodeKey, style: alloc::rc::Rc<BoxStyle>) {
         if *self.tree.style(key) == *style {
             return;
         }
@@ -735,7 +738,7 @@ impl LayoutJob {
         }
     }
 
-    pub fn txn_set_leaf(&mut self, key: NodeKey, source: Option<std::rc::Rc<dyn MeasureLeaf>>) {
+    pub fn txn_set_leaf(&mut self, key: NodeKey, source: Option<alloc::rc::Rc<dyn MeasureLeaf>>) {
         #[cfg(debug_assertions)]
         if !self.tree.has_source(key, source.as_ref()) {
             in_turn!(self, "txn_set_leaf");
@@ -1100,7 +1103,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                     entry.retain(arena);
                     let at = already.unwrap_or(obs.questions.len());
                     if let Some(idx) = already {
-                        let old = std::mem::replace(&mut obs.questions[idx].1, entry);
+                        let old = core::mem::replace(&mut obs.questions[idx].1, entry);
                         old.release(arena);
                     } else {
                         // A box is asked one question or two: the list holds no more

@@ -5,7 +5,7 @@ use exact_core::{
     style_ir::{Selector, StyleIr, StyleOperand, StylePropId as P, StyleRule, StyleSite},
     CoreFault, CoreSession,
 };
-use exact_layout::NodeKey;
+use exact_layout::{NodeKey, Pages};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -190,23 +190,29 @@ fn style_site(
     site
 }
 
-/// The calls a host makes in one product run, each with its reading: one bracket around
-/// the whole call, which is what the host's thread waits for.
-pub(super) type HostCalls = Vec<(&'static str, (u64, u64))>;
-
-/// Either every driver call of the run is bracketed (`samples`), or every host call is.
+/// Either every driver call of the run is bracketed (`samples`), or every host poll is.
 struct Host {
     samples: Option<Samples>,
-    calls: HostCalls,
+    pass: Pass,
 }
 impl Host {
     fn call<T>(&mut self, name: &'static str, f: impl FnOnce() -> T) -> T {
         if self.samples.is_some() {
             return f();
         }
-        let (value, cost, system) = counter::marked(f);
-        self.calls.push((name, (cost.instructions, system)));
-        value
+        if self.pass.sites.last().is_none_or(|site| site.0 != name) {
+            self.pass.site(name);
+        }
+        self.pass.read(f)
+    }
+    fn poll_future<T>(&mut self, name: &'static str, fut: impl Future<Output = T>) -> T {
+        let mut fut = core::pin::pin!(fut);
+        let mut cx = Context::from_waker(core::task::Waker::noop());
+        loop {
+            if let Poll::Ready(val) = self.call(name, || fut.as_mut().poll(&mut cx)) {
+                return val;
+            }
+        }
     }
     fn driver(
         &mut self,
@@ -231,19 +237,19 @@ pub(super) fn read(tree: Tree) -> Pass {
     Rc::try_unwrap(samples).ok().unwrap().into_inner()
 }
 
-/// The host calls of one product run, with no bracket inside any of them.
-pub(super) fn turns(tree: Tree) -> HostCalls {
+/// The host polls of one product run, with no bracket inside any of them.
+pub(super) fn turns(tree: Tree) -> Pass {
     run(tree, None)
 }
 
-fn run(tree: Tree, samples: Option<Samples>) -> HostCalls {
+fn run(tree: Tree, samples: Option<Samples>) -> Pass {
     let (data, root, _) = build(tree);
     let viewport = |width| Constraints::new(width * 64, 844 * 64);
     let phase = Rc::new(Cell::new("layout"));
     let observed = samples.clone();
     let mut host = Host {
         samples,
-        calls: vec![],
+        pass: Pass::default(),
     };
     let mut session = CoreSession::new(1);
     let factory: LayoutDriverFactory = match tree {
@@ -259,9 +265,10 @@ fn run(tree: Tree, samples: Option<Samples>) -> HostCalls {
     let driver = host.driver(factory, &phase);
     session.set_layout_driver(Some(driver));
     let mut sites = vec![];
-    let mut ids = HashMap::new();
-    let mounted = host.call("layout", || {
-        session.turn(|turn| {
+    let mut ids: Pages<SlotId> = Pages::default();
+    let mounted = host.poll_future(
+        "layout",
+        session.turn_async(async |turn| {
             let mut stack = vec![root];
             while let Some(n) = stack.pop() {
                 let text = data.text(n);
@@ -270,47 +277,52 @@ fn run(tree: Tree, samples: Option<Samples>) -> HostCalls {
                 } else {
                     LayoutKind::Text
                 };
-                let parent = data.parent(n).map(|p| ids[&p]);
+                let parent = data.parent(n).and_then(|p| ids.get(&p).copied());
                 let site = style_site(data.style(n), data.text_style(n).font.weight, &mut sites);
                 let id = turn.layout_node(text, parent, kind, viewport(390), site)?;
                 ids.insert(n, id);
                 stack.extend(data.children(n).iter().rev().copied());
+                exact_core::stepped::yield_checkpoint().await;
             }
             Ok(())
-        })
-    });
+        }),
+    );
     mounted.unwrap();
     phase.set("resize");
-    let root_id = ids[&root];
-    let resized = host.call("resize", || {
-        session.turn(|turn| {
+    let root_id = *ids.get(&root).unwrap();
+    let resized = host.poll_future(
+        "resize",
+        session.turn_async(async |turn| {
             turn.constrain_root(root_id, viewport(430))?;
             if tree == Tree::Removal {
-                turn.remove(ids[&data.children(root)[0]])?;
+                turn.remove_async(*ids.get(&data.children(root)[0]).unwrap())
+                    .await?;
             }
             Ok(())
-        })
-    });
+        }),
+    );
     resized.unwrap();
     phase.set("revalidate");
-    let refused = host.call("revalidate", || {
-        session.turn::<()>(|turn| {
+    let refused = host.poll_future(
+        "revalidate",
+        session.turn_async::<(), _>(async |turn| {
             turn.constrain_root(root_id, viewport(390))?;
-            turn.into_view(|view| view.layout(root_id))?;
+            turn.view_layout_async(root_id).await?;
             Err(CoreFault::StepBudgetExceeded)
-        })
-    });
+        }),
+    );
     let expected = Err(exact_core::CoreVerdict::Refused(
         exact_core::RefusalCause::Fault(CoreFault::StepBudgetExceeded),
     ));
     assert_eq!(refused, expected);
     if tree == Tree::Release {
-        let cancelled = host.call("cancel", || {
-            session.turn::<()>(|turn| {
+        let cancelled = host.poll_future(
+            "cancel",
+            session.turn_async::<(), _>(async |turn| {
                 turn.constrain_root(root_id, viewport(410))?;
                 Err(CoreFault::StepBudgetExceeded)
-            })
-        });
+            }),
+        );
         assert_eq!(cancelled, expected);
         let replacement = host.driver(exact_core_layout::driver_block_without_inline, &phase);
         match &observed {
@@ -322,7 +334,8 @@ fn run(tree: Tree, samples: Option<Samples>) -> HostCalls {
             }),
         }
         let start = observed.as_ref().map(|s| s.borrow().samples.len());
-        host.call("idle", || session.turn(|_| Ok(()))).unwrap();
+        host.poll_future("idle", session.turn_async(async |_| Ok(())))
+            .unwrap();
         if let (Some(samples), Some(start)) = (&observed, start) {
             assert!(samples
                 .borrow()
@@ -336,13 +349,70 @@ fn run(tree: Tree, samples: Option<Samples>) -> HostCalls {
         None => host.call("close-layout", || session.take_layout_retirement()),
     };
     let mut queue = queue.unwrap();
-    // The product's own loop at shutdown: it returns to no host between polls.
-    host.call("retirement", || while !queue() {});
+    while !host.call("retirement", || queue()) {}
     match &observed {
         Some(samples) => call(samples, "owner-drop", || drop(queue)),
         None => host.call("owner-drop", || drop(queue)),
     }
-    host.calls
+    host.pass
+}
+
+/// Unmount a box with many children through a real resumable `CoreSession::turn_async`,
+/// recording every host poll with no bracket inside it.
+pub(super) fn core_removal(list: bool) -> Vec<(u64, u64)> {
+    use exact_layout::SimpleTree;
+    let (data, root, removed) = if list {
+        let (data, root, _) = build(Tree::List);
+        (data, root, root)
+    } else {
+        let mut data = SimpleTree::default();
+        let root = data.insert(None, trees::block());
+        let middle = data.insert(Some(root), trees::block());
+        for _ in 0..10_000 {
+            let child = BoxStyle {
+                size: [LengthValue::Px(3.), LengthValue::Px(4.)],
+                ..trees::block()
+            };
+            data.insert(Some(middle), child);
+        }
+        (data, root, middle)
+    };
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(exact_core_layout::driver_all_without_inline()));
+    let mut sites = vec![];
+    let mut ids = HashMap::new();
+    let viewport = Constraints::new(390 * 64, 844 * 64);
+    session
+        .turn(|turn| {
+            let mut stack = vec![root];
+            while let Some(n) = stack.pop() {
+                let text = data.text(n);
+                let kind = if text.is_empty() {
+                    LayoutKind::Container
+                } else {
+                    LayoutKind::Text
+                };
+                let parent = data.parent(n).map(|p| ids[&p]);
+                let site = style_site(data.style(n), data.text_style(n).font.weight, &mut sites);
+                ids.insert(n, turn.layout_node(text, parent, kind, viewport, site)?);
+                stack.extend(data.children(n).iter().rev().copied());
+            }
+            Ok(())
+        })
+        .unwrap();
+    let target = ids[&removed];
+    let mut host = Host {
+        samples: None,
+        pass: Pass::default(),
+    };
+    host.poll_future(
+        "unmount",
+        session.turn_async(async |turn| turn.remove_async(target).await),
+    )
+    .unwrap();
+    let mut queue = session.take_layout_retirement().unwrap();
+    while !queue() {}
+    host.pass.samples
 }
 
 /// The bytes the process's allocator has in use, by the platform's count.

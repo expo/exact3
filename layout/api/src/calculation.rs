@@ -1,3 +1,6 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::{CalcExpression, CalcId, CalcTable, LayoutUnit};
 
 /// A length expression is linear or a bounded calculation tree (CSS Values 4 §10.2).
@@ -541,7 +544,7 @@ mod tests {
             evaluate(&entries, 0, &mut |expr| {
                 // A duplicate evaluation of each leaf.
                 visits += 1;
-                std::hint::black_box(expr.at(LayoutUnit::ZERO));
+                core::hint::black_box(expr.at(LayoutUnit::ZERO));
                 visits += 1;
                 expr.at(LayoutUnit::ZERO)
             });

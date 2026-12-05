@@ -2,6 +2,12 @@
 //! promotion verification, and release link-map/asset scanning (LLP 1172.008 E7, E12).
 #![forbid(unsafe_code)]
 
+pub mod beta_roster;
+pub use beta_roster::{
+    verify_beta_roster, verify_decentralized_digest_pin, BetaPackageSpec, BetaRosterVerdict,
+    ExternalPackagePin, WebPolicy, BETA_ROSTER,
+};
+
 #[cfg(test)]
 mod tests;
 

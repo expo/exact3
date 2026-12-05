@@ -121,13 +121,12 @@ fn known_limit_a_signed_em_length_at_the_least_coordinate_is_refused() {
     assert_eq!(margin(-2_097_151.875), Ok(i32::MIN + 128));
 }
 
-/// A change of body finds the named boxes by the pages of their set, and passes over
-/// each one that is a root by a search of the roots from the first. Among 1,024 named
-/// roots that is 524,800 comparisons of a slot, and no counter reads them: the cost
-/// laws see 1,024 restyle visits and the 16 pages read.
+/// A change of body finds the named boxes by the pages of their set and masks out roots
+/// already restyled per page via a page bitmask (`named_root_checks`), so among 1,024
+/// named roots it performs 16 page-level root checks instead of a quadratic scan.
 #[cfg(debug_assertions)]
 #[test]
-fn known_limit_named_roots_are_passed_over_by_a_search_no_counter_reads() {
+fn named_roots_are_skipped_by_page_mask_in_counted_constant_work_per_page() {
     const ROOTS: u64 = 1_024;
     let space = Constraints::new(320 * 64, 640 * 64);
     let named = [(StylePropId::FONT_SIZE, StyleValue::NamedFont(0))];
@@ -143,8 +142,11 @@ fn known_limit_named_roots_are_passed_over_by_a_search_no_counter_reads() {
         .unwrap();
     let counted = s.layout_counters();
     assert_eq!(
-        (counted.restyle_visits, counted.named_reads),
-        (ROOTS, ROOTS / 64)
+        (
+            counted.restyle_visits,
+            counted.named_reads,
+            counted.named_root_checks,
+        ),
+        (ROOTS, ROOTS / 64, ROOTS / 64)
     );
-    assert_eq!(ROOTS * (ROOTS + 1) / 2, 524_800);
 }

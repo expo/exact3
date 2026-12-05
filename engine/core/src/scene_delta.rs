@@ -66,6 +66,8 @@ pub use properties::{DisplayFields, Field, Operand, Properties, StringProperty};
 pub struct TextNode {
     /// Presentation generation of this mount, independent of slot quarantine.
     pub mount_generation: u32,
+    /// Host node number assigned at mount time, deterministic across replay.
+    pub number: u32,
     pub id: SlotId,
     pub text: Text,
     pub properties: Properties,
@@ -148,6 +150,42 @@ impl<T: Clone> Tree<T> {
     }
     fn len(&self) -> u32 {
         self.root.as_ref().map_or(0, |r| r.len)
+    }
+    async fn drop_async(self) {
+        self.drop_with_async(async |_| {}).await;
+    }
+    async fn drop_with_async<F>(mut self, mut drop_val: F)
+    where
+        F: AsyncFnMut(T),
+    {
+        let Some(root) = self.root.take() else {
+            return;
+        };
+        let mut stack = alloc::vec![root];
+        let mut dropped = 0usize;
+        while let Some(link) = stack.pop() {
+            let Some(page) = link.page.take_sole() else {
+                continue;
+            };
+            match page {
+                Page::Branch(children) => {
+                    for child in children.into_iter().flatten() {
+                        stack.push(child);
+                    }
+                }
+                Page::Leaf { rows, .. } => {
+                    for row in rows.into_iter().flatten() {
+                        if let Some(val) = row.take_sole() {
+                            drop_val(val).await;
+                        }
+                    }
+                }
+            }
+            dropped += 1;
+            if dropped % 16 == 0 {
+                crate::stepped::yield_checkpoint().await;
+            }
+        }
     }
     fn get(&self, slot: u32) -> Option<T> {
         self.at(slot, |r| self.read_row(r))
@@ -374,6 +412,8 @@ pub struct ReaderProjection {
     orders: crate::directory::Directory<ChildOrder>,
     /// The border paint and scroll bounds of each node whose record has either.
     extended: crate::directory::Directory<Extended>,
+    /// Reverse lookup from mount-time host number (> SLOT_LIMIT) to live SlotId.
+    numbers: crate::directory::Directory<SlotId>,
 }
 pub enum TextQuery<'a> {
     Text,
@@ -381,6 +421,17 @@ pub enum TextQuery<'a> {
 }
 
 impl ReaderProjection {
+    pub(crate) async fn drop_async(self) {
+        self.nodes.drop_async().await;
+        if let Some(directed) = self.directed {
+            directed.drop_async().await;
+        }
+        self.orders
+            .drop_with_async(async |order| order.drop_async().await)
+            .await;
+        self.extended.drop_async().await;
+        self.numbers.drop_async().await;
+    }
     #[cfg(debug_assertions)]
     pub(crate) fn reclaims(&self) -> u64 {
         self.nodes.pool.reclaims()
@@ -504,6 +555,27 @@ impl ReaderProjection {
     pub fn current(&self, slot: u32) -> Option<SlotId> {
         self.nodes.get(slot).map(|n| n.id)
     }
+    /// The host node number assigned to `id` at mount time.
+    pub fn number(&self, id: SlotId) -> Option<u32> {
+        if id.generation == 0 {
+            return Some(id.slot + 1);
+        }
+        self.nodes
+            .at(id.slot, |h| h.read(|n| (n.id == id).then_some(n.number)))
+            .flatten()
+    }
+    /// Resolve a host node number to its live mounted slot, before or after publication.
+    pub fn resolve(&self, number: u32) -> Option<SlotId> {
+        let id = if number <= SLOT_LIMIT {
+            SlotId {
+                slot: number.checked_sub(1)?,
+                generation: 0,
+            }
+        } else {
+            *self.numbers.get(number.into())?
+        };
+        (self.current(id.slot) == Some(id)).then_some(id)
+    }
     pub fn node_at(&self, index: u32) -> Option<TextNode> {
         self.nodes.select(index)
     }
@@ -516,6 +588,8 @@ impl ReaderProjection {
         if slot >= SLOT_LIMIT {
             return Err(CoreFault::OutOfBounds);
         }
+        let old_number = self.nodes.at(slot, |h| h.read(|n| n.number));
+        let new_entry = node.as_ref().map(|n| (n.number, n.id));
         let row = node.map(|n| self.nodes.values.put(n)).transpose()?;
         self.nodes.set_handle(
             slot,
@@ -523,6 +597,16 @@ impl ReaderProjection {
             #[cfg(debug_assertions)]
             counts,
         )?;
+        if let Some(old) = old_number.filter(|&n| n > SLOT_LIMIT) {
+            if new_entry.map(|(n, _)| n) != Some(old) {
+                self.numbers.remove(old.into());
+            }
+        }
+        if let Some((num, id)) = new_entry.filter(|&(n, _)| n > SLOT_LIMIT) {
+            if old_number != Some(num) {
+                self.numbers.put(num.into(), id);
+            }
+        }
         Ok(row)
     }
 }
@@ -630,6 +714,14 @@ pub(crate) struct Pending {
     bytes: usize,
 }
 impl Pending {
+    pub(crate) async fn drop_async(self) {
+        self.edits.drop_async().await;
+        if let Some(children) = self.children {
+            children
+                .drop_with_async(async |p| p.drop_async().await)
+                .await;
+        }
+    }
     pub fn any(&self) -> bool {
         self.edits.len() != 0 || self.children.as_ref().is_some_and(|t| t.len() != 0)
     }
@@ -655,22 +747,41 @@ impl Pending {
         epoch: u64,
         #[cfg(debug_assertions)] counts: &mut CoreCounters,
     ) -> Result<(), CoreFault> {
+        self.splice_edits(
+            batch.base,
+            batch.parent,
+            &batch.edits,
+            reader,
+            epoch,
+            #[cfg(debug_assertions)]
+            counts,
+        )
+    }
+    pub(crate) fn splice_edits(
+        &mut self,
+        base: SceneBase,
+        parent: SlotId,
+        edits: &[SpliceEdit],
+        reader: &mut ReaderProjection,
+        epoch: u64,
+        #[cfg(debug_assertions)] counts: &mut CoreCounters,
+    ) -> Result<(), CoreFault> {
         let children = self.children.get_or_insert_with(Default::default);
-        let old = children.get(batch.parent.slot);
-        let mut p = old.clone().unwrap_or_else(|| {
-            PendingSplices::new(batch.base, batch.parent, reader.child_order(batch.parent))
-        });
+        let old = children.get(parent.slot);
+        let mut p = old
+            .clone()
+            .unwrap_or_else(|| PendingSplices::new(base, parent, reader.child_order(parent)));
         // Acknowledging a flight changes the named base, but the suffix already
         // references precisely that order. Other parents may have advanced the epoch.
-        p.base = batch.base;
+        p.base = base;
         let next = coalesce_splices(
             &p,
             TurnSplices {
-                base: batch.base,
-                parent: batch.parent,
+                base,
+                parent,
                 head: epoch,
                 anchors: &[],
-                edits: &batch.edits,
+                edits,
             },
         )?;
         let bytes = next.encoded_len();
@@ -678,12 +789,12 @@ impl Pending {
             .checked_add(bytes)
             .ok_or(CoreFault::IntegerOverflow)?;
         if next.order().is_empty() {
-            reader.orders.remove(batch.parent.bits())
+            reader.orders.remove(parent.bits())
         } else {
-            reader.orders.put(batch.parent.bits(), next.order().clone())
+            reader.orders.put(parent.bits(), next.order().clone())
         }
         children.set(
-            batch.parent.slot,
+            parent.slot,
             (bytes != 0).then_some(next),
             #[cfg(debug_assertions)]
             counts,

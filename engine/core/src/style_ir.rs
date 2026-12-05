@@ -1098,7 +1098,14 @@ impl ComputedStyle {
         })
     }
     pub(crate) fn layout_equal(&self, other: &Self) -> bool {
-        self.limits == other.limits
+        // Properties whose authored-vs-implied presence changes default box sizing or
+        // scroll overflow even when their computed value equals the initial value.
+        const LAYOUT_WRITTEN: u64 = (1 << (StylePropId::WIDTH.0 - 1))
+            | (1 << (StylePropId::HEIGHT.0 - 1))
+            | (1 << (StylePropId::BOX_SIZING.0 - 1))
+            | (1 << (StylePropId::OVERFLOW_Y.0 - 1));
+        (self.written & LAYOUT_WRITTEN) == (other.written & LAYOUT_WRITTEN)
+            && self.limits == other.limits
             && self.width == other.width
             && self.height == other.height
             && self.padding == other.padding

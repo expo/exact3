@@ -75,12 +75,20 @@ export function fileSystem(scope) {
   const opfs = typeof storage?.getDirectory === 'function' &&
     typeof scope.FileSystemFileHandle?.prototype.createSyncAccessHandle === 'function';
   // `create` is false, or settles once the module is accepted: a directory is made after that.
-  return async function directoryFiles(name, create) {
+  // `policy` carries `{soleCopy, allowVolatileFallback}` for LLP 1209.000 D1 Web durability.
+  return async function directoryFiles(name, create, policy = {}) {
+    const soleCopy = Boolean(policy?.soleCopy);
+    const allowVolatileFallback = Boolean(policy?.allowVolatileFallback);
     // A private window has the call and refuses it, Firefox by the first of these names and
     // WebKit by the second: a worker's first accepted open of a name then takes its memory,
     // and its store of that name stays the kind that open took. Any other call so refused fails.
     const root = !memory.has(name) && opfs && await storage.getDirectory().catch(error =>
       create && !origin.has(name) && /^(Security|Unknown)Error$/.test(error.name) ? null : Promise.reject(error));
+    if (!root && soleCopy && !allowVolatileFallback) {
+      refuse('HostFailure', {
+        reason: 'sole-copy collection requires persistent OPFS storage; opt into allowVolatileFallback explicitly to use volatile memory',
+      });
+    }
     if (root && create) Promise.resolve(create).then(() => origin.add(name), () => {});
     const directory = root && (await existing(() => root.getDirectoryHandle(name)) ??
       (create && (await create, await root.getDirectoryHandle(name, {create: true}))));
@@ -92,7 +100,14 @@ export function fileSystem(scope) {
     const files = {
       handles,
       // `made` is the names this open made: every fixed name at a first open, and none after.
-      info: {storage: root ? 'opfs' : 'memory', allowance: null, persisted: false, durable: false, made: 0},
+      info: {
+        storage: root ? 'opfs' : 'memory',
+        allowance: null,
+        persisted: false,
+        durable: false,
+        made: 0,
+        ...(soleCopy ? {soleCopy: true, volatileFallback: !root && allowVolatileFallback} : {}),
+      },
       async acquire(index, entry) {
         if (handles.has(index)) return;
         if (!root) {
@@ -141,7 +156,10 @@ export function fileSystem(scope) {
         const opening = [];
         const acquire = index => files.acquire(index, root && found.get(index));
         if (root) {
-          early = [namesOf(directory, earlyHandles, ready), storage.persisted?.(), storage.estimate?.()];
+          const persistCheck = typeof storage.persist === 'function'
+            ? storage.persisted?.().then(already => already ? true : storage.persist())
+            : storage.persisted?.();
+          early = [namesOf(directory, earlyHandles, ready), persistCheck, storage.estimate?.()];
           for (const read of early) read?.catch(() => {});
           const lease = await existing(() => directory.getFileHandle('0'));
           if (lease) await files.acquire(0, lease);

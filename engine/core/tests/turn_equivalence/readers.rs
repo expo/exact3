@@ -8,10 +8,9 @@
 //! Each engine has one test. It holds the reader over every plan the core admits whole,
 //! at every answer the reading takes: the reading's one execution runs both engines, and
 //! the test reads its own engine's answers there. It then refuses three readers with one
-//! defect each, on that engine run by itself, with no other engine in the run.
-//!
-//! What each test reads as a windowed list, and as a row's holder, it learns from the
-//! reader's own claims, which is a known limit (`limits`).
+//! defect each, on that engine run by itself, with no other engine in the run. Which node
+//! is a windowed list's row holder or gap comes from what the engine itself holds of who
+//! owns it, not from the reader's claims (`limits`).
 use super::*;
 
 /// The engines, as `Reading::readers` orders them.
@@ -20,7 +19,7 @@ const ENGINES: [&str; 2] = ["the core", "the current engine"];
 /// The recorded reading of each reader alone, the core's and then the current engine's:
 /// the answers read, the nodes placed once, and the row holders and the gaps of a
 /// windowed list, which have no place.
-const ALONE: [[usize; 4]; 2] = [[23597, 2487734, 210, 0]; 2];
+const ALONE: [[usize; 4]; 2] = [[24598, 2507003, 210, 0]; 2];
 
 /// One engine by itself at a plan, and no other: the plan opened, the offer narrowed and
 /// widened again, each revision applied by the engine's own host. What its reader's

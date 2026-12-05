@@ -6,6 +6,7 @@ mod wire;
 mod apart;
 mod descriptor;
 mod digest;
+mod evolution;
 #[doc(hidden)]
 pub mod ordered;
 pub mod origin;
@@ -20,6 +21,7 @@ pub use apart::{
 };
 pub use descriptor::*;
 pub use digest::digest_id;
+pub use evolution::*;
 pub use records::*;
 pub use schema::DescriptorError;
 pub use wire::{decode, decode_structure, encode, Record, Wire};

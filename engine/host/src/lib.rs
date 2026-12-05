@@ -1,14 +1,24 @@
 //! The host seam over the kernel (LLP 1172.023.000 R13, R14).
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
+extern crate alloc;
+#[cfg(exact_core_no_std)]
+use alloc::{string::String, vec::Vec};
+#[cfg(not(exact_core_no_std))]
 mod canonical;
+#[cfg(not(exact_core_no_std))]
 pub use canonical::CanonicalHost;
+#[cfg(not(exact_core_no_std))]
 mod web_entry;
 use exact_engine_api::*;
+#[cfg(not(exact_core_no_std))]
 use exact_kernel::{AxisOffer, Kernel, TextMeasureRequest, TextMeasurer, TextMetrics};
+#[cfg(not(exact_core_no_std))]
 use exact_scene::{
     live_target, AdmissionCheck, Facts, InputBindings, LiveCoverage, LiveInput, Observed, Phase,
     Producer, Revision, Tables, Target,
 };
+#[cfg(not(exact_core_no_std))]
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 pub fn valid(v: Viewport) -> bool {
@@ -16,7 +26,9 @@ pub fn valid(v: Viewport) -> bool {
         .into_iter()
         .all(|n| n.is_finite() && n > 0.)
 }
+#[cfg(not(exact_core_no_std))]
 pub struct Measure(pub Rc<dyn Platform>);
+#[cfg(not(exact_core_no_std))]
 impl TextMeasurer for Measure {
     fn measure(&mut self, r: &TextMeasureRequest<'_>) -> TextMetrics {
         let text: String = r.runs.iter().map(|r| r.text.as_ref()).collect();
@@ -36,18 +48,24 @@ impl TextMeasurer for Measure {
 }
 /// How a host makes its next revision. Each is linked only where it is named, so an app pays
 /// for the one its registry selects (LLP 1172.023.000 R11).
+#[cfg(not(exact_core_no_std))]
 pub type Publish = fn(&mut Host, &Kernel, &Facts) -> Result<Option<Revision>, String>;
 /// From the kernel's change receipts, at a cost that follows the change (R7).
+#[cfg(not(exact_core_no_std))]
 pub const RECEIPTS: Publish = |h, k, f| h.scene.publish_keeping(k, f, &h.composing);
 /// The settled kernel's walk, compared with what the consumer acknowledged (R6): the same
 /// revisions, at a cost that follows the screen.
+#[cfg(not(exact_core_no_std))]
 pub const WALK: Publish = |h, k, f| h.walk(k, f).and_then(|t| h.scene.walked(t));
 /// [`RECEIPTS`], with the list row roots the engine paired (LLP 1078): installing it turns
 /// pairing on, and a product without a list links none of the pairing.
+#[cfg(not(exact_core_no_std))]
 pub const ROW_PAIRS: Publish = |h, k, f| h.scene.publish_paired(k.ask_pairs(), f, &h.composing);
+#[cfg(not(exact_core_no_std))]
 type ScrollProjection =
     fn(&Admission, &exact_scene::Snapshot, Node, Option<u32>, &Kernel, &Facts) -> bool;
 
+#[cfg(not(exact_core_no_std))]
 #[derive(Debug)]
 pub struct Host {
     session: u64,
@@ -65,6 +83,7 @@ pub struct Host {
     #[cfg(all(exact_native, debug_assertions))]
     input_work: std::cell::Cell<[usize; 2]>,
 }
+#[cfg(not(exact_core_no_std))]
 #[derive(Debug, Default)]
 struct Admission {
     stamp: Option<(Arc<()>, u64, u64)>,
@@ -78,6 +97,7 @@ struct Admission {
     bindings: Option<Box<dyn LiveCoverage>>,
 }
 
+#[cfg(not(exact_core_no_std))]
 impl Admission {
     fn since(&self, kernel: &Kernel) -> Option<u64> {
         self.kernel_epoch(kernel).and(self.published_epoch)
@@ -164,6 +184,7 @@ impl Admission {
     }
 }
 
+#[cfg(not(exact_core_no_std))]
 impl Host {
     pub fn new(session: u64) -> Result<Self, String> {
         let mut host = Self::unrouted(session, RECEIPTS)?;
@@ -771,6 +792,7 @@ impl Host {
     }
 }
 
+#[cfg(not(exact_core_no_std))]
 fn scroll_event(node: Node, text: &str) -> Result<Option<Event>, Verdict> {
     let offset = text.parse::<f64>().map_err(|_| Verdict::Dropped)?;
     if !offset.is_finite() {
@@ -783,10 +805,12 @@ fn scroll_event(node: Node, text: &str) -> Result<Option<Event>, Verdict> {
     }))
 }
 
+#[cfg(not(exact_core_no_std))]
 pub use web_entry::web_entry_url;
 
 /// Whether the page shows the control `node`: a native page takes no input on a control its
 /// computed `visibility` hides, as a browser does not.
+#[cfg(not(exact_core_no_std))]
 fn visible(_kernel: &Kernel, _node: Node, _facts: &Facts) -> bool {
     #[cfg(debug_assertions)]
     if _facts.input_seed == Facts::ACCEPT_HIDDEN {
@@ -838,7 +862,9 @@ pub fn canonical_url(plan: &exact_plan::Plan, raw: Option<&str>) -> Result<Strin
 }
 
 /// A styled host receives the complete kernel request without flattening its runs.
+#[cfg(not(exact_core_no_std))]
 pub struct StyledMeasure(pub Rc<dyn StyledPlatform>);
+#[cfg(not(exact_core_no_std))]
 impl TextMeasurer for StyledMeasure {
     fn measure(&mut self, request: &TextMeasureRequest<'_>) -> TextMetrics {
         let m = self.0.measure(request);
@@ -852,6 +878,7 @@ impl TextMeasurer for StyledMeasure {
 }
 
 /// A visit's binding, and the navigation coverage read from the same entries.
+#[cfg(not(exact_core_no_std))]
 pub type GuardNavigation = (
     Option<(u32, u32)>,
     (
@@ -860,6 +887,7 @@ pub type GuardNavigation = (
     ),
 );
 
+#[cfg(not(exact_core_no_std))]
 impl Host {
     /// Follow an unchanged scene with a revision that orders a presentation effect.
     #[doc(hidden)]
@@ -971,6 +999,6 @@ pub fn observation_text(record: Observation, value: &[u8]) -> Result<&str, Verdi
     value
         .get(record.value_offset as usize..)
         .and_then(|v| v.get(..record.value_count as usize))
-        .and_then(|v| std::str::from_utf8(v).ok())
+        .and_then(|v| core::str::from_utf8(v).ok())
         .ok_or(Verdict::Dropped)
 }

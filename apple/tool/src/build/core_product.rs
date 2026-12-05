@@ -43,7 +43,13 @@ pub(super) struct Selected {
     links: Option<String>,
 }
 
-fn hello(options: Options, own: Own, observed: bool) -> Result<Product> {
+fn product_for(
+    options: Options,
+    app: &str,
+    source: &Path,
+    own: Own,
+    observed: bool,
+) -> Result<Product> {
     // The reference app links no engine: a build of it under this product's name would
     // be measured as a product it is not.
     if options.reference {
@@ -55,13 +61,17 @@ fn hello(options: Options, own: Own, observed: bool) -> Result<Product> {
             ),
         ));
     }
-    let source = root().join("apps/hello/app.contract");
     let action = if observed {
         BuildAction::LinkObserved(own)
     } else {
         BuildAction::LinkOwn(own)
     };
-    app_product_at(options, ("hello", &source), true, false, None, action, None)
+    app_product_at(options, (app, source), true, false, None, action, None)
+}
+
+fn hello(options: Options, own: Own, observed: bool) -> Result<Product> {
+    let source = root().join("apps/hello/app.contract");
+    product_for(options, "hello", &source, own, observed)
 }
 
 /// Build hello on the incremental core (LLP 1190 C8): a second, explicit build beside the
@@ -75,6 +85,24 @@ pub fn build_core(options: Options) -> Result<Product> {
 #[doc(hidden)]
 pub fn build_core_seed(options: Options) -> Result<Product> {
     hello(options, Own::Seed, false)
+}
+
+/// Build any app whose plan the incremental core admits whole, on the core.
+pub fn build_app_core(options: Options, app: &str) -> Result<Product> {
+    let source = root().join(format!("apps/{app}/app.contract"));
+    build_app_core_from(options, app, &source)
+}
+
+/// Build any app source whose plan the incremental core admits whole, on the core.
+pub fn build_app_core_from(options: Options, app: &str, source: &Path) -> Result<Product> {
+    product_for(options, app, source, Own::Core, false)
+}
+
+/// The paired build of any app on the current engine using the core product's own recipe.
+#[doc(hidden)]
+pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
+    let source = root().join(format!("apps/{app}/app.contract"));
+    product_for(options, app, &source, Own::Seed, false)
 }
 
 /// The pair linked again for a device with the host's launch mark compiled in, the core
@@ -152,6 +180,7 @@ impl Selected {
     pub(super) fn register(
         &mut self,
         plan: &exact_plan::Plan,
+        router: bool,
         header: &mut String,
         registry: &mut String,
     ) -> Result<()> {
@@ -165,9 +194,12 @@ impl Selected {
             )
         })?);
         header.clear();
-        *registry = format!(
-            "import UIKit\n{OPENS}\nextension SessionView {{ func presentEntries() throws {{}} }}\n"
-        );
+        let entries = if router {
+            ""
+        } else {
+            "extension SessionView { func presentEntries() throws {} }\n"
+        };
+        *registry = format!("import UIKit\n{OPENS}\n{entries}");
         Ok(())
     }
 
@@ -192,39 +224,64 @@ impl Selected {
 /// What a core product's host passes where another product passes its link registry.
 const OPENS: &str = "func appLinks(_ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { openAtCreation ? nil : UnsafeMutableRawPointer(bitPattern: 1) }";
 
-/// The core's product stands in for the base session archive of a release build: a plan
-/// or flavor that selects another archive is refused by what it selects.
-fn admit(development: bool, catalogue: &str, piece: &str) -> Result<()> {
-    let lacks = if development {
-        "development sites".to_owned()
-    } else if (catalogue, piece) != ("rust", "session") {
-        format!("the {piece} archive of the {catalogue} catalogue")
-    } else {
-        return Ok(());
-    };
-    Err(Failure::finding(
-        format!(
-            "a core product's session has no {lacks}; build this product on the current engine"
-        ),
-        &FIX,
-    ))
+/// Map a supported core product piece to its Cargo package and library target name.
+fn package_for(piece: &str) -> Option<(&'static str, &'static str)> {
+    match piece {
+        "session" => Some(("exact-apple-session", "exact_apple_session")),
+        "transport" => Some(("exact-apple-transport", "exact_apple_transport")),
+        "shown" => Some(("exact-apple-shown", "exact_apple_shown")),
+        "inputs" => Some(("exact-apple-inputs", "exact_apple_inputs")),
+        _ => None,
+    }
+}
+
+/// Core products support the session, transport, shown, and inputs archives of the
+/// base and typography catalogues, in both release and development builds.
+fn admit(_development: bool, catalogue: &str, piece: &str) -> Result<(&'static str, &'static str)> {
+    if !matches!(catalogue, "rust" | "rust-typography") {
+        return Err(Failure::finding(
+            format!(
+                "a core product's session has no {piece} archive of the {catalogue} catalogue; build this product on the current engine"
+            ),
+            &FIX,
+        ));
+    }
+    package_for(piece).ok_or_else(|| {
+        Failure::finding(
+            format!(
+                "a core product's session has no {piece} archive of the {catalogue} catalogue; build this product on the current engine"
+            ),
+            &FIX,
+        )
+    })
 }
 
 /// The directory, under a product's own, that its session archive is built in, and the
 /// cfg that selects the core in it. No catalogue recipe has either.
 const DIRECTORY: &str = "rust-core";
 const SELECTS: &str = "exact_core_product";
+const NO_STD: &str = "exact_core_no_std";
 
 /// Cargo's arguments for one product's session archive: the catalogue's recipe for the
-/// session, into `directory`; with the generated `links`, the core selected for them.
-fn recipe(directory: &str, target: &str, links: Option<&str>) -> Vec<String> {
+/// piece, into `directory`; with the generated `links`, the core selected for them.
+/// Minimal release `hello` (`!development && catalogue == "rust" && piece == "session"`)
+/// compiles with `exact_core_no_std` to keep zero std/symbolizer/parser bytes.
+fn recipe(
+    directory: &str,
+    target: &str,
+    development: bool,
+    catalogue: &str,
+    piece: &str,
+    links: Option<&str>,
+) -> Vec<String> {
+    let (package, _) = package_for(piece).expect("admitted core product piece");
     let mut args = strings(&[
         "rustc",
         "--locked",
         "--offline",
         "--message-format=json-render-diagnostics",
         "-p",
-        "exact-apple-session",
+        package,
         "--release",
         "--lib",
         "--target",
@@ -236,11 +293,34 @@ fn recipe(directory: &str, target: &str, links: Option<&str>) -> Vec<String> {
         "--config",
         "apple/tool/release.toml",
     ]);
+    let mut flags: Vec<&str> = Vec::new();
+    if links.is_some() {
+        flags.extend([
+            "--remap-path-prefix=.=exact3",
+            "--remap-path-prefix=/rustc/=/rustc/",
+        ]);
+    }
+    if catalogue == "rust-typography" {
+        flags.extend(["--cfg", "exact_typography"]);
+    }
     if let Some(links) = links {
+        flags.extend(["--cfg", SELECTS]);
+        if !development && catalogue == "rust" && piece == "session" {
+            flags.extend(["--cfg", NO_STD]);
+        }
         args.push("--config".into());
-        args.push(format!("build.rustflags=['--cfg','{SELECTS}']"));
+        args.push("profile.release.panic=\"abort\"".into());
         args.push("--config".into());
         args.push(format!("env.EXACT_CORE_LINKS={links:?}"));
+    }
+    if !flags.is_empty() {
+        let joined = flags
+            .iter()
+            .map(|flag| format!("'{flag}'"))
+            .collect::<Vec<_>>()
+            .join(",");
+        args.push("--config".into());
+        args.push(format!("build.rustflags=[{joined}]"));
     }
     args
 }
@@ -254,7 +334,7 @@ fn archive(
     (catalogue, piece): (&str, &str),
     links: &Option<String>,
 ) -> Result<PathBuf> {
-    admit(options.development, catalogue, piece)?;
+    let (_, library) = admit(options.development, catalogue, piece)?;
     let text = |path: PathBuf| {
         path.into_os_string()
             .into_string()
@@ -271,10 +351,13 @@ fn archive(
     let args = recipe(
         &text(out.join(DIRECTORY))?,
         catalogue::target(options.simulator),
+        options.development,
+        catalogue,
+        piece,
         generated.as_deref(),
     );
-    artifact_archive(&run("cargo", &args)?, "exact_apple_session")
-        .ok_or_else(|| Failure::Internal("Cargo reported no session archive".into()))
+    artifact_archive(&run("cargo", &args)?, library)
+        .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
 }
 
 /// The chosen static library, where Cargo's own messages say it wrote it.
@@ -300,16 +383,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_core_product_is_a_release_build_on_the_base_session_archive() {
-        assert!(admit(false, "rust", "session").is_ok());
+    fn core_products_admit_session_transport_shown_and_inputs_and_refuse_companions() {
+        for development in [false, true] {
+            for catalogue in ["rust", "rust-typography"] {
+                for piece in ["session", "transport", "shown", "inputs"] {
+                    assert!(
+                        admit(development, catalogue, piece).is_ok(),
+                        "development={development} catalogue={catalogue} piece={piece}"
+                    );
+                }
+            }
+        }
         for (development, catalogue, piece, lacks) in [
-            (true, "rust", "session", "development sites"),
-            (false, "rust-typography", "session", "rust-typography"),
-            (false, "rust", "transport", "transport archive"),
+            (false, "rust-native", "session", "rust-native"),
+            (false, "rust-vectors", "vectors", "rust-vectors"),
+            (false, "rust", "images", "images archive"),
+            (false, "rust", "images_shown", "images_shown archive"),
         ] {
             let refusal = admit(development, catalogue, piece).unwrap_err();
             assert!(format!("{refusal:?}").contains(lacks), "{refusal:?}");
         }
+        let hello = recipe(
+            "out",
+            "aarch64-apple-ios",
+            false,
+            "rust",
+            "session",
+            Some("links.rs"),
+        );
+        assert!(hello.iter().any(|a| a.contains(NO_STD)), "{hello:?}");
+        let notes = recipe(
+            "out",
+            "aarch64-apple-ios",
+            false,
+            "rust",
+            "shown",
+            Some("links.rs"),
+        );
+        assert!(notes.iter().any(|a| a.contains(SELECTS)), "{notes:?}");
+        assert!(!notes.iter().any(|a| a.contains(NO_STD)), "{notes:?}");
+        assert!(notes.iter().any(|a| a == "exact-apple-shown"), "{notes:?}");
     }
 
     /// The reference app links no engine, so neither build of the pair exists for it.
@@ -371,7 +484,7 @@ mod tests {
                 links: None,
             };
             selected
-                .register(&plan, &mut header, &mut registry)
+                .register(&plan, false, &mut header, &mut registry)
                 .unwrap();
             let core = own == Some(Own::Core);
             assert_eq!(selected.links.is_some(), core, "{}", selected.suffix());
@@ -391,11 +504,25 @@ mod tests {
         let names = |recipe: &[String]| {
             recipe
                 .iter()
-                .any(|arg| arg.contains(SELECTS) || arg.contains(DIRECTORY))
+                .any(|arg| arg.contains(SELECTS) || arg.contains(NO_STD) || arg.contains(DIRECTORY))
         };
         let own = "target/skelios/device-hello-core-release/rust-core";
-        assert!(names(&recipe(own, "aarch64-apple-ios", Some("links.rs"))));
-        assert!(names(&recipe(own, "aarch64-apple-ios", None)));
+        assert!(names(&recipe(
+            own,
+            "aarch64-apple-ios",
+            false,
+            "rust",
+            "session",
+            Some("links.rs")
+        )));
+        assert!(names(&recipe(
+            own,
+            "aarch64-apple-ios",
+            false,
+            "rust",
+            "session",
+            None
+        )));
         for simulator in [true, false] {
             let catalogue = archive_recipes(simulator);
             assert_eq!(catalogue.len(), 50);

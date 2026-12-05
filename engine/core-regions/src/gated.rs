@@ -7,13 +7,16 @@
 //! reaches the forest through its fields and its public entries alone, so a product without
 //! the link holds none of it and the forest's own traversal is compiled as without it.
 use super::{within, Enclosing, Forest, Fresh, Hook, Keyed, Rendered, Sole, SoleSite};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use alloc::collections::BTreeMap;
+use core::marker::PhantomData;
 use exact_core::keyed::instances::{Context, Instances, LocalWrites};
 use exact_core::keyed::schedule::{Group, Site};
 use exact_core::keyed::tree::Node;
 use exact_core_eval::{run, ReadSite, ResourcePart, Scope, Step, Trap};
 use exact_plan::{NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
-use std::collections::BTreeMap;
-use std::marker::PhantomData;
 
 /// How a node stands at a gate.
 #[derive(Clone, Copy, PartialEq)]
@@ -98,7 +101,7 @@ pub fn occurrence<G: Gate>(
     gate: &mut G,
     hook: &mut Hook<'_>,
 ) -> Result<Rendered, Trap> {
-    let earlier = scope.reads().map(std::mem::take);
+    let earlier = scope.reads().map(core::mem::take);
     let mut walk = Walk {
         forest,
         p,
@@ -121,7 +124,7 @@ pub fn occurrence<G: Gate>(
     let result = walk.arm(at, frame, scope, context, live, &mut rows);
     let reads = match (scope.reads(), earlier) {
         (Some(now), Some(mut earlier)) => {
-            let mine = std::mem::take(now);
+            let mine = core::mem::take(now);
             earlier.extend(mine.iter().copied());
             *now = earlier;
             mine
@@ -186,7 +189,7 @@ impl<G: Gate> Walk<'_, '_, G> {
             let (p, previous, writes) = (self.p, self.previous, self.writes);
             let initializers = &self.forest.initializers[next];
             let (value, index) = (frame.value.clone(), frame.index);
-            within(std::slice::from_ref(&frame), scope, &mut |frame| {
+            within(core::slice::from_ref(&frame), scope, &mut |frame| {
                 let entered = live.enter_in(
                     previous,
                     writes,
@@ -228,7 +231,7 @@ impl<G: Gate> Walk<'_, '_, G> {
             self.frames.push(frame.clone());
         }
         let mut result = Ok(());
-        let entered = within(std::slice::from_ref(&frame), scope, &mut |scope| {
+        let entered = within(core::slice::from_ref(&frame), scope, &mut |scope| {
             let at = (Group::Arm(arm.0), prefix.as_str());
             result = self.append(at, scope, &inner, live, rows);
             Ok(())
@@ -398,7 +401,7 @@ impl<G> Scope for Init<'_, G> {
     fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
         self.frame.mutation_failure(index, pc)
     }
-    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
+    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
         self.frame.executable(id)
     }
     fn cut(&self, region: Option<u32>) -> Option<u16> {
@@ -419,7 +422,7 @@ impl<G> Scope for Init<'_, G> {
     fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         self.frame.item(depth, pc)
     }
-    fn reads(&mut self) -> Option<&mut std::collections::BTreeSet<usize>> {
+    fn reads(&mut self) -> Option<&mut alloc::collections::BTreeSet<usize>> {
         self.frame.reads()
     }
     fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {

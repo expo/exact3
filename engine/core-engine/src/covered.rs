@@ -1,20 +1,149 @@
 //! Whether a covered navigation entry holds a scroller.
 //!
 //! In each outlet the top entry of the selected tab's stack takes input, and the content of
-//! every other entry is covered. The engine keeps no coverage between scrolls. With a
-//! revision pending a scroll is judged by the live scene, projected for that scroll, so a
-//! navigation, a row or a bar mode not yet presented covers its list or uncovers it. With
-//! none pending the presented scene answers, and what is read beside it is the entry that
-//! holds the scroller and those over it in its stack, to the first in its outlet.
+//! every other entry is covered. A scroll is judged by the live state: a navigation not yet
+//! presented covers its list, or uncovers it. What coverage is read from is the router's
+//! entries and the rows that carry a navigation key or a back action. Where neither has
+//! moved since the last revision the published scene answers. Where one has, the live
+//! scene is projected once, and what it covers is kept until one of them moves again or a
+//! revision is taken, which the next change is measured from: an edit of anything else,
+//! and the scroll of a list, leave it standing.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use alloc::collections::BTreeSet;
+use exact_core::scene_delta::{StringProperty, TextNode};
+use exact_core::SlotId;
+
+/// What the pending delta changes of the rows that coverage is read from: nothing, or the
+/// epoch alone, where the delta does not tell and every later one may move coverage, or
+/// each row made, removed or changed from what the last revision published that has a
+/// navigation key below an outlet or a back action, as three numbers each.
+type Moved = Vec<u64>;
+
+const KEYED: u64 = 1;
+const BACK: u64 = 2;
+const REMOVED: u64 = 4;
+
+fn number(id: SlotId) -> u64 {
+    u64::from(id.generation) << 32 | u64::from(id.slot)
+}
+
+/// The selected tab's orders, what a live scene covers and the change it was projected
+/// under, where a scroll has asked: the two orders, how long the change is, the change and
+/// the covered nodes in order. It is one list of numbers, so that a product without a
+/// router drops one empty list for it.
+#[derive(Default)]
+pub(super) struct Covered(core::cell::Cell<Vec<u64>>);
+
+impl Covered {
+    /// The router has moved.
+    pub fn clear(&self) {
+        self.0.take();
+    }
+
+    /// A revision has been taken: the next change is measured from it.
+    pub fn forget(&self) {
+        let mut held = self.0.take();
+        held.truncate(2);
+        self.0.set(held);
+    }
+
+    /// The selected tab's orders, read once of a router.
+    #[cfg(not(exact_native))]
+    fn seat(&self, read: impl FnOnce() -> core::ops::Range<u32>) -> core::ops::Range<u32> {
+        let mut held = self.0.take();
+        if held.is_empty() {
+            let seat = read();
+            held.extend([seat.start, seat.end].map(u64::from));
+        }
+        let seat = held[0] as u32..held[1] as u32;
+        self.0.set(held);
+        seat
+    }
+
+    fn hold(&self, moved: &[u64], nodes: &BTreeSet<SlotId>) {
+        let mut held = self.0.take();
+        held.resize(2, 0);
+        held.push(moved.len() as u64);
+        held.extend(moved);
+        let mut nodes: Vec<_> = nodes.iter().copied().map(number).collect();
+        nodes.sort_unstable();
+        held.extend(nodes);
+        self.0.set(held);
+    }
+
+    #[cfg(test)]
+    pub fn is_held(&self) -> bool {
+        let held = self.0.take();
+        let is_held = held.len() > 2;
+        self.0.set(held);
+        is_held
+    }
+
+    /// What `read` finds in the covered nodes held under `moved`, or nothing.
+    fn read<T>(&self, moved: &[u64], read: impl FnOnce(&[u64]) -> T) -> Option<T> {
+        let held = self.0.take();
+        let found = held.get(2..).and_then(|of| {
+            let (&width, rest) = of.split_first()?;
+            let (change, nodes) = rest.split_at(width as usize);
+            (change == moved).then(|| read(nodes))
+        });
+        self.0.set(held);
+        found
+    }
+}
+
+/// The nodes of the entries that are covered: each not on the selected stack, where a
+/// declared tab is selected, and each that is not its outlet's top among those that are. An
+/// entry not mounted keeps the outlet of the entry under it.
+#[cfg(not(exact_native))]
+fn covered<'a>(
+    entries: impl Iterator<Item = &'a (exact_scene::Entry, String)>,
+    selected: Option<&core::ops::Range<u32>>,
+) -> Vec<u32> {
+    let mut entries: Vec<_> = entries.map(|(entry, _)| entry).collect();
+    entries.sort_by_key(|entry| entry.order);
+    let on = |entry: &&&exact_scene::Entry| selected.is_none_or(|s| s.contains(&entry.order));
+    let (mut top, mut outlet) = (alloc::collections::BTreeMap::new(), 0);
+    for entry in entries.iter().filter(on) {
+        if entry.node != 0 {
+            outlet = entry.outlet;
+        }
+        top.insert(outlet, entry.order);
+    }
+    let takes = |entry: &&&exact_scene::Entry| top.get(&entry.outlet) == Some(&entry.order);
+    let shown = entries.iter().filter(|entry| entry.node != 0);
+    let covered = shown.filter(|entry| !(on(entry) && takes(entry)));
+    covered.map(|entry| entry.node).collect()
+}
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
 {
-    /// Whether a covered entry holds a scroller, given its host node.
-    pub(super) fn covers(&self, node: u32) -> bool {
+    /// Whether a covered entry holds a scroller, given its slot and its host node.
+    pub(super) fn covers(&self, id: SlotId, node: u32) -> bool {
+        let covered = self.judged(id, node);
+        // Where a test asks, every answer is compared with a projection made for it.
+        #[cfg(test)]
+        if self.navigates() && self.coverage.borrow().is_some() {
+            let nodes = self.live_coverage().expect("a live scene");
+            let session = self.session.as_ref().expect("a mounted scroller");
+            let live = session.reader().ancestor(id, |at| nodes.contains(&at));
+            let mut coverage = self.coverage.borrow_mut();
+            let (checked, found) = coverage.as_mut().unwrap();
+            *checked += 1;
+            if live.is_some() != covered {
+                found.push(format!("node {node}: covered {covered}, live {live:?}"));
+            }
+        }
+        covered
+    }
+
+    fn judged(&self, id: SlotId, node: u32) -> bool {
         if !self.navigates() {
             return self.scene.snapshot().inert(node);
         }
@@ -22,16 +151,37 @@ where
         if self.seed == Seed::PresentedScroll {
             return self.scene.snapshot().inert(node);
         }
-        if self.publication.dirty() {
-            // Where no live scene can be made, none takes the scroll.
-            return self.live_covers(node).unwrap_or(true);
+        let moved = match self.publication.dirty() {
+            true => self.moved(),
+            false => Moved::default(),
+        };
+        #[cfg(test)]
+        let moved = match self.seed {
+            Seed::BlindCoverage => Moved::default(),
+            _ => moved,
+        };
+        if !self.publication.routed() && moved.is_empty() {
+            return self.published_covers(id, node);
         }
-        let scene = self.scene.snapshot();
-        #[cfg(not(exact_native))]
-        if let Some(last) = &self.last {
-            return self.covered_in(&scene, last, node);
+        #[cfg(test)]
+        if self.seed == Seed::RepeatedCoverage {
+            self.covered.forget();
         }
-        scene.inert(node)
+        let session = self.session.as_ref().expect("a mounted scroller");
+        let covers = |nodes: &[u64]| {
+            let covered = |at| nodes.binary_search(&number(at)).is_ok();
+            session.reader().ancestor(id, covered).is_some()
+        };
+        if let Some(covered) = self.covered.read(&moved, covers) {
+            return covered;
+        }
+        // No live scene can be made, so none takes the scroll.
+        let Some(nodes) = self.live_coverage() else {
+            return true;
+        };
+        self.covered.hold(&moved, &nodes);
+        let covered = |at| nodes.contains(&at);
+        session.reader().ancestor(id, covered).is_some()
     }
 
     /// Whether a change may cover an entry or uncover it: the plan has a router, or in a
@@ -45,27 +195,46 @@ where
         ROUTES && self.plan.router.is_some()
     }
 
-    /// The same by the live scene, projected for the one answer. The native scene's own
-    /// rule is of the selected stack.
-    fn live_covers(&self, node: u32) -> Option<bool> {
-        let core = self.session.as_ref()?.style_reader();
-        let mut numbers = self.numbers.clone();
-        let projection = self
-            .sites
-            .project::<EDITS>(&core, &self.entries, &mut numbers);
-        let projection = projection.ok()?;
-        let mut live = Scene::new(self.scene.session(), self.generation).ok()?;
-        #[cfg(exact_native)]
-        {
-            live.walked(projection.tables).ok()?;
-            Some(live.snapshot().inert(node))
+    /// The orders of the selected tab's visits, or none where the tab is not declared.
+    #[cfg(not(exact_native))]
+    fn seated(&self) -> Option<core::ops::Range<u32>> {
+        #[cfg(test)]
+        if self.seed == Seed::FlatTabs {
+            return None;
         }
+        let session = self.session.as_ref()?;
+        let seat = self.covered.seat(|| routing::seat(session));
+        (!seat.is_empty()).then_some(seat)
+    }
+
+    /// The same, by the published scene: its own rule, but that the stack of a declared tab
+    /// is the one selected. A node newly mounted while a revision is held is not yet in the
+    /// published scene, so its nearest published ancestor stands for it.
+    fn published_covers(&self, id: SlotId, node: u32) -> bool {
+        let scene = self.scene.snapshot();
+        let target = if scene.parent(node).is_some() {
+            node
+        } else if let Some(session) = self.session.as_ref() {
+            let reader = session.reader();
+            let mut found = node;
+            reader.ancestor(id, |at| {
+                if let Some(n) = self.numbers.held(at) {
+                    if scene.parent(n).is_some() {
+                        found = n;
+                        return true;
+                    }
+                }
+                false
+            });
+            found
+        } else {
+            node
+        };
         #[cfg(not(exact_native))]
-        {
-            live.make(None, &projection.tables).ok()?;
-            let covered = self.covered_in(&live.snapshot(), &projection, node);
-            Some(covered)
+        if let Some(last) = &self.last {
+            return self.covered_in(&scene, last, target);
         }
+        scene.inert(target)
     }
 
     /// Whether a covered entry holds a node of `scene`, whose projection is `last`. Where a
@@ -120,6 +289,99 @@ where
                 outlet == held.outlet
             })
         };
-        std::iter::successors(Some(node), |node| scene.parent(*node)).any(covered)
+        core::iter::successors(Some(node), |node| scene.parent(*node)).any(covered)
+    }
+
+    /// The change the pending delta makes to the rows coverage is read from.
+    fn moved(&self) -> Moved {
+        let session = self.session.as_ref().expect("a booted session");
+        let core = session.style_reader();
+        let reader = core.reader();
+        let whole = || vec![reader.epoch()];
+        #[cfg(exact_native)]
+        if self.sites.dialogs || self.sites.navigation {
+            return whole();
+        }
+        // A refused revision is published whole: its rows have left the delta.
+        let change = match self.publication.recovering() {
+            true => None,
+            false => core.pending_change(),
+        };
+        let (Some(change), Some(last)) = (change, &self.last) else {
+            return whole();
+        };
+        let back = |row: &TextNode| row.properties.string(StringProperty::NavigationBack);
+        let outlet = |row: &TextNode| {
+            let parent = row.layout.and_then(|l| l.parent);
+            let outlet = |id| reader.get(id).is_some_and(|row| back(&row).is_some());
+            parent.is_some_and(|p| reader.ancestor(p, outlet).is_some())
+        };
+        // What a row says: its key, where it has an outlet, and whether it is one itself.
+        let says = |row: &TextNode| {
+            let key = row.properties.owned(StringProperty::NavigationKey);
+            let key = key.ok().flatten().and_then(|key| key.parse::<u64>().ok());
+            (key.filter(|_| outlet(row)), back(row).is_some())
+        };
+        let said = |number: u32| {
+            let key = last.keyed.nodes.get(&number).map(|(key, _)| *key);
+            (key, last.keyed.backs.contains(&number))
+        };
+        let held = |id: SlotId| self.numbers.held(id).map_or((None, false), said);
+        let (mut moved, mut made) = (Vec::new(), Vec::new());
+        let created = change.created.iter().filter_map(|id| reader.get(*id));
+        for (row, published) in (created.map(|row| (row, (None, false))))
+            .chain((change.updated.iter()).map(|row| (row.clone(), held(row.id))))
+        {
+            let now = says(&row);
+            if now != published {
+                let keyed = now.0.map_or(0, |_| KEYED);
+                let back = if now.1 { BACK } else { 0 };
+                moved.extend([number(row.id), keyed | back, now.0.unwrap_or(0)]);
+                made.extend(now.0);
+            }
+        }
+        for id in change.removed {
+            if held(id) != (None, false) {
+                moved.extend([number(id), REMOVED, 0]);
+            }
+        }
+        // Of two nodes with one key the first in order is the entry's, and an order that
+        // changes may exchange them.
+        let mut keys: BTreeSet<u64> = last.keyed.by_key.keys().copied().collect();
+        let repeated = last.keyed.by_key.values().any(|nodes| nodes.len() > 1)
+            || made.into_iter().any(|key| !keys.insert(key));
+        if repeated && !change.parents.is_empty() {
+            return whole();
+        }
+        moved
+    }
+
+    /// What the live scene covers, read from a projection of every node.
+    fn live_coverage(&self) -> Option<BTreeSet<SlotId>> {
+        let session = self.session.as_ref()?;
+        let core = &session.style_reader();
+        let mut numbers = self.numbers.clone();
+        let projection = (self.sites).project::<EDITS>(core, &self.entries, &mut numbers);
+        let tables = projection.ok()?.tables;
+        core.table_work()
+            .count(|c| c.pending_projected += tables.items.len() as u64);
+        #[cfg(not(exact_native))]
+        let nodes = covered(tables.sides.entries.values(), self.seated().as_ref());
+        #[cfg(exact_native)]
+        let nodes = {
+            let mut producer = Producer::new(self.scene.session(), self.generation).ok()?;
+            producer.walked(tables).ok()?;
+            let scene = producer.snapshot();
+            let entries = scene.entries().into_iter().map(|(entry, _)| entry.node);
+            let whole = <exact_scene::Covered as exact_scene::Side>::of(&scene.tables().sides)
+                .values()
+                .map(|(row, _)| row.node)
+                .collect::<Vec<_>>();
+            let nodes = entries.chain(whole).filter(|node| *node != 0);
+            nodes.filter(|node| scene.inert(*node)).collect::<Vec<_>>()
+        };
+        let reader = core.reader();
+        let resolve = |node: u32| numbers.resolve(&reader, node);
+        Some(nodes.into_iter().filter_map(resolve).collect())
     }
 }

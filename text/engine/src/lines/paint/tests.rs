@@ -1,5 +1,8 @@
 //! The paint walk's charges, read against the work each line does.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 #[test]
 fn justified_text_snaps_at_most_two_ranges_per_candidate() {

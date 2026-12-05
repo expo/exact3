@@ -2,8 +2,8 @@
 # expect: Twice([
 --- a/engine/core-engine/tests/comparison/scene.rs
 +++ b/engine/core-engine/tests/comparison/scene.rs
-@@ -464,7 +464,8 @@ impl Identities {
-                 )),
+@@ -538,7 +538,8 @@ impl Identities {
+                 }
              }
          }
 -        for (place, nodes) in named.iter().filter(|(_, nodes)| nodes.len() > 1) {

@@ -2,6 +2,9 @@
 //! places at which the list differs from the one kept, and the occurrences kept there are the
 //! only ones read (LLP 1190 C9.2).
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::{Item, Own};
 use exact_core_eval::{instruction, run, ResourcePart};
 use exact_plan::{bytes::Reader, Items, Stdlib};
@@ -24,6 +27,18 @@ pub fn resource(body: &[u8]) -> Option<u32> {
 /// the links that load any plan.
 #[inline]
 pub fn own(body: &[u8]) -> bool {
+    own_with(body, true)
+}
+
+/// Whether a key's body reads nothing but its item (not even its index), so shifting an
+/// identical item to another position keeps its key and identity unchanged.
+#[inline]
+pub(crate) fn own_item_only(body: &[u8]) -> bool {
+    own_with(body, false)
+}
+
+#[inline]
+fn own_with(body: &[u8], allow_index: bool) -> bool {
     use Opcode::{
         Add, BindLocal, Bool, Call, Concat, Div, DropLocal, Eq, Field, Ge, Gt, Le, List, LoadIndex,
         LoadItem, LoadLocal, Lt, Mul, Ne, Neg, Not, Number, Pop, Record, Rem, Return, Str, Sub,
@@ -32,7 +47,8 @@ pub fn own(body: &[u8]) -> bool {
     let mut r = Reader::new(body);
     while !r.is_empty() {
         match instruction(&mut r) {
-            Ok((LoadItem | LoadIndex, [0, ..])) => {}
+            Ok((LoadItem, [0, ..])) => {}
+            Ok((LoadIndex, [0, ..])) if allow_index => {}
             Ok((Call, [call, ..])) if Stdlib::from_wire(call as u8).is_some_and(pure) => {}
             Ok((
                 Number
@@ -157,48 +173,124 @@ impl Forest {
         let Ok(Value::Record(landing)) = scope.mutation(p.mutations.len(), false, 0) else {
             return None;
         };
-        let [Value::List(reply), Value::List(places), ..] = &landing[..] else {
-            return None;
-        };
         let resource = from(p, region)?;
         let Ok(Value::List(items)) = scope.resource(resource, ResourcePart::Value, 0) else {
             return None;
         };
-        if !Items::ptr_eq(&items, reply) || places.is_empty() {
-            return None;
-        }
         let key = self.regions[region as usize].key.as_ref()?;
-        let mut keyed = Vec::new();
-        for place in places.iter() {
-            let index = place.as_number()? as usize;
-            let item = items.get(index)?;
-            if kept.stands(index, item).is_some() {
-                continue;
+        match &landing[..] {
+            [Value::List(reply), Value::List(places), _, _, Value::List(raw_runs)] => {
+                let row = &p.regions[region as usize];
+                let old_len = kept.unique_len()?;
+                if !Items::ptr_eq(&items, reply) || !own_item_only(p.code(row.key)) {
+                    return None;
+                }
+                if raw_runs.len() % 3 != 0 {
+                    return None;
+                }
+                let mut runs = Vec::with_capacity(raw_runs.len() / 3);
+                let mut covered = 0usize;
+                for chunk in raw_runs.chunks_exact(3) {
+                    let o = chunk[0].as_number()? as usize;
+                    let n = chunk[1].as_number()? as usize;
+                    let l = chunk[2].as_number()? as usize;
+                    if l == 0 || o + l > old_len || n + l > items.len() {
+                        return None;
+                    }
+                    covered += l;
+                    runs.push((o, n, l));
+                }
+                if covered + places.len() != items.len() {
+                    return None;
+                }
+                let mut keyed = Vec::with_capacity(places.len());
+                for place in places.iter() {
+                    let index = place.as_number()? as usize;
+                    let item = items.get(index)?;
+                    let mut frame = Own {
+                        frame: Item {
+                            region: Some(region),
+                            value: Some(item),
+                            index: Some(index),
+                            outer: scope,
+                            context: Default::default(),
+                            initializing: Default::default(),
+                        },
+                        beyond: Default::default(),
+                    };
+                    let raw = run(key, p, &mut frame).ok()?;
+                    debug_assert!(!frame.beyond.get(), "a key read beyond its item");
+                    let identity = crate::typed(key, raw.clone()).ok()?;
+                    let collides_survivor = kept.identity_index(&identity).is_some_and(|old_idx| {
+                        runs.iter()
+                            .any(|&(o, _, l)| old_idx >= o && old_idx < o + l)
+                    });
+                    if collides_survivor
+                        || keyed
+                            .iter()
+                            .any(|(_, k): &(usize, Keyed)| k.identity == identity)
+                    {
+                        return None;
+                    }
+                    keyed.push((
+                        index,
+                        Keyed {
+                            identity,
+                            bytes: raw.text_len().saturating_add(24),
+                            key: raw,
+                            item: item.clone(),
+                            own: true,
+                        },
+                    ));
+                }
+                Some(Occurrences {
+                    len: items.len(),
+                    keyed,
+                    runs: Some(runs),
+                })
             }
-            let mut frame = Own {
-                frame: Item {
-                    region: Some(region),
-                    value: Some(item),
-                    index: Some(index),
-                    outer: scope,
-                    context: Default::default(),
-                    initializing: Default::default(),
-                },
-                beyond: Default::default(),
-            };
-            let key = run(key, p, &mut frame).ok()?;
-            debug_assert!(!frame.beyond.get(), "a key read beyond its item");
-            let occurrence = Keyed {
-                identity: kept.identity(index, &key)?,
-                bytes: key.text_len().saturating_add(24),
-                key,
-                item: item.clone(),
-                own: true,
-            };
-            keyed.push((index, occurrence));
+            [Value::List(reply), Value::List(places), ..] => {
+                if !Items::ptr_eq(&items, reply) || places.is_empty() {
+                    return None;
+                }
+                let mut keyed = Vec::new();
+                for place in places.iter() {
+                    let index = place.as_number()? as usize;
+                    let item = items.get(index)?;
+                    if kept.stands(index, item).is_some() {
+                        continue;
+                    }
+                    let mut frame = Own {
+                        frame: Item {
+                            region: Some(region),
+                            value: Some(item),
+                            index: Some(index),
+                            outer: scope,
+                            context: Default::default(),
+                            initializing: Default::default(),
+                        },
+                        beyond: Default::default(),
+                    };
+                    let key = run(key, p, &mut frame).ok()?;
+                    debug_assert!(!frame.beyond.get(), "a key read beyond its item");
+                    let occurrence = Keyed {
+                        identity: kept.identity(index, &key)?,
+                        bytes: key.text_len().saturating_add(24),
+                        key,
+                        item: item.clone(),
+                        own: true,
+                    };
+                    keyed.push((index, occurrence));
+                }
+                let len = items.len();
+                Some(Occurrences {
+                    len,
+                    keyed,
+                    runs: None,
+                })
+            }
+            _ => None,
         }
-        let len = items.len();
-        Some(Occurrences { len, keyed })
     }
 }
 

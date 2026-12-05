@@ -1,11 +1,14 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_scene::{Entry, Presentation, Rows};
 
 #[derive(Default)]
 pub(super) struct Entries {
     pub rows: Rows<Entry>,
     #[cfg(exact_native)]
-    pub pushed: std::collections::BTreeSet<u64>,
+    pub pushed: alloc::collections::BTreeSet<u64>,
 }
 /// The location table's spelling of a router's top visit, which an action may have written
 /// in another spelling: `None` when the table refuses it. A router write is admitted by
@@ -58,6 +61,31 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u16
     Some((url, entries))
 }
 
+/// The orders of the selected tab's visits, where the tab is a declared one: such a stack
+/// holds a visit, and an empty range is none.
+#[cfg(not(exact_native))]
+pub(super) fn seat<const DATA: bool, const SELECT: u16>(
+    session: &Session<DATA, SELECT>,
+) -> core::ops::Range<u32> {
+    let Some((routes, value)) = session.route() else {
+        return 0..0;
+    };
+    let router = routes.router(value).expect("validated router");
+    let declared = &routes.table.routes;
+    if !declared.iter().any(|r| r.tab && r.name == router.tab) {
+        return 0..0;
+    }
+    let mut before = 0;
+    for tab in &router.tabs {
+        let visits = tab.stack.len() as u32;
+        if tab.name == router.tab {
+            return before..before + visits;
+        }
+        before += visits;
+    }
+    0..0
+}
+
 /// Project a committed router into `url` and `entries`. A router write is admitted only
 /// when the table spells its top, so a committed router has a spelling; one without keeps
 /// the URL and entries last projected, so a host is told only a spelling the table gave.
@@ -66,7 +94,11 @@ pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u16>
     session: &Session<DATA, SELECT>,
     url: &mut String,
     entries: &mut Entries,
+    covered: &covered::Covered,
 ) {
+    if ROUTES {
+        covered.clear();
+    }
     if let Some(projected) = projection::<DATA, ROUTES, SELECT>(plan, session) {
         (*url, *entries) = projected;
     }
@@ -156,6 +188,7 @@ where
                 session,
                 &mut self.url,
                 &mut self.entries,
+                &self.covered,
             );
             self.publication.changed(true);
         }

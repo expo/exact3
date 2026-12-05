@@ -826,112 +826,18 @@ fn tab_work(contained: bool, made: &[usize], counted: &[usize]) -> Vec<[u64; 5]>
         .to_vec()
 }
 
-/// The awaited row a native catalogue's reading stands under: there a turn of a plan with
-/// a navigation root publishes from the whole projection, so its projected sites grow with
-/// every row.
-const NATIVE_ROUTE: &str = "cost.native-route-projection";
-
-/// Whether `table` holds that row for a catalogue, which it does only for a native one.
-fn stands(table: &str, native: bool) -> bool {
-    let named = |line: &str| line.split('\t').next() == Some(NATIVE_ROUTE);
-    native && table.lines().any(named)
-}
-
-/// Whether the awaited table still holds that row for this catalogue. While it does, a
-/// native catalogue is held to the numbers recorded here; once it is deleted, to the flat
-/// result every other catalogue owes. A release build counts no work, so every reading is
-/// zero there and flat in any catalogue.
-fn awaited_route() -> bool {
-    let table = include_str!("../../../core-plan/tests/awaited.tsv");
-    stands(table, cfg!(exact_native) && cfg!(debug_assertions))
-}
-
-/// What a turn's five counters at 1, 16 and 128 texts must be. Where the row does not
-/// apply (`awaited` false) they are one tuple at every size. Where it does they are
-/// `recorded` exactly, so that the native cost cannot move unseen: a reading that costs
-/// more fails under the row's name, and one that costs less fails too and asks for the
-/// row's deletion, after which the flat result is demanded.
-fn reading(awaited: bool, work: &[[u64; 5]], recorded: &[[u64; 5]; 3]) -> Result<(), String> {
-    if !awaited {
-        return match work.iter().all(|w| *w == work[0]) {
-            true => Ok(()),
-            false => Err(format!(
-                "a turn grows with a panel it does not touch: {work:?}"
-            )),
-        };
-    }
-    let pairs = || work.iter().flatten().zip(recorded.iter().flatten());
-    let more = pairs().any(|(now, was)| now > was) || work.len() != recorded.len();
-    let less = pairs().any(|(now, was)| now < was);
-    let moved = match (more, less) {
-        (false, false) => return Ok(()),
-        (true, _) => "costs more than the row records",
-        (false, true) => "costs less than the row records: delete the row from awaited.tsv and its numbers from this test, which then holds this catalogue to the flat result",
-    };
-    Err(format!(
-        "{NATIVE_ROUTE}: a native catalogue {moved}: {work:?}, recorded {recorded:?}"
-    ))
-}
-
-/// A switch between made tabs in a native catalogue, its panels in a container of their
-/// own and beside the tablist, with the third panel holding 1, 16 and 128 texts.
-const NATIVE_SWITCH: [[[u64; 5]; 3]; 2] = [
-    [[0, 0, 4, 3, 18], [0, 0, 4, 3, 33], [0, 0, 4, 3, 145]],
-    [[0, 0, 4, 3, 17], [0, 0, 4, 3, 32], [0, 0, 4, 3, 144]],
-];
-
 /// Once every panel is made, a switch from the first tab to the second renders and
 /// reconciles no row, and its bindings, keys and sites do not grow with the third panel,
 /// which it neither leaves nor enters: it compares each tab's key and runs the bindings
-/// of the tabs' selected state and the root's key. A native catalogue, while its awaited
-/// row stands, is held to its recorded reading instead.
+/// of the tabs' selected state and the root's key, in every catalogue.
 #[test]
 fn a_switch_between_made_tabs_does_not_grow_with_another_panel() {
-    let mut moved = Vec::new();
-    for (contained, recorded) in [true, false].into_iter().zip(&NATIVE_SWITCH) {
+    for contained in [true, false] {
         let work = tab_work(contained, &[1, 2, 0], &[1]);
         println!("switch contained={contained}: {work:?}");
-        if awaited_route() {
-            let held = reading(true, &work, recorded);
-            moved.extend(held.err().map(|e| format!("contained={contained}: {e}")));
-            continue;
-        }
         assert!(work.iter().all(|w| *w == work[0]), "{contained}: {work:?}");
         assert_eq!(work[0][..2], [0, 0], "{contained}: {work:?}");
     }
-    assert!(moved.is_empty(), "{moved:?}");
-}
-
-/// The reading's judgement, on readings made up for it: the recorded one passes while the
-/// row stands, one site more or one site fewer does not, and without the row only the flat
-/// result passes. The row stands for a native catalogue while the table names it.
-#[test]
-fn a_native_reading_is_held_exactly_while_its_row_stands() {
-    let table = format!("layout.depth\tan input\n{NATIVE_ROUTE}\tan input\twhat closes it\n");
-    assert!(stands(&table, true), "the row is not found in its table");
-    let other = stands(&table, false);
-    assert!(!other, "the row holds a catalogue it does not name");
-    let deleted = stands("layout.depth\tan input\n", true);
-    assert!(!deleted, "a deleted row still holds its catalogue");
-    let recorded = [[0, 0, 2, 2, 7], [0, 0, 2, 2, 11], [0, 0, 2, 2, 40]];
-    let flat = [[0, 0, 2, 2, 1]; 3];
-    assert_eq!(reading(true, &recorded, &recorded), Ok(()));
-    let (mut worse, mut better) = (recorded, recorded);
-    worse[2][4] += 1;
-    better[2][4] -= 1;
-    let refused = |work: &[[u64; 5]; 3]| reading(true, work, &recorded).err();
-    let worse = refused(&worse).expect("a reading that costs more passes");
-    assert!(worse.starts_with(NATIVE_ROUTE) && worse.contains("costs more"));
-    for less in [better, flat] {
-        let less = refused(&less).expect("a reading that costs less passes");
-        assert!(less.starts_with(NATIVE_ROUTE) && less.contains("delete the row"));
-    }
-    let grows = reading(false, &recorded, &recorded);
-    assert!(
-        grows.is_err(),
-        "without its row a reading that grows passes"
-    );
-    assert_eq!(reading(false, &flat, &recorded), Ok(()));
 }
 
 /// A tab added to the tablist and selected in one action makes its panel in that turn:
@@ -1116,19 +1022,10 @@ fn a_first_selection_grows_with_the_panel_it_makes_alone() {
     }
 }
 
-/// A typed character, a reply and a first selection on the nested plan in a native
-/// catalogue, with the second panel holding 1, 16 and 128 texts.
-const NATIVE_NESTED: [[[u64; 5]; 3]; 3] = [
-    [[1, 1, 25, 6, 22], [1, 1, 25, 6, 37], [1, 1, 25, 6, 149]],
-    [[1, 1, 29, 10, 24], [1, 1, 29, 10, 39], [1, 1, 29, 10, 151]],
-    [[1, 1, 65, 9, 24], [1, 1, 65, 9, 39], [1, 1, 65, 9, 151]],
-];
-
 /// The panel list inside a one-item keyed `for`: each tab is still an occurrence of its own,
 /// kept inside the group's. A character typed in the first panel, a reply into the list it
 /// holds and the first selection of the third tab count the same five readings whether the
-/// second panel, made and left, holds 1, 16 or 128 texts. A native catalogue, while its
-/// awaited row stands, is held to its recorded readings instead.
+/// second panel, made and left, holds 1, 16 or 128 texts, in every catalogue.
 #[test]
 fn a_nested_panel_list_costs_a_turn_nothing_for_a_panel_it_does_not_touch() {
     let visit = [Counted::Tab(1), Counted::Tab(0)];
@@ -1138,12 +1035,14 @@ fn a_nested_panel_list_costs_a_turn_nothing_for_a_panel_it_does_not_touch() {
         ("reply", Counted::Reply),
         ("first selection", Counted::Tab(2)),
     ];
-    for ((name, last), recorded) in turns.into_iter().zip(&NATIVE_NESTED) {
+    for (name, last) in turns {
         let steps: Vec<Counted> = visit.iter().copied().chain([last]).collect();
         let work = work_of(1, true, true, &steps);
         println!("nested {name}: {work:?}");
-        if let Err(moved) = reading(awaited_route(), &work, recorded) {
-            grew.push(format!("{name}: {moved}"));
+        if !work.iter().all(|w| *w == work[0]) {
+            grew.push(format!(
+                "{name}: a turn grows with a panel it does not touch: {work:?}"
+            ));
         }
     }
     assert!(grew.is_empty(), "{grew:?}");

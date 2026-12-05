@@ -1,5 +1,8 @@
 //! A computed style as the solvers' box style.
 use super::CoreLayoutDriver;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_core::{
     layout_seam::LayoutKind,
     style_ir::{
@@ -80,7 +83,9 @@ impl CoreLayoutDriver {
             mode: WritingMode::HorizontalTb,
         };
         let leaf_sizing = match kind {
-            LayoutKind::Text | LayoutKind::AbsentText => LeafSizing::BlockText,
+            LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::ProgressBar => {
+                LeafSizing::BlockText
+            }
             _ => LeafSizing::Intrinsic,
         };
         let mut out = BoxStyle {
@@ -179,6 +184,21 @@ impl CoreLayoutDriver {
         if kind == LayoutKind::ButtonBox && self.buttons.is_some() {
             exact_layout_block::configure_button_content(&mut out)
                 .map_err(|_| CoreFault::MalformedStyle)?;
+        }
+        if kind == LayoutKind::ProgressBar {
+            let em = style.text.size(style.font_size).max(0.);
+            if !style.written(StylePropId::WIDTH) && matches!(out.size[0], LengthValue::Auto) {
+                out.size[0] = LengthValue::Px(10. * em);
+            }
+            if !style.written(StylePropId::HEIGHT) && matches!(out.size[1], LengthValue::Auto) {
+                out.size[1] = LengthValue::Px(em);
+            }
+            if !style.written(StylePropId::BOX_SIZING) {
+                out.box_sizing = BoxSizing::BorderBox;
+            }
+            if matches!(out.min_size[0], LengthValue::Auto) {
+                out.min_size[0] = LengthValue::Px(0.);
+            }
         }
         Ok(out)
     }

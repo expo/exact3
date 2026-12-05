@@ -1,6 +1,6 @@
 use crate::model::{parts, refuse};
 use crate::*;
-use std::collections::BTreeMap;
+use alloc::{borrow::ToOwned, collections::BTreeMap, format, string::String, vec::Vec};
 
 /// Transport hooks keep alternative spellings in test-only modules.
 pub trait Spelling {
@@ -325,7 +325,7 @@ pub(crate) fn unescape(value: &str) -> Result<String, Refusal> {
             let hex = bytes
                 .get(i + 1..i + 3)
                 .filter(|s| s.iter().all(u8::is_ascii_hexdigit))
-                .and_then(|s| std::str::from_utf8(s).ok())
+                .and_then(|s| core::str::from_utf8(s).ok())
                 .and_then(|s| u8::from_str_radix(s, 16).ok())
                 .ok_or_else(|| {
                     refuse(

@@ -8,6 +8,9 @@
 //! runs to its end in a single step, and a line read again for every
 //! positioned box on it.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Excess {

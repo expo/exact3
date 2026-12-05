@@ -1,5 +1,8 @@
 //! Document-ordered nodes and regions in the lexical frame that owns them.
 use super::{Budget, Region};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
     schedule::{Group, Place, Site, Topology},
@@ -59,6 +62,15 @@ pub trait Kept {
     fn stands(&self, index: usize, item: &Value) -> Option<usize>;
     /// The identity kept at `index`, which an earlier answer named.
     fn at(&self, index: usize) -> &str;
+    /// The kept count when every kept occurrence has a distinct identity, width is one and
+    /// no body reads an occurrence's index, allowing run-based structural matching.
+    fn unique_len(&self) -> Option<usize> {
+        None
+    }
+    /// The old index of `identity` among the kept occurrences, if present.
+    fn identity_index(&self, _: &str) -> Option<usize> {
+        None
+    }
 }
 /// No earlier render: every key runs.
 pub struct Fresh;
@@ -75,10 +87,13 @@ impl Kept for Fresh {
 }
 
 /// A keyed region's occurrences: `len` items, and each whose key ran, by index; every
-/// other index holds the occurrence kept there, whose key and identity stand.
+/// other index holds the occurrence kept there, whose key and identity stand. When `runs`
+/// is `Some`, each `(old_start, new_start, count)` names a contiguous run of surviving
+/// occurrences whose keys depend only on their items.
 pub struct Occurrences {
     pub len: usize,
     pub keyed: Vec<(usize, Keyed)>,
+    pub runs: Option<Vec<(usize, usize, usize)>>,
 }
 /// The frame of an enclosing arm: its region, item, index and lexical context.
 #[derive(Clone)]
@@ -167,7 +182,7 @@ fn push_decimal(out: &mut String, mut n: usize) {
 /// One occurrence rendered on its own.
 pub struct Rendered {
     pub nodes: Vec<Node<Value>>,
-    pub reads: std::collections::BTreeSet<usize>,
+    pub reads: alloc::collections::BTreeSet<usize>,
     pub bytes: usize,
 }
 /// The single keyed collection occupies this interval among its parent's children.
@@ -373,7 +388,7 @@ impl Forest {
                         }
                         frame.initializing.insert(slot.0, value);
                     }
-                    Ok(std::mem::take(&mut frame.initializing))
+                    Ok(core::mem::take(&mut frame.initializing))
                 },
             )?;
         }
@@ -429,29 +444,9 @@ impl Forest {
         scope: &mut dyn Scope,
         kept: &dyn Kept,
     ) -> Result<Occurrences, Trap> {
-        let mut keyed = Vec::new();
-        let region_row = &self.regions[region as usize];
-        let len = region_row
-            .keys(
-                p,
-                scope,
-                Some(region),
-                kept,
-                |index, identity, key, value, bytes, own| {
-                    let item = value.clone();
-                    let k = Keyed {
-                        identity,
-                        key,
-                        item,
-                        bytes,
-                        own,
-                    };
-                    keyed.push((index, k));
-                    Ok(())
-                },
-            )
-            .map_err(|e| e.at(ReadSite::Region(region)))?;
-        Ok(Occurrences { len, keyed })
+        self.regions[region as usize]
+            .occurrences_with_runs(p, scope, region, kept)
+            .map_err(|e| e.at(ReadSite::Region(region)))
     }
 
     /// One occurrence of the keyed region `region` at `index`, the region's site at `path`
@@ -473,7 +468,7 @@ impl Forest {
         index: usize,
         hook: &mut Hook<'_>,
     ) -> Result<Rendered, Trap> {
-        let earlier = scope.reads().map(std::mem::take);
+        let earlier = scope.reads().map(core::mem::take);
         let mut frame = super::Item {
             region: Some(region),
             value: Some(&keyed.item),
@@ -505,7 +500,7 @@ impl Forest {
         );
         let reads = match (scope.reads(), earlier) {
             (Some(now), Some(mut earlier)) => {
-                let mine = std::mem::take(now);
+                let mine = core::mem::take(now);
                 earlier.extend(mine.iter().copied());
                 *now = earlier;
                 mine

@@ -260,138 +260,84 @@ fn scroll_reports_do_not_read_the_retained_children() {
     }
 }
 
-/// The page of the scrolls below: a list in the first entry's panel of each of two declared
-/// tabs, or of none, with `rows` nodes beside the panels.
-#[cfg(not(exact_native))]
-fn panels(tab: &str, rows: usize) -> Plan {
-    let source = format!(
-        "routes nav\n  {tab}home \"/\"\n    item \"/item/:id\"\n  {tab}away \"/away\"\n  notfound\ncomponent App\n  state n = 0\n  action more\n    n = n + 1\n  action open\n    nav = push(nav, \"/item/1\")\n  action pick(name: string)\n    nav = select(nav, name)\n  view\n    main navigationKey=`${{top(nav).id}}`\n      button press=more testId=\"more\"\n        text `${{n}}`\n      button press=open testId=\"open\"\n        text \"open\"\n      button press=pick(\"home\") testId=\"home\"\n        text \"home\"\n      button press=pick(\"away\") testId=\"away\"\n        text \"away\"\n{}      for t in nav.tabs key=t.name\n        for e in t.stack key=e.id\n          column navigationKey=`${{e.id}}`\n            if e.name == \"home\"\n              list height=40 overflow-y=\"auto\" testId=\"first\"\n                text \"row\"\n",
-        "      text \"retained\"\n".repeat(rows)
-    );
-    contract::compile(&source).unwrap()
-}
-
-/// What a scroll costs against a held revision: with a change waiting behind it, of any
-/// kind, each scroll projects the mounted nodes once, and eight project them eight times.
-/// With the revision held and nothing behind it, and with nothing held, a scroll projects
-/// none and reads no reader row beyond its list's, at every size. Seed: judged by the
-/// presented scene, a scroll with a change waiting projects none.
+/// What several scrolls cost against one held revision, on a routed plan with a list in
+/// each of two entries' panels and `rows` nodes beside them: the live scene's nodes
+/// projected to judge them, and the reader's rows read, by one scroll and by eight.
+///
+/// - A revision held and an edit of anything else: the published scene judges, and no node
+///   is projected, however many edits and scrolls wait.
+/// - A push behind it: one projection, which eight scrolls share, with an edit between
+///   each two of them.
+/// - Nothing pending: no node projected and no reader row read beyond what the scroll of
+///   its list reads, at every size.
+///
+/// Seed: the kept coverage is dropped at each scroll, and each projects the scene again.
 #[cfg(not(exact_native))]
 #[test]
-fn a_scroll_with_a_change_waiting_projects_the_mounted_nodes_once() {
+fn scrolls_against_one_held_revision_share_one_projection() {
     use crate::failure_tests::{Host, Op};
-    let mut clean = Vec::new();
+    let source = |rows: usize| {
+        format!(
+            "routes nav\n  tab home \"/\"\n    item \"/item/:id\"\n  tab away \"/away\"\n  notfound\ncomponent App\n  state n = 0\n  action more\n    n = n + 1\n  action open\n    nav = push(nav, \"/item/1\")\n  view\n    main navigationKey=`${{top(nav).id}}`\n      button press=more testId=\"more\"\n        text `${{n}}`\n      button press=open testId=\"open\"\n        text \"open\"\n{}      for t in nav.tabs key=t.name\n        for e in t.stack key=e.id\n          column navigationKey=`${{e.id}}`\n            if e.name == \"home\"\n              list height=40 overflow-y=\"auto\" testId=\"first\"\n                text \"row\"\n",
+            "      text \"retained\"\n".repeat(rows)
+        )
+    };
+    let mut held = Vec::new();
     for rows in [8, 64, 512] {
-        let plan = panels("tab ", rows);
-        let run = |pending: &str, seed: Seed, scrolls: u64| {
+        let plan = contract::compile(&source(rows)).unwrap();
+        let mut taken = Vec::new();
+        for (pending, seed, scrolls) in [
+            ("nothing", Seed::None, 1),
+            ("nothing", Seed::None, 8),
+            ("edit", Seed::None, 1),
+            ("edit", Seed::None, 8),
+            ("push", Seed::None, 1),
+            ("push", Seed::None, 8),
+            ("push", Seed::RepeatedCoverage, 8),
+        ] {
             let mut h = Host::new(&plan);
             h.engine.open("/").unwrap();
             while h.apply(&Op::Present).starts_with("taken") {}
             if pending != "nothing" {
                 h.apply(&Op::Press("more"));
                 assert!(h.apply(&Op::Take).starts_with("taken"));
-            }
-            match pending {
-                "edit" => _ = h.apply(&Op::Press("more")),
-                "push" => _ = h.apply(&Op::Press("open")),
-                _ => {}
+                h.apply(&Op::Press(if pending == "push" { "open" } else { "more" }));
             }
             h.engine.seed = seed;
+            let verdict = match pending {
+                "push" => "(Queued, Dropped)",
+                _ => "(Queued, Accepted)",
+            };
             let (work, reads) = (h.engine.table_work().unwrap(), observed_reads(&h.engine));
             for _ in 0..scrolls {
-                h.apply(&Op::Scroll("first"));
+                assert_eq!(h.apply(&Op::Scroll("first")), verdict, "{pending}");
+                if pending == "push" {
+                    h.apply(&Op::Press("more"));
+                }
             }
             let after = h.engine.table_work().unwrap();
-            let projected = after.sites_projected - work.sites_projected;
+            let projected = after.pending_projected - work.pending_projected;
+            assert_eq!(after.sites_projected - work.sites_projected, projected);
             let reads = observed_reads(&h.engine) - reads;
-            println!("{rows} rows, {pending}, {scrolls} scrolls: {projected} nodes, {reads} reads");
-            (projected, reads)
-        };
-        // `cost.pending-scroll` records these.
-        for (pending, above) in [("edit", 13), ("push", 14)] {
-            let nodes = rows as u64 + above;
-            assert_eq!(run(pending, Seed::None, 1).0, nodes);
-            assert_eq!(run(pending, Seed::None, 8).0, 8 * nodes);
-            assert_eq!(run(pending, Seed::PresentedScroll, 8).0, 0);
+            println!(
+                "{rows} rows, {pending}, {seed_name}, {scrolls} scrolls: {projected} nodes projected, {reads} reader rows",
+                seed_name = if seed == Seed::None { "sound" } else { "seed" },
+            );
+            taken.push((projected, reads));
         }
-        for pending in ["nothing", "held"] {
-            clean.push([run(pending, Seed::None, 1), run(pending, Seed::None, 8)]);
-        }
-    }
-    assert!(clean.iter().all(|work| work == &clean[0]), "{clean:?}");
-    assert_eq!([clean[0][0].0, clean[0][1].0], [0, 0]);
-}
-
-/// The entries a clean scroll reads, at 1, 8 and 64 visits. The list of the selected tab's
-/// one visit reads its own, whatever another tab holds; the list under pushed pages reads
-/// its own and the one over it; and a router with no declared tab reads none. Seed: the
-/// visits of every tab in one order are the scene's, and no entry is read.
-#[cfg(not(exact_native))]
-#[test]
-fn a_clean_scroll_reads_the_same_entries_whatever_was_visited() {
-    use crate::failure_tests::{Host, Op};
-    let run = |tab: &str, away: bool, visits: usize, seed: Seed| {
-        let mut h = Host::new(&panels(tab, 1));
-        h.engine.open("/").unwrap();
-        h.apply(&Op::Present);
-        if away {
-            h.apply(&Op::Press("away"));
-        }
-        for _ in 0..visits {
-            h.apply(&Op::Press("open"));
-        }
-        if away {
-            h.apply(&Op::Press("home"));
-        }
-        while h.apply(&Op::Present).starts_with("taken") {}
-        h.engine.seed = seed;
-        let before = h.engine.entries_read.get();
-        let said = h.apply(&Op::Scroll("first"));
+        let nodes = taken[4].0;
         assert_eq!(
-            said.contains("Dropped"),
-            !away || seed == Seed::FlatTabs,
-            "{said}"
+            (taken[0].0, taken[1].0, taken[2].0, taken[3].0),
+            (0, 0, 0, 0)
         );
-        h.engine.entries_read.get() - before
-    };
-    for visits in [1, 8, 64] {
-        assert_eq!(run("tab ", true, visits, Seed::None), 1, "{visits} visits");
-        assert_eq!(run("tab ", false, visits, Seed::None), 2, "{visits} visits");
-        assert_eq!(run("", false, visits, Seed::None), 0, "{visits} visits");
-        assert_eq!(
-            run("tab ", true, visits, Seed::FlatTabs),
-            0,
-            "{visits} visits"
+        assert_eq!(taken[5].0, nodes, "eight scrolls share one projection");
+        assert!(
+            nodes > rows as u64 && taken[6].0 == 8 * nodes,
+            "the seed projects eight"
         );
+        held.push((taken[0].1, taken[1].1, taken[2].1, taken[3].1));
     }
-}
-
-/// The route declarations a clean scroll reads. A routed plan with no declared tab reads
-/// none, at 1, 8 and 64 visits: its links hold no choice between tabs. One with tabs reads to
-/// the first declaration of its selected tab. Seed: the plan with no tab reads every
-/// declaration to learn that.
-#[cfg(not(exact_native))]
-#[test]
-fn a_clean_scroll_with_no_tab_reads_no_declaration() {
-    use crate::failure_tests::{Host, Op};
-    let run = |tab: &str, visits: usize, seed: Seed| {
-        let mut h = Host::new(&panels(tab, 1));
-        h.engine.seed = seed;
-        h.engine.open("/").unwrap();
-        for _ in 1..visits {
-            h.apply(&Op::Press("open"));
-        }
-        while h.apply(&Op::Present).starts_with("taken") {}
-        let before = h.engine.declarations_read.get();
-        let said = h.apply(&Op::Scroll("first"));
-        assert_eq!(said.contains("Dropped"), visits > 1, "{said}");
-        h.engine.declarations_read.get() - before
-    };
-    for visits in [1, 8, 64] {
-        assert_eq!(run("", visits, Seed::None), 0, "{visits} visits");
-        assert_eq!(run("tab ", visits, Seed::None), 1, "{visits} visits");
-        assert_eq!(run("", visits, Seed::ScannedRoutes), 4, "{visits} visits");
-    }
+    assert!(held.windows(2).all(|pair| pair[0] == pair[1]), "{held:?}");
 }
 
 /// Declared in the awaited record (`host.shown-route-walk`): after an unpublished route
@@ -570,7 +516,9 @@ fn a_moved_row_republishes_only_the_rows_whose_published_frame_changes() {
                 };
                 let mut numbers = host.numbers.clone();
                 let last = host.last.as_ref().unwrap();
-                let next = host.sites.update(core, &mut numbers, last, updates, frame);
+                let next =
+                    host.sites
+                        .update(core, &mut numbers, last, updates, frame, &host.entries);
                 host.last = Some(next.unwrap());
             } else {
                 host.take_revision().unwrap().unwrap();
@@ -880,5 +828,88 @@ fn a_member_reply_counts_the_aggregate_at_the_engine_boundary() {
                 (count + 1, 1, count)
             }
         );
+    }
+}
+
+/// The page of the scrolls below: a list in the first entry's panel of each of two declared
+/// tabs, or of none, with `rows` nodes beside the panels.
+#[cfg(not(exact_native))]
+fn panels(tab: &str, rows: usize) -> Plan {
+    let source = format!(
+        "routes nav\n  {tab}home \"/\"\n    item \"/item/:id\"\n  {tab}away \"/away\"\n  notfound\ncomponent App\n  state n = 0\n  action more\n    n = n + 1\n  action open\n    nav = push(nav, \"/item/1\")\n  action pick(name: string)\n    nav = select(nav, name)\n  view\n    main navigationKey=`${{top(nav).id}}`\n      button press=more testId=\"more\"\n        text `${{n}}`\n      button press=open testId=\"open\"\n        text \"open\"\n      button press=pick(\"home\") testId=\"home\"\n        text \"home\"\n      button press=pick(\"away\") testId=\"away\"\n        text \"away\"\n{}      for t in nav.tabs key=t.name\n        for e in t.stack key=e.id\n          column navigationKey=`${{e.id}}`\n            if e.name == \"home\"\n              list height=40 overflow-y=\"auto\" testId=\"first\"\n                text \"row\"\n",
+        "      text \"retained\"\n".repeat(rows)
+    );
+    contract::compile(&source).unwrap()
+}
+
+/// The entries a clean scroll reads, at 1, 8 and 64 visits. The list of the selected tab's
+/// one visit reads its own, whatever another tab holds; the list under pushed pages reads
+/// its own and the one over it; and a router with no declared tab reads none. Seed: the
+/// visits of every tab in one order are the scene's, and no entry is read.
+#[cfg(not(exact_native))]
+#[test]
+fn a_clean_scroll_reads_the_same_entries_whatever_was_visited() {
+    use crate::failure_tests::{Host, Op};
+    let run = |tab: &str, away: bool, visits: usize, seed: Seed| {
+        let mut h = Host::new(&panels(tab, 1));
+        h.engine.open("/").unwrap();
+        h.apply(&Op::Present);
+        if away {
+            h.apply(&Op::Press("away"));
+        }
+        for _ in 0..visits {
+            h.apply(&Op::Press("open"));
+        }
+        if away {
+            h.apply(&Op::Press("home"));
+        }
+        while h.apply(&Op::Present).starts_with("taken") {}
+        h.engine.seed = seed;
+        let before = h.engine.entries_read.get();
+        let said = h.apply(&Op::Scroll("first"));
+        assert_eq!(
+            said.contains("Dropped"),
+            !away || seed == Seed::FlatTabs,
+            "{said}"
+        );
+        h.engine.entries_read.get() - before
+    };
+    for visits in [1, 8, 64] {
+        assert_eq!(run("tab ", true, visits, Seed::None), 1, "{visits} visits");
+        assert_eq!(run("tab ", false, visits, Seed::None), 2, "{visits} visits");
+        assert_eq!(run("", false, visits, Seed::None), 0, "{visits} visits");
+        assert_eq!(
+            run("tab ", true, visits, Seed::FlatTabs),
+            0,
+            "{visits} visits"
+        );
+    }
+}
+
+/// The route declarations a clean scroll reads. A routed plan with no declared tab reads
+/// none, at 1, 8 and 64 visits: its links hold no choice between tabs. One with tabs reads to
+/// the first declaration of its selected tab. Seed: the plan with no tab reads every
+/// declaration to learn that.
+#[cfg(not(exact_native))]
+#[test]
+fn a_clean_scroll_with_no_tab_reads_no_declaration() {
+    use crate::failure_tests::{Host, Op};
+    let run = |tab: &str, visits: usize, seed: Seed| {
+        let mut h = Host::new(&panels(tab, 1));
+        h.engine.seed = seed;
+        h.engine.open("/").unwrap();
+        for _ in 1..visits {
+            h.apply(&Op::Press("open"));
+        }
+        while h.apply(&Op::Present).starts_with("taken") {}
+        let before = h.engine.declarations_read.get();
+        let said = h.apply(&Op::Scroll("first"));
+        assert_eq!(said.contains("Dropped"), visits > 1, "{said}");
+        h.engine.declarations_read.get() - before
+    };
+    for visits in [1, 8, 64] {
+        assert_eq!(run("", visits, Seed::None), 0, "{visits} visits");
+        assert_eq!(run("tab ", visits, Seed::None), 1, "{visits} visits");
+        assert_eq!(run("", visits, Seed::ScannedRoutes), 4, "{visits} visits");
     }
 }

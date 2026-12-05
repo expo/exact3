@@ -112,6 +112,34 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
         ("exact fix records.json", fix_files),
         ("exact governs src", governed),
         (
+            "exact fmt app.contract --check",
+            &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
+        ),
+        (
+            "exact check app.contract",
+            &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
+        ),
+        ("exact check --grammar-textmate", &[]),
+        ("exact check --grammar-treesitter", &[]),
+        ("exact setup --check", &[]),
+        ("exact build web --release --profile direct", &[]),
+        ("exact push --profile app-store", &[]),
+        (
+            "exact symbolicate fault.json --symbols symbols.json",
+            &[
+                (
+                    "fault.json",
+                    br#"{"identity":{"release_id":"r1","binary_digest":"b1","bundle_digest":"u1","platform":"ios","target_arch":"aarch64-apple-ios"},"timestamp_ms":1,"fault":{"kind":"contract-plan-site","site_id":1,"refusal_code":"E"}}"#,
+                ),
+                (
+                    "symbols.json",
+                    br#"{"bundle_digest":"u1","binary_digest":"b1","plan_sites":{"1":{"file":"app.contract","line":1,"column":1,"symbol":null}},"ibex_offsets":{},"rust_files":{},"game_sites":{}}"#,
+                ),
+            ],
+        ),
+        ("exact migrate --from-exact2", &[]),
+        ("exact migrate --stability-inventory", &[]),
+        (
             "exact test",
             &[
                 (

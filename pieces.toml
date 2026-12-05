@@ -52,6 +52,10 @@ check = "cargo test -p exact-cli -p exact-governs"
 seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
+grow = [
+  [14, "Add exact fmt and exact check CLI verbs for Beta table-generated editor basics (LLP 1209.009 D3)."],
+  [226, "Add exact setup, build, push, symbolicate, and migrate verbs for LLP 1209.002/004/008."],
+]
 
 [[piece]]
 path = "diag"
@@ -66,6 +70,10 @@ check = "cargo test -p exact-scene"
 seeded = "cargo test -p exact-scene --test changes seeded_"
 interface = "scene/src/lib.rs"
 ceiling = 11195
+grow = [
+  [5, "Emit Wave 3 layoutRtl flag from Direction::Rtl in scene/src/walk.rs (LLP 1209.006 D1)."],
+  [146, "Add no_std + alloc support for core Hello product (LLP 1190 C8)."],
+]
 
 [[piece]]
 path = "apple"
@@ -73,7 +81,11 @@ check = "cargo test -p exact-apple-session -p exact-apple-tool --lib"
 seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
-grow = [[122, "Add opt-in Apple Swift IbexCarrierHost and Links.swift hooks per LLP 1208 S1."]]
+grow = [
+  [122, "Add opt-in Apple Swift IbexCarrierHost and Links.swift hooks per LLP 1208 S1."],
+  [2, "Mirror UIView semanticContentAttribute from SceneFlag.layoutRtl (LLP 1209.006 D1)."],
+  [449, "Enable core-admitted Apple apps and no_std core Hello runtime (LLP 1190 C8)."],
+]
 
 [[piece]]
 path = "session"
@@ -91,7 +103,10 @@ seeded = "cargo test -p exact-engine-host seeded_"
 interface = "engine/api/src/lib.rs"
 interim = "engine/interim"
 ceiling = 63500
-grow = [[2, "Guard the terminal wake and dispose of caught callback payloads."]]
+grow = [
+  [2, "Guard the terminal wake and dispose of caught callback payloads."],
+  [3367, "Complete Core program: bounded turns, cost laws, calibration, corpus admission, and progress controls (LLP 1190)."],
+]
 
 [[piece]]
 path = "loop"
@@ -341,6 +356,7 @@ check = "cargo test -p exact-loader --no-fail-fast"
 seeded = "cargo test -p exact-loader seeded_"
 interface = "loader/src/lib.rs"
 ceiling = 900
+grow = [[1, "Add no_std + alloc support for core Hello product (LLP 1190 C8)."]]
 
 [[piece]]
 path = "painted"
@@ -362,7 +378,7 @@ check = "cargo test -p exact-toolchain"
 seeded = "cargo test -p exact-toolchain seeded_"
 interface = "toolchain/api/src/lib.rs"
 ceiling = 10750
-grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust floors on retry, and name refused archives."], [83, "Compare full cache metadata, confine root enrollment, and select the signed core for static builds."], [240, "Keep enrollment writes on the locked directory, preserve concurrent manifest saves, and admit the current signed core into a new cache."], [354, "Reconcile an interrupted app.json exchange from a durable record, recheck the trust checkpoint at commit, and settle a restored entry without its archive."], [64, "Compare both exchanged files by their bytes before recovery takes either back or removes it, keep the cache a visible stamp selects, and name the pin when only cleanup fails."], [-5, "Compare the trust checkpoint through the exchange record's byte comparison and drop the identity-only stage accessor."]]
+grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust floors on retry, and name refused archives."], [83, "Compare full cache metadata, confine root enrollment, and select the signed core for static builds."], [240, "Keep enrollment writes on the locked directory, preserve concurrent manifest saves, and admit the current signed core into a new cache."], [354, "Reconcile an interrupted app.json exchange from a durable record, recheck the trust checkpoint at commit, and settle a restored entry without its archive."], [64, "Compare both exchanged files by their bytes before recovery takes either back or removes it, keep the cache a visible stamp selects, and name the pin when only cleanup fails."], [-5, "Compare the trust checkpoint through the exchange record's byte comparison and drop the identity-only stage accessor."], [296, "Add four-host Beta matrix, E7 distribution profiles, PrivacyInfo.xcprivacy generator, and P15 1.0 stability inventory (LLP 1209.002/008)."], [176, "Add per-cohort OTA compilation planner and exact update codemod planner (LLP 1209.008 D1/D3)."]]
 
 [[piece]]
 path = "vector"
@@ -380,6 +396,7 @@ interim = "store/collection-host/tests"
 ceiling = 30500
 grow = [
   [250, "Wire unified IBSL v1 TypedSlab viewport projection and tests into store/collection-host per LLP 1208 D6."],
+  [57, "Add sole-copy durability class, permanent field-number validation, directional FormatRange, and Web OPFS sole-copy refusal (LLP 1209.000 D1/D3)."],
 ]
 
 [[piece]]
@@ -524,6 +541,7 @@ check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -
 seeded = "cargo test -p exact-layout-block -p exact-layout-grid --tests -- --exact receipt_edits_moves_removals_and_cached_return non_finite_aspect_ratio_refuses_before_layout non_finite_fractional_tracks_refuse_before_layout"
 interface = "layout/api/src/lib.rs"
 ceiling = 59000
+grow = [[375, "Add no_std + alloc support and single-pass natural block-row layout (LLP 1190 C8/C9)."]]
 
 [[piece]]
 path = "text"
@@ -620,6 +638,7 @@ check = "cargo test -p exact-sync-conformance"
 seeded = "cargo test -p exact-sync-conformance seeded_"
 interface = "sync/reference/src/lib.rs"
 ceiling = 14500
+grow = [[37, "Add per-group FIFO OutboxGroups with account-epoch fencing and logical-ID Unknown reconciliation (LLP 1209.000 D1)."]]
 
 [[piece]]
 path = "android"
@@ -641,3 +660,7 @@ check = "cargo test -p exact-delivery"
 seeded = "cargo test -p exact-delivery --test seeds -- --ignored --nocapture"
 interface = "delivery/src/lib.rs"
 ceiling = 2705
+grow = [
+  [234, "Add directional EvolutionManifest admission, Beta sourced-collection OTA refusal, RollbackEvent, and SafeModeRefusal (LLP 1209.000 D3, LLP 1209.004 D2)."],
+  [243, "Add opt-in release fault capture, offline sidecar symbolication, and bounded RUM/game field telemetry (LLP 1209.004 D1, D3)."],
+]

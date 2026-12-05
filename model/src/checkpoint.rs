@@ -1,5 +1,11 @@
 use crate::record::{proposal, proposal_text};
 use crate::*;
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 pub(crate) fn hex(text: &str) -> String {
     text.bytes().map(|b| format!("{b:02x}")).collect()
@@ -80,7 +86,7 @@ impl DurableState {
         ))
     }
     pub fn from_text(text: &str) -> Result<Self, String> {
-        fn num<T: std::str::FromStr>(s: &str) -> Result<T, String> {
+        fn num<T: core::str::FromStr>(s: &str) -> Result<T, String> {
             s.parse().map_err(|_| "Invalid checkpoint integer.".into())
         }
         fn intent(s: &str) -> Result<Intent, String> {
@@ -166,7 +172,7 @@ impl DurableState {
     }
 
     fn validate(&self) -> Result<(), String> {
-        use std::collections::BTreeSet;
+        use alloc::collections::BTreeSet;
         let mut tickets = BTreeSet::new();
         let mut operations = BTreeSet::new();
         for r in &self.requests {

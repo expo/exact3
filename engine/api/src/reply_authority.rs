@@ -1,9 +1,11 @@
 //! Authority for one-shot work issued by a running engine (LLP 1172.005 E11).
 use crate::Construction;
+use alloc::string::String;
+use core::num::NonZeroU64;
+use core::sync::atomic::{AtomicU64, Ordering};
 use exact_model::{CapabilityInfo, Class, Kind, Recovery, Ticket, Verdict};
+#[cfg(not(exact_core_no_std))]
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::num::NonZeroU64;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The construction's process-local identity. The issuer never recycles an identity,
 /// even after the engine and all its carriers have been dropped.
@@ -81,9 +83,21 @@ impl ReplyEpoch {
                 let stamp = ReplyStamp(NonZeroU64::new(previous + 1).unwrap());
                 // The public generation also distinguishes processes. Its high bit
                 // reserves the old build's range while staying exact in JSON.
-                let mut hasher = RandomState::new().build_hasher();
-                hasher.write_u64(previous);
-                self.generation = (hasher.finish() & ((1 << 52) - 1)) | (1 << 52);
+                #[cfg(not(exact_core_no_std))]
+                let mixed = {
+                    let mut hasher = RandomState::new().build_hasher();
+                    hasher.write_u64(previous);
+                    hasher.finish()
+                };
+                #[cfg(exact_core_no_std)]
+                let mixed = {
+                    let mut z = previous.wrapping_add(0x9e37_79b9_7f4a_7c15)
+                        ^ (&raw const NEXT_CONSTRUCTION as usize as u64);
+                    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                    z ^ (z >> 31)
+                };
+                self.generation = (mixed & ((1 << 52) - 1)) | (1 << 52);
                 self.stamp = Some(stamp);
                 stamp
             }

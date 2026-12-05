@@ -19,6 +19,9 @@
 //! step of the function a plan calls, so each has one body in both engines
 //! (`engine/core-eval/src/calls.rs`).
 
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 mod locale;
 
 use exact_num::date::{civil, MONTHS, WEEKDAYS};
@@ -142,14 +145,21 @@ enum Style {
 /// date part of `toISOString`) of a wall time in range. `en-US`'s short months are the first three letters of
 /// the long ones.
 fn date(wall: f64, style: Style) -> String {
-    let (year, month, day) = civil((wall / 86_400_000.0).floor() as i64);
+    #[cfg(not(exact_core_no_std))]
+    let floor = |x: f64| x.floor();
+    #[cfg(exact_core_no_std)]
+    let floor = libm::floor;
+    let (year, month, day) = civil(floor(wall / 86_400_000.0) as i64);
     let mut out = String::with_capacity(16);
     if style == Style::Iso {
         // `wall_ms` admits years 1–9999 only (D7), so four digits always.
         let pad = |out: &mut String, n: f64, width: usize| {
             let mut digits = String::new();
             push_number(n, &mut digits);
-            out.extend(std::iter::repeat_n('0', width.saturating_sub(digits.len())));
+            out.extend(core::iter::repeat_n(
+                '0',
+                width.saturating_sub(digits.len()),
+            ));
             out.push_str(&digits);
         };
         pad(&mut out, year as f64, 4);
@@ -208,7 +218,10 @@ fn day_label(then: f64, now: f64, offset: f64, mode: DayMode) -> Value {
     let (Some(wall), Some(today)) = (wall_ms(then, offset), wall_ms(now, offset)) else {
         return Value::str("");
     };
+    #[cfg(not(exact_core_no_std))]
     let day = |w: f64| (w / 86_400_000.0).floor() as i64;
+    #[cfg(exact_core_no_std)]
+    let day = |w: f64| libm::floor(w / 86_400_000.0) as i64;
     let (days, apart) = (day(wall), day(wall) - day(today));
     let time = || Value::str(&exact_stdlib::time::format_time(then, offset, false));
     if mode == DayMode::Section {
@@ -267,7 +280,10 @@ fn day_label(then: f64, now: f64, offset: f64, mode: DayMode) -> Value {
 
 /// Whether two wall times fall in one calendar year.
 fn same_year(wall: f64, other: f64) -> bool {
+    #[cfg(not(exact_core_no_std))]
     let year = |w: f64| civil((w / 86_400_000.0).floor() as i64).0;
+    #[cfg(exact_core_no_std)]
+    let year = |w: f64| civil(libm::floor(w / 86_400_000.0) as i64).0;
     year(wall) == year(other)
 }
 
@@ -301,8 +317,8 @@ fn compact(n: f64) -> Value {
     }
     let (int, frac) = js_digits_shortest(n.abs());
     let (int, frac) = (
-        std::str::from_utf8(&int).unwrap_or(""),
-        std::str::from_utf8(&frac).unwrap_or(""),
+        core::str::from_utf8(&int).unwrap_or(""),
+        core::str::from_utf8(&frac).unwrap_or(""),
     );
     let scale = if int.len() >= 4 {
         ((int.len() - 1) / 3).min(4)
@@ -507,7 +523,7 @@ fn js_digits(x: f64) -> (Vec<u8>, Vec<u8>) {
 /// A digits argument the compiler admitted (a whole-number literal up to
 /// `max`); `None` for any other, as for a style it would have refused.
 fn digits(d: f64, max: u32) -> Option<u32> {
-    (d.fract() == 0.0 && (0.0..=f64::from(max)).contains(&d)).then_some(d as u32)
+    ((0.0..=f64::from(max)).contains(&d) && f64::from(d as u32) == d).then_some(d as u32)
 }
 
 /// JavaScript's `Number.prototype.toFixed(digits)` (ECMA-262 §21.1.3.3), on
@@ -557,7 +573,11 @@ fn to_fixed(x: f64, digits: u32) -> Value {
 /// smallest unit as a decimal with `digits` places, exactly; `-0` is `0`;
 /// `""` for a count that is not an integer or not finite.
 fn format_decimal(units: f64, digits: u32) -> Value {
-    if !units.is_finite() || units.fract() != 0.0 {
+    #[cfg(not(exact_core_no_std))]
+    let not_whole = !units.is_finite() || units.fract() != 0.0;
+    #[cfg(exact_core_no_std)]
+    let not_whole = !units.is_finite() || libm::trunc(units) != units;
+    if not_whole {
         return Value::str("");
     }
     let bits = units.to_bits();
@@ -583,7 +603,7 @@ fn format_decimal(units: f64, digits: u32) -> Value {
 fn push_places(digits: &str, places: u32, out: &mut String) {
     let places = places as usize;
     let pad = (places + 1).saturating_sub(digits.len());
-    let padded: String = std::iter::repeat_n('0', pad)
+    let padded: String = core::iter::repeat_n('0', pad)
         .chain(digits.chars())
         .collect();
     let (int, frac) = padded.split_at(padded.len() - places);
@@ -679,7 +699,7 @@ impl Big {
             let mut text = String::new();
             push_number(f64::from(*chunk), &mut text);
             if i > 0 {
-                out.extend(std::iter::repeat_n('0', 9 - text.len()));
+                out.extend(core::iter::repeat_n('0', 9 - text.len()));
             }
             out.push_str(&text);
         }

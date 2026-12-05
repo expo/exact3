@@ -2,6 +2,9 @@
 use crate::fast_path::in_flow;
 use crate::geometry::*;
 use crate::item::{child_answer, intrinsic_input, Item};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_layout::*;
 
 pub(crate) struct Intrinsic {

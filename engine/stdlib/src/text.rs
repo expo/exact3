@@ -1,5 +1,6 @@
 //! Text the roster reads as JavaScript does: the whitespace `trim` strips, and the
 //! bounded case mappings of `toLowerCase` and `toUpperCase`.
+use alloc::string::String;
 
 /// ECMA-262's WhiteSpace and LineTerminator: what `String.prototype.trim`
 /// strips. Not Rust's `White_Space`, which adds U+0085 and drops U+FEFF.

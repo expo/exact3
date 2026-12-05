@@ -140,6 +140,8 @@ import UIKit
         if !spinner.isAnimating { spinner.startAnimating() }
       }
       view.accessibilityTraits = traits
+      view.semanticContentAttribute =
+        n.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .unspecified
       #if STATUS_ANNOUNCEMENTS
         if role == .status && name.isEmpty { view.accessibilityLabel = snapshot.text(id) }
       #endif

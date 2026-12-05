@@ -1,5 +1,8 @@
 use super::sites::selected_layout_kind;
 use super::support::{Field, Lower};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use exact_core_regions::template::Template;
 use exact_plan::Plan;
 
@@ -69,7 +72,7 @@ pub(super) fn lower<const LISTS: bool, const ROWS: u16>(
     body: crate::BodyLink,
     styles: Option<&'static crate::StyleUnit>,
     columns: Option<&'static crate::ColumnLink>,
-) -> Result<Box<dyn std::any::Any>, String> {
+) -> Result<Box<dyn core::any::Any>, String> {
     Ok(Box::new(
         shape::<LISTS, ROWS>(p, styles, columns)?.lower_forest(p, body)?,
     ))
@@ -96,7 +99,7 @@ impl crate::Links {
         if SELECT & self.property_mask & crate::LISTS != 0
             && p.nodes
                 .iter()
-                .any(|n| n.node_type == exact_kernel::NodeType::List as u8)
+                .any(|n| n.node_type == crate::vocab::NodeType::List as u8)
         {
             region.shape = check::<true, SELECT>;
             region.lower = lower::<true, SELECT>;

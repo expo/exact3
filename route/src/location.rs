@@ -9,6 +9,7 @@
 //! A fragment rides beside a location's identity, never in it.
 
 use crate::Entry;
+use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
 
 /// The browser's `pathname + search` for `https://x` plus an absolute path.
 /// A missing leading slash is prefixed before parsing; fragments disappear,

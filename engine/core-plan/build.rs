@@ -241,6 +241,130 @@ fn main() {
     }
     out.push_str("}\n");
     fs::write(output.join("catalog.rs"), out).unwrap();
+    fs::write(output.join("kernel_vocab.rs"), kernel_vocab()).unwrap();
+}
+
+fn kernel_vocab() -> String {
+    use exact_kernel::style::metrics::{length_in, Column};
+    use exact_kernel::style::relative::column_index;
+    let mut out = String::new();
+    out.push_str(
+        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n#[repr(u8)]\npub enum NodeType {\n",
+    );
+    for v in NodeType::ALL {
+        writeln!(out, "    {v:?} = {},", v as u8).unwrap();
+    }
+    out.push_str("}\nimpl NodeType {\n    pub const ALL: [Self; ");
+    write!(out, "{}] = [\n", NodeType::ALL.len()).unwrap();
+    for v in NodeType::ALL {
+        writeln!(out, "        Self::{v:?},").unwrap();
+    }
+    out.push_str("    ];\n    pub fn from_wire(v: u8) -> Option<Self> {\n        match v {\n");
+    for v in NodeType::ALL {
+        writeln!(out, "            {} => Some(Self::{v:?}),", v as u8).unwrap();
+    }
+    out.push_str("            _ => None,\n        }\n    }\n    pub fn variant_name(self) -> &'static str {\n        match self {\n");
+    for v in NodeType::ALL {
+        writeln!(out, "            Self::{v:?} => {:?},", format!("{v:?}")).unwrap();
+    }
+    out.push_str(
+        "        }\n    }\n    pub fn scrolls_by_default(self) -> bool {\n        match self {\n",
+    );
+    for v in NodeType::ALL {
+        if v.scrolls_by_default() {
+            writeln!(out, "            Self::{v:?} => true,").unwrap();
+        }
+    }
+    out.push_str("            _ => false,\n        }\n    }\n}\n");
+
+    out.push_str("#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n#[repr(u16)]\npub enum PropId {\n");
+    for v in PropId::ALL {
+        writeln!(out, "    {v:?} = {},", v as u16).unwrap();
+    }
+    out.push_str("}\n");
+
+    out.push_str(
+        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n#[repr(u16)]\npub enum StyleId {\n",
+    );
+    for v in StyleId::ALL {
+        writeln!(out, "    {v:?} = {},", v as u16).unwrap();
+    }
+    out.push_str(
+        "}\nimpl StyleId {\n    pub fn from_bit(bit: u32) -> Option<Self> {\n        match bit {\n",
+    );
+    for v in StyleId::ALL {
+        writeln!(out, "            {} => Some(Self::{v:?}),", v as u32).unwrap();
+    }
+    out.push_str("            _ => None,\n        }\n    }\n    pub fn name(self) -> &'static str {\n        match self {\n");
+    for v in StyleId::ALL {
+        writeln!(out, "            Self::{v:?} => {:?},", v.name()).unwrap();
+    }
+    out.push_str("        }\n    }\n}\n");
+
+    let overflows = [
+        exact_kernel::Overflow::Visible,
+        exact_kernel::Overflow::Clip,
+        exact_kernel::Overflow::Hidden,
+        exact_kernel::Overflow::Scroll,
+        exact_kernel::Overflow::Auto,
+    ];
+    out.push_str("#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum Overflow {\n");
+    for v in overflows {
+        writeln!(out, "    {v:?},").unwrap();
+    }
+    out.push_str("}\nimpl Overflow {\n    pub fn from_name(name: &str) -> Option<Self> {\n        match name {\n");
+    for v in overflows {
+        for css in ["visible", "clip", "hidden", "scroll", "auto"] {
+            if exact_kernel::Overflow::from_name(css) == Some(v) {
+                writeln!(out, "            {css:?} => Some(Self::{v:?}),").unwrap();
+            }
+        }
+    }
+    out.push_str("            _ => None,\n        }\n    }\n    pub fn computed(self, other: Self) -> Self {\n        match (self, other) {\n");
+    for a in overflows {
+        for b in overflows {
+            let c = a.computed(b);
+            writeln!(
+                out,
+                "            (Self::{a:?}, Self::{b:?}) => Self::{c:?},"
+            )
+            .unwrap();
+        }
+    }
+    out.push_str("        }\n    }\n}\n");
+
+    writeln!(
+        out,
+        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n#[repr(u8)]\npub enum WhiteSpace {{ PreWrap = {} }}\n",
+        exact_kernel::WhiteSpace::PreWrap as u8,
+    )
+    .unwrap();
+
+    let cols = [
+        Column::Web,
+        Column::Ios,
+        Column::Mac,
+        Column::Neutral,
+        Column::Material,
+        Column::Terminal,
+    ];
+    out.push_str("#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum Column {\n");
+    for c in cols {
+        writeln!(out, "    {c:?},").unwrap();
+    }
+    out.push_str("}\npub fn column_index(column: Column) -> usize {\n    match column {\n");
+    for c in cols {
+        writeln!(out, "        Column::{c:?} => {},", column_index(c)).unwrap();
+    }
+    out.push_str(
+        "    }\n}\npub fn list_row_inset(column: Column) -> Option<f32> {\n    match column {\n",
+    );
+    for c in cols {
+        let v = length_in(exact_kernel::metric::LIST_ROW_INSET, c, 0., 0.);
+        writeln!(out, "        Column::{c:?} => {v:?},").unwrap();
+    }
+    out.push_str("    }\n}\n");
+    out
 }
 
 /// The first selection bit of a row with no unit, above the bits of a product's entry

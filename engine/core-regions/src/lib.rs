@@ -1,5 +1,22 @@
 //! Contract text rows at a keyed scene parent.
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
+extern crate alloc;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+pub(crate) mod no_std_prelude {
+    pub use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use no_std_prelude::*;
 pub mod template;
 use exact_core_eval::{Scope, Step, Trap};
 use exact_plan::{Plan, Value};
@@ -19,9 +36,9 @@ pub fn mount(turn: &mut Turn<'_>, space: Constraints, rows: Vec<Row>) -> Result<
 pub fn reconcile(turn: &mut Turn<'_>, parent: SlotId, rows: Vec<Row>) -> Result<(), CoreFault> {
     exact_core::keyed::text::reconcile(turn, parent, rows, Value::text)
 }
+use alloc::collections::BTreeMap;
 use exact_core_eval::run;
 use exact_plan::{Opcode, SlotsId};
-use std::collections::BTreeMap;
 
 pub(crate) struct Item<'a> {
     region: Option<u32>,
@@ -61,7 +78,7 @@ impl Scope for Item<'_> {
     fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
         self.outer.mutation_failure(index, pc)
     }
-    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
+    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
         self.outer.executable(id)
     }
     fn cut(&self, region: Option<u32>) -> Option<u16> {
@@ -100,7 +117,7 @@ impl Scope for Item<'_> {
             self.outer.item(depth - 1, pc)
         }
     }
-    fn reads(&mut self) -> Option<&mut std::collections::BTreeSet<usize>> {
+    fn reads(&mut self) -> Option<&mut alloc::collections::BTreeSet<usize>> {
         self.outer.reads()
     }
     fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
@@ -248,23 +265,16 @@ impl Region {
         budget.charge(bytes, key)?;
         Ok((raw, bytes))
     }
-    /// Each item of a keyed region with its identity, its key and the key's bytes,
-    /// charged to one budget as a whole render charges them. While `kept` names the
-    /// identity an earlier render gave the same key at the same index, that identity is the
-    /// item's and no count of repeated keys is kept: a repeated key's number is a function
-    /// of the keys before it, which are the kept ones, so it stands as the first of a key
-    /// does. While `kept` holds the item at that index, one allocation, under a key that
-    /// read nothing else, the key is not run and `each` does not see the item. At the
-    /// first key that differs the keys before it are counted, each by its own text, and
-    /// every later key runs.
-    fn keys(
+    /// Evaluate `occurrences` for a keyed region, emitting `runs: Some(...)` for pure
+    /// end-only appends, prepends, or end-trims when every kept key is unique and depends
+    /// only on its item. Falls back to the full `keys` walk on any duplicate or general edit.
+    fn occurrences_with_runs(
         &self,
         p: &Plan,
         scope: &mut dyn Scope,
-        region: Option<u32>,
+        region: u32,
         kept: &dyn template::Kept,
-        mut each: impl FnMut(usize, String, Value, &Value, usize, bool) -> Result<(), Trap>,
-    ) -> Result<usize, Trap> {
+    ) -> Result<template::Occurrences, Trap> {
         let subject = self.subject(p, scope)?;
         let mismatch = Trap::TypeMismatch {
             pc: self.subject.last().map_or(0, |s| s.pc),
@@ -273,6 +283,250 @@ impl Region {
         let (Value::List(items), Some(key)) = (subject, &self.key) else {
             return Err(mismatch);
         };
+        if let Some(old_len) = kept.unique_len() {
+            if old_len > 0
+                && items.len() != old_len
+                && template::delivered::own_item_only(p.code(p.regions[region as usize].key))
+            {
+                if let Some(fast) =
+                    self.try_end_runs(&items, key, p, scope, region, kept, old_len)?
+                {
+                    return Ok(fast);
+                }
+            }
+        }
+        let mut keyed = Vec::new();
+        let len = self.keys_from_items(
+            &items,
+            key,
+            p,
+            scope,
+            Some(region),
+            kept,
+            |index, identity, raw, value, bytes, own| {
+                keyed.push((
+                    index,
+                    template::Keyed {
+                        identity,
+                        key: raw,
+                        item: value.clone(),
+                        bytes,
+                        own,
+                    },
+                ));
+                Ok(())
+            },
+        )?;
+        Ok(template::Occurrences {
+            len,
+            keyed,
+            runs: None,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_end_runs(
+        &self,
+        items: &[Value],
+        key: &[Step],
+        p: &Plan,
+        scope: &mut dyn Scope,
+        region: u32,
+        kept: &dyn template::Kept,
+        old_len: usize,
+    ) -> Result<Option<template::Occurrences>, Trap> {
+        let new_len = items.len();
+        if new_len == 0 {
+            return Ok(None);
+        }
+        if new_len > old_len {
+            let delta = new_len - old_len;
+            // Pure append: `0..old_len` stand unchanged, `old_len..new_len` are fresh.
+            if let Some(first) = kept.stands(0, &items[0]) {
+                let mut budget = Budget(0);
+                budget.charge(first, key)?;
+                let mut all_stand = true;
+                for (i, item) in items[1..old_len].iter().enumerate() {
+                    let Some(bytes) = kept.stands(i + 1, item) else {
+                        all_stand = false;
+                        break;
+                    };
+                    budget.charge(bytes, key)?;
+                }
+                if all_stand {
+                    let mut keyed = Vec::with_capacity(delta);
+                    let mut seen: Option<alloc::collections::BTreeSet<String>> =
+                        (delta > 8).then(Default::default);
+                    let mut collision = false;
+                    for (offset, value) in items[old_len..].iter().enumerate() {
+                        let index = old_len + offset;
+                        let mut frame = Own {
+                            frame: Item {
+                                region: Some(region),
+                                value: Some(value),
+                                index: Some(index),
+                                outer: scope,
+                                context: Default::default(),
+                                initializing: BTreeMap::new(),
+                            },
+                            beyond: core::cell::Cell::new(false),
+                        };
+                        let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
+                        let own = !frame.beyond.get();
+                        let identity = typed(key, raw.clone())?;
+                        let dup = kept.identity_index(&identity).is_some()
+                            || match &mut seen {
+                                Some(set) => !set.insert(identity.clone()),
+                                None => keyed.iter().any(|(_, k): &(usize, template::Keyed)| {
+                                    k.identity == identity
+                                }),
+                            };
+                        if dup {
+                            collision = true;
+                            break;
+                        }
+                        keyed.push((
+                            index,
+                            template::Keyed {
+                                identity,
+                                key: raw,
+                                item: value.clone(),
+                                bytes,
+                                own,
+                            },
+                        ));
+                    }
+                    if !collision {
+                        return Ok(Some(template::Occurrences {
+                            len: new_len,
+                            keyed,
+                            runs: Some(vec![(0, 0, old_len)]),
+                        }));
+                    }
+                    return Ok(None);
+                }
+            }
+            // Pure prepend: `delta..new_len` stand unchanged, `0..delta` are fresh.
+            if let Some(first) = kept.stands(0, &items[delta]) {
+                let mut kept_bytes = first;
+                let mut all_stand = true;
+                for (i, item) in items[delta + 1..].iter().enumerate() {
+                    let Some(bytes) = kept.stands(i + 1, item) else {
+                        all_stand = false;
+                        break;
+                    };
+                    kept_bytes = kept_bytes.saturating_add(bytes);
+                }
+                if all_stand {
+                    let mut budget = Budget(0);
+                    let mut keyed = Vec::with_capacity(delta);
+                    let mut seen: Option<alloc::collections::BTreeSet<String>> =
+                        (delta > 8).then(Default::default);
+                    let mut collision = false;
+                    for (index, value) in items[..delta].iter().enumerate() {
+                        let mut frame = Own {
+                            frame: Item {
+                                region: Some(region),
+                                value: Some(value),
+                                index: Some(index),
+                                outer: scope,
+                                context: Default::default(),
+                                initializing: BTreeMap::new(),
+                            },
+                            beyond: core::cell::Cell::new(false),
+                        };
+                        let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
+                        let own = !frame.beyond.get();
+                        let identity = typed(key, raw.clone())?;
+                        let dup = kept.identity_index(&identity).is_some()
+                            || match &mut seen {
+                                Some(set) => !set.insert(identity.clone()),
+                                None => keyed.iter().any(|(_, k): &(usize, template::Keyed)| {
+                                    k.identity == identity
+                                }),
+                            };
+                        if dup {
+                            collision = true;
+                            break;
+                        }
+                        keyed.push((
+                            index,
+                            template::Keyed {
+                                identity,
+                                key: raw,
+                                item: value.clone(),
+                                bytes,
+                                own,
+                            },
+                        ));
+                    }
+                    if !collision {
+                        budget.charge(kept_bytes, key)?;
+                        return Ok(Some(template::Occurrences {
+                            len: new_len,
+                            keyed,
+                            runs: Some(vec![(0, delta, old_len)]),
+                        }));
+                    }
+                }
+            }
+        } else {
+            // Pure pop_back: `0..new_len` stand unchanged.
+            if let Some(first) = kept.stands(0, &items[0]) {
+                let mut budget = Budget(0);
+                budget.charge(first, key)?;
+                let mut all_stand = true;
+                for (i, item) in items[1..].iter().enumerate() {
+                    let Some(bytes) = kept.stands(i + 1, item) else {
+                        all_stand = false;
+                        break;
+                    };
+                    budget.charge(bytes, key)?;
+                }
+                if all_stand {
+                    return Ok(Some(template::Occurrences {
+                        len: new_len,
+                        keyed: Vec::new(),
+                        runs: Some(vec![(0, 0, new_len)]),
+                    }));
+                }
+            }
+            // Pure pop_front: `delta..old_len` stand unchanged at `0..new_len`.
+            let delta = old_len - new_len;
+            if let Some(first) = kept.stands(delta, &items[0]) {
+                let mut budget = Budget(0);
+                budget.charge(first, key)?;
+                let mut all_stand = true;
+                for (i, item) in items[1..].iter().enumerate() {
+                    let Some(bytes) = kept.stands(delta + i + 1, item) else {
+                        all_stand = false;
+                        break;
+                    };
+                    budget.charge(bytes, key)?;
+                }
+                if all_stand {
+                    return Ok(Some(template::Occurrences {
+                        len: new_len,
+                        keyed: Vec::new(),
+                        runs: Some(vec![(delta, 0, new_len)]),
+                    }));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn keys_from_items(
+        &self,
+        items: &[Value],
+        key: &[Step],
+        p: &Plan,
+        scope: &mut dyn Scope,
+        region: Option<u32>,
+        kept: &dyn template::Kept,
+        mut each: impl FnMut(usize, String, Value, &Value, usize, bool) -> Result<(), Trap>,
+    ) -> Result<usize, Trap> {
         // The typed keys of the items before the first that differs from the kept order,
         // each the identity kept at its index.
         let mut repeats: Option<BTreeMap<String, usize>> = None;
@@ -293,7 +547,7 @@ impl Region {
                     context: Default::default(),
                     initializing: BTreeMap::new(),
                 },
-                beyond: std::cell::Cell::new(false),
+                beyond: core::cell::Cell::new(false),
             };
             let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
             let own = !frame.beyond.get();
@@ -317,7 +571,7 @@ impl Region {
 /// item and index: a key that did not is a function of them alone.
 struct Own<'a> {
     frame: Item<'a>,
-    beyond: std::cell::Cell<bool>,
+    beyond: core::cell::Cell<bool>,
 }
 impl Own<'_> {
     fn outside(&self) {
@@ -350,7 +604,7 @@ impl Scope for Own<'_> {
         self.outside();
         self.frame.resource(index, part, pc)
     }
-    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
+    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
         self.frame.executable(id)
     }
     fn cut(&self, region: Option<u32>) -> Option<u16> {
@@ -410,7 +664,7 @@ impl Scope for Own<'_> {
         self.outside();
         self.frame.refuse(intent, message)
     }
-    fn reads(&mut self) -> Option<&mut std::collections::BTreeSet<usize>> {
+    fn reads(&mut self) -> Option<&mut alloc::collections::BTreeSet<usize>> {
         self.outside();
         self.frame.reads()
     }

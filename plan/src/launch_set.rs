@@ -7,7 +7,13 @@
 use crate::{
     bytes::Reader, FetchesRow, Opcode as O, Operand, Plan, Stdlib, StrId, ThemeRow, Value,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use alloc::{
+    boxed::Box,
+    collections::{BTreeMap, BTreeSet},
+    string::String,
+    vec,
+    vec::Vec,
+};
 
 /// What a launch URL decides: a literal, the top route entry's name, one of its path or
 /// query parameters, or a test over those.
@@ -278,7 +284,7 @@ fn read<'p, L: Lookup<'p>>(
     match never {
         true => Err("never asked at launch"),
         false => (args.iter().try_for_each(named))
-            .and_then(|_| std::mem::replace(gate, Err("read")).map(|gate| (gate, args))),
+            .and_then(|_| core::mem::replace(gate, Err("read")).map(|gate| (gate, args))),
     }
 }
 

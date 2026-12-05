@@ -4,6 +4,9 @@
 //! measured height first: a row's height can follow either. After a change of body
 //! alone the mounted wrappers are then measured, since they stand at the new body.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 
 pub struct WindowFeedback {
     pub offset: f64,
@@ -71,7 +74,7 @@ impl<const DATA: bool, const SELECT: u16> Session<DATA, SELECT> {
                     let size = f64::from(reader.get(slot).expect("live wrapper").frame()[3]);
                     let token = index.measurement_token_at(i).expect("mounted position");
                     index.set_measured_height_at(i, token, size)?;
-                    let key = &old.items[i].identity;
+                    let key = &old.row(i).identity;
                     let mut zeroes = zeroes.borrow_mut();
                     if size == 0. && !zeroes.contains(key) {
                         zeroes.insert(key);

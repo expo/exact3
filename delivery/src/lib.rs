@@ -11,6 +11,19 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 
+mod evolution;
+mod faults;
+pub use evolution::{
+    check_beta_ota_evolution, check_ga_ota_evolution, CollectionEvolutionEntry, EvolutionManifest,
+    EvolutionRefusal, OtaEvolutionVerdict, RollbackEvent, RollbackReason, SafeModeRefusal,
+    VersionRange,
+};
+pub use faults::{
+    symbolicate, validate_telemetry_tag_key, FaultKind, FaultRecord, FaultSinkQueue,
+    ReleaseIdentity, SymbolArchive, SymbolLocation, SymbolicatedFault, SymbolicationError,
+    TelemetryRing, TelemetrySample,
+};
+
 #[cfg(not(target_arch = "wasm32"))]
 mod boot;
 #[cfg(not(target_arch = "wasm32"))]

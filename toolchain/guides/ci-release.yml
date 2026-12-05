@@ -1,0 +1,19 @@
+# Provider-agnostic headless CI release template (LLP 1209.002 D2).
+# Supply signing certificates, provisioning profiles, and store keys strictly via
+# secret-store file paths (never committed to source).
+steps:
+  - name: Check developer host and SDK matrix
+    run: exact setup --check --json
+  - name: Format and compile check
+    run: |
+      exact fmt --check app.contract
+      exact check app.contract --json
+  - name: Fail-closed verification
+    run: exact verify --json
+  - name: Build Web, iOS (.ipa + PrivacyInfo.xcprivacy), and Android (.aab) release bundles
+    run: |
+      exact build web --release --profile direct --json
+      exact build ios --release --profile app-store --json
+      exact build android --release --profile play --json
+  - name: Publish E2/E4-checked OTA update
+    run: exact push --profile app-store --json

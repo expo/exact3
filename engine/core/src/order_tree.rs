@@ -102,6 +102,9 @@ impl Default for CountedOrderTree {
     }
 }
 impl CountedOrderTree {
+    pub(crate) async fn drop_async(self) {
+        self.storage.drop_async().await;
+    }
     pub fn len(&self) -> u32 {
         self.counts.logical_count
     }

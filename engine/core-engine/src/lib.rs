@@ -1,5 +1,22 @@
 //! Format-6 Contract sessions at the engine boundary.
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
+extern crate alloc;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+pub(crate) mod no_std_prelude {
+    pub use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use no_std_prelude::*;
 
 mod border;
 mod carried;
@@ -19,9 +36,13 @@ mod refusal;
 pub use refusal::ActionRefusal;
 mod routing;
 pub use routing::checked as session_routes;
-#[cfg(exact_native)]
+#[cfg(not(exact_core_no_std))]
+mod sites;
+#[cfg(not(exact_core_no_std))]
 mod submit;
 
+use alloc::collections::VecDeque;
+use alloc::rc::Rc;
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
 use exact_core::style_ir::BodyFont;
 use exact_core::{CoreFault, CoreVerdict, RefusalCause};
@@ -32,8 +53,6 @@ use exact_plan::Plan;
 #[cfg(exact_native)]
 use exact_scene::Producer;
 use exact_scene::{Kind, Target};
-use std::collections::VecDeque;
-use std::rc::Rc;
 
 const QUEUE_BOUND: usize = 16;
 
@@ -68,7 +87,7 @@ struct QueuedInput {
     arrival_ms: Option<f64>,
     event: Event,
     secure: bool,
-    #[cfg(exact_native)]
+    #[cfg(not(exact_core_no_std))]
     captured: bool,
 }
 
@@ -102,8 +121,10 @@ pub struct CoreEngine<
     closed: Option<LayoutRetirement>,
     url: String,
     queue: VecDeque<QueuedInput>,
-    #[cfg(exact_native)]
+    #[cfg(not(exact_core_no_std))]
     receiver: submit::Receiver,
+    #[cfg(not(exact_core_no_std))]
+    development_sites: Option<sites::DevelopmentSites>,
     /// The turns kept, oldest first; `forgotten` turns before them are dropped.
     turns: Vec<Turn>,
     forgotten: u64,
@@ -119,6 +140,7 @@ pub struct CoreEngine<
     numbers: exact_core::scene_names::NodeNumbers,
     last: Option<publication::Projection>,
     entries: routing::Entries,
+    covered: covered::Covered,
     publication: exact_core::HostPublication,
     /// The entries of the scene the producer holds as acknowledged and of the one in
     /// flight, for the development counters.
@@ -132,10 +154,13 @@ pub struct CoreEngine<
     check: Option<(usize, Vec<String>)>,
     /// The entries that coverage has been read from.
     #[cfg(all(test, not(exact_native)))]
-    entries_read: std::cell::Cell<u64>,
+    entries_read: core::cell::Cell<u64>,
     /// The route declarations that coverage has read.
     #[cfg(all(test, not(exact_native)))]
-    declarations_read: std::cell::Cell<u64>,
+    declarations_read: core::cell::Cell<u64>,
+    /// As `check`, of each scroll's coverage.
+    #[cfg(test)]
+    coverage: core::cell::RefCell<Option<(usize, Vec<String>)>>,
 }
 
 /// Excess work a work check must refuse, done inside the path it checks.
@@ -157,6 +182,10 @@ pub(crate) enum Seed {
     FlatTabs,
     /// A plan with no tab reads its route declarations to learn that it has none.
     ScannedRoutes,
+    /// A scroll against a waiting change projects the live scene though one was kept.
+    RepeatedCoverage,
+    /// A scroll reads nothing of the rows a waiting change moves.
+    BlindCoverage,
     #[cfg(all(exact_native, debug_assertions))]
     RevisitComposition,
     /// A revision built from a delta's rows carries its removals, and a structural one its
@@ -185,11 +214,12 @@ pub(crate) enum Seed {
 pub struct HostInputs {
     pub viewport: Viewport,
     pub platform: Box<dyn exact_scene::text::StyledPlatform>,
-    pub column: exact_kernel::style::metrics::Column,
+    pub column: exact_core_plan::StyleColumn,
 }
 
 /// The run style of a measured text before its own rows: the kernel's initial run style,
 /// written out because building it from the style rows links the whole row table.
+#[cfg(not(exact_core_no_std))]
 fn measure_style() -> exact_kernel::TextStyle {
     exact_kernel::TextStyle {
         font_size: 16.,
@@ -210,6 +240,7 @@ fn measure_style() -> exact_kernel::TextStyle {
 
 /// The paragraph of a measured text before its own rows: the kernel's initial paragraph,
 /// with `strut` as its strut.
+#[cfg(not(exact_core_no_std))]
 fn measure_paragraph(strut: exact_kernel::TextStyle) -> exact_kernel::text::Paragraph {
     exact_kernel::text::Paragraph {
         markup: Default::default(),
@@ -230,13 +261,14 @@ fn measure_paragraph(strut: exact_kernel::TextStyle) -> exact_kernel::text::Para
 
 /// The kernel's request for one run of resolved text: the size, effective weight and line
 /// height the core resolved, on the default style.
+#[cfg(not(exact_core_no_std))]
 fn measure_points(
     platform: Box<dyn exact_scene::text::StyledPlatform>,
 ) -> exact_core::layout_seam::MeasurePoints {
     use exact_kernel::{text::Paragraph, AxisOffer, TextMeasureRequest, TextRun, TextStyle};
     let base = measure_style();
     let plain = measure_paragraph(base);
-    std::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
+    alloc::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
         let style = TextStyle {
             font_size: r.size,
             font_weight: r.weight,
@@ -284,6 +316,27 @@ fn measure_points(
     })
 }
 
+#[cfg(exact_core_no_std)]
+fn measure_points(
+    platform: Box<dyn exact_scene::text::StyledPlatform>,
+) -> exact_core::layout_seam::MeasurePoints {
+    use exact_scene::text::{AxisOffer, Measurement, ResolvedStyle, TextRun};
+    alloc::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
+        let runs = [TextRun::new(r.text, ResolvedStyle { font_size: r.size })];
+        let m = platform.measure(&Measurement {
+            runs: &runs,
+            width: if r.min_content {
+                AxisOffer::MinContent
+            } else if r.width.is_finite() {
+                AxisOffer::Definite(r.width)
+            } else {
+                AxisOffer::MaxContent
+            },
+        });
+        [m.width, m.height, m.baseline]
+    })
+}
+
 /// The room a turn list keeps after a host forgets turns: what it holds, and at least as
 /// many as a list that has held one turn has room for, so a list a backlog grew gives the
 /// backlog's room back and one a host empties turn by turn reallocates nothing.
@@ -306,6 +359,7 @@ fn layout_refusal(key: LayoutRefusalKey) -> Refusal {
 
 impl CoreEngine {
     /// A delivered plan gets its evaluator and launch roots from the dynamic reader.
+    #[cfg(all(not(exact_core_no_std), not(exact_core_product)))]
     pub fn new(plan: impl IntoPlan, id: u64, host: HostInputs) -> Result<Self, String> {
         use exact_core_plan::{tabs, TABS};
         let plan = plan.into_plan();
@@ -369,7 +423,7 @@ where
             style_column: Some(host.column),
             ..links
         };
-        let column = exact_kernel::style::relative::column_index(host.column);
+        let column = exact_core_plan::vocab::column_index(host.column);
         // A product without a router (`ROUTES` false) links no location check either.
         let routes = if ROUTES {
             links.routes.map(routing::checked)
@@ -405,8 +459,10 @@ where
             .ok_or("use a representable viewport and body font")?;
         Ok(Self {
             plan: shared.clone(),
-            #[cfg(exact_native)]
+            #[cfg(not(exact_core_no_std))]
             receiver: submit::Receiver::new(epoch.clone()),
+            #[cfg(not(exact_core_no_std))]
+            development_sites: None,
             reply_epoch: (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch),
             viewport_points: (DATA && used.contains_key("resource.exactViewport"))
                 .then_some([host.viewport.width, host.viewport.height]),
@@ -437,6 +493,7 @@ where
             numbers: Default::default(),
             last: None,
             entries: Default::default(),
+            covered: Default::default(),
             publication: Default::default(),
             #[cfg(exact_native)]
             held: (0, 0),
@@ -448,6 +505,8 @@ where
             entries_read: Default::default(),
             #[cfg(all(test, not(exact_native)))]
             declarations_read: Default::default(),
+            #[cfg(test)]
+            coverage: Default::default(),
         })
     }
 
@@ -492,7 +551,7 @@ where
             arrival_ms,
             event,
             secure,
-            #[cfg(exact_native)]
+            #[cfg(not(exact_core_no_std))]
             captured: _captured,
         });
         Verdict::Queued
@@ -523,6 +582,66 @@ where
             refusal::Reason::Action(action) => Some(action),
             refusal::Reason::Named(_) => None,
         }
+    }
+
+    /// Install the delivered plan's development site table; release products omit this call.
+    #[cfg(not(exact_core_no_std))]
+    pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let table = sites::DevelopmentSites::read(bytes, &self.plan.encode())?;
+        self.development_sites = Some(table);
+        Ok(())
+    }
+
+    /// Visit each live node's `(slot, host_id, test_id)` when the session or epoch moved past
+    /// `since`, returning the new `(session_id, epoch)`.
+    #[cfg(not(exact_core_no_std))]
+    pub fn test_identifiers(
+        &self,
+        since: Option<(u64, u64)>,
+        mut f: impl FnMut(u32, u32, &str),
+    ) -> Option<(u64, u64)> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        let state = (self.scene.session(), reader.epoch());
+        if since == Some(state) {
+            return None;
+        }
+        session.for_each_test_identifier(|id, name| {
+            if let Some(number) = reader.number(id) {
+                f(id.slot, number, name);
+            }
+        });
+        Some(state)
+    }
+
+    /// Whether a text edit for this displayed field target is waiting in the input queue.
+    #[cfg(not(exact_core_no_std))]
+    pub fn field_edit_queued(&self, target: Target) -> bool {
+        let live_matches = || {
+            self.session.as_ref().is_none_or(|session| {
+                self.numbers
+                    .resolve(&session.reader(), target.node)
+                    .is_none_or(|id| id.generation == target.generation)
+            })
+        };
+        self.queue.iter().any(|item| match &item.event {
+            Event::Shown {
+                generation, input, ..
+            } => matches!(
+                input.as_ref(),
+                Event::Text { node, .. } if *node == target.node && *generation == target.generation
+            ),
+            Event::Text { node, .. } => *node == target.node && live_matches(),
+            Event::Observed { record, .. } => {
+                record.node == target.node
+                    && record.node_generation == target.generation
+                    && matches!(
+                        exact_scene::Observed::of(record.kind),
+                        Some(exact_scene::Observed::Value | exact_scene::Observed::Composition)
+                    )
+            }
+            _ => false,
+        })
     }
 
     /// The index the next recorded turn takes.
@@ -571,9 +690,14 @@ where
     }
 
     fn post(&mut self, event: Event) -> Verdict {
-        #[cfg(exact_native)]
-        if self.receiver.captured && matches!(&event, Event::Shown { .. } | Event::Native { .. }) {
-            return Verdict::WrongSession;
+        #[cfg(not(exact_core_no_std))]
+        {
+            let is_shown = matches!(&event, Event::Shown { .. });
+            #[cfg(exact_native)]
+            let is_shown = is_shown || matches!(&event, Event::Native { .. });
+            if self.receiver.captured && is_shown {
+                return Verdict::WrongSession;
+            }
         }
         #[cfg(exact_native)]
         if self.sites.submit {
@@ -595,12 +719,12 @@ where
         let Some(queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };
-        #[cfg(exact_native)]
+        #[cfg(not(exact_core_no_std))]
         let mut event = match self.admit_shown_input(queued.event, queued.captured) {
             Ok(event) => event,
             Err(verdict) => return verdict,
         };
-        #[cfg(not(exact_native))]
+        #[cfg(exact_core_no_std)]
         let mut event = queued.event;
         if self.session.is_none() && matches!(event, Event::Clock { .. }) {
             return Verdict::Ended;
@@ -652,13 +776,37 @@ where
         match question {
             Question::Find { test_id } => session
                 .target(&test_id)
-                .map(|id| self.numbers.number(id))
+                .map(|id| session.reader().number(id).ok_or(Verdict::AppRefused))
                 .transpose()
-                .map(Answered::Node)
-                .map_err(|_| Verdict::AppRefused),
+                .map(Answered::Node),
             Question::Text { node } => self.texts(node).map(Answered::Texts),
+            #[cfg(not(exact_core_no_std))]
+            Question::Sources => Ok(Answered::Texts(
+                self.development_sites
+                    .as_ref()
+                    .map_or_else(Vec::new, sites::DevelopmentSites::sources),
+            )),
+            #[cfg(exact_core_no_std)]
             Question::Sources => Ok(Answered::Texts(Vec::new())),
-            Question::Site { .. } | Question::SetToken { .. } => Err(Verdict::AppRefused),
+            #[cfg(not(exact_core_no_std))]
+            Question::Site { node } => {
+                let id = self
+                    .numbers
+                    .resolve(&session.reader(), node)
+                    .ok_or(Verdict::AppRefused)?;
+                let (_, site) = self
+                    .sites
+                    .site(session.core(), id)
+                    .ok_or(Verdict::AppRefused)?;
+                self.development_sites
+                    .as_mut()
+                    .and_then(|sites| sites.node_site(site.declaration))
+                    .map(Answered::Site)
+                    .ok_or(Verdict::AppRefused)
+            }
+            #[cfg(exact_core_no_std)]
+            Question::Site { .. } => Err(Verdict::AppRefused),
+            Question::SetToken { .. } => Err(Verdict::AppRefused),
         }
     }
 
@@ -754,6 +902,9 @@ where
             session
                 .taken(&mut self.publication, revision)
                 .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+            if ROUTES {
+                self.covered.forget();
+            }
             // The delta frozen above released its records. Only a plan that mounts rows
             // after boot publishes a revision of many: its product gives back here, in a
             // take whose work is the revision's size, what that revision grew their pools
@@ -832,7 +983,11 @@ where
             });
         };
         let writes = journal::initial_writes(&self.plan, &session);
+        // A product without a router holds no entry, so it has none to replace.
         self.entries = entries;
+        if ROUTES {
+            self.covered.clear();
+        }
         self.session = Some(session);
         self.url = canonical.clone();
         self.publication.changed(false);
@@ -869,6 +1024,21 @@ where
             session.forget_outcomes();
         }
     }
+
+    fn retire_step(&mut self) -> bool {
+        if self.session.is_some() {
+            let retired = self.take_layout_retirement();
+            self.session = None;
+            self.closed = retired;
+        }
+        if let Some(queue) = self.closed.as_mut() {
+            if !queue() {
+                return false;
+            }
+            self.closed = None;
+        }
+        true
+    }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16> Deadlines
@@ -903,16 +1073,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
 where
     Self: DataPath,
 {
-    /// Whether the pending delta alone can build the revision. Outside a native catalogue
-    /// a route change publishes the router's entries beside the delta's rows.
+    /// Whether the pending delta alone can build the revision.
     fn delta_allowed(&self, allowed: bool) -> bool {
         #[cfg(test)]
         let allowed = allowed && self.seed != Seed::FullProjection;
-        let routed = cfg!(exact_native) && self.publication.routed();
-        allowed && !routed && !self.publication.recovering()
+        allowed && !self.publication.recovering()
     }
 
-    /// A revision from the whole projection, compared against the producer's tables.
+    /// A revision built from the pending delta's rows (in place or structurally, updating
+    /// the kept native chrome and dialogs beside the projection), or from a whole projection
+    /// where only a walk can publish it, then compared against the producer's tables.
     #[cfg(exact_native)]
     fn walk(&mut self, allowed: bool) -> Result<Option<Revision>, String> {
         let allowed = self.delta_allowed(allowed);
@@ -920,13 +1090,56 @@ where
         // Number a staged copy: a refused publication leaves the host numbers.
         let mut numbers = self.numbers.clone();
         let core = &session.style_reader();
-        let delta = allowed && self.sites.delta_only(&self.entries);
-        let updates = delta.then(|| core.pending_updates()).flatten();
-        let projection = match (updates, &self.last) {
-            (Some(updates), Some(last)) => {
+        let change = (allowed && self.last.is_some()).then(|| match EDITS {
+            true => core.pending_change(),
+            false => core
+                .pending_updates()
+                .map(|updated| exact_core::scene_delta::PendingChange {
+                    updated,
+                    ..Default::default()
+                }),
+        });
+        let change = change.flatten();
+        let keyed = |row: &exact_core::scene_delta::TextNode| {
+            let held = numbers.held(row.id);
+            let last = self.last.as_ref();
+            publication::navigates(row)
+                || held.is_some_and(|n| last.is_some_and(|l| l.keyed.holds(n)))
+        };
+        let structural = EDITS
+            && change.as_ref().is_some_and(|c| {
+                !(c.created.is_empty() && c.removed.is_empty() && c.parents.is_empty())
+                    || self.publication.routed()
+                    || c.updated.iter().any(keyed)
+            });
+        let projection = match (change, &self.last) {
+            (Some(change), Some(last)) if structural => {
+                match self
+                    .sites
+                    .structure(core, &numbers, last, change, &self.entries.rows)?
+                {
+                    Some(built) => {
+                        let mut next = last.clone();
+                        core.table_work()
+                            .count(|c| c.bytes_copied += publication::extent(&last.tables).1);
+                        built.install(core, &mut numbers, &mut next, &self.entries.pushed)?;
+                        next
+                    }
+                    None => self
+                        .sites
+                        .project::<EDITS>(core, &self.entries, &mut numbers)?,
+                }
+            }
+            (Some(change), Some(last)) => {
                 let frame = |row: &_| core.host_frame(row);
-                self.sites
-                    .update(core, &mut numbers, last, updates, frame)?
+                self.sites.update(
+                    core,
+                    &mut numbers,
+                    last,
+                    change.updated,
+                    frame,
+                    &self.entries,
+                )?
             }
             _ => self
                 .sites
@@ -957,6 +1170,9 @@ where
         session
             .taken(&mut self.publication, revision)
             .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+        if ROUTES {
+            self.covered.forget();
+        }
         self.receiver.retire(retired);
         Ok(next)
     }
@@ -1042,8 +1258,8 @@ where
                 }
                 let change = publisher::Change {
                     items: staged.items.iter().map(|(_, item)| item).collect(),
-                    rows: std::mem::take(&mut staged.rows),
-                    removals: std::mem::take(&mut staged.removals),
+                    rows: core::mem::take(&mut staged.rows),
+                    removals: core::mem::take(&mut staged.removals),
                 };
                 let next = self.scene.change(&last.tables.roots, change)?;
                 #[cfg(test)]
@@ -1170,6 +1386,49 @@ mod initial_tests {
         let mut plain = super::measure_paragraph(kernel);
         plain.line_clamp += 1;
         assert_ne!(plain, Paragraph::from_style(&Default::default()));
+    }
+
+    #[test]
+    fn engine_retire_step_releases_open_session_incrementally() {
+        use exact_engine_api::{Engine, Metrics, StyledPlatform, Viewport};
+        struct Fixed;
+        impl StyledPlatform for Fixed {
+            fn measure(&self, _r: &exact_scene::text::Measurement<'_>) -> Metrics {
+                Metrics {
+                    width: 40.,
+                    height: 16.,
+                    baseline: 12.,
+                }
+            }
+        }
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
+        let plan =
+            exact_plan::Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap();
+        let mut engine = super::CoreEngine::new(
+            &plan,
+            1,
+            super::HostInputs {
+                viewport: Viewport {
+                    width: 390.,
+                    height: 844.,
+                    font: 16.,
+                },
+                platform: Box::new(Fixed),
+                column: exact_core_plan::StyleColumn::Web,
+            },
+        )
+        .unwrap();
+        engine.open("/").unwrap();
+        assert!(engine.session.is_some());
+        let mut steps = 0usize;
+        while !engine.retire_step() {
+            steps += 1;
+            assert!(steps < 10_000);
+        }
+        assert!(engine.session.is_none());
+        assert!(engine.closed.is_none());
+        assert!(engine.retire_step());
     }
 }
 #[cfg(test)]

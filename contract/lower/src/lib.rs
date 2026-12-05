@@ -39,6 +39,7 @@ pub mod controls;
 pub mod dataset;
 mod decorations;
 mod disabled_look;
+pub mod editor_grammar;
 mod edits;
 mod entry;
 pub use entry::{

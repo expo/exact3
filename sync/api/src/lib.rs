@@ -1,11 +1,13 @@
 //! The synced collection owner and its typed store boundary (LLP 1203.000 §3).
 
+mod outbox;
 mod owner;
 mod pace;
 mod records;
 mod session;
 mod stored;
 
+pub use outbox::*;
 pub use owner::*;
 pub use pace::*;
 pub use records::*;

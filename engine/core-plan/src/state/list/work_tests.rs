@@ -78,7 +78,7 @@ fn window_work_at_three_logical_lengths() {
         );
         assert_eq!((bootstrap, before.len(), mounted, retired), (16, 12, 1, 1));
         for (start, end, delta) in [(-1, n, 24.), (0, n + 1_000, 0.)] {
-            assert_eq!(s.list(id).unwrap().items.len(), n as usize);
+            assert_eq!(s.list(id).unwrap().len(), n as usize);
             let keys = s.core().table_work().read().keys_compared;
             let at = s.window_position(id).unwrap();
             let render = s.core().table_work().read().rows_rendered;
@@ -87,7 +87,7 @@ fn window_work_at_three_logical_lengths() {
             let count = s.core().layout_counters();
             let logical_keys = s.core().table_work().read().keys_compared - keys;
             if cfg!(debug_assertions) {
-                assert_eq!(logical_keys, (end - start) as u64);
+                assert_eq!(logical_keys, (end - start - n) as u64);
             }
             let mounted = rows(&s, id);
             let rendered = s.core().table_work().read().rows_rendered - render;
@@ -125,9 +125,10 @@ fn window_work_at_three_logical_lengths() {
         settle(&mut s, id, edge);
         let last = (n + 999) as f64;
         let l = s.list(id).unwrap();
-        assert!(l.mounted.iter().any(
-            |m| matches!(m.child, Child::Row(i) if l.items[i].item.as_number() == Some(last))
-        ));
+        assert!(l
+            .mounted
+            .iter()
+            .any(|m| matches!(m.child, Child::Row(i) if l.row(i).item.as_number() == Some(last))));
         assert!(rows(&s, id).len() <= 12);
     }
 }
@@ -320,17 +321,19 @@ fn drawn_turn_work_counts_index_entries_and_allocated_bytes() {
                 });
                 assert_eq!(rows(&s, id), before);
             }
-            assert_eq!(s.list(id).unwrap().items.len() as u64, size);
-            let (nodes, rows, keys) = if action == 0 {
-                (48, 24, size + 100)
+            assert_eq!(s.list(id).unwrap().len() as u64, size);
+            let bound = if action == 0 {
+                [48, 24, size + 100, 64 * size + 8192, 1024 * size + 524288]
+            } else if n == 1_000_000 {
+                // One-row supplied append/prepend allocates and indexes only the changed
+                // and mounted rows, not the million-row membership.
+                [1, 0, 1, 1024, 98304]
             } else {
-                (1, 0, size)
+                // Concat at n <= 10,000 builds a fresh list value inside evaluation, then
+                // applies only the single end-key edit to the index.
+                [1, 0, 1, 1024, 1024 * size + 524288]
             };
-            check(
-                kind,
-                work,
-                [nodes, rows, keys, 64 * size + 8192, 1024 * size + 524288],
-            );
+            check(kind, work, bound);
         }
         let end = s.window_position(id).unwrap().1;
         check(
@@ -486,7 +489,7 @@ fn keyed_membership_edits_and_a_width_change_bound_work_at_each_length() {
                 nodes + settle(s, id, at)[0]
             });
             let list = session.list(id).unwrap();
-            assert_eq!(list.items.len(), size);
+            assert_eq!(list.len(), size);
             let at = session.window_position(id).unwrap().0;
             eprintln!("work {n} {kind} {work:?}, anchor {anchor} at {pos}, offset {at}");
             assert_eq!(at, (pos * 24) as f64 + 3.);

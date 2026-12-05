@@ -1,7 +1,10 @@
 //! UAX #9. Scalar indices address the resolution arrays; checkpoints use UTF-8 bytes.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::ops::Range;
 use exact_layout::{Direction, UnicodeBidi};
 use exact_text_tables::{bidi_bracket, bidi_class, BidiBracketType, BidiClass as C};
-use std::ops::Range;
 use C::*;
 mod sequence;
 fn isolate(c: C) -> bool {
@@ -584,9 +587,9 @@ mod tests {
     #[test]
     fn a_removed_characters_level_is_sought_a_cell_a_step() {
         for n in [512usize, 4096] {
-            let text: String = std::iter::once('a')
-                .chain(std::iter::repeat_n('\u{ad}', n))
-                .chain(std::iter::once('b'))
+            let text: String = core::iter::once('a')
+                .chain(core::iter::repeat_n('\u{ad}', n))
+                .chain(core::iter::once('b'))
                 .collect();
             let paragraph = resolve(&text, Some(0));
             assert_eq!(paragraph.levels.len(), n + 2);

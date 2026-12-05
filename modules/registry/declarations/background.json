@@ -160,7 +160,8 @@
     }
   },
   "targetRefusals": {
-    "tvos": "tvOS does not support persistent background sync/transfers"
+    "tvos": "tvOS does not support persistent background sync/transfers",
+    "web": "Web does not provide OS-scheduled headless background sync wakes (LLP 1209.003 D1)"
   },
   "version": "0.1.0",
   "views": {}

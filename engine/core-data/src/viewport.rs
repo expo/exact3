@@ -1,5 +1,8 @@
 //! Synchronous viewport resources observe the destination record at the host's sample.
 use super::{Plan, TypeKind, TypesId, Value};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 pub type Project = fn(&Plan, TypesId, [f32; 2]) -> Option<Value>;
 

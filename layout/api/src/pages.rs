@@ -1,5 +1,8 @@
 //! Sparse tables for the arena's increasing fragment ids and the tree's node keys.
 //! A growing page moves at most 256 slots. Only occupied pages have a directory entry.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::{FragmentId, NodeKey};
 
 pub trait PageKey {
@@ -208,7 +211,7 @@ impl<V> Pages<V> {
 /// clearing a turn gives back its directory after a bulk edit.
 #[derive(Default)]
 pub struct NodeMarks {
-    words: std::collections::HashMap<u64, u64>,
+    words: crate::no_std_collections::HashMap<u64, u64>,
     count: usize,
 }
 
@@ -266,7 +269,7 @@ impl<V> Iterator for Slots<V> {
 impl<V: 'static> Pages<V> {
     /// Each release advances one owned slot, or frees a whole page of plain values.
     pub fn retire(self, arena: &crate::FragmentArena) {
-        if !std::mem::needs_drop::<V>() {
+        if !core::mem::needs_drop::<V>() {
             arena.retire_values(self.pages);
         } else if !self.pages.is_empty() {
             arena.retire_steps(Slots(self.pages));

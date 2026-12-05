@@ -1,5 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
+use alloc::{
+    borrow::ToOwned,
+    collections::{BTreeMap, BTreeSet},
+    string::{String, ToString},
+    vec::Vec,
+};
+use core::fmt;
 
 pub const MAX_DEPTH: usize = 8;
 pub const MAX_NODES: usize = 64;
@@ -38,7 +43,7 @@ impl fmt::Display for Refusal {
         write!(f, "{:?}: {}; fix: {}", self.reason, self.detail, self.fix)
     }
 }
-impl std::error::Error for Refusal {}
+impl core::error::Error for Refusal {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

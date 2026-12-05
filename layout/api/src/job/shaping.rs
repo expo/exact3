@@ -1,5 +1,8 @@
 //! Shape tickets and replies are allocated on the first request from an inline frame.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 pub(crate) trait ShapeStore {
     fn tables(&self) -> &ShapeTables;
@@ -13,7 +16,7 @@ const CAPACITY: usize = 256;
 /// at most `CAPACITY` entries whatever its keys, so no choice of keys makes a search
 /// longer than 256 comparisons, and a seed would only decide at which reply a table
 /// is rebuilt: a call's instructions are then its inputs' and no run's own.
-type Unseeded = std::hash::BuildHasherDefault<std::collections::hash_map::DefaultHasher>;
+type Unseeded = core::hash::BuildHasherDefault<crate::no_std_collections::DefaultHasher>;
 
 #[derive(Default)]
 pub(crate) struct ShapeTables {
@@ -90,7 +93,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         let frame = w.stack.last_mut().unwrap();
         self.state
             .arena
-            .retire_values(std::mem::take(&mut frame.shaping));
+            .retire_values(core::mem::take(&mut frame.shaping));
         w.requested = inputs.len();
         w.received = 0;
         frame.shaping.reserve(inputs.len());
@@ -164,7 +167,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                         return None;
                     }
                     _ if equal => {
-                        let own = std::mem::replace(&mut input.paragraph, cached.clone());
+                        let own = core::mem::replace(&mut input.paragraph, cached.clone());
                         posting.shared_text = Some((own, cached));
                     }
                     _ => {

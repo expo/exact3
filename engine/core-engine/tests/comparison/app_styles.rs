@@ -162,7 +162,7 @@ fn every_app_style_field_has_a_count_of_whole_plans() {
         super::ledger::check_ledger(&table, include_str!("../app-styles.tsv")).unwrap();
     }
     assert_eq!(fields.len(), 93);
-    assert_eq!(totals.iter().sum::<usize>(), 94);
+    assert_eq!(totals.iter().sum::<usize>(), 95);
 }
 
 /// Make the change observable even when a parent would otherwise stretch the box.

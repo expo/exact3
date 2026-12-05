@@ -69,7 +69,13 @@ use crate::{
     RegionKind, RegionsId, SlotsId, Stdlib, StrId, TypeKind, TypesId, EXTENDED_FORMAT_DIGEST,
     FORMAT_DIGEST, FORMAT_VERSION,
 };
-use std::collections::{HashMap, HashSet};
+use alloc::{
+    borrow::ToOwned,
+    collections::{BTreeMap as HashMap, BTreeSet as HashSet},
+    string::String,
+    vec,
+    vec::Vec,
+};
 
 include!(concat!(env!("OUT_DIR"), "/collection.rs"));
 
@@ -277,8 +283,8 @@ impl From<PlanError> for Error {
     }
 }
 
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let (name, reason) = match self {
             Self::Format(error) => return error.fmt(f),
             Self::ProductLinks { name } => {
@@ -332,7 +338,7 @@ impl std::fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl core::error::Error for Error {}
 
 /// The repeat key of a window over a two-field key, which no two rows share: the first
 /// field's text with its length and `:` before it, then `:` and the second field's text. The
@@ -378,7 +384,7 @@ pub struct CollectionPlan {
 /// Product entries checked against a collection plan before its writer opens.
 pub trait SelectCollection {
     /// What the engine opens with, carrying the plan used to build the catalog.
-    type Checked: std::borrow::Borrow<CollectionPlan>;
+    type Checked: core::borrow::Borrow<CollectionPlan>;
 
     /// Check the product's entries against the plan, retaining the checked selection.
     fn select(self, plan: CollectionPlan) -> Result<Self::Checked, String>;
@@ -388,7 +394,7 @@ impl CollectionPlan {
     /// Validate and encode a plan, retaining the normalized plan and declaration.
     #[inline]
     pub fn from_plan(plan: Plan, declaration: Declaration) -> Result<(Self, Vec<u8>), Error> {
-        let bytes = Self::encode(&plan, std::slice::from_ref(&declaration))?;
+        let bytes = Self::encode(&plan, core::slice::from_ref(&declaration))?;
         Ok((Self { plan, declaration }, bytes))
     }
 

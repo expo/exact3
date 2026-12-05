@@ -1,12 +1,16 @@
 //! A cells list supplies the padding its row's author left unsaid. Compile that
 //! decision against the host's metric column once for each row declaration.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use crate::{RegionLinks, StyleColumn};
+use alloc::collections::BTreeMap;
+use core::any::Any;
 use exact_core::keyed::tree::Node;
 use exact_core::scene_delta::Field;
 use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleRule, StyleValue};
 use exact_core_eval::Trap;
-use std::{any::Any, collections::BTreeMap};
 
 fn defaults(p: &Plan, id: NodesId, column: StyleColumn) -> Vec<(P, Value)> {
     if column == StyleColumn::Terminal {
@@ -25,12 +29,7 @@ fn defaults(p: &Plan, id: NodesId, column: StyleColumn) -> Vec<(P, Value)> {
     {
         return Vec::new();
     }
-    let Some(inset) = exact_kernel::style::metrics::length_in(
-        exact_kernel::metric::LIST_ROW_INSET,
-        column,
-        0.,
-        0.,
-    ) else {
+    let Some(inset) = crate::vocab::list_row_inset(column) else {
         return Vec::new();
     };
     let written = |style| {

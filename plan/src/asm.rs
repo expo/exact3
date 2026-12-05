@@ -10,6 +10,7 @@
 use crate::bytes::Writer;
 use crate::generated::{Opcode, Operand, Stdlib};
 use crate::{DerivesId, MutationsId, ResourcesId, SlotsId, StrId, TypesId};
+use alloc::vec::Vec;
 
 /// A forward-jump label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

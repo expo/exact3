@@ -2,6 +2,7 @@ refusal_fields!(SizeIndex {
     order,
     positions,
     rows,
+    ends,
     tree,
     estimate,
     epoch,
@@ -23,6 +24,7 @@ refusal_fields!(SumTree {
     sums,
     measured,
     base,
+    head,
     len,
     zeros,
     visits

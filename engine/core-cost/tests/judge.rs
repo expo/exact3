@@ -408,3 +408,75 @@ fn a_publication_or_a_bulk_bracket_that_outgrows_its_law_is_refused() {
     assert!(named("reply-all acknowledge"), "{failures:?}");
     assert!(named("move-head-to-tail take 3 "), "{failures:?}");
 }
+
+/// Seed (`extra_linear_row_work`): 600 extra instructions per unchanged row hides under
+/// the legacy 123/122 insns/B allowance (where the calibrated decoder takes ~85 insns/B),
+/// so the legacy residual clamps at 1 and passes, while the calibrated decoder envelope
+/// refuses it unconditionally.
+#[test]
+fn calibrated_envelope_refuses_extra_linear_row_work_hidden_under_legacy_allowance() {
+    use exact_core_cost::calibrate::judge_calibrated;
+    let body_bytes = |n: usize| 32 * n;
+    let envelopes: Vec<f64> = SIZES.iter().map(|&n| 85. * body_bytes(n) as f64).collect();
+    let clean: Vec<Reading> = SIZES
+        .iter()
+        .zip(&envelopes)
+        .map(|(&n, &env)| Reading {
+            work: env + 100_000.,
+            input: env + 95_000.,
+            attempts: vec![
+                Attempt {
+                    instructions: 4_000.,
+                    changed: 2,
+                    blocked: false,
+                },
+                Attempt {
+                    instructions: 60.,
+                    changed: 0,
+                    blocked: true,
+                },
+                Attempt {
+                    instructions: 100.,
+                    changed: 0,
+                    blocked: false,
+                },
+            ],
+            acknowledge: 500.,
+            revisions: 1,
+            bytes: body_bytes(n),
+        })
+        .collect();
+    assert!(judge_calibrated("reply-one-middle", &clean, &envelopes).is_empty());
+
+    // Inject 600 insns/row of extra linear work: total at N=10,000 is ~33.3M, still well
+    // below the legacy 123 * 320,000 = 39.36M allowance, so legacy brackets pass it!
+    let seeded: Vec<Reading> = clean
+        .iter()
+        .zip(SIZES)
+        .map(|(r, n)| Reading {
+            work: r.work + 600. * n as f64,
+            input: r.input + 600. * n as f64,
+            ..r.clone()
+        })
+        .collect();
+    let legacy = brackets("reply-one-middle", Law::Residual, DECODE, &seeded, true);
+    assert!(
+        legacy.is_empty(),
+        "extra_linear_row_work must hide under legacy 123 insns/B allowance: {legacy:?}"
+    );
+    let calibrated = judge_calibrated("reply-one-middle", &seeded, &envelopes);
+    assert!(
+        !calibrated.is_empty(),
+        "calibrated envelope must refuse extra_linear_row_work"
+    );
+}
+
+/// Seed (`same_height_title_dirties_list`): a flat layout-only reading passes 1.25x,
+/// whereas one that dirties the list scales with N and is refused.
+#[test]
+fn layout_only_law_refuses_same_height_edit_that_dirties_the_list() {
+    use exact_core_cost::calibrate::judge_layout_only;
+    assert!(judge_layout_only("rows-title-edit", &[8_000., 8_400., 8_900., 9_500.]).is_empty());
+    let refused = judge_layout_only("rows-title-edit", &[8_000., 45_000., 420_000., 4_100_000.]);
+    assert_eq!(refused.len(), 3, "{refused:?}");
+}

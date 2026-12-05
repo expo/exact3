@@ -248,6 +248,11 @@ fn required_file(component: Component) -> &'static str {
         Component::Core => "bin/exact",
         Component::Javascript => "bin/bun",
         Component::Browser => "session/web/helper.mjs",
+        Component::IosHost => "apple/manifest.json",
+        Component::AndroidHost => "android/manifest.json",
+        Component::GameEngine => "game/manifest.json",
+        Component::ManagedRust => "rust/bin/rustc",
+        Component::DebugSymbols => "symbols/manifest.json",
     }
 }
 fn validate_manifest(m: &Manifest, target: &str) -> Result<()> {

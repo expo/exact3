@@ -1,11 +1,12 @@
 //! Immutable fragments. Each allocation, cache entry and accepted root owns a reference.
+use crate::no_std_collections::HashMap;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::{child_list::*, space::*, types::*, LineRecord};
+use alloc::{collections::VecDeque, rc::Rc};
+use core::cell::RefCell;
 use exact_layout_unit::*;
-use std::{
-    cell::RefCell,
-    collections::{HashMap, VecDeque},
-    rc::Rc,
-};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Fragment {
@@ -106,7 +107,7 @@ const QUEUED: usize = 4096;
 /// queue a chunk at a time (LLP 1186 §3.3).
 struct Pending {
     first: VecDeque<Release>,
-    spilled: std::collections::LinkedList<VecDeque<Release>>,
+    spilled: alloc::collections::LinkedList<VecDeque<Release>>,
     /// The releases in `spilled`.
     after: usize,
     /// The length `first` may reach: `QUEUED`, or nothing while a chunk comes after it.
@@ -249,7 +250,7 @@ pub struct RecordedColumn {
 
 impl ColumnRecord {
     fn ids(&self) -> impl Iterator<Item = FragmentId> + '_ {
-        std::iter::once(self.content).chain(
+        core::iter::once(self.content).chain(
             self.columns
                 .iter()
                 .flat_map(|column| column.pieces.iter().map(|p| p.fragment)),
@@ -358,7 +359,7 @@ impl Storage {
 }
 pub(crate) type Store = Rc<RefCell<Storage>>;
 /// An arena as a lookup of lines names it.
-pub(crate) type Within = std::rc::Weak<RefCell<Storage>>;
+pub(crate) type Within = alloc::rc::Weak<RefCell<Storage>>;
 #[derive(Clone)]
 pub struct FragmentArena {
     pub(crate) store: Store,
@@ -420,7 +421,7 @@ impl FragmentArena {
             .map(|(slot, (_, n))| (FragmentId(slot as u32), *n))
             .collect();
         counts.sort();
-        let mut lists = std::collections::HashSet::new();
+        let mut lists = crate::no_std_collections::HashSet::new();
         let mut held = Vec::new();
         for (_, (fragment, _)) in s.fragments.iter() {
             for chunk in fragment.children.chunks() {
@@ -765,7 +766,7 @@ impl NodeCache {
         }
         let slots = match kind {
             CacheKind::Layout => &mut self.layouts[..],
-            CacheKind::Measure => std::slice::from_mut(&mut self.measure),
+            CacheKind::Measure => core::slice::from_mut(&mut self.measure),
         };
         self.arena.retain(id);
         if let Some(old) = put(slots, (solver, f.key), id) {
@@ -789,7 +790,7 @@ impl NodeCache {
     ) -> Option<(FragmentId, HeightProof)> {
         let slots = match kind {
             CacheKind::Layout => &self.layouts[..],
-            CacheKind::Measure => std::slice::from_ref(&self.measure),
+            CacheKind::Measure => core::slice::from_ref(&self.measure),
         };
         let (_, id) = slots.iter().flatten().find(|(k, _)| *k == (solver, key))?;
         Some((*id, self.arena.get(*id).proof))

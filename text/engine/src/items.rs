@@ -1,5 +1,8 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::{cell::OnceCell, ops::Range};
 use exact_layout::{Direction, LayoutUnit, NodeKey, TextStyle, UnicodeBidi, VerticalAlign};
-use std::{cell::OnceCell, ops::Range};
 #[derive(Clone, Debug, PartialEq)]
 pub enum ItemKind {
     Text,
@@ -309,7 +312,7 @@ impl Flow {
         let i = u32::try_from(self.cells.len()).expect("paragraph exceeds cluster index range");
         self.indices.push(i);
         self.indices
-            .extend(std::iter::repeat_n(i + 1, c.ch.len_utf8() - 1));
+            .extend(core::iter::repeat_n(i + 1, c.ch.len_utf8() - 1));
         self.text.push(c.ch);
         if matches!(c.kind, ItemKind::Tab | ItemKind::SoftHyphen) {
             self.space_or_hyphen_shapes.push(self.cells.len());

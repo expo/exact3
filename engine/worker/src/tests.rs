@@ -660,3 +660,97 @@ fn a_delayed_clock_wakes_for_retry() {
 fn seeded_a_delayed_clock_stays_quiet() {
     retry_due_clock(Seed::QuietDelay);
 }
+
+#[test]
+fn worker_shutdown_polls_engine_retire_step_to_completion() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Retiring {
+        steps_left: usize,
+        observed: Arc<AtomicUsize>,
+    }
+    impl Engine for Retiring {
+        type Capability = ();
+        fn info(_: &Self::Capability) -> CapabilityInfo {
+            unreachable!()
+        }
+        fn post(&mut self, _: Event) -> Verdict {
+            Verdict::Accepted
+        }
+        fn run(&mut self) -> Verdict {
+            Verdict::Idle
+        }
+        fn sync(&mut self, _: Question) -> Result<Answered, Verdict> {
+            Err(Verdict::AppRefused)
+        }
+        fn deliver(&mut self, _: &Self::Capability, _: Reply) -> Verdict {
+            Verdict::Accepted
+        }
+        fn take_work(&mut self) -> Vec<Work<Self::Capability>> {
+            vec![]
+        }
+        fn take_cancelled(&mut self) -> Vec<Ticket> {
+            vec![]
+        }
+        fn resize(&mut self, _: Viewport) -> Verdict {
+            Verdict::Accepted
+        }
+        fn acknowledge(&mut self, _: Acknowledgement) -> Verdict {
+            Verdict::Accepted
+        }
+        fn refuse(&mut self, _: Acknowledgement) -> Verdict {
+            Verdict::Accepted
+        }
+        fn take_revision(&mut self) -> Result<Option<Revision>, String> {
+            Ok(None)
+        }
+        fn open(&mut self, url: &str) -> Result<String, Refusal> {
+            Ok(url.into())
+        }
+        fn url(&self) -> String {
+            "/".into()
+        }
+        fn turns(&self, _: u64) -> Vec<Turn> {
+            vec![]
+        }
+        fn retire_step(&mut self) -> bool {
+            self.observed.fetch_add(1, Ordering::SeqCst);
+            if self.steps_left > 0 {
+                self.steps_left -= 1;
+                false
+            } else {
+                true
+            }
+        }
+    }
+    let observed = Arc::new(AtomicUsize::new(0));
+    let observed_worker = observed.clone();
+    let (tx, rx) = channel();
+    let w = Worker::start(
+        4,
+        move || Retiring {
+            steps_left: 3,
+            observed: observed_worker,
+        },
+        move || {
+            let _ = tx.send(());
+        },
+    )
+    .unwrap();
+    let mailbox = w.mailbox();
+    drop(w);
+    loop {
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        if mailbox.drain().notifications.iter().any(|n| {
+            matches!(
+                n,
+                Notification::Stopped {
+                    panicked: false,
+                    ..
+                }
+            )
+        }) {
+            break;
+        }
+    }
+    assert_eq!(observed.load(Ordering::SeqCst), 4);
+}

@@ -149,6 +149,12 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
     let pairs = kinds.iter().flat_map(|k| hosts.iter().map(move |h| (s(k), s(h), &k["tier"])));
     let tier =
         lines(pairs, |(k, h, t)| format!("(Self::{k}, Host::{}) => Tier::{},", camel(h), s(&t[h])));
+    let from_names = kinds.iter().flat_map(|k| list(&k["from"]).iter().map(move |f| (s(k), s(f))));
+    let from_names = lines(from_names, |(k, f)| {
+        let guard = |(t, c)| (t, format!("Some({c:?})"));
+        let (node_type, guard) = f.split_once(':').map_or((f, "_".into()), guard);
+        format!("({node_type:?}, {guard}) => Some(Kind::{k}),")
+    });
     let from = kinds.iter().flat_map(|k| list(&k["from"]).iter().map(move |f| (s(k), s(f))));
     let from = lines(from, |(k, f)| {
         let guard = |(t, c)| (t, format!("Some(ControlKind::{c})"));
@@ -179,8 +185,13 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
          pub fn presented(self, host: Host) -> bool {{ match (self, host) {{\n{presented}}} }}\n}}\n\
          /// The kind a kernel node presents as, given the control kind the kernel reads from its\n\
          /// props (`ControlKind::of`), or none when the table has no row for it.\n\
+         #[cfg(not(exact_core_no_std))]\n\
          pub fn kind_of(node_type: exact_kernel::NodeType, control: Option<exact_kernel::ControlKind>) -> Option<Kind> {{\n\
-         use exact_kernel::{{ControlKind, NodeType}};\nmatch (node_type, control) {{\n{from}_ => None,\n}}\n}}\n"
+         use exact_kernel::{{ControlKind, NodeType}};\nmatch (node_type, control) {{\n{from}_ => None,\n}}\n}}\n\
+         /// The kind a node presents as by node type and control kind names.\n\
+         #[cfg(exact_core_no_std)]\n\
+         pub fn kind_of_name(node_type: &str, control: Option<&str>) -> Option<Kind> {{\n\
+         match (node_type, control) {{\n{from_names}_ => None,\n}}\n}}\n"
     );
     let low = |v: &Value| s(v).to_lowercase();
     let uikit = lines(kinds, |k| {
@@ -325,7 +336,7 @@ fn revision(table: &Value, rust: &mut String, swift: &mut String) {
          impl Revision {{\n/// An array's elements for a C reader: their address and count.\n\
          pub fn array(&self, array: Array) -> (*const u8, usize) {{ match array {{\n{at}}} }}\n\
          /// The bytes a consumer reads: the header and every array.\n\
-         pub fn size(&self) -> usize {{ use std::mem::size_of;\nsize_of::<Header>()\n{size}}}\n}}\n\
+         pub fn size(&self) -> usize {{ use core::mem::size_of;\nsize_of::<Header>()\n{size}}}\n}}\n\
          /// Each side table's rows by key, with the string each carries.\n\
          #[cfg_attr(not(test), derive(Clone))]\n\
          #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]\n\
@@ -398,7 +409,7 @@ fn access(table: &Value, rust: &mut String) -> String {
     w!(
         rust,
         "/// Accessibility state an `Authored` row carries, one bit each.\npub mod state {{\n{bits}}}\n\
-         /// The state bits a node's props author.\npub fn authored_state(props: &exact_kernel::PropList) -> u32 {{\nlet mut s = 0;\n{read}s\n}}\n"
+         /// The state bits a node's props author.\n#[cfg(not(exact_core_no_std))]\npub fn authored_state(props: &exact_kernel::PropList) -> u32 {{\nlet mut s = 0;\n{read}s\n}}\n"
     );
     let mut swift = String::from("// Generated from scene/tables/scene.json.\nimport UIKit\n");
     let bits = lines(states.iter().enumerate(), |(i, st)| {
@@ -959,7 +970,7 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
         .iter()
         .map(|style| format!("($mask).has(exact_kernel::generated::StyleId::{})", s(style)));
     let styles = styles.collect::<Vec<_>>().join(" | ");
-    w!(rust, "macro_rules! needs_paint_tables {{ ($mask:expr) => {{ {styles} }}; }}\npub(crate) use needs_paint_tables;\n");
+    w!(rust, "#[cfg(not(exact_core_no_std))]\nmacro_rules! needs_paint_tables {{ ($mask:expr) => {{ {styles} }}; }}\n#[cfg(not(exact_core_no_std))]\npub(crate) use needs_paint_tables;\n");
     swift.push_str(
         r#"func sceneString(_ arena: UnsafeBufferPointer<UInt8>, _ offset: UInt32, _ count: UInt32) -> String {
     String(decoding: UnsafeBufferPointer(rebasing: arena[Int(offset)..<Int(offset + count)]), as: UTF8.self)

@@ -1,6 +1,6 @@
 use crate::model::refuse;
 use crate::*;
-use std::collections::BTreeMap;
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 impl Location {
     /// Versioned value storage, independent of the URL spelling and visit history.

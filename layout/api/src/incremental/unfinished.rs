@@ -2,6 +2,9 @@
 //! what it began before it called anything else (LLP 1186 §3.1). A release build links
 //! none of it.
 use super::TxnEnd;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
 
 impl<T: LayoutTree> LayoutJob<T> {

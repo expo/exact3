@@ -9,7 +9,7 @@
 
 use crate::bytes::{Reader, Writer};
 use crate::{FieldsRange, HeapStr, InlineStr, Items, Plan, PlanError, Str, TypeKind, TypesId};
-use std::rc::Rc;
+use alloc::{rc::Rc, string::String, vec, vec::Vec};
 
 /// The pattern for text, whichever variant holds it: match text as
 /// `v @ str_value!()` and read it with [`Value::text`] or
@@ -51,8 +51,8 @@ pub enum Value {
 }
 
 /// The derived text, with the number printed by exact-num (LLP 1047 §6).
-impl std::fmt::Debug for Value {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for Value {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Value::Number(n) => f
                 .debug_tuple("Number")
@@ -786,7 +786,7 @@ fn a_value_is_sixteen_bytes() {
     assert_eq!(std::mem::size_of::<InlineStr>(), 15);
 }
 
-const _: () = assert!(std::mem::size_of::<Value>() == 16);
+const _: () = assert!(core::mem::size_of::<Value>() == 16);
 
 #[cfg(test)]
 mod text_tests {

@@ -53,6 +53,13 @@ Verbs:
   verify           Check hostless app facts and print a receipt.
   update           Move the app's toolchain pin to the qualified release.
   dev              Serve the app locally with live reload and interactive platform launch keys.
+  fmt              Format a Contract source file without changing literal spelling.
+  check            Check a Contract file or emit table-generated editor syntax grammars.
+  setup            Check host triple and Web, iOS, and Android build readiness.
+  build            Build a target app or game release artifact and sidecar symbols.
+  push             Publish an E4-checked signed OTA update for a distribution profile.
+  symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
+  migrate          Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -3880,6 +3887,372 @@ Its result, when it passes:
     "rebuilds",
     "simulator",
     "interactive"
+  ],
+  "type": "object"
+}
+```
+
+## `fmt`
+
+```text
+exact fmt: Format a Contract source file without changing literal spelling.
+
+Usage: exact fmt [path] [--check] [--stdout]
+
+Formats a Contract source file (default `app.contract`) using the compiler's
+source-preserving formatter (LLP 1209.009 D3). Pass `--check` to exit nonzero
+if formatting would change the file, or `--stdout` to return formatted text.
+
+Hosts: none; it takes no host.
+Target: <path>, optional. Contract file to format (default app.contract).
+Flags:
+  --check   Check formatting without writing files.
+  --stdout  Return formatted source in the result without writing.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "changed": {
+      "type": "boolean"
+    },
+    "file": {
+      "type": "string"
+    },
+    "formatted": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "file",
+    "changed",
+    "formatted"
+  ],
+  "type": "object"
+}
+```
+
+## `check`
+
+```text
+exact check: Check a Contract file or emit table-generated editor syntax grammars.
+
+Usage: exact check [path] [--grammar-textmate] [--grammar-treesitter]
+
+Parses and lowers a Contract source file (default `app.contract`) and reports
+save-time JSON diagnostics (LLP 1209.009 D3). Pass `--grammar-textmate` or
+`--grammar-treesitter` to emit compiler-table editor syntax grammars (P11/P15).
+
+Hosts: none; it takes no host.
+Target: <path>, optional. Contract file to check (default app.contract).
+Flags:
+  --grammar-textmate    Emit the P15 table-generated TextMate grammar JSON.
+  --grammar-treesitter  Emit the P15 table-generated Tree-sitter grammar.js.
+Global flags: --json, --strict, --help.
+Side effects: none.
+Progress: none. Cancellation: instant.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "errors": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "file": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "grammar": {},
+    "ok": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "file",
+    "ok",
+    "errors",
+    "grammar"
+  ],
+  "type": "object"
+}
+```
+
+## `setup`
+
+```text
+exact setup: Check host triple and Web, iOS, and Android build readiness.
+
+Usage: exact setup [--check]
+
+Checks the current developer host against the LLP 1209.002 D1 host-by-target
+matrix (Web without SDK, local Android SDK, local Xcode or remote iOS host).
+
+Hosts: none; it takes no host.
+Target: none.
+Flags:
+  --check  Verify readiness without installing packs.
+Global flags: --json, --strict, --help.
+Side effects: none.
+Progress: none. Cancellation: instant.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "check_only": {
+      "type": "boolean"
+    },
+    "host": {
+      "type": "string"
+    },
+    "targets": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "host",
+    "check_only",
+    "targets"
+  ],
+  "type": "object"
+}
+```
+
+## `build`
+
+```text
+exact build: Build a target app or game release artifact and sidecar symbols.
+
+Usage: exact build [host] [--profile <string>] [--release]
+
+Validates the host-by-target matrix and LLP 1172.014 E7 distribution profile
+(app-store, play, enterprise, app-drop, direct), generating PrivacyInfo.xcprivacy
+for iOS release builds and naming the digest-keyed sidecar symbol archive.
+
+Hosts: web, ios, android, macos, windows; optional (with none, serves the app interactively).
+Target: none.
+Arguments:
+  --profile <string>  optional. E7 distribution profile: app-store, play, enterprise, app-drop, or direct.
+Flags:
+  --release  Produce a release build with PrivacyInfo.xcprivacy and sidecar symbols.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "build_mode": {
+      "type": "string"
+    },
+    "permits_native_code_ota": {
+      "type": "boolean"
+    },
+    "privacy_manifest": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "profile": {
+      "type": "string"
+    },
+    "release": {
+      "type": "boolean"
+    },
+    "symbol_archive": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "target": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "target",
+    "release",
+    "profile",
+    "build_mode",
+    "permits_native_code_ota",
+    "privacy_manifest",
+    "symbol_archive"
+  ],
+  "type": "object"
+}
+```
+
+## `push`
+
+```text
+exact push: Publish an E4-checked signed OTA update for a distribution profile.
+
+Usage: exact push [--profile <string>] [--recovery <path>] [--candidate <path>]
+
+Checks distribution profile policy and directional persisted-state evolution
+manifests before publishing a signed OTA update (LLP 1209.000 D3, LLP 1209.002 D2).
+
+Hosts: none; it takes no host.
+Target: none.
+Arguments:
+  --profile <string>  optional. E7 distribution profile (default app-store).
+  --recovery <path>  optional. Recovery EvolutionManifest JSON path.
+  --candidate <path>  optional. Candidate EvolutionManifest JSON path.
+Global flags: --json, --strict, --help.
+Side effects: network.
+Progress: none. Cancellation: instant.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "admitted": {
+      "type": "boolean"
+    },
+    "profile": {
+      "type": "string"
+    },
+    "verdict": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "profile",
+    "admitted",
+    "verdict"
+  ],
+  "type": "object"
+}
+```
+
+## `symbolicate`
+
+```text
+exact symbolicate: Resolve a release fault record offline against a sidecar symbol archive.
+
+Usage: exact symbolicate <fault> --symbols <path>
+
+Symbolicates a release FaultRecord JSON file offline against a digest-matched
+SymbolArchive JSON file (LLP 1209.004 D1, recorded Beta waiver).
+
+Hosts: none; it takes no host.
+Target: <fault>, required. Path to the release FaultRecord JSON file.
+Arguments:
+  --symbols <path>  required. Path to the sidecar SymbolArchive JSON file.
+Global flags: --json, --strict, --help.
+Side effects: none.
+Progress: none. Cancellation: instant.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "frames": {
+      "type": "array"
+    },
+    "release_id": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "release_id",
+    "summary",
+    "frames"
+  ],
+  "type": "object"
+}
+```
+
+## `migrate`
+
+```text
+exact migrate: Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory.
+
+Usage: exact migrate [path] [--from-exact2] [--stability-inventory]
+
+Prints the per-store-class exact2 migration checklist (LLP 1209.008 D4), or
+with `--stability-inventory` prints the generated P15 1.0 GA stability inventory
+and OS/SDK support policy (LLP 1209.008 D1, D3).
+
+Hosts: none; it takes no host.
+Target: <path>, optional. Optional project directory.
+Flags:
+  --from-exact2          Produce the exact2-to-exact3 migration checklist.
+  --stability-inventory  Emit the P15 1.0 GA stability inventory and OS support policy.
+Global flags: --json, --strict, --help.
+Side effects: none.
+Progress: none. Cancellation: instant.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "checklist": {
+      "type": "array"
+    },
+    "from_exact2": {
+      "type": "boolean"
+    },
+    "os_support_policy": {
+      "type": "object"
+    },
+    "stability_inventory": {}
+  },
+  "required": [
+    "from_exact2",
+    "stability_inventory",
+    "os_support_policy",
+    "checklist"
   ],
   "type": "object"
 }

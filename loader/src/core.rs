@@ -1,9 +1,14 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 #[cfg(test)]
 use crate::tests::Seed;
-use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
-use std::rc::Rc;
+use alloc::{
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
+};
+use rust_core::cell::RefCell;
 
 #[derive(Debug)]
 struct Life {
@@ -122,7 +127,7 @@ impl<C> State<C> {
     }
     pub fn close(&mut self) {
         self.closed = true;
-        for (_, flight) in std::mem::take(&mut self.flights) {
+        for (_, flight) in rust_core::mem::take(&mut self.flights) {
             let mut life = flight.exchange.life.borrow_mut();
             life.verdict = Verdict::Ended;
             life.failure = Some(Reply::Failed {
@@ -167,7 +172,7 @@ impl<C> State<C> {
         }
     }
 }
-impl<C: Clone + std::fmt::Debug> State<C> {
+impl<C: Clone + rust_core::fmt::Debug> State<C> {
     pub fn pump<E: Engine<Capability = C>, T: Transport>(
         &mut self,
         engine: &mut E,

@@ -3,9 +3,12 @@ use crate::distribution::{Resolution, Target};
 use crate::fast_path::{in_flow, Admission, Bases, Stack};
 use crate::geometry::*;
 use crate::item::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use alloc::collections::{BTreeMap, VecDeque};
 use exact_layout::*;
 use exact_layout_block::positioned::{PositionedBox, PositionedStep};
-use std::collections::{BTreeMap, VecDeque};
 
 #[derive(Default)]
 struct Line {
@@ -98,9 +101,9 @@ pub(crate) struct Layout {
 /// frame that ends, one a step.
 impl Drop for Layout {
     fn drop(&mut self) {
-        self.arena.retire_list(std::mem::take(&mut self.items));
+        self.arena.retire_list(core::mem::take(&mut self.items));
         self.arena
-            .retire_list(std::mem::take(&mut self.positioned_refs));
+            .retire_list(core::mem::take(&mut self.positioned_refs));
     }
 }
 impl Layout {
@@ -233,24 +236,32 @@ impl Layout {
         if item.base.is_none() || (item.minimum.is_none() && !item.deferred) {
             let style = ctx.tree.style(item.node);
             let mut q = item.content_question(style, &self.c, ctx, self.space.env, fitted_inline);
-            let natural = self.independent
+            let single_pass_column = self.c.main == 1
+                && self.c.definite[0]
+                && ctx.tree.style(ctx.node).flex_wrap == FlexWrap::Nowrap
+                && self.space.fragmentainer.is_none();
+            let natural = single_pass_column
                 && item.stretch
+                && item.cross.is_none()
                 && !item.basis_definite
                 && fitted_inline.is_none()
+                && style.flex_grow == 0.
                 && style.writing.mode == WritingMode::HorizontalTb
                 && style.aspect_ratio.is_none()
                 && style.size[1] == LengthValue::Auto
                 && style.min_size[1] == LengthValue::Auto
                 && style.max_size[1] == LengthValue::Auto
-                && ctx
+                && (ctx
                     .tree
                     .leaf_source(item.node)
                     .flatten()
-                    .is_some_and(|s| s.natural_block_is_final());
+                    .is_some_and(|s| s.natural_block_is_final())
+                    || natural_block_row(ctx.tree, item.node, style, 4));
             if natural {
-                let QuestionKind::Measure(space) = q.kind else {
+                let QuestionKind::Measure(mut space) = q.kind else {
                     unreachable!()
                 };
+                space.ignore_own_size[1] = false;
                 q.kind = QuestionKind::Layout(space);
             }
             self.phase = Phase::BaseAnswer(natural);
@@ -908,7 +919,12 @@ impl Layout {
                     let item = &mut self.items[self.i];
                     if let Some(natural) = item.final_id.take() {
                         let target = self.targets[self.i].size + item.metrics.edges[1];
-                        if target == ctx.arena.get(natural.id).size.height {
+                        let frag = ctx.arena.get(natural.id);
+                        if target == frag.size.height
+                            && frag.proof != HeightProof::Unproved
+                            && frag.out_of_flow.is_empty()
+                            && frag.scroll.is_none()
+                        {
                             self.collect_cross(
                                 ctx,
                                 natural.id,
@@ -1114,8 +1130,8 @@ impl Layout {
                     padding: c.metrics.padding,
                     border: parent.border,
                     baselines: self.baselines,
-                    children: std::mem::take(&mut self.placed),
-                    out_of_flow: std::mem::take(&mut self.oof).into(),
+                    children: core::mem::take(&mut self.placed),
+                    out_of_flow: core::mem::take(&mut self.oof).into(),
                     provisional: ctx.provisional,
                     ..Default::default()
                 });
@@ -1124,4 +1140,64 @@ impl Layout {
         }
         FrameStep::Continue
     }
+}
+
+/// Whether a block container in a single-line horizontal flex column is guaranteed to
+/// produce the exact same fragment when laid out at its natural block size as when laid
+/// out with that height fixed (LLP 1190 C9.2): no block-axis percentage or calc in its
+/// subtree, static horizontal block flow, visible overflow, no fragmentation, and every
+/// participating child is either a leaf whose natural block size is final or recursively
+/// such a block container.
+fn natural_block_row(tree: &dyn LayoutTree, node: NodeKey, s: &BoxStyle, depth: u8) -> bool {
+    if depth == 0
+        || s.display != Display::Block
+        || s.position != Position::Static
+        || s.float != FloatSide::None
+        || s.writing.mode != WritingMode::HorizontalTb
+        || s.aspect_ratio.is_some()
+        || s.size[1] != LengthValue::Auto
+        || s.min_size[1] != LengthValue::Auto
+        || s.max_size[1] != LengthValue::Auto
+        || s.overflow != [Overflow::Visible; 2]
+        || s.columns.is_some()
+        || !tree.text(node).is_empty()
+        || tree.text_style(node).properties.is_some()
+    {
+        return false;
+    }
+    let deps = tree.deps(node);
+    if deps.percentage[1] != 0 || deps.calc[1] != 0 {
+        return false;
+    }
+    let children = tree.children(node);
+    if children.is_empty() {
+        return true;
+    }
+    if children.len() > 8 {
+        return false;
+    }
+    for &c in children {
+        let cs = tree.style(c);
+        if cs.display == Display::None {
+            continue;
+        }
+        if cs.position != Position::Static
+            || cs.float != FloatSide::None
+            || cs.writing.mode != WritingMode::HorizontalTb
+            || cs.aspect_ratio.is_some()
+            || cs.size[1] != LengthValue::Auto
+            || cs.min_size[1] != LengthValue::Auto
+            || cs.max_size[1] != LengthValue::Auto
+        {
+            return false;
+        }
+        let leaf_final = tree
+            .leaf_source(c)
+            .flatten()
+            .is_some_and(|src| src.natural_block_is_final());
+        if !leaf_final && !natural_block_row(tree, c, cs, depth - 1) {
+            return false;
+        }
+    }
+    true
 }

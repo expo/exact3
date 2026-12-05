@@ -1,31 +1,37 @@
 //! A session runs one stack of solver frames between mutation turns.
 use crate::incremental::finished;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
 mod shaping;
-pub(crate) use shaping::ShapeStore;
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, HashMap, LinkedList, VecDeque},
+use crate::no_std_collections::HashMap;
+use alloc::{
+    collections::{BTreeMap, LinkedList, VecDeque},
     rc::Rc,
 };
+use core::cell::RefCell;
+pub(crate) use shaping::ShapeStore;
 
 /// The current allowance of a suspended layout operation. Only its caller refills it.
 #[derive(Default)]
-pub struct LayoutCheckpoints(std::cell::Cell<Budget>);
+pub struct LayoutCheckpoints(core::cell::Cell<Budget>);
 
 impl LayoutCheckpoints {
     /// One poll of a suspended operation: one charge of `budget` at most, whatever the
     /// budget, so the run between two returns is one bounded part and a caller with
     /// more to spend polls again (LLP 1186 §3.1).
-    pub fn poll<F: std::future::Future + ?Sized>(
+    pub fn poll<F: core::future::Future + ?Sized>(
         &self,
-        task: std::pin::Pin<&mut F>,
+        task: core::pin::Pin<&mut F>,
         budget: &mut Budget,
-    ) -> std::task::Poll<F::Output> {
+    ) -> core::task::Poll<F::Output> {
         let withheld = budget.remaining.saturating_sub(1);
         budget.remaining -= withheld;
         self.0.set(*budget);
-        let result = task.poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+        let result = task.poll(&mut core::task::Context::from_waker(
+            core::task::Waker::noop(),
+        ));
         *budget = self.0.get();
         budget.remaining += withheld;
         result
@@ -36,14 +42,14 @@ impl LayoutCheckpoints {
     }
 
     pub(crate) async fn advance<T>(&self, mut step: impl FnMut(&mut Budget) -> Option<T>) -> T {
-        std::future::poll_fn(|_| {
+        core::future::poll_fn(|_| {
             let mut budget = self.0.get();
             if budget.remaining == 0 {
-                return std::task::Poll::Pending;
+                return core::task::Poll::Pending;
             }
             let result = step(&mut budget);
             self.0.set(budget);
-            result.map_or(std::task::Poll::Pending, std::task::Poll::Ready)
+            result.map_or(core::task::Poll::Pending, core::task::Poll::Ready)
         })
         .await
     }
@@ -325,7 +331,7 @@ pub(crate) struct ActiveFrame {
 type Answer = Result<FrameAnswer, LayoutRefusal>;
 type PendingShapes = BTreeMap<ShapeTicket, (usize, ShapeInput)>;
 pub(crate) struct Posting {
-    inputs: std::vec::IntoIter<(NodeKey, ShapeInput)>,
+    inputs: alloc::vec::IntoIter<(NodeKey, ShapeInput)>,
     batch: ShapeBatch,
     tickets: PendingShapes,
     shared_text: Option<(ShapeParagraph, ShapeParagraph)>,
@@ -352,7 +358,7 @@ pub(crate) struct Work {
     pub(crate) record_observations: bool,
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
-    pub(crate) resuming: std::cell::Cell<Option<Box<dyn std::any::Any>>>,
+    pub(crate) resuming: core::cell::Cell<Option<Box<dyn core::any::Any>>>,
     pub(crate) next_run: u32,
     pub(crate) posting: Option<Box<dyn shaping::ShapePost>>,
     pub(crate) requested: usize,
@@ -376,7 +382,9 @@ impl Drop for Work {
     fn drop(&mut self) {
         // A frame factory can unwind while its parent cursor is outside the job's current slot.
         if let Some(queue) = self.release.take() {
-            queue.borrow_mut().push_back(Box::new(std::mem::take(self)));
+            queue
+                .borrow_mut()
+                .push_back(Box::new(core::mem::take(self)));
         }
     }
 }
@@ -759,7 +767,7 @@ impl<T: LayoutTree> LayoutJob<T> {
     /// its boxes to forget. A batch is one turn of the tree however many calls apply
     /// it, and a write queued behind it is not touched.
     pub(crate) fn apply_writes(&mut self, batch: &mut usize) -> bool {
-        if *batch != 0 && !std::mem::replace(&mut self.applying, true) {
+        if *batch != 0 && !core::mem::replace(&mut self.applying, true) {
             self.tree
                 .mutations()
                 .expect("queued writes require a mutable tree")
@@ -942,7 +950,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                     let mut frame = w.stack.pop().unwrap();
                     self.state
                         .arena
-                        .retire_values(std::mem::take(&mut frame.shaping));
+                        .retire_values(core::mem::take(&mut frame.shaping));
                     let cache = self.state.caches.get_mut(&frame.node).unwrap();
                     let mut provisional = frame.provisional;
                     match (answer, frame.input) {

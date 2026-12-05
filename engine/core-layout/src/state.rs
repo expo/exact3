@@ -1,7 +1,10 @@
 //! The driver's tables and its job written out whole, for a check that compares them
 //! before and after a turn that is rolled back (LLP 1190 C5).
 use super::CoreLayoutDriver;
-use std::fmt::Write;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::fmt::Write;
 
 impl CoreLayoutDriver {
     /// The solver box for a mounted slot, for comparing its accepted layout with a fresh job.
@@ -51,7 +54,7 @@ impl CoreLayoutDriver {
         for (slot, n) in nodes {
             // The leaf's own cell holds its last measurement, kept or not: the box's
             // record holds the one a flush read.
-            let first_line = n.first_line.as_ref().map(std::rc::Rc::as_ptr);
+            let first_line = n.first_line.as_ref().map(alloc::rc::Rc::as_ptr);
             let first_line = (first_line, n.first_baseline);
             let _ = writeln!(
                 out,

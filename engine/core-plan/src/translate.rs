@@ -1,3 +1,6 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use crate::{
     binding_name, catalog,
     code::{self, Value},
@@ -105,7 +108,9 @@ fn binding_in<const SELECT: u16>(
                 | (Kind::Bool, Value::Bool(_))
                 | (Kind::Float, Value::Number(_)) => Some(Binding::NoLayout),
                 (Kind::Int, Value::Number(n))
-                    if n.fract() == 0. && n >= i64::MIN as f64 && n < -(i64::MIN as f64) =>
+                    if crate::vocab::f64_fract_is_zero(n)
+                        && n >= i64::MIN as f64
+                        && n < -(i64::MIN as f64) =>
                 {
                     Some(Binding::NoLayout)
                 }
@@ -295,11 +300,15 @@ pub(super) fn scene<const SELECT: u16>(
                 &mut rules,
             );
         }
-        let kind = match kind {
-            LayoutKind::Text if text.is_none() => LayoutKind::AbsentText,
-            _ if crate::sites::button(p, &n) => LayoutKind::Button,
-            _ if crate::sites::button_box(p, &n) => LayoutKind::ButtonBox,
-            _ => kind,
+        let kind = if let Some(progress) = crate::sites::progress(p, &n) {
+            progress
+        } else {
+            match kind {
+                LayoutKind::Text if text.is_none() => LayoutKind::AbsentText,
+                _ if crate::sites::button(p, &n) => LayoutKind::Button,
+                _ if crate::sites::button_box(p, &n) => LayoutKind::ButtonBox,
+                _ => kind,
+            }
         };
         program
             .push(kind, parent, text.map_or("", |id| p.str(id)), &rules)

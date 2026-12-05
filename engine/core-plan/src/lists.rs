@@ -1,4 +1,7 @@
 //! List constructs selected by the product mask.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 pub(crate) mod cells;
 use super::support::{Lower, LIST_SUPPORT};
 
@@ -10,7 +13,7 @@ pub(super) fn lookup(key: &str) -> Option<Lower> {
         .map(|row| row.1)
 }
 
-use exact_kernel::{NodeType, PropId, StyleId};
+use crate::vocab::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, Plan, RegionKind, Value};
 #[path = "../../../runner/src/instance/collection/margin.rs"]
 mod margin;
@@ -78,14 +81,14 @@ impl Options {
                     .filter(|n| n.is_finite() && *n > 0.0)
                     .ok_or("list.estimate")?;
                 let units = estimate * 64.;
-                if units.fract() != 0. || units > f64::from(i32::MAX) {
+                if !crate::vocab::f64_fract_is_zero(units) || units > f64::from(i32::MAX) {
                     return Err("list.estimate-precision");
                 }
             } else if option(&b, PropId::InitialItemCount) {
                 initial = Some(
                     value()
                         .and_then(|v| v.as_number())
-                        .filter(|n| n.fract() == 0.0 && (1.0..=64.0).contains(n))
+                        .filter(|n| crate::vocab::f64_fract_is_zero(*n) && (1.0..=64.0).contains(n))
                         .ok_or("list.initial-count")? as usize,
                 );
             } else if option(&b, PropId::ReachMargin) {
@@ -96,7 +99,9 @@ impl Options {
         }
         Ok(Self {
             estimate,
-            initial: initial.unwrap_or_else(|| (512.0 / estimate).ceil().clamp(1.0, 16.0) as usize),
+            initial: initial.unwrap_or_else(|| {
+                crate::vocab::f64_ceil(512.0 / estimate).clamp(1.0, 16.0) as usize
+            }),
             margin,
         })
     }
@@ -126,7 +131,7 @@ fn text_sets_row_height(p: &Plan, arm: exact_plan::ArmsId) -> bool {
             && [NodeType::Text, NodeType::TextInput, NodeType::Control]
                 .iter()
                 .any(|&ty| n.node_type == ty as u8)
-            && !std::iter::successors(Some(NodesId(i as u32)), |&id| p.node(id).parent)
+            && !core::iter::successors(Some(NodesId(i as u32)), |&id| p.node(id).parent)
                 .any(definite)
     })
 }
@@ -252,7 +257,7 @@ fn row_geometry(p: &Plan, port: NodesId, window: bool, count: &mut impl FnMut(St
     for i in 0..p.nodes.len() {
         let id = NodesId(i as u32);
         let parent = crate::sites::enclosing(p, id);
-        if !std::iter::successors(parent, |&n| crate::sites::enclosing(p, n)).any(|n| n == port) {
+        if !core::iter::successors(parent, |&n| crate::sites::enclosing(p, n)).any(|n| n == port) {
             continue;
         }
         if p.node(id).node_type == NodeType::Image as u8 {
@@ -280,7 +285,7 @@ fn row_geometry(p: &Plan, port: NodesId, window: bool, count: &mut impl FnMut(St
                 "height" | "min_height" | "max_height"
                     if window
                         && !every_value(p, &b, absolute)
-                        && std::iter::successors(parent, |&n| crate::sites::enclosing(p, n))
+                        && core::iter::successors(parent, |&n| crate::sites::enclosing(p, n))
                             .take_while(|&n| n != port)
                             .find(|&n| fixed_height(p, n) || indefinite_flex_row(p, n))
                             .is_some_and(|n| indefinite_flex_row(p, n)) =>

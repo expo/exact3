@@ -79,7 +79,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 43 # Add undo of an accepted source edit (LLP 1172.020 E7) and the `dev` interactive development launcher (LLP 1199 D1).
+verbs = 50 # Add setup, build, push, symbolicate, and migrate for LLP 1209.002/004/008 release, symbolication, and migration workflows.
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -92,7 +92,9 @@ verbs = 43 # Add undo of an accepted source edit (LLP 1172.020 E7) and the `dev`
 # +314 names the held selection, expectation and their refusals in set-style.
 # +910 adds the undo help page and its list entry.
 # +1398 buys `dev` (LLP 1199 D1): its page, flags, arguments, refusals and list entry.
-help_bytes = 33528
+# +1800 buys `fmt` and `check` (LLP 1209.009 D3): pages, flags and list entries.
+# +3967 buys `setup`, `build`, `push`, `symbolicate`, and `migrate` (LLP 1209.002/004/008).
+help_bytes = 39295
 
 [[flag]]
 name = "json"
@@ -1942,6 +1944,221 @@ output = '''
       ]
     },
     "interactive": { "type": "boolean", "description": "Whether interactive TTY controls were enabled." }
+  }
+}
+'''
+
+[[operation]]
+verb = "fmt"
+summary = "Format a Contract source file without changing literal spelling."
+description = """
+Formats a Contract source file (default `app.contract`) using the compiler's
+source-preserving formatter (LLP 1209.009 D3). Pass `--check` to exit nonzero
+if formatting would change the file, or `--stdout` to return formatted text."""
+handler = "crate::ops::fmt::run"
+hosts = []
+target = { name = "path", required = false, help = "Contract file to format (default app.contract)." }
+flags = [
+  { name = "check", help = "Check formatting without writing files." },
+  { name = "stdout", help = "Return formatted source in the result without writing." },
+]
+side_effects = ["writes-files"]
+progress = "none"
+cancellation = "per-file"
+refusals = []
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["file", "changed", "formatted"],
+  "properties": {
+    "file": { "type": "string" },
+    "changed": { "type": "boolean" },
+    "formatted": { "type": ["string", "null"] }
+  }
+}
+'''
+
+[[operation]]
+verb = "check"
+summary = "Check a Contract file or emit table-generated editor syntax grammars."
+description = """
+Parses and lowers a Contract source file (default `app.contract`) and reports
+save-time JSON diagnostics (LLP 1209.009 D3). Pass `--grammar-textmate` or
+`--grammar-treesitter` to emit compiler-table editor syntax grammars (P11/P15)."""
+handler = "crate::ops::check::run"
+hosts = []
+target = { name = "path", required = false, help = "Contract file to check (default app.contract)." }
+flags = [
+  { name = "grammar-textmate", help = "Emit the P15 table-generated TextMate grammar JSON." },
+  { name = "grammar-treesitter", help = "Emit the P15 table-generated Tree-sitter grammar.js." },
+]
+side_effects = []
+progress = "none"
+cancellation = "instant"
+refusals = []
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["file", "ok", "errors", "grammar"],
+  "properties": {
+    "file": { "type": ["string", "null"] },
+    "ok": { "type": "boolean" },
+    "errors": { "type": "integer", "minimum": 0 },
+    "grammar": {}
+  }
+}
+'''
+
+[[operation]]
+verb = "setup"
+summary = "Check host triple and Web, iOS, and Android build readiness."
+description = """
+Checks the current developer host against the LLP 1209.002 D1 host-by-target
+matrix (Web without SDK, local Android SDK, local Xcode or remote iOS host)."""
+handler = "crate::ops::release::setup"
+hosts = []
+flags = [{ name = "check", help = "Verify readiness without installing packs." }]
+side_effects = []
+progress = "none"
+cancellation = "instant"
+refusals = []
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["host", "check_only", "targets"],
+  "properties": {
+    "host": { "type": "string" },
+    "check_only": { "type": "boolean" },
+    "targets": { "type": "object" }
+  }
+}
+'''
+
+[[operation]]
+verb = "build"
+summary = "Build a target app or game release artifact and sidecar symbols."
+description = """
+Validates the host-by-target matrix and LLP 1172.014 E7 distribution profile
+(app-store, play, enterprise, app-drop, direct), generating PrivacyInfo.xcprivacy
+for iOS release builds and naming the digest-keyed sidecar symbol archive."""
+handler = "crate::ops::release::build"
+hosts = ["web", "ios", "android", "macos", "windows"]
+host_optional = true
+flags = [{ name = "release", help = "Produce a release build with PrivacyInfo.xcprivacy and sidecar symbols." }]
+args = [
+  { name = "profile", type = "string", required = false, help = "E7 distribution profile: app-store, play, enterprise, app-drop, or direct." },
+]
+side_effects = ["writes-files"]
+progress = "none"
+cancellation = "per-file"
+refusals = []
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["target", "release", "profile", "build_mode", "permits_native_code_ota", "privacy_manifest", "symbol_archive"],
+  "properties": {
+    "target": { "type": "string" },
+    "release": { "type": "boolean" },
+    "profile": { "type": "string" },
+    "build_mode": { "type": "string" },
+    "permits_native_code_ota": { "type": "boolean" },
+    "privacy_manifest": { "type": ["string", "null"] },
+    "symbol_archive": { "type": ["string", "null"] }
+  }
+}
+'''
+
+[[operation]]
+verb = "push"
+summary = "Publish an E4-checked signed OTA update for a distribution profile."
+description = """
+Checks distribution profile policy and directional persisted-state evolution
+manifests before publishing a signed OTA update (LLP 1209.000 D3, LLP 1209.002 D2)."""
+handler = "crate::ops::release::push"
+hosts = []
+args = [
+  { name = "profile", type = "string", required = false, help = "E7 distribution profile (default app-store)." },
+  { name = "recovery", type = "path", required = false, help = "Recovery EvolutionManifest JSON path." },
+  { name = "candidate", type = "path", required = false, help = "Candidate EvolutionManifest JSON path." },
+]
+side_effects = ["network"]
+progress = "none"
+cancellation = "instant"
+refusals = []
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["profile", "admitted", "verdict"],
+  "properties": {
+    "profile": { "type": "string" },
+    "admitted": { "type": "boolean" },
+    "verdict": { "type": "string" }
+  }
+}
+'''
+
+[[operation]]
+verb = "symbolicate"
+summary = "Resolve a release fault record offline against a sidecar symbol archive."
+description = """
+Symbolicates a release FaultRecord JSON file offline against a digest-matched
+SymbolArchive JSON file (LLP 1209.004 D1, recorded Beta waiver)."""
+handler = "crate::ops::release::symbolicate"
+hosts = []
+target = { name = "fault", required = true, help = "Path to the release FaultRecord JSON file." }
+args = [
+  { name = "symbols", type = "path", required = true, help = "Path to the sidecar SymbolArchive JSON file." },
+]
+side_effects = []
+progress = "none"
+cancellation = "instant"
+refusals = []
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["release_id", "summary", "frames"],
+  "properties": {
+    "release_id": { "type": "string" },
+    "summary": { "type": "string" },
+    "frames": { "type": "array" }
+  }
+}
+'''
+
+[[operation]]
+verb = "migrate"
+summary = "Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory."
+description = """
+Prints the per-store-class exact2 migration checklist (LLP 1209.008 D4), or
+with `--stability-inventory` prints the generated P15 1.0 GA stability inventory
+and OS/SDK support policy (LLP 1209.008 D1, D3)."""
+handler = "crate::ops::release::migrate"
+hosts = []
+target = { name = "path", required = false, help = "Optional project directory." }
+flags = [
+  { name = "from-exact2", help = "Produce the exact2-to-exact3 migration checklist." },
+  { name = "stability-inventory", help = "Emit the P15 1.0 GA stability inventory and OS support policy." },
+]
+side_effects = []
+progress = "none"
+cancellation = "instant"
+refusals = []
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["from_exact2", "stability_inventory", "os_support_policy", "checklist"],
+  "properties": {
+    "from_exact2": { "type": "boolean" },
+    "stability_inventory": {},
+    "os_support_policy": { "type": "object" },
+    "checklist": { "type": "array" }
   }
 }
 '''

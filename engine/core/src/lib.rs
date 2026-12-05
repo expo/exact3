@@ -19,6 +19,7 @@ pub mod scene_names;
 mod shared;
 pub mod slot;
 pub mod splices;
+pub mod stepped;
 pub mod style_ir;
 pub mod table_work;
 pub mod vm;
@@ -567,6 +568,7 @@ impl CoreSession {
             let new = self.nodes.get(id).map(|(text, properties)| TextNode {
                 properties: properties.clone(),
                 mount_generation: self.arena.mount(id),
+                number: self.arena.number(id),
                 id,
                 text: text.clone(),
                 layout,

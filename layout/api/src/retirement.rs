@@ -1,9 +1,12 @@
 //! A live job borrows its release owner or carries that owner with it.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
-use std::{
+use alloc::collections::LinkedList;
+use core::{
     borrow::Borrow,
     cell::RefCell,
-    collections::LinkedList,
     mem,
     ops::{Deref, DerefMut},
 };

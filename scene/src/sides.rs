@@ -1,5 +1,8 @@
 //! What every side table shares, written once over [`Side`]: unpack, bytes, the change
 //! between two, and applying a change.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::walk::Sink;
 use crate::*;
 

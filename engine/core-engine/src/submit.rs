@@ -1,15 +1,20 @@
-//! Captured Return addresses the published field and its live mount.
+//! Captured Return and shown inputs address the published field and its live mount.
 use super::*;
+#[cfg(exact_native)]
 use exact_kernel::{NodeType, PropId};
-use exact_plan::{BindingKind, EventKind, NodesId};
+#[cfg(exact_native)]
+use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Operand};
+#[cfg(exact_native)]
 use exact_scene::flag;
 
 pub(super) struct Receiver {
     epoch: reply_authority::ReplyEpoch,
     pub captured: bool,
+    #[cfg(exact_native)]
     pub refused: Vec<u64>,
-    #[cfg(all(test, debug_assertions))]
+    #[cfg(all(test, debug_assertions, exact_native))]
     pub held_visits: usize,
+    #[cfg(exact_native)]
     composing: std::collections::BTreeMap<u32, (u32, u32, String)>,
 }
 impl Receiver {
@@ -17,14 +22,17 @@ impl Receiver {
         Self {
             epoch,
             captured: false,
+            #[cfg(exact_native)]
             refused: Vec::new(),
-            #[cfg(all(test, debug_assertions))]
+            #[cfg(all(test, debug_assertions, exact_native))]
             held_visits: 0,
+            #[cfg(exact_native)]
             composing: Default::default(),
         }
     }
     /// Prepare the displayed strings and identify retired mounts. Retire them only
     /// after the publisher accepts these tables.
+    #[cfg(exact_native)]
     pub fn hold_text<const DATA: bool, const SELECT: u16>(
         &mut self,
         tables: &mut exact_scene::Tables,
@@ -48,6 +56,7 @@ impl Receiver {
         }
         retired
     }
+    #[cfg(exact_native)]
     pub fn retire(&mut self, retired: Vec<u32>) {
         for node in retired {
             self.composing.remove(&node);
@@ -55,6 +64,59 @@ impl Receiver {
     }
 }
 
+#[cfg(exact_native)]
+fn is_literal(plan: &Plan, code: &[u8]) -> bool {
+    let mut bodies = vec![code];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(mut body) = bodies.pop() {
+        while !body.is_empty() {
+            let Some((&tag, rest)) = body.split_first() else {
+                return false;
+            };
+            let Some(op) = Opcode::from_wire(tag) else {
+                return false;
+            };
+            body = rest;
+            let mut arg0 = 0u32;
+            for (index, operand) in op.operands().iter().enumerate() {
+                let width = match operand {
+                    Operand::U8 | Operand::Enum(_) => 1,
+                    Operand::U16 => 2,
+                    Operand::U32 | Operand::Str | Operand::Idx(_) => 4,
+                    Operand::F64 => 8,
+                };
+                if body.len() < width {
+                    return false;
+                }
+                if index == 0 && width == 4 {
+                    arg0 = u32::from_le_bytes(body[..4].try_into().unwrap());
+                }
+                body = &body[width..];
+            }
+            match op {
+                Opcode::Number
+                | Opcode::Bool
+                | Opcode::Str
+                | Opcode::None
+                | Opcode::Unit
+                | Opcode::Some
+                | Opcode::Return => {}
+                Opcode::LoadDerive => {
+                    let Some(row) = plan.unsettled_body(arg0) else {
+                        return false;
+                    };
+                    if seen.insert(arg0) {
+                        bodies.push(plan.code(row.body));
+                    }
+                }
+                _ => return false,
+            }
+        }
+    }
+    true
+}
+
+#[cfg(exact_native)]
 pub(super) fn field_flags(plan: &Plan, site: exact_core_plan::Site) -> u32 {
     let node = plan.node(NodesId(site.declaration));
     let mut flags = flag::FIELDPOLICY;
@@ -64,7 +126,7 @@ pub(super) fn field_flags(plan: &Plan, site: exact_core_plan::Site) -> u32 {
         .map(|id| plan.binding(id))
         .find(|b| b.kind == BindingKind::Prop && b.id == PropId::Value as u16)
     {
-        flags |= if exact_core_link::is_literal(plan, plan.code(b.expr)) {
+        flags |= if is_literal(plan, plan.code(b.expr)) {
             flag::FIELDLITERAL
         } else {
             flag::FIELDCOMPUTED
@@ -113,6 +175,7 @@ where
         }
         let (input, secure) = input.into().into_parts();
         let event = match input {
+            #[cfg(exact_native)]
             Event::Submit { .. } if !self.sites.submit => return Verdict::AppRefused,
             Event::Observed { record, .. } => {
                 if record.kind != exact_scene::Observed::Composition as u32 {
@@ -142,10 +205,10 @@ where
         event: Event,
         captured: bool,
     ) -> Result<Event, Verdict> {
-        if !captured
-            && self.receiver.captured
-            && matches!(event, Event::Shown { .. } | Event::Native { .. })
-        {
+        let is_shown = matches!(event, Event::Shown { .. });
+        #[cfg(exact_native)]
+        let is_shown = is_shown || matches!(event, Event::Native { .. });
+        if !captured && self.receiver.captured && is_shown {
             return Err(Verdict::WrongSession);
         }
         let Event::Shown {
@@ -157,9 +220,11 @@ where
             return Ok(event);
         };
         match *input {
+            #[cfg(exact_native)]
             Event::Submit { target } if captured => {
                 Err(self.submit_field(revision, generation, target))
             }
+            #[cfg(exact_native)]
             Event::Native { target, kind, .. } if captured => {
                 if revision != target.revision
                     || generation != target.generation
@@ -177,6 +242,7 @@ where
             }),
         }
     }
+    #[cfg(exact_native)]
     pub(super) fn field_observation(
         &mut self,
         record: Observation,
@@ -238,6 +304,7 @@ where
             writes,
         )
     }
+    #[cfg(exact_native)]
     fn submit_field(&mut self, revision: u64, generation: u32, target: Target) -> Verdict {
         if !self.sites.submit {
             return Verdict::AppRefused;
@@ -268,6 +335,7 @@ where
     }
 }
 
+#[cfg(exact_native)]
 fn field_event(_kind: exact_scene::NativeEvent) -> bool {
     #[cfg(exact_canvas_field_events)]
     return matches!(

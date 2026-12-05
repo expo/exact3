@@ -1,3 +1,6 @@
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use crate::{catalog::ROLES, support::Field};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_plan::Value;
@@ -67,13 +70,13 @@ pub(super) fn publish<const SELECT: u16>(
 /// a finite whole number its 64 bits hold.
 fn whole(value: &Value) -> bool {
     let in_bits = |n: f64| n >= i64::MIN as f64 && n < -(i64::MIN as f64);
-    matches!(value, Value::Number(n) if n.is_finite() && n.fract() == 0. && in_bits(*n))
+    matches!(value, Value::Number(n) if n.is_finite() && crate::vocab::f64_fract_is_zero(*n) && in_bits(*n))
 }
 
 /// Whether a literal level is one the scene's row holds.
 pub(super) fn valid_level(n: f64) -> bool {
     let [min, max] = crate::catalog::HEADING_LEVEL;
-    n.fract() == 0. && (f64::from(min)..=f64::from(max)).contains(&n)
+    crate::vocab::f64_fract_is_zero(n) && (f64::from(min)..=f64::from(max)).contains(&n)
 }
 
 /// Each row uses the same selected publisher and the same column store as its parent.

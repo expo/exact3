@@ -2,18 +2,39 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
-#[derive(Clone, Copy)]
+pub mod cohort;
+pub mod release_matrix;
+pub use cohort::{
+    plan_exact_update, plan_per_cohort_ota, CodemodEdit, CohortBuildPlan, CohortReceipt,
+    CohortRefusal, ManualStep, UpdatePlan,
+};
+pub use release_matrix::{
+    generate_privacy_manifest, plan_host_target, DistributionProfile, HostBuildMode,
+    HostEnvironment, OsSupportPolicy, ReleasePlatform, StabilityRow, StabilityStatus,
+    BETA_OS_SUPPORT_POLICY, STABILITY_INVENTORY,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     LinuxX64,
+    LinuxArm64,
     MacArm64,
+    WindowsX64,
 }
 impl Target {
-    const ALL: [Self; 2] = [Self::LinuxX64, Self::MacArm64];
+    pub const ALL: [Self; 4] = [
+        Self::LinuxX64,
+        Self::LinuxArm64,
+        Self::MacArm64,
+        Self::WindowsX64,
+    ];
 
     pub const fn tag(self) -> &'static str {
         match self {
             Self::LinuxX64 => "x86_64-unknown-linux-gnu",
+            Self::LinuxArm64 => "aarch64-unknown-linux-gnu",
             Self::MacArm64 => "aarch64-apple-darwin",
+            Self::WindowsX64 => "x86_64-pc-windows-msvc",
         }
     }
 
@@ -33,8 +54,12 @@ impl Target {
 // The static Linux bootstrap and the GNU core use the same pack tag.
 pub const TARGET: &str = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     Target::LinuxX64.tag()
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    Target::LinuxArm64.tag()
 } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     Target::MacArm64.tag()
+} else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+    Target::WindowsX64.tag()
 } else {
     ""
 };
@@ -57,11 +82,16 @@ pub struct Manifest {
     pub parts: BTreeMap<String, Part>,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Component {
     Core,
     Javascript,
     Browser,
+    IosHost,
+    AndroidHost,
+    GameEngine,
+    ManagedRust,
+    DebugSymbols,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

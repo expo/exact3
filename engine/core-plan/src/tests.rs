@@ -2,6 +2,44 @@ use super::*;
 use exact_plan::{Code, Opcode, Stdlib};
 use std::{collections::BTreeSet, path::Path};
 
+#[path = "../../core-link/src/style.rs"]
+mod dynamic_style;
+
+/// The dynamic loader's links, for this crate's own tests.
+pub(crate) const DYNAMIC: Links = Links {
+    product: None,
+    opcodes: exact_core_eval::supports,
+    property_mask: PROPERTY_WORDS | LISTS | UNREAD_ROWS | GUARD_CALLS | NATIVE_BAR | TABS,
+    style_column: Some(StyleColumn::Web),
+    layout: Some(exact_core_layout::driver_all_without_inline),
+    body: exact_core_eval::lower,
+    run: Some(exact_core_eval::run),
+    styles: Some(&StyleUnit {
+        borders: Some(exact_core::layout_seam::read_border),
+        named: Some(NAMED_STYLES),
+        metric: Some(dynamic_style::metric),
+        baked: Some(baked::prepare_guarded),
+        paint: Some(const { &paint::bound_with::<UNREAD_ROWS>() }),
+        parse: dynamic_style::parse,
+        bind: Some(bind_painted_style),
+    }),
+    routes: Some(ROUTES),
+    regions: Some(KEYED_REGIONS),
+    clips: Some(CLIPS),
+    data: Some(&SOURCES.with_members().with_viewport()),
+    fetches: None,
+    theme: Some(THEME),
+    columns: Some(&COLUMNS),
+};
+
+pub(crate) fn admit(plan: &Plan) -> Result<Admission, String> {
+    DYNAMIC.admit(plan)
+}
+
+pub(crate) fn boot(plan: &Plan, session_id: u64, space: Constraints) -> Result<Session, String> {
+    boot_selected(plan, session_id, space, "/", 0.0, DYNAMIC)
+}
+
 fn hello() -> Plan {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
     Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap()
@@ -403,4 +441,56 @@ fn boot_takes_admission_only_from_the_plan_it_admitted() {
     assert_eq!(refused.err().as_deref(), Some(why.as_str()));
     assert!(std::ptr::eq(admitted.plan(), &*p));
     admitted.boot(1, space, "/", 0.).unwrap();
+}
+
+#[test]
+fn chained_and_resource_guarded_computed_styles_admit_and_refuse_open_arms() {
+    let source = r##"shape Status
+  ready: bool
+
+source status() as shape Status
+  url "https://status.example/read"
+
+component App
+  state stage = 0
+  derive active = stage != 0
+  resource state_res = status() as shape Status
+  view
+    view background-color=(stage == 0 ? "#111111" : stage < 2 ? "#222222" : "#333333")
+      text "ok" color=(active ? "#444444" : "#555555")
+      text "res" color=(pending(state_res) ? "#666666" : failed(state_res) ? "#777777" : "#888888")
+"##;
+    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let report = Links {
+        fetches: Some(exact_core_fetch::FETCHES),
+        ..DYNAMIC
+    }
+    .admit(&plan)
+    .unwrap();
+    assert!(report.missing.is_empty(), "{:?}", report.missing);
+
+    // An arm whose result is not a closed literal is still refused as style-binding.computed.
+    let open = r##"component App
+  state stage = 0
+  state custom = "#999999"
+  view
+    view background-color=(stage == 0 ? "#111111" : custom)
+"##;
+    let open_plan = Plan::decode(&contract::compile(open).unwrap().encode()).unwrap();
+    let open_report = admit(&open_plan).unwrap();
+    assert_eq!(
+        open_report.missing.get("style-binding.computed"),
+        Some(&1),
+        "{:?}",
+        open_report.missing
+    );
+
+    // web-fixture/viewport-pointer is now admitted whole and boots cleanly.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/web-fixture/viewport-pointer/app.contract");
+    let vp = Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap();
+    let vp_report = admit(&vp).unwrap();
+    assert!(vp_report.missing.is_empty(), "{:?}", vp_report.missing);
+    let space = Constraints::new(640, 640);
+    boot_linked::<true, { u16::MAX }>(&vp, 1, space, "/", 0., DYNAMIC).unwrap();
 }

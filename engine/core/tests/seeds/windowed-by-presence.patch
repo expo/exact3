@@ -1,8 +1,8 @@
-# test: exact-core turn_equivalence limits::an_authored_view_neither_engine_places_under_an_eager_list_differs
-# expect: an authored view neither engine places read as a gap
+# test: exact-core turn_equivalence limits::a_list_is_windowed_where_admission_holds_it_so
+# expect: the comparison selects the sites of
 --- a/engine/core-engine/tests/comparison/host.rs
 +++ b/engine/core-engine/tests/comparison/host.rs
-@@ -182,14 +182,15 @@ fn windowed(plan: &Plan) -> std::collections::BTreeSet<u32> {
+@@ -232,14 +232,15 @@ fn windowed(plan: &Plan) -> std::collections::BTreeSet<u32> {
          let binding = plan.binding(id);
          binding.kind == exact_plan::BindingKind::Prop
              && binding.id == exact_kernel::PropId::Virtualized as u16

@@ -31,20 +31,106 @@ pub fn listed(
         }
         held => (held, None),
     };
-    let value = selected::<select::Converted>(plan, row, ty, body, held).0?;
+    let (value, shifted) = selected_listed::<select::Converted>(plan, row, ty, body, held);
+    let value = value?;
     let asked = resource.is_some_and(|resource| asks(plan, resource as u32));
     let mut places = Vec::new();
     let shared = conforming(plan, ty, &value, held, asked.then_some(&mut places))?;
     let Some(resource) = resource else {
         return Some(value);
     };
+    let held_val = held?;
+    let resource_val = Value::Number(resource);
+    if asked && !shared {
+        if let (Value::List(items), Value::List(kept)) = (&value, held_val) {
+            if shifted || items.len() != kept.len() {
+                let mut runs: Vec<(usize, usize, usize)> = Vec::new();
+                let mut run_places: Vec<Value> = Vec::new();
+                let mut skipped: Vec<usize> = Vec::new();
+                let mut push_run = |old_i: usize, new_i: usize| {
+                    if let Some(last) = runs.last_mut() {
+                        if last.0 + last.2 == old_i && last.1 + last.2 == new_i {
+                            last.2 += 1;
+                            return;
+                        }
+                    }
+                    runs.push((old_i, new_i, 1));
+                };
+                let (mut old, mut new) = (0usize, 0usize);
+                while new < items.len() {
+                    if old < kept.len() && select::identical(&items[new], &kept[old]) {
+                        push_run(old, new);
+                        old += 1;
+                        new += 1;
+                    } else if old + 1 < kept.len() && select::identical(&items[new], &kept[old + 1])
+                    {
+                        if skipped.len() < 16 {
+                            skipped.push(old);
+                        }
+                        push_run(old + 1, new);
+                        old += 2;
+                        new += 1;
+                    } else if old < kept.len()
+                        && new + 1 < items.len()
+                        && select::identical(&items[new + 1], &kept[old])
+                    {
+                        if let Some(pos) = skipped
+                            .iter()
+                            .position(|&s| select::identical(&items[new], &kept[s]))
+                        {
+                            let s = skipped.swap_remove(pos);
+                            push_run(s, new);
+                        } else {
+                            run_places.push(Value::Number(new as f64));
+                        }
+                        new += 1;
+                    } else if let Some(pos) = skipped
+                        .iter()
+                        .position(|&s| select::identical(&items[new], &kept[s]))
+                    {
+                        let s = skipped.swap_remove(pos);
+                        push_run(s, new);
+                        new += 1;
+                    } else {
+                        run_places.push(Value::Number(new as f64));
+                        if old < kept.len() {
+                            if skipped.len() < 16 {
+                                skipped.push(old);
+                            }
+                            old += 1;
+                        }
+                        new += 1;
+                    }
+                }
+                let in_place = items.len() == kept.len() && runs.iter().all(|&(o, n, _)| o == n);
+                if !in_place {
+                    let mut flat = Vec::with_capacity(runs.len() * 3);
+                    for (o, n, l) in runs {
+                        flat.push(Value::Number(o as f64));
+                        flat.push(Value::Number(n as f64));
+                        flat.push(Value::Number(l as f64));
+                    }
+                    return Some(Value::record(vec![
+                        value,
+                        Value::list(run_places),
+                        held_val.clone(),
+                        resource_val,
+                        Value::list(flat),
+                    ]));
+                }
+            }
+        }
+    }
     let places = match asked && !shared {
         true => Value::list(places),
         false => Value::Unit,
     };
-    let held = held?.clone();
-    let resource = Value::Number(resource);
-    Some(Value::record(vec![value, places, held, resource]))
+    Some(Value::record(vec![
+        value,
+        places,
+        held_val.clone(),
+        resource_val,
+    ]))
 }
 
 /// [`conforms`], answering whether `held` is `v`, and telling `places` each place of a list

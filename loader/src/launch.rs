@@ -3,6 +3,9 @@
 //! router's launch, which opens `/` for a location it refuses), its entry's query is read as
 //! `searchParam` reads it, and the template is filled as the runner fills a declared request's.
 //! Every function is `#[inline]`, so a product that resolves no row compiles none of it.
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::Request;
 use exact_plan::launch_set::{Launch, LaunchRow};
 use exact_plan::{Plan, Value};

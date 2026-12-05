@@ -21,11 +21,18 @@
 //! [`Piece`]'s text (strings, integers, `bool`, [`Shortest`]), as
 //! `format!` and `write!` would.
 
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+extern crate alloc;
 
-use std::cmp::Ordering;
-use std::fmt;
+use alloc::{
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+use core::cmp::Ordering;
+use core::fmt;
 
 pub mod date;
 mod js;
@@ -64,7 +71,7 @@ impl fmt::Display for ParseFloatError {
     }
 }
 
-impl std::error::Error for ParseFloatError {}
+impl core::error::Error for ParseFloatError {}
 
 /// `s` as an `f64`: exactly `s.parse::<f64>()`.
 pub fn parse_f64(s: &str) -> Result<f64, ParseFloatError> {
@@ -426,7 +433,7 @@ impl Big {
         for (i, chunk) in chunks.iter().rev().enumerate() {
             let text = chunk.to_string();
             if i > 0 {
-                out.extend(std::iter::repeat_n('0', 9 - text.len()));
+                out.extend(core::iter::repeat_n('0', 9 - text.len()));
             }
             out.push_str(&text);
         }
@@ -475,7 +482,7 @@ impl Big {
             }
         }
         if limbs != 0 && self.0 != [0] {
-            self.0.splice(0..0, std::iter::repeat_n(0, limbs));
+            self.0.splice(0..0, core::iter::repeat_n(0, limbs));
         }
     }
 

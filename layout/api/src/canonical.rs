@@ -1,6 +1,10 @@
 //! A postorder serialization. References are indices into content tables in first-use order.
+use crate::no_std_collections::HashMap;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use crate::*;
-use std::{collections::HashMap, hash::Hash};
+use core::hash::Hash;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CanonicalTree {
@@ -8,7 +12,7 @@ pub struct CanonicalTree {
     pub fragments: Vec<Fragment>,
     pub spaces: Vec<ConstraintSpace>,
     pub exclusions: Vec<ExclusionSpace>,
-    pub lines: Vec<std::rc::Rc<Vec<LineRecord>>>,
+    pub lines: Vec<alloc::rc::Rc<Vec<LineRecord>>>,
     pub breaks: Vec<Vec<u8>>,
 }
 struct Table<T> {

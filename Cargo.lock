@@ -1044,7 +1044,10 @@ dependencies = [
 name = "exact-cli"
 version = "0.1.0"
 dependencies = [
+ "contract-lower",
+ "contract-syntax",
  "exact-apple-tool",
+ "exact-delivery",
  "exact-diag",
  "exact-governs",
  "exact-op",
@@ -1057,6 +1060,7 @@ dependencies = [
  "exact-static-web",
  "exact-studio-api",
  "exact-toolchain",
+ "exact-toolchain-api",
  "serde",
  "serde_json",
  "tempfile",
@@ -1218,6 +1222,7 @@ dependencies = [
  "exact-scene",
  "exact-textflow",
  "flate2",
+ "libm",
  "serde",
  "serde_json",
  "tempfile",
@@ -1235,6 +1240,7 @@ dependencies = [
  "exact-plan",
  "exact-route",
  "exact-stdlib",
+ "libm",
 ]
 
 [[package]]
@@ -1310,6 +1316,7 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-runner",
+ "libm",
  "serde_json",
 ]
 
@@ -1973,6 +1980,8 @@ name = "exact-layout"
 version = "0.1.0"
 dependencies = [
  "exact-layout-unit",
+ "hashbrown 0.15.5",
+ "libm",
  "serde_json",
 ]
 
@@ -2022,6 +2031,7 @@ dependencies = [
  "exact-layout",
  "exact-layout-block",
  "exact-layout-unit",
+ "libm",
 ]
 
 [[package]]
@@ -2060,6 +2070,9 @@ dependencies = [
 [[package]]
 name = "exact-layout-unit"
 version = "0.1.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "exact-layout-wpt"
@@ -3389,6 +3402,7 @@ name = "exact-stdlib"
 version = "0.1.0"
 dependencies = [
  "exact-num",
+ "libm",
 ]
 
 [[package]]
@@ -3679,6 +3693,7 @@ dependencies = [
  "exact-layout",
  "exact-layout-unit",
  "exact-text-tables",
+ "libm",
 ]
 
 [[package]]

@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 use exact_plan::Value;
 
 /// What a secure field's typed value is recorded as.
@@ -98,6 +101,7 @@ where
                 Some((Kind::Field, site)) => Some(TextQuery::Field {
                     mask: secure(self.sites.control(site)).then_some(MASKED),
                 }),
+                Some((Kind::Progress, _)) => Some(TextQuery::Field { mask: None }),
                 _ => None,
             })
             .map_err(|_| Verdict::AppRefused)
@@ -253,7 +257,7 @@ where
                     .sites
                     .site(session.core(), id)
                     .is_some_and(|(_, site)| {
-                        site.node_type == exact_kernel::NodeType::TextInput as u8
+                        site.node_type == exact_core_plan::vocab::NodeType::TextInput as u8
                     })
                 {
                     return Verdict::Dropped;
@@ -310,6 +314,7 @@ where
                     session,
                     &mut self.url,
                     &mut self.entries,
+                    &self.covered,
                 );
                 self.publication.changed(true);
             }
@@ -346,7 +351,7 @@ where
         if !matches!(self.sites.site(session.core(), id), Some((Kind::Scroll, _))) {
             return Err(Verdict::AppRefused);
         }
-        if self.covers(node) {
+        if self.covers(id, node) {
             return Err(Verdict::Dropped);
         }
         #[cfg(test)]
@@ -417,7 +422,7 @@ where
                             let slot = self.plan.write(row).slot;
                             Some((slot, session.slot(slot)?.clone()))
                         })
-                        .collect::<std::collections::BTreeMap<_, _>>()
+                        .collect::<alloc::collections::BTreeMap<_, _>>()
                 });
                 let verdict = self.deliver_action(id, kind, None, writes);
                 if repeated {

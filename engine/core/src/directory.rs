@@ -1,103 +1,320 @@
-//! Sparse integer directory. Branch bits decrease along a path, bounding lookup
-//! by the width of a key. A retained root copies only the path being written.
-use alloc::rc::Rc;
+//! Sparse integer directory. Nibbles decrease along a path, bounding lookup by at most
+//! sixteen steps (four for dense tables up to 65,536 slots). A retained root copies only
+//! the path being written.
+use alloc::{rc::Rc, vec, vec::Vec};
 
 #[derive(Clone)]
 enum Node<T> {
     Entry(u64, T),
-    Fork {
-        bit: u64,
-        children: [Rc<Node<T>>; 2],
+    Branch {
+        /// Bit shift of the branched nibble, a multiple of 4 in `0..=60`.
+        shift: u8,
+        /// Common bits strictly above this branch's nibble.
+        prefix: u64,
+        /// Occupied nibbles in `0..16`.
+        mask: u16,
+        /// Present children in ascending nibble order.
+        children: Vec<Rc<Node<T>>>,
     },
 }
+
 #[derive(Clone)]
 pub(crate) struct Directory<T>(Option<Rc<Node<T>>>);
+
 impl<T> Default for Directory<T> {
     fn default() -> Self {
         Self(None)
     }
 }
-fn side(key: u64, bit: u64) -> usize {
-    usize::from(key & bit != 0)
+
+impl<T> Directory<T> {
+    pub(crate) async fn drop_async(self) {
+        self.drop_with_async(async |_| {}).await;
+    }
+
+    pub(crate) async fn drop_with_async<F>(mut self, mut drop_val: F)
+    where
+        F: AsyncFnMut(T),
+    {
+        let Some(root) = self.0.take() else {
+            return;
+        };
+        let mut stack = vec![root];
+        let mut dropped = 0usize;
+        while let Some(node) = stack.pop() {
+            if let Ok(node) = Rc::try_unwrap(node) {
+                match node {
+                    Node::Entry(_, val) => drop_val(val).await,
+                    Node::Branch { children, .. } => {
+                        for child in children {
+                            stack.push(child);
+                        }
+                    }
+                }
+                dropped += 1;
+                if dropped % 16 == 0 {
+                    crate::stepped::yield_checkpoint().await;
+                }
+            }
+        }
+    }
 }
+
+#[inline]
+fn nibble(key: u64, shift: u8) -> u32 {
+    ((key >> shift) & 0xf) as u32
+}
+
+#[inline]
+fn prefix_mask(shift: u8) -> u64 {
+    if shift >= 60 {
+        0
+    } else {
+        !0u64 << (shift + 4)
+    }
+}
+
+#[inline]
+fn prefix_of(key: u64, shift: u8) -> u64 {
+    key & prefix_mask(shift)
+}
+
+#[inline]
+fn diff_shift(a: u64, b: u64) -> u8 {
+    debug_assert_ne!(a, b);
+    (((63 - (a ^ b).leading_zeros()) / 4) * 4) as u8
+}
+
+#[inline]
+fn child_index(mask: u16, bit: u16) -> usize {
+    (mask & (bit - 1)).count_ones() as usize
+}
+
+fn fork<T>(shift: u8, a_key: u64, a: Rc<Node<T>>, b_key: u64, b: Rc<Node<T>>) -> Rc<Node<T>> {
+    let na = nibble(a_key, shift);
+    let nb = nibble(b_key, shift);
+    debug_assert_ne!(na, nb);
+    let mask = (1u16 << na) | (1u16 << nb);
+    let children = if na < nb { vec![a, b] } else { vec![b, a] };
+    Rc::new(Node::Branch {
+        shift,
+        prefix: prefix_of(a_key, shift),
+        mask,
+        children,
+    })
+}
+
 impl<T: Clone> Directory<T> {
     pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, &T)> {
-        let mut stack: alloc::vec::Vec<_> = self.0.as_deref().into_iter().collect();
+        let mut stack: Vec<_> = self.0.as_deref().into_iter().collect();
         core::iter::from_fn(move || loop {
             match stack.pop()? {
                 Node::Entry(k, value) => return Some((*k, value)),
-                Node::Fork { children, .. } => {
-                    stack.push(children[1].as_ref());
-                    stack.push(children[0].as_ref());
+                Node::Branch { children, .. } => {
+                    for child in children.iter().rev() {
+                        stack.push(child.as_ref());
+                    }
                 }
             }
         })
     }
-    fn entry(&self, key: u64) -> Option<(u64, &T)> {
+
+    pub fn get(&self, key: u64) -> Option<&T> {
         let mut node = self.0.as_deref()?;
         loop {
             match node {
-                Node::Entry(k, v) => return Some((*k, v)),
-                Node::Fork { bit, children } => node = &children[side(key, *bit)],
+                Node::Entry(k, v) => return (*k == key).then_some(v),
+                Node::Branch {
+                    shift,
+                    prefix,
+                    mask,
+                    children,
+                } => {
+                    if prefix_of(key, *shift) != *prefix {
+                        return None;
+                    }
+                    let bit = 1u16 << nibble(key, *shift);
+                    if mask & bit == 0 {
+                        return None;
+                    }
+                    node = &children[child_index(*mask, bit)];
+                }
             }
         }
     }
-    pub fn get(&self, key: u64) -> Option<&T> {
-        self.entry(key).filter(|(k, _)| *k == key).map(|(_, v)| v)
-    }
+
     pub fn get_mut(&mut self, key: u64) -> Option<&mut T> {
         let mut node = self.0.as_mut()?;
         loop {
-            match Rc::make_mut(node) {
-                Node::Entry(k, v) => return (*k == key).then_some(v),
-                Node::Fork { bit, children } => node = &mut children[side(key, *bit)],
+            match node.as_ref() {
+                Node::Entry(k, _) => {
+                    if *k != key {
+                        return None;
+                    }
+                    let Node::Entry(_, v) = Rc::make_mut(node) else {
+                        unreachable!()
+                    };
+                    return Some(v);
+                }
+                Node::Branch {
+                    shift,
+                    prefix,
+                    mask,
+                    ..
+                } => {
+                    let (shift, prefix, mask) = (*shift, *prefix, *mask);
+                    if prefix_of(key, shift) != prefix {
+                        return None;
+                    }
+                    let bit = 1u16 << nibble(key, shift);
+                    if mask & bit == 0 {
+                        return None;
+                    }
+                    let idx = child_index(mask, bit);
+                    let Node::Branch { children, .. } = Rc::make_mut(node) else {
+                        unreachable!()
+                    };
+                    node = &mut children[idx];
+                }
             }
         }
     }
+
     pub fn put(&mut self, key: u64, value: T) {
-        let Some((old, _)) = self.entry(key) else {
+        let Some(mut node) = self.0.as_mut() else {
             self.0 = Some(Rc::new(Node::Entry(key, value)));
             return;
         };
-        if old == key {
-            *self.get_mut(key).unwrap() = value;
-            return;
+        loop {
+            match node.as_ref() {
+                Node::Entry(old_key, _) => {
+                    let old_key = *old_key;
+                    if old_key == key {
+                        let Node::Entry(_, v) = Rc::make_mut(node) else {
+                            unreachable!()
+                        };
+                        *v = value;
+                    } else {
+                        let shift = diff_shift(old_key, key);
+                        let old = node.clone();
+                        let new = Rc::new(Node::Entry(key, value));
+                        *node = fork(shift, old_key, old, key, new);
+                    }
+                    return;
+                }
+                Node::Branch {
+                    shift,
+                    prefix,
+                    mask,
+                    ..
+                } => {
+                    let (shift, prefix, mask) = (*shift, *prefix, *mask);
+                    let key_prefix = prefix_of(key, shift);
+                    if key_prefix != prefix {
+                        let split = diff_shift(prefix, key_prefix);
+                        let old = node.clone();
+                        let new = Rc::new(Node::Entry(key, value));
+                        *node = fork(split, prefix, old, key, new);
+                        return;
+                    }
+                    let bit = 1u16 << nibble(key, shift);
+                    let idx = child_index(mask, bit);
+                    let Node::Branch { mask, children, .. } = Rc::make_mut(node) else {
+                        unreachable!()
+                    };
+                    if *mask & bit == 0 {
+                        *mask |= bit;
+                        children.insert(idx, Rc::new(Node::Entry(key, value)));
+                        return;
+                    }
+                    node = &mut children[idx];
+                }
+            }
         }
-        let split = 1 << (63 - (old ^ key).leading_zeros());
-        let mut link = self.0.as_mut().unwrap();
-        while matches!(link.as_ref(),Node::Fork{bit,..} if *bit>split) {
-            let Node::Fork { bit, children } = Rc::make_mut(link) else {
-                unreachable!()
-            };
-            link = &mut children[side(key, *bit)];
-        }
-        let new = Rc::new(Node::Entry(key, value));
-        let old = link.clone();
-        let children = if side(key, split) == 0 {
-            [new, old]
-        } else {
-            [old, new]
-        };
-        *link = Rc::new(Node::Fork {
-            bit: split,
-            children,
-        });
     }
+
     pub fn remove(&mut self, key: u64) {
         fn erase<T: Clone>(node: &mut Rc<Node<T>>, key: u64) -> bool {
-            match Rc::make_mut(node) {
+            match node.as_ref() {
                 Node::Entry(k, _) => *k == key,
-                Node::Fork { bit, children } => {
-                    let i = side(key, *bit);
-                    if erase(&mut children[i], key) {
-                        *node = children[1 - i].clone();
+                Node::Branch {
+                    shift,
+                    prefix,
+                    mask,
+                    ..
+                } => {
+                    let (shift, prefix, mask) = (*shift, *prefix, *mask);
+                    if prefix_of(key, shift) != prefix {
+                        return false;
+                    }
+                    let bit = 1u16 << nibble(key, shift);
+                    if mask & bit == 0 {
+                        return false;
+                    }
+                    let idx = child_index(mask, bit);
+                    let Node::Branch { mask, children, .. } = Rc::make_mut(node) else {
+                        unreachable!()
+                    };
+                    if erase(&mut children[idx], key) {
+                        *mask &= !bit;
+                        children.remove(idx);
+                        if children.len() == 1 {
+                            *node = children.pop().unwrap();
+                        }
                     }
                     false
                 }
             }
         }
+        if self.get(key).is_none() {
+            return;
+        }
         if self.0.as_mut().is_some_and(|n| erase(n, key)) {
             self.0 = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Directory;
+    use alloc::{collections::BTreeMap, vec::Vec};
+
+    #[test]
+    fn ordered_persistent_and_sparse() {
+        let mut dir = Directory::default();
+        let mut model = BTreeMap::new();
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for i in 0..2_000u64 {
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let k = if i % 3 == 0 { i } else { x };
+            dir.put(k, i);
+            model.insert(k, i);
+        }
+        let snapshot = dir.clone();
+        let keys: Vec<_> = model.keys().copied().collect();
+        for (idx, k) in keys.iter().copied().enumerate() {
+            assert_eq!(dir.get(k), Some(&model[&k]));
+            if idx % 2 == 0 {
+                *dir.get_mut(k).unwrap() += 10_000;
+            } else {
+                dir.remove(k);
+            }
+        }
+        dir.remove(u64::MAX);
+        assert_eq!(dir.get_mut(u64::MAX), None);
+        let snap_items: Vec<_> = snapshot.iter().map(|(k, &v)| (k, v)).collect();
+        let model_items: Vec<_> = model.iter().map(|(&k, &v)| (k, v)).collect();
+        assert_eq!(snap_items, model_items);
+        let after: Vec<_> = dir.iter().map(|(k, &v)| (k, v)).collect();
+        let expected: Vec<_> = keys
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| idx % 2 == 0)
+            .map(|(_, k)| (*k, model[k] + 10_000))
+            .collect();
+        assert_eq!(after, expected);
     }
 }

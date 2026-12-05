@@ -1,6 +1,9 @@
 //! Member identities belong to the resource, independent of list order or request lifetime.
 use super::*;
-use std::cell::{OnceCell, RefCell};
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use core::cell::{OnceCell, RefCell};
 mod sweeps;
 
 pub(super) struct Family {
@@ -28,9 +31,9 @@ pub(super) struct Live {
     #[cfg(test)]
     visited: RefCell<BTreeSet<usize>>,
     #[cfg(any(test, debug_assertions))]
-    writes: std::cell::Cell<usize>,
+    writes: core::cell::Cell<usize>,
     #[cfg(debug_assertions)]
-    reads: std::cell::Cell<usize>,
+    reads: core::cell::Cell<usize>,
 }
 
 #[derive(Clone)]
@@ -47,7 +50,7 @@ pub struct Change {
     pub(super) pending: bool,
     pub(super) failed: bool,
     pub(super) changed: bool,
-    pub(super) payload: Box<dyn std::any::Any>,
+    pub(super) payload: Box<dyn core::any::Any>,
 }
 
 impl Change {
@@ -78,7 +81,7 @@ impl Change {
     }
 }
 
-pub(super) fn install(live: &mut Live, payload: Box<dyn std::any::Any>) {
+pub(super) fn install(live: &mut Live, payload: Box<dyn core::any::Any>) {
     match payload.downcast::<Edit>() {
         Ok(edit) => *live = edit.live,
         Err(reply) => live.install_reply(*reply.downcast::<Land>().expect("member reply")),
@@ -257,7 +260,7 @@ impl Family {
             member.positions.push(i);
             // Keep the list and keys' reads apart until every element has its key.
             if let Some(reads) = self.join_reads(scope) {
-                std::mem::swap(reads, &mut argument_reads);
+                core::mem::swap(reads, &mut argument_reads);
             }
             let question = resource.ask_one(
                 &member.asked,
@@ -268,7 +271,7 @@ impl Family {
                 None,
             )?;
             if let Some(reads) = self.join_reads(scope) {
-                std::mem::swap(reads, &mut argument_reads);
+                core::mem::swap(reads, &mut argument_reads);
             }
             if let Some(question) = question {
                 changed = true;
@@ -361,7 +364,7 @@ impl Edit {
     pub(super) fn prepare<'a, const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
         data: &Data<SENDS, CALLS, MEMBERS>,
         plan: &Plan,
-        changes: Vec<(usize, Box<dyn std::any::Any>)>,
+        changes: Vec<(usize, Box<dyn core::any::Any>)>,
         turn: &mut Turn<'_>,
         prepared: &mut Prepared,
         repeats: &BTreeMap<usize, usize>,
@@ -541,7 +544,7 @@ impl Scope for Element<'_> {
     fn mutation_failure(&mut self, id: usize, pc: usize) -> Result<Value, Trap> {
         self.0.mutation_failure(id, pc)
     }
-    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
+    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
         self.0.executable(id)
     }
     fn cut(&self, region: Option<u32>) -> Option<u16> {

@@ -64,23 +64,23 @@ impl<'a> Layout<'a> {
             w!(rust, "pub const OFFSET_{offset}: usize = {};\n", field.offset);
         }
         w!(rust, "/// Padding spans as (name, offset, length); readers skip these bytes.\npub const LAYOUT_PADDING: &[(&str, usize, usize)] = &{padding:?};\n}}\n");
-        w!(rust, "const _: () = {{\nassert!(std::mem::size_of::<{name}>() == {name}::LAYOUT_SIZE);\nassert!(std::mem::align_of::<{name}>() == {name}::LAYOUT_ALIGN);\n");
+        w!(rust, "const _: () = {{\nassert!(core::mem::size_of::<{name}>() == {name}::LAYOUT_SIZE);\nassert!(core::mem::align_of::<{name}>() == {name}::LAYOUT_ALIGN);\n");
         for field in fields {
             let offset = field.name.to_ascii_uppercase();
             w!(
                 rust,
-                "assert!(std::mem::offset_of!({name}, {}) == {name}::OFFSET_{offset});\n",
+                "assert!(core::mem::offset_of!({name}, {}) == {name}::OFFSET_{offset});\n",
                 field.name
             );
         }
         if *name == "Header" {
             let last = fields.last().expect("Header has declared fields");
             let (field, ty) = (&last.name, last.ty);
-            w!(rust, "assert!(std::mem::offset_of!({name}, {field}) + std::mem::size_of::<{ty}>() == {name}::LENT_EXTENT);\n");
+            w!(rust, "assert!(core::mem::offset_of!({name}, {field}) + core::mem::size_of::<{ty}>() == {name}::LENT_EXTENT);\n");
         }
         let widths = fields
             .iter()
-            .map(|field| format!(" + std::mem::size_of::<{}>()", field.ty))
+            .map(|field| format!(" + core::mem::size_of::<{}>()", field.ty))
             .collect::<String>();
         w!(rust, "let mut covered = 0 {widths};\nlet mut index = 0;\nwhile index < {name}::LAYOUT_PADDING.len() {{\ncovered += {name}::LAYOUT_PADDING[index].2;\nindex += 1;\n}}\nassert!(covered == {name}::LAYOUT_SIZE);\n}};\n");
     }
@@ -109,11 +109,11 @@ pub(super) fn rust_catalogue<'a>(
     w!(rust, "#[doc(hidden)]\npub const {constant}: &[{module}::RecordLayout] = &[\n");
     for row in rows {
         let name = s(row);
-        w!(rust, "{module}::RecordLayout {{ name: {name:?}, stride: std::mem::size_of::<{name}>(), align: std::mem::align_of::<{name}>(), padding: {name}::LAYOUT_PADDING, fields: &[\n");
+        w!(rust, "{module}::RecordLayout {{ name: {name:?}, stride: core::mem::size_of::<{name}>(), align: core::mem::align_of::<{name}>(), padding: {name}::LAYOUT_PADDING, fields: &[\n");
         let extra = row["native_fields"].as_array().filter(|_| native);
         let fields = list(&row["fields"]).iter().chain(extra.into_iter().flatten());
         for (field, ty) in fields.flat_map(stored) {
-            w!(rust, "{module}::FieldLayout {{ name: {field:?}, offset: std::mem::offset_of!({name}, {field}), width: std::mem::size_of::<{ty}>() }},\n");
+            w!(rust, "{module}::FieldLayout {{ name: {field:?}, offset: core::mem::offset_of!({name}, {field}), width: core::mem::size_of::<{ty}>() }},\n");
         }
         w!(rust, "] }},\n");
     }

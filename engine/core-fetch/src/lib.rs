@@ -255,6 +255,23 @@ fn selected<P: select::Numbers + Default>(
 }
 
 #[inline(always)]
+fn selected_listed<P: select::Numbers + Default>(
+    plan: &Plan,
+    row: &FetchesRow,
+    ty: TypesId,
+    body: &[u8],
+    held: Option<&Value>,
+) -> (Option<Value>, bool) {
+    let mut shifted = false;
+    let (value, _) = with_selection(plan, row, ty, held, |sel| {
+        let (v, s) = select::select_listed::<P>(body, sel);
+        shifted = s;
+        (v, select::Counts::default())
+    });
+    (value, shifted)
+}
+
+#[inline(always)]
 fn with_selection<T>(
     plan: &Plan,
     row: &FetchesRow,

@@ -146,12 +146,19 @@ pub fn schema() -> ModuleSchema {
                 .into_iter()
                 .map(|t| TargetSupport {
                     target: t,
-                    supported: t != Target::Tvos,
+                    supported: !matches!(t, Target::Tvos | Target::Web),
                     min_os: None,
-                    refusal_reason: (t == Target::Tvos).then(|| {
-                        "tvOS does not support persistent background sync/transfers".into()
-                    }),
-                    binding: (t != Target::Tvos).then(|| format!("background_{}", t.as_str())),
+                    refusal_reason: match t {
+                        Target::Tvos => Some(
+                            "tvOS does not support persistent background sync/transfers".into(),
+                        ),
+                        Target::Web => Some(
+                            "Web does not provide OS-scheduled headless background sync wakes (LLP 1209.003 D1)".into(),
+                        ),
+                        _ => None,
+                    },
+                    binding: (!matches!(t, Target::Tvos | Target::Web))
+                        .then(|| format!("background_{}", t.as_str())),
                     predicates: vec![],
                     receipt_class: ReceiptClass::Unattended,
                 })

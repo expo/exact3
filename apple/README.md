@@ -358,8 +358,14 @@ not judge: a reading is meaningful on a quiet machine. It exits 1 if the core la
 by more than the pairs scatter. A refusal names the command by its template and never by the
 arguments it was given, and nothing printed holds the phone's identifier or its name.
 
-No phone has run it. The first run on one must confirm that the attached console delivers
-the whole newline-terminated mark, and that it returns, without an error, when the app exits.
+On a wired iPhone SE (`iPhone12,8`), iOS 27.2.1, the first phone sitting ran the full
+22-launch schedule (one discarded pair and ten alternating process-cold pairs) on the
+observed pair (`core.app` 862,376 B, `core-seed.app` 4,060,440 B): every attached console
+delivered its whole newline-terminated mark and exited cleanly with zero errors. The core
+read 128.277 ms median (spread 21.315 ms) against 132.893 ms (spread 20.439 ms) on the
+current-engine seed, a paired difference (core minus core-seed) of -3.176 ms median
+(spread 37.316 ms; host load average 13.66 10.62 12.63), passing within scatter. Both
+observed bundles were uninstalled afterward.
 
 The physical readings below were taken with collectors and instrumented builds that this
 tree does not hold. Their draw-grid prediction is the first display-grid instant strictly

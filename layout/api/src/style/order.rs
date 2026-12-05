@@ -1,6 +1,9 @@
 //! A child's index in its direct parent's source order. Inserting or removing
 //! adjusts the displaced suffix. A move adjusts only the interval it crosses.
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
 
 impl SimpleTree {
     pub fn child_index(&self, child: NodeKey) -> Option<usize> {

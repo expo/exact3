@@ -112,6 +112,7 @@ impl StyledPlatform for PlatformStyledMeasure {
         result
     }
 }
+#[cfg(not(exact_core_product))]
 impl Session {
     pub fn boot_styled<const OPEN: bool>(
         bytes: &[u8],
@@ -138,12 +139,7 @@ impl Session {
             let _ = (bytes, id, width, height, font, measure, links);
             Err("create this product with its selected canvas constructor".into())
         }
-        #[cfg(exact_core_product)]
-        {
-            let _ = (bytes, id, width, height, font, measure, links);
-            Err("create this product with its selected core constructor".into())
-        }
-        #[cfg(not(any(exact_apple_canvas, exact_core_product)))]
+        #[cfg(not(exact_apple_canvas))]
         Self::prepared::<OPEN>(Interim::from_styled_plan_inputs::<INPUTS>(
             bytes,
             id,
@@ -182,18 +178,33 @@ pub unsafe fn create_styled<const INPUTS: bool>(
     measure: StyledMeasure,
     links: *mut c_void,
 ) -> *mut c_void {
+    #[cfg(exact_core_product)]
+    let open = links.is_null();
+    #[cfg(not(exact_core_product))]
     let links = super::links::Registry::take(links);
     let result = if bytes.is_null() || len == 0 {
         Err("empty plan; embed a compiled plan".into())
     } else {
+        let viewport = Viewport {
+            width,
+            height,
+            font,
+        };
+        #[cfg(exact_core_product)]
+        {
+            Session::boot_core_styled(
+                slice::from_raw_parts(bytes, len),
+                id,
+                viewport,
+                Box::new(PlatformStyledMeasure(measure)),
+                open,
+            )
+        }
+        #[cfg(not(exact_core_product))]
         Session::boot_styled_selected::<INPUTS>(
             slice::from_raw_parts(bytes, len),
             id,
-            Viewport {
-                width,
-                height,
-                font,
-            },
+            viewport,
             Box::new(PlatformStyledMeasure(measure)),
             links,
         )
@@ -201,7 +212,7 @@ pub unsafe fn create_styled<const INPUTS: bool>(
     Box::into_raw(Box::new(result.unwrap_or_else(|error| Session {
         engine: None,
         error,
-        #[cfg(not(exact_core_product))]
+        #[cfg(not(exact_core_no_std))]
         carried: BTreeMap::new(),
         output: String::new(),
         settle: |_| {},

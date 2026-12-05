@@ -1,8 +1,21 @@
 //! The host and engine boundary (LLP 1172.005 E4, E11, E12).
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
+extern crate alloc;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 #[doc(hidden)]
 pub mod reply_authority;
 
+use core::num::NonZeroU64;
 pub use exact_location::Refusal;
 pub use exact_model::{
     CapabilityInfo, Class, InstanceKey, Kind, Life, Owner, OwnerId, OwnerKind, Recovery, Source,
@@ -11,7 +24,6 @@ pub use exact_model::{
 pub use exact_scene::text::{Measurement, StyledPlatform};
 pub use exact_scene::{Acknowledgement, Metrics, Observation, Revision};
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroU64;
 /// Viewport and body font size, in points.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Viewport {
@@ -117,8 +129,8 @@ impl Arrival {
     }
 }
 
-impl std::fmt::Debug for Arrival {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for Arrival {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Arrival")
             .field("ingress_ms", &self.ms())
             .field("observed_ms", &self.observed_ms())
@@ -427,7 +439,7 @@ impl<F, A> Turn<F, A> {
     }
 }
 pub trait Engine {
-    type Capability: Clone + std::fmt::Debug;
+    type Capability: Clone + core::fmt::Debug;
     fn info(capability: &Self::Capability) -> CapabilityInfo;
     /// Queue input. A refusal leaves the queue unchanged.
     fn post(&mut self, event: Event) -> Verdict;
@@ -507,6 +519,12 @@ pub trait Engine {
     /// even if `before` is past it. A reader requesting a forgotten index starts
     /// at the oldest record still kept.
     fn forget_turns(&mut self, _before: u64) {}
+    /// Poll one bounded step of closing and releasing retained layout storage.
+    /// Returns `true` when nothing remains to release, leaving the engine ready
+    /// to drop in bounded work.
+    fn retire_step(&mut self) -> bool {
+        true
+    }
 }
 /// The time and tolerance of the session clock's earliest deadline (LLP 1172.005 E1, E13).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

@@ -334,6 +334,11 @@ impl CommitRecord {
             "core" => Component::Core,
             "javascript" => Component::Javascript,
             "browser" => Component::Browser,
+            "ios-host" => Component::IosHost,
+            "android-host" => Component::AndroidHost,
+            "game-engine" => Component::GameEngine,
+            "managed-rust" => Component::ManagedRust,
+            "debug-symbols" => Component::DebugSymbols,
             _ => unreachable!("commit record validates part names"),
         };
         if manifest.commit != self.commit
