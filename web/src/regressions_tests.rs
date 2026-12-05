@@ -86,7 +86,10 @@ fn inline_runs_are_spans_of_their_paragraph() {
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-    assert!(html.contains(">One</span><span data-k=\"n2\">Two</span>"), "{html}");
+    assert!(
+        html.contains(">One</span><span data-k=\"n2\">Two</span>"),
+        "{html}"
+    );
     assert!(html.contains("{tag:'span',key:'n2'+k"), "{html}");
 }
 
