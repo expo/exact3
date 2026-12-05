@@ -387,6 +387,37 @@ fn wprops_paragraph_runs_project_inline_in_both_publications() {
     }
 }
 
+/// A run a loop shows is still a run of its paragraph: the view a development
+/// page renders again finds the paragraph across the arm.
+#[test]
+fn wprops_a_run_an_arm_shows_is_inline_in_both_publications() {
+    let source = "component Prose\n  view\n    column\n      p testId=\"para\"\n        text \"Please \"\n        for w in [\"Read\"] key=w\n          strong w\n          text \" now\"\n        text \".\"\n";
+    for development in [false, true] {
+        let (temp, result) = build_mode(source, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+        let at = html.find("data-testid=\"para\"").expect("the paragraph");
+        let para = &html[at..at + html[at..].find("</div>").expect("its close")];
+        assert!(!para.contains("<div"), "{para}");
+        assert!(
+            para.contains(">Read</strong>") && para.contains("> now</span>"),
+            "{para}"
+        );
+        let tags: Vec<&str> = html
+            .split("tag:'")
+            .skip(1)
+            .filter_map(|t| t.split('\'').next())
+            .collect();
+        let mut tags = tags;
+        tags.sort();
+        let want: &[&str] = match development {
+            true => &["div", "div", "span", "span", "span", "strong"],
+            false => &[],
+        };
+        assert_eq!(tags, want);
+    }
+}
+
 #[test]
 fn wprops_prose_projects_in_both_publications() {
     let source = r#"component Prose
