@@ -60,7 +60,8 @@
     "fieldKey",
     "nativeHover",
     "fieldSubmit",
-    "authoredInert"
+    "authoredInert",
+    "layoutRtl"
   ],
   "roles": [
     {
@@ -772,6 +773,33 @@
       "name": "valued",
       "uikit": "value",
       "source": "A progress bar's value, in millionths of its range, in the row's value field: HTML's value over max, or ARIA's valuenow within valuemin and valuemax"
+    },
+    {
+      "name": "expanded",
+      "prop": "accessibilityExpanded",
+      "uikit": "",
+      "source": "aria-expanded: Wave 3 scene delta (LLP 1209.005 D1/D3) for disclosure, combobox, and listbox state"
+    },
+    {
+      "name": "livePolite",
+      "prop": "accessibilityLive",
+      "word": "polite",
+      "uikit": "",
+      "source": "aria-live=\"polite\": Wave 3 scene delta (LLP 1209.005 D1/D3) for non-interrupting status announcements"
+    },
+    {
+      "name": "liveAssertive",
+      "prop": "accessibilityLive",
+      "word": "assertive",
+      "uikit": "",
+      "source": "aria-live=\"assertive\": Wave 3 scene delta (LLP 1209.005 D1/D3) for interrupting alert announcements"
+    },
+    {
+      "name": "invalid",
+      "prop": "accessibilityInvalid",
+      "word": "true",
+      "uikit": "",
+      "source": "aria-invalid=\"true\": Wave 3 scene delta (LLP 1209.005 D3) for form-field validation state"
     }
   ],
   "relations": [

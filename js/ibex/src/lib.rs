@@ -20,7 +20,9 @@
 //!   deterministic `DetachedBufferScope` (`BufferOwnership::DetachedOnReturn`), and immediate
 //!   VM drop on containment fault (`live_vm_count() == 0`).
 
+pub mod actor;
 pub mod carrier;
+pub use actor::{ActorState, IbexActorRuntime, ScheduledTimer};
 pub use carrier::{IbexAppCarrier, IbexCarrierWorker};
 mod host;
 #[cfg(feature = "intl")]

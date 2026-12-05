@@ -11,6 +11,13 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 
+mod evolution;
+pub use evolution::{
+    check_beta_ota_evolution, check_ga_ota_evolution, CollectionEvolutionEntry, EvolutionManifest,
+    EvolutionRefusal, OtaEvolutionVerdict, RollbackEvent, RollbackReason, SafeModeRefusal,
+    VersionRange,
+};
+
 #[cfg(not(target_arch = "wasm32"))]
 mod boot;
 #[cfg(not(target_arch = "wasm32"))]

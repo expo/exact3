@@ -60,7 +60,7 @@ export function serve(scope, makeFiles = fileSystem, imports = fileImports, wait
     try { check(wasm.served(handle)); }
     catch (error) { preparation = refusal(error); }
   }
-  async function open({name, epoch, options}, destroy) {
+  async function open({name, epoch, options, soleCopy, allowVolatileFallback}, destroy) {
     if (files) refuse('Busy', destroy ? {} : {duringRepair: false});
     let ready;
     try {
@@ -76,7 +76,10 @@ export function serve(scope, makeFiles = fileSystem, imports = fileImports, wait
         }
         return wasm.pool();
       })).catch(() => {});
-      files = await directory(name, !destroy && ready);
+      files = await directory(name, !destroy && ready, {
+        soleCopy: Boolean(soleCopy),
+        allowVolatileFallback: Boolean(allowVolatileFallback),
+      });
       await (files ? files.load(ready).finally(() => ready) : ready);
       if (files) {
         read = performance.now();

@@ -6,6 +6,12 @@
 //! `CallFailureKind::Unavailable` with structured diagnostic prefixes and typed turn records.
 #![forbid(unsafe_code)]
 
+pub mod execution_mode;
+pub use execution_mode::{
+    global_access, ExecutionMode, GlobalAccess, GlobalRule, SubtleCryptoGroup,
+    EXECUTION_MODE_GLOBALS, SCRUBBED_WEB_WORKER_GLOBALS,
+};
+
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply};
 use exact_js_value::Shape;
 use exact_plan::Value;

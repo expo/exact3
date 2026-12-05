@@ -1,0 +1,80 @@
+# Product-scoped JS SDK compatibility & seeded confinement matrix (LLP 1209.001 D2/D3).
+# Runs identically on ibex3 (native iOS/Android) and Web (scrubbed Worker).
+
+[[sdk]]
+id = "beta-schema-validation"
+phase = "beta"
+wave = 2
+mode = "stateless"
+description = "Schema and functional validation over canonical TypedSlab payloads"
+required_globals = ["URL", "TextEncoder", "TextDecoder", "structuredClone", "Intl"]
+
+[[sdk]]
+id = "beta-rest-auth-oauth-pkce"
+phase = "beta"
+wave = 2
+mode = "actor"
+description = "REST/Auth/OAuth client using grant-checked fetch, PKCE, crypto.subtle SHA/HMAC, AbortSignal, FormData/Blob"
+required_globals = ["fetch", "Headers", "Request", "Response", "AbortSignal", "FormData", "Blob", "crypto", "URL", "URLSearchParams"]
+
+[[sdk]]
+id = "beta-binary-crypto-utilities"
+phase = "beta"
+wave = 2
+mode = "stateless"
+description = "Binary Uint8Array transforms and crypto.subtle SHA-256/384/512/HMAC utilities"
+required_globals = ["crypto", "TextEncoder", "TextDecoder"]
+
+[[sdk]]
+id = "ga-websocket-actor"
+phase = "ga"
+wave = 5
+mode = "actor"
+description = "Realtime WebSocket actor client for migrated messaging workloads"
+required_globals = ["WebSocket", "AbortSignal", "setTimeout", "clearTimeout"]
+
+[[sdk]]
+id = "ga-streaming-sse"
+phase = "ga"
+wave = 5
+mode = "actor"
+description = "Streaming HTTP and SSE client over ReadableStream and EventSource"
+required_globals = ["fetch", "Response", "ReadableStream", "EventSource", "TextDecoder"]
+
+[[sdk]]
+id = "ga-binary-crdt-merge"
+phase = "ga"
+wave = 5
+mode = "stateless"
+description = "Local-first binary CRDT merge utility over Uint8Array and TypedSlab"
+required_globals = ["structuredClone", "crypto"]
+
+[[seeded_escape]]
+id = "escape-global-process"
+mode = "all"
+expected = "typeof process === 'undefined'"
+
+[[seeded_escape]]
+id = "escape-eval-and-function"
+mode = "all"
+expected = "throws or undefined under lockdown"
+
+[[seeded_escape]]
+id = "escape-stateless-fetch"
+mode = "stateless"
+expected = "typeof fetch === 'undefined'"
+
+[[seeded_escape]]
+id = "escape-undeclared-origin"
+mode = "actor"
+expected = "refused by host door and connect-src CSP"
+
+[[seeded_escape]]
+id = "escape-ambient-worker-apis"
+mode = "all"
+expected = "XMLHttpRequest, indexedDB, caches, importScripts, navigator.sendBeacon scrubbed"
+
+[[seeded_escape]]
+id = "escape-build-bake-entropy"
+mode = "build-bake"
+expected = "taints turn and refuses render=build"
