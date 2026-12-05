@@ -85,21 +85,25 @@ fn a_kind_change_is_refused_in_the_compilers_words() {
     );
 }
 
+/// A press's scale named by a token, in `:active`: a write that makes the
+/// token a colour, or a scale of 0, is refused in the compiler's words.
+const ACTIVE: &str = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column padding=\"gap\" color=\"mute\"\n      button \"Go\"\n        :active\n          scale=\"scale\"\n      Card()\n";
+
 #[test]
 fn a_press_scale_through_an_alias_and_by_a_value_is_refused() {
     same_words(
         &reading("rows-alias"),
         DESIGN,
-        CONTRACT,
+        ACTIVE,
         json!({"op": "set-token", "name": "scale", "value": "ink"}),
         &DESIGN.replace("scale = one", "scale = ink"),
     );
     same_words(
         &reading("rows-value"),
         DESIGN,
-        CONTRACT,
-        json!({"op": "set-token", "name": "one", "value": "2"}),
-        &DESIGN.replace("one = 1", "one = 2"),
+        ACTIVE,
+        json!({"op": "set-token", "name": "one", "value": "0"}),
+        &DESIGN.replace("one = 1", "one = 0"),
     );
 }
 
@@ -115,20 +119,20 @@ fn a_removed_token_a_row_names_is_refused() {
 }
 
 /// Through a chain of references: `scale = step`, `step = one`, and a write
-/// to `one` reaches `-exact-press-scale="scale"`. (A package token over a
+/// to `one` reaches `:active` `scale="scale"`. (A package token over a
 /// base name made the wrong kind, `reading.gap: length = space.md` with a
 /// colour `space.md`, is the package fold's refusal, at the design line,
 /// before any row.)
 #[test]
 fn a_write_reaches_a_row_through_references() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  one = 1\n  step = one\n  scale = step\n";
-    let contract = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column\n      button \"Go\" -exact-press-opacity=\"scale\"\n      Card()\n";
+    let contract = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column\n      button \"Go\"\n        :active\n          scale=\"scale\"\n      Card()\n";
     same_words(
         &reading("rows-reach"),
         design,
         contract,
-        json!({"op": "set-token", "name": "one", "value": "2"}),
-        &design.replace("one = 1", "one = 2"),
+        json!({"op": "set-token", "name": "one", "value": "0"}),
+        &design.replace("one = 1", "one = 0"),
     );
 }
 
