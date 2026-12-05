@@ -2,15 +2,8 @@
 use super::*;
 
 const CASES: &[&str] = &[
-    "same-origin",
-    "hidden-origin",
-    "inline",
-    "display",
-    "sites",
-    "publish-next",
-    "next-publish",
-    "publish-offer",
-    "offer-publish",
+    "same-origin", "hidden-origin", "inline", "display", "sites",
+    "publish-next", "next-publish", "publish-offer", "offer-publish",
 ];
 fn commit(k: &mut Kernel, ops: &[Op]) {
     k.apply(0, k.epoch() + 1, ops).unwrap();
@@ -46,22 +39,11 @@ fn placed_fixture(case: &str) -> Kernel {
     k
 }
 fn equal(a: &Option<Revision>, b: &Option<Revision>) -> Result<(), String> {
-    if bytes(a) == bytes(b) {
-        Ok(())
-    } else {
-        Err(format!(
-            "actual={}\nreference={}",
-            String::from_utf8(bytes(a)).unwrap(),
-            String::from_utf8(bytes(b)).unwrap()
-        ))
+    if bytes(a) == bytes(b) { Ok(()) } else {
+        Err(format!("actual={}\nreference={}", String::from_utf8(bytes(a)).unwrap(), String::from_utf8(bytes(b)).unwrap()))
     }
 }
-fn attempt(
-    p: &mut Producer,
-    q: &mut reference::Producer,
-    k: &Kernel,
-    facts: &Facts,
-) -> Result<(), String> {
+fn attempt(p: &mut Producer, q: &mut reference::Producer, k: &Kernel, facts: &Facts) -> Result<(), String> {
     let a = p.publish(k, facts)?;
     let b = q.publish(k, facts)?;
     equal(&a, &b)?;
@@ -83,16 +65,9 @@ fn shape(case: &str, first: usize, second: usize, flight: bool) -> Result<usize,
         let _ = k.apply(0, k.epoch() + 1, &mutation(first));
         let table_first = case.starts_with("next") || case.starts_with("offer");
         let r = if table_first {
-            if case.starts_with("offer") {
-                p.offer(walk(&k, &facts)?)?;
-                p.take()
-            } else {
-                p.next(walk(&k, &facts)?)?
-            }
-        } else {
-            p.publish(&k, &facts)?
-        }
-        .unwrap();
+            if case.starts_with("offer") { p.offer(walk(&k, &facts)?)?; p.take() }
+            else { p.next(walk(&k, &facts)?)? }
+        } else { p.publish(&k, &facts)? }.unwrap();
         let expected = q.publish(&k, &facts)?;
         equal(&Some(r.clone()), &expected)?;
         if !flight {
@@ -101,25 +76,21 @@ fn shape(case: &str, first: usize, second: usize, flight: bool) -> Result<usize,
         }
         let _ = k.apply(0, k.epoch() + 1, &mutation(second));
         // A producer's input mode stays fixed, even without a revision in flight.
-        let result = if table_first {
-            p.publish(&k, &facts).map(|_| ())
-        } else if case.ends_with("offer") {
-            p.offer(walk(&k, &facts)?)
-        } else {
-            p.next(walk(&k, &facts)?).map(|_| ())
-        };
+        let result = if table_first { p.publish(&k, &facts).map(|_| ()) }
+            else if case.ends_with("offer") { p.offer(walk(&k, &facts)?) }
+            else { p.next(walk(&k, &facts)?).map(|_| ()) };
         return match result {
             Err(e) if e.contains("publish") => {
                 if flight {
                     p.acknowledge(&ack(&r))?;
                     q.acknowledge(&ack(&r))?;
                 }
-                let a =
-                    if table_first { p.next(walk(&k, &facts)?)? } else { p.publish(&k, &facts)? };
+                let a = if table_first { p.next(walk(&k, &facts)?)? }
+                    else { p.publish(&k, &facts)? };
                 let b = q.publish(&k, &facts)?;
                 equal(&a, &b)?;
                 Ok(2)
-            }
+            },
             other => Err(format!("switch must refuse and name publish: {other:?}")),
         };
     }
@@ -128,10 +99,7 @@ fn shape(case: &str, first: usize, second: usize, flight: bool) -> Result<usize,
         let ops = match case {
             "same-origin" | "hidden-origin" => {
                 let (from, to) = if step == 0 { (2, 3) } else { (3, 2) };
-                vec![
-                    Op::SetChildren { id: from, children: vec![] },
-                    Op::SetChildren { id: to, children: vec![4] },
-                ]
+                vec![Op::SetChildren { id: from, children: vec![] }, Op::SetChildren { id: to, children: vec![4] }]
             }
             "inline" if step == 0 => vec![
                 Op::SetChildren { id: 2, children: vec![5] },
@@ -141,23 +109,14 @@ fn shape(case: &str, first: usize, second: usize, flight: bool) -> Result<usize,
                 Op::SetChildren { id: 6, children: vec![] },
                 Op::SetChildren { id: 2, children: vec![4, 5] },
             ],
-            "display" => vec![style(
-                2,
-                StyleId::Display,
-                StyleValue::Text(if step == 0 { "block" } else { "flex" }.into()),
-            )],
-            "sites" => {
-                facts.site = Some(if step == 0 { &site_b } else { &site_a });
-                vec![]
-            }
+            "display" => vec![style(2, StyleId::Display, StyleValue::Text(if step == 0 { "block" } else { "flex" }.into()))],
+            "sites" => { facts.site = Some(if step == 0 { &site_b } else { &site_a }); vec![] },
             _ => unreachable!(),
         };
         let before = k.node(4).unwrap().frame;
         // Existing operations precede the new dimension as well as follow it.
         // Invalid compositions are refused atomically by the kernel on both paths.
-        if case != "sites" {
-            commit(&mut k, &ops);
-        }
+        if case != "sites" { commit(&mut k, &ops); }
         if matches!(case, "same-origin" | "hidden-origin") {
             assert_eq!(k.node(4).unwrap().frame, before);
         }
@@ -172,10 +131,7 @@ fn shape(case: &str, first: usize, second: usize, flight: bool) -> Result<usize,
         attempt(&mut p, &mut q, &k, &facts)?;
         attempt(&mut p, &mut q, &k, &facts)?;
         // Keep the second dimension valid after destructive operations.
-        if k.node(2).is_none() || k.node(3).is_none() || k.node(4).is_none() || k.node(6).is_none()
-        {
-            break;
-        }
+        if k.node(2).is_none() || k.node(3).is_none() || k.node(4).is_none() || k.node(6).is_none() { break; }
     }
     Ok(9)
 }
@@ -201,23 +157,18 @@ fn product(sampled: bool) {
             let (first, second, flight) = (word / 30, word / 2 % 15, word % 2 == 1);
             words += 1;
             if let Err(e) = shape(case, first, second, flight) {
-                found
-                    .get_or_insert_with(|| format!("{case}/{first}/{second}/flight={flight}: {e}"));
+                found.get_or_insert_with(|| format!("{case}/{first}/{second}/flight={flight}: {e}"));
             }
         }
         println!("{case}: {}", found.as_deref().unwrap_or("holds"));
         match (known.contains(&case), found) {
             (false, Some(e)) => failures.push(e),
             // A sample can miss a listed case's failing word; only the whole product retires it.
-            (true, None) if !sampled => {
-                failures.push(format!("{case} passes while listed; remove its known failure"))
-            }
+            (true, None) if !sampled => failures.push(format!("{case} passes while listed; remove its known failure")),
             _ => {}
         }
     }
-    for entry in known {
-        assert!(CASES.contains(&entry), "unknown failure {entry}");
-    }
+    for entry in known { assert!(CASES.contains(&entry), "unknown failure {entry}"); }
     println!("{words} generated shape words");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
