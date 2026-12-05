@@ -417,16 +417,30 @@ fn real_table_policy_uses_one_discovery() {
         assert!(budget_errors.is_empty(), "{budget_errors:?}");
     }
     {
-        // runner full suite is hourly with a blocking subset.
-        let runner: Vec<_> =
-            units.units.iter().filter(|u| u.package.as_deref() == Some("exact-runner")).collect();
-        assert!(runner
-            .iter()
-            .filter(|u| u.check == "cargo test -p exact-runner --no-fail-fast")
-            .all(|u| !u.gate()));
-        assert!(runner
-            .iter()
-            .any(|u| u.gate() && u.check == "cargo test -p exact-runner --test request_class --test surface_record --no-fail-fast"));
+        // LLP 1210.008 D1: consolidated units <= 120 and zero retired legacy crate units.
+        let unit_files = fs::read_dir(root.join("loop/tables/units"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("toml"))
+            .count();
+        assert!(unit_files <= 120, "expected <= 120 consolidated unit files, found {unit_files}");
+        let retired = [
+            "exact-engine-interim",
+            "exact-session-host-interim",
+            "exact-runner",
+            "exact-kernel",
+            "exact-textflow",
+            "vendor/taffy",
+        ];
+        for u in &units.units {
+            for pat in retired {
+                assert!(
+                    !u.check.contains(pat) && u.package.as_deref() != Some(pat),
+                    "unit {} still references retired crate {pat}",
+                    u.id
+                );
+            }
+        }
     }
     {
         // every cargo unit has a seed or a reason.
@@ -443,7 +457,7 @@ fn real_table_policy_uses_one_discovery() {
             .position(|u| u.check == "cargo run -p contract-difftest -- gate")
             .unwrap();
         assert!(units.units[oracle].block_on_dependency_change, "semantic dependencies must block");
-        for path in ["kernel", "runner", "contract", "plan"] {
+        for path in ["engine/api", "scene/schema", "contract", "plan"] {
             let selected = units.select(&[path.into()].into(), |_| false, false, None);
             assert!(selected.gate.contains(&oracle), "{path} must select the semantic set");
         }

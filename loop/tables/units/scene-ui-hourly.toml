@@ -1,4 +1,6 @@
 check = "cargo test -p exact-scene -p exact-scene-focus -p exact-scene-images -p exact-painted -p exact-vector -p exact-canvas-painter -p exact-motion -p exact-forma --no-fail-fast -- --include-ignored; cargo test --manifest-path canvas-painter/checks/Cargo.toml -- --include-ignored"
+builds = "Runs the workspace scene/UI test binaries and the standalone canvas-painter checks manifest."
+exclusive = ["build-directory"]
 gate = false
 packages = [
     "exact-canvas-painter",
