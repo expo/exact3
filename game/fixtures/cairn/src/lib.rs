@@ -360,14 +360,17 @@ pub fn sight_query(yaw: f32) -> Asked {
 /// The stones above the plinth: an overlap over the space on top of it.
 pub fn standing(w: &World, seeded: Seeded) -> u8 {
     let asked = standing_query(seeded);
-    let mut bodies: Vec<_> = physics::query(w, asked.request, asked.filter, asked.budget)
-        .expect("the plinth's overlap")
-        .into_iter()
-        .map(|hit| hit.body)
-        .collect();
-    bodies.sort();
-    bodies.dedup();
-    bodies.len() as u8
+    let hits =
+        physics::query(w, asked.request, asked.filter, asked.budget).expect("the plinth's overlap");
+    let mut seen = [physics::EntityKey::default(); 16];
+    let mut count = 0usize;
+    for hit in hits {
+        if !seen[..count].contains(&hit.body) && count < seen.len() {
+            seen[count] = hit.body;
+            count += 1;
+        }
+    }
+    count as u8
 }
 
 /// The overlap over the space on top of the plinth.

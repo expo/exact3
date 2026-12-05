@@ -352,3 +352,66 @@ fn seam_parity_getter_exception_and_mutated_shape() {
         PlanValue::record(vec![PlanValue::Number(42.0), PlanValue::str("ok")])
     );
 }
+
+#[cfg(feature = "intl")]
+#[test]
+fn intl_postcard_provider_drives_js_intl_formatters_across_pair_c_resets() {
+    use exact_js_intl_pack::{pack_base, PackFilter};
+
+    let blob = pack_base(&PackFilter {
+        locales: Some(&["en-US", "de-DE"]),
+        calendars: Some(&["gregory"]),
+    })
+    .expect("pack en-US/de-DE icu.postcard");
+
+    let module = compile_module(
+        "intl_app.ts",
+        r#"
+        export function formatAll(amount: number, epochMs: number): string {
+            const enNum = new Intl.NumberFormat("en-US", {
+                style: "decimal",
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+            }).format(amount);
+            const deNum = new Intl.NumberFormat("de-DE", {
+                style: "decimal",
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+            }).format(amount);
+            const dt = new Intl.DateTimeFormat("en-US", {
+                dateStyle: "medium",
+                timeZone: "UTC",
+            }).format(epochMs);
+            const plural = new Intl.PluralRules("en-US").select(2);
+            const list = new Intl.ListFormat("en-US", { type: "conjunction" })
+                .format(["a", "b", "c"]);
+            const rel = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" })
+                .format(-1, "day");
+            return [enNum, deNum, dt, plural, list, rel].join("|");
+        }
+        "#,
+    )
+    .expect("compile intl_app.ts");
+
+    let mut engine = IbexEngine::new(EngineConfig::default())
+        .expect("engine")
+        .with_intl_postcard(&blob)
+        .expect("attach icu.postcard");
+
+    for _ in 0..3 {
+        let out = engine
+            .call_stateless(
+                &module,
+                "formatAll",
+                &[PlanValue::Number(1234.5), PlanValue::Number(0.0)],
+                None,
+            )
+            .expect("intl call");
+        assert!(engine.last_used_template());
+        let text = PlanValue::from_bytes(&out.value_bytes).expect("decode");
+        assert_eq!(
+            text.as_str(),
+            Some("1,234.50|1.234,50|Jan 1, 1970|other|a, b, and c|yesterday")
+        );
+    }
+}

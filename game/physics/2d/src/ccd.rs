@@ -475,8 +475,8 @@ fn search(
             && closing.is_some_and(|(vn, _)| paths::owes_impact(vn, moving, restitution, config));
         let left = remain - time;
         let error = snap(p.n)
-            + paths::drift_error(a, va, rotation(0, a.spin), ra, p.n, config.dt)
-            + paths::drift_error(z, vz, rotation(1, z.spin), rz, p.n, config.dt);
+            + paths::drift_error(&a, va, rotation(0, a.spin), ra, p.n, config.dt)
+            + paths::drift_error(&z, vz, rotation(1, z.spin), rz, p.n, config.dt);
         if !segment
             && prescribed_roots
             && turning > 0.
@@ -513,8 +513,8 @@ fn search(
             let gap = exact(n);
             let speed = -(vz - va).dot(n) + turning;
             let err = snap(n)
-                + paths::drift_error(a, va, rotation(0, a.spin), ra, n, config.dt)
-                + paths::drift_error(z, vz, rotation(1, z.spin), rz, n, config.dt);
+                + paths::drift_error(&a, va, rotation(0, a.spin), ra, n, config.dt)
+                + paths::drift_error(&z, vz, rotation(1, z.spin), rz, n, config.dt);
             // A chain has no interior and admits no penetration (D4): a
             // front clears a pair only within its resting depth.
             let floor = if required { -allowance } else { eps };
@@ -542,8 +542,8 @@ fn search(
                 );
                 let room = gap + front.map_or(allowance, |f| depth * f.dot(n).max(0.))
                     - snap(n)
-                    - paths::drift_error(a, va, 0., 0., n, config.dt)
-                    - paths::drift_error(z, vz, 0., 0., n, config.dt);
+                    - paths::drift_error(&a, va, 0., 0., n, config.dt)
+                    - paths::drift_error(&z, vz, 0., 0., n, config.dt);
                 if room >= (va - vz).dot(n).max(0.) * left {
                     return Ok(None);
                 }
@@ -554,8 +554,8 @@ fn search(
         // what the slide's placements round along `n`, so the slide keeps
         // room to travel.
         let slide =
-            |r: Body, v: V| paths::drift_error(r, v - p.n * v.dot(p.n), 0., 0., p.n, config.dt);
-        let rounds = slide(a, va) + slide(z, vz);
+            |r: &Body, v: V| paths::drift_error(r, v - p.n * v.dot(p.n), 0., 0., p.n, config.dt);
+        let rounds = slide(&a, va) + slide(&z, vz);
         let rest = allowance * share;
         let reserve = if prescribed || rounds > rest {
             0.

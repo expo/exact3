@@ -114,3 +114,136 @@ fn apple_session_ibex_carrier_executes_precompiled_ibc_and_recovers_from_timeout
         exact_ibex_carrier_free(handle);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn swift_ibex_carrier_host_runs_real_app_ts_off_main_thread() {
+    use std::ffi::{c_char, c_void, CString};
+    use std::{fs, path::Path, process::Command};
+
+    extern "C" {
+        fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+
+    type SwiftVerify = unsafe extern "C" fn(
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+        *mut u8,
+        usize,
+    ) -> isize;
+
+    let plan_bytes = contract::compile(
+        "component Notes\n  state body = \"hi\"\n  resource out = formatNote(body) as shape string else empty()\n  view\n    text out\n",
+    )
+    .expect("compile notes contract")
+    .encode();
+    let ibc = compile_module(
+        "app.ts",
+        "let turns = 0;\nexport function formatNote(body: string): string { turns += 1; return `${turns}:${body.toUpperCase()}`; }\n",
+    )
+    .expect("compile notes app.ts");
+
+    let dir = std::env::temp_dir().join(format!("exact-swift-ibex-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let header = dir.join("Links.h");
+    fs::write(
+        &header,
+        "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\
+void *exact_ibex_carrier_create(const uint8_t *plan, size_t plan_len, const uint8_t *ibc, size_t ibc_len);\n\
+bool exact_ibex_carrier_call(void *handle, const uint8_t *source, size_t source_len, const uint8_t *args, size_t args_len, const uint8_t **out_ptr, size_t *out_len);\n\
+const uint8_t *exact_ibex_carrier_error(void *handle, size_t *out_len);\n\
+void exact_ibex_carrier_free(void *handle);\n",
+    )
+    .unwrap();
+    let harness = dir.join("Harness.swift");
+    fs::write(
+        &harness,
+        "import Foundation\n\
+@_cdecl(\"exact_swift_verify_ibex_carrier\")\n\
+public func exactSwiftVerifyIbexCarrier(\n\
+  _ planPtr: UnsafePointer<UInt8>, _ planLen: Int,\n\
+  _ ibcPtr: UnsafePointer<UInt8>, _ ibcLen: Int,\n\
+  _ argsPtr: UnsafePointer<UInt8>, _ argsLen: Int,\n\
+  _ outPtr: UnsafeMutablePointer<UInt8>, _ outCap: Int\n\
+) -> Int {\n\
+  let host = IbexCarrierHost(\n\
+    plan: Data(bytes: planPtr, count: planLen),\n\
+    ibc: Data(bytes: ibcPtr, count: ibcLen))\n\
+  let args = Data(bytes: argsPtr, count: argsLen)\n\
+  guard let first = try? host.callSync(\"formatNote\", args: args),\n\
+        let second = try? host.callSync(\"formatNote\", args: args),\n\
+        first == second, first.count <= outCap\n\
+  else { host.close(); return -1 }\n\
+  do { _ = try host.callSync(\"missingExport\", args: args); host.close(); return -2 } catch {}\n\
+  host.close()\n\
+  do { _ = try host.callSync(\"formatNote\", args: args); return -3 } catch {}\n\
+  first.copyBytes(to: outPtr, count: first.count)\n\
+  return first.count\n\
+}\n",
+    )
+    .unwrap();
+
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let swift_host = manifest.join("swift/IbexCarrier.swift");
+    let cache = manifest.join("../target/swift-cache");
+    let library = dir.join("ibex_host.dylib");
+    let s = |p: &Path| p.display().to_string();
+    let out = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-emit-library",
+            "-parse-as-library",
+            "-module-name",
+            "ExactIbexHostCheck",
+            "-Xlinker",
+            "-undefined",
+            "-Xlinker",
+            "dynamic_lookup",
+        ])
+        .args(["-import-objc-header", &s(&header)])
+        .args(["-module-cache-path", &s(&cache), "-o", &s(&library)])
+        .args([s(&swift_host), s(&harness)])
+        .output()
+        .expect("xcrun swiftc runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let args = Value::list(vec![Value::str("hello")]).to_bytes();
+    let mut reply = vec![0u8; 256];
+    let n = unsafe {
+        let handle = dlopen(CString::new(s(&library)).unwrap().as_ptr(), 2);
+        assert!(!handle.is_null(), "Swift ibex dylib loads");
+        let sym = dlsym(
+            handle,
+            CString::new("exact_swift_verify_ibex_carrier")
+                .unwrap()
+                .as_ptr(),
+        );
+        assert!(!sym.is_null(), "Swift ibex entrypoint resolves");
+        let verify: SwiftVerify = std::mem::transmute(sym);
+        verify(
+            plan_bytes.as_ptr(),
+            plan_bytes.len(),
+            ibc.bytes.as_ptr(),
+            ibc.bytes.len(),
+            args.as_ptr(),
+            args.len(),
+            reply.as_mut_ptr(),
+            reply.len(),
+        )
+    };
+    let _ = fs::remove_dir_all(&dir);
+    assert!(n > 0, "Swift IbexCarrierHost verification failed: {n}");
+    assert_eq!(
+        Value::from_bytes(&reply[..n as usize]).unwrap(),
+        Value::str("1:HELLO")
+    );
+}

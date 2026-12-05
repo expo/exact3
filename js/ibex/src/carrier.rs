@@ -6,11 +6,13 @@
 //! zero compile-time/Oxc dependencies.
 
 use crate::{verify_ibc_bytes, IbexEngine};
-use exact_engine_api::{Call, Reply};
+use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply};
 use exact_js_api::{BytecodeFormat, CallSignature, CompiledModule, EngineConfig, RuntimeFault};
 use exact_js_value::Shape;
 use exact_plan::{Plan, TypesId, Value};
 use std::collections::BTreeMap;
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
 
 struct SourceSpec {
     params: Vec<TypesId>,
@@ -161,5 +163,76 @@ impl IbexAppCarrier {
     /// Answer an [`exact_engine_api::Call`] directly as a [`Reply`].
     pub fn answer<C>(&mut self, call: &Call<C>) -> Reply {
         self.call_reply(&call.source, &call.args)
+    }
+}
+
+type WorkerRequest = (String, Vec<u8>, mpsc::SyncSender<Reply>);
+
+/// Session-owned off-UI-thread worker running an [`IbexAppCarrier`] on a dedicated thread.
+pub struct IbexCarrierWorker {
+    send: Option<mpsc::Sender<WorkerRequest>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl IbexCarrierWorker {
+    /// Start a dedicated worker thread running precompiled `ibc_bytes` against `plan_bytes`.
+    pub fn start(
+        plan_bytes: Vec<u8>,
+        ibc_bytes: Vec<u8>,
+        config: EngineConfig,
+        thread_name: &str,
+    ) -> Result<Self, String> {
+        let (send, recv) = mpsc::channel::<WorkerRequest>();
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+        let thread = thread::Builder::new()
+            .name(thread_name.into())
+            .spawn(move || {
+                let res = IbexAppCarrier::from_bytes(&plan_bytes, ibc_bytes, config);
+                let _ = ready_tx.send(res.as_ref().map(|_| ()).map_err(Clone::clone));
+                if let Ok(mut carrier) = res {
+                    for (source, args, reply_tx) in recv {
+                        let _ = reply_tx.send(carrier.call_reply(&source, &args));
+                    }
+                }
+            })
+            .map_err(|e| format!("start ibex worker: {e}"))?;
+        let started = ready_rx
+            .recv()
+            .map_err(|_| "ibex worker exited during startup".to_string())
+            .and_then(|r| r);
+        if let Err(err) = started {
+            let _ = thread.join();
+            return Err(err);
+        }
+        Ok(Self {
+            send: Some(send),
+            thread: Some(thread),
+        })
+    }
+
+    /// Execute one app call on the carrier worker thread.
+    pub fn call(&self, source: String, args: Vec<u8>) -> Reply {
+        let closed = || {
+            Reply::Called(Err(CallFailure {
+                kind: CallFailureKind::Unavailable,
+                message: "ibex carrier worker closed".into(),
+            }))
+        };
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        match self.send.as_ref() {
+            Some(tx) if tx.send((source, args, reply_tx)).is_ok() => {
+                reply_rx.recv().unwrap_or_else(|_| closed())
+            }
+            _ => closed(),
+        }
+    }
+}
+
+impl Drop for IbexCarrierWorker {
+    fn drop(&mut self) {
+        drop(self.send.take());
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
     }
 }

@@ -5,6 +5,8 @@ use std::thread::{self, ThreadId};
 pub(super) enum Kind {
     App,
     Session,
+    #[cfg(feature = "ibex-carrier")]
+    IbexCarrier,
 }
 
 #[repr(C)]

@@ -68,4 +68,4 @@ The LLPs are in [`llp/`](llp/), one text per design, kept with the code they gov
 
 ## The panel
 
-Hard directional decisions and pre-implementation RFC/LLP reviews go to the panel ([`skills/panel/SKILL.md`](skills/panel/SKILL.md)): five models across four families, run mutually blind in parallel, in order of weighted importance — **Neon, Fable, Astra, Opus, Grok**.
+Hard directional decisions and pre-implementation RFC/LLP reviews go to the global `panel` skill. An LLP itself records no reviews (`llp/AGENTS.md`); reviews saved under `llp/reviews/` follow `rules/RULES.md` §Privacy.

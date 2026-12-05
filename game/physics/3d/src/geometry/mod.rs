@@ -177,20 +177,36 @@ impl Geometry {
     pub fn attach(&mut self, local: Pose) {
         let turn = orthonormal(local.rotation);
         self.centre = turn.rotate(self.centre * local.scale) + local.translation;
-        self.axes = self.axes.map(|v| turn.rotate(v));
+        self.axes = [
+            turn.rotate(self.axes[0]),
+            turn.rotate(self.axes[1]),
+            turn.rotate(self.axes[2]),
+        ];
     }
+    #[inline]
     fn vector(&self, v: V) -> V {
         self.axes[0] * v.x + self.axes[1] * v.y + self.axes[2] * v.z
     }
+    #[inline]
     fn inverse_rotate(&self, v: V) -> V {
-        vec3(self.axes.map(|a| a.dot(v)))
+        vec3([
+            self.axes[0].dot(v),
+            self.axes[1].dot(v),
+            self.axes[2].dot(v),
+        ])
     }
+    #[inline]
     fn vertex(&self, v: V) -> V {
         self.centre + self.vector(v)
     }
+    #[inline]
     pub fn place(&self, b: &Body, out: &mut Self) {
         out.centre = b.origin() + b.rot.rotate(self.centre);
-        out.axes = self.axes.map(|v| b.rot.rotate(v));
+        out.axes = [
+            b.rot.rotate(self.axes[0]),
+            b.rot.rotate(self.axes[1]),
+            b.rot.rotate(self.axes[2]),
+        ];
     }
     pub fn solid_radius(&self) -> f32 {
         self.sweep_slop(f32::INFINITY)
@@ -430,6 +446,7 @@ impl Part<'_> {
     }
 }
 impl Proxy {
+    #[inline]
     pub(crate) fn local_plane(
         &self,
         body: &Body,
@@ -437,9 +454,13 @@ impl Proxy {
         n: impl Into<wide::Point>,
     ) -> wide::SupportAxis {
         let mut a = wide::SupportAxis::new(body.pose, origin, n).through(self.inputs.relative);
-        a.offset += a.direction.dot(self.collider.unwrap().offset.into());
+        let offset = self.collider.unwrap().offset;
+        if offset != V::ZERO {
+            a.offset += a.direction.dot(offset.into());
+        }
         a
     }
+    #[inline]
     pub(crate) fn support_plane(&self, part: usize, body: &Body, origin: V, n: V) -> f64 {
         self.authored_support(part, body, origin, n.into())
     }
@@ -458,7 +479,11 @@ impl Proxy {
                 Kind::Round { radius, half } => {
                     -f64::from(*half) * dir.0[1].abs() - f64::from(*radius) * axis.length
                 }
-                Kind::Box(h) => -wide::Point(dir.0.map(f64::abs)).dot((*h).into()),
+                Kind::Box(h) => {
+                    -(dir.0[0].abs() * f64::from(h.x)
+                        + dir.0[1].abs() * f64::from(h.y)
+                        + dir.0[2].abs() * f64::from(h.z))
+                }
                 Kind::Hull(h) => h
                     .vertices
                     .iter()

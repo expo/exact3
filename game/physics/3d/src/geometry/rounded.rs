@@ -32,6 +32,7 @@ pub(super) fn core(g: &Geometry) -> ([V; 2], f32) {
         radius,
     )
 }
+#[inline]
 pub(super) fn closest(p: V, [a, b]: [V; 2]) -> V {
     let d = b - a;
     if d == V::ZERO {
@@ -42,6 +43,9 @@ pub(super) fn closest(p: V, [a, b]: [V; 2]) -> V {
 }
 pub(super) fn segments([a, b]: [V; 2], [c, d]: [V; 2]) -> (V, V) {
     let u = b - a;
+    if u == V::ZERO {
+        return (a, closest(a, [c, d]));
+    }
     let v = d - c;
     let w = a - c;
     let aa = u.dot(u);

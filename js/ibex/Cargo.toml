@@ -25,3 +25,4 @@ ibex-vm = { path = "../../vendor/ibex3/crates/ibex-vm" }
 
 [dev-dependencies]
 exact-js-ibex-compile = { path = "../ibex-compile" }
+exact-js-intl-pack = { path = "../intl-pack" }

@@ -2,143 +2,169 @@
 
 Exact (`exact3`) compiles declarative UI (Contract) and typed application logic into a shared Rust engine, a retained scene applied by native platform hosts, and minimal compiled DOM output on the web.
 
-This document states the principles behind Exact's security architecture, defines its threat model and trust boundaries, and describes both the controls implemented in this repository and our formal-verification and capability-security roadmap. For vulnerability disclosure instructions, see [Expo's security policy](https://expo.dev/.well-known/security.txt).
+This document states the principles behind Exact's security design, defines its adversary model and trust boundaries, distinguishes controls active today from crates not yet wired into hosts and roadmap designs, and describes how Exact combines formal verification with automated testing. For vulnerability disclosure instructions, see [Expo's security policy](https://expo.dev/.well-known/security.txt).
 
 ## Principles
 
 1. **Shrink the attack surface.**
-   The strongest control is code that is never linked ([`rules/RULES.md`](rules/RULES.md) P9). Every optional subsystem is its own link unit: native apps ship a `#![forbid(unsafe_code)]` Rust core over real platform views—no embedded browser engine, no JavaScript JIT, no server-side JS runtime, no JS VM or delivery store when unused, and fail-closed production defaults (`BuildAuthority::PRODUCTION`) with development hooks isolated in separate link units.
+   The strongest control is code that is never linked ([`rules/RULES.md`](rules/RULES.md) P9). Every optional subsystem is its own link unit: native apps ship a `#![forbid(unsafe_code)]` Rust core over real platform views—no embedded browser engine, no JavaScript JIT, no server-side scripting runtime, no JS VM or delivery store when unused, and fail-closed production defaults (`BuildAuthority::PRODUCTION`) with development hooks isolated in separate link units.
 
 2. **Enforce capability security everywhere.**
-   Authority is carried, never ambient. Views are pure, typed declarations with no I/O and no author-accessible raw HTML sinks, crossing schema-generated boundaries (`P3`). Every external capability is default-deny in `grants/`, enforced below JavaScript (`fs/`, `secrets/`, `grants/`), checked statically at build time (`js/admit/`), compiled into strict per-document web CSP (`web/src/chunk_api.rs`), scoped per session with zero process-wide mutable state (`P12`), gated on runner-minted async capabilities (`P14`), and bounded by an immutable `BinaryEnvelope` in signed updates (`delivery/`). With **`ibex3`** ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md), [LLP 1209.001](llp/1209.001-js-sdk-compatibility-and-confinement.rfc.md)), we are embedding object-capability confinement directly into Exact's Rust JavaScript engine itself.
+   Authority is carried, never ambient. Views are pure, typed declarations with no I/O and no author-accessible raw HTML sinks, crossing schema-generated boundaries (`P3`). External I/O is default-deny in `grants/`, enforced below JavaScript, scoped per session with zero process-wide mutable state (`P12`), and gated on runner-minted async capabilities (`P14`). In Exact's Rust JavaScript engine (`ibex3`, developed in [`expo/ibex3`](https://github.com/expo/ibex3)), we are moving capability binding and revocation directly inside the VM itself ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md), [LLP 1209.001](llp/1209.001-js-sdk-compatibility-and-confinement.rfc.md)).
 
 3. **Prove everything we can.**
-   Where a property can be stated mathematically, we prove it in Lean 4 rather than relying solely on tests. Contract has a machine-checked Lean 4 formal semantics proving type soundness, action transaction laws, compiler lowering, and component expansion ([`semantics/README.md`](semantics/README.md)), and the shipped Rust expression VM ([`runner/src/machine.rs`](runner/src/machine.rs)) is extracted to Lean 4 via Charon and Aeneas and proved to refine the model with zero `sorry` ([`semantics/vm-extract/README.md`](semantics/vm-extract/README.md)). We use **Aristotle** to scale and maintain formal Lean 4 proofs across our semantics, extracted Rust components, and security invariants.
+   Where a core semantic or verifier property can be stated mathematically, we prove it in Lean 4 rather than relying only on tests. Contract has a machine-checked Lean 4 formal semantics proving type soundness, transaction laws, lowering, and component expansion ([`semantics/README.md`](semantics/README.md)), and the copied expression VM (`runner/src/machine.rs`) has a Charon/Aeneas extraction proof with zero `sorry` ([`semantics/vm-extract/README.md`](semantics/vm-extract/README.md)). In [`expo/ibex3`](https://github.com/expo/ibex3/tree/main/formal/aristotle), we also use Harmonic's **Aristotle** to run code-level release-binary verification audits alongside Lean 4 models.
 
 4. **Use AI and automation aggressively on everything we can't prove.**
-   Everything outside formal proofs is subjected to continuous automated verification: differential testing against the Lean 4 oracle, an executable contract model and hostless schedule explorer (`model/`, `explore/`), 60+ mutating seeded-defect security patches (`delivery/tests/seeds/`) that deliberately inject bypasses and verify they fail loudly, multi-family AI design and security reviews, and automated gate and hourly regression checks.
+   Everything outside formal proofs is exercised continuously by deterministic automation and AI review: differential testing against the Lean 4 oracle (`engine/core-difftest/`, `semantics/`), an executable contract model and hostless schedule explorer ([`model/`](model/README.md), [`explore/`](explore/README.md)), 80 mutating seeded-defect patches in `delivery/` ([`delivery/tests/seeds/`](delivery/tests/seeds/README.md)), AI-authored and multi-family AI-reviewed code changes, and automated merge-queue verification gates.
 
 ---
 
 ## How Exact thinks about security
 
-Application stacks typically accumulate security debt by stacking general-purpose layers: an embedded browser engine plus a JIT compiler plus a full OS scripting runtime on desktop, or a DOM-wide scripting model plus manually maintained headers on the web, or scattered native manifests and third-party native modules on mobile. Every extra layer widens the vulnerability surface and shifts security onto per-app configuration checklists that drift over time.
+Application frameworks typically accumulate security debt through layering: an embedded browser engine plus a JIT compiler plus an OS scripting runtime on desktop, a DOM-wide scripting model plus manually maintained headers on the web, or scattered native manifests and third-party modules on mobile. Each layer widens the vulnerability surface and shifts security onto per-app checklists that drift over time.
 
-Exact approaches security on two complementary axes: **architecture** (shrink the surface and enforce capability security) and **assurance** (prove the core mathematically and attack everything else continuously with AI and automation).
-
-On the architectural axis, **the structural properties required for startup speed, strict modularity, and native fidelity also shrink the security perimeter**:
+Exact approaches security along two axes: **architecture** (shrink the surface and eliminate ambient authority) and **assurance** (prove core invariants mathematically and test everything else continuously).
 
 - **Pay-for-what-you-use link units (`P9`).** A static web page compiles to HTML with zero script. A native app without JavaScript logic links no JS VM. An app without over-the-air delivery links no updater. Unused features add zero bytes and zero attack surface.
-- **Typed, schema-generated boundaries (`P3`, `P14`) and session isolation (`P12`).** Every cross-boundary record is generated from one schema, every asynchronous completion enters through a runner-minted capability identifying its session, generation, owner, and class, and mutable state (filesystem roots, file locks, secret leases, test streams) is session-owned with zero process-wide globals.
-- **One cryptographic trust model across delivery and toolchains ([LLP 1193](llp/1193-unified-delivery-and-toolchain-trust.rfc.md)).** Developer toolchain downloads and optional over-the-air app updates verify against one `#![forbid(unsafe_code)]`, TUF-derived root-chained verifier (`trust/`) with offline threshold key rotation, monotonic sequence and clock floors, and bounded freshness windows.
-
-On the assurance axis, **we push as much as possible into machine-checked Lean 4 proofs and put relentless automation on everything else.** Formal verification traditionally stalls because hand-maintaining proofs slows down engineering. Combining a small, clean Contract semantics and Charon/Aeneas Rust-to-Lean extraction with **Aristotle** for automated Lean 4 proof generation and maintenance lets formal proofs evolve alongside the runtime. For the native OS seams, storage engines, network transports, and update protocols outside formal proofs, we pair Lean differential testing with hostless schedule exploration, seeded-defect mutation testing, AI-assisted design and security reviews, and continuous gating.
-
-Just as important is what Exact does **not** claim. Exact's grant, admission, and `ibex3` confinement layers form a **trusted-app capability boundary and defense-in-depth layer**, not a multi-tenant sandbox for hostile native code. They tightly bound what Contract views, TypeScript modules, and pure-JS dependencies can reach at runtime, and prevent broad classes of accidental vulnerability—view-layer XSS, dynamic code evaluation, cloud-metadata probes, symlink and path-traversal escapes, lock/vault confusion, privilege-escalating updates, and leaked development hooks. When an author includes custom native Rust, Swift, or Kotlin code, that code runs in-process with the same standing as code in a hand-built native app, and the operating system's sandbox is the enforcing boundary.
+- **Typed boundaries (`P3`, `P14`) and session isolation (`P12`).** Cross-boundary records are generated from one schema, asynchronous completions enter through runner-minted capabilities identifying session, generation, owner, and class, and mutable state (filesystem roots, file locks, secret leases) is session-owned with zero process-wide globals.
+- **One trust model across delivery and tooling (`trust/`, `delivery/`).** Release bundles and toolchain downloads share a `#![forbid(unsafe_code)]` TUF-derived root-chained verifier ([LLP 1193](llp/1193-unified-delivery-and-toolchain-trust.rfc.md)).
+- **Explicit status honesty.** `exact3` is an active rewrite in early milestones (M0–M1; [README.md](README.md), [LLP 1207](llp/1207-refocusing-exact3-around-shipped-apps.rfc.md)). Security evaluation requires knowing what is actually enforced by running hosts today versus what is built and unit-tested in-tree versus what remains on the roadmap.
 
 ---
 
-## Threat model and trust boundaries
+## Adversary model and trust boundaries
 
-| Asset or boundary | What Exact protects against | Real enforcer |
+### Adversaries in scope
+
+1. **Accidental application bugs.** Unescaped view data, unsafe URL schemes, open redirects, path traversal, over-broad manifests, or forgotten production flags.
+2. **Compromised pure-JS dependencies.** A malicious or hijacked package imported by application TypeScript attempting to read ungranted files, exfiltrate data to unlisted origins, evaluate dynamic code, or abuse ambient OS APIs.
+3. **Malicious network peers and untrusted content.** Remote APIs issuing cross-origin `3xx` redirects to internal endpoints, malformed payloads crossing the data-to-UI seam, or untrusted Markdown and links (including model-generated text) rendered in the UI.
+4. **Compromised update origin or online release signing key (once `delivery/` is wired).** An attacker serving tampered, replayed, downgraded, or privilege-escalating bundles, or stealing an online targets signing key.
+5. **Localhost / cross-origin attacks against development tooling.** Malicious web pages attempting DNS rebinding, CSRF, or symlink traversal against the local studio server.
+
+### Out of scope (enforced by the OS or external review, not Exact)
+
+1. **In-process C/C++ or `unsafe` FFI memory corruption.** Native hosts run in a **single OS process** linking platform SDKs, C/C++ libraries (such as SQLite and any linked JS engine), and narrow `unsafe` Rust FFI boundaries (`fs/`, `secrets/`, native host shims). A memory-corruption exploit inside the process bypasses Rust grant checks; the OS sandbox is the fallback boundary.
+2. **Hostile first-party native code.** Custom Rust crates, Swift/Kotlin modules, or native view escape hatches linked into an app run with full process privileges.
+3. **Compromised host OS or privileged local attacker.** Exact cannot protect data or keys from a compromised kernel or root user.
+
+### Trust boundaries
+
+| Boundary | Intended protection | Enforcing mechanism |
 |---|---|---|
-| **View layer (Contract & scene)** | XSS, raw HTML injection, untyped UI state, unvalidated data shapes reaching presentation | Contract compiler (`contract/`), Lean 4 type soundness & VM proofs (`semantics/`), retained scene schema (`scene/`, `P3`), compiled DOM emitters (`web/`) |
-| **JavaScript / TypeScript logic & pure-JS packages** | Ungranted network/file/secret access, forbidden ambient globals, prototype poisoning, dynamic code evaluation, runaway loops, JS heap and external `ArrayBuffer` OOM exhaustion | Static admission (`js/admit/`), bounded bytecode-only JS VM (`js/hermes/`, transitioning to `ibex3` with `lockdown_intrinsics` & `HostCap`), Rust admission below JS (`grants/`, `fs/`, `secrets/`) on native; browser sandbox + strict CSP (`web/src/chunk_api.rs`) on web |
-| **App process on native OS** | Compromised app code reaching user files, hardware, or other apps outside declared scope | OS sandbox and platform permissions, aligned with declared `grants` |
-| **Credentials and session secrets** | Cross-session secret bleed, conflating locked keystores with missing credentials, unbacked plaintext storage on mobile/desktop | Platform vaults (`secrets/`): Apple Keychain (`AfterFirstUnlockThisDeviceOnly`), Windows Credential Manager, Android Keystore + backup-exclusion verification, bounded `SessionSecretBroker` |
-| **Over-the-air updates & toolchain downloads** | Tampered payloads, downgrade/rollback, freeze/expiry attacks, compromised online signing keys, symlink/FIFO store escapes, privilege escalation beyond shipped binary | Shared TUF-derived root-chained verifier (`trust/`), signed `BinaryEnvelope` + monotonic floors + crash rollback (`delivery/`), embedded Rust TLS client + confined reads (`toolchain/`) |
-| **Development tooling & local servers** | Accidental inclusion of dev/agent hooks in release binaries, DNS rebinding, cross-origin CSRF, path traversal against local dev servers | `BuildAuthority::PRODUCTION` (`runner/src/delivery.rs`), separate dev link units (`apple/development/`), loopback `Host`/`Origin`/`Sec-Fetch-Site` + random bearer token + `O_DIRECTORY \| O_NOFOLLOW` opens (`studio/server/`) |
-| **Custom native code** | *Out of scope for Exact's grant checker* — treated as first-party native code | OS sandbox, code signing, and code review |
+| **View layer (Contract)** | View-layer XSS, raw HTML injection, untyped data reaching UI | Pure static Contract views, schema-generated boundaries (`P3`), closed type conformance, pure Rust Markdown parser (`markdown/`) |
+| **Application I/O (`grants/`, `fs/`)** | Ungranted network egress, redirect-laundered SSRF, path traversal, symlink/TOCTOU escapes | Default-deny `grants/` enforced in Rust; dir-fd `O_DIRECTORY \| O_NOFOLLOW \| O_CLOEXEC \| O_NONBLOCK` file walks in `fs/` |
+| **JavaScript execution** | Dynamic code evaluation, ambient OS/runtime access, cross-package capability leakage | Interim static check (`js/admit/`, being retired); per-package object-capability confinement in `ibex3` (roadmap, [LLP 1209.001](llp/1209.001-js-sdk-compatibility-and-confinement.rfc.md)) |
+| **Web document boundary** | Script injection, inline script execution, unauthorized workers | Minimal compiled DOM + per-document SHA-256 `script-src` and `worker-src` CSP (`web/src/chunk_api.rs`); grant-derived `connect-src` planned |
+| **Native OS process** | Compromised app code reaching user files, hardware, or other apps | Platform OS sandbox (iOS/Android app sandboxes, macOS App Sandbox when enabled); **no OS process sandbox on desktop Linux or Windows** |
+| **Signed delivery & toolchain (`trust/`, `delivery/`)** | Tampered artifacts, rollbacks, freeze/replay, grant expansion | `#![forbid(unsafe_code)]` TUF-derived root-chained verification + `BinaryEnvelope` (active for `toolchain/`; not yet wired into app hosts) |
 
 ---
 
-## Execution surface and memory safety
+## Status of security controls at this commit
 
-### Memory-safe Rust core and native hosts
+Because `exact3` is in active bring-up, security controls fall into three distinct tiers:
 
-- **Compiler-enforced memory safety.** Core crates compile with `#![forbid(unsafe_code)]`, including the trust verifier ([`trust/src/lib.rs`](trust/src/lib.rs)), delivery store ([`delivery/src/lib.rs`](delivery/src/lib.rs)), engine core crates (`engine/core/`, `engine/core-engine/`, `engine/core-layout/`, `engine/core-eval/`, `engine/core-fetch/`, `engine/core-http/`, `engine/core-route/`, `engine/wire/`), Contract compiler (`contract/*`), JS static admission ([`js/admit/src/lib.rs`](js/admit/src/lib.rs)), native byte store ([`store/sqlite/src/lib.rs`](store/sqlite/src/lib.rs)), canvas/painter crates (`canvas/`, `canvas-painter/`), development Studio server ([`studio/server/src/main.rs`](studio/server/src/main.rs)), and reference kernel/plan/motion crates (`kernel/`, `plan/`, `motion/`, non-test `runner/`). `unsafe` code is confined to thin FFI and OS syscall boundaries.
-- **No embedded browser or JIT on native hosts.** Native hosts apply the retained scene to real platform views and controls (UIKit/AppKit on Apple, hybrid HWUI and native controls on Android) rather than embedding a browser engine or JIT-compiled scripting runtime.
-
-### Optional, statically admitted, resource-bounded JavaScript
-
-- **Zero JS when unused.** Apps without JavaScript or TypeScript logic link no JS runtime.
-- **Static module admission ([`js/admit/src/lib.rs`](js/admit/src/lib.rs)).** Before execution, a `#![forbid(unsafe_code)]` admission pass classifies modules by origin (`AppAuthored` vs. `NodeModules`) and checks ambient global and capability access against granted capabilities, paired with execution-realm restrictions.
-- **Bounded bytecode-only native runtime ([`js/hermes/src/lib.rs`](js/hermes/src/lib.rs)).** TypeScript compiles ahead of time to bytecode and runs without a JIT, with unforgeable native `JSOutOfMemoryError` enforcement covering both JS heap objects and cumulative external `ArrayBuffer` backing stores ([`js/hermes-sys/patches/external-memory-cap.patch`](js/hermes-sys/patches/external-memory-cap.patch)), a watchdog thread (`asyncTriggerTimeout()`) that retires runaway engines immediately (`live_vm_count() == 0`), and a session-owned deterministic ChaCha20 test stream ([`data/src/crypto.rs`](data/src/crypto.rs)).
+| Tier | Subsystems | Exact status |
+|---|---|---|
+| **1. Active in hosts or tools today** | `grants/`, `fs/`, `session/`, `markdown/`, `runner/` (`BuildAuthority::PRODUCTION`), `web/src/chunk_api.rs`, `trust/` + `toolchain/`, `studio/server/`, `js/admit/` | Enforced in code that runs today. Note specific scope limits below (for example, `web/src/chunk_api.rs` emits `script-src` and `worker-src` only; `js/admit/` is an interim static check). |
+| **2. Implemented and tested in-tree, not yet wired into app hosts** | `delivery/` (`exact-delivery`), `secrets/` (`exact-secrets`), `semantics/vm-extract/` | Built and tested inside their own crates (including 80 seeded-defect mutation patches in `delivery/tests/seeds/`), but `delivery/` and `secrets/` currently have **zero callers** in `apple/`, `android/`, `engine/`, or `session/`. `semantics/vm-extract/` covers the copied `runner/src/machine.rs`, not `engine/core-eval/`. |
+| **3. Planned / in bring-up (RFC or sibling repo)** | `ibex3` integration ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md), [LLP 1209.001](llp/1209.001-js-sdk-compatibility-and-confinement.rfc.md)), grant-derived web `connect-src` / `default-src` / `Permissions-Policy`, host wiring for `delivery/` and `secrets/`, coverage-guided fuzzing | `ibex3` is developed in [`expo/ibex3`](https://github.com/expo/ibex3) and is not yet integrated into `exact3` hosts or verified against full Test262 and unmodified JS SDK suites. In-tree `js/ibex/` wraps the stopped `js/vm` prototype ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md)). |
 
 ---
 
-## Presentation/logic separation and web security
+## Core architecture and active controls
 
-- **Pure declarative views.** Contract views contain no I/O, no arbitrary JS execution, and no author-accessible raw HTML injection APIs. Static web pages compile directly to HTML documents with zero client-side JavaScript ([`apps/hello`](apps/hello)).
-- **Strict per-document Content Security Policy ([`web/src/chunk_api.rs`](web/src/chunk_api.rs)).** Exact generates each document's `Content-Security-Policy` header from its actual build outputs (verified by [`web/tests/route-loading/strict-policy.test.mjs`](web/tests/route-loading/strict-policy.test.mjs)):
-  - Zero `'unsafe-eval'` and zero `blob:` in `script-src`.
-  - Exact SHA-256 hashes for emitted inline bootstrap scripts.
-  - `'wasm-unsafe-eval'` included **only** for documents that actually load WebAssembly, never globally.
+### Memory safety and minimal link units
+
+- **Safe Rust core.** Core crates—including `plan/`, `kernel/`, `motion/`, `route/`, `markdown/`, `session/`, `trust/`, `delivery/`, and the compiler crates—compile with `#![forbid(unsafe_code)]`. `unsafe` Rust is restricted to thin platform FFI boundaries (`fs/`, `secrets/`, native host adapters, GPU shims).
+- **Single-process reality.** Native hosts execute in one OS process alongside platform frameworks and C/C++ libraries. Rust prevents memory corruption inside `#![forbid(unsafe_code)]` crates, not inside linked C/C++ dependencies or FFI shims.
+- **Zero-HTML view layer and safe Markdown.** Contract views are pure, non-recursive declarations with no author-accessible raw HTML sinks. Untrusted Markdown (including model-generated responses) is parsed in pure `#![forbid(unsafe_code)]` Rust (`markdown/src/lib.rs`), where raw HTML is treated as inert text rather than parsed into DOM elements.
+
+### Capability enforcement today (`grants/`, `fs/`, `session/`)
+
+- **Default-deny grants ([`grants/`](grants/Cargo.toml)).** Wired into `data/`, `data/host/`, `fs/`, `runner/`, `secrets/`, and package doors (`modules/door/`, `auth-session`, `oauth`, `background`). External I/O requires explicit grants; development-only network grants are refused in production builds.
+- **Syntactic URL matching scope.** Network grants match parsed origin tuples (`scheme`, normalized `host`, `port`), explicit subdomain wildcards, or explicit schemes, and `local-network` excludes literal cloud metadata endpoints. Hostname matching is syntactic rather than resolved-IP pinning: it blocks redirect-laundered cross-origin SSRF when transports validate hops, but does not by itself eliminate DNS-rebinding TOCTOU windows without transport-level IP checks.
+- **Confined filesystem ([`fs/`](fs/Cargo.toml)).** Wired into `data/` and `data/host/`. Paths are scoped to virtual namespaces, validated component-by-component, and opened from owned directory file descriptors with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` (`fs/src/fs.rs`, `fs/src/app_fs_unix.rs`) to block symlink and TOCTOU escapes. `FsRoots` and `LockTable` are session-owned with zero process-wide mutable globals (`P12`).
+- **Fail-closed production defaults (`runner/src/delivery.rs`).** Entry points default to `BuildAuthority::PRODUCTION`; admitting live development authority requires an explicit link-time token (`BuildAuthority::development_linked()`). Apple development listeners live in a separate directory (`apple/development/`).
+- **Hardened local studio server ([`studio/server/src/main.rs`](studio/server/src/main.rs)).** Enforces loopback `Origin` and `Sec-Fetch-Site` checks (rejecting duplicate headers and cross-site requests), requires a per-session random bearer token (`Authorization: Bearer <token>`) on every mutating `POST`, and walks static files component-by-component with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`.
+
+### Web CSP today vs. planned (`web/src/chunk_api.rs`)
+
+- **What `web/src/chunk_api.rs` emits today:** Per-document `Content-Security-Policy` containing **`script-src`** (`'self'` plus exact SHA-256 hashes of emitted inline boot/import-map scripts, zero `'unsafe-inline'`, zero `'unsafe-eval'`, and `'wasm-unsafe-eval'` added **only** when WebAssembly chunks are linked) and **`worker-src`** (`blob:` only when self-contained workers are linked, otherwise `'none'`).
+- **What is not emitted yet:** `web/src/chunk_api.rs` does **not** yet emit `default-src`, grant-derived `connect-src`, `object-src 'none'`, `frame-ancestors`, or `Permissions-Policy`. Deriving `connect-src` and companion headers from `grants` is part of the confinement work in [LLP 1209.001](llp/1209.001-js-sdk-compatibility-and-confinement.rfc.md).
 
 ---
 
-## Capability security — today and in `ibex3`
+## Implemented crates awaiting host wiring
 
-### Grants, confined storage, and platform vaults (today)
+### Unified trust and signed delivery (`trust/`, `delivery/`)
 
-- **Default-deny grants ([`grants/src/lib.rs`](grants/src/lib.rs)).** Authority is carried, not inferred. Every network origin, filesystem prefix, secret name, and spawned process must be explicitly declared. Paths are validated by whole components (rejecting `.`, `..`, and unresolvable forms), and `local-network` explicitly refuses cloud instance metadata endpoints (`169.254.169.254`, its IPv4-mapped IPv6 form, and `[fd00:ec2::254]`).
-- **Confined, session-owned filesystem ([`fs/src/lib.rs`](fs/src/lib.rs)).** Application file access builds directly on `exact-grants` with namespaced roots, explicit chosen-document leases (`DocumentLease`), and session-owned `FsRoots` and `LockTable` (zero process-wide mutable statics). Native byte stores ([`store/sqlite/src/lib.rs`](store/sqlite/src/lib.rs)) hold explicit cross-process filesystem leases alongside SQLite WAL state.
-- **Platform credential vaults ([`secrets/src/lib.rs`](secrets/src/lib.rs)).** A single credential backend trait binds directly to each OS's secure store: Apple Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` ([`secrets/src/darwin.rs`](secrets/src/darwin.rs)), Windows Credential Manager (`CredReadW`/`CredWriteW`/`CredDeleteW`), Android Keystore with backup-exclusion rule verification, and Linux Secret Service with an explicitly logged `0600` file fallback. `SessionSecretBroker` caps leases per session (`MAX_LEASES_PER_SESSION`), and typed `SecretError::UnavailableBeforeFirstUnlock` prevents conflating a locked vault with an absent secret.
+- **Active in `toolchain/`, awaiting app-host wiring in `delivery/`.** [`trust/`](trust/src/lib.rs) (`#![forbid(unsafe_code)]`) is wired into `toolchain/` today to verify signed toolchain metadata. [`delivery/`](delivery/src/lib.rs) (`#![forbid(unsafe_code)]`) builds on `trust/` for app updates, but currently has **no callers** in `apple/`, `android/`, `engine/`, or `session/`.
+- **Design guarantees once wired:**
+  - TUF-derived root-chained verification (`verify_root_chain`, `verify_release`) with bounded metadata sizes (`ROOT_LIMIT`, `TARGETS_LIMIT`, `TIMESTAMP_LIMIT`), bounded freshness windows, monotonic sequence floors, and offline threshold root rotation ([LLP 1193](llp/1193-unified-delivery-and-toolchain-trust.rfc.md)).
+  - Atomic dir-fd generation staging, crash-loop detection and rollback (`BootId`, `CrashMarker`), and an immutable binary grant envelope refusing updates that widen grants beyond what the signed native binary permits.
+- **Signing-key compromise model:** Compromise of an online targets signing key grants an attacker full execution within the binary's existing grant envelope (access to granted origins, secrets, and local user data). Offline threshold root keys isolate recovery: operators can rotate and revoke compromised targets keys without shipping a new binary once `delivery/` is wired into hosts. High-assurance apps that do not need over-the-air updates can omit the delivery link unit entirely (`P9`).
 
-### Embedding capability security inside `ibex3` ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md), [LLP 1209.001](llp/1209.001-js-sdk-compatibility-and-confinement.rfc.md))
+### Platform credential storage (`secrets/`) and data at rest
 
-Exact 3 is moving directly to **`ibex3`** as its native Rust JavaScript/TypeScript carrier—eliminating the C++ Hermes patch stack and making object-capability confinement native inside the JS VM:
+- **[`secrets/`](secrets/src/lib.rs) (unwired):** Implements `SessionSecretBroker` (bounded leases per session, zero global static broker) and platform credential vaults—Apple Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), Windows Credential Manager, Android Keystore hook with backup-exclusion checks, and Linux Secret Service with an explicitly logged `0600` file fallback—preserving typed `UnavailableBeforeFirstUnlock` vs. `NotFound` errors. Not yet wired into app hosts.
+- **Local data at rest:** Application data stored in SQLite or `app:/data` is **not** application-layer encrypted; confidentiality at rest relies on OS full-disk encryption and platform file protection. Credentials and tokens should live in OS credential vaults (`secrets/`), not ordinary app files or logs.
 
-- **Hardened intrinsics (`lockdown_intrinsics`):** Primordials are locked down in the VM's hardened profile so untrusted or compromised pure-JS packages cannot mutate prototypes or tamper with capability wrappers.
-- **No runtime compilation or dynamic evaluation:** `eval` and `Function` stay disabled in the engine, and `ibex-compile` never links into production mobile binaries.
-- **Unforgeable `HostCap` capability doors:** Global objects are built strictly from a closed allow-list with zero raw OS network or filesystem bindings. Every host capability enters solely through Exact's grant-checked capability doors (`P14`), forbidding user-minted capability handles and forbidding host-capability invocation during module or template initialization.
-- **Detached buffer ownership & pooled realm isolation:** `BufferOwnership::DetachedOnReturn` prevents aliased backing-store leaks across turns, and fast pooled `RealmTemplate` resets (~33 µs) isolate execution cleanly—supporting fine-grained per-module confinement for third-party JS dependencies.
+---
+
+## JavaScript confinement and `ibex3` (roadmap)
+
+- **Interim static check (`js/admit/`):** `js/ts-build/` currently runs `js/admit/` at build time. As documented in [LLP 1209.001](llp/1209.001-js-sdk-compatibility-and-confinement.rfc.md), `js/admit/` relies on brittle static token bans that are slated for replacement by runtime confinement rather than treated as a stand-alone security boundary.
+- **Object-capability model in `ibex3`:** Exact's target JavaScript/TypeScript engine lives in the public sibling repository [`expo/ibex3`](https://github.com/expo/ibex3) ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md)). Its accepted capability-security RFC ([`llp/0006.005-capability-security-model.rfc.md`](https://github.com/expo/ibex3/blob/main/llp/0006.005-capability-security-model.rfc.md)) defines:
+  - **Compile-time lexical capability binding per lockfile-pinned `PackageId`:** Packages receive capabilities only through explicit `exact:*` virtual imports (or opt-in `inject_globals`), with package-to-package import edge allow-lists and path confinement.
+  - **Unforgeable, attenuated, revocable `HostCap` handles:** Every host effect crosses an explicit host-minted handle backed by a host-owned generational `CapTable` with synchronous `RevocationEpoch` checks before host commit.
+  - **Hardened intrinsics and no runtime compiler:** `lockdown_intrinsics` freezes primordials, `Function.prototype.constructor` throws `ForbiddenGlobal`, legacy global `RegExp.$1–$9` channels are absent, and no JS parser/compiler links into production runtime binaries.
+- **Honest tradeoff — bespoke VM risk:** Replacing a battle-tested third-party JS engine with a custom VM (`ibex3` has its own garbage collector, `mmap` memory cage, `.ibc` bytecode verifier, and C dispatch loop) trades an existing engine's CVE stream for **new custom-VM memory-safety risk**. Before `ibex3` runs untrusted or third-party JS dependencies in production `exact3` hosts, retiring that risk requires full Test262 and SDK conformance, continuous coverage-guided fuzzing of the bytecode verifier/GC/builtins, sanitizer and GC-stress runs (`ASan`/`UBSan`), formal verification of critical verifier and value invariants, and external third-party security review.
 
 ---
 
 ## Formal verification (Lean 4, Charon/Aeneas, and Aristotle)
 
-### Machine-checked Lean 4 proofs in-tree
+Exact distinguishes clearly between **language/VM correctness proofs** and **security-control proofs**:
 
-The repository carries a complete formal semantics of Contract in Lean 4 ([`semantics/README.md`](semantics/README.md)):
+### What is machine-checked in Lean 4 in this repository
 
-- **Operational, big-step, and Hoare-logic semantics:** Formal definitions of Contract expressions, statements, rendering, settlement, and routing, with proved action transaction laws ([`semantics/Contract/Axiomatic.lean`](semantics/Contract/Axiomatic.lean): refused actions mutate nothing, reads observe pre-state, last write wins).
-- **Type soundness and safety:** Machine-checked proofs that well-typed Contract programs remain well-typed and safe from boot through every reachable step ([`semantics/Contract/BootSound.lean`](semantics/Contract/BootSound.lean), [`semantics/Contract/StepSound.lean`](semantics/Contract/StepSound.lean)).
-- **Arithmetic, lowering, and expansion correctness:** Exact IEEE-754 binary64 rounding proofs ([`semantics/Contract/Binary64Facts.lean`](semantics/Contract/Binary64Facts.lean)), compiler lowering correctness (`semantics/Contract/Lower*.lean`), and component expansion equivalence (`semantics/Contract/Expand*.lean`).
-- **Shipped Rust VM extraction ([`semantics/vm-extract/README.md`](semantics/vm-extract/README.md)):** The actual shipped Rust expression VM ([`runner/src/machine.rs`](runner/src/machine.rs)) is extracted from Rust MIR to pure Lean 4 via **Charon** and **Aeneas** and proved step-by-step and run-by-run to refine [`semantics/Contract/Vm.lean`](semantics/Contract/Vm.lean)—with **zero `sorry`**. [`semantics/vm-extract/check.sh`](semantics/vm-extract/check.sh) verifies that every theorem rests solely on Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`).
+- **Contract language semantics ([`semantics/README.md`](semantics/README.md)):** Machine-checked Lean 4 definitions and proofs of operational, big-step, and axiomatic semantics, type soundness (`StepSound.lean`, `BootSound.lean`), transaction laws, IEEE-754 binary64 rounding, compiler lowering, and component expansion. These prove **language and compiler correctness**—they do **not** currently prove `grants/`, `fs/`, `trust/`, `delivery/`, or web CSP.
+- **Extracted expression VM (`semantics/vm-extract/`):** Extracts the copied `exact2` Rust expression VM (`runner/src/machine.rs`) to Lean 4 via Charon and Aeneas and proves refinement against `Contract/Vm.lean` with zero `sorry` and standard Lean axioms only. Two boundaries matter:
+  1. The extraction instantiates `machine.rs` with modeled `Val`/`Host` types and does **not** prove absence of panics; in [`copied/semantics.toml`](copied/semantics.toml), `vm-extract` requires a pinned `CHARON` binary and reports unavailable (`exit 77`) when absent.
+  2. `exact3`'s own evaluator (`engine/core-eval/`) is separate from the copied `runner/src/machine.rs` and is currently verified by differential testing (`engine/core-difftest/`), not yet by Charon/Aeneas extraction.
 
-### Scaling verification with Aristotle
+### Harmonic Aristotle audits in `expo/ibex3`
 
-We use **Aristotle** (an automated Lean 4 theorem prover) alongside our Lean 4 semantics and Charon/Aeneas extraction pipeline to accelerate proof generation and maintenance—keeping formal proofs synchronized with active development and extending machine-checked proofs toward additional security-critical Rust components (such as grant admission, binary/envelope decoders, and trust verification).
+In the sibling [`expo/ibex3`](https://github.com/expo/ibex3) repository, Harmonic's **Aristotle** is used alongside `expo/ibex3`'s Lean 4 oracle (`formal/IbexFormal/`) to run x86-64 release-binary code-level verification audits archived under [`formal/aristotle/`](https://github.com/expo/ibex3/tree/main/formal/aristotle) (pinned to `expo/ibex3` commit `4aad5cc`):
+
+- **`ibex3-value-encoding` (`crates/ibex-value`):** 6/7 properties proved; refuted 1 non-canonical immediate (`SmallValue(47)`) and surfaced 1 pointer-alignment issue (`HeapPtr32(1)`), both fixed and regression-tested on `main`.
+- **`ibex3-aot-loop-fuel-v3` (`crates/ibex-aot`):** 3/3 concrete partial-correctness and zero-UB proofs plus 2M randomized differential cases; 2 findings fixed on `main`.
+- **`ibex3-bc-verifier-v3` (`crates/ibex-bc`):** 6/6 core safety properties proved; refuted 3 concrete verifier boundary bugs (`code_within_code_section`, `exception_handler_try_end_boundary`, `name_str_in_bounds`), all 3 fixed and regression-tested on `main`.
+
+These Aristotle runs are **archived point-in-time release-binary audits in `expo/ibex3`**, not continuous CI gates in `exact3`.
 
 ---
 
 ## AI and automation for everything we can't prove
 
-Everything outside formal proofs is covered by continuous, deterministic, adversarial automation:
+### Deterministic verification and adversarial suites
 
-- **Differential testing against the Lean 4 oracle:** `contract-difftest` runs scripted and randomized Contract programs through both the shipped Rust runner and the Lean 4 semantics and checks canonical step traces line-for-line.
-- **Executable contract model & hostless schedule explorer ([`model/`](model/README.md), [`explore/`](explore/README.md)):** Explores adversarial interleavings, stale revisions, cancellations, crashes, and delayed/reordered/dropped network events deterministically—recording every failing schedule as a permanent regression test (`P16`).
-- **Mutating seeded-defect security suite ([`delivery/tests/seeds/README.md`](delivery/tests/seeds/README.md)):** Over 60 source-mutation patches deliberately introduce concrete vulnerabilities—omitting trust verification, dropping root/targets/clock floors, opening symlinked blobs or blocking FIFOs, admitting out-of-envelope grants, skipping crash rollback—and assert that the acceptance suite catches every single mutation.
-- **Multi-family AI reviews & automated gating:** Design and security RFCs undergo structured multi-family AI reviews to surface boundary gaps and fail-open edge cases before implementation. Every change passes the 30-second blocking gate (`scripts/gate`) and merge-queue checks, backed by hourly regression attribution (`scripts/hourly`).
+- **Lean differential testing (`semantics/`, `engine/core-difftest/`):** Compares shipped Rust execution against the Lean 4 semantics oracle across scripted and randomized programs.
+- **Executable model and hostless explorer ([`model/`](model/README.md), [`explore/`](explore/README.md)):** Explores schedules, cancellations, and asynchronous interactions deterministically without real clocks or UI sleeps.
+- **80 mutating seeded-defect patches ([`delivery/tests/seeds/`](delivery/tests/seeds/README.md)):** Deliberately injects 80 concrete security regressions into `delivery/`—bypassing signature checks, opening symlinks or FIFOs, dropping monotonic or freshness floors, weakening grant envelopes—and verifies that the test suite catches every defect.
+- **Standing gap — coverage-guided fuzzing:** Continuous `cargo-fuzz` / libFuzzer harnesses across binary decoders, Markdown/CSS parsers, filesystem path handling, and `ibex3`'s `.ibc` verifier/GC are a priority gap to close before production beta.
 
----
+### Engineering workflow and supply-chain governance
 
-## Unified TUF-derived trust for delivery and toolchains
+Exact is developed with an **AI-authored, multi-family AI-reviewed** engineering model: AI agents write code changes and independent blind panels across multiple model families review architectural, security, and implementation changes. Exact intentionally does **not** use `CODEOWNERS` or require human approval on every commit. Instead, merge safety relies on automated local and merge-queue gates (`exact-loop gate`), deterministic verification suites, formal models, and seeded-defect checks.
 
-Both optional over-the-air app updates and prebuilt toolchain downloads share one cryptographic verification core ([LLP 1193](llp/1193-unified-delivery-and-toolchain-trust.rfc.md), [LLP 1172.014](llp/1172.014-delivery-and-updates-at-full-speed.rfc.md)):
+Organizations evaluating or adopting Exact should account for this model directly:
 
-- **Shared root-chained verifier ([`trust/src/lib.rs`](trust/src/lib.rs)):** `#![forbid(unsafe_code)]`, zero-I/O verifier derived from [The Update Framework (TUF)](https://theupdateframework.io/) with `Root`, `Targets`, and `Timestamp` roles and Ed25519 verification (`ring`). Supports offline threshold root rotation (up to 16 steps, up to 8 keys per role), bounded metadata sizes, a 300-second clock-skew bound, 24-hour signed timestamps on automated origins, and a 30-day default / 90-day hard-capped signed-head window on unmanaged static origins (preserving the running version on expiry refusal).
-- **Optional over-the-air app delivery ([`delivery/src/lib.rs`](delivery/src/lib.rs)):** Apps that disable OTA link no delivery store and contact no update endpoint. When enabled, every release binds to an immutable `BinaryEnvelope` (`target`, `runtime_abi`, `plan_format`, `grants`, `linked_capabilities`, `min_schema_version`, `embedded_bundle_id`), persists monotonic root, targets, and clock floors across launches, rejects symlinked or FIFO blobs and uncanonical paths, and rolls back automatically to a verified recovery bundle across crash streaks.
-- **Verified toolchain fetches ([`toolchain/src/lib.rs`](toolchain/src/lib.rs), [`toolchain/src/fetch.rs`](toolchain/src/fetch.rs)):** Downloads prebuilt toolchains through an embedded Rust HTTP/TLS client using platform trust roots (no external `curl` subprocesses; literal-loopback HTTP only in debug builds), verifies signatures and SHA-256 digests through `exact-trust`, validates archive paths against traversal, and performs component-by-component `O_DIRECTORY | O_NOFOLLOW` confined file reads.
-
----
-
-## Fail-closed production builds and confined development servers
-
-- **Unforgeable production default ([`runner/src/delivery.rs`](runner/src/delivery.rs)).** `BuildAuthority::PRODUCTION` is the default across crates. Constructing development authority requires compiling in the optional `dev-authority` link unit; missing, null, or malformed trust metadata fails closed to production.
-- **Development hooks as separate link units.** Apple development instrumentation lives in [`apple/development/`](apple/development/) rather than runtime flags or preprocessor branches inside production presentation code (`P9`).
-- **Hardened local Studio server ([`studio/server/src/main.rs`](studio/server/src/main.rs)).** Compiles with `#![forbid(unsafe_code)]`, binds loopback only, requires a matching loopback `Host` header, matching loopback `Origin`, and allowed `Sec-Fetch-Site`, requires a per-session random bearer token (`Authorization: Bearer <token>`) on every mutating `POST`, and opens static files component-by-component with `O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK`.
+- **Pin exact commits.** `exact3` has no versioned releases or LTS tags yet; pin a specific git revision and review diffs or re-run your own verification gates before advancing the pin.
+- **Verify builds locally and enforce OS sandboxes.** Treat the framework checkout as a pinned source dependency, avoid sharing mutable build caches across trust boundaries, and enable platform OS sandboxes on every shipping target that provides one.
 
 ---
 
@@ -146,24 +172,26 @@ Both optional over-the-air app updates and prebuilt toolchain downloads share on
 
 | Dimension | Embedded browser desktop shell | DOM-first JS web stack | Bridged cross-platform runtime | Hand-built native platform app | **Exact (`exact3`)** |
 |---|---|---|---|---|---|
-| **Rendering / JIT surface** | Bundled browser engine + JS JIT + OS scripting runtime | User's browser | Native views + JS bridge/engine | Native platform toolkit | **Retained Rust scene + native platform views (`#![forbid(unsafe_code)]` core)** + optional JIT-less bytecode JS (`ibex3`); zero-script/minimal DOM on web |
-| **Capability / ambient authority** | Full OS runtime unless sandbox, context isolation, and preload are all hardened | Browser origin sandbox | Exposed via linked native modules | Full OS access (bounded by OS sandbox) | **Default-deny `grants` enforced in Rust** + static admission (`js/admit/`) + in-VM object capabilities (`ibex3`) |
-| **View injection / XSS** | DOM + raw HTML escapes | DOM + raw HTML escapes | Native views driven by JS | Native views | **Pure static Contract views**, schema-generated boundaries (`P3`), no raw HTML authoring sinks |
-| **Permissions & CSP hygiene** | Manual manifests, entitlements, and CSP | Manual CSP and feature headers | Scattered manifests / plugins | Manual manifests and entitlements | **Single `grants` declaration** + auto-generated strict per-document CSP (no `'unsafe-eval'`) |
-| **Formal verification & adversarial testing** | Fuzzing / bug bounty | Unit / integration tests | Unit / integration tests | Compiler type safety + tests | **Lean 4 semantics + Charon/Aeneas Rust VM extraction (zero `sorry`) + Aristotle** + Lean difftesting + hostless explorer + 60+ seeded-defect mutations |
-| **Dev tooling in production** | Must strip devtools / inspect flags | Must strip dev bundles | Must strip dev server / menus | Build-config conditionals | **`BuildAuthority::PRODUCTION` fail-closed default**; dev hooks isolated in separate link units |
-| **Updates & supply chain** | Full binary / archive auto-updaters | Redeploy web origin | Unrotated or custom JS bundle updaters | Platform store or external updater | **Opt-in (`trust/` + `delivery/`)**: shared TUF-derived root rotation, bounded freshness, **immutable binary grant envelope** |
-| **Maturity & audits** | Mature, large browser CVE cadence | Mature | Mature | Platform gold standard | **Early milestone (M0–M1), no third-party audit yet** (open-source MIT; small, auditable Rust core) |
+| **Rendering / JIT surface** | Bundled browser engine + JS JIT + OS scripting runtime | User's browser | Native views + JS engine/bridge | Native platform toolkit | **Retained Rust scene + native platform views (`#![forbid(unsafe_code)]` core)** + optional JIT-less `ibex3` (roadmap); minimal DOM on web |
+| **Process isolation** | Multi-process site isolation + OS sandbox | Browser site isolation | Single process (OS sandbox) | Single process (OS sandbox) | **Single native process** (OS sandbox on mobile & sandboxed macOS; no OS sandbox on Linux/Windows) |
+| **Capability / ambient authority** | Modern defaults isolate renderer; preload/IPC bugs expose full OS runtime | Browser origin sandbox | Exposed via linked native modules | Full OS access (bounded by OS sandbox) | **Default-deny `grants/` enforced in Rust**; per-package OCap in `ibex3` (roadmap) |
+| **View injection / XSS** | DOM + raw HTML escapes | DOM (escaped by default, raw HTML escape hatches) | Native views driven by JS | Native views | **Pure static Contract views**, schema-generated boundaries (`P3`), no raw HTML sinks, safe Rust Markdown |
+| **Web CSP hygiene** | Manual CSP | Manual CSP and feature headers | N/A | N/A | **Auto-generated per-document `script-src` + `worker-src` today**; grant-derived `connect-src` & `Permissions-Policy` planned |
+| **Verification & adversarial testing** | Large-scale fuzzing + bug bounty + rapid security cadence | Unit / integration tests | Unit / integration tests | Compiler type safety + tests | **Lean 4 semantics** + `vm-extract` (copied VM) + `ibex3` **Aristotle** audits + Lean difftest + hostless explorer + **80 seeded-defect mutations** |
+| **Dev tooling in production** | Must strip devtools / inspect flags | Must strip dev bundles | Must strip dev server / menus | Build-config conditionals | **`BuildAuthority::PRODUCTION` fail-closed default**; dev listeners in separate link units |
+| **Updates & trust** | Full binary / archive updaters | Redeploy web origin | JS bundle updaters | Platform store or external updater | **`trust/` active in `toolchain/`; `delivery/` (TUF root rotation + grant envelope) implemented & seed-tested, awaiting host wiring** |
+| **Maturity & audits** | Mature, high browser CVE volume, fast patching | Mature | Mature | Platform gold standard | **Early rewrite (M0–M1), pre-1.0, no external third-party audit yet, bespoke VM risk in `ibex3`** |
 
 ---
 
-## Known boundaries, caveats, and current maturity
+## Known boundaries and pre-1.0 caveats
 
-1. **Native escape hatches are bounded by the OS, not by Exact.** Custom Rust, Swift, or Kotlin code linked into an app executes with process privileges. Exact's grant checker cannot intercept direct OS calls made from native code; treat custom native code with the same review bar and OS sandboxing as a hand-built native app.
-2. **Web runtime boundary.** On the web, compiled application code runs inside the browser's JavaScript realm. Exact minimizes client script and emits strict per-document CSP without `'unsafe-eval'`, but the hard containment boundary on the web is the browser sandbox, CSP, and Same-Origin Policy.
-3. **JavaScript dependency supply chain.** Pure-JS packages imported into application logic still require normal dependency review and pinned lockfiles (`bun.lock`). Static admission (`js/admit/`), `ibex3`'s hardened intrinsics and `HostCap` doors, and Rust-enforced grants limit blast radius rather than replacing package review.
-4. **Formal proof boundaries.** The Charon/Aeneas VM extraction proves soundness of the expression VM (`runner/src/machine.rs`) against `Contract/Vm.lean`—it does not prove absence of panics or cover native OS host wrappers, network stacks, or external libraries. Those layers rely on Rust memory safety, differential testing, hostless schedule exploration, seeded-defect tests, and OS sandboxing.
-5. **Active rewrite and milestone status.** `exact3` is in early development (M0–M1; see [README.md](README.md) and [LLP 1207](llp/1207-refocusing-exact3-around-shipped-apps.rfc.md)). Web, iOS, and Android lead public beta, with desktop hosts (macOS, Windows, Linux) following after beta. `ibex3` integration is in active bring-up ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md)), some subsystems remain in transition from `exact2` reference copies ([`copied/`](copied)), and the repository has **not yet undergone an external third-party security audit**.
+1. **Unwired security crates.** `delivery/` and `secrets/` are implemented and tested in-tree but are not yet called by `apple/`, `android/`, `engine/`, or `session/`. Do not evaluate `exact3` hosts as already shipping TUF OTA delivery or OS keychain brokering until host wiring lands.
+2. **Incomplete web CSP.** `web/src/chunk_api.rs` currently emits only `script-src` and `worker-src`. Deploying `exact3` web apps behind a reverse proxy or CDN should still configure `default-src`, `connect-src`, `frame-ancestors`, and `Permissions-Policy` until [LLP 1209.001](llp/1209.001-js-sdk-compatibility-and-confinement.rfc.md) ships.
+3. **Single-process native TCB and custom VM risk.** Native apps share one address space with linked C/C++ libraries and platform frameworks, and `ibex3` is a new bespoke VM not yet integrated or audited. Desktop Linux and Windows hosts have no OS process sandbox.
+4. **Native escape hatches.** Custom Rust, Swift, or Kotlin code runs with process privileges outside Exact's grant checker; review it at the same bar as a hand-built native app.
+5. **Formal proof scope.** Lean 4 proofs cover Contract language/compiler correctness and the copied `runner/src/machine.rs` (with modeled `Val`/`Host`, no panic-freedom proof); `engine/core-eval/` and the security-enforcing crates (`grants/`, `fs/`, `trust/`, `delivery/`, `secrets/`) are tested rather than formally proved. `expo/ibex3`'s Aristotle runs are archived point-in-time release-binary audits, not continuous CI gates.
+6. **Pre-1.0 maturity and governance.** `exact3` is MIT-licensed and open source, moves rapidly on `main` via AI-authored/AI-reviewed changes without versioned releases or LTS security backports, and has **not yet undergone an external third-party security audit**.
 
 ---
 

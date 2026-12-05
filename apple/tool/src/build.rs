@@ -788,6 +788,11 @@ fn build_at(
         if image_accessibility_acceptance {
             sources.push(root().join("apple/tool/tests/images/MixedChecks.swift"));
         }
+        let ibex_carrier = app_dir.join("app.ibc").is_file();
+        if ibex_carrier {
+            header.push_str(swift_hooks::IBEX_CARRIER_C_HEADER);
+            sources.push(root().join("apple/swift/IbexCarrier.swift"));
+        }
         if test_identifiers {
             sources.push(root().join("apple/swift/TestIdentifiers.swift"));
         }
@@ -851,6 +856,7 @@ fn build_at(
             dialog_access_fixture,
             nav_pop_acceptance,
             native_callback_acceptance,
+            ibex_carrier,
         };
         has_acceptance = hooks.has_acceptance();
         hooks.emit(&mut registry);
@@ -888,6 +894,9 @@ fn build_at(
             images::copy_assets(&app_dir.join("assets"), &bundle.join("assets"))?;
         }
         fs::write(bundle.join("hello.plan"), bytes).map_err(|e| e.to_string())?;
+        if ibex_carrier {
+            fs::copy(app_dir.join("app.ibc"), bundle.join("app.ibc")).map_err(|e| e.to_string())?;
+        }
         if app == "notes" {
             fs::write(bundle.join("fixtures.json"), "[]").map_err(|e| e.to_string())?;
         }

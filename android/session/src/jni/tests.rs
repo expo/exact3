@@ -209,3 +209,23 @@ fn jvm_reads_the_lent_header_and_rejects_late_or_wrong_handles() {
     })
     .unwrap();
 }
+
+#[cfg(feature = "ibex-carrier")]
+#[test]
+fn ibex_carrier_shell_enforces_kind_and_close_isolation() {
+    // Compile-time proof that all three JNI symbols expand under `--features ibex-carrier`.
+    let _ = (
+        Java_dev_exact_core_ExactJni_ibexCarrierCreate as *const () as usize,
+        Java_dev_exact_core_ExactJni_ibexCarrierCall as *const () as usize,
+        Java_dev_exact_core_ExactJni_ibexCarrierDestroy as *const () as usize,
+    );
+    let carrier = Box::into_raw(Shell::new(Kind::IbexCarrier, 7_u32));
+    assert!(unsafe { Shell::<u32>::at(carrier as i64, Kind::App) }.is_err());
+    assert!(unsafe { Shell::<u32>::at(carrier as i64, Kind::Session) }.is_err());
+    let shell = unsafe { Shell::<u32>::at(carrier as i64, Kind::IbexCarrier) }.unwrap();
+    assert_eq!(*shell.open().unwrap(), 7);
+    shell.close().unwrap();
+    assert!(shell.open().is_err());
+    assert!(shell.close().is_err());
+    unsafe { drop(Box::from_raw(carrier)) };
+}

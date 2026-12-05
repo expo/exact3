@@ -142,12 +142,14 @@ impl Body {
             self.spin = damp(self.spin + torque * h, r.angular_damping);
         }
     }
+    #[inline]
     pub fn centre_offset(&self) -> V {
         let q = self.rot;
+        let [cx, cy, cz] = self.mass.local_centre;
         // Rotating positive zero adds two signed-zero terms to each positive-zero
         // component. With a finite quaternion both additions return positive zero.
-        if self.mass.local_centre.map(f32::to_bits) == [0; 3]
-            && [q.x, q.y, q.z, q.w].into_iter().all(f32::is_finite)
+        if (cx.to_bits() | cy.to_bits() | cz.to_bits()) == 0
+            && (q.x.is_finite() & q.y.is_finite() & q.z.is_finite() & q.w.is_finite())
         {
             V::ZERO
         } else {

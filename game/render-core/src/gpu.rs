@@ -102,8 +102,9 @@ struct Base {
 /// One producer's resources.
 struct Made {
     layout: Handle<BindGroupLayout>,
-    /// Each pipeline, and the layout of its input group when it samples a pass.
-    pipelines: Vec<(Handle<RenderPipeline>, Option<Handle<BindGroupLayout>>)>,
+    /// Each pipeline, the layout of its input group when it samples a pass, and
+    /// deferred creation arguments until its first drawn batch when lazy.
+    pipelines: Vec<MadePipeline>,
     textures: Vec<(u32, Handle<Texture>, Handle<TextureView>)>,
     arrays: Vec<Handle<Texture>>,
     samplers: Vec<(u32, Handle<Sampler>)>,
@@ -121,6 +122,12 @@ struct Made {
 }
 
 type Inputs = (Handle<BindGroup>, Vec<Handle<TextureView>>);
+type PendingPipeline = (Handle<PipelineLayout>, Handle<ShaderModule>, bool);
+type MadePipeline = (
+    Handle<RenderPipeline>,
+    Option<Handle<BindGroupLayout>>,
+    Option<PendingPipeline>,
+);
 
 /// A buffer, and its size in bytes.
 type Sized = (Handle<Buffer>, u64);
@@ -752,16 +759,19 @@ impl Gpu {
                 groups = (sampling, Some(inputs));
             }
             let handle = self.handle();
-            let desc = self.describe::<MULTI>(
-                w,
-                pipeline,
-                groups.0,
-                shader,
-                step.color_only,
-                registered.name == "post",
-            );
-            w.push(Command::CreateRenderPipeline(handle, desc));
-            pipelines.push((handle, groups.1));
+            let pending = if pipeline.lazy {
+                Some((groups.0, shader, step.color_only))
+            } else {
+                self.push_pipeline::<MULTI>(
+                    w,
+                    handle,
+                    pipeline,
+                    (groups.0, shader, step.color_only),
+                    registered.name == "post",
+                );
+                None
+            };
+            pipelines.push((handle, groups.1, pending));
         }
         Made {
             layout,
@@ -1229,6 +1239,39 @@ impl Gpu {
         self.made[i].textures.iter().map(|(_, texture, _)| *texture)
     }
 
+    fn push_pipeline<const MULTI: bool>(
+        &self,
+        w: &mut Writer,
+        handle: Handle<RenderPipeline>,
+        pipeline: &Pipeline,
+        (layout, shader, color_only): PendingPipeline,
+        is_post: bool,
+    ) {
+        let desc = self.describe::<MULTI>(w, pipeline, layout, shader, color_only, is_post);
+        w.push(Command::CreateRenderPipeline(handle, desc));
+    }
+
+    /// Creates a lazy pipeline on the device before its first drawn batch.
+    pub fn ensure_pipeline<const MULTI: bool>(
+        &mut self,
+        w: &mut Writer,
+        i: usize,
+        pipeline: u32,
+        registered: &Registered,
+    ) {
+        let Some(pending) = self.made[i].pipelines[pipeline as usize].2.take() else {
+            return;
+        };
+        let handle = self.made[i].pipelines[pipeline as usize].0;
+        self.push_pipeline::<MULTI>(
+            w,
+            handle,
+            &registered.pipelines[pipeline as usize],
+            pending,
+            registered.name == "post",
+        );
+    }
+
     /// What writes one producer's draws of one pass, with generation `now` as the
     /// tick now.
     pub fn emit<'a>(&'a self, w: &'a mut Writer, view: u32, i: usize, now: usize) -> Emit<'a> {
@@ -1277,7 +1320,7 @@ impl Emit<'_> {
             self.w.push(Command::SetBindGroup(PRODUCER_GROUP, own));
         }
         if self.bound.1 != Some(pipeline) {
-            let (handle, _) = self.made.pipelines[pipeline as usize];
+            let (handle, _, _) = self.made.pipelines[pipeline as usize];
             self.w.push(Command::SetPipeline(handle));
             if let Some((_, (inputs, _))) = self
                 .made

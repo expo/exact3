@@ -1,5 +1,12 @@
 use std::fmt::Write;
 
+/// C header declarations for the opt-in `ibex3` app carrier (`exact-apple-session --features ibex-carrier`).
+pub const IBEX_CARRIER_C_HEADER: &str = "\
+void *exact_ibex_carrier_create(const uint8_t *, size_t, const uint8_t *, size_t);\n\
+bool exact_ibex_carrier_call(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t **, size_t *);\n\
+const uint8_t *exact_ibex_carrier_error(void *, size_t *);\n\
+void exact_ibex_carrier_free(void *);\n";
+
 /// Optional Swift host hooks emitted into generated `Links.swift`.
 ///
 /// Unselected features and acceptance suites compile to `@inline(__always)` empty
@@ -57,6 +64,7 @@ pub(super) struct SwiftHooks {
     pub dialog_access_fixture: bool,
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
+    pub ibex_carrier: bool,
 }
 
 /// The Swift function a host calls to create its session. A session keeps its turn
@@ -493,6 +501,13 @@ impl SwiftHooks {
             );
         }
         out.push_str("extension ScreenController {\n");
+        if self.ibex_carrier {
+            out.push_str("  func prepareIbexCarrier() -> AnyObject? { (try? loadBundledPlan()).flatMap { IbexCarrierHost.loadBundled(plan: $0) } }\n");
+            out.push_str("  func closeIbexCarrier(_ carrier: AnyObject?) { (carrier as? IbexCarrierHost)?.close() }\n");
+        } else {
+            out.push_str("  @inline(__always) func prepareIbexCarrier() -> AnyObject? { nil }\n");
+            out.push_str("  @inline(__always) func closeIbexCarrier(_ carrier: AnyObject?) {}\n");
+        }
         if self.tabs_acceptance {
             out.push_str("  @inline(__always) func shouldAttachTransport() -> Bool { false }\n");
         } else {
@@ -862,5 +877,22 @@ mod tests {
         assert!(!list.contains("func resetRecycledHover("));
         assert!(!list.contains("Field("), "a field row is never paired");
         assert!(!list.contains("clearImageLoadFailure"));
+    }
+
+    #[test]
+    fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
+        let mut plain = String::new();
+        SwiftHooks::default().emit(&mut plain);
+        assert!(plain.contains("@inline(__always) func prepareIbexCarrier() -> AnyObject? { nil }"));
+        assert!(!plain.contains("IbexCarrierHost"));
+
+        let mut wired = String::new();
+        SwiftHooks {
+            ibex_carrier: true,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut wired);
+        assert!(wired.contains("IbexCarrierHost.loadBundled(plan: $0)"));
+        assert!(wired.contains("(carrier as? IbexCarrierHost)?.close()"));
     }
 }

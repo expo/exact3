@@ -736,28 +736,30 @@ pub(super) fn angular_span(b: &Body, rate: f32, reach: f32, h: f32) -> f32 {
 
 /// Upper bound on support displacement from placing a moving body at two
 /// rounded times. A stationary coordinate contributes no translation error.
-pub(super) fn drift_error(b: Body, linear: V, rate: f32, reach: f32, n: V, h: f32) -> f32 {
-    let n = array(n);
-    let p = array(b.origin());
-    let linear = array(linear);
+#[inline]
+pub(super) fn drift_error(b: &Body, linear: V, rate: f32, reach: f32, n: V, h: f32) -> f32 {
+    // The centre and the recovered root each round, even on a discrete nonturning partner.
+    let swept = b.rigid.ccd_mode & !NO_SLEEP == CcdMode::SWEPT;
+    let offset = if swept { V::ZERO } else { b.centre_offset() };
+    if linear == V::ZERO && offset == V::ZERO && rate == 0. {
+        return 2. * f32::EPSILON;
+    }
+    let (n, p, l, o) = (array(n), array(b.origin()), array(linear), array(offset));
     let mut span = 0.;
     for i in 0..p.len() {
-        if linear[i] != 0. {
-            span += n[i].abs() * (2. * p[i].abs() + 8. * linear[i].abs() * h);
+        if l[i] != 0. {
+            span += n[i].abs() * (2. * p[i].abs() + 8. * l[i].abs() * h);
         }
     }
-    if b.rigid.ccd_mode & !NO_SLEEP != CcdMode::SWEPT {
-        // The centre and the recovered root each round, even on a discrete
-        // nonturning partner's first positive-time placement.
-        let offset = array(b.centre_offset());
+    if offset != V::ZERO {
         for i in 0..p.len() {
-            if offset[i] != 0. {
-                span += 4. * n[i].abs() * (p[i].abs() + offset[i].abs());
+            if o[i] != 0. {
+                span += 4. * n[i].abs() * (p[i].abs() + o[i].abs());
             }
         }
     }
     if rate != 0. {
-        span += angular_span(&b, rate, reach, h);
+        span += angular_span(b, rate, reach, h);
     }
     2. * f32::EPSILON + span * f32::EPSILON
 }

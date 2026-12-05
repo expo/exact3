@@ -225,10 +225,6 @@ path = "security-philosophy.md"
 owner = "root"
 prose = true
 
-[[owner]]
-path = "skills"
-owner = "root"
-prose = true
 
 [[owner]]
 path = "rust-toolchain.toml"

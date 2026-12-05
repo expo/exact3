@@ -1,12 +1,16 @@
 //! Support for the entry points instantiated by a product's shared library.
 use crate::handles::{Kind, Shell};
+#[cfg(feature = "ibex-carrier")]
+pub use crate::ibex_carrier::AndroidIbexWorker;
 use crate::{app_create, App, BorrowedRange, Drain, Session};
 pub use ::jni::errors::{Result, ThrowRuntimeExAndDefault};
 pub use ::jni::objects::{JByteArray, JClass, JIntArray, JObject, JString};
 use ::jni::objects::{JByteBuffer, JValue};
 use ::jni::strings::JNIString;
-pub use ::jni::sys::{jboolean, jint, jlong, jobject};
+pub use ::jni::sys::{jboolean, jbyteArray, jint, jlong, jobject};
 pub use ::jni::{jni_sig, jni_str, Env, EnvUnowned};
+#[cfg(feature = "ibex-carrier")]
+pub use exact_engine_api::Reply as IbexReply;
 pub use exact_engine_interim::Links;
 pub use exact_scene::Array;
 #[cfg(target_os = "android")]
@@ -52,6 +56,20 @@ pub unsafe fn app<'a>(raw: jlong) -> std::result::Result<&'a Shell<Application>,
 /// Supply zero or an issued address. Session addresses expire at app destroy.
 pub unsafe fn session<'a>(raw: jlong) -> std::result::Result<&'a Shell<Presentation>, String> {
     unsafe { Shell::at(raw, Kind::Session) }
+}
+
+/// # Safety
+/// Supply zero or an issued `IbexCarrier` handle on its creating thread.
+#[cfg(feature = "ibex-carrier")]
+pub unsafe fn ibex_carrier<'a>(
+    raw: jlong,
+) -> std::result::Result<&'a Shell<AndroidIbexWorker>, String> {
+    unsafe { Shell::at(raw, Kind::IbexCarrier) }
+}
+
+#[cfg(feature = "ibex-carrier")]
+pub fn ibex_shell(worker: AndroidIbexWorker) -> jlong {
+    Box::into_raw(Shell::new(Kind::IbexCarrier, worker)) as jlong
 }
 
 impl Application {
@@ -277,6 +295,8 @@ macro_rules! android_jni {
                 let bytes = env.convert_byte_array(&input)?;
                 Ok(reported(env, session_post_input(&mut state.session, &bytes))? as jlong)
             });
+
+            $crate::__android_ibex_jni_entries!();
         }
     };
     (@session $name:ident($state:ident, $env:ident $(, $arg:ident: $ty:ty)*) -> $out:ty $body:block) => {
@@ -297,6 +317,50 @@ macro_rules! android_jni {
             env.with_env(|$env| -> Result<_> { $body }).resolve::<ThrowRuntimeExAndDefault>()
         }
     };
+}
+
+#[cfg(feature = "ibex-carrier")]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __android_ibex_jni_entries {
+    () => {
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_ibexCarrierCreate(
+            env, app_raw: jlong, ibc: JByteArray<'frame>
+        ) -> jlong {
+            let shell = reported(env, unsafe { app(app_raw) })?;
+            let guard = reported(env, shell.open())?;
+            let ibc = env.convert_byte_array(&ibc)?;
+            let worker = reported(
+                env,
+                AndroidIbexWorker::start(&guard.app, ibc, Default::default()),
+            )?;
+            Ok(ibex_shell(worker))
+        });
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_ibexCarrierCall(
+            env, raw: jlong, source: JString<'frame>, args: JByteArray<'frame>
+        ) -> jbyteArray {
+            let shell = reported(env, unsafe { ibex_carrier(raw) })?;
+            let worker = reported(env, shell.open())?;
+            match worker.call(source.try_to_string(env)?, env.convert_byte_array(&args)?) {
+                IbexReply::Called(Ok(bytes)) => Ok(env.byte_array_from_slice(&bytes)?.into_raw()),
+                IbexReply::Called(Err(err)) => reported(env, Err(err.message)),
+                other => reported(env, Err(format!("unexpected ibex carrier reply: {other:?}"))),
+            }
+        });
+        $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_ibexCarrierDestroy(
+            env, raw: jlong
+        ) -> () {
+            let shell = reported(env, unsafe { ibex_carrier(raw) })?;
+            reported(env, shell.close())
+        });
+    };
+}
+
+#[cfg(not(feature = "ibex-carrier"))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __android_ibex_jni_entries {
+    () => {};
 }
 
 #[cfg(test)]

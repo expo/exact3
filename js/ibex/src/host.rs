@@ -5,6 +5,7 @@ use exact_data::crypto::{self, AgentStream, Sha};
 use ibex_heap::{ArrayBufferCell, CellHeader, CellKind, TypedArrayCell};
 use ibex_value::Value as JsValue;
 use ibex_vm::cap_table::{CapCallback, CapSlot};
+use ibex_vm::host::HostRng;
 use ibex_vm::json_stringify::json_stringify;
 use ibex_vm::object::{alloc_object_with_proto, get_prop_by_atom, put_own_prop_unchecked};
 use ibex_vm::promise::{alloc_promise, settle_promise, PROMISE_FULFILLED};
@@ -13,6 +14,8 @@ use ibex_vm::typed_array::alloc_array_buffer_from_box;
 use ibex_vm::{Vm, VmError};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 const CONSOLE_BYTES_PER_CALL: usize = 64 * 1024;
 const CONSOLE_TRUNCATED: &str = "[console truncated]";
@@ -42,6 +45,14 @@ impl SessionCrypto {
         }
         fill_os_random(out)
     }
+
+    pub(crate) fn next_u64(&mut self) -> u64 {
+        let mut buf = [0u8; 8];
+        if self.fill(&mut buf).is_err() {
+            return 0;
+        }
+        u64::from_le_bytes(buf)
+    }
 }
 
 #[cfg(unix)]
@@ -60,22 +71,45 @@ fn fill_os_random(out: &mut [u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Per-turn mutable host state attached to the 7 static prelude `HostCap` slots.
+/// Per-turn mutable host state attached to the static prelude `HostCap` slots and `HostEnv.rng`.
 pub(crate) struct CallHostState {
-    crypto: Rc<RefCell<SessionCrypto>>,
-    pub(crate) entropy_draws: u64,
+    crypto: Arc<Mutex<SessionCrypto>>,
+    entropy_draws: Arc<AtomicU64>,
     pub(crate) console_lines: Vec<String>,
     console_left: Option<usize>,
 }
 
 impl CallHostState {
-    pub(crate) fn new(crypto: Rc<RefCell<SessionCrypto>>) -> Self {
+    pub(crate) fn new(crypto: Arc<Mutex<SessionCrypto>>) -> Self {
         Self {
             crypto,
-            entropy_draws: 0,
+            entropy_draws: Arc::new(AtomicU64::new(0)),
             console_lines: Vec::new(),
             console_left: Some(CONSOLE_BYTES_PER_CALL - CONSOLE_TRUNCATED.len()),
         }
+    }
+
+    pub(crate) fn entropy_draws(&self) -> u64 {
+        self.entropy_draws.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn turn_rng(&self) -> HostRng {
+        let crypto = self.crypto.clone();
+        let draws = self.entropy_draws.clone();
+        let crypto_fill = self.crypto.clone();
+        let draws_fill = self.entropy_draws.clone();
+        HostRng::from_callbacks(
+            move || {
+                draws.fetch_add(1, Ordering::Relaxed);
+                crypto.lock().unwrap().next_u64()
+            },
+            move |dest| {
+                if !dest.is_empty() {
+                    draws_fill.fetch_add(1, Ordering::Relaxed);
+                    let _ = crypto_fill.lock().unwrap().fill(dest);
+                }
+            },
+        )
     }
 
     fn record_console(&mut self, level: &str, msg: &str) {
@@ -94,6 +128,23 @@ impl CallHostState {
         }
         self.console_lines.push(format!("[{level}] {msg}"));
     }
+}
+
+/// Probe `HostRng` used during `RealmTemplate` init capture: records any top-level
+/// `Math.random()` / host RNG read without consuming session entropy so the module
+/// falls back cleanly to fresh per-call evaluation.
+pub(crate) fn make_init_probe_rng(used: Arc<AtomicBool>) -> HostRng {
+    let used_fill = used.clone();
+    HostRng::from_callbacks(
+        move || {
+            used.store(true, Ordering::Relaxed);
+            0
+        },
+        move |dest| {
+            used_fill.store(true, Ordering::Relaxed);
+            dest.fill(0);
+        },
+    )
 }
 
 /// Seven fixed static prelude `HostCap` slots captured in every `RealmTemplate` and rebound
@@ -180,12 +231,12 @@ fn make_get_random_values_cb(state: Rc<RefCell<CallHostState>>) -> CapCallback {
         } else {
             unsafe { std::slice::from_raw_parts_mut(data_ptr.add(byte_offset), byte_len) }
         };
-        let mut st = state.borrow_mut();
-        if let Err(err) = st.crypto.borrow_mut().fill(slice) {
+        let st = state.borrow();
+        if let Err(err) = st.crypto.lock().unwrap().fill(slice) {
             return Err(vm.make_range_error(&err));
         }
         if byte_len > 0 {
-            st.entropy_draws += 1;
+            st.entropy_draws.fetch_add(1, Ordering::Relaxed);
         }
         Ok(target)
     })
@@ -195,11 +246,11 @@ fn make_random_uuid_cb(state: Rc<RefCell<CallHostState>>) -> CapCallback {
     Box::new(move |vm: &mut Vm, _slot: CapSlot, _args: &[JsValue]| {
         let mut bytes = [0u8; 16];
         {
-            let mut st = state.borrow_mut();
-            if let Err(err) = st.crypto.borrow_mut().fill(&mut bytes) {
+            let st = state.borrow();
+            if let Err(err) = st.crypto.lock().unwrap().fill(&mut bytes) {
                 return Err(vm.make_range_error(&err));
             }
-            st.entropy_draws += 1;
+            st.entropy_draws.fetch_add(1, Ordering::Relaxed);
         }
         let uuid = crypto::format_uuid(bytes);
         ibex_seam::intern_host_string(vm, &uuid).map_err(|_| vm.make_range_error("out of memory"))

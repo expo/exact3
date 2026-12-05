@@ -362,3 +362,87 @@ fn containment_oom_timeout_retirement_and_stateless_dispatcher_replacement() {
         "{pending_err}"
     );
 }
+
+#[test]
+fn seeded_math_random_uses_session_crypto_and_disqualifies_top_level_template() {
+    // 1. Exported Math.random() draws from SessionCrypto (deterministic under agent_seed)
+    //    and increments CallOutcome.entropy_draws across Pair C template resets.
+    let module = compile_module(
+        "rng.ts",
+        r#"
+        export function sample(): number {
+            return Math.random() + Math.random();
+        }
+        "#,
+    )
+    .unwrap();
+
+    let cfg_a = EngineConfig {
+        agent_seed: Some(0x5eed_cafe_1234),
+        ..EngineConfig::default()
+    };
+    let cfg_b = EngineConfig {
+        agent_seed: Some(0x5eed_cafe_9999),
+        ..EngineConfig::default()
+    };
+    let mut eng1 = IbexEngine::new(cfg_a.clone()).unwrap();
+    let mut eng2 = IbexEngine::new(cfg_a).unwrap();
+    let mut eng3 = IbexEngine::new(cfg_b).unwrap();
+
+    let mut seq1 = Vec::new();
+    let mut seq2 = Vec::new();
+    let mut seq3 = Vec::new();
+    for _ in 0..4 {
+        let o1 = eng1.call_stateless(&module, "sample", &[], None).unwrap();
+        let o2 = eng2.call_stateless(&module, "sample", &[], None).unwrap();
+        let o3 = eng3.call_stateless(&module, "sample", &[], None).unwrap();
+        assert!(eng1.last_used_template());
+        assert_eq!(o1.entropy_draws, 2);
+        assert_eq!(o2.entropy_draws, 2);
+        seq1.push(Value::from_bytes(&o1.value_bytes).unwrap());
+        seq2.push(Value::from_bytes(&o2.value_bytes).unwrap());
+        seq3.push(Value::from_bytes(&o3.value_bytes).unwrap());
+    }
+    assert_eq!(
+        seq1, seq2,
+        "identical agent_seed must reproduce Math.random()"
+    );
+    assert_ne!(seq1, seq3, "distinct agent_seed must diverge");
+    assert_ne!(
+        seq1[0], seq1[1],
+        "subsequent calls must advance SessionCrypto"
+    );
+
+    // 2. Top-level Math.random() during module init disqualifies RealmTemplate caching
+    //    so each stateless call evaluates fresh with a live SessionCrypto draw.
+    let top_mod = compile_module(
+        "top_rng.ts",
+        r#"
+        const boot = Math.random();
+        export function readBoot(): number { return boot; }
+        "#,
+    )
+    .unwrap();
+    let mut top_eng = IbexEngine::new(EngineConfig {
+        agent_seed: Some(42),
+        ..EngineConfig::default()
+    })
+    .unwrap();
+    let first = top_eng
+        .call_stateless(&top_mod, "readBoot", &[], None)
+        .unwrap();
+    assert!(!top_eng.last_used_template());
+    assert_eq!(top_eng.fresh_fallbacks(), 1);
+    assert_eq!(first.entropy_draws, 1);
+    let second = top_eng
+        .call_stateless(&top_mod, "readBoot", &[], None)
+        .unwrap();
+    assert!(!top_eng.last_used_template());
+    assert_eq!(top_eng.fresh_fallbacks(), 2);
+    assert_eq!(second.entropy_draws, 1);
+    assert_ne!(
+        Value::from_bytes(&first.value_bytes).unwrap(),
+        Value::from_bytes(&second.value_bytes).unwrap(),
+        "top-level Math.random() must not freeze one constant across stateless calls"
+    );
+}

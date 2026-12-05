@@ -21,13 +21,16 @@
 //!   VM drop on containment fault (`live_vm_count() == 0`).
 
 pub mod carrier;
-pub use carrier::IbexAppCarrier;
+pub use carrier::{IbexAppCarrier, IbexCarrierWorker};
 mod host;
 #[cfg(feature = "intl")]
 pub mod intl;
 mod wire;
 
-use crate::host::{build_prelude_callbacks, install_prelude_globals, CallHostState, SessionCrypto};
+use crate::host::{
+    build_prelude_callbacks, install_prelude_globals, make_init_probe_rng, CallHostState,
+    SessionCrypto, PRELUDE_CAP_COUNT,
+};
 use crate::wire::{
     decode_plan_bytes_args_to_vm, encode_js_reply_to_plan_bytes, encode_plan_args_to_vm,
     ReplyDecodeErr,
@@ -53,6 +56,8 @@ use ibex_vm::{Vm, VmConfig, VmError};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[cfg(debug_assertions)]
@@ -97,7 +102,7 @@ fn reply_fault(detail: String) -> RuntimeFault {
 /// Native `ibex3` stateless carrier implementing [`JsEngine`].
 pub struct IbexEngine {
     config: EngineConfig,
-    crypto: Rc<RefCell<SessionCrypto>>,
+    crypto: Arc<Mutex<SessionCrypto>>,
     retired: Option<String>,
     pooled_vm: Option<Vm>,
     cached: Option<(u64, usize, CachedModule)>,
@@ -118,7 +123,7 @@ impl IbexEngine {
     /// Creates a new `ibex3` carrier with `config`.
     pub fn new(config: EngineConfig) -> Result<Self, RuntimeFault> {
         Ok(Self {
-            crypto: Rc::new(RefCell::new(SessionCrypto::new(config.agent_seed))),
+            crypto: Arc::new(Mutex::new(SessionCrypto::new(config.agent_seed))),
             config,
             retired: None,
             pooled_vm: None,
@@ -285,8 +290,17 @@ impl IbexEngine {
         }
         let mut init_vm = Vm::new(self.vm_config()).map_err(|e| self.map_vm_error(e, None))?;
         self.apply_host_env(&mut init_vm);
-        let prelude_slots =
+        let init_used_rng = Arc::new(AtomicBool::new(false));
+        init_vm.host_env.rng = Some(make_init_probe_rng(init_used_rng.clone()));
+        #[allow(unused_mut)]
+        let mut prelude_slots =
             install_prelude_globals(&mut init_vm, None).map_err(|e| self.map_vm_error(e, None))?;
+        #[cfg(feature = "intl")]
+        if self.intl_provider.is_some() {
+            let intl_slots = crate::intl::install_intl_globals(&mut init_vm, None)
+                .map_err(|e| self.map_vm_error(e, None))?;
+            prelude_slots.extend(intl_slots);
+        }
         if self.config.freeze_intrinsics {
             init_vm.lockdown_intrinsics();
         }
@@ -294,10 +308,11 @@ impl IbexEngine {
         let init_res = init_vm.run_module(module.bytes.clone());
         match init_res {
             Ok(exports_val) => {
-                if init_vm.drain_microtasks().is_err() {
+                if init_vm.drain_microtasks().is_err() || init_used_rng.load(Ordering::Relaxed) {
                     self.cached = Some((hash, len, CachedModule::FreshEval));
                     return Ok(());
                 }
+                init_vm.host_env.rng = None;
                 init_vm.set_deadline(None);
                 match init_vm.capture_realm_template_with_prelude_caps(exports_val, &prelude_slots)
                 {
@@ -362,7 +377,18 @@ impl IbexEngine {
                 )) => (template, prelude_slots),
                 _ => unreachable!(),
             };
-            let caps = build_prelude_callbacks(host_state, prelude_slots);
+            #[allow(unused_mut)]
+            let mut caps =
+                build_prelude_callbacks(host_state.clone(), &prelude_slots[..PRELUDE_CAP_COUNT]);
+            #[cfg(feature = "intl")]
+            if let Some(ref provider) = self.intl_provider {
+                if prelude_slots.len() > PRELUDE_CAP_COUNT {
+                    caps.extend(crate::intl::build_intl_callbacks(
+                        provider,
+                        &prelude_slots[PRELUDE_CAP_COUNT..],
+                    ));
+                }
+            }
             let reset_res = self
                 .pooled_vm
                 .as_mut()
@@ -379,6 +405,7 @@ impl IbexEngine {
                 None => HostClock::System,
             };
             vm_mut.set_host_clock(clock);
+            vm_mut.host_env.rng = Some(host_state.borrow().turn_rng());
             vm_mut.set_runtime_profile(self.runtime_profile);
             self.template_resets += 1;
             self.last_used_template = true;
@@ -388,8 +415,14 @@ impl IbexEngine {
         // Fresh-evaluation fallback (also handles modules whose top-level invokes host caps).
         let mut vm = Vm::new(self.vm_config()).map_err(|e| self.map_vm_error(e, None))?;
         self.apply_host_env(&mut vm);
+        vm.host_env.rng = Some(host_state.borrow().turn_rng());
         let _slots = install_prelude_globals(&mut vm, Some(host_state))
             .map_err(|e| self.map_vm_error(e, None))?;
+        #[cfg(feature = "intl")]
+        if let Some(ref provider) = self.intl_provider {
+            let _ = crate::intl::install_intl_globals(&mut vm, Some(provider))
+                .map_err(|e| self.map_vm_error(e, None))?;
+        }
         if self.config.freeze_intrinsics {
             vm.lockdown_intrinsics();
         }
@@ -599,6 +632,7 @@ impl IbexEngine {
                 diagnostic.as_mut(),
             );
             vm.set_deadline(None);
+            vm.host_env.rng = None;
             self.last_fuel_spent = vm.fuel_spent();
             self.last_charged_bytes = vm.heap.charged_bytes();
             r
@@ -633,7 +667,7 @@ impl IbexEngine {
         let st = host_state.borrow();
         Ok(CallOutcome {
             value_bytes,
-            entropy_draws: st.entropy_draws,
+            entropy_draws: st.entropy_draws(),
             console_lines: st.console_lines.clone(),
             engine_crossings: 1,
         })

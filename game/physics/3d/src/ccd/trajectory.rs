@@ -227,7 +227,7 @@ pub(super) fn next_plane(
             }
             let error = (0..2)
                 .map(|i| {
-                    paths::drift_error(start[i], start[i].v, rates[i].length(), reach[i], n, c.dt)
+                    paths::drift_error(&start[i], start[i].v, rates[i].length(), reach[i], n, c.dt)
                 })
                 .sum::<f32>();
             if turning_advance(
@@ -245,4 +245,92 @@ pub(super) fn next_plane(
         }
     }
     Ok(None)
+}
+
+/// Per-substep cache of sweeps already certified clear (`Ok(None)`) until either
+/// body's flight state changes.
+pub(super) struct SweepCache {
+    ver: [u16; 64],
+    clear: [u32; 128],
+}
+impl SweepCache {
+    #[inline(always)]
+    pub(super) fn new() -> Self {
+        Self {
+            ver: [1; 64],
+            clear: [0; 128],
+        }
+    }
+    #[inline(always)]
+    pub(super) fn tag(&self, si: usize, ids: [usize; 2], flight: &[Flight]) -> u32 {
+        if si < 128
+            && (ids[0] | ids[1]) < 64
+            && flight[ids[0]].carrier.is_none()
+            && flight[ids[1]].carrier.is_none()
+        {
+            (u32::from(self.ver[ids[0]]) << 16) | u32::from(self.ver[ids[1]])
+        } else {
+            0
+        }
+    }
+    #[inline(always)]
+    pub(super) fn is_clear(&self, si: usize, tag: u32) -> bool {
+        tag != 0 && self.clear[si] == tag
+    }
+    #[inline(always)]
+    pub(super) fn mark_clear(&mut self, si: usize, tag: u32) {
+        if tag != 0 {
+            self.clear[si] = tag;
+        }
+    }
+    #[inline(always)]
+    pub(super) fn touch(&mut self, i: usize) {
+        if i < 64 {
+            self.ver[i] = self.ver[i].wrapping_add(1).max(1);
+        }
+    }
+    #[inline(always)]
+    pub(super) fn invalidate_all(&mut self) {
+        self.clear.fill(0);
+    }
+}
+
+/// The time the sweep certifies for two bodies from the start of a substep
+/// of length `remain`, and whether it ends at an impact: none where the whole
+/// substep is clear.
+#[cfg(test)]
+pub(crate) fn certify(
+    d: &Derived,
+    bodies: [Body; 2],
+    (a, b): (Entity, Entity),
+    remain: f32,
+) -> Result<Option<(f32, bool)>, StepError> {
+    let (low, high) = (EntityKey::from_entity(a), EntityKey::from_entity(b));
+    let (key, ids) = match low < high {
+        true => (Pair { low, high }, [0, 1]),
+        false => (
+            Pair {
+                low: high,
+                high: low,
+            },
+            [1, 0],
+        ),
+    };
+    let sweep: Sweep = (boundary::key(key, 0, 0), ids, 0., V::ZERO, Support::Open);
+    let flight = bodies.map(|b| Flight {
+        turn: tumble::Turn::new(&b, remain),
+        ..Default::default()
+    });
+    let mut scratch = GeoScratch::default();
+    let found = super::search(
+        (&bodies, &flight),
+        &sweep,
+        (d, &()),
+        (0., remain, f32::INFINITY, PhysicsConfig::default(), false),
+        Limits::default().max_ccd_advances,
+        &mut scratch,
+        Default::default(),
+        (&mut 0, false, &mut [0; 5]),
+    )?;
+    Ok(found.map(|f| (f.0, matches!(f.1, Event::Impact(_)))))
 }

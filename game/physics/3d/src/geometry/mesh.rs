@@ -357,8 +357,13 @@ impl TriMesh3D {
                 continue;
             }
             let i = node.triangle as usize;
-            let local = self.triangles[i].map(|v| self.vertices[v as usize]);
-            let tri = local.map(|v| g.vertex(v));
+            let t = self.triangles[i];
+            let local = [
+                self.vertices[t[0] as usize],
+                self.vertices[t[1] as usize],
+                self.vertices[t[2] as usize],
+            ];
+            let tri = [g.vertex(local[0]), g.vertex(local[1]), g.vertex(local[2])];
             let n = g.vector(self.normals[i]);
             let height = (side - tri[0]).dot(n);
             if height < 0. && -other.lowest(-n) < tri[0].dot(n) && last.dot(n) <= 0. {
@@ -388,8 +393,9 @@ impl TriMesh3D {
                     let (seg, _) = rounded::core(other);
                     let (p, q) = rounded::segments(seg, edge);
                     axis(p - q, false);
-                    for c in seg {
-                        axis(wide::from_segment(c, edge), false);
+                    axis(wide::from_segment(seg[0], edge), false);
+                    if seg[1] != seg[0] {
+                        axis(wide::from_segment(seg[1], edge), false);
                     }
                 } else {
                     for e in other.edges() {
@@ -505,13 +511,17 @@ impl TriMesh3D {
     }
 }
 fn region(tri: [V; 3], n: V, p: V) -> (V, usize) {
+    if n.cross(tri[1] - tri[0]).dot(p - tri[0]) >= 0.
+        && n.cross(tri[2] - tri[1]).dot(p - tri[1]) >= 0.
+        && n.cross(tri[0] - tri[2]).dot(p - tri[2]) >= 0.
+    {
+        return (p - n * (p - tri[0]).dot(n), 6);
+    }
     let mut best = f32::INFINITY;
     let mut out = (p, 6);
-    let mut inside = true;
     for i in 0..3 {
         let a = tri[i];
         let b = tri[(i + 1) % 3];
-        inside &= n.cross(b - a).dot(p - a) >= 0.;
         let q = rounded::closest(p, [a, b]);
         let d = (q - p).length_squared();
         if d < best {
@@ -528,11 +538,7 @@ fn region(tri: [V; 3], n: V, p: V) -> (V, usize) {
             );
         }
     }
-    if inside {
-        (p - n * (p - tri[0]).dot(n), 6)
-    } else {
-        out
-    }
+    out
 }
 /// Whether `p`, in the plane of `tri`, lies in the triangle, edges included
 /// to within rounding, so a point on an edge two triangles share is held by
