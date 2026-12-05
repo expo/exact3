@@ -1,7 +1,7 @@
 use super::*;
 fn decorations() -> Vec<String> {
     let table: Value =
-        serde_json::from_str(include_str!("../../../../kernel/tables/schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../scene/tables/schema.json")).unwrap();
     table["enums"]["TextDecorationLine"]["values"]
         .as_array()
         .unwrap()
@@ -12,7 +12,7 @@ fn decorations() -> Vec<String> {
 #[test]
 fn ink_styles_are_admitted_for_every_interface_value() {
     let table: Value =
-        serde_json::from_str(include_str!("../../../../kernel/tables/schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../scene/tables/schema.json")).unwrap();
     for (property, kind) in [
         ("text-decoration-line", "TextDecorationLine"),
         ("font-style", "FontStyle"),

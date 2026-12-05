@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
-const SCHEMA_PATH: &str = "../../../kernel/tables/schema.json";
+const SCHEMA_PATH: &str = "../../../scene/tables/schema.json";
 
 #[derive(Deserialize)]
 struct Schema {
@@ -1261,9 +1261,9 @@ fn write_scale(
     // Every measured or guideline cell's entry, read here; the build reruns
     // when the page changes (said here, not in build.rs, which the schema
     // digest hashes).
-    let doc_path = manifest.join("../../../kernel/tables/scale-measured.md");
+    let doc_path = manifest.join("../../../scene/tables/scale-measured.md");
     println!("cargo:rerun-if-changed={}", doc_path.display());
-    let doc = fs::read_to_string(&doc_path).expect("read kernel/tables/scale-measured.md");
+    let doc = fs::read_to_string(&doc_path).expect("read scene/tables/scale-measured.md");
     w.push_str("/// The base scale, in the schema's order.\npub const SCALE: &[ScaleRow] = &[\n");
     for (row, name) in scale.iter().zip(names) {
         assert_eq!(

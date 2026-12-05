@@ -138,7 +138,7 @@ pub fn verify(table: &Inventory) -> Vec<String> {
         }
         for finding in &row.explorer {
             let regression = root()
-                .join("explore-runner/tests/regression")
+                .join("explore-engine/tests/regression")
                 .join(format!("{finding}.schedule"));
             require(
                 regression.is_file()

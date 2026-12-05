@@ -34,7 +34,7 @@ fn comparable_runner_schedules() {
     let known = findings();
     let catalog = catalogue_replays().unwrap();
     let regressions = runner_regressions();
-    let recovery: toml::Value = include_str!("../../explore-runner/known.toml")
+    let recovery: toml::Value = include_str!("../known.toml")
         .parse()
         .unwrap();
     let recovery = recovery["gap"]
@@ -239,7 +239,7 @@ fn capacity_record_rejects_a_queued_seventeenth_post() {
 }
 
 fn runner_regressions() -> Vec<Schedule> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../explore-runner/tests/regression");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/regression");
     let mut paths = fs::read_dir(path)
         .unwrap()
         .map(|entry| entry.unwrap().path())

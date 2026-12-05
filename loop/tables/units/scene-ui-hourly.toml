@@ -38,7 +38,6 @@ paths = [
     "gpu/wgpu",
     "host/web",
     "host/web-js",
-    "kernel",
     "llp/1172.023.000-the-scene.spec.md",
     "motion",
     "num",
@@ -46,8 +45,6 @@ paths = [
     "scene",
     "tools/browser/cargo.rs",
     "tools/browser/launch.mjs",
-    "trials/vectors/corpus",
-    "trials/vectors/src/seed.rs",
     "vector",
 ]
 reason = "Scene, painted, vector, motion, and forma full hourly suite."

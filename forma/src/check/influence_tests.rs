@@ -19,7 +19,7 @@ pub(super) fn every_token(readers: &[Vec<usize>], n: usize) -> Vec<Vec<usize>> {
 
 fn vocab() -> Vocab {
     let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../../kernel/tables/schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../scene/tables/schema.json")).unwrap();
     let mut system = true;
     let roles = schema["colors"]
         .as_array()

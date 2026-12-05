@@ -162,12 +162,12 @@ fn a_check_that_names_nothing_is_refused() {
     assert!(refusal.contains("`trial::comparison`"), "{refusal}");
     for good in [
         "cargo test -p exact-location trial::comparison -- --exact",
-        "cargo test -p exact-kernel --test it layout_equality",
+        "cargo test -p exact-core-engine --test shop",
         "cargo test -p exact-model tests_fix::retirement_survives_ancestor_lifecycle -- --exact",
         "cargo test -p exact-location -- --exact trial::comparison",
         "cargo test -p exact-governs a_filter_selects_as_the_harness_does",
         "cargo run -p exact-cli -- governs .",
-        "bun kernel/tests/it/fixtures/browser_paint_order.mjs",
+        "bun layout/parity/tests/fixtures/kernel_it/fixtures/browser_paint_order.mjs",
     ] {
         assert_eq!(workspace.resolve(good), Ok(()), "`{good}`");
     }

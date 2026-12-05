@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::{collections::BTreeMap, fmt::Write as _, fs, path::PathBuf};
 
 const TABLE: &str = "tables/collection.json";
-const KERNEL: &str = "../kernel/tables/schema.json";
+const KERNEL: &str = "../scene/tables/schema.json";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

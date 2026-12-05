@@ -1,4 +1,4 @@
-check = "cargo test -p exact-session -p exact-cli -p exact-explore -p exact-explore-engine -p exact-explore-runner -p exact-governs -p exact-op -p exact-session-api -p exact-session-host -p exact-session-host-conformance -p exact-session-host-interim -p exact-session-ios -p exact-session-verify -p exact-session-web -p exact-studio -p exact-studio-api -p exact-studio-server --lib"
+check = "cargo test -p exact-session -p exact-cli -p exact-explore -p exact-explore-engine -p exact-governs -p exact-op -p exact-session-api -p exact-session-host -p exact-session-host-conformance -p exact-session-ios -p exact-session-verify -p exact-session-web -p exact-studio -p exact-studio-api -p exact-studio-server --lib"
 measured_ms = 2000
 budget_ms = 4000
 readings_ms = [2000, 2000, 2000, 2000, 2000]
@@ -8,13 +8,11 @@ packages = [
     "exact-cli",
     "exact-explore",
     "exact-explore-engine",
-    "exact-explore-runner",
     "exact-governs",
     "exact-op",
     "exact-session-api",
     "exact-session-host",
     "exact-session-host-conformance",
-    "exact-session-host-interim",
     "exact-session-ios",
     "exact-session-verify",
     "exact-session-web",

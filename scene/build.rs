@@ -453,7 +453,7 @@ fn main() {
         "src/revision.rs",
         "src/paint.rs",
         "tables/scene.json",
-        "../kernel/tables/schema.json",
+        "tables/schema.json",
     ] {
         println!("cargo:rerun-if-changed={prefix}{path}");
     }
@@ -635,7 +635,7 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
         enumeration(&mut rust, &mut swift, name, list(&table[key]));
     }
     let kernel: Value =
-        serde_json::from_str(&fs::read_to_string("../kernel/tables/schema.json").unwrap()).unwrap();
+        serde_json::from_str(&fs::read_to_string("tables/schema.json").unwrap()).unwrap();
     if colours {
         colour_roles(table, &kernel, &mut rust);
     }

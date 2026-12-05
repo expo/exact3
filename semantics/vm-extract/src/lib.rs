@@ -2,5 +2,5 @@
 //! extracts exactly that file (and the `Opcode` enum it names).
 #![allow(missing_docs, rustdoc::broken_intra_doc_links)]
 
-#[path = "../../../runner/src/machine.rs"]
+#[path = "../../../engine/api/src/host_seams/machine.rs"]
 pub mod machine;

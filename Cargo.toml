@@ -59,9 +59,7 @@ members = [
     "engine/calls",
     "engine/carrier",
     "engine/js-carrier",
-    "engine/cost",
     "engine/host",
-    "engine/interim",
     "engine/style",
     "engine/style/api",
     "engine/slice",
@@ -70,7 +68,6 @@ members = [
     "engine/wire",
     "explore",
     "explore-engine",
-    "explore-runner",
     "filesystem",
     "forma",
     "fs",
@@ -90,7 +87,6 @@ members = [
     "js/prelude",
     "js/ts-build",
     "js/value",
-    "kernel",
     "location",
     "loader",
     "logic/abi",
@@ -131,7 +127,6 @@ members = [
     "painted",
     "process",
     "route",
-    "runner",
     "scene",
     "scene/focus",
     "scene/images",
@@ -141,7 +136,6 @@ members = [
     "session/api",
     "session/web",
     "session/host",
-    "session/host/interim",
     "session/host/tests/conformance",
     "session/verify",
     "session/verify/api",
@@ -150,8 +144,6 @@ members = [
     "store/collection",
     "store/collection-api",
     "engine/api/collections",
-    "engine/interim/origin",
-    "engine/interim/origin/development",
     "engine/partition-writer",
     "engine/origin-start",
     "store/collection-host",
@@ -196,7 +188,6 @@ members = [
     "text/engine",
     "text/tables",
     "text/typeset",
-    "textflow",
     "toolchain",
     "toolchain/api",
     "toolchain/web-bake",
@@ -220,11 +211,6 @@ resolver = "2"
 edition = "2021"
 version = "0.1.0"
 license = "MIT"
-
-# Taffy 0.14.0 with this repository's patches, listed in
-# vendor/taffy/EXACT-PATCHES.md.
-[patch.crates-io]
-taffy = { path = "vendor/taffy" }
 
 [profile.release]
 opt-level = 3

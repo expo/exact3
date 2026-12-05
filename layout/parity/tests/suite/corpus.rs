@@ -54,7 +54,7 @@ fn source_matches(port: &str, source: &[u8]) -> bool {
 /// A source edit requires checking the affected port against its assertions again.
 pub fn verify_port_sources() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let sources = root.join("../../kernel/tests/it");
+    let sources = root.join("tests/fixtures/kernel_it");
     let mut changed = Vec::new();
     for path in files(&root.join("cases"), "cases") {
         let source = sources.join(path.file_name().unwrap()).with_extension("rs");
@@ -75,7 +75,7 @@ pub fn verify_port_sources() {
 #[test]
 fn port_guard_refuses_a_changed_source_assertion() {
     let port = include_str!("../../cases/browser_flex.cases");
-    let source = include_str!("../../../../kernel/tests/it/browser_flex.rs");
+    let source = include_str!("../fixtures/kernel_it/browser_flex.rs");
     assert!(source_matches(port, source.as_bytes()));
     let rectangle = "(25.0, 32.0, 50.0, 36.0)";
     assert_eq!(source.matches(rectangle).count(), 1);
@@ -168,7 +168,7 @@ pub(super) fn fixtures(wanted: impl Fn(&str) -> bool) -> Vec<Entry> {
             });
         }
     }
-    for path in files(&root.join("../../kernel/tests/it/fixtures"), "tsv") {
+    for path in files(&root.join("tests/fixtures/kernel_it/fixtures"), "tsv") {
         let file = path.file_name().unwrap().to_str().unwrap().to_owned();
         if !wanted(&file) {
             continue;
@@ -562,7 +562,7 @@ pub fn fixture(file: &str, line: &str, variant: Variant) -> RecordedCase {
 
 #[test]
 fn captured_root_margins_are_in_the_viewport_coordinates() {
-    let fixture = include_str!("../../../../kernel/tests/it/fixtures/browser_position.tsv");
+    let fixture = include_str!("../fixtures/kernel_it/fixtures/browser_position.tsv");
     for display in ["block", "flex", "grid"] {
         let lead = format!("{display} root: width, margin auto\t");
         let line = fixture
@@ -583,7 +583,7 @@ fn captured_root_margins_are_in_the_viewport_coordinates() {
 
 #[test]
 fn a_positioned_child_of_the_flex_root_reaches_the_viewport_publication() {
-    let line = include_str!("../../../../kernel/tests/it/fixtures/browser_position.tsv")
+    let line = include_str!("../fixtures/kernel_it/fixtures/browser_position.tsv")
         .lines()
         .find(|line| line.starts_with("flex: absolute, both insets, margin auto\t"))
         .unwrap();
@@ -652,7 +652,7 @@ fn a_scroll_only_fixture_compares_the_extent_itself() {
 
 #[test]
 fn none_clears_the_previous_maximum_on_a_ratio_item() {
-    let line = include_str!("../../../../kernel/tests/it/fixtures/browser_position.tsv")
+    let line = include_str!("../fixtures/kernel_it/fixtures/browser_position.tsv")
         .lines()
         .find(|line| line.contains("ratio inline probe text uncapped\t"))
         .unwrap();
@@ -667,7 +667,7 @@ fn none_clears_the_previous_maximum_on_a_ratio_item() {
 
 #[test]
 fn grid_spans_from_style_size_the_items_on_both_axes() {
-    let fixtures = include_str!("../../../../kernel/tests/it/fixtures/browser_position.tsv");
+    let fixtures = include_str!("../fixtures/kernel_it/fixtures/browser_position.tsv");
     for (suffix, placement, edge) in [
         ("span included fraction", "grid-column:1/3", "width"),
         ("span rows included fraction", "grid-row:1/3", "height"),

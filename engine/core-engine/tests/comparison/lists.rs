@@ -1070,7 +1070,7 @@ fn the_generated_window_product_publishes_the_same_edge_and_mounted_rows() {
 
 #[test]
 fn the_measured_window_exchanges_stateful_rows_and_its_scroll_binding() {
-    let source = include_str!("../../../cost/fixtures/rows.contract");
+    let source = include_str!("../../../core-cost/src/harness/rows_fixture.contract");
     let column = "      column\n        for";
     assert_eq!(source.matches(column).count(), 1);
     let list = "      list testId=\"window\" virtualized=true height=96 estimated-item-height=32 scrollTop=offset\n        for";

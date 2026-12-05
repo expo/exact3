@@ -43,7 +43,7 @@ use std::{collections::HashSet, sync::OnceLock};
 
 fn column(table: &str, name: &str) -> HashSet<String> {
     let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../../kernel/tables/schema.json"))
+        serde_json::from_str(include_str!("../../../scene/tables/schema.json"))
             .expect("schema JSON");
     schema[table]
         .as_array()

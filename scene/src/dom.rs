@@ -9,7 +9,6 @@ use exact_style_api::css::paint_order::{self as po, Own, Placed, Potentials};
 use exact_style_api::css::{ColorValue, Env, NodeFacts, RowValue, StyleProps};
 use exact_style_api::{Display, StyleId, Visibility};
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 
 /// What a button does to its target (`show-popover`, `hide-popover`, `toggle-popover`,
 /// `show-modal`, `close`).
@@ -379,7 +378,6 @@ impl<'a> SceneNode<'a> {
     }
 
     pub fn computed(&self, row: StyleId) -> RowValue<'a> {
-        static DEFAULT: OnceLock<StyleProps> = OnceLock::new();
         if row.inherited() {
             let mut at = Some(*self);
             while let Some(node) = at {
@@ -388,13 +386,9 @@ impl<'a> SceneNode<'a> {
                 }
                 at = node.parent.and_then(|p| self.dom.node(p));
             }
-            return DEFAULT.get_or_init(StyleProps::default).get(row);
+            return self.style.get(row);
         }
-        if self.style.mask.has(row) {
-            self.style.get(row)
-        } else {
-            DEFAULT.get_or_init(StyleProps::default).get(row)
-        }
+        self.style.get(row)
     }
 
     pub fn computed_row<T>(&self, row: StyleId, get: impl Fn(&StyleProps) -> T) -> T {

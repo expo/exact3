@@ -12,7 +12,7 @@
 //! in the input turn, before that turn commits, so an input bracket holds the turn and its
 //! layout together, and no bracket holds layout alone.
 use crate::drive::{by_kind, total, Op, BLOCKED};
-use exact_engine_cost::law;
+use crate::harness::law;
 
 /// `engine/cost`'s declared decoder allowances, instructions per body byte.
 pub const DECODE: f64 = 123.;

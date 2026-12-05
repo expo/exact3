@@ -11,7 +11,6 @@ native_headers = []
 [dependencies]
 exact-scene-schema = { path = "schema", features = ["dom"] }
 exact-style-api = { path = "../engine/style/api", features = ["css"] }
-exact-textflow = { path = "../textflow" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

@@ -317,7 +317,7 @@ mod tests {
     /// The schema's colour roles (their names and kinds are what a step reads).
     fn vocab() -> Vocab {
         let schema: serde_json::Value =
-            serde_json::from_str(include_str!("../../../kernel/tables/schema.json")).unwrap();
+            serde_json::from_str(include_str!("../../../scene/tables/schema.json")).unwrap();
         let mut system = true;
         let roles = schema["colors"]
             .as_array()

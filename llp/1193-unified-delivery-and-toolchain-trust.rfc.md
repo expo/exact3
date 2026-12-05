@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Draft, 2026-11-25
 **Systems:** `trust/`, `toolchain/`, `runner/`, `data/`, `studio/server/`, `session/`, `plan/`, `game/`, `store/`, `apple/`, `web/`
-**Governs:** `trust/`, `toolchain/src/fetch.rs`, `toolchain/src/release.rs`, `runner/src/delivery.rs`, `data/src/crypto.rs`, `data/host/src/lib.rs`, `studio/server/src/main.rs`, `game/store/src/lib.rs`, `game/store/src/page.rs`
+**Governs:** `trust/`, `toolchain/src/fetch.rs`, `toolchain/src/release.rs`, `engine/api/src/delivery.rs`, `data/src/crypto.rs`, `data/host/src/lib.rs`, `studio/server/src/main.rs`, `game/store/src/lib.rs`, `game/store/src/page.rs`
 **Related:** LLP 1172 (P9, P11, P12, P13, P16, P18), LLP 1172.008, LLP 1172.009, LLP 1172.010, LLP 1172.014, LLP 1172.017, LLP 1172.024, LLP 1172.025, LLP 1172.025.001, LLP 1177, LLP 1177.010, LLP 1177.023, LLP 1185, LLP 1185.005, LLP 1197 (D6), LLP 1191, LLP 1192, LLP 1194
 
 ## Properties
@@ -13,7 +13,7 @@
 | `1193/unified-trust-crate` | App delivery and toolchain publishing share one `#![forbid(unsafe_code)]`, zero-IO TUF-derived crate (`trust/`) with offline threshold root rotation, distinct-key verification, exact signed line formats, timestamp-to-targets binding, equal-sequence conflict refusal, and persisted monotonic time/sequence floors (D1). | — | unmeasured |
 | `1193/bounded-freshness-by-origin` | Root-owned origin freshness policy enforces 24-hour signed timestamps on automated origins and a bounded 30-day default / 90-day hard-capped `SignedHeadWindow` on unmanaged static origins, preserving the running version on expiry refusal (D1). | — | unmeasured |
 | `1193/embedded-http-and-confined-reads` | Toolchain fetches use an embedded Rust HTTP/TLS client with zero `curl` subprocesses, literal-loopback-only dev HTTP, and component-by-component `O_DIRECTORY` + `O_NOFOLLOW` confined reads while preserving publisher and cache directory separation (D2). | — | unmeasured |
-| `1193/fail-closed-production-builds` | Production is the fail-closed default of every crate: development affordances exist only when a development link unit is registered, `runner/src/delivery.rs` defaults null/missing/malformed trust to production, and `data/src/crypto.rs` (native + wasm32) and `data/host/src/lib.rs` strip `EXACT_AGENT` from production builds (D3). | — | unmeasured |
+| `1193/fail-closed-production-builds` | Production is the fail-closed default of every crate: development affordances exist only when a development link unit is registered, `engine/api/src/delivery.rs` defaults null/missing/malformed trust to production, and `data/src/crypto.rs` (native + wasm32) and `data/host/src/lib.rs` strip `EXACT_AGENT` from production builds (D3). | — | unmeasured |
 | `1193/boundary-sanitization-and-budget` | Development HTTP servers enforce `Host`+`Origin`+token checks, component-by-component confined file opening, UTF-8 safe path handling, and bounded headers/bodies, while `DecodeBudget` prevents pre-validation 1 GiB allocations in `game/store/` and external decoders (D3). | — | unmeasured |
 
 ## Summary

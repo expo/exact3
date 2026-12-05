@@ -54,7 +54,7 @@ pub(crate) mod index {
             }
         }
     }
-    include!("../../../runner/src/instance/collection/index/geometry.rs");
+    include!("geometry.rs");
 }
 
 pub const EXTENT: &str = "list.extent-range. Reduce the number or height of list rows so their total fits the signed 1/64-point layout range.";

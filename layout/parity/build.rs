@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, env, fs, path::PathBuf};
 use syn::{Item, Type};
 
 fn main() {
-    let source = "../../kernel/tests/it/layout_equality.rs";
+    let source = "tests/fixtures/kernel_it/layout_equality.rs";
     println!("cargo:rerun-if-changed={source}");
     let mut required = BTreeSet::from([
         "Rng",

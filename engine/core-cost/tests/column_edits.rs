@@ -9,7 +9,7 @@ use exact_core::{
     CoreSession, SlotId,
 };
 use exact_core_cost::drive::phase;
-use exact_engine_cost::Sample;
+use exact_core_cost::harness::Sample;
 
 const ROW: TypeDesc = TypeDesc {
     tag: 31,

@@ -359,7 +359,7 @@ fn each_schema_property_reaches_its_wire_disposition() {
                 == (support::lookup(&key).is_none() && support::carried(id).is_none())
     };
     let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../../kernel/tables/schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../scene/tables/schema.json")).unwrap();
     let (mut carried, mut refused) = (0, vec![]);
     for row in schema["props"].as_array().unwrap() {
         let id = u16::try_from(row["id"].as_u64().unwrap()).unwrap();

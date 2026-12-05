@@ -348,7 +348,7 @@ fn generated_turn_inputs_select_the_short_campaign() {
     let inputs = hourly.paths.iter().map(String::as_str).chain([
         "apps/hello/app.contract",
         "apps/notes/app.forma",
-        "kernel/tables/schema.json",
+        "scene/tables/schema.json",
         "gpu/metal/Cargo.toml",
         "tools/browser/cargo.rs",
         "js/ibex/Cargo.toml",

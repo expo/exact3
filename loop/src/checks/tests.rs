@@ -510,7 +510,10 @@ fn seeded_new_package_substitute_in_runtime_is_refused() {
     let repo = Repo::new();
     repo.write("packages/geolocation/src/lib.rs", "const PKG: &str = \"@exact/geolocation\";\n");
     repo.write("apps/demo/app.contract", "use read from \"@exact/geolocation\"\n");
-    repo.write("runner/src/process.rs", "const LEGACY: &str = \"@exact/geolocation\";\n");
+    repo.write(
+        "engine/api/src/host_seams/process.rs",
+        "const LEGACY: &str = \"@exact/geolocation\";\n",
+    );
     let clean = check(&options(&repo)).unwrap();
     assert!(
         !clean.by_category.contains_key("package-substitute"),
@@ -519,9 +522,9 @@ fn seeded_new_package_substitute_in_runtime_is_refused() {
 
     repo.write("engine/src/door.rs", "const BAD: &str = \"@exact/geolocation\";\n");
     repo.write("apple/src/host.swift", "final class AgentStore {}\n");
-    repo.write("runner/src/new_sub.rs", "const BAD: &str = \"@exact/recording\";\n");
+    repo.write("engine/src/new_sub.rs", "const BAD: &str = \"@exact/recording\";\n");
     repo.write(
-        "runner/src/process.rs",
+        "engine/api/src/host_seams/process.rs",
         "const LEGACY: &str = \"@exact/geolocation\";\nstruct AgentCalendar;\n",
     );
     let seeded = check(&options(&repo)).unwrap();
@@ -530,8 +533,8 @@ fn seeded_new_package_substitute_in_runtime_is_refused() {
     for expected in [
         "engine/src/door.rs",
         "apple/src/host.swift",
-        "runner/src/new_sub.rs",
-        "runner/src/process.rs",
+        "engine/src/new_sub.rs",
+        "engine/api/src/host_seams/process.rs",
     ] {
         assert!(
             seeded

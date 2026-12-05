@@ -2,7 +2,7 @@
 //! kind, run through both engines.
 //!
 //! Node kinds come from the kernel's node enum and style properties from the kernel's
-//! style table (`kernel/tables/schema.json`), each kept where the core admits its key;
+//! style table (`scene/tables/schema.json`), each kept where the core admits its key;
 //! the value forms come from the property's codec. Each case compares the applied scene,
 //! every frame, the scroll range moved by `End` and `Offset`, and the recorded turns of a
 //! computed edit and of a repeated equal store. A case is equal, unit, or refused by key. An
@@ -47,7 +47,7 @@ struct Property {
 }
 
 fn schema() -> Value {
-    serde_json::from_str(include_str!("../../../../kernel/tables/schema.json")).unwrap()
+    serde_json::from_str(include_str!("../../../../scene/tables/schema.json")).unwrap()
 }
 
 /// The source attribute of a kernel style field.

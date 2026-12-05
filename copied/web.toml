@@ -29,7 +29,7 @@ budget_ms = 1400
 measured_ms = 666
 # Processor readings_ms = [666, 344, 422, 360, 385]
 package = "exact-web"
-paths = ["kernel/src/bars.rs", "tools/browser/launch.mjs"]
+paths = ["engine/style/api/src/css/bars.rs", "tools/browser/launch.mjs"]
 warm_wall_seconds = 8.199
 warm_check = "cargo test -p exact-web --no-fail-fast"
 warm_exit_status = 0
@@ -109,11 +109,11 @@ builds = "Preparation compiles shared artifacts or selects generated inputs cons
 quiet = true
 prepare = "bun install --frozen-lockfile"
 package = "exact-web-js"
-paths = ["kernel/tests/it/fixtures/browser_paint_order.tsv", "contract/corpus/z-index.contract", "contract/cli/tests/fixtures/standard_modules", "modules/registry/declarations"]
+paths = ["layout/parity/tests/fixtures/kernel_it/fixtures/browser_paint_order.tsv", "contract/corpus/z-index.contract", "contract/cli/tests/fixtures/standard_modules", "modules/registry/declarations"]
 warm_wall_seconds = 7.469
 warm_check = "cargo test -p exact-web-js --no-fail-fast"
 warm_exit_status = 0
-reason = "kernel/tests/it/fixtures/browser_paint_order.tsv selects more than 30000 measured ms with the full emitter suite; the full emitter suite runs hourly while the module-seam suite and hostless web library and binaries remain blocking."
+reason = "layout/parity/tests/fixtures/kernel_it/fixtures/browser_paint_order.tsv selects more than 30000 measured ms with the full emitter suite; the full emitter suite runs hourly while the module-seam suite and hostless web library and binaries remain blocking."
 
 [[copy]]
 path = "host/web-js/testdata/theme/app.contract"
@@ -132,7 +132,7 @@ package = "exact-web-js"
 warm_wall_seconds = 7.469
 warm_check = "cargo test -p exact-web-js --no-fail-fast"
 warm_exit_status = 0
-reason = "kernel/tests/it/fixtures/browser_paint_order.tsv selects more than 30000 measured ms with the full emitter suite; the full emitter suite runs hourly while the module-seam suite and hostless web library and binaries remain blocking."
+reason = "layout/parity/tests/fixtures/kernel_it/fixtures/browser_paint_order.tsv selects more than 30000 measured ms with the full emitter suite; the full emitter suite runs hourly while the module-seam suite and hostless web library and binaries remain blocking."
 
 [[copy]]
 path = "host/web-js/testdata/theme/app.forma"
@@ -151,7 +151,7 @@ package = "exact-web-js"
 warm_wall_seconds = 7.469
 warm_check = "cargo test -p exact-web-js --no-fail-fast"
 warm_exit_status = 0
-reason = "kernel/tests/it/fixtures/browser_paint_order.tsv selects more than 30000 measured ms with the full emitter suite; the full emitter suite runs hourly while the module-seam suite and hostless web library and binaries remain blocking."
+reason = "layout/parity/tests/fixtures/kernel_it/fixtures/browser_paint_order.tsv selects more than 30000 measured ms with the full emitter suite; the full emitter suite runs hourly while the module-seam suite and hostless web library and binaries remain blocking."
 
 [[copy]]
 path = "host/web-js/testdata/Exciting-Black.ttf"
@@ -170,7 +170,7 @@ package = "exact-web-js"
 warm_wall_seconds = 7.469
 warm_check = "cargo test -p exact-web-js --no-fail-fast"
 warm_exit_status = 0
-reason = "kernel/tests/it/fixtures/browser_paint_order.tsv selects more than 30000 measured ms with the full emitter suite; the full emitter suite runs hourly while the module-seam suite and hostless web library and binaries remain blocking."
+reason = "layout/parity/tests/fixtures/kernel_it/fixtures/browser_paint_order.tsv selects more than 30000 measured ms with the full emitter suite; the full emitter suite runs hourly while the module-seam suite and hostless web library and binaries remain blocking."
 
 [[copy]]
 path = "host/web-js/testdata/LICENSE-ExcitingLilt.txt"
@@ -189,7 +189,7 @@ package = "exact-web-js"
 warm_wall_seconds = 7.469
 warm_check = "cargo test -p exact-web-js --no-fail-fast"
 warm_exit_status = 0
-reason = "kernel/tests/it/fixtures/browser_paint_order.tsv selects more than 30000 measured ms with the full emitter suite; the full emitter suite runs hourly while the module-seam suite and hostless web library and binaries remain blocking."
+reason = "layout/parity/tests/fixtures/kernel_it/fixtures/browser_paint_order.tsv selects more than 30000 measured ms with the full emitter suite; the full emitter suite runs hourly while the module-seam suite and hostless web library and binaries remain blocking."
 
 [[copy]]
 path = "tools/browser"

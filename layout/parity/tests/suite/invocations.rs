@@ -27,7 +27,7 @@ const OWED_FILE: &str = "browser_containing_block.tsv";
 /// The 130 px clamped image (LLP 1177.005 §3.1).
 const CLAMPED_IMAGE: &str = "browser_flex.rs/939/R: an image at max-height";
 /// The kernel's source that holds its refusal list.
-const KERNEL_LIST: &str = include_str!("../../../../kernel/tests/it/browser_position.rs");
+const KERNEL_LIST: &str = include_str!("../fixtures/kernel_it/browser_position.rs");
 
 /// A ported case whose source asserts the whole rectangle of each node it
 /// names at the comparator's tolerance. The kernel's max-content test

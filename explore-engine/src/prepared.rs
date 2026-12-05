@@ -88,27 +88,27 @@ impl Prepared {
 
     pub fn source(app: Fixture) -> &'static str {
         match app {
-            Fixture::Counter => include_str!("../../explore-runner/apps/counter.contract"),
+            Fixture::Counter => include_str!("../apps/counter.contract"),
             Fixture::RetiredReply => {
-                include_str!("../../explore-runner/apps/retired-reply.contract")
+                include_str!("../apps/retired-reply.contract")
             }
             Fixture::MutationRefetch => {
-                include_str!("../../explore-runner/apps/mutation-refetch.contract")
+                include_str!("../apps/mutation-refetch.contract")
             }
-            Fixture::Overlap => include_str!("../../explore-runner/apps/overlap.contract"),
+            Fixture::Overlap => include_str!("../apps/overlap.contract"),
             Fixture::Subscription => {
-                include_str!("../../explore-runner/apps/subscription.contract")
+                include_str!("../apps/subscription.contract")
             }
-            Fixture::Timer => include_str!("../../explore-runner/apps/timer.contract"),
-            Fixture::Durable => include_str!("../../explore-runner/apps/durable.contract"),
+            Fixture::Timer => include_str!("../apps/timer.contract"),
+            Fixture::Durable => include_str!("../apps/durable.contract"),
             Fixture::RefusedCommit => {
-                include_str!("../../explore-runner/apps/refused-commit.contract")
+                include_str!("../apps/refused-commit.contract")
             }
             Fixture::Unrecoverable => {
-                include_str!("../../explore-runner/apps/unrecoverable.contract")
+                include_str!("../apps/unrecoverable.contract")
             }
             Fixture::DurableOrdered => {
-                include_str!("../../explore-runner/apps/durable-ordered.contract")
+                include_str!("../apps/durable-ordered.contract")
             }
         }
     }
@@ -188,19 +188,19 @@ impl DoorSubject for OwnedSubject {
 pub const STREAM_REGRESSIONS: [(&str, &str, &str); 2] = [
     (
         "stream-skips-sequence",
-        include_str!("../../explore-runner/tests/streams/stream-skips-sequence.schedule"),
-        include_str!("../../explore-runner/tests/streams/stream-skips-sequence.control"),
+        include_str!("../tests/streams/stream-skips-sequence.schedule"),
+        include_str!("../tests/streams/stream-skips-sequence.control"),
     ),
     (
         "stream-repeats-sequence",
-        include_str!("../../explore-runner/tests/streams/stream-repeats-sequence.schedule"),
-        include_str!("../../explore-runner/tests/streams/stream-repeats-sequence.control"),
+        include_str!("../tests/streams/stream-repeats-sequence.schedule"),
+        include_str!("../tests/streams/stream-repeats-sequence.control"),
     ),
 ];
 
 /// Catalogue schedules retained for regression checking.
 pub fn catalogue_replays() -> Result<Vec<(String, HostPolicy, Schedule, Schedule)>, String> {
-    let table: toml::Value = include_str!("../../explore-runner/known.toml")
+    let table: toml::Value = include_str!("../known.toml")
         .parse()
         .map_err(|e| format!("Repair known.toml: {e}"))?;
     let rows = table

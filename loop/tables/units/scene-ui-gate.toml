@@ -12,5 +12,5 @@ packages = [
     "exact-scene-schema",
     "exact-vector",
 ]
-paths = ["kernel/tables/schema.json"]
+paths = ["scene/tables/schema.json"]
 reason = "Scene, focus, images, schema, painted, vector, canvas-painter, motion, forma, num."

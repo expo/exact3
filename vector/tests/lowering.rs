@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use exact_vector::lower::lower_plan;
-#[path = "../../trials/vectors/src/seed.rs"]
+#[path = "support/seed.rs"]
 mod seed;
 use exact_vector::record::{encode, Dynamic, Geometry, Paint, Seg};
 use seed::Seed;

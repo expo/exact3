@@ -3,7 +3,7 @@ const WORDS: &str = "Ag 12 Ag 12 Ag 12 Ag 12";
 const SPACES: &str = "  Ag\t12\nAg\t12  ";
 fn whites() -> Vec<String> {
     let table: Value =
-        serde_json::from_str(include_str!("../../../../kernel/tables/schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../scene/tables/schema.json")).unwrap();
     let values: Vec<_> = table["enums"]["WhiteSpace"]["values"]
         .as_array()
         .unwrap()

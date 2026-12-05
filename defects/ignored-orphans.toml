@@ -26,7 +26,7 @@ rust = [
     "game/physics/core/tests/shared/index_queries.rs#refused_index_refresh_leaves_the_step_retry_unchanged",
     "game/physics/core/tests/shared/query_twins.rs#generated_sequences_ask_without_writing",
     "game/physics/core/tests/shared/query_twins.rs#twins_take_a_shape",
-    "runner/tests/txn_refusal/cost.rs#instruction_baselines",
+    # Retired with runner/tests/txn_refusal in LLP 1210.000 Phase 3.
     "session/host/tests/conformance/tests/notes.rs#the_interim_answers_scroll_and_clock_records",
     "web/tests/paint_edits/corpus.rs#publishing_corpus",
     "web/tests/sources-carriers/mod.rs#requests_mechanism_costs",

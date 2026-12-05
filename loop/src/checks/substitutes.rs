@@ -3,21 +3,16 @@ use super::CheckReport;
 use regex::Regex;
 use std::sync::OnceLock;
 
-const RUNTIME_ROOTS: &[&str] =
-    &["engine/", "runner/", "apple/", "painted/", "session/", "web/", "host/"];
+const RUNTIME_ROOTS: &[&str] = &["engine/", "apple/", "painted/", "session/", "web/", "host/"];
 
 /// Copied legacy exact2 files that still mention package specifiers; shrinks to empty
 /// as exact3 retires legacy module dispatch in Wave 1A (LLP 1172.008 §6, §9).
 const LEGACY_SPECIFIER_FILES: &[&str] = &[
     "host/web-js/build.mjs",
     "host/web-js/members.js",
-    "runner/src/device.rs",
-    "runner/src/grants.rs",
-    "runner/src/process.rs",
-    "runner/src/runner/modules.rs",
-    "runner/src/runner/modules/members.rs",
-    "runner/src/runner/modules/processes.json",
-    "runner/src/runner/modules/processes.rs",
+    "engine/api/src/host_seams/device.rs",
+    "engine/api/src/host_seams/grants.rs",
+    "engine/api/src/host_seams/process.rs",
 ];
 
 struct Rules {

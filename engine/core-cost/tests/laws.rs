@@ -21,7 +21,7 @@ use exact_core_cost::drive::{
 };
 use exact_core_cost::judge::*;
 use exact_core_cost::*;
-use exact_engine_cost::{law, Sample};
+use exact_core_cost::harness::{law, Sample};
 
 fn none<E>(_: &E) {}
 
@@ -113,7 +113,7 @@ fn the_core_meets_the_cost_laws() {
     // list, or the mutation's and the list's.
     let notes = decode(product::notes::BYTES);
     failures.extend(judge_notes(|turn, n| {
-        let run = || exact_engine_cost::run_with(product::notes::core(&notes), n, turn, true);
+        let run = || exact_core_cost::harness::run_with(product::notes::core(&notes), n, turn, true);
         let list = |changed| exact_core_cost::notes::list(n, changed).len();
         let bytes = match turn {
             1 | 3 => list(false),

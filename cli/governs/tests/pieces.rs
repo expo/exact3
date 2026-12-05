@@ -44,15 +44,19 @@ mod pieces {
     #[test]
     fn consolidated_rows_keep_live_interims() {
         let tree = repository();
-        let observed = ["session/host/interim", "store/collection-host/tests"].map(|interim| {
+        let observed = [
+            "store/collection-host/tests",
+            "store/collection/tests/model",
+        ]
+        .map(|interim| {
             let row = tree.owner(interim).unwrap();
             (row.path.as_str(), row.interim.as_deref())
         });
         assert_eq!(
             observed,
             [
-                ("session", Some("session/host/interim")),
                 ("store", Some("store/collection-host/tests")),
+                ("store/collection", Some("store/collection/tests/model")),
             ]
         );
         refuses_none(tree.checks());

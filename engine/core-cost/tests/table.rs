@@ -352,7 +352,7 @@ fn table_work_obeys_its_laws() {
     let sizes = sizes();
     let mut failures = vec![];
     let src = include_str!("../../cost/src/rows.contract");
-    let rows = exact_engine_cost::rows_plan();
+    let rows = exact_core_cost::harness::rows_plan();
     let keyed = contract::compile(&keyed_source(src)).unwrap().encode();
     let parent = contract::compile(&parent_source(src)).unwrap().encode();
     let mut ops: Vec<(String, &[u8], usize)> = vec![];

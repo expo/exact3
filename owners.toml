@@ -40,20 +40,8 @@ path = "motion"
 owner = "kernel"
 
 [[owner]]
-path = "textflow"
-owner = "kernel"
-
-[[owner]]
-path = "vendor/taffy"
-owner = "kernel"
-
-[[owner]]
 path = "vendor/ibex3"
 owner = "runner"
-
-[[owner]]
-path = "kernel"
-owner = "kernel"
 
 [[owner]]
 path = "plan"
@@ -82,10 +70,6 @@ owner = "web"
 [[owner]]
 path = "canvas-painter/checks"
 owner = "web"
-
-[[owner]]
-path = "runner"
-owner = "runner"
 
 [[owner]]
 path = "contract"
@@ -271,10 +255,6 @@ owner = "web"
 [[owner]]
 path = "web"
 owner = "web"
-
-[[owner]]
-path = "explore-runner"
-owner = "model"
 
 [[owner]]
 path = "explore-engine"

@@ -574,7 +574,7 @@ mod tests {
     #[test]
     fn a_path_is_an_app_file() {
         let vectors: Vec<(String, bool)> = serde_json::from_str(include_str!(
-            "../../../../runner/tests/fixtures/canvas-capture-paths.json"
+            "../../tests/fixtures/canvas-capture-paths.json"
         ))
         .unwrap();
         for (path, valid) in vectors {

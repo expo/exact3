@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Review, 2026-11-28
 **Systems:** `contract/`, `plan/`, `kernel/`, `model/`, `engine/`, `runner/`, `scene/`, `web/`, `session/verify/`, `explore/`, `explore-engine/`, `modules/schema/`, `store/faults/`, `data/actor-api/`, `semantics/`, `toolchain/`
-**Governs:** `contract/syntax/`, `contract/types/`, `contract/analyze/`, `contract/certify/`, `contract/certify-validator/`, `contract/lower/`, `contract/validate/`, `plan/`, `kernel/`, `runner/`, `engine/interim/`, `engine/host/`, `scene/`, `web/`, `session/verify/`, `modules/schema/`, `data/actor-api/`, `semantics/`
+**Governs:** `contract/syntax/`, `contract/types/`, `contract/analyze/`, `contract/certify/`, `contract/certify-validator/`, `contract/lower/`, `contract/validate/`, `plan/`, `engine/core/`, `engine/core-engine/`, `engine/api/`, `engine/host/`, `scene/`, `web/`, `session/verify/`, `modules/schema/`, `data/actor-api/`, `semantics/`
 **Related:** LLP 1196.000 (empirical census and formal foundations), LLP 1151, LLP 1172 (P1, P2, P3, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19), LLP 1172.005, LLP 1172.006, LLP 1172.007, LLP 1172.008, LLP 1172.008.000, LLP 1172.009, LLP 1172.011, LLP 1172.013, LLP 1172.014, LLP 1172.015, LLP 1172.021, LLP 1172.024, LLP 1172.024.000, LLP 1172.025, LLP 1172.026, LLP 1177, LLP 1177.002, LLP 1177.004, LLP 1177.009, LLP 1177.010, LLP 1177.011, LLP 1177.012, LLP 1177.017, LLP 1183, LLP 1183.008.002, LLP 1183.008.012, LLP 1185, LLP 1185.005, LLP 1191, LLP 1192, LLP 1193, LLP 1194, LLP 1203, LLP 1203.000, LLP 1207
 
 ## Properties

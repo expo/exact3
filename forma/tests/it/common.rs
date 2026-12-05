@@ -5,7 +5,7 @@ use exact_forma::{Role, Vocab};
 /// The colour roles, read from the kernel's schema as the compiler will.
 pub fn vocab() -> Vocab {
     let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../../kernel/tables/schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../scene/tables/schema.json")).unwrap();
     let mut roles = Vec::new();
     let mut system = true;
     for row in schema["colors"].as_array().unwrap() {

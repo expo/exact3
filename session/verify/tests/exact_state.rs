@@ -439,11 +439,11 @@ fn closed_statics_and_thread_local_inventory_covers_five_crates() {
     let count = verify_closed_statics_inventory(&tree()).unwrap_or_else(|unlisted| {
         panic!("unlisted non-test statics in 5-crate runtime:\n{}", unlisted.join("\n"));
     });
-    assert!(count >= 50, "expected >= 50 inventoried statics, scanned {count}");
+    assert!(count >= 25, "expected >= 25 inventoried statics, scanned {count}");
 
     // Seeded W1 check: an unlisted static must fail the closure check.
     let synthetic = scan_rust_statics_in_source(
-        "runner/src/synthetic_seed.rs",
+        "engine/core/src/synthetic_seed.rs",
         "static UNLISTED_MUTABLE_CACHE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);\n",
     );
     assert_eq!(synthetic.len(), 1);

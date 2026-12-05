@@ -30,7 +30,7 @@ fn wrap(source: &str) -> String {
 fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
-        .join("../../runner/src");
+        .join("../api/src/host_seams");
 
     for (rel, dst) in [
         ("lists.rs", "runner_lists.rs"),

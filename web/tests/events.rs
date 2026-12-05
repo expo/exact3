@@ -298,7 +298,7 @@ fn events_unchanged_pages_keep_all_main_artifacts() {
 fn root_all_published_artifacts_keep_main_bytes() {
     let baseline: PageHashes = serde_json::from_value(recorded::json("events-baseline")).unwrap();
     let reading: serde_json::Value =
-        serde_json::from_str(include_str!("../../trials/app-census/data/web-now.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/web-now.json")).unwrap();
     let mut apps = baseline
         .into_keys()
         .collect::<std::collections::BTreeSet<_>>();

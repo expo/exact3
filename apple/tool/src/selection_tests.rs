@@ -671,7 +671,7 @@ fn hello_session_archives_omit_unselected_reply_and_seek() {
         .unwrap()
         .encode();
     let reply_plan = contract::compile(include_str!(
-        "../../../engine/interim/tests/fixtures/one_reply.contract"
+        "../tests/fixtures/one_reply.contract"
     ))
     .unwrap()
     .encode();

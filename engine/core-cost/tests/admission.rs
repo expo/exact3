@@ -26,7 +26,7 @@ fn window_plan() -> Vec<u8> {
 fn the_measured_plans_are_admitted_as_the_readings_say() {
     for (name, bytes) in [
         ("hello", hello_plan()),
-        ("rows", exact_engine_cost::rows_plan()),
+        ("rows", exact_core_cost::harness::rows_plan()),
         (
             "rows in a scroll container",
             product::scroll::BYTES.to_vec(),
@@ -43,7 +43,7 @@ fn the_measured_plans_are_admitted_as_the_readings_say() {
 /// The plans the products link are byte for byte the plans the readings compile.
 #[test]
 fn the_products_plans_are_the_measured_plans() {
-    assert_eq!(product::rows::BYTES, exact_engine_cost::rows_plan());
+    assert_eq!(product::rows::BYTES, exact_core_cost::harness::rows_plan());
     assert_eq!(product::notes::BYTES, notes_plan());
     let rows = include_str!("../../cost/src/rows.contract");
     let scroll = contract::compile(&scroll_source(rows)).unwrap().encode();

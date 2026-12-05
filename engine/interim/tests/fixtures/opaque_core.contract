@@ -1,6 +1,0 @@
-component App
-  state draft = ""
-  action edit(value: string)
-    draft = value
-  view
-    input value=draft input=edit testId="field" aria-label="Draft"

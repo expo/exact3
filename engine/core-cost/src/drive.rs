@@ -1,7 +1,7 @@
 //! One measured operation on either engine: the setup outside the brackets, the input,
 //! its reply and each publication attempt inside them, as `engine/cost` brackets them.
+use crate::harness::{measured, Sample};
 use exact_engine_api::*;
-use exact_engine_cost::{measured, Sample};
 use exact_scene::Snapshot;
 use serde_json::json;
 
@@ -11,7 +11,7 @@ pub fn phase<T>(s: &mut Sample, label: &str, f: impl FnOnce() -> T) -> T {
     let (v, c) = if COUNTER {
         measured(f)
     } else {
-        (f(), exact_engine_cost::Cost::default())
+        (f(), crate::harness::Cost::default())
     };
     s.phases.push((label.into(), c));
     v
@@ -19,7 +19,7 @@ pub fn phase<T>(s: &mut Sample, label: &str, f: impl FnOnce() -> T) -> T {
 /// Whether this host counts retired instructions.
 const COUNTER: bool = cfg!(target_os = "macos");
 /// A bracket's instructions, on a host that counted them.
-pub fn instructions(c: &exact_engine_cost::Cost) -> u64 {
+pub fn instructions(c: &crate::harness::Cost) -> u64 {
     assert!(
         COUNTER,
         "instruction measurements need macOS ri_instructions; run on a counter-capable host"
@@ -90,7 +90,7 @@ impl<E> Clone for Options<E> {
 pub const APPLICATION: &str = "apply";
 /// The bracket a take before an acknowledgement is read in, which the driver adds to the
 /// turn and [`total`] leaves out.
-pub const BLOCKED: &str = exact_engine_cost::BLOCKED;
+pub const BLOCKED: &str = crate::harness::BLOCKED;
 
 /// Every publication attempt until an empty take, each take, application and
 /// acknowledgement in its own bracket and the nodes each attempt changes beside them; the
@@ -229,7 +229,7 @@ pub fn body(n: usize, op: Op) -> Vec<u8> {
 
 /// `engine/cost/fixtures/rows.contract`: rows addressed by position, with a queue.
 pub fn rows_fixture() -> Vec<u8> {
-    let src = include_str!("../../cost/fixtures/rows.contract");
+    let src = include_str!("harness/rows_fixture.contract");
     contract::compile(src).unwrap().encode()
 }
 

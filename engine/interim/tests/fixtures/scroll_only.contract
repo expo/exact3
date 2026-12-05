@@ -1,4 +1,0 @@
-component App
-  view
-    scroll height=80 width=180 testId="scroller"
-      view height=400

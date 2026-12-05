@@ -222,7 +222,7 @@ fn server_client_and_adopted_paint_agree_on_the_chrome_corpus() {
     exact_web::link(exact_web_capabilities::ALL);
     let dir = std::env::temp_dir().join(format!("exact-js-paint-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let cases = include_str!("../../../kernel/tests/it/fixtures/browser_paint_order.tsv");
+    let cases = include_str!("../../../layout/parity/tests/fixtures/kernel_it/fixtures/browser_paint_order.tsv");
     let mut labels = Vec::new();
     for (i, line) in cases.lines().enumerate() {
         let fields: Vec<_> = line.split('\t').collect();

@@ -1,7 +1,7 @@
 //! The incremental core as a second subject of the E18 measurements (LLP 1172.005 E18,
 //! LLP 1190 C9): the same plans, inputs, measurer and counter `engine/cost` uses on the
 //! current engine, through `engine/api`.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 pub mod classes;
 pub mod drive;
 pub mod judge;
@@ -19,7 +19,8 @@ use exact_engine_api::*;
 use exact_plan::Plan;
 use std::rc::Rc;
 
-pub use exact_engine_cost::Font;
+pub mod harness;
+pub use crate::harness::Font;
 
 /// A compiled plan, shared: each subject built on it holds a count and no copy, so a
 /// reading of a core engine's construction holds none of the plan's own cost.

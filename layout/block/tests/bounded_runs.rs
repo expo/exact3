@@ -47,9 +47,9 @@
 //! only there.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[allow(dead_code)]
-#[path = "../../../engine/cost/src/counter.rs"]
+#[path = "../../../engine/core-cost/src/harness/counter.rs"]
 mod counter;
-#[path = "../../../engine/cost/src/resident.rs"]
+#[path = "../../../engine/core-cost/src/harness/resident.rs"]
 mod resident;
 
 use exact_layout::*;

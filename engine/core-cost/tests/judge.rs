@@ -369,7 +369,7 @@ fn the_drivers_record_each_attempt() {
     let rows = decode(product::rows::BYTES);
     let press =
         |o: &Options<_>| rows_op_with(product::rows::core(&rows), 10, Op::Press(0), |_| (), o);
-    let labels = |s: &exact_engine_cost::Sample| -> Vec<String> {
+    let labels = |s: &exact_core_cost::harness::Sample| -> Vec<String> {
         s.phases.iter().map(|p| p.0.clone()).collect()
     };
     let s = press(&blocked);

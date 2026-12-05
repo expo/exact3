@@ -438,7 +438,7 @@ fn fixture_start() -> String {
 
 fn dimension_rows() -> Vec<StyleId> {
     let schema: Value =
-        serde_json::from_str(include_str!("../../kernel/tables/schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../scene/tables/schema.json")).unwrap();
     schema["styles"]
         .as_array()
         .unwrap()

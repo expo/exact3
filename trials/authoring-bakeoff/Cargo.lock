@@ -9,12 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "03918c3dbd7701a85c6b9887732e2921175f26c350b4563841d0958c21d57e6d"
 
 [[package]]
-name = "arrayvec"
-version = "0.7.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
-
-[[package]]
 name = "authoring-bakeoff"
 version = "0.1.0"
 dependencies = [
@@ -58,10 +52,15 @@ dependencies = [
  "contract-lower",
  "contract-syntax",
  "contract-types",
+ "exact-engine-api",
  "exact-forma",
- "exact-kernel",
+ "exact-layout",
+ "exact-layout-block",
+ "exact-layout-flex",
+ "exact-layout-grid",
  "exact-plan",
- "exact-runner",
+ "exact-scene-schema",
+ "exact-style-api",
  "libc",
  "serde_json",
  "sha2",
@@ -84,11 +83,12 @@ dependencies = [
  "contract-types",
  "exact-color",
  "exact-forma",
- "exact-kernel",
  "exact-motion",
  "exact-num",
  "exact-plan",
  "exact-route",
+ "exact-scene-schema",
+ "exact-style-api",
  "exact-svg-file",
  "icu_locale",
  "serde_json",
@@ -228,12 +228,13 @@ dependencies = [
  "exact-core-plan",
  "exact-engine-api",
  "exact-engine-host",
- "exact-kernel",
  "exact-location",
  "exact-num",
  "exact-plan",
  "exact-route",
  "exact-scene",
+ "exact-scene-schema",
+ "exact-style-api",
  "exact-text",
  "serde_json",
 ]
@@ -291,9 +292,9 @@ dependencies = [
  "exact-core-fetch",
  "exact-core-layout",
  "exact-core-plan",
- "exact-kernel",
  "exact-plan",
- "exact-runner",
+ "exact-scene",
+ "exact-scene-schema",
  "exact-style-api",
 ]
 
@@ -334,10 +335,22 @@ dependencies = [
 name = "exact-engine-api"
 version = "0.1.0"
 dependencies = [
+ "exact-canvas",
+ "exact-grants",
+ "exact-js-value",
  "exact-location",
  "exact-model",
+ "exact-motion",
+ "exact-num",
+ "exact-plan",
+ "exact-route",
  "exact-scene",
+ "exact-scene-schema",
+ "exact-stdlib",
+ "exact-style-api",
  "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -345,11 +358,9 @@ name = "exact-engine-host"
 version = "0.1.0"
 dependencies = [
  "exact-engine-api",
- "exact-kernel",
  "exact-location",
  "exact-plan",
  "exact-scene",
- "exact-style-api",
 ]
 
 [[package]]
@@ -379,28 +390,6 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "serde_json",
-]
-
-[[package]]
-name = "exact-kernel"
-version = "0.1.0"
-dependencies = [
- "cssparser",
- "exact-color",
- "exact-motion",
- "exact-num",
- "exact-scene-schema",
- "exact-stdlib",
- "exact-style-api",
- "exact-svg-filter",
- "exact-textflow",
- "exact-vector",
- "icu_properties",
- "serde",
- "serde_json",
- "sha2",
- "smol_str",
- "taffy",
 ]
 
 [[package]]
@@ -510,29 +499,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-runner"
-version = "0.1.0"
-dependencies = [
- "exact-canvas",
- "exact-engine-api",
- "exact-grants",
- "exact-js-value",
- "exact-kernel",
- "exact-model",
- "exact-motion",
- "exact-num",
- "exact-plan",
- "exact-route",
- "exact-stdlib",
- "serde_json",
- "sha2",
-]
-
-[[package]]
 name = "exact-scene"
 version = "0.1.0"
 dependencies = [
- "exact-kernel",
  "exact-scene-schema",
  "exact-style-api",
  "serde",
@@ -543,9 +512,11 @@ dependencies = [
 name = "exact-scene-schema"
 version = "0.1.0"
 dependencies = [
+ "exact-num",
  "serde",
  "serde_json",
  "sha2",
+ "smol_str",
 ]
 
 [[package]]
@@ -559,8 +530,14 @@ dependencies = [
 name = "exact-style-api"
 version = "0.1.0"
 dependencies = [
+ "cssparser",
  "exact-color",
+ "exact-motion",
  "exact-num",
+ "exact-scene-schema",
+ "exact-stdlib",
+ "exact-svg-filter",
+ "icu_properties",
  "serde",
  "serde_json",
 ]
@@ -570,9 +547,11 @@ name = "exact-svg-file"
 version = "0.1.0"
 dependencies = [
  "cssparser",
- "exact-kernel",
  "exact-motion",
  "exact-num",
+ "exact-scene-schema",
+ "exact-style-api",
+ "exact-vector",
 ]
 
 [[package]]
@@ -593,14 +572,6 @@ name = "exact-text-tables"
 version = "0.1.0"
 
 [[package]]
-name = "exact-textflow"
-version = "0.1.0"
-dependencies = [
- "exact-num",
- "unicode-linebreak",
-]
-
-[[package]]
 name = "exact-vector"
 version = "0.1.0"
 dependencies = [
@@ -609,6 +580,7 @@ dependencies = [
  "exact-plan",
  "exact-scene-schema",
  "exact-style-api",
+ "exact-svg-filter",
  "serde",
 ]
 
@@ -802,17 +774,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
-name = "layout-protocol-grid-engine"
-version = "0.14.0"
-dependencies = [
- "arrayvec",
- "cssparser",
- "serde",
- "slotmap",
- "smallvec",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -935,15 +896,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "slotmap"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038"
-dependencies = [
- "version_check",
-]
-
-[[package]]
 name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -984,18 +936,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn",
-]
-
-[[package]]
-name = "taffy"
-version = "0.14.0"
-dependencies = [
- "arrayvec",
- "cssparser",
- "layout-protocol-grid-engine",
- "serde",
- "slotmap",
- "smallvec",
 ]
 
 [[package]]
@@ -1067,12 +1007,6 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
-
-[[package]]
-name = "unicode-linebreak"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
 
 [[package]]
 name = "url"

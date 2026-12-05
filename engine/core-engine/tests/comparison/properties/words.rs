@@ -26,7 +26,7 @@ pub(crate) fn authored() -> BTreeMap<u16, Vec<String>> {
     let scene: serde_json::Value =
         serde_json::from_str(include_str!("../../../../../scene/tables/scene.json")).unwrap();
     let kernel: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../../kernel/tables/schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../../scene/tables/schema.json")).unwrap();
     for role in scene["roles"].as_array().unwrap() {
         add("accessibilityRole", role["name"].as_str().unwrap());
         for alias in role["aliases"].as_array().into_iter().flatten() {

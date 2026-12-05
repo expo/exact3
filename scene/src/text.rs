@@ -8,7 +8,23 @@ pub use exact_style_api::css::{
     TextOverflow, TextStyle, TextStyle as ResolvedStyle, TextWrapStyle, VerticalAlign, WhiteSpace,
 };
 pub use exact_style_api::schema::{OverEdge, UnderEdge};
-pub use exact_textflow::FlowShape;
+
+/// An exclusion in paragraph coordinates; zero-area or invalid geometry is empty.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FlowShape {
+    /// A circle.
+    Circle { cx: f32, cy: f32, r: f32 },
+    /// An axis-aligned ellipse.
+    Ellipse { cx: f32, cy: f32, rx: f32, ry: f32 },
+    /// An axis-aligned rectangle with one circular corner radius.
+    RoundRect { x: f32, y: f32, width: f32, height: f32, radius: f32 },
+    /// Closed polygon filled by the CSS nonzero rule.
+    Polygon(std::sync::Arc<[(f32, f32)]>),
+    /// Closed polygon filled by the CSS evenodd rule.
+    EvenOddPolygon(std::sync::Arc<[(f32, f32)]>),
+    /// A precomputed silhouette; row i covers `[y+i*h, y+(i+1)*h)`.
+    Spans { x: f32, y: f32, row_height: f32, rows: std::sync::Arc<[(f32, f32)]> },
+}
 
 /// An image in a paragraph's text (LLP 1011.002): inline replaced box descriptors.
 pub mod inline_box {

@@ -17,7 +17,7 @@ use exact_core_cost::drive::{
     agree, by_kind, cheapest, consecutive, rows_op_with, total, Consecutive, Op, Options,
 };
 use exact_core_cost::*;
-use exact_engine_cost::Sample;
+use exact_core_cost::harness::Sample;
 use serde_json::{json, Value};
 
 const WARMUPS: usize = 2;
@@ -100,7 +100,7 @@ const COMPARED: [(&str, &str); 1] = [("core-dynamic", "core")];
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn rows_on_both_engines() {
     release();
-    let rows = exact_engine_cost::rows_plan();
+    let rows = exact_core_cost::harness::rows_plan();
     assert_eq!(
         rows,
         product::rows::BYTES,
@@ -207,7 +207,7 @@ fn decided(name: &str, n: usize, ratio: f64, classes: &[String]) -> Vec<String> 
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn cost_rows_turns_on_both_engines() {
     release();
-    let plan = exact_engine_cost::rows_plan();
+    let plan = exact_core_cost::harness::rows_plan();
     let decoded = decode(&plan);
     let names = ["core-dynamic", "core"];
     for n in SIZES {
@@ -215,8 +215,8 @@ fn cost_rows_turns_on_both_engines() {
             let (v, classes) = subjects(
                 &names,
                 |name| match name {
-                    "core" => exact_engine_cost::rows_run(product::rows::core(&decoded), n, turn),
-                    _ => exact_engine_cost::rows_run(core(&decoded).unwrap(), n, turn),
+                    "core" => exact_core_cost::harness::rows_run(product::rows::core(&decoded), n, turn),
+                    _ => exact_core_cost::harness::rows_run(core(&decoded).unwrap(), n, turn),
                 },
                 &COMPARED,
             );
@@ -349,7 +349,7 @@ fn judge(
     let judged = growths(bar.law, |n| reads[&n][1]);
     let grows = judged
         .iter()
-        .all(|&(_, _, g, b)| exact_engine_cost::law(g, b, None).is_ok());
+        .all(|&(_, _, g, b)| exact_core_cost::harness::law(g, b, None).is_ok());
     let residuals: Vec<f64> = SIZES.iter().map(|n| reads[n][1].residual()).collect();
     println!(
         "{tag} {}",
@@ -490,8 +490,8 @@ fn notes_on_both_engines() {
             let (mut v, classes) = subjects(
                 &names,
                 |name| match name {
-                    "core" => exact_engine_cost::run(product::notes::core(&decoded), n, *turn),
-                    _ => exact_engine_cost::run(core(&decoded).unwrap(), n, *turn),
+                    "core" => exact_core_cost::harness::run(product::notes::core(&decoded), n, *turn),
+                    _ => exact_core_cost::harness::run(core(&decoded).unwrap(), n, *turn),
                 },
                 &COMPARED[..],
             );
@@ -722,7 +722,7 @@ fn every_interval_and_every_larger_size_is_judged() {
     let holds = |law: Law, totals: [f64; 3]| {
         growths(law, at(totals))
             .iter()
-            .all(|&(_, _, g, b)| exact_engine_cost::law(g, b, None).is_ok())
+            .all(|&(_, _, g, b)| exact_core_cost::harness::law(g, b, None).is_ok())
     };
     assert!(!holds(Law::Bulk, [1., 20., 260.]));
     assert!(holds(Law::Bulk, [1., 20., 240.]));

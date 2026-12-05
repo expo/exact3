@@ -5,7 +5,7 @@
 # @ref LLP 1004 D2 (five crates on one table authority) / LLP 0485 (research).
 #
 # Depends on nothing and declares no kernel vocabulary: plan rows carry kernel
-# ordinals as numbers; exact-kernel gives them meaning elsewhere.
+# ordinals as numbers; exact-scene-schema gives them meaning elsewhere.
 [package]
 name = "exact-plan"
 version.workspace = true

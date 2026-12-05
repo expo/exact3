@@ -22,6 +22,3 @@ exact-module-schema = { path = "../../modules/schema" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-
-[patch.crates-io]
-taffy = { path = "../../vendor/taffy" }

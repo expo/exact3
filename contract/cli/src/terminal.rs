@@ -31,7 +31,7 @@ fn column() -> &'static HashMap<String, Admission> {
     static COLUMN: OnceLock<HashMap<String, Admission>> = OnceLock::new();
     COLUMN.get_or_init(|| {
         let schema: serde_json::Value =
-            serde_json::from_str(include_str!("../../../kernel/tables/schema.json"))
+            serde_json::from_str(include_str!("../../../scene/tables/schema.json"))
                 .expect("the schema is JSON");
         schema["styles"]
             .as_array()

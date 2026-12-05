@@ -17,7 +17,7 @@ fn press_uses_snapshot_arguments_and_refuses_a_bad_third_write_atomically() {
     // Isolate the control rows from the compiler's implied platform styles.
     let mut plan = contract::compile(source).unwrap();
     let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../../kernel/tables/schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../scene/tables/schema.json")).unwrap();
     let role = schema["props"]
         .as_array()
         .unwrap()

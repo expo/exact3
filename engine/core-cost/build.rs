@@ -10,7 +10,7 @@ mod sources;
 fn main() {
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
     let hello = "../../apps/hello/app.contract";
-    let rows = "../cost/src/rows.contract";
+    let rows = "src/harness/rows.contract";
     let notes = "../../apps/notes/app.contract";
     for path in [hello, rows, notes, "src/sources.rs"] {
         println!("cargo:rerun-if-changed={path}");

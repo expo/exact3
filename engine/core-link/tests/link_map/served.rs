@@ -5,7 +5,7 @@
 //! entries from the plan; a product with a mapped field links the decoder.
 use super::*;
 
-const ORIGIN: &str = "engine/interim/origin/tests/fixtures";
+const ORIGIN: &str = "engine/core-origin/tests/fixtures";
 
 // Stripped Linux x86_64 release builds of the same examples.
 const SIZE_CONTROLS: &[(&str, u64, u64)] = &[

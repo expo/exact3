@@ -14,8 +14,8 @@ use exact_core_cost::*;
 use exact_scene::{Side, Snapshot, Tables};
 use std::collections::BTreeSet;
 
-fn reading(op: Op) -> exact_engine_cost::Sample {
-    let plan = decode(&exact_engine_cost::rows_plan());
+fn reading(op: Op) -> exact_core_cost::harness::Sample {
+    let plan = decode(&exact_core_cost::harness::rows_plan());
     rows_op(core(&plan).unwrap(), 10, op, |_| ())
 }
 

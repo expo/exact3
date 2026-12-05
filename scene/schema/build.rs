@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
-const SCHEMA_PATH: &str = "../../kernel/tables/schema.json";
+const SCHEMA_PATH: &str = "../tables/schema.json";
 
 #[derive(Deserialize)]
 struct Schema {
@@ -415,28 +415,23 @@ fn strip_prose(value: serde_json::Value) -> serde_json::Value {
 }
 
 fn schema_digest(manifest: &std::path::Path, raw: &str) -> u64 {
-    const CODEC_PATHS: [&str; 12] = [
-        "../vendor/taffy/src/style/grid.rs",
-        "../vendor/taffy/src/style/grid/tracks.rs",
-        "build.rs",
+    const CODEC_PATHS: [&str; 7] = [
         "build/codec.rs",
-        "src/style/calc/wire.rs",
-        "src/style/calc/parse.rs",
-        "src/style/relative.rs",
-        "src/style/relative/wire.rs",
-        "src/style/grid.rs",
-        "src/style/grid/parse.rs",
-        "src/wire/codec.rs",
-        "src/wire/ops.rs",
+        "src/css/calc/wire.rs",
+        "src/css/calc/parse.rs",
+        "src/css/relative.rs",
+        "src/css/grid.rs",
+        "src/css/wire_codec.rs",
+        "src/css/style_props.rs",
     ];
     let value: serde_json::Value = serde_json::from_str(raw).expect("valid schema.json");
     let canonical = serde_json::to_string(&strip_prose(value)).expect("canonical schema");
     let mut hasher = Sha256::new();
-    hasher.update(b"exact-kernel-schema-v1\0");
+    hasher.update(b"exact-scene-schema-v1\0");
     hasher.update(canonical.as_bytes());
-    let kernel_dir = manifest.join("../../kernel");
+    let style_dir = manifest.join("../../engine/style/api");
     for path in CODEC_PATHS {
-        let full = kernel_dir.join(path);
+        let full = style_dir.join(path);
         if let Ok(source) = fs::read_to_string(&full) {
             println!("cargo:rerun-if-changed={}", full.display());
             hasher.update(b"\0wire-codec\0");

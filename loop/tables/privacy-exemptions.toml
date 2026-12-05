@@ -72,12 +72,6 @@ line_pattern = '(?:store[.]local|session[.]internal|!a[.]internal)'
 reason = "Storage capability names and implementation state are identifiers."
 
 [[exemption]]
-path = "kernel"
-category = "internal-host"
-line_pattern = '\b(?:env|blocks|self|play)[.]local\b'
-reason = "Local geometry is accessed through fields and methods."
-
-[[exemption]]
 path = "motion"
 category = "internal-host"
 line_pattern = '\b(?:p|self|prior|o|n|play)[.]local\b'
@@ -94,12 +88,6 @@ path = "engine/style/api/src/css"
 category = "internal-host"
 line_pattern = '\b(?:env|self)[.]local\b'
 reason = "Local inset geometry is accessed through fields and methods."
-
-[[exemption]]
-path = "runner"
-category = "internal-host"
-line_pattern = 'play[.]local'
-reason = "Animation clocks are method calls."
 
 [[exemption]]
 path = "loop/src/checks/tests.rs"

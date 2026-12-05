@@ -27,13 +27,6 @@ interface = "model/src/protocol.rs"
 ceiling = 1600
 
 [[piece]]
-path = "explore-runner"
-check = "cargo test -p exact-explore-runner"
-seeded = "cargo test -p exact-explore-runner --test conformance catalogue_rows_reproduce_under_their_named_host_and_are_single_deletion_minimal"
-interface = "model/src/protocol.rs"
-ceiling = 1900
-
-[[piece]]
 path = "location"
 check = "cargo test -p exact-location"
 seeded = "cargo test -p exact-location seeded_"
@@ -93,7 +86,6 @@ path = "session"
 check = "cargo test -p exact-session -- --include-ignored --skip hourly_"
 seeded = "cargo test -p exact-session seeded_ -- --include-ignored"
 interface = "session/api/src/lib.rs"
-interim = "session/host/interim"
 ceiling = 31500
 grow = [
   [600, "Add concrete engine/core-backed CoreHost in session/host replacing session/host/interim (LLP 1210.000 D1, D5)."],
@@ -102,10 +94,9 @@ grow = [
 
 [[piece]]
 path = "engine"
-check = "cargo test -p exact-engine-interim -p exact-engine-slice -p exact-engine-host"
+check = "cargo test -p exact-core-engine -p exact-engine-slice -p exact-engine-host"
 seeded = "cargo test -p exact-engine-host seeded_"
 interface = "engine/api/src/lib.rs"
-interim = "engine/interim"
 ceiling = 63500
 grow = [
   [500, "Extract pure CSS style schema/enums/colors/lengths into engine/style/api and runner door/secrets/viewport helpers into engine/api (LLP 1210.000 D1)."],
@@ -229,11 +220,6 @@ exception = "copied"
 reason = "Changed in place against its oracle (copied/runner.toml)."
 
 [[piece]]
-path = "kernel"
-exception = "copied"
-reason = "Changed in place against its oracle (copied/kernel.toml)."
-
-[[piece]]
 path = "llp"
 exception = "record"
 reason = "The public design record states the properties and decisions."
@@ -274,22 +260,12 @@ exception = "record"
 reason = "Repository rules bind changes and name their checks."
 
 [[piece]]
-path = "runner"
-exception = "copied"
-reason = "Changed in place against its oracle (copied/runner.toml)."
-
-[[piece]]
 path = "semantics"
 exception = "copied"
 reason = "Changed in place against its oracle (copied/semantics.toml)."
 
 [[piece]]
 path = "svg-filter"
-exception = "copied"
-reason = "Changed in place against its oracle (copied/kernel.toml)."
-
-[[piece]]
-path = "textflow"
 exception = "copied"
 reason = "Changed in place against its oracle (copied/kernel.toml)."
 
@@ -314,11 +290,6 @@ reason = "Experiments settle designs before production pieces depend on them."
 path = "vendor"
 exception = "vendored"
 reason = "Third-party sources retain their licences and project tests."
-
-[[piece]]
-path = "vendor/taffy"
-exception = "copied"
-reason = "Changed in place against its oracle (copied/kernel.toml)."
 
 [[piece]]
 path = "loader"

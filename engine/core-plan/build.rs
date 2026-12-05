@@ -244,8 +244,7 @@ fn main() {
     out.push_str("}\n");
     fs::write(output.join("catalog.rs"), out).unwrap();
 
-    let margin_path = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
-        .join("../../runner/src/instance/collection/margin.rs");
+    let margin_path = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("src/margin.rs");
     println!("cargo:rerun-if-changed={}", margin_path.display());
     let margin_src = fs::read_to_string(&margin_path).expect("read runner margin.rs");
     let mut wrapped = String::from("#[allow(unused_imports)]\nuse crate::prelude::*;\n");

@@ -7,7 +7,7 @@ pub fn launch<T>(open: fn() -> T) {
     if std::env::args().nth(1).as_deref() == Some("baseline") {
         return;
     }
-    let (engine, cost) = exact_engine_cost::measured(open);
+    let (engine, cost) = exact_core_cost::harness::measured(open);
     println!(
         "{{\"engine_instructions\":{},\"main_to_frame_ns\":{}}}",
         cost.instructions, cost.ns

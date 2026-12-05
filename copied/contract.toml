@@ -13,7 +13,7 @@ budget_ms = 1000
 measured_ms = 497
 # Processor readings_ms = [497, 311, 368, 324, 354]
 package = "contract"
-paths = ["host/web-js/conformance/list-items.contract", "kernel/tests/fixtures/icon-forms.json", "apps", "contract/corpus", "contract/lib", "contract/tests", "contract/reference", "diag/fixtures/lower-termination-bound", "forma/tests/fmt/bluesky-clone.forma", "forma/tests/import/shadcn-neutral.css", "kernel/tables/schema.json", "canvas/types.d.ts", "apps/caltrain/watch.contract", "semantics/corpus", "route/tests/corpus.json", "data/storage.d.ts", "session/tests/fixtures/served-products/app.contract", "session/tests/fixtures/served-products/app.json"]
+paths = ["host/web-js/conformance/list-items.contract", "scene/tests/fixtures/icon-forms.json", "apps", "contract/corpus", "contract/lib", "contract/tests", "contract/reference", "diag/fixtures/lower-termination-bound", "forma/tests/fmt/bluesky-clone.forma", "forma/tests/import/shadcn-neutral.css", "scene/tables/schema.json", "canvas/types.d.ts", "apps/caltrain/watch.contract", "semantics/corpus", "route/tests/corpus.json", "data/storage.d.ts", "session/tests/fixtures/served-products/app.contract", "session/tests/fixtures/served-products/app.json"]
 warm_wall_seconds = 0.207
 passed = 35
 hourly = "cargo test --locked --config profile.dev.package.exact-forma.opt-level=3 -p contract --no-fail-fast"
@@ -60,7 +60,7 @@ oracle = "Design checking, folding, import/export round trips and kernel parity 
 check = "cargo test --locked -p exact-forma"
 gate = false
 package = "exact-forma"
-paths = ["kernel/tables/schema.json"]
+paths = ["scene/tables/schema.json"]
 warm_wall_seconds = 11.784
 passed = 268
 reason = "Whole suite: 13.048, 15.498 and 17.558 s warm beside an unrelated build; functional design checks block and limit/scale sweeps run hourly."
@@ -160,7 +160,7 @@ oracle = "Asset sniffing, module-view admission and snapshot envelope compiler t
 check = "cargo test --locked --config profile.dev.package.exact-forma.opt-level=3 -p contract --no-fail-fast"
 gate = false
 package = "contract"
-paths = ["llp/1172.024-verifiability-at-full-speed.rfc.md", "web/src/list_maximum.rs", "web/src/output_tests.rs", "web/tests", "host/web-js", "runner/src/runner/activities.rs", "session/src/observed_tests.rs", "modules/registry/declarations"]
+paths = ["llp/1172.024-verifiability-at-full-speed.rfc.md", "web/src/list_maximum.rs", "web/src/output_tests.rs", "web/tests", "host/web-js", "session/src/observed_tests.rs", "modules/registry/declarations"]
 warm_wall_seconds = 35.07
 passed = 2957
 ignored = 2
@@ -218,7 +218,7 @@ budget_ms = 1300
 measured_ms = 606
 # Processor readings_ms = [606, 540, 493, 516, 504]
 package = "contract-lower"
-paths = ["contract/lower", "contract/cli/tests/fixtures/termination", "contract/corpus/origin-collection.contract", "contract/corpus/origin-collection-set.contract", "diag/fixtures/lower-termination-bound", "kernel/tables/schema.json", "plan/tables/format.json", "plan/tables/collection.json", "plan/build/digest.rs"]
+paths = ["contract/lower", "contract/cli/tests/fixtures/termination", "contract/corpus/origin-collection.contract", "contract/corpus/origin-collection-set.contract", "diag/fixtures/lower-termination-bound", "scene/tables/schema.json", "plan/tables/format.json", "plan/tables/collection.json", "plan/build/digest.rs"]
 warm_wall_seconds = 0.457
 passed = 58
 
