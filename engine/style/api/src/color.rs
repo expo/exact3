@@ -126,3 +126,47 @@ impl AuthoredColor {
         Color::parse(trimmed).map(Self::Fixed)
     }
 }
+
+const INSET_CURRENT: Color = Color::rgba(0xee, 0xee, 0xee, 0xff);
+
+/// Painted `inset` border shade for one appearance (including the UA base for `currentColor`).
+pub fn inset_color(color: Option<Color>, shadowed: bool) -> Color {
+    let c = color.unwrap_or(INSET_CURRENT);
+    const BASE_DARK: f64 = 0.014_443_844;
+    const BASE_LIGHT: f64 = 0.830_77;
+    let linear = |v: u8| exact_color::srgb_to_linear(v as f64 / 255.0);
+    let lum = 0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b());
+    let scaled = |col: Color, mult: f32| {
+        let ch = |v: u8| ((v as f32 / 255.0) * mult * 255.999_98).clamp(0.0, 255.0) as u8;
+        Color::rgba(ch(col.r()), ch(col.g()), ch(col.b()), col.a())
+    };
+    let light = |col: Color| {
+        let v = col.r().max(col.g()).max(col.b()) as f32 / 255.0;
+        if v == 0.0 {
+            Color::rgba(0x54, 0x54, 0x54, col.a())
+        } else {
+            scaled(col, (v + 0.33).min(1.0) / v)
+        }
+    };
+    let dark = |col: Color| {
+        let v = col.r().max(col.g()).max(col.b()) as f32 / 255.0;
+        let mult = if v == 0.0 {
+            0.0
+        } else {
+            ((v - 0.33) / v).max(0.0)
+        };
+        scaled(col, mult)
+    };
+    match shadowed {
+        _ if lum <= BASE_DARK => {
+            if shadowed {
+                light(c)
+            } else {
+                light(light(c))
+            }
+        }
+        true => dark(c),
+        false if lum > BASE_LIGHT => c,
+        false => light(c),
+    }
+}

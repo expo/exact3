@@ -3,7 +3,7 @@
 //! (P15 single table; LLP 1210.000 D1).
 
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
@@ -19,7 +19,34 @@ struct Schema {
     #[serde(rename = "buttonStyles")]
     button_styles: Vec<[String; 5]>,
     colors: Vec<[String; 8]>,
+    #[serde(rename = "textStyleBodies")]
+    text_style_bodies: Vec<f32>,
+    #[serde(rename = "textStyles")]
+    text_styles: Vec<TextStyleRow>,
+    lengths: Vec<String>,
+    #[serde(rename = "lengthRamps")]
+    length_ramps: Vec<(String, Vec<f32>)>,
+    metrics: Vec<MetricRow>,
 }
+
+type TextStyleRow = (
+    String,
+    String,
+    String,
+    String,
+    [u16; 4],
+    Vec<f32>,
+    [Option<f32>; 4],
+);
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MetricCell {
+    Number(f64),
+    Text(String),
+}
+
+type MetricRow = Vec<MetricCell>;
 
 #[derive(Deserialize)]
 struct EnumDef {
@@ -716,7 +743,132 @@ fn generate(schema: &Schema) -> String {
         "    }\n",
         "}\n",
     ));
+    write_text_styles(&mut o, &schema.text_style_bodies, &schema.text_styles);
+    write_lengths(&mut o, &schema.lengths, &schema.length_ramps);
+    write_metrics(&mut o, &schema.metrics);
     o
+}
+
+fn write_text_styles(w: &mut String, bodies: &[f32], styles: &[TextStyleRow]) {
+    assert!(!bodies.is_empty() && bodies.windows(2).all(|p| p[0] < p[1]));
+    assert!(styles.len() <= 64);
+    w.push_str(concat!(
+        "#[derive(Debug, Clone, Copy, PartialEq)]\n",
+        "pub struct TextStyleSpec {\n",
+        "    pub name: &'static str,\n",
+        "    pub alias: &'static str,\n",
+        "    pub ios: &'static str,\n",
+        "    pub macos: &'static str,\n",
+        "    pub weights: [u16; 4],\n",
+        "    pub sizes: &'static [f32],\n",
+        "    pub leadings: [Option<f32>; 4],\n",
+        "}\n",
+    ));
+    writeln!(w, "pub const TEXT_STYLE_BODIES: &[f32] = &{bodies:?};").unwrap();
+    w.push_str("pub const TEXT_STYLES: &[TextStyleSpec] = &[\n");
+    for (name, alias, ios, macos, weights, sizes, leadings) in styles {
+        assert_eq!(sizes.len(), bodies.len());
+        writeln!(
+            w,
+            "    TextStyleSpec {{ name: {name:?}, alias: {alias:?}, ios: {ios:?}, macos: {macos:?}, weights: {weights:?}, sizes: &{sizes:?}, leadings: {leadings:?} }},",
+        )
+        .unwrap();
+    }
+    w.push_str("];\n");
+}
+
+fn write_lengths(w: &mut String, lengths: &[String], ramps: &[(String, Vec<f32>)]) {
+    writeln!(w, "pub const NAMED_LENGTHS: &[&str] = &{lengths:?};").unwrap();
+    w.push_str("pub const LENGTH_RAMPS: &[(&str, &[f32])] = &[\n");
+    for (name, sizes) in ramps {
+        writeln!(w, "    ({name:?}, &{sizes:?}),").unwrap();
+    }
+    w.push_str("];\n");
+}
+
+fn metric_cell(name: &str, kind: &str, cell: &MetricCell) -> String {
+    match (kind, cell) {
+        (_, MetricCell::Number(n)) => format!("MetricValue::Number({n:?})"),
+        (_, MetricCell::Text(t)) if t == "unset" => "MetricValue::Text(\"unset\")".into(),
+        ("style" | "style length", MetricCell::Text(t)) => format!("MetricValue::Text({t:?})"),
+        ("length", MetricCell::Text(t)) => {
+            let (unit, variant) = if t.ends_with("rem") {
+                ("rem", "Rem")
+            } else {
+                ("em", "Em")
+            };
+            let n: f64 = t
+                .strip_suffix(unit)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or_else(|| panic!("schema: metric {name}: invalid length {t}"));
+            format!("MetricValue::{variant}({n:?})")
+        }
+        _ => panic!("schema: metric {name}: invalid cell for {kind}"),
+    }
+}
+
+fn write_metrics(w: &mut String, metrics: &[MetricRow]) {
+    w.push_str(concat!(
+        "#[derive(Debug, Clone, Copy, PartialEq)]\n",
+        "pub enum MetricValue { Number(f64), Text(&'static str), Em(f64), Rem(f64) }\n",
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n",
+        "pub enum MetricKind { Style, Length, Number }\n",
+        "#[derive(Debug, Clone, Copy, PartialEq)]\n",
+        "pub struct Metric {\n",
+        "    pub name: &'static str,\n",
+        "    pub kind: MetricKind,\n",
+        "    pub length: bool,\n",
+        "    pub ios: MetricValue,\n",
+        "    pub macos: MetricValue,\n",
+        "    pub web: MetricValue,\n",
+        "    pub neutral: MetricValue,\n",
+        "    pub material: MetricValue,\n",
+        "    pub terminal: MetricValue,\n",
+        "}\n",
+    ));
+    let mut names = BTreeSet::new();
+    let mut rows = String::new();
+    let mut ids = String::new();
+    for (index, row) in metrics.iter().enumerate() {
+        let (MetricCell::Text(name), MetricCell::Text(kind)) = (&row[0], &row[1]) else {
+            panic!("schema: metric row opens with name and kind");
+        };
+        assert!(names.insert(name.as_str()));
+        let variant = match kind.as_str() {
+            "style" | "style length" => "Style",
+            "length" => "Length",
+            "number" => "Number",
+            _ => panic!("schema: metric {name}: unknown kind {kind}"),
+        };
+        let length = kind == "length" || kind == "style length";
+        let unset = MetricCell::Text("unset".into());
+        let [ios, macos, web, neutral, material] = match &row[2..] {
+            [neutral] => [&unset, &unset, &unset, neutral, &unset],
+            [ios, macos, web, neutral] => [ios, macos, web, neutral, web],
+            [ios, macos, web, neutral, material] => [ios, macos, web, neutral, material],
+            _ => panic!("schema: metric {name}: unexpected column count"),
+        }
+        .map(|cell| metric_cell(name, kind, cell));
+        writeln!(
+            rows,
+            "    Metric {{ name: {name:?}, kind: MetricKind::{variant}, length: {length}, ios: {ios}, macos: {macos}, web: {web}, neutral: {neutral}, material: {material}, terminal: {web} }},",
+        )
+        .unwrap();
+        if variant != "Style" {
+            writeln!(
+                ids,
+                "    pub const {}: usize = {index};",
+                name.replace('-', "_").to_ascii_uppercase()
+            )
+            .unwrap();
+        }
+    }
+    w.push_str("pub const METRICS: &[Metric] = &[\n");
+    w.push_str(&rows);
+    w.push_str("];\n");
+    w.push_str("pub mod metric {\n");
+    w.push_str(&ids);
+    w.push_str("}\n");
 }
 
 fn main() {

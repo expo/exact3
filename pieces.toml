@@ -94,7 +94,10 @@ seeded = "cargo test -p exact-engine-host seeded_"
 interface = "engine/api/src/lib.rs"
 interim = "engine/interim"
 ceiling = 63500
-grow = [[500, "Extract pure CSS style schema/enums/colors/lengths into engine/style/api and runner door/secrets/viewport helpers into engine/api (LLP 1210.000 D1)."]]
+grow = [
+  [500, "Extract pure CSS style schema/enums/colors/lengths into engine/style/api and runner door/secrets/viewport helpers into engine/api (LLP 1210.000 D1)."],
+  [200, "Generate TEXT_STYLES, METRICS, and pure no_std MetricColumn/inset_color in engine/style/api to decouple engine/core/build.rs from exact-kernel (LLP 1210.000 D1)."],
+]
 
 [[piece]]
 path = "loop"

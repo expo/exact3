@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 
 pub mod color;
 pub mod length;
+pub mod metrics;
 pub mod schema;
 pub mod snap;
 
-pub use color::{top_level_comma, AuthoredColor, Color};
+pub use color::{inset_color, top_level_comma, AuthoredColor, Color};
 pub use length::{
     Edge, Extent, GradientDirection, GradientGeometry, GradientLength, LineHeight, RadialSize,
     Region, StopUnit, Vec2, MAX_LAYERS, MAX_SHADOWS, MAX_STOPS,

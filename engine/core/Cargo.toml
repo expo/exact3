@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 
 [build-dependencies]
-exact-kernel = { path = "../../kernel" }
+exact-style-api = { path = "../style/api" }
 
 [dev-dependencies]
 exact-core-layout = { path = "../core-layout" }

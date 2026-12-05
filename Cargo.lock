@@ -1133,6 +1133,7 @@ dependencies = [
  "exact-model",
  "exact-plan",
  "exact-scene",
+ "exact-style-api",
  "serde",
  "serde_json",
  "tempfile",
