@@ -12,7 +12,7 @@ use exact_num::text;
 use exact_plan::Value;
 
 /// Maximum bytes in one portable host-work request or outcome.
-pub const MAX_HOST_WORK_BYTES: usize = 16 << 20;
+pub use exact_engine_api::door::MAX_HOST_WORK_BYTES;
 
 /// Grants understood by the platform I/O executor. Surface capabilities are
 /// enforced by the presenter, and device grants by the OS and the capability

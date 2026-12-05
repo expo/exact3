@@ -48,7 +48,6 @@ pub use exact_motion::color::css::link_wide as link_wide_colors;
 mod viewport;
 pub use viewport::ViewportUnit;
 pub mod cells;
-mod color_parse;
 mod features;
 pub mod metrics;
 pub mod profiled;
@@ -233,87 +232,10 @@ impl Dimension {
 }
 
 /// CSS line-height, preserved through inheritance and resolved per receiving font.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum LineHeight {
-    /// The receiving font's natural metrics.
-    Normal,
-    /// A unitless multiple of the receiving font size.
-    Number(f32),
-    /// An absolute length in logical pixels.
-    Length(f32),
-}
-
-impl LineHeight {
-    /// Resolve after inheritance; `None` means normal, including distinct `Some(0)`.
-    pub fn resolve(self, font_size: f32) -> Option<f32> {
-        match self {
-            Self::Normal => None,
-            Self::Number(n) => Some(n * font_size),
-            Self::Length(n) => Some(n),
-        }
-    }
-    /// All stored numbers must be finite.
-    pub fn is_finite(self) -> bool {
-        match self {
-            Self::Normal => true,
-            Self::Number(n) | Self::Length(n) => n.is_finite(),
-        }
-    }
-    /// CSS refuses negative line heights.
-    pub fn is_valid(self) -> bool {
-        self.is_finite()
-            && match self {
-                Self::Normal => true,
-                Self::Number(n) | Self::Length(n) => n >= 0.0,
-            }
-    }
-    /// The CSS spelling. Percentages and font-relative lengths are unsupported.
-    pub fn css(self) -> String {
-        match self {
-            Self::Normal => "normal".into(),
-            Self::Number(n) => exact_num::text!("{}", exact_num::Shortest32(n)),
-            Self::Length(n) => exact_num::text!("{}px", exact_num::Shortest32(n)),
-        }
-    }
-}
+pub use exact_style_api::LineHeight;
 
 /// A packed RGBA color, `0xRRGGBBAA`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Color(pub u32);
-
-impl Color {
-    /// Fully transparent black.
-    pub const TRANSPARENT: Color = Color(0);
-    /// Opaque black.
-    pub const BLACK: Color = Color(0x0000_00ff);
-    /// Opaque white.
-    pub const WHITE: Color = Color(0xffff_ffff);
-
-    /// From channels.
-    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
-        Color(((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | a as u32)
-    }
-
-    /// Red channel.
-    pub const fn r(self) -> u8 {
-        (self.0 >> 24) as u8
-    }
-
-    /// Green channel.
-    pub const fn g(self) -> u8 {
-        (self.0 >> 16) as u8
-    }
-
-    /// Blue channel.
-    pub const fn b(self) -> u8 {
-        (self.0 >> 8) as u8
-    }
-
-    /// Alpha channel.
-    pub const fn a(self) -> u8 {
-        self.0 as u8
-    }
-}
+pub use exact_style_api::Color;
 
 /// The `transition` row's type: CSS `transition` declarations, owned by
 /// `exact-motion` so the evaluator and the kernel share one definition. The
@@ -877,18 +799,7 @@ impl ColorValue {
 }
 
 /// The comma between two colours, not one inside an `rgb()`.
-pub(crate) fn top_level_comma(inner: &str) -> Option<usize> {
-    let mut depth = 0;
-    inner.find(|c| {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => return true,
-            _ => {}
-        }
-        false
-    })
-}
+pub(crate) use exact_style_api::top_level_comma;
 
 impl From<Color> for ColorValue {
     fn from(c: Color) -> ColorValue {
@@ -978,13 +889,7 @@ pub enum RowValue<'a> {
 }
 
 /// Two floats.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Vec2 {
-    /// Horizontal.
-    pub x: f32,
-    /// Vertical.
-    pub y: f32,
-}
+pub use exact_style_api::Vec2;
 
 fn flex_direction(v: FlexDirection) -> taffy::style::FlexDirection {
     match v {
@@ -1096,18 +1001,6 @@ fn align_content(v: AlignContent) -> Option<taffy::style::AlignContent> {
         AlignContent::SpaceAround => taffy::style::AlignContent::SPACE_AROUND,
         AlignContent::SpaceEvenly => taffy::style::AlignContent::SPACE_EVENLY,
     })
-}
-
-impl Overflow {
-    /// CSS Overflow 3 §3.1: visible/clip compute to auto/hidden beside
-    /// a scrolling axis; together they remain non-scrolling.
-    pub fn computed(self, other: Self) -> Self {
-        match self {
-            Self::Visible if !matches!(other, Self::Visible | Self::Clip) => Self::Auto,
-            Self::Clip if !matches!(other, Self::Visible | Self::Clip) => Self::Hidden,
-            value => value,
-        }
-    }
 }
 
 pub(crate) fn set_grid_dynamic(

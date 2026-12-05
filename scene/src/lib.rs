@@ -32,6 +32,7 @@ mod snapshot;
 pub mod text;
 mod walk;
 pub use exact_kernel::invocation::Action as DialogAction;
+pub use exact_scene_schema::*;
 pub use producer::Producer;
 pub use snapshot::Snapshot;
 #[cfg(debug_assertions)]

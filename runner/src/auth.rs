@@ -26,7 +26,7 @@ use crate::{DataSource, Outcome, RequestOut, Response, Runner};
 pub const AUTH_URL: &str = "exact-auth:";
 
 /// The path of the web's callback page, on the app's own origin (D4).
-pub const WEB_CALLBACK_PATH: &str = "/.exact/auth/callback";
+pub use exact_engine_api::door::WEB_CALLBACK_PATH;
 
 /// One request's session: what the host opens and what it accepts back.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -367,35 +367,13 @@ fn effective<'a>(admitted: &'a str, scope: Option<&'a str>) -> Result<Vec<&'a st
 }
 
 /// Every `auth.callback` the grants name, in order.
-pub fn callbacks(grants: &str) -> Vec<String> {
-    grants
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("auth.callback "))
-        .map(|c| c.trim().to_string())
-        .collect()
-}
+pub use exact_engine_api::door::auth_callbacks as callbacks;
 
 /// This carrier's callback, known before PAR (D2): on the web
 /// `<origin>/.exact/auth/callback`; natively the first private-use scheme
 /// the app grants, else its first claimed https callback that is not the
 /// web's page. `None` when the grants name none.
-pub fn carrier_callback(grants: &str, web_origin: Option<&str>) -> Option<String> {
-    if let Some(origin) = web_origin {
-        return Some(format!(
-            "{}{WEB_CALLBACK_PATH}",
-            origin.trim_end_matches('/')
-        ));
-    }
-    let all = callbacks(grants);
-    all.iter()
-        .find(|c| Url::parse(c).is_some_and(|u| u.authority.is_none()))
-        // A loopback grant names no port, so it is no callback by itself.
-        .or_else(|| {
-            all.iter()
-                .find(|c| !c.ends_with(WEB_CALLBACK_PATH) && !c.starts_with("http:"))
-        })
-        .cloned()
-}
+pub use exact_engine_api::door::carrier_callback;
 
 /// A browser's URL parser reads a backslash in an http(s) URL as a slash and
 /// drops tabs and newlines, so such a URL can carry userinfo this parser does

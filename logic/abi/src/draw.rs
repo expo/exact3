@@ -15,7 +15,7 @@
 
 use super::{bytes, end, error, finish, header, read_bytes, reader};
 use exact_plan::{bytes::Reader, Value};
-use exact_runner::exact_canvas::{Causes, Context2d, Env, Frame, Rgba};
+use exact_canvas::{Causes, Context2d, Env, Frame, Rgba};
 use exact_runner::{DataSource, DrawReply, DrawRequest, Drawn};
 
 /// The recorders a module keeps, one per canvas lifetime, each for the

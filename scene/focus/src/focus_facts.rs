@@ -4,7 +4,8 @@ use crate::{
     wire::{self, group_key, node_flags, policy, Fact, Group, GroupKey, HeldGroup, Owners},
     Key,
 };
-use exact_kernel::{ControlKind, FocusMembers, FocusPolicy, Kernel, NodeRef, PropId, RoleAxis};
+use exact_kernel::{ControlKind, FocusMembers, FocusPolicy, Kernel, NodeRef};
+use exact_scene::{NodeType, PropId, RoleAxis, ROLE_KEYS};
 use exact_scene::{Producer, Revision, Snapshot, Table};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -211,7 +212,7 @@ impl FocusFacts {
             if let Some(edges) = edges {
                 branches.extend(edges);
             }
-            if node.node_type == exact_kernel::NodeType::Text {
+            if node.node_type == NodeType::Text {
                 if let Some(owner) = nearest_descendant_role(kernel, Some(id)) {
                     owners.insert(owner);
                 }
@@ -548,7 +549,7 @@ impl FocusFacts {
 }
 
 fn is_role_owner(role: &str) -> bool {
-    role == "toolbar" || exact_kernel::ROLE_KEYS.iter().any(|row| row.role == role)
+    role == "toolbar" || ROLE_KEYS.iter().any(|row| row.role == role)
 }
 
 fn mark_role_owners(kernel: &Kernel, id: u32, owners: &mut BTreeSet<Key>) {
@@ -562,7 +563,7 @@ fn mark_role_owners(kernel: &Kernel, id: u32, owners: &mut BTreeSet<Key>) {
 
 fn nearest_descendant_role(kernel: &Kernel, mut at: Option<u32>) -> Option<Key> {
     while let Some(node) = at.and_then(|id| kernel.node(id)) {
-        if exact_kernel::ROLE_KEYS.iter().any(|row| {
+        if ROLE_KEYS.iter().any(|row| {
             row.descendants && node.props.str(PropId::AccessibilityRole) == Some(row.role)
         }) {
             return Some(key(&node));

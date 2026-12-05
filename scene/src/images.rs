@@ -57,7 +57,7 @@ mod paint {
         }
         #[cfg(all(exact_vectors, not(exact_vector_images)))]
         {
-            if node.node_type == exact_kernel::NodeType::Image {
+            if node.node_type == exact_scene_schema::NodeType::Image {
                 Err("image needs the combined image and vector catalogue; rebuild the app".into())
             } else {
                 Ok(())

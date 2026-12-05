@@ -59,7 +59,7 @@ pub fn exec_file(program: &str, args: &[&str], options: &ExecFile) -> Request {
         "args": args,
         "env": options.env,
         "cwd": options.cwd,
-        "input": options.input.as_ref().map(|b| exact_runner::agent::base64(b)),
+        "input": options.input.as_ref().map(|b| exact_engine_api::door::base64(b)),
         "timeout": options.timeout,
         "maxBuffer": max,
         "encoding": if options.utf8 { "utf8" } else { "buffer" },
@@ -123,7 +123,7 @@ pub fn exec_reply(outcome: &Outcome, utf8: bool) -> Result<ExecResult, String> {
     let j = body(outcome)?;
     let bytes = |key: &str| -> Vec<u8> {
         let bytes =
-            exact_runner::agent::unbase64(j[key].as_str().unwrap_or("")).unwrap_or_default();
+            exact_engine_api::door::unbase64(j[key].as_str().unwrap_or("")).unwrap_or_default();
         if utf8 {
             String::from_utf8_lossy(&bytes).into_owned().into_bytes()
         } else {

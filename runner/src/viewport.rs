@@ -6,35 +6,10 @@
 use exact_plan::Value;
 
 /// Reserved resource source, answered before the app data seam.
-pub const SOURCE: &str = "exactViewport";
+pub use exact_engine_api::viewport::SOURCE;
 /// Fields an app may declare, filled by name. `gpuTier` is the page facts'
 /// (`crate::Page::gpu_tier`), which the runner answers beside these.
-pub const FIELDS: &[&str] = &[
-    "width",
-    "height",
-    "devicePixelRatio",
-    "safeAreaTop",
-    "safeAreaRight",
-    "safeAreaBottom",
-    "safeAreaLeft",
-    "segments",
-    "keyboardHeight",
-    "prefersReducedMotion",
-    "prefersReducedTransparency",
-    "prefersContrast",
-    "prefersColorScheme",
-    "colorGamut",
-    "dynamicRange",
-    "displayMode",
-    "devicePosture",
-    "horizontalViewportSegments",
-    "verticalViewportSegments",
-    "pointer",
-    "hover",
-    "gpuTier",
-    "accessibilityTextSize",
-    "update",
-];
+pub use exact_engine_api::viewport::FIELDS;
 
 /// The host's layout viewport, before the first settlement.
 #[derive(Debug, Clone, Copy, PartialEq)]

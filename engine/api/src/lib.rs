@@ -1,10 +1,17 @@
 //! The host and engine boundary (LLP 1172.005 E4, E11, E12).
 #![forbid(unsafe_code)]
 pub mod delivery;
+pub mod door;
 #[doc(hidden)]
 pub mod reply_authority;
+pub mod secrets;
+pub mod viewport;
 
 pub use delivery::BuildAuthority;
+pub use door::{
+    auth_callbacks, base64, carrier_callback, unbase64, CapturedField, CapturedPoint,
+    COLLECTION_RECOVERY, MAX_HOST_WORK_BYTES, MAX_ORIGIN_POINTS, WEB_CALLBACK_PATH,
+};
 pub use exact_location::Refusal;
 pub use exact_model::{
     CapabilityInfo, Class, InstanceKey, Kind, Life, Owner, OwnerId, OwnerKind, Recovery, Source,
@@ -12,6 +19,7 @@ pub use exact_model::{
 };
 pub use exact_scene::text::{Measurement, StyledPlatform};
 pub use exact_scene::{Acknowledgement, Metrics, Observation, Revision};
+pub use secrets::{SecretLease, SecretWait, SharedSecrets};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU64;
 /// Viewport and body font size, in points.

@@ -65,10 +65,7 @@ fn emit_cold(w: &mut String, schema: &Schema) {
         "impl std::ops::Deref for OrdinaryRows { type Target = ColdRows; fn deref(&self) -> &ColdRows { &self.cold } }\n",
         "impl std::ops::DerefMut for OrdinaryRows { fn deref_mut(&mut self) -> &mut ColdRows { &mut self.cold } }\n",
     ));
-    writeln!(w, "impl StyleMask {{").unwrap();
-    writeln!(w, "    /// The rows [`ColdRows`] holds.").unwrap();
-    writeln!(w, "    pub fn cold() -> StyleMask {{ let mut m = StyleMask::EMPTY; {mask}m }}").unwrap();
-    writeln!(w, "}}").unwrap();
+    let _ = mask;
     emit_inherited_colors(w, schema);
 }
 
@@ -213,14 +210,6 @@ fn emit_style_storage(w: &mut String, schema: &Schema) {
         "    pub fn with_rows(mut self, write: impl FnOnce(&mut Self)) -> Self { write(&mut self); self }\n",
         "}\n",
     ));
-    let mut mask = String::new();
-    for row in schema.styles.iter().filter(|r| !r.separate) {
-        write!(mask, "m.set(StyleId::{}); ", pascal(&row.field)).unwrap();
-    }
-    writeln!(w, "impl StyleMask {{").unwrap();
-    writeln!(w, "    /// Rows shared independently of per-node declarations.").unwrap();
-    writeln!(w, "    pub fn ordinary() -> StyleMask {{ let mut m = StyleMask::EMPTY; {mask}m }}").unwrap();
-    writeln!(w, "}}").unwrap();
 }
 
 /// Each separate row has its own copy-on-write allocation and initial value.

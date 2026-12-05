@@ -1,6 +1,7 @@
 //! Build-time vector catalogue. Hosts receive bounded records and never parse SVG.
 pub mod lower;
 pub mod record;
+pub mod svg;
 
 /// App-owned catalogue: entry count, then (site, byte count, bytes).
 /// A zero byte count names an earlier site instead. Paint row sites are relative to the root.

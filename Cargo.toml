@@ -135,6 +135,7 @@ members = [
     "scene",
     "scene/focus",
     "scene/images",
+    "scene/schema",
     "secrets",
     "session",
     "session/api",

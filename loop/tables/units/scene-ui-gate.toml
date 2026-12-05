@@ -1,4 +1,4 @@
-check = "cargo test -p exact-canvas-painter -p exact-canvas-painter-dash -p exact-painted -p exact-scene-focus -p exact-scene-images -p exact-vector"
+check = "cargo test -p exact-canvas-painter -p exact-canvas-painter-dash -p exact-painted -p exact-scene-focus -p exact-scene-images -p exact-scene-schema -p exact-vector"
 measured_ms = 1800
 budget_ms = 3600
 readings_ms = [1800, 1800, 1800, 1800, 1800]
@@ -9,6 +9,8 @@ packages = [
     "exact-painted",
     "exact-scene-focus",
     "exact-scene-images",
+    "exact-scene-schema",
     "exact-vector",
 ]
-reason = "Scene, focus, images, painted, vector, canvas-painter, motion, forma, num."
+paths = ["kernel/tables/schema.json"]
+reason = "Scene, focus, images, schema, painted, vector, canvas-painter, motion, forma, num."

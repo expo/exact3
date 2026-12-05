@@ -1,7 +1,9 @@
 //! The kernel chooses the value and inheritance source; the compiler supplies its range.
 use exact_engine_api::Node;
 use exact_engine_interim::{Answering, Interim};
-use exact_kernel::{PropId, RowValue, StyleId};
+use exact_kernel::RowValue;
+use exact_scene_schema::PropId;
+use exact_style_api::StyleId;
 use exact_plan::Plan;
 use exact_runner::{agent, Runner};
 use exact_style_api::*;

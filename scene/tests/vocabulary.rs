@@ -8,7 +8,8 @@
 //!   holds every role the lowering and the runner write themselves;
 //! - kinds: every kernel node type (`NodeType::ALL`), and for `Control`, every control kind
 //!   the kernel tells apart (`ControlKind`).
-use exact_kernel::{ControlKind, NodeType, ARIA_ROLES};
+use exact_kernel::ControlKind;
+use exact_scene::{NodeType, ARIA_ROLES};
 use serde_json::Value;
 
 /// Every control kind. The match makes a new kernel control kind a compile error here.

@@ -398,12 +398,12 @@ fn request_from(json: &Json) -> Result<Request, DataError> {
 
 /// Standard base64 with padding, as the runner's agent module spells it.
 pub fn base64(bytes: &[u8]) -> String {
-    exact_runner::agent::base64(bytes)
+    exact_engine_api::door::base64(bytes)
 }
 
 /// The inverse of [`base64`]; `None` for anything that is not base64.
 pub fn unbase64(text: &str) -> Option<Vec<u8>> {
-    exact_runner::agent::unbase64(text)
+    exact_engine_api::door::unbase64(text)
 }
 
 #[cfg(test)]

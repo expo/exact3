@@ -2,8 +2,9 @@
 use exact_engine_api::{DrawCause, DrawFailure, DrawList, DrawRequest, Reply};
 use exact_logic_abi::draw::{draw_request, read_draw_reply, Recorders};
 use exact_logic_abi::Session;
-use exact_runner::exact_canvas::{Causes, Frame, Rgba};
-use exact_runner::{DataSource, Value};
+use exact_canvas::{Causes, Frame, Rgba};
+use exact_plan::Value;
+use exact_runner::DataSource;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

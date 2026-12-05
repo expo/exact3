@@ -1,7 +1,7 @@
 //! Seeded W1 tests for `exact-secrets` (LLP 1198 D2, Step 1).
 
 use exact_data::secrets::{Backend, Namespace};
-use exact_runner::SharedSecrets;
+use exact_engine_api::secrets::{SecretLease, SharedSecrets};
 use exact_secrets::{
     verify_android_backup_exclusion, LoggedFileBackend, MemoryBackend, SecretError,
     SessionSecretBroker, TypedBackend, MAX_LEASES_PER_SESSION,
@@ -12,7 +12,7 @@ use std::time::Duration;
 fn acquire_sync(
     broker: &SessionSecretBroker,
     name: &str,
-) -> Result<Arc<dyn exact_runner::SecretLease>, String> {
+) -> Result<Arc<dyn SecretLease>, String> {
     let signal = Arc::new((Mutex::new(false), Condvar::new()));
     let sig_c = Arc::clone(&signal);
     let mut wait = broker.acquire(

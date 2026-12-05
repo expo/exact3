@@ -392,7 +392,7 @@ fn fs_value(result: FsResult) -> Value {
     match result {
         FsResult::Done => Value::Null,
         FsResult::Bytes(bytes) => {
-            json!({"base64":exact_runner::agent::base64(&bytes)})
+            json!({"base64":exact_engine_api::door::base64(&bytes)})
         }
         FsResult::Text(text) => Value::String(text),
         FsResult::Names(names) => json!(names),

@@ -1,5 +1,19 @@
-//! Development style facts (LLP 1172.020 E10); release hosts select no reader.
+//! Style boundary: pure CSS style enums, colors, lengths, `StyleId`/`StyleMask`
+//! (LLP 1210.000 D1) and development style trace records (LLP 1172.020 E10).
 use serde::{Deserialize, Serialize};
+
+pub mod color;
+pub mod length;
+pub mod schema;
+pub mod snap;
+
+pub use color::{top_level_comma, AuthoredColor, Color};
+pub use length::{
+    Edge, Extent, GradientDirection, GradientGeometry, GradientLength, LineHeight, RadialSize,
+    Region, StopUnit, Vec2, MAX_LAYERS, MAX_SHADOWS, MAX_STOPS,
+};
+pub use schema::*;
+pub use snap::SnapAlign;
 
 /// A public source identity and its half-open byte range, with one-based positions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

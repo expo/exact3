@@ -23,9 +23,13 @@ use exact_location::Reason;
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead};
 mod build;
+#[cfg(not(target_os = "ios"))]
+mod core;
 mod launch;
 #[cfg(not(target_os = "ios"))]
 pub use build::BuildPublication;
+#[cfg(not(target_os = "ios"))]
+pub use core::CoreHost;
 pub use build::{splice_range, BuildInput, BuildRecord, BuildStatus, BuildStep};
 pub use launch::{
     edit_token, revision, revision_of, superseded_edit, CandidateStyle, CheckedStyle, CheckedToken,

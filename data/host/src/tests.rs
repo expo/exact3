@@ -574,7 +574,7 @@ fn a_document_path_reads_and_writes_the_chosen_file_under_its_grant() {
         serde_json::json!({"path": doc}),
     )
     .unwrap();
-    assert_eq!(read["base64"], exact_runner::agent::base64(b"# A"));
+    assert_eq!(read["base64"], exact_engine_api::door::base64(b"# A"));
     let folder_doc = doc.rsplit_once('/').unwrap().0;
     let names = run(
         "fs.read doc:/",
@@ -805,7 +805,7 @@ fn a_kept_file_renamed_between_launches_reads_through_its_kept_path() {
         ))
     };
     let read = run("fs.readFile", &doc).unwrap();
-    assert_eq!(read["base64"], exact_runner::agent::base64(b"kept"));
+    assert_eq!(read["base64"], exact_engine_api::door::base64(b"kept"));
     assert!(run("fs.readFile", &format!("doc:/{n}/moved.md")).is_err());
     assert!(
         run("fs.readdir", &doc).is_err(),
@@ -875,7 +875,7 @@ fn chosen_folders_refuse_symlinks_for_every_document_operation() {
     call("fs.appendFile", "sub/deep/note").unwrap();
     assert_eq!(
         call("fs.readFile", "sub/deep/note").unwrap()["base64"],
-        exact_runner::agent::base64(b"insideinside")
+        exact_engine_api::door::base64(b"insideinside")
     );
     assert!(call("fs.rm", "sub/deep")
         .unwrap_err()
@@ -921,7 +921,7 @@ fn chosen_folders_refuse_symlinks_for_every_document_operation() {
             storage::request("fs.readFile", json!({"path":selected}))
         )
         .unwrap()["base64"],
-        exact_runner::agent::base64(b"outside")
+        exact_engine_api::door::base64(b"outside")
     );
     let save = exact_data::documents::mint(&folder.join("new.txt"), 9002).unwrap();
     run(
@@ -961,7 +961,7 @@ fn queued_document_work_uses_its_sessions_owner() {
     other.activate().unwrap();
     assert_eq!(
         storage::response(queued()).unwrap()["base64"],
-        exact_runner::agent::base64(b"private")
+        exact_engine_api::door::base64(b"private")
     );
     assert!(run(&mut other, request)
         .unwrap_err()
@@ -1065,7 +1065,7 @@ fn document_work_stays_on_the_selected_directory_during_path_swaps() {
     };
     assert_eq!(
         call("fs.readFile", "note").unwrap()["base64"],
-        exact_runner::agent::base64(b"inside")
+        exact_engine_api::door::base64(b"inside")
     );
     call("fs.writeFile", "note").unwrap();
     assert_eq!(
@@ -1092,7 +1092,7 @@ fn document_work_stays_on_the_selected_directory_during_path_swaps() {
     });
     for _ in 0..128 {
         if let Ok(value) = call("fs.readFile", "race") {
-            assert_ne!(value["base64"], exact_runner::agent::base64(b"outside"));
+            assert_ne!(value["base64"], exact_engine_api::door::base64(b"outside"));
         }
         let _ = call("fs.writeFile", "race");
         let _ = call("fs.appendFile", "race");
@@ -1468,7 +1468,7 @@ fn image_cancellation_orders_publication_and_the_consumer_reads_only_success() {
     };
     assert_eq!(
         serde_json::from_slice::<Json>(&bytes).unwrap()["base64"],
-        exact_runner::agent::base64(b"published")
+        exact_engine_api::door::base64(b"published")
     );
     assert_eq!(work.outstanding_workers(), 0);
     assert_eq!(work.pending_completions(), 0);

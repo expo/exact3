@@ -16,7 +16,7 @@ pub mod draw;
 /// Seam version, independent of the plan format version.
 pub const ABI: u32 = 12;
 /// Maximum request or response bytes, enforced on both sides.
-pub const MAX_MESSAGE: usize = exact_runner::MAX_HOST_WORK_BYTES;
+pub const MAX_MESSAGE: usize = exact_engine_api::door::MAX_HOST_WORK_BYTES;
 
 fn error(e: impl std::fmt::Debug) -> String {
     format!("logic ABI: {e:?}")

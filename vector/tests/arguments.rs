@@ -9,7 +9,7 @@ fn svg_roots(plan: &exact_plan::Plan) -> Vec<u32> {
     plan.nodes
         .iter()
         .enumerate()
-        .filter(|(_, node)| exact_kernel::NodeType::from_wire(node.node_type) == Some(exact_kernel::NodeType::Svg))
+        .filter(|(_, node)| exact_scene_schema::NodeType::from_wire(node.node_type) == Some(exact_scene_schema::NodeType::Svg))
         .map(|(site, _)| site as u32)
         .collect()
 }

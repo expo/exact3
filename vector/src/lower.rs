@@ -6,12 +6,12 @@
 
 use std::collections::BTreeMap;
 
-use exact_kernel::style::{Color, ColorValue};
-use exact_kernel::svg::{self, Paint as KPaint, Seg as KSeg, TransformList};
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, NodesId, Opcode, Plan, RegionKind};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::{AuthoredColor, StyleId};
 
 use crate::record::*;
+use crate::svg::{self, PaintValue as KPaint, Seg as KSeg, TransformList};
 
 /// One `svg` lowered, with what the trial's checks need beside the record.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -528,16 +528,16 @@ impl Lowering<'_> {
             }
         };
         let paint = if what == Dynamic::Color {
-            ColorValue::parse_light_dark(s).or_else(|| Color::parse(s).map(ColorValue::Fixed)).map(KPaint::Color)
+            KPaint::parse_color(s)
         } else {
             KPaint::parse(s)
         };
-        let paint = paint.or_else(|| self.token(s).map(KPaint::Color));
+        let paint = paint.or_else(|| self.token(s));
         match paint {
             Some(KPaint::None) => Some(Paint::None),
             Some(KPaint::CurrentColor) => Some(current),
-            Some(KPaint::Color(ColorValue::Fixed(c))) => Some(Paint::Color { light: c.0, dark: c.0 }),
-            Some(KPaint::Color(ColorValue::LightDark(a, b))) => Some(Paint::Color { light: a.0, dark: b.0 }),
+            Some(KPaint::Color(AuthoredColor::Fixed(c))) => Some(Paint::Color { light: c.0, dark: c.0 }),
+            Some(KPaint::Color(AuthoredColor::LightDark(a, b))) => Some(Paint::Color { light: a.0, dark: b.0 }),
             Some(KPaint::Url(..)) => {
                 self.refuse(
                     site,
@@ -546,10 +546,10 @@ impl Lowering<'_> {
                 );
                 None
             }
-            Some(KPaint::Color(c)) => {
+            Some(KPaint::UnsupportedColor) => {
                 self.refuse(
                     site,
-                    format!("the colour {s:?} ({c:?}): roles, platform colours and wide-gamut colours"),
+                    format!("the colour {s:?}: roles, platform colours and wide-gamut colours"),
                     "Use a hex, rgb(), named or light-dark() colour, or a theme token",
                 );
                 None
@@ -562,11 +562,11 @@ impl Lowering<'_> {
     }
 
     /// A theme token's colour, from the plan's theme rows.
-    fn token(&self, name: &str) -> Option<ColorValue> {
+    fn token(&self, name: &str) -> Option<KPaint> {
         let plan = self.plan;
         let row = plan.theme.iter().find(|t| plan.str(t.name) == name)?;
         let v = plan.str(row.value);
-        ColorValue::parse_light_dark(v).or_else(|| Color::parse(v).map(ColorValue::Fixed))
+        KPaint::parse_color(v)
     }
 
     fn paint(&mut self, site: u32, b: &Bindings, inherited: &Inherited) -> Inherited {

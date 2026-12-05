@@ -96,44 +96,16 @@ pub struct Op {
 }
 
 /// One field of a captured row, of the kind its declaration names.
-#[derive(Clone, PartialEq)]
-#[allow(missing_docs)]
-pub enum Field {
-    Text(String),
-    Number(f64),
-    Bool(bool),
-}
-
-impl Field {
-    /// The field as a row holds it.
-    #[inline]
-    pub(crate) fn value(&self) -> Value {
-        match self {
-            Field::Text(s) => Value::str(s),
-            Field::Number(n) => Value::Number(*n),
-            Field::Bool(b) => Value::Bool(*b),
-        }
-    }
-}
+pub use exact_engine_api::door::CapturedField as Field;
 
 /// One captured point, in execution order, checked against the row's declared fields.
 /// An `Add` row already holds its made key. A `Set` names its fields as `(place, value)`:
 /// places in the row, ascending, never the key's (LLP 1203.001 §3). Only the port turns a
 /// place into a field's number.
-#[derive(Clone, PartialEq)]
-#[allow(missing_docs)]
-pub enum Point {
-    Add(Vec<Field>),
-    Put(Vec<Field>),
-    Set {
-        key: String,
-        fields: Vec<(u32, Field)>,
-    },
-    Remove(String),
-}
+pub use exact_engine_api::door::CapturedPoint as Point;
 
 /// The most points one turn admits as one edit (§4).
-pub const MAX_POINTS: usize = 8;
+pub use exact_engine_api::door::MAX_ORIGIN_POINTS as MAX_POINTS;
 
 /// What the runner asks of the origin port, in issue order.
 #[derive(Clone, PartialEq)]
@@ -155,7 +127,7 @@ pub enum OriginWork {
 
 /// The failure code of a collection whose stored rows this session no longer knows: an edit
 /// or a served reply whose outcome is unknown, or a store another writer took.
-pub const RECOVERY: &str = "collection-recovery";
+pub use exact_engine_api::door::COLLECTION_RECOVERY as RECOVERY;
 
 /// A port refusal or remedy as the app reads it: `failure(x)`'s code, message and reason.
 #[derive(Clone, PartialEq, Eq)]

@@ -16,9 +16,12 @@ cssparser = { version = "0.37.0", default-features = false }
 exact-color = { path = "../color" }
 exact-motion = { path = "../motion" }
 exact-num = { path = "../num" }
+exact-scene-schema = { path = "../scene/schema" }
 exact-stdlib = { path = "../engine/stdlib" }
+exact-style-api = { path = "../engine/style/api" }
 exact-svg-filter = { path = "../svg-filter" }
 exact-textflow = { path = "../textflow" }
+exact-vector = { path = "../vector" }
 icu_properties = "2.3.0"
 smol_str = "0.2.2"
 taffy = { version = "0.14", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size", "calc", "parse"] }

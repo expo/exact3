@@ -10,7 +10,8 @@
 mod build;
 mod process;
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
-use exact_runner::{DataError, DataSource, Value};
+use exact_plan::Value;
+use exact_runner::{DataError, DataSource};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};

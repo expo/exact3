@@ -6,5 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-canvas = { path = "../../canvas" }
+exact-engine-api = { path = "../../engine/api" }
 exact-plan = { path = "../../plan" }
 exact-runner = { path = "../../runner" }

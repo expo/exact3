@@ -27,7 +27,7 @@ pub fn link() {
 }
 
 /// Most shadows one `box-shadow` takes: a bound on what crosses to a host.
-pub const MAX_SHADOWS: usize = 8;
+pub use exact_style_api::MAX_SHADOWS;
 
 /// The row: `none` (the initial value, no shadows) or a list, painted as
 /// CSS paints it, the first shadow on top.

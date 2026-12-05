@@ -96,7 +96,7 @@ impl Admission {
             if before.is_none() {
                 self.published_epoch = None;
             }
-            self.authored_inert = kernel.has_prop(exact_kernel::PropId::Inert);
+            self.authored_inert = kernel.has_prop(exact_scene::PropId::Inert);
             #[cfg(all(exact_native, debug_assertions))]
             {
                 self.authored_reads += 1;
@@ -370,9 +370,9 @@ impl Host {
             && (!facts.visits.is_empty()
                 || (cfg!(exact_native)
                     && [
-                        exact_kernel::PropId::NavigationKey,
-                        exact_kernel::PropId::NavigationBar,
-                        exact_kernel::PropId::NavigationScroll,
+                        exact_scene::PropId::NavigationKey,
+                        exact_scene::PropId::NavigationBar,
+                        exact_scene::PropId::NavigationScroll,
                     ]
                     .into_iter()
                     .any(|id| kernel.has_prop(id))));
@@ -467,7 +467,7 @@ impl Host {
         let Some(slot) = arena.slot_of(node).filter(|&slot| {
             matches!(
                 arena.node_type(slot),
-                exact_kernel::NodeType::List | exact_kernel::NodeType::ScrollView
+                exact_scene::NodeType::List | exact_scene::NodeType::ScrollView
             )
         }) else {
             // The posted scroll's geometry reports invalid IDs and kinds.
@@ -717,7 +717,7 @@ impl Host {
         #[cfg(all(exact_native, debug_assertions))]
         if facts.input_seed == Facts::REREAD_AUTHORED_INERT {
             state.authored_reads += 1;
-            std::hint::black_box(kernel.has_prop(exact_kernel::PropId::Inert));
+            std::hint::black_box(kernel.has_prop(exact_scene::PropId::Inert));
         }
         let facts = Facts {
             authored_inert: Some(state.authored(kernel)),
@@ -794,8 +794,8 @@ fn visible(_kernel: &Kernel, _node: Node, _facts: &Facts) -> bool {
     }
     #[cfg(exact_native)]
     return _kernel.node(_node).is_none_or(|n| {
-        n.computed_row(exact_kernel::StyleId::Visibility, |s| s.visibility)
-            == exact_kernel::Visibility::Visible
+        n.computed_row(exact_style_api::StyleId::Visibility, |s| s.visibility)
+            == exact_style_api::Visibility::Visible
     });
     #[cfg(not(exact_native))]
     true

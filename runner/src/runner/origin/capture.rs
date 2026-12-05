@@ -64,7 +64,16 @@ fn step(point: &Point) -> Step {
         Point::Set { key, fields } => Step::Set(
             key.clone(),
             (fields.iter())
-                .map(|(place, f)| (*place, f.value()))
+                .map(|(place, f)| {
+                    (
+                        *place,
+                        match f {
+                            Field::Text(s) => Value::str(s),
+                            Field::Number(n) => Value::Number(*n),
+                            Field::Bool(b) => Value::Bool(*b),
+                        },
+                    )
+                })
                 .collect(),
             Default::default(),
         ),

@@ -49,7 +49,7 @@ pub fn callback(store: &Store, grants: &str) -> Result<String, DataError> {
                 .into(),
         ));
     }
-    exact_runner::auth::carrier_callback(grants, None).ok_or_else(|| {
+    exact_engine_api::door::carrier_callback(grants, None).ok_or_else(|| {
         DataError::Unavailable("authCallback: the grants name no auth.callback".into())
     })
 }

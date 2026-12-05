@@ -13,7 +13,7 @@ use crate::style::{Color, ColorValue};
 use std::fmt::Write as _;
 
 /// Most stops one gradient takes: a bound on what crosses to a native host.
-pub const MAX_STOPS: usize = 64;
+pub use exact_style_api::MAX_STOPS;
 
 /// The row: `none` (the initial value, no layers) or gradient layers, the
 /// first painted on top, as CSS paints them.
@@ -21,7 +21,7 @@ pub const MAX_STOPS: usize = 64;
 pub struct BackgroundImage(Vec<Gradient>);
 
 /// Most layers one `background-image` takes (LLP 1077 D5).
-pub const MAX_LAYERS: usize = 4;
+pub use exact_style_api::MAX_LAYERS;
 
 /// One gradient.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,15 +48,7 @@ pub struct Stop {
 }
 
 /// A stop position before the box is known.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopUnit {
-    /// Percent of the gradient line.
-    Percent,
-    /// CSS pixels along the gradient line.
-    Px,
-    /// An omitted position, distributed by CSS's fix-up.
-    Auto,
-}
+pub use exact_style_api::StopUnit;
 
 /// The gradient's shape.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -85,87 +77,11 @@ pub enum GradientKind {
     },
 }
 
-/// A linear gradient's direction.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Direction {
-    /// Degrees; `to <side>` is one of 0, 90, 180, 270.
-    Angle(f32),
-    /// `to <corner>`: right (else left), bottom (else top).
-    Corner {
-        /// `right`, else `left`.
-        right: bool,
-        /// `bottom`, else `top`.
-        bottom: bool,
-    },
-}
-
-/// CSS `<radial-extent>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Extent {
-    /// `closest-side`.
-    ClosestSide,
-    /// `closest-corner`.
-    ClosestCorner,
-    /// `farthest-side`.
-    FarthestSide,
-    /// `farthest-corner`, the initial value.
-    FarthestCorner,
-}
-
-/// CSS `<radial-size>` (CSS Images 3 §3.2.1).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum RadialSize {
-    /// An extent keyword, measured from the centre to the box.
-    Extent(Extent),
-    /// Horizontal and vertical radii; a circle's are one px length twice.
-    Radii([Length; 2]),
-}
-
-/// A `<length-percentage>` of a position or a radius.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Length {
-    /// CSS pixels.
-    Px(f32),
-    /// Percent of the box's side, 0–100 (keywords are 0, 50, 100).
-    Percent(f32),
-}
-
-impl Length {
-    fn resolve(self, side: f32) -> f32 {
-        match self {
-            Length::Px(px) => px,
-            Length::Percent(p) => side * p / 100.0,
-        }
-    }
-}
-
-/// Where a gradient sits in a box of a given size, in the box's coordinates.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Geometry {
-    /// Stop 0% at `start`, 100% at `end`; colours extend past both.
-    Linear {
-        /// The 0% point.
-        start: (f32, f32),
-        /// The 100% point.
-        end: (f32, f32),
-    },
-    /// Stops around `center`, stop 0% at `from` degrees (CSS's: 0 is up,
-    /// clockwise), 100% a full turn on.
-    Conic {
-        /// The centre.
-        center: (f32, f32),
-        /// Where the turn starts, degrees.
-        from: f32,
-    },
-    /// Stop 0% at `center`, 100% on the ellipse of `radii`; the last colour
-    /// fills beyond it.
-    Radial {
-        /// The centre.
-        center: (f32, f32),
-        /// Horizontal and vertical radii (equal for a circle).
-        radii: (f32, f32),
-    },
-}
+/// A linear gradient's direction, radial extent/size, length-percentage, and resolved geometry.
+pub use exact_style_api::{
+    Extent, GradientDirection as Direction, GradientGeometry as Geometry, GradientLength as Length,
+    RadialSize,
+};
 
 /// The grammar, once linked ([`link`]). Only a wasm artifact reads it.
 #[cfg(target_arch = "wasm32")]

@@ -22,7 +22,7 @@ contract-types = { path = "../../contract/types" }
 exact-engine-origin = { path = "../../engine/interim/origin" }
 exact-partition-writer = { path = "../../engine/partition-writer" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }
+exact-engine-api = { path = "../../engine/api" }
 exact-store-file-host = { path = "../../store/file-host" }
 exact-store-sqlite = { path = "../../store/sqlite" }
 exact-sync-client = { path = "../client" }

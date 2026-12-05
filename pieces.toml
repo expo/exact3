@@ -67,6 +67,7 @@ check = "cargo test -p exact-scene"
 seeded = "cargo test -p exact-scene --test changes seeded_"
 interface = "scene/src/lib.rs"
 ceiling = 10750
+grow = [[600, "Extract NodeType, PropId, OpCode, ARIA_ROLES, ROLE_KEYS, and CONTROLS from retiring kernel into scene/schema (LLP 1210.000 D1)."]]
 
 [[piece]]
 path = "apple"
@@ -82,6 +83,7 @@ seeded = "cargo test -p exact-session seeded_ -- --include-ignored"
 interface = "session/api/src/lib.rs"
 interim = "session/host/interim"
 ceiling = 31500
+grow = [[600, "Add concrete engine/core-backed CoreHost in session/host replacing session/host/interim (LLP 1210.000 D1, D5)."]]
 
 [[piece]]
 path = "engine"
@@ -90,6 +92,7 @@ seeded = "cargo test -p exact-engine-host seeded_"
 interface = "engine/api/src/lib.rs"
 interim = "engine/interim"
 ceiling = 63500
+grow = [[500, "Extract pure CSS style schema/enums/colors/lengths into engine/style/api and runner door/secrets/viewport helpers into engine/api (LLP 1210.000 D1)."]]
 
 [[piece]]
 path = "loop"
@@ -322,6 +325,7 @@ check = "cargo test -p exact-vector"
 seeded = "cargo test -p exact-vector seeds_change_what_they_name"
 interface = "vector/src/record.rs"
 ceiling = 1200
+grow = [[850, "Extract pure SVG path, transform, shape, and paint descriptors from retiring kernel into vector/src/svg (LLP 1210.000 D1)."]]
 
 [[piece]]
 path = "store"

@@ -225,7 +225,7 @@ fn the_engines_set_of_a_compiled_title_replaces_it_on_the_server<D: StoreDirecto
     directory: impl Fn() -> D,
 ) {
     use exact_engine_origin::{field_number, port_write};
-    use exact_runner::runner::{Field as Captured, Point};
+    use exact_engine_api::door::{CapturedField as Captured, CapturedPoint as Point};
     let compiled = compiled_notes();
     let (plan, declaration) = (compiled.plan(), compiled.declaration());
     let fields = plan.type_(declaration.shape).fields;

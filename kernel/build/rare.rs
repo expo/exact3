@@ -74,10 +74,7 @@ fn emit_rare(w: &mut String, schema: &Schema) {
         "    }\n",
         "}\n",
     ));
-    writeln!(w, "impl StyleMask {{").unwrap();
-    writeln!(w, "    /// The rows [`RareRows`] holds.").unwrap();
-    writeln!(w, "    pub fn rare() -> StyleMask {{ let mut m = StyleMask::EMPTY; {mask}m }}").unwrap();
-    writeln!(w, "}}").unwrap();
+    let _ = mask;
 }
 
 /// `copy_rows`' rare rows: nothing to do, and no allocation, when neither
