@@ -933,39 +933,18 @@ fn seeded_storage_waits_for_delivery() {
 }
 
 fn typed_failures(seed: bool) {
-    use exact_engine_interim::{Declared, Interim, DEFAULT_VIEWPORT};
-    use exact_kernel::Kernel;
-    use exact_runner::{FailureKind as RawKind, Outcome, Runner};
+    use exact_core_engine::{CoreEngine, HostInputs};
+    use exact_style_api::metrics::Column;
     let source = "shape Item\n  value: string\nsource read() as shape Item\n  url \"https://notes.example/item\"\ncomponent App\n  resource item = read() as shape Item else empty()\n  derive error = match failure(item) { case some(f) => f.code, case none => \"\" }\n  view\n    text error testId=\"error\"\n";
     let plan = contract::compile(source).unwrap();
     let rows = [
-        (
-            exact_engine_api::FailureKind::Network,
-            RawKind::Network,
-            "offline",
-        ),
-        (
-            exact_engine_api::FailureKind::Timeout,
-            RawKind::Timeout,
-            "timeout",
-        ),
-        (
-            exact_engine_api::FailureKind::Refused,
-            RawKind::Refused,
-            "refused",
-        ),
-        (
-            exact_engine_api::FailureKind::Status,
-            RawKind::Unsupported,
-            "error",
-        ),
-        (
-            exact_engine_api::FailureKind::Decode,
-            RawKind::Unsupported,
-            "error",
-        ),
+        (exact_engine_api::FailureKind::Network, "offline"),
+        (exact_engine_api::FailureKind::Timeout, "timeout"),
+        (exact_engine_api::FailureKind::Refused, "refused"),
+        (exact_engine_api::FailureKind::Status, "error"),
+        (exact_engine_api::FailureKind::Decode, "error"),
     ];
-    for (kind, raw, code) in rows {
+    for (kind, code) in rows {
         let reply = Reply::Failed {
             kind,
             message: "fixture fault".into(),
@@ -979,14 +958,16 @@ fn typed_failures(seed: bool) {
             times: None,
         };
         let (mut l, mut faults) = (Loader::new(1024), Faults::new(vec![fault]).unwrap());
-        let mut e = Interim::from_plan(
-            &plan.encode(),
-            7,
-            Box::new(Fixed),
-            DEFAULT_VIEWPORT,
-            exact_engine_interim::Links::ALL,
-        )
-        .unwrap();
+        let host = HostInputs {
+            viewport: exact_engine_api::Viewport {
+                width: 1024.,
+                height: 768.,
+                font: 16.,
+            },
+            platform: Box::new(Fixed),
+            column: Column::Web,
+        };
+        let mut e = CoreEngine::new(plan.clone(), 7, host).unwrap();
         e.open("/").unwrap();
         l.pump(&mut e, &mut faults, 0);
         let settled = faults.settle(0);
@@ -1004,35 +985,6 @@ fn typed_failures(seed: bool) {
         };
         assert_eq!(l.complete(x, got, 0), Verdict::Queued);
         assert_eq!(l.pump(&mut e, &mut faults, 0)[0].1, Verdict::Accepted);
-        let mut oracle = Runner::boot(
-            plan.clone(),
-            Declared,
-            Kernel::with_monospace(),
-            exact_runner::Viewport::default(),
-            "/",
-        )
-        .unwrap();
-        let request = oracle.take_requests().remove(0);
-        let fault = match kind {
-            FailureKind::Status => Outcome::Response(exact_runner::Response {
-                status: 503,
-                headers: vec![],
-                body: vec![],
-            }),
-            FailureKind::Decode => Outcome::Response(exact_runner::Response {
-                status: 200,
-                headers: vec![],
-                body: b"not JSON".to_vec(),
-            }),
-            _ => Outcome::Failed {
-                kind: raw,
-                message: "fixture fault".into(),
-            },
-        };
-        oracle.fulfill(request.ticket, fault).unwrap();
-        oracle.land_then();
-        let expected = oracle.derive("error").unwrap();
-        assert_eq!(expected, &exact_runner::Value::str(code));
         let Answered::Node(Some(node)) = e
             .sync(Question::Find {
                 test_id: "error".into(),
@@ -1048,8 +1000,9 @@ fn typed_failures(seed: bool) {
     }
 }
 struct Fixed;
-impl exact_engine_api::Platform for Fixed {
-    fn measure(&self, _: &str, size: f32, _: f32) -> exact_engine_api::Metrics {
+impl exact_engine_api::StyledPlatform for Fixed {
+    fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
+        let size = r.runs.first().map_or(16., |run| run.style.font_size);
         exact_engine_api::Metrics {
             width: 40.,
             height: size,

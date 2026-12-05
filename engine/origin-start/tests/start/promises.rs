@@ -12,8 +12,8 @@
 //!    forgets its store, so the lease outlives it: the fresh start is refused busy.
 
 use super::support::*;
+use exact_core_origin::CollectionCapability;
 use exact_engine_api::{Acknowledgement, Engine as _, Verdict};
-use exact_engine_origin::CollectionCapability;
 use exact_origin_start::{Door, Progress, Retry, StartRefused, Started, Why};
 use exact_partition_writer::{NotPosted, Posted};
 use exact_store_api::Refusal;

@@ -40,7 +40,7 @@ impl OneEdit {
         let plan = CollectionPlan::decode(envelope(), Admission::Open).unwrap();
         let (app_id, name) = (&plan.plan().app_id, &plan.declaration().name);
         let row = Row {
-            shape: exact_engine_origin::shape_id(&plan).unwrap(),
+            shape: exact_core_origin::shape_id(&plan).unwrap(),
             version: 1,
             fields: vec![
                 Field::Text("late".into()),
@@ -136,7 +136,7 @@ fn reopened(
     ready: impl FnOnce(),
 ) -> (Started<OneEdit>, OriginHead) {
     let signal = Arc::new(Signal::default());
-    let catalog = exact_engine_origin::descriptor;
+    let catalog = exact_core_origin::descriptor;
     let open = |launched, _| {
         Ok(OneEdit {
             launched,
@@ -148,7 +148,7 @@ fn reopened(
         })
     };
     let starting = exact_origin_start::start(
-        exact_engine_origin::CollectionLinks::FLAT,
+        exact_core_origin::CollectionLinks::FLAT,
         envelope(),
         path.to_owned(),
         factory(log, plan),

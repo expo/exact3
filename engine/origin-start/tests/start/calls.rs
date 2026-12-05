@@ -24,7 +24,7 @@ fn seeded(rows: usize) -> (tempfile::TempDir, std::path::PathBuf) {
     let plan = CollectionPlan::decode(envelope(), Admission::Open).unwrap();
     let app_id = plan.plan().app_id.clone();
     let name = plan.declaration().name.clone();
-    let schema = exact_engine_origin::descriptor(&plan, &app_id).unwrap();
+    let schema = exact_core_origin::descriptor(&plan, &app_id).unwrap();
     let partition = Partition {
         origin_links: None,
         schema: &schema,
@@ -51,7 +51,7 @@ fn seeded(rows: usize) -> (tempfile::TempDir, std::path::PathBuf) {
     let CollectionReply::Opened(Ok(mut head)) = run(open) else {
         panic!("the seeding writer opens the collection");
     };
-    let shape = exact_engine_origin::shape_id(&plan).unwrap();
+    let shape = exact_core_origin::shape_id(&plan).unwrap();
     let row = |i: usize| Row {
         shape,
         version: 1,
@@ -98,7 +98,7 @@ fn the_sessions(path: &Path, factory: impl FnOnce() -> Recorded + Send + 'static
         origin_links: None,
         directory: factory,
         path: path.to_owned(),
-        schema: exact_engine_origin::descriptor(&plan, &app_id).unwrap(),
+        schema: exact_core_origin::descriptor(&plan, &app_id).unwrap(),
         app_id: app_id.clone(),
         name: plan.declaration().name.clone(),
     };
@@ -110,7 +110,7 @@ fn the_sessions(path: &Path, factory: impl FnOnce() -> Recorded + Send + 'static
     let Report::Launched(Ok(epoch)) = reported() else {
         panic!("the launch");
     };
-    let selection = exact_engine_origin::CollectionLinks::FLAT
+    let selection = exact_core_origin::CollectionLinks::FLAT
         .select(plan)
         .unwrap();
     let mut engine = open(Launched { app_id, epoch }, selection).unwrap();

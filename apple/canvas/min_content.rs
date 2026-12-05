@@ -1,6 +1,6 @@
 use super::{MeasureParagraph, MeasureRun, Measurement, Metrics, StyledMeasure};
-use exact_kernel::WhiteSpace;
 use exact_style_api::OverflowWrap;
+use exact_style_api::WhiteSpace;
 
 pub(super) fn advance(
     measure: StyledMeasure,

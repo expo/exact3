@@ -152,7 +152,7 @@ fn writer_of(
     let bytes = envelope(source);
     let opened = CollectionPlan::decode_extended(&bytes, Admission::Open).unwrap();
     let schema = Box::leak(Box::new(
-        exact_engine_origin::descriptor(&opened, "dev.exact.products").unwrap(),
+        exact_core_origin::descriptor(&opened, "dev.exact.products").unwrap(),
     ));
     let partition = Partition {
         origin_links: None,
@@ -351,7 +351,7 @@ fn a_stored_key_past_two_to_the_fifty_three_is_refused_at_open() {
         let (dir, (_root, path)) = (Dir::default(), directory());
         let bytes = envelope(PRODUCTS);
         let opened = CollectionPlan::decode(&bytes, Admission::Open).unwrap();
-        let shape = exact_engine_origin::shape_id(&opened).unwrap();
+        let shape = exact_core_origin::shape_id(&opened).unwrap();
         let mut w = writer(&dir, &path, Seed::None);
         run(&mut w, open_as("items"));
         let rows = (keys.iter())

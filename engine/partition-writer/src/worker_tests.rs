@@ -10,8 +10,8 @@ use exact_collection_door::{
     collection_id, CollectionOp, CollectionReply, CollectionWork, Edit, EditDelivery, EditReply,
     OperationId, OriginHead, OriginRefusal, Write,
 };
-use exact_engine_origin::{field_number, port_write};
-use exact_runner::runner::{Field::Text, Point};
+use exact_core_origin::{field_number, port_write};
+use exact_engine_api::door::{CapturedField::Text, CapturedPoint as Point};
 use exact_store_api::Refusal;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};

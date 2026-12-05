@@ -18,7 +18,7 @@ use exact_plan::Value as PlanValue;
 pub(super) fn rows(n: i64) -> Vec<Row> {
     let bytes = envelope(PRODUCTS);
     let opened = CollectionPlan::decode(&bytes, Admission::Open).unwrap();
-    let shape = exact_engine_origin::shape_id(&opened).unwrap();
+    let shape = exact_core_origin::shape_id(&opened).unwrap();
     (1..=n)
         .map(|k| Row {
             shape,

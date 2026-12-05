@@ -107,17 +107,35 @@ impl CollectionLinks {
         (self.read_plan)(envelope, admission)
     }
 
+    /// Resolve collection links from an admitted declaration (for development hosts).
+    pub fn for_plan(decl: &exact_plan::collection::Declaration) -> Self {
+        if decl.projected_order().is_some() {
+            return Self::FLAT.with_projected_order();
+        }
+        let links = if decl.has_mapped_fields() {
+            Self::FLAT.with_mapped_fields()
+        } else {
+            Self::FLAT
+        };
+        if decl.is_in_served_order() {
+            links.with_served_order()
+        } else if decl.has_composite_key() {
+            links.with_composite_window()
+        } else {
+            links
+        }
+    }
+
     pub fn select(self, plan: CollectionPlan) -> Result<SelectedCollection, String> {
         let decl = plan.declaration();
-        if decl.is_in_served_order() && !self.served_order {
+        let served_order = decl.is_in_served_order();
+        if self.mapped_fields != decl.has_mapped_fields()
+            || self.composite_window != (decl.has_composite_key() || served_order)
+            || self.served_order != served_order
+            || self.projected_order != decl.projected_order().is_some()
+        {
             return Err(format!(
-                "collection {:?} requires served-order links (with_served_order)",
-                decl.name
-            ));
-        }
-        if !decl.order.is_empty() && !self.projected_order {
-            return Err(format!(
-                "collection {:?} requires projected-order links (with_projected_order)",
+                "collection {:?}: regenerate its product links from the admitted plan",
                 decl.name
             ));
         }

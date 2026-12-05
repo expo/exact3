@@ -1639,12 +1639,12 @@ name = "exact-engine-worker"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-engine-slice",
  "exact-plan",
- "exact-runner",
  "exact-scene",
+ "exact-style-api",
 ]
 
 [[package]]
@@ -2059,16 +2059,17 @@ name = "exact-loader"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-engine-api",
  "exact-engine-interim",
  "exact-engine-slice",
- "exact-kernel",
  "exact-location",
  "exact-model",
  "exact-num",
  "exact-plan",
  "exact-route",
  "exact-runner",
+ "exact-style-api",
  "toml 0.8.23",
 ]
 
@@ -2257,12 +2258,10 @@ dependencies = [
  "contract",
  "exact-collection-api",
  "exact-collection-door",
+ "exact-core-origin",
  "exact-engine-api",
- "exact-engine-interim",
- "exact-engine-origin",
  "exact-partition-writer",
  "exact-plan",
- "exact-runner",
  "exact-store-api",
  "exact-store-file-host",
  "tempfile",
@@ -2298,6 +2297,7 @@ dependencies = [
  "exact-collection",
  "exact-collection-api",
  "exact-collection-door",
+ "exact-core-origin",
  "exact-engine-api",
  "exact-engine-interim",
  "exact-engine-origin",
@@ -2765,7 +2765,6 @@ dependencies = [
  "exact-engine-calls",
  "exact-engine-carrier",
  "exact-engine-interim",
- "exact-kernel",
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
@@ -2774,6 +2773,7 @@ dependencies = [
  "exact-runner",
  "exact-scene",
  "exact-scene-images",
+ "exact-scene-schema",
  "exact-session",
  "exact-session-host",
  "exact-session-verify-api",

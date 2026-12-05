@@ -15,8 +15,9 @@ exact-route = { path = "../route" }
 
 [dev-dependencies]
 toml = "0.8"
+exact-core-engine = { path = "../engine/core-engine" }
 exact-engine-slice = { path = "../engine/slice" }
 exact-engine-interim = { path = "../engine/interim" }
 exact-runner = { path = "../runner" }
+exact-style-api = { path = "../engine/style/api" }
 contract = { path = "../contract/cli" }
-exact-kernel = { path = "../kernel" }

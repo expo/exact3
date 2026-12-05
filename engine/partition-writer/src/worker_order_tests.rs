@@ -23,7 +23,7 @@ fn a_replace_posted_before_its_open_waits_behind_it() {
         origin_links: None,
         directory: dir.fresh(),
         path: path.clone(),
-        schema: exact_engine_origin::descriptor(&opened, app_id).unwrap(),
+        schema: exact_core_origin::descriptor(&opened, app_id).unwrap(),
         app_id: app_id.into(),
         name: "items".into(),
     };

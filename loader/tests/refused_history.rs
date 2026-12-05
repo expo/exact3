@@ -1,6 +1,7 @@
+use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_engine_interim::Interim;
 use exact_loader::{faults::Faults, Loaded};
+use exact_style_api::metrics::Column;
 
 #[test]
 fn a_refused_completion_does_not_materialize_history() {
@@ -72,12 +73,10 @@ mod turn_allocations {
     }
 }
 
-fn reply_fixture() -> (Interim, Reply) {
-    use exact_engine_interim::{Links, DEFAULT_VIEWPORT};
-
+fn reply_fixture() -> (CoreEngine, Reply) {
     struct Measure;
-    impl Platform for Measure {
-        fn measure(&self, _: &str, _: f32, _: f32) -> Metrics {
+    impl StyledPlatform for Measure {
+        fn measure(&self, _: &Measurement<'_>) -> Metrics {
             Metrics {
                 width: 10.0,
                 height: 10.0,
@@ -88,15 +87,22 @@ fn reply_fixture() -> (Interim, Reply) {
     let plan = contract::compile(
         "shape Item\n  value: string\nsource read() as shape Item\n  url \"https://items.example/item\"\ncomponent App\n  resource item = read() as shape Item else empty()\n  state counter = 0\n  action increment\n    counter = counter + 1\n  view\n    column\n      text item.value\n      button press=increment testId=\"turn\"\n        text `${counter}`\n",
     )
-    .unwrap()
-    .encode();
+    .unwrap();
     let reply = Reply::Response {
         status: 200,
         headers: vec![],
         body: br#"{"value":"done"}"#.to_vec(),
     };
-    let engine =
-        Interim::from_plan(&plan, 1, Box::new(Measure), DEFAULT_VIEWPORT, Links::ALL).unwrap();
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 1024.,
+            height: 768.,
+            font: 16.,
+        },
+        platform: Box::new(Measure),
+        column: Column::Web,
+    };
+    let engine = CoreEngine::new(plan, 1, host).unwrap();
     (engine, reply)
 }
 
@@ -143,7 +149,7 @@ fn a_duplicate_reply_after_forgetting_uses_the_absolute_index() {
     assert_eq!(loaded.next_turn_index(), 4);
 }
 
-fn refused_completion_history(count: fn(&Interim) -> usize) -> Vec<usize> {
+fn refused_completion_history(count: fn(&CoreEngine) -> usize) -> Vec<usize> {
     use std::time::Instant;
 
     let mut copies = Vec::new();

@@ -5,7 +5,7 @@
 use super::support::*;
 use exact_collection_api::origin::StoreWhy;
 use exact_collection_door::OriginRefusal;
-use exact_engine_origin::{CollectionLinks, SelectedCollection};
+use exact_core_origin::{CollectionLinks, SelectedCollection};
 use exact_origin_start::{Launched, ProductLinks, Progress, Retry, StartRefused, Why};
 use exact_partition_writer::Refused;
 use exact_plan::collection::CollectionPlan;
@@ -244,7 +244,7 @@ fn a_slow_engine_build_does_not_spend_the_stores_bound() {
         envelope(),
         path,
         factory(&Log::default(), Plan::default()),
-        exact_engine_origin::descriptor,
+        exact_core_origin::descriptor,
         // A bound wide enough for a store on a busy disk; the build above is longer still.
         Duration::from_millis(1_500),
         waker(&signal),
@@ -272,7 +272,7 @@ fn a_directory_the_system_denies_is_refused_until_access_is_allowed() {
     let denied = refused(
         &path,
         envelope(),
-        exact_engine_origin::descriptor,
+        exact_core_origin::descriptor,
         BOUND,
         open,
         Plan::default(),
@@ -304,7 +304,7 @@ fn a_relative_path_is_refused_before_any_thread_and_never_retried() {
         envelope(),
         PathBuf::from("data/notes"),
         factory(&log, Plan::default()),
-        exact_engine_origin::descriptor,
+        exact_core_origin::descriptor,
         BOUND,
         || {},
         open,
@@ -348,7 +348,7 @@ fn refused(
 #[test]
 fn the_store_and_the_host_refuse_a_start_by_name() {
     let (_dir, path) = directory();
-    let descriptor = exact_engine_origin::descriptor;
+    let descriptor = exact_core_origin::descriptor;
     let bad = refused(
         &path,
         b"not an envelope",
@@ -390,7 +390,7 @@ fn the_store_and_the_host_refuse_a_start_by_name() {
     lived.until_released();
     // Rows another declaration of the shape wrote: never.
     let typed = |plan: &exact_plan::collection::CollectionPlan, app_id: &str| {
-        exact_engine_origin::catalog(plan, app_id, plan.declaration().shape.0)
+        exact_core_origin::catalog(plan, app_id, plan.declaration().shape.0)
     };
     let other = refused(&path, envelope(), typed, BOUND, open, Plan::default());
     assert_eq!(other.why, Why::Descriptor, "{other:?}");
@@ -419,7 +419,7 @@ fn a_flat_start_refuses_projected_links_before_taking_epoch_one() {
         envelope(),
         path.clone(),
         factory(&log, Plan::default()),
-        exact_engine_origin::descriptor,
+        exact_core_origin::descriptor,
         BOUND,
         waker(&signal),
         |_, _| -> Result<Engine, String> { panic!("a refused selection reached the opener") },
@@ -435,7 +435,7 @@ fn a_flat_start_refuses_projected_links_before_taking_epoch_one() {
         envelope(),
         path,
         factory(&Log::default(), Plan::default()),
-        exact_engine_origin::descriptor,
+        exact_core_origin::descriptor,
         BOUND,
         waker(&signal),
         |launched, selection| {
@@ -484,7 +484,7 @@ fn a_mapped_served_envelope_names_the_collection_when_its_reader_is_unselected()
         &app.envelope,
         path.clone(),
         factory(&log, Plan::default()),
-        exact_engine_origin::descriptor,
+        exact_core_origin::descriptor,
         BOUND,
         || {},
         open,
@@ -520,7 +520,7 @@ fn a_catalog_with_another_order_refuses_the_named_collection() {
     let mut declared = default.declaration().clone();
     declared.order = encode_origin_order(declared.key, declared.key, true);
     let descending = CollectionPlan::encode(default.plan(), &[declared]).unwrap();
-    let descriptor = exact_engine_origin::descriptor;
+    let descriptor = exact_core_origin::descriptor;
     let unlinked = refused(&path, &descending, descriptor, BOUND, open, Plan::default());
     assert_eq!(
         unlinked.message(),
@@ -632,7 +632,7 @@ fn refused_then_started(joining: bool) -> (bool, Result<(), StartRefused>) {
     drop(live);
     first.until_released();
     let typed = |plan: &exact_plan::collection::CollectionPlan, app_id: &str| {
-        exact_engine_origin::catalog(plan, app_id, plan.declaration().shape.0)
+        exact_core_origin::catalog(plan, app_id, plan.declaration().shape.0)
     };
     let (log, gate) = (Log::default(), Arc::new(Gate::default()));
     let plan = Plan {

@@ -18,6 +18,7 @@ contract-analyze = { path = "../../contract/analyze" }
 contract-lower = { path = "../../contract/lower" }
 contract-syntax = { path = "../../contract/syntax" }
 contract-types = { path = "../../contract/types" }
+exact-core-origin = { path = "../core-origin" }
 exact-engine-api = { path = "../api" }
 exact-engine-interim = { path = "../interim" }
 exact-engine-origin = { path = "../interim/origin" }

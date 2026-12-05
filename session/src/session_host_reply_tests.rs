@@ -182,7 +182,7 @@ fn a_typed_edit_replays_delivered_work_and_remints_outstanding_work() {
 fn spent_commit_refusal_is_journaled_once() {
     with_source(
         "spent",
-        include_str!("../../../tests/refused-reply.contract"),
+        include_str!("../tests/refused-reply.contract"),
         |host| {
             host.send(Record::Open("/".into())).result.unwrap();
             let work = take(host);
@@ -265,7 +265,7 @@ fn failed_styled_replay_leaves_live_engine_and_copy_untouched() {
 fn an_invalid_reply_keeps_its_cause_and_is_journaled_once() {
     with_source(
         "invalid",
-        include_str!("../../../tests/refused-reply.contract"),
+        include_str!("../tests/refused-reply.contract"),
         |host| {
             host.send(Record::Open("/".into())).result.unwrap();
             let work = take(host);

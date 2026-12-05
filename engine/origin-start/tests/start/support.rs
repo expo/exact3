@@ -3,14 +3,12 @@
 //! thread, and a host that pumps once for each burst of wakes.
 
 use exact_collection_door::{CollectionReply, CollectionWork};
-use exact_engine_api::{Metrics, Platform, Verdict};
-use exact_engine_interim::{Calling, Links, DEFAULT_VIEWPORT};
-use exact_engine_origin::{
-    Collecting, CollectionCapability, CollectionLinks, Origin, SelectedCollection,
+use exact_core_origin::{
+    CollectionCapability, CollectionLinks, Origin, OriginDoor, SelectedCollection,
 };
+use exact_engine_api::Verdict;
 use exact_origin_start::{Collection, Launched, Progress, Starting};
 use exact_plan::collection::{Admission, CollectionPlan};
-use exact_runner::runner::Draws;
 use exact_store_api::{Batch, Durability, Epoch, Range, Refusal, Space, Store, StoreDirectory};
 use exact_store_file_host::{collection_partition, NativeDirectory};
 use std::path::{Path, PathBuf};
@@ -41,21 +39,8 @@ pub fn directory() -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
-/// The host's measure.
-struct Fixed;
-
-impl Platform for Fixed {
-    fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
-        Metrics {
-            width: 40.,
-            height: size,
-            baseline: size,
-        }
-    }
-}
-
-/// The origin engine, as a device opens it from the envelope alone.
-pub struct Engine(pub Collecting);
+/// The origin door, as a device opens it from the envelope alone.
+pub struct Engine(pub OriginDoor);
 
 impl Collection for Engine {
     type Capability = CollectionCapability;
@@ -91,22 +76,8 @@ impl Collection for Engine {
 /// Open the default-order fixture at the writer's epoch.
 pub fn open(launched: Launched, selection: SelectedCollection) -> Result<Engine, String> {
     let Launched { app_id, epoch } = launched;
-    let draws = Draws::Live(Box::new(|| [7; 16]));
-    let origin = Origin {
-        app_id,
-        epoch,
-        draws,
-    };
-    let opened = Collecting::opened_selected(selection, 7, DEFAULT_VIEWPORT, origin, |plan, _| {
-        Calling::new(
-            &plan.encode(),
-            7,
-            Box::new(Fixed),
-            DEFAULT_VIEWPORT,
-            Links::ALL,
-        )
-    });
-    opened.map(Engine)
+    let origin = Origin { app_id, epoch };
+    OriginDoor::new(selection, 7, origin).map(Engine)
 }
 
 /// One store call, with the thread that made it.
@@ -409,7 +380,7 @@ pub fn begin(
     factory: impl FnOnce() -> Recorded + Send + 'static,
     signal: &Arc<Signal>,
 ) -> Starting<Engine> {
-    let catalog = exact_engine_origin::descriptor;
+    let catalog = exact_core_origin::descriptor;
     let started = exact_origin_start::start(
         CollectionLinks::FLAT,
         envelope(),

@@ -9,9 +9,11 @@
 #![forbid(unsafe_code)]
 
 pub mod catalog;
+pub mod door;
 pub mod links;
 pub mod session;
 
 pub use catalog::{catalog, descriptor, field_number, port_write, shape_id, SOURCE};
+pub use door::{CollectionCapability, Origin, OriginDoor};
 pub use links::{CollectionLinks, SelectedCollection};
 pub use session::{CoreOriginError, CoreOriginSession, MountedCollection, OriginWindowFrame};

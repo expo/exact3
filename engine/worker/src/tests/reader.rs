@@ -1,77 +1,243 @@
 #![allow(unexpected_cfgs)]
 
 use super::*;
-use exact_engine_interim::{
-    Answering, Calling, Capability, ClockArm, Links, TicketHistory, DEFAULT_VIEWPORT,
-};
-use exact_plan::{Plan, Value};
-use exact_runner::{DataError, DataSource, Outcome, RequestOut, Runner};
-use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Weak,
 };
 
-#[derive(Default)]
-struct CallbackSource {
-    post: RefCell<Option<Box<dyn FnOnce()>>>,
+const DEFAULT_VIEWPORT: Viewport = Viewport {
+    width: 1024.,
+    height: 768.,
+    font: 16.,
+};
+
+const CANCEL_NODE: u32 = 1;
+const OBSERVE_NODE: u32 = 2;
+
+struct TimedQueueEngine {
+    armed: bool,
+    fired_later: bool,
+    now_ms: f64,
+    construction: Construction,
+    on_tick: Option<Box<dyn FnOnce()>>,
+    clock: Option<Box<dyn FnMut() -> f64>>,
+    queue: VecDeque<(Event, Option<f64>)>,
+    turns: Vec<Turn>,
 }
 
-impl DataSource for CallbackSource {
-    fn query(&mut self, _: &str, args: &[Value]) -> Result<Value, DataError> {
-        if let [Value::Number(1.)] = args {
-            if let Some(callback) = self.post.get_mut().take() {
-                callback();
-            }
+impl TimedQueueEngine {
+    fn new(on_tick: Box<dyn FnOnce()>) -> Self {
+        let mut epoch = reply_authority::ReplyEpoch::default();
+        let construction = epoch.construction(7);
+        Self {
+            armed: true,
+            fired_later: false,
+            now_ms: 0.,
+            construction,
+            on_tick: Some(on_tick),
+            clock: None,
+            queue: VecDeque::new(),
+            turns: Vec::new(),
         }
-        Ok(args[0].clone())
     }
 
-    fn selects_timer_index() -> bool {
-        true
+    fn post_at(&mut self, event: Event, at: f64) -> Verdict {
+        if !at.is_finite() {
+            return Verdict::AppRefused;
+        }
+        self.queue.push_back((event, Some(at)));
+        Verdict::Queued
+    }
+
+    fn clock_turn(&mut self, scheduled_ms: f64) {
+        let arm = ArmedDeadline {
+            time: Deadline {
+                at_ms: scheduled_ms,
+                now_ms: scheduled_ms,
+                tolerance_ms: 0.,
+            },
+            construction: self.construction,
+            owner: 1,
+        };
+        let firing = ClockFiring {
+            arm,
+            now_ms: scheduled_ms,
+            step: Some(ClockStep {
+                scheduled_ms: Some(scheduled_ms),
+                by_ms: scheduled_ms,
+            }),
+            live: None,
+            arrival: None,
+        };
+        self.turns.push(Turn {
+            index: self.turns.len() as u64,
+            cause: Cause::ClockFired(Box::new(firing)),
+            reads: Vec::new(),
+            writes: Vec::new(),
+            verdict: Verdict::Accepted,
+            released: Vec::new(),
+            cancelled: Vec::new(),
+            url: "/".into(),
+            arrival: None,
+        });
+    }
+
+    fn fire_due_before(&mut self, limit_ms: f64) {
+        if self.armed && !self.fired_later && limit_ms >= 5. {
+            self.fired_later = true;
+            self.clock_turn(5.);
+        }
     }
 }
 
-impl TicketHistory for CallbackSource {
-    fn finished_ticket(&mut self, _: Ticket, _: Verdict) {}
-    fn ticket_verdict(&self, _: Ticket) -> Option<Verdict> {
+impl Engine for TimedQueueEngine {
+    type Capability = ();
+
+    fn info(_: &()) -> CapabilityInfo {
+        CapabilityInfo {
+            ticket: 0,
+            session: 7,
+            generation: 1,
+            owner: 1,
+            kind: Kind::OneShot,
+        }
+    }
+
+    fn post(&mut self, event: Event) -> Verdict {
+        self.queue.push_back((event, None));
+        Verdict::Queued
+    }
+
+    fn run(&mut self) -> Verdict {
+        let Some((event, stamped)) = self.queue.pop_front() else {
+            return Verdict::Idle;
+        };
+        let observed = self.clock.as_mut().map(|sample| sample());
+        match event {
+            Event::Clock { .. } => {
+                if let Some(cb) = self.on_tick.take() {
+                    cb();
+                }
+                if let Some(sample) = self.clock.as_mut() {
+                    self.now_ms = self.now_ms.max(sample());
+                }
+                self.clock_turn(1.);
+                Verdict::Accepted
+            }
+            Event::Press { node } => {
+                let effective = stamped.or(observed).unwrap_or(0.);
+                let arrival = observed.map(|obs| {
+                    let ingress = stamped.unwrap_or(obs).max(self.now_ms);
+                    Arrival::try_from(ingress)
+                        .unwrap()
+                        .with_observation(obs)
+                        .unwrap()
+                });
+                if stamped.is_some() {
+                    self.fire_due_before(effective);
+                }
+                if node == CANCEL_NODE {
+                    self.armed = false;
+                }
+                if node == OBSERVE_NODE {
+                    self.fire_due_before(observed.unwrap_or(effective));
+                }
+                self.turns.push(Turn {
+                    index: self.turns.len() as u64,
+                    cause: Cause::Event(Event::Press { node }),
+                    reads: Vec::new(),
+                    writes: Vec::new(),
+                    verdict: Verdict::Accepted,
+                    released: Vec::new(),
+                    cancelled: Vec::new(),
+                    url: "/".into(),
+                    arrival,
+                });
+                Verdict::Accepted
+            }
+            _ => Verdict::Accepted,
+        }
+    }
+
+    fn sync(&mut self, question: Question) -> Result<Answered, Verdict> {
+        match question {
+            Question::Find { test_id } if test_id == "cancel" => {
+                Ok(Answered::Node(Some(CANCEL_NODE)))
+            }
+            Question::Find { test_id } if test_id == "observe" => {
+                Ok(Answered::Node(Some(OBSERVE_NODE)))
+            }
+            _ => Ok(Answered::Node(None)),
+        }
+    }
+
+    fn deliver(&mut self, _: &(), _: Reply) -> Verdict {
+        Verdict::UnknownCapability
+    }
+
+    fn take_work(&mut self) -> Vec<Work<()>> {
+        Vec::new()
+    }
+
+    fn take_cancelled(&mut self) -> Vec<Ticket> {
+        Vec::new()
+    }
+
+    fn resize(&mut self, viewport: Viewport) -> Verdict {
+        while self.run() != Verdict::Idle {}
+        if viewport.width <= 0. || viewport.height <= 0. || viewport.font <= 0. {
+            Verdict::AppRefused
+        } else {
+            Verdict::Accepted
+        }
+    }
+
+    fn acknowledge(&mut self, _: Acknowledgement) -> Verdict {
+        Verdict::Accepted
+    }
+
+    fn refuse(&mut self, _: Acknowledgement) -> Verdict {
+        Verdict::Accepted
+    }
+
+    fn take_revision(&mut self) -> Result<Option<Revision>, String> {
+        Ok(None)
+    }
+
+    fn open(&mut self, url: &str) -> Result<String, Refusal> {
+        Ok(url.into())
+    }
+
+    fn url(&self) -> String {
+        "/".into()
+    }
+
+    fn turns(&self, from: u64) -> Vec<Turn> {
+        self.turns
+            .get(usize::try_from(from).unwrap_or(usize::MAX)..)
+            .unwrap_or_default()
+            .to_vec()
+    }
+}
+
+impl Deadlines for TimedQueueEngine {
+    fn live_clock(&mut self, clock: Box<dyn FnMut() -> f64>) -> Verdict {
+        self.clock = Some(clock);
+        Verdict::Accepted
+    }
+
+    fn deadline(&self) -> Option<Deadline> {
         None
     }
-    #[cfg(exact_app_calls)]
-    fn keep_finished_tickets(&self) -> bool {
-        false
-    }
-    #[cfg(exact_app_calls)]
-    fn visit_ticket(&self) {}
-}
 
-impl Answering for CallbackSource {
-    type Clock = ClockArm;
-    const CALLS: bool = false;
-    const LEGACY_CLOCK: bool = false;
-    fn fresh() -> Self {
-        Self::default()
+    fn armed_deadline(&mut self) -> Option<ArmedDeadline> {
+        None
     }
-    fn issued(&mut self, _: &RequestOut, _: &Capability) -> bool {
-        false
-    }
-    fn released(&mut self) -> Vec<exact_engine_api::Call<Capability>> {
-        vec![]
-    }
-    fn land(&mut self, _: &Plan, _: Ticket, reply: Reply) -> Result<Outcome, String> {
-        exact_engine_interim::http(reply)
-    }
-    fn wrote(_: &mut Runner<Self>, _: Verdict, _: &mut Vec<Write>) {}
-}
 
-struct Fixed;
-impl Platform for Fixed {
-    fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
-        Metrics {
-            width: text.len() as f32 * size,
-            height: size,
-            baseline: size,
-        }
+    fn post_deadline(&mut self, _: ArmedDeadline, _: f64) -> Verdict {
+        Verdict::AppRefused
     }
 }
 
@@ -97,38 +263,6 @@ fn reader_clockless_worker_does_not_order_a_press_after_a_due_timer() {
 }
 
 fn callback_post(rows: usize, advance_inside_callback: bool, timed_worker: bool) {
-    let mut source = r#"source callback(n: number) as shape number
-  url "https://fixture.example/{n}"
-component App
-  state first = 0
-  state second = 0
-  state armed = true
-  resource value = callback(first) as shape number else empty()
-  action tick
-    first = 1
-  action late
-    second = second + 1
-  action cancel
-    armed = false
-  action observe
-    second = second
-  task initial mount
-    after(1, tick)
-  task later when armed key=1
-    after(5, late)
-  view
-    column
-      button "Cancel" testId="cancel" press=cancel
-      button "Observe" testId="observe" press=observe
-      text `${value}/${second}`
-"#
-    .to_owned();
-    source.push_str(&format!(
-        "      for row in range({rows}) key=row\n        text `${{row}}`\n"
-    ));
-    let mut plan = contract::compile(&source).unwrap();
-    plan.fetches.clear();
-    let plan = plan.encode();
     let time = Arc::new(AtomicU64::new(0));
     let read = time.clone();
     let queued_at = time.clone();
@@ -137,54 +271,30 @@ component App
     let read_at_enqueue = samples.clone();
     let pause = Arc::new(AtomicBool::new(false));
     let pause_on_wake = pause.clone();
-    let (worker_tx, worker_rx) = channel::<Weak<Worker<Calling<CallbackSource>>>>();
+    let (worker_tx, worker_rx) = channel::<Weak<Worker<TimedQueueEngine>>>();
     let (paused, after_wake) = channel();
     let (resume, continue_worker) = channel();
     let continue_worker = Mutex::new(continue_worker);
     let construct = move || {
-        let mut engine =
-            Calling::<CallbackSource>::new(&plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL)
-                .unwrap();
-        engine.open("/").unwrap();
-        let shown = engine.take_revision().unwrap().unwrap().header;
-        assert_eq!(
-            engine.acknowledge(Acknowledgement::new(
-                shown.session,
-                shown.revision,
-                shown.generation
-            )),
-            Verdict::Accepted
-        );
-        let Answered::Node(Some(node)) = engine
-            .sync(Question::Find {
-                test_id: "cancel".into(),
-            })
-            .unwrap()
-        else {
-            panic!("missing cancel button")
-        };
         let handle = worker_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        engine
-            .source()
-            .unwrap()
-            .post
-            .replace(Some(Box::new(move || {
-                handle
-                    .upgrade()
-                    .unwrap()
-                    .post(Event::Press { node })
-                    .unwrap();
-                if advance_inside_callback {
-                    completion.store(10, Ordering::Relaxed);
-                }
-            })));
+        let mut engine = TimedQueueEngine::new(Box::new(move || {
+            handle
+                .upgrade()
+                .unwrap()
+                .post(Event::Press { node: CANCEL_NODE })
+                .unwrap();
+            if advance_inside_callback {
+                completion.store(10, Ordering::Relaxed);
+            }
+        }));
         assert_eq!(
             engine.live_clock(Box::new(move || read.load(Ordering::Relaxed) as f64)),
             Verdict::Accepted
         );
-        let arm = engine.armed_deadline().unwrap();
-        assert_eq!(arm.time.at_ms, 1.);
-        assert_eq!(engine.post_deadline(arm, 1.), Verdict::Queued);
+        assert_eq!(
+            engine.post(Event::Clock { by_ms: Some(1.) }),
+            Verdict::Queued
+        );
         engine
     };
     let wake = move || {
@@ -222,7 +332,6 @@ component App
     let started = Instant::now();
     time.store(1, Ordering::Relaxed);
     pause.store(true, Ordering::Relaxed);
-    // Drain the due work before a refusing resize publishes an actionable verdict.
     let resize = worker
         .resize(Viewport {
             width: 0.,

@@ -137,41 +137,69 @@ pub fn catalog(
     let id: CollectionId = exact_collection_door::collection_id(app_id, &decl.name)
         .map_err(|e| format!("collection id {:?}: {e:?}", decl.name))?;
     let specs = row_fields(inner, decl)?;
-    let field_ids: Vec<_> = inner.type_(decl.shape).fields.iter().collect();
-    let mut fields = Vec::with_capacity(specs.len());
-    let mut primary_num = None;
-    for (idx, (fid, spec)) in field_ids.iter().zip(specs.iter()).enumerate() {
-        let num = field_number(u32::try_from(idx).expect("field place fits u32"));
-        if *fid == decl.key {
-            primary_num = Some(num);
-        }
-        let scalar = match spec.kind {
-            TypeKind::Number => Scalar::Number,
-            TypeKind::Bool => Scalar::Boolean,
-            _ => Scalar::Text,
-        };
-        fields.push(Field {
-            number: num,
-            scalar,
+    let start = inner.type_(decl.shape).fields.start;
+    let first_key = (decl.key.0 - start) as usize;
+    let second_key_place = decl
+        .served
+        .as_ref()
+        .and_then(|s| s.second_key)
+        .map(|fid| (fid.0 - start) as usize);
+    let is_key = |place: usize| place == first_key || second_key_place == Some(place);
+    let mut fields: Vec<Field> = specs
+        .into_iter()
+        .enumerate()
+        .map(|(place, spec)| Field {
+            number: field_number(u32::try_from(place).expect("field place fits u32")),
+            scalar: match spec.kind {
+                TypeKind::Number if is_key(place) && decl.served.is_some() => Scalar::Signed,
+                TypeKind::Number => Scalar::Number,
+                TypeKind::Bool => Scalar::Boolean,
+                _ => Scalar::Text,
+            },
             nullable: spec.optional,
             apart: None,
+        })
+        .collect();
+    let key = fields
+        .get(first_key)
+        .ok_or_else(|| format!("collection {:?}: missing key field", decl.name))?
+        .number;
+    let second_key = second_key_place.map(|place| fields[place].number);
+    let served_position = decl.is_in_served_order().then(|| {
+        let number = field_number(u32::try_from(fields.len()).expect("field place fits u32"));
+        fields.push(Field {
+            number,
+            scalar: Scalar::Unsigned,
+            nullable: false,
+            apart: None,
         });
-    }
-    let primary_num =
-        primary_num.ok_or_else(|| format!("collection {:?}: missing key field", decl.name))?;
-    let primary: &'static [u32] = Box::leak(Box::new([primary_num]));
-    let start = inner.type_(decl.shape).fields.start;
-    let order_vec: Vec<Projection> = match decl.projected_order() {
-        Some((fid, descending)) => vec![Projection {
+        number
+    });
+    let primary_vec = match second_key {
+        Some(second) => vec![key, second],
+        None => vec![key],
+    };
+    let order_vec: Vec<Projection> = if let Some((fid, descending)) = decl.projected_order() {
+        vec![Projection {
             field: field_number(fid.0 - start),
             descending,
-        }],
-        None => vec![Projection {
-            field: primary_num,
+        }]
+    } else if let Some(pos) = served_position {
+        vec![Projection {
+            field: pos,
             descending: false,
-        }],
+        }]
+    } else {
+        primary_vec
+            .iter()
+            .map(|&field| Projection {
+                field,
+                descending: false,
+            })
+            .collect()
     };
     let fields: &'static [Field] = Box::leak(fields.into_boxed_slice());
+    let primary: &'static [u32] = Box::leak(primary_vec.into_boxed_slice());
     let order: &'static [Projection] = Box::leak(order_vec.into_boxed_slice());
     let collections: &'static [Collection<'static>] = Box::leak(Box::new([Collection {
         id,
