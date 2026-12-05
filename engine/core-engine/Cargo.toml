@@ -14,6 +14,8 @@ std = [
     "exact-location/std",
     "exact-plan/std",
     "exact-num/std",
+    "exact-scene-schema/std",
+    "exact-style-api/std",
 ]
 
 [dependencies]
@@ -23,7 +25,8 @@ exact-core-plan = { path = "../core-plan", default-features = false }
 exact-core-link = { path = "../core-link" }
 exact-engine-host = { path = "../host" }
 exact-engine-api = { path = "../api" }
-exact-kernel = { path = "../../kernel" }
+exact-scene-schema = { path = "../../scene/schema", default-features = false }
+exact-style-api = { path = "../style/api", default-features = false }
 exact-route = { path = "../../route", default-features = false }
 exact-location = { path = "../../location", default-features = false }
 exact-plan = { path = "../../plan", default-features = false }
@@ -31,6 +34,7 @@ exact-scene = { path = "../../scene" }
 exact-num = { path = "../../num", default-features = false }
 
 [dev-dependencies]
+exact-kernel = { path = "../../kernel" }
 exact-engine-cost = { path = "../cost" }
 flate2 = "1"
 exact-core-fetch = { path = "../core-fetch" }
@@ -48,7 +52,7 @@ serde = "1"
 tempfile = "3"
 
 [build-dependencies]
-exact-kernel = { path = "../../kernel" }
+exact-style-api = { path = "../style/api" }
 exact-plan = { path = "../../plan" }
 contract = { path = "../../contract/cli" }
 exact-core-link = { path = "../core-link" }

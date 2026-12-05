@@ -253,7 +253,7 @@ where
                     .sites
                     .site(session.core(), id)
                     .is_some_and(|(_, site)| {
-                        site.node_type == exact_kernel::NodeType::TextInput as u8
+                        site.node_type == exact_scene_schema::NodeType::TextInput as u8
                     })
                 {
                     return Verdict::Dropped;

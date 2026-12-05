@@ -7,10 +7,13 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use serde::{Deserialize, Serialize};
 
 pub mod color;
+pub mod confirmation;
 pub mod length;
 pub mod metrics;
+pub mod paint_order;
 pub mod schema;
 pub mod snap;
+pub mod symbol;
 
 pub use color::{inset_color, top_level_comma, AuthoredColor, Color};
 pub use length::{
@@ -19,6 +22,7 @@ pub use length::{
 };
 pub use schema::*;
 pub use snap::SnapAlign;
+pub use symbol::{apple_symbol_name, Icon, WHITE_SPACE_PRE_WRAP};
 
 /// A public source identity and its half-open byte range, with one-based positions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

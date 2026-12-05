@@ -3,6 +3,9 @@
 #![forbid(unsafe_code)]
 #![allow(missing_docs, clippy::all)]
 #![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+pub mod controls;
+pub mod header_bars;
 include!(concat!(env!("OUT_DIR"), "/scene_schema.rs"));
 
 impl NodeType {

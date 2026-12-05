@@ -1,8 +1,8 @@
 //! Captured Return addresses the published field and its live mount.
 use super::*;
-use exact_kernel::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, NodesId};
 use exact_scene::flag;
+use exact_scene_schema::{NodeType, PropId};
 
 pub(super) struct Receiver {
     epoch: reply_authority::ReplyEpoch,

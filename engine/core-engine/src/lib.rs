@@ -198,47 +198,7 @@ pub(crate) enum Seed {
 pub struct HostInputs {
     pub viewport: Viewport,
     pub platform: Box<dyn exact_scene::text::StyledPlatform>,
-    pub column: exact_kernel::style::metrics::Column,
-}
-
-/// The run style of a measured text before its own rows: the kernel's initial run style,
-/// written out because building it from the style rows links the whole row table.
-fn measure_style() -> exact_kernel::TextStyle {
-    exact_kernel::TextStyle {
-        font_size: 16.,
-        font_weight: 400,
-        font_style: Default::default(),
-        font_stretch: 100.,
-        font_variations: Default::default(),
-        font_optical_sizing: Default::default(),
-        font_family: 0,
-        line_height: None,
-        letter_spacing: 0.,
-        font_variant_numeric: 0,
-        font_variant_ligatures: 0,
-        font_features: Default::default(),
-        bold_text: false,
-    }
-}
-
-/// The paragraph of a measured text before its own rows: the kernel's initial paragraph,
-/// with `strut` as its strut.
-fn measure_paragraph(strut: exact_kernel::TextStyle) -> exact_kernel::text::Paragraph {
-    exact_kernel::text::Paragraph {
-        markup: Default::default(),
-        strut,
-        direction: Default::default(),
-        text_align: exact_kernel::TextAlign::Left,
-        line_clamp: 0,
-        text_overflow: Default::default(),
-        overflow_wrap: Default::default(),
-        white_space: Default::default(),
-        text_wrap_style: Default::default(),
-        text_indent: 0.,
-        hyphens: Default::default(),
-        text_box_trim: Default::default(),
-        text_box_edge: Default::default(),
-    }
+    pub column: exact_style_api::metrics::Column,
 }
 
 /// The kernel's request for one run of resolved text: the size, effective weight and line
@@ -246,53 +206,8 @@ fn measure_paragraph(strut: exact_kernel::TextStyle) -> exact_kernel::text::Para
 fn measure_points(
     platform: Box<dyn exact_scene::text::StyledPlatform>,
 ) -> exact_core::layout_seam::MeasurePoints {
-    use exact_kernel::{text::Paragraph, AxisOffer, TextMeasureRequest, TextRun, TextStyle};
-    let base = measure_style();
-    let plain = measure_paragraph(base);
     alloc::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
-        let style = TextStyle {
-            font_size: r.size,
-            font_weight: r.weight,
-            font_style: exact_kernel::FontStyle::from_wire(r.face.slant).unwrap_or_default(),
-            font_family: r.face.family,
-            font_variant_numeric: r.face.numeric,
-            line_height: r.leading,
-            ..base
-        };
-        let direction = match r.direction {
-            exact_core_plan::Direction::Ltr => exact_kernel::Direction::Ltr,
-            exact_core_plan::Direction::Rtl => exact_kernel::Direction::Rtl,
-        };
-        let alignment = r
-            .alignment
-            .checked_sub(1)
-            .and_then(exact_kernel::TextAlign::from_wire)
-            .unwrap_or(exact_kernel::TextAlign::Start);
-        let runs = [TextRun::new(r.text, style)];
-        let m = platform.measure(&TextMeasureRequest {
-            runs: &runs,
-            paragraph: Paragraph {
-                strut: style,
-                direction,
-                text_align: alignment.physical(direction),
-                white_space: if r.field {
-                    exact_kernel::WhiteSpace::PreWrap
-                } else {
-                    plain.white_space
-                },
-                ..plain
-            },
-            width: if r.min_content {
-                AxisOffer::MinContent
-            } else if r.width.is_finite() {
-                AxisOffer::Definite(r.width)
-            } else {
-                AxisOffer::MaxContent
-            },
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        });
+        let m = exact_core_link::measure_text(r, |request| platform.measure(request));
         [m.width, m.height, m.baseline]
     })
 }
@@ -382,7 +297,7 @@ where
             style_column: Some(host.column),
             ..links
         };
-        let column = exact_kernel::style::relative::column_index(host.column);
+        let column = exact_style_api::metrics::column_index(host.column);
         // A product without a router (`ROUTES` false) links no location check either.
         let routes = if ROUTES {
             links.routes.map(routing::checked)
@@ -1156,31 +1071,105 @@ where
 
 #[cfg(test)]
 mod initial_tests {
-    use exact_kernel::{text::Paragraph, ControlKind, NodeType, PropList, TextStyle};
+    use exact_kernel::{
+        text::Paragraph, ControlKind as KernelControl, NodeType, PropList, TextStyle,
+    };
 
     /// What a product writes out instead of linking is what the kernel answers.
     #[test]
     fn the_written_initial_values_are_the_kernels() {
-        let base = super::measure_style();
+        let base = exact_core_link::initial_measure_style();
         assert_eq!(base, TextStyle::from_style(&Default::default()));
         assert_eq!(
-            super::measure_paragraph(base),
+            exact_core_link::initial_measure_paragraph(base),
             Paragraph::from_style(&Default::default())
         );
         assert_eq!(
-            Some(super::publication::UNNAMED_CONTROL),
-            ControlKind::of(NodeType::Control, &PropList::new())
+            Some(KernelControl::Checkbox),
+            KernelControl::of(NodeType::Control, &PropList::new())
         );
+        assert_eq!(
+            super::publication::UNNAMED_CONTROL,
+            exact_scene_schema::controls::ControlKind::Checkbox
+        );
+        assert_eq!(
+            exact_style_api::WHITE_SPACE_PRE_WRAP,
+            exact_kernel::WhiteSpace::PreWrap as u32
+        );
+        for ty in NodeType::ALL {
+            assert_eq!(
+                super::publication::kind_of(ty, None),
+                exact_scene::kind_of(ty, None),
+                "kind_of mismatch for {ty:?}"
+            );
+        }
+        let controls = [
+            (
+                exact_scene_schema::controls::ControlKind::Checkbox,
+                KernelControl::Checkbox,
+            ),
+            (
+                exact_scene_schema::controls::ControlKind::Switch,
+                KernelControl::Switch,
+            ),
+            (
+                exact_scene_schema::controls::ControlKind::Radio,
+                KernelControl::Radio,
+            ),
+            (
+                exact_scene_schema::controls::ControlKind::File,
+                KernelControl::File,
+            ),
+            (
+                exact_scene_schema::controls::ControlKind::Select,
+                KernelControl::Select,
+            ),
+            (
+                exact_scene_schema::controls::ControlKind::Range,
+                KernelControl::Range,
+            ),
+            (
+                exact_scene_schema::controls::ControlKind::Date,
+                KernelControl::Date,
+            ),
+            (
+                exact_scene_schema::controls::ControlKind::Time,
+                KernelControl::Time,
+            ),
+            (
+                exact_scene_schema::controls::ControlKind::DateTimeLocal,
+                KernelControl::DateTimeLocal,
+            ),
+            (
+                exact_scene_schema::controls::ControlKind::Button,
+                KernelControl::Button,
+            ),
+            (
+                exact_scene_schema::controls::ControlKind::Progress,
+                KernelControl::Progress,
+            ),
+            (
+                exact_scene_schema::controls::ControlKind::ProgressBar,
+                KernelControl::ProgressBar,
+            ),
+        ];
+        for (schema_control, kernel_control) in controls {
+            assert_eq!(
+                super::publication::kind_of(NodeType::Control, Some(schema_control)),
+                exact_scene::kind_of(NodeType::Control, Some(kernel_control)),
+                "kind_of mismatch for Control:{schema_control:?}"
+            );
+        }
     }
 
     /// Each written value is compared: changed, it is not the kernel's.
     #[test]
     fn a_changed_initial_value_is_refused() {
         let kernel = TextStyle::from_style(&Default::default());
-        let mut base = super::measure_style();
+        let mut base = exact_core_link::initial_measure_style();
         base.font_stretch += 1.;
         assert_ne!(base, kernel);
-        let mut plain = super::measure_paragraph(kernel);
+        let mut plain = exact_core_link::initial_measure_paragraph(kernel);
         plain.line_clamp += 1;
         assert_ne!(plain, Paragraph::from_style(&Default::default()));
     }

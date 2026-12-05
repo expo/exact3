@@ -36,6 +36,102 @@ pub use exact_runner::vm::is_literal;
 /// The current engine's style parser for one declaration.
 pub use style::parse as parse_style;
 
+/// The run style of a measured text before its own rows: the kernel's initial run style,
+/// written out because building it from the style rows links the whole row table.
+#[inline(always)]
+pub fn initial_measure_style() -> exact_kernel::TextStyle {
+    exact_kernel::TextStyle {
+        font_size: 16.,
+        font_weight: 400,
+        font_style: Default::default(),
+        font_stretch: 100.,
+        font_variations: Default::default(),
+        font_optical_sizing: Default::default(),
+        font_family: 0,
+        line_height: None,
+        letter_spacing: 0.,
+        font_variant_numeric: 0,
+        font_variant_ligatures: 0,
+        font_features: Default::default(),
+        bold_text: false,
+    }
+}
+
+/// The paragraph of a measured text before its own rows: the kernel's initial paragraph,
+/// with `strut` as its strut.
+#[inline(always)]
+pub fn initial_measure_paragraph(strut: exact_kernel::TextStyle) -> exact_kernel::text::Paragraph {
+    exact_kernel::text::Paragraph {
+        markup: Default::default(),
+        strut,
+        direction: Default::default(),
+        text_align: exact_style_api::TextAlign::Left,
+        line_clamp: 0,
+        text_overflow: Default::default(),
+        overflow_wrap: Default::default(),
+        white_space: Default::default(),
+        text_wrap_style: Default::default(),
+        text_indent: 0.,
+        hyphens: Default::default(),
+        text_box_trim: Default::default(),
+        text_box_edge: Default::default(),
+    }
+}
+
+/// Build the kernel's single-run `TextMeasureRequest` for `r` and pass it to `measure`.
+#[inline(always)]
+pub fn measure_text<R>(
+    r: &exact_core::layout_seam::TextRequest<'_>,
+    measure: impl FnOnce(&exact_kernel::TextMeasureRequest<'_>) -> R,
+) -> R {
+    use exact_kernel::{text::Paragraph, AxisOffer, TextMeasureRequest, TextRun, TextStyle};
+    let base = initial_measure_style();
+    let plain = initial_measure_paragraph(base);
+    let style = TextStyle {
+        font_size: r.size,
+        font_weight: r.weight,
+        font_style: exact_style_api::FontStyle::from_wire(r.face.slant).unwrap_or_default(),
+        font_family: r.face.family,
+        font_variant_numeric: r.face.numeric,
+        line_height: r.leading,
+        ..base
+    };
+    let direction = match r.direction {
+        exact_core_plan::Direction::Ltr => exact_style_api::Direction::Ltr,
+        exact_core_plan::Direction::Rtl => exact_style_api::Direction::Rtl,
+    };
+    let alignment = r
+        .alignment
+        .checked_sub(1)
+        .and_then(exact_style_api::TextAlign::from_wire)
+        .unwrap_or(exact_style_api::TextAlign::Start);
+    let runs = [TextRun::new(r.text, style)];
+    measure(&TextMeasureRequest {
+        runs: &runs,
+        paragraph: Paragraph {
+            strut: style,
+            direction,
+            text_align: alignment.physical(direction),
+            white_space: if r.field {
+                exact_kernel::WhiteSpace::PreWrap
+            } else {
+                plain.white_space
+            },
+            ..plain
+        },
+        width: if r.min_content {
+            AxisOffer::MinContent
+        } else if r.width.is_finite() {
+            AxisOffer::Definite(r.width)
+        } else {
+            AxisOffer::MaxContent
+        },
+        height: AxisOffer::MaxContent,
+        exclusions: &[],
+        atoms: Default::default(),
+    })
+}
+
 /// Every link, each answering at run time: the dynamic loader's. Its style parser is given
 /// no metric column and refuses a value one decides; [`dynamic`] is these links for a
 /// session in a column.

@@ -51,7 +51,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>
 /// The native button's stacking policy is read only in a product with carried columns.
 pub(super) fn button_policy(properties: &exact_core::scene_delta::Properties) -> bool {
     use exact_core::scene_delta::columns::Value;
-    use exact_kernel::PropId;
+    use exact_scene_schema::PropId;
     let Some(set) = properties.carried() else {
         return false;
     };
@@ -59,7 +59,7 @@ pub(super) fn button_policy(properties: &exact_core::scene_delta::Properties) ->
         return false;
     };
     let disabled = matches!(set.get(PropId::Disabled as u16), Some(Value::Bool(true)));
-    style.with_str(|word| exact_kernel::paint_order::button_policy(word, disabled))
+    style.with_str(|word| exact_style_api::paint_order::button_policy(word, disabled))
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>

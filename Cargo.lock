@@ -1214,6 +1214,8 @@ dependencies = [
  "exact-route",
  "exact-runner",
  "exact-scene",
+ "exact-scene-schema",
+ "exact-style-api",
  "exact-text",
  "flate2",
  "serde",

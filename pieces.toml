@@ -73,7 +73,10 @@ check = "cargo test -p exact-scene"
 seeded = "cargo test -p exact-scene --test changes seeded_"
 interface = "scene/src/lib.rs"
 ceiling = 10750
-grow = [[600, "Extract NodeType, PropId, OpCode, ARIA_ROLES, ROLE_KEYS, and CONTROLS from retiring kernel into scene/schema (LLP 1210.000 D1)."]]
+grow = [
+  [600, "Extract NodeType, PropId, OpCode, ARIA_ROLES, ROLE_KEYS, and CONTROLS from retiring kernel into scene/schema (LLP 1210.000 D1)."],
+  [300, "Extract pure no_std ControlKind and header-bar projection rules into scene/schema to decouple exact-core-engine from exact-kernel (LLP 1210.000 D1)."],
+]
 
 [[piece]]
 path = "apple"
@@ -103,6 +106,7 @@ grow = [
   [200, "Generate TEXT_STYLES, METRICS, and pure no_std MetricColumn/inset_color in engine/style/api to decouple engine/core/build.rs from exact-kernel (LLP 1210.000 D1)."],
   [1500, "Implement LLP 1210.002 Phase 1 ComponentRuntime, frame-scoped local state/resources, static slot fills, P19 provenance, and atomic OwnerLife::Retired cleanup in engine/core-{plan,eval,engine}."],
   [300, "Convert engine/core-{layout,eval,route,regions,http,fetch,data,plan,engine} to #![no_std] + alloc with feature-gated std (LLP 1210.000 D2)."],
+  [400, "Extract pure no_std paint_order, confirmation, symbol, and metric column_index helpers into engine/style/api and decouple exact-core-engine from exact-kernel (LLP 1210.000 D1)."],
 ]
 
 [[piece]]

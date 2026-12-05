@@ -4,7 +4,7 @@
 use crate::prelude::*;
 use exact_core::style_ir::{BorderPaint, ComputedStyle};
 use exact_core_plan::paint::PaintInputs;
-use exact_kernel::{style::inset_color, Color};
+use exact_style_api::{inset_color, Color};
 
 #[inline(never)]
 pub(super) fn paint<const BORDERS: bool>(

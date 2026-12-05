@@ -21,6 +21,18 @@ pub enum Column {
     Terminal,
 }
 
+/// The index of `column` among a text style's columns (the metric table's).
+pub fn column_index(column: Column) -> usize {
+    match column {
+        // Android's type is the device's reported ramp, never a table's
+        // (LLP 1115.001.001 D2.5): its look reads the web's until that lands.
+        Column::Web | Column::Material | Column::Terminal => 0,
+        Column::Ios => 1,
+        Column::Mac => 2,
+        Column::Neutral => 3,
+    }
+}
+
 /// The `style` metric named `-exact-<name>`, if present.
 pub fn named(text: &str) -> Option<&'static Metric> {
     let name = text.strip_prefix("-exact-")?;

@@ -27,6 +27,10 @@ struct Schema {
     #[serde(rename = "lengthRamps")]
     length_ramps: Vec<(String, Vec<f32>)>,
     metrics: Vec<MetricRow>,
+    #[serde(default)]
+    symbols: Vec<[String; 3]>,
+    #[serde(rename = "symbolAliases", default)]
+    symbol_aliases: Vec<[String; 2]>,
 }
 
 type TextStyleRow = (
@@ -871,6 +875,84 @@ fn write_metrics(w: &mut String, metrics: &[MetricRow]) {
     w.push_str("}\n");
 }
 
+fn symbol_spellings(schema: &Schema) -> BTreeMap<String, &str> {
+    let mut spellings = BTreeMap::new();
+    for [role, _, _] in &schema.symbols {
+        spellings.insert(role.clone(), role.as_str());
+    }
+    for [role, apple, _] in &schema.symbols {
+        let key = apple.replace(['.', '_'], "-");
+        match spellings.get(&key) {
+            None => {
+                spellings.insert(key, role.as_str());
+            }
+            Some(prior) if prior == role => {}
+            Some(prior) => assert!(
+                schema
+                    .symbols
+                    .iter()
+                    .any(|row| row[0] == *prior && row[1] == *apple),
+                "schema: symbol spelling `{key}` names both `{role}` and `{prior}`"
+            ),
+        }
+    }
+    for [alias, role] in &schema.symbol_aliases {
+        assert!(
+            alias.starts_with(|c: char| c.is_ascii_lowercase())
+                && alias
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
+            "schema: invalid symbol alias `{alias}`"
+        );
+        assert!(
+            schema.symbols.iter().any(|row| row[0] == *role),
+            "schema: symbol alias `{alias}`: `{role}` is no role"
+        );
+        assert!(
+            spellings.insert(alias.clone(), role.as_str()).is_none(),
+            "schema: symbol alias `{alias}` is already a spelling"
+        );
+    }
+    spellings
+}
+
+fn generate_symbols(schema: &Schema) -> String {
+    let mut o = String::new();
+    let w = &mut o;
+    writeln!(
+        w,
+        "pub const SYMBOL_ROLES: &[&str] = &{:?};",
+        schema.symbols.iter().map(|row| &row[0]).collect::<Vec<_>>()
+    )
+    .unwrap();
+    writeln!(
+        w,
+        "pub fn symbol(role: &str) -> Option<(&'static str, &'static str, bool)> {{ match role {{"
+    )
+    .unwrap();
+    for [role, apple, path] in &schema.symbols {
+        let filled = role.ends_with("-fill");
+        writeln!(w, "    {role:?} => Some(({apple:?}, {path:?}, {filled})),").unwrap();
+    }
+    writeln!(w, "    _ => None, }} }}").unwrap();
+    writeln!(
+        w,
+        "pub fn symbol_role(name: &str) -> Option<&'static str> {{ match name.replace(['.', '_'], \"-\").as_str() {{"
+    )
+    .unwrap();
+    for (key, role) in symbol_spellings(schema) {
+        writeln!(w, "    {key:?} => Some({role:?}),").unwrap();
+    }
+    writeln!(w, "    _ => None, }} }}").unwrap();
+    let pre_wrap = schema.enums["WhiteSpace"]
+        .values
+        .iter()
+        .position(|v| v == "pre-wrap")
+        .expect("WhiteSpace::pre-wrap in schema");
+    writeln!(w, "pub const WHITE_SPACE_PRE_WRAP: u32 = {pre_wrap};").unwrap();
+    o
+}
+
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let schema_path = manifest.join(SCHEMA_PATH);
@@ -879,6 +961,7 @@ fn main() {
     let raw = fs::read_to_string(&schema_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", schema_path.display()));
     let schema: Schema = serde_json::from_str(&raw).expect("valid schema.json");
-    let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("style_schema.rs");
-    fs::write(out, generate(&schema)).unwrap();
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    fs::write(out_dir.join("style_schema.rs"), generate(&schema)).unwrap();
+    fs::write(out_dir.join("symbol_schema.rs"), generate_symbols(&schema)).unwrap();
 }

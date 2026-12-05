@@ -3,8 +3,8 @@ use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::scene_names::{HostRow, NodeNumbers};
 use exact_core::SlotId;
 use exact_core_plan::Site;
-use exact_kernel::{ControlKind, NodeType, PropId, PropList};
 use exact_scene::{ClipRect, Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
+use exact_scene_schema::{controls::ControlKind, NodeType};
 
 #[cfg(not(exact_native))]
 mod structure;
@@ -61,23 +61,37 @@ pub(super) fn insert<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: 
 /// The kind of a control whose plan sets no property word, as the kernel answers it.
 pub(super) const UNNAMED_CONTROL: ControlKind = ControlKind::Checkbox;
 
-pub(super) fn properties(
-    control: Option<&str>,
-    row: Option<&TextNode>,
-    fields: &[(PropId, StringProperty)],
-) -> Result<PropList, exact_core::CoreFault> {
-    let mut props = PropList::new();
-    if let Some(control) = control {
-        props.set(PropId::Type, control.into());
-    }
-    if let Some(row) = row {
-        for &(id, field) in fields {
-            if let Some(value) = row.properties.owned(field)? {
-                props.set(id, value.into());
-            }
+pub(super) fn kind_of(node_type: NodeType, control: Option<ControlKind>) -> Option<Kind> {
+    match (node_type, control) {
+        (NodeType::View, _) => Some(Kind::Box),
+        (NodeType::Text, _) => Some(Kind::Text),
+        (NodeType::Pressable, _) => Some(Kind::Pressable),
+        (NodeType::Control, Some(ControlKind::Button)) => Some(Kind::Button),
+        (NodeType::TextInput, _) => Some(Kind::Field),
+        (NodeType::ScrollView | NodeType::List, _) => Some(Kind::Scroll),
+        #[cfg(exact_canvas_images)]
+        (NodeType::Image, _) => Some(Kind::Image),
+        (NodeType::Svg, _) => Some(Kind::Svg),
+        (ty, _) if ty.is_svg_element() => Some(Kind::SvgPart),
+        (NodeType::Control, Some(ControlKind::Checkbox)) => Some(Kind::Checkbox),
+        (NodeType::Control, Some(ControlKind::Switch)) => Some(Kind::Switch),
+        (NodeType::Control, Some(ControlKind::Radio)) => Some(Kind::Radio),
+        (NodeType::Control, Some(ControlKind::Select)) => Some(Kind::Select),
+        (NodeType::Control, Some(ControlKind::Range)) => Some(Kind::Range),
+        (NodeType::Control, Some(ControlKind::File)) => Some(Kind::File),
+        (NodeType::Control, Some(ControlKind::Date)) => Some(Kind::Date),
+        (NodeType::Control, Some(ControlKind::Time)) => Some(Kind::Time),
+        (NodeType::Control, Some(ControlKind::DateTimeLocal)) => Some(Kind::DateTimeLocal),
+        (NodeType::Control, Some(ControlKind::Progress | ControlKind::ProgressBar)) => {
+            Some(Kind::Progress)
         }
+        (NodeType::NativeView, _) => Some(Kind::NativeView),
+        (NodeType::Canvas, _) => Some(Kind::Canvas),
+        (NodeType::WebView, _) => Some(Kind::WebView),
+        (NodeType::Video, _) => Some(Kind::Video),
+        (NodeType::Head, _) => Some(Kind::Head),
+        _ => None,
     }
-    Ok(props)
 }
 
 impl<const SELECT: u16> Sites<SELECT> {
@@ -155,19 +169,19 @@ impl<const SELECT: u16> Sites<SELECT> {
         // `layout.control-metrics`; the native button it admits requires a `type` binding,
         // which is a property word.
         let control = if SELECT & exact_core_plan::PROPERTY_WORDS != 0 {
-            let props = properties(
-                s.control(plan),
-                row.filter(|_| ty == NodeType::Control),
-                &[
-                    (PropId::AccessibilityRole, RoleTokens),
-                    (PropId::Value, Value),
-                ],
-            )?;
-            ControlKind::of(ty, &props)
+            let row = row.filter(|_| ty == NodeType::Control);
+            let role = row
+                .and_then(|r| r.properties.owned(RoleTokens).transpose())
+                .transpose()?;
+            let has_value = row
+                .and_then(|r| r.properties.owned(Value).transpose())
+                .transpose()?
+                .is_some();
+            ControlKind::of_fields(ty, s.control(plan), role.as_deref(), has_value)
         } else {
             (ty == NodeType::Control).then_some(UNNAMED_CONTROL)
         };
-        Ok((exact_scene::kind_of(ty, control).ok_or(missing)?, s))
+        Ok((kind_of(ty, control).ok_or(missing)?, s))
     }
     /// A site's literal control type, read from the plan these sites were made from.
     pub(super) fn control(&self, site: Site) -> Option<&str> {
@@ -461,7 +475,7 @@ impl<const SELECT: u16> Sites<SELECT> {
             tinted || button,
             SELECT & exact_core_plan::PROPERTY_WORDS != 0,
         ) {
-            use exact_kernel::paint_order::{rank, Own};
+            use exact_style_api::paint_order::{rank, Own};
             let own = Own {
                 positioned,
                 stacks: policy,
@@ -535,7 +549,10 @@ impl<const SELECT: u16> Sites<SELECT> {
             .map_err(fault)?;
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
-            if let Some(image) = row.image(exact_kernel::apple_symbol_name).map_err(fault)? {
+            if let Some(image) = row
+                .image(exact_style_api::apple_symbol_name)
+                .map_err(fault)?
+            {
                 insert(
                     sides,
                     exact_scene::ImageSource::new(node, image.kind),
@@ -610,7 +627,7 @@ impl<const SELECT: u16> Sites<SELECT> {
                     slant: text.face.slant.into(),
                     numeric: text.face.numeric.into(),
                     whitespace: if site.node_type == NodeType::TextInput as u8 {
-                        exact_kernel::WhiteSpace::PreWrap as u32
+                        exact_style_api::WHITE_SPACE_PRE_WRAP
                     } else {
                         0
                     },
