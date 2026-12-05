@@ -400,7 +400,7 @@ fn control_parts_follow_instance_context_and_keyframes() {
     let src = spell(
         "",
         &[("go", "control")],
-        "    list appearance=\"auto\"\n      section\n        button \"Go\" part=\"go\"\n",
+        "    list listStyle=\"inset-grouped\"\n      section\n        button \"Go\" part=\"go\"\n",
     );
     let got = with(&src, id);
     assert!(

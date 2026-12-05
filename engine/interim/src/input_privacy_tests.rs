@@ -69,7 +69,7 @@ fn subject_with_field_policy(
     revealed = true
   view
     column
-      input type=(revealed ? "text" : "password") value=saved input=save key=save testId="editor" aria-label="Editor"
+      input type=(revealed ? "text" : "password") value=saved input=save keydown=save testId="editor" aria-label="Editor"
       button "Reveal" press=reveal testId="reveal"
       for row in range({rows}) key=row
         text `${{row}}`
@@ -917,7 +917,7 @@ fn transfer_across_field_policy_installation_preserves_a_secure_edit() {
     saved = "pressed"
   view
     column
-      input type="password" value=saved input=save key=save testId="editor" aria-label="Editor"
+      input type="password" value=saved input=save keydown=save testId="editor" aria-label="Editor"
       button "Press" press=press testId="press"
 "#,
     )

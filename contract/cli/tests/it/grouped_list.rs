@@ -1,4 +1,4 @@
-//! LLP 1084: `list appearance="auto"` is a grouped list. Contract checks its
+//! LLP 1084: `list listStyle="inset-grouped"` is a grouped list. Contract checks its
 //! sections and writes its look as a sheet the author's rows replace; the
 //! kernel reads its sections and rows as a native list draws them. Bare row
 //! fixtures exercise LLP 1104's default in the grouped-list context.
@@ -70,7 +70,7 @@ fn refused(body: &str) -> String {
     e.message
 }
 
-const SETTINGS: &str = "list appearance=\"auto\" testId=\"list\" flex=1
+const SETTINGS: &str = "list listStyle=\"inset-grouped\" testId=\"list\" flex=1
   section testId=\"s0\"
     header
       text \"Account\"
@@ -174,7 +174,7 @@ fn the_kernel_reads_sections_and_rows_as_a_native_list_draws_them() {
 #[test]
 fn a_radio_is_its_rows_accessory() {
     let mut r = boot(
-        r#"list appearance="auto" listStyle="inset-grouped" testId="list"
+        r#"list listStyle="inset-grouped" testId="list"
   section
     row
       text "Free" flex=1
@@ -255,35 +255,37 @@ fn the_sheet_draws_ios_metrics_and_the_author_replaces_it() {
 
 #[test]
 fn liststyle_names_the_style_and_is_checked() {
-    let r = boot(&SETTINGS.replace(
-        "appearance=\"auto\"",
-        "appearance=\"auto\" listStyle=\"plain\"",
-    ));
+    let r = boot(&SETTINGS.replace("listStyle=\"inset-grouped\"", "listStyle=\"plain\""));
     let list = r.kernel().grouped_list(id(&r, "list")).unwrap();
     assert_eq!(list.style, "plain");
     assert!(
-        refused("list appearance=\"auto\" listStyle=\"sidebar\"\n  section\n    text \"x\"")
+        refused("list listStyle=\"sidebar\"\n  section\n    text \"x\"")
             .contains("inset-grouped, grouped, plain")
     );
-    assert!(refused("list listStyle=\"plain\"\n  text \"x\"").contains("appearance"));
+    assert!(refused("list appearance=\"auto\"\n  section\n    text \"x\"").contains("listStyle"));
+    assert!(refused("column listStyle=\"plain\"\n  text \"x\"").contains("listStyle"));
+    assert!(
+        refused("list appearance=\"none\" listStyle=\"plain\"\n  section\n    text \"x\"")
+            .contains("appearance=\"none\"")
+    );
     assert!(
         refused("list appearance=(on ? \"auto\" : \"none\")\n  text \"x\"").contains("literal")
     );
-    assert!(refused("list appearance=\"auto\" virtualized=true estimated-item-height=52\n  section\n    text \"x\"").contains("virtualized"));
+    assert!(refused("list listStyle=\"inset-grouped\" virtualized=true estimated-item-height=52\n  section\n    text \"x\"").contains("virtualized"));
 }
 
 #[test]
 fn a_grouped_list_holds_sections_and_a_section_its_texts_at_its_ends() {
-    assert!(refused("list appearance=\"auto\"\n  text \"x\"").contains("`section`"));
+    assert!(refused("list listStyle=\"inset-grouped\"\n  text \"x\"").contains("`section`"));
     assert!(
-        refused("list appearance=\"auto\"\n  if on\n    row\n      text \"x\"")
+        refused("list listStyle=\"inset-grouped\"\n  if on\n    row\n      text \"x\"")
             .contains("`section`")
     );
     assert!(refused(
-        "list appearance=\"auto\"\n  section\n    text \"x\"\n    header\n      text \"late\""
+        "list listStyle=\"inset-grouped\"\n  section\n    text \"x\"\n    header\n      text \"late\""
     )
     .contains("first"));
-    assert!(refused("list appearance=\"auto\"\n  section\n    header\n      text \"a\"\n    header\n      text \"b\"").contains("at most one"));
+    assert!(refused("list listStyle=\"inset-grouped\"\n  section\n    header\n      text \"a\"\n    header\n      text \"b\"").contains("at most one"));
     // A plain `list` is untouched.
     let r = boot("list testId=\"plain\" flex=1\n  text \"x\"");
     assert_eq!(r.kernel().grouped_list(id(&r, "plain")), None);
@@ -291,7 +293,7 @@ fn a_grouped_list_holds_sections_and_a_section_its_texts_at_its_ends() {
 
 #[test]
 fn a_class_replaces_the_sheet_as_an_attribute_does() {
-    let src = app("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go class=Tall testId=\"tall\"\n      text \"Tall\"");
+    let src = app("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go class=Tall testId=\"tall\"\n      text \"Tall\"");
     let src = format!("style Tall\n  min-height=80\n{src}");
     let plan = contract::bake(contract::compile(&src).unwrap(), NoData).unwrap();
     let mut r = Runner::boot(
@@ -318,7 +320,7 @@ fn a_class_replaces_the_sheet_as_an_attribute_does() {
 
 #[test]
 fn a_symbol_under_a_condition_moves_the_text_with_it() {
-    let mut r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      if dark\n        image \"symbol:person\"\n      text \"Profile\" testId=\"title\"");
+    let mut r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      if dark\n        image \"symbol:person\"\n      text \"Profile\" testId=\"title\"");
     let x = |r: &Runner<NoData>| r.kernel().node(id(r, "title")).unwrap().frame.x;
     assert_eq!(x(&r), 32.0, "no symbol: 16 into the group");
     let row = id(&r, "row");
@@ -338,7 +340,7 @@ fn a_symbol_under_a_condition_moves_the_text_with_it() {
 
 #[test]
 fn hidden_parts_and_a_row_of_texts_are_read_as_the_web_shows_them() {
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"pair\"\n      row\n        text \"A\"\n        text \"B\"\n    row display=\"none\"\n      text \"Hidden\"\n  section display=\"none\"\n    row\n      text \"Gone\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"pair\"\n      row\n        text \"A\"\n        text \"B\"\n    row display=\"none\"\n      text \"Hidden\"\n  section display=\"none\"\n    row\n      text \"Gone\"");
     let list = r.kernel().grouped_list(id(&r, "list")).unwrap();
     assert_eq!(list.sections.len(), 1, "a hidden section is none");
     assert_eq!(list.sections[0].rows.len(), 1, "a hidden row is none");
@@ -350,7 +352,7 @@ fn hidden_parts_and_a_row_of_texts_are_read_as_the_web_shows_them() {
 
 #[test]
 fn a_plain_lists_sections_meet_and_a_label_is_one_text() {
-    let r = boot("list appearance=\"auto\" listStyle=\"plain\" testId=\"list\" flex=1\n  section testId=\"a\"\n    button press=go\n      text \"A\"\n  section testId=\"b\"\n    button press=go\n      text \"B\"");
+    let r = boot("list listStyle=\"plain\" testId=\"list\" flex=1\n  section testId=\"a\"\n    button press=go\n      text \"A\"\n  section testId=\"b\"\n    button press=go\n      text \"B\"");
     let k = r.kernel();
     let (a, b) = (
         k.node(id(&r, "a")).unwrap().frame,
@@ -358,14 +360,14 @@ fn a_plain_lists_sections_meet_and_a_label_is_one_text() {
     );
     assert_eq!(b.y, a.y + a.height, "no gap");
     assert!(refused(
-        "list appearance=\"auto\"\n  section\n    footer\n      text \"a\"\n      text \"b\""
+        "list listStyle=\"inset-grouped\"\n  section\n    footer\n      text \"a\"\n      text \"b\""
     )
     .contains("one `text`"));
 }
 
 #[test]
 fn a_conditional_text_and_an_authors_column_are_styled_as_the_kernel_reads_them() {
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      if dark\n        text \"New\"\n      text \"Notifications\" testId=\"title\"\n    button press=go testId=\"card\"\n      row width=40 height=40\n      column testId=\"stack\"\n        text \"Maya\"\n        text \"+1 415\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      if dark\n        text \"New\"\n      text \"Notifications\" testId=\"title\"\n    button press=go testId=\"card\"\n      row width=40 height=40\n      column testId=\"stack\"\n        text \"Maya\"\n        text \"+1 415\"");
     let k = r.kernel();
     let list = k.grouped_list(id(&r, "list")).unwrap();
     assert_eq!(
@@ -386,7 +388,7 @@ fn a_conditional_text_and_an_authors_column_are_styled_as_the_kernel_reads_them(
 
 #[test]
 fn a_text_after_a_condition_is_styled_by_the_condition() {
-    let mut r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      if dark\n        text \"New\"\n      text \"Notifications\" testId=\"title\"");
+    let mut r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      if dark\n        text \"New\"\n      text \"Notifications\" testId=\"title\"");
     let grow = |r: &Runner<NoData>| r.kernel().node(id(r, "title")).unwrap().style.flex_grow;
     assert_eq!(grow(&r), 1.0, "the title while `dark` is false");
     let row = id(&r, "row");
@@ -401,7 +403,7 @@ fn a_text_after_a_condition_is_styled_by_the_condition() {
 
 #[test]
 fn a_subtitle_beside_a_conditional_checkmark_and_a_native_button_row() {
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      column testId=\"stack\"\n        text \"Dark\"\n        text \"Always\"\n      if dark\n        image \"symbol:checkmark\"\n    button press=go testId=\"plain\"\n      column testId=\"other\"\n        text \"A\"\n        text \"B\"\n      button press=go\n        text \"Go\"\n    button appearance=\"auto\" press=go testId=\"native\"\n      text \"Native\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      column testId=\"stack\"\n        text \"Dark\"\n        text \"Always\"\n      if dark\n        image \"symbol:checkmark\"\n    button press=go testId=\"plain\"\n      column testId=\"other\"\n        text \"A\"\n        text \"B\"\n      button press=go\n        text \"Go\"\n    button appearance=\"auto\" press=go testId=\"native\"\n      text \"Native\"");
     let k = r.kernel();
     assert!(
         k.node(id(&r, "stack")).unwrap().frame.height > 60.0,
@@ -422,7 +424,7 @@ fn a_subtitle_beside_a_conditional_checkmark_and_a_native_button_row() {
 
 #[test]
 fn a_subtitle_shown_by_a_condition_and_a_hidden_text() {
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      if dark\n        image \"symbol:notifications\"\n      column testId=\"stack\"\n        text \"Privacy\"\n        if dark\n          text \"Screen lock\"\n    button press=go\n      text \"Gone\" display=\"none\"\n      text \"Stay\" testId=\"stay\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      if dark\n        image \"symbol:notifications\"\n      column testId=\"stack\"\n        text \"Privacy\"\n        if dark\n          text \"Screen lock\"\n    button press=go\n      text \"Gone\" display=\"none\"\n      text \"Stay\" testId=\"stay\"");
     let k = r.kernel();
     assert!(
         k.node(id(&r, "stack")).unwrap().frame.height > 45.0,
@@ -441,13 +443,13 @@ fn a_subtitle_shown_by_a_condition_and_a_hidden_text() {
 #[test]
 fn round_three_shapes() {
     // A class that makes a row a native button.
-    let src = app("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button class=Native press=go testId=\"native\"\n      text \"Native\"");
+    let src = app("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button class=Native press=go testId=\"native\"\n      text \"Native\"");
     let src = format!("style Native\n  appearance=\"auto\"\n{src}");
     contract::compile(&src)
         .unwrap_or_else(|e| panic!("a class-made native button row compiles: {e}"));
     // A conditional first subtitle line, a text field beside a column,
     // and a hidden leading symbol.
-    let mut r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      column\n        if dark\n          text \"New\"\n        text \"Notifications\" testId=\"second\"\n    row testId=\"field\"\n      column testId=\"cols\"\n        text \"A\"\n        text \"B\"\n      input type=\"text\" value=\"x\" aria-label=\"Field\"\n    button press=go testId=\"plain\"\n      image \"symbol:person\" display=\"none\"\n      text \"Title\"");
+    let mut r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"row\"\n      column\n        if dark\n          text \"New\"\n        text \"Notifications\" testId=\"second\"\n    row testId=\"field\"\n      column testId=\"cols\"\n        text \"A\"\n        text \"B\"\n      input type=\"text\" value=\"x\" aria-label=\"Field\"\n    button press=go testId=\"plain\"\n      image \"symbol:person\" display=\"none\"\n      text \"Title\"");
     let size = |r: &Runner<NoData>| r.kernel().node(id(r, "second")).unwrap().frame.height;
     let title = size(&r);
     assert!(
@@ -476,7 +478,7 @@ fn a_column_row_keeps_its_direction() {
     // LLP 1116 D2: a `column` straight in a section stacks its children, as
     // it does anywhere else:
     // two texts are the subtitle cell; a form of its own is the author's.
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    column testId=\"pair\"\n      text \"Title\" testId=\"t1\"\n      text \"Detail\" testId=\"t2\"\n    column testId=\"form\"\n      text \"How did you feel?\" testId=\"q\"\n      row testId=\"choices\"\n        button press=go\n          text \"A\"\n      text \"Okay\" testId=\"answer\"\n    column testId=\"one\"\n      text \"Alone\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    column testId=\"pair\"\n      text \"Title\" testId=\"t1\"\n      text \"Detail\" testId=\"t2\"\n    column testId=\"form\"\n      text \"How did you feel?\" testId=\"q\"\n      row testId=\"choices\"\n        button press=go\n          text \"A\"\n      text \"Okay\" testId=\"answer\"\n    column testId=\"one\"\n      text \"Alone\"");
     let k = r.kernel();
     let frame = |t: &str| k.node(id(&r, t)).unwrap().frame;
     let rows = &k.grouped_list(id(&r, "list")).unwrap().sections[0].rows;
@@ -512,7 +514,7 @@ fn a_column_row_keeps_its_direction() {
         "16 into the card, as a row without an icon"
     );
     assert_eq!(frame("one").height, 52.0, "one line: a cell's 52");
-    let own = boot("list appearance=\"auto\" flex=1\n  section\n    column flex-direction=\"row\" testId=\"strip\"\n      text \"A\" testId=\"a\"\n      text \"B\" testId=\"b\"");
+    let own = boot("list listStyle=\"inset-grouped\" flex=1\n  section\n    column flex-direction=\"row\" testId=\"strip\"\n      text \"A\" testId=\"a\"\n      text \"B\" testId=\"b\"");
     let k = own.kernel();
     let (a, b) = (
         k.node(id(&own, "a")).unwrap().frame,
@@ -529,7 +531,7 @@ fn a_row_holding_its_own_stack_keeps_the_cells_margins() {
     // and its buttons the separator, on every host. A hand-built cell keeps
     // its content inside the content view's margins: 15 above and below, as
     // a `column` row has them.
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    row testId=\"card\"\n      column flex=1 min-width=0 gap=8 testId=\"stack\"\n        text \"One task one\" testId=\"title\"\n        text \"One\" testId=\"by\"\n        row gap=8 testId=\"actions\"\n          button press=go\n            text \"To Doing\"\n          button press=go\n            text \"Delete\"\n    row testId=\"item\"\n      input type=\"checkbox\" checked=on input=flip aria-label=\"On\"\n      if on\n        column flex=1 min-width=0 testId=\"lines\"\n          text \"Milk\"\n          text \"Added by Guest\"\n          text \"Checked by Pal\"\n      button press=go\n        text \"Delete\"\n    row testId=\"one\"\n      text \"No cards yet.\"\n    row testId=\"field\"\n      input value=\"\" placeholder=\"Card title\" flex=1 aria-label=\"Field\"\n      button press=go\n        text \"Add\"\n    row testId=\"pair\"\n      column\n        text \"Title\"\n        text \"Detail\"\n    row testId=\"cover\"\n      column width=44 height=66\n      text \"Untitled\"\n    button press=go testId=\"profile\"\n      row width=56 height=56 margin-top=10 margin-bottom=10\n      column\n        text \"Test User\"\n        text \"+1 415 555 0134\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    row testId=\"card\"\n      column flex=1 min-width=0 gap=8 testId=\"stack\"\n        text \"One task one\" testId=\"title\"\n        text \"One\" testId=\"by\"\n        row gap=8 testId=\"actions\"\n          button press=go\n            text \"To Doing\"\n          button press=go\n            text \"Delete\"\n    row testId=\"item\"\n      input type=\"checkbox\" checked=on input=flip aria-label=\"On\"\n      if on\n        column flex=1 min-width=0 testId=\"lines\"\n          text \"Milk\"\n          text \"Added by Guest\"\n          text \"Checked by Pal\"\n      button press=go\n        text \"Delete\"\n    row testId=\"one\"\n      text \"No cards yet.\"\n    row testId=\"field\"\n      input value=\"\" placeholder=\"Card title\" flex=1 aria-label=\"Field\"\n      button press=go\n        text \"Add\"\n    row testId=\"pair\"\n      column\n        text \"Title\"\n        text \"Detail\"\n    row testId=\"cover\"\n      column width=44 height=66\n      text \"Untitled\"\n    button press=go testId=\"profile\"\n      row width=56 height=56 margin-top=10 margin-bottom=10\n      column\n        text \"Test User\"\n        text \"+1 415 555 0134\"");
     let k = r.kernel();
     let frame = |t: &str| k.node(id(&r, t)).unwrap().frame;
     let rows = &k.grouped_list(id(&r, "list")).unwrap().sections[0].rows;
@@ -570,7 +572,7 @@ fn a_row_holding_its_own_stack_keeps_the_cells_margins() {
         "the stack's margins are its own: a taller avatar with its own sets the height"
     );
     // The author's padding replaces the sheet's, a shorthand included.
-    let own = boot("list appearance=\"auto\" flex=1\n  section\n    row padding-top=8 padding-bottom=8 testId=\"tight\"\n      column testId=\"in\"\n        text \"A\"\n        text \"B\"\n        text \"C\"\n    row padding=40 testId=\"loose\"\n      column testId=\"in2\"\n        text \"A\"\n        text \"B\"\n        text \"C\"");
+    let own = boot("list listStyle=\"inset-grouped\" flex=1\n  section\n    row padding-top=8 padding-bottom=8 testId=\"tight\"\n      column testId=\"in\"\n        text \"A\"\n        text \"B\"\n        text \"C\"\n    row padding=40 testId=\"loose\"\n      column testId=\"in2\"\n        text \"A\"\n        text \"B\"\n        text \"C\"");
     let k = own.kernel();
     let frame = |t: &str| k.node(id(&own, t)).unwrap().frame;
     assert!((frame("in").y - frame("tight").y - 8.0).abs() < 0.01);
@@ -587,7 +589,7 @@ fn a_stack_of_lines_takes_the_subtitle_cells_text_styles() {
     // sizes are text styles (LLP 1115.000 D3.3), read here at the kernel's
     // own root, CSS's 16: the body is 16 and the subheadline 14, where iOS's
     // 17 reads 17 and 15 (`the_sheets_text_follows_the_root_font_size`).
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go\n      column\n        text \"Privacy\" testId=\"cell-title\"\n        text \"Screen lock\" testId=\"cell-detail\"\n    row\n      input type=\"checkbox\" checked=on input=flip aria-label=\"On\"\n      column flex=1 min-width=0\n        text \"Milk\" testId=\"title\"\n        text \"Added by Guest\" testId=\"by\"\n        if on\n          text \"Checked by Pal\" testId=\"checked\"\n      button press=go\n        text \"Delete\" testId=\"delete\"\n    row\n      column flex=1 min-width=0 gap=8\n        text \"Ship it\" testId=\"card\"\n        text \"One\" font=\"-exact-footnote\" color=\"#123456\" testId=\"authored\"\n        text \"Late\" color=\"#ff0000\" testId=\"red\"\n        text \"Big\" font-size=20 testId=\"big\"\n        row gap=8\n          button press=go\n            text \"To Doing\" testId=\"move\"\n    row padding-top=8 padding-bottom=8\n      column color=\"#00ff00\" font-size=13\n        text \"A\" testId=\"own-a\"\n        text \"B\" testId=\"own-b\"\n        text \"C\" testId=\"own-c\"\n    row\n      column color=\"#00ff00\"\n        text \"Title\"\n        text \"Detail\" testId=\"cell-own\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go\n      column\n        text \"Privacy\" testId=\"cell-title\"\n        text \"Screen lock\" testId=\"cell-detail\"\n    row\n      input type=\"checkbox\" checked=on input=flip aria-label=\"On\"\n      column flex=1 min-width=0\n        text \"Milk\" testId=\"title\"\n        text \"Added by Guest\" testId=\"by\"\n        if on\n          text \"Checked by Pal\" testId=\"checked\"\n      button press=go\n        text \"Delete\" testId=\"delete\"\n    row\n      column flex=1 min-width=0 gap=8\n        text \"Ship it\" testId=\"card\"\n        text \"One\" font=\"-exact-footnote\" color=\"#123456\" testId=\"authored\"\n        text \"Late\" color=\"#ff0000\" testId=\"red\"\n        text \"Big\" font-size=20 testId=\"big\"\n        row gap=8\n          button press=go\n            text \"To Doing\" testId=\"move\"\n    row padding-top=8 padding-bottom=8\n      column color=\"#00ff00\" font-size=13\n        text \"A\" testId=\"own-a\"\n        text \"B\" testId=\"own-b\"\n        text \"C\" testId=\"own-c\"\n    row\n      column color=\"#00ff00\"\n        text \"Title\"\n        text \"Detail\" testId=\"cell-own\"");
     let k = r.kernel();
     let hex = |h: &str| Color::parse_hex(h).unwrap();
     let look = |t: &str| {
@@ -638,7 +640,7 @@ fn a_stack_of_lines_takes_the_subtitle_cells_text_styles() {
 /// The row's own metrics do not follow: a cell is 52 points at any of them.
 #[test]
 fn the_sheets_text_follows_the_root_font_size() {
-    let body = "list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    header\n      text \"Account\" testId=\"header\"\n    row testId=\"row\"\n      text \"Title\" testId=\"title\"\n      text \"Value\" testId=\"value\"\n    button press=go testId=\"cell\"\n      column\n        text \"Privacy\" testId=\"line\"\n        text \"Screen lock\" testId=\"second\"\n    footer\n      text \"Who can see you.\" testId=\"footer\"";
+    let body = "list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    header\n      text \"Account\" testId=\"header\"\n    row testId=\"row\"\n      text \"Title\" testId=\"title\"\n      text \"Value\" testId=\"value\"\n    button press=go testId=\"cell\"\n      column\n        text \"Privacy\" testId=\"line\"\n        text \"Screen lock\" testId=\"second\"\n    footer\n      text \"Who can see you.\" testId=\"footer\"";
     // (the root, then the body, the subheadline and the footnote there)
     for (root, name, sizes) in [
         (17.0, "iOS at its default size", (17.0, 15.0, 13.0)),
@@ -683,7 +685,7 @@ fn the_sheets_text_follows_the_root_font_size() {
 /// A date and a menu (LLP 1116.020 D4) keep their own width, a menu written `flex=1` too.
 #[test]
 fn a_field_goes_under_its_label_when_both_do_not_fit() {
-    let body = "list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    row testId=\"qty-row\"\n      text \"Quantity\" testId=\"qty-label\"\n      input type=\"number\" value=\"25\" min=1 max=99 step=1 testId=\"qty\" aria-label=\"Qty\"\n    row\n      text \"Focus minutes\" flex=1 testId=\"focus-label\"\n      input value=\"25\" testId=\"focus\" aria-label=\"Focus\"\n    row\n      text \"Daily goal\" testId=\"goal-label\"\n      input type=\"number\" value=\"2000\" min=100 step=50 testId=\"goal\" flex=1 min-width=0 aria-label=\"Goal\"\n    row\n      text \"Birthday\" testId=\"date-label\"\n      input type=\"date\" value=\"2026-10-16\" testId=\"date\" aria-label=\"Date\"\n    row testId=\"menu-row\"\n      text \"Category\" testId=\"menu-label\"\n      select value=\"Groceries\" testId=\"menu\" aria-label=\"Menu\"\n        option \"Groceries and household\" value=\"Groceries\"\n    row\n      text \"Aisle\"\n      select value=\"Produce\" testId=\"aisle\" flex=1 min-width=0 aria-label=\"Aisle\"\n        option \"Produce\" value=\"Produce\"";
+    let body = "list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    row testId=\"qty-row\"\n      text \"Quantity\" testId=\"qty-label\"\n      input type=\"number\" value=\"25\" min=1 max=99 step=1 testId=\"qty\" aria-label=\"Qty\"\n    row\n      text \"Focus minutes\" flex=1 testId=\"focus-label\"\n      input value=\"25\" testId=\"focus\" aria-label=\"Focus\"\n    row\n      text \"Daily goal\" testId=\"goal-label\"\n      input type=\"number\" value=\"2000\" min=100 step=50 testId=\"goal\" flex=1 min-width=0 aria-label=\"Goal\"\n    row\n      text \"Birthday\" testId=\"date-label\"\n      input type=\"date\" value=\"2026-10-16\" testId=\"date\" aria-label=\"Date\"\n    row testId=\"menu-row\"\n      text \"Category\" testId=\"menu-label\"\n      select value=\"Groceries\" testId=\"menu\" aria-label=\"Menu\"\n        option \"Groceries and household\" value=\"Groceries\"\n    row\n      text \"Aisle\"\n      select value=\"Produce\" testId=\"aisle\" flex=1 min-width=0 aria-label=\"Aisle\"\n        option \"Produce\" value=\"Produce\"";
     for (root, wraps) in [(13.0f32, false), (16.0, false), (17.0, false), (53.0, true)] {
         let mut r = boot(body);
         r.set_root_font_size(root.into()).unwrap();
@@ -739,7 +741,7 @@ fn a_field_goes_under_its_label_when_both_do_not_fit() {
 
 #[test]
 fn a_hidden_text_in_a_subtitle_column_and_a_hidden_first_line() {
-    let mut r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go\n      column testId=\"stack\"\n        text \"Gone\" display=\"none\"\n        text \"Privacy\"\n        text \"Screen lock\"\n    button press=go testId=\"row\"\n      column\n        if dark\n          text \"Privacy\"\n        text \"Screen lock\" testId=\"lock\"");
+    let mut r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go\n      column testId=\"stack\"\n        text \"Gone\" display=\"none\"\n        text \"Privacy\"\n        text \"Screen lock\"\n    button press=go testId=\"row\"\n      column\n        if dark\n          text \"Privacy\"\n        text \"Screen lock\" testId=\"lock\"");
     assert!(
         r.kernel().node(id(&r, "stack")).unwrap().frame.height > 60.0,
         "two shown lines: the subtitle cell's padding"
@@ -760,7 +762,7 @@ fn a_hidden_text_in_a_subtitle_column_and_a_hidden_first_line() {
 
 #[test]
 fn a_transparent_section_has_no_card() {
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section background-color=\"transparent\" testId=\"head\"\n    row testId=\"profile\"\n      image \"avatar.png\" width=80 height=80\n      text \"Test User\"\n  section\n    button press=go testId=\"mute\"\n      text \"Mute\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section background-color=\"transparent\" testId=\"head\"\n    row testId=\"profile\"\n      image \"avatar.png\" width=80 height=80\n      text \"Test User\"\n  section\n    button press=go testId=\"mute\"\n      text \"Mute\"");
     let k = r.kernel();
     let list = k.grouped_list(id(&r, "list")).unwrap();
     assert!(
@@ -787,7 +789,7 @@ fn a_transparent_section_has_no_card() {
 
 #[test]
 fn a_cardless_section_draws_no_separators_and_takes_only_transparent() {
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section background-color=\"transparent\"\n    button press=go testId=\"a\"\n      text \"A\"\n    button press=go testId=\"b\"\n      text \"B\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section background-color=\"transparent\"\n    button press=go testId=\"a\"\n      text \"A\"\n    button press=go testId=\"b\"\n      text \"B\"");
     let k = r.kernel();
     assert_eq!(
         k.grouped_separator(id(&r, "a")),
@@ -795,7 +797,7 @@ fn a_cardless_section_draws_no_separators_and_takes_only_transparent() {
         "no separator under a card-less row"
     );
     let m = refused(
-        "list appearance=\"auto\" flex=1\n  section background-color=\"#ff0000\"\n    text \"A\"",
+        "list listStyle=\"inset-grouped\" flex=1\n  section background-color=\"#ff0000\"\n    text \"A\"",
     );
     assert!(m.contains("transparent"), "{m}");
 }
@@ -803,7 +805,7 @@ fn a_cardless_section_draws_no_separators_and_takes_only_transparent() {
 #[test]
 fn an_authored_margin_is_the_webs_space_and_the_sheets_is_uikits() {
     // A percentage is of the list's content width, 400
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1 width=400\n  section\n    button press=go testId=\"a\"\n      text \"Account\"\n  section\n    button press=go testId=\"b\"\n      text \"Chats\"\n  section margin-top=\"5%\" margin-bottom=0\n    button press=go testId=\"c\"\n      text \"Help\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1 width=400\n  section\n    button press=go testId=\"a\"\n      text \"Account\"\n  section\n    button press=go testId=\"b\"\n      text \"Chats\"\n  section margin-top=\"5%\" margin-bottom=0\n    button press=go testId=\"c\"\n      text \"Help\"");
     let list = r.kernel().grouped_list(id(&r, "list")).unwrap();
     let above: Vec<_> = list.sections.iter().map(|s| s.space_above).collect();
     assert_eq!(
@@ -815,7 +817,7 @@ fn an_authored_margin_is_the_webs_space_and_the_sheets_is_uikits() {
     // LLP 1115.000 D2: a margin is the author's because they wrote it, not
     // because its number differs from the sheet's. 17.33 under a section and
     // 0 beside a header are the sheet's own numbers, written here.
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go\n      text \"Account\"\n  section margin-top=17.33\n    button press=go\n      text \"Chats\"\n  section margin-top=0\n    header\n      text \"More\"\n    button press=go\n      text \"Help\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go\n      text \"Account\"\n  section margin-top=17.33\n    button press=go\n      text \"Chats\"\n  section margin-top=0\n    header\n      text \"More\"\n    button press=go\n      text \"Help\"");
     let list = r.kernel().grouped_list(id(&r, "list")).unwrap();
     let above: Vec<_> = list.sections.iter().map(|s| s.space_above).collect();
     assert_eq!(
@@ -828,7 +830,7 @@ fn an_authored_margin_is_the_webs_space_and_the_sheets_is_uikits() {
 
 #[test]
 fn authored_margins_collapse_as_the_web_lays_them_out() {
-    let body = "list appearance=\"auto\" testId=\"list\" flex=1\n  section margin-bottom=30\n    button press=go testId=\"a\"\n      text \"Account\"\n  section margin-top=40\n    header testId=\"more\"\n      text \"More\"\n    button press=go testId=\"b\"\n      text \"Chats\"\n  section margin-top=0.5\n    button press=go testId=\"c\"\n      text \"Help\"";
+    let body = "list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section margin-bottom=30\n    button press=go testId=\"a\"\n      text \"Account\"\n  section margin-top=40\n    header testId=\"more\"\n      text \"More\"\n    button press=go testId=\"b\"\n      text \"Chats\"\n  section margin-top=0.5\n    button press=go testId=\"c\"\n      text \"Help\"";
     let r = boot(body);
     let k = r.kernel();
     let list = k.grouped_list(id(&r, "list")).unwrap();
@@ -863,7 +865,7 @@ fn authored_margins_collapse_as_the_web_lays_them_out() {
 
 #[test]
 fn a_negative_margin_collapses_as_css_has_it() {
-    let r = boot("list appearance=\"auto\" listStyle=\"plain\" testId=\"list\" flex=1\n  section margin-bottom=30\n    button press=go testId=\"a\"\n      text \"Account\"\n  section margin-top=-10\n    button press=go testId=\"b\"\n      text \"Chats\"\n  section margin-top=17.33\n    button press=go testId=\"c\"\n      text \"Help\"");
+    let r = boot("list listStyle=\"plain\" testId=\"list\" flex=1\n  section margin-bottom=30\n    button press=go testId=\"a\"\n      text \"Account\"\n  section margin-top=-10\n    button press=go testId=\"b\"\n      text \"Chats\"\n  section margin-top=17.33\n    button press=go testId=\"c\"\n      text \"Help\"");
     let list = r.kernel().grouped_list(id(&r, "list")).unwrap();
     assert_eq!(
         list.sections[1].space_above,
@@ -879,7 +881,7 @@ fn a_negative_margin_collapses_as_css_has_it() {
 
 #[test]
 fn default_buttons_keep_grouped_titles_presses_and_detail_accessories() {
-    let body = "list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"open\"\n      text \"Open\"\n      image \"symbol:sf/chevron.right\"\n    button press=go testId=\"dark\"\n      text \"Dark\"\n      if dark\n        image \"symbol:checkmark\"\n    button press=go testId=\"delete\" destructive=true\n      text \"Delete Account\"\n    row testId=\"device\"\n      text \"Device\"\n      button press=go testId=\"info\" aria-label=\"Info\"\n        image \"symbol:sf/info.circle\"";
+    let body = "list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"open\"\n      text \"Open\"\n      image \"symbol:sf/chevron.right\"\n    button press=go testId=\"dark\"\n      text \"Dark\"\n      if dark\n        image \"symbol:checkmark\"\n    button press=go testId=\"delete\" destructive=true\n      text \"Delete Account\"\n    row testId=\"device\"\n      text \"Device\"\n      button press=go testId=\"info\" aria-label=\"Info\"\n        image \"symbol:sf/info.circle\"";
     let mut r = boot(body);
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("grouped-default.contract");
     let (plan, map) = contract::compile_path_source_mapped(&path, &app(body)).unwrap();
@@ -928,7 +930,7 @@ fn default_buttons_keep_grouped_titles_presses_and_detail_accessories() {
 // an author's value that is one is refused, on a row that takes text too.
 #[test]
 fn the_sheet_names_the_platforms_metrics_and_an_author_cannot() {
-    let body = "list appearance=\"auto\" testId=\"list\" flex=1\n  section testId=\"section\"\n    button press=go destructive=true testId=\"row\"\n      text \"Remove\"";
+    let body = "list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section testId=\"section\"\n    button press=go destructive=true testId=\"row\"\n      text \"Remove\"";
     let plan = contract::compile(&app(body)).unwrap();
     for name in [
         "-exact-grouped-ground",
@@ -973,7 +975,7 @@ fn the_sheet_names_the_platforms_metrics_and_an_author_cannot() {
 // @ref LLP 1116.007 D3.1 — the chevron by another spelling is still the disclosure.
 #[test]
 fn a_chevron_by_another_spelling_is_the_disclosure_accessory() {
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"open\"\n      text \"Open\"\n      image \"symbol:chevron-right\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"open\"\n      text \"Open\"\n      image \"symbol:chevron-right\"");
     let list = r.kernel().grouped_list(id(&r, "list")).unwrap();
     assert_eq!(list.sections[0].rows[0].accessory, Accessory::Disclosure);
 }
@@ -984,7 +986,7 @@ fn a_standard_cells_text_keeps_its_line_clamp() {
     // `line-clamp=1`, grew to 13 lines on iOS, where UIKit draws the cell's text and wraps
     // every line. The kernel reads how many lines each text shows and whether a cut line ends
     // in "…", as the web lays it out; a text that says nothing keeps the platform's.
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"room\"\n      column flex=1 min-width=0\n        text \"General\"\n        text \"A long last message\" line-clamp=1\n      image \"symbol:forward-chevron\"\n    row\n      text \"Title\" line-clamp=2\n      text \"Value\" white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"\n    row\n      text \"Kept\" white-space=\"nowrap\"\n      text \"Plain\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go testId=\"room\"\n      column flex=1 min-width=0\n        text \"General\"\n        text \"A long last message\" line-clamp=1\n      image \"symbol:forward-chevron\"\n    row\n      text \"Title\" line-clamp=2\n      text \"Value\" white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"\n    row\n      text \"Kept\" white-space=\"nowrap\"\n      text \"Plain\"");
     let list = r.kernel().grouped_list(id(&r, "list")).unwrap();
     let rows = &list.sections[0].rows;
     let clamped = TextLook {
@@ -1033,7 +1035,7 @@ fn an_authored_colour_and_font_reach_the_platforms_texts_and_unsaid_ones_stay_it
     // for the platform's, which keeps its own. "Own" is what the author wrote (LLP 1115.000
     // D2), on the text or on a box it inherits from: the sheet's own value, written, is the
     // author's, and a value the compiler implied (a heading's size) is not, whatever it is.
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    header\n      text \"Measure\" font=\"-exact-footnote\"\n    row\n      text \"Title\" color=\"#ff0000\"\n      text \"Value\" font-size=20\n    button press=go destructive=true\n      text \"Delete\"\n    footer\n      text \"Enter a number.\" color=\"-exact-system-red\"\n  section\n    header\n      text \"Plain\"\n    button press=go\n      column\n        text \"Privacy\"\n        text \"Screen lock\" font-style=\"italic\"\n    row\n      text \"Name\"\n      text \"One\"\n    footer color=\"#00ff00\"\n      text \"Green, on the footer.\"\n  section\n    row\n      text \"Unsaid\"\n    row\n      text \"Quiet\" color=\"-exact-secondary-label\"\n      text \"Loud\" color=\"-exact-label\"\n    row\n      text \"Same\" color=\"-exact-label\" font-size=17\n      text \"Too\" color=\"-exact-secondary-label\"\n    button press=go color=\"#00ff00\"\n      text \"On the row\"\n      text \"Value\"\n    row\n      text \"Heading\" role=\"heading\" aria-level=1\n    footer\n      text \"The platform's grey.\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    header\n      text \"Measure\" font=\"-exact-footnote\"\n    row\n      text \"Title\" color=\"#ff0000\"\n      text \"Value\" font-size=20\n    button press=go destructive=true\n      text \"Delete\"\n    footer\n      text \"Enter a number.\" color=\"-exact-system-red\"\n  section\n    header\n      text \"Plain\"\n    button press=go\n      column\n        text \"Privacy\"\n        text \"Screen lock\" font-style=\"italic\"\n    row\n      text \"Name\"\n      text \"One\"\n    footer color=\"#00ff00\"\n      text \"Green, on the footer.\"\n  section\n    row\n      text \"Unsaid\"\n    row\n      text \"Quiet\" color=\"-exact-secondary-label\"\n      text \"Loud\" color=\"-exact-label\"\n    row\n      text \"Same\" color=\"-exact-label\" font-size=17\n      text \"Too\" color=\"-exact-secondary-label\"\n    button press=go color=\"#00ff00\"\n      text \"On the row\"\n      text \"Value\"\n    row\n      text \"Heading\" role=\"heading\" aria-level=1\n    footer\n      text \"The platform's grey.\"");
     let list = r.kernel().grouped_list(id(&r, "list")).unwrap();
     let (s0, s1, s2) = (&list.sections[0], &list.sections[1], &list.sections[2]);
     let red = s0.footer_look.color.expect("the footer's own red");
@@ -1212,7 +1214,7 @@ fn a_destructive_rows_conditional_title_leaves_its_colour_unsaid() {
             true,
         ),
     ] {
-        let body = format!("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go {row}\n      image \"symbol:person\" testId=\"symbol\"\n      column {stack}\n        if dark\n          text \"Sure?\"\n        text \"Delete\" {text} testId=\"delete\"");
+        let body = format!("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go {row}\n      image \"symbol:person\" testId=\"symbol\"\n      column {stack}\n        if dark\n          text \"Sure?\"\n        text \"Delete\" {text} testId=\"delete\"");
         let mut r = boot_source(&format!("style Ink\n  color=\"#00ff00\"\n{}", app(&body)));
         let mut shown = false;
         for (on, dark) in [(true, false), (true, true), (false, true), (false, false)] {
@@ -1262,7 +1264,7 @@ fn a_destructive_rows_conditional_title_leaves_its_colour_unsaid() {
             }
         }
     }
-    let mut r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go destructive=true\n      column\n        if on\n          if dark\n            text \"Sure?\"\n          else\n            text \"Confirm\"\n        text \"Delete\" testId=\"delete\"");
+    let mut r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go destructive=true\n      column\n        if on\n          if dark\n            text \"Sure?\"\n          else\n            text \"Confirm\"\n        text \"Delete\" testId=\"delete\"");
     let mut shown = false;
     for (on, dark) in [(true, false), (true, true), (false, true), (false, false)] {
         r.act("flip", vec![Value::Bool(on)]).unwrap();
@@ -1297,7 +1299,7 @@ fn a_disabled_row_is_the_tertiary_labels_grey() {
         ),
         "where no host has the platform's red, the one the sheet drew before"
     );
-    let mut r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go destructive=true disabled=true testId=\"off\"\n      text \"Delete\"\n    button press=go destructive=true disabled=dark testId=\"bound\"\n      text \"Delete\"\n    button press=go disabled=on testId=\"plain\"\n      text \"Open\"");
+    let mut r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go destructive=true disabled=true testId=\"off\"\n      text \"Delete\"\n    button press=go destructive=true disabled=dark testId=\"bound\"\n      text \"Delete\"\n    button press=go disabled=on testId=\"plain\"\n      text \"Open\"");
     let colour = |r: &Runner<NoData>, t: &str| r.kernel().node(id(r, t)).unwrap().style.text_color;
     assert_eq!(colour(&r, "off"), grey);
     assert_eq!(
@@ -1327,7 +1329,7 @@ fn a_disabled_row_is_the_tertiary_labels_grey() {
 #[test]
 fn a_line_feed_in_a_footer_or_title_follows_its_white_space() {
     let r = boot(
-        "list appearance=\"auto\" testId=\"list\" flex=1
+        "list listStyle=\"inset-grouped\" testId=\"list\" flex=1
   section
     row
       text `Title\\nsecond` white-space=\"pre-line\"
@@ -1399,7 +1401,7 @@ fn the_sheets_symbol_and_checkmark_take_the_accent() {
 #[test]
 fn an_action_row_is_tinted_and_a_rows_chevron_is_the_disclosures_grey() {
     let r = boot(
-        r#"list appearance="auto" testId="list" flex=1
+        r#"list listStyle="inset-grouped" testId="list" flex=1
   section
     button press=go testId="action"
       text "Update my progress"

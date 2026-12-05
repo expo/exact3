@@ -333,9 +333,7 @@ styles! {
     ("color-scheme", "css CSS Color Adjustment 1", AttrTarget::Styles(&[StyleId::ColorScheme])),
     // authored release velocity enters LLP 1002’s spring input.
     ("-exact-translate-velocity", "exact LLP 1002", AttrTarget::Styles(&[StyleId::TranslateVelocity])),
-    // @ref LLP 1061 D1 — host-owned press feedback; not a motion target.
-    ("-exact-press-scale", "exact LLP 1061", AttrTarget::Styles(&[StyleId::PressScale])),
-    // @ref LLP 1061 D7 — the author's pressed paint, host-owned as the scale is.
+    // @ref LLP 1061 D7 — the author's pressed paint, host-owned as `:active` `scale` is.
     ("-exact-press-opacity", "exact LLP 1061 D7", AttrTarget::Styles(&[StyleId::PressOpacity])),
     // @ref LLP 1121 D8 — lowering's row for `:active`'s `opacity`, never an
     // author's (`nodes.rs` refuses it written).
@@ -403,7 +401,6 @@ pub const RENAMED_TOKENS: &[(&str, &str)] = &[
     ("tint-color", "-exact-tint-color"),
     ("exit-animation", "-exact-exit-animation"),
     ("layout-transition", "-exact-layout-transition"),
-    ("press-scale", "-exact-press-scale"),
     ("drag-timeline", "-exact-drag-timeline"),
     ("symbol-rendering", "-exact-symbol-rendering"),
     ("symbol-palette", "-exact-symbol-palette"),

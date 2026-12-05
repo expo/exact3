@@ -780,7 +780,7 @@ fn seeded_exact_render_admission() {
         app.join("app.contract"),
         source.replace(
             "text \"Hello world\"",
-            "text \"Hello world\" -exact-press-scale=0.9",
+            "text \"Hello world\"\n      :active\n        scale=0.9",
         ),
     )
     .unwrap();

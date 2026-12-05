@@ -247,7 +247,7 @@ fn a_tokens_name_through_a_prop_is_checked_as_written() {
 #[test]
 fn a_tuples_value_meets_the_rows_own_rules() {
     let design = "forma t\n\naxes\n  density = regular | compact\n\ntheme\n  press.amount: number = 0.97\n    when density=compact: 0\n";
-    let path = app("press-zero", &[("app.forma", design), ("app.contract", "component App\n  view\n    button -exact-press-scale=\"press.amount\"\n      text \"a\"\n")]);
+    let path = app("press-zero", &[("app.forma", design), ("app.contract", "component App\n  view\n    button\n      :active\n        scale=\"press.amount\"\n      text \"a\"\n")]);
     let e = contract::compile_path(&path).unwrap_err();
     assert_eq!(e.id, "forma-kind", "{e:?}");
     assert!(e.message.contains("positive scale"), "{}", e.message);
@@ -259,7 +259,7 @@ fn a_tuples_value_meets_the_rows_own_rules() {
 #[test]
 fn a_computed_name_meets_the_rows_rules_and_inherited_rows_read_no_varying_token() {
     let design = "forma t\n\naxes\n  density = regular | compact\n\ntheme\n  press.amount: number = 0.97\n    when density=compact: 0\n  line.tight: number = 1.2\n    when density=compact: 1.1\n";
-    let path = app("computed-press", &[("app.forma", design), ("app.contract", "component App\n  state s = \"press.amount\"\n  view\n    button -exact-press-scale=s\n      text \"a\"\n")]);
+    let path = app("computed-press", &[("app.forma", design), ("app.contract", "component App\n  state s = \"press.amount\"\n  view\n    button\n      :active\n        scale=s\n      text \"a\"\n")]);
     let e = contract::compile_path(&path).unwrap_err();
     assert_eq!(e.id, "forma-kind", "{e:?}");
     assert!(

@@ -554,6 +554,7 @@ pub(crate) fn handler_attr(name: &str) -> bool {
             | "blur"
             | "focusin"
             | "focusout"
+            | "keydown"
             | "key"
             | "keycapture"
             | "keyup"
@@ -790,6 +791,7 @@ fn refine_params_from_view(
                                 }
                                 "change"
                                 | "input"
+                                | "keydown"
                                 | "key"
                                 | "keycapture"
                                 | "keyup"

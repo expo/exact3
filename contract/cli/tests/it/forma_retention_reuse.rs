@@ -577,7 +577,7 @@ fn press(tag: &str, over: bool) -> PathBuf {
     };
     std::fs::write(
         dir.join("app.contract"),
-        format!("component App\n  view\n    column{colour}\n      button \"Go\" -exact-press-scale=\"scale\"\n"),
+        format!("component App\n  view\n    column{colour}\n      button \"Go\"\n        :active\n          scale=\"scale\"\n"),
     )
     .unwrap();
     dir

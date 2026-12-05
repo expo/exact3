@@ -49,7 +49,7 @@ component App
       input input=edit value=draft testId="input" aria-label="Input"
       input focus=focused testId="focus" aria-label="Focus"
       input blur=blurred testId="blur" aria-label="Blur"
-      input key=keyed testId="key" aria-label="Key"
+      input keydown=keyed testId="key" aria-label="Key"
       input keyup=released testId="keyup" aria-label="Key up"
       input keycapture=captured testId="keycapture" aria-label="Key capture"
       input change=changed testId="change" aria-label="Change"

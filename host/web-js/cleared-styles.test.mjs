@@ -160,9 +160,13 @@ ${Object.entries(MAPPED).map(([name, [property]]) => {
 }).join('\n')}
       view animation="Pulse 3600s" animation-timeline=timeline testId="timeline"
       view animation=animation animation-timeline="--local" testId="animation"
-      view -exact-press-scale=0.9 animation=animation animation-timeline="--local" testId="pressed"
+      view animation=animation animation-timeline="--local" testId="pressed"
+        :active
+          scale=0.9
       view animation=animation animation-timeline=timeline testId="shared"
-      view -exact-press-scale=0.9 animation=animation animation-timeline=timeline testId="shared-pressed"
+      view animation=animation animation-timeline=timeline testId="shared-pressed"
+        :active
+          scale=0.9
       view animation=animation animation-timeline="unset" testId="unset-animation"
 `;
 
@@ -298,7 +302,7 @@ for (const runtime of ['JS']) {
       button "Clear" press=clear testId="clear"
       button "Spaces" press=spaces testId="spaces"
       button "Remove" press=remove testId="remove"
-      list appearance="auto"
+      list listStyle="inset-grouped"
         section
           row padding-right=(mode == "removed" ? none : p) testId="bound"
             image "symbol:person"

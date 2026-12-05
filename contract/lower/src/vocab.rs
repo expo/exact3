@@ -248,7 +248,7 @@ pub const MODULE_NOTE: &str = concat!(
     "a hyphenated tag (`map-view`) is a native module, admitted by app.json's `modules` ",
     "or a direct dependency's exact.json `views`; an app module's other attributes are its props; ",
     "a package view accepts only its declared props and events besides standard box attributes ",
-    "and the nine common events press, change, hover, focus, blur, key, submit, load and message",
+    "and the nine common events press, change, hover, focus, blur, keydown, submit, load and message",
 );
 
 /// The open set of attributes: `data-*`.
@@ -283,6 +283,7 @@ pub fn attrs() -> Vec<(&'static str, AttrTarget)> {
         .collect();
     sorted(&[ATTR_CANDIDATES, &styles].concat())
         .into_iter()
+        .filter(|n| *n != "alertPart")
         .filter_map(|n| tags::attr(n).map(|t| (n, t)))
         .collect()
 }
@@ -522,7 +523,7 @@ mod tests {
             "padding",
             "animation-play-state",
             "overscroll-behavior",
-            "-exact-press-scale",
+            "-exact-press-opacity",
         ] {
             assert!(listed.contains(&name), "attribute `{name}` missed");
         }

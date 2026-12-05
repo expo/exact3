@@ -147,6 +147,8 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &str), 
                     | "ol"
                     | "li"
                     | "span"
+                    | "strong"
+                    | "em"
                     | "table"
                     | "caption"
                     | "form"

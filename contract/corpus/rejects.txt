@@ -700,7 +700,7 @@ component A
   action keyed(next: number)
     value = next
   view
-    input key=keyed
+    input keydown=keyed
 ---
 == type-handler-payload
 component A
@@ -1239,7 +1239,9 @@ component A
 == lower-attr-value
 component A
   view
-    button -exact-press-scale=0
+    button
+      :active
+        scale=0
       text "a"
 ---
 == lower-keyframe-property
@@ -1542,7 +1544,7 @@ component A
   action jump(k: string)
     setSelectionRange("editor", "4")
   view
-    textarea id="editor" value="text" key=jump
+    textarea id="editor" value="text" keydown=jump
 ---
 == type-sound-undeclared
 # LLP 1096 D2: a literal source names a declared sound.

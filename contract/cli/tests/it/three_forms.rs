@@ -44,7 +44,7 @@ fn a_footer_that_chooses_its_text_is_one_text() {
     let list = |footer: &str| {
         let footer: String = footer.lines().map(|l| format!("    {l}\n")).collect();
         view(&format!(
-            "list appearance=\"auto\"\n  section\n    row\n      text \"x\"\n{footer}"
+            "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n{footer}"
         ))
     };
     same(
@@ -54,7 +54,7 @@ fn a_footer_that_chooses_its_text_is_one_text() {
     let headed = |header: &str| {
         let header: String = header.lines().map(|l| format!("    {l}\n")).collect();
         view(&format!(
-            "list appearance=\"auto\"\n  section\n{header}    row\n      text \"x\"\n"
+            "list listStyle=\"inset-grouped\"\n  section\n{header}    row\n      text \"x\"\n"
         ))
     };
     same(
@@ -76,7 +76,7 @@ fn a_footer_that_chooses_its_text_is_one_text() {
 fn a_footer_that_chooses_its_text_by_a_match_is_one_text() {
     let list = |footer: &str| {
         let footer: String = footer.lines().map(|l| format!("        {l}\n")).collect();
-        format!("component App\n  state who: option<string> = some(\"One\")\n  view\n    list appearance=\"auto\"\n      section\n        row\n          text \"x\"\n{footer}")
+        format!("component App\n  state who: option<string> = some(\"One\")\n  view\n    list listStyle=\"inset-grouped\"\n      section\n        row\n          text \"x\"\n{footer}")
     };
     same(
         &list("footer\n  match who\n    case some(n)\n      text `Signed in as ${n}` testId=\"f\"\n    case none\n      text \"Signed out\" testId=\"f\""),

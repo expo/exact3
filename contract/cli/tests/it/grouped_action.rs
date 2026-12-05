@@ -65,7 +65,7 @@ const SYMBOLS: &str = r#"component App
     on = not on
   view
     column testId="root" width=402 height=874
-      list appearance="auto" testId="list" flex=1
+      list listStyle="inset-grouped" testId="list" flex=1
         section
           button press=go testId="written"
             image "symbol:add" testId="written-icon"
@@ -193,7 +193,7 @@ const CHOICES: &str = r#"component App
     picked = not picked
   view
     column testId="root" width=402 height=874
-      list appearance="auto" testId="list" flex=1
+      list listStyle="inset-grouped" testId="list" flex=1
         section
           button press=pick aria-selected=picked testId="off"
             text "Small" testId="off-title"
@@ -299,7 +299,7 @@ fn a_link_ending_in_a_chevron_an_if_shows_is_the_labels_colour() {
   state canOpen = true
   view
     column testId="root" width=402 height=874
-      list appearance="auto" testId="list" flex=1
+      list listStyle="inset-grouped" testId="list" flex=1
         section
           row gap=8
             link href="/x" flex=1 display="flex"

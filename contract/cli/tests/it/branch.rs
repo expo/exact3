@@ -53,7 +53,7 @@ fn an_action_branches_on_a_key_and_matches_an_option() {
 #[test]
 fn a_key_action_prevents_its_default_by_a_command_without_arguments() {
     let src = |call: &str| {
-        format!("component A\n  state n = 0\n  action k(name: string)\n    if name == \"ArrowDown\"\n      n = n + 1\n      {call}\n  view\n    column key=k testId=\"grid\"\n")
+        format!("component A\n  state n = 0\n  action k(name: string)\n    if name == \"ArrowDown\"\n      n = n + 1\n      {call}\n  view\n    column keydown=k testId=\"grid\"\n")
     };
     let plan = contract::compile(&src("preventDefault()")).unwrap();
     let mut r = Runner::boot(
@@ -81,7 +81,7 @@ fn a_key_action_prevents_its_default_by_a_command_without_arguments() {
 /// event is typed: Enter sends while Shift+Enter inserts a newline.
 #[test]
 fn a_key_action_may_take_the_keyboard_event_with_its_modifiers() {
-    let src = "component A\n  state seen = \"\"\n  state sent = 0\n  action k(name: string, e: KeyboardEvent)\n    if name == \"Enter\" && !e.shiftKey\n      sent = sent + 1\n      preventDefault()\n    seen = `${e.key} ${e.shiftKey} ${e.ctrlKey} ${e.altKey} ${e.metaKey}`\n  action bare(name: string)\n    seen = name\n  view\n    column key=k testId=\"grid\"\n      textarea key=bare testId=\"area\" aria-label=\"Area\"\n";
+    let src = "component A\n  state seen = \"\"\n  state sent = 0\n  action k(name: string, e: KeyboardEvent)\n    if name == \"Enter\" && !e.shiftKey\n      sent = sent + 1\n      preventDefault()\n    seen = `${e.key} ${e.shiftKey} ${e.ctrlKey} ${e.altKey} ${e.metaKey}`\n  action bare(name: string)\n    seen = name\n  view\n    column keydown=k testId=\"grid\"\n      textarea keydown=bare testId=\"area\" aria-label=\"Area\"\n";
     let plan = contract::compile(src).unwrap();
     let mut r = Runner::boot(
         plan,
@@ -115,7 +115,7 @@ fn a_key_action_may_take_the_keyboard_event_with_its_modifiers() {
     // Another type is no `KeyboardEvent`: the body's field reads are refused.
     contract::compile(&src.replace("e: KeyboardEvent", "e: string")).unwrap_err();
     // A textarea's Enter breaks the line, as HTML's: no implicit `submit`.
-    let e = contract::compile(&src.replace("key=bare", "submit=bare(\"x\")")).unwrap_err();
+    let e = contract::compile(&src.replace("keydown=bare", "submit=bare(\"x\")")).unwrap_err();
     assert!(e.to_string().contains("has no `submit`"), "{e}");
 }
 

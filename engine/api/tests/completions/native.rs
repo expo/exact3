@@ -969,7 +969,7 @@ pub(super) fn selected_reader_kinds_run_their_authored_handlers() {
     count = count + 1
   view
     column
-      input key=keyDown testId="field" aria-label="field"
+      input keydown=keyDown testId="field" aria-label="field"
       column hover=hoverChanged testId="box"
 "#;
     let mut failures = Vec::new();
@@ -1015,7 +1015,7 @@ pub(super) fn native_key_inventory_records_identity_without_the_payload() {
   action readKey(value: string)
     count = count + 1
   view
-    input type="password" key=readKey testId="field" aria-label="Password"
+    input type="password" keydown=readKey testId="field" aria-label="Password"
 "#;
     for companion in [false, true] {
         let mut publication = Publication::selected(source, companion, 7);
@@ -1138,7 +1138,7 @@ fn aborted_key_and_hover_handlers_leave_state_and_publication_as_they_were() {
     divisor = 0
   view
     column
-      input key=badKey hover=badHover testId="field" aria-label="Field"
+      input keydown=badKey hover=badHover testId="field" aria-label="Field"
       for item in range(1 / divisor) key=item
         text `${item}`
 "#;
@@ -1197,7 +1197,7 @@ component App
         for e in t.stack key=e.id
           column navigationKey=`${e.id}`
             if e.name == "home"
-              input key=keyDown hover=pointerMoved testId="field" aria-label="Field"
+              input keydown=keyDown hover=pointerMoved testId="field" aria-label="Field"
               button "Push" press=pushDetail testId="push"
             else
               text "Detail"

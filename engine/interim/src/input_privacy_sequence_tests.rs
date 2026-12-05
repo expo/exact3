@@ -9,7 +9,7 @@ const TOGGLE: &str = r#"component App
     concealed = !concealed
   view
     column
-      input type=(concealed ? "password" : "text") value=saved input=save key=save testId="editor" aria-label="Editor"
+      input type=(concealed ? "password" : "text") value=saved input=save keydown=save testId="editor" aria-label="Editor"
       button "Toggle" press=toggle testId="toggle"
 "#;
 
@@ -526,7 +526,7 @@ fn d_plain_keys_do_not_read_the_live_field_type() {
     saved = value
   view
     column
-      input type="text" value=saved key=save testId="editor" aria-label="Editor"
+      input type="text" value=saved keydown=save testId="editor" aria-label="Editor"
       for row in range({retained}) key=row
         text `${{row}}`
 "#,

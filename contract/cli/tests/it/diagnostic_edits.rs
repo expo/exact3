@@ -108,25 +108,25 @@ const CASES: &[Case] = &[
     },
     // A section's header and footer, where UIKit draws them.
     Case {
-        wrote: ("", "list appearance=\"auto\"\n  section\n    row\n      text \"x\"\n    header\n      text \"late\""),
+        wrote: ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    header\n      text \"late\""),
         id: "lower-grouped-list",
         leads: "move `header` to the section's first line:",
-        fixed: &[("", "list appearance=\"auto\"\n  section\n    header\n      text \"late\"\n    row\n      text \"x\"")],
+        fixed: &[("", "list listStyle=\"inset-grouped\"\n  section\n    header\n      text \"late\"\n    row\n      text \"x\"")],
     },
     Case {
-        wrote: ("", "list appearance=\"auto\"\n  section\n    if on\n      header\n        text \"h\"\n    row\n      text \"x\""),
+        wrote: ("", "list listStyle=\"inset-grouped\"\n  section\n    if on\n      header\n        text \"h\"\n    row\n      text \"x\""),
         id: "lower-grouped-list",
         leads: "move `header` to the section's first line, outside `if`:",
         fixed: &[
-            ("", "list appearance=\"auto\"\n  section\n    header\n      text (on ? \"h\" : \"g\")\n    row\n      text \"x\""),
-            ("", "list appearance=\"auto\"\n  if on\n    section\n      header\n        text \"h\"\n      row\n        text \"x\"\n  else\n    section\n      row\n        text \"x\""),
+            ("", "list listStyle=\"inset-grouped\"\n  section\n    header\n      text (on ? \"h\" : \"g\")\n    row\n      text \"x\""),
+            ("", "list listStyle=\"inset-grouped\"\n  if on\n    section\n      header\n        text \"h\"\n      row\n        text \"x\"\n  else\n    section\n      row\n        text \"x\""),
         ],
     },
     Case {
-        wrote: ("", "list appearance=\"auto\"\n  section\n    row\n      text \"x\"\n    if on\n      footer\n        text \"f\""),
+        wrote: ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    if on\n      footer\n        text \"f\""),
         id: "lower-grouped-list",
         leads: "move `footer` to the section's last line, outside `if`:",
-        fixed: &[("", "list appearance=\"auto\"\n  section\n    row\n      text \"x\"\n    footer\n      text (on ? \"f\" : \"g\")")],
+        fixed: &[("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      text (on ? \"f\" : \"g\")")],
     },
     // `buttonStyle` on a custom face.
     Case {
@@ -164,10 +164,10 @@ const CASES: &[Case] = &[
         fixed: &[("  task goTimer when on\n    every(1000, go)\n", "text \"a\"")],
     },
     Case {
-        wrote: ("", "list appearance=\"auto\"\n  section\n    row\n      text \"x\"\n    footer\n      if on\n        text \"On\" testId=\"on\"\n      else\n        text \"Off\""),
+        wrote: ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      if on\n        text \"On\" testId=\"on\"\n      else\n        text \"Off\""),
         id: "lower-grouped-list",
         leads: "write this `footer`'s 2 texts as one `text` whose words the same conditions choose",
-        fixed: &[("", "list appearance=\"auto\"\n  section\n    row\n      text \"x\"\n    footer\n      text (on ? \"On\" : \"Off\")")],
+        fixed: &[("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      text (on ? \"On\" : \"Off\")")],
     },
     Case {
         wrote: ("  state bill = \"\"\n  derive amount = parseFloat(bill)\n", "text `${amount}`"),

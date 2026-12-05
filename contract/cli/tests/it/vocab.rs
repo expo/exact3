@@ -1391,7 +1391,7 @@ fn an_empty_symbol_name_is_no_symbol() {
     // A grouped row led by one is a standard cell with no symbol, as one led by an empty
     // `sf/` is.
     let rows = |lead: &str| {
-        let src = format!("component App\n  action go\n  view\n    column testId=\"root\" width=402 height=874\n      list appearance=\"auto\" testId=\"list\" flex=1\n        section\n          button press=go\n            image \"{lead}\"\n            text \"Reply\"\n");
+        let src = format!("component App\n  action go\n  view\n    column testId=\"root\" width=402 height=874\n      list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n        section\n          button press=go\n            image \"{lead}\"\n            text \"Reply\"\n");
         let plan = contract::bake(contract::compile(&src).unwrap(), NoData).unwrap();
         let mut r = exact_runner::Runner::boot(
             plan,

@@ -693,7 +693,7 @@ component App
 #[test]
 fn seeded_delegated_key_payload() {
     let source = include_str!("private-change-value-row.contract")
-        .replace("column change=carry", "column key=carry")
+        .replace("column change=carry", "column keydown=carry")
         .replace(
             "    carried = value",
             "    carried = value\n    nav = push(nav, path(\"detail\") + `?q=${value}`)",
@@ -1070,7 +1070,7 @@ fn seeded_declined_control_input_payload() {
 #[test]
 fn a_key_payload_does_not_read_the_control_value() {
     let source = include_str!("history-commits-scalar-password.contract")
-        .replace("value=draft input=editAlternate", "value=draft key=editAlternate")
+        .replace("value=draft input=editAlternate", "value=draft keydown=editAlternate")
         .replace(
             "  action editAlternate(value: string)\n    draft = value",
             "  action editAlternate(value: string)\n    nav = push(nav, path(\"item\", \"b\") + `?q=${value}`)",

@@ -176,7 +176,7 @@ fn a_buttons_a_grouped_lists_and_a_swipes_style_rows_are_left_to_the_build() {
     for (name, contract) in [
         ("rows-style-button", "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  action go\n  view\n    column\n      button class=Pad press=go appearance=\"auto\"\n        text \"Go\"\n      Card()\n"),
         ("rows-style-delete", "use Card from \"@acme/reading\"\nstyle Pad\n  width=\"gap\"\ncomponent App\n  action remove\n  view\n    column\n      list\n        row class=Pad delete=remove\n          text \"a\"\n      Card()\n"),
-        ("rows-style-grouped", "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  view\n    column\n      list class=Pad appearance=\"auto\" listStyle=\"grouped\"\n        section\n          text \"a\"\n      Card()\n"),
+        ("rows-style-grouped", "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  view\n    column\n      list class=Pad listStyle=\"grouped\"\n        section\n          text \"a\"\n      Card()\n"),
     ] {
         let dir = reading(name);
         assert_eq!(refusals(&dir, DESIGN, contract, op.clone()), None, "{name}");

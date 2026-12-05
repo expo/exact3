@@ -334,7 +334,10 @@ fn attribute_name(name: &str) -> bool {
 
 pub(crate) fn active_migration_hint(name: &str, target: &str) -> String {
     let property = target.trim_start_matches(":active ");
-    let migration = if matches!(name, "-exact-press-background-color" | "-exact-press-color") {
+    let migration = if matches!(
+        name,
+        "-exact-press-background-color" | "-exact-press-color" | "-exact-press-scale"
+    ) {
         "; `contract migrate <file.contract>` moves this attribute"
     } else {
         ""
@@ -383,9 +386,19 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
                 .into()
         }
         None if a.name.starts_with("-exact-press-") => {
-            "; a pressed look is paint only: write rows in `:active`; `-exact-press-opacity` and \
-             `-exact-press-scale` multiply the presented value, and \
+            "; a pressed look is paint only: write rows in `:active`; `-exact-press-opacity` \
+             multiplies the presented value, and \
              `-exact-press-haptic` names the platform feedback"
+                .into()
+        }
+        None if a.name == "allowsPictureInPicturePlayback" => {
+            "; use HTML's `disablepictureinpicture` with the inverted boolean \
+             (`disablepictureinpicture=true` disables Picture-in-Picture)"
+                .into()
+        }
+        None if a.name == "entersFullScreenWhenPlaybackBegins" => {
+            "; use HTML's `playsinline` with the inverted boolean \
+             (`playsinline=true` plays inline instead of entering full screen)"
                 .into()
         }
         // Every host ends a hold the system took (a scroll, an alert, the

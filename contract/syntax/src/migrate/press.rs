@@ -31,6 +31,7 @@ fn property(name: &str) -> Option<&'static str> {
     match name {
         "-exact-press-background-color" => Some("background-color"),
         "-exact-press-color" => Some("color"),
+        "-exact-press-scale" => Some("scale"),
         _ => None,
     }
 }
@@ -64,7 +65,13 @@ impl Paints<'_> {
                                 && matches!(&a.value, Expr::Str(s, _) if s == "auto")
                         });
                     self.owner(attrs, *span, in_text || native)?;
-                    self.nodes(children, matches!(tag.as_str(), "text" | "time" | "option"))?;
+                    self.nodes(
+                        children,
+                        matches!(
+                            tag.as_str(),
+                            "text" | "p" | "strong" | "em" | "time" | "option"
+                        ),
+                    )?;
                 }
                 node => {
                     for list in node.child_lists() {

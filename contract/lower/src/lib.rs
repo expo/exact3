@@ -550,17 +550,22 @@ fn lower_body<'a>(
     // Styles: rows only, literal only (the parser holds the second), by name.
     for s in &file.styles {
         for a in &s.attrs {
-            // A state part's row is checked as the row it is; which rows a
-            // state takes is the fold's (`states`, LLP 1121 D8).
-            let name =
-                contract_syntax::state::state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
-            // Lowering's own row for `:active`'s opacity (LLP 1121 D8).
-            let name = if name == states::PRESS_OPACITY_TO {
-                ""
+            // A state part's row is checked as the row it is; `:active`
+            // targets resolve directly, and which rows a state takes is the
+            // fold's (`states`, LLP 1121 D8).
+            let target = if a.name == states::PRESS_OPACITY_TO {
+                None
             } else {
-                name
+                tags::attr_valued(&a.name, &a.value).or_else(|| {
+                    contract_syntax::state::state_of(&a.name)
+                        .filter(|(_, row)| *row != states::PRESS_OPACITY_TO)
+                        .and_then(|(_, row)| tags::attr_valued(row, &a.value))
+                })
             };
-            match tags::attr_valued(name, &a.value) {
+            let hidden_press_opacity = contract_syntax::state::state_of(&a.name)
+                .map_or(a.name.as_str(), |(_, row)| row)
+                == states::PRESS_OPACITY_TO;
+            match target {
                 Some(tags::AttrTarget::Styles(_) | tags::AttrTarget::Flex | tags::AttrTarget::Shorthand) => {}
                 Some(tags::AttrTarget::Prop(p)) if p.styleable() => {} // LLP 1069.011 D12, 1081 Q3
                 Some(_) => l.errors.push(LowerError {
@@ -572,7 +577,7 @@ fn lower_body<'a>(
                     span: a.span,
                 }),
                 None => {
-                    let hint = (name.is_empty() && !a.name.is_empty())
+                    let hint = hidden_press_opacity
                         .then(|| "; the press's opacity is `opacity` in an `:active` part (LLP 1121 D8)".to_string())
                         .or_else(|| fields::placeholder_hint(&a.name))
                         .or_else(|| lint::css_hint(&a.name))

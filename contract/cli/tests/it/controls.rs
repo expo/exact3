@@ -960,7 +960,7 @@ const EDITOR: &str = r#"component App
     setSelectionRange("editor", 2, 4, "backward")
   view
     column
-      textarea id="editor" value=seen input=edited select=moved key=jump testId="editor" aria-label="Editor"
+      textarea id="editor" value=seen input=edited select=moved keydown=jump testId="editor" aria-label="Editor"
       input type="checkbox" value="mint" checked=false change=toggled testId="mint" aria-label="Mint"
       input type="checkbox" checked=false change=toggled testId="plain" aria-label="Plain"
       input type="radio" name="g" value="b" checked=false change=chose testId="b" aria-label="B"

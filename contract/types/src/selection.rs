@@ -74,7 +74,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "wheel" => Some("WheelEvent"),
         "drop" | "dragenter" | "dragleave" => Some("DragEvent"),
         "atompress" => Some("AtomEvent"),
-        "key" | "keycapture" | "keyup" => Some("KeyboardEvent"),
+        "keydown" | "key" | "keycapture" | "keyup" => Some("KeyboardEvent"),
         "scroll" => Some("ScrollEvent"),
         // A scroll drag's release, as UIKit's `scrollViewWillEndDragging` gives it (:value`).
         "scrolldragend" => Some("ScrollDragEvent"),

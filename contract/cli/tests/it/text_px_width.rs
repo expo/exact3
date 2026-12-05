@@ -306,12 +306,12 @@ fn text_width_checks_paragraph_boxes_not_inline_widths() {
 #[test]
 fn text_width_uses_grouped_list_typography() {
     cases(&[
-        ("column font-size=16\n  list appearance=\"auto\"\n    section\n      column width=48\n        text \"Monday\"", true),
-        ("column font-size=16\n  list appearance=\"auto\"\n    section\n      row\n        text \"Monday\" width=120", false),
-        ("column font-size=16\n  list appearance=\"auto\"\n    section\n      row\n        text \"Monday\" width=120 flex-grow=0", true),
-        ("column font-size=16\n  list appearance=\"auto\"\n    section\n      column width=48 font-size=16\n        text \"Monday\"", false),
-        ("column font-size=16\n  list appearance=\"auto\"\n    section\n      column width=48 class=On\n        text \"Monday\"", false),
-        ("column font-size=16\n  list appearance=\"auto\"\n    section\n      row\n        text \"Monday\" width=120 font-size=16", false),
+        ("column font-size=16\n  list listStyle=\"inset-grouped\"\n    section\n      column width=48\n        text \"Monday\"", true),
+        ("column font-size=16\n  list listStyle=\"inset-grouped\"\n    section\n      row\n        text \"Monday\" width=120", false),
+        ("column font-size=16\n  list listStyle=\"inset-grouped\"\n    section\n      row\n        text \"Monday\" width=120 flex-grow=0", true),
+        ("column font-size=16\n  list listStyle=\"inset-grouped\"\n    section\n      column width=48 font-size=16\n        text \"Monday\"", false),
+        ("column font-size=16\n  list listStyle=\"inset-grouped\"\n    section\n      column width=48 class=On\n        text \"Monday\"", false),
+        ("column font-size=16\n  list listStyle=\"inset-grouped\"\n    section\n      row\n        text \"Monday\" width=120 font-size=16", false),
         ("column font-size=16\n  list appearance=\"none\"\n    section\n      column width=48\n        text \"Monday\"", false),
     ]);
 }
@@ -637,8 +637,8 @@ fn text_width_uses_parents_inserted_by_lowering() {
     for (view, expected) in [
         ("list height=200\n  for n in [1] key=n\n    row delete=remove(n) width=48 flex=\"0 0 8rem\"\n      text \"Mon\"", false),
         ("list height=200\n  if on\n    row delete=remove(1) width=48 flex=1\n      text \"Mon\"", false),
-        ("list height=200 appearance=\"auto\"\n  section\n    for n in [1] key=n\n      row delete=remove(n) width=48 flex=\"0 0 8rem\"\n        text \"Mon\"", false),
-        ("list height=200 appearance=\"auto\"\n  section\n    match some(1)\n      case some(n)\n        row delete=remove(n) width=48 flex=1\n          text \"Mon\"\n      case none\n        text \"Empty\"", false),
+        ("list height=200 listStyle=\"inset-grouped\"\n  section\n    for n in [1] key=n\n      row delete=remove(n) width=48 flex=\"0 0 8rem\"\n        text \"Mon\"", false),
+        ("list height=200 listStyle=\"inset-grouped\"\n  section\n    match some(1)\n      case some(n)\n        row delete=remove(n) width=48 flex=1\n          text \"Mon\"\n      case none\n        text \"Empty\"", false),
         ("list height=200\n  row delete=remove(1) max-width=48 flex=\"0 0 8rem\"\n    text \"Mon\"", true),
     ] {
         let view: String = view.lines().map(|l| format!("    {l}\n")).collect();

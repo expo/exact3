@@ -31,7 +31,7 @@ component App
       for e in stack(nav) key=e.id
         if e.name == "lifts"
           column navigationKey=`${e.id}` position="absolute" inset=0
-            list appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+            list listStyle="inset-grouped" flex=1 min-height=0
               section
                 for l in lifts key=l.id
                   link href=path("edit", l.id) testId=`lift-${l.id}`
@@ -58,7 +58,7 @@ component EditLift
         text lift.name role="heading"
         button press=save(lift.id, n) disabled=(n < 1) buttonStyle="bordered-prominent" aria-label="Save" testId="save"
           image "symbol:checkmark"
-      list appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+      list listStyle="inset-grouped" flex=1 min-height=0
         section
           row
             text "Reps"

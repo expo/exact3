@@ -789,7 +789,7 @@ fn a_grouped_row_carries_an_svg_only_icon() {
         "grouped",
         "\"ios\": {}",
         "  icon.svg = icon(svg \"icons/reply.svg\")\n  icon.sf = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n  icon.two = icon(svg \"icons/two.svg\")\n",
-        "component App\n  action go\n  view\n    column testId=\"root\" width=402 height=874\n      list appearance=\"auto\" testId=\"list\" flex=1\n        section\n          button press=go\n            image \"symbol:icon.svg\"\n            text \"Reply\"\n          button press=go\n            image \"symbol:icon.sf\"\n            text \"Answer\"\n          button press=go\n            image \"symbol:icon.two\" -exact-symbol-rendering=\"multicolor\"\n            text \"Colours\"\n",
+        "component App\n  action go\n  view\n    column testId=\"root\" width=402 height=874\n      list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n        section\n          button press=go\n            image \"symbol:icon.svg\"\n            text \"Reply\"\n          button press=go\n            image \"symbol:icon.sf\"\n            text \"Answer\"\n          button press=go\n            image \"symbol:icon.two\" -exact-symbol-rendering=\"multicolor\"\n            text \"Colours\"\n",
     );
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let plan = contract::bake(plan, NoData).unwrap();

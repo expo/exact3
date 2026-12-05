@@ -119,20 +119,19 @@ The tables show how Contract elements and styles map to the web. Some properties
 | `label` | Contract spelling — a label is `text` beside its field, and the field is named by `aria-label` (or `aria-labelledby` with the text's `id`). |
 | `br` | Contract spelling — a line break is a new `text`, or `\n` in a string with `white-space="pre-line"`. |
 | `a` | Contract spelling — a link is `link`. |
-| `li`, `ol`, `ul` | Contract spelling — a list is `list` (or a `column` of rows). |
 | `meta`, `title` | Contract spelling — a page's title and description are `head title=… description=…`. |
 | `spacer` | Contract spelling — a spacer is `view flex=1` in a `row` or `column`. |
 | `icon` | Contract spelling — an icon is `image "symbol:<role>"`, or an `svg`. |
 | `img`, `picture` | Contract spelling — an image is `image`. |
 | `code`, `paragraph`, `pre`, `small`, `subtitle` | Contract spelling — text is `text`, styled by its attributes (`font-size`, `font-family`, `white-space`). |
-| `b`, `em`, `i`, `p`, `span`, `strong` | Contract spelling — text is `text`. |
+| `b`, `i`, `span` | Contract spelling — text is `text`. |
 | `details`, `summary` | Contract spelling — there is no `details`: keep `open` in state, show the body `if open`, and toggle it from a `button`. |
 | `form` | Contract spelling — there is no `form`: a field's Enter is its `submit` (`input … submit=save`), and a `button`'s `press` acts. |
 | `head` | Document metadata |
 | `canvas` | Drawing only. Otherwise refused because a drawing surface needs its renderer and lifecycle. |
-| `article`, `aside`, `button`, `caption`, `dialog`, `footer`, `h1`, `h2`, `h3`, `h4`, `h5`, `h6` | HTML element of the same name |
-| `header`, `hr`, `input`, `main`, `nav`, `option`, `progress`, `section`, `select`, `table`, `tbody`, `td` | HTML element of the same name |
-| `textarea`, `tfoot`, `th`, `thead`, `tr` | HTML element of the same name |
+| `article`, `aside`, `button`, `caption`, `dialog`, `em`, `footer`, `h1`, `h2`, `h3`, `h4`, `h5` | HTML element of the same name |
+| `h6`, `header`, `hr`, `input`, `li`, `main`, `nav`, `ol`, `option`, `progress`, `section`, `select` | HTML element of the same name |
+| `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead`, `tr`, `ul` | HTML element of the same name |
 | `feBlend`, `feColorMatrix`, `feComponentTransfer`, `feComposite`, `feConvolveMatrix`, `feDiffuseLighting`, `feDisplacementMap`, `feDistantLight`, `feDropShadow`, `feFlood`, `feFuncA`, `feFuncB` | Refused. SvgFe projection: filter primitives need their fe tag and lighting child cases. |
 | `feFuncG`, `feFuncR`, `feGaussianBlur`, `feMergeNode`, `feMerge`, `feMorphology`, `feOffset`, `fePointLight`, `feSpecularLighting`, `feSpotLight`, `feTile`, `feTurbulence` | Refused. SvgFe projection: filter primitives need their fe tag and lighting child cases. |
 | `audio`, `video` | Refused. Video projection: media needs its playback and completion policy. |
@@ -149,7 +148,7 @@ The tables show how Contract elements and styles map to the web. Some properties
 | `circle`, `clipPath`, `defs`, `ellipse`, `filter`, `foreignObject`, `g`, `line`, `linearGradient`, `marker`, `mask`, `path` | SVG element of the same name |
 | `pattern`, `polygon`, `polyline`, `radialGradient`, `rect`, `stop`, `svg`, `symbol`, `tspan`, `use` | SVG element of the same name |
 | `link` | `<a>` |
-| `box`, `column`, `list`, `row`, `scroll`, `text`, `view` | `<div>` |
+| `blockquote`, `box`, `column`, `list`, `p`, `row`, `scroll`, `text`, `view` | `<div>` |
 | `image` | `<img>` |
 | `input type="checkbox"`, `input type="range"` | `<input>` |
 
@@ -174,11 +173,11 @@ The tables show how Contract elements and styles map to the web. Some properties
 | `-webkit-text-stroke`, `border-bottom`, `border-color`, `border-left`, `border-radius`, `border-right`, `border-style`, `border-top`, `border-width`, `border`, `column-rule`, `columns` | Expands to CSS longhands |
 | `flex`, `font`, `gap`, `inset`, `margin`, `marker`, `overflow`, `overscroll-behavior`, `padding`, `scroll-margin`, `scroll-padding`, `text-box` | Expands to CSS longhands |
 | `-exact-mode` | Forma mode selection |
-| `outline_color`, `outline_offset`, `outline_width`, `press_background_color`, `press_color` | No direct style attribute |
+| `outline_color`, `outline_offset`, `outline_width`, `press_background_color`, `press_color`, `press_scale` | No direct style attribute |
 | `-webkit-font-smoothing` | Refused by the CSS projector (-webkit-font-smoothing affects macOS rasterization; this browser comparison cannot qualify it on Linux) |
 | `--exact-safe-area-inset-bottom`, `--exact-safe-area-inset-left`, `--exact-safe-area-inset-right`, `--exact-safe-area-inset-top`, `-exact-content-transition`, `-exact-control-size`, `-exact-corner-style`, `-exact-glass-tint`, `-exact-hit-slop-bottom`, `-exact-hit-slop-left`, `-exact-hit-slop-right`, `-exact-hit-slop-top` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-hit-slop`, `-exact-hover-effect`, `-exact-safe-area`, `-exact-scroll-edge-effect`, `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
-| `-exact-press-haptic`, `-exact-press-opacity-to`, `-exact-press-opacity`, `-exact-press-scale` | Refused by the CSS projector (a pressed look the host applies while a press is held) |
+| `-exact-press-haptic`, `-exact-press-opacity-to`, `-exact-press-opacity` | Refused by the CSS projector (a pressed look the host applies while a press is held) |
 | `backdrop-filter`, `background-image`, `clip-path`, `filter`, `font-feature-settings`, `font-variation-settings`, `mask-image`, `position-try-fallbacks`, `shape-outside`, `text-shadow` | Refused by the CSS projector (a structured value needing a dedicated CSS printer and browser cases) |
 | `wrap-flow` | Refused by the CSS projector (absolute exclusions need layout integration; Chrome does not implement wrap-flow) |
 | `vertical-align` | Refused by the CSS projector (inline image and atom paint rows need the paragraph atom projection) |

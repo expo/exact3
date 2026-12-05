@@ -25,7 +25,7 @@ component Split
     people = next
     peopleText = `${next}`
   view
-    list appearance="auto" listStyle="inset-grouped" height="100%" testId="app"
+    list listStyle="inset-grouped" height="100%" testId="app"
       section
         row
           text "Bill"

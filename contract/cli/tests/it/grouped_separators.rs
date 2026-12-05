@@ -53,7 +53,7 @@ fn id(r: &Runner<NoData>, test_id: &str) -> u32 {
 #[test]
 fn a_full_width_row_stays_in_its_card_and_its_separator_is_decoration() {
     let r = boot(
-        "list appearance=\"auto\" testId=\"list\" flex=1
+        "list listStyle=\"inset-grouped\" testId=\"list\" flex=1
   section
     row width=\"100%\" testId=\"full\"
       image \"symbol:sf/star\"
@@ -115,7 +115,7 @@ fn a_full_width_row_stays_in_its_card_and_its_separator_is_decoration() {
 #[test]
 fn right_to_left_a_rows_insets_and_its_separator_mirror() {
     let r = boot(
-        "list appearance=\"auto\" direction=\"rtl\" flex=1
+        "list listStyle=\"inset-grouped\" direction=\"rtl\" flex=1
   section
     row testId=\"full\"
       image \"symbol:sf/star\" testId=\"symbol\"
@@ -154,7 +154,7 @@ fn right_to_left_a_rows_insets_and_its_separator_mirror() {
 #[test]
 fn a_rows_neighbour_is_the_next_shown_and_a_swipe_rows_edges_are_its_contents() {
     let r = boot(
-        "list appearance=\"auto\" flex=1
+        "list listStyle=\"inset-grouped\" flex=1
   section
     row testId=\"a\"
       text \"A\"
@@ -196,7 +196,7 @@ fn a_rows_neighbour_is_the_next_shown_and_a_swipe_rows_edges_are_its_contents() 
 #[test]
 fn a_full_width_native_button_row_stays_in_its_card() {
     let r = boot(
-        "list appearance=\"auto\" flex=1
+        "list listStyle=\"inset-grouped\" flex=1
   section
     button appearance=\"auto\" press=go width=\"100%\" testId=\"full\"
       text \"Full\"

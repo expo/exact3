@@ -12,7 +12,8 @@ pub(super) fn element(tag: &str) -> Option<&'static str> {
         // @ref LLP 1153 D7 — HTML's own elements, laid out by the browser's
         // table algorithm and its UA sheet (`display: table` and the rest);
         // the plan carries no grid rows for them.
-        "table", "caption", "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd",
+        "table", "caption", "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd", "strong",
+        "em",
     ];
     ELEMENTS.iter().find(|e| **e == tag).copied()
 }
@@ -23,6 +24,6 @@ pub(super) fn element(tag: &str) -> Option<&'static str> {
 pub(super) fn not_block(tag: &str) -> bool {
     matches!(
         tag,
-        "table" | "caption" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td"
+        "table" | "caption" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td" | "strong" | "em"
     )
 }

@@ -62,7 +62,7 @@ component App
                 text "Undo"
             // A grouped page: the number and its buttons on it (a section with no card), the log
             // an inset-grouped section under them. A form of labelled entries is one too (`grouped-form`).
-            list id="content" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+            list id="content" listStyle="inset-grouped" flex=1 min-height=0
               section background-color="transparent"
                 // One number and its buttons: a focused column, centred, a phone's width at most, so
                 // on a wide window the buttons are not at the window's two edges. A list and its

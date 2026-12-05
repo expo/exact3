@@ -206,7 +206,7 @@ component App
       button "Finish" press=finish testId="finish"
       if shown
         button "Original" press=press testId=target -exact-exit-animation=(mode == "leave" ? "leave 1s linear both" : "none")
-        input id="field" aria-label="Field" testId="field" input=edit change=edit key=edit focus=focused
+        input id="field" aria-label="Field" testId="field" input=edit change=edit keydown=edit focus=focused
       else
         button "Replacement" press=press testId="old"
       if shared

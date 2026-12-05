@@ -5,7 +5,7 @@ fn a_sections_host_state_predicates_stay_on_the_section() {
     let r = boot_source(
         r#"component App
   view
-    list appearance="auto" testId="root" width=402 height=874
+    list listStyle="inset-grouped" testId="root" width=402 height=874
       section testId="section" tabindex=0 disabled=true
         :hover
           box-shadow="0 8px 0 #ff0000"
@@ -44,7 +44,7 @@ fn a_sections_shadow_belongs_to_its_rounded_card() {
 component App
   view
     column testId="root" width=402 height=874
-      list appearance="auto" testId="list" flex=1
+      list listStyle="inset-grouped" testId="list" flex=1
         section testId="section" {style}
           header
             text "Account"
@@ -74,7 +74,7 @@ component App
 fn a_cardless_section_refuses_a_shadow() {
     let source = r#"component App
   view
-    list appearance="auto"
+    list listStyle="inset-grouped"
       section background-color="transparent" box-shadow="0 4px 14px #0008"
         row
           text "Profile"
@@ -102,7 +102,7 @@ fn a_sections_shadow_follows_disabled_and_checked_states() {
         text "Disable"
       button press=select testId="select"
         text "Select"
-      list appearance="auto" flex=1
+      list listStyle="inset-grouped" flex=1
         section testId="section" disabled=off aria-selected=selected box-shadow="0 4px 0 #0008" {class_attr}
 {inline}          row testId="row"
             text "Profile"
@@ -171,7 +171,7 @@ fn a_card_keeps_only_its_shadow_transition_and_the_section_keeps_opacity() {
             r#"component App
   view
     column testId="root" width=402 height=874
-      list appearance="auto" flex=1
+      list listStyle="inset-grouped" flex=1
         section testId="section" box-shadow="0 4px 14px #0008" transition="{transition}"
           row testId="row"
             text "Profile"
@@ -231,7 +231,7 @@ component App
   state on = false
   state motion = "glow 1s"
   view
-    list appearance="auto"
+    list listStyle="inset-grouped"
       section {animation}
         row
           text "Profile"
@@ -259,7 +259,7 @@ component App
   view
     column
       column animation="glow 1s"
-      list appearance="auto"
+      list listStyle="inset-grouped"
         section animation="fade 1s" box-shadow="0 8px 0 #f00"
           row
             text "Profile"
@@ -282,7 +282,7 @@ keyframes fade
 component App
   state fast = false
   view
-    list appearance="auto"
+    list listStyle="inset-grouped"
       section {animation}
         row
           text "Profile"
@@ -305,7 +305,7 @@ style Quiet
 component App
   state on = false
   view
-    list appearance="auto"
+    list listStyle="inset-grouped"
       section class=(on ? Animated : Quiet)
         row
           text "Profile"
@@ -319,7 +319,7 @@ fn a_cardless_grouped_section_refuses_shadow_keyframes() {
   to box-shadow="0 16px 0 #00f"
 component App
   view
-    list appearance="auto"
+    list listStyle="inset-grouped"
       section background-color="transparent" animation="glow 1s"
         row
           text "Profile"

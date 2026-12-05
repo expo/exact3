@@ -33,7 +33,7 @@ const HINTS: &str = r#"component App
   action bare(k: string)
     log = `${log}b:${k};`
   view
-    column key=down keyup=up testId="list"
+    column keydown=down keyup=up testId="list"
       text "row" keyup=bare tabindex=0 testId="row"
 "#;
 
@@ -61,8 +61,8 @@ fn wire(kind: u32, payload: &str) -> Event {
 #[test]
 fn capture_handler_compiles_and_dispatches_keyboard_event() {
     let src = HINTS.replace(
-        "column key=down keyup=up",
-        "column keycapture=down key=down keyup=up",
+        "column keydown=down keyup=up",
+        "column keycapture=down keydown=down keyup=up",
     );
     let mut r = boot(&src);
     let list = id(&r, "list");
@@ -164,7 +164,7 @@ const COMPOSER: &str = r#"component App
     if k == "Enter" and not e.isComposing
       sent = sent + 1
   view
-    input key=compose testId="field" aria-label="Field"
+    input keydown=compose testId="field" aria-label="Field"
 "#;
 
 #[test]
@@ -202,7 +202,7 @@ component App
   task release when meta and not page.hasFocus
     after(1, forget)
   view
-    column key=down keyup=up testId="list"
+    column keydown=down keyup=up testId="list"
       if meta and page.hasFocus
         text "⌘" testId="hint"
 "#;

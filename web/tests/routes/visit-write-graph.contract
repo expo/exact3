@@ -55,7 +55,7 @@ component VisitWriteGraph
       text captured testId="captured-model"
       text confirmed testId="confirmed-model"
       text unrelated testId="unrelated-model"
-      input type="password" value=draft input=edit key=key keyup=keyup change=change aria-label="Password" testId="password"
+      input type="password" value=draft input=edit keydown=key keyup=keyup change=change aria-label="Password" testId="password"
       input type="password" keycapture=capture aria-label="Capture" testId="capture"
       input value=ordinary input=editOrdinary aria-label="Ordinary" testId="ordinary"
       input autocomplete=hint value=computed input=editComputed aria-label="Computed" testId="computed"

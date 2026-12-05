@@ -246,7 +246,7 @@ fn grouped_class_origin(shadow: bool) {
         "grouped-class"
     });
     let source = format!(
-            "style Typography\n  color=\"#123456\"\n{}component App\n  view\n    list appearance=\"auto\"\n      section class=Typography testId=\"section\"\n        row testId=\"row\"\n          text \"Profile\"\n",
+            "style Typography\n  color=\"#123456\"\n{}component App\n  view\n    list listStyle=\"inset-grouped\"\n      section class=Typography testId=\"section\"\n        row testId=\"row\"\n          text \"Profile\"\n",
             if shadow { "  box-shadow=\"0 4px 14px #0008\"\n" } else { "" }
         );
     app.write("app.contract", &source);
@@ -836,7 +836,7 @@ component App
     flag = !flag
   view
     column
-      list appearance="auto" class=(flag ? A : B) testId="list"
+      list listStyle="inset-grouped" class=(flag ? A : B) testId="list"
         section
           input value=words change=write flex=1 aria-label="W" testId="field"
       box class=Pulse color="#111111" press=go testId="pulse" role="button" aria-label="Pulse"

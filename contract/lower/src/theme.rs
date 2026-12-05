@@ -1139,7 +1139,7 @@ pub(crate) fn measure_row(
             "a length"
         };
         let hint = match kind {
-            forma::Kind::Number => ", and only `opacity`, `line-height`, `flex-grow`, `font-weight`, `-exact-press-scale` and `-exact-press-opacity` take one",
+            forma::Kind::Number => ", and only `opacity`, `line-height`, `flex-grow`, `font-weight`, `:active` `scale` and `-exact-press-opacity` take one",
             _ => "",
         };
         return refuse(

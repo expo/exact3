@@ -64,7 +64,7 @@ const PAGE: &str = "component App
       link testId=\"tab\" href=\"/x\" role=\"tab\"
         text \"A tab\"
       link testId=\"empty\" href=\"/x\" width=44 height=44 aria-label=\"Empty\"
-      list appearance=\"auto\" flex=1
+      list listStyle=\"inset-grouped\" flex=1
         section
           link testId=\"cell\" href=\"/x\"
             text \"A row of a grouped list\"

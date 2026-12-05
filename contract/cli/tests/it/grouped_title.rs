@@ -46,7 +46,7 @@ fn id(r: &Runner<NoData>, test_id: &str) -> u32 {
     k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
 }
 
-const ROWS: &str = r#"list appearance="auto" testId="list" flex=1
+const ROWS: &str = r#"list listStyle="inset-grouped" testId="list" flex=1
   section
     row testId="item" gap=8 align-items="center"
       input type="checkbox" checked=false change=flip aria-label="Bananas"
@@ -116,7 +116,7 @@ fn a_button_holding_the_title_is_the_title_and_the_later_text_its_value() {
 #[test]
 fn a_title_chosen_by_if_is_still_the_title() {
     let r = boot(
-        r#"list appearance="auto" testId="list" flex=1
+        r#"list listStyle="inset-grouped" testId="list" flex=1
   section
     row testId="item" gap=8 align-items="center"
       if 1 > 0
@@ -146,7 +146,7 @@ fn a_title_chosen_by_if_is_still_the_title() {
 /// into the next.
 #[test]
 fn columns_the_author_sized_keep_their_words_width() {
-    let body = "list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    row padding-top=14 padding-bottom=14\n      column flex=1 align-items=\"center\" testId=\"c0\"\n        text \"1\"\n        text \"Going\" testId=\"t0\"\n      column flex=1 align-items=\"center\" testId=\"c1\"\n        text \"1\"\n        text \"Maybe\" testId=\"t1\"\n      column flex=1 align-items=\"center\" testId=\"c2\"\n        text \"0\"\n        text \"Can’t go\" testId=\"t2\"";
+    let body = "list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    row padding-top=14 padding-bottom=14\n      column flex=1 align-items=\"center\" testId=\"c0\"\n        text \"1\"\n        text \"Going\" testId=\"t0\"\n      column flex=1 align-items=\"center\" testId=\"c1\"\n        text \"1\"\n        text \"Maybe\" testId=\"t1\"\n      column flex=1 align-items=\"center\" testId=\"c2\"\n        text \"0\"\n        text \"Can’t go\" testId=\"t2\"";
     for root in [17.0f32, 53.0] {
         let mut r = boot(body);
         r.set_root_font_size(root.into()).unwrap();
@@ -185,7 +185,7 @@ fn a_column_holding_the_title_is_the_title_and_the_later_text_its_value() {
         ("Tomatoes", 53.0, false),
         ("Extraordinarily long heirloom tomatoes", 53.0, false),
     ] {
-        let body = format!("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    row press=go testId=\"item\" gap=10 align-items=\"center\" role=\"button\"\n      input type=\"checkbox\" checked=false change=flip aria-label=\"Tomatoes\"\n      column flex=1 min-width=0 testId=\"title\"\n        text \"{name}\" testId=\"name\"\n      text \"× 6\" testId=\"qty\"");
+        let body = format!("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    row press=go testId=\"item\" gap=10 align-items=\"center\" role=\"button\"\n      input type=\"checkbox\" checked=false change=flip aria-label=\"Tomatoes\"\n      column flex=1 min-width=0 testId=\"title\"\n        text \"{name}\" testId=\"name\"\n      text \"× 6\" testId=\"qty\"");
         let mut r = boot(&body);
         r.set_root_font_size(root.into()).unwrap();
         let k = r.kernel_mut();
@@ -237,7 +237,7 @@ fn a_column_holding_the_title_is_the_title_and_the_later_text_its_value() {
 #[test]
 fn only_the_standard_cells_texts_hyphenate() {
     use exact_kernel::{Hyphens, OverflowWrap};
-    let rows = r#"list appearance="auto" listStyle="plain" testId="list" flex=1
+    let rows = r#"list listStyle="plain" testId="list" flex=1
   section
     row
       text "Title" testId="title"
@@ -285,7 +285,7 @@ fn only_the_standard_cells_texts_hyphenate() {
 #[test]
 fn a_swipe_rows_bare_title_and_value_stack_where_they_do_not_fit() {
     for (swipe, under) in [(" delete=go", true), ("", false)] {
-        let body = format!("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    row press=go{swipe} role=\"button\" testId=\"item\"\n      image \"symbol:circle\"\n      text \"Tomatoes\" flex=1 min-width=0 testId=\"name\"\n      text \"× 6\" testId=\"qty\"");
+        let body = format!("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    row press=go{swipe} role=\"button\" testId=\"item\"\n      image \"symbol:circle\"\n      text \"Tomatoes\" flex=1 min-width=0 testId=\"name\"\n      text \"× 6\" testId=\"qty\"");
         let mut r = boot(&body);
         r.set_root_font_size(53.0).unwrap();
         let k = r.kernel_mut();
@@ -321,7 +321,7 @@ fn a_rows_trailing_button_goes_under_its_text_where_the_text_would_be_squeezed()
             false,
         ),
     ] {
-        let body = format!("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    row testId=\"item\" gap=8\n      text \"Can't reach the server. Check that it's running, then try again.\" flex=1 min-width=0 testId=\"message\"\n      button press=go testId=\"retry\"\n        {button}");
+        let body = format!("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    row testId=\"item\" gap=8\n      text \"Can't reach the server. Check that it's running, then try again.\" flex=1 min-width=0 testId=\"message\"\n      button press=go testId=\"retry\"\n        {button}");
         let mut r = boot(&body);
         r.set_root_font_size(root.into()).unwrap();
         let k = r.kernel_mut();
@@ -354,7 +354,7 @@ fn a_rows_one_box_fills_the_row() {
         format!("    button press=go testId=\"{n}\"\n      row gap=8 align-items=\"center\" testId=\"{n}-face\"\n        {mark}\n        column flex=1 min-width=0\n          text \"{label}\"\n          view height=8 testId=\"{n}-track\"\n            view width=\"50%\" height=8 testId=\"{n}-bar\"\n")
     };
     let body = format!(
-        "list appearance=\"auto\" testId=\"list\" flex=1\n  section\n{}{}",
+        "list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n{}{}",
         option("a", "Tacos", "image \"symbol:checkmark\""),
         option(
             "b",
@@ -387,7 +387,7 @@ fn a_rows_one_box_fills_the_row() {
 #[test]
 fn a_bare_title_before_two_values_keeps_its_words_and_they_stack() {
     for (root, beside) in [(17.0f32, true), (53.0, false)] {
-        let body = "list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    row testId=\"item\" gap=8 align-items=\"center\"\n      text \"Lap 12\" flex=1 testId=\"title\"\n      text \"00:13.51\" font-variant-numeric=\"tabular-nums\" testId=\"lap\"\n      text \"03:06.12\" font-variant-numeric=\"tabular-nums\" testId=\"total\"";
+        let body = "list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    row testId=\"item\" gap=8 align-items=\"center\"\n      text \"Lap 12\" flex=1 testId=\"title\"\n      text \"00:13.51\" font-variant-numeric=\"tabular-nums\" testId=\"lap\"\n      text \"03:06.12\" font-variant-numeric=\"tabular-nums\" testId=\"total\"";
         let mut r = boot(body);
         r.set_root_font_size(root.into()).unwrap();
         let k = r.kernel_mut();
@@ -428,7 +428,7 @@ fn a_bare_title_before_two_values_keeps_its_words_and_they_stack() {
 #[test]
 fn a_grown_box_before_the_text_keeps_the_room_and_the_text_trails() {
     let r = boot(
-        r##"list appearance="auto" testId="list" flex=1
+        r##"list listStyle="inset-grouped" testId="list" flex=1
   section
     row testId="day" gap=8 align-items="center"
       column flex=1 min-width=0 testId="bar"

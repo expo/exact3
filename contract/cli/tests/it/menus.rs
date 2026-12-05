@@ -716,7 +716,7 @@ fn popover_action_commands_and_toggle_payload_compile() {
     opened = e.oldState == "closed" && e.newState == "open"
   view
     column
-      button id="trigger" testId="trigger" key=down press=flip
+      button id="trigger" testId="trigger" keydown=down press=flip
         text "Menu"
       column id="menu" testId="menu" popover="auto" toggle=changed
         button id="first" press=hide

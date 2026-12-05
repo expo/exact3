@@ -89,7 +89,7 @@ const LIVE: &str = r#"component App
       button press=remove testId="before"
         text "Remove first tab"
       row role="tablist" aria-label="Views" testId="tabs"
-        column key=keySeen
+        column keydown=keySeen
           button role="tab" aria-selected=true testId="key-tab"
             text "Authored key"
         button role="tab" aria-selected=true display=(removed ? "none" : "block") testId="one"
@@ -238,7 +238,7 @@ fn authored(mixed: bool) -> String {
           text "One"
         button role="tab" testId="two"
           text "Two"
-      row role="tablist" key=rememberList
+      row role="tablist" keydown=rememberList
         button role="tab" testId="list-one"
           text "List one"
         button role="tab" testId="list-two"

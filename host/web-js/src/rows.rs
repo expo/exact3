@@ -1278,7 +1278,7 @@ mod tests {
   action flip
     gone = !gone
   view
-    list appearance="auto" flex=1
+    list listStyle="inset-grouped" flex=1
       section
         button press=flip destructive=gone testId="row"
           if gone

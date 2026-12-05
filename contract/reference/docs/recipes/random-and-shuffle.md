@@ -29,7 +29,7 @@ component Quiz
   action next
     round = round + 1
   view
-    list appearance="auto" listStyle="inset-grouped" height="100%"
+    list listStyle="inset-grouped" height="100%"
       section
         header
           text q.text

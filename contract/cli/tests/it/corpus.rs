@@ -396,7 +396,7 @@ fn a_button_is_chromes_button_whose_rows_an_author_overrides() {
 
 #[test]
 fn every_handler_kind_types_and_untyped_payloads_are_inferred() {
-    let src = "component App\n  state textValue = \"\"\n  state boolValue = false\n  action noPayload\n  action stringPayload(value)\n    textValue = value\n  action boolPayload(value)\n    boolValue = value\n  view\n    column\n      button \"press\" press=noPayload\n      input change=stringPayload key=stringPayload hover=boolPayload focus=noPayload blur=noPayload submit=noPayload aria-label=\"Field\"\n      iframe \"/guest\" load=noPayload message=stringPayload\n";
+    let src = "component App\n  state textValue = \"\"\n  state boolValue = false\n  action noPayload\n  action stringPayload(value)\n    textValue = value\n  action boolPayload(value)\n    boolValue = value\n  view\n    column\n      button \"press\" press=noPayload\n      input change=stringPayload keydown=stringPayload hover=boolPayload focus=noPayload blur=noPayload submit=noPayload aria-label=\"Field\"\n      iframe \"/guest\" load=noPayload message=stringPayload\n";
     contract::compile(src).unwrap();
 }
 

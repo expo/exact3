@@ -40,7 +40,7 @@ component TagList
     if match added { case some(r) => r.ok, case none => false }
       draft = ""
   view
-    list appearance="auto" listStyle="inset-grouped" height="100%"
+    list listStyle="inset-grouped" height="100%"
       section
         row gap=8 align-items="center"
           column flex=1 min-width=0 gap=4

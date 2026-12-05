@@ -237,8 +237,9 @@ fn entry(name: &str) -> Option<Entry> {
     let tag = tags::tag(name)
         .map(|t| tag_json(name, &t))
         .or_else(|| heading_json(name));
-    // Lowering's own row for `:active`'s opacity is no attribute (LLP 1121 D8).
-    let attr = (name != contract_lower::PRESS_OPACITY_TO)
+    // Lowering's own row for `:active`'s opacity and compiler-assigned alert
+    // parts are not authorable attributes (LLP 1121 D8).
+    let attr = (!matches!(name, contract_lower::PRESS_OPACITY_TO | "alertPart"))
         .then(|| tags::attr(name))
         .flatten()
         .map(|a| attr_json(name, &a))

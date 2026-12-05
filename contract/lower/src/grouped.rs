@@ -66,32 +66,47 @@ use lines::{stack_lines, stack_of_lines};
 use title::{title_button, title_face};
 
 /// The style a grouped list's attributes ask for: `None` for any other
-/// element. `appearance` must be a literal (it decides what the node is),
-/// and `listStyle` is only a grouped list's.
+/// element. `listStyle` is a literal on `list` (it decides what the node is);
+/// `appearance="auto"` on `list` is retired in favour of `listStyle`.
 pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, LowerError> {
-    let grouped = match attrs.iter().rev().find(|a| a.name == "appearance") {
-        Some(a) if tag == "list" => match &a.value {
-            Expr::Str(v, _) => v == "auto",
+    let appearance = (tag == "list")
+        .then(|| attrs.iter().rev().find(|a| a.name == "appearance"))
+        .flatten();
+    if let Some(a) = appearance {
+        match &a.value {
+            Expr::Str(v, _) if v == "auto" => {
+                return err(
+                    "lower-grouped-list",
+                    "a grouped list is written with `listStyle` (`list listStyle=\"inset-grouped\"`, `\"grouped\"`, or `\"plain\"`), not `appearance=\"auto\"`",
+                    a.span,
+                );
+            }
+            Expr::Str(..) => {}
             _ => {
                 return err(
                     "lower-grouped-list",
-                    "a `list`'s `appearance` is a literal: `\"auto\"` makes it a grouped list. To switch, write `if` with two lists",
+                    "a `list`'s `appearance` is a literal: write `appearance=\"none\"` for unstyled rows, or `listStyle=\"inset-grouped\"` for a grouped list",
                     a.span,
-                )
+                );
             }
-        },
-        _ => false,
+        }
+    }
+    let Some(named) = attrs.iter().rev().find(|a| a.name == "listStyle") else {
+        return Ok(None);
     };
-    let named = attrs.iter().rev().find(|a| a.name == "listStyle");
-    if !grouped {
-        return match named {
-            Some(a) => err(
-                "lower-grouped-list",
-                "`listStyle` styles a grouped list: `list appearance=\"auto\"`",
-                a.span,
-            ),
-            None => Ok(None),
-        };
+    if tag != "list" {
+        return err(
+            "lower-grouped-list",
+            "`listStyle` styles a grouped `list`: write `list listStyle=\"inset-grouped\"`, `\"grouped\"`, or `\"plain\"`",
+            named.span,
+        );
+    }
+    if appearance.is_some() {
+        return err(
+            "lower-grouped-list",
+            "`listStyle` styles a grouped list and cannot be combined with `appearance=\"none\"`",
+            named.span,
+        );
     }
     if let Some(a) = attrs
         .iter()
@@ -103,9 +118,8 @@ pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, L
             a.span,
         );
     }
-    match named.map(|a| (&a.value, a.span)) {
-        None => Ok(Some(STYLES[0])),
-        Some((Expr::Str(v, _), span)) => match STYLES.iter().find(|s| **s == v) {
+    match &named.value {
+        Expr::Str(v, _) => match STYLES.iter().find(|s| **s == v) {
             Some(s) => Ok(Some(s)),
             None => err(
                 "lower-grouped-list",
@@ -113,13 +127,13 @@ pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, L
                     "`listStyle=\"{v}\"` is not a list style; styles: {}",
                     STYLES.join(", ")
                 ),
-                span,
+                named.span,
             ),
         },
-        Some((_, span)) => err(
+        _ => err(
             "lower-grouped-list",
             "`listStyle` is a literal: the sheet Contract writes for the other hosts is chosen when the view compiles",
-            span,
+            named.span,
         ),
     }
 }

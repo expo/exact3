@@ -113,7 +113,7 @@ fn keyed(nodes: &[Node]) -> bool {
     nodes.iter().any(|node| match node {
         Node::Element {
             attrs, children, ..
-        } => has(attrs, "key") || has(attrs, "keycapture") || keyed(children),
+        } => has(attrs, "keydown") || has(attrs, "keycapture") || keyed(children),
         Node::When {
             then, otherwise, ..
         } => keyed(then) || keyed(otherwise),
@@ -175,7 +175,7 @@ pub(super) fn keys(
             .rev()
             .find(|a| a.name == "id")
             .is_some_and(|id| !matches!(id.value, Expr::Str(..)) && same(id))
-        || has(attrs, "key")
+        || has(attrs, "keydown")
         || has(attrs, "keycapture")
         || keyed(children)
     {
@@ -191,7 +191,7 @@ pub(super) fn keys(
     Some(LowerError {
         id: "lower-role-keys",
         message: format!(
-            "Exact supplies no keys for `role=\"{written}\"`: each member is its own Tab stop and the arrows do nothing. Write the keys in a `key` action on the group or its members{exactly}"
+            "Exact supplies no keys for `role=\"{written}\"`: each member is its own Tab stop and the arrows do nothing. Write the keys in a `keydown` action on the group or its members{exactly}"
         ),
         span,
     })

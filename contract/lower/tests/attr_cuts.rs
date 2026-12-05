@@ -174,11 +174,157 @@ fn paragraphs_cannot_be_inline_runs() {
         for block in ["text", "p"] {
             refused(
                 &format!("{block}\n      p \"One\"\n      p \"Two\""),
-                "holds `text` or `time` runs",
+                "holds `text`, `strong`, `em` or `time` runs",
                 mapped,
             );
         }
     }
+}
+
+#[test]
+fn strong_and_em_compile_as_inline_runs_and_name_controls() {
+    for mapped in [false, true] {
+        for view in [
+            "p\n      text \"Read \"\n      strong \"carefully\"\n      text \" and \"\n      em \"now\"",
+            "p\n      strong\n        em \"very\"",
+            "strong \"Standalone emphasis\"",
+            "em \"Standalone stress\"",
+            "button\n      strong \"Confirm\"",
+            "link href=\"/help\"\n      em \"Details\"",
+        ] {
+            lower(view, mapped).unwrap_or_else(|errors| panic!("{view}: {errors:?}"));
+        }
+        refused(
+            "p\n      strong \"Words\" color-scheme=\"dark\"",
+            "color-scheme",
+            mapped,
+        );
+        refused(
+            "strong \"Words\" text-box-trim=\"trim-start\"",
+            "text-box-trim",
+            mapped,
+        );
+        refused(
+            "em\n      image \"/icon.png\"",
+            "holds `text`, `strong`, `em` or `time` runs",
+            mapped,
+        );
+    }
+}
+
+#[test]
+fn authatt2_retired_spellings_are_refused_with_replacements() {
+    for mapped in [false, true] {
+        // DOM `keydown` replaces Exact-only `key=` handler.
+        let key_old = "component App\n  action hear(k: string)\n  view\n    input key=hear aria-label=\"Key\"\n";
+        let key_new = "component App\n  action hear(k: string)\n  view\n    input keydown=hear aria-label=\"Key\"\n";
+        let Err(errors) = compile(key_old, mapped) else {
+            panic!("`key=` handler compiled");
+        };
+        assert!(
+            errors.iter().any(|e| e.message.contains("`keydown`")),
+            "{errors:?}"
+        );
+        let plan = compile(key_new, mapped).unwrap();
+        assert_eq!(plan.handlers.len(), 1);
+        assert_eq!(plan.handlers[0].event, exact_plan::EventKind::Key);
+
+        // `:active { scale=... }` replaces `-exact-press-scale`.
+        refused("button \"OK\" -exact-press-scale=0.97", ":active", mapped);
+        refused("button \"OK\" press-scale=0.97", ":active", mapped);
+        let press_plan = lower("button \"OK\"\n      :active\n        scale=0.97", mapped).unwrap();
+        assert!(press_plan.nodes.iter().any(|n| n.bindings.iter().any(|id| {
+            let b = press_plan.binding(id);
+            b.kind == exact_plan::BindingKind::Style && b.id == StyleId::PressScale as u16
+        })));
+        refused(
+            "button \"OK\"\n      :active\n        scale=0",
+            "positive scale",
+            mapped,
+        );
+
+        // Inverted-boolean AVKit media aliases name HTML's standard attributes with inversion warning.
+        refused(
+            "video \"/clip.mp4\" allowsPictureInPicturePlayback=false",
+            "disablepictureinpicture",
+            mapped,
+        );
+        refused(
+            "video \"/clip.mp4\" allowsPictureInPicturePlayback=false",
+            "inverted boolean",
+            mapped,
+        );
+        refused(
+            "video \"/clip.mp4\" entersFullScreenWhenPlaybackBegins=false",
+            "playsinline",
+            mapped,
+        );
+        refused(
+            "video \"/clip.mp4\" entersFullScreenWhenPlaybackBegins=false",
+            "inverted boolean",
+            mapped,
+        );
+        assert!(contract_lower::tags::renamed("allowsPictureInPicturePlayback").is_none());
+        assert!(contract_lower::tags::renamed("entersFullScreenWhenPlaybackBegins").is_none());
+
+        // Standalone `list listStyle="..."` replaces `list appearance="auto"`.
+        refused(
+            "list appearance=\"auto\"\n      section\n        text \"Row\"",
+            "listStyle",
+            mapped,
+        );
+        refused(
+            "list appearance=\"none\" listStyle=\"inset-grouped\"\n      section\n        text \"Row\"",
+            "appearance=\"none\"",
+            mapped,
+        );
+        refused(
+            "column listStyle=\"plain\"\n      text \"Row\"",
+            "listStyle",
+            mapped,
+        );
+        for style in ["inset-grouped", "grouped", "plain"] {
+            let plan = lower(
+                &format!("list listStyle=\"{style}\"\n      section\n        text \"Row\""),
+                mapped,
+            )
+            .unwrap();
+            let row = plan
+                .nodes
+                .iter()
+                .flat_map(|node| node.bindings.iter())
+                .map(|id| plan.binding(id))
+                .find(|row| {
+                    row.kind == exact_plan::BindingKind::Prop
+                        && row.id == exact_kernel::PropId::ListStyle as u16
+                })
+                .unwrap();
+            assert!(row.written, "{style}");
+        }
+    }
+    // `alertPart` and retired spellings are absent from authorable vocab.
+    let listed: Vec<&str> = contract_lower::vocab::attrs()
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    for retired in [
+        "key",
+        "-exact-press-scale",
+        "allowsPictureInPicturePlayback",
+        "entersFullScreenWhenPlaybackBegins",
+        "alertPart",
+    ] {
+        assert!(
+            !listed.contains(&retired),
+            "`{retired}` still in vocab::attrs()"
+        );
+    }
+    assert!(listed.contains(&"keydown"));
+    let tags: Vec<&str> = contract_lower::vocab::tags()
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    assert!(tags.contains(&"strong") && tags.contains(&"em"));
 }
 
 #[test]

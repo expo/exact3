@@ -15,11 +15,11 @@ const DESIGN: &str = "forma t\n\ntheme\n  ink = #111111\n  one = 1\n";
 const HEAD: &str = "use Card from \"@acme/reading\"\n";
 
 fn zero() -> Value {
-    json!({"op": "set-token", "name": "one", "value": "0"})
+    json!({"op": "set-token", "name": "one", "value": "2"})
 }
 
 fn zeroed() -> String {
-    DESIGN.replace("one = 1", "one = 0")
+    DESIGN.replace("one = 1", "one = 2")
 }
 
 /// The server accepts `op` on `contract`, which builds; and `contract build`
@@ -49,7 +49,7 @@ fn accepted(tag: &str, contract: &str, op: Value, written: &str, refused: bool) 
 /// unfit is refused as the build refuses it.
 #[test]
 fn a_for_items_computed_row_is_judged() {
-    let contract = format!("{HEAD}component App\n  state picks = [\"2\"]\n  view\n    column\n      for p in picks key=p\n        button \"Go\" -exact-press-scale=p\n      Card()\n");
+    let contract = format!("{HEAD}component App\n  state picks = [\"2\"]\n  view\n    column\n      for p in picks key=p\n        button \"Go\" -exact-press-opacity=p\n      Card()\n");
     same_words(
         &reading("rows-bound-each"),
         DESIGN,
@@ -64,7 +64,7 @@ fn a_for_items_computed_row_is_judged() {
 /// it.
 #[test]
 fn a_for_position_is_a_number() {
-    let contract = format!("{HEAD}component App\n  state picks = [\"2\"]\n  view\n    column\n      for p, i in picks key=p\n        button \"Go\" -exact-press-scale=i\n      Card()\n");
+    let contract = format!("{HEAD}component App\n  state picks = [\"2\"]\n  view\n    column\n      for p, i in picks key=p\n        button \"Go\" -exact-press-opacity=i\n      Card()\n");
     accepted("rows-bound-index", &contract, zero(), &zeroed(), false);
 }
 
@@ -73,7 +73,7 @@ fn a_for_position_is_a_number() {
 /// root.
 #[test]
 fn a_match_arms_computed_rows_are_judged() {
-    let some = format!("{HEAD}component App\n  state picked = some(\"2\")\n  view\n    column\n      match picked\n        case some(p)\n          button \"Go\" -exact-press-scale=p\n        case none\n          text \"none\"\n      Card()\n");
+    let some = format!("{HEAD}component App\n  state picked = some(\"2\")\n  view\n    column\n      match picked\n        case some(p)\n          button \"Go\" -exact-press-opacity=p\n        case none\n          text \"none\"\n      Card()\n");
     same_words(
         &reading("rows-bound-some"),
         DESIGN,
@@ -81,7 +81,7 @@ fn a_match_arms_computed_rows_are_judged() {
         zero(),
         &zeroed(),
     );
-    let none = format!("{HEAD}component App\n  state picked = some(\"2\")\n  state pick = \"2\"\n  view\n    column\n      match picked\n        case some(p)\n          text p\n        case none\n          button \"Go\" -exact-press-scale=pick\n      Card()\n");
+    let none = format!("{HEAD}component App\n  state picked = some(\"2\")\n  state pick = \"2\"\n  view\n    column\n      match picked\n        case some(p)\n          text p\n        case none\n          button \"Go\" -exact-press-opacity=pick\n      Card()\n");
     same_words(
         &reading("rows-bound-none"),
         DESIGN,
@@ -96,7 +96,7 @@ fn a_match_arms_computed_rows_are_judged() {
 /// name to a string names no token.
 #[test]
 fn an_inner_binding_shadows_the_outer() {
-    let contract = format!("{HEAD}component App\n  state picked = some(\"2\")\n  state counts = [2]\n  view\n    column\n      match picked\n        case some(p)\n          for p in counts key=p\n            button \"Go\" -exact-press-scale=p\n        case none\n          text \"none\"\n      Card()\n");
+    let contract = format!("{HEAD}component App\n  state picked = some(\"2\")\n  state counts = [2]\n  view\n    column\n      match picked\n        case some(p)\n          for p in counts key=p\n            button \"Go\" -exact-press-opacity=p\n        case none\n          text \"none\"\n      Card()\n");
     accepted("rows-bound-shadow", &contract, zero(), &zeroed(), false);
 }
 
@@ -104,7 +104,7 @@ fn an_inner_binding_shadows_the_outer() {
 /// to the build: not refused here, the build refuses it.
 #[test]
 fn a_region_over_a_call_is_the_builds() {
-    let contract = format!("{HEAD}fn picksOf(x: string): string[] = [x]\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      for p in picksOf(pick) key=p\n        button \"Go\" -exact-press-scale=p\n      Card()\n");
+    let contract = format!("{HEAD}fn picksOf(x: string): string[] = [x]\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      for p in picksOf(pick) key=p\n        button \"Go\" -exact-press-opacity=p\n      Card()\n");
     accepted("rows-bound-call", &contract, zero(), &zeroed(), true);
 }
 
@@ -112,7 +112,7 @@ fn a_region_over_a_call_is_the_builds() {
 /// `inline::derives`) is typed with its binding and judged.
 #[test]
 fn a_row_through_a_let_is_judged() {
-    let contract = format!("{HEAD}component App\n  state pick = \"2\"\n  view\n    column\n      Pad(pick=pick)\n      Card()\ncomponent Pad\n  props\n    pick: string\n  derive a = pick\n  derive b = `${{a}}${{a}}`\n  view\n    button \"Go\" -exact-press-scale=b\n");
+    let contract = format!("{HEAD}component App\n  state pick = \"2\"\n  view\n    column\n      Pad(pick=pick)\n      Card()\ncomponent Pad\n  props\n    pick: string\n  derive a = pick\n  derive b = `${{a}}${{a}}`\n  view\n    button \"Go\" -exact-press-opacity=b\n");
     same_words(
         &reading("rows-bound-let"),
         DESIGN,
@@ -126,7 +126,7 @@ fn a_row_through_a_let_is_judged() {
 /// build's.
 #[test]
 fn a_let_over_a_call_is_the_builds() {
-    let contract = format!("{HEAD}fn same(x: string): string = x\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      Pad(pick=pick)\n      Card()\ncomponent Pad\n  props\n    pick: string\n  derive a = same(pick)\n  derive b = `${{a}}${{a}}`\n  view\n    button \"Go\" -exact-press-scale=b\n");
+    let contract = format!("{HEAD}fn same(x: string): string = x\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      Pad(pick=pick)\n      Card()\ncomponent Pad\n  props\n    pick: string\n  derive a = same(pick)\n  derive b = `${{a}}${{a}}`\n  view\n    button \"Go\" -exact-press-opacity=b\n");
     accepted("rows-bound-let-call", &contract, zero(), &zeroed(), true);
 }
 
@@ -135,7 +135,7 @@ fn a_let_over_a_call_is_the_builds() {
 #[test]
 fn a_records_field_is_typed_at_the_root() {
     let shape = "shape Pick\n  scale: string\n";
-    let contract = format!("{HEAD}{shape}component App\n  state card = Pick(scale=\"2\")\n  view\n    column\n      button \"Go\" -exact-press-scale=card.scale\n      Card()\n");
+    let contract = format!("{HEAD}{shape}component App\n  state card = Pick(scale=\"2\")\n  view\n    column\n      button \"Go\" -exact-press-opacity=card.scale\n      Card()\n");
     same_words(
         &reading("rows-bound-member"),
         DESIGN,
@@ -143,7 +143,7 @@ fn a_records_field_is_typed_at_the_root() {
         zero(),
         &zeroed(),
     );
-    let call = format!("{HEAD}{shape}fn pickOf(s: string): Pick = Pick(scale=s)\ncomponent App\n  state s = \"2\"\n  view\n    column\n      button \"Go\" -exact-press-scale=pickOf(s).scale\n      Card()\n");
+    let call = format!("{HEAD}{shape}fn pickOf(s: string): Pick = Pick(scale=s)\ncomponent App\n  state s = \"2\"\n  view\n    column\n      button \"Go\" -exact-press-opacity=pickOf(s).scale\n      Card()\n");
     accepted("rows-bound-member-call", &call, zero(), &zeroed(), true);
 }
 
@@ -152,7 +152,7 @@ fn a_records_field_is_typed_at_the_root() {
 /// the `none` arm would not be its first.
 #[test]
 fn a_match_over_an_untyped_subject_is_the_builds() {
-    let contract = format!("{HEAD}component App\n  state picks = [\"2\"]\n  state other = \"2\"\n  view\n    column\n      for s in picks key=s\n        match first(picks)\n          case some(p)\n            button \"A\" -exact-press-scale=p\n          case none\n            button \"B\" -exact-press-scale=other\n      Card()\n");
+    let contract = format!("{HEAD}component App\n  state picks = [\"2\"]\n  state other = \"2\"\n  view\n    column\n      for s in picks key=s\n        match first(picks)\n          case some(p)\n            button \"A\" -exact-press-opacity=p\n          case none\n            button \"B\" -exact-press-opacity=other\n      Card()\n");
     accepted("rows-bound-match-call", &contract, zero(), &zeroed(), true);
 }
 
@@ -163,7 +163,7 @@ fn a_match_over_an_untyped_subject_is_the_builds() {
 fn a_bound_records_field_has_its_own_type() {
     let shape = "shape Pick\n  n: number\n  scale: string\n";
     let row = |field: &str| {
-        format!("{HEAD}{shape}component App\n  state cards = [Pick(n=2, scale=\"2\")]\n  view\n    column\n      for c in cards key=c.scale\n        button \"Go\" -exact-press-scale=c.{field}\n      Card()\n")
+        format!("{HEAD}{shape}component App\n  state cards = [Pick(n=2, scale=\"2\")]\n  view\n    column\n      for c in cards key=c.scale\n        button \"Go\" -exact-press-opacity=c.{field}\n      Card()\n")
     };
     same_words(
         &reading("rows-bound-field-string"),
@@ -186,7 +186,7 @@ fn a_bound_records_field_has_its_own_type() {
 /// component's instance is typed in that instance: both judged.
 #[test]
 fn an_if_in_a_region_and_a_region_in_an_instance_are_judged() {
-    let when = format!("{HEAD}component App\n  state on = true\n  state picks = [\"2\"]\n  view\n    column\n      for p in picks key=p\n        if on\n          button \"Go\" -exact-press-scale=p\n      Card()\n");
+    let when = format!("{HEAD}component App\n  state on = true\n  state picks = [\"2\"]\n  view\n    column\n      for p in picks key=p\n        if on\n          button \"Go\" -exact-press-opacity=p\n      Card()\n");
     same_words(
         &reading("rows-bound-when"),
         DESIGN,
@@ -194,7 +194,7 @@ fn an_if_in_a_region_and_a_region_in_an_instance_are_judged() {
         zero(),
         &zeroed(),
     );
-    let instance = format!("{HEAD}component App\n  state picks = [\"2\"]\n  view\n    column\n      Picks(picks=picks)\n      Card()\ncomponent Picks\n  props\n    picks: string[]\n  view\n    column\n      for p in picks key=p\n        button \"Go\" -exact-press-scale=p\n");
+    let instance = format!("{HEAD}component App\n  state picks = [\"2\"]\n  view\n    column\n      Picks(picks=picks)\n      Card()\ncomponent Picks\n  props\n    picks: string[]\n  view\n    column\n      for p in picks key=p\n        button \"Go\" -exact-press-opacity=p\n");
     same_words(
         &reading("rows-bound-instance"),
         DESIGN,
@@ -250,7 +250,7 @@ fn at_build(w: &Value, built: &contract::CompileError, file: &str) {
 /// returns the whole build's first refusal, at the call.
 #[test]
 fn a_row_left_to_the_build_before_a_judged_one_is_refused_first() {
-    let contract = format!("{HEAD}fn same(x: string): string = x\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      button \"A\" -exact-press-scale=same(pick)\n      button \"B\" -exact-press-scale=pick\n      Card()\n");
+    let contract = format!("{HEAD}fn same(x: string): string = x\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      button \"A\" -exact-press-opacity=same(pick)\n      button \"B\" -exact-press-opacity=pick\n      Card()\n");
     let dir = reading("rows-bound-limit");
     std::fs::write(dir.join("app.forma"), DESIGN).unwrap();
     std::fs::write(dir.join("app.contract"), &contract).unwrap();
@@ -269,8 +269,8 @@ fn a_row_left_to_the_build_before_a_judged_one_is_refused_first() {
 fn a_motion_refusal_precedes_a_judged_row() {
     let dir = reading("rows-first-motion");
     let design = format!("{DESIGN}  duration.fast = 150ms\n");
-    let written = design.replace("one = 1", "one = 0").replace("150ms", "8px");
-    let source = format!("{HEAD}component App\n  view\n    column\n      text \"Motion\" transition=\"opacity duration.fast\"\n      button \"Go\" -exact-press-scale=\"one\"\n      Card()\n");
+    let written = design.replace("one = 1", "one = 2").replace("150ms", "8px");
+    let source = format!("{HEAD}component App\n  view\n    column\n      text \"Motion\" transition=\"opacity duration.fast\"\n      button \"Go\" -exact-press-opacity=\"one\"\n      Card()\n");
     std::fs::write(dir.join("app.contract"), &source).unwrap();
     std::fs::write(dir.join("app.forma"), &written).unwrap();
     let built = contract::compile_path(&dir.join("app.contract")).unwrap_err();
@@ -354,9 +354,9 @@ fn the_first_refusal_keeps_its_package_source() {
         ("rows-first-package-judged", "\"one\""),
     ] {
         let dir = reading(tag);
-        let source = format!("fn same(x: string): string = x\ncomponent Card\n  state pick = \"2\"\n  view\n    button \"A\" -exact-press-scale={row}\n");
+        let source = format!("fn same(x: string): string = x\ncomponent Card\n  state pick = \"2\"\n  view\n    button \"A\" -exact-press-opacity={row}\n");
         package(&dir, "reading", &source, "forma reading\n");
-        let root = format!("{HEAD}component App\n  state pick = \"2\"\n  view\n    column\n      Card()\n      button \"B\" -exact-press-scale=pick\n");
+        let root = format!("{HEAD}component App\n  state pick = \"2\"\n  view\n    column\n      Card()\n      button \"B\" -exact-press-opacity=pick\n");
         std::fs::write(dir.join("app.contract"), &root).unwrap();
         std::fs::write(dir.join("app.forma"), DESIGN).unwrap();
         contract::compile_path(&dir.join("app.contract")).unwrap();
@@ -377,7 +377,7 @@ fn the_first_refusal_keeps_its_package_source() {
 #[test]
 fn an_existing_build_failure_precedes_a_newly_broken_row() {
     let dir = reading("rows-first-existing");
-    let source = format!("{HEAD}component App\n  view\n    column\n      svg \"oops\" width=20 height=20\n      button \"Go\" -exact-press-scale=\"one\"\n      Card()\n");
+    let source = format!("{HEAD}component App\n  view\n    column\n      svg \"oops\" width=20 height=20\n      button \"Go\" -exact-press-opacity=\"one\"\n      Card()\n");
     std::fs::write(dir.join("app.contract"), &source).unwrap();
     std::fs::write(dir.join("app.forma"), DESIGN).unwrap();
     let built = contract::compile_path(&dir.join("app.contract")).unwrap_err();
@@ -406,7 +406,7 @@ fn an_asset_refusal_precedes_a_newly_broken_row() {
     .unwrap();
     std::fs::create_dir_all(dir.join("assets")).unwrap();
     std::fs::write(dir.join("assets/picture.svg"), "<svg>\n<g>\n</svg>").unwrap();
-    let source = format!("{HEAD}component App\n  view\n    column\n      button \"Go\" -exact-press-scale=\"one\"\n      image \"assets/picture.svg\"\n      Card()\n");
+    let source = format!("{HEAD}component App\n  view\n    column\n      button \"Go\" -exact-press-opacity=\"one\"\n      image \"assets/picture.svg\"\n      Card()\n");
     std::fs::write(dir.join("app.contract"), &source).unwrap();
     std::fs::write(dir.join("app.forma"), DESIGN).unwrap();
     let built = contract::compile_path(&dir.join("app.contract")).unwrap_err();
@@ -427,15 +427,15 @@ fn an_asset_refusal_precedes_a_newly_broken_row() {
 fn reused_lowering_matches_fresh_lowering_after_design_and_source_edits() {
     let dir = reading("rows-reused-diagnostics");
     let design = format!("{DESIGN}  duration.fast = 150ms\n");
-    let source = format!("{HEAD}component App\n  view\n    column\n      text \"Motion\" transition=\"opacity duration.fast\"\n      button \"Go\" -exact-press-scale=\"one\"\n      Card()\n");
+    let source = format!("{HEAD}component App\n  view\n    column\n      text \"Motion\" transition=\"opacity duration.fast\"\n      button \"Go\" -exact-press-opacity=\"one\"\n      Card()\n");
     let root = dir.join("app.contract");
     let path = dir.join("app.forma");
     std::fs::write(&root, &source).unwrap();
     std::fs::write(&path, &design).unwrap();
     let mut kept = contract::retention_build(&root, None).kept;
     let proposals = [
-        design.replace("one = 1", "one = 0"),
-        design.replace("one = 1", "one = 0").replace("150ms", "8px"),
+        design.replace("one = 1", "one = 2"),
+        design.replace("one = 1", "one = 2").replace("150ms", "8px"),
         design.replace("one = 1", "one = other\n  other = 0"),
         design.replace("  one = 1\n", ""),
         design.clone(),

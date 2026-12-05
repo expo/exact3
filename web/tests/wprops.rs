@@ -353,6 +353,8 @@ fn wprops_prose_projects_in_both_publications() {
   view
     column
       p "Intro"
+      strong "Bold"
+      em "Italic"
       blockquote
         p "Quote"
       ul
@@ -372,7 +374,13 @@ fn wprops_prose_projects_in_both_publications() {
             "<ul",
             "<ol",
             "<li",
+            "<strong",
+            "<em",
+            "font-weight:700",
+            "font-style:italic",
             "Intro",
+            "Bold",
+            "Italic",
             "Quote",
             "Bullet",
             "Number",

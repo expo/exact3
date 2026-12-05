@@ -130,7 +130,7 @@ component App
               text "New Expense" role="heading"
               button press=save buttonStyle="bordered-prominent" aria-label="Save" disabled=(saveHint != "") testId="save"
                 image "symbol:checkmark"
-            list id="add-form" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+            list id="add-form" listStyle="inset-grouped" flex=1 min-height=0
               section
                 row
                   input value=title input=editTitle placeholder="Title" aria-label="Title" autofocus=true

@@ -125,7 +125,7 @@ component App
             else if shown.length == 0 and not pending(lib)
               EmptyState(symbol="symbol:search", title=`No Results for “${query.trim()}”`, message="Check the spelling or try a new search.")
             else
-              list id="items-list" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+              list id="items-list" listStyle="inset-grouped" flex=1 min-height=0
                 section
                   // A title over its notes; the chevron says the row pushes. It only navigates, so it is a link.
                   // `delete=` is its swipe to delete (UIKit's on iOS), none while locked: the row still opens.
@@ -148,7 +148,7 @@ component App
               text (found(lib, e.params.id) or pending(lib) ? titleOf(lib, e.params.id) : "Not Found") role="heading" aria-level=2 testId="detail-title"
             // An id that names nothing (a stale link, /item/999) says so, once the list has loaded.
             if found(lib, e.params.id) or pending(lib)
-              list id="item-detail" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+              list id="item-detail" listStyle="inset-grouped" flex=1 min-height=0
                 for it in lib.filter(x => x.id == e.params.id) key=it.id
                   ItemSections(item=it, setLock=setLock(it.id), askRemove=askRemove(it.id))
             else
@@ -164,7 +164,7 @@ component App
               button press=save buttonStyle="bordered-prominent" aria-label="Save" testId="add-save"
                 disabled=(draftTitle.trim() == "" or pending(added))
                 image "symbol:checkmark"
-            list id="add-form" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+            list id="add-form" listStyle="inset-grouped" flex=1 min-height=0
               section
                 // Red is for a refusal, in the field's row under the field; why Save is disabled is the footer.
                 row

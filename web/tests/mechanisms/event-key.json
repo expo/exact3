@@ -8,6 +8,6 @@
     "read": "text",
     "selection": "events.rs:disposition; events.rs:runtime_for",
     "value": "Event",
-    "view": "      input key=edit@ aria-label=\"Event\"\n      text @ testId=\"@\"\n"
+    "view": "      input keydown=edit@ aria-label=\"Event\"\n      text @ testId=\"@\"\n"
   }
 }

@@ -1022,7 +1022,7 @@ fn a_bound_side_stays_its_authors_right_to_left_and_the_sheets_mirror() {
     // A symbol shown by a condition leaves the row's inset as it is: the
     // sheet binds none.
     let conditional = contract::compile(
-        "component App\n  state show = true\n  view\n    list appearance=\"auto\" testId=\"list\"\n      section\n        row testId=\"r\"\n          if show\n            image \"symbol:person\"\n          text \"Name\"\n",
+        "component App\n  state show = true\n  view\n    list listStyle=\"inset-grouped\" testId=\"list\"\n      section\n        row testId=\"r\"\n          if show\n            image \"symbol:person\"\n          text \"Name\"\n",
     )
     .unwrap();
     let js = crate::emit::emit(&conditional, false, false).unwrap().js;
@@ -1032,7 +1032,7 @@ fn a_bound_side_stays_its_authors_right_to_left_and_the_sheets_mirror() {
     // author's side has a value and logical while it is unset (as the kernel
     // and wasm keep them): each write is gated on the author's.
     let mixed = contract::compile(
-        "component App\n  state gone = true\n  state wide = false\n  action go\n    gone = not gone\n  view\n    list appearance=\"auto\" testId=\"list\"\n      section\n        button press=go destructive=gone padding-right=(wide ? 12 : none) testId=\"r\"\n          text \"Remove\"\n",
+        "component App\n  state gone = true\n  state wide = false\n  action go\n    gone = not gone\n  view\n    list listStyle=\"inset-grouped\" testId=\"list\"\n      section\n        button press=go destructive=gone padding-right=(wide ? 12 : none) testId=\"r\"\n          text \"Remove\"\n",
     )
     .unwrap();
     let js = crate::emit::emit(&mixed, false, false).unwrap().js;
@@ -1052,7 +1052,7 @@ fn a_bound_side_stays_its_authors_right_to_left_and_the_sheets_mirror() {
     // And beside the sheet's static inset: that inset stays left in the class; while the author's side is unset,
     // neither is the author's, and inline logical sides mirror the pair.
     let mixed = contract::compile(
-        "component App\n  state wide = false\n  view\n    list appearance=\"auto\" testId=\"list\"\n      section\n        row padding-right=(wide ? 12 : none) testId=\"r\"\n          image \"symbol:person\"\n          text \"Name\"\n",
+        "component App\n  state wide = false\n  view\n    list listStyle=\"inset-grouped\" testId=\"list\"\n      section\n        row padding-right=(wide ? 12 : none) testId=\"r\"\n          image \"symbol:person\"\n          text \"Name\"\n",
     )
     .unwrap();
     let out = crate::emit::emit(&mixed, false, false).unwrap();

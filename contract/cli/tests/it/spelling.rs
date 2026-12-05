@@ -145,8 +145,8 @@ fn every_author_motion_name_is_a_style_name() {
 
 #[test]
 fn no_old_spelling_is_accepted_by_any_table() {
-    // The first fourteen are the property names; the rest are values.
-    for (old, new) in RENAMED_TOKENS.iter().take(14) {
+    // The first thirteen are the property names; the rest are values.
+    for (old, new) in RENAMED_TOKENS.iter().take(13) {
         assert!(
             contract_lower::tags::attr(old).is_none(),
             "`{old}` is still an attribute"
@@ -183,7 +183,7 @@ fn an_old_name_is_refused_with_its_new_one_in_every_context() {
     let app = |body: &str| format!("component App\n  view\n    column\n{body}");
     for (src, says) in [
         // an attribute
-        (app("      view press-scale=0.96\n"), "-exact-press-scale"),
+        (app("      view press-scale=0.96\n"), ":active"),
         (
             app("      image \"symbol:sf/star\" tint-color=\"#f00\"\n"),
             "-exact-tint-color",
@@ -256,7 +256,7 @@ fn an_old_name_is_refused_with_its_new_one_in_every_context() {
 #[test]
 fn a_class_sets_and_clears_a_renamed_row() {
     let r = boot(
-        "style Pressed\n  -exact-press-scale=0.9\nstyle Plain\n  opacity=1\n\ncomponent App\n  state on = true\n  action flip\n    on = not on\n  view\n    column\n      view class=(on ? Pressed : Plain) press=flip testId=\"a\" role=\"button\" aria-label=\"A\"\n      view class=Pressed -exact-press-scale=0.8 testId=\"b\"\n",
+        "style Pressed\n  :active\n    scale=0.9\nstyle Plain\n  opacity=1\n\ncomponent App\n  state on = true\n  action flip\n    on = not on\n  view\n    column\n      view class=(on ? Pressed : Plain) press=flip testId=\"a\" role=\"button\" aria-label=\"A\"\n      view class=Pressed testId=\"b\"\n        :active\n          scale=0.8\n",
     );
     assert_eq!(style_of(&r, "a").press_scale, 0.9);
     assert_eq!(
@@ -278,11 +278,11 @@ fn a_class_sets_and_clears_a_renamed_row() {
 #[test]
 fn the_lexer_reads_an_exact_name_before_its_equals_and_a_negation_elsewhere() {
     let r = boot(
-        "keyframes k\n  to -exact-tint-color=\"#f00\"\nstyle S\n  -exact-press-scale=0.9\n\ncomponent App\n  state w = 3\n  view\n    column\n      view -exact-press-scale=0.5 testId=\"a\"\n      view -exact-press-scale = 0.7 testId=\"b\"\n      view class=S testId=\"c\"\n      text `${10 -w}` testId=\"d\"\n      text `${w == 3}` testId=\"e\"\n      image \"symbol:sf/star\" animation=\"k 1s\" testId=\"f\"\n",
+        "keyframes k\n  to -exact-tint-color=\"#f00\"\nstyle S\n  -exact-press-opacity=0.9\n\ncomponent App\n  state w = 3\n  view\n    column\n      view -exact-press-opacity=0.5 testId=\"a\"\n      view -exact-press-opacity = 0.7 testId=\"b\"\n      view class=S testId=\"c\"\n      text `${10 -w}` testId=\"d\"\n      text `${w == 3}` testId=\"e\"\n      image \"symbol:sf/star\" animation=\"k 1s\" testId=\"f\"\n",
     );
-    assert_eq!(style_of(&r, "a").press_scale, 0.5);
-    assert_eq!(style_of(&r, "b").press_scale, 0.7);
-    assert_eq!(style_of(&r, "c").press_scale, 0.9);
+    assert_eq!(style_of(&r, "a").press_opacity, 0.5);
+    assert_eq!(style_of(&r, "b").press_opacity, 0.7);
+    assert_eq!(style_of(&r, "c").press_opacity, 0.9);
 }
 
 #[test]

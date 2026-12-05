@@ -214,8 +214,12 @@ component App
       text (media.prefersReducedMotion ? "reduced" : "full") testId="mode"
       button "Toggle" press=toggle testId="toggle"
       if shown
-        box testId="fixed" width=40 height=40 background-color="#334455" press=toggle -exact-press-scale=0.97 -exact-exit-animation=(media.prefersReducedMotion ? "none" : "leave 2000ms linear both")
-        box testId="computed" width=40 height=40 background-color="#334455" press=toggle -exact-press-scale=(media.prefersReducedMotion ? 1 : 0.97) -exact-exit-animation=(media.prefersReducedMotion ? "none" : "leave 2000ms linear both")
+        box testId="fixed" width=40 height=40 background-color="#334455" press=toggle -exact-exit-animation=(media.prefersReducedMotion ? "none" : "leave 2000ms linear both")
+          :active
+            scale=0.97
+        box testId="computed" width=40 height=40 background-color="#334455" press=toggle -exact-exit-animation=(media.prefersReducedMotion ? "none" : "leave 2000ms linear both")
+          :active
+            scale=(media.prefersReducedMotion ? 1 : 0.97)
 `, { reducedMotion: 'reduce' });
   try {
     const { page, drop } = app;

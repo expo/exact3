@@ -36,7 +36,7 @@ component ListStructures
       list role="tablist" testId="tabs" appearance="none" display="flex"
         button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=tab("home") testId="tab-home"
         button "Saved" role="tab" aria-controls="panel-saved" aria-selected=(nav.tab == "saved") press=tab("saved") testId="tab-saved"
-      list appearance="auto" listStyle="inset-grouped" testId="grouped"
+      list listStyle="inset-grouped" testId="grouped"
         section testId="empty-section"
           header
             text "Empty"

@@ -449,7 +449,7 @@ component App
         text \"Hi\"
       column testId=\"pop-solid\" id=\"p4\" popover=\"auto\" class=SolidCard
         text \"Hi\"
-      list appearance=\"auto\"
+      list listStyle=\"inset-grouped\"
         section
           row border-radius=\"control.radius\"
             column testId=\"cell-inline\" background-color=\"control.accent\"

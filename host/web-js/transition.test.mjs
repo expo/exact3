@@ -135,7 +135,9 @@ test('bound springs animate paint and type on ordinary and pressed rows', async 
     column
       button "Change" press=change testId="change"
       text "Ordinary" testId="ordinary" color=(changed ? "#ffffff" : "#000000") font-weight=(changed ? 800 : 200) transition=curve
-      text "Pressed" testId="pressed" press=change -exact-press-scale=0.9 color=(changed ? "#ffffff" : "#000000") font-weight=(changed ? 800 : 200) transition=curve
+      text "Pressed" testId="pressed" press=change color=(changed ? "#ffffff" : "#000000") font-weight=(changed ? 800 : 200) transition=curve
+        :active
+          scale=0.9
       text "Spring type" testId="type" font-weight=(changed ? 800 : 200) transition=typeCurve
 `);
     const out = resolve(dir, 'dist');

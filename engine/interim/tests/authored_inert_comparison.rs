@@ -200,7 +200,7 @@ fn fixture_with_links(navigation: Navigation, writes: bool, links: Links) -> (Ca
             Kind::Link if routed => "link href=\"/sheet\" aria-label=\"Link\" height=24",
             Kind::Link => "column height=24",
             Kind::Scroll => "scroll height=30 width=100",
-            Kind::Field => "input type=\"text\" key=edit hover=hover input=edit submit=press focus=press blur=press height=24 aria-label=\"Field\"",
+            Kind::Field => "input type=\"text\" keydown=edit hover=hover input=edit submit=press focus=press blur=press height=24 aria-label=\"Field\"",
             Kind::Group => "column role=\"tablist\"",
             Kind::Tab => "button \"Tab\" role=\"tab\" press=press height=24",
             Kind::Paragraph => "text",

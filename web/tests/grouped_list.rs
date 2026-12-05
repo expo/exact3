@@ -24,7 +24,7 @@ fn source(style: &str, cardless: bool) -> String {
     );
     writeln!(
         source,
-        "        list testId=\"grouped\" appearance=\"auto\" listStyle=\"{style}\""
+        "        list testId=\"grouped\" listStyle=\"{style}\""
     )
     .unwrap();
     let surface = if cardless {
@@ -60,7 +60,7 @@ fn edges(hidden: usize) -> String {
     let mut source = String::from(
         r#"component App
   view
-    list appearance="auto" testId="grouped"
+    list listStyle="inset-grouped" testId="grouped"
       section margin-top=7 margin-bottom=9
         row testId="before" padding-left=23 border-bottom-color="tomato"
           text "Before"
@@ -195,7 +195,7 @@ fn grouped_list_browser_products() {
   action record
     presses = presses + 1
   view
-    list appearance="auto" testId="grouped"
+    list listStyle="inset-grouped" testId="grouped"
       section
         button press=record testId="symbol-action"
           image "symbol:add"
@@ -223,7 +223,7 @@ fn grouped_list_browser_products() {
     column
       button press=change
         text "Change gap"
-      list appearance="auto"
+      list listStyle="inset-grouped"
         section
           row gap=(wide ? 20 : 8) testId="bound-action"
             image "symbol:add"
@@ -243,7 +243,7 @@ fn grouped_list_browser_products() {
             format!("themed-gap-{development}"),
             r#"component App
   view
-    list appearance="auto" -exact-mode="density=roomy"
+    list listStyle="inset-grouped" -exact-mode="density=roomy"
       section
         row gap="space"
           image "symbol:add"
@@ -336,7 +336,10 @@ fn grouped_list_browser_products() {
 
 fn live_source(endpoint: &str, grouped: bool, cold: Option<&[i32]>) -> String {
     let (list, card) = if grouped {
-        ("list appearance=\"auto\" testId=\"grouped\"", "section")
+        (
+            "list listStyle=\"inset-grouped\" testId=\"grouped\"",
+            "section",
+        )
     } else {
         ("column", "column")
     };
@@ -421,7 +424,7 @@ fn grouped_list_refuses_row_visibility_lowered_to_pointer_media() {
 component App
   resource viewport = exactViewport() as shape Window
   view
-    list appearance="auto"
+    list listStyle="inset-grouped"
       section
         row
           text "First"
@@ -446,7 +449,7 @@ const METRIC: &str = r#"component App
     column
       button press=toggle testId="toggle"
         text "Enable"
-      list appearance="auto"
+      list listStyle="inset-grouped"
         section
           button press=toggle disabled=(key == "-exact-grouped-row-inset") testId="subject"
             text "Subject"
@@ -467,7 +470,7 @@ const LIVE_ARM: &str = r#"component App
         button press=reveal testId="reveal"
           text "Reveal"
         if shown
-          list appearance="auto"
+          list listStyle="inset-grouped"
             section
               row testId="first"
                 text "First"
@@ -478,7 +481,7 @@ const LIVE_ARM: &str = r#"component App
 const REVIEW_PAINT: &str = r#"component App
   view
     column position="relative" testId="containing"
-      list appearance="auto" width=634 testId="grouped"
+      list listStyle="inset-grouped" width=634 testId="grouped"
         section
           row width=200 height=52 position="relative" padding-left="10%" padding-bottom=7 testId="percentage"
             text "Percentage"
@@ -513,7 +516,7 @@ fn conditional(state: &str) -> String {
     column
       button{press} testId="toggle"
         text "Toggle"
-      list appearance="auto" testId="grouped"
+      list listStyle="inset-grouped" testId="grouped"
         section
           button press=record testId="conditional"
             if shown
@@ -533,7 +536,7 @@ fn list_free_release_route_keeps_its_bytes_and_development_can_open_detail() {
         let (route, detail) = if list {
             (
                 "    detail \"/detail\" render=build\n",
-                "      if top(nav).name == \"detail\"\n        list appearance=\"auto\"\n          section\n            row\n              text \"First\"\n            row\n              text \"Last\"\n",
+                "      if top(nav).name == \"detail\"\n        list listStyle=\"inset-grouped\"\n          section\n            row\n              text \"First\"\n            row\n              text \"Last\"\n",
             )
         } else {
             ("", "")
@@ -616,7 +619,7 @@ fn visible_display_choices_publish_inside_a_card() {
             } else {
                 "      button press=toggle\n        text \"Toggle\"\n"
             };
-            let mut source = format!("{declaration}\n  view\n    column\n{trigger}      list appearance=\"auto\"\n        section\n          row\n            text \"First\"\n");
+            let mut source = format!("{declaration}\n  view\n    column\n{trigger}      list listStyle=\"inset-grouped\"\n        section\n          row\n            text \"First\"\n");
             for _ in 0..3 {
                 writeln!(source, "          row display=({condition} ? \"block\" : \"flex\")\n            text \"Visible\"").unwrap();
             }

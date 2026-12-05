@@ -166,7 +166,7 @@ component App
     name = some("Ready")
   view
     column width=402 height=874
-      list appearance="auto" flex=1
+      list listStyle="inset-grouped" flex=1
         section
           button class=Native press=go testId="button"
             match name
@@ -381,7 +381,7 @@ fn its_face_is_a_title_a_symbol_or_both() {
 #[test]
 fn its_box_carries_place_size_opacity_transforms_and_accent_only() {
     boot(&app(
-        "button appearance=\"auto\" press=go key=keys width=120 margin-top=8 align-self=\"center\" display=(busy ? \"none\" : \"flex\") opacity=0.5 translate=\"4px 0px\" accent-color=\"#34c759\" transition=\"opacity 200ms\" animation=\"fade 300ms\"\n  text \"Go\"",
+        "button appearance=\"auto\" press=go keydown=keys width=120 margin-top=8 align-self=\"center\" display=(busy ? \"none\" : \"flex\") opacity=0.5 translate=\"4px 0px\" accent-color=\"#34c759\" transition=\"opacity 200ms\" animation=\"fade 300ms\"\n  text \"Go\"",
     ));
     for body in [
         "button appearance=\"auto\" press=go background-color=\"#ff0000\"\n  text \"Go\"",

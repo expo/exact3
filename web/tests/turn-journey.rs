@@ -92,7 +92,7 @@ fn delivery_startup_publications() {
         ],
     );
     let input_view = concat!(
-        "      input key=remember testId=\"key\" aria-label=\"Key\"\n",
+        "      input keydown=remember testId=\"key\" aria-label=\"Key\"\n",
         "      text lastKey testId=\"last-key\"\n",
         "      text `${elapsed}` testId=\"elapsed\"\n",
         "      row role=\"tablist\"\n",

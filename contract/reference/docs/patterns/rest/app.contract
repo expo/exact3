@@ -137,7 +137,7 @@ component App
                   button press=openAdd testId="empty-add"
                     text "Add Item"
             else
-              list id="items-list" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+              list id="items-list" listStyle="inset-grouped" flex=1 min-height=0
                 // A failed poll or a refused delete, in red over the rows it is about.
                 if listError != ""
                   section
@@ -162,7 +162,7 @@ component App
             if sameOwner
               header display="flex" align-items="center" padding="8px 16px"
                 text titleOf(lib.items, e.params.id) role="heading" aria-level=2
-              list id="item-detail" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+              list id="item-detail" listStyle="inset-grouped" flex=1 min-height=0
                 for it in lib.items.filter(x => x.id == e.params.id) key=it.id
                   ItemSections(item=it, setLock=setLock, askRemove=askRemove)
             else if pending(lib)
@@ -183,7 +183,7 @@ component App
               button press=save buttonStyle="bordered-prominent" aria-label="Save" testId="add-save"
                 disabled=(draftTitle.trim() == "" or pending(added))
                 image "symbol:checkmark"
-            list id="add-form" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+            list id="add-form" listStyle="inset-grouped" flex=1 min-height=0
               section
                 // Red is the server's refusal, in the field's row under the field; why Save is disabled is the footer.
                 row

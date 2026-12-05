@@ -26,7 +26,7 @@ const GRID: &str = r#"component App
   action cutAt(cell: string, e: ClipboardEvent)
     cuts = `${cell}[${e.text}]`
   view
-    column key=noop paste=pasteAt("B2") copy=copied cut=cutAt("B2") testId="grid"
+    column keydown=noop paste=pasteAt("B2") copy=copied cut=cutAt("B2") testId="grid"
       text "grid"
   action noop(k: string)
     copies = copies

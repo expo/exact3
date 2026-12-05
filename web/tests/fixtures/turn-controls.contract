@@ -10,6 +10,6 @@ component App
   view
     main
       for i in [0] key=i
-        input value=draft input=edit key=key testId="multi" aria-label="Multiple"
+        input value=draft input=edit keydown=key testId="multi" aria-label="Multiple"
         input value=draft input=edit testId="single" aria-label="Single"
       text draft testId="accepted"

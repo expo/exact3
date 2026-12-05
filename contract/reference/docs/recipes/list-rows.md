@@ -30,7 +30,7 @@ component Notes
             text "Notes" role="heading" aria-level=1 flex=1
             input type="search" value=query input=search placeholder="Search" aria-label="Search notes"
               testId="search" width="100%"
-          list id="notes-list" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+          list id="notes-list" listStyle="inset-grouped" flex=1 min-height=0
             section
               for n in shown key=n.id
                 row delete=remove(n.id) contextmenu=aim(n.id) contextPopover="menu" testId=`note-${n.id}`

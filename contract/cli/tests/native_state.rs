@@ -10,13 +10,18 @@ impl DataSource for NoData {
 
 #[test]
 fn retired_press_paints_name_the_active_property() {
-    for (retired, property) in [
-        ("-exact-press-background-color", "background-color"),
-        ("-exact-press-color", "color"),
+    for (retired, property, sample) in [
+        (
+            "-exact-press-background-color",
+            "background-color",
+            "\"#ff0000\"",
+        ),
+        ("-exact-press-color", "color", "\"#ff0000\""),
+        ("-exact-press-scale", "scale", "0.94"),
     ] {
         for source in [
-            format!("component App\n  view\n    button {retired}=\"#ff0000\"\n      text \"Go\"\n"),
-            format!("style Feedback\n  {retired}=\"#ff0000\"\ncomponent App\n  view\n    button class=Feedback\n      text \"Go\"\n"),
+            format!("component App\n  view\n    button {retired}={sample}\n      text \"Go\"\n"),
+            format!("style Feedback\n  {retired}={sample}\ncomponent App\n  view\n    button class=Feedback\n      text \"Go\"\n"),
         ] {
             let error = contract::compile(&source).unwrap_err();
             assert_eq!(error.id, "lower-unknown-attr", "{source}: {error}");
@@ -41,7 +46,7 @@ fn active_properties_keep_native_buttons_and_leave_their_base_face_native() {
             ),
             ("color", "\"#ffffff\"", StyleId::PressColor),
             ("opacity", "0.4", StyleId::PressOpacityTo),
-            ("-exact-press-scale", "0.94", StyleId::PressScale),
+            ("scale", "0.94", StyleId::PressScale),
         ] {
             let source = format!(
                 "component App\n  state on = false\n  action toggle\n    on = not on\n  view\n    button {appearance} press=toggle testId=\"button\"\n      :active\n        {name} = (on ? {target} : none)\n      text \"Go\"\n"

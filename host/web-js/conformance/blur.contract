@@ -36,7 +36,7 @@ component Blur
       blur("second")
   view
     column testId="root" gap=8 padding=8
-      input id="field" value=text input=typed key=commit focus=focusIn blur=focusOut testId="field" padding=8 aria-label="Field"
-      input id="second" key=other focus=secondIn blur=secondOut testId="second" padding=8 aria-label="Second"
+      input id="field" value=text input=typed keydown=commit focus=focusIn blur=focusOut testId="field" padding=8 aria-label="Field"
+      input id="second" keydown=other focus=secondIn blur=secondOut testId="second" padding=8 aria-label="Second"
       text (focused ? "focused" : "not focused") testId="state"
       text log testId="log"

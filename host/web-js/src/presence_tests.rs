@@ -216,7 +216,7 @@ fn exit_plan() -> exact_plan::Plan {
         value = format!("(k == {k} ? {text:?} : {value})");
     }
     contract::compile(&format!(
-        "keyframes leave\n  to opacity=0 scale=0.75\nkeyframes __proto__\n  to opacity=0\n\ncomponent App\n  state k = 0\n  action next\n    k = k + 1\n  view\n    button appearance=\"none\" press=next -exact-press-scale=0.97 -exact-exit-animation={value}\n      text \"Next\"\n"
+        "keyframes leave\n  to opacity=0 scale=0.75\nkeyframes __proto__\n  to opacity=0\n\ncomponent App\n  state k = 0\n  action next\n    k = k + 1\n  view\n    button appearance=\"none\" press=next -exact-exit-animation={value}\n      :active\n        scale=0.97\n      text \"Next\"\n"
     )).unwrap()
 }
 

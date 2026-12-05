@@ -47,7 +47,7 @@ component Combobox
         chosen = 0
   view
     column
-      input id="query" testId="query" role="combobox" aria-label="Fruit" value=query input=edit key=searchKey focus=began blur=ended
+      input id="query" testId="query" role="combobox" aria-label="Fruit" value=query input=edit keydown=searchKey focus=began blur=ended
         aria-expanded=(open and hits.length > 0) aria-controls="options"
         aria-activedescendant=(open ? (match hits.at(chosen) { case some(name) => `option-${name}`, case none => "" }) : "")
       if open and hits.length > 0

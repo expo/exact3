@@ -298,8 +298,8 @@ impl Lowerer<'_> {
         }
         // @ref LLP 1034 §8 — an inline run paints in its paragraph's
         // scheme: no host gives a run an appearance of its own.
-        if matches!(tag.as_str(), "text" | "time")
-            && matches!(parent_tag, Some("text" | "p" | "time"))
+        if matches!(tag.as_str(), "text" | "strong" | "em" | "time")
+            && matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"))
         {
             if let Some(a) = expanded.iter().find(|a| a.name == "color-scheme") {
                 return Err(LowerError {
@@ -981,14 +981,15 @@ impl Lowerer<'_> {
             fn run(c: &Node, images: bool) -> bool {
                 match c {
                     Node::Element { tag, .. } => {
-                        matches!(tag.as_str(), "text" | "time") || images && tag == "image"
+                        matches!(tag.as_str(), "text" | "strong" | "em" | "time")
+                            || images && tag == "image"
                     }
                     Node::Use { .. } | Node::Children { .. } => false,
                     region => region.children().all(|c| run(c, images)),
                 }
             }
             // A `text` that holds runs, not a string or a `time` value.
-            let paragraph = !matches!(parent_tag, Some("text" | "p" | "time"))
+            let paragraph = !matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"))
                 && tags::paragraph(tag)
                 && positional.is_empty()
                 && !expanded.iter().any(|a| a.name == "text");
@@ -1018,9 +1019,9 @@ impl Lowerer<'_> {
                 return err(
                     "lower-leaf-children",
                     if paragraph {
-                        "a text paragraph holds `text` or `time` runs and `image`s"
+                        "a text paragraph holds `text`, `strong`, `em` or `time` runs and `image`s"
                     } else {
-                        "this holds `text` or `time` runs; an `image` is the child of a `text` paragraph that holds runs alone"
+                        "this holds `text`, `strong`, `em` or `time` runs; an `image` is the child of a `text` paragraph that holds runs alone"
                     },
                     bad.span(),
                 );

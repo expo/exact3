@@ -887,8 +887,8 @@ fn the_style_hint_suggests_only_what_compiles() {
         ("--gap: 8px; padding: 8px", "padding=\"8px\""),
         // A plain number is unquoted, as the lexer wants it.
         (
-            "-exact-press-scale: 0.97; opacity: 0.5; flex: 1; color: red",
-            "-exact-press-scale=0.97 opacity=0.5 flex=1 color=\"red\"",
+            "-exact-press-opacity: 0.97; opacity: 0.5; flex: 1; color: red",
+            "-exact-press-opacity=0.97 opacity=0.5 flex=1 color=\"red\"",
         ),
     ] {
         let message = hint(style);

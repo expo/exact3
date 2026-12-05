@@ -53,7 +53,7 @@ fn id(r: &Runner<NoData>, test_id: &str) -> Option<u32> {
         .map(|key| k.node_by_key(*key).unwrap().id)
 }
 
-const GROUPED: &str = "list appearance=\"auto\" flex=1
+const GROUPED: &str = "list listStyle=\"inset-grouped\" flex=1
   section
     for n in notes key=n.id
       button press=open(n.id) delete=remove(n.id) disabled=n.locked testId=`note-${n.id}`
@@ -116,7 +116,7 @@ fn a_grouped_rows_delete_is_its_swipe_and_its_lock_keeps_it() {
     assert!(id(&r, "note-1").is_none(), "the row is gone");
 }
 
-const WRITTEN: &str = "list appearance=\"auto\" flex=1
+const WRITTEN: &str = "list listStyle=\"inset-grouped\" flex=1
   section
     for n in notes key=n.id
       scroll swipeContent=`row-${n.id}` swipeTrailing=`flag-${n.id}` testId=`swipe-${n.id}` overflow-x=\"scroll\" overflow-y=\"hidden\" scrollbar-width=\"none\" scroll-snap-type=\"x mandatory\"
@@ -166,7 +166,7 @@ fn a_hand_written_swipe_rows_content_is_the_grouped_row() {
     );
 }
 
-const NESTED: &str = "list appearance=\"auto\" flex=1
+const NESTED: &str = "list listStyle=\"inset-grouped\" flex=1
   section
     for n in notes key=n.id
       scroll swipeContent=`row-${n.id}` swipeLeading=`pin-${n.id}` testId=`swipe-${n.id}` overflow-x=\"scroll\" overflow-y=\"hidden\" scrollbar-width=\"none\" scroll-snap-type=\"x mandatory\"
@@ -203,7 +203,7 @@ fn a_hand_written_swipes_nested_content_is_the_grouped_row() {
     );
 }
 
-const ARMS: &str = "list appearance=\"auto\" flex=1
+const ARMS: &str = "list listStyle=\"inset-grouped\" flex=1
   section
     for n in notes key=n.id
       scroll swipeContent=`row-${n.id}` swipeTrailing=`flag-${n.id}` testId=`swipe-${n.id}` overflow-x=\"scroll\" overflow-y=\"hidden\" scrollbar-width=\"none\" scroll-snap-type=\"x mandatory\"
@@ -286,7 +286,7 @@ fn an_embedded_rows_lock_belongs_only_to_its_delete_button() {
         })
     }
 
-    for list in ["list", "list appearance=\"auto\"\n  section"] {
+    for list in ["list", "list listStyle=\"inset-grouped\"\n  section"] {
         let row = "button press=open(\"1\") delete=remove(\"1\") disabled=true testId=\"locked\"\n  text \"Locked\"";
         let indent = if list.contains("section") {
             "    "
@@ -337,10 +337,10 @@ fn a_delete_no_list_row_holds_is_named() {
     assert_eq!(stray.len(), 1, "{stray:?}");
     assert!(stray[0].contains("no row of a `list`"), "{}", stray[0]);
     // A section's header is no row.
-    assert_eq!(warned("list appearance=\"auto\" flex=1\n  section\n    header delete=remove(\"1\")\n      text \"Notes\"\n    row\n      text \"One\"").len(), 1);
+    assert_eq!(warned("list listStyle=\"inset-grouped\" flex=1\n  section\n    header delete=remove(\"1\")\n      text \"Notes\"\n    row\n      text \"One\"").len(), 1);
     // A list used as a grouped row takes that row's layout before its own admission.
     let grouped = |attrs: &str| {
-        format!("list appearance=\"auto\"\n  section\n    list {attrs}\n      row delete=remove(\"1\") testId=\"inner\"\n        text \"Inner\"")
+        format!("list listStyle=\"inset-grouped\"\n  section\n    list {attrs}\n      row delete=remove(\"1\") testId=\"inner\"\n        text \"Inner\"")
     };
     assert_eq!(warned(&grouped("")).len(), 1);
     assert!(warned(&grouped("display=\"block\"")).is_empty());
@@ -391,7 +391,8 @@ fn a_destructive_button_in_a_repeated_row_asks_for_delete() {
             .map(|w| w.span.line)
             .collect()
     };
-    let row = |section: &str| format!("list appearance=\"auto\" flex=1\n  section\n{section}");
+    let row =
+        |section: &str| format!("list listStyle=\"inset-grouped\" flex=1\n  section\n{section}");
     // The grouped row and a cell list's row.
     assert_eq!(
         warned(&row("    for n in notes key=n.id\n      row\n        text n.title\n        if not n.locked\n          button press=remove(n.id) destructive=true\n            text \"Delete\"")),
@@ -404,7 +405,7 @@ fn a_destructive_button_in_a_repeated_row_asks_for_delete() {
     // A row that says `delete=`, and a section that repeats no row.
     assert!(warned(&row("    for n in notes key=n.id\n      row delete=remove(n.id)\n        text n.title\n        button press=remove(n.id) destructive=true\n          text \"Delete\"")).is_empty());
     assert!(warned(&row("    row\n      text \"Groceries\"\n    button press=remove(\"1\") destructive=true\n      text \"Delete Note\"")).is_empty());
-    assert!(warned("for n in notes key=n.id\n  list appearance=\"auto\" flex=1\n    section\n      button press=remove(n.id) destructive=true\n        text \"Delete Note\"").is_empty());
+    assert!(warned("for n in notes key=n.id\n  list listStyle=\"inset-grouped\" flex=1\n    section\n      button press=remove(n.id) destructive=true\n        text \"Delete Note\"").is_empty());
     // A row's dialog and menu hold their own actions.
     assert!(warned(&row("    for n in notes key=n.id\n      row\n        text n.title\n        dialog id=`ask-${n.id}` role=\"alertdialog\" aria-label=\"Delete?\"\n          button press=remove(n.id) destructive=true\n            text \"Delete\"\n        column popover=\"auto\" id=`menu-${n.id}` role=\"menu\"\n          button press=remove(n.id) destructive=true role=\"menuitem\"\n            text \"Delete\"")).is_empty());
 }
@@ -430,7 +431,7 @@ fn a_sectioned_list_with_no_appearance_is_named() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].0, 15);
     assert!(
-        found[0].1.contains("write `appearance=\"auto\"`")
+        found[0].1.contains("write `listStyle=\"inset-grouped\"`")
             && found[0].1.contains("drop the `section`")
             && found[0].1.contains("say `appearance=\"none\"`")
             && found[0]
@@ -443,8 +444,8 @@ fn a_sectioned_list_with_no_appearance_is_named() {
     let chosen = "list flex=1\n  if notes.length > 0\n    section\n      for n in notes key=n.id\n        row\n          text n.title";
     assert_eq!(warned(chosen).len(), 1);
     for list in [
-        "list appearance=\"auto\" flex=1",
-        "list appearance=\"auto\" listStyle=\"plain\" flex=1",
+        "list listStyle=\"inset-grouped\" flex=1",
+        "list listStyle=\"plain\" flex=1",
         "list appearance=\"none\" flex=1",
     ] {
         assert!(warned(&format!("{list}\n{section}")).is_empty(), "{list}");
@@ -467,7 +468,11 @@ fn a_sectioned_list_with_no_appearance_is_named() {
             .collect::<Vec<_>>()
     };
     let classed = |style: &str| listed("Look", "", style);
-    assert_eq!(classed("appearance=\"auto\""), Vec::<String>::new());
+    assert_eq!(
+        listed("Look", "listStyle=\"inset-grouped\"", "padding=8"),
+        Vec::<String>::new()
+    );
+    assert_eq!(classed("appearance=\"none\""), ["lower-delete-row"]);
     // In rank order (`contract_lower::warning_rank`): the row that cannot delete first.
     assert_eq!(
         classed("padding=8"),

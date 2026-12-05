@@ -124,7 +124,7 @@ fn reader_subject(retained: usize) -> (Captured, ShownIdentity, Target) {
       text "Hover" hover=hearHover pointer-events=(pointer ? "auto" : "none") testId="hover"
       column inert=inert
         if visible
-          input type="password" key=hearKey hover=hearHover disabled=off testId="owner" aria-label="owner"
+          input type="password" keydown=hearKey hover=hearHover disabled=off testId="owner" aria-label="owner"
         input testId="unread" aria-label="unread"
       for row in range({retained}) key=row
         text `${{row}}`
@@ -466,7 +466,7 @@ fn secure_record_subject() -> (Captured, ShownIdentity, Target) {
   view
     column
       if visible
-        input type=(revealed ? "text" : "password") value=saved input=save key=save testId="owner" aria-label="Owner"
+        input type=(revealed ? "text" : "password") value=saved input=save keydown=save testId="owner" aria-label="Owner"
       button "Reveal" press=reveal testId="reveal"
       button "Refuse" press=refuse testId="refuse"
       button "Remove" press=remove testId="remove"
@@ -679,7 +679,7 @@ component App
       for e in stack(nav) key=e.id
         if e.name == "home"
           column navigationKey=`${e.id}`
-            input key=key hover=hover testId="owner" aria-label="Owner"
+            input keydown=key hover=hover testId="owner" aria-label="Owner"
         else if separate
           column navigationBack="back"
             column navigationKey=`${e.id}`
@@ -1027,7 +1027,7 @@ component App
         else
           column navigationBack="back"
             column navigationKey=`${{entry.id}}` navigationPresentation="modal"
-              input key=key hover=hover submit=submit testId="owner" aria-label="Owner"
+              input keydown=key hover=hover submit=submit testId="owner" aria-label="Owner"
 "#,
         );
         let mut engine = Captured::from_captured_plan::<false>(

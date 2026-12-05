@@ -24,7 +24,7 @@ component Branch
         seen = "nothing"
   view
     column testId="root"
-      input value=query input=setQuery key=typed testId="q" aria-label="Query"
+      input value=query input=setQuery keydown=typed testId="q" aria-label="Query"
       text `${submitted}` testId="submitted"
       text seen testId="seen"
       button press=pick("mv") testId="pick"

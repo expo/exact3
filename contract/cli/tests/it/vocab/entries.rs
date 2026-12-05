@@ -13,7 +13,7 @@ fn module_tags_distinguish_app_props_from_package_declarations() {
         "an app module's other attributes are its props",
         "a package view accepts only its declared props and events",
         "standard box attributes",
-        "press, change, hover, focus, blur, key, submit, load and message",
+        "press, change, hover, focus, blur, keydown, submit, load and message",
     ] {
         assert!(note.contains(expected), "missing {expected}: {note}");
     }

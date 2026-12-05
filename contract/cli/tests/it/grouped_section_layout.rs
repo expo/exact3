@@ -32,7 +32,7 @@ fn a_sections_layout_is_the_platforms() {
             "width",
         ),
     ] {
-        let src = app(style, &format!("list appearance=\"auto\" flex=1\n  {section}\n    row min-height=\"50%\"\n      text \"Mon\""));
+        let src = app(style, &format!("list listStyle=\"inset-grouped\" flex=1\n  {section}\n    row min-height=\"50%\"\n      text \"Mon\""));
         let e = contract::compile(&src).unwrap_err();
         assert_eq!(e.id, "lower-grouped-list", "{section}: {}", e.message);
         assert!(
@@ -50,7 +50,9 @@ fn a_sections_layout_is_the_platforms() {
     ] {
         let src = app(
             "style Hidden\n  display=\"none\"\nstyle Quiet\n  color=\"gray\"\n",
-            &format!("list appearance=\"auto\" flex=1\n  {section}\n    row\n      text \"Mon\""),
+            &format!(
+                "list listStyle=\"inset-grouped\" flex=1\n  {section}\n    row\n      text \"Mon\""
+            ),
         );
         assert!(contract::compile(&src).is_ok(), "{section}");
     }

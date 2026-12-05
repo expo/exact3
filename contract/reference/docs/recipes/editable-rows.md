@@ -20,7 +20,7 @@ component Options
   action remove(id: number)
     options = options.filter(o => o.id != id)
   view
-    list appearance="auto" listStyle="inset-grouped" height="100%"
+    list listStyle="inset-grouped" height="100%"
       section
         header
           text "Options"

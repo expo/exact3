@@ -214,7 +214,7 @@ fn a_miscounted_handler_is_refused_at_its_binding_typed_or_not() {
         (
             "act(k, extra: number)",
             "act(k: string, extra: number)",
-            "input key=act",
+            "input keydown=act",
             11,
         ),
         (

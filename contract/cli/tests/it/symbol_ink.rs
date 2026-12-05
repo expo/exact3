@@ -80,7 +80,7 @@ fn a_states_tint_is_answered_in_and_out_of_the_state_and_a_computed_source_by_wh
 #[test]
 fn a_grouped_rows_symbol_with_a_colour_and_only_a_states_tint_is_its_colour_not_the_sheets() {
     // (a state-only tint must not drop the base answer, or the sheet's accent tint shows.)
-    let src = "component A\n  state off = false\n  action go\n  view\n    list appearance=\"auto\" listStyle=\"inset-grouped\"\n      section\n        button press=go testId=\"row\"\n          image \"symbol:star\" testId=\"lead\" color=\"#ff0000\" disabled=off\n            :disabled\n              -exact-tint-color=\"#00ff00\"\n          text \"Row\"\n        button press=go testId=\"plain-row\"\n          image \"symbol:star\" testId=\"plain-lead\"\n          text \"Plain\"\n";
+    let src = "component A\n  state off = false\n  action go\n  view\n    list listStyle=\"inset-grouped\"\n      section\n        button press=go testId=\"row\"\n          image \"symbol:star\" testId=\"lead\" color=\"#ff0000\" disabled=off\n            :disabled\n              -exact-tint-color=\"#00ff00\"\n          text \"Row\"\n        button press=go testId=\"plain-row\"\n          image \"symbol:star\" testId=\"plain-lead\"\n          text \"Plain\"\n";
     let plan = contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
     let r = Runner::boot(
         plan,

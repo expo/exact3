@@ -92,7 +92,7 @@ pub(super) fn run(
     revealed = !revealed
   view
     column
-      input type=(revealed ? "text" : "password") value=saved input=save key=save testId="editor" aria-label="Editor"
+      input type=(revealed ? "text" : "password") value=saved input=save keydown=save testId="editor" aria-label="Editor"
       button "Toggle" press=toggle testId="toggle"
       for row in range({rows}) key=row
         text `${{row}}`

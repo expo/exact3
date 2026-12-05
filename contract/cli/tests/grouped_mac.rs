@@ -20,7 +20,7 @@ component App
   action go
   view
     column testId="root" width=402 height=874
-      list appearance="auto" testId="list" flex=1
+      list listStyle="inset-grouped" testId="list" flex=1
         section
           row testId="first"
             view width=4 height=4
@@ -225,7 +225,7 @@ component App
     column testId="root" width=402 height=874
       button press=flip testId="flip"
         text "Flip"
-      list appearance="auto" testId="list" flex=1
+      list listStyle="inset-grouped" testId="list" flex=1
         section
           row {row}
             column {column} testId="tile"

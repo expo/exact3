@@ -117,8 +117,7 @@ fn an_authored_background_wins() {
 
 #[test]
 fn a_sheet_that_scrolls_a_grouped_list_is_on_that_grey() {
-    let list =
-        "list id=\"form\" appearance=\"auto\" listStyle=\"inset-grouped\" flex=1 min-height=0";
+    let list = "list id=\"form\" listStyle=\"inset-grouped\" flex=1 min-height=0";
     let r = boot(&screen(
         "",
         &format!("{MODAL} navigationScroll=\"form\""),

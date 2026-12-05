@@ -53,7 +53,7 @@ fn a_press_scale_from_an_expression_follows_its_state() {
     let mut r = boot(concat!(
         "component App\n  state firm = false\n",
         "  action soften\n    firm = not firm\n",
-        "  view\n    button press=soften -exact-press-scale=(firm ? 1 : 0.97) testId=\"b\"\n      text \"b\"\n",
+        "  view\n    button press=soften testId=\"b\"\n      :active\n        scale=(firm ? 1 : 0.97)\n      text \"b\"\n",
     ));
     assert_eq!(style(&r, "b").press_scale, 0.97);
     let k = r.kernel();

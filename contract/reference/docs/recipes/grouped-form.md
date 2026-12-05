@@ -34,7 +34,7 @@ component Profile
             text "Profile" role="heading" aria-level=1 flex=1
             button press=save buttonStyle="filled" disabled=(nameHint != "") testId="save"
               text "Save"
-          list id="form" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+          list id="form" listStyle="inset-grouped" flex=1 min-height=0
             section
               row
                 input value=name input=editName submit=save placeholder="Name" aria-label="Name"

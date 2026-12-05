@@ -18,7 +18,7 @@ impl DataSource for NoData {
 const SOURCE: &str = r#"component App
   view
     column testId="root" width=402 height=874
-      list appearance="auto" flex=1
+      list listStyle="inset-grouped" flex=1
         section
           row
             column
@@ -78,7 +78,7 @@ fn box_app(row: &str) -> Runner<NoData> {
         .lines()
         .map(|l| format!("          {l}\n"))
         .collect::<String>();
-    let source = format!("style Tile\n  height=300\nstyle Rounded\n  border-top-left-radius=16\nstyle Plain\n  color=\"red\"\ncomponent App\n  state show = false\n  state h = none\n  action flip\n    let was = show\n    show = !show\n    h = was ? none : some(300)\n  action go\n  view\n    column testId=\"root\" width=402 height=874\n      button press=flip testId=\"flip\"\n        text \"Flip\"\n      list appearance=\"auto\" testId=\"list\" flex=1\n        section\n{row}");
+    let source = format!("style Tile\n  height=300\nstyle Rounded\n  border-top-left-radius=16\nstyle Plain\n  color=\"red\"\ncomponent App\n  state show = false\n  state h = none\n  action flip\n    let was = show\n    show = !show\n    h = was ? none : some(300)\n  action go\n  view\n    column testId=\"root\" width=402 height=874\n      button press=flip testId=\"flip\"\n        text \"Flip\"\n      list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n        section\n{row}");
     let plan = contract::bake(contract::compile(&source).unwrap(), NoData).unwrap();
     let mut r = Runner::boot(
         plan,

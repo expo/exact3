@@ -27,7 +27,7 @@ component CaptureKeys
     heard = `${heard}B${k};`
   view
     column keycapture=outerCapture testId="root" padding=8
-      column disabled=true key=outer testId="wrapper"
-        input value=value input=edit key=inner keycapture=innerCapture submit=submitted testId="field" id="field" aria-label="Field"
+      column disabled=true keydown=outer testId="wrapper"
+        input value=value input=edit keydown=inner keycapture=innerCapture submit=submitted testId="field" id="field" aria-label="Field"
       text heard testId="heard"
       text `submits ${submits}` testId="submits"

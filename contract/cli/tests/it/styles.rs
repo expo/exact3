@@ -16,18 +16,20 @@ fn corpus(name: &str) -> String {
         .join(name);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
-#[test]
-fn a_class_applies_its_style_and_the_nodes_own_attribute_wins() {
-    let plan = contract::compile(&corpus("styles.contract")).unwrap();
-    let plan = contract::bake(plan, NoData).unwrap();
-    let r = Runner::boot(
+fn boot(src: &str) -> Runner<NoData> {
+    let plan = contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
+    Runner::boot(
         plan,
         NoData,
         Kernel::with_monospace(),
         Default::default(),
         "/",
     )
-    .unwrap();
+    .unwrap()
+}
+#[test]
+fn a_class_applies_its_style_and_the_nodes_own_attribute_wins() {
+    let r = boot(&corpus("styles.contract"));
     let k = r.kernel();
     let style_of = |id: &str| {
         let key = k.find_by_test_id(id)[0];
@@ -781,13 +783,15 @@ fn a_glass_group_is_a_spacing_and_refused_where_it_cannot_group() {
 #[test]
 fn a_box_that_clips_transforms_or_animates_is_lowered_relative() {
     use exact_kernel::PositionType::{Absolute, Relative, Static};
-    let plan = contract::compile(
+    let r = boot(
         r#"component App
   view
     column testId="plain"
       box testId="clips" overflow="hidden"
       box testId="moves" translate="4px 0px"
-      box testId="presses" -exact-press-scale=0.96
+      box testId="presses"
+        :active
+          scale=0.96
       box testId="fades" transition="opacity 100ms"
       box testId="glass" backgroundMaterial="glass"
       box testId="dim" opacity=0.5
@@ -805,17 +809,7 @@ component Pin
   view
     box position="absolute"
 "#,
-    )
-    .unwrap();
-    let plan = contract::bake(plan, NoData).unwrap();
-    let r = Runner::boot(
-        plan,
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    );
     let k = r.kernel();
     for (id, position) in [
         ("plain", Static),

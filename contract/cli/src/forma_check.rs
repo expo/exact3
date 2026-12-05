@@ -402,7 +402,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("app.contract"),
-            "component App\n  view\n    button \"Go\" -exact-press-scale=\"scale\"\n",
+            "component App\n  view\n    button \"Go\"\n      :active\n        scale=\"scale\"\n",
         )
         .unwrap();
         design(&dir, if broken { "neg" } else { "one" });

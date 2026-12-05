@@ -52,7 +52,7 @@ function withEvents(events) {
 
 function blurSource(events = '') {
   return app + withEvents(events) + '  action drop\n    blur()\n  action escape(k: string)\n    if k == "Escape"\n      blur()\n' + column +
-    `      input id="entry" aria-label="Draft" key=escape ${focusEvents}\n` +
+    `      input id="entry" aria-label="Draft" keydown=escape ${focusEvents}\n` +
     '      button "Drop" testId="drop" press=drop retainFocus=true\n' + readLog;
 }
 
@@ -600,7 +600,7 @@ async function commandWork(siblings, selection, seed = html => html) {
   let source;
   if (['blur','keyed','nested'].includes(selection)) {
     const base = selection === 'blur'
-      ? blurSource().replace(`input id="entry" aria-label="Draft" key=escape ${focusEvents}`, 'input id="entry" aria-label="Draft" key=escape')
+      ? blurSource().replace(`input id="entry" aria-label="Draft" keydown=escape ${focusEvents}`, 'input id="entry" aria-label="Draft" keydown=escape')
       : selection === 'nested' ? nestedRowSource() : literalRowSource({inside:true});
     source = base + `      for i in range(${siblings}) key=i\n        text "Row" testId="retained"\n`;
   } else {

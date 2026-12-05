@@ -136,11 +136,7 @@ pub(super) fn summary_card_in_list(checked: &Checked<'_>) -> Vec<LowerError> {
             }
             let at = match node {
                 Node::Element { tag, attrs, .. } if tag == "list" => {
-                    let grouped = attrs
-                        .iter()
-                        .rev()
-                        .find(|a| a.name == "appearance")
-                        .is_some_and(|a| matches!(&a.value, Expr::Str(v, _) if v == "auto"));
+                    let grouped = matches!(crate::grouped::style(tag, attrs), Ok(Some(_)));
                     if grouped {
                         In::Grouped
                     } else {

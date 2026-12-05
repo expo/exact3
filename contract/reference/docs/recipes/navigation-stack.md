@@ -76,7 +76,7 @@ column navigationKey=`${e.id}` navigationScroll="notes-list" position="absolute"
     text "Notes" role="heading" aria-level=1 flex=1
     button press=openAdd aria-label="Add Note" testId="add-note"
       image "symbol:add"
-  list id="notes-list" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+  list id="notes-list" listStyle="inset-grouped" flex=1 min-height=0
     section
       for n in lib key=n.id
         link href=path("note", n.id) testId=`note-${n.id}`
@@ -89,7 +89,7 @@ column navigationKey=`${e.id}` navigationScroll="notes-list" position="absolute"
 column navigationKey=`${e.id}` navigationScroll="note-list" position="absolute" inset=0
   header display="flex" align-items="center"
     text "Note" role="heading" aria-level=2
-  list id="note-list" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+  list id="note-list" listStyle="inset-grouped" flex=1 min-height=0
     for n in lib.filter(x => x.id == e.params.id) key=n.id
       section
         text n.title testId="detail-title"
@@ -109,7 +109,7 @@ column navigationKey=`${e.id}` navigationPresentation="modal" navigationScroll="
     text "New Note" role="heading"
     button press=save buttonStyle="bordered-prominent" aria-label="Save" testId="add-save"
       image "symbol:checkmark"
-  list id="add-form" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+  list id="add-form" listStyle="inset-grouped" flex=1 min-height=0
     section
       row
         input value=draft input=edit submit=save placeholder="Title" aria-label="Title" flex=1 min-width=0 testId="add-title"

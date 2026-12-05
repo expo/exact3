@@ -39,7 +39,7 @@ component Tea
           display="flex" flex-direction="column"
           header display="flex" align-items="center" padding="8px 16px"
             text "Tea" role="heading" aria-level=1
-          list id="presets" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+          list id="presets" listStyle="inset-grouped" flex=1 min-height=0
             section
               column align-items="center" gap=12 padding=16
                 text mmss(left) font-size="4.5rem" font-variant-numeric="tabular-nums" testId="left"

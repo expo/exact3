@@ -185,7 +185,7 @@ fn a_state_part_is_refused_where_it_cannot_be() {
         "lower-state-row"
     );
     assert_eq!(
-        refused(&node(":hover\n          -exact-press-scale = 0.9")),
+        refused(&node(":hover\n          -exact-press-opacity = 0.9")),
         "lower-state-row"
     );
     assert_eq!(
@@ -222,7 +222,12 @@ fn a_state_part_is_refused_where_it_cannot_be() {
         "lower-state-target"
     );
     // A host state's literal rows compile (recorded for the hosts).
-    assert_eq!(refused(&node(":active\n          background-color = \"#000000\"\n          -exact-press-scale = 0.97")), "compiled");
+    assert_eq!(
+        refused(&node(
+            ":active\n          background-color = \"#000000\"\n          scale = 0.97"
+        )),
+        "compiled"
+    );
 }
 
 /// `contract fmt` keeps a state part's block.
@@ -285,18 +290,13 @@ fn active_and_the_press_paint_are_one_spelling() {
     let node = |rows: &str, part: &str| {
         format!("style Card\n  {rows}\n\ncomponent App\n  state on = false\n  action go\n    on = !on\n  view\n    column class=Card press=go role=\"button\"\n      :active\n        {part}\n      text \"b\"\n")
     };
-    for (rows, part) in [
-        ("-exact-press-opacity = 0.5", "opacity = 0.9"),
-        ("-exact-press-scale = 0.9", "-exact-press-scale = 0.95"),
-    ] {
-        assert_eq!(
-            refused(&node(rows, part)),
-            "lower-state-press-paint",
-            "{rows}"
-        );
-    }
     assert_eq!(
-        refused(&node("-exact-press-scale = 0.9", "color = \"#ff0000\"")),
+        refused(&node("-exact-press-opacity = 0.5", "opacity = 0.9")),
+        "lower-state-press-paint",
+        "-exact-press-opacity = 0.5"
+    );
+    assert_eq!(
+        refused(&node("-exact-press-opacity = 0.9", "color = \"#ff0000\"")),
         "compiled"
     );
     assert_eq!(
@@ -416,7 +416,7 @@ fn a_state_keeps_the_base_it_does_not_write() {
 fn round_one_refusals_and_typing() {
     // A grouped list's row is a cell.
     assert_eq!(
-        refused("component App\n  view\n    list appearance=\"auto\"\n      section\n        button press=go\n          :hover\n            opacity = 0.5\n          text \"r\"\n  state n = 0\n  action go\n    n = n + 1\n"),
+        refused("component App\n  view\n    list listStyle=\"inset-grouped\"\n      section\n        button press=go\n          :hover\n            opacity = 0.5\n          text \"r\"\n  state n = 0\n  action go\n    n = n + 1\n"),
         "lower-state-target"
     );
     // A component's element as a list's row and elsewhere: refused only as the row.
@@ -478,7 +478,7 @@ fn round_two_edges() {
     // A `:disabled` background on a grouped list: its ground is a metric
     // the compiler writes, kept implied in the fold.
     assert_eq!(
-        refused("component App\n  state busy = false\n  view\n    list appearance=\"auto\" disabled=busy\n      :disabled\n        background-color = \"#eeeeee\"\n      section\n        text \"r\"\n"),
+        refused("component App\n  state busy = false\n  view\n    list listStyle=\"inset-grouped\" disabled=busy\n      :disabled\n        background-color = \"#eeeeee\"\n      section\n        text \"r\"\n"),
         "compiled"
     );
     // No base and a match arm with no value: said, not a type error.
@@ -511,7 +511,7 @@ fn export_handles_reference_edges() {
         "lower-state-target"
     );
     assert_eq!(
-        refused("component App\n  state busy = false\n  view\n    list appearance=\"auto\"\n      section\n        header\n          text \"H\" disabled=busy\n            :disabled\n              opacity = 0.5\n        text \"r\"\n"),
+        refused("component App\n  state busy = false\n  view\n    list listStyle=\"inset-grouped\"\n      section\n        header\n          text \"H\" disabled=busy\n            :disabled\n              opacity = 0.5\n        text \"r\"\n"),
         "compiled"
     );
     let src = "component App\n  state x = 0.7\n  state busy = false\n  state opt: option<number> = some(0.2)\n  action hold\n    busy = !busy\n  view\n    column\n      column press=hold testId=\"hold\" role=\"button\"\n        text \"hold\"\n      column opacity=x disabled=busy testId=\"m\"\n        :disabled\n          opacity=match opt { case some(x) => none, case none => 0.5 }\n        text \"m\"\n";
@@ -655,7 +655,7 @@ fn active_targets_follow_regular_commits_and_clear() {
         background-color = (on ? "#ff0000" : none)
         color = (on ? "#00ff00" : "#0000ff")
         opacity = (on ? 0.4 : 0.8)
-        -exact-press-scale = (on ? 0.92 : 0.97)
+        scale = (on ? 0.92 : 0.97)
       text "Paint"
 "##,
     );

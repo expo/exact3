@@ -174,7 +174,7 @@ const BOX_PROPS: [&str; 6] = ["testId", "id", "role", "disabled", "inert", "tabi
 /// The events a native view sends its box (`ExactNativeEvents`; the Apple
 /// host's `NativeViews.kinds`), the only handlers a module tag can fire.
 const MODULE_EVENTS: [&str; 9] = [
-    "press", "change", "hover", "focus", "blur", "key", "submit", "load", "message",
+    "press", "change", "hover", "focus", "blur", "keydown", "submit", "load", "message",
 ];
 
 /// The form-control props (LLP 1069.001, LLP 1069.002) a module's box has

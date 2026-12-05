@@ -941,7 +941,7 @@ fn looks(
     // deselect : select)` draws nothing) nor its names.
     let drawn = |a: &&Attr| {
         !a.name.starts_with("aria-")
-            && !matches!(a.name.as_str(), "id" | "testId" | "key")
+            && !matches!(a.name.as_str(), "id" | "testId" | "keydown")
             && !matches!(
                 crate::tags::attr(&a.name),
                 Some(crate::tags::AttrTarget::Handler(_))

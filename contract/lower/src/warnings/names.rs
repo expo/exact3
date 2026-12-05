@@ -146,7 +146,7 @@ fn content(nodes: &[Node], in_svg: bool) -> Option<Unnamed> {
                 ..
             } => match tag.as_str() {
                 _ if own(attrs) => None,
-                "text" | "p" | "tspan" => match positional.first() {
+                "text" | "p" | "strong" | "em" | "tspan" => match positional.first() {
                     Some(v) => blank(v).then_some(Unnamed::Nothing),
                     None => content(children, in_svg),
                 },

@@ -426,7 +426,7 @@ component A
       textarea testId="editor-none" value="hi" markup="markdown" appearance="none" aria-label="Editor none"
       row testId="row"
       view testId="bound" width=(on ? 10 : 20)
-      list appearance="auto" testId="list"
+      list listStyle="inset-grouped" testId="list"
         section testId="section" margin-bottom=30
           header testId="header"
             text "Head"

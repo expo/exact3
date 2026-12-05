@@ -21,7 +21,7 @@ component FocusBubble
       input id="before" testId="before" aria-label="Before"
       column id="wrapper" focusin=entered focusout=left testId="wrapper"
         if showA
-          input id="a" key=removeA testId="a" aria-label="A"
+          input id="a" keydown=removeA testId="a" aria-label="A"
         input id="b" testId="b" aria-label="B"
       input id="after" testId="after" aria-label="After"
       button "Focus B" press=toB testId="programmatic"

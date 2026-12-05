@@ -578,7 +578,7 @@ fn image_publication_at_posting() {
     concealed = !concealed
   view
     column
-      input type=(concealed ? "password" : "text") value=saved input=save key=save testId="editor" aria-label="Editor"
+      input type=(concealed ? "password" : "text") value=saved input=save keydown=save testId="editor" aria-label="Editor"
       button "Toggle" press=toggle testId="toggle"
 "#,
     )

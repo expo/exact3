@@ -10,7 +10,7 @@ component App
     locked = false
   view
     column
-      list appearance="auto"
+      list listStyle="inset-grouped"
         section
           button press=open("a") delete=remove("a") testId="row-a"
             text "Alpha"

@@ -22,7 +22,9 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("change" | "input", Some("file")) => one("files", "Picked[]", "the picked `files`"),
         ("change" | "input", Some("select")) => one("value", "string", "the select's new `value`"),
         ("change" | "input", _) => one("value", "string", "the field's new `value`"),
-        ("key" | "keycapture" | "keyup", _) => one("key", "string", "the key's name, `key`"),
+        ("keydown" | "key" | "keycapture" | "keyup", _) => {
+            one("key", "string", "the key's name, `key`")
+        }
         ("message", _) => one("data", "string", "the message's `data`"),
         ("error", _) => one("message", "string", "the error's `message`"),
         ("pictureinpictureerror", _) => one(

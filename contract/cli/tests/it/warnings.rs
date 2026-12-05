@@ -998,7 +998,7 @@ fn another_name_no_bar_or_a_sections_own_name_is_not_named() {
         // A section's own name: inside a `section`, or after a heading
         // always shown before it (expense-tracker's "Expenses" list under
         // "By category").
-        "list appearance=\"auto\"\n  section\n    header\n      text \"Notes\" role=\"heading\" aria-level=3\n    text \"a\"",
+        "list listStyle=\"inset-grouped\"\n  section\n    header\n      text \"Notes\" role=\"heading\" aria-level=3\n    text \"a\"",
         "column\n  text \"By folder\" role=\"heading\" aria-level=2\ncolumn\n  text \"Notes\" role=\"heading\" aria-level=2",
         // Not shown with the bar: hidden, in a popover or another route.
         "text \"Notes\" role=\"heading\" display=\"none\"\ncolumn id=\"m\" popover=\"auto\"\n  text \"Notes\" role=\"heading\"",
@@ -1175,7 +1175,7 @@ fn a_grouped_lists_rows_are_not_named_for_width_and_padding() {
     // The grouped list's sections place their rows themselves (lowering's,
     // not the author's block): not a parent a percentage is of.
     let src = buttons(
-        "list appearance=\"auto\" listStyle=\"inset-grouped\" flex=1 min-height=0\n  section\n    row width=\"100%\" padding-left=16\n      text \"a\"",
+        "list listStyle=\"inset-grouped\" flex=1 min-height=0\n  section\n    row width=\"100%\" padding-left=16\n      text \"a\"",
     );
     assert_eq!(warned(&src), []);
 }

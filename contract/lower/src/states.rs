@@ -9,8 +9,8 @@
 //!   four sides, a side a `border` writes its component), so a state row
 //!   overrides each side the base wrote, longhand or not.
 //! - `:active` lowers to the press paint (LLP 1061 D7, D8): its
-//!   `background-color`, `color` and `-exact-press-scale` to
-//!   the node's `-exact-press-` rows, its `opacity` to the press's absolute
+//!   `background-color`, `color` and `scale` to
+//!   the node's press rows, its `opacity` to the press's absolute
 //!   target (`-exact-press-opacity-to`, lowering's alone), each row keeping
 //!   its `:active` span; the host's one press shows them.
 //! - `:hover` and `:focus-visible` are recorded for the hosts to apply on
@@ -55,7 +55,7 @@ const ACTIVE_ROWS: [(&str, &[exact_kernel::StyleId]); 4] = [
     ),
     ("color", &[exact_kernel::StyleId::PressColor]),
     ("opacity", &[exact_kernel::StyleId::PressOpacityTo]),
-    ("-exact-press-scale", &[exact_kernel::StyleId::PressScale]),
+    ("scale", &[exact_kernel::StyleId::PressScale]),
 ];
 
 /// Nodes whose platform state handling restricts authored parts.
@@ -149,7 +149,6 @@ pub(crate) fn refusal(state: &str, row: &Attr, values: bool) -> Option<LowerErro
                 " and is the host's press, whose paint draws no border or shadow yet (LLP 1061 D7)"
                     .to_string()
             }
-            (_, "-exact-press-scale") => " and a press scale is `:active`'s".to_string(),
             ("active", _) => " and is the host's press (LLP 1061 D7)".to_string(),
             _ => String::new(),
         };
@@ -404,7 +403,7 @@ pub(crate) fn row_name(id: exact_kernel::StyleId) -> Option<&'static str> {
         Opacity => "opacity",
         BoxShadow => "box-shadow",
         TintColor => "-exact-tint-color",
-        PressScale => "-exact-press-scale",
+        PressScale => "scale",
         BorderColorTop => SIDES[0],
         BorderColorRight => SIDES[1],
         BorderColorBottom => SIDES[2],
@@ -485,7 +484,6 @@ impl Lowerer<'_> {
         for (state, row, _) in parts.iter().filter(|(s, ..)| *s == "active") {
             let paint = match row.name.as_str() {
                 "opacity" => "-exact-press-opacity",
-                "-exact-press-scale" => "-exact-press-scale",
                 _ => continue,
             };
             if base.iter().any(|a| a.name == paint) {

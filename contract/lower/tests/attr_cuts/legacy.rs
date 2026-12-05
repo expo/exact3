@@ -4,12 +4,8 @@ use exact_plan::BindingKind;
 
 #[test]
 fn incompatible_replacements_keep_the_legacy_plan() {
-    // These are the legacy digests, including the implied ListStyle row.
+    // These are the legacy digests for spellings whose semantics remain distinct.
     let legacy = [
-        (
-            "list appearance=\"auto\"",
-            "a0f25386fc24c31025f62cf8011832a665d2f1e5a4ba025bfd1fd0951c612e98",
-        ),
         (
             "image \"/icon.png\" -exact-tint-color=\"red\"",
             "3c83a185c32d5502a8663173f1be11c5ad5c9d3eb759fbb44ee9af27b46ab534",
@@ -39,14 +35,6 @@ fn incompatible_replacements_keep_the_legacy_plan() {
             "f31fc0b84781555408959607ef71b7ab134dd7c69be44746a8eca325959b76a8",
         ),
         (
-            "video \"/clip.mp4\" allowsPictureInPicturePlayback=false",
-            "d8df0ead1d626cf00901964c57d3dbbc7acf46503bb812257012425e8106079a",
-        ),
-        (
-            "video \"/clip.mp4\" entersFullScreenWhenPlaybackBegins=false",
-            "80ee83fc59337bae728ddfa6fc1781ae8bfefa6617f313ac7bdcdef407c86064",
-        ),
-        (
             "video \"/clip.mp4\" preventsDisplaySleepDuringVideoPlayback=true",
             "f6eea90c24fab6ff7ef22b2372511b27a17e6c9b98f576358fc23de81aa3fe97",
         ),
@@ -62,11 +50,6 @@ fn incompatible_replacements_keep_the_legacy_plan() {
             .collect();
         assert!(outcomes.is_empty(), "{}", outcomes.join("\n"));
         refused(
-            "list listStyle=\"inset-grouped\"",
-            "appearance=\"auto\"",
-            mapped,
-        );
-        refused(
             "button \"OK\" -exact-press-opacity-to=0.5",
             "`:active`",
             mapped,
@@ -75,21 +58,19 @@ fn incompatible_replacements_keep_the_legacy_plan() {
 }
 
 #[test]
-fn grouped_list_preserves_the_implied_list_style() {
-    for (view, written) in [
-        ("list appearance=\"auto\"", false),
-        ("list appearance=\"auto\" listStyle=\"inset-grouped\"", true),
-    ] {
+fn grouped_list_requires_list_style_directly() {
+    for style in ["inset-grouped", "grouped", "plain"] {
+        let view = format!("list listStyle=\"{style}\"");
         for mapped in [false, true] {
-            let plan = lower(view, mapped).unwrap();
-            let style = plan
+            let plan = lower(&view, mapped).unwrap();
+            let row = plan
                 .nodes
                 .iter()
                 .flat_map(|node| node.bindings.iter())
                 .map(|id| plan.binding(id))
                 .find(|row| row.kind == BindingKind::Prop && row.id == PropId::ListStyle as u16)
                 .unwrap();
-            assert_eq!(style.written, written, "{view}");
+            assert!(row.written, "{view}");
         }
     }
 }
@@ -116,14 +97,6 @@ fn proposed_replacements_select_different_bindings() {
         (
             "button \"OK\" appearance=\"none\" -exact-press-opacity=0.5",
             "button \"OK\" appearance=\"none\"\n      :active\n        opacity=0.5",
-        ),
-        (
-            "video \"/clip.mp4\" allowsPictureInPicturePlayback=false",
-            "video \"/clip.mp4\" disablepictureinpicture=true",
-        ),
-        (
-            "video \"/clip.mp4\" entersFullScreenWhenPlaybackBegins=false",
-            "video \"/clip.mp4\" playsinline=true",
         ),
         (
             "video \"/clip.mp4\" preventsDisplaySleepDuringVideoPlayback=true",

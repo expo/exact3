@@ -497,7 +497,7 @@ fn row_text_straight_in_a_section_is_the_row_with_its_value_trailing() {
         r#"use RowText from "exact:content"
 component App
   view
-    list appearance="auto" listStyle="inset-grouped" testId="root" width=400 height=800
+    list listStyle="inset-grouped" testId="root" width=400 height=800
       section testId="straight"
         RowText(title="Row", detail="Heaviest lift", value=some("50 kg"))
       section testId="wrapped"
@@ -579,9 +579,9 @@ fn an_empty_state_inside_a_list_is_named() {
             .map(|w| w.span.line)
             .collect::<Vec<_>>()
     };
-    let inside = app("      list appearance=\"auto\" listStyle=\"inset-grouped\"\n        section\n          if items.length == 0\n            EmptyState(symbol=\"symbol:star\", title=\"None\", message=\"Add one.\")\n          for i in items key=i\n            row\n              text i\n");
+    let inside = app("      list listStyle=\"inset-grouped\"\n        section\n          if items.length == 0\n            EmptyState(symbol=\"symbol:star\", title=\"None\", message=\"Add one.\")\n          for i in items key=i\n            row\n              text i\n");
     assert_eq!(warned(&inside), [9]);
-    let instead = app("      if items.length == 0\n        EmptyState(symbol=\"symbol:star\", title=\"None\", message=\"Add one.\")\n      else\n        list appearance=\"auto\" listStyle=\"inset-grouped\"\n          section\n            for i in items key=i\n              row\n                text i\n");
+    let instead = app("      if items.length == 0\n        EmptyState(symbol=\"symbol:star\", title=\"None\", message=\"Add one.\")\n      else\n        list listStyle=\"inset-grouped\"\n          section\n            for i in items key=i\n              row\n                text i\n");
     assert_eq!(warned(&instead), Vec::<u32>::new());
 }
 
@@ -605,7 +605,7 @@ fn a_summary_card_in_a_grouped_section_is_named() {
     };
     let card = "SummaryCard(label=\"Spent\", value=\"$12\", detail=\"this month\", progress=none, symbol=none)";
     let list = |first: &str, at: &str| {
-        format!("      list appearance=\"auto\"\n        section{first}\n          row\n            {at}\n        section\n          row\n            text \"Lunch\"\n")
+        format!("      list listStyle=\"inset-grouped\"\n        section{first}\n          row\n            {at}\n        section\n          row\n            text \"Lunch\"\n")
     };
     assert_eq!(warned(&list("", card)), [8]);
     let cardless = list(" background-color=\"transparent\"", card);
@@ -1136,7 +1136,7 @@ component App
     closed = true
   view
     column testId="root" width=400 height=900
-      list testId="list" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+      list testId="list" listStyle="inset-grouped" flex=1 min-height=0
         section
           for o in ["Tacos", "Sushi"] key=o
             AnswerTile(label=o, status=(mine == o ? (closed ? "chosen" : "selected") : closed ? "dimmed" : "idle"), press=vote(o), testId=o)

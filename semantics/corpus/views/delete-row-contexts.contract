@@ -1,6 +1,3 @@
-style Grouped
-  appearance="auto"
-
 style Cells
   display="flex"
   flex-direction="column"
@@ -27,7 +24,7 @@ component App
     choice = none
   view
     column
-      list class=Grouped
+      list listStyle="inset-grouped"
         if show
           for group in ["g"] key=group
             section delete=remove("section") testId="section"
@@ -58,7 +55,7 @@ component App
       list class=Sideways display="block"
         row delete=remove("override") testId="override"
           text "An authored row overrides its class"
-      list appearance="auto"
+      list listStyle="inset-grouped"
         section
           scroll swipeContent="grouped-content" swipeTrailing="grouped-action" delete=remove("ignored") testId="written-grouped" overflow-x="scroll" overflow-y="hidden"
             row id="grouped-content"
@@ -71,7 +68,7 @@ component App
           button "Flag" id="cell-action" press=remove("other-flag")
       row delete=remove("outside") testId="outside"
         text "Outside a list"
-      list class=Grouped appearance="none"
+      list appearance="none"
         row delete=remove("optout") testId="optout"
           text "Authored rows"
           list
@@ -93,7 +90,7 @@ component App
         section
           row delete=remove("ungrouped") testId="ungrouped"
             text "A section without a grouped list"
-      list appearance="auto"
+      list listStyle="inset-grouped"
         section
           list
             row delete=remove("grouped-inner") testId="grouped-inner"

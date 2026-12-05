@@ -58,7 +58,7 @@ fn a_match_among_a_rows_texts_is_read_as_an_if() {
     };
     for choice in [by_if, by_match] {
         let r = boot(&format!(
-            "list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=go\n      column\n        text \"Privacy\" testId=\"cell-title\"\n{}    row\n      input type=\"checkbox\" checked=on input=flip aria-label=\"On\"\n      column flex=1 min-width=0\n        text \"Milk\"\n{}",
+            "list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=go\n      column\n        text \"Privacy\" testId=\"cell-title\"\n{}    row\n      input type=\"checkbox\" checked=on input=flip aria-label=\"On\"\n      column flex=1 min-width=0\n        text \"Milk\"\n{}",
             indent(choice, "cell-detail"),
             indent(choice, "line"),
         ));

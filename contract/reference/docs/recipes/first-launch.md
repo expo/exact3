@@ -23,7 +23,7 @@ component App
             column navigationKey=`${e.id}` position="absolute" inset=0
               header padding="8px 16px"
                 text "Habits" role="heading" aria-level=1
-              list appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="habits"
+              list listStyle="inset-grouped" flex=1 min-height=0 testId="habits"
                 section
                   for h in habits key=h
                     row

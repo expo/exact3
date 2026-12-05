@@ -66,7 +66,7 @@ component App
                   if (t.name == "saved" ? savedShown : placesShown).length == 0 and not pending(places)
                     EmptyState(symbol="symbol:search", title="No Results", message="Check the spelling or try a new search.")
                   else
-                    list id=`content-${e.id}` appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+                    list id=`content-${e.id}` listStyle="inset-grouped" flex=1 min-height=0
                       section
                         for p in (t.name == "saved" ? savedShown : placesShown) key=p.id
                           link href=(e.name == "saved" ? path("savedPlace", p.id) : path("place", p.id)) testId=`${t.name}-${p.id}`
@@ -75,7 +75,7 @@ component App
                               text p.area font="-exact-subheadline" color="-exact-secondary-label"
                             image "symbol:forward-chevron"
                 else
-                  list id=`content-${e.id}` appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+                  list id=`content-${e.id}` listStyle="inset-grouped" flex=1 min-height=0
                     for p in places.filter(x => x.id == e.params.id) key=p.id
                       section
                         row

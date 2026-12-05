@@ -70,8 +70,7 @@ fn grouped() -> Option<ColorValue> {
     Some(ColorValue::Role(role("-exact-grouped-background").unwrap()))
 }
 
-const LIST: &str =
-    "list id=\"l\" appearance=\"auto\" listStyle=\"inset-grouped\" flex=1 min-height=0";
+const LIST: &str = "list id=\"l\" listStyle=\"inset-grouped\" flex=1 min-height=0";
 
 #[test]
 fn a_route_that_scrolls_a_grouped_list_is_on_the_grouped_background() {
@@ -97,7 +96,7 @@ fn the_scroll_is_found_as_the_hosts_find_it() {
     let r = boot(&screen("navigationScroll=\"l\"", "", "", &when));
     assert_eq!(fill(&r, "route"), grouped());
     // A list written without a style is the default, inset-grouped.
-    let bare = "list id=\"l\" appearance=\"auto\" flex=1 min-height=0";
+    let bare = "list id=\"l\" listStyle=\"inset-grouped\" flex=1 min-height=0";
     let r = boot(&screen("navigationScroll=\"l\"", "", "", bare));
     assert_eq!(fill(&r, "route"), grouped());
 }
@@ -144,7 +143,7 @@ fn any_other_scroll_leaves_the_pages_background() {
     for (named, list) in [
         (
             "navigationScroll=\"l\"",
-            "list id=\"l\" appearance=\"auto\" listStyle=\"plain\" flex=1 min-height=0",
+            "list id=\"l\" listStyle=\"plain\" flex=1 min-height=0",
         ),
         (
             "navigationScroll=\"l\"",
@@ -157,7 +156,7 @@ fn any_other_scroll_leaves_the_pages_background() {
         // Unnamed, and a `scroll` comes before the grouped list.
         (
             "",
-            "scroll flex=1 min-height=0\n            text \"x\"\n          list appearance=\"auto\" flex=1 min-height=0",
+            "scroll flex=1 min-height=0\n            text \"x\"\n          list listStyle=\"inset-grouped\" flex=1 min-height=0",
         ),
         // A name that is computed is not told.
         ("navigationScroll=e.url", LIST),
@@ -173,7 +172,7 @@ fn only_a_route_is_given_it() {
     let r = boot(&screen("navigationScroll=\"l\"", "", "", LIST));
     assert_eq!(fill(&r, "root"), None);
     let r = boot(
-        "component App\n  view\n    column navigationScroll=\"l\" testId=\"route\"\n      list id=\"l\" appearance=\"auto\"\n        section\n          row\n            text \"x\"\n",
+        "component App\n  view\n    column navigationScroll=\"l\" testId=\"route\"\n      list id=\"l\" listStyle=\"inset-grouped\"\n        section\n          row\n            text \"x\"\n",
     );
     assert_eq!(fill(&r, "route"), None, "no navigationKey: no route");
 }

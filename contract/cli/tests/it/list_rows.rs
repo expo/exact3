@@ -140,7 +140,7 @@ fn the_author_opts_out_and_the_grouped_form_has_its_own_rows() {
         "list testId=\"it\" appearance=\"none\"\n  text \"a\""
     ));
     assert!(!marked(
-        "list testId=\"it\" appearance=\"auto\"\n  section\n    text \"a\""
+        "list testId=\"it\" listStyle=\"inset-grouped\"\n  section\n    text \"a\""
     ));
     assert!(!marked("scroll testId=\"it\" height=100\n  text \"a\""));
 }

@@ -11,7 +11,7 @@ component RtlSides
   view
     column testId="root" width=420 height=400 direction="rtl"
       button "Toggle" press=toggle testId="toggle"
-      list appearance="auto" testId="list"
+      list listStyle="inset-grouped" testId="list"
         section
           row padding-right=(wide ? 12 : none) testId="bound"
             image "symbol:person" testId="bound-symbol"

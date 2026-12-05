@@ -14,11 +14,11 @@ component Tabs
   action noted(k: string)
     heard = `${heard}!${k};`
   view
-    column testId="root" key=key gap=4 padding=8
+    column testId="root" keydown=key gap=4 padding=8
       text heard testId="heard"
       box tabindex=0 testId="zero" width=60 height=20 background-color="#ddd"
       box testId="plain" width=60 height=20 background-color="#eee"
-      box tabindex=-1 key=noted testId="minus" width=60 height=20 background-color="#ccc"
+      box tabindex=-1 keydown=noted testId="minus" width=60 height=20 background-color="#ccc"
       button "Reveal" press=reveal testId="reveal"
       box tabindex=2 testId="two" width=60 height=20 background-color="#bbb"
       box tabindex=1 testId="one" width=60 height=20 background-color="#aaa"

@@ -28,7 +28,7 @@ component GroupedTouch
       text `${on} ${infos} ${opens}` testId="facts" padding-top=60
       button contextmenu=context contextPopover="context-menu" testId="context-source" height=44
         text "Hold for actions"
-      list appearance="auto"
+      list
         listStyle="inset-grouped"
         testId="list"
         flex=1

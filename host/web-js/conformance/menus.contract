@@ -48,7 +48,7 @@ component Menus
       box testId="pad" disabled=true wheel=spun width=120 height=40 background-color="#bbb"
       button "Off" testId="off" disabled=true wheel=pressed
       text toggles testId="toggles"
-      button "Actions" id="trigger" testId="trigger" key=show press=flip
+      button "Actions" id="trigger" testId="trigger" keydown=show press=flip
       button "Twice" testId="twice" press=twice
       button "Round trip" testId="roundtrip" press=roundtrip
       button "Missing" testId="missing" press=missing

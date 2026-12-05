@@ -81,7 +81,7 @@ fn edges(r: &Runner<NoData>, test_id: &str, up: bool) -> (f32, f32) {
     (node.frame.x, node.frame.x + node.frame.width)
 }
 
-const ROWS: &str = "list appearance=\"auto\" listStyle=\"STYLE\" testId=\"list\" flex=1
+const ROWS: &str = "list listStyle=\"STYLE\" testId=\"list\" flex=1
   section
     row testId=\"plain\"
       text \"Standard\"
@@ -281,7 +281,7 @@ fn a_margin_that_is_no_length_is_refused() {
 /// sized to its content clipped UIKit's footer when it was not).
 #[test]
 fn sections_without_headers_are_uikits_gap_apart() {
-    let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    button press=drop(\"a\") testId=\"a\"\n      text \"Account\"\n  section\n    button press=drop(\"b\") testId=\"b\"\n      text \"Chats\"");
+    let r = boot("list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n  section\n    button press=drop(\"a\") testId=\"a\"\n      text \"Account\"\n  section\n    button press=drop(\"b\") testId=\"b\"\n      text \"Chats\"");
     let (a, b) = (frame(&r, "a"), frame(&r, "b"));
     assert!(
         (b.y - (a.y + a.height) - 35.0).abs() < 0.01,

@@ -41,7 +41,7 @@ component Guests
             else
               button press=startAdding aria-label="Add Guest" testId="start-adding"
                 image "symbol:add"
-          list id="guests" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+          list id="guests" listStyle="inset-grouped" flex=1 min-height=0
             section
               row
                 input id="draft" value=draft input=edit submit=add focus=began blur=ended

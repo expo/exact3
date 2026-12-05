@@ -116,6 +116,18 @@ pub fn tag(name: &str) -> Option<Tag> {
             fixed_props: if name == "p" { &[(PropId::AccessibilityRole, "paragraph")] } else { &[] },
             positional: Some(PropId::Text),
         },
+        "strong" => Tag {
+            node_type: NodeType::Text,
+            fixed_styles: &[(StyleId::FontWeight, "700")],
+            fixed_props: &[(PropId::SemanticTag, "strong")],
+            positional: Some(PropId::Text),
+        },
+        "em" => Tag {
+            node_type: NodeType::Text,
+            fixed_styles: &[(StyleId::FontStyle, "italic")],
+            fixed_props: &[(PropId::SemanticTag, "em")],
+            positional: Some(PropId::Text),
+        },
         "blockquote" => view(&[], &[(PropId::AccessibilityRole, "blockquote")]),
         "ul" => view(&[], &[(PropId::SemanticTag, "ul"), (PropId::AccessibilityRole, "list")]),
         "ol" => view(&[], &[(PropId::SemanticTag, "ol"), (PropId::AccessibilityRole, "list")]),
@@ -510,9 +522,9 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "blur" => AttrTarget::Handler("blur"),
         "focusin" => AttrTarget::Handler("focusin"),
         "focusout" => AttrTarget::Handler("focusout"),
-        "key" => AttrTarget::Handler("key"),
+        "keydown" => AttrTarget::Handler("key"),
         "keycapture" => AttrTarget::Handler("keycapture"),
-        // DOM's `keyup`: a key's release, bubbling as `key` does.
+        // DOM's `keyup`: a key's release, bubbling as `keydown` does.
         "keyup" => AttrTarget::Handler("keyup"),
         "submit" => AttrTarget::Handler("submit"),
         "load" => AttrTarget::Handler("load"),
@@ -597,12 +609,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "paused" => AttrTarget::Prop(p("paused")),
         "playbackVisibilityThreshold" => AttrTarget::Prop(p("playbackVisibilityThreshold")),
         "preservesPitch" => AttrTarget::Prop(p("preservesPitch")),
-        "allowsPictureInPicturePlayback" => AttrTarget::Prop(p("allowsPictureInPicturePlayback")),
         "canStartPictureInPictureAutomaticallyFromInline" => {
             AttrTarget::Prop(p("canStartPictureInPictureAutomaticallyFromInline"))
-        }
-        "entersFullScreenWhenPlaybackBegins" => {
-            AttrTarget::Prop(p("entersFullScreenWhenPlaybackBegins"))
         }
         "exitsFullScreenWhenPlaybackEnds" => AttrTarget::Prop(p("exitsFullScreenWhenPlaybackEnds")),
         "showsTimecodes" => AttrTarget::Prop(p("showsTimecodes")),
@@ -1006,6 +1014,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "interactiveWidget" | "keyboardAvoidingView" | "keyboardAvoiding" => "interactive-widget",
         "secureTextEntry" => "type",
         "onClick" | "onPress" => "press",
+        "key" | "onKeyDown" => "keydown",
         // Web MIDI's handler properties (LLP 1125 D8).
         "onMIDIMessage" | "onmidimessage" | "midiMessage" => "midimessage",
         "midiInputs" | "midi-inputs" => "midiinputs",
@@ -1013,7 +1022,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "tint-color" => "-exact-tint-color",
         "exit-animation" => "-exact-exit-animation",
         "layout-transition" => "-exact-layout-transition",
-        "press-scale" => "-exact-press-scale",
+        "-exact-press-scale" | "press-scale" => ":active scale",
         "symbol-rendering" => "-exact-symbol-rendering",
         "symbol-palette" => "-exact-symbol-palette",
         "symbol-value" => "-exact-symbol-value",
@@ -1138,7 +1147,7 @@ pub(crate) use crate::spelling::{similar_attr, similar_tag};
 pub(crate) fn html_tag(name: &str) -> Option<&'static str> {
     Some(match name {
         "div" => "a flex container is `column` or `row`, and a plain box `view`",
-        "span" | "strong" | "em" | "b" | "i" => "text is `text`",
+        "span" | "b" | "i" => "text is `text`",
         "label" => {
             "a label is `text` beside its field, and the field is named by `aria-label` (or `aria-labelledby` with the text's `id`)"
         }

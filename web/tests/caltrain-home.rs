@@ -913,7 +913,7 @@ fn attachment_sample_publications() {
         text "Refuse"
       if shown
         column testId="retiring"
-          input key=key aria-label="Key log input" testId="key"
+          input keydown=key aria-label="Key log input" testId="key"
           button hover=hover testId="hover"
             text "Hover"
       for i in range({rows}) key=i

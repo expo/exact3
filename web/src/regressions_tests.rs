@@ -124,7 +124,7 @@ fn authored_notfound_with_unsupported_view_is_refused() {
     // PressScale is Behaviour: it needs the host's held-press state.
     let source = NOTFOUND.replace(
         "text \"Authored missing page\"",
-        "text \"Authored missing page\" -exact-press-scale=0.9",
+        "text \"Authored missing page\"\n          :active\n            scale=0.9",
     );
     let (_temp, mut request) = fixture(&source);
     request.development = false;

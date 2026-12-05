@@ -17,7 +17,7 @@ fn composite_roles_without_keys_warn_with_a_repair() {
             message.contains(&format!("Exact supplies no keys for `role=\"{role}\"`"))
                 && message.contains("each member is its own Tab stop")
                 && message.contains("arrows do nothing")
-                && message.contains("`key` action on the group or its members"),
+                && message.contains("`keydown` action on the group or its members"),
             "{message}"
         );
         assert_eq!(
@@ -34,9 +34,9 @@ fn composite_roles_without_keys_warn_with_a_repair() {
 #[test]
 fn handled_controlled_and_platform_composites_do_not_warn() {
     for view in [
-        "column role=\"listbox\" key=keys\n  button \"One\"",
+        "column role=\"listbox\" keydown=keys\n  button \"One\"",
         "column role=\"listbox\" keycapture=keys\n  button \"One\"",
-        "column role=\"listbox\"\n  column\n    button \"One\" key=keys",
+        "column role=\"listbox\"\n  column\n    button \"One\" keydown=keys",
         "column role=\"listbox\"\n  button \"One\" keycapture=keys",
         "column\n  input aria-controls=\"choices\" aria-label=\"Field\"\n  column id=\"choices\" role=\"listbox\"\n    button \"One\"",
         "column\n  column id=\"choices\" role=\"listbox\"\n    button \"One\"\n  input aria-controls=\"other choices\" aria-label=\"Field\"",
@@ -88,7 +88,7 @@ fn the_role_that_applies_is_read_as_aria_reads_it() {
 /// unexpanded is given the benefit of the doubt.)
 #[test]
 fn a_group_is_judged_by_what_its_uses_and_slots_draw() {
-    let choice = "component Choice\n  props\n    label: string\n  state n = 0\n  action keys(k: string)\n    n = n + 1\n  view\n    button label key=keys\n";
+    let choice = "component Choice\n  props\n    label: string\n  state n = 0\n  action keys(k: string)\n    n = n + 1\n  view\n    button label keydown=keys\n";
     let src = format!(
         "{}{choice}",
         source("column role=\"listbox\"\n  Choice(label=\"One\")")
@@ -96,7 +96,7 @@ fn a_group_is_judged_by_what_its_uses_and_slots_draw() {
     assert_eq!(warned(&src), [], "{src}");
     let slot = format!(
         "{}component Choices\n  slot\n  view\n    column role=\"listbox\"\n      children\n",
-        source("Choices()\n  button \"One\" key=keys")
+        source("Choices()\n  button \"One\" keydown=keys")
     );
     assert_eq!(warned(&slot), [], "{slot}");
     let plain = format!(

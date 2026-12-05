@@ -14,7 +14,7 @@ component BodyKeys
   action leave
     gone = true
   view
-    column keycapture=captured key=down keyup=up testId="root" padding=8
+    column keycapture=captured keydown=down keyup=up testId="root" padding=8
       if not gone
         button "Leave" press=leave testId="leave"
       text heard testId="heard"

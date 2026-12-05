@@ -4,7 +4,7 @@ component App
     removed = removed + id
   view
     column
-      Grouped(look="auto", id="grouped", remove=remove("g"))
+      Grouped(look="inset-grouped", id="grouped", remove=remove("g"))
       Cells(direction="column", id="cell", remove=remove("c"))
       EnumCells(direction="column", remove=remove("e"))
       EnumScroll(axis="scroll", remove=remove("s"))
@@ -15,7 +15,7 @@ component Grouped
     id: string
     remove: action
   view
-    list appearance=look
+    list listStyle=look
       section
         row delete=remove testId=id
           text id

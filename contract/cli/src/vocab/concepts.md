@@ -167,7 +167,7 @@ component App
   action pick(v: string)
     course = v
   view
-    list appearance="auto" listStyle="inset-grouped" height="100%"
+    list listStyle="inset-grouped" height="100%"
       section
         row
           text "Course"
@@ -221,7 +221,7 @@ component App
           column navigationKey=`${e.id}` navigationScroll="list" position="absolute" inset=0 display="flex" flex-direction="column"
             header padding="8px 16px"
               text "Recipes" role="heading" aria-level=1
-            list id="list" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+            list id="list" listStyle="inset-grouped" flex=1 min-height=0
               section
                 for n in ["Pancakes", "Ramen", "Tacos"] key=n
                   button press=open(n) testId=`recipe-${n}`
@@ -508,7 +508,7 @@ component App
   action remove(item: string)
     items = items.filter(i => i != item)
   view
-    list appearance="auto" listStyle="inset-grouped" flex=1
+    list listStyle="inset-grouped" flex=1
       section
         for i in items key=i
           row delete=remove(i) testId=`item-${i}`
@@ -516,8 +516,8 @@ component App
 ```
 
 - Put `delete=` on a row in a list that runs down the page, including a grouped list's
-  `section` (warning `lower-delete-row` elsewhere). Use `appearance="auto"` for sections
-  and `listStyle` to choose their style, as in the example.
+  `section` (warning `lower-delete-row` elsewhere). Use `listStyle` to choose their style
+  (`"inset-grouped"`, `"grouped"`, or `"plain"`), as in the example.
 - `swipeleft=action` and `swiperight=action` are not swipe actions: the node follows the
   finger and the one action runs when it lifts past 64 points, with no button revealed
   (a message's swipe to reply; `contract vocab swipeleft`). A row that shows Delete is
@@ -537,7 +537,7 @@ component App
   action pin(item: string)
     pinned = item
   view
-    list appearance="auto" flex=1
+    list listStyle="inset-grouped" flex=1
       section
         for i in items key=i
           scroll swipeContent="row" swipeTrailing="pin" display="flex" padding-right=0
@@ -1026,7 +1026,7 @@ component App
             text "Notes" role="heading" aria-level=1 flex=1
             input type="search" value=query input=search placeholder="Search" aria-label="Search Notes"
               testId="search" width="100%"
-          list id="notes" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+          list id="notes" listStyle="inset-grouped" flex=1 min-height=0
             section
               for n in shown key=n
                 row
@@ -1073,7 +1073,7 @@ component App
             text "Books" role="heading" aria-level=1 flex=1
             input type="search" value=query input=search submit=ask placeholder="Search"
               aria-label="Search Books" testId="search" width="100%"
-          list id="books" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+          list id="books" listStyle="inset-grouped" flex=1 min-height=0
             section
               for b in found key=b.id
                 row

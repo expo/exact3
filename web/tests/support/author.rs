@@ -353,12 +353,12 @@ fn seeded_author_example_refuses_an_unknown_tag() {
     let markdown = guide();
     let manifest = blocks(&markdown, "json")[0];
     let source = blocks(&markdown, "contract")[0];
-    let seeded = source.replacen("text \"Welcome\"", "ul", 1);
+    let seeded = source.replacen("text \"Welcome\"", "marquee", 1);
     assert_ne!(seeded, source);
     for development in [false, true] {
         let refusal = checked_site(manifest, &seeded, development).unwrap_err();
         assert!(refusal
             .iter()
-            .any(|d| d.id == "web.input-invalid" && d.message.contains("unknown tag `ul`")));
+            .any(|d| d.id == "web.input-invalid" && d.message.contains("unknown tag `marquee`")));
     }
 }

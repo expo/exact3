@@ -604,7 +604,7 @@ fn transform_diagnostics_assume_no_defaults_below_a_grouped_list() {
         FULL.replace(" box-sizing=\"border-box\"", ""),
     ] {
         let src = eligibility_source(CLIP, &target);
-        let src = under(&under(&src, "section"), "list appearance=\"auto\"");
+        let src = under(&under(&src, "section"), "list listStyle=\"inset-grouped\"");
         let warnings = eligibility(&src, false);
         assert!(warnings.is_empty(), "{warnings:?}\n{src}");
     }
