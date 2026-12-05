@@ -10,9 +10,9 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `1210/no-dual-shipping-stack` | Before public beta opens, exactly one UI engine (`engine/core` + `layout/`/`text/`), one concrete session host (`session/host`), one native JS carrier (`ibex3`), one web control writer, one primary authoring surface, one routing lowering, one toolchain trust format (`trust/`), and one shipping game-to-UI host seam ship in-tree with legacy dual paths deleted (D1, D2). | — | unmeasured |
-| `1210/no-author-dead-end` | No public beta app author is required to write against a provisional primary syntax, manual navigation boilerplate, root-hoisted screen resources, stateless-only TypeScript data modules, schema-only native package stubs, or legacy single-key update heads that Exact 3 replaces (D1, D3). | — | unmeasured |
-| `1210/additive-deferrals-preserved` | Skipping transitional middle grounds does not pull additive post-beta scope off `rules/DEFERRED.md` (desktop app hosts, Direct3D 12, secondary collection indexes, durable reload/restore carriers before M2, stateful JS-heap explorer checkpointing) without a recorded trade or waiver per LLP 1207 D8 (D1, D4). | — | unmeasured |
+| `1210/no-dual-shipping-stack` | Before public beta opens, exactly one UI engine (`engine/core` + `layout/`/`text/`), one concrete session host (`session/host`), one native JS carrier (`ibex3`), one web control writer, one primary authoring surface, one routing lowering, one toolchain trust format (`trust/`), and one shipping game-to-UI host seam ship in-tree with legacy dual paths deleted (D1, D2). | `cargo test -p exact-loop --lib units::table_checks::real_table_policy_uses_one_discovery` | holds |
+| `1210/no-author-dead-end` | No public beta app author is required to write against a provisional primary syntax, manual navigation boilerplate, root-hoisted screen resources, stateless-only TypeScript data modules, schema-only native package stubs, or legacy single-key update heads that Exact 3 replaces (D1, D3). | `cargo test -p exact-module-registry` | holds |
+| `1210/additive-deferrals-preserved` | Skipping transitional middle grounds does not pull additive post-beta scope off `rules/DEFERRED.md` (desktop app hosts, Direct3D 12, secondary collection indexes, durable reload/restore carriers before M2, stateful JS-heap explorer checkpointing) without a recorded trade or waiver per LLP 1207 D8 (D1, D4). | `cargo test -p exact-governs --test pieces` | holds |
 
 ## Summary
 
