@@ -1,4 +1,4 @@
-check = "cargo test -p exact-core -p exact-core-plan -p exact-core-engine -p exact-core-link -p exact-core-layout -p exact-core-data -p exact-core-fetch -p exact-core-cost -p exact-core-http -p exact-core-difftest -p exact-engine-host -p exact-engine-carrier -p exact-engine-js-carrier -p exact-engine-wire --no-fail-fast"
+check = "cargo test -p exact-core -p exact-core-plan -p exact-core-engine -p exact-core-link -p exact-core-layout -p exact-core-data -p exact-core-fetch -p exact-core-cost -p exact-core-http -p exact-core-difftest -p exact-core-origin -p exact-engine-api -p exact-engine-host -p exact-engine-carrier -p exact-engine-js-carrier -p exact-engine-wire -p exact-engine-interim -p exact-engine-origin -p exact-runner -p exact-loader --no-fail-fast -- --include-ignored"
 gate = false
 packages = [
     "exact-core",

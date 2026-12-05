@@ -1,4 +1,4 @@
-check = "cargo test -p exact-store-api -p exact-store-files -p exact-store-file-host -p exact-store-faults -p exact-store-reader -p exact-store-sqlite -p exact-store-web -p exact-store-conformance -p exact-collection -p exact-collection-host -p exact-sync-door -p exact-sync-device -p exact-data -p exact-data-host -p exact-secrets -p exact-fs -p exact-process --no-fail-fast"
+check = "cargo test -p exact-store-api -p exact-store-files -p exact-store-file-host -p exact-store-faults -p exact-store-reader -p exact-store-sqlite -p exact-store-web -p exact-store-web-host -p exact-store-conformance -p exact-collection -p exact-collection-host -p exact-sync-door -p exact-sync-device -p exact-sync-writer -p exact-sync-conformance -p exact-sync-search -p exact-sync-client -p exact-data -p exact-data-host -p exact-secrets -p exact-fs -p exact-process --no-fail-fast -- --include-ignored"
 gate = false
 packages = [
     "exact-collection",

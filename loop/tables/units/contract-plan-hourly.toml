@@ -1,4 +1,4 @@
-check = "cargo test -p contract -p contract-syntax -p contract-types -p contract-analyze -p contract-lower -p exact-plan -p exact-logic-abi --no-fail-fast"
+check = "cargo test -p contract -p contract-syntax -p contract-types -p contract-analyze -p contract-lower -p exact-plan -p exact-logic-abi --no-fail-fast -- --include-ignored"
 gate = false
 packages = [
     "contract",

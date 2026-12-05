@@ -50,6 +50,8 @@ struct Table {
     defect: Vec<Defect>,
 }
 
+pub const LANES: [&str; 3] = ["linux-hourly", "macos-hourly", "macos-device"];
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Defect {
@@ -60,6 +62,8 @@ struct Defect {
     seed: String,
     expect: String,
     awaited: Option<String>,
+    not_applicable: Option<String>,
+    lane: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +81,8 @@ struct Unit {
     tool_build: Option<String>,
     platform: Option<exact_loop::units::Platform>,
     package: Option<String>,
+    #[serde(default)]
+    packages: Vec<String>,
     #[serde(default)]
     requires: Vec<String>,
     #[serde(default)]
@@ -426,25 +432,55 @@ fn check_defects(
         let single_line = |field: &str| !empty(field) && !field.contains(['\n', '\r']);
         let no_seed = empty(&defect.unit) && empty(&defect.seed);
         let named_seed = single_line(&defect.unit) && single_line(&defect.seed);
-        let Some(reason) = &defect.awaited else {
-            findings.push(format!(
-                "{at}: an active row needs the runner's recorded witness; the runner does not exist yet"
-            ));
-            continue;
-        };
-        if empty(reason) || !empty(&defect.expect) || !(no_seed || named_seed) {
-            findings.push(format!(
-                "{at}: awaited rows need a reason, no witness, and both candidate unit and seed if either is named"
-            ));
+        if let Some(na_reason) = &defect.not_applicable {
+            if !single_line(na_reason)
+                || defect.awaited.is_some()
+                || !empty(&defect.expect)
+                || !no_seed
+            {
+                findings.push(format!(
+                    "{at}: not_applicable rows need a single-line reason, no awaited, no witness, and empty unit/seed"
+                ));
+            }
             continue;
         }
-        if no_seed {
-            continue;
+        if let Some(lane) = &defect.lane {
+            if !LANES.contains(&lane.as_str()) {
+                findings.push(format!(
+                    "{at}: unknown lane {:?}; use one of {}",
+                    lane,
+                    LANES.join(", ")
+                ));
+            }
+        }
+        if let Some(reason) = &defect.awaited {
+            if empty(reason) || !empty(&defect.expect) || !(no_seed || named_seed) {
+                findings.push(format!(
+                    "{at}: awaited rows need a reason, no witness, and both candidate unit and seed if either is named"
+                ));
+                continue;
+            }
+            if no_seed {
+                continue;
+            }
+        } else {
+            // Active fail-closed defect witness (LLP 1210.008 D2).
+            if !named_seed || !single_line(&defect.expect) || defect.lane.is_none() {
+                findings.push(format!(
+                    "{at}: active rows need a declared unit, seed, single-line expect witness, and lane"
+                ));
+                continue;
+            }
         }
         if let Some(unit) = units.get(defect.unit.as_str()) {
-            let package_path = unit.package.as_deref().and_then(|name| packages.get(name));
+            let pkg_prefixes: Vec<&str> = unit
+                .package
+                .iter()
+                .chain(unit.packages.iter())
+                .filter_map(|name| packages.get(name.as_str()).copied())
+                .collect();
             if !sources.iter().any(|(path, text)| {
-                (package_path.is_some_and(|prefix| path.starts_with(*prefix))
+                (pkg_prefixes.iter().any(|prefix| path.starts_with(*prefix))
                     || unit.paths.iter().any(|prefix| under(path, prefix)))
                     && text.contains(&defect.seed)
             }) {

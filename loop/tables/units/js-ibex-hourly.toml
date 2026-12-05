@@ -1,4 +1,4 @@
-check = "cargo test -p exact-js-api -p exact-js-admit -p exact-js-ibex -p exact-js-ibex-compile -p exact-js-ts-build -p exact-js-intl -p exact-js-value --no-fail-fast"
+check = "cargo test -p exact-js-api -p exact-js-admit -p exact-js-ibex -p exact-js-ibex-compile -p exact-js-ts-build -p exact-js-intl -p exact-js-value --no-fail-fast -- --include-ignored"
 gate = false
 packages = [
     "exact-js-ibex",

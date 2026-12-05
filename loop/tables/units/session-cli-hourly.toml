@@ -1,4 +1,4 @@
-check = "cargo test -p exact-session -p exact-session-api -p exact-session-host -p exact-session-ios -p exact-session-web -p exact-session-verify -p exact-cli -p exact-studio -p exact-studio-server -p exact-explore-engine --no-fail-fast"
+check = "cargo test -p exact-session -p exact-session-api -p exact-session-host -p exact-session-host-conformance -p exact-session-ios -p exact-session-web -p exact-session-verify -p exact-cli -p exact-studio -p exact-studio-server -p exact-explore-engine --no-fail-fast -- --include-ignored"
 gate = false
 packages = [
     "exact-cli",

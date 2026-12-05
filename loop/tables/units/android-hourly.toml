@@ -1,4 +1,4 @@
-check = "cargo test -p exact-android-session -p exact-android-tool -p exact-android-shell --no-fail-fast"
+check = "cargo test -p exact-android-session -p exact-android-tool -p exact-android-shell --no-fail-fast -- --include-ignored"
 gate = false
 packages = [
     "exact-android-session",

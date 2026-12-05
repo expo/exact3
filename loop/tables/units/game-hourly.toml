@@ -1,4 +1,4 @@
-check = "cargo test --manifest-path game/Cargo.toml --workspace --no-fail-fast"
+check = "cargo test --manifest-path game/Cargo.toml --workspace --no-fail-fast -- --include-ignored"
 gate = false
 builds = "Game workspace full hourly suite (independent lane; LLP 1210.008 D1)."
 exclusive = ["build-directory"]

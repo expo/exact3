@@ -1,4 +1,4 @@
-check = "cargo test -p exact-layout-unit -p exact-layout-api -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-columns -p exact-layout-shapes -p exact-layout-corpus -p exact-layout-parity -p exact-layout-wpt -p exact-text -p exact-text-tables -p exact-text-typeset --no-fail-fast"
+check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-columns -p exact-layout-shapes -p exact-layout-corpus -p exact-layout-parity -p exact-layout-wpt -p exact-text -p exact-text-coretext -p exact-text-tables -p exact-text-typeset --no-fail-fast -- --include-ignored"
 gate = false
 packages = [
     "exact-layout",

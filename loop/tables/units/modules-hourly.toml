@@ -1,4 +1,4 @@
-check = "cargo test -p exact-module-schema -p exact-module-door -p exact-module-doubles -p exact-module-registry --no-fail-fast"
+check = "cargo test -p exact-module-schema -p exact-module-door -p exact-module-doubles -p exact-module-registry -p exact-module-receipts --no-fail-fast -- --include-ignored"
 gate = false
 packages = [
     "exact-documents-parity",

@@ -261,6 +261,16 @@ paths = [
     "trust/tests",
     "vector/tests",
     "web/src/lib.rs",
+    "apple/world/tests",
+    "delivery/client/tests",
+    "engine/core-origin/tests",
+    "game/android/tests",
+    "game/id-pass/tests",
+    "game/music/tests",
+    "game/native-ui/tests",
+    "game/nav/tests",
+    "game/net/tests",
+    "game/playtest/tests",
     "web/tests",
 ]
 

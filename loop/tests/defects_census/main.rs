@@ -1,5 +1,3 @@
-#![cfg(target_os = "linux")]
-
 mod census;
 mod git;
 mod rust;
@@ -369,15 +367,38 @@ fn defects_census_withholds_web_credit_under_nonexecution_options() {
 }
 
 #[test]
-fn defects_census_requires_an_awaited_reason_even_with_a_named_witness() {
+fn defects_census_validates_active_witnesses_and_not_applicable_hygiene() {
     let fixture = Fixture::new();
+    // Active row without lane is refused.
     fixture.write(
         DEFECTS,
         &table()
-            .replacen("expect = ''", "expect = 'never printed'", 1)
+            .replacen("expect = ''", "expect = 'refused by witness'", 1)
             .replace("awaited = 'Run the unit where its browser can start.'\n", ""),
     );
-    fixture.refuses(&["defects/defects.toml: defect-0: an active row needs the runner's recorded witness; the runner does not exist yet"]);
+    fixture.refuses(&[
+        "defects/defects.toml: defect-0: active rows need a declared unit, seed, single-line expect witness, and lane",
+    ]);
+    // Active row with unit, seed, expect, and valid lane passes.
+    fixture.write(
+        DEFECTS,
+        &table()
+            .replacen("expect = ''", "expect = 'refused by witness'\nlane = 'linux-hourly'", 1)
+            .replace("awaited = 'Run the unit where its browser can start.'\n", ""),
+    );
+    fixture.refuses(&[]);
+    // not_applicable row with nonempty unit/seed is refused.
+    fixture.write(
+        DEFECTS,
+        &table().replacen(
+            "awaited = 'Run the unit where its browser can start.'\n",
+            "not_applicable = 'Platform does not run this surface.'\n",
+            1,
+        ),
+    );
+    fixture.refuses(&[
+        "defects/defects.toml: defect-0: not_applicable rows need a single-line reason, no awaited, no witness, and empty unit/seed",
+    ]);
 }
 
 #[test]

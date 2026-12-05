@@ -1,4 +1,4 @@
-check = "cargo test -p exact-toolchain -p exact-toolchain-api -p exact-trust -p exact-loop -p exact-governs -p exact-piece-table --no-fail-fast"
+check = "cargo test -p exact-toolchain -p exact-toolchain-api -p exact-trust -p exact-delivery-client -p exact-loop -p exact-governs -p exact-piece-table --no-fail-fast -- --include-ignored"
 gate = false
 packages = [
     "exact-loop",

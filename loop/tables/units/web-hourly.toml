@@ -1,4 +1,4 @@
-check = "cargo test -p exact-static-web -p exact-web-routes-check -p exact-location -p exact-route -p exact-web -p exact-web-capabilities -p exact-web-js -p exact-svg-file -p exact-svg-filter --no-fail-fast"
+check = "cargo test -p exact-static-web -p exact-web-routes-check -p exact-location -p exact-route -p exact-web -p exact-web-capabilities -p exact-web-js -p exact-svg-file -p exact-svg-filter --no-fail-fast -- --include-ignored; bun test web/tests"
 gate = false
 packages = [
     "exact-location",

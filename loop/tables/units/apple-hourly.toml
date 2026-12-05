@@ -1,4 +1,4 @@
-check = "cargo test -p exact-apple-session -p exact-apple-tool -p exact-apple-shown -p exact-apple-inputs -p exact-apple-images -p exact-apple-origin -p exact-apple-transport -p exact-apple-vectors --no-fail-fast"
+check = "cargo test -p exact-apple-session -p exact-apple-tool -p exact-apple-shown -p exact-apple-inputs -p exact-apple-images -p exact-apple-images-shown -p exact-apple-origin -p exact-apple-transport -p exact-apple-vectors --no-fail-fast -- --include-ignored"
 gate = false
 packages = [
     "exact-apple-development",

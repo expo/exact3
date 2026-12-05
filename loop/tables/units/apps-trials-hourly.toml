@@ -1,4 +1,4 @@
-check = "cargo test -p exact-markdown -p exact-markdown-editor -p forma-workload --no-fail-fast"
+check = "cargo test -p exact-markdown -p exact-markdown-editor -p exact-fixture-workload --no-fail-fast -- --include-ignored"
 gate = false
 packages = [
     "exact-fixture-workload",
