@@ -8,7 +8,7 @@ component RefusedPlacement
     count = count + 1
     nav = push(nav, "/detail")
   view
-    main navigationKey=`${top(nav).id}`
+    main
       scroll height=160 overflow="auto" testId="pane"
         text "Pane extent" height=1200 min-height=1200
       text top(nav).url testId="route"

@@ -1,4 +1,4 @@
-routes nav
+routes nav back="guard"
   tab home "/"
     next "/next"
 
@@ -56,10 +56,10 @@ component App
     showModal("confirm")
     showModal("absent")
   view
-    main id="ordinary" navigationKey=`${top(nav).id}` navigationBack="guard"
+    main id="ordinary"
       for tab in nav.tabs key=tab.name
         for entry in tab.stack key=entry.id
-          column navigationKey=`${entry.id}`
+          column
             if entry.name == "next" && dirty
               button id=alternate ? "other" : "guard" press=guard
                 text "Guard"

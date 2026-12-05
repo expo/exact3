@@ -12,14 +12,14 @@ component App
   action open(id: string)
     nav = push(nav, path("detail", id))
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=open("a") testId="open-a"
         text "Open A"
       button press=open("b") testId="open-b"
         text "Open B"
       for t in nav.tabs key=t.name
         for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
+          column
             if e.name == "notfound"
               text "Missing"
             if e.name == "detail"

@@ -516,19 +516,19 @@ fn a_kept_module_answer_is_refused_before_the_first_frame() {
 
 #[test]
 fn an_oversized_carried_tab_panel_uses_its_own_initializer() {
-    const SOURCE: &str = r#"routes nav
+    const SOURCE: &str = r#"routes nav back="back"
   tab first "/"
   tab second "/second"
 component App
   action selectTab(name: string)
     nav = select(nav, name)
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back"
+    main
       for t in nav.tabs key=t.name
         column role="tabpanel" id=`panel-${t.name}`
           Counter()
           for e in t.stack key=e.id
-            column navigationKey=`${e.id}`
+            column
               text e.name
       row role="tablist"
         button press=selectTab("first") role="tab" aria-controls="panel-first" aria-selected=(nav.tab == "first")

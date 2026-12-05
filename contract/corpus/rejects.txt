@@ -883,42 +883,16 @@ component App
 
 ---
 == lower-navigate-root
+routes nav
+  home "/"
 component A
   state location = ""
   action follow(url: string)
     location = url
   view
-    main navigationKey="home" navigationBack="back"
-      column navigate=follow navigationKey="home"
+    main
+      column navigate=follow
         text "Home"
----
-== lower-route-place
-# A route behind a wrapper is found by no host.
-routes nav
-  home "/"
-component A
-  action back
-    nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}` navigationBack="back"
-      column align-items="center"
-        for e in stack(nav) key=e.id
-          column navigationKey=`${e.id}`
-            text e.url
----
-== lower-route-scroll
-# A route's navigationScroll names an id nothing in the route carries.
-routes nav
-  home "/"
-component A
-  action back
-    nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}` navigationBack="back"
-      for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationScroll="list" position="absolute" inset=0
-          scroll id="feed" height=400
-            text e.url
 ---
 == syntax-continuation-indent
 # LLP 1035.005 D1: an element's attributes continue only on lines deeper

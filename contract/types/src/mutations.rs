@@ -4,8 +4,10 @@
 use super::{Sink, TypeError};
 use contract_syntax::{Component, MutationDecl, MutationMode};
 
-/// Check mutation `m` of `c`.
-pub(crate) fn check(c: &Component, m: &MutationDecl, sink: &mut Sink) {
+/// Check mutation `m` of `c`. When `expanded` is false (a standalone route-screen
+/// child component), `refreshes` may name a resource declared on the root or another
+/// screen and is validated once lifted into the expanded root.
+pub(crate) fn check(c: &Component, m: &MutationDecl, expanded: bool, sink: &mut Sink) {
     // @ref LLP 1161.000 D2 — a parallel mutation's replies land in any
     // order, so a `then` some of them armed would lose the others.
     if let (MutationMode::Parallel, Some((_, span))) = (m.mode, &m.then) {
@@ -20,7 +22,7 @@ pub(crate) fn check(c: &Component, m: &MutationDecl, sink: &mut Sink) {
     }
     // @ref LLP 1054.000.000 D1 — what a send to this mutation refreshes.
     for (i, (name, span)) in m.refreshes.iter().enumerate() {
-        if !c.resources.iter().any(|r| &r.name == name) {
+        if expanded && !c.resources.iter().any(|r| &r.name == name) {
             sink.push(TypeError {
                 id: "type-refreshes-not-resource",
                 message: format!(

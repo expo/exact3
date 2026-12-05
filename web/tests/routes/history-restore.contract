@@ -12,7 +12,7 @@ component History
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       link href="/detail" testId="detail"
         text "Detail"
       link href="/other" testId="other"

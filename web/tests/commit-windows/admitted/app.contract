@@ -14,7 +14,7 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       text `${count}` testId="count"
       text draft testId="model"
       text top(nav).url testId="address"

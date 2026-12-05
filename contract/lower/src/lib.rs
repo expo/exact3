@@ -342,8 +342,12 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) button_context: Option<&'static str>,
     /// Whether the element being lowered is a popover's direct child.
     pub(crate) popover_child: bool,
-    /// Where the element being lowered sits relative to a navigation root.
-    nav_place: routes::NavPlace,
+    /// Declarative `routes` metadata for synthesizing navigation IR bindings.
+    declared_routes: Option<routes::RouteMeta>,
+    /// Stack entry variable name inside a route stack `for`, cleared inside each route element.
+    route_entry_var: Option<String>,
+    /// Matched route name inside `if e.name == "<name>"` under a route stack `for`.
+    route_arm_name: Option<String>,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) components: components::Compiled<'a>,
 }
@@ -453,7 +457,9 @@ fn lower_with_sites(
         parent_horizontal_flex: Some(false),
         button_context: None,
         popover_child: false,
-        nav_place: Default::default(),
+        declared_routes: None,
+        route_entry_var: None,
+        route_arm_name: None,
         host_transforms: Default::default(),
         arm_scopes: BTreeMap::new(),
         font_stacks: BTreeMap::new(),
@@ -534,6 +540,7 @@ fn lower_body<'a>(
     } = checked;
     let root = &ex.root;
     let root_types = &types.components[0];
+    l.declared_routes = routes::RouteMeta::from_file(file, &root.view)?;
     l.declare_fonts(file, asset_root)?;
     l.declare_sounds(file, asset_root)?;
     // Bound before any style is parsed, the profiles first: an entry may be
@@ -991,7 +998,8 @@ impl<'a> Lowerer<'a> {
                 let popover_child = std::mem::replace(&mut self.popover_child, step.popover_child);
                 let bounded = std::mem::replace(&mut self.parent_bounded_column, step.bounded);
                 let stacks = std::mem::replace(&mut self.parent_stacks, step.stacks);
-                let nav_place = std::mem::replace(&mut self.nav_place, step.nav_place);
+                let route_entry_var = self.route_entry_var.take();
+                let route_arm_name = self.route_arm_name.take();
                 let parent_axis =
                     std::mem::replace(&mut self.parent_horizontal_flex, step.horizontal_flex);
                 // A grouped list's rows are its sections' group's (a
@@ -1016,7 +1024,8 @@ impl<'a> Lowerer<'a> {
                 self.site_parent = site_parent;
                 self.in_dl_group = in_dl_group;
                 self.parent_horizontal_flex = parent_axis;
-                self.nav_place = nav_place;
+                self.route_arm_name = route_arm_name;
+                self.route_entry_var = route_entry_var;
                 self.row_depth = row_depth;
                 self.parent_bounded_column = bounded;
                 self.parent_stacks = stacks;
@@ -1064,7 +1073,10 @@ impl<'a> Lowerer<'a> {
                 inner.push_none();
                 self.arm_scopes.insert((*tag, 0), (arms[0], inner.clone()));
                 self.arm_scopes.insert((*tag, 1), (arms[1], inner.clone()));
-                self.nodes(then, None, Some(arms[0]), &inner, locals, parent_tag)?;
+                let then_res = self.in_route_arm(cond, |this| {
+                    this.nodes(then, None, Some(arms[0]), &inner, locals, parent_tag)
+                });
+                then_res?;
                 self.nodes(otherwise, None, Some(arms[1]), &inner, locals, parent_tag)
             }
             Node::Each {
@@ -1090,7 +1102,9 @@ impl<'a> Lowerer<'a> {
                     sites.region(*tag, *span, self.components.active_instance);
                 }
                 self.arm_scopes.insert((*tag, 0), (arms[0], inner.clone()));
-                self.nodes(body, None, Some(arms[0]), &inner, locals, parent_tag)
+                self.in_route_stack(list, var, |this| {
+                    this.nodes(body, None, Some(arms[0]), &inner, locals, parent_tag)
+                })
             }
             Node::Match {
                 tag,

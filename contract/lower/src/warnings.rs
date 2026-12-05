@@ -74,14 +74,29 @@ pub(crate) fn with_text_styles(
     let root = &checked.expanded.root;
     let controlled = roles::controlled(checked);
     routeless_header::check(checked, &mut out);
-    // Track the navigation root (the outermost `navigationKey`) and its `navigationBack`.
+    let route_slot = checked.file.routes.as_ref().map(|r| r.slot.as_str());
+    let declared_back = crate::routes::declared_back(checked.file.routes.as_ref());
+    let modal_routes: BTreeSet<&str> = checked
+        .file
+        .routes
+        .iter()
+        .flat_map(|r| &r.rows)
+        .filter(|r| r.presentation.as_deref() == Some("modal"))
+        .map(|r| r.name.as_str())
+        .collect();
     crate::menu_rows::notes(&root.view, &mut out);
     crate::symbols::tints(&root.view, checked.file, lowered, &mut out);
-    let mut stack: Vec<(&Node, bool, Option<&str>)> =
-        root.view.iter().rev().map(|n| (n, false, None)).collect();
+    // Stack item: (node, is_root_candidate, in_stack, arm_route_name)
+    let mut stack: Vec<(&Node, bool, bool, Option<String>)> = root
+        .view
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, n)| (n, i == 0 && route_slot.is_some(), false, None))
+        .collect();
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
-    while let Some((node, in_root, back)) = stack.pop() {
-        let (children, in_root, back): (Vec<&Node>, bool, Option<&str>) = match node {
+    while let Some((node, is_nav_root, in_stack, arm_route)) = stack.pop() {
+        let (children, next_stack, next_arm): (Vec<&Node>, bool, Option<String>) = match node {
             Node::Element {
                 tag,
                 positional,
@@ -103,18 +118,13 @@ pub(crate) fn with_text_styles(
                 if fresh {
                     line_height::multiplier(attrs, &mut out);
                 }
-                let keyed = has(attrs, "navigationKey");
                 // @ref LLP 1116.010 D5 — a name or a key that meets nothing.
                 miswiring::swipe(attrs, children, fresh, &mut out);
                 if tag == "image" {
                     miswiring::image_source(positional.first(), fresh, &mut out);
                 }
-                if keyed && !in_root {
-                    let declared = checked.file.routes.as_ref().map(|r| r.span);
-                    miswiring::navigation_keys(attrs, children, declared, fresh, &mut out);
-                }
-                miswiring::navigation_split(tag, attrs, keyed, keyed && !in_root, fresh, &mut out);
-                let route = in_root && keyed && !has(attrs, "navigationBack");
+                let route = in_stack;
+                miswiring::navigation_split(tag, attrs, route, is_nav_root, fresh, &mut out);
                 // A route that says it has no bar (LLP 1115.000 D5.2) draws its header as written.
                 let no_bar = literal(attrs, "navigationBar") == Some("none");
                 if route && !no_bar {
@@ -122,29 +132,57 @@ pub(crate) fn with_text_styles(
                     nested_header::nested_header(children, &mut out);
                     fixed_beside::fixed_beside((tag, attrs), children, &mut out);
                 }
-                if let (true, Some(name)) = (route, back) {
+                let is_modal = arm_route
+                    .as_deref()
+                    .is_some_and(|r| modal_routes.contains(r));
+                if let (true, Some(name)) = (route && !is_modal, declared_back) {
                     drawn_back(attrs, children, name, &mut out);
                 }
                 if literal(attrs, "role") == Some("tablist") {
                     tabs::single_tab(node, &mut out);
                     tabs::search_tab(node, &mut out);
                 }
-                let back = if keyed && !in_root {
-                    literal(attrs, "navigationBack").filter(|name| !name.is_empty())
-                } else {
-                    back
-                };
-                (children.iter().collect(), in_root || keyed, back)
+                (children.iter().collect(), false, None)
             }
             Node::When {
-                then, otherwise, ..
-            } => (then.iter().chain(otherwise).collect(), in_root, back),
-            Node::Each { body, .. } => (body.iter().collect(), in_root, back),
-            Node::Match { some, none, .. } => (some.1.iter().chain(none).collect(), in_root, back),
-            Node::Use { children, .. } => (children.iter().collect(), in_root, back),
-            Node::Children { .. } => (Vec::new(), in_root, back),
+                cond,
+                then,
+                otherwise,
+                ..
+            } => {
+                let matched = in_stack
+                    .then(|| crate::routes::route_arm_match(cond))
+                    .flatten();
+                for n in otherwise.iter().rev() {
+                    stack.push((n, false, in_stack, arm_route.clone()));
+                }
+                for n in then.iter().rev() {
+                    stack.push((
+                        n,
+                        false,
+                        in_stack,
+                        matched.clone().or_else(|| arm_route.clone()),
+                    ));
+                }
+                continue;
+            }
+            Node::Each { list, body, .. } => {
+                let stack_here = in_stack
+                    || route_slot.is_some_and(|slot| crate::routes::is_stack_list(list, slot));
+                (body.iter().collect(), stack_here, None)
+            }
+            Node::Match { some, none, .. } => {
+                (some.1.iter().chain(none).collect(), in_stack, arm_route)
+            }
+            Node::Use { children, .. } => (children.iter().collect(), in_stack, arm_route),
+            Node::Children { .. } => (Vec::new(), in_stack, arm_route),
         };
-        stack.extend(children.into_iter().rev().map(|n| (n, in_root, back)));
+        stack.extend(
+            children
+                .into_iter()
+                .rev()
+                .map(|n| (n, false, next_stack, next_arm.clone())),
+        );
     }
     (checked.file.styles.iter()).for_each(|s| line_height::multiplier(&s.attrs, &mut out));
     out.extend(screens::screen_by_state(checked));
@@ -175,7 +213,15 @@ pub(crate) fn with_text_styles(
     // @ref LLP 1027.005 D6 — an identifying argument of the launch's own.
     launch::launch_identity(root, &checked.file.fns, &mut out);
     width::width_padding(&root.view, &checked.file.styles, &mut out);
-    scroll_bound::scroll_grows(&root.view, &checked.file.styles, &mut out);
+    let route_meta = crate::routes::RouteMeta::from_file(checked.file, &root.view)
+        .ok()
+        .flatten();
+    scroll_bound::scroll_grows(
+        &root.view,
+        &checked.file.styles,
+        route_meta.as_ref(),
+        &mut out,
+    );
     container::flex_on_block(&root.view, &checked.file.styles, &mut out);
     width::text_px_width(&root.view, &checked.file.styles, lowered, &mut out);
     svg::use_foreign_object(&root.view, &mut out);
@@ -294,7 +340,7 @@ fn first_headers<'a>(children: &'a [Node], out: &mut Vec<&'a Node>) {
 }
 
 /// `lower-back-twice`: a route draws its own Back control (the element
-/// whose `id` the root's `navigationBack` names) where iOS shows the system
+/// whose `id` `routes ... back=` names) where iOS shows the system
 /// Back too (LLP 1115.000 D5.2). Every pushed route has the navigation bar
 /// unless it says `navigationBar="none"`, and the bar's Back presses the
 /// authored control (LLP 1115 D5), so a control drawn in the page is a
@@ -304,14 +350,9 @@ fn first_headers<'a>(children: &'a [Node], out: &mut Vec<&'a Node>) {
 /// the header is the bar it is the bar's Back button, and a header that is
 /// no bar is `lower-header-no-bar`'s to name. A sheet (`modal`,
 /// `fullscreen`) is the first route of its own stack, with no system Back.
-/// A computed `navigationBar`, `navigationPresentation`, `id` or `display`
-/// is given the benefit of the doubt.
+/// A computed `navigationBar`, `id` or `display` is given the benefit of the doubt.
 fn drawn_back(route: &[Attr], children: &[Node], name: &str, out: &mut Vec<LowerError>) {
     if has(route, "navigationBar") && literal(route, "navigationBar") != Some("auto") {
-        return;
-    }
-    if has(route, "navigationPresentation") && literal(route, "navigationPresentation") != Some("")
-    {
         return;
     }
     let mut headers = Vec::new();
@@ -340,7 +381,7 @@ fn drawn_back(route: &[Attr], children: &[Node], name: &str, out: &mut Vec<Lower
                 if literal(attrs, "id") == Some(name) {
                     out.push(LowerError {
                         id: "lower-back-twice",
-                        message: format!("this is the route's Back control (`id=\"{name}\"`, which the root's `navigationBack` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role=\"heading\"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar=\"none\"` on the route (docs/recipes/navigation-stack.md)"),
+                        message: format!("this is the route's Back control (`id=\"{name}\"`, which `routes ... back=` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role=\"heading\"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar=\"none\"` on the route (docs/recipes/navigation-stack.md)"),
                         span: node.span(),
                     });
                     continue;

@@ -436,6 +436,13 @@ pub fn is_route_screen_component(file: &File, name: &str) -> bool {
     let Some(routes) = &file.routes else {
         return false;
     };
+    if routes
+        .rows
+        .iter()
+        .any(|r| r.component.as_deref() == Some(name))
+    {
+        return true;
+    }
     let Some(root) = file.components.first() else {
         return false;
     };

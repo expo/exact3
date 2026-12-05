@@ -18,7 +18,7 @@ component FallbackBack
   action replaceRoot
     nav = replace(nav, "/?q=next")
   view
-    main navigationKey=`${top(nav).id}` position="relative" min-height=400
+    main position="relative" min-height=400
       button press=previous testId="back"
         text "Back"
       link href="/" testId="list-link"
@@ -39,7 +39,7 @@ component FallbackBack
       text "Window extent" height=2400 min-height=2400
       for visit in stack(nav) key=visit.id
         if visit.name == "home"
-          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="list"
+          column navigationSplit=280 position="absolute" inset=0 testId="list"
             button press=first testId="first"
               text "Open first"
             button press=next testId="list-next"
@@ -50,12 +50,12 @@ component FallbackBack
                 scroll height=20 overflow="auto" testId=`list-row-${row}`
                   text `${row}`
         if visit.name == "first"
-          column navigationKey=`${visit.id}` position="absolute" inset=0
+          column position="absolute" inset=0
             text "First"
             scroll height=160 overflow="auto" testId="detail-scroll"
               text "Detail extent" height=900 min-height=900
         if visit.name == "second"
-          column navigationKey=`${visit.id}` position="absolute" inset=0
+          column position="absolute" inset=0
             text "Second"
             scroll height=160 overflow="auto" testId="detail-scroll"
               text "Detail extent" height=900 min-height=900

@@ -630,7 +630,7 @@ fn a_modal_presentation_makes_the_document_behind_it_inert_to_point_reads() {
     all = elementsFromPoint(150, 300).join(",")
   view
     column id="root" height=800
-      column id="route" navigationKey="1" position="absolute" top=0 left=0 width=200 height=500
+      column id="route" position="absolute" top=0 left=0 width=200 height=500
         button id="sheet-button" width=100 height=40
           text "button"
       button id="toast" position="absolute" left=16 top=60 width=370 height=400
@@ -689,7 +689,7 @@ fn the_modal_boundary_holds_for_an_inert_sheet_and_for_selectors() {
   view
     column id="root" height=800
       column id="panel" height=800 {panel}
-        column id="route" navigationKey="1" position="absolute" top=0 left=0 width=200 height=500
+        column id="route" position="absolute" top=0 left=0 width=200 height=500
           button id="sheet-button" width=100 height=40 data-paint="accent"
             text "button"
       button id="toast" position="absolute" left=16 top=60 width=370 height=60 data-paint="accent"
@@ -787,14 +787,14 @@ fn every_box_from_where_the_host_begins_the_presentation_is_live() {
     hits = [a, b, c].join(",")
   view
     column id="root" height=800
-      column id="lower" navigationKey="1" position="absolute" top=0 left=0 width=200 height=500
+      column id="lower" position="absolute" top=0 left=0 width=200 height=500
         button id="lower-button" width=100 height=40
           text "lower"
-      column id="first" navigationKey="2" position="absolute" top=0 left=0 width=200 height=500
+      column id="first" position="absolute" top=0 left=0 width=200 height=500
         button id="first-button" width=100 height=40
           text "first"
-      column id="gone" navigationKey="3" position="absolute" top=0 left=0 width=200 height=500
-      column id="top" navigationKey="4" position="absolute" top=0 left=0 width=200 height=500
+      column id="gone" position="absolute" top=0 left=0 width=200 height=500
+      column id="top" position="absolute" top=0 left=0 width=200 height=500
         button id="top-button" width=100 height=40
           text "top"
       button press=read testId="read" position="absolute" top=700

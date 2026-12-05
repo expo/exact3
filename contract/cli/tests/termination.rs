@@ -791,19 +791,19 @@ fn a_state_initializer_does_not_bound_a_reload_or_store_restore() {
 fn direct_tab_panel_state_is_carried_but_row_state_starts_from_its_initializer() {
     use contract_lower::{termination_bounds, Bound, LIST_STEP_LIMIT};
 
-    let source = r#"routes nav
+    let source = r#"routes nav back="back"
   tab first "/"
   tab second "/second"
 component App
   action selectTab(name: string)
     nav = select(nav, name)
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back"
+    main
       for t in nav.tabs key=t.name
         column role="tabpanel" id=`panel-${t.name}`
           Counter()
           for e in t.stack key=e.id
-            column navigationKey=`${e.id}`
+            column
               text e.name
       row role="tablist"
         button press=selectTab("first") role="tab" aria-controls="panel-first" aria-selected=(nav.tab == "first")

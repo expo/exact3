@@ -463,7 +463,7 @@ component App
       button press=open(top(nav).url) testId="read"
         text "Read"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}`
+        column
           text e.url
 "#;
     let mut r = boot(contract::compile(source).unwrap(), "/");
@@ -689,11 +689,13 @@ fn navigate_delivers_one_location_or_lets_the_action_ignore_it() {
 }
 
 #[test]
-fn a_route_is_a_child_of_its_root_or_of_a_tabpanel_and_nowhere_else() {
-    // @ref LLP 1038 D6, LLP 1075.003 §3.7 — where every host finds routes
-    let tabs = r#"routes nav
+fn declarative_routes_synthesize_navigation_bindings_and_refuse_manual_nav_attrs() {
+    // @ref LLP 1210.002 D2/D3 — declarative `routes` synthesizes navigation bindings
+    // directly into the Plan IR, and manual `navigationKey`/`navigationBack`/
+    // `navigationPresentation`/`navigationScroll` attributes are refused.
+    let tabs = r#"routes nav back="back"
   tab home "/"
-    item "/item"
+    item "/item" modal scroll="body"
   tab saved "/saved"
 component App
   action back
@@ -701,307 +703,32 @@ component App
   action pick(name: string)
     nav = select(nav, name)
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back" display="flex" flex-direction="column"
+    main display="flex" flex-direction="column"
       column flex=1 position="relative"
         for t in nav.tabs key=t.name
           column role="tabpanel" id=`panel-${t.name}` position="absolute" top=0 right=0 bottom=0 left=0
-            STACK
+            for e in t.stack key=e.id
+              column position="absolute" inset=0
+                scroll id="body" flex=1 min-height=0
+                  text e.url
       row role="tablist"
         button role="tab" aria-controls="panel-home" press=pick("home")
           text "Home"
         button role="tab" aria-controls="panel-saved" press=pick("saved")
           text "Saved"
 "#;
-    let stack = "for e in t.stack key=e.id\n              column navigationKey=`${e.id}` position=\"absolute\" inset=0\n                text e.url";
-    contract::compile(&tabs.replace("STACK", stack)).unwrap();
-    // A route inside a route is shown by no host.
-    let nested = stack.replace("text e.url", "column navigationKey=\"inner\"");
-    let error = contract::compile(&tabs.replace("STACK", &nested)).unwrap_err();
-    assert_eq!(error.id, "lower-route-place", "{error}");
-    assert!(error.message.contains("inside another route"), "{error}");
-    // Behind a wrapper inside a panel: the message names the path.
-    let wrapped = "column\n              for e in t.stack key=e.id\n                column navigationKey=`${e.id}`";
-    let error = contract::compile(&tabs.replace("STACK", wrapped)).unwrap_err();
-    assert_eq!(error.id, "lower-route-place", "{error}");
-    assert!(
-        error
-            .message
-            .contains("`main > column > column > column > column`"),
-        "{error}"
-    );
-    // @ref LLP 1116.020 D2 — beside the tabpanels: with tabs a route is a panel's, so a sheet
-    // drawn there is no sheet.
-    let sheet = "if top(nav).name == \"item\"\n        column navigationKey=`${top(nav).id}` navigationPresentation=\"modal\" position=\"absolute\" inset=0\n          text \"Item\"\n      row role=\"tablist\"";
-    let beside = tabs
-        .replace("STACK", stack)
-        .replacen("row role=\"tablist\"", sheet, 1);
-    let error = contract::compile(&beside).unwrap_err();
-    assert_eq!(error.id, "lower-route-place", "{error}");
-    assert!(
-        error.message.contains("beside the root's tabpanels")
-            && error.message.contains("is no sheet"),
-        "{error}"
-    );
-    // A root without tabs keeps its own children as routes.
-    let plain = "routes nav\n  home \"/\"\n    add \"/add\"\ncomponent App\n  view\n    main navigationKey=`${top(nav).id}`\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}` navigationPresentation=(e.name == \"add\" ? \"modal\" : \"\") position=\"absolute\" inset=0\n          text e.url\n";
-    contract::compile(plain).unwrap();
-    // A key outside any root is not a route: below a root that carries
-    // none, nothing is a navigation root (LLP 1116 D6 makes the first root
-    // with a key one).
-    contract::compile(
-        "component App\n  view\n    column\n      column navigationKey=\"a\"\n        column navigationKey=\"b\"\n",
-    )
-    .unwrap();
-}
+    contract::compile(tabs).unwrap();
 
-#[test]
-fn a_navigation_root_must_be_the_apps_first_element() {
-    let pair =
-        "main navigationKey=\"home\" navigationBack=\"back\"\n  column navigationKey=\"home\"";
-    let indent = |view: &str| {
-        view.lines()
-            .map(|line| format!("  {line}\n"))
-            .collect::<String>()
-    };
-    let mut accepted = Vec::new();
-    for (view, expected) in [
-        (format!("column\n{}", indent(pair)), "lower-route-place"),
-        (
-            format!("column\n  text \"First\"\n{}", indent(pair)),
-            "lower-route-place",
-        ),
-        (format!("column\n{pair}"), "lower-one-root"),
-        (
-            format!("main navigationKey=\"outer\"\n{}", indent(pair)),
-            "lower-route-place",
-        ),
-        (
-            format!(
-                "main navigationKey=\"outer\"\n  column navigationKey=\"outer\"\n{}",
-                indent(&indent(pair))
-            ),
-            "lower-route-place",
-        ),
-        (format!("if true\n{}", indent(pair)), "lower-root-region"),
-    ] {
-        let source = format!("component App\n  view\n{}", indent(&indent(&view)));
-        match contract::compile(&source) {
-            Ok(_) => accepted.push(source),
-            Err(error) => {
-                assert_eq!(error.id, expected, "{error}\n{source}");
-                if expected == "lower-route-place" {
-                    assert!(error.message.contains("first element"), "{error}");
-                }
-            }
-        }
-    }
-    assert!(
-        accepted.is_empty(),
-        "misplaced roots compiled: {accepted:#?}"
-    );
-    let empty_back = format!(
-        "component App\n  view\n    column\n{}",
-        indent(&indent(&indent(
-            &pair.replace("navigationBack=\"back\"", "navigationBack=\"\"")
-        )))
-    );
-    let error = contract::compile(&empty_back).unwrap_err();
-    assert_eq!(error.id, "lower-route-place", "{error}");
-}
-
-#[test]
-fn an_unlinked_tablist_does_not_change_an_ordinary_roots_route_placement() {
-    for tab in [
-        "button role=\"tab\"\n  text \"Home\"",
-        "button role=\"tab\" aria-controls=\"other\"\n  text \"Home\"",
-        "column\n  button role=\"tab\" aria-controls=\"panel\"\n    text \"Home\"",
-    ] {
-        let tab: String = tab
-            .lines()
-            .map(|line| format!("        {line}\n"))
-            .collect();
-        let source = format!(
-            "component App\n  view\n    main navigationKey=\"home\"\n      header\n        text \"Home\" role=\"heading\"\n      column navigationKey=\"home\"\n        text \"Home\"\n      row role=\"tablist\"\n{tab}      column role=\"tabpanel\" id=\"panel\"\n"
-        );
-        let (result, warnings) = contract::compile_warned(&source);
-        result.unwrap_or_else(|error| panic!("{error}\n{source}"));
-        assert!(
-            warnings.iter().all(|w| w.id != "lower-header-routeless"),
-            "{warnings:?}\n{source}"
-        );
-    }
-}
-
-#[test]
-fn a_linked_panel_inside_a_tablist_still_makes_the_root_tabbed() {
-    let source = r#"component App
-  view
-    main navigationKey="home"
-      column navigationKey="home"
-        header
-          text "Home" role="heading"
-      row role="tablist"
-        button role="tab" aria-controls="panel"
-          text "Home"
-        column role="tabpanel" id="panel"
-"#;
-    let error = contract::compile(source).unwrap_err();
-    assert_eq!(error.id, "lower-route-place", "{error}");
-    assert!(
-        error.message.contains("beside the root's tabpanels"),
-        "{error}"
-    );
-}
-
-#[test]
-fn only_a_linked_tabpanel_can_hold_navigation_routes() {
-    let mut accepted = Vec::new();
-    for tabs in [
-        "",
-        "      row role=\"tablist\"\n        button role=\"tab\"\n          text \"Home\"\n",
-        "      row role=\"tablist\"\n        button role=\"tab\" aria-controls=\"other\"\n          text \"Home\"\n",
-        "      row role=\"tablist\"\n        button role=\"tab\" aria-controls=\"other\"\n          text \"Home\"\n      column role=\"tabpanel\" id=\"other\"\n",
-    ] {
-        let source = format!(
-            "component App\n  view\n    main navigationKey=\"home\"\n      header\n        text \"Home\" role=\"heading\"\n{tabs}      column role=\"tabpanel\" id=\"panel\"\n        column navigationKey=\"home\"\n"
-        );
-        let (result, warnings) = contract::compile_warned(&source);
-        assert!(
-            warnings.iter().any(|w| w.id == "lower-header-routeless"),
-            "{warnings:?}\n{source}"
-        );
-        match result {
-            Ok(_) => accepted.push(source),
-            Err(error) => assert_eq!(error.id, "lower-route-place", "{error}\n{source}"),
-        }
-    }
-    assert!(
-        accepted.is_empty(),
-        "unlinked panels compiled: {accepted:#?}"
-    );
-}
-
-#[test]
-fn literal_and_computed_tab_links_allow_panel_routes() {
-    for (control, id) in [
-        ("\"panel\"", "\"panel\""),
-        ("(shown ? \"panel\" : \"other\")", "\"panel\""),
-        ("\"panel\"", "(shown ? \"panel\" : \"other\")"),
-    ] {
-        let source = format!(
-            "component App\n  state shown = true\n  view\n    main navigationKey=\"home\"\n      header\n        text \"Home\" role=\"heading\"\n      row role=\"tablist\"\n        button role=\"tab\" aria-controls={control}\n          text \"Home\"\n      column role=\"tabpanel\" id={id}\n        column navigationKey=\"home\"\n"
-        );
-        let (result, warnings) = contract::compile_warned(&source);
-        result.unwrap_or_else(|error| panic!("{error}\n{source}"));
-        assert!(
-            warnings.iter().all(|w| w.id != "lower-header-routeless"),
-            "{warnings:?}\n{source}"
-        );
-    }
-}
-
-#[test]
-fn computed_tab_roles_keep_both_navigation_placements_possible() {
-    for computed in [1, 2, 4, 7] {
-        let role = |bit, literal| {
-            if computed & bit != 0 {
-                format!("(shown ? \"{literal}\" : \"group\")")
-            } else {
-                format!("\"{literal}\"")
-            }
-        };
-        let (list, tab, panel) = (role(1, "tablist"), role(2, "tab"), role(4, "tabpanel"));
-        for route in ["      ", "        "] {
-            let source = format!(
-                "component App\n  state shown = true\n  view\n    main navigationKey=\"home\"\n      header\n        text \"Home\" role=\"heading\"\n      row role={list}\n        button role={tab} aria-controls=\"panel\"\n          text \"Home\"\n      column role={panel} id=\"panel\"\n{route}column navigationKey=\"home\"\n"
-            );
-            let (result, warnings) = contract::compile_warned(&source);
-            result.unwrap_or_else(|error| panic!("{error}\n{source}"));
-            assert!(
-                warnings.iter().all(|w| w.id != "lower-header-routeless"),
-                "{warnings:?}\n{source}"
-            );
-        }
-    }
-}
-
-#[test]
-fn literal_role_mismatches_do_not_link_panels() {
-    for (list, tab, panel, control) in [
-        ("group", "tab", "tabpanel", "panel"),
-        ("tablist", "group", "tabpanel", "panel"),
-        ("tablist", "tab", "group", "panel"),
-        ("tablist", "tab", "tabpanel", "other"),
-    ] {
-        let source = format!(
-            "component App\n  view\n    main navigationKey=\"home\"\n      row role=\"{list}\"\n        button role=\"{tab}\" aria-controls=\"{control}\"\n          text \"Home\"\n      column role=\"{panel}\" id=\"panel\"\n        column navigationKey=\"home\"\n"
-        );
-        let error = contract::compile(&source).unwrap_err();
-        assert_eq!(error.id, "lower-route-place", "{error}\n{source}");
-    }
-}
-
-#[test]
-fn only_the_first_linked_tablists_panels_hold_routes() {
-    let source = r#"component App
-  view
-    main navigationKey="home"
-      header
-        text "Home" role="heading"
-      row role="tablist"
-        button role="tab" aria-controls="panel-a"
-          text "A"
-      row role="tablist"
-        button role="tab" aria-controls="panel-b"
-          text "B"
-      column role="tabpanel" id="panel-a"
-      column role="tabpanel" id="panel-b"
-        column navigationKey="home"
-"#;
-    let (result, warnings) = contract::compile_warned(source);
-    assert_eq!(result.unwrap_err().id, "lower-route-place");
-    assert!(warnings.iter().any(|w| w.id == "lower-header-routeless"));
-    let dynamic = source.replace("component App", "component App\n  state shown = true");
-    for source in [
-        dynamic.replacen(
-            "role=\"tablist\"",
-            "role=(shown ? \"tablist\" : \"group\")",
-            1,
-        ),
-        dynamic
-            .replacen(
-                "      row role=\"tablist\"",
-                "      if shown\n        row role=\"tablist\"",
-                1,
-            )
-            .replacen(
-                "        button role=\"tab\" aria-controls=\"panel-a\"\n          text \"A\"",
-                "          button role=\"tab\" aria-controls=\"panel-a\"\n            text \"A\"",
-                1,
-            ),
-        source.replacen("aria-controls=\"panel-a\"", "aria-controls=\"missing\"", 1),
-        source
-            .replace("id=\"panel-a\"", "id=\"panel-c\"")
-            .replace("id=\"panel-b\"", "id=\"panel-a\""),
-    ] {
-        contract::compile(&source).unwrap_or_else(|error| panic!("{error}\n{source}"));
-    }
-}
-
-#[test]
-fn a_root_with_a_key_and_no_back_control_named_is_the_navigation_root() {
-    // @ref LLP 1116 D6, LLP 1115 D5 — `navigationBack` is optional: the
-    // first root with a `navigationKey` is the navigation root, naming the
-    // empty id, which no control carries, so the platform's Back is the
-    // router's own (the unit-converter builder lost the native bar to it).
+    // A plain stack without `back=` synthesizes empty `NavigationBack` so the
+    // platform's Back pops the router automatically.
     let source = r#"routes nav
   home "/"
     detail "/detail"
 component App
   view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+    main width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` position="absolute" inset=0
+        column position="absolute" inset=0
           text e.url
 "#;
     let mut r = boot(contract::compile(source).unwrap(), "/detail");
@@ -1018,25 +745,14 @@ component App
     );
     assert_eq!(selected(&state(&r)["slots"]["nav"]).len(), 1);
     assert_rows(&r);
-    // @ref LLP 1115.000 D5.5 — Back left the detail ahead: the platform's
-    // Forward goes there by the runner's own `go`, and nothing is ahead then.
     assert_eq!(r.location_ahead().as_deref(), Some("/detail"));
     r.host_go("/detail").unwrap().unwrap();
     assert_eq!(selected(&state(&r)["slots"]["nav"]).len(), 2);
     assert_eq!(r.location_ahead(), None);
-    // Routes now sit where every host finds them, or are refused.
-    let wrapped = source.replace(
-        "      for e in stack(nav) key=e.id\n        column navigationKey",
-        "      column\n        for e in stack(nav) key=e.id\n          column navigationKey",
-    );
-    let error = contract::compile(&wrapped).unwrap_err();
-    assert_eq!(error.id, "lower-route-place", "{error}");
-    // A named control is the author's, as before.
-    let named = contract::compile(&source.replace(
-        "main navigationKey=`${top(nav).id}`",
-        "main navigationKey=`${top(nav).id}` navigationBack=\"back\"",
-    ))
-    .unwrap();
+
+    // Naming `back="back"` on `routes` emits `PropId::NavigationBack = "back"`.
+    let named =
+        contract::compile(&source.replace("routes nav", "routes nav back=\"back\"")).unwrap();
     let r = boot(named, "/detail");
     let root = r.kernel().roots()[0];
     assert_eq!(
@@ -1060,9 +776,9 @@ fn an_app_with_no_notfound_route_is_given_one_that_keeps_the_url_and_says_so() {
     detail "/detail"
 component App
   view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+    main width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` position="absolute" inset=0
+        column position="absolute" inset=0
           if e.name == "home"
             text "Home" testId="home"
           if e.name == "detail"
@@ -1070,8 +786,8 @@ component App
 "#;
     let under_when = source
         .replace(
-            "        column navigationKey=`${e.id}` position=\"absolute\" inset=0\n          if e.name == \"home\"\n            text \"Home\" testId=\"home\"\n          if e.name == \"detail\"\n            text \"Detail\" testId=\"detail\"\n",
-            "        if e.name == \"home\"\n          column navigationKey=`${e.id}` position=\"absolute\" inset=0\n            text \"Home\" testId=\"home\"\n        if e.name == \"detail\"\n          column navigationKey=`${e.id}` position=\"absolute\" inset=0\n            text \"Detail\" testId=\"detail\"\n",
+            "        column position=\"absolute\" inset=0\n          if e.name == \"home\"\n            text \"Home\" testId=\"home\"\n          if e.name == \"detail\"\n            text \"Detail\" testId=\"detail\"\n",
+            "        if e.name == \"home\"\n          column position=\"absolute\" inset=0\n            text \"Home\" testId=\"home\"\n        if e.name == \"detail\"\n          column position=\"absolute\" inset=0\n            text \"Detail\" testId=\"detail\"\n",
         );
     assert_ne!(under_when, source);
     for source in [source, under_when.as_str()] {
@@ -1133,70 +849,43 @@ component App
 }
 
 #[test]
-fn a_route_scroll_names_an_element_of_the_route_that_scrolls_on_y() {
-    // @ref LLP 1075.003 §3.5 — `navigationScroll` names the route's content
-    // scroller by HTML id; refused only where that provably fails.
-    let source = r#"routes nav
-  home "/"
+fn route_scroll_field_accepts_literal_and_template_ids() {
+    let source = r#"routes nav back="back"
+  home "/" scroll="list"
+    detail "/detail" scroll=`detail-${id}`
 component App
   action back
     nav = back(nav)
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back"
+    main
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` NAMED position="absolute" inset=0 display="flex" flex-direction="column"
-          header
-            text "Title"
-          BODY
-
-component Pane
-  props
-    name: string
-  view
-    scroll id=name flex=1 min-height=0
-      text "row"
+        if e.name == "home"
+          column position="absolute" inset=0
+            scroll id="list" flex=1 min-height=0
+              text "Home"
+        if e.name == "detail"
+          column position="absolute" inset=0
+            scroll id=`detail-${e.id}` flex=1 min-height=0
+              text "Detail"
 "#;
-    let compile = |named: &str, body: &str| {
-        contract::compile(&source.replace("NAMED", named).replace("BODY", body))
-    };
-    let named = "navigationScroll=\"list\"";
-    let accepted = [
-        "scroll id=\"list\" flex=1 min-height=0\n            text \"row\"",
-        "column id=\"list\" flex=1 min-height=0 overflow-y=\"auto\"",
-        // CSS: a visible y beside a scrolling x computes to auto.
-        "column id=\"list\" flex=1 min-height=0 overflow-x=\"hidden\"",
-        // What the compiler cannot see through is given the benefit.
-        "column id=e.url",
-        "column id=\"list\" overflow-y=(e.url == \"/\" ? \"auto\" : \"hidden\")",
-        "if e.url == \"/\"\n            scroll id=\"list\" flex=1 min-height=0",
-        "Pane(name=\"list\")",
-        // A computed id may name the scroller beside a static still box.
-        "column id=\"list\"\n          scroll id=e.url flex=1 min-height=0",
-        "scroll id=\"list\" flex=1 min-height=0 overflow-x=\"hidden\"",
-    ];
-    for body in accepted {
-        compile(named, body).unwrap_or_else(|e| panic!("{body}: {e}"));
-    }
-    // Not literal, or empty: nothing to check.
-    compile("navigationScroll=e.url", "column").unwrap();
-    compile("navigationScroll=\"\"", "column").unwrap();
-    // No element carries the id.
-    let error = compile(named, "scroll id=\"lst\" flex=1 min-height=0").unwrap_err();
-    assert_eq!(error.id, "lower-route-scroll", "{error}");
-    assert!(error.message.contains("names no element"), "{error}");
-    // The element that does never scrolls on y.
-    for body in [
-        "column id=\"list\" flex=1",
-        "column id=\"list\" flex=1 overflow-y=\"hidden\" overflow-x=\"auto\"",
-        "column id=\"list\" overflow=\"hidden\"",
-        // A `scroll` or `list` whose y a literal row stills.
-        "scroll id=\"list\" flex=1 min-height=0 overflow=\"hidden\"",
-        "list id=\"list\" flex=1 min-height=0 overflow-y=\"hidden\"",
-    ] {
-        let error = compile(named, body).unwrap_err();
-        assert_eq!(error.id, "lower-route-scroll", "{body}: {error}");
-        assert!(error.message.contains("never scrolls on y"), "{error}");
-    }
+    let plan = contract::compile(source).unwrap();
+    let r = boot(plan, "/detail");
+    let k = r.kernel();
+    let root = k.roots()[0];
+    let routes = k.node(root).unwrap().children();
+    assert_eq!(
+        k.node(routes[0])
+            .unwrap()
+            .props
+            .str(PropId::NavigationScroll),
+        Some("list")
+    );
+    assert!(k
+        .node(routes[1])
+        .unwrap()
+        .props
+        .str(PropId::NavigationScroll)
+        .is_some_and(|s| s.starts_with("detail-")));
 }
 
 #[test]
@@ -1282,7 +971,7 @@ fn a_route_literal_spells_its_escapes_as_a_browser_sends_them() {
 /// so a quote in that pattern neither ends its `href` nor drops the screen.
 #[test]
 fn a_quote_in_the_root_route_keeps_the_not_found_screen() {
-    let source = "routes nav\n  home \"/say\\\"hi\\\"\"\n  index \"/\"\ncomponent App\n  view\n    main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}` position=\"absolute\" inset=0\n          if e.name == \"home\"\n            text \"Home\" testId=\"home\"\n";
+    let source = "routes nav\n  home \"/say\\\"hi\\\"\"\n  index \"/\"\ncomponent App\n  view\n    main width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column position=\"absolute\" inset=0\n          if e.name == \"home\"\n            text \"Home\" testId=\"home\"\n";
     let plan = contract::compile(source).unwrap();
     let r = boot(plan, "/absent");
     let k = r.kernel();

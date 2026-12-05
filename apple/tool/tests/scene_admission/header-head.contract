@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   home "/"
 component App
   state bar = "auto"
@@ -7,9 +7,9 @@ component App
   view
     column
       head title="Fallback title"
-      main navigationBack="back"
+      main
         for entry in stack(nav) key=entry.id
-          column navigationKey=`${entry.id}` navigationBar=bar
+          column navigationBar=bar
             header
               h1 "Bar heading"
               head title="Document title"

@@ -102,7 +102,7 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       if top(nav).name == "home"
         button press=inc
           text `${count}`

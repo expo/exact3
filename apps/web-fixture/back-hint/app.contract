@@ -1,4 +1,8 @@
+routes nav back="back"
+  home "/" render=build
+  notfound render=build
+
 component App
   view
-    main navigationBack="back"
+    main position="relative"
       text "Browser history"

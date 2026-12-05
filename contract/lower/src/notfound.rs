@@ -15,9 +15,8 @@ pub fn needs_implicit_notfound(file: &File) -> bool {
         && root_pattern(routes).is_some_and(|p| !p.contains(':'))
         && matches!(
             file.components.first().and_then(|c| c.view.first()),
-            Some(Node::Element { attrs, children, .. })
-                if attrs.iter().any(|a| a.name == "navigationKey")
-                    && children.iter().any(|n| holds_route_each(n, &routes.slot))
+            Some(Node::Element { children, .. })
+                if children.iter().any(|n| holds_route_each(n, &routes.slot))
         )
 }
 
@@ -56,7 +55,10 @@ fn is_route_each(node: &Node, slot: &str) -> bool {
 
 fn holds_route(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| match n {
-        Node::Element { attrs, .. } => attrs.iter().any(|a| a.name == "navigationKey"),
+        Node::Element { attrs, .. } => !attrs
+            .iter()
+            .any(|a| a.name == "display" && !matches!(a.value, Expr::Str(..))),
+        Node::Use { .. } => true,
         Node::When {
             then, otherwise, ..
         } => holds_route(then) || holds_route(otherwise),
@@ -66,7 +68,8 @@ fn holds_route(nodes: &[Node]) -> bool {
 }
 
 fn holds_route_each(node: &Node, slot: &str) -> bool {
-    is_route_each(node, slot)
+    matches!(node, Node::Element { tag, .. } if tag == "outlet")
+        || is_route_each(node, slot)
         || !matches!(node, Node::Use { .. }) && node.children().any(|n| holds_route_each(n, slot))
 }
 
@@ -101,7 +104,7 @@ fn screen(routes: &RoutesDecl, entry: &str) -> Option<Node> {
         r#"component NotFound
   view
     if {entry}.name == "notfound"
-      column navigationKey=`${{{entry}.id}}` position="absolute" inset=0 display="flex" flex-direction="column" testId="not-found"
+      column position="absolute" inset=0 display="flex" flex-direction="column" testId="not-found"
         header display="flex" align-items="center" padding="8px 16px"
           text "Not Found" role="heading" aria-level=2
         column flex=1 min-height=0 align-items="center" justify-content="center" gap=8 padding="48px 24px" text-align="center"
@@ -146,10 +149,10 @@ mod tests {
 
 component App
   view
-    column navigationKey="root"
+    column
       for e in stack(nav) key=e.id
         if e.name == "home"
-          column navigationKey=`${e.id}`
+          column
             text "Home"
 "#;
         let file = contract_syntax::parse(src).expect("parse");

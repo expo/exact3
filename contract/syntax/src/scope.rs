@@ -352,7 +352,19 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         r.unbind(mark);
     }
     if let Some(routes) = routes {
+        for field in &mut routes.fields {
+            if field.name == "shell" {
+                if let Expr::Ident(name, span) = &mut field.value {
+                    r.scope.rename(Kind::Component, name, *span)?;
+                }
+            } else {
+                r.expr(&mut field.value)?;
+            }
+        }
         for row in &mut routes.rows {
+            if let Some(component) = &mut row.component {
+                r.scope.rename(Kind::Component, component, row.span)?;
+            }
             for field in &mut row.fields {
                 // `pages=source(args)` names a data source, as a resource
                 // does; only its arguments are Contract.

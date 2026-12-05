@@ -13,7 +13,7 @@ component App
   action other
     siblings = "Changed siblings"
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=pick("home") testId="home"
         text "Home"
       button press=pick("away") testId="away"
@@ -22,7 +22,7 @@ component App
         text siblings
       for t in nav.tabs key=t.name
         for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
+          column
             if e.name == "away"
               text "Away"
             if e.name == "home"

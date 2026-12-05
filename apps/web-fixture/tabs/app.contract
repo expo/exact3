@@ -27,7 +27,7 @@ component Shop
   action increment
     count = count + 1
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button appearance="none" press=pick("home") testId="tab-home"
         text `Home ${count}`
       button appearance="none" press=pick("search") testId="tab-search"
@@ -43,7 +43,7 @@ component Shop
       text `${count}` testId="count"
       for t in nav.tabs key=t.name
         for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
+          column
             if e.name == "notfound"
               text ""
             if e.name == "product"

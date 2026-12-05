@@ -213,11 +213,13 @@ impl File {
         format!("unknown component `{name}`; {choices}")
     }
 }
-/// `routes <slot>` with rows in declaration order. @ref LLP 1038 D2.
+/// `routes <slot>` with rows in declaration order. @ref LLP 1038 D2, LLP 1209 D2.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoutesDecl {
     /// The root slot filled at launch.
     pub slot: String,
+    /// Optional header fields (`back="back"`, `shell=ShopShell`).
+    pub fields: Vec<Attr>,
     /// The table, flattened from indentation.
     pub rows: Vec<RouteDecl>,
     /// Where.
@@ -236,8 +238,12 @@ pub struct RouteDecl {
     pub tab: bool,
     /// The bare fallback line.
     pub notfound: bool,
-    /// Policy fields after the pattern, `render=build activate=idle`, as
-    /// written (LLP 1048.003 D5); lowering reads them.
+    /// Optional presentation keyword (`modal` or `fullscreen`).
+    pub presentation: Option<String>,
+    /// Optional screen component bound to this route (LLP 1209 D2).
+    pub component: Option<String>,
+    /// Policy and route fields after the pattern (`render=build`, `activate=idle`,
+    /// `paint=settled`, `pages=source()`, `scroll="id"`).
     pub fields: Vec<Attr>,
     /// Where.
     pub span: Span,

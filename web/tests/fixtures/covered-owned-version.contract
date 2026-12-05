@@ -10,7 +10,7 @@ component App
   action previous
     nav = back(nav)
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=visit("/detail/one") testId="first"
         text "First"
       button press=visit("/detail/two") testId="second"
@@ -18,7 +18,7 @@ component App
       button press=previous testId="back"
         text "Back"
       for visit in stack(nav) key=visit.id
-        column navigationKey=`${visit.id}`
+        column
           if visit.name == "detail"
             Panel(id=visit.params.id)
 

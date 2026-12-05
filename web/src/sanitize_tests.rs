@@ -1017,7 +1017,7 @@ component App
   action go(url: string)
     nav = go(nav, url)
   view
-    column navigationKey=current.url navigate=go
+    column navigate=go
       text `${count} ${a}`
       button press=inc
         text "Inc"

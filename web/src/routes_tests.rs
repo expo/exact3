@@ -157,12 +157,12 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    column navigationKey=`${top(nav).id}` navigate=follow
+    column navigate=follow
       button press=open
         text `${count}`
       for visit in stack(nav) key=visit.id
         for item in [1] key=item
-          column navigationKey=`${visit.id}`
+          column
             text `${item}`
 "#,
     )

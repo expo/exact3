@@ -19,7 +19,7 @@ impl DataSource for NoData {
 /// navigation root, of each route and of a box inside each.
 fn stack(root: &str, route: &str, inner: &str) -> String {
     format!(
-        "routes nav\n  home \"/\"\n    viewer \"/viewer\"\ncomponent App\n  view\n    main navigationKey=`${{top(nav).id}}` {root}\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` testId=`route-${{e.name}}` position=\"absolute\" inset=0 {route}\n          column {inner}\n            text e.name\n"
+        "routes nav\n  home \"/\"\n    viewer \"/viewer\"\ncomponent App\n  view\n    main {root}\n      for e in stack(nav) key=e.id\n        column testId=`route-${{e.name}}` position=\"absolute\" inset=0 {route}\n          column {inner}\n            text e.name\n"
     )
 }
 
@@ -78,7 +78,7 @@ fn off_a_route_the_attribute_is_refused_naming_where_it_belongs() {
         (
             "",
             "navigationBar=\"none\"",
-            "an element with no `navigationKey`",
+            "an element outside a route screen",
         ),
     ] {
         let error = contract::compile(&stack(root, "", inner)).unwrap_err();
@@ -174,7 +174,7 @@ fn a_symbol_beside_the_heading_in_its_row_is_the_titles() {
 fn a_header_of_buttons_alone_is_the_bar_and_one_with_a_text_is_named() {
     let route = |header: &str| {
         let header: String = header.lines().map(|l| format!("          {l}\n")).collect();
-        format!("routes nav\n  home \"/\"\ncomponent App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    main navigationKey=`${{top(nav).id}}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` position=\"absolute\" inset=0\n          header\n{header}          scroll flex=1\n            text \"body\"\n")
+        format!("routes nav\n  home \"/\"\ncomponent App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    main width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column position=\"absolute\" inset=0\n          header\n{header}          scroll flex=1\n            text \"body\"\n")
     };
     for header in [
         "  button press=go aria-label=\"Add\"\n    image \"symbol:add\"",

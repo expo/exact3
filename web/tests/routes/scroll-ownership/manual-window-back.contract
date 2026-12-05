@@ -5,7 +5,7 @@ component ManualBack
   action pick(tab: string)
     nav = select(nav, tab)
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=pick("home") testId="home"
         text "Home"
       button press=pick("other") testId="other"

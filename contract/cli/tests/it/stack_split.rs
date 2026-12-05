@@ -20,10 +20,10 @@ impl DataSource for NoData {
 /// item's and a form's. `route` is the root route's own attributes.
 fn app(route: &str, list: &str, rows: &str) -> String {
     format!(
-        r#"routes nav
+        r#"routes nav back="back"
   home "/"
     item "/item/:id"
-    add "/add"
+    add "/add" modal
 
 component App
   state picked = ""
@@ -41,10 +41,10 @@ component App
   action back
     nav = back(nav)
   view
-    main navigationKey=`${{top(nav).id}}` navigationBack="back" navigate=follow width="100%" height="100%"
+    main navigate=follow width="100%" height="100%"
       for e in stack(nav) key=e.id
         if e.name == "home"
-          column navigationKey=`${{e.id}}` testId="home" position="absolute" inset=0 {route}
+          column testId="home" position="absolute" inset=0 {route}
             header
               text "Home" role="heading"
               button press=openAdd testId="add"
@@ -54,12 +54,12 @@ component App
             list testId="rows" {list}
 {rows}
         if e.name == "item"
-          column navigationKey=`${{e.id}}` testId=`item-${{e.params.id}}` position="absolute" inset=0
+          column testId=`item-${{e.params.id}}` position="absolute" inset=0
             text e.params.id
             button id="back" press=back testId="item-back"
               text "Back"
         if e.name == "add"
-          column navigationKey=`${{e.id}}` navigationPresentation="modal" testId="form" position="absolute" inset=0
+          column testId="form" position="absolute" inset=0
             text "New"
 "#
     )

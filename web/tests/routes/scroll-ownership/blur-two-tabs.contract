@@ -9,7 +9,7 @@ component BlurTwoTabs
   action pick(tab: string)
     nav = select(nav, tab)
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=pick("c") testId="outer"
         text "Remove A’s field"
       button press=pick("b") testId="b"

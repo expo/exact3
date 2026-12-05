@@ -28,7 +28,7 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       text top(nav).name testId="route"
       link href="/home" testId="home"
         text "Home"
@@ -49,7 +49,7 @@ component App
       if top(nav).name == "home" or top(nav).name == "away"
         for tab in nav.tabs key=tab.name
           for visit in tab.stack key=visit.id
-            column navigationKey=`${visit.id}`
+            column
               if visit.name == "home"
                 for index in range(limit) key=index
                   text "Allowed" testId="allowed"

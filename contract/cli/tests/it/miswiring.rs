@@ -227,78 +227,19 @@ fn a_swipe_action_inside_the_content_or_without_the_other_is_named() {
     );
 }
 
-const KEY: &str = "lower-navigation-key";
-
-/// A stack whose root is keyed `root`, its list route `home` and its pushed route `pushed`
-/// (lines 8 and 11).
-fn stack(root: &str, home: &str, pushed: &str) -> String {
-    format!(
-        "routes nav\n  rooms \"/\"\n    room \"/room/:id\"\ncomponent App\n  view\n    main navigationKey={root} navigationBack=\"\" width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        if e.name == \"rooms\"\n          column navigationKey={home} position=\"absolute\" inset=0\n            text \"Rooms\"\n        if e.name == \"room\"\n          column navigationKey={pushed} position=\"absolute\" inset=0\n            text \"Room\"\n"
-    )
-}
-
-#[test]
-fn a_navigation_key_that_never_meets_its_route_is_named_with_its_repair() {
-    // A navigation root `main navigationKey="rooms"` over routes keyed by id, so a tap on
-    // a pushed room is never shown.
-    let src = stack("\"rooms\"", "\"rooms\"", "`${e.id}`");
-    assert_eq!(warned(&src), [(KEY.to_string(), 6)]);
-    let m = &messages(&src)[0];
-    assert!(
-        m.contains("the navigation root's `navigationKey` is the literal \"rooms\"")
-            && m.contains("its routes are keyed by their entry's id (`${e.id}`)")
-            && m.contains("navigationKey=`${top(nav).id}`"),
-        "{m}"
-    );
-    // The same app's final wiring: a root of the visit's id over a route keyed by a
-    // word, which the root never names ("0" at the stack's root; agent-pitfalls).
-    let src = stack("`${top(nav).id}`", "\"rooms\"", "`${e.id}`");
-    assert_eq!(warned(&src), [(KEY.to_string(), 9)]);
-    let m = &messages(&src)[0];
-    assert!(
-        m.contains("this route's `navigationKey` is the literal \"rooms\"")
-            && m.contains("`navigationKey \"0\" matches no route`")
-            && m.contains("Key every route `navigationKey=`${e.id}``"),
-        "{m}"
-    );
-}
-
-#[test]
-fn navigation_keys_that_meet_or_that_the_compiler_cannot_read_are_not_named() {
-    for (case, root, home, pushed) in [
-        // The patterns': every route by its entry, under the visit on top.
-        ("by id", "`${top(nav).id}`", "`${e.id}`", "`${e.id}`"),
-        // The `rest` pattern's: a choice names the list's own word while it is on top.
-        (
-            "a choice",
-            "(top(nav).name == \"rooms\" ? \"rooms\" : `${top(nav).id}`)",
-            "\"rooms\"",
-            "`${e.id}`",
-        ),
-        // Words all through, or a key the compiler cannot read.
-        ("words", "\"rooms\"", "\"rooms\"", "\"room\""),
-        ("a computed root", "(e0)", "`${e.id}`", "`${e.id}`"),
-        (
-            "the stack's own first key",
-            "`${top(nav).id}`",
-            "\"0\"",
-            "`${e.id}`",
-        ),
-    ] {
-        let src = stack(root, home, pushed).replace("(e0)", "`${top(nav).name}`");
-        assert_eq!(warned(&src), [], "{case}\n{src}");
-    }
+/// A stack of rooms and room detail routes (lines 8 and 11).
+fn stack() -> &'static str {
+    "routes nav\n  rooms \"/\"\n    room \"/room/:id\"\ncomponent App\n  view\n    main width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        if e.name == \"rooms\"\n          column position=\"absolute\" inset=0\n            text \"Rooms\"\n        if e.name == \"room\"\n          column position=\"absolute\" inset=0\n            text \"Room\"\n"
 }
 
 const SPLIT: &str = "lower-navigation-split";
 
 #[test]
 fn a_navigation_split_where_no_host_reads_it_is_named_with_its_repair() {
-    // recipe-finder, (and seven apps of ): `navigationSplit` on
-    // `main`, which the split reads on the root route only.
-    let on_root = stack("`${top(nav).id}`", "`${e.id}`", "`${e.id}`").replace(
-        "navigationBack=\"\"",
-        "navigationBack=\"\" navigationSplit=360",
+    // `navigationSplit` on `main`, which the split reads on the root route only.
+    let on_root = stack().replace(
+        "main width=\"100%\"",
+        "main navigationSplit=360 width=\"100%\"",
     );
     assert_eq!(warned(&on_root), [(SPLIT.to_string(), 6)]);
     let m = &messages(&on_root)[0];
@@ -307,15 +248,15 @@ fn a_navigation_split_where_no_host_reads_it_is_named_with_its_repair() {
             && m.contains("it belongs to the stack's root route"),
         "{m}"
     );
-    let on_box = stack("`${top(nav).id}`", "`${e.id}`", "`${e.id}`").replace(
+    let on_box = stack().replace(
         "text \"Rooms\"",
         "box navigationSplit=\"none\"\n              text \"Rooms\"",
     );
     assert_eq!(warned(&on_box), [(SPLIT.to_string(), 10)]);
     // On the root route, and a placeholder box inside it, it is read.
-    let on_route = stack("`${top(nav).id}`", "`${e.id}`", "`${e.id}`").replace(
-        "column navigationKey=`${e.id}` position=\"absolute\" inset=0\n            text \"Rooms\"",
-        "column navigationKey=`${e.id}` navigationSplit=\"none\" position=\"absolute\" inset=0\n            box navigationSplit=\"placeholder\"\n              text \"Pick one\"",
+    let on_route = stack().replace(
+        "column position=\"absolute\" inset=0\n            text \"Rooms\"",
+        "column navigationSplit=\"none\" position=\"absolute\" inset=0\n            box navigationSplit=\"placeholder\"\n              text \"Pick one\"",
     );
     assert_eq!(warned(&on_route), []);
 }
@@ -373,7 +314,7 @@ const ROOT: &str = "lower-replace-root";
 /// root's `navigate`, as in every pattern.
 fn first_screen(body: &str, cond: &str) -> String {
     format!(
-        "routes nav\n  welcome \"/\"\n  habits \"/habits\"\n    habit \"/habit/:id\"\ncomponent App\n  state welcomed = false\n  action follow(url: string)\n    nav = go(nav, url)\n  action begin\n{body}  view\n    main navigationKey=`${{top(nav).id}}` navigationBack=\"\" navigate=follow width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        if {cond}\n          column navigationKey=`${{e.id}}` position=\"absolute\" inset=0\n            button press=begin testId=\"continue\"\n              text \"Continue\"\n"
+        "routes nav\n  welcome \"/\"\n  habits \"/habits\"\n    habit \"/habit/:id\"\ncomponent App\n  state welcomed = false\n  action follow(url: string)\n    nav = go(nav, url)\n  action begin\n{body}  view\n    main navigate=follow width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        if {cond}\n          column position=\"absolute\" inset=0\n            button press=begin testId=\"continue\"\n              text \"Continue\"\n"
     )
 }
 
@@ -448,24 +389,21 @@ fn a_replace_that_may_not_be_refused_or_reached_at_launch_is_not_named() {
         ("an automatic router parameter", beside("").replace("      for e in stack(nav)", "      column intersect=ahead(push(push(nav, \"/?one=1\"), \"/?two=1\")) width=1 height=1\n      for e in stack(nav)").replace("  action begin\n", "  action ahead(nav: Router)\n    nav = back(nav)\n  action begin\n")),
         ("an automatic match binding", beside("").replace("      for e in stack(nav)", "      column intersect=ahead(some(push(push(nav, \"/?one=1\"), \"/?two=1\"))) width=1 height=1\n      for e in stack(nav)").replace("  action begin\n", "  action ahead(r: option<Router>)\n    match r\n      case some(nav)\n        nav = back(nav)\n      case none\n  action begin\n")),
         // A link around the button, which the click follows first.
-        ("a link root", first_screen(LEAVE, WELCOME).replace("    main navigationKey", "    link href=\"/?again=1\" navigationKey")),
+        ("a link root", first_screen(LEAVE, WELCOME).replace("    main navigate=follow", "    link href=\"/?again=1\" navigate=follow")),
         ("a link inside", first_screen(LEAVE, WELCOME).replace("              text \"Continue\"\n", "              link href=\"/?again=1\"\n                text \"Continue\"\n")),
-        ("a pressed root", first_screen(LEAVE, WELCOME).replace("    main navigationKey", "    main press=ahead role=\"button\" aria-label=\"Ahead\" navigationKey").replace("  action begin\n", "  action ahead\n    nav = open(nav, path(\"habits\"))\n  action begin\n")),
+        ("a pressed root", first_screen(LEAVE, WELCOME).replace("    main navigate=follow", "    main press=ahead role=\"button\" aria-label=\"Ahead\" navigate=follow").replace("  action begin\n", "  action ahead\n    nav = open(nav, path(\"habits\"))\n  action begin\n")),
         ("a link around", first_screen(LEAVE, WELCOME).replace(BUTTON, "            link href=\"/?again=1\"\n              button press=begin\n                text \"Continue\"\n")),
         ("a native view's press", beside("").replace("      for e in stack(nav)", "      startup-view press=ahead role=\"button\" aria-label=\"Ahead\" width=1 height=1\n      for e in stack(nav)").replace("  action begin\n", "  action ahead\n    nav = push(nav, \"/?again=1\")\n  action begin\n")),
         ("a mutation's then", first_screen(LEAVE, WELCOME).replace("component App\n", "shape Reply\n  ok: bool\ncomponent App\n  mutation saved as shape Reply then ahead\n").replace("  action begin\n", AHEAD)),
         ("a sequence's ended", first_screen(LEAVE, WELCOME).replace("component App\n", &format!("{TRACKS}component App\n")).replace("  action begin\n", &format!("  sequence s when welcomed\n    play([Track(beats=1, loops=1, offset=0, output=\"synth\", steps=[])], bpm=120, ended=ahead)\n{AHEAD}"))),
         ("a pointerdown", first_screen(LEAVE, WELCOME).replace("button press=begin", "button pointerdown=ahead press=begin").replace("  action begin\n", "  action ahead\n    nav = open(nav, path(\"habits\"))\n  action begin\n")),
-        // A view guard, a disabled, hidden or styled control or root, a press that
-        // is not a button's, and a root keyed otherwise.
+        // A view guard, a disabled, hidden or styled control or root.
         ("a guard", first_screen(LEAVE, WELCOME).replace(BUTTON, "            if depth(nav) > 1\n              button press=begin\n                text \"Continue\"\n")),
         ("a disabled control", first_screen(LEAVE, WELCOME).replace("press=begin", "press=begin disabled=(welcomed)")),
         ("a class", format!("style Off\n  display=\"none\"\n{}", first_screen(LEAVE, WELCOME)).replace("button press=begin", "button class=Off press=begin")),
-        ("a class on the root", format!("style Off\n  display=\"none\"\n{}", first_screen(LEAVE, WELCOME)).replace("main navigationKey", "main class=Off navigationKey")),
+        ("a class on the root", format!("style Off\n  display=\"none\"\n{}", first_screen(LEAVE, WELCOME)).replace("main navigate=follow", "main class=Off navigate=follow")),
         ("an opacity", first_screen(LEAVE, WELCOME).replace("button press=begin", "button opacity=0 press=begin")),
         ("a hidden input", first_screen(LEAVE, WELCOME).replace(BUTTON, "            input type=\"hidden\"\n")),
-        ("a pinned root", first_screen(LEAVE, WELCOME).replace("main navigationKey=`${top(nav).id}`", "main navigationKey=(welcomed ? \"0\" : `${top(nav).id}`)")),
-        ("a route keyed by a word", first_screen(LEAVE, WELCOME).replace("column navigationKey=`${e.id}`", "column navigationKey=\"welcome\"")),
         ("an ancestor's press", first_screen(LEAVE, WELCOME).replace(BUTTON, "            column press=ahead role=\"button\"\n              button press=begin\n                text \"Continue\"\n").replace("  action begin\n", "  action ahead\n    nav = open(nav, path(\"habits\"))\n  action begin\n")),
         // An argument evaluated before the action, which may refuse.
         ("a bound argument", first_screen(LEAVE, WELCOME).replace("action begin\n", "action begin(ignored: string)\n").replace("press=begin", "press=begin(path(\"habit\", `${welcomed}`))")),
@@ -498,9 +436,9 @@ fn a_replace_that_may_not_be_refused_or_reached_at_launch_is_not_named() {
     }
     // A launch at `/` that opens no root alone (here `notfound` over the first
     // tab's root), and tabs, whose panels are made as the tablist selects them.
-    let src = "routes nav\n  tab welcome \"/a b/one\"\n  section \"/a%20b/:id\"\n  notfound\ncomponent App\n  action begin\n    nav = replace(nav, path(\"section\", \"one\"))\n  view\n    main navigationKey=`${top(nav).id}` navigationBack=\"\" width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        if e.name == \"welcome\"\n          column navigationKey=`${e.id}` position=\"absolute\" inset=0\n            button press=begin\n              text \"Continue\"\n";
+    let src = "routes nav\n  tab welcome \"/a b/one\"\n  section \"/a%20b/:id\"\n  notfound\ncomponent App\n  action begin\n    nav = replace(nav, path(\"section\", \"one\"))\n  view\n    main width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        if e.name == \"welcome\"\n          column position=\"absolute\" inset=0\n            button press=begin\n              text \"Continue\"\n";
     assert_eq!(warned(src), [], "{src}");
-    let src = "routes nav\n  tab today \"/\"\n  tab history \"/history\"\ncomponent App\n  action see\n    nav = replace(nav, path(\"history\"))\n  view\n    main navigationKey=`${top(nav).id}` navigationBack=\"\"\n      column\n        for t in nav.tabs key=t.name\n          column role=\"tabpanel\" id=`panel-${t.name}`\n            for e in t.stack key=e.id\n              column navigationKey=`${e.id}`\n                if e.name == \"today\"\n                  button press=see\n                    text \"History\"\n      row role=\"tablist\"\n        button role=\"tab\" aria-controls=\"panel-today\" aria-selected=(nav.tab == \"today\")\n          text \"Today\"\n        button role=\"tab\" aria-controls=\"panel-history\" aria-selected=(nav.tab == \"history\")\n          text \"History\"\n";
+    let src = "routes nav\n  tab today \"/\"\n  tab history \"/history\"\ncomponent App\n  action see\n    nav = replace(nav, path(\"history\"))\n  view\n    main\n      column\n        for t in nav.tabs key=t.name\n          column role=\"tabpanel\" id=`panel-${t.name}`\n            for e in t.stack key=e.id\n              column\n                if e.name == \"today\"\n                  button press=see\n                    text \"History\"\n      row role=\"tablist\"\n        button role=\"tab\" aria-controls=\"panel-today\" aria-selected=(nav.tab == \"today\")\n          text \"Today\"\n        button role=\"tab\" aria-controls=\"panel-history\" aria-selected=(nav.tab == \"history\")\n          text \"History\"\n";
     assert_eq!(warned(src), [], "{src}");
 }
 
@@ -509,7 +447,7 @@ fn a_replace_that_may_not_be_refused_or_reached_at_launch_is_not_named() {
 #[test]
 fn a_select_after_a_push_is_named_with_the_forms_that_land_the_visit() {
     let app = |body: &str| {
-        format!("routes nav\n  tab today \"/\"\n  tab patterns \"/patterns\"\n    shared \"/patterns/open\"\ncomponent App\n  action follow(url: string)\n{body}  view\n    main navigationKey=`${{top(nav).id}}` navigate=follow\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}`\n          text e.name\n")
+        format!("routes nav\n  tab today \"/\"\n  tab patterns \"/patterns\"\n    shared \"/patterns/open\"\ncomponent App\n  action follow(url: string)\n{body}  view\n    main navigate=follow\n      for e in stack(nav) key=e.id\n        column\n          text e.name\n")
     };
     const SELECT: &str = "lower-select-after-push";
     let src = app("    let n = go(nav, url)\n    nav = url.startsWith(\"/patterns/\") ? select(n, \"patterns\") : n\n");
@@ -724,7 +662,7 @@ const NAVIGATION_BACK: &str = "lower-navigation-back-id";
 
 fn back_id(name: &str, view: &str) -> String {
     let view: String = view.lines().map(|l| format!("      {l}\n")).collect();
-    format!("component App\n  state closed = 0\n  action back\n    closed = closed + 1\n  action close(v: number)\n    closed = v\n  view\n    main navigationKey=\"root\" {name}\n{view}")
+    format!("routes nav {name}\n  home \"/\"\ncomponent App\n  state closed = 0\n  action back\n    closed = closed + 1\n  action close(v: number)\n    closed = v\n  view\n    main\n{view}")
 }
 
 fn back_warnings(src: &str) -> Vec<(String, u32)> {
@@ -739,10 +677,10 @@ fn navigation_back_names_a_press_controls_id_not_an_action() {
     for press in ["back", "close(1)"] {
         let name = if press == "back" { "back" } else { "close" };
         let src = back_id(
-            &format!("navigationBack=\"{name}\""),
+            &format!("back=\"{name}\""),
             &format!("button press={press}\n  text \"Close\""),
         );
-        assert_eq!(back_warnings(&src), [(NAVIGATION_BACK.to_string(), 8)]);
+        assert_eq!(back_warnings(&src), [(NAVIGATION_BACK.to_string(), 1)]);
         let m = messages(&src)
             .into_iter()
             .find(|m| m.contains("names a control's `id`, not an action"))
@@ -759,74 +697,64 @@ fn navigation_back_names_a_press_controls_id_not_an_action() {
     }
     // The warning does not depend on a namesake action or any press handler.
     for view in ["text \"Body\"", "button press=back\n  text \"Close\""] {
-        let src = back_id("navigationBack=\"close\"", view);
+        let src = back_id("back=\"close\"", view);
         assert_eq!(
             back_warnings(&src),
-            [(NAVIGATION_BACK.to_string(), 8)],
+            [(NAVIGATION_BACK.to_string(), 1)],
             "{src}"
         );
     }
     let src = back_id(
-        "navigationBack=\"close\"",
+        "back=\"close\"",
         "button testId=\"close\" press=back\n  text \"Close\"",
     );
     assert!(messages(&src)
         .iter()
         .any(|m| m.contains("`testId=\"close\"`")));
     let src = back_id(
-        "navigationBack=\"clsoe\"",
+        "back=\"clsoe\"",
         "button id=\"close\" press=back\n  text \"Close\"",
     );
     assert!(messages(&src)
         .iter()
-        .any(|m| m.contains("did you mean `navigationBack=\"close\"`?")));
+        .any(|m| m.contains("did you mean `back=\"close\"`?")));
 }
 
 #[test]
 fn navigation_back_checks_only_provably_missing_controls() {
     for (name, view) in [
         ("", "text \"Body\""),
-        ("navigationBack=\"\"", "text \"Body\""),
-        ("navigationBack=`${closed}`", "text \"Body\""),
+        ("back=\"\"", "text \"Body\""),
+        ("back=\"close\"", "column id=\"close\"\n  text \"Body\""),
         (
-            "navigationBack=\"close\"",
-            "column id=\"close\"\n  text \"Body\"",
-        ),
-        (
-            "navigationBack=\"close\"",
+            "back=\"close\"",
             "button id=\"close\" commandfor=\"ask\" command=\"show-modal\"\n  text \"Close\"\ndialog id=\"ask\"\n  text \"Confirm\"",
         ),
         (
-            "navigationBack=\"close\"",
+            "back=\"close\"",
             "button id=\"close\" press=back\n  text \"Close\"",
         ),
         (
-            "navigationBack=\"close\"",
+            "back=\"close\"",
             "button id=`${closed}` press=back\n  text \"Close\"",
         ),
         (
-            "navigationBack=\"close\"",
+            "back=\"close\"",
             "button id=\"close\" disabled=true press=back\n  text \"Close\"",
         ),
         (
-            "navigationBack=\"close\"",
+            "back=\"close\"",
             "if closed == 0\n  button id=\"close\" press=back\n    text \"Close\"",
         ),
     ] {
         let src = back_id(name, view);
         assert_eq!(back_warnings(&src), [], "{src}");
     }
-    // A matching id only on another route is not proof of reachability.
-    let src = back_id("navigationBack=\"close\"", "column navigationKey=\"home\"\n  button id=\"close\" press=back\n    text \"Close home\"\ncolumn navigationKey=\"detail\"\n  text \"Detail\"");
-    assert_eq!(back_warnings(&src), []);
     // A computed id on any element could match the Back name.
-    let src = back_id(
-        "navigationBack=\"close\"",
-        "column id=`${closed}`\n  text \"Body\"",
-    );
+    let src = back_id("back=\"close\"", "column id=`${closed}`\n  text \"Body\"");
     assert_eq!(back_warnings(&src), []);
-    let src = "component App\n  view\n    main navigationKey=\"root\" navigationBack=\"close\"\n      Close()\ncomponent Close\n  state closed = false\n  action back\n    closed = true\n  view\n    button id=\"close\" press=back\n      text \"Close\"\n";
+    let src = "routes nav back=\"close\"\n  home \"/\"\ncomponent App\n  view\n    main\n      Close()\ncomponent Close\n  state closed = false\n  action back\n    closed = true\n  view\n    button id=\"close\" press=back\n      text \"Close\"\n";
     assert_eq!(back_warnings(src), []);
     let src = src.replace(" id=\"close\"", "");
-    assert_eq!(back_warnings(&src), [(NAVIGATION_BACK.to_string(), 3)]);
+    assert_eq!(back_warnings(&src), [(NAVIGATION_BACK.to_string(), 1)]);
 }

@@ -239,22 +239,17 @@ fn nested_button(children: &[Node]) -> Option<LowerError> {
 /// element that is not a `dialog` (LLP 1116.004 D4). The role is a label:
 /// the box is drawn as written, with no Escape, no focus kept inside and
 /// no iOS sheet (`column role="dialog" aria-modal=true`). A popover (light dismiss and Escape; with
-/// `alertdialog`, the native confirmation) and a route the router
-/// presents (`navigationPresentation`) are dialogs already; a computed
+/// `alertdialog`, the native confirmation) is a dialog already; a computed
 /// role is the benefit of the doubt.
 pub(super) fn dialog_role(tag: &str, attrs: &[Attr], span: Span) -> Option<LowerError> {
-    if tag == "dialog"
-        || computed(attrs, "role")
-        || has(attrs, "popover")
-        || has(attrs, "navigationPresentation")
-    {
+    if tag == "dialog" || computed(attrs, "role") || has(attrs, "popover") {
         return None;
     }
     let role = literal(attrs, "role").filter(|r| matches!(*r, "dialog" | "alertdialog"))?;
     Some(LowerError {
         id: "lower-dialog-role",
         message: format!(
-            "`role=\"{role}\"` on a `{tag}` names a dialog without making one: the box is drawn as written, with no Escape, no focus kept inside it (Tab reaches the page behind) and no iOS sheet. A modal you lay out (a form, an editor) is a sheet, a route with `navigationPresentation=\"modal\"`: UIKit's sheet on iOS, closed by Escape on the web, the page under it inert. A confirmation of text and buttons is `dialog role=\"alertdialog\"`, opened with `showModal(id)` (docs/recipes/navigation-stack.md)"
+            "`role=\"{role}\"` on a `{tag}` names a dialog without making one: the box is drawn as written, with no Escape, no focus kept inside it (Tab reaches the page behind) and no iOS sheet. A modal you lay out (a form, an editor) is a sheet, a `modal` route under `routes`: UIKit's sheet on iOS, closed by Escape on the web, the page under it inert. A confirmation of text and buttons is `dialog role=\"alertdialog\"`, opened with `showModal(id)` (docs/recipes/navigation-stack.md)"
         ),
         span,
     })

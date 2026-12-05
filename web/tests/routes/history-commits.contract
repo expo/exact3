@@ -45,7 +45,7 @@ component History
   action pick(tab: string)
     nav = select(nav, tab)
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=pick("list") role="tab" aria-selected=(nav.tab == "list") testId="list"
         text "List"
       button press=pick("other") role="tab" aria-selected=(nav.tab == "other") testId="other"
@@ -82,7 +82,7 @@ component History
         text `${i}:${count}` testId="retained"
       for t in nav.tabs key=t.name
         for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
+          column
             if e.name == "alternate"
               header
                 text e.name role="heading" testId="heading"

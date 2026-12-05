@@ -274,6 +274,9 @@ impl<'a> Layout<'a> {
                 self.attributes.insert(ordinary[at].span);
             }
         }
+        if let Some(routes) = &file.routes {
+            self.attributes.extend(routes.fields.iter().map(|a| a.span));
+        }
         for route in file.routes.iter().flat_map(|r| &r.rows) {
             self.attributes.extend(route.fields.iter().map(|a| a.span));
         }

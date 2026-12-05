@@ -2,7 +2,7 @@
 // Synthetic conformance plan: a list that mounts on a route its stack keeps
 // covered (as a deep link's root does under the screen it opened) asks for
 // nothing while covered; its `reachend` is offered once the route shows.
-routes nav
+routes nav back="back"
   home "/"
   post "/post/:id"
 
@@ -29,9 +29,9 @@ component Covered
     asks = asks + 1
     hi = hi + 30
   view
-    main navigationKey=`${current.id}` navigationBack="back" testId="root" height="100%" position="relative"
+    main testId="root" height="100%" position="relative"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` testId=`route-${e.name}` position="absolute" top=0 bottom=0 left=0 right=0 display="flex" flex-direction="column" background-color="#ffffff"
+        column testId=`route-${e.name}` position="absolute" top=0 bottom=0 left=0 right=0 display="flex" flex-direction="column" background-color="#ffffff"
           if e.name == "home"
             button press=open testId="open" flex-shrink=0
               text `${asks} asks, ${hi} rows`

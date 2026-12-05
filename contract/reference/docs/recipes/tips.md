@@ -16,9 +16,9 @@ component App
   action save
     saved = saved + 1
   view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+    main width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` position="absolute" inset=0
+        column position="absolute" inset=0
           header padding="8px 16px"
             text "Stations" role="heading" aria-level=1
             button id="filter-tip" press=filter aria-label="Filter" tip="Filter stations" tipMessage="Show only the stations near you." tipImage="symbol:filter" tipDone=filtered testId="filter"

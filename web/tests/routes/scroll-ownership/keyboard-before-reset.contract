@@ -17,7 +17,7 @@ component LinkBeforeReset
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       button press=pushDetail testId="push"
         text "Push detail"
       button press=home testId="home"

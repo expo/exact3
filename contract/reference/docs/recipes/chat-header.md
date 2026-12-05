@@ -4,7 +4,7 @@ The iOS bar holds a title and buttons, not a photo: a chat's header is its own r
 
 ```contract
 routes nav
-  home "/"
+  home "/" scroll="transcript"
 
 shape Message
   id: string
@@ -20,9 +20,9 @@ component Chat
   resource thread = loadThread() as shape Message[] else empty()
   resource time = exactTime() as shape Time
   view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+    main width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationBar="none" navigationScroll="transcript" position="absolute" inset=0
+        column navigationBar="none" position="absolute" inset=0
           row align-items="center" gap=10 padding="8px 12px" border-bottom="1px solid -exact-separator"
             image "symbol:person" aria-hidden="true" font="-exact-title1"
             column flex=1 min-width=0

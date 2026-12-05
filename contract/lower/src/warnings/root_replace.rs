@@ -37,7 +37,7 @@
 //! other warning is the router's too: [`select_after_push`].
 
 use crate::LowerError;
-use contract_syntax::{Attr, BinOp, Component, Expr, Node, Span, Stmt, TemplatePart};
+use contract_syntax::{Attr, BinOp, Component, Expr, Node, Span, Stmt};
 use contract_types::Checked;
 use exact_route::Table;
 use std::collections::BTreeSet;
@@ -289,25 +289,19 @@ const HIDING: &[(&str, &[&str])] = &[
 ];
 
 impl App<'_> {
-    /// The navigation root, a top-level element keyed `${top(nav).id}` that
-    /// nothing hides, with its children.
+    /// The navigation root, the top-level element that nothing hides, with its children.
     fn navigation_root(&self) -> Option<(&[Attr], &[Node])> {
-        self.root.view.iter().find_map(|node| match node {
-            Node::Element {
-                tag,
-                attrs,
-                children,
-                ..
-            } if attrs.iter().any(|a| a.name == "navigationKey") => {
-                let top = matches!(keyed_by(attrs), Some(Expr::Call(top, args, _))
-                    if top == "top" && matches!(args.as_slice(), [a] if self.is_slot(a)));
-                // A link or `press` on the root runs in the same click.
-                let pressed = link(tag, attrs) || attrs.iter().any(|a| a.name == "press");
-                (top && !hidden(tag, attrs) && !pressed)
-                    .then_some((attrs.as_slice(), children.as_slice()))
-            }
-            _ => None,
-        })
+        let Some(Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        }) = self.root.view.first()
+        else {
+            return None;
+        };
+        let pressed = link(tag, attrs) || attrs.iter().any(|a| a.name == "press");
+        (!hidden(tag, attrs) && !pressed).then_some((attrs.as_slice(), children.as_slice()))
     }
 
     /// Whether nothing moves the router by itself before the first press:
@@ -424,10 +418,7 @@ impl App<'_> {
             match self.route_named(cond, entry) {
                 Some(route) if route == self.launched => {
                     for node in then {
-                        let Node::Element { attrs, .. } = node else {
-                            continue;
-                        };
-                        if matches!(keyed_by(attrs), Some(Expr::Ident(e, _)) if e == entry) {
+                        if matches!(node, Node::Element { .. }) {
                             self.buttons(std::slice::from_ref(node), out);
                         }
                     }
@@ -654,18 +645,6 @@ fn every<'s>(body: &'s [Stmt], out: &mut Vec<&'s Stmt>) {
             }
             other => out.push(other),
         }
-    }
-}
-
-/// The `X` of an element's `navigationKey=`${X.id}``.
-fn keyed_by(attrs: &[Attr]) -> Option<&Expr> {
-    let key = attrs.iter().rev().find(|a| a.name == "navigationKey")?;
-    match &key.value {
-        Expr::Template(parts, _) => match parts.as_slice() {
-            [TemplatePart::Expr(Expr::Member(base, id, _))] if id == "id" => Some(base),
-            _ => None,
-        },
-        _ => None,
     }
 }
 

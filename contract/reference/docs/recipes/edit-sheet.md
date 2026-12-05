@@ -4,13 +4,13 @@ A row that opens its item's sheet is a `link`: a tap, a deep link and Back arriv
 `follow`, which runs nothing of the row's, so an action that fills a draft (`openEdit`)
 never runs and the sheet shows the last draft. Make the form a child whose states start
 from the item when its route shows it; the item's `key` makes it again for another item.
-The child's root is the route (`navigationKey` is the entry's id, passed in), so its
+The child's root is the route screen, so its
 `header` is the route's first child: iOS draws it as the sheet's bar.
 
 ```contract
-routes nav
+routes nav back="back"
   lifts "/"
-    edit "/edit/:id"
+    edit "/edit/:id" modal
 
 shape Lift
   id: string
@@ -27,10 +27,10 @@ component App
     lifts = lifts.map(l => l.id == id ? Lift(l, reps=reps) : l)
     nav = back(nav)
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%"
+    main navigate=follow width="100%" height="100%"
       for e in stack(nav) key=e.id
         if e.name == "lifts"
-          column navigationKey=`${e.id}` position="absolute" inset=0
+          column position="absolute" inset=0
             list appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
               section
                 for l in lifts key=l.id
@@ -51,7 +51,7 @@ component EditLift
   action edit(v: string)
     reps = v
   view
-    column navigationKey=`${route}` navigationPresentation="modal" position="absolute" inset=0
+    column position="absolute" inset=0
       header display="flex" align-items="center" justify-content="space-between" padding="8px 16px"
         button id="back" press=cancel aria-label="Cancel"
           image "symbol:close"

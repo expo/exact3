@@ -19,7 +19,7 @@ component App
   action increment
     count = count + 1
   view
-    main navigationKey=`${top(nav).id}` navigate=firstRoute
+    main navigate=firstRoute
       if top(nav).name == "home"
         link href=path("item", "one") testId="open"
           text "Open item"

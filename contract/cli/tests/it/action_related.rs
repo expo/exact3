@@ -176,27 +176,30 @@ fn slot_fills_keep_the_callers_provider_context() {
 
 #[test]
 fn navigate_optional_arity_survives_multiple_bindings_and_intersection() {
-    let nav = "component Page\n  props\n    callback: action\n  view\n    view navigationKey=\"home\" navigationBack=\"back\" navigate=callback\n";
+    let routes = "routes nav back=\"back\"\n  home \"/\"\n";
+    let nav = "component Page\n  props\n    callback: action\n  view\n    view navigate=callback\n";
     let zero = "component App\n  action zero\n    focus(\"nothing\")\n  action one(path: string)\n    focus(path)\n  view\n    view\n      Page(callback=zero)\n      Page(callback=one)\n";
     // Two navigation roots cannot both lower into one app; inspect the shared
     // interface with both bindings, then compile each legal root separately.
-    let file = contract_syntax::parse(&(zero.to_owned() + nav)).unwrap();
+    let file = contract_syntax::parse(&(routes.to_owned() + zero + nav)).unwrap();
     let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     contract_analyze::check(&checked).unwrap();
     for action in ["zero", "one"] {
-        let source = zero.replace(
-            "    view\n      Page(callback=zero)\n      Page(callback=one)",
-            &format!("    Page(callback={action})"),
-        ) + nav;
+        let source = routes.to_owned()
+            + &zero.replace(
+                "    view\n      Page(callback=zero)\n      Page(callback=one)",
+                &format!("    Page(callback={action})"),
+            )
+            + nav;
         contract::compile(&source).unwrap();
     }
     let exact = nav.replace(
-        "    view navigationKey=\"home\" navigationBack=\"back\" navigate=callback",
-        "    view navigationKey=\"home\" navigationBack=\"back\" navigate=callback\n      button \"run\" press=callback()",
+        "    view navigate=callback",
+        "    view navigate=callback\n      button \"run\" press=callback()",
     );
-    refusal(&(zero.to_owned() + &exact));
+    refusal(&(routes.to_owned() + zero + &exact));
     let invalid = nav.replace("navigate=callback", "navigate=callback(\"/bad\")");
-    refusal(&(zero.to_owned() + &invalid));
+    refusal(&(routes.to_owned() + zero + &invalid));
 }
 
 #[test]

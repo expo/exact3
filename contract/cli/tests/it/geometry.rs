@@ -551,20 +551,27 @@ fn query_selector_all_reads_mounted_data_words_in_tree_order() {
 #[test]
 fn query_selector_all_excludes_closed_top_layer_and_native_split_list() {
     let plan = contract::compile(
-        r#"component App
+        r#"routes nav back="back"
+  list "/"
+    detail "/detail"
+  notfound
+component App
   state hits = []
   state point = []
   action probe
     hits = querySelectorAll("[data-paint~=\"accent\"]")
     point = elementsFromPoint(10, 10)
   view
-    main navigationBack="back" navigationKey="detail" width=100 height=100
-      column navigationKey="list" navigationSplit=320 position="absolute" width=100 height=100
-        button id="save" data-paint="accent" width=100 height=100
-          text "Save"
-      column navigationKey="detail" position="absolute" width=100 height=100
-        button id="detail" data-paint="accent" width=100 height=100
-          text "Detail"
+    main width=100 height=100
+      for e in stack(nav) key=e.id
+        if e.name == "list"
+          column navigationSplit=320 position="absolute" width=100 height=100
+            button id="save" data-paint="accent" width=100 height=100
+              text "Save"
+        if e.name == "detail"
+          column position="absolute" width=100 height=100
+            button id="detail" data-paint="accent" width=100 height=100
+              text "Detail"
       column id="menu" popover="auto"
         button id="closed-menu-item" data-paint="accent"
           text "Closed"
@@ -579,7 +586,7 @@ fn query_selector_all_excludes_closed_top_layer_and_native_split_list() {
         NoData,
         Kernel::with_monospace(),
         Default::default(),
-        "/",
+        "/detail",
     )
     .unwrap();
     r.set_viewport(1000.0, 800.0).unwrap();
@@ -727,20 +734,27 @@ fn top_layer_uses_presented_frames_and_stack_order() {
 #[test]
 fn structural_reads_skip_a_covered_stack_route() {
     let plan = contract::compile(
-        r#"component App
+        r#"routes nav back="back"
+  list "/"
+    detail "/detail"
+  notfound
+component App
   state matches = []
   state hits = []
   action probe
     matches = querySelectorAll("[data-paint~=\"accent\"]")
     hits = elementsFromPoint(10, 10)
   view
-    main navigationBack="back" navigationKey="detail" width=100 height=100
-      column navigationKey="list" position="absolute" width=100 height=100
-        button id="list-save" data-paint="accent" width=100 height=100
-          text "List"
-      column navigationKey="detail" position="absolute" width=100 height=100
-        button id="detail-save" data-paint="accent" width=100 height=100
-          text "Detail"
+    main width=100 height=100
+      for e in stack(nav) key=e.id
+        if e.name == "list"
+          column position="absolute" width=100 height=100
+            button id="list-save" data-paint="accent" width=100 height=100
+              text "List"
+        if e.name == "detail"
+          column position="absolute" width=100 height=100
+            button id="detail-save" data-paint="accent" width=100 height=100
+              text "Detail"
 "#,
     )
     .unwrap();
@@ -749,7 +763,7 @@ fn structural_reads_skip_a_covered_stack_route() {
         NoData,
         Kernel::with_monospace(),
         Default::default(),
-        "/",
+        "/detail",
     )
     .unwrap();
     lay_out(&mut r);

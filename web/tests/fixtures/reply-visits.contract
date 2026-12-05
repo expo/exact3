@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   tab home "/"
     homeDetail "/detail"
   tab other "/other"
@@ -24,7 +24,7 @@ component App
   action pick(tab: string)
     nav = select(nav, tab)
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back"
+    main
       row role="tablist" testId="tabs"
         button role="tab" aria-controls="panel-home" press=pick("home") testId="home"
           text "Home"
@@ -33,7 +33,7 @@ component App
       for tab in nav.tabs key=tab.name
         column role="tabpanel" id=`panel-${tab.name}` testId=`tab-${tab.name}`
           for visit in tab.stack key=visit.id
-            column navigationKey=`${visit.id}`
+            column
               if visit.name.startsWith("home")
                 column testId=`shared-${visit.name}`
                   for label in (answer.labels.length == 0 ? ["Old"] : answer.labels) key=label

@@ -20,15 +20,15 @@ component App
   action unit(u: string)
     units = u
   view
-    main testId="root" navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+    main testId="root" navigate=follow width="100%" height="100%"
       link href="/settings" aria-keyshortcuts="Meta+," aria-label="Settings" testId="open-settings"
         image "symbol:settings"
       for e in stack(nav) key=e.id
         if e.name == "home"
-          column navigationKey=`${e.id}` position="absolute" inset=0 padding=16
+          column position="absolute" inset=0 padding=16
             text (units == "C" ? "21 °C" : "70 °F") testId="reading"
         if e.name == "settings"
-          column navigationKey=`${e.id}` position="absolute" inset=0 padding=16 gap=12
+          column position="absolute" inset=0 padding=16 gap=12
             header display="flex" align-items="center"
               text "General" role="heading" aria-level=1 flex=1
             row role="radiogroup" aria-label="Temperature"

@@ -18,10 +18,10 @@ component Site
   action back
     nav = back(nav)
   view
-    main navigationKey=`${top(nav).id}` testId="navigation"
+    main testId="navigation"
       head title="Site" description="Every post" image="/assets/site.png" robots="index"
       for e in stack(nav) key = e.id
-        column navigationKey=`${e.id}` testId=`route-${e.name}`
+        column testId=`route-${e.name}`
           if e.name == "home"
             head title="Home" canonical="/"
             text "Home"

@@ -23,7 +23,7 @@ pub(crate) fn warned(src: &str) -> Vec<(String, u32)> {
 fn route(header: &str) -> String {
     let header: String = header.lines().map(|l| format!("          {l}\n")).collect();
     format!(
-        "routes nav\n  home \"/\"\ncomponent App\n  state q = \"\"\n  action go\n    q = \"x\"\n  view\n    main navigationKey=`${{top(nav).id}}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` position=\"absolute\" inset=0\n          header display=\"flex\"\n{header}          scroll flex=1\n            text \"body\"\n"
+        "routes nav\n  home \"/\"\ncomponent App\n  state q = \"\"\n  action go\n    q = \"x\"\n  view\n    main width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column position=\"absolute\" inset=0\n          header display=\"flex\"\n{header}          scroll flex=1\n            text \"body\"\n"
     )
 }
 
@@ -124,8 +124,8 @@ fn a_header_with_no_heading_or_two_is_named_as_no_bar() {
     // A route that says it has no bar draws its header as written: nothing
     // to warn of, whatever the header holds.
     let said = none.replace(
-        "column navigationKey=`${e.id}`",
-        "column navigationKey=`${e.id}` navigationBar=\"none\"",
+        "column position=\"absolute\"",
+        "column navigationBar=\"none\" position=\"absolute\"",
     );
     assert_eq!(warned(&said), []);
     // Nor does a header that draws itself, as a site's does (`appearance="none"`, said or
@@ -180,22 +180,22 @@ fn a_header_with_no_heading_or_two_is_named_as_no_bar() {
 /// A stack whose root names its Back control `back` (or `root` says
 /// otherwise), with a route pushed over Home: `route` is the pushed route's
 /// attributes and `body` its children, their lines at 16 on.
-fn pushed(root: &str, route: &str, body: &str) -> String {
+fn pushed(routes_back: &str, detail_decl: &str, route: &str, body: &str) -> String {
     let body: String = body.lines().map(|l| format!("            {l}\n")).collect();
     format!(
-        "routes nav\n  home \"/\"\n    detail \"/detail\"\ncomponent App\n  action back\n    nav = back(nav)\n  view\n    main navigationKey=`${{top(nav).id}}` {root}\n      for e in stack(nav) key=e.id\n        if e.name == \"home\"\n          column navigationKey=`${{e.id}}`\n            header\n              text \"Home\" role=\"heading\" aria-level=1\n        if e.name == \"detail\"\n          column navigationKey=`${{e.id}}` {route}\n{body}"
+        "routes nav {routes_back}\n  home \"/\"\n    detail \"/detail\" {detail_decl}\ncomponent App\n  action back\n    nav = back(nav)\n  view\n    main\n      for e in stack(nav) key=e.id\n        if e.name == \"home\"\n          column\n            header\n              text \"Home\" role=\"heading\" aria-level=1\n        if e.name == \"detail\"\n          column {route}\n{body}"
     )
 }
 
 const BACK_TWICE: &str = "lower-back-twice";
-const NAMED: &str = "navigationBack=\"back\"";
+const NAMED: &str = "back=\"back\"";
 const BACK: &str = "button id=\"back\" press=back\n  text \"Back\"";
 
 #[test]
 fn a_back_control_drawn_under_the_system_back_is_named_with_the_opt_out() {
     // LLP 1115.000 D5.2: on iOS every pushed route has the bar, whose Back
     // presses the authored control, so one drawn in the page is a second.
-    let drawn = pushed(NAMED, "", &format!("{BACK}\ntext \"Detail\""));
+    let drawn = pushed(NAMED, "", "", &format!("{BACK}\ntext \"Detail\""));
     assert_eq!(warned(&drawn), [(BACK_TWICE.to_string(), 16)], "{drawn}");
     let (_, warnings) = contract::compile_warned(&drawn);
     for part in [
@@ -211,6 +211,7 @@ fn a_back_control_drawn_under_the_system_back_is_named_with_the_opt_out() {
     let below = pushed(
         NAMED,
         "",
+        "",
         &format!("header\n  text \"Detail\" role=\"heading\"\n{BACK}"),
     );
     assert_eq!(warned(&below), [(BACK_TWICE.to_string(), 18)], "{below}");
@@ -218,6 +219,7 @@ fn a_back_control_drawn_under_the_system_back_is_named_with_the_opt_out() {
     // box in the page.
     let second = pushed(
         NAMED,
+        "",
         "",
         &format!("text \"first\"\nheader\n  {}", BACK.replace('\n', "\n  ")),
     );
@@ -230,32 +232,25 @@ fn a_back_control_the_bar_stands_for_or_a_route_with_no_bar_is_not_warned() {
         "header\n  {}\n  text \"Detail\" role=\"heading\"\ntext \"body\"",
         BACK.replace('\n', "\n  ")
     );
-    for (root, route, body) in [
+    for (root, detail_decl, route, body) in [
         // In the route's first `header`, which is the bar: UIKit's Back
         // button stands for it, and it is not drawn.
-        (NAMED, "", in_header.clone()),
+        (NAMED, "", "", in_header.clone()),
         // The route says it has no bar: its own Back is the only one.
-        (NAMED, "navigationBar=\"none\"", BACK.to_string()),
+        (NAMED, "", "navigationBar=\"none\"", BACK.to_string()),
         // A sheet is the first route of its own stack: no system Back.
-        (NAMED, "navigationPresentation=\"modal\"", BACK.to_string()),
-        (
-            NAMED,
-            "navigationPresentation=\"fullscreen\"",
-            BACK.to_string(),
-        ),
+        (NAMED, "modal", "", BACK.to_string()),
+        (NAMED, "fullscreen", "", BACK.to_string()),
         // What the compiler cannot read is given the benefit.
         (
             NAMED,
+            "",
             "navigationBar=(e.name == \"detail\" ? \"none\" : \"auto\")",
             BACK.to_string(),
         ),
         (
             NAMED,
-            "navigationPresentation=(e.name == \"detail\" ? \"modal\" : \"\")",
-            BACK.to_string(),
-        ),
-        (
-            NAMED,
+            "",
             "",
             "button id=`${e.name}` press=back\n  text \"Back\"".to_string(),
         ),
@@ -263,10 +258,12 @@ fn a_back_control_the_bar_stands_for_or_a_route_with_no_bar_is_not_warned() {
         (
             NAMED,
             "",
+            "",
             "button id=\"back\" press=back display=\"none\"\n  text \"Back\"".to_string(),
         ),
         (
             NAMED,
+            "",
             "",
             format!(
                 "column id=\"more\" popover=\"auto\"\n  {}",
@@ -274,11 +271,12 @@ fn a_back_control_the_bar_stands_for_or_a_route_with_no_bar_is_not_warned() {
             ),
         ),
         // A root that names no Back control: `id="back"` is any element.
-        ("", "", BACK.to_string()),
+        ("", "", "", BACK.to_string()),
         // One element for every route, each branch opening with its bar:
         // a later branch's header is the route's first child when taken.
         (
             NAMED,
+            "",
             "",
             format!(
                 "if e.url == \"/\"\n  header\n    text \"A\" role=\"heading\"\nif e.url != \"/\"\n  {}",
@@ -286,18 +284,17 @@ fn a_back_control_the_bar_stands_for_or_a_route_with_no_bar_is_not_warned() {
             ),
         ),
     ] {
-        let src = pushed(root, route, &body);
+        let src = pushed(root, detail_decl, route, &body);
         assert_eq!(warned(&src), [], "{src}");
     }
-    // A written `auto` or an empty presentation is the default, and warned.
-    for route in ["navigationBar=\"auto\"", "navigationPresentation=\"\""] {
-        let src = pushed(NAMED, route, BACK);
-        assert_eq!(warned(&src), [(BACK_TWICE.to_string(), 16)], "{src}");
-    }
+    // A written `auto` is the default, and warned.
+    let src = pushed(NAMED, "", "navigationBar=\"auto\"", BACK);
+    assert_eq!(warned(&src), [(BACK_TWICE.to_string(), 16)], "{src}");
     // A first `header` of the Back control alone is the bar with no title,
     // UIKit's Back standing for it nothing to warn of.
     let alone = pushed(
         NAMED,
+        "",
         "",
         &format!("header\n  {}", BACK.replace('\n', "\n  ")),
     );
@@ -309,7 +306,7 @@ fn a_back_control_the_bar_stands_for_or_a_route_with_no_bar_is_not_warned() {
 pub(crate) fn tabs(tabs: &str) -> String {
     let tabs: String = tabs.lines().map(|l| format!("      {l}\n")).collect();
     format!(
-        "routes nav\n  tab home \"/\"\n  tab more \"/more\"\ncomponent App\n  view\n    main navigationKey=`${{top(nav).id}}`\n      for t in nav.tabs key=t.name\n        column role=\"tabpanel\" id=`panel-${{t.name}}`\n          for e in t.stack key=e.id\n            column navigationKey=`${{e.id}}`\n              text e.name\n      row role=\"tablist\"\n{tabs}"
+        "routes nav\n  tab home \"/\"\n  tab more \"/more\"\ncomponent App\n  view\n    main\n      for t in nav.tabs key=t.name\n        column role=\"tabpanel\" id=`panel-${{t.name}}`\n          for e in t.stack key=e.id\n            column\n              text e.name\n      row role=\"tablist\"\n{tabs}"
     )
 }
 
@@ -608,7 +605,7 @@ fn a_dialog_role_on_a_box_is_named_with_its_repair() {
     assert!(
         m.starts_with("`role=\"dialog\"` on a `column` names a dialog without making one")
             && m.contains("no Escape")
-            && m.contains("a route with `navigationPresentation=\"modal\"`")
+            && m.contains("a `modal` route under `routes`")
             && m.contains("`dialog role=\"alertdialog\"`, opened with `showModal(id)`")
             && m.contains("docs/recipes/navigation-stack.md"),
         "{m}"
@@ -635,7 +632,7 @@ fn a_dialog_a_popover_and_a_modal_route_are_not_named() {
         assert_eq!(warned(&buttons(view)), [], "{view}");
     }
     // A route the router presents as a sheet.
-    let sheet = "routes nav\n  home \"/\"\n    add \"/add\"\ncomponent App\n  action back\n    nav = back(nav)\n  view\n    main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}` navigationPresentation=(e.name == \"add\" ? \"modal\" : \"push\") role=\"dialog\" position=\"absolute\" inset=0\n          text e.name\n";
+    let sheet = "routes nav\n  home \"/\"\n    add \"/add\" modal\ncomponent App\n  action back\n    nav = back(nav)\n  view\n    main width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column role=\"dialog\" position=\"absolute\" inset=0\n          text e.name\n";
     assert_eq!(warned(sheet), []);
 }
 
@@ -1283,7 +1280,7 @@ fn a_header_a_box_below_its_route_is_named_with_the_repair() {
     let src = |root: &str, route: &str| {
         // The root's `min-height=0` keeps its scroller scrolling (`lower-scroll-grows`).
         let root = root.replacen("column flex=1", "column flex=1 min-height=0", 1);
-        format!("routes nav\n  home \"/\"\ncomponent App\n  view\n    main navigationKey=`${{top(nav).id}}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` position=\"absolute\" inset=0{route}\n          Home()\ncomponent Home\n  view\n    {root}\n      header\n        text \"Home\" role=\"heading\" aria-level=1\n      scroll flex=1\n        text \"body\"\n")
+        format!("routes nav\n  home \"/\"\ncomponent App\n  view\n    main width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column position=\"absolute\" inset=0{route}\n          Home()\ncomponent Home\n  view\n    {root}\n      header\n        text \"Home\" role=\"heading\" aria-level=1\n      scroll flex=1\n        text \"body\"\n")
     };
     let nested = src("column flex=1", "");
     assert_eq!(warned(&nested), [(NESTED.to_string(), 12)]);
@@ -1292,7 +1289,7 @@ fn a_header_a_box_below_its_route_is_named_with_the_repair() {
         warnings[0].message.contains("inside the `column` that is")
             && warnings[0]
                 .message
-                .contains("move the route's `navigationKey`")
+                .contains("move the header up directly under the route screen's root box")
             && warnings[0].message.contains("`navigationBar=\"none\"`"),
         "{warnings:?}"
     );

@@ -10,12 +10,12 @@ component App
   action reveal
     showModal("confirm")
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button "Next" press=pushVisit testId="next"
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
           if tab.name == "home"
-            column navigationKey=`${visit.id}`
+            column
               column
                 button press=reveal testId="open-one"
                   text label

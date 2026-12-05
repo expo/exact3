@@ -47,10 +47,7 @@ pub fn contains_absolute(name: &str, value: &contract_syntax::Expr) -> bool {
     }
     match attr(name) {
         Some(AttrTarget::Styles(rows)) => rows.iter().any(|row| CONTAINS_ABSOLUTE.contains(row)),
-        _ => matches!(
-            name,
-            "backgroundMaterial" | "navigationKey" | "navigationPresentation" | "contextTarget"
-        ),
+        _ => matches!(name, "backgroundMaterial" | "contextTarget"),
     }
 }
 
@@ -67,13 +64,15 @@ pub(crate) fn positioned(
     span: contract_syntax::Span,
     host_transform: bool,
     holds_nothing: bool,
+    is_route_box: bool,
 ) -> Result<Option<Vec<contract_syntax::Attr>>, crate::LowerError> {
     use contract_syntax::Expr;
     let literal =
         |a: &contract_syntax::Attr, v: &str| matches!(&a.value, Expr::Str(s, _) if s == v);
     let contains = !in_svg
         && !tag.node_type.is_svg_element()
-        && (host_transform
+        && (is_route_box
+            || host_transform
             || attrs.iter().any(|a| contains_absolute(&a.name, &a.value))
             || tag.node_type.scrolls_by_default()
             || tag.node_type == NodeType::Canvas
@@ -111,6 +110,7 @@ pub(crate) fn positioned(
         // containing block of nothing, and a positioned box costs a host a
         // layer to paint and hit-test (10,000 grid rows' clipping cells: a 25 ms hit test a pointer event).
         None if holds_nothing
+            && !is_route_box
             && !host_transform
             && !tag.node_type.scrolls_by_default()
             && tag.node_type != NodeType::Canvas
@@ -120,8 +120,6 @@ pub(crate) fn positioned(
                     || matches!(
                         a.name.as_str(),
                         "backgroundMaterial"
-                            | "navigationKey"
-                            | "navigationPresentation"
                             | "contextTarget"
                             | "z-index"
                             | "top"

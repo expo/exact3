@@ -6,10 +6,10 @@
 use EmptyState from "exact:content"
 
 routes nav
-  tab places "/"
-    place "/place/:id"
-  tab saved "/saved"
-    savedPlace "/saved/:id"
+  tab places "/" scroll=`content-${id}`
+    place "/place/:id" scroll=`content-${id}`
+  tab saved "/saved" scroll=`content-${id}`
+    savedPlace "/saved/:id" scroll=`content-${id}`
 
 shape Place
   id: string
@@ -40,13 +40,13 @@ component App
   action toggle(id: string)
     saved = saved.includes(id) ? saved.filter(s => s != id) : saved.concat([id])
   view
-    main navigationKey=`${top(nav).id}` navigate=follow testId="app" width="100%" height="100%"
+    main navigate=follow testId="app" width="100%" height="100%"
       display="flex" flex-direction="column"
       column flex=1 min-height=0 position="relative"
         for t in nav.tabs key=t.name
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
             for e in t.stack key=e.id
-              column navigationKey=`${e.id}` navigationScroll=`content-${e.id}` position="absolute" inset=0
+              column position="absolute" inset=0
                 display="flex" flex-direction="column"
                 header display="flex" flex-wrap="wrap" align-items="center" gap=8 padding="8px 16px"
                   text (e.name == "places" ? "Starter" : e.name == "saved" ? "Saved" : nameOf(places, e.params.id))

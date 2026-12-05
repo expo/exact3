@@ -11,9 +11,9 @@ const APP: &str = r#"routes nav
 
 component App
   view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+    main width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` SAFE testId="route" position="absolute" inset=0
+        column SAFE testId="route" position="absolute" inset=0
           column margin-top="calc(-1 * var(--exact-safe-area-inset-top))" padding-top="var(--exact-safe-area-inset-top)" testId="hero"
             text "Hero" testId="hero-text"
           column --exact-safe-area-inset-top="8px" testId="own"
@@ -99,7 +99,7 @@ fn the_opt_out_belongs_to_a_content_owner() {
       text "x"
 "#;
     let error = contract::compile(source).unwrap_err().to_string();
-    assert!(error.contains("navigationKey"), "{error}");
+    assert!(error.contains("route screen"), "{error}");
     let tab = r#"component App
   view
     column role="tabpanel" -exact-safe-area="bottom left"

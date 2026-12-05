@@ -60,7 +60,7 @@ option | value
 time | datetime format
 progress | value max start end
 list | listStyle appearance virtualized refreshing scroll-start | reachstart reachend refresh
-scroll | scrollTop navigationScroll keyboardDismissMode | scroll scrollend
+scroll | scrollTop keyboardDismissMode | scroll scrollend
 dialog | closedby | cancel close
 
 ## rules
@@ -86,27 +86,27 @@ component App
 
 ## how
 ### a second screen, a sheet
-A screen is a route, not an `if`; a sheet's root adds `navigationPresentation="modal"`, its Cancel the `id` `navigationBack` names (`pattern list-detail`).
+A screen is a route, not an `if`; a sheet route adds `modal` on its `routes` row, its Cancel the `id` `routes <slot> back="..."` names (`pattern list-detail`).
 ```contract
-routes nav
+routes nav back="back"
   home "/"
-    edit "/edit"
+    edit "/edit" modal
 action open
   nav = push(nav, "/edit")
 action back
   nav = back(nav)
 action save
   nav = back(nav)
-main navigationKey=`${top(nav).id}` navigationBack="back"
+main
   for e in stack(nav) key=e.id
     if e.name == "home"
-      column navigationKey=`${e.id}` position="absolute" inset=0
+      column position="absolute" inset=0
         header
           text "Notes" role="heading" aria-level=1
           button press=open
             text "New"
     if e.name == "edit"
-      column navigationKey=`${e.id}` navigationPresentation="modal" position="absolute" inset=0
+      column position="absolute" inset=0
         header
           button id="back" press=back aria-label="Cancel"
             image "symbol:close"

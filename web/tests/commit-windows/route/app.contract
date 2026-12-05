@@ -21,7 +21,7 @@ component App
     nav = push(nav, "/detail")
     count = 1 / divisor
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       text `${count}` testId="count"
       text top(nav).url testId="address"
       button press=advance testId="advance"
@@ -38,7 +38,7 @@ component App
         text "Confirm"
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name == "home" and editor
               Editor()
             if visit.name == "detail"

@@ -29,10 +29,8 @@ fn a_routeless_header_names_the_navigation_root_and_screen_it_needs() {
     let note = notes.iter().find(|note| note.id == ID).unwrap();
     for phrase in [
         "on iOS",
-        "navigation root",
-        "separately keyed screen",
+        "no declared `routes` stack",
         "first child",
-        "navigationKey",
         "appearance=\"none\"",
         "docs/recipes/navigation-stack.md",
     ] {
@@ -137,32 +135,12 @@ fn hidden_computed_and_authored_headers_or_wrappers_get_the_benefit() {
 }
 
 #[test]
-fn only_routes_in_the_expanded_view_suppress_the_warning() {
-    for tail in [
-        "column navigationKey=\"home\"",
-        "if shown\n  column navigationKey=\"home\"",
-        "if shown\n  text \"Other\"\nelse\n  column navigationKey=\"home\"",
-        "match some(1)\n  case some(n)\n    column navigationKey=\"home\"\n  case none\n    text \"Other\"",
-        "match some(1)\n  case some(n)\n    text \"Other\"\n  case none\n    column navigationKey=\"home\"",
-        "for n in [1] key=n\n  column navigationKey=\"home\"",
-        "Home()",
-    ] {
-        let view = format!("{}{}", screen(HEADER), tail.lines().map(|line| format!("  {line}\n")).collect::<String>());
-        let src = format!("{}component Home\n  view\n    column navigationKey=\"home\"\n", app(&view));
-        assert_eq!(warnings(&src).len(), 1, "a lone root is not a route: {src}");
-        let routed = src.replacen("    column", "    column navigationKey=\"root\"", 1);
-        assert!(warnings(&routed).is_empty(), "{routed}");
-    }
-    for key in [
-        "navigationKey=\"home\"",
-        "navigationKey=\"home\" navigationBack=\"back\"",
-    ] {
-        let src = app(&screen(HEADER).replacen("column", &format!("main {key}"), 1));
-        assert_eq!(warnings(&src).len(), 1, "{src}");
-    }
-    let repaired = screen(&screen(HEADER).replacen("column", "column navigationKey=\"home\"", 1))
-        .replacen("column", "column navigationKey=\"home\"", 1);
-    assert!(warnings(&app(&repaired)).is_empty());
+fn declared_routes_stack_suppresses_the_warning() {
+    let routed = "routes nav\n  home \"/\"\ncomponent App\n  view\n    main\n      for e in stack(nav) key=e.id\n        column\n          header display=\"flex\"\n            text \"Household\" role=\"heading\" aria-level=1\n";
+    assert!(warnings(routed).is_empty(), "{routed}");
+    // Routes declared without any stack walk in the view still warn.
+    let unstacked = "routes nav\n  home \"/\"\ncomponent App\n  view\n    column\n      header display=\"flex\"\n        text \"Household\" role=\"heading\" aria-level=1\n";
+    assert_eq!(warnings(unstacked).len(), 1, "{unstacked}");
 }
 
 #[test]
@@ -205,11 +183,11 @@ fn unknown_presentation_only_matters_where_a_heading_could_be() {
 }
 
 #[test]
-fn keyed_elements_outside_the_first_root_are_not_navigation_routes() {
-    let keys = "column navigationKey=\"root\"\n  column navigationKey=\"home\"";
+fn non_routed_nested_columns_still_warn() {
+    let inner = "column\n  text \"Inner\"";
     for view in [
-        screen(&format!("{HEADER}\n{keys}")),
-        screen(&format!("{HEADER}\n{}", screen(keys))),
+        screen(&format!("{HEADER}\n{inner}")),
+        screen(&format!("{HEADER}\n{}", screen(inner))),
     ] {
         let src = app(&view);
         assert_eq!(warnings(&src).len(), 1, "{src}");

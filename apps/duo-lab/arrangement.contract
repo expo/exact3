@@ -25,7 +25,7 @@ component ArrangementScreen
   action layout(value: string)
     mode = value
   view
-    column navigationKey=routeKey navigationBar=(anchored ? "none" : "auto") testId=`screen-${routeName}` position="absolute" inset=0
+    column navigationBar=(anchored ? "none" : "auto") testId=`screen-${routeName}` position="absolute" inset=0
       if not anchored
         ArrangementChrome(title=title, nextTitle=nextTitle, prefix=prefix, mode=mode, controls=nativeArrangement, openNext=openNext, showSplit=layout("split"), showOverlay=layout("overlay"), showAuthored=layout("css"))
       column id=`${prefix}-container` hatch="arranged-panes" data-pane-layout=active testId=`${prefix}-container` flex=1 min-height=0 position="relative" display="flex" flex-direction=(anchored ? "column" : direction) gap=(anchored ? 0 : 12)

@@ -16,7 +16,7 @@ component App
   action goTo(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=goTo
+    main navigate=goTo
       button press=hide testId="recover"
         text "Hide"
       link href="/detail"

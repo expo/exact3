@@ -5,7 +5,7 @@ const ID: &str = "lower-list-beside-fixed";
 /// A route with an inline title over `body`, its lines at the route's depth.
 fn route(body: &str) -> String {
     let body: String = body.lines().map(|l| format!("          {l}\n")).collect();
-    format!("routes nav\n  home \"/\"\ncomponent App\n  state q = \"\"\n  state shown = true\n  action go\n    q = \"x\"\n  action edit(value: string)\n    q = value\n  view\n    main navigationKey=`${{top(nav).id}}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` position=\"absolute\" inset=0\n          header\n            text \"Inbox\" role=\"heading\" aria-level=2\n{body}")
+    format!("routes nav\n  home \"/\"\ncomponent App\n  state q = \"\"\n  state shown = true\n  action go\n    q = \"x\"\n  action edit(value: string)\n    q = value\n  view\n    main width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column position=\"absolute\" inset=0\n          header\n            text \"Inbox\" role=\"heading\" aria-level=2\n{body}")
 }
 
 fn warnings(src: &str) -> Vec<(String, u32)> {

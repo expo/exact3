@@ -10,7 +10,7 @@ use NextTrains, NextTrainsProps from "./widget.contract"
 // into the plan.
 
 // @ref LLP 1038 D2, D6 — each screen has a URL and a retained stack entry.
-routes nav
+routes nav back="back"
   home "/" render=build
     stations "/stations" render=build
     webDeck "/web-deck" render=build
@@ -213,10 +213,10 @@ component Caltrain
     // The root's background fills the status bar and home indicator margins.
     // Text is sized in em from this root: 16 on a phone or a desktop, 24 on
     // a TV (pointer none), read across a room.
-    main navigationKey=`${current.id}` navigationBack="back" navigate=follow position="relative" testId="caltrain-main" viewport-fit="cover" width="100%" height="100%" font-size=(tv ? 24 : 16) background-color=canvasColor accent-color="light-dark(#a92d21, #ff9b90)"
+    main navigate=follow position="relative" testId="caltrain-main" viewport-fit="cover" width="100%" height="100%" font-size=(tv ? 24 : 16) background-color=canvasColor accent-color="light-dark(#a92d21, #ff9b90)"
       for e in stack(nav) key=e.id
         if e.name == "webDeck"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0
+          column navigationBar="none" position="absolute" inset=0
             ArtworkScheme(on=skyOn, scheme="dark")
               section role="region" aria-label="Deck fixture" testId="deck-screen" color="CanvasText" padding-top="calc(env(safe-area-inset-top) + 20px)" padding-right="calc(env(safe-area-inset-right) + 20px)" padding-bottom="calc(env(safe-area-inset-bottom) + 20px)" padding-left="calc(env(safe-area-inset-left) + 20px)"
                 row align-items="center" justify-content="space-between"
@@ -229,7 +229,7 @@ component Caltrain
                 text `${deckLoaded}` testId="deck-loaded" color="CanvasText"
                 text deckMessage testId="deck-message" color="CanvasText"
         if e.name == "home" or e.name == "stations"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0
+          column navigationBar="none" position="absolute" inset=0
             // The sky or the plain page around the same content, written once:
             // `Sky` declares a slot and the content is what is indented under it.
             Sky(on=skyOn, material=material, selectedId=selectedId, dim=tv)

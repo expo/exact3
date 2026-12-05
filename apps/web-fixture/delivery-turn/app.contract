@@ -27,7 +27,7 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       link href="/detail" testId="open"
         text "Open detail"
       button press=fill(0) testId="previous"
@@ -38,7 +38,7 @@ component App
         text "Fill sixty-four"
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name != "detail" and visit.name != "other"
               column testId="catalogue"
                 for row in catalogue.rows key=row.id

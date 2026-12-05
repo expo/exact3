@@ -373,7 +373,7 @@ pub(crate) fn prepare(
         }
     }
     let views = file.components.iter().flat_map(|c| Node::walk(&c.view));
-    let used_comps: BTreeSet<&str> = views
+    let mut used_comps: BTreeSet<&str> = views
         .filter_map(|n| match n {
             Node::Use { name, children, .. } => {
                 let target_is_slot = file
@@ -386,6 +386,13 @@ pub(crate) fn prepare(
             _ => None,
         })
         .collect();
+    if let Some(routes) = &file.routes {
+        for row in &routes.rows {
+            if let Some(name) = &row.component {
+                used_comps.insert(name.as_str());
+            }
+        }
+    }
     keep.retain(|name| used_comps.contains(name.as_str()));
     loop {
         if keep.is_empty() {

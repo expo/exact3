@@ -11,7 +11,7 @@ component SavedAddress
   action other
     nav = select(nav, "other")
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=save testId="save"
         text "Save Home"
       button press=pushSaved testId="push"

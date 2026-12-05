@@ -12,7 +12,7 @@ component ColdVisit
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       if top(nav).name == "home"
         input type="password" value=draft input=edit aria-label="Draft" testId="draft"
         link href="/detail" testId="detail"

@@ -299,7 +299,7 @@ fn a_shape_the_native_sheet_cannot_present_is_refused_naming_the_row() {
         // A laid-out modal is told what takes any content.
         (
             format!("{open}\n  column\n{action}"),
-            "a modal you lay out yourself is a sheet, a route with `navigationPresentation=\"modal\"`",
+            "a modal you lay out yourself is a sheet, a `modal` route",
         ),
         // The hosts present buttons only: a `link` action is any other row.
         (

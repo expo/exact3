@@ -22,8 +22,7 @@ fn navigation_back_is_an_inert_browser_history_hint() {
     .unwrap();
     std::fs::write(
         plain.join("app.contract"),
-        include_str!("../../apps/web-fixture/back-hint/app.contract")
-            .replace(" navigationBack=\"back\"", ""),
+        include_str!("../../apps/web-fixture/back-hint/app.contract").replace(" back=\"back\"", ""),
     )
     .unwrap();
     let baseline = build(&Build {

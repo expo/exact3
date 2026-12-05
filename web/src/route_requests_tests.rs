@@ -132,10 +132,10 @@ component App
   action leave
     nav = back(nav)
   view
-    main navigationKey=`${route.id}` navigate=follow
+    main navigate=follow
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name == "list"
               link href="/items/7" testId="item-link"
                 text "Open detail"
@@ -343,10 +343,10 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${route.id}` navigate=follow
+    main navigate=follow
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name == "list"
               link href="/items/7"
                 text "Open"
@@ -390,10 +390,10 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${route.id}` navigate=follow
+    main navigate=follow
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name == "detail"
               text answer.value
 "#;
@@ -436,10 +436,10 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${route.id}` navigate=follow
+    main navigate=follow
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name == "detail"
               text answer.value
 "#;
@@ -487,10 +487,10 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${route.id}` navigate=follow
+    main navigate=follow
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name == "detail"
               text answer.value
 "#;

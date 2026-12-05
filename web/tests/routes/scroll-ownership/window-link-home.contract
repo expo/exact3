@@ -5,7 +5,7 @@ component WindowLink
   action other
     nav = select(nav, "other")
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=other testId="other"
         text "Other"
       link href="/" testId="home-link"

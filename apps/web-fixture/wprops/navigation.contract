@@ -1,10 +1,15 @@
+routes nav
+  home "/" render=build scroll="content"
+  notfound render=build
+
 component NavigationMetadata
   view
-    column navigationKey="root"
-      main navigationKey="page" navigationBar="none" navigationScroll="content"
-        header
-          text "Heading" role="heading" aria-level=1
-          button
-            text "Action"
-        scroll id="content" overflow="auto" height=500
-          text "Content"
+    column
+      for e in stack(nav) key=e.id
+        main navigationBar="none"
+          header
+            text "Heading" role="heading" aria-level=1
+            button
+              text "Action"
+          scroll id="content" overflow="auto" height=500
+            text "Content"

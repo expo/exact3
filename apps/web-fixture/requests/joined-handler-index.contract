@@ -40,23 +40,23 @@ component Notes
   action save
     send saved = rename(openId, title)
   view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+    main width="100%" height="100%"
       text `${chosen}` testId="chosen"
       for e in stack(nav) key=e.id
         if e.name == "notes"
-          column navigationKey=`${e.id}` position="absolute" inset=0 testId="list"
+          column position="absolute" inset=0 testId="list"
             for n, i in list key=n.id
               button press=pick(i) appearance="none" testId=`row-${n.id}`
                 text n.title testId=`title-${n.id}`
         if e.name == "note"
-          column navigationKey=`${e.id}` position="absolute" inset=0 gap=8
+          column position="absolute" inset=0 gap=8
             input value=title input=edit aria-label="Title" testId="title"
             button press=save testId="save"
               text "Save"
             if failed(saved)
               text "The note couldn't be saved." testId="error"
         if e.name == "notfound"
-          column navigationKey=`${e.id}` position="absolute" inset=0 gap=8 testId="not-found"
+          column position="absolute" inset=0 gap=8 testId="not-found"
             h1 "Page not found" testId="not-found-title"
             text `There is no page at ${e.url}.` testId="not-found-message"
             button press=home testId="not-found-home"

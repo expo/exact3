@@ -11,10 +11,10 @@
 // the toast after it paints over the routes on every host. A pushed screen's
 // content is a keyed `for`, as shop's product screen was, and a location
 // typed into the root (LLP 1038 D11) selects a tab.
-routes nav
+routes nav back="back"
   tab home "/"
     item "/item/:id"
-    add "/add"
+    add "/add" modal
     full "/full"
   tab saved "/saved"
     note "/note"
@@ -43,12 +43,12 @@ component Tabs
   action hush
     toast = ""
   view
-    main testId="navigation" navigationKey=`${current.id}` navigationBack="back" navigate=follow width="100%" height="100%" display="flex" flex-direction="column" background-color="#ffffff" color="#111111" accent-color="#0a7d32"
+    main testId="navigation" navigate=follow width="100%" height="100%" display="flex" flex-direction="column" background-color="#ffffff" color="#111111" accent-color="#0a7d32"
       column testId="panels" flex=1 min-height=0 position="relative"
         for t in nav.tabs key=t.name
           column role="tabpanel" id=`panel-${t.name}` testId=`panel-${t.name}` position="absolute" inset=0
             for e in t.stack key=e.id
-              column navigationKey=`${e.id}` navigationPresentation=(e.name == "add" ? "modal" : "") testId=`route-${e.name}` position="absolute" inset=0 display="flex" flex-direction="column" gap=8 padding=16 background-color=(e.name == "add" ? "#fde68a" : "#ffffff")
+              column testId=`route-${e.name}` position="absolute" inset=0 display="flex" flex-direction="column" gap=8 padding=16 background-color=(e.name == "add" ? "#fde68a" : "#ffffff")
                 if e.name != "home" and e.name != "saved"
                   button id="back" press=back testId=`back-${e.name}`
                     text "Back"

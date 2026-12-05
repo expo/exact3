@@ -593,7 +593,7 @@ impl Lowerer<'_> {
                     _ => cancels.push(row),
                 },
                 // A modal laid out as a column of rows is a sheet.
-                other => return refuse(row, format!("a `{other}` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a route with `navigationPresentation=\"modal\"` (docs/recipes/navigation-stack.md)")),
+                other => return refuse(row, format!("a `{other}` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a `modal` route under `routes` (docs/recipes/navigation-stack.md)")),
             }
         }
         for (i, later) in cancels.iter().enumerate() {

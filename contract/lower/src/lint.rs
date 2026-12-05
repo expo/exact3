@@ -573,6 +573,18 @@ pub fn lint_unused(file: &File) -> Vec<LowerError> {
     let mut reached = vec![false; file.components.len()];
     reached[0] = true;
     let mut todo = vec![0];
+    if let Some(routes) = &file.routes {
+        for row in &routes.rows {
+            if let Some(name) = &row.component {
+                for (j, c) in file.components.iter().enumerate() {
+                    if c.name == *name && !reached[j] {
+                        reached[j] = true;
+                        todo.push(j);
+                    }
+                }
+            }
+        }
+    }
     while let Some(i) = todo.pop() {
         fn uses<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
             for n in nodes {
@@ -663,8 +675,10 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                     span,
                     ..
                 } => {
-                    if tags::tag(tag).is_none() && !native::is_module_tag(tag) {
+                    if tags::tag(tag).is_none() && !native::is_module_tag(tag) && tag != "outlet" {
                         errors.push(unknown_tag(tag, *span));
+                    } else if tag == "outlet" {
+                        // Declarative `outlet` is expanded during type-directed view expansion (LLP 1210.002).
                     } else {
                         let coerced = svg::coerce_lengths(tag, false, attrs);
                         let attrs = coerced.as_deref().unwrap_or(attrs);

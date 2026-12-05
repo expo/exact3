@@ -1,9 +1,14 @@
+routes nav back="back"
+  tab c "/"
+  tab b "/b"
+  tab a "/a"
+  notfound
+
 component App
   state names = ["a", "b", "c"]
-  state selected = "c"
   state seed = 1
   action pick(name: string)
-    selected = name
+    nav = select(nav, name)
   action bump
     seed = seed + 1
   action reorder
@@ -11,16 +16,19 @@ component App
   action remove
     names = ["a", "c"]
   view
-    main navigationKey=selected navigationBack="back"
+    main
       button "bump" press=bump testId="bump"
       button "reorder" press=reorder testId="reorder"
       button "remove" press=remove testId="remove"
       row role="tablist"
         for name in names key=name
-          button name role="tab" aria-controls=`panel-${name}` aria-selected=(selected == name) press=pick(name) testId=`tab-${name}`
+          button name role="tab" aria-controls=`panel-${name}` aria-selected=(nav.tab == name) press=pick(name) testId=`tab-${name}`
       for name in names key=name
         column role="tabpanel" id=`panel-${name}`
-          Counter(name=name, seed=seed)
+          for t in nav.tabs key=t.name
+            if t.name == name
+              for e in t.stack key=e.id
+                Counter(name=name, seed=seed)
 
 component Counter
   props
@@ -30,7 +38,7 @@ component Counter
   action inc
     n = n + 1
   view
-    column navigationKey=name
+    column
       button "inc" press=inc testId=`inc-${name}`
       text `${n}` testId=`count-${name}`
 

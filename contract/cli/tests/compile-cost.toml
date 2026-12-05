@@ -16,7 +16,10 @@ parent = 31409806
 # The guarded save in fed91cff compiles the loaded-note predicate and the
 # conditional request. Paired sources on the repaired compiler use 32330392
 # and 31547831 instructions, an increase of 782561.
-ceiling = 33762858
+# LLP 1210.002 Phase 2 refactors apps/notes/app.contract into four declarative
+# route components (`Notes`, `NotesList`, `NoteDetail`, `NotFound`) with `outlet`
+# expansion and entity-keyed route state reset (~34.26M instructions; +1.24M).
+ceiling = 35000000
 outcome = "accepted"
 [[program]]
 path = "apps/caltrain/app.contract"

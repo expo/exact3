@@ -30,7 +30,7 @@ component App
   action follow(url: string)
     nav = go(nav, url == "/protected" ? "/?q=guarded" : url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       if route.name == "list"
         link href="/items/7?q=blue" testId="item-link"
           text "Item 7"

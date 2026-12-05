@@ -8,10 +8,10 @@ component App
   action increment
     count = count + 1
   view
-    main navigationKey=`${top(nav).id}`
+    main
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name == "home"
               text `${count}` testId="count"
               column testId="rows"

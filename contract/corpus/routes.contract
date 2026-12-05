@@ -1,10 +1,10 @@
 // @ref LLP 1038 D2/D3, D6 — Interview's table and the selected stack as rows.
-routes nav
+routes nav back="back"
   tab home "/"
     notifications "/notifications"
     post "/post/:post"
   tab prompts "/prompts"
-    ask "/prompts/new"
+    ask "/prompts/new" modal
     question "/prompt/:question"
       write "/prompt/:question/write"
   tab messages "/messages"
@@ -52,10 +52,10 @@ component Interview
   action home
     nav = open(nav, "/")
   view
-    main navigationKey=`${current.id}` navigationBack="back" navigate=followLink testId="navigation" width="100%" height="100%"
+    main navigate=followLink testId="navigation" width="100%" height="100%"
       text nav.tab testId="tab"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationPresentation=(e.name == "ask" ? "modal" : "") testId=`route-${e.id}` position="absolute" top=0 bottom=0 left=0 right=0 padding=16 gap=12 box-sizing="border-box" background-color="#ffffff" display="flex" flex-direction="column"
+        column testId=`route-${e.id}` position="absolute" top=0 bottom=0 left=0 right=0 padding=16 gap=12 box-sizing="border-box" background-color="#ffffff" display="flex" flex-direction="column"
           row gap=8 padding=8 height=44 box-sizing="border-box" role="tablist"
             button role="tab" aria-selected=(nav.tab == "home") press=selectTab("home") testId=`select-home-${e.id}`
               text "Home"

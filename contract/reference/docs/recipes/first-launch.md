@@ -16,11 +16,11 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+    main navigate=follow width="100%" height="100%"
       for e in stack(nav) key=e.id
         if e.name == "habits"
           if welcomed
-            column navigationKey=`${e.id}` position="absolute" inset=0
+            column position="absolute" inset=0
               header padding="8px 16px"
                 text "Habits" role="heading" aria-level=1
               list appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="habits"
@@ -29,7 +29,7 @@ component App
                     row
                       text h
           else
-            column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0
+            column navigationBar="none" position="absolute" inset=0
               scroll flex=1 min-height=0
                 column min-height="100%" box-sizing="border-box" padding=24 gap=16
                   justify-content="center" text-align="center"

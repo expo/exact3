@@ -12,7 +12,7 @@ impl DataSource for NoData {
     }
 }
 
-const SOURCE: &str = r#"routes nav
+const SOURCE: &str = r#"routes nav back="back"
   tab home "/"
     share "/share"
   notfound
@@ -24,7 +24,7 @@ component App
   action back
     nav = back(nav)
   view
-    column navigationKey=`${here.id}` navigationBack="back" navigate=follow
+    column navigate=follow
       text (here.name == "share" ? searchParam(here, "text") : "home") testId="text"
       text `${files.files.length} ${files.pending} ${files.dropped}` testId="counts"
       for f in files.files key=f.path

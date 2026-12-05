@@ -15,7 +15,7 @@ component App
   action restoreFocus
     restored = restored + 1
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=choose("list") role="tab" testId="list"
         text "List"
       button press=choose("other") role="tab" testId="other"
@@ -31,5 +31,5 @@ component App
         text "Second"
       for tab in nav.tabs key=tab.name
         for entry in tab.stack key=entry.id
-          column navigationKey=`${entry.id}` testId="pane"
+          column testId="pane"
             text entry.name

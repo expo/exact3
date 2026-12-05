@@ -292,108 +292,6 @@ pub(super) fn swipe(attrs: &[Attr], children: &[Node], fresh: bool, out: &mut Ve
     }
 }
 
-/// How a `navigationKey` reads.
-enum Key {
-    /// A written key (`"rooms"`).
-    Literal(String),
-    /// The id of the visit on top, `${top(nav).id}`.
-    TopId,
-    /// An entry's id, `${e.id}`.
-    EntryId(String),
-    /// Anything else, a choice among keys included: the benefit of the doubt.
-    Other,
-}
-
-fn key_of(e: &Expr) -> Key {
-    let id = |x: &Expr| match x {
-        Expr::Member(base, field, _) if field == "id" => match &**base {
-            Expr::Call(name, _, _) if name == "top" => Some(Key::TopId),
-            Expr::Ident(..) => spell(x).map(Key::EntryId),
-            _ => None,
-        },
-        _ => None,
-    };
-    match e {
-        Expr::Str(s, _) => Key::Literal(s.clone()),
-        Expr::Template(parts, _) => match parts.as_slice() {
-            [TemplatePart::Expr(x)] => id(x).unwrap_or(Key::Other),
-            _ => Key::Other,
-        },
-        other => id(other).unwrap_or(Key::Other),
-    }
-}
-
-/// The `navigationKey` attributes of the routes under a navigation root: elements that carry
-/// one, found through choices and boxes (a tab panel), never inside another route.
-fn route_keys<'a>(nodes: &'a [Node], out: &mut Vec<&'a Attr>) {
-    for node in nodes {
-        if let Node::Element { attrs, .. } = node {
-            if let Some(k) = attr(attrs, "navigationKey") {
-                out.push(k);
-                continue;
-            }
-        }
-        for list in node.child_lists() {
-            route_keys(list, out);
-        }
-    }
-}
-
-/// `lower-navigation-key` (LLP 1116.010 D5): the navigation root's `navigationKey` names
-/// the route to show, so it has to be a key some route carries while that route is on top.
-/// A literal root key over routes keyed by their entry's id never names a pushed route:
-/// `main navigationKey="rooms"` over `navigationKey=`${e.id}`` shows nothing
-/// when a row is tapped. A root keyed `${top(nav).id}`, a visit's id
-/// (`"0"` at the stack's root), never names a route with a written key: that route is not
-/// the selected one, the stack's root screen has no native bar on iOS and `logs` says
-/// `navigationKey "0" matches no route`. A root that is a choice (the
-/// `rest` pattern's, which names "items" while the list is on top) is the benefit.
-pub(super) fn navigation_keys(
-    root: &[Attr],
-    children: &[Node],
-    declared: Option<Span>,
-    fresh: bool,
-    out: &mut Vec<LowerError>,
-) {
-    let Some(root_key) = attr(root, "navigationKey").filter(|_| fresh) else {
-        return;
-    };
-    let mut routes = Vec::new();
-    route_keys(children, &mut routes);
-    // The not-found screen the compiler writes for an app that declares none sits at the
-    // `routes` line, keyed by its entry's id: no author wrote it.
-    routes.retain(|r| Some(r.span) != declared);
-    match key_of(&root_key.value) {
-        Key::Literal(root_literal) if !root_literal.is_empty() => {
-            if let Some(entry) = routes.iter().find_map(|r| match key_of(&r.value) {
-                Key::EntryId(spelled) => Some(spelled),
-                _ => None,
-            }) {
-                out.push(LowerError {
-                    id: "lower-navigation-key",
-                    message: format!("the navigation root's `navigationKey` is the literal \"{root_literal}\", but its routes are keyed by their entry's id (`${{{entry}}}`): the root names the route to show, so a key that never changes never names a pushed one, and a push shows nothing. Key the root by the visit on top, `navigationKey=`${{top(nav).id}}``, and every route `navigationKey=`${{{entry}}}`` (docs/recipes/navigation-stack.md)"),
-                    span: root_key.span,
-                });
-            }
-        }
-        Key::TopId => {
-            for route in &routes {
-                if let Key::Literal(l) = key_of(&route.value) {
-                    if l.chars().all(|c| c.is_ascii_digit()) {
-                        continue;
-                    }
-                    out.push(LowerError {
-                        id: "lower-navigation-key",
-                        message: format!("this route's `navigationKey` is the literal \"{l}\", but the navigation root's is `${{top(nav).id}}`, the id of the visit on top (\"0\" at the stack's root): the root never names this route, so it is never the selected one (on iOS the screen has no native bar, and `logs` says `navigationKey \"0\" matches no route`). Key every route `navigationKey=`${{e.id}}``, or give the root an expression that names this key while the route is on top (the `rest` pattern's) (docs/agent-pitfalls.md)"),
-                        span: route.span,
-                    });
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
 /// `lower-navigation-split` (LLP 1116.010 D5): `navigationSplit` (a width, or `"none"`) is
 /// read from the stack's root route, the first route under the navigation root; on the root
 /// itself or on a box no host reads it, leaving the default 320-point list
@@ -402,7 +300,7 @@ pub(super) fn navigation_keys(
 pub(super) fn navigation_split(
     tag: &str,
     attrs: &[Attr],
-    keyed: bool,
+    is_route: bool,
     is_root: bool,
     fresh: bool,
     out: &mut Vec<LowerError>,
@@ -410,7 +308,7 @@ pub(super) fn navigation_split(
     let Some(a) = attr(attrs, "navigationSplit").filter(|a| a.written && fresh) else {
         return;
     };
-    if matches!(&a.value, Expr::Str(s, _) if s == "placeholder") || (keyed && !is_root) {
+    if matches!(&a.value, Expr::Str(s, _) if s == "placeholder") || (is_route && !is_root) {
         return;
     }
     let on = if is_root {
@@ -420,7 +318,7 @@ pub(super) fn navigation_split(
     };
     out.push(LowerError {
         id: "lower-navigation-split",
-        message: format!("`navigationSplit` is on {on} (this `{tag}`), where no host reads it, so the split keeps its default list width: it belongs to the stack's root route, the first element with a `navigationKey` under the navigation root, which says how wide a wide window's list column is, or \"none\" (docs/recipes/navigation-stack.md)"),
+        message: format!("`navigationSplit` is on {on} (this `{tag}`), where no host reads it, so the split keeps its default list width: it belongs to the stack's root route screen, which says how wide a wide window's list column is, or \"none\" (docs/recipes/navigation-stack.md)"),
         span: a.span,
     });
 }

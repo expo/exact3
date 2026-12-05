@@ -8,7 +8,7 @@
 fn the_detent_words_lower_and_others_are_refused() {
     let compile = |value: &str| {
         contract::compile(&format!(
-            "component App\n  view\n    column navigationKey=\"a\" navigationPresentation=\"modal\" navigationDetent=\"{value}\"\n"
+            "routes nav\n  home \"/\" modal\ncomponent App\n  view\n    main\n      for e in stack(nav) key=e.id\n        column navigationDetent=\"{value}\"\n"
         ))
     };
     for value in [
@@ -85,7 +85,7 @@ fn the_detent_words_lower_and_others_are_refused() {
 fn the_grabber_words_lower_and_others_are_refused() {
     let compile = |value: &str| {
         contract::compile(&format!(
-            "component App\n  view\n    column navigationKey=\"a\" navigationPresentation=\"modal\" navigationGrabber=\"{value}\"\n"
+            "routes nav\n  home \"/\" modal\ncomponent App\n  view\n    main\n      for e in stack(nav) key=e.id\n        column navigationGrabber=\"{value}\"\n"
         ))
     };
     for value in ["visible", "hidden", "auto"] {
@@ -104,7 +104,7 @@ fn the_grabber_words_lower_and_others_are_refused() {
 /// inside it.
 fn sheet(route: &str, inner: &str) -> String {
     format!(
-        "routes nav\n  home \"/\"\n    menu \"/menu\"\ncomponent App\n  state detents: string = \"medium large\"\n  view\n    main navigationKey=`${{top(nav).id}}` navigationBack=\"back\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` navigationPresentation=\"modal\" {route}\n          column {inner}\n            text e.name\n"
+        "routes nav back=\"back\"\n  home \"/\" modal\n    menu \"/menu\" modal\ncomponent App\n  state detents: string = \"medium large\"\n  view\n    main\n      for e in stack(nav) key=e.id\n        column {route}\n          column {inner}\n            text e.name\n"
     )
 }
 
@@ -155,7 +155,7 @@ fn the_initial_detent_is_one_of_the_sheets_heights() {
     // Off a route: a box in one, and a keyed element no navigation root holds.
     for src in [
         sheet("navigationDetent=\"medium large\"", "navigationInitialDetent=\"large\""),
-        "component App\n  view\n    column\n      column navigationKey=\"sheet\" navigationPresentation=\"modal\" navigationDetent=\"medium large\" navigationInitialDetent=\"large\"\n        text \"Sheet\"\n".into(),
+        "component App\n  view\n    column\n      column navigationDetent=\"medium large\" navigationInitialDetent=\"large\"\n        text \"Sheet\"\n".into(),
     ] {
         let error = contract::compile(&src).unwrap_err().to_string();
         assert!(

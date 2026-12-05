@@ -16,7 +16,7 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       row height=40
         button press=close testId="collapse"
           text "Collapse"
@@ -26,12 +26,12 @@ component App
           text "Leave"
       for visit in stack(nav) key=visit.id
         if visit.name == "detail"
-          column navigationKey=`${visit.id}` height=40
+          column height=40
             text "Details" testId="detail"
             button press=prepend testId="away-prepend"
               text "Prepend"
         else
-          column navigationKey=`${visit.id}`
+          column
             column height=(collapsed ? 0 : 480)
               list virtualized=true estimated-item-height=64 appearance="none" display="block" height=480 flex-shrink=1 min-height=0 overflow-y="auto" testId="list"
                 for position in range(84 + prepended) key=position - prepended

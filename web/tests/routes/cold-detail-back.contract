@@ -10,7 +10,7 @@ component ColdDetailBack
   action returnHome
     nav = back(nav)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       if top(nav).name == "home"
         text `${count}` testId="count"
         button press=increment testId="increment"

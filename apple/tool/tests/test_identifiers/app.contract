@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   tab home "/"
     detail "/detail"
   tab other "/other"
@@ -28,11 +28,11 @@ component App
     phase = phase
   view
     column width="100%" height="100%"
-      main navigationBack="back" flex=1 min-height=0 width="100%"
+      main flex=1 min-height=0 width="100%"
         for t in nav.tabs key=t.name
           column position="absolute" inset=0
             for e in t.stack key=e.id
-              column navigationKey=`${e.id}` navigationBar=(e.name == "detail" ? "auto" : "none") position="absolute" inset=0 align-items="start"
+              column navigationBar=(e.name == "detail" ? "auto" : "none") position="absolute" inset=0 align-items="start"
                 if e.name == "home"
                   button "Advance identifier" press=advance testId="native-button" width=220 height=44
                   if phase < 2

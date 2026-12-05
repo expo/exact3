@@ -5,7 +5,7 @@ for a menu.
 
 ```contract
 routes nav
-  home "/"
+  home "/" scroll="notes-list"
 
 shape Note
   id: string
@@ -23,9 +23,9 @@ component Notes
   action aim(id: string)
     aimed = id
   view
-    main navigationKey=`${top(nav).id}` testId="app" width="100%" height="100%"
+    main testId="app" width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationScroll="notes-list" position="absolute" inset=0
+        column position="absolute" inset=0
           header display="flex" flex-wrap="wrap" align-items="center" gap=8 padding="8px 16px"
             text "Notes" role="heading" aria-level=1 flex=1
             input type="search" value=query input=search placeholder="Search" aria-label="Search notes"

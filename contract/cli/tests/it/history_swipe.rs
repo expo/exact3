@@ -16,7 +16,7 @@ component App
   action swiped(e: HistorySwipeEvent)
     seen = `${seen}${e.phase} ${e.direction} ${e.amount} ${e.clientY};`
   view
-    main navigationKey="app" navigationBack="" navigate=follow historyswipe=swiped
+    main navigate=follow historyswipe=swiped
       text seen testId="seen"
 "#;
 

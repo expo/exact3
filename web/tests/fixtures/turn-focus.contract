@@ -13,7 +13,7 @@ component App
   action jump
     nav = push(nav, "/detail")
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=load(8) testId="load-8"
         text "Eight"
       button press=load(64) testId="load-64"
@@ -28,5 +28,5 @@ component App
         text `${i}` testId="retained"
       for t in nav.tabs key=t.name
         for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
+          column
             text e.name

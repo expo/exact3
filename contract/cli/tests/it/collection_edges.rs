@@ -792,11 +792,11 @@ fn a_list_on_a_covered_route_waits_for_it_to_show() {
     let source = SOURCE
         .replace(
             "component App\n",
-            "routes nav\n  home \"/\"\n  post \"/post/:id\"\ncomponent App\n  derive current = top(nav)\n  action back\n    nav = back(nav)\n",
+            "routes nav back=\"back\"\n  home \"/\"\n  post \"/post/:id\"\ncomponent App\n  derive current = top(nav)\n  action back\n    nav = back(nav)\n",
         )
         .replace(
             "    list virtualized=true height=320 reachstart=onStart reachend=onEnd\n      for x in rows key=x\n        text `${x}` testId=`row-${x}` height=32\n",
-            "    main navigationKey=`${current.id}` navigationBack=\"back\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}`\n          if e.name == \"home\"\n            list virtualized=true height=320 reachstart=onStart reachend=onEnd\n              for x in rows key=x\n                text `${x}` testId=`row-${x}` height=32\n          if e.name == \"post\"\n            button id=\"back\" press=back\n              text \"Back\"\n",
+            "    main\n      for e in stack(nav) key=e.id\n        column\n          if e.name == \"home\"\n            list virtualized=true height=320 reachstart=onStart reachend=onEnd\n              for x in rows key=x\n                text `${x}` testId=`row-${x}` height=32\n          if e.name == \"post\"\n            button id=\"back\" press=back\n              text \"Back\"\n",
         );
     let mut r = Runner::boot(
         contract::compile(&source).unwrap(),

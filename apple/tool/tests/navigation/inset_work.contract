@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   small "/"
   large "/many"
 
@@ -19,10 +19,10 @@ component App
   action change
     unrelated = unrelated + 1
   view
-    main navigationBack="back" width="100%" height="100%" viewport-fit=(cover ? "cover" : "auto")
+    main width="100%" height="100%" viewport-fit=(cover ? "cover" : "auto")
       scroll aria-label="Window scroll" position="absolute" top=600 left=0 width=100 height=80
         text "Window content"
-      column navigationKey=`${top(nav).id}` navigationBar=(show ? "auto" : "none") position="absolute" inset=0
+      column navigationBar=(show ? "auto" : "none") position="absolute" inset=0
         header
           h1 "Inset work"
         for row in range((top(nav).name == "small" ? 2 : 16) + extra) key=row

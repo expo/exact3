@@ -7,7 +7,7 @@
 // its fields back: going back from the detail route restores the outer
 // title, and the deep head leaving the shallow description. Conformance
 // compares `state.head` after every step.
-routes nav
+routes nav back="back"
   tab home "/"
     detail "/detail/:item"
     plain "/plain"
@@ -25,7 +25,7 @@ component Heads
   action rename
     label = label == "one" ? "two" : "one"
   view
-    main navigationKey=`${current.id}` navigationBack="back" testId="navigation" width="100%" height="100%" box-sizing="border-box" padding=10 gap=6 display="flex" flex-direction="column" background-color="#ffffff"
+    main testId="navigation" width="100%" height="100%" box-sizing="border-box" padding=10 gap=6 display="flex" flex-direction="column" background-color="#ffffff"
       column testId="outer"
         if deep
           column testId="deep"
@@ -45,7 +45,7 @@ component Heads
         button press=rename testId="rename"
           text "rename"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` testId=`route-${e.name}` padding=8
+        column testId=`route-${e.name}` padding=8
           text e.name testId=`entry-${e.name}`
           if e.name == "detail"
             head title=`Detail ${e.params.item} ${label}` canonical=`/detail/${e.params.item}` status=404

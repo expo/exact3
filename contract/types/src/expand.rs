@@ -15,7 +15,8 @@
 //! with its own state (owned by the arm around that `children`).
 
 use contract_syntax::ast::{
-    Action, Attr, Binding, Component, Expr, File, Node, Param, ResourceDecl, Stmt, TypeExpr,
+    Action, Attr, Binding, Component, Expr, File, MutationDecl, Node, Param, ResourceDecl, Stmt,
+    Task, TypeExpr,
 };
 use contract_syntax::{implicit_notfound, implicit_notfound_view, Span, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +24,7 @@ use std::rc::Rc;
 
 pub mod calls;
 mod derives;
+pub(crate) mod routes;
 mod subst;
 #[cfg(test)]
 mod tests;
@@ -411,11 +413,17 @@ fn expand_prepared(
         fill: None,
         arms: Vec::new(),
         tabs: false,
+        root_nav: false,
+        active_route: None,
         next_tag: 1,
         region_instances: BTreeMap::new(),
         thunks: Vec::new(),
         extra_states: Vec::new(),
+        extra_resources: Vec::new(),
+        extra_mutations: Vec::new(),
+        extra_tasks: Vec::new(),
         extra_actions: Vec::new(),
+        used_resource_names: root.resources.iter().map(|r| r.name.clone()).collect(),
         instance: 0,
         capture_sites: true,
         typed_props,
@@ -430,15 +438,17 @@ fn expand_prepared(
     let none = BTreeMap::new();
     let mut subst = Subst::new(&none, &records);
     for b in &source.provides {
-        ctx.provides
-            .push((b.name.clone(), subst_expr(&b.expr, &mut subst)));
+        ctx.provides.push((b.name.clone(), b.expr.clone()));
     }
+    // Expand declarative `outlet` before implicit_notfound so `notfound` wraps it.
+    let outlet_view = routes::expand_outlets(file, &source.view);
+    let view_after_outlet = outlet_view.as_deref().unwrap_or(&source.view);
     // @ref LLP 1116.009 D2 — an app with no `notfound` route is given one, and
     // its screen where the app draws a route per stack entry.
     let screen = implicit_notfound(file)
         .then(|| {
             let routes = file.routes.as_ref()?;
-            implicit_notfound_view(routes, &source.view)
+            implicit_notfound_view(routes, view_after_outlet)
         })
         .flatten();
     let written;
@@ -447,8 +457,9 @@ fn expand_prepared(
             written = view;
             &written
         }
-        None => &source.view,
+        None => view_after_outlet,
     };
+    ctx.root_nav = file.routes.is_some() || routes::has_tablist(source_view);
     let renamed = rename_nodes(source_view, &BTreeMap::new(), 0, &discarded_slots);
     let view = inline_nodes(&renamed, &mut subst, &mut ctx).unwrap_or_default();
     root.view = view;
@@ -459,6 +470,9 @@ fn expand_prepared(
         owners.push(owner);
         state_instances.push(instance);
     }
+    root.resources.extend(ctx.extra_resources);
+    root.mutations.extend(ctx.extra_mutations);
+    root.tasks.extend(ctx.extra_tasks);
     let mut action_instances = vec![0; root.actions.len()];
     for (a, instance) in ctx.extra_actions {
         root.actions.push(a);
@@ -504,12 +518,24 @@ struct Ctx<'a> {
     /// Whether the current site lies between a navigation root and its
     /// routes, where a `tabpanel` is a tab built when first selected.
     tabs: bool,
+    /// Whether the root element opens a tab/navigation scope.
+    root_nav: bool,
+    /// Active `(route_name, entry_var)` inside a route arm (`if e.name == "..."`).
+    active_route: Option<(String, String)>,
     /// The next region tag.
     next_tag: u32,
     region_instances: BTreeMap<u32, u32>,
     /// The children's `state`s lifted into the root, with their owners and
     /// the instance that declared them.
     extra_states: Vec<(Binding, Owner, u32)>,
+    /// Route-screen children's `resource`s lifted into the root.
+    extra_resources: Vec<ResourceDecl>,
+    /// Route-screen children's `mutation`s lifted into the root.
+    extra_mutations: Vec<MutationDecl>,
+    /// Route-screen children's `task`s lifted into the root.
+    extra_tasks: Vec<Task>,
+    /// Resource names already claimed in the root (to avoid collisions).
+    used_resource_names: BTreeSet<String>,
     thunks: Vec<Thunk>,
     /// The children's `action`s lifted into the root, with their instance.
     extra_actions: Vec<(Action, u32)>,
@@ -667,7 +693,6 @@ fn inline_nodes(
                         written: a.written,
                     })
                     .collect();
-                let has = |name: &str| attrs.iter().any(|a| a.name == name);
                 // A literal through the type ascriptions typed expansion
                 // puts on a prop's argument (`expand_typed`), so both
                 // expansions make the same arm.
@@ -690,8 +715,10 @@ fn inline_nodes(
                         a.name != "virtualized" || matches!(literal(&a.value), Expr::Bool(false, _))
                     });
                 let tabs = ctx.tabs;
-                if has("navigationKey") {
-                    ctx.tabs = has("navigationBack");
+                if ctx.root_nav && ctx.site_depth == 1 && ctx.depth == 0 {
+                    ctx.tabs = true;
+                } else if panel {
+                    ctx.tabs = false;
                 }
                 // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
                 // when its tab is first selected: they are one arm, which
@@ -733,11 +760,17 @@ fn inline_nodes(
                 ..
             } => {
                 let tag = ctx.tag();
+                let cond_sub = subst_expr(cond, subst);
+                let prev_route = ctx.active_route.clone();
+                if let Some(matched) = routes::route_arm_match(&cond_sub) {
+                    ctx.active_route = Some(matched);
+                }
                 let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(then, subst, ctx));
+                ctx.active_route = prev_route;
                 let otherwise = ctx.in_arm(tag, 1, |ctx| inline_nodes(otherwise, subst, ctx));
                 out.push(Node::When {
                     tag,
-                    cond: subst_expr(cond, subst),
+                    cond: cond_sub,
                     then: then?,
                     otherwise: otherwise?,
                     span: *span,
@@ -753,12 +786,23 @@ fn inline_nodes(
                 ..
             } => {
                 let tag = ctx.tag();
+                let list_sub = subst_expr(list, subst);
+                let prev_tabs = ctx.tabs;
+                if ctx
+                    .file
+                    .routes
+                    .as_ref()
+                    .is_some_and(|r| routes::is_stack_list(&list_sub, &r.slot))
+                {
+                    ctx.tabs = false;
+                }
                 let body = ctx.in_arm(tag, 0, |ctx| inline_nodes(body, subst, ctx));
+                ctx.tabs = prev_tabs;
                 out.push(Node::Each {
                     tag,
                     var: var.clone(),
                     index: index.clone(),
-                    list: subst_expr(list, subst),
+                    list: list_sub,
                     key: subst_expr(key, subst),
                     body: body?,
                     span: *span,

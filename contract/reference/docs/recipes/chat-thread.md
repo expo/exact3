@@ -4,7 +4,7 @@ A transcript open at its newest message, over a composer.
 
 ```contract
 routes nav
-  home "/"
+  home "/" scroll="transcript"
 
 shape Message
   id: string
@@ -29,9 +29,9 @@ component Chat
   action toEnd
     scrollIntoView("transcript", lastId, block="end")
   view
-    main navigationKey=`${top(nav).id}` interactive-widget="resizes-content" width="100%" height="100%"
+    main interactive-widget="resizes-content" width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationScroll="transcript" position="absolute" inset=0
+        column position="absolute" inset=0
           header
             h2 "One"
           list id="transcript" appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=true flex=1 min-height=0

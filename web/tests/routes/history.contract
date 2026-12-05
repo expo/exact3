@@ -42,7 +42,7 @@ component Shop
   action remove
     opener = false
   view
-    main navigationKey=`${top(nav).id}`
+    main
       row height=56
         button press=pick("home") aria-selected=(nav.tab == "home") testId="tab-home"
           text "Home"
@@ -89,12 +89,12 @@ component Shop
       button press=expand testId="expand"
         text "Expand content"
       for i in [3,4] key=i
-        column navigationKey=`${top(nav).id}`
+        column
           button press=load(0) testId=`global-${i}`
             text `${i}`
       for t in nav.tabs key=t.name
         for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
+          column
             if e.url == "/products/a" || e.url == "/products/a?q=next"
               header
                 text e.name role="heading" aria-level=1 testId="product-title"

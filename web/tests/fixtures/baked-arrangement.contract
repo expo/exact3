@@ -15,7 +15,7 @@ component App
   action navigate(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=navigate
+    main navigate=navigate
       link href="/" testId="quiet-link"
         text "Quiet"
       link href="/arrangement" testId="arrangement-link"
@@ -25,6 +25,6 @@ component App
           if tab.name == "arrangement"
             ArrangementView(routeKey=`${entry.id}`, depth=i + 1, native=paneSupport.available, seed=ArrangementSettings(layout="split", titleDisplay="automatic", barMinimization="automatic", safeAreaAdjustment="automatic", contentScroll="automatic"), openNext=openNext)
           else
-            column navigationKey=`${entry.id}`
+            column
               text "Quiet route" testId="quiet"
               text "#app-data-guard-false" testId="authored-guard-name"

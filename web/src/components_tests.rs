@@ -210,7 +210,7 @@ fn cold_sibling_regions_hoist_shared_component_helpers_into_shared_chunk() {
          \x20\x20action go(url: string)\n\
          \x20\x20\x20\x20nav = push(nav, url)\n\
          \x20\x20view\n\
-         \x20\x20\x20\x20column navigationKey=top(nav).name navigate=go\n\
+         \x20\x20\x20\x20column navigate=go\n\
          \x20\x20\x20\x20\x20\x20row\n\
          \x20\x20\x20\x20\x20\x20\x20\x20link href=\"/\"\n\
          \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20text \"Home\"\n\

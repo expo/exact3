@@ -3,7 +3,7 @@
 // nothing, as one on a covered route does (covered.contract); its `reachend`
 // is offered once its tab shows. Both runners read an unselected tabpanel as
 // inactive (runner/src/head.rs `inactive`, document.js `inactive`).
-routes nav
+routes nav back="back"
   tab home "/"
   tab saved "/saved"
 
@@ -28,12 +28,12 @@ component CoveredTab
     asks = asks + 1
     hi = hi + 30
   view
-    main navigationKey=`${current.id}` navigationBack="back" testId="root" width="100%" height="100%" display="flex" flex-direction="column"
+    main testId="root" width="100%" height="100%" display="flex" flex-direction="column"
       column flex=1 min-height=0 position="relative"
         for t in nav.tabs key=t.name
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
             for e in t.stack key=e.id
-              column navigationKey=`${e.id}` testId=`route-${e.name}` position="absolute" inset=0 display="flex" flex-direction="column" background-color="#ffffff"
+              column testId=`route-${e.name}` position="absolute" inset=0 display="flex" flex-direction="column" background-color="#ffffff"
                 if e.name == "home"
                   text `${asks} asks, ${hi} rows` testId="count"
                 if e.name == "saved"

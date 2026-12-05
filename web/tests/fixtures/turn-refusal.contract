@@ -4,10 +4,10 @@ routes nav
   notfound
 component App
   view
-    main navigationKey=`${top(nav).id}`
+    main
       for t in nav.tabs key=t.name
         for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
+          column
             if e.name == "home"
               Editor()
 component Editor

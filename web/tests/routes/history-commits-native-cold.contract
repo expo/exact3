@@ -5,12 +5,12 @@ component NativeCold
   action previous
     nav = back(nav)
   view
-    main navigationKey="0"
+    main
       link href="/other" testId="other-link"
         text "Other"
-      column navigationKey="0" testId="visit-home"
+      column testId="visit-home"
         text "Home"
-      column navigationKey="1" testId="visit-other"
+      column testId="visit-other"
         text "Other pane"
         if top(nav).name == "other"
           button press=previous testId="back"

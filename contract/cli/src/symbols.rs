@@ -1027,9 +1027,7 @@ impl<'a> Resolver<'a> {
                     }
                 }
             }
-            ("navigationBack" | "contextTarget" | "popovertarget", Expr::Str(id, span)) => {
-                self.graph.id(id, *span)
-            }
+            ("contextTarget" | "popovertarget", Expr::Str(id, span)) => self.graph.id(id, *span),
             (name, Expr::Call(action, args, span))
                 if contract_analyze::HANDLERS.contains(&name) =>
             {

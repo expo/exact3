@@ -40,7 +40,7 @@ component App
     nav = select(nav, name)
 
   view
-    main navigationKey=`${top(nav).id}`
+    main
       row
         button press=pick("home") testId="home"
           text "Catalogue"
@@ -53,7 +53,7 @@ component App
       text `${cart}` testId="cart-count"
       for t in nav.tabs key=t.name
         for e in t.stack key=e.id
-          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none")
+          column display=(e.id == top(nav).id ? "flex" : "none")
             if e.name == "cart"
               text "Your cart" testId="cart-pane"
             if e.name == "home"

@@ -33,7 +33,7 @@ component App
   action previous
     nav = back(nav)
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=selectTab("home") testId="home"
         text "Home"
       button press=selectTab("other") testId="other"
@@ -48,7 +48,7 @@ component App
         text "Back"
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}` testId=`pane-${visit.id}`
+          column testId=`pane-${visit.id}`
             if visit.name == "home"
               text (homeAnswer.value == "" ? "Empty" : homeAnswer.value) testId="home-value"
               text (pending(homeAnswer) ? "Waiting" : "Settled") testId="home-pending"

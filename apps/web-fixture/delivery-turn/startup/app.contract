@@ -36,7 +36,7 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${route.id}` navigate=follow
+    main navigate=follow
       button press=mark testId="mark"
         text "Mark"
       button press=refuse testId="refuse"
@@ -46,7 +46,7 @@ component App
         text "Other"
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name == "catalogue" or visit.name == "arrival"
               column testId="collection"
                 if failed(loaded) or failed(incoming)

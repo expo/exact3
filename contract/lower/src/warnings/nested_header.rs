@@ -51,7 +51,7 @@ pub(super) fn nested_header(children: &[Node], out: &mut Vec<LowerError>) {
             }
             out.push(LowerError {
                 id: "lower-header-nested",
-                message: format!("this `header` is not its route's first child (it is inside the `{outer}` that is), so on iOS it is not the navigation bar: {NOT_THE_BAR} Make it the route's first child: move the route's `navigationKey`, with its `navigationPresentation`, `navigationScroll` and the rest, onto the box that holds the header (a screen component's root), or move the header up{OR_NO_BAR} (docs/recipes/navigation-stack.md)"),
+                message: format!("this `header` is not its route's first child (it is inside the `{outer}` that is), so on iOS it is not the navigation bar: {NOT_THE_BAR} Make it the route's first child: move the header up directly under the route screen's root box{OR_NO_BAR} (docs/recipes/navigation-stack.md)"),
                 span: at[0].span(),
             });
             return;

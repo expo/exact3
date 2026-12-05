@@ -1,5 +1,9 @@
+routes nav back="back"
+  tab a "/"
+  tab b "/b"
+  notfound
+
 component App
-  state selected = "a"
   state items = [1, 2, 3]
   state seed = 1
   state seen = 0
@@ -8,16 +12,19 @@ component App
   action report(n: number)
     seen = n
   action pick
-    selected = "b"
+    nav = select(nav, "b")
   view
-    main navigationKey=selected navigationBack="back" height=400
+    main height=400
       button "bump" press=bump testId="bump"
       row role="tablist"
-        button "A" role="tab" aria-controls="a" aria-selected=(selected == "a")
-        button "B" role="tab" aria-controls="b" aria-selected=(selected == "b") press=pick testId="pick"
+        button "A" role="tab" aria-controls="a" aria-selected=(nav.tab == "a")
+        button "B" role="tab" aria-controls="b" aria-selected=(nav.tab == "b") press=pick testId="pick"
       column role="tabpanel" id="a"
-        column navigationKey="a"
-          text "first" testId="first"
+        for t in nav.tabs key=t.name
+          if t.name == "a"
+            for e in t.stack key=e.id
+              column
+                text "first" testId="first"
       list role="tabpanel" id="b" testId="list" virtualized=true height=200
         for item in items key=item
           Row(value=item, seed=seed, report=report)
@@ -37,7 +44,6 @@ test "a virtualized panel keeps its for as its state owner"
   expect tree missing "row-1"
   tap "bump"
   tap "pick"
-  expect state selected == "b"
   expect tree has "list"
   tap "report-1"
   expect state seen == 3

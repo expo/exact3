@@ -13,7 +13,7 @@ component ForwardJump
   action pick(tab: string)
     nav = select(nav, tab)
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=detail testId="detail"
         text "Detail"
       button press=next testId="next"
@@ -27,7 +27,7 @@ component ForwardJump
       for tab in nav.tabs key=tab.name
         column role="tabpanel" id=`panel-${tab.name}`
           for visit in tab.stack key=visit.id
-            column navigationKey=`${visit.id}`
+            column
               scroll height=160 overflow="auto" testId=`pane-${visit.name}`
                 text `${visit.name} ${count}` height=1200 min-height=1200
       text "Page extent" height=2400 min-height=2400

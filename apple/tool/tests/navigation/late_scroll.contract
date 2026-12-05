@@ -1,7 +1,7 @@
-routes nav
-  tab home "/"
-    detail "/detail"
-  tab other "/other"
+routes nav back="back"
+  tab home "/" scroll="body"
+    detail "/detail" scroll="body"
+  tab other "/other" scroll="body"
 shape Page
   label: string
 source page(screen: string, generation: number) as shape Page
@@ -16,12 +16,12 @@ component App
   action navigate(url: string)
     nav = push(nav, url)
   view
-    main color="#17212b" display="flex" flex-direction="column" navigationKey=`${top(nav).id}` navigationBack="back" navigate=navigate viewport-fit="auto" width="100%" height="100%"
+    main color="#17212b" display="flex" flex-direction="column" navigate=navigate viewport-fit="auto" width="100%" height="100%"
       column flex=1 min-height=0 position="relative"
         for t in nav.tabs key=t.name
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
             for e in t.stack key=e.id
-              column navigationKey=`${e.id}` navigationScroll="body" position="absolute" inset=0
+              column position="absolute" inset=0
                 header background-color="#ffffff" color="#17212b" border-width=0
                   h1 "Document"
                 if pending(page) or e.name != top(nav).name

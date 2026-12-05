@@ -8,6 +8,6 @@ component Navigate
     calls = calls + 1
     nav = go(nav, url)
   view
-    column navigationKey=`${top(nav).id}` navigate=follow testId="navigator"
+    column navigate=follow testId="navigator"
       text top(nav).url testId="url"
       text `${calls}` testId="calls"

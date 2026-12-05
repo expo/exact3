@@ -4,7 +4,7 @@ Keep typing or dismiss the keyboard.
 
 ```contract
 routes nav
-  home "/"
+  home "/" scroll="guests"
 
 shape Guest
   id: string
@@ -30,9 +30,9 @@ component Guests
   action startAdding
     focus("draft")
   view
-    main navigationKey=`${top(nav).id}` testId="app" width="100%" height="100%"
+    main testId="app" width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationScroll="guests" position="absolute" inset=0
+        column position="absolute" inset=0
           header display="flex" align-items="center" padding="8px 16px"
             text "Guests" role="heading" aria-level=1 flex=1
             if adding

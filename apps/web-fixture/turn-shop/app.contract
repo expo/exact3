@@ -48,7 +48,7 @@ component App
   action other
     nav = push(nav, "/other")
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=pick("home") testId="home"
         text "Home"
       button press=pick("search") testId="search"

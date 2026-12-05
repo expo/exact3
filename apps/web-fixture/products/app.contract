@@ -22,7 +22,7 @@ component App
   action follow(url: string)
     nav = push(nav, url)
   view
-    column navigationKey=`${current.id}` navigate=follow
+    column navigate=follow
       text "Objects for an invented room"
       link role="link" href=path("products") press=follow(path("products")) testId="filter-all"
         text "All objects"

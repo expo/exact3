@@ -972,7 +972,7 @@ fn concepts_answer_together_after_the_tags_of_their_name() {
     assert!(at("scrollIntoView(\"top\"") < at("plural (a concept)"));
     assert!(at("plural (a concept)") < at("dialog: tag, View"));
     assert!(at("dialog: tag, View") < at("modal (a concept)"));
-    assert!(out.contains("navigationPresentation=\"modal\""), "{out}");
+    assert!(out.contains("modal` on its `routes` row"), "{out}");
     // A concept two names share prints once.
     let twice = stdout(&vocab(&["swipe", "swipe-to-delete"]));
     assert_eq!(twice.matches("swipe (a concept)").count(), 1, "{twice}");

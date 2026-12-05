@@ -5,7 +5,7 @@ component TabOwned
   action pick(tab: string)
     nav = select(nav, tab)
   view
-    main navigationKey=`${top(nav).id}`
+    main
       row role="tablist"
         button role="tab" aria-controls="panel-home" press=pick("home") testId="home"
           text "Home"
@@ -15,7 +15,7 @@ component TabOwned
       for tab in nav.tabs key=tab.name
         column role="tabpanel" id=`panel-${tab.name}`
           for visit in tab.stack key=visit.id
-            column navigationKey=`${visit.id}`
+            column
               if visit.name == "home"
                 scroll height=160 overflow="auto" testId="tab-scroll"
                   text "Pane extent" height=1200 min-height=1200

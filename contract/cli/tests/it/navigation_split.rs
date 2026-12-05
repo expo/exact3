@@ -23,7 +23,7 @@ impl DataSource for NoData {
 /// and of a column inside it beside the route's text.
 fn stack(route: &str, inner: &str) -> String {
     format!(
-        "routes nav\n  home \"/\"\n    item \"/item\"\ncomponent App\n  view\n    main navigationKey=`${{top(nav).id}}` navigationBack=\"back\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` testId=`route-${{e.name}}` position=\"absolute\" inset=0 {route}\n          text e.name\n          column testId=`own-${{e.name}}` {inner}\n            text \"Pick one\"\n"
+        "routes nav back=\"back\"\n  home \"/\"\n    item \"/item\"\ncomponent App\n  view\n    main\n      for e in stack(nav) key=e.id\n        column testId=`route-${{e.name}}` position=\"absolute\" inset=0 {route}\n          text e.name\n          column testId=`own-${{e.name}}` {inner}\n            text \"Pick one\"\n"
     )
 }
 
@@ -104,7 +104,7 @@ fn a_button_in_the_placeholder_is_no_zero_size_button_to_the_bake() {
 fn rows(route: &str, rows: &str) -> String {
     let rows: String = rows.lines().map(|l| format!("          {l}\n")).collect();
     format!(
-        "routes nav\n  home \"/\"\n    item \"/item\"\ncomponent App\n  state picked = \"\"\n  action pick(id: string)\n    picked = id\n  action open(id: string)\n    nav = push(nav, \"/item\")\n  action choose(id: string)\n    picked = id\n    open(id)\n  view\n    main navigationKey=`${{top(nav).id}}` navigationBack=\"back\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` testId=`route-${{e.name}}` position=\"absolute\" inset=0 {route}\n{rows}"
+        "routes nav back=\"back\"\n  home \"/\"\n    item \"/item\"\ncomponent App\n  state picked = \"\"\n  action pick(id: string)\n    picked = id\n  action open(id: string)\n    nav = push(nav, \"/item\")\n  action choose(id: string)\n    picked = id\n    open(id)\n  view\n    main\n      for e in stack(nav) key=e.id\n        column testId=`route-${{e.name}}` position=\"absolute\" inset=0 {route}\n{rows}"
     )
 }
 

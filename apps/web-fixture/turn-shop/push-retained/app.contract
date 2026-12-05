@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   tab home "/"
     detail "/detail/:id"
   tab other "/other"
@@ -11,10 +11,10 @@ component App
   action open(id: number)
     nav = push(nav, path("detail", `${id}`))
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back"
+    main
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name == "home"
               button press=grow testId="grow"
                 text "Grow"

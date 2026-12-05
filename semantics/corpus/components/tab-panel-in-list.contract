@@ -1,22 +1,28 @@
+routes nav back="back"
+  tab a "/"
+  tab b "/b"
+  notfound
+
 component App
-  state selected = "a"
   action pick
-    selected = "b"
+    nav = select(nav, "b")
   view
-    main navigationKey=selected navigationBack="back" height=400
+    main height=400
       row role="tablist"
-        button "A" role="tab" aria-controls="a" aria-selected=(selected == "a")
-        button "B" role="tab" aria-controls="b" aria-selected=(selected == "b") press=pick testId="pick"
-        column role="tabpanel" id="a"
-          column navigationKey="a"
-            text "first" testId="first"
-        column role="tabpanel" id="b"
-          column navigationKey="b"
-            text "second" testId="second"
+        button "A" role="tab" aria-controls="a" aria-selected=(nav.tab == "a")
+        button "B" role="tab" aria-controls="b" aria-selected=(nav.tab == "b") press=pick testId="pick"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=t.name
+            for e in t.stack key=e.id
+              if e.name == "a"
+                column
+                  text "first" testId="first"
+              if e.name == "b"
+                column
+                  text "second" testId="second"
 
 test "a panel inside its tablist waits until its tab is chosen"
   expect tree has "first"
   expect tree missing "second"
   tap "pick"
-  expect state selected == "b"
   expect tree has "second"

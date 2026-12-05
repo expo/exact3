@@ -44,7 +44,7 @@ component App
     callbacks = callbacks + 1
     divisor = 1 / closeDivisor
   view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%" navigate=navigate color="#000000"
+    main width="100%" height="100%" navigate=navigate color="#000000"
       for e in stack(nav) key=e.id
         column width="100%"
           text e.name

@@ -572,13 +572,13 @@ fn a_statement_let_is_renamed_apart_from_a_replacement_for_the_rest_of_its_block
 /// element ascribed, and is still the literal `"tabpanel"`.
 #[test]
 fn a_tab_panel_is_one_arm_in_both_expansions() {
-    let src = "routes nav
+    let src = "routes nav back=\"back\"
   tab a \"/\"
   tab b \"/b\"
 
 component App
   view
-    main navigationKey=`${top(nav).id}` navigationBack=\"back\"
+    main
       for t in nav.tabs key=t.name
         Panel(kind=\"tabpanel\", name=t.name)
 

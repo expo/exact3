@@ -17,12 +17,12 @@ component RecordedPaths
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       if top(nav).name == "notfound"
         text "Missing"
       else
         for visit in stack(nav) key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name == "home"
               text "Home" role="heading" testId="heading"
               text "/*private-paths{*/" testId="path-marker"

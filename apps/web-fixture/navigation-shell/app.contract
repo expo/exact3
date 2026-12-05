@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   tab first "/"
   tab second "/second"
   notfound
@@ -12,7 +12,7 @@ component App
   action increment
     count = count + 1
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back" position="relative" width=320 height=160
+    main position="relative" width=320 height=160
       row role="tablist"
         button role="tab" aria-controls="panel-first" press=increment
           text "First"
@@ -21,6 +21,6 @@ component App
       for tab in nav.tabs key=tab.name
         column position="absolute" inset=0 role="tabpanel" id=`panel-${tab.name}`
           for entry in tab.stack key=entry.id
-            column navigationKey=`${entry.id}` position="absolute" inset=0
+            column position="absolute" inset=0
               button press=increment testId=`press-${tab.name}` width=140 height=40
                 text `${count}`

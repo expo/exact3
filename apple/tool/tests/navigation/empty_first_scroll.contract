@@ -1,5 +1,5 @@
-routes nav
-  home "/"
+routes nav back="back"
+  home "/" scroll="body"
 shape Opening
   label: string
 source opening() as shape Opening
@@ -9,8 +9,8 @@ component App
   action navigate(url: string)
     nav = go(nav, url)
   view
-    main color="#17212b" display="flex" flex-direction="column" navigationKey=`${top(nav).id}` navigationBack="back" navigate=navigate viewport-fit="auto" width="100%" height="100%"
-      column navigationKey=`${top(nav).id}` navigationScroll="body" flex=1 min-height=0
+    main color="#17212b" display="flex" flex-direction="column" navigate=navigate viewport-fit="auto" width="100%" height="100%"
+      column flex=1 min-height=0
         if !pending(opening)
           scroll id="body" flex=1 min-height=0 aria-label="Document body"
             column height=600

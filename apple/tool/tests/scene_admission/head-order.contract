@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   home "/"
     detail "/detail"
 component App
@@ -11,9 +11,9 @@ component App
     nav = back(nav)
   view
     column
-      main navigationBack="back"
+      main
         for entry in stack(nav) key=entry.id
-          column navigationKey=`${entry.id}` navigationBar="none"
+          column navigationBar="none"
             if entry.name == "home"
               head title="First title"
               if second

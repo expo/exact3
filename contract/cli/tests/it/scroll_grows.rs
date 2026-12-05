@@ -175,7 +175,7 @@ fn a_wrapper_is_named_only_under_a_box_that_bounds_it() {
     assert_eq!(flagged_view(&nested), Vec::<u32>::new(), "{nested}");
     // A route is sized by its host (the screen, or the sheet): the sample
     // sheet, whose component root had `flex=1` and no minimum.
-    let route = "routes nav\n  home \"/\"\ncomponent App\n  view\n    main navigationKey=`${top(nav).id}`\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}` navigationPresentation=\"modal\" position=\"absolute\" inset=0\n          Editor()\ncomponent Editor\n  view\n    column flex=1\n      text \"Edit\"\n      scroll flex=1\n        text \"body\"\n";
+    let route = "routes nav\n  home \"/\" modal\ncomponent App\n  view\n    main\n      for e in stack(nav) key=e.id\n        column position=\"absolute\" inset=0\n          Editor()\ncomponent Editor\n  view\n    column flex=1\n      text \"Edit\"\n      scroll flex=1\n        text \"body\"\n";
     let lines: Vec<u32> = warned(route)
         .into_iter()
         .filter(|(id, _)| id == ID)
@@ -196,19 +196,19 @@ fn flagged_route(root: &str, route: &str) -> Vec<u32> {
 }
 
 #[test]
-fn a_navigation_key_alone_bounds_nothing() {
-    const ROOT: &str = "      main navigationKey=`${top(nav).id}` height=\"100%\"";
-    const ROUTE: &str = "column navigationKey=`${e.id}` position=\"absolute\" inset=0";
+fn a_route_without_insets_bounds_nothing() {
+    const ROOT: &str = "      main height=\"100%\"";
+    const ROUTE: &str = "column position=\"absolute\" inset=0";
     // A pushed route in a root whose height is definite: its block is.
     assert_eq!(flagged_route(ROOT, ROUTE), [9]);
     // A navigation root inside a scrolling page grows with the page.
-    let scrolled = "    scroll height=\"100%\"\n      column navigationKey=`${top(nav).id}`";
+    let scrolled = "    scroll height=\"100%\"\n      column";
     assert_eq!(flagged_route(scrolled, ROUTE), Vec::<u32>::new());
     // A route that is itself the scroller is measured by what it scrolls.
-    let scroller = "scroll navigationKey=`${e.id}` position=\"absolute\" inset=0 height=\"100%\" display=\"flex\" flex-direction=\"column\"";
+    let scroller = "scroll position=\"absolute\" inset=0 height=\"100%\" display=\"flex\" flex-direction=\"column\"";
     assert_eq!(flagged_route(ROOT, scroller), Vec::<u32>::new());
     // A route with no insets is as tall as its content.
-    let bare = "column navigationKey=`${e.id}`";
+    let bare = "column";
     assert_eq!(flagged_route(ROOT, bare), Vec::<u32>::new());
 }
 

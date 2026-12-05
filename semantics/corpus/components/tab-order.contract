@@ -1,17 +1,21 @@
+routes nav back="back"
+  tab b "/"
+  tab a "/a"
+  tab c "/c"
+  notfound
+
 component App
-  state key = "b"
   state marked = ""
   state third = true
   action mark
     marked = "c"
   action pick(name: string)
-    key = name
+    nav = select(nav, name)
   action drop
     third = false
   view
-    main navigationKey=key navigationBack="back"
+    main
       button "mark C" press=mark testId="mark"
-      button "unknown route" press=pick("unknown") testId="unknown"
       button "remove C" press=drop testId="drop"
       row role="tablist"
         button "A" role="tab" aria-controls="a" press=pick("a") testId="a"
@@ -19,14 +23,23 @@ component App
         if third
           button "C" role="tab" aria-controls="c" aria-selected=(marked == "c") press=pick("c") testId="c"
       column role="tabpanel" id="a"
-        column navigationKey="a"
-          text "A" testId="content-a"
+        for t in nav.tabs key=t.name
+          if t.name == "a"
+            for e in t.stack key=e.id
+              column
+                text "A" testId="content-a"
       column role="tabpanel" id="b"
-        column navigationKey="b"
-          text "B" testId="content-b"
+        for t in nav.tabs key=t.name
+          if t.name == "b"
+            for e in t.stack key=e.id
+              column
+                text "B" testId="content-b"
       column role="tabpanel" id="c"
-        column navigationKey="c"
-          text "C" testId="content-c"
+        for t in nav.tabs key=t.name
+          if t.name == "c"
+            for e in t.stack key=e.id
+              column
+                text "C" testId="content-c"
 
 test "tab order finds the route and a held route beats aria-selected"
   expect tree has "content-a"
@@ -35,12 +48,6 @@ test "tab order finds the route and a held route beats aria-selected"
   tap "mark"
   expect tree missing "content-c"
   tap "c"
-  expect tree has "content-c"
-
-test "an unknown root key opens every panel"
-  tap "unknown"
-  expect tree has "content-a"
-  expect tree has "content-b"
   expect tree has "content-c"
 
 test "a panel opens when its tab leaves"

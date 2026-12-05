@@ -37,7 +37,7 @@ component App
   action reload
     request = request + 1
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=pick("home") testId="home"
         text "Home"
       button press=pick("collection") testId="collection"
@@ -64,7 +64,7 @@ component App
       text (pending(rows) ? "pending" : "ready") testId="status"
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name == "home"
               column testId="home-list"
                 text "Browse"

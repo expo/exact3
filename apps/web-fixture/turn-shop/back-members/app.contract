@@ -15,11 +15,11 @@ component App
   action open
     nav = push(nav, "/detail")
   view
-    main navigationKey=`${top(nav).id}`
+    main
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
           if visit.name != "notfound"
-            column navigationKey=`${visit.id}`
+            column
               if visit.name == "home"
                 button press=open testId="home"
                   text "Open detail"

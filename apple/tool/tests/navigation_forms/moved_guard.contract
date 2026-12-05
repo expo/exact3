@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   tab home "/"
     detail "/detail"
   tab other "/other"
@@ -18,10 +18,10 @@ component App
     nav = back(nav)
   view
     main position="absolute" inset=0
-      column position="absolute" left=0 top=0 bottom=0 width="50%" navigationBack="back"
+      column position="absolute" left=0 top=0 bottom=0 width="50%"
         for entry in stack(nav) key=entry.id
           if entry.name != "detail" or not moved
-            column navigationKey=`${entry.id}` position="absolute" inset=0
+            column position="absolute" inset=0
               if entry.name == "home"
                 text "First outlet root"
                 button "Show visit" press=open
@@ -32,10 +32,10 @@ component App
                 button id="back" press=previous
                   text "Return"
       if moved
-        column position="absolute" right=0 top=0 bottom=0 width="50%" navigationBack="back"
+        column position="absolute" right=0 top=0 bottom=0 width="50%"
           for entry in stack(nav) key=entry.id
             if entry.name == "detail"
-              column navigationKey=`${entry.id}` position="absolute" inset=0
+              column position="absolute" inset=0
                 text `Moved visit ${entry.id}`
                 button "Check visit" press=check
                 if checked

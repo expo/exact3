@@ -20,12 +20,10 @@ use crate::{Span, VisitSpans};
 
 /// Whether the compiler writes the `notfound` route and its screen for this
 /// app: it declares `routes` with no `notfound` line, and its view opens on a
-/// navigation root (the first node, an element with a `navigationKey`, which
-/// every host finds the routes under) that draws a route per stack entry (an
-/// `for` over a stack, `for e in stack(nav)` or `t.stack`). An app that
-/// writes `notfound` draws its own, and one with no navigation root has no
-/// screen to draw one in. The first tab's root route has no parameter, so the
-/// way to it is a location ([`root_pattern`]).
+/// root element holding an `outlet` or a stack `for` (`for e in stack(nav)` or
+/// `t.stack`). An app that writes `notfound` draws its own, and one with no
+/// stack view has no screen to draw one in. The first tab's root route has no
+/// parameter, so the way to it is a location ([`root_pattern`]).
 pub fn implicit_notfound(file: &File) -> bool {
     let Some(routes) = &file.routes else {
         return false;
@@ -34,9 +32,8 @@ pub fn implicit_notfound(file: &File) -> bool {
         && root_pattern(routes).is_some_and(|p| !p.contains(':'))
         && matches!(
             file.components.first().and_then(|c| c.view.first()),
-            Some(Node::Element { attrs, children, .. })
-                if attrs.iter().any(|a| a.name == "navigationKey")
-                    && children.iter().any(|n| holds_route_each(n, &routes.slot))
+            Some(Node::Element { children, .. })
+                if children.iter().any(|n| holds_route_each(n, &routes.slot))
         )
 }
 
@@ -47,8 +44,8 @@ fn root_pattern(routes: &RoutesDecl) -> Option<&str> {
 }
 
 /// A `for` that draws a route per stack entry: over `stack(<the router>)`
-/// or a tab's `.stack`, its body holding (directly, or in an `if` or `match`
-/// arm) an element with a `navigationKey`.
+/// or a tab's `.stack`, its body holding an element (directly, or in an `if`
+/// or `match` arm).
 fn is_route_each(node: &Node, slot: &str) -> bool {
     let Node::Each { list, body, .. } = node else {
         return false;
@@ -65,7 +62,10 @@ fn is_route_each(node: &Node, slot: &str) -> bool {
 
 fn holds_route(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| match n {
-        Node::Element { attrs, .. } => attrs.iter().any(|a| a.name == "navigationKey"),
+        Node::Element { attrs, .. } => !attrs
+            .iter()
+            .any(|a| a.name == "display" && !matches!(a.value, Expr::Str(..))),
+        Node::Use { .. } => true,
         Node::When {
             then, otherwise, ..
         } => holds_route(then) || holds_route(otherwise),
@@ -74,9 +74,11 @@ fn holds_route(nodes: &[Node]) -> bool {
     })
 }
 
-/// Whether `node`, or something inside it that is not a use, is a route `for`.
+/// Whether `node`, or something inside it that is not a use, is a route `for`
+/// or a declarative `outlet`.
 fn holds_route_each(node: &Node, slot: &str) -> bool {
-    is_route_each(node, slot)
+    matches!(node, Node::Element { tag, .. } if tag == "outlet")
+        || is_route_each(node, slot)
         || !matches!(node, Node::Use { .. }) && node.children().any(|n| holds_route_each(n, slot))
 }
 
@@ -129,7 +131,7 @@ fn screen(routes: &RoutesDecl, entry: &str) -> Option<Node> {
         r#"component NotFound
   view
     if {entry}.name == "notfound"
-      column navigationKey=`${{{entry}.id}}` position="absolute" inset=0 display="flex" flex-direction="column" testId="not-found"
+      column position="absolute" inset=0 display="flex" flex-direction="column" testId="not-found"
         header display="flex" align-items="center" padding="8px 16px"
           text "Not Found" role="heading" aria-level=2
         column flex=1 min-height=0 align-items="center" justify-content="center" gap=8 padding="48px 24px" text-align="center"

@@ -723,10 +723,10 @@ fn origin_window_admitted_inside_route_stack_arm() {
         r#"{ROUTED_DECL}component Notes
   state searching = false
   view
-    main navigationKey=`${{top(nav).id}}`
+    main
       for e in stack(nav) key=e.id
         if e.name == "list"
-          column navigationKey=`${{e.id}}`
+          column
             if searching
               text "Searching"
             else
@@ -735,7 +735,7 @@ fn origin_window_admitted_inside_route_stack_arm() {
                   row height=56
                     text n.title
         if e.name == "note"
-          column navigationKey=`${{e.id}}`
+          column
             text e.params.id
 "#
     );
@@ -789,7 +789,7 @@ fn origin_window_in_route_arm_refuses_neighbours() {
         (
             "window directly in the generated else arm",
             format!(
-                "{}component Notes\n  view\n    main navigationKey=`${{top(nav).id}}`\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}`\n          Rows()\ncomponent Rows\n  view\n{WINDOW}",
+                "{}component Notes\n  view\n    main\n      for e in stack(nav) key=e.id\n        column\n          Rows()\ncomponent Rows\n  view\n{WINDOW}",
                 ROUTED_DECL.replace("  notfound\n", "")
             ),
             "outside the enclosing repeat",

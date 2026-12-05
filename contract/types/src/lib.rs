@@ -1309,6 +1309,7 @@ fn check_with_sites(
         .filter(|c| {
             is_route_screen_component(&called, &c.name)
                 && c.resources.iter().any(|r| !expand::reads_device(r))
+                && expand::routes::is_standalone_route_component(c)
         })
         .map(|c| c.name.clone())
         .collect();
@@ -1365,7 +1366,9 @@ fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
     for c in file.components.iter().skip(1) {
         let route_screen = is_route_screen_component(file, &c.name);
         let data = !route_screen && c.resources.iter().any(|r| !expand::reads_device(r));
-        if data || !c.mutations.is_empty() || !c.tasks.is_empty() {
+        let muts = !route_screen && !c.mutations.is_empty();
+        let tasks = !route_screen && !c.tasks.is_empty();
+        if data || muts || tasks {
             let span = c
                 .resources
                 .iter()

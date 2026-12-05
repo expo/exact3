@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   tab first "/"
     detail "/detail"
   tab second "/second"
@@ -11,11 +11,11 @@ component App
   action showDetail
     nav = push(nav, "/detail")
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back"
+    main
       for t in nav.tabs key=t.name
         for e in t.stack key=e.id
           if e.name != "detail" or items.length > 0
-            column navigationKey=`${e.id}`
+            column
               if e.name == "first"
                 button press=showDetail width=120 height=44 testId="show-detail"
                   text "Show detail"

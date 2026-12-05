@@ -1,17 +1,21 @@
-//! A screen heading at the top of an app with no navigation route stays
-//! in the page on iOS. A keyed root alone is not a route: the repair needs
-//! a separately keyed screen whose first child is the header.
+//! A screen heading at the top of an app with no declared `routes` stays
+//! in the page on iOS.
 
 use super::nested_header::WRAPPERS;
 use super::width::{last, rows};
 use super::{computed, has, literal};
-use crate::{routes::NavPlace, LowerError};
+use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node};
 use contract_types::Checked;
 
 pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     let view = &checked.expanded.root.view;
-    if has_route(view, &NavPlace::Outside, true) {
+    if checked
+        .file
+        .routes
+        .as_ref()
+        .is_some_and(|r| crate::routes::view_has_stack(view, &r.slot))
+    {
         return;
     }
     let styles = &checked.file.styles;
@@ -38,7 +42,7 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
             if !none_or_computed(&rows, "appearance") && headings(children) == Some(1) {
                 out.push(LowerError {
                     id: "lower-header-routeless",
-                    message: "this app has no navigation route (a keyed screen directly inside the app's first, keyed element or one of its linked tabpanels), so on iOS this `header` is drawn in the page, not as the navigation bar. Make the app's first element a navigation root holding a separately keyed screen (both have `navigationKey`), with this header as the screen's first child, or set `appearance=\"none\"` on the header to keep it drawn as written (docs/recipes/navigation-stack.md)".into(),
+                    message: "this app has no declared `routes` stack, so on iOS this `header` is drawn in the page, not as the navigation bar. Declare `routes` with a route screen whose first child is this header, or set `appearance=\"none\"` on the header to keep it drawn as written (docs/recipes/navigation-stack.md)".into(),
                     span: node.span(),
                 });
             }
@@ -49,30 +53,6 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         }
         at = children;
     }
-}
-
-// A route in any branch counts, including one that is initially hidden.
-fn has_route(nodes: &[Node], place: &NavPlace, first_root: bool) -> bool {
-    nodes.iter().enumerate().any(|(index, node)| match node {
-        Node::Element {
-            tag,
-            attrs,
-            children,
-            span,
-            ..
-        } => {
-            let Ok(next) = place.enter(first_root && index == 0, tag, attrs, children, *span)
-            else {
-                return false;
-            };
-            place.is_route(attrs) || has_route(children, &next, false)
-        }
-        Node::Use { .. } | Node::Children { .. } => false,
-        node => node
-            .child_lists()
-            .into_iter()
-            .any(|list| has_route(list, place, false)),
-    })
 }
 
 fn none_or_computed(rows: &[&Attr], name: &str) -> bool {

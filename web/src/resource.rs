@@ -467,7 +467,7 @@ fn nested(
                         && !inert_key
                         && (nav
                             && (crate::routes::joined(plan)
-                                || census.development && plan.router.is_some()
+                                || plan.router.is_some()
                                 || plan
                                     .handlers
                                     .iter()

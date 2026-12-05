@@ -6,7 +6,7 @@ start and stop are a state. A countdown, its readout and button in the list's fi
 
 ```contract
 routes nav
-  home "/"
+  home "/" scroll="presets"
 
 fn pad2(n: number): string = n < 10 ? `0${n}` : `${n}`
 fn mmss(ms: number): string = `${floor(ceil(ms / 1000) / 60)}:${pad2(ceil(ms / 1000) % 60)}`
@@ -33,9 +33,9 @@ component Tea
     minutes = m
     finished = false
   view
-    main navigationKey=`${top(nav).id}` testId="app" width="100%" height="100%"
+    main testId="app" width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationScroll="presets" position="absolute" inset=0
+        column position="absolute" inset=0
           display="flex" flex-direction="column"
           header display="flex" align-items="center" padding="8px 16px"
             text "Tea" role="heading" aria-level=1

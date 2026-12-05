@@ -56,7 +56,7 @@ component App
     every(1000, advance)
 
   view
-    view navigationKey=`${current.id}` navigate=follow
+    view navigate=follow
       header
         nav aria-label="Fixture pages"
           link href=path("marketing") testId="nav-home"

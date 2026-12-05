@@ -37,7 +37,7 @@ component App
   action refusedRemoval
     first = -1
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=pick("home") testId="home"
         text "Home"
       button press=pick("search") testId="search"
@@ -47,7 +47,7 @@ component App
       text `${rows.length}` testId="loaded"
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             if visit.name == "home"
               text draft
               text `${count}`

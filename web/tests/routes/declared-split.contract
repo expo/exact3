@@ -2,7 +2,7 @@ routes nav
   tab home "/" render=build
     first "/first" render=build
     second "/second" render=build
-    sheet "/sheet" render=build
+    sheet "/sheet" modal render=build
   notfound render=build
 component App
   state label = "initial"
@@ -19,12 +19,12 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow position="relative" min-height=380
+    main navigate=follow position="relative" min-height=380
       if top(nav).name == "notfound"
         text "Missing"
       for visit in stack(nav) key=visit.id
         if visit.name == "home"
-          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 padding=12 box-sizing="content-box" testId="list"
+          column navigationSplit=280 position="absolute" inset=0 padding=12 box-sizing="content-box" testId="list"
             column
               head title="List" description="List description"
             text "/*split-top{*/" testId="authored-marker"
@@ -43,7 +43,7 @@ component App
                 text "Open sheet"
               text "List extent" height=900 min-height=900
         if visit.name == "first" || visit.name == "second"
-          column navigationKey=`${visit.id}` position="absolute" inset=0 width="100%" testId=`pane-${visit.name}`
+          column position="absolute" inset=0 width="100%" testId=`pane-${visit.name}`
             head title=visit.name description=`${visit.name} description`
             header
               text visit.name role="heading" testId=`heading-${visit.name}`
@@ -56,7 +56,7 @@ component App
             scroll height=170 overflow="auto" testId="detail-scroll"
               text "Detail extent" height=900 min-height=900
         if visit.name == "sheet"
-          column navigationKey=`${visit.id}` navigationPresentation="modal" position="absolute" inset=0 testId="sheet"
+          column position="absolute" inset=0 testId="sheet"
             head title="Sheet"
             text "Sheet" role="heading" testId="sheet-heading"
             button press=back

@@ -10,7 +10,7 @@ component ColdFragment
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       link href=destination testId="link"
         text "Destination"
       text label testId="label"

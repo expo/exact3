@@ -19,9 +19,9 @@
 use EmptyState from "exact:content"
 
 routes nav
-  planets "/" render=build
-    planet "/planet/:id" render=request
-  notfound render=build
+  planets "/" render=build scroll="planets-page"
+    planet "/planet/:id" render=request scroll="planet-page"
+  notfound render=build scroll="missing-page"
 
 shape Planet
   id: string
@@ -76,12 +76,12 @@ component App
     refresh details
 
   view
-    view navigationKey=`${top(nav).id}` navigate=follow testId="app" width="100%" height="100%"
+    view navigate=follow testId="app" width="100%" height="100%"
       // What a link preview and a search engine read; a route's own `head` wins.
       head description="The planets of the Solar System, and what each is like."
       for e in stack(nav) key=e.id
         if e.name == "planets"
-          column navigationKey=`${e.id}` navigationScroll="planets-page" position="absolute" inset=0
+          column position="absolute" inset=0
             display="flex" flex-direction="column"
             SiteHeader(current=e.name)
             scroll document id="planets-page" flex=1 min-height=0
@@ -119,7 +119,7 @@ component App
                             text p.au.toFixed(2) font-variant-numeric="tabular-nums"
               SiteFooter()
         if e.name == "planet"
-          column navigationKey=`${e.id}` navigationScroll="planet-page" position="absolute" inset=0
+          column position="absolute" inset=0
             display="flex" flex-direction="column"
             SiteHeader(current=e.name)
             scroll document id="planet-page" flex=1 min-height=0
@@ -159,7 +159,7 @@ component App
                     progress aria-label="Loading" testId="loading"
               SiteFooter()
         if e.name == "notfound"
-          column navigationKey=`${e.id}` navigationScroll="missing-page" position="absolute" inset=0
+          column position="absolute" inset=0
             display="flex" flex-direction="column"
             SiteHeader(current=e.name)
             scroll document id="missing-page" flex=1 min-height=0

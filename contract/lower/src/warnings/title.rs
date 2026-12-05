@@ -74,7 +74,6 @@ impl Walk<'_> {
                     if literal(attrs, "display") == Some("none")
                         || computed(attrs, "display")
                         || has(attrs, "popover")
-                        || has(attrs, "navigationKey")
                         || tag == "dialog"
                     {
                         continue;

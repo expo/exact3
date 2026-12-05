@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   tab first "/"
     detail "/detail"
   tab second "/second"
@@ -11,9 +11,9 @@ component App
     accepted = true
     nav = candidate
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back"
+    main
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}`
+        column
           text e.name
       text candidate.tab testId="candidate"
       text `${accepted}` testId="accepted"

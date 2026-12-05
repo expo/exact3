@@ -20,7 +20,7 @@ component ColdTimerCycle
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       if top(nav).name == "home"
         text `${ticks}` testId="ticks"
         text `${presses}` testId="presses"

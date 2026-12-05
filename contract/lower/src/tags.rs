@@ -628,10 +628,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "document" => AttrTarget::Prop(p("scrollDocument")),
         "virtualized" => AttrTarget::Prop(p("virtualized")),
         "testId" => AttrTarget::Prop(p("testId")),
-        "navigationKey" => AttrTarget::Prop(p("navigationKey")),
-        "navigationBack" => AttrTarget::Prop(p("navigationBack")),
         "navigationHistory" => AttrTarget::Prop(p("navigationHistory")),
-        "navigationPresentation" => AttrTarget::Prop(p("navigationPresentation")),
         "navigationDetent" => AttrTarget::Prop(p("navigationDetent")),
         "navigationInitialDetent" => AttrTarget::Prop(p("navigationInitialDetent")),
         "navigationGrabber" => AttrTarget::Prop(p("navigationGrabber")),
@@ -643,8 +640,6 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // `none` for a full-bleed screen.
         "navigationBar" => AttrTarget::Prop(p("navigationBar")),
         "navigationSource" | "sharedElement" => AttrTarget::Prop(p(name)),
-        // @ref LLP 1075.003 §3.5 — the route's content scroll view, by HTML id.
-        "navigationScroll" => AttrTarget::Prop(p("navigationScroll")),
         // @ref LLP 1116.004 D1.2 — a wide window's split: "none", or the list column's width.
         "navigationSplit" => AttrTarget::Prop(p("navigationSplit")),
         // @ref LLP 1075.003.000 — the node the app's native code receives.

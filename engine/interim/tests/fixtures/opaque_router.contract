@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   home "/"
   detail "/detail"
 
@@ -9,9 +9,9 @@ component App
   action pushDetail
     nav = push(nav, path("detail"))
   view
-    column navigationBack="back"
+    column
       for visit in stack(nav) key=visit.id
-        column navigationKey=`${visit.id}`
+        column
           if visit.name == "home"
             button press=hit testId="home"
               text "Home"

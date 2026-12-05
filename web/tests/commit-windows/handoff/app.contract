@@ -12,7 +12,7 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       text `${count}` testId="count"
       button press=advance testId="advance"
         text "Advance"

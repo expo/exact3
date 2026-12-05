@@ -467,7 +467,7 @@ component App
   action toggle
     choice = not choice
   view
-    main navigationKey=`${top(visit).id}`
+    main
       text "Paint" testId="paint" opacity=0.61
       button "Toggle" press=toggle testId="toggle"
       column testId="selected" class=(choice ? Dim : Bright)
@@ -500,10 +500,7 @@ style Bright
             )
             .unwrap();
         }
-        let before = source.replace(
-            "navigationKey=`${top(visit).id}`",
-            &format!("navigationKey=`${{top(visit).id}}`{mode}"),
-        );
+        let before = source.replace("    main\n", &format!("    main{mode}\n"));
         let candidate = Paint {
             after: before.replace("opacity=0.61", "opacity=0.625"),
             before,
@@ -830,7 +827,7 @@ fn non_paint_token_compares_sixteen_routes_without_storing_candidate_scripts() {
         for route in 1..routes {
             source.push_str(&format!("  tab route{route} \"/route{route}\"\n"));
         }
-        source.push_str("component App\n  view\n    main navigationKey=`${top(nav).id}` gap=\"space\"\n      text \"Reader\"\n");
+        source.push_str("component App\n  view\n    main gap=\"space\"\n      text \"Reader\"\n");
         let before = "forma space\n\ntheme\n  space = 12px\n";
         let (_app, installed) = published_fixture(&source, Some(before));
         let after = before.replace("12px", "16px");

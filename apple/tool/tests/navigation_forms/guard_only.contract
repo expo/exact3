@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   home "/"
   detail "/detail"
   notfound
@@ -18,9 +18,9 @@ component App
     if allow
       nav = back(nav)
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back" position="absolute" inset=0
+    main position="absolute" inset=0
       for entry in stack(nav) key=entry.id
-        column navigationKey=`${entry.id}` position="absolute" inset=0
+        column position="absolute" inset=0
           if entry.name == "home"
             column position="absolute" inset=0 background-color="#2075f0"
             column position="absolute" left="45%" top="48%" width="12%" height="20%" background-color="#ffee16"

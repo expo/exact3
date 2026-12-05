@@ -93,6 +93,15 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
         );
     }
     for row in &routes.rows {
+        if let Some(comp) = &row.component {
+            if !file.components.iter().any(|c| c.name == *comp) {
+                return err(
+                    "syntax-unknown-component",
+                    file.unknown_component_message(comp),
+                    row.span,
+                );
+            }
+        }
         if let Some(message) = escape_spelling(&row.pattern) {
             return err(
                 "route-pattern",

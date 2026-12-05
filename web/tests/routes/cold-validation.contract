@@ -12,7 +12,7 @@ component ColdValidation
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigate=follow
+    main navigate=follow
       text `${divisor}` testId="divisor"
       if top(nav).name == "home"
         button press=refuse testId="refuse"

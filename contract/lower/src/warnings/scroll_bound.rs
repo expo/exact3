@@ -12,7 +12,7 @@
 //! wrapper's minimum) from a basis that is not a length, with no `height` or
 //! `max-height`. Its wrappers are the unbroken run of flex columns above it that pass
 //! their content's height up: neither a scroll container, and none writes `height`,
-//! `max-height`, `aspect-ratio`, `overflow`, `position` or `navigationKey` (a host
+//! `max-height`, `aspect-ratio`, `overflow`, or `position` (a host
 //! sizes a route), nor caps what it passes with a basis it cannot grow from under a
 //! zero minimum (CSS Flexbox §9.9.3). A box with `min-height=0` still passes its
 //! content's height (a box's min-content height is its content's whatever its minimum),
@@ -26,7 +26,7 @@
 //! `top` and a `bottom` that are both lengths in a definite containing block, or a flex
 //! item with a zero minimum in a bounded column. A route's containing block is its
 //! host's, and is definite when the route is a sheet or its navigation root's height is
-//! definite; a `navigationKey` alone bounds nothing. With no such box the page grows as
+//! definite; a route container alone bounds nothing. With no such box the page grows as
 //! a whole, and `min-height=0` would change nothing. Whatever the walk cannot prove (a
 //! computed value, an `auto`, a `class` it cannot see through) is silence.
 
@@ -51,8 +51,7 @@ struct Parent<'a> {
     /// It is certainly the containing block of its absolutely positioned
     /// children.
     positioned: bool,
-    /// Inside a navigation root (the outermost box with a `navigationKey`),
-    /// whether that root's height is definite.
+    /// Inside a navigation root, whether that root's height is definite.
     nav: Option<bool>,
     /// When it passes its content's height up: it and the run of wrappers
     /// above it that do too, outermost first. Empty otherwise.
@@ -77,7 +76,12 @@ impl Parent<'_> {
 }
 
 /// `lower-scroll-grows` over the whole view.
-pub(super) fn scroll_grows(view: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+pub(super) fn scroll_grows(
+    view: &[Node],
+    styles: &[StyleDecl],
+    routes: Option<&crate::routes::RouteMeta>,
+    out: &mut Vec<LowerError>,
+) {
     let mut seen = BTreeSet::new();
     // The view's roots sit in the window, whose height is definite and
     // which contains what is absolutely positioned at the root.
@@ -87,17 +91,24 @@ pub(super) fn scroll_grows(view: &[Node], styles: &[StyleDecl], out: &mut Vec<Lo
         positioned: true,
         ..Parent::unknown()
     };
-    walk(view, &window, styles, &mut seen, out);
+    walk(
+        view, &window, styles, routes, true, false, None, &mut seen, out,
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk<'a>(
     nodes: &'a [Node],
     parent: &Parent<'a>,
     styles: &[StyleDecl],
+    routes: Option<&crate::routes::RouteMeta>,
+    at_root: bool,
+    in_stack: bool,
+    arm_route: Option<&str>,
     seen: &mut BTreeSet<(u32, u32, u32, u32)>,
     out: &mut Vec<LowerError>,
 ) {
-    for node in nodes {
+    for (idx, node) in nodes.iter().enumerate() {
         match node {
             Node::Element {
                 tag,
@@ -107,7 +118,17 @@ fn walk<'a>(
                 ..
             } => {
                 let Some(all) = rows(attrs, styles) else {
-                    walk(children, &Parent::unknown(), styles, seen, out);
+                    walk(
+                        children,
+                        &Parent::unknown(),
+                        styles,
+                        routes,
+                        false,
+                        false,
+                        None,
+                        seen,
+                        out,
+                    );
                     continue;
                 };
                 let scrolls = scroll_container(tag, &all);
@@ -118,27 +139,23 @@ fn walk<'a>(
                         }
                     }
                 }
+                let is_nav_root = at_root && idx == 0 && routes.is_some_and(|m| m.has_stack);
+                let route = if in_stack {
+                    routes.map(|m| m.is_modal(arm_route) || parent.nav.unwrap_or(false))
+                } else {
+                    None
+                };
                 let flex = flex_of(&all);
                 let min = min_height(&all);
                 let min_auto = min == Some(true);
                 let column = scrolls == Some(false) && flex_column(tag, &all);
                 let zero_min = min == Some(false) || scrolls == Some(true);
-                // A route of a navigation root: iOS lays it out in its
-                // controller's view (OwnersIOS.swift, `OwnerBlocks`), and the
-                // web in the root. Its block is proven definite when it is a
-                // sheet, or when the root's height is.
-                let keyed = last(&all, "navigationKey").is_some();
-                let route = match parent.nav {
-                    Some(root) if keyed => {
-                        Some(root || word(&all, "navigationPresentation") == Some(Some("modal")))
-                    }
-                    _ => None,
-                };
                 let definite = definite(&all, parent, &flex, zero_min, route);
                 let bounded = definite || capped(&all, parent);
-                let nav = match parent.nav {
-                    None if keyed => Some(definite),
-                    nav => nav,
+                let nav = if is_nav_root {
+                    Some(definite && scrolls == Some(false))
+                } else {
+                    parent.nav
                 };
                 // A basis it cannot grow from, under a zero minimum, caps
                 // what it passes up (CSS Flexbox §9.9.3); a box that cannot
@@ -172,12 +189,58 @@ fn walk<'a>(
                     wrappers,
                     run_bounded,
                 };
-                walk(children, &next, styles, seen, out);
+                walk(
+                    children, &next, styles, routes, false, false, None, seen, out,
+                );
             }
-            Node::Use { children, .. } => walk(children, &Parent::unknown(), styles, seen, out),
+            Node::Each { list, body, .. } => {
+                let stack = routes.is_some_and(|m| crate::routes::is_stack_list(list, &m.slot));
+                walk(body, parent, styles, routes, false, stack, None, seen, out);
+            }
+            Node::When {
+                cond,
+                then,
+                otherwise,
+                ..
+            } => {
+                let matched = if in_stack {
+                    crate::routes::route_arm_match(cond)
+                } else {
+                    None
+                };
+                walk(
+                    then,
+                    parent,
+                    styles,
+                    routes,
+                    false,
+                    in_stack,
+                    matched.as_deref().or(arm_route),
+                    seen,
+                    out,
+                );
+                walk(
+                    otherwise, parent, styles, routes, false, in_stack, arm_route, seen, out,
+                );
+            }
+            Node::Use { children, .. } => {
+                walk(
+                    children,
+                    &Parent::unknown(),
+                    styles,
+                    routes,
+                    false,
+                    false,
+                    None,
+                    seen,
+                    out,
+                );
+            }
             node => {
                 for list in node.child_lists() {
-                    walk(list, parent, styles, seen, out);
+                    walk(
+                        list, parent, styles, routes, false, in_stack, arm_route, seen, out,
+                    );
                 }
             }
         }
@@ -368,8 +431,7 @@ fn passes_content(rows: &[&Attr]) -> bool {
     let bounds = rows.iter().any(|a| match a.name.as_str() {
         "height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "auto"),
         "max-height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "none"),
-        "aspect-ratio" | "navigationKey" | "popover" | "overflow" | "overflow-x"
-        | "overflow-y" => true,
+        "aspect-ratio" | "popover" | "overflow" | "overflow-x" | "overflow-y" => true,
         "position" => {
             !matches!(&a.value, Expr::Str(v, _) if matches!(v.trim(), "static" | "relative" | "sticky"))
         }

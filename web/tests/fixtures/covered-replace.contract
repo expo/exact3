@@ -18,7 +18,7 @@ component App
   action uncover
     nav = select(nav, "root")
   view
-    main navigationKey=`${top(nav).id}`
+    main
       text top(nav).name testId="route"
       text `${top(nav).id}` testId="current"
       button press=open testId="open"
@@ -31,7 +31,7 @@ component App
         text "Uncover"
       for tab in nav.tabs key=tab.name
         for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+          column
             text `${label}`
             if visit.name == "first"
               for row in (firstGate == 0 ? [1] : []) key=row

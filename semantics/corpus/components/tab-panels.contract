@@ -1,30 +1,38 @@
+routes nav back="back"
+  tab a "/"
+  tab b "/b"
+  tab c "/c"
+  notfound
+
 component App
-  state selected = "a"
   state start = 1
   state showTabs = true
   action pick(name: string)
-    selected = name
+    nav = select(nav, name)
   action bump
     start = start + 1
   action removeTabs
     showTabs = false
   view
-    main navigationKey=selected navigationBack="back"
+    main
       button "bump" press=bump testId="bump"
       button "remove tabs" press=removeTabs testId="remove-tabs"
       if showTabs
         row role="tablist"
-          button "A" role="tab" aria-controls="panel-a" aria-selected=(selected == "a") press=pick("a") testId="tab-a"
-          button "B" role="tab" aria-controls="panel-b" aria-selected=(selected == "b") press=pick("b") testId="tab-b"
-          button "C" role="tab" aria-controls="panel-c" aria-selected=(selected == "c") press=pick("c") testId="tab-c"
-      column role="tabpanel" id="panel-a" testId="panel-a"
-        column navigationKey="a"
-          text "first" testId="first"
-      column role="tabpanel" id="panel-b" testId="panel-b"
-        Counter(start=start)
-      column role="tabpanel" id="panel-c" testId="panel-c"
-        column navigationKey="c"
-          text "third" testId="third"
+          button "A" role="tab" aria-controls="panel-a" aria-selected=(nav.tab == "a") press=pick("a") testId="tab-a"
+          button "B" role="tab" aria-controls="panel-b" aria-selected=(nav.tab == "b") press=pick("b") testId="tab-b"
+          button "C" role="tab" aria-controls="panel-c" aria-selected=(nav.tab == "c") press=pick("c") testId="tab-c"
+      for t in nav.tabs key=t.name
+        column role="tabpanel" id=`panel-${t.name}` testId=`panel-${t.name}`
+          for e in t.stack key=e.id
+            if e.name == "a"
+              column
+                text "first" testId="first"
+            if e.name == "b"
+              Counter(start=start)
+            if e.name == "c"
+              column
+                text "third" testId="third"
       column role="tabpanel" id="unnamed"
         text "unclaimed" testId="unclaimed"
 
@@ -35,7 +43,7 @@ component Counter
   action inc
     n = n + 1
   view
-    column navigationKey="b"
+    column
       button "inc" press=inc testId="inc"
       text `${n}` testId="count"
 

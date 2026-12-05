@@ -10,7 +10,7 @@ component App
   action popVisit
     nav = back(nav)
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button "Push visit" press=pushVisit testId="push-visit"
       button "Back" press=popVisit testId="pop-visit"
       text "/*scoped-dialog{*/" testId="authored-dialog-marker"
@@ -48,6 +48,6 @@ component ArrangementScreen
     prefix: string
     routeKey: string
   view
-    column navigationKey=routeKey
+    column
       Pane(prefix=`${prefix}-workspace`)
       Pane(prefix=`${prefix}-activity`)

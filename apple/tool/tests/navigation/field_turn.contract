@@ -14,10 +14,10 @@ component App
     if v == "a" || v == "ab"
       value = v
   view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+    main width="100%" height="100%"
       for t in nav.tabs key=t.name
         for e in t.stack key=e.id
-          column navigationKey=`${e.id}` width="100%" height="100%"
+          column width="100%" height="100%"
             if e.name == "home"
               text `Tick: ${tick}` width=96 height=22
               text `Model: ${value}` width=200 height=22

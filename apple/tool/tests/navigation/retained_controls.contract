@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   home "/"
     detail "/detail"
 component App
@@ -8,10 +8,10 @@ component App
   action publish
     publications = publications + 1
   view
-    main width="100%" height="100%" position="relative" navigationBack="back"
+    main width="100%" height="100%" position="relative"
       for entry in stack(nav) key=entry.id
         column position="absolute" inset=0
-          column width="100%" height="100%" padding-top=72 navigationKey=`${entry.id}` navigationBar="auto"
+          column width="100%" height="100%" padding-top=72 navigationBar="auto"
             text `Publications: ${publications}`
             if entry.name == "home"
               text "Home route"

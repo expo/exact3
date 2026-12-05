@@ -12,7 +12,7 @@ component App
   view
     main
       for visit in stack(nav) key=visit.id
-        column navigationKey=`${{visit.id}}`
+        column
           Draft()
 component Draft
   state draft = ""
@@ -53,16 +53,16 @@ component App
   action back
     nav = back(nav)
   view
-    main navigationKey=`${top(nav).id}`
+    main
       for visit in stack(nav) key=visit.id
         if visit.name == "home"
-          column navigationKey=`${visit.id}`
+          column
             text root
             Draft()
             button press=next
               text "Next"
         if visit.name == "detail"
-          column navigationKey=`${visit.id}`
+          column
             button press=back
               text "Back"
             input type="password" aria-label="Password"

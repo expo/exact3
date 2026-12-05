@@ -11,7 +11,7 @@ component Routes
   action add
     count = count + 1
   view
-    column navigate=follow navigationKey=`${top(nav).id}` testId="navigator"
+    column navigate=follow testId="navigator"
       link href=path("home") testId="home"
         text "Home"
       link href=path("away") testId="away"

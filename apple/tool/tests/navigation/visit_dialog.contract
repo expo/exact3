@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   tab first "/"
   tab second "/second"
     secondDetail "/second/detail"
@@ -20,11 +20,11 @@ component App
   action cancelled
     cancels = cancels + 1
   view
-    main display="flex" width="100%" height="100%" navigationKey=`${top(nav).id}` navigationBack="back"
+    main display="flex" width="100%" height="100%"
       text `Closes: ${sheetCloses}, ${alertCloses}, ${sessionCloses}, cancels: ${cancels}` position="absolute" top=4 left=4
       for t in nav.tabs key=t.name
         for e in t.stack key=e.id
-          column navigationKey=`${e.id}` navigationBar="none" width="100%" height="100%"
+          column navigationBar="none" width="100%" height="100%"
             text e.name
             if e.name == "first"
               if top(nav).name != "secondDetail"

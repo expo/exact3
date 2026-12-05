@@ -193,7 +193,7 @@ test "a course is picked"
   wrap (`flex-wrap="wrap"`), or give the select `min-width=0` to shrink with the row.
 
 ## screen: a second screen, a list and its detail, and Back
-names: navigate, navigation, navigationBack, back, detail, route, routes, router, list-detail, master-detail, deep-link, deep link, protocol_handlers, openURL, url-scheme, back button, back-button, back title, backButtonDisplayMode, headerBackTitle, backButtonTitle, backBarButtonItem, navigationBackTitle, large title, large-title, largeTitle, prefersLargeTitles, navigation bar, navigation-bar, navbar, UINavigationBar, phase, stage, anchor, hashchange, location.hash
+names: navigate, navigation, back, detail, route, routes, router, list-detail, master-detail, deep-link, deep link, protocol_handlers, openURL, url-scheme, back button, back-button, back title, backButtonDisplayMode, headerBackTitle, backButtonTitle, backBarButtonItem, navigationBackTitle, large title, large-title, largeTitle, prefersLargeTitles, navigation bar, navigation-bar, navbar, UINavigationBar, phase, stage, anchor, hashchange, location.hash
 
 A second screen is a route. `routes` gives each screen a path, the root draws `stack(nav)`, a
 row `push`es its detail and `back` returns. That gives the web its Back (the browser's Back
@@ -203,8 +203,8 @@ bar, Back button and edge swipe. Screens swapped by `if showingDetail` get none 
 (`lower-screen-by-state`).
 
 ```contract
-routes nav
-  recipes "/"
+routes nav back="back"
+  recipes "/" scroll="list"
     recipe "/recipe/:name"
 
 component App
@@ -215,10 +215,10 @@ component App
   action follow(url: string)
     nav = go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%"
+    main navigate=follow width="100%" height="100%"
       for e in stack(nav) key=e.id
         if e.name == "recipes"
-          column navigationKey=`${e.id}` navigationScroll="list" position="absolute" inset=0 display="flex" flex-direction="column"
+          column position="absolute" inset=0 display="flex" flex-direction="column"
             header padding="8px 16px"
               text "Recipes" role="heading" aria-level=1
             list id="list" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
@@ -228,7 +228,7 @@ component App
                     text n
                     image "symbol:forward-chevron"
         if e.name == "recipe"
-          column navigationKey=`${e.id}` position="absolute" inset=0
+          column position="absolute" inset=0
             header padding="8px 16px"
               text e.params.name role="heading" aria-level=2
             text "Two eggs, a cup of flour, a cup of milk." padding=16 testId="recipe-body"
@@ -261,12 +261,12 @@ component App
 - A route's first child, a `header` holding one heading, is iOS's navigation bar: an
   `aria-level=1` heading is its large title, a lower level the inline title. A pushed route
   has the platform's Back button and edge swipe with nothing written; a control whose `id`
-  is the root's `navigationBack` runs your action and titles the button. Draw neither
+  is the `routes` declaration's `back=` runs your action and titles the button. Draw neither
   (docs/contract-for-agents.md, the table of what each host draws).
 - The Back button's title: exact3 leaves UIKit's default back button, which on iOS 26 and
   later is a bare chevron. For "‹ Settings", put a
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
-  route's `header`, with `navigationBack="back"` on the root.
+  route's `header`, with `back="back"` on `routes`.
 - A deep link (`protocol_handlers` in app.json, docs/recipes/app-json.md) arrives at `navigate`.
   A drive delivers one as the system would, without iOS's "Open in …?" alert: `bun exact.mjs
   agent ios "type <root> sample://p/abc"`, the root being the node with `navigate=` (macOS and
@@ -290,9 +290,9 @@ routes nav
 
 component App
   view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+    main width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` position="absolute" inset=0
+        column position="absolute" inset=0
           if e.name == "notfound"
             text `Nothing at ${e.url}` testId="missing"
 ```
@@ -301,8 +301,8 @@ component App
 names: dialog, sheet, closedby, popup, grabber, sheet-grabber, prefersGrabberVisible, sheetCornerRadius, preferredCornerRadius
 
 A form you lay out (fields, Save, Cancel) is a route presented as a sheet:
-`navigationPresentation="modal"` on its root, its Cancel the control whose `id` the root's
-`navigationBack` names, so the iOS swipe down and the web's Escape press it, and the screen
+`modal` on its `routes` row, its Cancel the control whose `id` `routes <slot> back="..."`
+names, so the iOS swipe down and the web's Escape press it, and the screen
 under it is inert. A question with buttons only is a `dialog role="alertdialog"`
 (`contract vocab confirm`). A `dialog` you lay out yourself is a smaller thing: the web's and
 macOS's modal `dialog`, and on iOS a sheet as tall as its content, with no bar. One whose own
@@ -314,9 +314,9 @@ removes it, its `-exact-exit-animation` its exit.
 shows a dialog non-modally, and a dialog that state holds open is not available yet.
 
 ```contract
-routes nav
+routes nav back="back"
   home "/"
-    rename "/rename"
+    rename "/rename" modal
 
 component App
   state name = "One"
@@ -332,15 +332,15 @@ component App
     name = draft.trim()
     nav = back(nav)
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%"
+    main width="100%" height="100%"
       for e in stack(nav) key=e.id
         if e.name == "home"
-          column navigationKey=`${e.id}` position="absolute" inset=0 padding=16 gap=8
+          column position="absolute" inset=0 padding=16 gap=8
             text name testId="name"
             button press=open testId="rename"
               text "Rename"
         if e.name == "rename"
-          column navigationKey=`${e.id}` navigationPresentation="modal" position="absolute" inset=0
+          column position="absolute" inset=0
             header display="flex" align-items="center" justify-content="space-between" padding="8px 16px"
               button id="back" press=back aria-label="Cancel" testId="cancel"
                 image "symbol:close"
@@ -1010,7 +1010,7 @@ button. No match is an `EmptyState` in the list's place (`pattern list-detail`).
 
 ```contract
 routes nav
-  home "/"
+  home "/" scroll="notes"
 
 component App
   state query = ""
@@ -1019,9 +1019,9 @@ component App
   action search(v: string)
     query = v
   view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+    main width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationScroll="notes" position="absolute" inset=0
+        column position="absolute" inset=0
           header display="flex" flex-wrap="wrap" align-items="center" gap=8 padding="8px 16px"
             text "Notes" role="heading" aria-level=1 flex=1
             input type="search" value=query input=search placeholder="Search" aria-label="Search Notes"
@@ -1051,7 +1051,7 @@ the field's `submit` copies the query into the state the resource reads:
 
 ```contract
 routes nav
-  home "/"
+  home "/" scroll="books"
 
 shape Book
   id: string
@@ -1066,9 +1066,9 @@ component App
   action ask
     asked = query.trim()
   view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+    main width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationScroll="books" position="absolute" inset=0
+        column position="absolute" inset=0
           header display="flex" flex-wrap="wrap" align-items="center" gap=8 padding="8px 16px"
             text "Books" role="heading" aria-level=1 flex=1
             input type="search" value=query input=search submit=ask placeholder="Search"
@@ -1095,7 +1095,7 @@ field each time the tab is selected; without it, the tab is one among the others
 the Mac's sidebar and the other hosts keep the tab where it is written.
 
 ```contract
-routes nav
+routes nav back="back"
   tab home "/"
   tab find "/find"
 
@@ -1108,13 +1108,13 @@ component App
   action edit(v: string)
     query = v
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%"
+    main navigate=follow width="100%" height="100%"
       display="flex" flex-direction="column"
       column flex=1 min-height=0 position="relative"
         for t in nav.tabs key=t.name
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
             for e in t.stack key=e.id
-              column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column"
+              column position="absolute" inset=0 display="flex" flex-direction="column"
                 header
                   text (e.name == "home" ? "Home" : "Speakers") role="heading" aria-level=1
                   if e.name == "find"
@@ -1284,9 +1284,9 @@ component App
   action add
     n = n + 1
   view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+    main width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` position="absolute" inset=0
+        column position="absolute" inset=0
           header
             text "Patterns" role="heading" aria-level=1
             button popovertarget="sort-menu" buttonStyle="glass" aria-label="Sort" testId="sort"

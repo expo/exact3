@@ -1,4 +1,4 @@
-routes nav
+routes nav back="guard"
   tab home "/"
     next "/next"
 
@@ -34,13 +34,13 @@ component App
     tick = tick + 1
     showModal("missing")
   view
-    main navigationKey=`${top(nav).id}` navigationBack="guard"
+    main
       header
         button id=shared ? "guard" : "header-control" press=guard testId="header-control"
           text "Header Back"
       for tab in nav.tabs key=tab.name
         for entry in tab.stack key=entry.id
-          column navigationKey=`${entry.id}`
+          column
             button id=rename && entry.name == "next" ? "guard" : "entry-control" press=localGuard
               text "Entry Back"
             text entry.name

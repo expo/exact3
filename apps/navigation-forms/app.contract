@@ -1,4 +1,4 @@
-routes nav
+routes nav back="back"
   tab items "/"
     editor "/items/:id"
   tab settings "/settings"
@@ -90,7 +90,7 @@ component Inventory
     preference = not preference
 
   view
-    main navigationKey=`${visit}` navigationBack="back" position="absolute" inset=0 display="flex" flex-direction="column"
+    main position="absolute" inset=0 display="flex" flex-direction="column"
       row role="tablist" aria-label="Inventory"
         button role="tab" aria-controls="panel-items" aria-selected=(nav.tab == "items") press=pick("items") testId="items-tab"
           text "Items"
@@ -100,7 +100,7 @@ component Inventory
         for tab in nav.tabs key=tab.name
           column role="tabpanel" id=`panel-${tab.name}` position="absolute" inset=0
             for entry in tab.stack key=entry.id
-              column navigationKey=`${entry.id}` position="absolute" inset=0 overflow-y="auto" testId=`${entry.name}-pane`
+              column position="absolute" inset=0 overflow-y="auto" testId=`${entry.name}-pane`
                 if entry.name == "items"
                   h1 "Items"
                   for row in list key=row.id

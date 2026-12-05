@@ -25,7 +25,6 @@ pub(super) struct ElementStep<'n> {
     /// Whether this element stacks its children top to bottom.
     pub(super) stacks: bool,
     pub(super) horizontal_flex: Option<bool>,
-    pub(super) nav_place: routes::NavPlace,
     /// How many element levels below this one a list's rows are (LLP 1121
     /// D8's `lower-state-target`): 1 a cell list's, 3 a grouped list's
     /// (its sections' group's); 0 none.
@@ -33,6 +32,40 @@ pub(super) struct ElementStep<'n> {
 }
 
 impl Lowerer<'_> {
+    pub(super) fn in_route_arm<R>(&mut self, cond: &Expr, f: impl FnOnce(&mut Self) -> R) -> R {
+        let prev = if self.route_entry_var.is_some() {
+            routes::route_arm_match(cond).map(|name| self.route_arm_name.replace(name))
+        } else {
+            None
+        };
+        let res = f(self);
+        if let Some(old) = prev {
+            self.route_arm_name = old;
+        }
+        res
+    }
+
+    pub(super) fn in_route_stack<R>(
+        &mut self,
+        list: &Expr,
+        var: &str,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let is_stack = self
+            .declared_routes
+            .as_ref()
+            .is_some_and(|m| routes::is_stack_list(list, &m.slot));
+        if !is_stack {
+            return f(self);
+        }
+        let prev_entry = self.route_entry_var.replace(var.to_owned());
+        let prev_arm = self.route_arm_name.take();
+        let res = f(self);
+        self.route_entry_var = prev_entry;
+        self.route_arm_name = prev_arm;
+        res
+    }
+
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(super) fn prepare_element<'n>(
@@ -404,6 +437,21 @@ impl Lowerer<'_> {
         crate::frames::check(tag, positional, expanded)?;
         let audio = media::audio_rows(tag, expanded, *span)?;
         let expanded = audio.as_deref().unwrap_or(expanded);
+        let first = parent_tag.is_none() && arm.is_none() && order == 0;
+        let is_nav_root = first && self.declared_routes.as_ref().is_some_and(|m| m.has_stack);
+        let is_route_screen = self.route_entry_var.is_some();
+        let route_arm = self.route_arm_name.as_deref();
+        let is_modal_screen = is_route_screen
+            && self
+                .declared_routes
+                .as_ref()
+                .is_some_and(|m| m.is_modal(route_arm));
+        let route_scroll_spec = self
+            .declared_routes
+            .as_ref()
+            .map_or(routes::ScrollSpec::Unspecified, |m| {
+                m.scroll_spec(route_arm)
+            });
         // @ref LLP 1074 T1 — a box that contains its absolutely positioned
         // descendants on every host is lowered `position: relative`.
         let relative = contain::positioned(
@@ -413,11 +461,9 @@ impl Lowerer<'_> {
             *span,
             self.host_transforms.contains(&(*span, *instance)),
             !self.may_hold_absolute(children),
+            is_nav_root || is_route_screen,
         )?;
         let expanded = relative.as_deref().unwrap_or(expanded);
-        let first = parent_tag.is_none() && arm.is_none() && order == 0;
-        let back = self.nav_place.unnamed(first, expanded, *span);
-        let expanded = back.as_deref().unwrap_or(expanded);
         values::check_glass_group(&t, expanded)?;
         let has = |names: &[&str]| expanded.iter().any(|a| names.contains(&a.name.as_str()));
         if tag == "scroll" {
@@ -431,28 +477,28 @@ impl Lowerer<'_> {
         controls::check_zero_size(tag, expanded, children, *span)?;
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
-        let grouped_page = self.nav_place.grouped_page(tag, expanded, children, *span);
+        let grouped_page = routes::grouped_page(
+            is_route_screen,
+            expanded,
+            children,
+            route_scroll_spec,
+            *span,
+        );
         let expanded = grouped_page.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.009 D3 — and a sheet is never transparent.
-        let sheet_page = self.nav_place.sheet_page(expanded, *span);
+        let sheet_page = routes::sheet_page(is_modal_screen, expanded, *span);
         let expanded = sheet_page.as_deref().unwrap_or(expanded);
-        let nav_place = self
-            .nav_place
-            .enter(first, tag, expanded, children, *span)?;
+        routes::check_route_attrs(is_nav_root, is_route_screen, expanded)?;
         // @ref LLP 1038 D8 — only the first root selects navigation; an
         // iframe's `navigate` is its guest's (LLP 1020.002 D2). The history
         // swipe and the ways through history offered are the root's too
         // (LLP 1115.000 D5.5).
-        let elsewhere = parent_tag.is_some()
-            || arm.is_some()
-            || order != 0
-            || !has(&["navigationKey"])
-            || !has(&["navigationBack"]);
+        let elsewhere = parent_tag.is_some() || arm.is_some() || order != 0 || !is_nav_root;
         for name in ["navigate", "historyswipe", "navigationHistory"] {
             if (tag != "iframe" || name != "navigate") && has(&[name]) && elsewhere {
                 return err(
                     "lower-navigate-root",
-                    format!("`{name}` belongs to the navigation root (the first root, with navigationKey)"),
+                    format!("`{name}` belongs to the navigation root (the app's root element when `routes` is declared)"),
                     *span,
                 );
             }
@@ -866,15 +912,15 @@ impl Lowerer<'_> {
         // tab panel, whose host clears its chrome. On any other box it would
         // turn nothing off.
         if let Some(a) = expanded.iter().find(|a| a.name == "-exact-safe-area") {
-            let owner = expanded.iter().any(|b| {
-                b.name == "navigationKey"
-                    || (b.name == "role"
-                        && matches!(&b.value, contract_syntax::Expr::Str(r, _) if r == "tabpanel"))
-            });
+            let owner =
+                is_nav_root || is_route_screen || expanded.iter().any(|b| {
+                    b.name == "role"
+                        && matches!(&b.value, contract_syntax::Expr::Str(r, _) if r == "tabpanel")
+                });
             if !owner {
                 return err(
                     "lower-attr-value",
-                    format!("`{}` turns off a content owner's clearance of its chrome, so it goes on a route (a box with `navigationKey`) or a `tabpanel`; elsewhere pad with `var(--exact-safe-area-inset-*)`", a.name),
+                    format!("`{}` turns off a content owner's clearance of its chrome, so it goes on a route screen or a `tabpanel`; elsewhere pad with `var(--exact-safe-area-inset-*)`", a.name),
                     a.span,
                 );
             }
@@ -1133,6 +1179,63 @@ impl Lowerer<'_> {
             };
             look_rows.push((state, bindings));
         }
+        // Synthesize navigation IR props directly from declarative `routes` (LLP 1209 D2).
+        if is_nav_root {
+            if let Some(meta) = self.declared_routes.clone() {
+                let key_expr = routes::top_id_expr(&meta.slot, *span);
+                let key_code = self.expr_code(&key_expr, scope, locals)?;
+                bindings.push(prop_row(
+                    exact_kernel::PropId::NavigationKey,
+                    key_code,
+                    IMPLIED,
+                ));
+                let back_code = self.b.constant(&Value::str(&meta.back));
+                bindings.push(prop_row(
+                    exact_kernel::PropId::NavigationBack,
+                    back_code,
+                    IMPLIED,
+                ));
+                if let Some(origins) = &mut origins {
+                    origins.resize(bindings.len(), Origin::Tag);
+                }
+            }
+        } else if let Some(entry_var) = self.route_entry_var.as_deref() {
+            let nav_exprs = self.declared_routes.as_ref().map(|meta| {
+                let arm_name = self.route_arm_name.as_deref();
+                (
+                    routes::entry_id_expr(entry_var, *span),
+                    meta.presentation_expr(entry_var, arm_name, *span),
+                    meta.scroll_expr(entry_var, arm_name, *span),
+                )
+            });
+            if let Some((key_expr, pres_expr, scroll_expr)) = nav_exprs {
+                let key_code = self.expr_code(&key_expr, scope, locals)?;
+                bindings.push(prop_row(
+                    exact_kernel::PropId::NavigationKey,
+                    key_code,
+                    IMPLIED,
+                ));
+                if let Some(pres_expr) = pres_expr {
+                    let pres_code = self.expr_code(&pres_expr, scope, locals)?;
+                    bindings.push(prop_row(
+                        exact_kernel::PropId::NavigationPresentation,
+                        pres_code,
+                        IMPLIED,
+                    ));
+                }
+                if let Some(scroll_expr) = scroll_expr {
+                    let scroll_code = self.expr_code(&scroll_expr, scope, locals)?;
+                    bindings.push(prop_row(
+                        exact_kernel::PropId::NavigationScroll,
+                        scroll_code,
+                        IMPLIED,
+                    ));
+                }
+                if let Some(origins) = &mut origins {
+                    origins.resize(bindings.len(), Origin::Tag);
+                }
+            }
+        }
         let id = self.b.node(
             t.node_type as u8,
             parent,
@@ -1239,7 +1342,6 @@ impl Lowerer<'_> {
             } else {
                 warnings::horizontal_flex(t.fixed_styles, expanded)
             },
-            nav_place,
             // A row that says `delete=` is its swipe's `scroll` (swipe_rows.rs):
             // the author's row is the scroll's content, a row still.
             rows: if grouped_list {

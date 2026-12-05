@@ -102,7 +102,7 @@ fn the_pages_name_is_the_windows_from_the_first_settle() {
     assert_eq!(text(&boot(APP, named(Some(""), false), "/"), "name"), "");
 }
 
-const ROUTES: &str = "routes nav\n  tab inbox \"/\"\n    message \"/m/:id\"\n    compose \"/compose\"\n  tab settings \"/settings\"\n    pane \"/settings/:pane\"\ncomponent App\n  action follow(url: string)\n    nav = go(nav, url)\n  action pick(tab: string)\n    nav = select(nav, tab)\n  action pop\n    nav = back(nav)\n  view\n    main navigationKey=`${top(nav).id}` navigate=follow\n      text `${nav.tab} ${stack(nav).map(e => e.name).join(\",\")}` testId=\"where\"\n";
+const ROUTES: &str = "routes nav\n  tab inbox \"/\"\n    message \"/m/:id\"\n    compose \"/compose\"\n  tab settings \"/settings\"\n    pane \"/settings/:pane\"\ncomponent App\n  action follow(url: string)\n    nav = go(nav, url)\n  action pick(tab: string)\n    nav = select(nav, tab)\n  action pop\n    nav = back(nav)\n  view\n    main navigate=follow\n      text `${nav.tab} ${stack(nav).map(e => e.name).join(\",\")}` testId=\"where\"\n";
 
 /// A rooted launch shows its screen alone; a link pushes above it, Back
 /// returns to it, `select` seeds another tab, and a retarget from elsewhere

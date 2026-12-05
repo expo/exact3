@@ -11,7 +11,7 @@ component App
   action pick(name: string)
     nav = select(nav, name)
   view
-    main navigationKey=`${top(nav).id}`
+    main
       button press=remove testId="remove"
         text "Remove"
       button press=restore testId="restore"
@@ -22,7 +22,7 @@ component App
         text "Other"
       for t in nav.tabs key=t.name
         for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
+          column
             if e.name == "home"
               for id in (shown ? [0,1] : [1]) key=id
                 Editor(id=id)

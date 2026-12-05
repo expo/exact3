@@ -21,21 +21,22 @@ impl DataSource for NoData {
 /// A navigation root with one route, the form of 's habit-tracker: a header and a
 /// plain `scroll`. `STYLES` precede the app; `ROUTE` is the route's own attributes; `SCROLL`
 /// the tag line of what scrolls.
-const SCREEN: &str = "STYLESroutes nav
-  home \"/\"
+const SCREEN: &str = "STYLESroutes nav back=\"back\"
+  home \"/\" ROUTE_DECL
 component App
   view
-    main navigationKey=`${top(nav).id}` navigationBack=\"back\" testId=\"root\"
+    main testId=\"root\"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` ROUTE position=\"absolute\" inset=0 testId=\"route\"
+        column ROUTE position=\"absolute\" inset=0 testId=\"route\"
           header
             text \"New habit\" role=\"heading\" aria-level=2
           SCROLL
 ";
 
-fn screen(styles: &str, route: &str, scroll: &str) -> String {
+fn screen(styles: &str, route_decl: &str, route: &str, scroll: &str) -> String {
     SCREEN
         .replace("STYLES", styles)
+        .replace("ROUTE_DECL", route_decl)
         .replace("ROUTE", route)
         .replace("SCROLL", scroll)
 }
@@ -65,16 +66,16 @@ fn role_of(name: &str) -> Option<ColorValue> {
 }
 
 const SCROLL: &str = "scroll id=\"form\" flex=1 min-height=0\n            text \"Name\"";
-const MODAL: &str = "navigationPresentation=\"modal\"";
 
 #[test]
 fn a_modal_route_is_on_the_pages_background() {
-    let r = boot(&screen("", MODAL, SCROLL));
+    let r = boot(&screen("", "modal", "", SCROLL));
     assert_eq!(fill(&r, "route"), role_of("-exact-background"));
     // With the scroll named, as the recipes write it, and a detent.
     let r = boot(&screen(
         "",
-        "navigationPresentation=\"modal\" navigationDetent=\"fit-content\" navigationScroll=\"form\"",
+        "modal scroll=\"form\"",
+        "navigationDetent=\"fit-content\"",
         SCROLL,
     ));
     assert_eq!(fill(&r, "route"), role_of("-exact-background"));
@@ -85,30 +86,29 @@ fn a_modal_route_is_on_the_pages_background() {
 #[test]
 fn an_authored_background_wins() {
     // On the route.
-    let r = boot(&screen(
-        "",
-        &format!("{MODAL} background-color=\"#336699\""),
-        SCROLL,
-    ));
+    let r = boot(&screen("", "modal", "background-color=\"#336699\"", SCROLL));
     assert!(fill(&r, "route").is_some());
     assert_ne!(fill(&r, "route"), role_of("-exact-background"));
     let r = boot(&screen(
         "",
-        &format!("{MODAL} background-color=\"-exact-secondary-background\""),
+        "modal",
+        "background-color=\"-exact-secondary-background\"",
         SCROLL,
     ));
     assert_eq!(fill(&r, "route"), role_of("-exact-secondary-background"));
     // Written transparent, a sheet that means to show what it covers does.
     let r = boot(&screen(
         "",
-        &format!("{MODAL} background-color=\"transparent\""),
+        "modal",
+        "background-color=\"transparent\"",
         SCROLL,
     ));
     assert_eq!(fill(&r, "route"), None);
     // In a class of the route.
     let r = boot(&screen(
         "style Panel\n  background-color=\"#336699\"\n",
-        &format!("{MODAL} class=Panel"),
+        "modal",
+        "class=Panel",
         SCROLL,
     ));
     assert!(fill(&r, "route").is_some());
@@ -119,63 +119,31 @@ fn an_authored_background_wins() {
 fn a_sheet_that_scrolls_a_grouped_list_is_on_that_grey() {
     let list =
         "list id=\"form\" appearance=\"auto\" listStyle=\"inset-grouped\" flex=1 min-height=0";
-    let r = boot(&screen(
-        "",
-        &format!("{MODAL} navigationScroll=\"form\""),
-        list,
-    ));
+    let r = boot(&screen("", "modal scroll=\"form\"", "", list));
     assert_eq!(fill(&r, "route"), role_of("-exact-grouped-background"));
 }
 
 #[test]
 fn a_route_that_is_no_sheet_is_left_alone() {
-    // A page, a fullscreen cover (the route under it is hidden, not shown through it),
-    // and a presentation the compiler cannot tell.
-    for route in [
-        "",
-        "navigationPresentation=\"fullscreen\"",
-        "navigationPresentation=\"\"",
-        "navigationPresentation=(e.id == 0 ? \"modal\" : \"\")",
-    ] {
-        let r = boot(&screen("", route, SCROLL));
-        assert_eq!(fill(&r, "route"), None, "{route}");
+    // A page or a fullscreen cover (the route under it is hidden, not shown through it).
+    for route_decl in ["", "fullscreen"] {
+        let r = boot(&screen("", route_decl, "", SCROLL));
+        assert_eq!(fill(&r, "route"), None, "{route_decl}");
     }
 }
 
 #[test]
-fn a_presentation_off_a_route_is_refused() {
-    // No navigation root at all, and 's gradebook: the stack draws a form component
-    // whose root says the presentation but has no key, so no host presented it and iOS drew
-    // its header under the status bar.
-    let form = "routes nav
-  home \"/\"
-    rename \"/rename\"
-component App
-  view
-    main navigationKey=`${top(nav).id}` navigationBack=\"back\"
-      for e in stack(nav) key=e.id
-        if e.name == \"home\"
-          column navigationKey=`${e.id}` position=\"absolute\" inset=0
-            text \"Home\"
-        if e.name == \"rename\"
-          RenameForm()
-component RenameForm
-  view
-    column navigationPresentation=\"modal\" position=\"absolute\" inset=0
-      text \"Rename\"
-";
-    for (source, line) in [
-        ("component App\n  view\n    column navigationPresentation=\"modal\"\n      text \"x\"\n".to_string(), 3),
-        (form.to_string(), 15),
+fn manual_navigation_attributes_are_refused() {
+    // LLP 1210.002 D3: manual navigationPresentation/navigationKey/navigationBack/navigationScroll
+    // attributes are removed from the language and refused as unknown attributes.
+    for attr in [
+        "navigationPresentation=\"modal\"",
+        "navigationKey=\"home\"",
+        "navigationBack=\"back\"",
+        "navigationScroll=\"form\"",
     ] {
+        let source = format!("component App\n  view\n    column {attr}\n      text \"x\"\n");
         let error = contract::compile(&source).unwrap_err();
-        assert_eq!(error.id, "lower-route-place", "{error}");
-        assert!(error.message.contains("no host presents it") && error.message.contains("edit-sheet"), "{error}");
-        assert_eq!(error.span.line, line, "{error}");
+        assert_eq!(error.id, "lower-unknown-attr", "{attr}: {error}");
     }
-    // Moved onto the route, as the message says, it is a sheet.
-    let fixed = form
-        .replace("        if e.name == \"rename\"\n          RenameForm()", "        if e.name == \"rename\"\n          column navigationKey=`${e.id}` navigationPresentation=\"modal\" position=\"absolute\" inset=0\n            RenameForm()")
-        .replace("    column navigationPresentation=\"modal\" position=\"absolute\" inset=0\n      text \"Rename\"", "    column flex=1\n      text \"Rename\"");
-    contract::compile(&fixed).unwrap_or_else(|e| panic!("{e}"));
 }

@@ -18,9 +18,9 @@ component App
   action save(name: string)
     send outcome = command("profile", name)
   view
-    main navigationKey=`${top(nav).id}`
+    main
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}`
+        column
           Screen(entry=e, data=data, save=save)
 component Screen
   props

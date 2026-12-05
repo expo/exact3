@@ -22,17 +22,17 @@ component App
   action edit(v: string)
     draft = v
   view
-    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+    main navigate=follow width="100%" height="100%"
       for e in stack(nav) key=e.id
         if e.name == "inbox"
-          column navigationKey=`${e.id}` position="absolute" inset=0
+          column position="absolute" inset=0
             header display="flex" align-items="center"
               text "Inbox" role="heading" aria-level=1 flex=1
               link href="/compose" target="compose" aria-label="New Message" testId="new-message"
                 image "symbol:compose"
             text (draft == "" ? "No draft" : `Draft: ${draft}`) testId="draft-line"
         if e.name == "compose"
-          column navigationKey=`${e.id}` position="absolute" inset=0 padding=16 gap=12
+          column position="absolute" inset=0 padding=16 gap=12
             header display="flex" align-items="center"
               text "New Message" role="heading" aria-level=1 flex=1
             textarea value=draft input=edit aria-label="Message" flex=1 testId="draft"
