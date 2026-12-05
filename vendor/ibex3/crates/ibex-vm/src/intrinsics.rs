@@ -120,11 +120,13 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
     let op = vm.roots.intrinsics.object_proto;
     vm.roots.intrinsics.array_buffer_proto = alloc_object_with_proto(vm, op, 4)?;
     let op = vm.roots.intrinsics.object_proto;
-    vm.roots.intrinsics.uint8_array_proto = alloc_object_with_proto(vm, op, 4)?;
-    let op = vm.roots.intrinsics.object_proto;
-    vm.roots.intrinsics.int32_array_proto = alloc_object_with_proto(vm, op, 4)?;
-    let op = vm.roots.intrinsics.object_proto;
-    vm.roots.intrinsics.float64_array_proto = alloc_object_with_proto(vm, op, 4)?;
+    vm.roots.intrinsics.typed_array_proto = alloc_object_with_proto(vm, op, 36)?;
+    let tap = vm.roots.intrinsics.typed_array_proto;
+    vm.roots.intrinsics.uint8_array_proto = alloc_object_with_proto(vm, tap, 4)?;
+    let tap = vm.roots.intrinsics.typed_array_proto;
+    vm.roots.intrinsics.int32_array_proto = alloc_object_with_proto(vm, tap, 4)?;
+    let tap = vm.roots.intrinsics.typed_array_proto;
+    vm.roots.intrinsics.float64_array_proto = alloc_object_with_proto(vm, tap, 4)?;
     let op = vm.roots.intrinsics.object_proto;
     vm.roots.intrinsics.regexp_proto = alloc_object_with_proto(vm, op, 8)?;
     let op = vm.roots.intrinsics.object_proto;
@@ -155,6 +157,18 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
         vm.roots.intrinsics.object_proto,
         "hasOwnProperty",
         BuiltinId::ObjectProtoHasOwn,
+    )?;
+    def_method(
+        vm,
+        vm.roots.intrinsics.object_proto,
+        "propertyIsEnumerable",
+        BuiltinId::ObjectPropertyIsEnumerable,
+    )?;
+    def_method(
+        vm,
+        vm.roots.intrinsics.object_proto,
+        "isPrototypeOf",
+        BuiltinId::ObjectIsPrototypeOf,
     )?;
     def_method(
         vm,
@@ -1089,73 +1103,108 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
         vm.pop_roots(r_sp);
     }
 
-    // TypedArrays & ArrayBuffer
-    for idx in 0..3 {
-        for (n, id) in [
-            ("fill", BuiltinId::TypedArrayFill),
-            ("subarray", BuiltinId::TypedArraySubarray),
-            ("set", BuiltinId::TypedArraySet),
-            ("slice", BuiltinId::TypedArraySlice),
-            ("toSorted", BuiltinId::TypedArrayToSorted),
-            ("toReversed", BuiltinId::TypedArrayToReversed),
-            ("with", BuiltinId::TypedArrayWith),
-            ("at", BuiltinId::TypedArrayAt),
-            ("indexOf", BuiltinId::TypedArrayIndexOf),
-            ("lastIndexOf", BuiltinId::TypedArrayLastIndexOf),
-            ("includes", BuiltinId::TypedArrayIncludes),
-            ("join", BuiltinId::TypedArrayJoin),
-            ("toString", BuiltinId::TypedArrayJoin),
-            ("toLocaleString", BuiltinId::ArrayToLocaleString),
-            ("copyWithin", BuiltinId::TypedArrayCopyWithin),
-            ("reverse", BuiltinId::TypedArrayReverse),
-            ("sort", BuiltinId::TypedArraySort),
-            ("forEach", BuiltinId::TypedArrayForEach),
-            ("map", BuiltinId::TypedArrayMap),
-            ("filter", BuiltinId::TypedArrayFilter),
-            ("every", BuiltinId::TypedArrayEvery),
-            ("some", BuiltinId::TypedArraySome),
-            ("find", BuiltinId::TypedArrayFind),
-            ("findIndex", BuiltinId::TypedArrayFindIndex),
-            ("findLast", BuiltinId::TypedArrayFindLast),
-            ("findLastIndex", BuiltinId::TypedArrayFindLastIndex),
-            ("reduce", BuiltinId::TypedArrayReduce),
-            ("reduceRight", BuiltinId::TypedArrayReduceRight),
-            ("values", BuiltinId::ArrayValues),
-            ("keys", BuiltinId::ArrayKeys),
-            ("entries", BuiltinId::ArrayEntries),
-        ] {
-            let p = match idx {
-                0 => vm.roots.intrinsics.uint8_array_proto,
-                1 => vm.roots.intrinsics.int32_array_proto,
-                _ => vm.roots.intrinsics.float64_array_proto,
-            };
-            def_method(vm, p, n, id)?;
-        }
-        let p = match idx {
-            0 => vm.roots.intrinsics.uint8_array_proto,
-            1 => vm.roots.intrinsics.int32_array_proto,
-            _ => vm.roots.intrinsics.float64_array_proto,
-        };
-        def_method(vm, p, &iter_sym_key, BuiltinId::ArrayValues)?;
-        define_getter(vm, p, &sym_tag_k, BuiltinId::TypedArrayToStringTag)?;
+    // TypedArrays & ArrayBuffer (%TypedArray%.prototype)
+    for (n, id) in [
+        ("fill", BuiltinId::TypedArrayFill),
+        ("subarray", BuiltinId::TypedArraySubarray),
+        ("set", BuiltinId::TypedArraySet),
+        ("slice", BuiltinId::TypedArraySlice),
+        ("toSorted", BuiltinId::TypedArrayToSorted),
+        ("toReversed", BuiltinId::TypedArrayToReversed),
+        ("with", BuiltinId::TypedArrayWith),
+        ("at", BuiltinId::TypedArrayAt),
+        ("indexOf", BuiltinId::TypedArrayIndexOf),
+        ("lastIndexOf", BuiltinId::TypedArrayLastIndexOf),
+        ("includes", BuiltinId::TypedArrayIncludes),
+        ("join", BuiltinId::TypedArrayJoin),
+        ("toString", BuiltinId::TypedArrayJoin),
+        ("toLocaleString", BuiltinId::ArrayToLocaleString),
+        ("copyWithin", BuiltinId::TypedArrayCopyWithin),
+        ("reverse", BuiltinId::TypedArrayReverse),
+        ("sort", BuiltinId::TypedArraySort),
+        ("forEach", BuiltinId::TypedArrayForEach),
+        ("map", BuiltinId::TypedArrayMap),
+        ("filter", BuiltinId::TypedArrayFilter),
+        ("every", BuiltinId::TypedArrayEvery),
+        ("some", BuiltinId::TypedArraySome),
+        ("find", BuiltinId::TypedArrayFind),
+        ("findIndex", BuiltinId::TypedArrayFindIndex),
+        ("findLast", BuiltinId::TypedArrayFindLast),
+        ("findLastIndex", BuiltinId::TypedArrayFindLastIndex),
+        ("reduce", BuiltinId::TypedArrayReduce),
+        ("reduceRight", BuiltinId::TypedArrayReduceRight),
+        ("values", BuiltinId::ArrayValues),
+        ("keys", BuiltinId::ArrayKeys),
+        ("entries", BuiltinId::ArrayEntries),
+    ] {
+        let p = vm.roots.intrinsics.typed_array_proto;
+        def_method(vm, p, n, id)?;
     }
+    let p = vm.roots.intrinsics.typed_array_proto;
+    def_method(vm, p, &iter_sym_key, BuiltinId::ArrayValues)?;
+    let p = vm.roots.intrinsics.typed_array_proto;
+    define_getter(vm, p, "buffer", BuiltinId::TypedArrayGetBuffer)?;
+    let p = vm.roots.intrinsics.typed_array_proto;
+    define_getter(vm, p, "byteLength", BuiltinId::TypedArrayGetByteLength)?;
+    let p = vm.roots.intrinsics.typed_array_proto;
+    define_getter(vm, p, "byteOffset", BuiltinId::TypedArrayGetByteOffset)?;
+    let p = vm.roots.intrinsics.typed_array_proto;
+    define_getter(vm, p, "length", BuiltinId::TypedArrayGetLength)?;
+    let p = vm.roots.intrinsics.typed_array_proto;
+    define_getter(vm, p, &sym_tag_k, BuiltinId::TypedArrayToStringTag)?;
     vm.roots.intrinsics.array_buffer_ctor =
         alloc_native_fn(vm, BuiltinId::ArrayBufferCtor as u32, "ArrayBuffer", 0)?;
     let (abc, abp) = (
         vm.roots.intrinsics.array_buffer_ctor,
         vm.roots.intrinsics.array_buffer_proto,
     );
-    def_val(vm, abc, "prototype", Value::from_object(abp))?;
+    def_prop_attrs(
+        vm,
+        abc,
+        "prototype",
+        Value::from_object(abp),
+        false,
+        false,
+        false,
+    )?;
     let (abc, abp) = (
         vm.roots.intrinsics.array_buffer_ctor,
         vm.roots.intrinsics.array_buffer_proto,
     );
-    def_val(vm, abp, "constructor", Value::from_object(abc))?;
+    def_non_enum_val(vm, abp, "constructor", Value::from_object(abc))?;
     let abp = vm.roots.intrinsics.array_buffer_proto;
     def_method(vm, abp, "slice", BuiltinId::ArrayBufferSlice)?;
+    let abp = vm.roots.intrinsics.array_buffer_proto;
+    define_getter(vm, abp, "byteLength", BuiltinId::ArrayBufferGetByteLength)?;
+
+    vm.roots.intrinsics.typed_array_ctor =
+        alloc_native_fn(vm, BuiltinId::TypedArrayCtor as u32, "TypedArray", 0)?;
+    let (tac, tap) = (
+        vm.roots.intrinsics.typed_array_ctor,
+        vm.roots.intrinsics.typed_array_proto,
+    );
+    def_prop_attrs(
+        vm,
+        tac,
+        "prototype",
+        Value::from_object(tap),
+        false,
+        false,
+        false,
+    )?;
+    let (tac, tap) = (
+        vm.roots.intrinsics.typed_array_ctor,
+        vm.roots.intrinsics.typed_array_proto,
+    );
+    def_non_enum_val(vm, tap, "constructor", Value::from_object(tac))?;
 
     vm.roots.intrinsics.uint8_array_ctor =
         alloc_native_fn(vm, BuiltinId::Uint8ArrayCtor as u32, "Uint8Array", 0)?;
+    unsafe {
+        let u8c = vm.roots.intrinsics.uint8_array_ctor;
+        (*(vm.heap.ptr_to_raw(u8c) as *mut ibex_heap::NativeFnCell)).proto =
+            vm.roots.intrinsics.typed_array_ctor;
+    }
     let (u8c, u8p) = (
         vm.roots.intrinsics.uint8_array_ctor,
         vm.roots.intrinsics.uint8_array_proto,
@@ -1179,6 +1228,11 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
 
     vm.roots.intrinsics.int32_array_ctor =
         alloc_native_fn(vm, BuiltinId::Int32ArrayCtor as u32, "Int32Array", 0)?;
+    unsafe {
+        let i32c = vm.roots.intrinsics.int32_array_ctor;
+        (*(vm.heap.ptr_to_raw(i32c) as *mut ibex_heap::NativeFnCell)).proto =
+            vm.roots.intrinsics.typed_array_ctor;
+    }
     let (i32c, i32p) = (
         vm.roots.intrinsics.int32_array_ctor,
         vm.roots.intrinsics.int32_array_proto,
@@ -1202,6 +1256,11 @@ pub fn init_intrinsics(vm: &mut Vm) -> Result<(), OutOfMemory> {
 
     vm.roots.intrinsics.float64_array_ctor =
         alloc_native_fn(vm, BuiltinId::Float64ArrayCtor as u32, "Float64Array", 0)?;
+    unsafe {
+        let f64c = vm.roots.intrinsics.float64_array_ctor;
+        (*(vm.heap.ptr_to_raw(f64c) as *mut ibex_heap::NativeFnCell)).proto =
+            vm.roots.intrinsics.typed_array_ctor;
+    }
     let (f64c, f64p) = (
         vm.roots.intrinsics.float64_array_ctor,
         vm.roots.intrinsics.float64_array_proto,

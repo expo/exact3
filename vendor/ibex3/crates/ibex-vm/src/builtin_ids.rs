@@ -401,6 +401,14 @@ pub enum BuiltinId {
     RegExpSymbolSplit = 488,
     RegExpFlagsGetter = 489,
     ReturnThisSpecies = 490,
+    TypedArrayGetBuffer = 491,
+    TypedArrayGetByteLength = 492,
+    TypedArrayGetByteOffset = 493,
+    TypedArrayGetLength = 494,
+    ArrayBufferGetByteLength = 495,
+    ObjectPropertyIsEnumerable = 496,
+    ObjectIsPrototypeOf = 497,
+    TypedArrayCtor = 498,
 }
 
 impl BuiltinId {
@@ -781,6 +789,14 @@ impl BuiltinId {
             488 => Self::RegExpSymbolSplit,
             489 => Self::RegExpFlagsGetter,
             490 => Self::ReturnThisSpecies,
+            491 => Self::TypedArrayGetBuffer,
+            492 => Self::TypedArrayGetByteLength,
+            493 => Self::TypedArrayGetByteOffset,
+            494 => Self::TypedArrayGetLength,
+            495 => Self::ArrayBufferGetByteLength,
+            496 => Self::ObjectPropertyIsEnumerable,
+            497 => Self::ObjectIsPrototypeOf,
+            498 => Self::TypedArrayCtor,
             _ => Self::Noop,
         }
     }
@@ -807,6 +823,8 @@ impl BuiltinId {
             | Self::RegExpSymbolMatch
             | Self::ReflectGetProto
             | Self::ReflectOwnKeys
+            | Self::ObjectPropertyIsEnumerable
+            | Self::ObjectIsPrototypeOf
             | Self::ArrayLastIndexOf
             | Self::SetDelete
             | Self::SetAdd

@@ -105,9 +105,13 @@ pub(crate) fn init_globals_and_ctors(vm: &mut Vm) -> Result<(), OutOfMemory> {
         ("BigUint64Array", BuiltinId::BigUint64ArrayCtor, 10, 8.0),
     ] {
         let ctor = alloc_native_fn(vm, id as u32, n, 0)?;
+        unsafe {
+            (*(vm.heap.ptr_to_raw(ctor) as *mut ibex_heap::NativeFnCell)).proto =
+                vm.roots.intrinsics.typed_array_ctor;
+        }
         let saved = vm.push_root(Value::from_object(ctor));
-        let u8p = vm.roots.intrinsics.uint8_array_proto;
-        let proto = alloc_object_with_proto(vm, u8p, 4)?;
+        let tap = vm.roots.intrinsics.typed_array_proto;
+        let proto = alloc_object_with_proto(vm, tap, 4)?;
         let r_proto = vm.push_root(Value::from_object(proto));
         let c_live = vm.root_at(saved).as_ptr().unwrap();
         let p_live = vm.root_at(r_proto).as_ptr().unwrap();
@@ -368,6 +372,117 @@ pub(crate) fn dispatch_proto_misc(
                 .and_then(|&(fp, root_idx)| (fp == cur_fp).then(|| vm.root_at(root_idx)))
                 .unwrap_or(Value::UNDEFINED);
             Ok(val)
+        }
+        _ => Ok(Value::UNDEFINED),
+    }
+}
+
+/// Dispatch `%TypedArray%.prototype` / `ArrayBuffer.prototype` getters and
+/// `Object.prototype.{propertyIsEnumerable, isPrototypeOf}`.
+pub(crate) fn dispatch_typed_array_and_object_extra(
+    vm: &mut Vm,
+    id: BuiltinId,
+    this: Value,
+    args: &[Value],
+) -> Result<Value, Value> {
+    use crate::object::{get_prop_result, prototype_of};
+    use ibex_heap::{CellHeader, CellKind};
+    match id {
+        BuiltinId::TypedArrayGetBuffer
+        | BuiltinId::TypedArrayGetByteLength
+        | BuiltinId::TypedArrayGetByteOffset
+        | BuiltinId::TypedArrayGetLength => {
+            if !this.is_object() {
+                return Err(vm.make_type_error("Method called on incompatible receiver"));
+            }
+            let ptr = this.as_ptr().unwrap();
+            let raw = vm.heap.ptr_to_raw(ptr);
+            let hdr = unsafe { *(raw as *const CellHeader) };
+            if hdr.kind() != Some(CellKind::TypedArray) {
+                return Err(vm.make_type_error("Method called on incompatible receiver"));
+            }
+            let ta = unsafe { &*(raw as *const ibex_heap::TypedArrayCell) };
+            let detached = crate::typed_array::is_typed_array_detached(vm, ta);
+            match id {
+                BuiltinId::TypedArrayGetBuffer => Ok(Value::from_object(ta.buffer)),
+                BuiltinId::TypedArrayGetByteLength => Ok(Value::from_f64(if detached {
+                    0.0
+                } else {
+                    ta.byte_len as f64
+                })),
+                BuiltinId::TypedArrayGetByteOffset => Ok(Value::from_f64(if detached {
+                    0.0
+                } else {
+                    ta.byte_offset as f64
+                })),
+                BuiltinId::TypedArrayGetLength => Ok(Value::from_f64(if detached {
+                    0.0
+                } else {
+                    hdr.extra as f64
+                })),
+                _ => unreachable!(),
+            }
+        }
+        BuiltinId::ArrayBufferGetByteLength => {
+            if !this.is_object() {
+                return Err(vm.make_type_error(
+                    "Method ArrayBuffer.prototype.byteLength called on incompatible receiver",
+                ));
+            }
+            let ptr = this.as_ptr().unwrap();
+            let hdr = unsafe { *(vm.heap.ptr_to_raw(ptr) as *const CellHeader) };
+            if hdr.kind() != Some(CellKind::ArrayBuffer) {
+                return Err(vm.make_type_error(
+                    "Method ArrayBuffer.prototype.byteLength called on incompatible receiver",
+                ));
+            }
+            Ok(Value::from_f64(hdr.extra as f64))
+        }
+        BuiltinId::ObjectPropertyIsEnumerable => {
+            let key = args.first().copied().unwrap_or(Value::UNDEFINED);
+            if this.is_null() || this.is_undefined() {
+                return Err(vm.make_type_error("Cannot convert undefined or null to object"));
+            }
+            let saved = vm.push_root(this);
+            let r_key = vm.push_root(key);
+            let desc = crate::descriptor::builtin_get_own_property_descriptor(
+                vm,
+                vm.root_at(saved),
+                vm.root_at(r_key),
+            )?;
+            vm.pop_roots(saved);
+            if !desc.is_object() {
+                return Ok(Value::FALSE);
+            }
+            let a_enum = vm.roots.atoms.intern("enumerable");
+            let en = get_prop_result(vm, desc, a_enum, None)?;
+            Ok(Value::from_bool(en.as_bool().unwrap_or(false)))
+        }
+        BuiltinId::ObjectIsPrototypeOf => {
+            let v = args.first().copied().unwrap_or(Value::UNDEFINED);
+            if !v.is_object() {
+                return Ok(Value::FALSE);
+            }
+            if this.is_null() || this.is_undefined() {
+                return Err(vm.make_type_error("Cannot convert undefined or null to object"));
+            }
+            if !this.is_object() {
+                return Ok(Value::FALSE);
+            }
+            let target = this.as_ptr().unwrap();
+            let mut cur = prototype_of(vm, v);
+            let mut depth = 0usize;
+            while !cur.is_null() && depth < 128 {
+                if cur == target {
+                    return Ok(Value::TRUE);
+                }
+                cur = prototype_of(vm, Value::from_object(cur));
+                depth += 1;
+            }
+            Ok(Value::FALSE)
+        }
+        BuiltinId::TypedArrayCtor => {
+            Err(vm.make_type_error("Abstract class TypedArray not directly constructable"))
         }
         _ => Ok(Value::UNDEFINED),
     }

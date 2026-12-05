@@ -192,6 +192,7 @@ struct ResolverGraph<'a, 'o> {
     visiting_esm: HashSet<String>,
     visiting_tla: Vec<(String, bool)>,
     pending_dynamic: Vec<(usize, u32, String)>,
+    static_cycle_err: Option<CompileError>,
 }
 
 impl<'a, 'o> ResolverGraph<'a, 'o> {
@@ -204,6 +205,7 @@ impl<'a, 'o> ResolverGraph<'a, 'o> {
             visiting_esm: HashSet::new(),
             visiting_tla: Vec::new(),
             pending_dynamic: Vec::new(),
+            static_cycle_err: None,
         }
     }
 
@@ -318,10 +320,12 @@ impl<'a, 'o> ResolverGraph<'a, 'o> {
                 } else {
                     "cyclic static imports require a host module loader"
                 };
-                return Err(CompileError::new(format!(
-                    "{}:{line}:{col}: {msg}",
-                    resolved.id
-                )));
+                if self.static_cycle_err.is_none() {
+                    self.static_cycle_err = Some(CompileError::new(format!(
+                        "{}:{line}:{col}: {msg}",
+                        resolved.id
+                    )));
+                }
             }
             return Ok(existing);
         }
@@ -611,6 +615,9 @@ impl<'a, 'o> ResolverGraph<'a, 'o> {
 
         // 2. Validate ESM-to-ESM static imports/re-exports before pruning.
         validate_esm_graph(&self.nodes, &meta)?;
+        if let Some(err) = self.static_cycle_err {
+            return Err(err);
+        }
 
         // 3. Whole-module dead-code elimination under `side_effects: false`.
         let (live_ids, live_exports) = compute_live_modules(

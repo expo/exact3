@@ -79,18 +79,39 @@ fn any_negative_type(meta: &Meta, run: &Run) -> State {
 
 #[test]
 fn seeded_negative_test_of_wrong_type_changes_the_totals() {
-    let seeded = run_sample(any_negative_type);
-    let diffs = seeded.compare(LEDGER);
+    let mut strict = Totals::default();
+    let mut seeded = Totals::default();
+    let mut mutated_any = false;
+    for (path, runs) in sample_runs() {
+        let mut runs = runs.clone();
+        if !mutated_any {
+            if let Ok(ref mut made) = runs {
+                if made.meta.negative.is_some() && verdict(Ok(made.clone()), judge).passed() {
+                    if let Some(ref mut neg) = made.meta.negative {
+                        neg.name = "SeededWrongError".into();
+                        mutated_any = true;
+                    }
+                }
+            }
+        }
+        strict.add(path, &verdict(runs.clone(), judge));
+        seeded.add(path, &verdict(runs, any_negative_type));
+    }
+    assert!(
+        mutated_any,
+        "sample must contain at least one passing negative test"
+    );
+    let diffs = strict.compare(LEDGER);
     assert!(
         !diffs.is_empty(),
-        "the seeded runner left the sample's totals unchanged"
+        "a negative test of the wrong error type must change the totals"
     );
     let passed = |t: &Totals| t.dirs.values().map(|c| c[0] + c[1]).sum::<usize>();
-    let want = passed(&run_sample(judge));
     assert!(
-        passed(&seeded) > want,
-        "the seed passes more tests: {} against {want}",
-        passed(&seeded)
+        passed(&seeded) > passed(&strict),
+        "the loose seed passes more tests: {} against {}",
+        passed(&seeded),
+        passed(&strict)
     );
 }
 

@@ -50,6 +50,7 @@ pub struct Intrinsics {
     pub reference_error_proto: HeapPtr32,
     pub syntax_error_proto: HeapPtr32,
     pub array_buffer_proto: HeapPtr32,
+    pub typed_array_proto: HeapPtr32,
     pub uint8_array_proto: HeapPtr32,
     pub int32_array_proto: HeapPtr32,
     pub float64_array_proto: HeapPtr32,
@@ -79,6 +80,7 @@ pub struct Intrinsics {
     pub date_obj: HeapPtr32,
     pub console_obj: HeapPtr32,
     pub array_buffer_ctor: HeapPtr32,
+    pub typed_array_ctor: HeapPtr32,
     pub uint8_array_ctor: HeapPtr32,
     pub int32_array_ctor: HeapPtr32,
     pub float64_array_ctor: HeapPtr32,
@@ -97,7 +99,7 @@ pub struct Intrinsics {
 }
 
 impl Intrinsics {
-    fn all_ptrs_mut(&mut self) -> [&mut HeapPtr32; 56] {
+    fn all_ptrs_mut(&mut self) -> [&mut HeapPtr32; 58] {
         [
             &mut self.global_obj,
             &mut self.object_proto,
@@ -112,6 +114,7 @@ impl Intrinsics {
             &mut self.reference_error_proto,
             &mut self.syntax_error_proto,
             &mut self.array_buffer_proto,
+            &mut self.typed_array_proto,
             &mut self.uint8_array_proto,
             &mut self.int32_array_proto,
             &mut self.float64_array_proto,
@@ -141,6 +144,7 @@ impl Intrinsics {
             &mut self.date_obj,
             &mut self.console_obj,
             &mut self.array_buffer_ctor,
+            &mut self.typed_array_ctor,
             &mut self.uint8_array_ctor,
             &mut self.int32_array_ctor,
             &mut self.float64_array_ctor,
@@ -160,7 +164,7 @@ impl Intrinsics {
 
     pub fn to_u32_vec(&self) -> Vec<u32> {
         let mut copy = *self;
-        let mut out = Vec::with_capacity(64);
+        let mut out = Vec::with_capacity(66);
         for p in copy.all_ptrs_mut() {
             out.push(p.offset());
         }
@@ -171,14 +175,14 @@ impl Intrinsics {
     }
 
     pub fn from_u32_slice(slice: &[u32]) -> Option<Self> {
-        if slice.len() != 64 {
+        if slice.len() != 66 {
             return None;
         }
         let mut intr = Self::default();
         for (dst, &v) in intr.all_ptrs_mut().into_iter().zip(slice.iter()) {
             *dst = HeapPtr32::try_new(v)?;
         }
-        for (i, &v) in slice[56..64].iter().enumerate() {
+        for (i, &v) in slice[58..66].iter().enumerate() {
             intr.typeof_strs[i] = HeapPtr32::try_new(v)?;
         }
         Some(intr)
@@ -1034,6 +1038,7 @@ impl Vm {
             self.roots.intrinsics.reference_error_proto,
             self.roots.intrinsics.syntax_error_proto,
             self.roots.intrinsics.array_buffer_proto,
+            self.roots.intrinsics.typed_array_proto,
             self.roots.intrinsics.uint8_array_proto,
             self.roots.intrinsics.int32_array_proto,
             self.roots.intrinsics.float64_array_proto,
@@ -1053,6 +1058,7 @@ impl Vm {
             self.roots.intrinsics.reference_error_ctor,
             self.roots.intrinsics.syntax_error_ctor,
             self.roots.intrinsics.array_buffer_ctor,
+            self.roots.intrinsics.typed_array_ctor,
             self.roots.intrinsics.uint8_array_ctor,
             self.roots.intrinsics.int32_array_ctor,
             self.roots.intrinsics.float64_array_ctor,

@@ -141,7 +141,18 @@ impl ModuleResolver for Test262Resolver<'_> {
         } else {
             if let Err(err) = check_syntax(&source, true, self.prelude_len) {
                 if self.fixture_parse_error.is_none() {
-                    self.fixture_parse_error = Some(err);
+                    let resolved_err = match err {
+                        Refused::Error {
+                            name, detail, at, ..
+                        } => Refused::Error {
+                            phase: Phase::Resolution,
+                            name,
+                            detail,
+                            at,
+                        },
+                        other => other,
+                    };
+                    self.fixture_parse_error = Some(resolved_err);
                 }
             }
             ModuleFormat::Esm

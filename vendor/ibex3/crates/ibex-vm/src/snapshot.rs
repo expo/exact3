@@ -1328,7 +1328,7 @@ fn validate_snapshot_image(
         "intrinsics.global_obj",
     )?;
     let intr_all = intrinsics.to_u32_vec();
-    for &p in &intr_all[..56] {
+    for &p in &intr_all[..58] {
         validate_ptr_kind(
             &cells,
             HeapPtr32::new(p),
@@ -1337,7 +1337,7 @@ fn validate_snapshot_image(
             "intrinsics",
         )?;
     }
-    for &p in &intr_all[56..64] {
+    for &p in &intr_all[58..66] {
         validate_ptr_kind(
             &cells,
             HeapPtr32::new(p),

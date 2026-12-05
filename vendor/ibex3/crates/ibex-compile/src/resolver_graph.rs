@@ -300,6 +300,20 @@ pub(crate) fn analyze_node_meta(node: &Node<'_>, id: usize) -> Result<ModMeta> {
 }
 
 fn resolve_export(meta: &[ModMeta], formats: &[ModuleFormat], id: usize, name: &str) -> ResOutcome {
+    let mut seen = HashSet::new();
+    resolve_export_seen(meta, formats, id, name, &mut seen)
+}
+
+fn resolve_export_seen(
+    meta: &[ModMeta],
+    formats: &[ModuleFormat],
+    id: usize,
+    name: &str,
+    seen: &mut HashSet<(usize, String)>,
+) -> ResOutcome {
+    if !seen.insert((id, name.to_string())) {
+        return ResOutcome::NotFound;
+    }
     if matches!(formats[id], ModuleFormat::Cjs | ModuleFormat::VirtualCap) {
         return ResOutcome::Resolved(ResBinding::Dynamic(id));
     }
@@ -307,7 +321,9 @@ fn resolve_export(meta: &[ModMeta], formats: &[ModuleFormat], id: usize, name: &
         return match entry {
             ExpEntry::Local(m, local) => ResOutcome::Resolved(ResBinding::Local(*m, local.clone())),
             ExpEntry::Namespace(m) => ResOutcome::Resolved(ResBinding::Namespace(*m)),
-            ExpEntry::Indirect(dep, remote) => resolve_export(meta, formats, *dep, remote),
+            ExpEntry::Indirect(dep, remote) => {
+                resolve_export_seen(meta, formats, *dep, remote, seen)
+            }
         };
     }
     if name == "default" {
@@ -315,7 +331,7 @@ fn resolve_export(meta: &[ModMeta], formats: &[ModuleFormat], id: usize, name: &
     }
     let mut star: Option<ResBinding> = None;
     for &dep in &meta[id].star_exports {
-        match resolve_export(meta, formats, dep, name) {
+        match resolve_export_seen(meta, formats, dep, name, seen) {
             ResOutcome::NotFound => {}
             ResOutcome::Ambiguous => return ResOutcome::Ambiguous,
             ResOutcome::Resolved(b) => {
@@ -333,6 +349,20 @@ fn resolve_export(meta: &[ModMeta], formats: &[ModuleFormat], id: usize, name: &
 }
 
 fn resolve_type_export(meta: &[ModMeta], formats: &[ModuleFormat], id: usize, name: &str) -> bool {
+    let mut seen = HashSet::new();
+    resolve_type_export_seen(meta, formats, id, name, &mut seen)
+}
+
+fn resolve_type_export_seen(
+    meta: &[ModMeta],
+    formats: &[ModuleFormat],
+    id: usize,
+    name: &str,
+    seen: &mut HashSet<(usize, String)>,
+) -> bool {
+    if !seen.insert((id, name.to_string())) {
+        return false;
+    }
     if let Some(entry) = meta[id].type_exports.get(name) {
         return match entry {
             ExpEntry::Local(_, _) | ExpEntry::Namespace(_) => true,
@@ -340,12 +370,12 @@ fn resolve_type_export(meta: &[ModMeta], formats: &[ModuleFormat], id: usize, na
                 matches!(
                     resolve_export(meta, formats, *dep, remote),
                     ResOutcome::Resolved(_)
-                ) || resolve_type_export(meta, formats, *dep, remote)
+                ) || resolve_type_export_seen(meta, formats, *dep, remote, seen)
             }
         };
     }
     if let Some(ExpEntry::Indirect(dep, remote)) = meta[id].exports.get(name)
-        && resolve_type_export(meta, formats, *dep, remote)
+        && resolve_type_export_seen(meta, formats, *dep, remote, seen)
     {
         return true;
     }
@@ -355,7 +385,7 @@ fn resolve_type_export(meta: &[ModMeta], formats: &[ModuleFormat], id: usize, na
     meta[id]
         .star_exports
         .iter()
-        .any(|&dep| resolve_type_export(meta, formats, dep, name))
+        .any(|&dep| resolve_type_export_seen(meta, formats, dep, name, seen))
 }
 
 pub(crate) fn validate_esm_graph(nodes: &[Node<'_>], meta: &[ModMeta]) -> Result<()> {

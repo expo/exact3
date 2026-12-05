@@ -812,6 +812,16 @@ pub fn call_builtin_extra(
                 .map_err(|_| vm.make_range_error("OOM"))?;
             Ok(Value::from_string(s))
         }
+        BuiltinId::TypedArrayGetBuffer
+        | BuiltinId::TypedArrayGetByteLength
+        | BuiltinId::TypedArrayGetByteOffset
+        | BuiltinId::TypedArrayGetLength
+        | BuiltinId::ArrayBufferGetByteLength
+        | BuiltinId::ObjectPropertyIsEnumerable
+        | BuiltinId::ObjectIsPrototypeOf
+        | BuiltinId::TypedArrayCtor => {
+            crate::intrinsics_tail::dispatch_typed_array_and_object_extra(vm, id, this, args)
+        }
         BuiltinId::RegExpFlagsGetter => {
             if !this.is_object() {
                 return Err(vm.make_type_error("RegExp.prototype.flags requires an object"));
