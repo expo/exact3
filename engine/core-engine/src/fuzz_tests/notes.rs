@@ -513,15 +513,6 @@ impl<'p> Notes<'p> {
     }
 }
 
-/// A root slot's value by the name it ends with.
-fn slot_named<'a>(e: &'a CoreEngine, name: &str) -> Option<&'a exact_plan::Value> {
-    let session = e.session.as_ref()?;
-    (0..e.plan.slots.len())
-        .map(|i| exact_plan::SlotsId(i as u32))
-        .find(|&id| e.plan.str(e.plan.slot(id).name).ends_with(name))
-        .and_then(|id| session.slot(id))
-}
-
 /// A resource's value by its name.
 fn resource_named<'a>(e: &'a CoreEngine, name: &str) -> Option<&'a exact_plan::Value> {
     let i = (e.plan.resources.iter()).position(|r| e.plan.str(r.name).ends_with(name))?;
@@ -546,72 +537,104 @@ fn json_body(id: &str, title: &str) -> String {
     )
 }
 
+/// Read a note list from a mounted `NotesList` screen (`list` resource).
+fn mounted_list(e: &CoreEngine) -> Option<Vec<(String, String)>> {
+    let exact_plan::Value::List(rows) = resource_named(e, "list")? else {
+        return None;
+    };
+    rows.iter().map(note_of).collect()
+}
+
+/// Read the mounted `NoteDetail` title field value without numbering any node.
+fn mounted_title(e: &CoreEngine) -> Option<String> {
+    let session = e.session.as_ref()?;
+    let node = session.target("title")?;
+    let reader = session.reader();
+    let props = reader.get(node)?.properties;
+    props
+        .owned(exact_core::scene_delta::StringProperty::Value)
+        .ok()
+        .flatten()
+}
+
 /// A fresh session built from `state`'s committed values rather than its history: opened,
 /// its list delivered in one reply, its router set in one turn, the open note's reply
 /// delivered, the draft typed and a failed save failed again, then settled. Every kept
-/// occurrence is then a first render. `None` for a state this cannot build: a draft
-/// belonging to a note that is not open or with no field to type it into, or a failed save
-/// this note cannot send again.
+/// occurrence is then a first render. `None` for a state this cannot build: stacked screen
+/// visits with independent local state, or a failed save this note cannot send again.
 fn canonical(plan: &Plan, state: &mut Host) -> Result<Option<Host>, String> {
     let e = &state.engine;
-    let list = resource_named(e, "list").ok_or("no list resource")?.clone();
-    let detail = resource_named(e, "detail").cloned();
     let router = {
         let (routes, value) = (e.session.as_ref())
             .and_then(|s| s.route())
             .ok_or("no router")?;
         routes.router(value).ok_or("an invalid router")?
     };
-    // The draft is a record: its variant's name, then the note and the text of `Editing`,
-    // both empty in `Clean`.
-    let Some(exact_plan::Value::Record(fields)) = slot_named(e, "draft") else {
-        return Err("no draft".into());
-    };
-    let [variant, draft_of, draft] = &fields[..] else {
-        return Err("a draft of another shape".into());
-    };
-    let text = |v: &exact_plan::Value| v.as_str().map(String::from);
-    let editing = variant.as_str() == Some("Editing");
-    let draft_of = text(draft_of).ok_or("no note of the draft")?;
-    let draft = text(draft).ok_or("no text of the draft")?;
     let top = exact_route::top(&router).ok_or("no top visit")?;
     let open = (top.name == "note")
         .then(|| top.params.get("id").cloned())
         .flatten()
         .unwrap_or_default();
+    let note_visits: usize = router
+        .tabs
+        .iter()
+        .flat_map(|t| t.stack.iter())
+        .filter(|v| v.name == "note")
+        .count();
+    let notes_visits: usize = router
+        .tabs
+        .iter()
+        .flat_map(|t| t.stack.iter())
+        .filter(|v| v.name == "notes")
+        .count();
+    // Screen-local state/resources belong to each mounted visit; only rebuild single-screen
+    // stacks where the canonical sequence uniquely determines every mounted screen.
+    if note_visits > 1 || (note_visits == 1 && open.is_empty()) || notes_visits > 1 {
+        return Ok(None);
+    }
+    let list_rows = if notes_visits == 1 {
+        match mounted_list(e) {
+            Some(rows) => Some(rows),
+            None => return Ok(None),
+        }
+    } else {
+        None
+    };
     // Read without numbering a node of the live session.
+    let detail = resource_named(e, "detail").cloned();
     let failed_save = (e.session.as_ref()).is_some_and(|s| s.target("error").is_some());
-    // A draft of another note, or of none under an open one, is typed nowhere here: its
-    // record differs from a clean one in what the title reads.
-    if (editing && draft_of != open) || (failed_save && open.is_empty()) {
+    let detail_title = if !open.is_empty() {
+        mounted_title(e)
+    } else {
+        None
+    };
+    if failed_save && open.is_empty() {
         return Ok(None);
     }
     let mut h = Host::new(plan);
     h.engine.open("/").map_err(|e| format!("{e:?}"))?;
     let mut work = h.engine.take_work();
-    let exact_plan::Value::List(rows) = &list else {
-        return Err("the list is not a list".into());
-    };
-    let rows: Vec<String> = (rows.iter())
-        .map(|r| note_of(r).map(|(id, title)| json_body(&id, &title)))
-        .collect::<Option<_>>()
-        .ok_or("a listed note is not a note")?;
-    let body = format!("[{}]", rows.join(",")).into_bytes();
-    let get = (work.iter())
-        .position(|w| kind(w) == "list")
-        .ok_or("no list request")?;
-    let v = h
-        .engine
-        .deliver(&work.remove(get).capability, response(body));
-    if v != Verdict::Accepted {
-        return Err(format!("the list reply: {v:?}"));
+    if let Some(rows) = list_rows {
+        let rows: Vec<String> = rows
+            .iter()
+            .map(|(id, title)| json_body(id, title))
+            .collect();
+        let body = format!("[{}]", rows.join(",")).into_bytes();
+        let get = (work.iter())
+            .position(|w| kind(w) == "list")
+            .ok_or("no list request")?;
+        let v = h
+            .engine
+            .deliver(&work.remove(get).capability, response(body));
+        if v != Verdict::Accepted {
+            return Err(format!("the list reply: {v:?}"));
+        }
     }
     if h.engine.set_router(router) != Verdict::Accepted {
         return Err("setting the router".into());
     }
     work.extend(h.engine.take_work());
     let _ = h.engine.take_cancelled();
-    // The detail holds what its last reply carried, whichever note that names.
     let note = detail
         .as_ref()
         .and_then(note_of)
@@ -648,16 +671,17 @@ fn canonical(plan: &Plan, state: &mut Host) -> Result<Option<Host>, String> {
             return Err(format!("the note reply: {v:?}"));
         }
     }
-    // A draft typed into a covered note column while no note is open belongs to no note
-    // and is typed again into that column.
-    if editing {
-        let shown = h.engine.sync(Question::Find {
-            test_id: "title".into(),
-        });
-        if !matches!(shown, Ok(Answered::Node(Some(_)))) {
-            return Ok(None);
+    if let Some(title) = detail_title.as_deref() {
+        let loaded_title = note.as_ref().map(|(_, t)| t.as_str()).unwrap_or("");
+        if title != loaded_title {
+            let shown = h.engine.sync(Question::Find {
+                test_id: "title".into(),
+            });
+            if !matches!(shown, Ok(Answered::Node(Some(_)))) {
+                return Ok(None);
+            }
+            send(&mut h, "title", Some(title))?;
         }
-        send(&mut h, "title", Some(&draft))?;
     }
     if failed_save {
         send(&mut h, "save", None)?;

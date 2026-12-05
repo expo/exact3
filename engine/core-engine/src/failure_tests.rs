@@ -645,9 +645,11 @@ component App
 #[cfg(exact_native)]
 #[test]
 fn a_refused_publication_leaves_the_host_numbers() {
-    let plan = props_only(
+    let mut plan = props_only(
         contract::compile(
-            r#"component App
+            r#"routes nav back="back"
+  home "/"
+component App
   state rows = ["a", "b"]
   state scroller = "first"
   action edit(v: string)
@@ -655,8 +657,8 @@ fn a_refused_publication_leaves_the_host_numbers() {
   action pick(v: string)
     scroller = v
   view
-    view navigationBack="back"
-      view navigationKey="1" navigationScroll=scroller
+    view
+      view aria-label=scroller
         view
           for row in rows key=row
             text row testId="row"
@@ -672,6 +674,13 @@ fn a_refused_publication_leaves_the_host_numbers() {
         )
         .unwrap(),
     );
+    for b in plan.bindings.to_mut() {
+        if b.kind == exact_plan::BindingKind::Prop
+            && b.id == exact_scene_schema::PropId::AccessibilityLabel as u16
+        {
+            b.id = exact_scene_schema::PropId::NavigationScroll as u16;
+        }
+    }
     let typed = |name: &'static str, text: &str| Op::Type(name, text.into());
     let row = Row {
         name: "take, refused scroll selector after a keyed replace".into(),

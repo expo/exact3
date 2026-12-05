@@ -265,7 +265,7 @@ fn scroll_reports_do_not_read_the_retained_children() {
 #[cfg(not(exact_native))]
 fn panels(tab: &str, rows: usize) -> Plan {
     let source = format!(
-        "routes nav\n  {tab}home \"/\"\n    item \"/item/:id\"\n  {tab}away \"/away\"\n  notfound\ncomponent App\n  state n = 0\n  action more\n    n = n + 1\n  action open\n    nav = push(nav, \"/item/1\")\n  action pick(name: string)\n    nav = select(nav, name)\n  view\n    main navigationKey=`${{top(nav).id}}`\n      button press=more testId=\"more\"\n        text `${{n}}`\n      button press=open testId=\"open\"\n        text \"open\"\n      button press=pick(\"home\") testId=\"home\"\n        text \"home\"\n      button press=pick(\"away\") testId=\"away\"\n        text \"away\"\n{}      for t in nav.tabs key=t.name\n        for e in t.stack key=e.id\n          column navigationKey=`${{e.id}}`\n            if e.name == \"home\"\n              list height=40 overflow-y=\"auto\" testId=\"first\"\n                text \"row\"\n",
+        "routes nav\n  {tab}home \"/\"\n    item \"/item/:id\"\n  {tab}away \"/away\"\n  notfound\ncomponent App\n  state n = 0\n  action more\n    n = n + 1\n  action open\n    nav = push(nav, \"/item/1\")\n  action pick(name: string)\n    nav = select(nav, name)\n  view\n    main\n      button press=more testId=\"more\"\n        text `${{n}}`\n      button press=open testId=\"open\"\n        text \"open\"\n      button press=pick(\"home\") testId=\"home\"\n        text \"home\"\n      button press=pick(\"away\") testId=\"away\"\n        text \"away\"\n{}      for t in nav.tabs key=t.name\n        for e in t.stack key=e.id\n          column\n            if e.name == \"home\"\n              list height=40 overflow-y=\"auto\" testId=\"first\"\n                text \"row\"\n",
         "      text \"retained\"\n".repeat(rows)
     );
     contract::compile(&source).unwrap()
@@ -734,10 +734,17 @@ fn a_property_update_without_edits_projects_only_its_site() {
     let mut taken = vec![];
     for rows in [8, 64] {
         let source = format!(
-            "component App\n  state label = \"a\"\n  action go(v: string)\n    label = v\n  view\n    main navigationBack=\"back\" aria-label=label\n      text \"go\" input=go testId=\"go\"\n{}",
+            "component App\n  state label = \"a\"\n  action go(v: string)\n    label = v\n  view\n    main title=\"back\" aria-label=label\n      text \"go\" input=go testId=\"go\"\n{}",
             "      text \"static\"\n".repeat(rows)
         );
-        let plan = contract::compile(&source).unwrap();
+        let mut plan = contract::compile(&source).unwrap();
+        for b in plan.bindings.to_mut() {
+            if b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_scene_schema::PropId::Title as u16
+            {
+                b.id = exact_scene_schema::PropId::NavigationBack as u16;
+            }
+        }
         let viewport = Viewport {
             width: 320.,
             height: 640.,
@@ -783,7 +790,7 @@ fn a_property_update_without_edits_projects_only_its_site() {
 #[cfg(not(exact_native))]
 #[test]
 fn relabelling_every_visit_recomputes_entries_in_proportion() {
-    let source = "routes nav\n  home \"/\"\n    item \"/i/:id\"\n  notfound\ncomponent App\n  state n = 0\n  state mark = \"m\"\n  action deeper\n    let next = n + 1\n    n = next\n    nav = push(nav, path(\"item\", `${next}`))\n  action remark\n    mark = `${mark}!`\n  view\n    main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}` position=\"absolute\" inset=0 aria-label=mark\n          button press=deeper testId=\"deeper\"\n            text \"Deeper\"\n          button press=remark testId=\"remark\"\n            text \"Remark\"\n";
+    let source = "routes nav\n  home \"/\"\n    item \"/i/:id\"\n  notfound\ncomponent App\n  state n = 0\n  state mark = \"m\"\n  action deeper\n    let next = n + 1\n    n = next\n    nav = push(nav, path(\"item\", `${next}`))\n  action remark\n    mark = `${mark}!`\n  view\n    main width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column position=\"absolute\" inset=0 aria-label=mark\n          button press=deeper testId=\"deeper\"\n            text \"Deeper\"\n          button press=remark testId=\"remark\"\n            text \"Remark\"\n";
     let plan = contract::compile(source).unwrap();
     let mut per = vec![];
     for visits in [4u64, 32] {

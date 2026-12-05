@@ -181,13 +181,7 @@ pub(crate) fn source(v: Variant) -> String {
         Variant::Routed => routes::source(&source(Variant::Keyed)),
         Variant::Keyed => replaced(
             rows,
-            &[
-                ("shape Row\n  id", "routes nav\n  home \"/\"\nshape Row\n  id"),
-                (
-                    "    button press=increment testId=`row-${item.id}`\n",
-                    "    button press=increment navigationKey=`${item.id}` testId=`row-${item.id}`\n",
-                ),
-            ],
+            &[("shape Row\n  id", "routes nav\n  home \"/\"\nshape Row\n  id")],
         ),
         Variant::Parent => replaced(
             rows,

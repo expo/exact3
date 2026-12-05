@@ -458,12 +458,12 @@ pub(crate) fn schedules() -> Vec<Schedule> {
             rows_only: 10,
             refused_takes: vec![],
         },
-        // A routed plan whose navigation key is bound to ordinary state under an outlet;
-        // it has no region, since a region refuses a positioned outlet.
+        // A routed plan whose outlet carries ordinary state; it has no region, since a
+        // region refuses a positioned outlet.
         Schedule {
             name: "routed",
             source: Box::new(|initial| {
-                format!("routes nav\n  home \"/\"\ncomponent App\n  state step = \"{initial}\"\n  action go(v: string)\n    step = v\n  view\n    view navigationBack=\"back\"\n      view navigationKey=(step == \"1\" ? \"0\" : \"7\")\n        text \"go\" input=go testId=\"go\"\n        text step testId=\"row-a\"\n")
+                format!("routes nav back=\"back\"\n  home \"/\"\ncomponent App\n  state step = \"{initial}\"\n  action go(v: string)\n    step = v\n  view\n    view\n      view aria-label=(step == \"1\" ? \"0\" : \"7\")\n        text \"go\" input=go testId=\"go\"\n        text step testId=\"row-a\"\n")
             }),
             steps: walk(&[0, 1, 2, 3, 2, 1, 0]),
             press: "row-a",
