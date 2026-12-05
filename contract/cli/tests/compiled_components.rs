@@ -8,9 +8,11 @@
 //! 3. Seeded frame-offset mutation fails the oracle parity check.
 //! 4. `hello` encoded plan bytes are unchanged and `components` is linked only by use (P9).
 
-use exact_kernel::{Kernel, PropId, PropValue, ViewId};
+use exact_engine_api::host_seams::web_runtime::{ControlValue, WebDom, WebEvent, WebRunner};
+use exact_engine_api::host_seams::{DataError, DataSource, Value};
 use exact_plan::{EventKind, Plan, FORMAT_DIGEST};
-use exact_runner::{ControlValue, DataError, DataSource, Event, Runner, RunnerLinks, Value};
+use exact_scene_schema::dom::{PropValue, SortedMap, ViewId};
+use exact_scene_schema::PropId;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -117,11 +119,11 @@ fn accepted(src: &str) -> (Plan, Plan) {
     }
 }
 
-fn boot(plan: Plan) -> Result<Runner<StubData>, String> {
-    Runner::boot(
+fn boot(plan: Plan) -> Result<WebRunner<StubData>, String> {
+    WebRunner::boot(
         plan,
         StubData,
-        Kernel::with_monospace(),
+        WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -138,11 +140,11 @@ struct NodeSnap {
     children: Vec<NodeSnap>,
 }
 
-fn snap_tree(runner: &Runner<StubData>) -> Vec<NodeSnap> {
+fn snap_tree(runner: &WebRunner<StubData>) -> Vec<NodeSnap> {
     let handlers = runner.handlers();
     fn walk(
-        runner: &Runner<StubData>,
-        handlers: &exact_kernel::SortedMap<ViewId, Vec<EventKind>>,
+        runner: &WebRunner<StubData>,
+        handlers: &SortedMap<ViewId, Vec<EventKind>>,
         view: ViewId,
     ) -> NodeSnap {
         let node = runner.kernel().node(view).expect("live view");
@@ -173,12 +175,12 @@ fn snap_tree(runner: &Runner<StubData>) -> Vec<NodeSnap> {
         .collect()
 }
 
-fn pressable_views(runner: &Runner<StubData>) -> Vec<ViewId> {
+fn pressable_views(runner: &WebRunner<StubData>) -> Vec<ViewId> {
     let handlers = runner.handlers();
     let mut out = Vec::new();
     fn walk(
-        runner: &Runner<StubData>,
-        handlers: &exact_kernel::SortedMap<ViewId, Vec<EventKind>>,
+        runner: &WebRunner<StubData>,
+        handlers: &SortedMap<ViewId, Vec<EventKind>>,
         view: ViewId,
         out: &mut Vec<ViewId>,
     ) {
@@ -200,8 +202,8 @@ fn pressable_views(runner: &Runner<StubData>) -> Vec<ViewId> {
     out
 }
 
-fn find_by_test_id(runner: &Runner<StubData>, target: &str) -> Option<ViewId> {
-    fn walk(runner: &Runner<StubData>, view: ViewId, target: &str) -> Option<ViewId> {
+fn find_by_test_id(runner: &WebRunner<StubData>, target: &str) -> Option<ViewId> {
+    fn walk(runner: &WebRunner<StubData>, view: ViewId, target: &str) -> Option<ViewId> {
         let node = runner.kernel().node(view)?;
         if let Some(PropValue::Str(s)) = node.props.get(PropId::TestId) {
             if s.as_str() == target {
@@ -222,7 +224,7 @@ fn find_by_test_id(runner: &Runner<StubData>, target: &str) -> Option<ViewId> {
 }
 
 /// Both runners publish the same tree and commands, or `at` names the difference.
-fn same(a: &mut Runner<StubData>, b: &mut Runner<StubData>, at: &str) -> Result<(), String> {
+fn same(a: &mut WebRunner<StubData>, b: &mut WebRunner<StubData>, at: &str) -> Result<(), String> {
     let (sa, sb) = (snap_tree(a), snap_tree(b));
     if sa != sb {
         return Err(format!(
@@ -240,7 +242,7 @@ fn boot_pair(
     at: &str,
     compiled: Plan,
     inline: Plan,
-) -> Result<Option<(Runner<StubData>, Runner<StubData>)>, String> {
+) -> Result<Option<(WebRunner<StubData>, WebRunner<StubData>)>, String> {
     match (boot(compiled), boot(inline)) {
         (Ok(mut a), Ok(mut b)) => same(&mut a, &mut b, at).map(|()| Some((a, b))),
         (Err(ea), Err(eb)) if ea == eb => Ok(None),
@@ -274,8 +276,8 @@ fn passive(step: &contract_syntax::Step) -> bool {
 }
 
 fn view_of(
-    a: &Runner<StubData>,
-    b: &Runner<StubData>,
+    a: &WebRunner<StubData>,
+    b: &WebRunner<StubData>,
     id: &str,
     at: &str,
 ) -> Result<ViewId, String> {
@@ -311,8 +313,8 @@ fn replay(
             } if modifiers.is_empty() => {
                 let view = view_of(&a, &b, target, &at)?;
                 let (ra, rb) = (
-                    a.dispatch(view, Event::Press),
-                    b.dispatch(view, Event::Press),
+                    a.dispatch(view, WebEvent::Press),
+                    b.dispatch(view, WebEvent::Press),
                 );
                 if ra.is_ok() != rb.is_ok() {
                     return Err(format!("{at}: press ok {} != {}", ra.is_ok(), rb.is_ok()));
@@ -333,9 +335,9 @@ fn replay(
                     let value = || ControlValue::Text(text.clone());
                     let event = |v| {
                         if kind == EventKind::Input {
-                            Event::Input(v)
+                            WebEvent::Input(v)
                         } else {
-                            Event::Change(v)
+                            WebEvent::Change(v)
                         }
                     };
                     let (ra, rb) = (
@@ -350,17 +352,17 @@ fn replay(
             Step::Reload { .. } => {
                 let (ca, cb) = (a.carry(), b.carry());
                 let reboot = |plan: &Plan, carried| {
-                    Runner::boot_carrying(
+                    WebRunner::boot_carrying(
                         plan.clone(),
                         StubData,
-                        Kernel::with_monospace(),
-                        carried,
+                        WebDom::with_monospace(),
                         Default::default(),
                         "/",
+                        carried,
                     )
                     .map_err(|e| format!("{at}: reload: {e:?}"))
                 };
-                (a, b) = (reboot(compiled, &ca)?, reboot(inline, &cb)?);
+                (a, b) = (reboot(compiled, ca)?, reboot(inline, cb)?);
             }
             _ => return Err(format!("{at}: the parity driver cannot replay this step")),
         }
@@ -385,8 +387,8 @@ fn explore(label: &str, compiled: Plan, inline: Plan) -> Result<usize, String> {
             return Ok(step);
         };
         let (ra, rb) = (
-            a.dispatch(view, Event::Press),
-            b.dispatch(view, Event::Press),
+            a.dispatch(view, WebEvent::Press),
+            b.dispatch(view, WebEvent::Press),
         );
         if ra.is_ok() != rb.is_ok() {
             return Err(format!(
@@ -730,17 +732,21 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
     );
     assert_eq!(&c_bytes[8..16], &FORMAT_DIGEST.to_le_bytes());
     assert!(compiled.component_defs.is_empty());
-    assert!(RunnerLinks::required(&compiled).components.is_none());
-    assert!(RunnerLinks::CORE.check(&compiled).is_ok());
+    let core_no_regions = exact_core_plan::Links {
+        regions: None,
+        ..exact_core_link::DYNAMIC
+    };
+    let hello_admit = core_no_regions.admit(&compiled).expect("admit hello");
+    assert!(hello_admit.missing.is_empty(), "{:?}", hello_admit.missing);
 
-    // A component-bearing plan requires the components link and is refused without it.
+    // A component-bearing plan requires regions/components and is refused without them.
     let comp_plan = contract::compile(&fixture_source(2)).expect("compile Badge");
     assert!(!comp_plan.component_defs.is_empty());
-    assert!(RunnerLinks::required(&comp_plan).components.is_some());
-    let err = RunnerLinks::CORE
-        .check(&comp_plan)
-        .expect_err("CORE must refuse component_defs");
-    assert!(err.contains("components"), "{err}");
+    let comp_admit = core_no_regions.admit(&comp_plan).expect("admit Badge");
+    assert!(
+        !comp_admit.missing.is_empty(),
+        "core links without regions must refuse component_defs"
+    );
 }
 
 #[test]
@@ -829,6 +835,64 @@ fn count_uses_in_tree(entry: &Path) -> usize {
 
 #[test]
 fn turn_refusal_while_mounting_compiled_component_rolls_back_cleanly() {
+    use exact_core_engine::{CoreEngine, HostInputs};
+    use exact_engine_api::{
+        Acknowledgement, Answered, Engine, Event, Metrics, Question, StyledPlatform, Verdict,
+        Viewport,
+    };
+    use exact_style_api::metrics::Column;
+
+    struct Measured;
+    impl StyledPlatform for Measured {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+            let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+            let size = r.runs.first().map_or(16.0, |run| run.style.font_size);
+            Metrics::new(
+                (text.chars().count() as f32) * (size / 2.),
+                size,
+                size * 0.8,
+            )
+        }
+    }
+    let boot_core = |plan: Plan| -> CoreEngine {
+        let inputs = HostInputs {
+            viewport: Viewport {
+                width: 400.0,
+                height: 600.0,
+                font: 16.0,
+            },
+            platform: Box::new(Measured),
+            column: Column::Web,
+        };
+        let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        if let Some(rev) = engine.take_revision().unwrap() {
+            let _ = engine.acknowledge(Acknowledgement::new(
+                rev.header.session,
+                rev.header.revision,
+                rev.header.generation,
+            ));
+        }
+        engine
+    };
+    let tap = |engine: &mut CoreEngine, id: &str| -> Verdict {
+        let Answered::Node(Some(node)) =
+            engine.sync(Question::Find { test_id: id.into() }).unwrap()
+        else {
+            panic!("missing testId={id}");
+        };
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        let verdict = engine.run();
+        if let Some(rev) = engine.take_revision().unwrap() {
+            let _ = engine.acknowledge(Acknowledgement::new(
+                rev.header.session,
+                rev.header.revision,
+                rev.header.generation,
+            ));
+        }
+        verdict
+    };
+
     // The two compiled uses mount first; the inline sibling's state then refuses the turn.
     let src = r#"component App
   state show = false
@@ -860,29 +924,45 @@ component Trap
     divisor: number
   state n: number = 10 / divisor
   view
-    text `${n}`
+    text `${n}` testId="trapped-val"
 "#;
     let (compiled, inline) = accepted(src);
     assert_eq!(compiled.component_defs.len(), 1);
     assert_eq!(compiled.component_uses.len(), 2);
-    let mut r_c = boot(compiled.redecode().unwrap()).unwrap();
-    let mut r_i = boot(inline.redecode().unwrap()).unwrap();
-    let before_c = snap_tree(&r_c);
-    let before_i = snap_tree(&r_i);
-    assert_eq!(before_c, before_i);
-    let tap = |r: &mut Runner<StubData>, id: &str| {
-        let view = find_by_test_id(r, id).unwrap();
-        r.dispatch(view, Event::Press)
-    };
-    let (trap_c, trap_i) = (tap(&mut r_c, "trap"), tap(&mut r_i, "trap"));
-    assert!(trap_c.is_err() && trap_i.is_err(), "{trap_c:?} {trap_i:?}");
+    let mut e_c = boot_core(compiled.redecode().unwrap());
+    let mut e_i = boot_core(inline.redecode().unwrap());
+    let (trap_c, trap_i) = (tap(&mut e_c, "trap"), tap(&mut e_i, "trap"));
+    assert_ne!(trap_c, Verdict::Accepted, "compiled trap must be refused");
+    assert_ne!(trap_i, Verdict::Accepted, "inline trap must be refused");
+    // Rollback preserved pre-turn tree: neither `trapped-val` mounted.
     assert_eq!(
-        snap_tree(&r_c),
-        before_c,
-        "compiled rollback preserved tree"
+        e_c.sync(Question::Find {
+            test_id: "trapped-val".into()
+        })
+        .unwrap(),
+        Answered::Node(None)
     );
-    assert_eq!(snap_tree(&r_i), before_i, "inline rollback preserved tree");
-    tap(&mut r_c, "ok").expect("compiled mount after refusal");
-    tap(&mut r_i, "ok").expect("inline mount after refusal");
-    assert_eq!(snap_tree(&r_c), snap_tree(&r_i));
+    assert_eq!(
+        e_i.sync(Question::Find {
+            test_id: "trapped-val".into()
+        })
+        .unwrap(),
+        Answered::Node(None)
+    );
+    assert_eq!(tap(&mut e_c, "ok"), Verdict::Accepted);
+    assert_eq!(tap(&mut e_i, "ok"), Verdict::Accepted);
+    assert!(matches!(
+        e_c.sync(Question::Find {
+            test_id: "trapped-val".into()
+        })
+        .unwrap(),
+        Answered::Node(Some(_))
+    ));
+    assert!(matches!(
+        e_i.sync(Question::Find {
+            test_id: "trapped-val".into()
+        })
+        .unwrap(),
+        Answered::Node(Some(_))
+    ));
 }

@@ -1,9 +1,11 @@
 //! Inline archives preserve one paragraph and an optional image, not box layout.
 use super::{refusal, CompileError};
 use contract_syntax::Span;
-use exact_kernel::{Display, Kernel, NodeType, PropId};
+use exact_engine_api::host_seams::web_runtime::{WebDom, WebRunner};
+use exact_engine_api::host_seams::{DataError, DataSource, Value, Viewport};
 use exact_plan::Plan;
-use exact_runner::{DataError, DataSource, Runner, Value, Viewport};
+use exact_scene_schema::{NodeType, PropId};
+use exact_style_api::css::Display;
 
 struct NoData;
 impl DataSource for NoData {
@@ -23,10 +25,10 @@ pub(super) fn check(plan: &Plan, families: &[String], span: Span) -> Result<(), 
             vec![refusal("snapshot-inline", format!(
             "widget {} accessoryInline at {width} × {height}: {why}; emit exactly one `text` or `time` leaf plus at most one optional image, using `snapshot_viewport` to keep other families' layout", plan.snapshot_entry), span)]
         };
-        let runner = Runner::boot(
+        let runner = WebRunner::boot(
             plan.clone(),
             NoData,
-            Kernel::with_monospace(),
+            WebDom::with_monospace(),
             Viewport::sized(width, height),
             "/",
         )

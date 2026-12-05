@@ -8,7 +8,22 @@
 
 use super::{CompileError, Manifest};
 use contract_syntax::{Expr, File, Node, Span};
-use exact_runner::orientation::{types, ALL};
+const ALL: u8 = 0b1111;
+const ORIENTATIONS: [&str; 4] = [
+    "portrait-primary",
+    "portrait-secondary",
+    "landscape-primary",
+    "landscape-secondary",
+];
+
+fn types(word: &str) -> Option<u8> {
+    Some(match word {
+        "portrait" => 0b0011,
+        "landscape" => 0b1100,
+        "any" => ALL,
+        _ => 1 << ORIENTATIONS.iter().position(|o| *o == word)?,
+    })
+}
 use std::path::Path;
 
 /// Every `orientationlock` in `file`: its value as written and whether it

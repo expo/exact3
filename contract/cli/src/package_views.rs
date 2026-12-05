@@ -43,13 +43,15 @@ pub(crate) fn placed(plan: &exact_plan::Plan) -> BTreeSet<String> {
         .filter_map(|id| {
             let binding = plan.binding(id);
             if binding.kind != BindingKind::Prop
-                || binding.id != exact_kernel::PropId::NativeViewModuleName as u16
+                || binding.id != exact_scene_schema::PropId::NativeViewModuleName as u16
             {
                 return None;
             }
-            match exact_runner::vm::instructions(plan.read_code(plan.code(binding.expr)).0)
-                .collect::<Result<Vec<_>, _>>()
-                .as_deref()
+            match exact_engine_api::host_seams::vm::instructions(
+                plan.read_code(plan.code(binding.expr)).0,
+            )
+            .collect::<Result<Vec<_>, _>>()
+            .as_deref()
             {
                 Ok([value, end]) if value.op == Opcode::Str && end.op == Opcode::Return => {
                     Some(plan.str(StrId(value.args[0] as u32)).to_owned())

@@ -1,11 +1,11 @@
 //! Snapshot paint values and family limits. @ref LLP 1126 D4 / 1126.000 WP2.
 use super::{admits, refusal, CompileError};
 use contract_syntax::{Attr, Expr, File, Node};
-use exact_kernel::{
-    gradient::{BackgroundImage, Gradient, GradientKind, StopUnit},
-    style::{sides, wide},
-    Color, ColorValue, StyleId,
+use exact_style_api::css::{
+    gradient::{BackgroundImage, Gradient, GradientKind},
+    sides, wide, Color, ColorValue, StyleId,
 };
+use exact_style_api::StopUnit;
 
 const BORDER: &str = "use one border for all four sides, with one width, one colour and a solid, dashed, dotted or none style";
 const RADIUS: &str = "write a radius in px or %, without calc() or env()";
@@ -71,7 +71,7 @@ fn parsed_color(s: &str) -> bool {
 /// A background the bake cannot parse (a stop that names a design token) whose
 /// kind the leaf draws: never conic, repeating or an image.
 fn unparsed_gradient(s: &str) -> bool {
-    exact_kernel::gradient::BackgroundImage::check(s).is_err()
+    exact_style_api::css::gradient::BackgroundImage::check(s).is_err()
         && !["conic-gradient", "repeating-", "url("]
             .iter()
             .any(|k| s.contains(k))

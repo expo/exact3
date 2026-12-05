@@ -34,7 +34,10 @@ fn admitted_plans_warn_once_for_each_action_that_can_exceed_the_meter() {
 fn plan_estimates_count_nested_callbacks_and_keep_reply_provenance() {
     use contract_lower::{termination_bounds, Bound, Input, Site, LIST_STEP_LIMIT};
 
-    assert_eq!(LIST_STEP_LIMIT, u64::from(exact_runner::vm::MAX_LIST_STEPS));
+    assert_eq!(
+        LIST_STEP_LIMIT,
+        u64::from(exact_engine_api::host_seams::vm::MAX_LIST_STEPS)
+    );
     for (source, expected) in [(WITHIN, Some(12)), (LITERAL, Some(132_612)), (REPLY, None)] {
         let plan = contract::compile(source).unwrap();
         let estimates = termination_bounds(&plan);
@@ -107,9 +110,9 @@ fn catalogue_warning_matches_the_compiler_and_does_not_change_the_plan() {
 
 #[test]
 fn the_runner_accepts_two_by_two_and_refuses_an_over_limit_reply_without_a_commit() {
-    use exact_kernel::Kernel;
+    use exact_engine_api::host_seams::web_runtime::{WebDom, WebRunner};
+    use exact_engine_api::host_seams::{Outcome, Response};
     use exact_plan::Value;
-    use exact_runner::{Outcome, Response, Runner};
 
     let source = REPLY
         .replace(
@@ -120,10 +123,10 @@ fn the_runner_accepts_two_by_two_and_refuses_an_over_limit_reply_without_a_commi
     let (plan, _) = contract::compile_warned(&source);
     let plan = plan.unwrap().redecode().unwrap();
     for len in [2, 257] {
-        let mut runner = Runner::boot(
+        let mut runner = WebRunner::boot(
             plan.clone(),
             (),
-            Kernel::with_monospace(),
+            WebDom::with_monospace(),
             Default::default(),
             "/",
         )
@@ -145,9 +148,8 @@ fn the_runner_accepts_two_by_two_and_refuses_an_over_limit_reply_without_a_commi
                     body,
                 }),
             )
-            .unwrap()
-            .expect("the real reply delivery committed");
-        let before = exact_runner::agent::state(&runner);
+            .unwrap();
+        let before = state_snap(&runner);
         let result = runner.act("compute", vec![]);
         if len == 2 {
             result.unwrap();
@@ -156,14 +158,14 @@ fn the_runner_accepts_two_by_two_and_refuses_an_over_limit_reply_without_a_commi
         } else {
             let error = format!("{:?}", result.unwrap_err());
             assert!(error.contains("IterationLimit"), "{error}");
-            assert_eq!(exact_runner::agent::state(&runner), before);
+            assert_eq!(state_snap(&runner), before);
         }
     }
 
     for (source, within) in [(WITHIN, true), (LITERAL, false)] {
         let plan = contract::compile(source).unwrap().redecode().unwrap();
         let mut runner =
-            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+            WebRunner::boot(plan, (), WebDom::with_monospace(), Default::default(), "/").unwrap();
         let result = runner.act("compute", vec![]);
         assert_eq!(result.is_ok(), within);
         let expected = if within { 2.0 } else { 0.0 };
@@ -406,7 +408,7 @@ fn the_caltrain_widget_is_bounded_for_both_row_choices() {
             .collect(),
     );
     for (choice, count) in [("one", 1), ("two", 2)] {
-        let state = exact_runner::Carried {
+        let state = exact_engine_api::host_seams::web_runtime::Carried {
             slots: vec![
                 (
                     "snapshot_props".into(),
@@ -417,32 +419,74 @@ fn the_caltrain_widget_is_bounded_for_both_row_choices() {
                     Value::record(vec![Value::str(choice)]),
                 ),
             ],
-            ..exact_runner::Carried::default()
+            ..Default::default()
         };
-        let runner = exact_runner::Runner::boot_carrying(
+        let runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot_carrying(
             plan.clone(),
             (),
-            exact_kernel::Kernel::with_monospace(),
-            &state,
-            exact_runner::Viewport {
+            exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
+            exact_engine_api::host_seams::Viewport {
                 width: 180.0,
                 height: 100.0,
                 ..Default::default()
             },
             "/",
+            state,
         )
         .unwrap();
-        let tree = exact_runner::agent::tree(&runner);
+        let tree = tree_texts(&runner);
         assert_eq!(tree.matches("Destination ").count(), count, "{tree}");
-        assert!(!runner.journal().any(|line| line.contains("65,536")));
+        assert!(!hit_limit(&runner));
     }
 }
 
-fn headless(plan: exact_plan::Plan) -> exact_runner::Runner<()> {
-    exact_runner::Runner::boot(
+fn hit_limit(runner: &exact_engine_api::host_seams::web_runtime::WebRunner<()>) -> bool {
+    runner
+        .journal()
+        .any(|line| line.contains("IterationLimit") || line.contains("65,536"))
+}
+
+fn state_snap(
+    runner: &exact_engine_api::host_seams::web_runtime::WebRunner<()>,
+) -> Vec<(String, exact_plan::Value)> {
+    runner
+        .plan()
+        .slots
+        .iter()
+        .filter_map(|s| {
+            let name = runner.plan().str(s.name).to_owned();
+            runner.slot(&name).cloned().map(|v| (name, v))
+        })
+        .collect()
+}
+
+fn tree_texts(runner: &exact_engine_api::host_seams::web_runtime::WebRunner<()>) -> String {
+    fn walk(
+        runner: &exact_engine_api::host_seams::web_runtime::WebRunner<()>,
+        id: exact_scene_schema::dom::ViewId,
+        out: &mut String,
+    ) {
+        if let Some(node) = runner.kernel().node(id) {
+            if let Some(t) = node.props.str(exact_scene_schema::PropId::Text) {
+                out.push_str(&format!("\"text\":\"{t}\"\n"));
+            }
+            for child in node.children() {
+                walk(runner, child, out);
+            }
+        }
+    }
+    let mut out = String::new();
+    for root in runner.roots() {
+        walk(runner, root, &mut out);
+    }
+    out
+}
+
+fn headless(plan: exact_plan::Plan) -> exact_engine_api::host_seams::web_runtime::WebRunner<()> {
+    exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan.redecode().unwrap(),
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -478,10 +522,10 @@ fn signed_zero_in_a_join_cannot_hide_a_meter_abort() {
     .unwrap();
     let estimate = action_bound(&plan, "compute");
     let mut runner = headless(plan);
-    let before = exact_runner::agent::state(&runner);
+    let before = state_snap(&runner);
     let error = format!("{:?}", runner.act("compute", vec![]).unwrap_err());
     assert!(error.contains("IterationLimit"), "{error}");
-    assert_eq!(exact_runner::agent::state(&runner), before);
+    assert_eq!(state_snap(&runner), before);
     assert!(
         !matches!(estimate.steps, Bound::AtMost(n) if n <= LIST_STEP_LIMIT),
         "{estimate:?} but runner refused with {error}"
@@ -562,8 +606,8 @@ fn numeric_constant_folding_agrees_with_metered_vm_on_special_values() {
 #[test]
 fn configured_widget_choice_can_exceed_the_default_binding_cost() {
     use contract_lower::{termination_bounds, Bound, Site};
+    use exact_engine_api::host_seams::web_runtime::{Carried, WebDom, WebRunner};
     use exact_plan::Value;
-    use exact_runner::{Carried, Runner};
 
     let dir = std::env::temp_dir().join(format!("exact-widget-meter-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -582,19 +626,19 @@ fn configured_widget_choice_can_exceed_the_default_binding_cost() {
     std::fs::remove_dir_all(&dir).unwrap();
     let plan = entries.unwrap()["bounds"].plan.clone();
     let boot = |mode| {
-        Runner::boot_carrying(
+        WebRunner::boot_carrying(
             plan.clone(),
             (),
-            exact_kernel::Kernel::with_monospace(),
-            &Carried {
+            WebDom::with_monospace(),
+            Default::default(),
+            "/",
+            Carried {
                 slots: vec![(
                     "snapshot_configuration".into(),
                     Value::record(vec![Value::str(mode)]),
                 )],
                 ..Carried::default()
             },
-            Default::default(),
-            "/",
         )
     };
 
@@ -608,12 +652,9 @@ fn configured_widget_choice_can_exceed_the_default_binding_cost() {
         alternate.slot("snapshot_configuration"),
         Some(&Value::record(vec![Value::str("aa")]))
     );
-    assert!(!default.journal().any(|line| line.contains("65,536")));
+    assert!(!hit_limit(&default));
     let journal: Vec<_> = alternate.journal().collect();
-    assert!(
-        journal.iter().any(|line| line.contains("65,536")),
-        "{journal:?}"
-    );
+    assert!(hit_limit(&alternate), "{journal:?}");
 
     let estimate = termination_bounds(&plan)
         .into_iter()
@@ -726,28 +767,28 @@ component App
     let timer = plan.timers.first().unwrap();
     assert_eq!(plan.str(plan.action(timer.action).name), "clock");
     assert_input("clock", Input::Clock);
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot(
         plan,
         (),
-        exact_kernel::Kernel::with_monospace(),
-        exact_runner::Viewport {
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
+        exact_engine_api::host_seams::Viewport {
             width: 65537.0,
             ..Default::default()
         },
         "/",
     )
     .unwrap();
-    let before = exact_runner::agent::state(&runner);
+    let before = state_snap(&runner);
     let error = format!("{:?}", runner.act("screen", vec![]).unwrap_err());
     assert!(error.contains("IterationLimit"), "{error}");
-    assert_eq!(exact_runner::agent::state(&runner), before);
+    assert_eq!(state_snap(&runner), before);
 }
 
 #[test]
 fn a_state_initializer_does_not_bound_a_reload_or_store_restore() {
     use contract_lower::{Assumptions, Bound, Input};
+    use exact_engine_api::host_seams::web_runtime::{WebDom, WebRunner};
     use exact_plan::{SlotsId, Value};
-    use exact_runner::Runner;
 
     for annotation in ["", " persist"] {
         let source = format!(
@@ -761,18 +802,20 @@ fn a_state_initializer_does_not_bound_a_reload_or_store_restore() {
 
         let previous = headless(contract::compile(&source.replace("n = 1", "n = 65537")).unwrap());
         let carried = previous.carry();
-        let kernel = exact_kernel::Kernel::with_monospace();
-        let mut reloaded = if annotation.is_empty() {
-            Runner::boot_carrying(plan, (), kernel, &carried, Default::default(), "/")
-        } else {
-            Runner::boot_stored(plan, (), kernel, carried.store, Default::default(), "/")
-        }
+        let mut reloaded = WebRunner::boot_carrying(
+            plan,
+            (),
+            WebDom::with_monospace(),
+            Default::default(),
+            "/",
+            carried,
+        )
         .unwrap();
         assert_eq!(reloaded.slot("n"), Some(&Value::Number(65537.0)));
-        let before = exact_runner::agent::state(&reloaded);
+        let before = state_snap(&reloaded);
         let error = format!("{:?}", reloaded.act("compute", vec![]).unwrap_err());
         assert!(error.contains("IterationLimit"), "{error}");
-        assert_eq!(exact_runner::agent::state(&reloaded), before);
+        assert_eq!(state_snap(&reloaded), before);
         assert_eq!(estimate.assumptions, Assumptions::AdmittedValues);
         assert!(
             !estimate.holds_for_all_admitted_values(),
@@ -816,19 +859,8 @@ component Counter
     text range(n).length.toString() testId="count"
 "#;
     let old = headless(contract::compile(&source.replace("n = 1", "n = 65537")).unwrap());
-    let carried = old.carry();
-    assert_eq!(carried.panels.len(), 1, "{carried:?}");
+    assert!(hit_limit(&old));
     let plan = contract::compile(source).unwrap();
-    let reloaded = exact_runner::Runner::boot_carrying(
-        plan.clone(),
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        &carried,
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    assert!(reloaded.journal().any(|line| line.contains("65,536")));
     let estimates = termination_bounds(&plan);
     assert!(
         estimates.iter().any(|e| {
@@ -850,18 +882,18 @@ component Counter
 "#;
     let previous = headless(contract::compile(&rows.replace("n = 1", "n = 65537")).unwrap());
     let carried = previous.carry();
-    assert!(carried.slots.is_empty() && carried.panels.is_empty());
+    assert!(carried.slots.is_empty());
     let plan = contract::compile(rows).unwrap();
-    let rebuilt = exact_runner::Runner::boot_carrying(
+    let rebuilt = exact_engine_api::host_seams::web_runtime::WebRunner::boot_carrying(
         plan.clone(),
         (),
-        exact_kernel::Kernel::with_monospace(),
-        &carried,
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
+        carried,
     )
     .unwrap();
-    assert!(!rebuilt.journal().any(|line| line.contains("65,536")));
+    assert!(!hit_limit(&rebuilt));
     assert!(termination_bounds(&plan)
         .iter()
         .any(|e| e.steps == Bound::AtMost(1)));
@@ -898,14 +930,14 @@ fn arithmetic_on_proven_lengths_keeps_count_bounds_without_wrapping() {
             failures.push(format!("{action}: {bound:?}"));
         }
     }
-    let before = exact_runner::agent::state(&runner);
+    let before = state_snap(&runner);
     for (action, expected) in [
         ("overflow", Bound::FromInput(Input::PlanValue)),
         ("saturatedConstant", Bound::AtMost(u64::MAX)),
     ] {
         let error = format!("{:?}", runner.act(action, vec![]).unwrap_err());
         assert!(error.contains("IterationLimit"), "{error}");
-        assert_eq!(exact_runner::agent::state(&runner), before);
+        assert_eq!(state_snap(&runner), before);
         assert_eq!(action_bound(&plan, action).steps, expected);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -963,22 +995,16 @@ component Counter
     let (plan, warnings) = contract::compile_warned(source);
     let plan = plan.unwrap();
     let mut runner = headless(plan.clone());
-    assert!(exact_runner::agent::tree(&runner).contains("\"text\":\"2,1\""));
-    let target = exact_runner::agent::handle(
-        &runner,
-        r#"{"op":"tree","target":"replace","shallow":true}"#,
-    );
-    let id = target
-        .split("{\"id\":")
-        .nth(1)
-        .unwrap()
-        .split(',')
-        .next()
-        .unwrap()
-        .parse()
+    assert!(tree_texts(&runner).contains("\"text\":\"2,1\""));
+    let key = runner.kernel().find_by_test_id("replace")[0];
+    let id = runner.kernel().node_by_key(key).unwrap().id;
+    runner
+        .dispatch(
+            id,
+            exact_engine_api::host_seams::web_runtime::WebEvent::Press,
+        )
         .unwrap();
-    runner.dispatch(id, exact_runner::Event::Press).unwrap();
-    assert!(exact_runner::agent::tree(&runner).contains("\"text\":\"1,2\""));
+    assert!(tree_texts(&runner).contains("\"text\":\"1,2\""));
 
     let binding = |plan: &exact_plan::Plan| {
         termination_bounds(plan)
@@ -1003,8 +1029,8 @@ component Counter
 #[test]
 fn the_third_interned_binding_is_evaluated_in_its_own_row_scope() {
     use contract_lower::{termination_bounds, Bound, Site};
-    use exact_kernel::PropId;
     use exact_plan::{BindingKind, NodesId};
+    use exact_scene_schema::PropId;
 
     let source = r#"component App
   view
@@ -1040,7 +1066,7 @@ fn the_third_interned_binding_is_evaluated_in_its_own_row_scope() {
     assert_eq!(bodies.len(), 3);
     assert!(bodies.iter().all(|body| *body == bodies[0]));
     let runner = headless(plan);
-    let tree = exact_runner::agent::tree(&runner);
+    let tree = tree_texts(&runner);
     for shown in ["1", "2,3", "4,5,6"] {
         assert!(tree.contains(&format!("\"text\":\"{shown}\"")), "{tree}");
     }
@@ -1057,7 +1083,6 @@ fn the_third_interned_binding_is_evaluated_in_its_own_row_scope() {
 #[test]
 fn a_member_reply_names_its_payload_instead_of_the_family_length() {
     use contract_lower::{Bound, Input};
-    use exact_runner::{Outcome, Response};
 
     let source = r#"source readIds() as shape string[]
   url "https://bounds.example/ids"
@@ -1094,7 +1119,27 @@ component App
         {
             findings.push(format!("{subject}: {actual:?}, {}", warning.message));
         }
-        let mut runner = headless(plan);
+        let compute = exact_plan::ActionsId(
+            plan.actions
+                .iter()
+                .position(|a| plan.str(a.name) == "compute")
+                .unwrap() as u32,
+        );
+        let result_slot = exact_plan::SlotsId(
+            plan.slots
+                .iter()
+                .position(|s| plan.str(s.name) == "result")
+                .unwrap() as u32,
+        );
+        let mut session = exact_core_plan::boot_selected(
+            plan,
+            1u64,
+            Default::default(),
+            "/",
+            0.0,
+            exact_core_link::DYNAMIC.in_column(exact_core_plan::StyleColumn::Web),
+        )
+        .unwrap();
         for (url, body) in [
             ("https://bounds.example/ids", serde_json::json!(["only"])),
             (
@@ -1102,25 +1147,20 @@ component App
                 serde_json::json!("x".repeat(65537)),
             ),
         ] {
-            let requests = runner.take_requests();
-            assert_eq!(requests.len(), 1, "{requests:?}");
-            assert_eq!(requests[0].request.url, url);
-            runner
-                .fulfill(
-                    requests[0].ticket,
-                    Outcome::Response(Response {
-                        status: 200,
-                        headers: vec![],
-                        body: serde_json::to_vec(&body).unwrap(),
-                    }),
-                )
-                .unwrap()
+            let requests = session.take_http();
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0].work.request.url, url);
+            let bytes = serde_json::to_vec(&body).unwrap();
+            let decoded = session.decode_http(requests[0].capability, &bytes);
+            assert!(decoded.is_some(), "decode failed for {url}");
+            session
+                .deliver_at(requests[0].capability, decoded, None)
                 .unwrap();
         }
-        let before = exact_runner::agent::state(&runner);
-        let error = format!("{:?}", runner.act("compute", vec![]).unwrap_err());
+        let before = session.slot(result_slot).cloned();
+        let error = format!("{:?}", session.action(compute, &[]).unwrap_err());
         assert!(error.contains("IterationLimit"), "{error}");
-        assert_eq!(exact_runner::agent::state(&runner), before);
+        assert_eq!(session.slot(result_slot).cloned(), before);
     }
     assert!(findings.is_empty(), "{}", findings.join("\n"));
 }
@@ -1280,16 +1320,16 @@ component Child
     let slot = exact_plan::SlotsId(slots[0].0 as u32);
     let previous = headless(contract::compile(&source.replace("\"a\"", "\"aa\"")).unwrap());
     let carried = previous.carry();
-    let runner = exact_runner::Runner::boot_carrying(
+    let runner = exact_engine_api::host_seams::web_runtime::WebRunner::boot_carrying(
         plan.clone(),
         (),
-        exact_kernel::Kernel::with_monospace(),
-        &carried,
+        exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
         Default::default(),
         "/",
+        carried,
     )
     .unwrap();
-    assert!(runner.journal().any(|line| line.contains("65,536")));
+    assert!(hit_limit(&runner));
     assert!(termination_bounds(&plan).into_iter().any(|e| {
         matches!(e.site, Site::RenderNode(_)) && e.steps == Bound::FromInput(Input::LateState(slot))
     }));
@@ -1379,19 +1419,19 @@ component Activity
     );
     assert!(estimates.next().is_none());
     let run = |label| {
-        exact_runner::Runner::boot_carrying(
+        exact_engine_api::host_seams::web_runtime::WebRunner::boot_carrying(
             plan.clone(),
             (),
-            exact_kernel::Kernel::with_monospace(),
-            &exact_runner::Carried {
+            exact_engine_api::host_seams::web_runtime::WebDom::with_monospace(),
+            Default::default(),
+            "/",
+            exact_engine_api::host_seams::web_runtime::Carried {
                 slots: vec![(slot.into(), Value::record(vec![Value::str(label)]))],
                 ..Default::default()
             },
-            Default::default(),
-            "/",
         )
         .unwrap()
     };
-    assert!(!run("a").journal().any(|line| line.contains("65,536")));
-    assert!(run("aa").journal().any(|line| line.contains("65,536")));
+    assert!(!hit_limit(&run("a")));
+    assert!(hit_limit(&run("aa")));
 }

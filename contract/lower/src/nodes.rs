@@ -4,7 +4,7 @@ use super::*;
 
 fn omitted_style_rows(
     attr: &Attr,
-) -> impl Iterator<Item = (exact_kernel::StyleId, Span, String)> + '_ {
+) -> impl Iterator<Item = (exact_style_api::StyleId, Span, String)> + '_ {
     let Expr::Str(name, _) = &attr.value else {
         unreachable!("an omitted style reads a literal token name")
     };
@@ -133,13 +133,13 @@ impl Lowerer<'_> {
         };
         // A class choice's side that sets no row leaves it as the node has
         // it unwritten: its tag's fixed rows, then a link's colour.
-        let unwritten: Vec<(exact_kernel::StyleId, Expr)> = t
+        let unwritten: Vec<(exact_style_api::StyleId, Expr)> = t
             .fixed_styles
             .iter()
             .map(|(id, v)| (*id, Expr::Str(v.to_string(), *span)))
             .chain(
                 self.link_colour(tag, parent_tag, attrs, children)
-                    .map(|e| (exact_kernel::StyleId::TextColor, e)),
+                    .map(|e| (exact_style_api::StyleId::TextColor, e)),
             )
             .collect();
         let styles = |name: &str| self.styles.get(name).map(Vec::as_slice);
@@ -586,16 +586,24 @@ impl Lowerer<'_> {
         }
         if cells {
             let rows = self.b.constant(&Value::Bool(true));
-            bindings.push(prop_row(exact_kernel::PropId::ListRows, rows, IMPLIED));
+            bindings.push(prop_row(
+                exact_scene_schema::PropId::ListRows,
+                rows,
+                IMPLIED,
+            ));
         }
         if let Some(acting) = acting {
             let said = self.b.constant(&Value::Bool(acting));
-            bindings.push(prop_row(exact_kernel::PropId::GroupedAction, said, IMPLIED));
+            bindings.push(prop_row(
+                exact_scene_schema::PropId::GroupedAction,
+                said,
+                IMPLIED,
+            ));
         }
         if separated {
             let on = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(
-                exact_kernel::PropId::GroupedRowSeparator,
+                exact_scene_schema::PropId::GroupedRowSeparator,
                 on,
                 IMPLIED,
             ));
@@ -607,7 +615,7 @@ impl Lowerer<'_> {
         if styled {
             let styled = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(
-                exact_kernel::PropId::DisabledStyled,
+                exact_scene_schema::PropId::DisabledStyled,
                 styled,
                 IMPLIED,
             ));
@@ -623,7 +631,7 @@ impl Lowerer<'_> {
         );
         self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
         if tag == "time" && expanded.iter().any(|a| a.name == "format" && matches!(&a.value, Expr::Str(v, _) if matches!(v.as_str(), "relative" | "timer" | "countdown"))) {
-            bindings.push(style_row(exact_kernel::StyleId::FontVariantNumeric, self.fixed(true, "tabular-nums"), IMPLIED));
+            bindings.push(style_row(exact_style_api::StyleId::FontVariantNumeric, self.fixed(true, "tabular-nums"), IMPLIED));
         }
 
         // @ref LLP 1069.001 — an indeterminate
@@ -642,7 +650,7 @@ impl Lowerer<'_> {
             } else {
                 let busy = self.b.constant(&Value::Bool(true));
                 bindings.push(prop_row(
-                    exact_kernel::PropId::AccessibilityBusy,
+                    exact_scene_schema::PropId::AccessibilityBusy,
                     busy,
                     IMPLIED,
                 ));
@@ -660,7 +668,7 @@ impl Lowerer<'_> {
                 }
                 let document = self.b.constant(&Value::Bool(true));
                 bindings.push(prop_row(
-                    exact_kernel::PropId::ScrollDocument,
+                    exact_scene_schema::PropId::ScrollDocument,
                     document,
                     true,
                 ));
@@ -684,7 +692,7 @@ impl Lowerer<'_> {
                 );
             };
             // @ref LLP 1116.007 D3.1 — a symbol by another spelling is its role.
-            let role = (prop == exact_kernel::PropId::ImageSource)
+            let role = (prop == exact_scene_schema::PropId::ImageSource)
                 .then(|| crate::symbols::roles(first))
                 .flatten();
             let first = role.as_ref().unwrap_or(first);
@@ -1185,13 +1193,13 @@ impl Lowerer<'_> {
                 let key_expr = routes::top_id_expr(&meta.slot, *span);
                 let key_code = self.expr_code(&key_expr, scope, locals)?;
                 bindings.push(prop_row(
-                    exact_kernel::PropId::NavigationKey,
+                    exact_scene_schema::PropId::NavigationKey,
                     key_code,
                     IMPLIED,
                 ));
                 let back_code = self.b.constant(&Value::str(&meta.back));
                 bindings.push(prop_row(
-                    exact_kernel::PropId::NavigationBack,
+                    exact_scene_schema::PropId::NavigationBack,
                     back_code,
                     IMPLIED,
                 ));
@@ -1211,14 +1219,14 @@ impl Lowerer<'_> {
             if let Some((key_expr, pres_expr, scroll_expr)) = nav_exprs {
                 let key_code = self.expr_code(&key_expr, scope, locals)?;
                 bindings.push(prop_row(
-                    exact_kernel::PropId::NavigationKey,
+                    exact_scene_schema::PropId::NavigationKey,
                     key_code,
                     IMPLIED,
                 ));
                 if let Some(pres_expr) = pres_expr {
                     let pres_code = self.expr_code(&pres_expr, scope, locals)?;
                     bindings.push(prop_row(
-                        exact_kernel::PropId::NavigationPresentation,
+                        exact_scene_schema::PropId::NavigationPresentation,
                         pres_code,
                         IMPLIED,
                     ));
@@ -1226,7 +1234,7 @@ impl Lowerer<'_> {
                 if let Some(scroll_expr) = scroll_expr {
                     let scroll_code = self.expr_code(&scroll_expr, scope, locals)?;
                     bindings.push(prop_row(
-                        exact_kernel::PropId::NavigationScroll,
+                        exact_scene_schema::PropId::NavigationScroll,
                         scroll_code,
                         IMPLIED,
                     ));

@@ -481,7 +481,8 @@ impl SourceMap {
             // (none for a row only a state part writes, a press row among them), and each
             // state part that writes it, `:active`'s press paint and the looks' rows, keyed
             // by (row, state), never by row alone.
-            let mut rows: Vec<(exact_kernel::StyleId, Option<&Origin>, Vec<&Origin>)> = Vec::new();
+            let mut rows: Vec<(exact_style_api::StyleId, Option<&Origin>, Vec<&Origin>)> =
+                Vec::new();
             for (row, origin) in &node.rows {
                 match origin {
                     Origin::State { .. } => rows.push((*row, None, vec![origin])),
@@ -1016,7 +1017,9 @@ mod portable_tests {
             assert_eq!(map.sites.nodes.len(), plan.nodes.len());
             let mut writes = 0;
             for (index, action) in plan.actions.iter().enumerate() {
-                for instruction in exact_runner::vm::instructions(plan.code(action.body)) {
+                for instruction in
+                    exact_engine_api::host_seams::vm::instructions(plan.code(action.body))
+                {
                     let instruction = instruction.unwrap();
                     if instruction.op == exact_plan::Opcode::StoreSlot {
                         let pc = ((index as u64) << 32) | instruction.pc as u64;

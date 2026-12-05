@@ -4,8 +4,9 @@
 //! author meant.
 
 use contract_syntax::Expr;
-use exact_kernel::style::roles;
-use exact_kernel::{ColorRole, StyleId, StyleProps, StyleValue, StyleValueError, COLOR_ROLES};
+use exact_style_api::css::{
+    roles, ColorRole, StyleId, StyleProps, StyleValue, StyleValueError, COLOR_ROLES,
+};
 use std::ops::Range;
 
 /// Where the roles are listed, for the end of a message.

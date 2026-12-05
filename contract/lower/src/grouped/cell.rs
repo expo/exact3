@@ -93,13 +93,32 @@ pub(super) fn stacks(node: &Node) -> bool {
         if !hidden(node) && column_row(tag, attrs) && children.iter().filter(|c| !hidden(c)).count() >= 2)
 }
 
+fn authored_row_box(written: exact_style_api::StyleMask, column: bool) -> bool {
+    use exact_style_api::StyleId;
+    [
+        StyleId::Height,
+        StyleId::BackgroundColor,
+        StyleId::BorderRadiusTopLeft,
+        StyleId::BorderRadiusTopRight,
+        StyleId::BorderRadiusBottomLeft,
+        StyleId::BorderRadiusBottomRight,
+    ]
+    .iter()
+    .any(|&id| written.has(id))
+        || column && (written.has(StyleId::AlignItems) || written.has(StyleId::JustifyContent))
+}
+
+fn authored_subtitle_box(written: exact_style_api::StyleMask) -> bool {
+    authored_row_box(written, true) || written.has(exact_style_api::StyleId::MinHeight)
+}
+
 /// Omit the sheet only where the box value is known to be present.
 /// Opaque expressions keep it: they may evaluate to `none`, which clears
 /// the kernel's written bit and restores the standard subtitle cell.
 fn without_box(
     attrs: &[contract_syntax::Attr],
     class: super::ClassRows<'_>,
-    is_box: impl Fn(exact_kernel::StyleMask) -> bool,
+    is_box: impl Fn(exact_style_api::StyleMask) -> bool,
     mut fallback: Expr,
 ) -> Expr {
     fn absent(value: &Expr, fallback: &Expr) -> Expr {
@@ -137,9 +156,9 @@ fn without_box(
         .unwrap_or_default();
     // Resolve longhands before testing presence: an inline shorthand can
     // clear a class's corner, and a longhand can replace part of a shorthand.
-    let mut seen = exact_kernel::StyleMask::default();
+    let mut seen = exact_style_api::StyleMask::default();
     for a in classed.iter().chain(attrs.iter()).rev() {
-        let mut written = exact_kernel::StyleMask::default();
+        let mut written = exact_style_api::StyleMask::default();
         for id in crate::tags::rows(a) {
             if !seen.has(id) && a.written {
                 written.set(id);
@@ -166,14 +185,9 @@ pub(super) fn column(
     let padding = without_box(
         row,
         class,
-        |w| exact_kernel::grouped::authored_row_box(w, false),
+        |w| authored_row_box(w, false),
         super::mv("lines-padding-block", *span),
     );
-    let padding = without_box(
-        attrs,
-        class,
-        exact_kernel::grouped::authored_subtitle_box,
-        padding,
-    );
+    let padding = without_box(attrs, class, authored_subtitle_box, padding);
     super::lines::subtitle(node, padding)
 }

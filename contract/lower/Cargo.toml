@@ -18,8 +18,7 @@ crate-type = ["rlib"]
 contract-analyze = { path = "../analyze" }
 contract-syntax = { path = "../syntax" }
 contract-types = { path = "../types" }
-exact-kernel = { path = "../../kernel" }
-exact-scene-schema = { path = "../../scene/schema" }
+exact-scene-schema = { path = "../../scene/schema", features = ["dom"] }
 exact-style-api = { path = "../../engine/style/api", features = ["css"] }
 exact-svg-file = { path = "../../host/svg-file" }
 exact-plan = { path = "../../plan" }

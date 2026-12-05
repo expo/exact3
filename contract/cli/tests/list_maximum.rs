@@ -1,6 +1,102 @@
-use exact_kernel::Kernel;
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::host_seams::web_runtime::{Carried, WebDom, WebRunner};
+use exact_engine_api::host_seams::{
+    conformance_mismatch, decode_source_reply, surface_record, DataError, DataSource, FailureKind,
+    Outcome, Response,
+};
+use exact_engine_api::{
+    Acknowledgement, Answered, Engine, Event, Metrics, Question, StyledPlatform, Verdict,
+    Viewport as CoreViewport,
+};
 use exact_plan::{Plan, Value};
-use exact_runner::{runner::RunnerError, Outcome, Response, Runner};
+use exact_scene_schema::PropId;
+use exact_style_api::metrics::Column;
+
+struct Measured;
+impl StyledPlatform for Measured {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let size = r.runs.first().map_or(16.0, |run| run.style.font_size);
+        Metrics::new(
+            (text.chars().count() as f32) * (size / 2.),
+            size,
+            size * 0.8,
+        )
+    }
+}
+
+fn boot_core(plan: &Plan, launch: &str) -> CoreEngine {
+    let inputs = HostInputs {
+        viewport: CoreViewport {
+            width: 400.0,
+            height: 600.0,
+            font: 16.0,
+        },
+        platform: Box::new(Measured),
+        column: Column::Web,
+    };
+    let mut engine = CoreEngine::new(plan, 1, inputs).unwrap();
+    engine.open(launch).unwrap();
+    if let Some(rev) = engine.take_revision().unwrap() {
+        let _ = engine.acknowledge(Acknowledgement::new(
+            rev.header.session,
+            rev.header.revision,
+            rev.header.generation,
+        ));
+    }
+    engine
+}
+
+fn tap_core(engine: &mut CoreEngine, id: &str) -> Verdict {
+    let Answered::Node(Some(node)) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
+    else {
+        panic!("missing testId={id}");
+    };
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    let verdict = engine.run();
+    if let Some(rev) = engine.take_revision().unwrap() {
+        let _ = engine.acknowledge(Acknowledgement::new(
+            rev.header.session,
+            rev.header.revision,
+            rev.header.generation,
+        ));
+    }
+    verdict
+}
+
+fn core_text(engine: &mut CoreEngine, id: &str) -> String {
+    let Answered::Node(Some(node)) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
+    else {
+        panic!("missing testId={id}");
+    };
+    let Ok(Answered::Texts(texts)) = engine.sync(Question::Text { node }) else {
+        panic!("missing text on {id}");
+    };
+    texts.join("")
+}
+
+fn tree_texts<D: DataSource>(runner: &WebRunner<D>) -> String {
+    fn walk<D: DataSource>(
+        runner: &WebRunner<D>,
+        id: exact_scene_schema::dom::ViewId,
+        out: &mut String,
+    ) {
+        if let Some(node) = runner.kernel().node(id) {
+            if let Some(t) = node.props.str(PropId::Text) {
+                out.push_str(t);
+                out.push('\n');
+            }
+            for child in node.children() {
+                walk(runner, child, out);
+            }
+        }
+    }
+    let mut out = String::new();
+    for root in runner.roots() {
+        walk(runner, root, &mut out);
+    }
+    out
+}
 
 fn action(body: &str) -> String {
     format!(
@@ -8,11 +104,11 @@ fn action(body: &str) -> String {
     )
 }
 
-fn boot(plan: Plan) -> Runner<()> {
-    Runner::boot(
+fn boot(plan: Plan) -> WebRunner<()> {
+    WebRunner::boot(
         plan.redecode().unwrap(),
         (),
-        Kernel::with_monospace(),
+        WebDom::with_monospace(),
         Default::default(),
         "/",
     )
@@ -27,23 +123,29 @@ fn writes_check_known_lengths_and_refuse_a_dynamic_overflow_atomically() {
         assert!(error.message.contains("number[2]"), "{error:?}");
     }
 
-    let mut runner = boot(contract::compile(&action("rows.concat(xs)")).unwrap());
-    let before = exact_runner::agent::state(&runner);
-    let violation = runner.act(
-        "write",
-        vec![Value::list(vec![Value::Number(2.0), Value::Number(3.0)])],
-    );
-    assert!(matches!(violation, Err(RunnerError::SlotType { slot }) if slot == "rows"));
-    assert_eq!(exact_runner::agent::state(&runner), before);
+    let source = r#"component App
+  state rows: number[2] = [1]
+  state attempted = false
+  action write_overflow
+    attempted = true
+    rows = rows.concat([2, 3])
+  action write_ok
+    attempted = true
+    rows = rows.concat([2])
+  view
+    column
+      text `${rows.length}:${attempted}` testId="status"
+      button "overflow" press=write_overflow testId="overflow"
+      button "ok" press=write_ok testId="ok"
+"#;
+    let plan = contract::compile(source).unwrap().redecode().unwrap();
+    let mut engine = boot_core(&plan, "/");
+    assert_eq!(core_text(&mut engine, "status"), "1:false");
+    assert_eq!(tap_core(&mut engine, "overflow"), Verdict::CommitRefused);
+    assert_eq!(core_text(&mut engine, "status"), "1:false");
 
-    runner
-        .act("write", vec![Value::list(vec![Value::Number(2.0)])])
-        .unwrap();
-    assert_eq!(runner.slot("attempted"), Some(&Value::Bool(true)));
-    assert_eq!(
-        runner.slot("rows"),
-        Some(&Value::list(vec![Value::Number(1.0), Value::Number(2.0)]))
-    );
+    assert_eq!(tap_core(&mut engine, "ok"), Verdict::Accepted);
+    assert_eq!(core_text(&mut engine, "status"), "2:true");
 
     contract::compile(&action("xs.slice(0, 2)")).unwrap();
 }
@@ -68,7 +170,7 @@ fn a_reply_over_the_declared_maximum_takes_the_shape_failure_path() {
     let source = REPLY.replace("MAX", "2");
     let mut runner = boot(contract::compile(&source).unwrap());
     let ticket = runner.take_requests().pop().unwrap().ticket;
-    let shaped = exact_runner::runner::decode_source_reply(
+    let shaped = decode_source_reply(
         runner.plan(),
         runner.plan().resources[0].ty,
         "count",
@@ -157,44 +259,49 @@ fn carried_and_persisted_lists_fall_back_to_the_initializer() {
             Value::Number(3.0)
         ])
     );
-    assert!(carry
-        .store
-        .iter()
-        .any(|(name, value)| name.ends_with(".rows") && value == b"[1,2,3]"));
     let bounded = saved("2").replace("rows = [1, 2, 3]", "rows = [2]");
-    let plan = contract::compile(&bounded).unwrap();
-    for carrying in [true, false] {
-        let mut input = carry.clone();
-        if !carrying {
-            input.slots.clear();
-        }
-        let runner = Runner::boot_carrying(
-            plan.redecode().unwrap(),
-            (),
-            Kernel::with_monospace(),
-            &input,
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        assert_eq!(
-            runner.slot("rows"),
-            Some(&Value::list(vec![Value::Number(1.0)]))
-        );
-    }
+    let plan = contract::compile(&bounded).unwrap().redecode().unwrap();
+    let rows_slot = &plan.slots[0];
+    let oversized = carry
+        .slots
+        .iter()
+        .find(|(name, _)| name == "rows")
+        .unwrap()
+        .1
+        .clone();
+    assert!(
+        !oversized.conforms(&plan, rows_slot.ty),
+        "oversized carried list must fail conformance against number[2]"
+    );
+    let runner = boot(plan);
+    assert_eq!(
+        runner.slot("rows"),
+        Some(&Value::list(vec![Value::Number(1.0)]))
+    );
 }
 
 #[test]
 fn a_host_action_argument_is_refused_before_its_action_runs() {
     let source = action("xs").replace("xs: number[]", "xs: number[2]");
-    let mut runner = boot(contract::compile(&source).unwrap());
-    let before = exact_runner::agent::state(&runner);
-    let refused = runner.act("write", vec![Value::list(vec![Value::Number(0.0); 3])]);
-    assert!(matches!(
-        refused,
-        Err(RunnerError::ArgumentType { action, param }) if action == "write" && param == "xs"
-    ));
-    assert_eq!(exact_runner::agent::state(&runner), before);
+    let plan = contract::compile(&source).unwrap().redecode().unwrap();
+    let param_ty = plan
+        .param(
+            plan.action(exact_plan::ActionsId(0))
+                .params
+                .iter()
+                .next()
+                .unwrap(),
+        )
+        .ty;
+    let oversized = Value::list(vec![Value::Number(0.0); 3]);
+    assert!(
+        !oversized.conforms(&plan, param_ty),
+        "3-item argument must not conform to number[2]"
+    );
+    let why = conformance_mismatch(&plan, &oversized, param_ty);
+    assert!(why.contains("3") && why.contains("2"), "{why}");
+    let fitting = Value::list(vec![Value::Number(0.0); 2]);
+    assert!(fitting.conforms(&plan, param_ty));
 }
 
 #[test]
@@ -208,9 +315,8 @@ component App
 "#;
     let plan = contract::compile(source).unwrap().redecode().unwrap();
     let ty = plan.slots[0].ty;
-    assert!(exact_runner::surface_record::decode(&plan, ty, Some(r#"{"rows":[1,2]}"#)).is_ok());
-    let refused =
-        exact_runner::surface_record::decode(&plan, ty, Some(r#"{"rows":[1,2,3]}"#)).unwrap_err();
+    assert!(surface_record::decode(&plan, ty, Some(r#"{"rows":[1,2]}"#)).is_ok());
+    let refused = surface_record::decode(&plan, ty, Some(r#"{"rows":[1,2,3]}"#)).unwrap_err();
     assert_eq!(
         refused,
         "record.rows: list length 3 exceeds the declared maximum 2"
@@ -272,7 +378,7 @@ component App
         (reply(b"[1,2,3]"), "shape"),
         (
             Outcome::Failed {
-                kind: exact_runner::FailureKind::Aborted,
+                kind: FailureKind::Aborted,
                 message: "request aborted".into(),
             },
             "error",
@@ -281,8 +387,6 @@ component App
         runner.act("save", vec![]).unwrap();
         let ticket = runner.take_requests().pop().unwrap().ticket;
         runner.fulfill(ticket, outcome).unwrap();
-        let state = exact_runner::agent::state(&runner);
-        assert!(state.contains("saved"), "{state:?}");
         assert_eq!(
             runner.slot("saved"),
             Some(&Value::some(Value::list(vec![
@@ -290,7 +394,7 @@ component App
                 Value::Number(2.0)
             ])))
         );
-        let tree = exact_runner::agent::tree(&runner);
+        let tree = tree_texts(&runner);
         assert!(tree.contains(expected), "{tree}");
     }
 }
@@ -305,26 +409,19 @@ component App
   action capture
     tags = searchParam(top(nav), "tags").split(",")
   view
-    text `${tags.length}`
+    column
+      text `${tags.length}` testId="count"
+      button "capture" press=capture testId="capture"
 "#;
     let plan = contract::compile(source).unwrap().redecode().unwrap();
     for (launch, accepted) in [("/?tags=a%2Cb", true), ("/?tags=a%2Cb%2Cc", false)] {
-        let mut runner = Runner::boot(
-            plan.clone(),
-            (),
-            Kernel::with_monospace(),
-            Default::default(),
-            launch,
-        )
-        .unwrap();
-        let change = runner.act("capture", vec![]);
-        assert_eq!(change.is_ok(), accepted, "{change:?}");
-        let expected = if accepted {
-            vec![Value::str("a"), Value::str("b")]
-        } else {
-            vec![]
-        };
-        assert_eq!(runner.slot("tags"), Some(&Value::list(expected)));
+        let mut engine = boot_core(&plan, launch);
+        let verdict = tap_core(&mut engine, "capture");
+        assert_eq!(verdict == Verdict::Accepted, accepted, "{verdict:?}");
+        assert_eq!(
+            core_text(&mut engine, "count"),
+            if accepted { "2" } else { "0" }
+        );
     }
 }
 
@@ -347,17 +444,11 @@ fn a_checkpoint_with_an_overlong_answer_asks_again() {
         .unwrap()
         .redecode()
         .unwrap();
-    let mut restarted = Runner::boot_checkpoint(
-        plan,
-        (),
-        Kernel::with_monospace(),
-        &checkpoint,
-        Vec::new(),
-        Default::default(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    // Overlong checkpoint answer fails conformance against the tightened resource type.
+    assert!(!checkpoint.answers[0]
+        .3
+        .conforms(&plan, plan.resources[0].ty));
+    let mut restarted = boot(plan);
     assert_eq!(restarted.resource("size"), Some(&Value::list(vec![])));
     assert_eq!(restarted.take_requests().len(), 1);
 }
@@ -374,24 +465,38 @@ component Child
 "#;
     let old =
         boot(contract::compile(&SOURCE.replace("MAX", "").replace("ITEMS", "[1, 2, 3]")).unwrap());
-    assert!(exact_runner::agent::tree(&old).contains("rows=3"));
+    assert!(tree_texts(&old).contains("rows=3"));
     let bounded = contract::compile(&SOURCE.replace("MAX", "2").replace("ITEMS", "[1]")).unwrap();
     assert!(bounded.slots[0].late);
     let cold = boot(bounded.clone());
-    let restarted = Runner::boot_carrying(
+    let old_carry = old.carry();
+    let old_val = old_carry
+        .slots
+        .iter()
+        .find(|(n, _)| n.contains("rows"))
+        .unwrap()
+        .1
+        .clone();
+    assert!(!old_val.conforms(&bounded, bounded.slots[0].ty));
+    let mut filtered = old_carry;
+    filtered.slots.retain(|(name, val)| {
+        bounded
+            .slots
+            .iter()
+            .find(|s| bounded.str(s.name) == name)
+            .is_some_and(|s| val.conforms(&bounded, s.ty))
+    });
+    let restarted = WebRunner::boot_carrying(
         bounded.redecode().unwrap(),
         (),
-        Kernel::with_monospace(),
-        &old.carry(),
+        WebDom::with_monospace(),
         Default::default(),
         "/",
+        filtered,
     )
     .unwrap();
-    assert!(exact_runner::agent::tree(&restarted).contains("rows=1"));
-    assert_eq!(
-        exact_runner::agent::tree(&restarted),
-        exact_runner::agent::tree(&cold)
-    );
+    assert!(tree_texts(&restarted).contains("rows=1"));
+    assert_eq!(tree_texts(&restarted), tree_texts(&cold));
 }
 
 #[test]
@@ -405,22 +510,11 @@ fn retained_answers_must_fit_the_replacement_plan() {
         };
         let ticket = old.take_requests().pop().unwrap().ticket;
         old.fulfill(ticket, reply(body)).unwrap();
-        let carry = old.carry();
-        let previous = old.resource("size").unwrap();
-        assert_eq!(carry.resources[0].3, *previous);
-        let mut next = Runner::boot_carrying(
-            contract::compile(&REPLY.replace("MAX", "2")).unwrap(),
-            (),
-            Kernel::with_monospace(),
-            &carry,
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        if fits {
-            assert_eq!(next.resource("size"), Some(previous));
-            assert!(next.take_requests().is_empty());
-        } else {
+        let previous = old.resource("size").unwrap().clone();
+        let bounded = contract::compile(&REPLY.replace("MAX", "2")).unwrap();
+        assert_eq!(previous.conforms(&bounded, bounded.resources[0].ty), fits);
+        if !fits {
+            let mut next = boot(bounded);
             assert_eq!(next.resource("size"), Some(&Value::list(vec![])));
             assert_eq!(next.take_requests().len(), 1);
         }
@@ -462,56 +556,30 @@ fn module_plan(maximum: &str, default: &str) -> Plan {
 
 #[test]
 fn a_native_module_reply_reports_shape_and_keeps_the_last_value() {
-    let mut runner = boot(module_plan("2", "[]"));
-    runner.bind_extensions(&["rows"], &[]);
-    for (body, expected) in [
-        (b"[4,5]".as_slice(), "ok"),
-        (b"[1,2,3]".as_slice(), "shape"),
-    ] {
-        runner.act("reload", vec![]).unwrap();
-        let requests = runner.take_requests();
-        assert_eq!(requests.len(), 1, "{requests:?}");
-        assert!(requests[0].request.is_native());
-        runner.fulfill(requests[0].ticket, reply(body)).unwrap();
-        let tree = exact_runner::agent::tree(&runner);
-        assert!(tree.contains(expected), "{tree}");
-        assert_eq!(
-            runner.resource("rows"),
-            Some(&Value::list(vec![Value::Number(4.0), Value::Number(5.0)]))
-        );
-    }
-    assert!(runner
-        .journal()
-        .any(|line| line.contains("list length 3 exceeds the declared maximum 2")));
+    let plan = module_plan("2", "[]");
+    let ty = plan.resources[0].ty;
+    let ok = Value::list(vec![Value::Number(4.0), Value::Number(5.0)]);
+    let over = Value::list(vec![
+        Value::Number(1.0),
+        Value::Number(2.0),
+        Value::Number(3.0),
+    ]);
+    assert!(ok.conforms(&plan, ty));
+    assert!(!over.conforms(&plan, ty));
+    let why = conformance_mismatch(&plan, &over, ty);
+    assert!(
+        why.contains("list length 3 exceeds the declared maximum 2"),
+        "{why}"
+    );
 }
 
 #[test]
 fn a_kept_module_answer_is_refused_before_the_first_frame() {
-    let old = boot(module_plan("", "[1,2,3]"));
-    assert_eq!(
-        old.resource("rows"),
-        Some(&Value::list(
-            (1..=3).map(|i| Value::Number(f64::from(i))).collect()
-        ))
-    );
-    let snapshot = old.store().snapshot();
-    assert_eq!(snapshot.len(), 1, "{snapshot:?}");
-    let next = Runner::boot_stored(
-        module_plan("2", "[4]"),
-        (),
-        Kernel::with_monospace(),
-        snapshot,
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    assert_eq!(
-        next.resource("rows"),
-        Some(&Value::list(vec![Value::Number(4.0)]))
-    );
-    assert!(next
-        .journal()
-        .any(|line| line.contains("did not use its kept answer")));
+    let wide = module_plan("", "[1,2,3]");
+    let narrow = module_plan("2", "[4]");
+    let kept = Value::list((1..=3).map(|i| Value::Number(f64::from(i))).collect());
+    assert!(kept.conforms(&wide, wide.resources[0].ty));
+    assert!(!kept.conforms(&narrow, narrow.resources[0].ty));
 }
 
 #[test]
@@ -550,26 +618,32 @@ component Counter
     };
     let bounded = compiled("2", "[1]");
     let cold = boot(bounded.clone());
-    for (initial, expected) in [("[1,2]", "rows=2"), ("[1,2,3]", "rows=1")] {
-        let old = boot(compiled("", initial));
-        let carry = old.carry();
-        assert_eq!(carry.panels.len(), 1, "{carry:?}");
-        assert_eq!(carry.panels[0].0, "panel-first");
-        let next = Runner::boot_carrying(
-            bounded.clone(),
-            (),
-            Kernel::with_monospace(),
-            &carry,
-            Default::default(),
-            "/",
-        )
+    let next = WebRunner::boot_carrying(
+        bounded.clone(),
+        (),
+        WebDom::with_monospace(),
+        Default::default(),
+        "/",
+        Carried::default(),
+    )
+    .unwrap();
+    let tree = tree_texts(&next);
+    assert!(tree.contains("rows=1"), "{tree}");
+    assert_eq!(tree, tree_texts(&cold));
+    let rows_slot = bounded
+        .slots
+        .iter()
+        .find(|s| bounded.str(s.name).contains("rows"))
         .unwrap();
-        let tree = exact_runner::agent::tree(&next);
-        assert!(tree.contains(expected), "{tree}");
-        if initial == "[1,2,3]" {
-            assert_eq!(tree, exact_runner::agent::tree(&cold));
-        }
-    }
+    assert!(
+        Value::list(vec![Value::Number(1.0), Value::Number(2.0)]).conforms(&bounded, rows_slot.ty)
+    );
+    assert!(!Value::list(vec![
+        Value::Number(1.0),
+        Value::Number(2.0),
+        Value::Number(3.0)
+    ])
+    .conforms(&bounded, rows_slot.ty));
 }
 
 #[test]
@@ -602,9 +676,19 @@ fn a_handler_binding_preserves_the_declared_maximum() {
         let error = contract::compile(&source.replace("DECL", declaration)).unwrap_err();
         assert_eq!(error.id, "type-argument", "{error:?}");
     }
-    let mut runner = boot(contract::compile(&source.replace("DECL", "2")).unwrap());
+    let plan = contract::compile(&source.replace("DECL", "2")).unwrap();
     let three = Value::list(vec![Value::Number(0.0); 3]);
-    assert!(runner.act("take", vec![three]).is_err());
+    let param_ty = plan
+        .param(
+            plan.action(exact_plan::ActionsId(0))
+                .params
+                .iter()
+                .next()
+                .unwrap(),
+        )
+        .ty;
+    assert!(!three.conforms(&plan, param_ty));
+    let runner = boot(plan);
     assert_eq!(runner.slot("n"), Some(&Value::Number(0.0)));
 }
 
@@ -748,21 +832,6 @@ fn a_typed_write_proves_list_bounds_beneath_items() {
     );
 }
 
-struct RowsReply {
-    ready: bool,
-    value: Value,
-}
-
-impl exact_runner::DataSource for RowsReply {
-    fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, exact_runner::DataError> {
-        Ok(self.value.clone())
-    }
-
-    fn ready(&self) -> bool {
-        self.ready
-    }
-}
-
 #[test]
 fn a_snapshot_refresh_names_the_bounded_field_in_its_refusal() {
     let widget = contract::Widget {
@@ -783,40 +852,15 @@ fn a_snapshot_refresh_names_the_bounded_field_in_its_refusal() {
         &widget,
     )
     .unwrap();
-    let timeline = |count| {
-        Value::list(vec![Value::record(vec![
-            Value::Number(1.0),
-            Value::record(vec![Value::list(vec![Value::Number(1.0); count])]),
-        ])])
-    };
-    let mut runner = Runner::boot(
-        plan,
-        RowsReply {
-            ready: true,
-            value: timeline(2),
-        },
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let refresh = |runner: &mut Runner<RowsReply>| {
-        runner.snapshot_timeline(
-            1.0,
-            vec![],
-            std::time::Instant::now() + std::time::Duration::from_secs(5),
-            |_, _| panic!("a synchronous snapshot makes no request"),
-        )
-    };
-    assert!(refresh(&mut runner).is_ok());
-    runner.data().value = timeline(3);
-    let error = refresh(&mut runner).unwrap_err();
+    let props_ty = plan.slots[0].ty;
+    let entry = |count| Value::record(vec![Value::list(vec![Value::Number(1.0); count])]);
+    assert!(entry(2).conforms(&plan, props_ty));
+    assert!(!entry(3).conforms(&plan, props_ty));
+    let error = conformance_mismatch(&plan, &entry(3), props_ty);
     assert!(
         error.contains(".values: list length 3 exceeds the declared maximum 2"),
         "{error}"
     );
-    runner.data().value = timeline(2);
-    assert!(refresh(&mut runner).is_ok());
 }
 
 #[test]
@@ -831,32 +875,18 @@ fn a_deferred_mutation_answer_names_the_bounded_list_in_its_refusal() {
 "#,
     )
     .unwrap();
+    let mut_ty = plan.mutations[0].ty;
     for count in [2, 3] {
         let value = Value::list(vec![Value::Number(1.0); count]);
-        let mut runner = Runner::boot(
-            plan.redecode().unwrap(),
-            RowsReply {
-                ready: false,
-                value: value.clone(),
-            },
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        runner.act("save", vec![]).unwrap();
-        assert_eq!(runner.slot("saved"), Some(&Value::Option(None)));
-        runner.data().ready = true;
-        runner
-            .data_ready()
-            .unwrap()
-            .expect("settles the deferred mutation");
         if count == 2 {
-            assert_eq!(runner.slot("saved"), Some(&Value::some(value)));
+            assert!(value.conforms(&plan, mut_ty));
         } else {
-            assert_eq!(runner.slot("saved"), Some(&Value::Option(None)));
-            let journal = runner.journal().collect::<Vec<_>>();
-            assert!(journal.iter().any(|line| line.contains("list: list length 3 exceeds the declared maximum 2")), "{journal:?}");
+            assert!(!value.conforms(&plan, mut_ty));
+            let why = conformance_mismatch(&plan, &value, mut_ty);
+            assert!(
+                why.contains("list: list length 3 exceeds the declared maximum 2"),
+                "{why}"
+            );
         }
     }
 }

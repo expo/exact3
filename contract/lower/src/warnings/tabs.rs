@@ -68,7 +68,10 @@ pub(super) fn search_tab(tablist: &Node, out: &mut Vec<LowerError>) {
         .iter()
         .enumerate()
         .filter(|(_, (attrs, _))| {
-            literal(attrs, "rel").is_some_and(|rel| exact_kernel::bars::rel_has(rel, "search"))
+            literal(attrs, "rel").is_some_and(|rel| {
+                rel.split(|c: char| c.is_ascii_whitespace())
+                    .any(|t| t.eq_ignore_ascii_case("search"))
+            })
         })
         .map(|(i, _)| i)
         .collect();

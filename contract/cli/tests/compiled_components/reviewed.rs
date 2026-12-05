@@ -325,7 +325,7 @@ mod checks {
         let (compiled, inline) = accepted(program("unreached-declaration-uses"));
         assert!(compiled.component_defs.is_empty());
         assert_eq!(compiled.encode(), inline.encode());
-        assert!(RunnerLinks::required(&compiled).components.is_none());
+        assert!(compiled.component_uses.is_empty());
     }
 
     #[test]
@@ -386,7 +386,7 @@ component Badge
             let mut sum = 0;
             for e in termination_bounds(plan) {
                 if let (Site::RenderNode(n), Bound::AtMost(k)) = (e.site, e.instances) {
-                    if plan.node(n).node_type == exact_kernel::NodeType::Text as u8 {
+                    if plan.node(n).node_type == exact_scene_schema::NodeType::Text as u8 {
                         sum += k;
                     }
                 }
@@ -399,7 +399,7 @@ component Badge
         assert_eq!(total(&compiled), 7, "two uses in three rows, and one");
         let (compiled, _) = accepted(&fixture_source(400));
         assert!(termination_bounds(&compiled).iter().any(|e| {
-            matches!(e.site, Site::RenderNode(n) if compiled.node(n).node_type == exact_kernel::NodeType::Text as u8)
+            matches!(e.site, Site::RenderNode(n) if compiled.node(n).node_type == exact_scene_schema::NodeType::Text as u8)
                 && e.instances == Bound::AtMost(400)
         }));
     }

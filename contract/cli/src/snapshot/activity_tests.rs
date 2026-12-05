@@ -124,28 +124,37 @@ fn one_activity_plan_has_all_placements_and_no_refresh() {
 
 #[test]
 fn a_single_session_relayouts_slots_at_their_own_proposed_width() {
-    use exact_kernel::{Kernel, Offer, PropId};
-    use exact_runner::{Runner, Viewport};
+    use exact_engine_api::host_seams::web_runtime::{WebDom, WebRunner};
+    use exact_engine_api::host_seams::Viewport;
+    use exact_scene_schema::PropId;
     let src = source("text title").replace(
         "text snapshot_viewport.width.toString()",
         "text snapshot_viewport.width.toString() testId=\"region-width\"",
     );
     let plan = compile_activity(&src, &activity()).unwrap();
-    let mut session = Runner::boot(
-        plan,
+    let mut session = WebRunner::boot(
+        plan.clone(),
         (),
-        Kernel::with_monospace(),
+        WebDom::with_monospace(),
         Viewport::sized(338., 200.),
         "/",
     )
     .unwrap();
-    let root = session.roots()[0];
+    let resize = |session: &mut WebRunner<()>, w: f64, h: f64| {
+        let carried = session.carry();
+        *session = WebRunner::boot_carrying(
+            plan.clone(),
+            (),
+            WebDom::with_monospace(),
+            Viewport::sized(w, h),
+            "/",
+            carried,
+        )
+        .unwrap();
+    };
     for width in [22., 109., 165., 338.] {
-        session.set_viewport(width, 200.).unwrap();
-        session
-            .kernel_mut()
-            .compute_layout(root, Offer::definite(width as f32, 200.))
-            .unwrap();
+        resize(&mut session, width, 200.);
+        let root = session.roots()[0];
         let key = session.kernel().find_by_test_id("region-width")[0];
         assert_eq!(
             session
@@ -164,20 +173,24 @@ fn a_single_session_relayouts_slots_at_their_own_proposed_width() {
         // 0`, the others CSS 2.1 §10.3.7's shrink-to-fit width.
         for (i, child) in children.into_iter().enumerate() {
             let fills = i == 0 || i == 7;
-            session.set_viewport(width, 200.).unwrap();
-            session
-                .kernel_mut()
-                .compute_layout(root, Offer::definite(width as f32, 200.))
-                .unwrap();
-            let key = session.kernel().node(child).unwrap().key;
-            let fit = session.kernel_mut().fit_content_height(key).unwrap();
+            resize(&mut session, width, 200.);
+            let root_now = session.roots()[0];
+            let child_now = session.kernel().node(root_now).unwrap().children()[i];
+            let fit = crate::layout::fit_content_height(
+                session.kernel(),
+                root_now,
+                child_now,
+                width as f32,
+            )
+            .unwrap();
             assert!(fit.is_finite() && fit > 0.);
-            session.set_viewport(width, fit as f64).unwrap();
-            session
-                .kernel_mut()
-                .compute_layout(root, Offer::definite(width as f32, fit))
-                .unwrap();
-            let frame = session.kernel().laid_out_frame(key).unwrap().0;
+            resize(&mut session, width, fit as f64);
+            let root_after = session.roots()[0];
+            let child_after = session.kernel().node(root_after).unwrap().children()[i];
+            let frames =
+                crate::layout::compute_layout(session.kernel(), root_after, width as f32, fit)
+                    .unwrap();
+            let frame = frames[&child_after];
             assert_eq!((frame.x, frame.y), (0., 0.), "at the region's top left");
             if fills {
                 assert_eq!(frame.width, width as f32);

@@ -262,7 +262,8 @@ pub(crate) fn check(file: &File, root: &Path, strings: Option<&Strings>) -> Vec<
         let last = grants.last().cloned().unwrap_or_default();
         // A device line names its purpose key; any other its target (`auth.passkey <rp id>`).
         let named = |d: &str| {
-            (exact_runner::device::DEVICES.iter()).any(|row| row.name == d && row.purpose)
+            (exact_engine_api::host_seams::device::DEVICES.iter())
+                .any(|row| row.name == d && row.purpose)
         };
         let add = match last.strip_prefix("device.") {
             Some(device) if !named(device) => format!("`{last}` to the app's grants"),

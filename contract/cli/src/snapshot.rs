@@ -37,7 +37,8 @@ pub use entry::{
 use crate::CompileError;
 use contract_lower::tags::{attr_valued, AttrTarget};
 use contract_syntax::{Attr, Expr, File, Node, Span, TemplatePart};
-use exact_kernel::{PropId, StyleId};
+use exact_scene_schema::PropId;
+use exact_style_api::StyleId;
 use std::{collections::HashSet, sync::OnceLock};
 
 fn column(table: &str, name: &str) -> HashSet<String> {
@@ -134,7 +135,7 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
         for r in &c.resources {
             // The family's size is the one fact a render reads (LLP 1126 D3):
             // the entry's wrapper declares it and the component injects it.
-            if r.source == exact_runner::viewport::SOURCE {
+            if r.source == exact_engine_api::host_seams::viewport::SOURCE {
                 errors.push(refusal("snapshot-request", format!("`{}`: a snapshot declares no resource; write `inject` with `{}: <shape>` and read the family's width and height from it", r.name, VIEWPORT_SLOT), r.span));
                 continue;
             }

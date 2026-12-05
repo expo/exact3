@@ -3,9 +3,10 @@
 
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
-use exact_kernel::{
-    BoxSizing as Sizing, Dimension, Display, NodeType, Overflow, RowValue, StyleId, StyleMask,
-    StyleProps, StyleValue,
+use exact_scene_schema::NodeType;
+use exact_style_api::css::{
+    BoxSizing as Sizing, Dimension, Display, Overflow, RowValue, StyleId, StyleMask, StyleProps,
+    StyleValue,
 };
 use std::collections::BTreeSet;
 
@@ -260,7 +261,7 @@ impl StaticStyle {
         let value = match expr {
             Expr::Str(s, _)
                 if s.trim().eq_ignore_ascii_case("auto")
-                    && id.codec() != exact_kernel::StyleCodec::Enum =>
+                    && id.codec() != exact_style_api::StyleCodec::Enum =>
             {
                 Some(StyleValue::Auto)
             }
@@ -270,8 +271,8 @@ impl StaticStyle {
         };
         self.unknown.set(id);
         if let Some(value) = value {
-            if matches!(&value, StyleValue::Text(s) if exact_kernel::style::theme::names(s.trim()))
-                || exact_kernel::style::metrics::of(id, &value).is_some()
+            if matches!(&value, StyleValue::Text(s) if exact_style_api::css::theme::names(s.trim()))
+                || exact_style_api::css::metrics::of(id, &value).is_some()
             {
                 return;
             }

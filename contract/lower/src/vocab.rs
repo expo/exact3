@@ -10,7 +10,8 @@
 
 use crate::tags::{self, AttrTarget, Tag};
 use contract_syntax::{Attr, Expr, Span};
-use exact_kernel::{PropId, StyleCodec, StyleId};
+use exact_scene_schema::PropId;
+use exact_style_api::{StyleCodec, StyleId};
 
 /// A prop's literal value grammar, shared by its refusal and `contract vocab`.
 pub fn accepts(prop: PropId) -> Option<&'static str> {
@@ -413,9 +414,9 @@ pub fn takes_roles(row: StyleId) -> bool {
 /// system colours (by their names). `contract vocab background-color` lists them (LLP 1116.009 D6: tip-splitter guessed one).
 pub fn color_roles() -> (Vec<&'static str>, Vec<&'static str>) {
     let names = |css: bool| {
-        exact_kernel::generated::COLOR_ROLES
+        exact_style_api::COLOR_ROLES
             .iter()
-            .filter(|r| exact_kernel::style::roles::is_css_system(r) == css)
+            .filter(|r| exact_style_api::css::roles::is_css_system(r) == css)
             .map(|r| r.name)
             .collect()
     };

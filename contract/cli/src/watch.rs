@@ -6,8 +6,9 @@
 use crate::CompileError;
 use contract_lower::tags::{attr_valued, AttrTarget};
 use contract_syntax::{Attr, Expr, File, Node, Span, TemplatePart};
-use exact_kernel::{PropId, StyleId};
 use exact_plan::Plan;
+use exact_scene_schema::PropId;
+use exact_style_api::StyleId;
 use std::{collections::HashSet, path::Path, sync::OnceLock};
 
 /// The elements the driver draws: the snapshot driver's, and what a live

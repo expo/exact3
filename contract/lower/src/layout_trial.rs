@@ -1,11 +1,57 @@
 //! Explicit, build-only default rows. LLP 1177.020 §3.1.
-use exact_kernel::{
-    Display, Kernel, NodeType, Op, PropId, PropValue, StyleId, StyleProps, StyleValue,
-};
 use exact_plan::{
     builder::PlanBuilder, BindingKind, BindingsRange, BindingsRow, Code, NodesId, Opcode, Plan,
     Value,
 };
+use exact_scene_schema::{
+    controls::ControlKind,
+    dom::{PropList, PropValue},
+    NodeType, PropId,
+};
+use exact_style_api::css::{Display, PositionType, StyleId, StyleMask, StyleProps, StyleValue};
+
+struct ResetNode {
+    node_type: NodeType,
+    parent: Option<usize>,
+    style: StyleProps,
+    props: PropList,
+}
+
+fn layout_trial_platform_rows(nodes: &[ResetNode], slot: usize) -> StyleMask {
+    let mut rows = StyleMask::EMPTY;
+    let node = &nodes[slot];
+    let role = node.props.str(PropId::AccessibilityRole);
+    let kind = node.node_type;
+    let parent = node.parent.map(|p| &nodes[p]);
+    if node.props.str(PropId::SemanticTag) == Some("header")
+        && parent.is_some_and(|p| p.props.get(PropId::NavigationKey).is_some())
+    {
+        for row in [StyleId::BoxSizing, StyleId::MinHeight] {
+            rows.set(row);
+        }
+    }
+    if role == Some("alertdialog") {
+        rows.set(StyleId::BoxSizing);
+    }
+    if node.props.str(PropId::AlertPart) == Some("message") {
+        rows.set(StyleId::MinHeight);
+    }
+    if parent.is_some_and(|p| p.props.get(PropId::ListRows) == Some(&PropValue::Bool(true))) {
+        rows.set(StyleId::BoxSizing);
+    }
+    if ControlKind::of(kind, &node.props).is_some()
+        || matches!(kind, NodeType::TextInput | NodeType::NativeView)
+        || matches!(role, Some("tablist" | "radiogroup"))
+    {
+        for row in [StyleId::MinWidth, StyleId::MinHeight, StyleId::BoxSizing] {
+            rows.set(row);
+        }
+    }
+    if node.props.str(PropId::SemanticTag) == Some("table") {
+        rows.set(StyleId::BoxSizing);
+    }
+    rows
+}
 
 /// The two published default sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,19 +106,14 @@ pub fn apply(plan: Plan, arm: Arm) -> Result<Plan, String> {
     if arm == Arm::C {
         return Ok(plan);
     }
-    let mut kernel = Kernel::with_monospace();
-    let mut ops = Vec::new();
+    let mut nodes = Vec::with_capacity(plan.nodes.len());
     let mut uncertain = vec![false; plan.nodes.len()];
     let mut dynamic_display = vec![None; plan.nodes.len()];
     let mut dynamic_position = vec![None; plan.nodes.len()];
     for (i, node) in plan.nodes.iter().enumerate() {
-        let id = i as u32 + 1;
         let kind = NodeType::from_wire(node.node_type).ok_or("unknown node kind")?;
-        ops.push(Op::CreateView {
-            id,
-            node_type: kind,
-        });
         let mut style = StyleProps::default();
+        let mut props = PropList::new();
         for row in node
             .bindings
             .iter()
@@ -141,54 +182,41 @@ pub fn apply(plan: Plan, arm: Arm) -> Result<Plan, String> {
                             None => continue,
                         },
                     };
-                    ops.push(Op::SetProp { id, prop, value });
+                    props.set(prop, value);
                 }
             }
         }
-        ops.push(Op::SetStyle {
-            id,
-            patch: Box::new(style),
+        nodes.push(ResetNode {
+            node_type: kind,
+            parent: parent(&plan, i).map(|p| p.0 as usize),
+            style,
+            props,
         });
     }
-    for i in 0..plan.nodes.len() {
-        let children = (0..plan.nodes.len())
-            .filter(|&c| parent(&plan, c) == Some(NodesId(i as u32)))
-            .map(|c| c as u32 + 1)
-            .collect();
-        ops.push(Op::SetChildren {
-            id: i as u32 + 1,
-            children,
-        });
-    }
-    kernel
-        .apply(0, 0, &ops)
-        .map_err(|e| format!("reset context: {e:?}"))?;
-    let arena = kernel.arena();
     let mut additions = Vec::new();
     for (i, node) in plan.nodes.iter().enumerate() {
-        let slot = arena.slot_of(i as u32 + 1).ok_or("missing reset context")?;
-        let kind = arena.node_type(slot);
+        let kind = nodes[i].node_type;
         if kind.is_svg_element() && kind != NodeType::Svg {
             continue;
         }
-        let mut protected = arena.layout_trial_platform_rows(slot);
+        let mut protected = layout_trial_platform_rows(&nodes, i);
         // Any context that could be a platform start keeps its rows unsaid.
-        let mut at = Some(slot);
+        let mut at = Some(i);
         while let Some(s) = at {
-            if uncertain[arena.local_id(s) as usize - 1] {
+            if uncertain[s] {
                 for row in [StyleId::BoxSizing, StyleId::MinWidth, StyleId::MinHeight] {
                     protected.set(row);
                 }
             }
-            at = arena.parent(s);
+            at = nodes[s].parent;
         }
-        let item = arena
-            .parent(slot)
-            .is_some_and(|p| matches!(arena.style(p).display, Display::Flex | Display::Grid));
+        let item = nodes[i]
+            .parent
+            .is_some_and(|p| matches!(nodes[p].style.display, Display::Flex | Display::Grid));
         let mut rows = vec![(StyleId::BoxSizing, Value::str("border-box"))];
         let dynamic_parent = parent(&plan, i).and_then(|p| dynamic_display[p.0 as usize]);
-        let in_flow = arena.style(slot).position_type != exact_kernel::PositionType::Absolute
-            && arena.style(slot).display != Display::None;
+        let in_flow = nodes[i].style.position_type != PositionType::Absolute
+            && nodes[i].style.display != Display::None;
         if (item || dynamic_parent.is_some())
             && in_flow
             && !kind.is_text_leaf()

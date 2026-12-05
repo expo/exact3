@@ -357,7 +357,7 @@ impl Lowerer<'_> {
     pub(crate) fn declare_keyframes(&mut self, file: &File) -> Vec<LowerError> {
         let mut errors = Vec::new();
         // A keyframe takes any colour a row does (`values.rs` links them for rows).
-        exact_kernel::style::link_wide_colors();
+        exact_style_api::css::link_wide_colors();
         for decl in &file.keyframes {
             if self.keyframes.contains_key(&decl.name) {
                 errors.push(LowerError {
@@ -1171,10 +1171,10 @@ fn check_length_choices(
 }
 
 fn check_length_text(name: &str, text: &str, span: Span) -> Result<(), LowerError> {
-    use exact_kernel::svg::Length;
+    use exact_style_api::css::svg::Length;
 
-    let keywords = exact_kernel::PropId::from_name(name)
-        .and_then(exact_kernel::svg::length::AttributeLength::of)
+    let keywords = exact_scene_schema::PropId::from_name(name)
+        .and_then(exact_style_api::css::svg::length::AttributeLength::of)
         .map_or(&[][..], |grammar| grammar.keywords);
     if keywords.contains(&text.trim_matches(|c: char| c == '\0' || c.is_whitespace())) {
         return Ok(());
@@ -1381,9 +1381,12 @@ fn default_part(a: &Animation, index: usize) -> String {
 }
 
 /// The motion grammar's own sentence for a literal `animation` it refuses.
-pub(crate) fn animation_reason(e: &exact_kernel::StyleValueError, value: &Expr) -> Option<String> {
+pub(crate) fn animation_reason(
+    e: &exact_style_api::css::StyleValueError,
+    value: &Expr,
+) -> Option<String> {
     match (e, value) {
-        (exact_kernel::StyleValueError::BadAnimation { .. }, Expr::Str(t, _)) => {
+        (exact_style_api::css::StyleValueError::BadAnimation { .. }, Expr::Str(t, _)) => {
             Animations::parse(t).err().map(|e| e.to_string())
         }
         _ => None,

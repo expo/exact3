@@ -7,7 +7,7 @@
 
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
-use exact_kernel::StyleId;
+use exact_style_api::StyleId;
 
 /// LLP 1021 §5.3 and LLP 1133.025 D4, D5: a button's place in the Mac's
 /// menu bar, as one menu id; `dock` beside it or alone files it in the Dock
@@ -400,7 +400,11 @@ fn alert_shaped(rows: &[Row]) -> bool {
     let actions = of(&|r| r.tag == "button" && has(&r.attrs, "press"));
     let cancels = of(&|r| r.tag == "button" && !has(&r.attrs, "press"));
     !actions.iter().chain(&cancels).any(|r| r.repeats)
-        && exact_kernel::confirmation::is_alert(texts.len(), most(&actions, 0), most(&cancels, 0))
+        && exact_style_api::confirmation::is_alert(
+            texts.len(),
+            most(&actions, 0),
+            most(&cancels, 0),
+        )
 }
 
 /// HTML's one-line text fields, what a prompt asks with
