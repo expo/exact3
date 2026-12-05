@@ -76,7 +76,7 @@ interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
   [122, "Add opt-in Apple Swift IbexCarrierHost and Links.swift hooks per LLP 1208 S1."],
-  [441, "Enable core-admitted Apple apps and no_std core Hello runtime (LLP 1190 C8)."],
+  [449, "Enable core-admitted Apple apps and no_std core Hello runtime (LLP 1190 C8)."],
 ]
 
 [[piece]]
