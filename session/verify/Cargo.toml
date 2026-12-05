@@ -19,18 +19,17 @@ exact-module-door = { path = "../../modules/door" }
 exact-module-doubles = { path = "../../modules/doubles" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-static-web = { path = "../../web" }
-exact-style-api = { path = "../../engine/style/api" }
+exact-style-api = { path = "../../engine/style/api", features = ["css"] }
 exact-diag = { path = "../../diag" }
+exact-core-engine = { path = "../../engine/core-engine" }
 exact-engine-api = { path = "../../engine/api", features = ["host-seams"] }
 exact-engine-calls = { path = "../../engine/calls" }
 exact-engine-carrier = { path = "../../engine/carrier" }
-exact-engine-interim = { path = "../../engine/interim" }
 exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
-exact-runner = { path = "../../runner", features = ["observe"] }
 exact-scene = { path = "../../scene" }
 exact-scene-images = { path = "../../scene/images" }
-exact-scene-schema = { path = "../../scene/schema" }
+exact-scene-schema = { path = "../../scene/schema", features = ["dom"] }
 exact-session = { path = ".." }
 exact-session-host = { path = "../host" }
 exact-session-verify-api = { path = "api" }

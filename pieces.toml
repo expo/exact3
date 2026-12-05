@@ -95,7 +95,10 @@ seeded = "cargo test -p exact-session seeded_ -- --include-ignored"
 interface = "session/api/src/lib.rs"
 interim = "session/host/interim"
 ceiling = 31500
-grow = [[600, "Add concrete engine/core-backed CoreHost in session/host replacing session/host/interim (LLP 1210.000 D1, D5)."]]
+grow = [
+  [600, "Add concrete engine/core-backed CoreHost in session/host replacing session/host/interim (LLP 1210.000 D1, D5)."],
+  [350, "Add CoreEngine Compiled adapter and bounded observed-state decoder in session during final cutover off legacy runtime crates (LLP 1210.000 D1)."],
+]
 
 [[piece]]
 path = "engine"
@@ -117,6 +120,7 @@ grow = [
   [100, "Resolve mounted arm context for screen-owned timers and commit-time remount numbering in engine/core-plan and engine/core-engine (LLP 1210.000 D2, 1210.002)."],
   [600, "Add SceneDom implementation, deterministic layout, and timed/held-input runner methods to exact-engine-api host-seams to decouple scene, focus, painted, and difftest off exact-kernel and exact-runner (LLP 1210.000 D1)."],
   [1550, "Account for formatted web_runtime/scene_dom.rs and web_runtime/timed.rs tracked in engine/api/src/host_seams (LLP 1210.000 D1)."],
+  [950, "Move ImageScene into engine/images and add std-gated host/development hooks to engine/core-engine for final cutover off exact-engine-interim (LLP 1210.000 D1, D4)."],
 ]
 
 [[piece]]
@@ -446,6 +450,7 @@ check = "cargo test -p exact-explore-engine"
 seeded = "cargo test -p exact-explore-engine --lib rejects_reply_without_issued_capability"
 interface = "engine/api"
 ceiling = 1100
+grow = [[300, "Add Prepared replay and differential schedule helpers over CoreEngine after dropping exact-explore-runner (LLP 1210.000 D1)."]]
 
 [[piece]]
 path = "store/collection"

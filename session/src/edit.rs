@@ -169,8 +169,12 @@ impl<'a> From<&'a str> for StyleTarget<'a> {
     }
 }
 
-fn literal(property: &str, rows: &[exact_kernel::StyleId], value: &str) -> Result<String, Refusal> {
-    use exact_kernel::StyleCodec::*;
+fn literal(
+    property: &str,
+    rows: &[exact_style_api::StyleId],
+    value: &str,
+) -> Result<String, Refusal> {
+    use exact_style_api::StyleCodec::*;
     if value.trim().eq_ignore_ascii_case("unset") {
         return Err(Refusal::Type(format!(
             "Use --remove to delete the authored `{property}` attribute."
@@ -183,7 +187,7 @@ fn literal(property: &str, rows: &[exact_kernel::StyleId], value: &str) -> Resul
         matches!(
             row.codec(),
             Dimension | F32 | ColorValue | KeywordColor | Paint | BoxShadow | TextShadow
-        ) && exact_kernel::style::takes_text(*row)
+        ) && exact_style_api::css::takes_text(*row)
     });
     if numeric {
         if let Ok(n) = value.parse::<f64>() {
@@ -234,8 +238,11 @@ pub(crate) fn valid_offer(property: &str, value: &StyleChange) -> bool {
     }
 }
 
-fn style_text(text: &str, rows: &[exact_kernel::StyleId]) -> bool {
-    use exact_kernel::{style::roles, StyleCodec, StyleProps, StyleValue};
+fn style_text(text: &str, rows: &[exact_style_api::StyleId]) -> bool {
+    use exact_style_api::{
+        css::{roles, sides, StyleProps, StyleValue},
+        StyleCodec,
+    };
     if rows.iter().any(|row| {
         matches!(
             row.codec(),
@@ -259,11 +266,7 @@ fn style_text(text: &str, rows: &[exact_kernel::StyleId]) -> bool {
             .all(|&row| value.unsets(row) || style.set_dynamic(row, &value).is_ok())
     };
     let mut check = check;
-    check(text)
-        || (rows.len() > 1
-            && exact_kernel::style::sides::values(text)
-                .into_iter()
-                .all(check))
+    check(text) || (rows.len() > 1 && sides::values(text).into_iter().all(check))
 }
 
 /// Replay an already admitted edit against its recorded preimage.
@@ -405,7 +408,7 @@ impl Compiled<'_> {
                     .map(|row| self.plan.binding(row))
                     .any(|row| {
                         row.kind == BindingKind::Prop
-                            && row.id == exact_kernel::PropId::TestId as u16
+                            && row.id == exact_scene_schema::PropId::TestId as u16
                             && self.id_excludes(row.expr, id, slots)
                     })
             })
@@ -414,12 +417,19 @@ impl Compiled<'_> {
     fn instructions(
         &self,
         expr: exact_plan::Code,
-    ) -> impl Iterator<Item = Result<exact_runner::vm::Instruction, exact_runner::vm::Trap>> + '_
-    {
-        exact_runner::vm::instructions(self.plan.read_code(self.plan.code(expr)).0)
+    ) -> impl Iterator<
+        Item = Result<
+            exact_engine_api::host_seams::vm::Instruction,
+            exact_engine_api::host_seams::vm::Trap,
+        >,
+    > + '_ {
+        exact_engine_api::host_seams::vm::instructions(self.plan.read_code(self.plan.code(expr)).0)
     }
 
-    fn value_instruction(&self, expr: exact_plan::Code) -> Option<exact_runner::vm::Instruction> {
+    fn value_instruction(
+        &self,
+        expr: exact_plan::Code,
+    ) -> Option<exact_engine_api::host_seams::vm::Instruction> {
         let mut ops = self.instructions(expr);
         match (ops.next(), ops.next(), ops.next()) {
             (Some(Ok(value)), Some(Ok(end)), None) if end.op == exact_plan::Opcode::Return => {
@@ -446,8 +456,8 @@ impl Compiled<'_> {
     }
 
     fn constant_id(&self, expr: exact_plan::Code) -> Option<exact_plan::Value> {
+        use exact_engine_api::host_seams::vm::{self, Env};
         use exact_plan::Opcode;
-        use exact_runner::vm::{self, Env};
         if !self.instructions(expr).all(|result| {
             result.is_ok_and(|op| matches!(op.op, Opcode::Str | Opcode::Concat | Opcode::Return))
         }) {
@@ -458,7 +468,6 @@ impl Compiled<'_> {
             plan: self.plan,
             strings: &vm::intern(self.plan),
             router: None,
-            lists: None,
             format: None,
             geometry: None,
             slots: &[],
@@ -486,7 +495,7 @@ impl Compiled<'_> {
         path: &Path,
         head: Span,
         attr: &Attr,
-        rows: &[exact_kernel::StyleId],
+        rows: &[exact_style_api::StyleId],
     ) -> bool {
         use exact_plan::{BindingKind, Opcode, StrId};
         let Ok(origins) =
@@ -501,7 +510,7 @@ impl Compiled<'_> {
                 if binding.kind != BindingKind::Style || !binding.written {
                     continue;
                 }
-                let Some(row) = exact_kernel::StyleId::from_bit(binding.id.into()) else {
+                let Some(row) = exact_style_api::StyleId::from_bit(binding.id.into()) else {
                     continue;
                 };
                 if !rows.contains(&row) {
@@ -544,8 +553,8 @@ impl Compiled<'_> {
         found && matches!(attr.value, Expr::Str(..) | Expr::Number(..))
     }
 
-    fn reads_style_name(&self, text: &str, row: exact_kernel::StyleId) -> bool {
-        use exact_kernel::style::{roles, scale, theme};
+    fn reads_style_name(&self, text: &str, row: exact_style_api::StyleId) -> bool {
+        use exact_style_api::css::{roles, scale, theme};
         let colors = theme::admits(theme::Kind::Color, row);
         let mentions = |name: &str| contract::forma_uses::names(text, name);
         self.plan.theme.iter().any(|token| {
@@ -555,7 +564,7 @@ impl Compiled<'_> {
         }) || ((theme::admits(theme::Kind::Length, row)
             || matches!(
                 row.codec(),
-                exact_kernel::StyleCodec::BoxShadow | exact_kernel::StyleCodec::TextShadow
+                exact_style_api::StyleCodec::BoxShadow | exact_style_api::StyleCodec::TextShadow
             ))
             && !scale::named_in(text).is_empty())
             || (colors

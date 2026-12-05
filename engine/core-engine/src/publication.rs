@@ -909,6 +909,10 @@ where
         } else if self.scene.acknowledge(&shown).is_err() {
             return Verdict::OutOfOrder;
         }
+        #[cfg(feature = "std")]
+        if let Some(ex) = self.host_extras.as_deref_mut() {
+            ex.revision_in_flight = false;
+        }
         // The revision builder retires the revision in flight.
         #[cfg(not(exact_native))]
         if let Some(session) = &self.session {

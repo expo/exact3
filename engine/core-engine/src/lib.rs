@@ -22,13 +22,17 @@ mod covered;
 mod data;
 pub use data::{Capability, DataPath};
 #[cfg(feature = "std")]
+pub mod host_dev;
+#[cfg(feature = "std")]
 pub mod host_hooks;
+#[cfg(feature = "std")]
+pub use host_dev::{CanonicalInterim, CanonicalInterimOptions, Declaration, Detail, Exclusion};
 #[cfg(all(feature = "std", exact_native))]
 pub use host_hooks::KeyBound;
 #[cfg(feature = "std")]
 pub use host_hooks::{
-    monospace_host, plain_host, DevState, MonospacePlatform, PlainPlatform, StyleNodeInfo,
-    TurnDetail, DEFAULT_VIEWPORT,
+    monospace_host, plain_host, DevState, MonospacePlatform, PlainPlatform, SceneFacts,
+    StyleNodeInfo, TurnDetail, DEFAULT_VIEWPORT,
 };
 mod input;
 mod journal;
@@ -765,6 +769,10 @@ where
             // to, and acknowledging stays constant work.
             if EDITS && revision.is_some() {
                 session.release_records();
+            }
+            #[cfg(feature = "std")]
+            if revision.is_some() {
+                self.extras_mut().revision_in_flight = true;
             }
             Ok(next)
         }

@@ -9,10 +9,11 @@ use crate::scene_checks::{check_pointer_reachability, OccludedControl};
 use crate::symmetry::{canonicalize_orbit, OrbitState, OrbitValue, SymmetryReport};
 use crate::world::{CallReleases, Released, World};
 use crate::{requests, results, urls, Options};
-use exact_engine_api::{Deadline, Deadlines, Engine, Event, ScrollMotion, Verdict};
-use exact_engine_interim::{
-    Answering, Calling, CanonicalInterim, CanonicalInterimOptions, Interim,
+use exact_core_engine::{
+    CanonicalInterim, CanonicalInterimOptions, CoreEngine as Interim, DEFAULT_VIEWPORT,
 };
+use exact_engine_api::{Deadline, Deadlines, Engine, Event, ScrollMotion, Verdict};
+use exact_engine_calls::Calling;
 use exact_session::{Carries, Provenance, Resolved};
 use exact_session_verify_api::{Merge, Walked};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -55,9 +56,9 @@ impl Inspect for Interim {
     }
 }
 
-impl<S: Answering> Inspect for Calling<S> {
+impl<S: exact_engine_calls::CallTracker> Inspect for Calling<S> {
     fn scrollable(&self) -> Vec<u32> {
-        Calling::scrollable(self)
+        Interim::scrollable(self)
     }
     fn deadline(&self) -> Option<Deadline> {
         Deadlines::deadline(self)
@@ -593,7 +594,7 @@ where
         Ok(done) => done,
         Err(why) => return Ok(Err(why)),
     };
-    let _ = engine.resize(exact_engine_interim::DEFAULT_VIEWPORT);
+    let _ = engine.resize(DEFAULT_VIEWPORT);
     let (observed, writes, action, occluded) =
         observe_full(&mut engine, released.key(), world.state_key().as_deref(), ctx)?;
     Ok(Ok(Fork { observed, writes, action, occluded, engine, released, declined_last }))

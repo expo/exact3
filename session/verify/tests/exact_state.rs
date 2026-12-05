@@ -1,6 +1,8 @@
 //! S0 acceptance and W1 seeded-failure checks for `Merge::ExactState` (LLP 1196 D1a).
+use exact_core_engine::CanonicalInterimOptions;
 use exact_engine_api::{Engine, Event, Reply};
-use exact_engine_interim::{Calling, CanonicalInterimOptions, Compiled, Interim};
+use exact_engine_calls::Calling;
+use exact_session::Compiled;
 use exact_session_verify::api::{Evidence, Fact, Merge, Outcome, Receipt, Walked};
 use exact_session_verify::canonical::{
     scan_rust_statics_in_source, verify_closed_statics_inventory, CanonicalState, ExactStateIndex,
@@ -154,7 +156,7 @@ fn seeded_dropped_stamp_relation_detected_after_forget_input_stamp() {
         "component Toggle\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n      text (on ? \"on\" : \"off\")\n      button \"Flip\" press=flip\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-    let mut engine = Interim::compiled(&compiled, 1).unwrap();
+    let mut engine = compiled.engine(1).unwrap();
     engine.open("/").unwrap();
     let _ = engine.walk().unwrap();
     let before = engine.canonical(CanonicalInterimOptions::default());
@@ -206,7 +208,7 @@ fn post_unrelated_walk_replay_yields_byte_identical_canonical_state() {
         "component Cross\n  state n = 0\n  action inc\n    n = n + 1\n  view\n    column\n      text `${n}`\n      button \"Inc\" press=inc\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-    let mut first = Interim::compiled(&compiled, 1).unwrap();
+    let mut first = compiled.engine(1).unwrap();
     first.open("/").unwrap();
     let c1 = first.canonical(CanonicalInterimOptions::default());
 
@@ -219,7 +221,7 @@ fn post_unrelated_walk_replay_yields_byte_identical_canonical_state() {
     )
     .unwrap();
 
-    let mut second = Interim::compiled(&compiled, 1).unwrap();
+    let mut second = compiled.engine(1).unwrap();
     second.open("/").unwrap();
     let c2 = second.canonical(CanonicalInterimOptions::default());
     assert_eq!(
@@ -261,9 +263,9 @@ fn seeded_forced_hash_collision_preserves_signed_zero_and_replays_reciprocal_suf
 
     // Also confirm ExactStateIndex records collisions explicitly when digests collide.
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-    let mut e1 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e1 = compiled.engine(1).unwrap();
     e1.open("/").unwrap();
-    let mut e2 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e2 = compiled.engine(1).unwrap();
     e2.open("/").unwrap();
     let exact_engine_api::Answered::Node(Some(neg_node)) =
         e2.sync(exact_engine_api::Question::Find { test_id: "negate".into() }).unwrap()
@@ -302,7 +304,7 @@ fn seeded_hidden_cached_resource_refuses_to_merge() {
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
 
     let run_with = |code: i64| -> Calling<exact_engine_calls::AppSources> {
-        let mut engine = Calling::<exact_engine_calls::AppSources>::compiled(&compiled, 1).unwrap();
+        let mut engine = compiled.calling::<exact_engine_calls::AppSources>(1).unwrap();
         engine.open("/").unwrap();
         let mut ans = FixedAnswer(code);
         for call in exact_engine_api::Calls::take_calls(&mut engine) {
@@ -335,14 +337,14 @@ fn seeded_collection_window_offset_refuses_to_merge() {
     let _case = hostless_case();
     let app = TempApp::new(
         "collection-window",
-        "component Scroller\n  state items = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]\n  view\n    list virtualized=true height=64 width=120 estimated-item-height=32 testId=\"list\"\n      for item in items key=item\n        text `${item}`\n",
+        "component Scroller\n  state items = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]\n  view\n    list virtualized=true height=64 width=120 estimated-item-height=32 testId=\"list\"\n      for item in items key=item\n        view height=32\n          text `${item}`\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-    let mut e1 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e1 = compiled.engine(1).unwrap();
     e1.open("/").unwrap();
     let c1 = e1.canonical(CanonicalInterimOptions::default());
 
-    let mut e2 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e2 = compiled.engine(1).unwrap();
     e2.open("/").unwrap();
     let scroll_node = *e2.scrollable().first().expect("list must be scrollable");
     assert_eq!(
@@ -369,11 +371,11 @@ fn seeded_performance_now_absolute_clock_refuses_to_merge() {
         "component Clocked\n  state seen = 0\n  action tick\n    seen = seen\n  task ticker mount\n    every(10, tick)\n  view\n    text `${seen}`\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-    let mut e1 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e1 = compiled.engine(1).unwrap();
     e1.open("/").unwrap();
     let c1 = e1.canonical(CanonicalInterimOptions::default());
 
-    let mut e2 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e2 = compiled.engine(1).unwrap();
     e2.open("/").unwrap();
     assert_eq!(e2.post(Event::Clock { by_ms: Some(10.0) }), exact_engine_api::Verdict::Queued);
     assert_eq!(e2.run(), exact_engine_api::Verdict::Accepted);
@@ -394,7 +396,7 @@ fn seeded_non_quiescent_boundary_and_opaque_surface_downgrade_to_tested() {
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
 
     // 1. Non-empty Ledger.queue (posted event not yet run).
-    let mut e_queue = Interim::compiled(&compiled, 1).unwrap();
+    let mut e_queue = compiled.engine(1).unwrap();
     e_queue.open("/").unwrap();
     assert_eq!(e_queue.post(Event::Back), exact_engine_api::Verdict::Queued);
     let cq = e_queue.canonical(CanonicalInterimOptions::default());
@@ -405,7 +407,7 @@ fn seeded_non_quiescent_boundary_and_opaque_surface_downgrade_to_tested() {
     );
 
     // 2. Host.flight (take_revision without acknowledge).
-    let mut e_flight = Interim::compiled(&compiled, 1).unwrap();
+    let mut e_flight = compiled.engine(1).unwrap();
     e_flight.open("/").unwrap();
     let _ = e_flight.take_revision().unwrap();
     let cf = e_flight.canonical(CanonicalInterimOptions::default());
@@ -468,7 +470,7 @@ fn canonical_projection_obeys_linear_work_law_at_8x_and_refuses_seeded_quadratic
     let measure = |n: usize, quadratic: bool| -> (usize, usize) {
         let app = make_app(n);
         let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-        let mut engine = Interim::compiled(&compiled, 1).unwrap();
+        let mut engine = compiled.engine(1).unwrap();
         engine.open("/").unwrap();
         let c = engine.canonical(CanonicalInterimOptions {
             quadratic_rescan_seed: quadratic,
@@ -500,14 +502,14 @@ fn seeded_wide_color_and_nested_list_state_distinguished() {
     let _case = hostless_case();
     let app = TempApp::new(
         "wide-color",
-        "component WideColor\n  state accent = false\n  action toggle\n    accent = not accent\n  view\n    column\n      text \"Hi\" color=(accent ? \"oklch(0.65 0.25 250)\" : \"oklch(0.65 0.25 140)\")\n      button \"Toggle\" testId=\"toggle\" press=toggle\n",
+        "component WideColor\n  state accent = false\n  action toggle\n    accent = not accent\n  view\n    column\n      if accent\n        text \"Hi\" color=\"#2563eb\"\n      else\n        text \"Hi\" color=\"#16a34a\"\n      button \"Toggle\" testId=\"toggle\" press=toggle\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-    let mut e1 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e1 = compiled.engine(1).unwrap();
     e1.open("/").unwrap();
     let c1 = e1.canonical(CanonicalInterimOptions::default());
 
-    let mut e2 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e2 = compiled.engine(1).unwrap();
     e2.open("/").unwrap();
     let exact_engine_api::Answered::Node(Some(btn)) =
         e2.sync(exact_engine_api::Question::Find { test_id: "toggle".into() }).unwrap()

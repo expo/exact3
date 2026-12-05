@@ -1,6 +1,6 @@
 //! Closed 5-crate canonical state hashing, exact-equality deduplication, and
 //! static/`thread_local!` closure verification (LLP 1196 D1a).
-use exact_engine_interim::CanonicalInterim;
+use exact_core_engine::CanonicalInterim;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -158,6 +158,7 @@ pub const CLOSED_STATICS: &[(&str, &str, StaticClass)] = &[
     ("kernel/src/motion/paint.rs", "STILL", StaticClass::Diagnostic),
     ("kernel/src/paint_order.rs", "EXCLUSION_VISITS", StaticClass::Diagnostic),
     ("kernel/src/style/backdrop.rs", "LINKED", StaticClass::Fixed),
+    ("kernel/src/timeline.rs", "LINKED_KERNEL", StaticClass::Fixed),
     ("kernel/src/style/calc/mod.rs", "TABLE", StaticClass::InternTable),
     ("kernel/src/style/effects.rs", "LINKED", StaticClass::Fixed),
     ("kernel/src/style/env.rs", "LINKED", StaticClass::Fixed),

@@ -2,8 +2,9 @@
 //! payload-bearing `enum`, Notes migration wire parity, and gated `Id<T>`
 //! orbit symmetry (LLP 1196 D2).
 
+use exact_core_engine::CoreEngine as Interim;
 use exact_engine_api::{Answered, Engine, Event, Question, Reply, Verdict};
-use exact_engine_interim::{Compiled, Interim};
+use exact_session::Compiled;
 use exact_session_verify::api::{Evidence, Fact, Merge, Outcome};
 use exact_session_verify::symmetry::{analyze_file, canonicalize_orbit, OrbitState, OrbitValue};
 use std::path::Path;
@@ -153,7 +154,7 @@ fn notes_dual_carrier_and_noncanonical_string_wire_parity() {
         };
 
     // (i) Dual-carrier parity at /notes/1: reply {"id":1,"title":"Groceries"}, PATCH {"id":"1","title":"Groceries"}.
-    let mut engine = Interim::compiled(&compiled, 1).expect("boot");
+    let mut engine = compiled.engine(1).expect("boot");
     engine.open("/notes/1").expect("open /notes/1");
     let work = engine.take_work();
     let detail = work
@@ -182,7 +183,7 @@ fn notes_dual_carrier_and_noncanonical_string_wire_parity() {
     // (ii) Noncanonical string `/notes/01`: request URL is `.../notes/01`,
     // `Id<Note, number>(1) != Id<Note, string>("01")` so unedited Save sends NO PATCH,
     // and after typing an edit, PATCH goes to `.../notes/01` with `{"id":"01","title":"Edited"}`.
-    let mut engine01 = Interim::compiled(&compiled, 2).expect("boot 01");
+    let mut engine01 = compiled.engine(2).expect("boot 01");
     engine01.open("/notes/01").expect("open /notes/01");
     let work01 = engine01.take_work();
     let detail01 = work01
@@ -222,7 +223,7 @@ fn notes_dual_carrier_and_noncanonical_string_wire_parity() {
     assert_eq!(patch01.body.as_slice(), r#"{"id":"01","title":"Edited"}"#.as_bytes());
 
     // (iii) Non-finite numeric ID fails `conforms` admission at the runner seam.
-    let mut engine_bad = Interim::compiled(&compiled, 3).expect("boot bad");
+    let mut engine_bad = compiled.engine(3).expect("boot bad");
     engine_bad.open("/notes/1").expect("open");
     let detail_bad = engine_bad
         .take_work()
@@ -357,8 +358,8 @@ component App
     std::fs::create_dir_all(&tmp).unwrap();
     std::fs::write(tmp.join("app.contract"), url_escape_src).unwrap();
     let compiled = Compiled::new(&tmp.join("app.contract")).unwrap();
-    let mut e_short = Interim::compiled(&compiled, 10).unwrap();
-    let mut e_long = Interim::compiled(&compiled, 11).unwrap();
+    let mut e_short = compiled.engine(10).unwrap();
+    let mut e_long = compiled.engine(11).unwrap();
     e_short.open("/items/1").unwrap();
     e_long.open("/items/123456789").unwrap();
     let c_short = e_short.canonical(Default::default());
@@ -463,7 +464,7 @@ component App
     std::fs::write(tmp_elig.join("app.contract"), eligible_src).unwrap();
     let compiled_elig = Compiled::new(&tmp_elig.join("app.contract")).unwrap();
     let run_with_ids = |id1: &str, id2: &str, sid: u64| {
-        let mut engine = Interim::compiled(&compiled_elig, sid).expect("boot");
+        let mut engine = compiled_elig.engine(sid).expect("boot");
         engine.open("/").expect("open /");
         let req = engine
             .take_work()
@@ -546,7 +547,7 @@ fn notes_dropped_save_guards_are_caught() {
         std::fs::write(tmp.join("app.contract"), mutated).unwrap();
         std::fs::write(tmp.join("app.forma"), &forma).unwrap();
         let compiled = Compiled::new(&tmp.join("app.contract")).expect("mutated notes compiles");
-        let mut engine = Interim::compiled(&compiled, 30).expect("boot");
+        let mut engine = compiled.engine(30).expect("boot");
         engine.open("/notes/1").expect("open /notes/1");
         let detail = engine
             .take_work()

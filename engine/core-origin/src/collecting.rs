@@ -248,6 +248,26 @@ fn wire_window(plan: &mut Plan, declaration: &Declaration) -> Result<(SlotsId, A
         }
     };
     let region = declaration.region.0 as usize;
+    // Collection windows are already bounded by `Collecting`; strip `virtualized` from the
+    // enclosing list node so `CoreEngine` admits collection plans with sibling status regions.
+    if let Some(list_node) = plan.regions[region].parent {
+        let range = plan.node(list_node).bindings;
+        let kept: Vec<_> = range
+            .iter()
+            .map(|id| plan.binding(id).clone())
+            .filter(|b| {
+                !(b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_scene_schema::PropId::Virtualized as u16)
+            })
+            .collect();
+        if kept.len() != range.len as usize {
+            let start = plan.bindings.len() as u32;
+            plan.bindings.to_mut().extend(kept);
+            let len = plan.bindings.len() as u32 - start;
+            plan.nodes.to_mut()[list_node.0 as usize].bindings =
+                exact_plan::BindingsRange { start, len };
+        }
+    }
     let init = plan.regions[region].subject;
     let slot_name = exact_plan::StrId(plan.strings.len() as u32);
     plan.strings.push(declaration.name.clone());
@@ -814,6 +834,10 @@ impl Collecting {
                 args: c.args,
             })
             .collect()
+    }
+
+    pub fn located(&mut self, kind: u8, id: u64) -> Option<String> {
+        self.engine.located(kind, id)
     }
 
     pub fn type_from_host(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict> {

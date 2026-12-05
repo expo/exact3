@@ -8,7 +8,7 @@
 //! the shown tree in reading order, each node by depth, kind, flags, role, label and text.
 //! It is not shown to determine the engine's state (a resource's kept answer is not in it),
 //! so merging by it is not sound (LLP 1172.024 V2).
-use exact_engine_interim::{Answering, Interim};
+use exact_core_engine::{CoreEngine, DataPath};
 use exact_plan::Plan;
 use exact_scene as core;
 use exact_scene_images as images;
@@ -58,28 +58,48 @@ impl Schema {
         }
     }
 
-    pub fn read<S: Answering>(self, engine: &mut Interim<S>) -> Result<Snapshot, String> {
+    pub fn read<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u16>(
+        self,
+        engine: &mut CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+    ) -> Result<Snapshot, String>
+    where
+        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+    {
+        let tables = engine.walk()?.ok_or("the app has no root")?;
+        let revision = core::Producer::new(1, 1)?.next(tables)?;
+        let revision = revision.ok_or("the scene published nothing")?;
         match self {
             Self::Core => {
-                let tables = engine.walk()?.ok_or("the app has no root")?;
-                let revision = core::Producer::new(1, 1)?.next(tables)?;
                 let mut shown = core::Snapshot::default();
-                shown.apply(&revision.ok_or("the scene published nothing")?)?;
+                shown.apply(&revision)?;
                 Ok(Snapshot::Core(shown))
             }
-            Self::Images => engine.image_scene(|kernel, engine| {
-                let facts = engine.scene_facts();
-                let facts = images::Facts {
-                    visits: facts.visits,
-                    routes: facts.routes,
-                    ..Default::default()
-                };
-                let tables = images::walk(kernel, &facts)?;
-                let revision = images::Producer::new(1, 1)?.next(tables)?;
+            Self::Images => {
+                let mut value = serde_json::to_value(&revision).map_err(|e| e.to_string())?;
+                if let Some(obj) = value.as_object_mut() {
+                    if let Some(hdr) = obj.get_mut("header").and_then(|v| v.as_object_mut()) {
+                        hdr.insert("schema".into(), serde_json::json!(images::SCHEMA));
+                    }
+                    for key in ["images", "imagery", "vectors", "vector_paint"] {
+                        obj.entry(key).or_insert_with(|| serde_json::Value::Array(Vec::new()));
+                    }
+                }
+                let mut image_rev: images::Revision =
+                    serde_json::from_value(value).map_err(|e| e.to_string())?;
+                let plan = engine.plan();
+                for n in &mut image_rev.nodes {
+                    if let Some(site) = engine.site_of(n.node) {
+                        if plan.node(exact_plan::NodesId(site)).node_type
+                            == exact_scene_schema::NodeType::Image as u8
+                        {
+                            n.kind = images::Kind::Image as u32;
+                        }
+                    }
+                }
                 let mut shown = images::Snapshot::default();
-                shown.apply(&revision.ok_or("the image scene published nothing")?)?;
+                shown.apply(&image_rev)?;
                 Ok(Snapshot::Images(shown))
-            })?,
+            }
         }
     }
 }

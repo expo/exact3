@@ -696,15 +696,15 @@ fn app_ordering(claim: &Value, coverage: &str) -> Result<(), String> {
 
 fn assert_retired_call_refused(app: &Path) {
     use exact_engine_api::{Calls, Engine, Verdict};
-    use exact_engine_calls::AppSources;
-    use exact_engine_interim::{Calling, Compiled};
+    use exact_engine_calls::{AppSources, Calling};
+    use exact_session::Compiled;
     use exact_session_verify::{Answers, Process};
 
     let compiled = Compiled::new(&app.join("app.contract")).unwrap();
     let start = exact_session::built_carrier()(app).unwrap();
     let mut carrier = Process::start(start()).unwrap();
     let open = |url| {
-        let mut engine = Calling::<AppSources>::compiled(&compiled, 1).unwrap();
+        let mut engine = compiled.calling::<AppSources>(1).unwrap();
         engine.open(url).unwrap();
         let [call]: [_; 1] = engine.take_calls().try_into().unwrap();
         (engine, call)

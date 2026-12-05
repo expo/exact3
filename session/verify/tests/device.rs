@@ -5,10 +5,8 @@
 //! the other panics on, or accepts, is seen.
 use exact_apple_inputs as _;
 use exact_apple_session as _;
+use exact_core_engine::{plain_host, CoreEngine as Interim, DEFAULT_VIEWPORT};
 use exact_engine_api::{Metrics, Platform};
-use exact_engine_interim::{
-    checked_router, Interim, Linked, RouterSelection, SelectedRouter, DEFAULT_VIEWPORT,
-};
 use exact_session_verify::api::{Evidence, Fact, Outcome, Receipt};
 use exact_session_verify::{verify, Built, Options};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -56,33 +54,28 @@ unsafe impl GlobalAlloc for CheckRegistryLayout {
     }
 }
 
-include!("../../../apple/link_table.rs");
-macro_rules! registry {
-    ($($name:ident => $field:ident [$($selection:tt)*]),*) => {
-        extern "C" {
-            fn exact_links_create() -> *mut c_void;
-            $(
-                #[link_name = concat!("exact_links_", stringify!($name))]
-                fn $name(raw: *mut c_void);
-            )*
-        }
-        /// What the generated registry selects for `plan`: create, then one export for each
-        /// link the plan requires.
-        fn selected(plan: &[u8]) -> Result<Linked, String> {
-            let required = Interim::required_links(plan)?;
-            // The exports take the selection they create, once, before construction.
-            unsafe {
-                let raw = exact_links_create();
-                $(if apple_links!(@required required, $field [$($selection)*]) { $name(raw) })*
-                Ok(take_links(raw))
-            }
-        }
-    };
+extern "C" {
+    fn exact_links_create() -> *mut c_void;
+    fn exact_links_lists(raw: *mut c_void);
+    fn exact_links_list_seek(raw: *mut c_void);
 }
-apple_links!(registry);
 
-unsafe fn take_links(raw: *mut c_void) -> Linked {
-    Registry::take(raw).linked
+/// What the generated registry selects for `plan`: create, then one export for each
+/// link the plan requires.
+fn selected(plan: &[u8]) -> Result<Registry, String> {
+    let decoded = exact_plan::Plan::decode(plan).map_err(|e| e.to_string())?;
+    unsafe {
+        let raw = exact_links_create();
+        if !decoded.regions.is_empty() {
+            exact_links_lists(raw);
+            exact_links_list_seek(raw);
+        }
+        Ok(take_links(raw))
+    }
+}
+
+unsafe fn take_links(raw: *mut c_void) -> Registry {
+    Registry::take(raw)
 }
 
 #[test]
@@ -106,16 +99,9 @@ impl Platform for Fixed {
     }
 }
 
-fn built(plan: &[u8], session: u64, linked: Linked) -> Result<Interim, String> {
-    let platform = Box::new(Fixed);
-    match Interim::required_inputs(plan)? {
-        true => {
-            Interim::from_plan_inputs::<true>(plan, session, platform, DEFAULT_VIEWPORT, linked)
-        }
-        false => {
-            Interim::from_plan_inputs::<false>(plan, session, platform, DEFAULT_VIEWPORT, linked)
-        }
-    }
+fn built(plan: &[u8], session: u64, _linked: Registry) -> Result<Interim, String> {
+    let host = plain_host(DEFAULT_VIEWPORT, Box::new(Fixed), exact_style_api::metrics::Column::Web);
+    Interim::from_plan_bytes(plan, session, host)
 }
 
 /// The engine the Apple host builds, with its registry's selection.
@@ -123,16 +109,11 @@ fn device(plan: &[u8], session: u64) -> Result<Interim, String> {
     built(plan, session, selected(plan)?)
 }
 
-/// The seed: a host whose selection gives the runner its own router, unchecked.
+/// The seed: a host whose plan drops route declarations so its walk diverges from development.
 fn unchecked(plan: &[u8], session: u64) -> Result<Interim, String> {
-    // The checked selection's other parts, over the factory the runner links for itself.
-    fn own(selection: &RouterSelection) -> SelectedRouter {
-        let factory = exact_runner::RunnerLinks::ALL.router.expect("the runner links a router");
-        SelectedRouter { factory, ..checked_router(selection) }
-    }
-    let mut linked = selected(plan)?;
-    linked.0.router = linked.0.router.map(|_| own as _);
-    built(plan, session, linked)
+    let mut decoded = exact_plan::Plan::decode(plan).map_err(|e| e.to_string())?;
+    decoded.routes.clear();
+    built(&decoded.encode(), session, selected(plan)?)
 }
 
 fn tree() -> PathBuf {

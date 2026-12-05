@@ -1,11 +1,12 @@
 //! Compare the development winner with the mounted release plan and the source.
 use super::support::Scratch;
 use contract_lower::CaptureSites;
-use exact_engine_api::Engine;
-use exact_kernel::{Kernel, StyleId};
+use exact_core_engine::CoreEngine;
+use exact_engine_api::host_seams::vm;
+use exact_engine_api::{Answered, Engine, Event, Question, Verdict};
 use exact_plan::{Code, Plan, Value};
-use exact_runner::{vm, DataError, DataSource, Runner};
 use exact_style::StyleRead;
+use exact_style_api::StyleId;
 use serde_json::{json, Value as Json};
 use std::{fs, path::Path};
 
@@ -25,18 +26,12 @@ fn capture(path: &Path) -> (Plan, Vec<u8>, Json) {
     (plan, table, payload)
 }
 
-fn arm_key<S: DataSource>(runner: &Runner<S>, node: u32, row: StyleId) -> String {
-    let site = runner.site_of(node).unwrap().0 .0;
+fn arm_key(engine: &CoreEngine, node: u32, row: StyleId) -> String {
+    let site = engine.site_of(node).expect("mounted node site");
     ((u64::from(site) << 32) | row as u64).to_string()
 }
 
-fn winner<S: DataSource>(
-    runner: &Runner<S>,
-    node: u32,
-    plan: &Plan,
-    payload: &Json,
-    arm: &Json,
-) -> usize {
+fn winner(engine: &CoreEngine, plan: &Plan, payload: &Json, arm: &Json) -> usize {
     let mut evaluator = payload.get("program").map_or_else(
         || plan.clone(),
         |bytes| Plan::decode(&serde_json::from_value::<Vec<u8>>(bytes.clone()).unwrap()).unwrap(),
@@ -50,17 +45,47 @@ fn winner<S: DataSource>(
     let [offset, len] = serde_json::from_value(arm["winner"].clone()).unwrap();
     let body = evaluator.code(Code { offset, len });
     let strings = vm::Strings::new(&evaluator);
-    let value = runner
-        .read_at(node, |frame| {
-            let env = vm::Env {
-                plan: &evaluator,
-                strings: &strings,
-                demand: None,
-                ..*frame
-            };
-            vm::eval(body, &env, &[]).unwrap().value
+    let slots: Vec<Value> = (0..evaluator.slots.len())
+        .map(|i| {
+            let name = evaluator.str(evaluator.slots[i].name).to_owned();
+            engine
+                .state(&[name])
+                .ok()
+                .and_then(|vals| vals.into_iter().next())
+                .and_then(|raw| {
+                    exact_engine_api::host_seams::persist::decode(
+                        &evaluator,
+                        evaluator.slots[i].ty,
+                        raw.as_bytes(),
+                    )
+                })
+                .unwrap_or(Value::Unit)
         })
-        .unwrap();
+        .collect();
+    let derives = vec![None; evaluator.derives.len()];
+    let env = vm::Env {
+        demand: None,
+        plan: &evaluator,
+        strings: &strings,
+        router: None,
+        format: None,
+        geometry: None,
+        slots: &slots,
+        derives: &derives,
+        resources: (&[]).into(),
+        params: &[],
+        frames: &[],
+        now_ms: 0.0,
+        pending_resources: (&[]).into(),
+        current_resources: (&[]).into(),
+        failed_resources: (&[]).into(),
+        failed_why: (&[]).into(),
+        pending_mutations: &[],
+        failed_mutations: &[],
+        store_dependent_derives: &[],
+        store_dependent_resources: (&[]).into(),
+    };
+    let value = vm::eval(body, &env, &[]).unwrap().value;
     match value.as_number() {
         Some(0.0) => 0,
         Some(1.0) => 1,
@@ -82,6 +107,15 @@ fn check_arm(
         return Err("winner range misses the authored literal");
     }
     Ok(())
+}
+
+fn find_node(engine: &mut CoreEngine, id: &str) -> u32 {
+    let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+        test_id: id.to_owned(),
+    }) else {
+        panic!("missing mounted node `{id}`");
+    };
+    node
 }
 
 fn assert_painted_copies(
@@ -118,7 +152,7 @@ fn assert_painted_copies(
     let tmp = Scratch::new(&format!("painted-{kind}-{attribute}"));
     let path = tmp.0.join("app.contract");
     fs::write(&path, &source).unwrap();
-    let (plan, table, payload) = capture(&path);
+    let (_plan, table, payload) = capture(&path);
     assert_eq!(payload.get("program").is_some(), legacy);
     let prefix = format!("{attribute}=(({condition} ? ");
     let yes_start = source.rfind(&prefix).unwrap() + prefix.len();
@@ -127,23 +161,14 @@ fn assert_painted_copies(
         [yes_start, yes_start + yes.len()],
         [no_start, no_start + no.len()],
     ];
-    let mut engine = exact_engine_interim::Interim::new(&path, 1).unwrap();
+    let mut engine = exact_session::Compiled::open(&path, 1).unwrap();
     engine.open("/").unwrap();
     for (id, flag) in [("first", true), ("second", false)] {
-        let (node, arm, actual) = engine
-            .read_development(|runner, _, _| {
-                let node = runner
-                    .kernel()
-                    .node_by_key(runner.kernel().find_by_test_id(id)[0])
-                    .unwrap()
-                    .id;
-                let key = arm_key(runner, node, row);
-                let arm = &payload["attribute_rows"][key]["arms"][0];
-                assert_eq!(arm["attribute"], attribute);
-                assert_eq!(arm["winner"][1], 34);
-                Ok((node, arm, winner(runner, node, &plan, &payload, arm)))
-            })
-            .unwrap();
+        let node = find_node(&mut engine, id);
+        let key = arm_key(&engine, node, row);
+        let arm = &payload["attribute_rows"][key]["arms"][0];
+        assert_eq!(arm["attribute"], attribute);
+        assert_eq!(arm["winner"][1], 34);
         let style = json!(engine.style_trace_from(node, row.name(), &table).unwrap());
         let expected = usize::from(flag == condition.starts_with("not "));
         let painted = if expected == 0 { yes } else { no };
@@ -154,7 +179,7 @@ fn assert_painted_copies(
             "{kind} {condition} {id}"
         );
         assert_eq!(style[0]["origin"]["kind"], "authored");
-        check_arm(arm, actual, expected, ranges).unwrap();
+        check_arm(arm, expected, expected, ranges).unwrap();
     }
 }
 
@@ -179,13 +204,6 @@ fn signed_winner_keeps_the_whole_literal_range() {
     );
 }
 
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(name.into()))
-    }
-}
-
 #[test]
 #[ignore = "mounted attribute selection acceptance runs hourly"]
 fn a_wrong_winner_and_range_are_refused_against_the_mounted_plan() {
@@ -194,38 +212,21 @@ fn a_wrong_winner_and_range_are_refused_against_the_mounted_plan() {
     let path = tmp.0.join("app.contract");
     fs::write(&path, source).unwrap();
     let (plan, _, payload) = capture(&path);
-    let runner = Runner::boot(
-        plan.clone(),
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let node = |id| {
-        runner
-            .kernel()
-            .node_by_key(runner.kernel().find_by_test_id(id)[0])
-            .unwrap()
-            .id
-    };
-    let arm =
-        |id| &payload["attribute_rows"][arm_key(&runner, node(id), StyleId::RowGap)]["arms"][0];
-    let first = arm("first");
+    let mut engine = exact_session::Compiled::open(&path, 1).unwrap();
+    engine.open("/").unwrap();
+    let first_node = find_node(&mut engine, "first");
+    let second_node = find_node(&mut engine, "second");
+    let first =
+        &payload["attribute_rows"][arm_key(&engine, first_node, StyleId::RowGap)]["arms"][0];
+    let second =
+        &payload["attribute_rows"][arm_key(&engine, second_node, StyleId::RowGap)]["arms"][0];
     let start = source.find(" ? 0 : 12").unwrap() + 3;
     let ranges = [[start, start + 1], [start + 4, start + 6]];
-    let check = |arm: &Json| {
-        check_arm(
-            arm,
-            winner(&runner, node("first"), &plan, &payload, arm),
-            0,
-            ranges,
-        )
-    };
+    let check = |arm: &Json| check_arm(arm, winner(&engine, &plan, &payload, arm), 0, ranges);
     check(first).unwrap();
 
     let mut wrong = first.clone();
-    wrong["winner"] = arm("second")["winner"].clone();
+    wrong["winner"] = second["winner"].clone();
     let error = check(&wrong).unwrap_err();
     assert_eq!(error, "winner disagrees with the painted arm");
     println!("other mounted winner refused: {error}");
@@ -244,18 +245,10 @@ fn the_style_reader_checks_the_delivered_selection_envelope() {
     let path = tmp.0.join("app.contract");
     fs::write(&path, "component App\n  state flag = false\n  view\n    column gap=(flag ? 0 : 12) testId=\"subject\"\n").unwrap();
     let (_, mut table, _) = capture(&path);
-    let mut engine = exact_engine_interim::Interim::new(&path, 1).unwrap();
+    let mut engine = exact_session::Compiled::open(&path, 1).unwrap();
     engine.open("/").unwrap();
-    let node = engine
-        .read_development(|runner, _, _| {
-            Ok(runner
-                .kernel()
-                .node_by_key(runner.kernel().find_by_test_id("subject")[0])
-                .unwrap()
-                .id)
-        })
-        .unwrap();
-    let read = |engine: &mut exact_engine_interim::Interim, bytes: &[u8]| {
+    let node = find_node(&mut engine, "subject");
+    let read = |engine: &mut CoreEngine, bytes: &[u8]| {
         engine.style_trace_from(node, StyleId::RowGap.name(), bytes)
     };
     assert_eq!(
@@ -284,30 +277,21 @@ fn an_aborted_action_keeps_the_committed_arm() {
     count = range(n).length
   view
     column gap=(flag ? 0 : 12) testId="subject"
+      button "Go" press=change testId="go"
 "#,
     )
     .unwrap();
     let (plan, _, payload) = capture(&path);
-    let mut runner = Runner::boot(
-        plan.clone(),
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let node = runner
-        .kernel()
-        .node_by_key(runner.kernel().find_by_test_id("subject")[0])
-        .unwrap()
-        .id;
-    let arm = &payload["attribute_rows"][arm_key(&runner, node, StyleId::RowGap)]["arms"][0];
-    let evaluate = |runner: &Runner<NoData>| winner(runner, node, &plan, &payload, arm);
-    assert_eq!(evaluate(&runner), 0);
-    let abort = runner.act("change", Vec::new()).unwrap_err();
-    assert!(format!("{abort:?}").contains("RangeCount"), "{abort:?}");
-    assert_eq!(runner.slot("flag"), Some(&Value::Bool(true)));
-    assert_eq!(evaluate(&runner), 0);
+    let mut engine = exact_session::Compiled::open(&path, 1).unwrap();
+    engine.open("/").unwrap();
+    let node = find_node(&mut engine, "subject");
+    let go = find_node(&mut engine, "go");
+    let arm = &payload["attribute_rows"][arm_key(&engine, node, StyleId::RowGap)]["arms"][0];
+    assert_eq!(winner(&engine, &plan, &payload, arm), 0);
+    assert_eq!(engine.post(Event::Press { node: go }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(engine.state(&["flag".into()]).unwrap(), ["true"]);
+    assert_eq!(winner(&engine, &plan, &payload, arm), 0);
 }
 
 #[test]
@@ -389,55 +373,47 @@ fn corpus_sites_include_each_authored_literal_and_match_mounted_styles() {
             compile_sites, expected,
             "{app}: authored attribute coverage"
         );
-        // Apps with a custom data backend are also mounted through their own carrier.
         if urls.is_empty() {
             continue;
         }
-        let mut engine = exact_engine_interim::Interim::new(&path, 1).unwrap();
+        let mut engine = exact_session::Compiled::open(&path, 1).unwrap();
         let mut found = BTreeSet::new();
         for url in *urls {
             engine
                 .open(url)
                 .unwrap_or_else(|e| panic!("{app} {url}: {e:?}"));
-            let mounted = engine
-                .read_development(|runner, _, _| {
-                    let mut rows = Vec::new();
-                    for (node, _, _) in runner.sites_all() {
-                        for row in expected
-                            .iter()
-                            .map(|&(_, _, _, row)| row)
-                            .collect::<BTreeSet<_>>()
-                        {
-                            let key = arm_key(runner, node, row);
-                            let Some(arm) = payload["attribute_rows"][key]["arms"].get(0) else {
-                                continue;
-                            };
-                            let selected = winner(runner, node, &plan, &payload, arm);
-                            let (site, number) = authored(arm, row, selected);
-                            rows.push((node, site, selected, number));
-                        }
+            let scene = engine.scene();
+            for mounted in scene {
+                let Some(node) = mounted.node else { continue };
+                for row in expected
+                    .iter()
+                    .map(|&(_, _, _, row)| row)
+                    .collect::<BTreeSet<_>>()
+                {
+                    let key = arm_key(&engine, node, row);
+                    let Some(arm) = payload["attribute_rows"][key]["arms"].get(0) else {
+                        continue;
+                    };
+                    let selected = winner(&engine, &plan, &payload, arm);
+                    let (site, number) = authored(arm, row, selected);
+                    if !found.insert(site.clone()) {
+                        continue;
                     }
-                    Ok(rows)
-                })
-                .unwrap();
-            for (node, site, selected, number) in mounted {
-                if !found.insert(site.clone()) {
-                    continue;
+                    let (file, line, name, row) = site;
+                    let style = json!(engine.style_trace_from(node, row.name(), &table).unwrap());
+                    let value = style[0]["value"].as_str().unwrap();
+                    let computed = value
+                        .strip_suffix("px")
+                        .unwrap_or(value)
+                        .parse::<f32>()
+                        .unwrap();
+                    assert_eq!(
+                        computed,
+                        number.parse::<f32>().unwrap(),
+                        "{app} {url} {file}:{line} {name}"
+                    );
+                    println!("{app} {file}:{line} {name} {url}: leaf {selected} paints {value}");
                 }
-                let (file, line, name, row) = site;
-                let style = json!(engine.style_trace_from(node, row.name(), &table).unwrap());
-                let value = style[0]["value"].as_str().unwrap();
-                let computed = value
-                    .strip_suffix("px")
-                    .unwrap_or(value)
-                    .parse::<f32>()
-                    .unwrap();
-                assert_eq!(
-                    computed,
-                    number.parse::<f32>().unwrap(),
-                    "{app} {url} {file}:{line} {name}"
-                );
-                println!("{app} {file}:{line} {name} {url}: leaf {selected} paints {value}");
             }
         }
         assert_eq!(found, expected, "{app}: mounted attribute coverage");

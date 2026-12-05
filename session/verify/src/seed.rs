@@ -2,8 +2,11 @@
 //! false with a counterexample a fresh session replays (LLP 1177.010 W1): the interim, which
 //! panics where the location table refuses a pushed URL, as it did before the router's check
 //! moved into the commit.
+use exact_core_engine::{
+    CanonicalInterim, CanonicalInterimOptions, Capability, CoreEngine as Interim, Declaration,
+    Detail, Exclusion,
+};
 use exact_engine_api::*;
-use exact_engine_interim::{Capability, Declaration, Detail, Interim};
 use exact_scene::Tables;
 
 pub struct Panics(pub Interim);
@@ -22,7 +25,7 @@ impl Panics {
 impl Engine for Panics {
     type Capability = Capability;
     fn info(capability: &Capability) -> CapabilityInfo {
-        Interim::info(capability)
+        <Interim>::info(capability)
     }
     fn post(&mut self, event: Event) -> Verdict {
         self.0.post(event)
@@ -132,13 +135,13 @@ impl exact_session::Resolved for Panics {
 
 impl exact_session::Provenance for Panics {
     fn detail(&self, turn: u64) -> Option<Detail> {
-        self.0.detail(turn).cloned()
+        self.0.detail(turn)
     }
     fn declared(&self, kind: Declaration, name: &str) -> Option<String> {
         self.0.declared(kind, name).map(|p| p.to_string())
     }
     fn place(&self, source: Source) -> Option<String> {
-        self.0.place(source).map(|p| p.to_string())
+        self.0.source_place(source).map(|p| p.to_string())
     }
     fn mounted(&self, sites: &[u64]) -> Vec<exact_engine_api::Mounted> {
         self.0.mounted(sites)
@@ -149,7 +152,7 @@ impl exact_session::Provenance for Panics {
     fn located(&mut self, kind: u8, id: u64) -> Option<String> {
         self.0.located(kind, id).map(|p| p.to_string())
     }
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>> {
+    fn excluded(&self, test_id: &str) -> Option<Vec<Exclusion>> {
         self.0.excluded(test_id)
     }
 }
@@ -171,10 +174,7 @@ impl crate::walk::Inspect for Panics {
     ) -> Result<bool, String> {
         crate::requests::failure_read(&mut self.0, target, schema)
     }
-    fn canonical(
-        &self,
-        options: exact_engine_interim::CanonicalInterimOptions,
-    ) -> exact_engine_interim::CanonicalInterim {
+    fn canonical(&self, options: CanonicalInterimOptions) -> CanonicalInterim {
         self.0.canonical(options)
     }
 }

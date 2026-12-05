@@ -134,7 +134,7 @@ impl Door for TypeId {
         Door::close(&self.0)
     }
     fn schema(plan: &CollectionPlan, app_id: &str) -> Result<Descriptor<'static>, String> {
-        exact_engine_origin::catalog(plan, app_id, plan.declaration().shape.0)
+        exact_core_origin::catalog(plan, app_id, plan.declaration().shape.0)
     }
 }
 

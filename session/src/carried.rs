@@ -440,7 +440,8 @@ impl CarrierChannel {
         }
         crate::begin(Some(app), dir, hosts, move |begun, ready| {
             let open = || -> Result<(), String> {
-                use exact_engine_interim::{Calling, Compiled, Interim};
+                use crate::Compiled;
+                use exact_core_engine::CoreEngine;
                 let app = begun.app.clone().expect("app session");
                 let compiled = match Compiled::new(&app.join("app.contract")) {
                     Ok(compiled) => compiled,
@@ -458,7 +459,7 @@ impl CarrierChannel {
                                 None,
                                 |worker| worker,
                             )?;
-                            if Interim::app_sources(&plan)?.is_empty() {
+                            if CoreEngine::app_sources(&plan)?.is_empty() {
                                 let _ = ready.send(Ok(()));
                                 begun.run(
                                     engine,
@@ -488,14 +489,13 @@ impl CarrierChannel {
                 };
                 let plan = compiled.plan().encode();
                 let session = crate::identity(&app);
-                if Interim::app_sources(&plan)?.is_empty() {
-                    let engine = Interim::compiled(&compiled, session)?;
+                if CoreEngine::app_sources(&plan)?.is_empty() {
+                    let engine = compiled.engine(session)?;
                     let _ = ready.send(Ok(()));
                     begun.run(engine, Box::new(move || crate::interim(&app)), None);
                     return Ok(());
                 }
-                let engine =
-                    Calling::<exact_engine_calls::AppSources>::compiled(&compiled, session)?;
+                let engine = compiled.calling::<exact_engine_calls::AppSources>(session)?;
                 let mut carried = crate::carry(
                     Err("The app.ts module thread closed. Reopen the session.".into()),
                     begun.tell.clone(),

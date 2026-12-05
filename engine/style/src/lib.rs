@@ -140,6 +140,32 @@ where
             || style_range(table, 5, k).is_some()
     });
     if !has_authored {
+        if row.inherited() {
+            if let Some(parent) = info.parent {
+                if let Ok(mut ancestor_trace) = read_trace(engine, plan, parent, property, table) {
+                    if let Some(first) = ancestor_trace.first() {
+                        if !matches!(first.origin, StyleOrigin::Default { .. }) {
+                            let mut chain = vec![StyleValue {
+                                selection,
+                                node,
+                                property: property.into(),
+                                value: if value.is_empty() {
+                                    first.value.clone()
+                                } else {
+                                    value
+                                },
+                                origin: StyleOrigin::Inherited {
+                                    node: first.node,
+                                    property: property.into(),
+                                },
+                            }];
+                            chain.append(&mut ancestor_trace);
+                            return Ok(chain);
+                        }
+                    }
+                }
+            }
+        }
         let mut origin = StyleOrigin::Default { owner };
         if let Some(record) = key.map(|key| table.omitted(key)).transpose()?.flatten() {
             origin = StyleOrigin::Omitted {
@@ -183,7 +209,31 @@ where
             };
         }
     }
-    if let Some(name) = info.token_name {
+    let token_name = info.token_name.or_else(|| {
+        let site = site?;
+        let decl = plan.node(exact_plan::NodesId(site));
+        decl.bindings.iter().find_map(|bid| {
+            let b = plan.binding(bid);
+            if b.kind != exact_plan::BindingKind::Style || b.id != row as u16 {
+                return None;
+            }
+            let mut reader = exact_plan::bytes::Reader::new(plan.code(b.expr));
+            let first = exact_engine_api::host_seams::vm::decode(&mut reader).ok()?;
+            let last = exact_engine_api::host_seams::vm::decode(&mut reader).ok()?;
+            if first.op != exact_plan::Opcode::Str
+                || last.op != exact_plan::Opcode::Return
+                || !reader.is_empty()
+            {
+                return None;
+            }
+            let name = plan.str(exact_plan::StrId(first.args[0] as u32));
+            plan.theme
+                .iter()
+                .any(|t| plan.str(t.name) == name)
+                .then(|| name.to_string())
+        })
+    });
+    if let Some(name) = token_name {
         if let Some(index) = plan.theme.iter().position(|t| plan.str(t.name) == name) {
             let mut links = vec![];
             while let Some(range) =

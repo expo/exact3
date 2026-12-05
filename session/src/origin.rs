@@ -31,16 +31,16 @@
 use super::*;
 use exact_collection_api::Descriptor;
 use exact_collection_door::{CollectionReply, CollectionWork, Collections};
+use exact_core_origin::{
+    Collecting, CollectionCapability, CollectionLinks, Development, Draws, Origin,
+};
 use exact_engine_api::{
     Acknowledgement, Answered, CapabilityInfo, Question, Refusal, Revision, Ticket, Turn, Viewport,
     Work,
 };
-use exact_engine_origin::{Collecting, CollectionCapability, CollectionLinks, Origin};
-use exact_engine_origin_development::Development;
 use exact_origin_start::{Launched, Progress, StartRefused, Started, Why};
 use exact_partition_writer::{NotPosted, Posted, ProjectedOrigin, Worker};
 use exact_plan::collection::CollectionPlan;
-use exact_runner::runner::Draws;
 use exact_store_api::Refusal as ByteRefusal;
 use exact_store_file_host::{collection_partition, NativeDirectory};
 
@@ -88,7 +88,7 @@ pub(crate) trait Door {
     where
         Self: Sized,
     {
-        exact_engine_origin::descriptor(plan, app_id)
+        exact_core_origin::descriptor(plan, app_id)
     }
 }
 
@@ -178,14 +178,14 @@ impl exact_origin_start::Collection for Opened {
 
 /// The app's engine without the collection port, or why not: `None` when the ordinary
 /// compile refuses only for want of the port.
-pub(super) fn plain(app: &Path) -> Result<Option<Interim>, String> {
+pub(super) fn plain(app: &Path) -> Result<Option<CoreEngine>, String> {
     let mut port = false;
-    let compiled = exact_engine_interim::Compiled::with_refusal(&app.join("app.contract"), |e| {
+    let compiled = Compiled::with_refusal(&app.join("app.contract"), |e| {
         port = e.id == PORT;
         e.to_string()
     });
     match compiled {
-        Ok(compiled) => Interim::compiled(&compiled, identity(app)).map(Some),
+        Ok(compiled) => compiled.engine(identity(app)).map(Some),
         Err(_) if port => Ok(None),
         Err(why) => Err(why),
     }
@@ -555,7 +555,7 @@ impl<D: Door> Drop for Collected<D> {
 
 impl<D: Door> Engine for Collected<D> {
     /// The inner engine's capabilities, and a served collection's request's.
-    type Capability = exact_engine_origin::Capability;
+    type Capability = exact_core_origin::Capability;
     fn info(capability: &Self::Capability) -> CapabilityInfo {
         <Collecting as Engine>::info(capability)
     }
@@ -671,16 +671,16 @@ impl<D: Door> Carries for Collected<D> {
 
 impl<D: Door> Resolved for Collected<D> {
     fn state(&self, paths: &[String]) -> Result<Vec<String>, String> {
-        self.engine.interim().state(paths)
+        self.engine.core().state(paths)
     }
     fn state_schema(&self) -> Result<String, String> {
-        self.engine.interim().state_schema()
+        exact_engine_api::host_seams::persist::state_schema(self.engine.core().plan())
     }
     fn screen(&self) -> Result<Vec<String>, String> {
-        self.engine.interim().screen()
+        self.engine.core().screen()
     }
     fn resolved(&self) -> Result<Option<Tables>, String> {
-        self.engine.interim().walk()
+        self.engine.core().walk()
     }
     fn style_trace(
         &mut self,
@@ -694,28 +694,27 @@ impl<D: Door> Resolved for Collected<D> {
 }
 
 impl<D: Door> Provenance for Collected<D> {
-    fn detail(&self, turn: u64) -> Option<exact_engine_interim::Detail> {
-        self.engine.interim().detail(turn).cloned()
+    fn detail(&self, turn: u64) -> Option<Detail> {
+        self.engine.core().detail(turn)
     }
-    fn declared(&self, kind: exact_engine_interim::Declaration, name: &str) -> Option<String> {
-        let declared = self.engine.interim().declared(kind, name);
-        declared.map(|p| p.to_string())
+    fn declared(&self, kind: Declaration, name: &str) -> Option<String> {
+        self.engine.core().declared(kind, name)
     }
     fn place(&self, source: exact_engine_api::Source) -> Option<String> {
-        self.engine.interim().place(source).map(|p| p.to_string())
+        self.engine.core().source_place(source)
     }
     fn mounted(&self, sites: &[u64]) -> Vec<exact_engine_api::Mounted> {
-        self.engine.interim().mounted(sites)
+        self.engine.core().mounted(sites)
     }
     fn scene(&self) -> Vec<exact_engine_api::Mounted> {
-        self.engine.interim().scene()
+        self.engine.core().scene()
     }
     fn located(&mut self, kind: u8, id: u64) -> Option<String> {
         let place = self.engine.located(kind, id);
         self.post_released();
-        place.map(|p| p.to_string())
+        place
     }
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>> {
-        self.engine.interim().excluded(test_id)
+    fn excluded(&self, test_id: &str) -> Option<Vec<Exclusion>> {
+        self.engine.core().excluded(test_id)
     }
 }

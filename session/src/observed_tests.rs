@@ -54,7 +54,7 @@ fn seeded_record_observation_refuses_redecoding() {
             let mut bytes = 0;
             let started = Instant::now();
             for _ in 0..passes {
-                let value = persist::decode_observed(&plan, ty, &input, |n| bytes += n).unwrap();
+                let value = decode_observed(&plan, ty, &input, |n| bytes += n).unwrap();
                 let Value::List(items) = value else {
                     panic!("expected list")
                 };
@@ -87,7 +87,7 @@ fn the_cursor_refuses_bytes_values_and_depth_over_the_observation_limits() {
     let nested = (0..32).fold(number, |ty, _| builder.option(ty));
     let deeper = builder.option(nested);
     let plan = builder.finish().unwrap();
-    let decode = |ty, text: &str| persist::decode_observed(&plan, ty, text, |_| {});
+    let decode = |ty, text: &str| decode_observed(&plan, ty, text, |_| {});
     let bytes = 2 * 1024 * 1024;
     let text = |length: usize| format!("\"{}\"", "x".repeat(length - 2));
     assert!(decode(string, &text(bytes)).is_some());

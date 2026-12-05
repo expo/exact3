@@ -1,9 +1,9 @@
 use crate::api::{Answer, Commit, Input, Op, Range, Recorded};
 use crate::state::State;
 use crate::{Carries, Provenance, Resolved};
+use exact_core_engine::{CoreEngine, DEFAULT_VIEWPORT};
 use exact_engine_api::{Deadlines, Metrics, Platform, Reply, Verdict};
-use exact_engine_calls::{AppSources, CapturedAppSources};
-use exact_engine_interim::{Answering, Calling, Interim, DEFAULT_VIEWPORT};
+use exact_engine_calls::{AppSources, CallTracker, Calling, CapturedAppSources};
 use exact_plan::Value;
 
 struct Measure;
@@ -40,13 +40,13 @@ component App
     plan.encode()
 }
 
-fn session<S: Answering>(plan: Vec<u8>) -> State<Calling<S>>
+fn session<S: Default + CallTracker>(plan: Vec<u8>) -> State<Calling<S>>
 where
     Calling<S>: Carries + Resolved + Provenance,
 {
-    let links = Interim::required_links(&plan).unwrap();
     let make = move || {
-        Calling::from_plan_inputs::<true>(&plan, 7, Box::new(Measure), DEFAULT_VIEWPORT, links)
+        CoreEngine::from_plan_plain(&plan, 7, Box::new(Measure), DEFAULT_VIEWPORT)
+            .map(Calling::from_engine)
     };
     State::new(make().unwrap(), Box::new(make), None, "calls".into())
 }

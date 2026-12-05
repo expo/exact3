@@ -4,10 +4,10 @@
 //! carrier runs in `tests/calls_cli.rs`.
 use crate::api::{Answer, Called, Op};
 use crate::state::State;
+use exact_core_engine::CoreEngine as Interim;
 use exact_engine_api::{Answered, Event, Question, Verdict};
-use exact_engine_calls::AppSources;
+use exact_engine_calls::{AppSources, Calling};
 use exact_engine_carrier::Adapter;
-use exact_engine_interim::{Calling, Interim};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::Arc;

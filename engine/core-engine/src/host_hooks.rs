@@ -142,6 +142,10 @@ pub(crate) struct HostExtras {
     pub next_deadline_owner: u64,
     pub last_armed: Option<ArmedDeadline>,
     pub spent_deadlines: alloc::collections::BTreeSet<u64>,
+    pub failed_resources: BTreeMap<usize, String>,
+    pub failed_mutations: BTreeMap<usize, String>,
+    pub input_stamp_forgotten: bool,
+    pub revision_in_flight: bool,
 }
 
 /// Bound checker for native key event payloads.
@@ -154,11 +158,8 @@ pub struct SceneFacts {
     pub visits: Vec<(u64, String)>,
 }
 
-/// Refusal diagnostic for a recorded turn.
-#[derive(Clone, Debug, Default)]
-pub struct TurnDetail {
-    pub refusal: Option<String>,
-}
+/// Refusal and provenance diagnostic for a recorded turn.
+pub type TurnDetail = crate::host_dev::Detail;
 
 #[cfg(exact_native)]
 fn check_key_payload(kind: exact_scene::NativeEvent, len: usize) -> Result<(), String> {
@@ -713,7 +714,7 @@ where
         }
     }
 
-    fn extras_mut(&mut self) -> &mut HostExtras {
+    pub(crate) fn extras_mut(&mut self) -> &mut HostExtras {
         self.host_extras.get_or_insert_with(Default::default)
     }
 
@@ -1241,6 +1242,7 @@ where
         };
         Some(TurnDetail {
             refusal: Some(message),
+            ..TurnDetail::default()
         })
     }
 

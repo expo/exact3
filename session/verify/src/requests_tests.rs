@@ -1,7 +1,7 @@
 use super::*;
 use crate::{child::Journal, replay, urls::Projection, Options};
 use exact_engine_api::Reply;
-use exact_engine_interim::{Compiled, Interim};
+use exact_session::Compiled;
 use std::time::Instant;
 
 fn failure_law(seed: Option<Seed>) -> Result<(), String> {
@@ -24,7 +24,7 @@ fn failure_law(seed: Option<Seed>) -> Result<(), String> {
         let journal = Journal::default();
         let context = walk::Context::new("", &journal, &projection, plan);
         let opts = Options { depth: 0, budget: 1, seed, ..Options::default() };
-        let make = || Interim::compiled(&compiled, crate::SESSION);
+        let make = || compiled.engine(crate::SESSION);
         let start = Instant::now();
         let walk = walk::walk(&make, &mut World::new(None), &["/".into()], &context, &opts)?;
         let w = &walk.requests;
@@ -92,12 +92,7 @@ fn app_failure_law(seed: Option<Seed>, dependent: bool) -> Result<(), String> {
         let journal = Journal::default();
         let ctx = walk::Context::new("", &journal, &projection, plan);
         let opts = Options { depth: 0, budget: 1, seed, ..Options::default() };
-        let make = || {
-            exact_engine_interim::Calling::<exact_engine_calls::AppSources>::compiled(
-                &compiled,
-                crate::SESSION,
-            )
-        };
+        let make = || compiled.calling::<exact_engine_calls::AppSources>(crate::SESSION);
         let answer = |_: &str, _: &[u8]| {
             Reply::Called(Ok(
                 exact_plan::Value::record(vec![exact_plan::Value::from("Loaded")]).to_bytes()
@@ -186,7 +181,7 @@ fn witness_work(seed: Option<Seed>) -> Result<(), String> {
         let journal = Journal::default();
         let ctx = walk::Context::new("", &journal, &projection, plan);
         let options = Options { depth: 0, budget: 1, seed, ..Options::default() };
-        let make = || Interim::compiled(&compiled, crate::SESSION);
+        let make = || compiled.engine(crate::SESSION);
         let timer = Instant::now();
         let walked = walk::walk(&make, &mut World::new(None), &["/".into()], &ctx, &options)?;
         let checks = &walked.requests;
@@ -243,7 +238,7 @@ fn a_spent_commit_refusal_completes_the_http_probes() {
     let journal = Journal::default();
     let ctx = walk::Context::new("", &journal, &projection, plan);
     let options = Options { depth: 1, budget: 1, ..Options::default() };
-    let make = || Interim::compiled(&compiled, crate::SESSION);
+    let make = || compiled.engine(crate::SESSION);
     let walked = walk::walk(&make, &mut World::new(None), &["/".into()], &ctx, &options).unwrap();
     let results = walked.results.claim(&walked.walked, &dir.0, built_carrier(), &ctx, false);
     assert_eq!(
@@ -269,12 +264,7 @@ fn a_spent_commit_refusal_completes_the_app_call_probes() {
     let journal = Journal::default();
     let ctx = walk::Context::new("", &journal, &projection, plan);
     let options = Options { depth: 1, budget: 1, ..Options::default() };
-    let make = || {
-        exact_engine_interim::Calling::<exact_engine_calls::AppSources>::compiled(
-            &compiled,
-            crate::SESSION,
-        )
-    };
+    let make = || compiled.calling::<exact_engine_calls::AppSources>(crate::SESSION);
     let answer = |_: &str, _: &[u8]| {
         Reply::Called(Ok(
             exact_plan::Value::record(vec![exact_plan::Value::from("Loaded")]).to_bytes()

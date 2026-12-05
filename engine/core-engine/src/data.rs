@@ -349,6 +349,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16>
             }
         };
         let value = answer.as_ref().ok().cloned();
+        #[cfg(feature = "std")]
+        let failure_msg = answer.is_err().then(|| String::from("failed"));
         let now = self.clock.as_mut().map(|clock| clock());
         let receipt = match session.deliver_answer_at(cap.record, answer, now) {
             Ok(receipt) => receipt,
@@ -418,6 +420,35 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u16>
         } else {
             verdict
         };
+        #[cfg(feature = "std")]
+        if verdict == Verdict::Accepted {
+            match (target, failure_msg) {
+                (WorkTarget::Resource(index), Some(msg)) => {
+                    self.extras_mut().failed_resources.insert(index, msg);
+                }
+                (WorkTarget::Resource(index), None) => {
+                    if let Some(ex) = self.host_extras.as_deref_mut() {
+                        ex.failed_resources.remove(&index);
+                    }
+                }
+                (WorkTarget::Member { family, .. }, Some(msg)) => {
+                    self.extras_mut().failed_resources.insert(family, msg);
+                }
+                (WorkTarget::Member { family, .. }, None) => {
+                    if let Some(ex) = self.host_extras.as_deref_mut() {
+                        ex.failed_resources.remove(&family);
+                    }
+                }
+                (WorkTarget::Mutation { index, .. }, Some(msg)) => {
+                    self.extras_mut().failed_mutations.insert(index, msg);
+                }
+                (WorkTarget::Mutation { index, .. }, None) => {
+                    if let Some(ex) = self.host_extras.as_deref_mut() {
+                        ex.failed_mutations.remove(&index);
+                    }
+                }
+            }
+        }
         (verdict, writes)
     }
 }

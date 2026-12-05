@@ -11,8 +11,8 @@ use exact_collection_door::{
     collection_id, CollectionOp, CollectionReply, CollectionWork, Edit, EditDelivery, EditReply,
     OperationId, Write,
 };
+use exact_core_origin::{descriptor, shape_id, CollectionCapability};
 use exact_engine_api::{Acknowledgement, Answered, Node, Question};
-use exact_engine_origin::{descriptor, shape_id, CollectionCapability};
 use exact_partition_writer::{Answer, NotPosted, Partition, Posted, Step, Worker, Writer};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -189,8 +189,7 @@ impl<D: Door> Hostless<D> {
 
     /// The presented window, as (key, title) pairs.
     fn window(&self) -> Vec<(String, String)> {
-        let runner = self.engine.collecting().runner().expect("open");
-        let Some(exact_plan::Value::List(rows)) = runner.slot("notes") else {
+        let Some(exact_plan::Value::List(rows)) = self.engine.collecting().slot("notes") else {
             panic!("the window is a list");
         };
         (rows.iter())

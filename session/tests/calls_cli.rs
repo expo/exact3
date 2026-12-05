@@ -160,18 +160,18 @@ fn carrier() {
 
 struct Probed(caltrain_data::Caltrain, PathBuf);
 
-impl exact_runner::DataSource for Probed {
+impl exact_engine_api::host_seams::DataSource for Probed {
     fn query(
         &mut self,
         source: &str,
-        args: &[exact_runner::Value],
-    ) -> Result<exact_runner::Value, exact_runner::DataError> {
+        args: &[exact_plan::Value],
+    ) -> Result<exact_plan::Value, exact_engine_api::host_seams::DataError> {
         logged(&self.1, source);
         let asked = (source == "search").then(|| args.first().and_then(|a| a.as_str()));
         match asked.flatten() {
             Some("panic") => panic!("asked to panic"),
             Some("abort") => std::process::abort(),
-            Some("wrong") => Ok(exact_runner::Value::str("not a list")),
+            Some("wrong") => Ok(exact_plan::Value::str("not a list")),
             _ => self.0.query(source, args),
         }
     }
@@ -372,11 +372,7 @@ component App
     let dir = exact_session::default_dir(app).unwrap();
     let hosts = Hosts::default().carrier(
         "engine",
-        Arc::new(|app, dir| {
-            Ok(Box::new(exact_session_host_interim::Interim::launch(
-                app, dir,
-            )?))
-        }),
+        Arc::new(|app, dir| Ok(Box::new(exact_session::CoreSessionHost::launch(app, dir)?))),
     );
     let Started::New(session) = exact_session::start_app(&dir, app, hosts, carrying).unwrap()
     else {

@@ -2,11 +2,11 @@ use super::*;
 
 #[test]
 fn replayed_dialog_effects_do_not_reach_the_new_presenter() {
-    use exact_engine_api::{DialogAction, DialogCommand, DialogCommands, Question};
-    use exact_engine_interim::Interim;
+    use exact_core_engine::CoreEngine as Interim;
+    use exact_engine_api::{DialogAction, DialogCommand, Question};
 
     let make = || {
-        let mut engine = Interim::new(
+        let mut engine = crate::Compiled::open(
             &Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../engine/api/tests/completions/dialogs.contract"),
             23,
@@ -93,8 +93,8 @@ fn replayed_dialog_effects_do_not_reach_the_new_presenter() {
 
 #[test]
 fn seeded_missing_presentation_reset_refuses_reopen_without_replacing_the_live_session() {
+    use exact_core_engine::CoreEngine as Interim;
     use exact_engine_api::{Observation, Question};
-    use exact_engine_interim::Interim;
     use exact_scene::{Observed, Phase};
 
     let app = EditApp(std::env::temp_dir().join(format!("dialog-replay-{}", std::process::id())));
@@ -134,7 +134,7 @@ fn seeded_missing_presentation_reset_refuses_reopen_without_replacing_the_live_s
     for seed in [false, true] {
         let source = source.clone();
         let make = move || {
-            let mut engine = Interim::new(&source, 23)?;
+            let mut engine = crate::Compiled::open(&source, 23)?;
             assert!(engine.select_dialog_commands()?);
             Ok(engine)
         };

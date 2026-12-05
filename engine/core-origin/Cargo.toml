@@ -23,6 +23,7 @@ exact-js-api = { path = "../../js/api" }
 exact-js-value = { path = "../../js/value" }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
+exact-scene-schema = { path = "../../scene/schema", features = ["dom"] }
 exact-store-api = { path = "../../store/api" }
 exact-style = { path = "../style", optional = true }
 exact-style-api = { path = "../style/api" }

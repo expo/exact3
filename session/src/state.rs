@@ -1481,7 +1481,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     _ => None,
                 });
             self.engine
-                .resize(resized.unwrap_or(exact_engine_interim::DEFAULT_VIEWPORT));
+                .resize(resized.unwrap_or(exact_core_engine::DEFAULT_VIEWPORT));
         }
         let refused = |e: String| Refused::new(Code::Malformed, format!("the scene: {e}"));
         let scene = self.engine.resolved().map_err(refused)?;

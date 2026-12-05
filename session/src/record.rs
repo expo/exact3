@@ -7,8 +7,8 @@ use crate::api::{Absent, Excluded, Mount, Noded};
 use crate::api::{Cited, Code, Commit, Handler, How, Input, Issued, Range, Recorded};
 use crate::api::{Refused, Requested, Settled, Stated, Why, Written};
 use crate::{Provenance, Resolved};
+use exact_core_engine::{Declaration, Detail};
 use exact_engine_api::{Cause, Event, Mounted, Question, Reply, Turn, Verdict};
-use exact_engine_interim::{Declaration, Detail};
 use std::collections::{HashMap, HashSet};
 
 /// What `why` answers today, for a refusal to name.

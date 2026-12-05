@@ -8,29 +8,27 @@ publish = false
 
 [dependencies]
 exact-style = { path = "../engine/style" }
-exact-style-api = { path = "../engine/style/api" }
+exact-style-api = { path = "../engine/style/api", features = ["css"] }
 contract = { path = "../contract/cli" }
 contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
+exact-core-engine = { path = "../engine/core-engine" }
+exact-core-origin = { path = "../engine/core-origin", features = ["development"] }
 exact-diag = { path = "../diag" }
 exact-forma = { path = "../forma" }
-exact-engine-api = { path = "../engine/api" }
+exact-engine-api = { path = "../engine/api", features = ["host-seams"] }
 exact-engine-calls = { path = "../engine/calls" }
 exact-engine-carrier = { path = "../engine/carrier" }
-exact-engine-interim = { path = "../engine/interim", features = ["state-schema"] }
-exact-kernel = { path = "../kernel" }
 exact-location = { path = "../location" }
 exact-plan = { path = "../plan" }
-exact-runner = { path = "../runner", features = ["observe"] }
 exact-op = { path = "../cli/op" }
 exact-scene = { path = "../scene" }
+exact-scene-schema = { path = "../scene/schema", features = ["dom"] }
 exact-session-api = { path = "api" }
 exact-session-host = { path = "host" }
 exact-studio = { path = "../studio" }
 exact-collection-api = { path = "../store/collection-api" }
 exact-collection-door = { path = "../engine/api/collections" }
-exact-engine-origin = { path = "../engine/interim/origin", features = ["app-calls"] }
-exact-engine-origin-development = { path = "../engine/interim/origin/development" }
 exact-partition-writer = { path = "../engine/partition-writer" }
 exact-origin-start = { path = "../engine/origin-start" }
 exact-store-api = { path = "../store/api" }

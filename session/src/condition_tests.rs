@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn seeded_non_boolean_admission_is_refused() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes");
-    let accepts = |boolean| match compile_checked(&app, "draft", boolean) {
+    let accepts = |boolean| match compile_checked(&app, "nav", boolean) {
         Err(message) if message.contains("boolean") && message.contains("record") => Ok(()),
         _ => Err("non-boolean admission"),
     };

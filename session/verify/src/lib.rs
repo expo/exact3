@@ -35,9 +35,9 @@ pub use served::{receipt, served, SEED};
 pub use world::{Answers, Process};
 
 use api::{Claim, Counterexample, Evidence, Merge, Outcome, Receipt};
+use exact_core_engine::CoreEngine as Interim;
 use exact_engine_calls::AppSources;
-use exact_engine_interim::{Calling, Compiled, Interim};
-use exact_session::Carrying;
+use exact_session::{Carrying, Compiled};
 use facts::{Route, PARAMETER, UNMATCHED};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -263,15 +263,15 @@ fn walked(
             walk::walk(&make, &mut world, &roots, &context, options)?
         }
         (false, Some(Seed::RestoresPanic), _) => {
-            let make = || Interim::compiled(compiled, SESSION).map(seed::Panics);
+            let make = || compiled.engine(SESSION).map(seed::Panics);
             walk::walk(&make, &mut world, &roots, &context, options)?
         }
         (false, ..) => {
-            let make = || Interim::compiled(compiled, SESSION);
+            let make = || compiled.engine(SESSION);
             walk::walk(&make, &mut world, &roots, &context, options)?
         }
         (true, ..) => {
-            let make = || Calling::<AppSources>::compiled(compiled, SESSION);
+            let make = || compiled.calling::<AppSources>(SESSION);
             walk::walk(&make, &mut world, &roots, &context, options)?
         }
     };

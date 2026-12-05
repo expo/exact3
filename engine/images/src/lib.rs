@@ -80,6 +80,9 @@ fn lift_tables(
     };
     let mut value = serde_json::to_value(&core_rev).map_err(|e| e.to_string())?;
     if let Some(obj) = value.as_object_mut() {
+        if let Some(hdr) = obj.get_mut("header").and_then(|v| v.as_object_mut()) {
+            hdr.insert("schema".into(), serde_json::json!(scene::SCHEMA));
+        }
         for key in ["images", "imagery", "vectors", "vector_paint"] {
             obj.entry(key)
                 .or_insert_with(|| serde_json::Value::Array(Vec::new()));

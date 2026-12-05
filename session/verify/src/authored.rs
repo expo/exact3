@@ -5,9 +5,9 @@ use crate::replay::{fresh, Dir};
 use crate::{Built, Options};
 use contract_syntax::{Step, TapForm, TestDecl};
 use exact_engine_api::{Answered, Event, Question, Verdict};
-use exact_engine_interim::{Compiled, Interim};
 use exact_session::api::{Answer, Handler, Input, Op, Range};
 use exact_session::client::Client;
+use exact_session::Compiled;
 use exact_session::{Hosts, Started};
 #[path = "authored_json.rs"]
 mod json;
@@ -186,7 +186,7 @@ fn run(
             if compiled.plan().encode() != bytes {
                 return Err("the app changed during verification".into());
             }
-            Interim::compiled(&compiled, crate::SESSION)
+            compiled.engine(crate::SESSION)
         }
     };
     let Started::New(handle) = exact_session::start_for(Some(app), &dir.0, make, Hosts::default())?

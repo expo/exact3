@@ -4,11 +4,11 @@
 
 pub mod walk;
 
+use exact_core_engine::CoreEngine as Interim;
 use exact_engine_api::{
     Answered, CapabilityInfo, Engine, Event, Question, Refusal, Reply, Revision, Ticket, Turn,
     Verdict, Work,
 };
-use exact_engine_interim::Interim;
 use exact_session::api::{Answer, Op};
 use exact_session::client::Client;
 use serde_json::{json, Value};
@@ -21,7 +21,7 @@ pub fn app() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes")
 }
 
-pub fn interim() -> exact_engine_interim::Interim {
+pub fn interim() -> exact_core_engine::CoreEngine {
     exact_session::interim(&app()).expect("the notes app compiles")
 }
 
@@ -794,7 +794,7 @@ impl exact_session::Resolved for Stub {
         self.0.state(paths)
     }
     fn state_schema(&self) -> Result<String, String> {
-        self.0.state_schema()
+        exact_session::Resolved::state_schema(&self.0)
     }
     fn screen(&self) -> Result<Vec<String>, String> {
         self.0.screen()
@@ -806,10 +806,10 @@ impl exact_session::Resolved for Stub {
 }
 
 impl exact_session::Provenance for Stub {
-    fn detail(&self, turn: u64) -> Option<exact_engine_interim::Detail> {
-        self.0.detail(turn).cloned()
+    fn detail(&self, turn: u64) -> Option<exact_session::Detail> {
+        self.0.detail(turn)
     }
-    fn declared(&self, kind: exact_engine_interim::Declaration, name: &str) -> Option<String> {
+    fn declared(&self, kind: exact_session::Declaration, name: &str) -> Option<String> {
         exact_session::Provenance::declared(&self.0, kind, name)
     }
     fn place(&self, source: exact_engine_api::Source) -> Option<String> {
@@ -822,9 +822,9 @@ impl exact_session::Provenance for Stub {
         self.0.scene()
     }
     fn located(&mut self, kind: u8, id: u64) -> Option<String> {
-        self.0.located(kind, id).map(|p| p.to_string())
+        self.0.located(kind, id)
     }
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>> {
+    fn excluded(&self, test_id: &str) -> Option<Vec<exact_session::Exclusion>> {
         self.0.excluded(test_id)
     }
 }
@@ -832,7 +832,7 @@ impl exact_session::Provenance for Stub {
 impl Engine for Stub {
     type Capability = <Interim as Engine>::Capability;
     fn info(capability: &Self::Capability) -> CapabilityInfo {
-        Interim::info(capability)
+        <Interim as Engine>::info(capability)
     }
     fn post(&mut self, event: Event) -> Verdict {
         self.0.post(event)

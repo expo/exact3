@@ -9,8 +9,8 @@ use exact_session::client::Client;
 use support::{app, list, Scratch, Stub};
 
 /// The notes app's engine under the session identity `id`.
-fn notes(id: u64) -> Result<exact_engine_interim::Interim, String> {
-    exact_engine_interim::Interim::new(&app().join("app.contract"), id)
+fn notes(id: u64) -> Result<exact_core_engine::CoreEngine, String> {
+    exact_session::Compiled::open(&app().join("app.contract"), id)
 }
 
 const WHY_APP: &str = r#"
@@ -44,9 +44,7 @@ component App
 fn why_session(scratch: &Scratch) -> std::path::PathBuf {
     let path = scratch.0.join("app.contract");
     std::fs::write(&path, WHY_APP).unwrap();
-    scratch.start_with("session", move || {
-        exact_engine_interim::Interim::new(&path, 7)
-    })
+    scratch.start_with("session", move || exact_session::Compiled::open(&path, 7))
 }
 
 fn abandon_first_release(client: &mut Client) -> exact_engine_api::CapabilityInfo {
@@ -239,8 +237,8 @@ fn why_spellings_leave_a_posted_press_for_run() {
 
 #[test]
 fn why_reaches_an_abandoned_request_without_a_source_map() {
+    use exact_core_engine::{CoreEngine, DEFAULT_VIEWPORT};
     use exact_engine_api::{Metrics, Platform};
-    use exact_engine_interim::{Interim, Links, DEFAULT_VIEWPORT};
 
     struct Fixed;
     impl Platform for Fixed {
@@ -256,7 +254,7 @@ fn why_reaches_an_abandoned_request_without_a_source_map() {
     let scratch = Scratch::new("why-without-source-map");
     let plan = contract::compile(WHY_APP).unwrap().encode();
     let dir = scratch.start_with("session", move || {
-        Interim::from_plan(&plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL)
+        CoreEngine::from_plan_plain(&plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT)
     });
     let mut client = Client::connect(&dir).unwrap();
     let old = abandon_first_release(&mut client);
@@ -340,8 +338,8 @@ fn a_standalone_start_refuses_an_answer_held_across_a_restore() {
 
 #[test]
 fn a_named_engine_host_reopen_accepts_the_records_in_its_prefix() {
+    use exact_session::CoreSessionHost as Interim;
     use exact_session_host::{Answer as HostAnswer, Answered, Record};
-    use exact_session_host_interim::Interim;
 
     let scratch = Scratch::new("named-reply");
     let app = app();
@@ -880,10 +878,10 @@ fn source_and_design_edit_replay_keep_the_capability_of_a_retained_release() {
 
 #[test]
 fn seeded_hosted_writes_refuse_a_moved_declaration_before_sending() {
+    use exact_session::CoreSessionHost as Interim;
     use exact_session_host::{
         About, Answer as HostAnswer, Answered, Host, Record, Revisions, StagedStyle, StyleAccepted,
     };
-    use exact_session_host_interim::Interim;
     use std::{
         fs,
         sync::{

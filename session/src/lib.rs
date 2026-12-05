@@ -32,6 +32,7 @@ pub mod cli;
 pub mod client;
 #[cfg(test)]
 mod close_tests;
+mod compiled;
 mod condition;
 pub mod edit;
 mod handles;
@@ -47,7 +48,13 @@ pub mod test_driver;
 mod test_faults;
 
 pub use carried::{built as built_carrier, CarrierChannel, CarrierStarts, Carrying, Starts};
+pub use compiled::Compiled;
+pub use exact_core_engine::{
+    CanonicalInterim, CanonicalInterimOptions, CoreEngine, Declaration, Detail, Exclusion,
+    DEFAULT_VIEWPORT,
+};
 pub use hosts::Hosts;
+pub use observed::decode_observed;
 pub use session_host::CoreSessionHost;
 /// What serves `verify` (LLP 1172.025 A8): given the app's directory and the walk's depth and
 /// states, the receipt as a handle's verdict. It
@@ -63,8 +70,7 @@ pub use exact_session_api as api;
 
 use api::{send, Code, Op, Refused, Reply, Request};
 use exact_engine_api::{Arrival, Call, Calls, Engine, Event, Verdict};
-use exact_engine_calls::{AppSources, CapturedAppSources};
-use exact_engine_interim::{Answering, Calling, CapturedInputs, Interim};
+use exact_engine_calls::{AppSources, CallTracker, Calling};
 use exact_scene::{Side, Tables, TextColour};
 use exact_style::StyleRead;
 use std::collections::BTreeMap;
@@ -189,10 +195,7 @@ pub trait Carries: Engine {
     }
 }
 
-impl<S: Answering> Carries for Interim<S>
-where
-    Interim<S>: Engine<Capability = exact_engine_interim::Capability>,
-{
+impl Carries for CoreEngine {
     fn dispatch_type(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict> {
         self.type_from_host(test_id, text)
     }
@@ -203,15 +206,15 @@ where
         arrival: Option<Arrival>,
         admitted_observation: bool,
     ) -> Verdict {
-        Interim::replay_journal_event(self, event, arrival, admitted_observation)
+        CoreEngine::replay_journal_event(self, event, arrival, admitted_observation)
     }
 
     fn replay_clock_step(&mut self, firing: &exact_engine_api::ClockFiring) -> Verdict {
-        Interim::replay_clock_step(self, firing)
+        CoreEngine::replay_clock_step(self, firing)
     }
 
     fn finish_journal_replay(&mut self) -> bool {
-        Interim::finish_journal_replay(self)
+        CoreEngine::finish_journal_replay(self)
     }
 
     /// None: the session builds this engine only for a plan with no app source.
@@ -225,20 +228,11 @@ where
         reply: exact_engine_api::Reply,
         admitted: impl FnOnce(&exact_engine_api::Reply),
     ) -> Result<Verdict, Verdict> {
-        Interim::deliver_recorded(self, capability, reply, admitted)
+        CoreEngine::deliver_recorded(self, capability, reply, admitted)
     }
 }
 
-trait SessionCalls: Answering {}
-
-impl SessionCalls for AppSources {}
-
-impl<const CLOCK: bool, const SHOWN: bool> SessionCalls for CapturedAppSources<CLOCK, SHOWN> where
-    CapturedInputs<CLOCK, SHOWN>: Answering
-{
-}
-
-impl<S: SessionCalls> Carries for Calling<S> {
+impl<S: CallTracker> Carries for Calling<S> {
     fn dispatch_type(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict> {
         self.type_from_host(test_id, text)
     }
@@ -249,15 +243,15 @@ impl<S: SessionCalls> Carries for Calling<S> {
         arrival: Option<Arrival>,
         admitted_observation: bool,
     ) -> Verdict {
-        Interim::replay_journal_event(self, event, arrival, admitted_observation)
+        CoreEngine::replay_journal_event(self, event, arrival, admitted_observation)
     }
 
     fn replay_clock_step(&mut self, firing: &exact_engine_api::ClockFiring) -> Verdict {
-        Interim::replay_clock_step(self, firing)
+        CoreEngine::replay_clock_step(self, firing)
     }
 
     fn finish_journal_replay(&mut self) -> bool {
-        Interim::finish_journal_replay(self)
+        CoreEngine::finish_journal_replay(self)
     }
 
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
@@ -270,14 +264,11 @@ impl<S: SessionCalls> Carries for Calling<S> {
         reply: exact_engine_api::Reply,
         admitted: impl FnOnce(&exact_engine_api::Reply),
     ) -> Result<Verdict, Verdict> {
-        Interim::deliver_recorded(self, capability, reply, admitted)
+        CoreEngine::deliver_recorded(self, capability, reply, admitted)
     }
 }
 
-impl<S: Answering> Resolved for Interim<S>
-where
-    Interim<S>: Engine<Capability = exact_engine_interim::Capability>,
-{
+impl Resolved for CoreEngine {
     fn style_trace(
         &mut self,
         node: u32,
@@ -289,7 +280,7 @@ where
         self.state(paths)
     }
     fn state_schema(&self) -> Result<String, String> {
-        Interim::state_schema(self)
+        exact_engine_api::host_seams::persist::state_schema(self.plan())
     }
     fn screen(&self) -> Result<Vec<String>, String> {
         self.screen()
@@ -300,7 +291,7 @@ where
     }
 }
 
-impl<S: SessionCalls> Resolved for Calling<S> {
+impl<S: CallTracker> Resolved for Calling<S> {
     fn style_trace(
         &mut self,
         node: u32,
@@ -312,7 +303,7 @@ impl<S: SessionCalls> Resolved for Calling<S> {
         (**self).state(paths)
     }
     fn state_schema(&self) -> Result<String, String> {
-        (**self).state_schema()
+        exact_engine_api::host_seams::persist::state_schema((**self).plan())
     }
     fn screen(&self) -> Result<Vec<String>, String> {
         (**self).screen()
@@ -323,15 +314,15 @@ impl<S: SessionCalls> Resolved for Calling<S> {
     }
 }
 
-impl<S: SessionCalls> Provenance for Calling<S> {
-    fn detail(&self, turn: u64) -> Option<exact_engine_interim::Detail> {
-        (**self).detail(turn).cloned()
+impl<S: CallTracker> Provenance for Calling<S> {
+    fn detail(&self, turn: u64) -> Option<Detail> {
+        (**self).detail(turn)
     }
-    fn declared(&self, kind: exact_engine_interim::Declaration, name: &str) -> Option<String> {
-        (**self).declared(kind, name).map(|p| p.to_string())
+    fn declared(&self, kind: Declaration, name: &str) -> Option<String> {
+        (**self).declared(kind, name)
     }
     fn place(&self, source: exact_engine_api::Source) -> Option<String> {
-        (**self).place(source).map(|p| p.to_string())
+        (**self).source_place(source)
     }
     fn mounted(&self, sites: &[u64]) -> Vec<exact_engine_api::Mounted> {
         (**self).mounted(sites)
@@ -340,9 +331,9 @@ impl<S: SessionCalls> Provenance for Calling<S> {
         (**self).scene()
     }
     fn located(&mut self, kind: u8, id: u64) -> Option<String> {
-        (**self).located(kind, id).map(|p| p.to_string())
+        (**self).located(kind, id)
     }
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>> {
+    fn excluded(&self, test_id: &str) -> Option<Vec<Exclusion>> {
         (**self).excluded(test_id)
     }
 }
@@ -351,9 +342,9 @@ impl<S: SessionCalls> Provenance for Calling<S> {
 /// reader (LLP 1172.025 A3): read only, so reading it moves nothing.
 pub trait Provenance {
     /// Turn `turn`'s detail; none where the engine keeps none.
-    fn detail(&self, turn: u64) -> Option<exact_engine_interim::Detail>;
+    fn detail(&self, turn: u64) -> Option<Detail>;
     /// `file:line:col` of the slot, resource or action `name`.
-    fn declared(&self, kind: exact_engine_interim::Declaration, name: &str) -> Option<String>;
+    fn declared(&self, kind: Declaration, name: &str) -> Option<String>;
     /// `file:line:col` of a source range's start.
     fn place(&self, source: exact_engine_api::Source) -> Option<String>;
     /// Every node of the current scene these plan sites made, with its row keys.
@@ -364,33 +355,30 @@ pub trait Provenance {
     fn located(&mut self, kind: u8, id: u64) -> Option<String>;
     /// The regions that keep out each node whose test id is this literal; none when the
     /// plan declares no such node.
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>>;
+    fn excluded(&self, test_id: &str) -> Option<Vec<Exclusion>>;
 }
 
-impl<S: Answering> Provenance for Interim<S>
-where
-    Interim<S>: Engine<Capability = exact_engine_interim::Capability>,
-{
-    fn detail(&self, turn: u64) -> Option<exact_engine_interim::Detail> {
-        Interim::detail(self, turn).cloned()
+impl Provenance for CoreEngine {
+    fn detail(&self, turn: u64) -> Option<Detail> {
+        CoreEngine::detail(self, turn)
     }
-    fn declared(&self, kind: exact_engine_interim::Declaration, name: &str) -> Option<String> {
-        Interim::declared(self, kind, name).map(|p| p.to_string())
+    fn declared(&self, kind: Declaration, name: &str) -> Option<String> {
+        CoreEngine::declared(self, kind, name)
     }
     fn place(&self, source: exact_engine_api::Source) -> Option<String> {
-        Interim::place(self, source).map(|p| p.to_string())
+        CoreEngine::source_place(self, source)
     }
     fn mounted(&self, sites: &[u64]) -> Vec<exact_engine_api::Mounted> {
-        Interim::mounted(self, sites)
+        CoreEngine::mounted(self, sites)
     }
     fn scene(&self) -> Vec<exact_engine_api::Mounted> {
-        Interim::scene(self)
+        CoreEngine::scene(self)
     }
     fn located(&mut self, kind: u8, id: u64) -> Option<String> {
-        Interim::located(self, kind, id).map(|p| p.to_string())
+        CoreEngine::located(self, kind, id)
     }
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>> {
-        Interim::excluded(self, test_id)
+    fn excluded(&self, test_id: &str) -> Option<Vec<Exclusion>> {
+        CoreEngine::excluded(self, test_id)
     }
 }
 
@@ -563,7 +551,7 @@ pub fn start_app_with_data(
     carrying: Carrying,
     data: Option<PathBuf>,
 ) -> Result<Started, String> {
-    let calls = |plain: &Interim, _: &Path| !plain.own_app_sources().is_empty();
+    let calls = |plain: &CoreEngine, _: &Path| !plain.own_app_sources().is_empty();
     start_chosen(dir, app, (hosts, None, None, data), carrying, calls)
 }
 
@@ -575,7 +563,7 @@ pub fn start_app_verifying(
     carrying: Carrying,
     verifier: Option<Verifier>,
 ) -> Result<Started, String> {
-    let calls = |plain: &Interim, _: &Path| !plain.own_app_sources().is_empty();
+    let calls = |plain: &CoreEngine, _: &Path| !plain.own_app_sources().is_empty();
     start_chosen(dir, app, (hosts, verifier, None, None), carrying, calls)
 }
 
@@ -585,7 +573,7 @@ fn start_chosen(
     app: &Path,
     (hosts, verifier, faults, data): Chosen,
     carrying: Carrying,
-    calls: fn(&Interim, &Path) -> bool,
+    calls: fn(&CoreEngine, &Path) -> bool,
 ) -> Result<Started, String> {
     begin(Some(app), dir, hosts, move |mut begun, ready| {
         let app = begun
@@ -1411,7 +1399,7 @@ pub fn after_close<T>(
 /// each reopen. Every capability it mints carries an identity drawn when the session starts
 /// and kept across its reopens, so no other session, of this app or another, accepts its
 /// completions (LLP 1172.025 A7).
-pub fn interim_for(app: &Path, dir: &Path) -> impl Fn() -> Result<Interim, String> + Send {
+pub fn interim_for(app: &Path, dir: &Path) -> impl Fn() -> Result<CoreEngine, String> + Send {
     interim_for_with(app, dir, None)
 }
 
@@ -1428,7 +1416,7 @@ pub fn interim_for_capture(
     app: &Path,
     dir: &Path,
     host: &'static str,
-) -> impl Fn() -> Result<Interim, String> + Send {
+) -> impl Fn() -> Result<CoreEngine, String> + Send {
     interim_for_session(app, session_identity(dir), Some(host))
 }
 
@@ -1438,7 +1426,7 @@ pub fn interim_for_capture_session(
     app: &Path,
     session: u64,
     host: &'static str,
-) -> impl Fn() -> Result<Interim, String> + Send {
+) -> impl Fn() -> Result<CoreEngine, String> + Send {
     interim_for_session(app, session, Some(host))
 }
 
@@ -1446,7 +1434,7 @@ fn interim_for_with(
     app: &Path,
     dir: &Path,
     host: Option<&'static str>,
-) -> impl Fn() -> Result<Interim, String> + Send {
+) -> impl Fn() -> Result<CoreEngine, String> + Send {
     interim_for_session(app, session_identity(dir), host)
 }
 
@@ -1454,10 +1442,10 @@ fn interim_for_session(
     app: &Path,
     session: u64,
     host: Option<&'static str>,
-) -> impl Fn() -> Result<Interim, String> + Send {
+) -> impl Fn() -> Result<CoreEngine, String> + Send {
     let app = app.join("app.contract");
     move || {
-        let compiled = exact_engine_interim::Compiled::with_refusal(&app, |error| {
+        let compiled = Compiled::with_refusal(&app, |error| {
             if let Some(host) = host {
                 let root = app.parent().expect("an app directory");
                 edit::compile_refusal(error, root, Some(host))
@@ -1467,19 +1455,19 @@ fn interim_for_session(
                 error.to_string()
             }
         })?;
-        Interim::compiled(&compiled, session)
+        compiled.engine(session)
     }
 }
 
 /// The engine for an app directory, with an app-derived session identity and its own
 /// reply generation.
-pub fn interim(app: &Path) -> Result<Interim, String> {
-    Interim::new(&app.join("app.contract"), identity(app))
+pub fn interim(app: &Path) -> Result<CoreEngine, String> {
+    Compiled::open(&app.join("app.contract"), identity(app))
 }
 
 /// [`interim`] for an app whose plan has an app source: the engine that issues its calls.
 pub fn calling(app: &Path) -> Result<Calling<AppSources>, String> {
-    Calling::from_app(&app.join("app.contract"), identity(app))
+    Compiled::open_calling(&app.join("app.contract"), identity(app))
 }
 
 fn identity(app: &Path) -> u64 {
