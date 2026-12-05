@@ -1,4 +1,5 @@
-//! Move parsed press attributes into their owner's active part, retaining values verbatim.
+//! Move parsed press attributes into their owner's active part, and rename one already
+//! there, retaining values verbatim.
 
 use crate::lexer::{Lexer, Token, TokenKind};
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
@@ -125,6 +126,35 @@ impl Paints<'_> {
             .iter()
             .filter_map(|a| Some((a, property(&a.name)?)))
             .collect();
+        // A retired row already in an `:active` part is renamed where it
+        // stands, its value and its place in the block kept.
+        for attr in attrs {
+            let Some(("active", row)) = crate::state::state_of(&attr.name) else {
+                continue;
+            };
+            let Some(name) = property(row) else {
+                continue;
+            };
+            let twice = attrs.iter().any(|a| a.name == format!(":active {name}"))
+                || paints.iter().any(|(_, moved)| *moved == name);
+            if twice {
+                return Err(vec![SyntaxError {
+                    id: "syntax-migrate-press",
+                    message: format!("cannot rename `{row}` in `:active`: the same paint is already there as `{name}`; keep one value before migrating"),
+                    span: attr.span,
+                }]);
+            }
+            let start = self.offset(attr.span, false);
+            let end = self.offset(attr.span, true);
+            if self.src.get(start..end) != Some(row) {
+                return Err(vec![SyntaxError {
+                    id: "syntax-migrate-press",
+                    message: format!("cannot rename `{row}` in `:active`: its name is not where the parser put it"),
+                    span: attr.span,
+                }]);
+            }
+            self.edits.push((start, end, name.to_string()));
+        }
         if paints.is_empty() {
             return Ok(());
         }

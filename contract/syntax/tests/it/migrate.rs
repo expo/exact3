@@ -140,3 +140,49 @@ fn press_migration_keeps_indentation_positionals_and_line_endings() {
         assert_eq!(migrate(&after).unwrap(), after);
     }
 }
+
+#[test]
+fn press_rows_already_in_an_active_part_are_renamed_in_place() {
+    let before = r##"style Card
+  padding=8
+  :active
+    opacity = 0.8
+    -exact-press-scale = 0.96
+component App
+  view
+    column class=Card
+      button testId="go"
+        :active
+          background-color="#eeeeee"
+          -exact-press-scale=(true ? 0.9 : 1)
+          -exact-press-color="#111111"
+        text "Go"
+"##;
+    let after = migrate(before).unwrap();
+    assert_eq!(
+        after,
+        r##"style Card
+  padding=8
+  :active
+    opacity = 0.8
+    scale = 0.96
+component App
+  view
+    column class=Card
+      button testId="go"
+        :active
+          background-color="#eeeeee"
+          scale=(true ? 0.9 : 1)
+          color="#111111"
+        text "Go"
+"##
+    );
+    assert_eq!(migrate(&after).unwrap(), after);
+    // A renamed row that would say a paint twice is refused, the source kept.
+    for twice in [
+        "component App\n  view\n    button\n      :active\n        scale=0.9\n        -exact-press-scale=0.8\n      text \"x\"\n",
+        "component App\n  view\n    button -exact-press-scale=0.9\n      :active\n        -exact-press-scale=0.8\n      text \"x\"\n",
+    ] {
+        assert!(migrate(twice).is_err(), "{twice}");
+    }
+}
