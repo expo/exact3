@@ -59,15 +59,13 @@ import UIKit
         guard let scroll = views[id] as? UIScrollView, let route = scrollInsets.routes[id] else {
           continue
         }
-        let never =
-          (cover && !hasScrollInsetBar(route) && !seeded("measure-caltrain-home-automatic-insets"))
-          || seeded("viewport-never-insets")
+        let never = cover && !hasScrollInsetBar(route)
         let policy: UIScrollView.ContentInsetAdjustmentBehavior = never ? .never : .automatic
         let created = scrollInsets.mounted[id] == true
         if created || scroll.contentInsetAdjustmentBehavior != policy {
           let previous = scroll.contentOffset
           scroll.contentInsetAdjustmentBehavior = policy
-          if !created && policy == .automatic && !seeded("viewport-loses-scroll-origin") {
+          if !created && policy == .automatic {
             // UIKit changes the inset basis while keeping the raw offset.
             let own = scroll.contentInset
             let adjusted = scroll.adjustedContentInset
@@ -83,10 +81,6 @@ import UIKit
           }
           #if DEVELOPMENT
             operationWork["scroll-inset-writes", default: 0] += 1
-            if seeded("scroll-inset-extra-write") {
-              scroll.contentInsetAdjustmentBehavior = policy
-              operationWork["scroll-inset-writes", default: 0] += 1
-            }
           #endif
         }
       }
@@ -97,8 +91,7 @@ import UIKit
 #endif
 extension SessionView {
   var viewportCover: Bool {
-    let cover = session.map(exact_session_viewport_cover) ?? false
-    return seeded("viewport-cover") ? !cover : cover
+    session.map(exact_session_viewport_cover) ?? false
   }
   func fitViewport(cover: Bool) {
     var at: UIResponder? = self
@@ -109,7 +102,6 @@ extension SessionView {
   }
 
   func prepareOpeningViewport() -> String? {
-    if seeded("viewport-stale-open"), snapshot?.header.revision != 0 { return nil }
     fitViewport(cover: viewportCover)
     layoutIfNeeded()
     return reportViewport(publish: false)
@@ -142,18 +134,9 @@ extension SessionView {
       return publish ? nil : "lay out a positive viewport before opening"
     }
     guard size != viewport || font != self.font || insets != viewportInsets else { return nil }
-    var sent = seeded("safe-area-zero") ? UIEdgeInsets.zero : insets
-    #if DEVELOPMENT
-      if seeded("safe-area-invalid"), !publish { sent.top = -1 }
-      if seeded("safe-area-mixed-rotation"), publish,
-        (size.width > size.height) != (viewport.width > viewport.height)
-      {
-        sent = viewportInsets
-      }
-    #endif
     let sample = ExactSafeAreaInsets(
-      top: Float(sent.top), right: Float(sent.right),
-      bottom: Float(sent.bottom), left: Float(sent.left))
+      top: Float(insets.top), right: Float(insets.right),
+      bottom: Float(insets.bottom), left: Float(insets.left))
     func send() -> Int32 {
       #if DEVELOPMENT
         operationWork["viewport-updates", default: 0] += 1
@@ -163,11 +146,6 @@ extension SessionView {
       )
     }
     let result = send()
-    #if DEVELOPMENT
-      if seeded("safe-area-duplicate") && result > 0 {
-        _ = send()
-      }
-    #endif
     guard result >= 0 else { return sessionError() }
     viewport = size
     self.font = font

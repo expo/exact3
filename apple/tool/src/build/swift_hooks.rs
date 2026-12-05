@@ -39,6 +39,7 @@ pub(super) struct SwiftHooks {
     pub resident: bool,
     pub development: bool,
     pub observation: bool,
+    pub simulator_nav_walk: bool,
     pub notes_acceptance: bool,
     pub tabs_acceptance: bool,
     pub navigation_acceptance: bool,
@@ -349,6 +350,11 @@ impl SwiftHooks {
         } else {
             out.push_str("  @inline(__always) func attachAcceptanceSuites() {}\n");
         }
+        if !self.development && (self.has_acceptance() || self.simulator_nav_walk) {
+            out.push_str("  @inline(__always) func seeded(_ name: String) -> Bool { false }\n");
+            out.push_str("  @inline(__always) var seed: String { \"\" }\n");
+            out.push_str("  @inline(__always) var seedOverride: String? { get { nil } set {} }\n");
+        }
         if self.navigation_acceptance && self.development {
             out.push_str("  @inline(__always) func allowZeroScrollSeed() -> Bool { seeded(\"chrome-zero-scroll\") }\n");
         } else {
@@ -594,6 +600,9 @@ impl SwiftHooks {
             }
             if !self.colour_scopes {
                 out.push_str("  @inline(__always) func clearImageScopeTint() {}\n");
+            }
+            if !self.development && self.image_accessibility_acceptance {
+                out.push_str("  @inline(__always) func configure(source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String, loader: ImageLoader, seed: String, initialSize: CGSize? = nil, onNatural: ((CGSize?) -> Void)? = nil) { configure(source: source, kind: kind, fit: fit, tint: tint, label: label, loader: loader, initialSize: initialSize, onNatural: onNatural) }\n");
             }
             out.push_str("}\n");
         }

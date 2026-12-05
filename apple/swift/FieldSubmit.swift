@@ -15,14 +15,14 @@ extension SessionView {
     return true
   }
   func updateFieldAccessory(_ field: UITextField, refreshing: Bool) -> Bool {
-    if refreshing && (!field.isFirstResponder || seeded("field-keeps-focused-accessory")) {
+    if refreshing && !field.isFirstResponder {
       return false
     }
     let id = UInt32(clamping: field.tag)
     let submits = (snapshot?.node(id)?.flags ?? 0) & SceneFlag.fieldSubmit != 0
     let pad = field.keyboardType == .numberPad || field.keyboardType == .decimalPad
     guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,
-      pad || seeded("field-accessory-on-text"), submits || seeded("field-accessory-without-submit")
+      pad, submits
     else {
       guard field.inputAccessoryView != nil else { return false }
       field.inputAccessoryView = nil
@@ -74,9 +74,7 @@ extension SessionView {
           field, value, shown, flags: node.flags, capture: changeDrafts[id]?.heldCapture)
       else { return false }
       if changeDrafts[id] != nil {
-        changeDrafts[id] =
-          seeded("field-forgets-return-value")
-          ? nil : FieldChangeDraft(original: value, owner: nil)
+        changeDrafts[id] = FieldChangeDraft(original: value, owner: nil)
       }
     #else
       guard settleReturnFieldInput(field, value, shown, flags: node.flags, capture: nil) else {
@@ -93,9 +91,7 @@ extension SessionView {
   ) -> Bool {
     let id = shown.target.node
     let observed = objc_getAssociatedObject(field, SubmitObservation.key) as? String
-    let pending =
-      dirtyFields[id] != nil
-      || (composingFields[id] != nil && !seeded("field-replays-composition-on-return"))
+    let pending = dirtyFields[id] != nil || composingFields[id] != nil
     let last = pending ? observed ?? fieldValues[id] : fieldValues[id] ?? observed
     let heldComposition = composingFields[id]?.candidate.map { _ in
       compositionCapture(id, extending: FieldCapture())
@@ -110,15 +106,11 @@ extension SessionView {
 
   func deliverFieldSubmit(_ shown: ShownTarget) {
     guard let session else { return }
-    if !seeded("field-drops-submit") {
-      for _ in 0..<(seeded("field-repeats-submit") ? 2 : 1) {
-        var target = shown.target
-        var queued = false
-        if !postFieldSubmit(session, &target, shown.authority.raw, &queued) {
-          refuse(sessionError())
-        }
-        if queued { runPosted(shown: true) }
-      }
+    var target = shown.target
+    var queued = false
+    if !postFieldSubmit(session, &target, shown.authority.raw, &queued) {
+      refuse(sessionError())
     }
+    if queued { runPosted(shown: true) }
   }
 }

@@ -74,6 +74,7 @@ pub use paths::build_scroll_only_automation_seed;
 pub use publication::outcome;
 use publication::{directory_bytes, launch_link, plist, plist_for_world, worlds};
 pub mod resident;
+pub mod seed_patches;
 mod vectors;
 fn app_product(options: Options, app: &str, transport: bool, unused: bool) -> Result<Product> {
     let source = root().join(format!("apps/{app}/app.contract"));
@@ -828,6 +829,7 @@ fn build_at(
             resident: resident.is_some(),
             development,
             observation: simulator || notes_checks,
+            simulator_nav_walk: simulator && navigation && resident.is_none(),
             notes_acceptance: notes_checks,
             tabs_acceptance: development && app == "apple-tabs",
             navigation_acceptance,
@@ -1193,6 +1195,13 @@ fn build_at(
         }
     }
     prebuilt::status_observation(simulator, app, app_dir, &mut sources, &mut args);
+    if development {
+        seed_patches::stage_sources(
+            &mut sources,
+            &out.join("seeded_swift"),
+            seed_patches::SeedSelection::All,
+        )?;
+    }
     args.extend(
         sources
             .iter()

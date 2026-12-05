@@ -20,7 +20,7 @@ extension SessionView {
   func presentDocumentTitle() {
     guard let snapshot, let scene = window?.windowScene,
       let screen = window?.rootViewController as? ScreenController,
-      screen.sessions.first === self, !seeded("head-drops-title")
+      screen.sessions.first === self
     else { return }
     var count = 0
     let title = exact_snapshot_title(snapshot.raw, &count).map {

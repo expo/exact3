@@ -35,7 +35,6 @@ extension SessionView {
       let length = CGFloat(vertical ? port.height : port.width)
       return port.mandatory != 0 || abs(nearest - projected) <= length / 3 ? nearest : projected
     }
-    if seeded("css-snap") { return CGPoint(x: proposed.x + 17, y: proposed.y) }
     return CGPoint(x: axis(false, proposed.x), y: axis(true, proposed.y))
   }
   @objc func scrollViewWillEndDragging(

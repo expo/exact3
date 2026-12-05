@@ -76,22 +76,18 @@ extension SessionView {
   }
   func applyTypography(_ label: UILabel, _ id: UInt32) {
     let row = textStyle(id)
-    var height = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
-    if seeded("line-height-measured-not-drawn") { height = nil }
+    let height = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
     let text = label.text ?? ""
     let settings = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, row?.whitespace ?? 0)
-    label.numberOfLines = seeded("three-lines-in-two-line-box") && row?.clamp == 2 ? 3 : settings.0
-    let mode: NSLineBreakMode =
-      seeded("ellipsis-dropped") && settings.1 == .byTruncatingTail ? .byClipping : settings.1
+    label.numberOfLines = settings.0
+    let mode = settings.1
     label.lineBreakMode = mode
     var attributes = lineAttributes(
       label.font, height, label.textAlignment, mode,
-      seeded("kerning-dropped") ? 0 : CGFloat(row?.spacing ?? 0), writingDirection(id))
+      CGFloat(row?.spacing ?? 0), writingDirection(id))
     attributes.merge(textDecoration(row?.decoration ?? 0)) { _, new in new }
-    if seeded("underline-missing") { attributes[.underlineStyle] = 0 }
     let content = NSAttributedString(string: text, attributes: attributes)
-    label.attributedText =
-      seeded("white-space-not-collapsed") ? content : paragraphText(content, row?.whitespace ?? 0)
+    label.attributedText = paragraphText(content, row?.whitespace ?? 0)
   }
 }
 

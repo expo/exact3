@@ -18,13 +18,6 @@ extension SessionView: UINavigationControllerDelegate {
       for entry in entries where entry.outlet != 0 && (!tabbed || entry.presented_stack != 0) {
         groups[entry.outlet, default: []].append(entry)
       }
-      #if DEVELOPMENT
-        if seeded("appends-unbound-tab"),
-          let outlet = snapshot?.all.first(where: { groups[$0] != nil })
-        {
-          groups[outlet]! += (snapshot?.entries ?? []).filter { $0.node == 0 && $0.outlet == 0 }
-        }
-      #endif
       return groups
     #else
       var outlet: UInt32 = 0
@@ -37,12 +30,7 @@ extension SessionView: UINavigationControllerDelegate {
     #endif
   }
   func entriesForPop(_ outlet: UInt32) -> [ExactSceneEntry] {
-    #if DEVELOPMENT
-      if seed == "mixes-outlets" {
-        return snapshot!.entries.filter { $0.outlet == viewportOutlet || $0.node == 0 }
-      }
-    #endif
-    return entryGroups()[outlet] ?? []
+    entryGroups()[outlet] ?? []
   }
   func entryContent(_ entry: ExactSceneEntry) -> CGRect {
     #if NAV_CHROME
@@ -73,13 +61,6 @@ extension SessionView: UINavigationControllerDelegate {
     defer { installing = false }
     var stacks: [UInt32: [UIViewController]] = [:]
     for (outlet, group) in entryGroups() {
-      #if DEVELOPMENT
-        let resets =
-          seeded("resets-tab-stack") && group.count > 1
-          && group.last.flatMap { controllers[$0.visit] }.map { c in
-            navigation[outlet]?.viewControllers.contains(c) == false
-          } == true
-      #endif
       for entry in group {
         #if NATIVE_HINTS
           let controller = entryController(entry)
@@ -91,23 +72,18 @@ extension SessionView: UINavigationControllerDelegate {
             content.tag = Int(entry.node)
             controller.view = content
             controller.view.backgroundColor = .systemBackground
-            if seeded("forces-back-title") { controller.navigationItem.backButtonTitle = "Back" }
           }
           controller.view.tag = Int(entry.node)
           controllers[entry.visit] = controller
         #endif
         stacks[outlet, default: []].append(controller)
       }
-      #if DEVELOPMENT
-        if resets { stacks[outlet]?.removeLast() }
-        if seeded("blank-tab-top") { stacks[outlet, default: []].append(UIViewController()) }
-      #endif
     }
     for (outlet, nav) in navigation {
       #if BACK_GUARDS
         if let outgoing = nav.topViewController, outgoing.navigationItem.backAction != nil,
           let layer = outgoing.viewIfLoaded?.layer,
-          departingLayers.contains(layer) || seeded("stages-retained-pop"),
+          departingLayers.contains(layer),
           let stack = stacks[outlet], !stack.isEmpty,
           nav.viewControllers.dropLast().elementsEqual(stack), nav.viewIfLoaded?.window != nil
         {
@@ -132,9 +108,6 @@ extension SessionView: UINavigationControllerDelegate {
       }
     }
     for outlet in Array(navigation.keys) where stacks[outlet] == nil {
-      #if DEVELOPMENT
-        if seed == "keeps-outlet" { continue }
-      #endif
       let nav = navigation.removeValue(forKey: outlet)!
       #if ROUTED_PAINT
         navigationAncestors.removeValue(forKey: outlet)
@@ -193,7 +166,7 @@ extension SessionView: UINavigationControllerDelegate {
       pendingGuardedPops.removeAll()
       for outlet in pops.keys {
         guard let nav = navigation[outlet] else { continue }
-        nav.popViewController(animated: !seeded("skips-guarded-pop-animation"))
+        nav.popViewController(animated: true)
         #if DEVELOPMENT
           if let transition = nav.transitionCoordinator, transition.isAnimated {
             worked("back-pop-ms", UInt32(transition.transitionDuration * 1000))
@@ -228,8 +201,7 @@ extension SessionView: UINavigationControllerDelegate {
     func retireNavigationView(_ view: UIView) {
       let departing = keepsDepartingAttachment(view.layer)
       #if IMAGES
-        (view as? SceneImageView)?.retireImage(
-          keepingDisplay: departing && !seeded("clears-departing-image"))
+        (view as? SceneImageView)?.retireImage(keepingDisplay: departing)
       #endif
       if !departing { view.removeFromSuperview() }
     }
@@ -239,7 +211,6 @@ extension SessionView: UINavigationControllerDelegate {
       #if DEVELOPMENT
         if !departingLayers.isEmpty {
           worked("back-pop-removed-attachment", 0)
-          if seeded("duplicates-pop-attachment-check") { _ = leavesWithPop(layer) }
         }
       #endif
       return leavesWithPop(layer)
@@ -265,9 +236,6 @@ extension SessionView: UINavigationControllerDelegate {
           return departingLayers.contains(ancestor)
         }
       }
-      #if DEVELOPMENT
-        if seeded("rechecks-pop-content") { for _ in 0..<16 { _ = containsDeparture() } }
-      #endif
       return containsDeparture()
     }
 
@@ -298,10 +266,6 @@ extension SessionView: UINavigationControllerDelegate {
         defer {
           operationWork["back-guard-ns"] = Int((CACurrentMediaTime() - started) * 1_000_000_000)
         }
-        if seeded("walks-retained-back-guards"), let snapshot {
-          snapshot.entries.forEach(updateBackGuard)
-          return
-        }
       #endif
       entries.forEach(updateBackGuard)
     }
@@ -317,7 +281,6 @@ extension SessionView: UINavigationControllerDelegate {
       let guarded = entry.backGuarded && nav.viewControllers.first !== controller
       guard (item.backAction != nil) != guarded else { return }
       #if DEVELOPMENT
-        if !guarded && seeded("keeps-back-action") { return }
         worked("back-guard-update", entry.node)
       #endif
       // backAction preserves UIKit's button appearance and replaces its tap action.
@@ -329,14 +292,6 @@ extension SessionView: UINavigationControllerDelegate {
             let nav = controller.navigationController as? GuardedNavigationController,
             nav.topViewController === controller
           else { return }
-          #if DEVELOPMENT
-            if self?.seeded("pops-before-back-guard") == true
-              || self?.seeded("replays-completed-back") == true
-            {
-              nav.popViewController(animated: true)
-              return
-            }
-          #endif
           self?.postBack(nav.outlet)
         } : nil
       if nav.topViewController === controller { nav.updatePopGuard() }
@@ -354,7 +309,6 @@ extension SessionView: UINavigationControllerDelegate {
       content.tag = Int(entry.node)
       content.backgroundColor = .systemBackground
       controller.view = content
-      if seeded("forces-back-title") { controller.navigationItem.backButtonTitle = "Back" }
       controllers[entry.visit] = controller
       return controller
     }
@@ -377,8 +331,7 @@ extension SessionView: UINavigationControllerDelegate {
     #endif
     for (outlet, nav) in navigation {
       let placed =
-        snapshot?.entries.contains(where: { $0.node == outlet }) == true
-          && !seeded("stack-in-own-entry") ? nil : placement(outlet)
+        snapshot?.entries.contains(where: { $0.node == outlet }) == true ? nil : placement(outlet)
       var frame = bounds
       if let (parent, rect) = placed {
         frame = parent.convert(rect, to: self)
@@ -389,13 +342,11 @@ extension SessionView: UINavigationControllerDelegate {
         #if VIEWPORT
           #if DEVELOPMENT && OBSERVATION
             let cover = readCover()
-            if countCoverWork && seeded("repeats-cover-read") { _ = readCover() }
           #else
             let cover = viewportCover
           #endif
           let chrome =
-            cover && !seeded("measure-caltrain-home-hidden-bar")
-            ? 0 : nav.navigationBar.frame.maxY + nav.view.safeAreaInsets.bottom
+            cover ? 0 : nav.navigationBar.frame.maxY + nav.view.safeAreaInsets.bottom
           frame.size.height = min(frame.height + chrome, max(0, bounds.maxY - frame.minY))
         #else
           frame.size.height = min(
@@ -404,12 +355,12 @@ extension SessionView: UINavigationControllerDelegate {
         #endif
       }
       #if ROUTED_PAINT
-        if installing && !seeded("installs-fallback-parent") {
+        if installing {
           if let parent = nav.view.superview { nav.view.frame = convert(frame, to: parent) }
           nav.view.layoutIfNeeded()
           continue
         }
-        var target = seeded("lifts-stack-outside-wrapper") ? self : placed?.0 ?? self
+        var target = placed?.0 ?? self
         if installing || navigationAncestors[outlet] == nil {
           var backing: UIView?
           #if BACK_GUARDS
@@ -419,40 +370,27 @@ extension SessionView: UINavigationControllerDelegate {
           #endif
           if !installing, let snapshot = snapshot {
             var ancestors = Set<UInt32>()
-            for _ in 0..<(seeded("root-paint-excess-work") ? 16 : 1) {
-              var at = Int64(destination?.view.tag ?? 0)
-              while at >= 0 {
-                let id = UInt32(at)
-                ancestors.insert(id)
-                at = navigationParent(snapshot, id)
-                guard at >= 0, backing == nil,
-                  !seeded("lifts-stack-outside-wrapper"),
-                  let view = views[UInt32(at)], layers[UInt32(at)] != nil,
-                  !view.isDescendant(of: nav.view),
-                  view.convert(view.bounds, to: target).contains(placed?.1 ?? bounds),
-                  target.isDescendant(of: view) || view.isDescendant(of: target)
-                else { continue }
-                backing = view
-                if !seeded("root-paint-in-front")
-                  && (view.isDescendant(of: target) || seeded("root-paint-lifts-scroll"))
-                {
-                  target = view
-                }
+            var at = Int64(destination?.view.tag ?? 0)
+            while at >= 0 {
+              let id = UInt32(at)
+              ancestors.insert(id)
+              at = navigationParent(snapshot, id)
+              guard at >= 0, backing == nil,
+                let view = views[UInt32(at)], layers[UInt32(at)] != nil,
+                !view.isDescendant(of: nav.view),
+                view.convert(view.bounds, to: target).contains(placed?.1 ?? bounds),
+                target.isDescendant(of: view) || view.isDescendant(of: target)
+              else { continue }
+              backing = view
+              if view.isDescendant(of: target) {
+                target = view
               }
             }
             navigationAncestors[outlet] = ancestors
           }
-          let clear =
-            backing.flatMap { layers[UInt32($0.tag)]?.backgroundColor?.alpha } == 1
-            || (backing != nil && seeded("root-paint-clears-nonfill"))
-          #if BACK_GUARDS
-            let backingEntry =
-              seeded("keeps-outgoing-backing") ? nav.topViewController : destination
-          #else
-            let backingEntry = destination
-          #endif
-          for entry in nav.viewControllers
-          where entry === backingEntry || !seeded("keeps-covered-backing") {
+          let clear = backing.flatMap { layers[UInt32($0.tag)]?.backgroundColor?.alpha } == 1
+          let backingEntry = destination
+          for entry in nav.viewControllers {
             #if BACK_GUARDS
               if pendingGuardedPops[outlet] != nil && entry === nav.topViewController
                 && entry !== backingEntry
@@ -466,14 +404,11 @@ extension SessionView: UINavigationControllerDelegate {
             if content.backgroundColor != background { content.backgroundColor = background }
             if content.isOpaque == clear { content.isOpaque = !clear }
           }
-          if seeded("root-paint-dropped"), let backing = backing {
-            layers[UInt32(backing.tag)]?.isHidden = true
-          }
         } else {
           target = nav.view.superview ?? target
         }
       #else
-        let target = seeded("lifts-stack-outside-wrapper") ? self : placed?.0 ?? self
+        let target = placed?.0 ?? self
       #endif
       if nav.view.superview !== target {
         worked("navigation-insert", outlet)
@@ -492,7 +427,7 @@ extension SessionView: UINavigationControllerDelegate {
     #if NATIVE_HINTS
       if tabbedDelta && orderParents.isEmpty { return }
     #endif
-    if !seeded("skips-order"), let snapshot = snapshot {
+    if let snapshot = snapshot {
       for id in mountOrder(snapshot.all) {
         #if NATIVE_HINTS
           if tabbedDelta {
@@ -511,7 +446,7 @@ extension SessionView: UINavigationControllerDelegate {
         if let view = views[id] {
           view.superview?.bringSubviewToFront(view)
           #if APPEARANCE
-            if let layer = layers[id], !seeded("leaves-loose-paint-behind") {
+            if let layer = layers[id] {
               view.layer.superlayer?.insertSublayer(layer, below: view.layer)
             }
           #endif
@@ -582,9 +517,7 @@ extension SessionView: UINavigationControllerDelegate {
       defer { guardedNavigation?.expectCompletion(nil) }
     #endif
     guard !installing,
-      let outlet = navigation.first(where: {
-        $0.value === navigationController || seeded("ignores-pop-outlet")
-      })?.key
+      let outlet = navigation.first(where: { $0.value === navigationController })?.key
     else { return }
     let entries = entriesForPop(outlet)
     // Compare the shown platform destination with the entries; the native array is never the stack.
@@ -595,13 +528,7 @@ extension SessionView: UINavigationControllerDelegate {
     }
     #if BACK_GUARDS
       if let guardedNavigation {
-        func complete() {
-          if guardedNavigation.consumeCompletion(viewController) { postBack(outlet) }
-        }
-        complete()
-        #if DEVELOPMENT
-          if seeded("replays-completed-back") { complete() }
-        #endif
+        if guardedNavigation.consumeCompletion(viewController) { postBack(outlet) }
         return
       }
     #endif
@@ -622,7 +549,7 @@ extension SessionView: UINavigationControllerDelegate {
         ])
       }
       if let sink = backSink {
-        sink(seed == "wrong-pop-outlet" ? outlet &+ 1 : outlet)
+        sink(outlet)
         return
       }
     #endif
@@ -660,9 +587,6 @@ extension SessionView: UINavigationControllerDelegate {
 
     func updatePopGuard() {
       let guarded = topViewController?.navigationItem.backAction != nil
-      #if DEVELOPMENT
-        if argument("--applier-seed") == "allows-guarded-swipe" { return }
-      #endif
       if guarded || interactivePopGestureRecognizer?.delegate is PopGuard {
         edge.update(interactivePopGestureRecognizer, guarded: guarded)
       }

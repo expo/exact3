@@ -4,7 +4,6 @@ final class SceneImageView: UIImageView {
   #if IMAGE_CONTROL_HIT
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
       // A picture inside a control contributes its pixels and size. The enclosing control takes the tap.
-      if seeded("image-takes-control-hit") { return super.point(inside: point, with: event) }
       var ancestor = superview
       while let view = ancestor {
         if view is UIControl { return false }
@@ -22,19 +21,11 @@ final class SceneImageView: UIImageView {
     weak var mountProbe: AnyObject?
   #endif
   #if DEVELOPMENT
-    private var seed = ""
     private var loadFailure = ""
     private func clearLoadFailure() { loadFailure = "" }
   #else
     private func clearLoadFailure() {}
   #endif
-  private func seeded(_ name: String) -> Bool {
-    #if DEVELOPMENT
-      return seed == name
-    #else
-      return false
-    #endif
-  }
   private var onNatural: ((CGSize?) -> Void)?
   private var decodedOnMain = false
   private var authoredTint: UIColor?
@@ -86,22 +77,19 @@ final class SceneImageView: UIImageView {
   private func cancelImageRequest() {
     if !source.isEmpty { notifyImageMountRemoved(cancelled: interest != nil) }
     identity = UUID()
-    if !seeded("image-stale-response"), let (url, ticket) = interest { loader?.cancel(url, ticket) }
+    if let (url, ticket) = interest { loader?.cancel(url, ticket) }
     interest = nil
   }
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
-    loader: ImageLoader, seed: String = "", initialSize: CGSize? = nil,
+    loader: ImageLoader, initialSize: CGSize? = nil,
     onNatural: ((CGSize?) -> Void)? = nil
   ) {
     let refit = self.fit != fit
     self.onNatural = onNatural
-    #if DEVELOPMENT
-      self.seed = seed
-    #endif
     self.fit = fit
     accessibilityLabel = label
-    isAccessibilityElement = !label.isEmpty || seeded("image-decorative-accessible")
+    isAccessibilityElement = !label.isEmpty
     accessibilityTraits = .image
     authoredTint = tint
     #if !COLOUR_SCOPES
@@ -120,7 +108,7 @@ final class SceneImageView: UIImageView {
         image = previous
         natural = previousSize
       }
-      if source.isEmpty && !seeded("image-clear-unreported") { onNatural?(nil) }
+      if source.isEmpty { onNatural?(nil) }
       if kind == 2 {
         image = UIImage(systemName: source)
         if image == nil {
@@ -146,8 +134,7 @@ final class SceneImageView: UIImageView {
     updateMode()
   }
   private func updateMode() {
-    let chosen = seeded("image-fit-swapped") ? (fit == 2 ? 3 : fit == 3 ? 2 : fit) : fit
-    switch chosen {
+    switch fit {
     case 2: contentMode = .scaleAspectFit
     case 3: contentMode = .scaleAspectFill
     case 4: contentMode = .center
@@ -156,7 +143,7 @@ final class SceneImageView: UIImageView {
         natural.width <= bounds.width && natural.height <= bounds.height ? .center : .scaleAspectFit
     default: contentMode = .scaleToFill
     }
-    clipsToBounds = chosen == 3 || chosen == 4
+    clipsToBounds = fit == 3 || fit == 4
   }
   private func requestIfSized(_ changed: Bool, in points: CGSize) {
     guard let loader = loader, !source.isEmpty else { return }
@@ -172,15 +159,13 @@ final class SceneImageView: UIImageView {
     identity = UUID()
     let expected = identity
     let finish: (Result<LoadedImage, Error>) -> Void = { [weak self] result in
-      guard let self = self, self.identity == expected || self.seeded("image-stale-response") else {
+      guard let self = self, self.identity == expected else {
         return
       }
       self.interest = nil
       switch result {
       case .success(let loaded):
-        self.image =
-          self.seeded("image-full-colour-tint")
-          ? loaded.image.withRenderingMode(.alwaysTemplate) : loaded.image
+        self.image = loaded.image
         #if COLOUR_SCOPES
           self.applyImageTint()
         #else
@@ -195,12 +180,11 @@ final class SceneImageView: UIImageView {
         #if DEVELOPMENT
           self.loadFailure = error.localizedDescription
         #endif
-        if self.seeded("image-failed-replacement-cleared") { self.image = nil }
         NSLog("Exact refused image: %@; check the source and response", error.localizedDescription)
       }
     }
     if kind == 0, let url = URL(string: source) {
-      if !seeded("image-stale-response"), let (old, ticket) = interest {
+      if let (old, ticket) = interest {
         loader.cancel(old, ticket)
       }
       interest = (url, loader.load(url, pixels: size, fit: fit, scale: scale, done: finish))

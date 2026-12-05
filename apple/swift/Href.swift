@@ -11,7 +11,6 @@ final class LinkTextControl: UIControl {
 extension SessionView {
   @discardableResult func followHref(_ id: UInt32) -> Bool {
     guard let s = snapshot, let r: ExactSceneHref = s.row(id, .href) else { return false }
-    if seeded("href-lost") { return true }
     let destination = stringBytes {
       exact_snapshot_side_text(s.raw, SceneTable.href.rawValue, UInt64(id), $0)
     }

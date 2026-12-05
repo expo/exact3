@@ -225,12 +225,7 @@ extension SessionView {
         }
         return nil
       }
-      var scrolls = Set(
-        snapshot.subtree(geometry + removed).compactMap {
-          seeded("misses-removed-scroll-ancestor")
-            ? (placement($0)?.0 as? UIScrollView).map { UInt32($0.tag) } : scrollAncestor($0)
-        }
-      )
+      var scrolls = Set(snapshot.subtree(geometry + removed).compactMap(scrollAncestor))
     #endif
     #if SCROLL && VIEWPORT && NAV_CHROME
       let insetBarChanges =
@@ -251,28 +246,22 @@ extension SessionView {
         inert: inertRoots ?? []
       )
     #endif
-    if seeded("accepts-wrong-base") && revision.header.whole == 0 {
-      _ = exact_snapshot_seed_base(snapshot.raw, revision.raw)
-    } else {
-      #if DEVELOPMENT && COLOUR_SCOPES
-        if appliesScopes {
-          try snapshot.applyMeasuring(revision, &scopeTraversals)
-        } else {
-          try snapshot.apply(revision)
-        }
-      #else
+    #if DEVELOPMENT && COLOUR_SCOPES
+      if appliesScopes {
+        try snapshot.applyMeasuring(revision, &scopeTraversals)
+      } else {
         try snapshot.apply(revision)
-      #endif
-    }
+      }
+    #else
+      try snapshot.apply(revision)
+    #endif
     #if NAVIGATION && BACK_GUARDS
       retainDepartingLayers(removedEntries, replacing: whole ? oldEntries : [], with: snapshot)
       defer { departingLayers.removeAll() }
     #endif
     #if APPEARANCE
       for id in revision.raising
-      where (views[id] != nil) != (snapshot.node(id).map(snapshot.tier) == .view)
-        && !seeded("keeps-raised-tier")
-      {
+      where (views[id] != nil) != (snapshot.node(id).map(snapshot.tier) == .view) {
         replaced.append(id)
         geometry.append(id)
       }
@@ -282,7 +271,7 @@ extension SessionView {
     if revision.header.whole != 0 {
       for id in objectIDs where snapshot.node(id) == nil { remove(id) }
     }
-    if !seeded("ignores-removal") { removed.forEach { remove($0) } }
+    removed.forEach { remove($0) }
     adoptRecycledViews(recycled)
     #if NAVIGATION
       if navChanged { try presentEntries() }
@@ -342,9 +331,6 @@ extension SessionView {
     #else
       for id in touched { update(id) }
     #endif
-    #if NAVIGATION && NATIVE_HINTS && DEVELOPMENT
-      if seeded("tab-visits-all") { for id in snapshot.all { update(id) } }
-    #endif
     #if NAVIGATION
       #if NATIVE_HINTS
         var activeEntries = navChanged ? snapshot.entries : []
@@ -369,7 +355,7 @@ extension SessionView {
     #else
       let entryScope: [UInt32] = []
     #endif
-    let frames = whole || seeded("remounts-all") ? snapshot.all : snapshot.subtree(geometry)
+    let frames = whole ? snapshot.all : snapshot.subtree(geometry)
     containers.formUnion(
       whole
         ? []
@@ -397,14 +383,13 @@ extension SessionView {
     let frameSet = Set(frames)
     let orderSet = Set(ordered)
     for id in mountOrder(ordered + frames) where frameSet.contains(id) || orderSet.contains(id) {
-      if seeded("skips-descendants") && !touched.contains(id) { continue }
       #if SCROLL || NOTES
         if views[id] is UIScrollView { scrolls.insert(id) }
         if let scroll = scrollAncestor(id) { scrolls.insert(scroll) }
         if let scroll = views[id]?.superview as? UIScrollView { scrolls.insert(UInt32(scroll.tag)) }
       #endif
       #if NAVIGATION && NATIVE_HINTS
-        if !whole && orderSet.contains(id) && !seeded("skips-sibling-outlet-order"),
+        if !whole && orderSet.contains(id),
           let outlet = navigation[id]?.view, let parent = outlet.superview
         {
           worked("ordered", id)
@@ -457,23 +442,16 @@ extension SessionView {
     #endif
     #if AUTHORED_INERT
       let (inertNodes, effectiveInert, inputInert) = inertGateProjection(snapshot, inertRoots)
-      if !inertNodes.isEmpty && !seeded("misses-inert-gates") { gates.formUnion(inertNodes) }
+      if !inertNodes.isEmpty { gates.formUnion(inertNodes) }
     #else
       let (inertNodes, effectiveInert, inputInert) = ([UInt32](), snapshot.inert, snapshot.inert)
     #endif
-    if whole || seeded("remounts-all") { gates = Set(snapshot.all) }
-    #if NAVIGATION
-      if seeded("misses-entry-gates") && navChanged && !whole { gates = [] }
-    #endif
-    if !seeded("keeps-failure") {
-      failure?.removeFromSuperview()
-      failure = nil
-    }
+    if whole { gates = Set(snapshot.all) }
+    failure?.removeFromSuperview()
+    failure = nil
     #if ROUTED_PAINT
       if !navigation.isEmpty {
-        let changed = Set(
-          geometry + removed + reordered + (seeded("root-paint-stale") ? [] : fillChanges)
-        )
+        let changed = Set(geometry + removed + reordered + fillChanges)
         let affected =
           changed.isEmpty
           ? outlets
@@ -504,18 +482,12 @@ extension SessionView {
       #if HOVER && !VISUAL_STYLE
         view.isUserInteractionEnabled = enabled && acceptsPointerInput(view, n)
       #elseif !HOVER
-        view.isUserInteractionEnabled =
-          enabled && (!(view is UILabel) || seeded("touching-labels"))
+        view.isUserInteractionEnabled = enabled && !(view is UILabel)
       #endif
       (view as? UIControl)?.isEnabled = enabled
       #if FIELD && !HOVER
         if view is UITextField {
           view.isUserInteractionEnabled = enabled && n.flags & SceneFlag.editable != 0
-        }
-      #endif
-      #if BUTTON
-        if seeded("button-keeps-enabled-face"), view is UIButton {
-          (view as? UIControl)?.isEnabled = true
         }
       #endif
       #if ACCESSIBILITY_HIDDEN
@@ -526,7 +498,7 @@ extension SessionView {
         view.accessibilityLabel = snapshot.name(id)
       #endif
       view.accessibilityTraits = snapshot.role(id).traits.union(
-        n.flags & SceneFlag.disabled != 0 && !seeded("drops-disabled-trait") ? .notEnabled : []
+        n.flags & SceneFlag.disabled != 0 ? .notEnabled : []
       )
       presentAccess(view, id, inert: effectiveInert(id))
       vectorAccessibilitySeed(view)
@@ -593,14 +565,11 @@ extension SessionView {
   }
 
   func refresh(_ scroll: UIScrollView) {
-    if seeded("keeps-scroll-extent") { return }
     guard let snapshot = snapshot else { return }
     func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {
       ids.compactMap { snapshot.node($0) }.reduce(CGSize.zero) { size, n in
         let frame = n.frame.offsetBy(dx: at.x, dy: at.y)
-        let stop =
-          n.flags & SceneFlag.scrolls != 0
-          || (seeded("stops-scroll-at-view") && views[n.node] != nil)
+        let stop = n.flags & SceneFlag.scrolls != 0
         let inner = stop ? .zero : extent(snapshot.children(n.node), frame.origin)
         return CGSize(
           width: max(size.width, frame.maxX, inner.width),
@@ -613,18 +582,12 @@ extension SessionView {
 
   func remove(_ id: UInt32) {
     #if IMAGES
-      if views[id] is SceneImageView && seeded("image-retired-view") { return }
       #if !(NAVIGATION && BACK_GUARDS)
         (views[id] as? SceneImageView)?.cancelImage()
       #endif
       pendingImageSizes.removeValue(forKey: id)
     #endif
     #if FIELD
-      if seeded("field-keeps-destroyed"), let field = views[id] as? UITextField {
-        addSubview(field)
-        field.becomeFirstResponder()
-        return
-      }
       #if ALERTS
         adoptedPromptFields.remove(id)
       #endif
@@ -671,15 +634,8 @@ extension SessionView {
     #else
       let tier = n.tier  // The core packer refuses every table that raises a tier.
     #endif
-    #if DOCUMENT_HEAD
-      let shownTier =
-        n.kind == SceneKind.head.rawValue && seeded("head-mounts-view") ? SceneTier.view : tier
-    #else
-      let shownTier = tier
-    #endif
-    switch shownTier {
+    switch tier {
     case .nothing:
-      if seeded("keeps-tier") { return }
       remove(id)
     case .layer:
       #if APPEARANCE
@@ -723,7 +679,7 @@ extension SessionView {
           type = LinkTextControl.self
         }
       #endif
-      if let held = views[id], Swift.type(of: held) != type && !seeded("keeps-class") {
+      if let held = views[id], Swift.type(of: held) != type {
         remove(id)
       }
       #if APPEARANCE
@@ -775,7 +731,7 @@ extension SessionView {
       #endif
       view.accessibilityLabel = snapshot.name(id)
       view.accessibilityTraits = snapshot.role(id).traits.union(
-        n.flags & SceneFlag.disabled != 0 && !seeded("drops-disabled-trait") ? .notEnabled : []
+        n.flags & SceneFlag.disabled != 0 ? .notEnabled : []
       )
       view.isAccessibilityElement = snapshot.role(id) != .none
       presentAccess(view, id)
@@ -807,14 +763,14 @@ extension SessionView {
       {
         parent = c.view
         frame.origin.x += entryContent(entry).minX
-        frame.origin.y += seeded("under-bar") ? 0 : entryContent(entry).minY
+        frame.origin.y += entryContent(entry).minY
       }
     #endif
     while parent == nil && at >= 0 {
-      if let view = views[UInt32(at)], !seeded("skips-entry-view") {
+      if let view = views[UInt32(at)] {
         parent = view
       } else {
-        if let node = snapshot.node(at), !seeded("skips-entry-geometry") {
+        if let node = snapshot.node(at) {
           frame.origin.x += CGFloat(node.x)
           frame.origin.y += CGFloat(node.y)
         }
@@ -824,7 +780,7 @@ extension SessionView {
           {
             parent = c.view
             frame.origin.x += entryContent(entry).minX
-            frame.origin.y += seeded("under-bar") ? 0 : entryContent(entry).minY
+            frame.origin.y += entryContent(entry).minY
           }
         #endif
       }
@@ -839,7 +795,7 @@ extension SessionView {
       #if ALERTS && FIELD
         if adoptedPromptFields.contains(id) { return }
       #endif
-      if (ordering && !seeded("skips-order")) || object.superview !== target {
+      if ordering || object.superview !== target {
         worked("parented", id)
         target.addSubview(object)
       }
@@ -848,11 +804,6 @@ extension SessionView {
         object.frame = frame
       }
       if object is UIScrollView { locateScrollInset(id, under: target) }
-      #if BUTTON
-        if seeded("button-intrinsic-frame"), let button = object as? UIButton {
-          button.sizeToFit()
-        }
-      #endif
     }
     #if APPEARANCE
       if let layer = layers[id] {

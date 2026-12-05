@@ -19,25 +19,19 @@ extension SessionView {
       let traits = font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
       var weight = UIFont.Weight(
         rawValue: CGFloat((traits?[.weight] as? NSNumber)?.doubleValue ?? 0))
-      if let row = row, row.weight != 0, !seeded("dropped-weight"),
-        !(seeded("inherited-weight-lost") && row.own_weight == 0)
-      {
+      if let row = row, row.weight != 0 {
         weight = textWeight(row.weight)
       }
       let base = UIFont.systemFont(ofSize: font.pointSize, weight: weight)
-      return typographyFont(
-        base, seeded("italic-dropped") ? 0 : row?.slant ?? 0,
-        seeded("tabular-figures-dropped") ? 0 : row?.numeric ?? 0)
+      return typographyFont(base, row?.slant ?? 0, row?.numeric ?? 0)
     #else
-      guard let row = textStyle(id), row.weight != 0, !seeded("dropped-weight") else { return font }
-      if seeded("inherited-weight-lost") && row.own_weight == 0 { return font }
+      guard let row = textStyle(id), row.weight != 0 else { return font }
       return .systemFont(ofSize: font.pointSize, weight: textWeight(row.weight))
     #endif
   }
   func styleText(_ label: UILabel, _ id: UInt32) {
     let alignment = textStyle(id)?.alignment ?? 0
-    label.textAlignment =
-      alignment == 0 || seeded("dropped-alignment") ? .natural : textAlignment(alignment - 1)
+    label.textAlignment = alignment == 0 ? .natural : textAlignment(alignment - 1)
     #if TYPOGRAPHY
       applyTypography(label, id)
     #endif

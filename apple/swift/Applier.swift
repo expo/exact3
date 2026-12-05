@@ -144,8 +144,6 @@ final class SessionView: UIView {
         acknowledgement == nil
       #endif
     }
-    var seedOverride: String?
-    var seed: String { seedOverride ?? argument("--applier-seed") ?? "" }
   #endif
   #if RESIDENT
     var hostStarted = false
@@ -181,8 +179,7 @@ final class SessionView: UIView {
       var adoptedPromptFields: Set<UInt32> = []
       func adoptPromptField(_ id: UInt32, _ field: UITextField) {
         #if ACCESSIBILITY_HIDDEN || PROMPT_FIELDS
-          field.accessibilityElementsHidden =
-            !seeded("prompt-loses-hidden") && views[id]?.accessibilityElementsHidden == true
+          field.accessibilityElementsHidden = views[id]?.accessibilityElementsHidden == true
         #endif
         if let replaced = views[id] as? UITextField { retireField(id, replaced) }
         views[id]?.removeFromSuperview()
@@ -211,14 +208,6 @@ final class SessionView: UIView {
     }
   #endif
 
-  func seeded(_ name: String) -> Bool {
-    #if DEVELOPMENT
-      return seed == name
-    #else
-      return false
-    #endif
-  }
-
   init(frame: CGRect, identity: UInt64, openAtCreation: Bool = true) {
     self.identity = identity
     super.init(frame: frame)
@@ -245,7 +234,7 @@ final class SessionView: UIView {
               code: 1
             )
           }
-          dialogFeatures = seeded("runs-unselected-dialog-features") ? features | 3 : features
+          dialogFeatures = features
         #endif
         let bytes = try loadBundledPlan()
         #if RESIDENT
@@ -534,7 +523,6 @@ final class SessionView: UIView {
     if launching { pumpAppTransport(self) }
     #if VIEWPORT
       if let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
-      if let refusal, seeded("skip-refused-cold-frame") { return refuse(refusal) }
     #endif
     failure?.removeFromSuperview()
     failure = nil

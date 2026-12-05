@@ -6,11 +6,6 @@ final class SceneButton: UIButton {
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     bounds.inset(by: slop).contains(point)
   }
-  override var isHighlighted: Bool {
-    didSet {
-      if host?.seeded("button-applier-highlight") == true { alpha = isHighlighted ? 0.3 : 1 }
-    }
-  }
 }
 extension SessionView {
   func resetRecycledButton(_ view: UIView) {
@@ -37,9 +32,7 @@ extension SessionView {
     let ink: ExactSceneTextColour? = ids.compactMap {
       snapshot.row($0, .textcolour) as ExactSceneTextColour?
     }.first
-    if !seeded("button-ignores-colour") {
-      button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)
-    }
+    button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)
     let slop: ExactSceneSlop? = snapshot.row(id, .slop)
     button.slop =
       slop.map {

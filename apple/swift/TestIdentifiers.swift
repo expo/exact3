@@ -33,7 +33,6 @@ extension SessionView {
     #if RESIDENT
       guard testIdentifiers.selected else { return }
     #endif
-    guard !seeded("drops-test-identifiers") else { return }
     let cursor = exact_session_identifiers(
       session, testIdentifiers.cursor, Unmanaged.passUnretained(self).toOpaque()
     ) {
@@ -46,10 +45,6 @@ extension SessionView {
   private func receiveTestIdentifier(
     _ slot: UInt32, _ id: UInt32, _ bytes: UnsafePointer<UInt8>?, _ count: Int
   ) {
-    #if DEVELOPMENT
-      if bytes == nil && seeded("keeps-removed-test-identifiers") { return }
-      if testIdentifiers.names[id] != nil && seeded("keeps-renamed-test-identifiers") { return }
-    #endif
     let previous =
       bytes == nil
       ? testIdentifiers.slots.removeValue(forKey: slot)

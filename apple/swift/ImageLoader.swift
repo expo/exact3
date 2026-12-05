@@ -35,20 +35,13 @@ final class ImageLoader {
   private var decodedOrder: [NSString] = []
   private(set) var decodedBytes = 0
   let decodedLimit: Int
-  private var unboundedSeed: Bool {
-    #if DEVELOPMENT
-      return seed == "image-cache-over-budget"
-    #else
-      return false
-    #endif
-  }
   private func remember(_ image: LoadedImage, _ key: NSString) {
     if let old = decoded.removeValue(forKey: key) {
       decodedBytes -= old.bytes
       decodedOrder.removeAll { $0 == key }
     }
-    guard image.bytes <= decodedLimit || unboundedSeed else { return }
-    while !unboundedSeed, decodedBytes + image.bytes > decodedLimit, !decodedOrder.isEmpty {
+    guard image.bytes <= decodedLimit else { return }
+    while decodedBytes + image.bytes > decodedLimit, !decodedOrder.isEmpty {
       if let old = decoded.removeValue(forKey: decodedOrder.removeFirst()) {
         decodedBytes -= old.bytes
       }
@@ -59,11 +52,6 @@ final class ImageLoader {
   }
   // The cache and a flight's coalesced decode share this key; a backing at one display scale is not another's.
   private func key(_ url: URL, _ pixels: CGSize, _ fit: UInt32, _ scale: CGFloat) -> NSString {
-    #if DEVELOPMENT
-      if seed == "image-key-without-scale" {
-        return "\(url.absoluteString):\(pixels.width)x\(pixels.height):\(fit)" as NSString
-      }
-    #endif
     return "\(url.absoluteString):\(pixels.width)x\(pixels.height):\(fit):\(scale)" as NSString
   }
   private func key(_ url: URL, _ demand: Demand) -> NSString {
@@ -72,7 +60,6 @@ final class ImageLoader {
   #if DEVELOPMENT
     var beforeDecode: ((URL) -> Void)?
     private(set) var decodes = 0
-    var seed = ""
     private(set) var requests = 0
     private(set) var requestCounts: [String: Int] = [:]
     private(set) var decodeMain = false
@@ -99,13 +86,6 @@ final class ImageLoader {
       return ticket
     }
     if let flight = flights[url] {
-      #if DEVELOPMENT
-        if seed == "image-duplicate-request" {
-          requests += 1
-          requestCounts[url.absoluteString, default: 0] += 1
-          session.dataTask(with: url).resume()
-        }
-      #endif
       flight.demands[ticket] = demand
       decodeNext(url, flight)
       return ticket
@@ -116,7 +96,6 @@ final class ImageLoader {
     #if DEVELOPMENT
       requests += 1
       requestCounts[url.absoluteString, default: 0] += 1
-      if seed == "image-remembers-unaccepted" { rememberDelivery(url) }
     #endif
     let policy: URLRequest.CachePolicy =
       delivered?.contains(url as NSURL) == true
@@ -154,7 +133,6 @@ final class ImageLoader {
     }
     flight.decoding = true
     #if DEVELOPMENT
-      if seed == "image-forgot-decode-flight" { flights.removeValue(forKey: url) }
       beforeDecode?(url)
     #endif
     guard let first = flight.demands.values.first else {
@@ -174,27 +152,17 @@ final class ImageLoader {
         }
         // Waiters that all cancelled during the decode leave nothing in the cache.
         if !tickets.isEmpty {
+          let accepted = result
           #if DEVELOPMENT
-            let accepted =
-              self.seed == "image-status-refused" && statusError != nil
-              ? Result<LoadedImage, Error>.failure(statusError!) : result
             if case .success(let image) = accepted {
               self.decodeMain = self.decodeMain || image.decodedOnMain
             }
-          #else
-            let accepted = result
           #endif
           if case .success(let loaded) = accepted {
             self.remember(loaded, key)
             // Further URLs use normal HTTP freshness after decoded eviction.
             if statusError == nil, (self.delivered?.count ?? 0) < 1024 {
-              #if DEVELOPMENT
-                if self.seed != "image-forgets-delivery" {
-                  self.rememberDelivery(url)
-                }
-              #else
-                self.rememberDelivery(url)
-              #endif
+              self.rememberDelivery(url)
             }
           }
           for ticket in tickets { flight.demands.removeValue(forKey: ticket)?.done(accepted) }
@@ -204,23 +172,14 @@ final class ImageLoader {
     }
     #if DEVELOPMENT
       decodes += 1
-      if seed == "image-decode-main" { work() } else { worker.async(execute: work) }
-    #else
-      worker.async(execute: work)
     #endif
+    worker.async(execute: work)
   }
   func cancel(_ url: URL, _ ticket: UUID) {
     dispatchPrecondition(condition: .onQueue(.main))
     guard let flight = flights[url], flight.demands.removeValue(forKey: ticket) != nil,
       flight.demands.isEmpty, !flight.cancellationPosted
     else { return }
-    #if DEVELOPMENT
-      if seed == "image-cancels-in-turn" && !flight.decoding {
-        flight.task?.cancel()
-        flights.removeValue(forKey: url)
-        return
-      }
-    #endif
     flight.cancellationPosted = true
     DispatchQueue.main.async { [weak self, weak flight] in
       guard let self, let flight, self.flights[url] === flight else { return }

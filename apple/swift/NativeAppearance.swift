@@ -28,7 +28,6 @@ func cssCanTraverse(_ view: UIView) -> Bool {
   guard let (host, id) = cssPolicy(view), let s = host.snapshot else {
     return view.isUserInteractionEnabled && view.alpha > 0.01
   }
-  if host.seeded("css-alpha-hit") && view.alpha <= 0.01 { return false }
   if view.isUserInteractionEnabled { return true }
   let effect: ExactSceneEffect? = s.row(id, .effect)
   return effect?.interactive == 0 && !s.inert(id) && s.node(id)!.flags & SceneFlag.disabled == 0
@@ -46,12 +45,10 @@ extension SessionView {
   func applyNativeAppearance(_ id: UInt32) {
     guard let s = snapshot, let n = s.node(id) else { return }
     let r: ExactSceneEffect? = s.row(id, .effect)
-    let alpha = seeded("css-alpha") ? CGFloat(1) : CGFloat(r?.opacity ?? 1)
+    let alpha = CGFloat(r?.opacity ?? 1)
     if let view = views[id] {
       view.alpha = alpha
-      var interactive = r?.interactive != 0
-      if seeded("css-pointer") { interactive = true }
-      if seeded("css-pointer-auto"), r?.interactive == 1 { interactive = false }
+      let interactive = r?.interactive != 0
       #if HOVER
         view.isUserInteractionEnabled =
           interactive && !s.inert(id) && n.flags & SceneFlag.disabled == 0
@@ -62,7 +59,7 @@ extension SessionView {
       #endif
       #if BUTTON
         if let button = view as? SceneButton {
-          let styled = r?.disabled_styled == 1 && !seeded("css-disabled-dims")
+          let styled = r?.disabled_styled == 1
           button.adjustsImageWhenDisabled = !styled
           button.tintAdjustmentMode = styled ? .normal : .automatic
           button.setTitleColor(

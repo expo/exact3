@@ -194,10 +194,19 @@ fn loader_product(
     for file in [
         "apple/swift/ImageLoader.swift",
         "apple/swift/ImageView.swift",
-    ]
-    .into_iter()
-    .chain(checks.iter().copied())
-    {
+    ] {
+        let path = if development {
+            build::seed_patches::stage_file(
+                &root().join(file),
+                &out.join("seeded_swift"),
+                build::seed_patches::SeedSelection::All,
+            )?
+        } else {
+            root().join(file)
+        };
+        args.push(path.display().to_string());
+    }
+    for file in checks {
         args.push(root().join(file).display().to_string());
     }
     args.extend(["-o".into(), executable.display().to_string()]);
