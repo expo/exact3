@@ -65,7 +65,7 @@ impl PhaseShares {
         // A share of exactly half a unit falls to whichever side that
         // ratio's last bit puts it.
         let ratio = weight / through;
-        let share = (self.remaining as f64 * ratio).round() as i64;
+        let share = exact_layout_unit::f64_round(self.remaining as f64 * ratio) as i64;
         self.remaining -= share;
         share
     }

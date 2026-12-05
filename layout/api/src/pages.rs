@@ -1,6 +1,8 @@
 //! Sparse tables for the arena's increasing fragment ids and the tree's node keys.
 //! A growing page moves at most 256 slots. Only occupied pages have a directory entry.
+use crate::prelude::*;
 use crate::{FragmentId, NodeKey};
+use alloc::collections::BTreeMap;
 
 pub trait PageKey {
     fn slot(&self) -> u128;
@@ -208,7 +210,7 @@ impl<V> Pages<V> {
 /// clearing a turn gives back its directory after a bulk edit.
 #[derive(Default)]
 pub struct NodeMarks {
-    words: std::collections::HashMap<u64, u64>,
+    words: BTreeMap<u64, u64>,
     count: usize,
 }
 
@@ -241,11 +243,7 @@ impl NodeMarks {
 
     pub fn clear(&mut self) {
         self.count = 0;
-        if self.words.capacity() > 64 {
-            self.words = Default::default();
-        } else {
-            self.words.clear();
-        }
+        self.words.clear();
     }
 }
 
@@ -266,7 +264,7 @@ impl<V> Iterator for Slots<V> {
 impl<V: 'static> Pages<V> {
     /// Each release advances one owned slot, or frees a whole page of plain values.
     pub fn retire(self, arena: &crate::FragmentArena) {
-        if !std::mem::needs_drop::<V>() {
+        if !core::mem::needs_drop::<V>() {
             arena.retire_values(self.pages);
         } else if !self.pages.is_empty() {
             arena.retire_steps(Slots(self.pages));

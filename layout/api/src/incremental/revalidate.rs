@@ -9,8 +9,10 @@ impl LayoutJob {
         &'a mut self,
         roots: &'a [(NodeKey, ConstraintSpace, Solver)],
         slices: &'a LayoutCheckpoints,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<RevalidationResult, LayoutRefusal>> + 'a>,
+    ) -> core::pin::Pin<
+        alloc::boxed::Box<
+            dyn core::future::Future<Output = Result<RevalidationResult, LayoutRefusal>> + 'a,
+        >,
     > {
         Box::pin(async move {
             finished!(self, "txn_revalidate_roots", "turn");
@@ -34,7 +36,7 @@ impl LayoutJob {
             }
         }
         let mut out = RevalidationResult {
-            retired: std::mem::take(&mut self.state.txn.retired),
+            retired: core::mem::take(&mut self.state.txn.retired),
             ..Default::default()
         };
         // Check if any root is newly added or changed its ConstraintSpace/Solver.
@@ -60,9 +62,9 @@ impl LayoutJob {
             return Ok(out);
         }
         self.ensure_txn_turn();
-        let mut heap = std::mem::take(&mut self.state.txn.scratch_heap);
-        let mut queued = std::mem::take(&mut self.state.txn.scratch_queued);
-        let mut solved_roots = std::mem::take(&mut self.state.txn.scratch_solved);
+        let mut heap = core::mem::take(&mut self.state.txn.scratch_heap);
+        let mut queued = core::mem::take(&mut self.state.txn.scratch_queued);
+        let mut solved_roots = core::mem::take(&mut self.state.txn.scratch_solved);
         heap.clear();
         queued.clear();
         solved_roots.clear();
@@ -363,7 +365,7 @@ impl LayoutJob {
                     let obs = self.state.caches.observation_mut(&node).unwrap();
                     let standing = obs.standing;
                     obs.clear_questions(&self.state.arena);
-                    obs.questions = std::mem::take(&mut updated.answers);
+                    obs.questions = core::mem::take(&mut updated.answers);
                     obs.standing = standing;
                     if layout_run_serial != 0 {
                         obs.run_serial = layout_run_serial;

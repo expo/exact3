@@ -1,6 +1,7 @@
 //! An unwrapped column with an independently determined width and natural
 //! height offers the same space to each item wherever it appears in the list.
 use crate::geometry::*;
+use crate::prelude::*;
 use exact_layout::*;
 
 pub(crate) fn column(c: &Container, s: &BoxStyle) -> bool {
@@ -53,7 +54,7 @@ pub(crate) trait Resuming {
         &mut self,
         ctx: &StepContext<'_>,
         c: &Container,
-        solve: &mut std::collections::VecDeque<NodeKey>,
+        solve: &mut alloc::collections::VecDeque<NodeKey>,
     ) -> Option<bool>;
     fn place(&mut self, ctx: &StepContext<'_>, c: &Container, solved: &ChildList) -> Option<bool>;
     fn finish(
@@ -119,7 +120,7 @@ impl Resuming for Resume {
         &mut self,
         ctx: &StepContext<'_>,
         c: &Container,
-        solve: &mut std::collections::VecDeque<NodeKey>,
+        solve: &mut alloc::collections::VecDeque<NodeKey>,
     ) -> Option<bool> {
         let i = self.first + self.rows.len();
         if i == self.end {

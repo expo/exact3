@@ -1,11 +1,27 @@
+use crate::prelude::*;
 use crate::types::*;
+use alloc::{collections::BTreeMap, rc::Rc};
+use core::hash::{Hash, Hasher};
 use exact_layout_unit::*;
-use std::{
-    borrow::Borrow,
-    collections::{hash_map::DefaultHasher, HashMap},
-    hash::{Hash, Hasher},
-    rc::Rc,
-};
+
+#[derive(Clone)]
+pub(crate) struct StableHasher(u64);
+impl Default for StableHasher {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+impl Hasher for StableHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ConstraintSpace {
@@ -59,8 +75,8 @@ pub struct ExclusionSpace {
 /// as it grows and a release finds its key without reading the value again.
 pub(crate) struct Interner<T> {
     next: u32,
-    by_value: HashMap<Keyed<T>, u32>,
-    values: HashMap<u32, (Keyed<T>, usize)>,
+    by_hash: BTreeMap<u64, Vec<u32>>,
+    values: BTreeMap<u32, (Keyed<T>, usize)>,
 }
 /// A shared value and the hash of its contents.
 pub(crate) struct Keyed<T> {
@@ -75,80 +91,31 @@ impl<T> Clone for Keyed<T> {
         }
     }
 }
-impl<T> Hash for Keyed<T> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_u64(self.hash)
-    }
-}
-impl<T: Eq> PartialEq for Keyed<T> {
-    fn eq(&self, other: &Self) -> bool {
-        self.hash == other.hash
-            && (Rc::ptr_eq(&self.value, &other.value) || self.value == other.value)
-    }
-}
-impl<T: Eq> Eq for Keyed<T> {}
-/// What the table is searched by: a hash and the value it was taken of. A
-/// stored key and an offered value answer alike, so a value already
-/// interned is found without being shared first.
-trait Probe<T> {
-    fn hashed(&self) -> u64;
-    fn value(&self) -> &T;
-}
-impl<T> Probe<T> for Keyed<T> {
-    fn hashed(&self) -> u64 {
-        self.hash
-    }
-    fn value(&self) -> &T {
-        &self.value
-    }
-}
-impl<T> Probe<T> for (u64, &T) {
-    fn hashed(&self) -> u64 {
-        self.0
-    }
-    fn value(&self) -> &T {
-        self.1
-    }
-}
-impl<'a, T: 'a> Borrow<dyn Probe<T> + 'a> for Keyed<T> {
-    fn borrow(&self) -> &(dyn Probe<T> + 'a) {
-        self
-    }
-}
-impl<T> Hash for dyn Probe<T> + '_ {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_u64(self.hashed())
-    }
-}
-impl<T: Eq> PartialEq for dyn Probe<T> + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.hashed() == other.hashed()
-            && (std::ptr::eq(self.value(), other.value()) || self.value() == other.value())
-    }
-}
-impl<T: Eq> Eq for dyn Probe<T> + '_ {}
 impl<T> Default for Interner<T> {
     fn default() -> Self {
         Self {
             next: 0,
-            by_value: HashMap::new(),
-            values: HashMap::new(),
+            by_hash: BTreeMap::new(),
+            values: BTreeMap::new(),
         }
     }
 }
 impl<T: Eq + Hash> Interner<T> {
     pub fn intern(&mut self, value: T) -> u32 {
-        let mut hasher = DefaultHasher::new();
+        let mut hasher = StableHasher::default();
         value.hash(&mut hasher);
         self.intern_hashed(value, hasher.finish())
     }
     /// Interns `value` under `hash`, which every value equal to it is
     /// offered under.
     pub fn intern_hashed(&mut self, value: T, hash: u64) -> u32 {
-        let probe: &dyn Probe<T> = &(hash, &value);
-        if let Some(&id) = self.by_value.get(probe) {
-            self.retain(id);
-            return id;
+        if let Some(bucket) = self.by_hash.get(&hash) {
+            for &id in bucket {
+                if self.values[&id].0.value.as_ref() == &value {
+                    self.retain(id);
+                    return id;
+                }
+            }
         }
         let key = Keyed {
             hash,
@@ -156,8 +123,8 @@ impl<T: Eq + Hash> Interner<T> {
         };
         let id = self.next;
         self.next = id.checked_add(1).expect("interner exhausted");
-        self.values.insert(id, (key.clone(), 1));
-        self.by_value.insert(key, id);
+        self.values.insert(id, (key, 1));
+        self.by_hash.entry(hash).or_default().push(id);
         id
     }
     pub fn get(&self, id: u32) -> Option<&T> {
@@ -173,7 +140,14 @@ impl<T: Eq + Hash> Interner<T> {
             return false;
         }
         let (key, _) = self.values.remove(&id).unwrap();
-        self.by_value.remove(&key);
+        if let Some(bucket) = self.by_hash.get_mut(&key.hash) {
+            if let Some(pos) = bucket.iter().position(|&entry| entry == id) {
+                bucket.swap_remove(pos);
+            }
+            if bucket.is_empty() {
+                self.by_hash.remove(&key.hash);
+            }
+        }
         true
     }
 }

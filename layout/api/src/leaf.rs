@@ -1,6 +1,7 @@
 //! Retained content-box measurements, in logical inline and block order.
+use crate::prelude::*;
 use crate::*;
-use std::rc::Rc;
+use alloc::rc::Rc;
 
 type U = LayoutUnit;
 const ZERO: U = U::ZERO;
@@ -208,7 +209,7 @@ impl LeafTable for MeasuredLeaves {
 fn same_source(current: Option<Option<&Source>>, new: Option<&Source>) -> bool {
     match (current, new) {
         (None, None) => true,
-        (Some(Some(old)), Some(new)) => std::ptr::addr_eq(Rc::as_ptr(old), Rc::as_ptr(new)),
+        (Some(Some(old)), Some(new)) => core::ptr::addr_eq(Rc::as_ptr(old), Rc::as_ptr(new)),
         _ => false,
     }
 }

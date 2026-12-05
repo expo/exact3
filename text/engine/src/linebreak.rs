@@ -1,4 +1,5 @@
 //! UAX #14. One token represents a base and its LB9 suffix.
+use crate::prelude::*;
 use exact_text_tables::{
     east_asian_width, is_extended_pictographic, is_mn_or_mc, is_pi_or_pf, is_unassigned_cn,
     line_break_class, EastAsianWidth as Width, LineBreakClass as C,

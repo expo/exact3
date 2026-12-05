@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::HashMap;
+use alloc::collections::BTreeMap;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Extent {
@@ -177,7 +177,7 @@ mod tests {
 pub(super) struct Alignment {
     groups: Vec<Group>,
     active: Vec<usize>,
-    by_inline: HashMap<usize, usize>,
+    by_inline: BTreeMap<usize, usize>,
     opening: Vec<usize>,
     cell: usize,
     end: usize,
@@ -200,7 +200,7 @@ impl Alignment {
                 down: 0.,
             }],
             active: vec![0],
-            by_inline: HashMap::new(),
+            by_inline: BTreeMap::new(),
             opening: Vec::new(),
             cell: cells.start,
             end: cells.end,

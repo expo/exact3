@@ -1,9 +1,10 @@
 //! A live job borrows its release owner or carries that owner with it.
+use crate::prelude::*;
 use crate::*;
-use std::{
+use alloc::collections::LinkedList;
+use core::{
     borrow::Borrow,
     cell::RefCell,
-    collections::LinkedList,
     mem,
     ops::{Deref, DerefMut},
 };

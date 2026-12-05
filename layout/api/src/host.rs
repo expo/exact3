@@ -102,7 +102,7 @@ impl HostBlock {
             rect.x + rect.width + end_margin[0],
             rect.y + rect.height + end_margin[1],
         ];
-        std::array::from_fn(|a| match self.axes[a] {
+        core::array::from_fn(|a| match self.axes[a] {
             HostAxis::Definite => self.extent[a],
             HostAxis::Maximum => end[a].max(U::ZERO).min(self.extent[a]),
             HostAxis::Fit => end[a].max(U::ZERO),

@@ -1,6 +1,6 @@
 use super::*;
 use crate::itemize::{InlineBox, InlineEdge};
-use std::collections::{HashMap, HashSet};
+use alloc::collections::{BTreeMap, BTreeSet};
 
 /// What one rectangle of a culled box is: a run of consecutive text of the
 /// box or of one culled descendant (each text its own rectangle, in the
@@ -46,7 +46,7 @@ struct Piece {
     /// A culled box's rectangles in visual order, and the visual position
     /// of the last cell inside it: a run continues only across adjacent cells.
     runs: Vec<Run>,
-    descendant_fragments: HashSet<(usize, usize)>,
+    descendant_fragments: BTreeSet<(usize, usize)>,
     last_visual: usize,
 }
 
@@ -65,7 +65,7 @@ impl Piece {
 
 #[derive(Default)]
 pub(super) struct Pieces {
-    indices: HashMap<usize, usize>,
+    indices: BTreeMap<usize, usize>,
     members: Vec<Piece>,
     /// Where the next published rectangle comes from: a piece and, for a
     /// culled box, one of its runs.
@@ -107,7 +107,7 @@ impl Pieces {
             present.reverse();
             edges.reverse();
         }
-        let edges = std::array::from_fn(|i| {
+        let edges = core::array::from_fn(|i| {
             if present[i] {
                 edges[i]
             } else {
@@ -130,7 +130,7 @@ impl Pieces {
             fragment: None,
             next_visual: 0,
             runs: Vec::new(),
-            descendant_fragments: HashSet::new(),
+            descendant_fragments: BTreeSet::new(),
             last_visual: usize::MAX,
         });
     }
@@ -276,11 +276,11 @@ impl Pieces {
         if run == 0 && i < self.members.len() {
             // Visit source text and child boxes in order. Each contributes its
             // own visual fragments from left to right.
-            let left = |r: &Run, members: &[Piece], indices: &HashMap<usize, usize>| match r.leaf {
+            let left = |r: &Run, members: &[Piece], indices: &BTreeMap<usize, usize>| match r.leaf {
                 Leaf::Box(k, part) => members[indices[&k]].interval(part)[0],
                 _ => r.left,
             };
-            let mut runs = std::mem::take(&mut self.members[i].runs);
+            let mut runs = core::mem::take(&mut self.members[i].runs);
             runs.sort_by(|a, b| {
                 let item = |r: &Run| match r.leaf {
                     Leaf::Box(k, _) => boxes[k].cells.start,

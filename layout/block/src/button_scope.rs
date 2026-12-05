@@ -1,4 +1,5 @@
 //! The offers for which a compound button's anonymous label can be laid out.
+use crate::prelude::*;
 use exact_layout::*;
 
 /// Refuse label contexts whose intrinsic or fragmentation offer cannot be resolved.
@@ -29,7 +30,7 @@ fn check<'a>(
         && button.position == Position::Relative
         && matches!(button.inset[0], LengthValue::Px(offset) if offset != 0.);
     let mut baseline_item = None;
-    for node in std::iter::successors(parent, |&n| tree.parent(n)) {
+    for node in core::iter::successors(parent, |&n| tree.parent(n)) {
         let s = read(node);
         if shifted_control {
             if Some(node) == parent

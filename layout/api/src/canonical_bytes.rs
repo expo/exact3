@@ -1,4 +1,5 @@
 //! Little-endian encoding of the canonical tables. Collection lengths are u64.
+use crate::prelude::*;
 use crate::*;
 
 trait Encode {
@@ -196,7 +197,7 @@ impl Encode for ChildList {
         }
     }
 }
-impl Encode for std::ops::Range<usize> {
+impl Encode for core::ops::Range<usize> {
     fn encode(&self, out: &mut Vec<u8>) {
         (self.start as u64).encode(out);
         (self.end as u64).encode(out);
@@ -251,7 +252,7 @@ impl LineRecord {
         }
     }
 }
-impl Encode for std::rc::Rc<Vec<LineRecord>> {
+impl Encode for alloc::rc::Rc<Vec<LineRecord>> {
     fn encode(&self, out: &mut Vec<u8>) {
         let at = out.len();
         0u64.encode(out);

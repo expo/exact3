@@ -1,3 +1,4 @@
+use crate::prelude::*;
 use exact_text_tables::{
     grapheme_break_class, indic_conjunct_break, is_extended_pictographic, GraphemeBreakClass as G,
     IndicConjunctBreak as I,

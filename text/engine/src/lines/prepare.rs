@@ -1,5 +1,5 @@
 use super::*;
-use std::{
+use core::{
     future::Future,
     pin::Pin,
     task::{Context, Waker},
@@ -13,7 +13,7 @@ pub struct Preparation<S> {
 impl<S: Shaper + 'static> Preparation<S> {
     pub fn new(
         items: Items,
-        styles: std::rc::Rc<Vec<TextStyle>>,
+        styles: Rc<Vec<TextStyle>>,
         mut settings: Settings,
         mut shaper: S,
         basis: Option<LayoutUnit>,
@@ -110,7 +110,7 @@ impl Prepared {
     ) -> Self {
         crate::work::finish(Self::prepare_steps(
             items.clone(),
-            std::rc::Rc::new(styles.to_vec()),
+            Rc::new(styles.to_vec()),
             settings,
             shaper,
             seed,
@@ -120,7 +120,7 @@ impl Prepared {
 
     async fn prepare_steps(
         items: Items,
-        owned_styles: std::rc::Rc<Vec<TextStyle>>,
+        owned_styles: Rc<Vec<TextStyle>>,
         settings: Settings,
         shaper: &mut dyn Shaper,
         seed: Option<(&bidi::Checkpoint, BreakState)>,

@@ -1,5 +1,18 @@
 //! Session-owned layout interfaces (LLP 1186).
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
 mod calculation;
 mod canonical;
 mod canonical_bytes;

@@ -1,7 +1,8 @@
 //! Sticky constraints projected from one accepted layout (CSS Position 3 §3.4).
 use crate::incremental::finished;
+use crate::prelude::*;
 use crate::*;
-use std::collections::HashMap;
+use alloc::{collections::BTreeMap, rc::Rc};
 
 type U = LayoutUnit;
 const ZERO: U = U::ZERO;
@@ -67,7 +68,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         &self,
         viewport: LayoutSize,
         root_origin: LayoutPoint,
-    ) -> Result<HashMap<NodeKey, StickyConstraint>, LayoutRefusal> {
+    ) -> Result<BTreeMap<NodeKey, StickyConstraint>, LayoutRefusal> {
         self.project_sticky(viewport, root_origin, |id| self.arena().get(id))
     }
 
@@ -75,8 +76,8 @@ impl<T: LayoutTree> LayoutJob<T> {
         &self,
         viewport: LayoutSize,
         root_origin: LayoutPoint,
-        mut read: impl FnMut(FragmentId) -> std::rc::Rc<Fragment>,
-    ) -> Result<HashMap<NodeKey, StickyConstraint>, LayoutRefusal> {
+        mut read: impl FnMut(FragmentId) -> Rc<Fragment>,
+    ) -> Result<BTreeMap<NodeKey, StickyConstraint>, LayoutRefusal> {
         finished!(self, "sticky_constraints", "batch of writes", "layout");
         let root = self
             .accepted_root()
@@ -96,7 +97,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             nested_sticky: false,
             excluded: None,
         };
-        let mut records = HashMap::new();
+        let mut records = BTreeMap::new();
         let mut stack = vec![(root, root_origin, initial)];
         while let Some((id, mut origin, mut context)) = stack.pop() {
             let f = read(id);

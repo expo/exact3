@@ -1,6 +1,8 @@
+use crate::prelude::*;
 use crate::{repeat::RepeatPlan, style::ContentAlign, tracks::*};
+use alloc::collections::BTreeMap;
+use core::ops::Range;
 use exact_layout::*;
-use std::{collections::BTreeMap, ops::Range};
 
 type GroupKey = (bool, usize);
 type Group = Vec<(Range<usize>, Contribution)>;
@@ -546,7 +548,7 @@ impl AxisSizing {
             self.prefix = 0;
             self.distributed = 0;
             self.index = 0;
-            self.growth_count = std::mem::take(&mut self.next_growth_count);
+            self.growth_count = core::mem::take(&mut self.next_growth_count);
             return;
         }
         let t = &mut self.tracks[self.index];

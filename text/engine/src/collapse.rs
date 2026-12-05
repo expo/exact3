@@ -20,6 +20,7 @@
 //! bytes and UTF-16 code units; [`Collapsed`] maps either way between collapsed
 //! offsets and source offsets.
 
+use crate::prelude::*;
 use exact_layout::WhiteSpace;
 
 /// A paragraph's runs after collapsing, with the map back to the source.

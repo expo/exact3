@@ -1,4 +1,5 @@
 use crate::items::*;
+use crate::prelude::*;
 use exact_layout::{TextStyle, WhiteSpace};
 pub fn collapses(mode: WhiteSpace) -> bool {
     matches!(

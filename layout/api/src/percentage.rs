@@ -1,5 +1,6 @@
+use crate::prelude::*;
 use crate::LayoutUnit;
-use std::str::FromStr;
+use core::str::FromStr;
 
 /// An authored CSS percentage, expressed in decimal. The default is zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,7 +62,7 @@ impl AuthoredPercentage {
 
     /// The nearest binary fraction, for bounds that need no exact units.
     pub fn fraction(self) -> f64 {
-        self.coefficient as f64 * 10f64.powi(self.exponent)
+        self.coefficient as f64 * exact_layout_unit::f64_powi(10.0, self.exponent)
     }
 
     pub fn is_zero(self) -> bool {

@@ -133,7 +133,7 @@ impl Positioned {
         let resolved_margins = resolve_lengths(style.margin, [Some(bounds[0]); 4], calc)?;
         let physical_margins = sides(resolved_margins.map(Option::unwrap_or_default));
         let margin = logical_edges(writing, resolved_margins);
-        let axes = std::array::from_fn(|axis| {
+        let axes = core::array::from_fn(|axis| {
             let (align, safe) = if inherited.is_some() {
                 (AlignSelf::Normal, false)
             } else {
@@ -282,7 +282,7 @@ impl Positioned {
     pub fn offset(&self, physical: LayoutSize) -> LayoutPoint {
         let size = logical_size(self.writing, physical);
         let offset =
-            std::array::from_fn(|axis| i64::from(self.axes[axis].offset(axis, size[axis]).raw()));
+            core::array::from_fn(|axis| i64::from(self.axes[axis].offset(axis, size[axis]).raw()));
         let mut p = physical_offset(self.writing, self.parent_size, size, offset);
         p.x = p.x + self.parent_offset.x;
         p.y = p.y + self.parent_offset.y;

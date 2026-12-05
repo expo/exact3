@@ -1,6 +1,6 @@
 use super::*;
+use alloc::collections::BTreeMap;
 use exact_text::lines::{Line, PlacedInline, PlacedTextRange, Prepared};
-use std::collections::HashMap;
 /// Installed by the first inline line. Block flow without inline content
 /// has no line allocator, interner or coordinate translation to link.
 pub(super) trait PendingLines {
@@ -32,7 +32,7 @@ pub(super) struct Pending {
     gather: Option<(Vec<LineRecord>, Gathered)>,
     lookup: Option<LineIntern>,
 }
-type Gathered = std::iter::Flatten<std::vec::IntoIter<Vec<LineRecord>>>;
+type Gathered = core::iter::Flatten<alloc::vec::IntoIter<Vec<LineRecord>>>;
 impl Pending {
     fn len(&self) -> usize {
         let last = self.chunks.last().map_or(0, Vec::len);
@@ -100,7 +100,7 @@ impl PendingLines for Pending {
             } else {
                 let lines = self.len();
                 let (list, rest) = self.gather.get_or_insert_with(|| {
-                    let rest = std::mem::take(&mut self.chunks).into_iter().flatten();
+                    let rest = core::mem::take(&mut self.chunks).into_iter().flatten();
                     (Vec::with_capacity(lines), rest)
                 });
                 if list.len() < list.capacity() {
@@ -119,7 +119,7 @@ impl PendingLines for Pending {
         arena.poll_lines(self.lookup.as_mut().unwrap(), budget)
     }
     fn retire(&mut self, arena: &FragmentArena) {
-        arena.retire_values(std::mem::take(&mut self.chunks).into_iter().flatten());
+        arena.retire_values(core::mem::take(&mut self.chunks).into_iter().flatten());
         if let Some((list, rest)) = self.gather.take() {
             arena.retire_values(list);
             arena.retire_values(rest);
@@ -175,7 +175,7 @@ pub(super) struct LineOutput {
     cell_extent_cache: Option<(usize, [U; 2])>,
     /// Each positioned box on the line and its place's resolved bidi level,
     /// with `BOXED` when an empty inline box stands before it on the line.
-    out_of_flow: HashMap<NodeKey, u32>,
+    out_of_flow: BTreeMap<NodeKey, u32>,
     /// An empty inline box has been met on the line.
     boxed: bool,
     /// The line holds only positioned boxes' places.
@@ -198,7 +198,7 @@ pub(super) struct Shifts {
     scanned: usize,
     relative: bool,
     by_box: Vec<LayoutPoint>,
-    by_node: HashMap<NodeKey, LayoutPoint>,
+    by_node: BTreeMap<NodeKey, LayoutPoint>,
 }
 
 impl Shifts {
@@ -219,7 +219,6 @@ impl Shifts {
                 return Ok(end == boxes.len());
             }
             self.by_box.reserve(boxes.len());
-            self.by_node.reserve(boxes.len());
         }
         let at = self.by_box.len();
         let end = (at + 32).min(boxes.len());
@@ -273,7 +272,7 @@ impl LineOutput {
         placeholders: bool,
         direction: Direction,
     ) -> Self {
-        let ranges = std::mem::take(&mut line.text_ranges);
+        let ranges = core::mem::take(&mut line.text_ranges);
         let phantom = line.empty_inline_line || placeholders;
         if placeholders {
             line.height = Z;
@@ -339,7 +338,7 @@ impl LineOutput {
             font_edges: None,
             cells: [usize::MAX; 2],
             cell_extent_cache: None,
-            out_of_flow: HashMap::new(),
+            out_of_flow: BTreeMap::new(),
             boxed: false,
             placeholders,
             direction,
@@ -405,8 +404,8 @@ impl LineOutput {
     fn visit_cells(
         &mut self,
         prepared: &Prepared,
-        box_edges: &HashMap<usize, Vec<(usize, [U; 2])>>,
-        fragments: &HashMap<NodeKey, FragmentId>,
+        box_edges: &BTreeMap<usize, Vec<(usize, [U; 2])>>,
+        fragments: &BTreeMap<NodeKey, FragmentId>,
         shaper: &mut impl Shaper,
     ) -> Result<bool, UnitDiagnostic> {
         let flow = &prepared.flow;
@@ -485,10 +484,10 @@ impl LineOutput {
         &mut self,
         f: &mut BlockFrame,
         ctx: &StepContext<'_>,
-        fragments: &HashMap<NodeKey, FragmentId>,
-        piece_indices: &mut HashMap<NodeKey, u32>,
+        fragments: &BTreeMap<NodeKey, FragmentId>,
+        piece_indices: &mut BTreeMap<NodeKey, u32>,
         prepared: &Prepared,
-        box_edges: &HashMap<usize, Vec<(usize, [U; 2])>>,
+        box_edges: &BTreeMap<usize, Vec<(usize, [U; 2])>>,
         shifts: &Shifts,
         shaper: &mut impl Shaper,
         _budget: &mut Budget,
@@ -682,7 +681,7 @@ impl LineOutput {
 
     /// The places of the line's positioned boxes, in visual order: one read
     /// of the line's atomics, for a line that holds a positioned box.
-    fn read_line_places(&mut self, f: &mut BlockFrame, fragments: &HashMap<NodeKey, FragmentId>) {
+    fn read_line_places(&mut self, f: &mut BlockFrame, fragments: &BTreeMap<NodeKey, FragmentId>) {
         if self.places_read {
             return;
         }
@@ -705,8 +704,8 @@ impl LineOutput {
         ctx: &StepContext<'_>,
         piece: &PlacedInline,
         extent: [U; 2],
-        indices: &mut HashMap<NodeKey, u32>,
-        fragments: &HashMap<NodeKey, FragmentId>,
+        indices: &mut BTreeMap<NodeKey, u32>,
+        fragments: &BTreeMap<NodeKey, FragmentId>,
         shift: LayoutPoint,
     ) -> Result<Option<U>, UnitDiagnostic> {
         // A positioned box's place on the line is no content of the culled

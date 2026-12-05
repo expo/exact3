@@ -9,17 +9,12 @@ pub(crate) trait ShapeStore {
 
 /// The runs a job's cache holds at most, and so the texts.
 const CAPACITY: usize = 256;
-/// The hasher of the cache's two tables, which has no random seed. Each table holds
-/// at most `CAPACITY` entries whatever its keys, so no choice of keys makes a search
-/// longer than 256 comparisons, and a seed would only decide at which reply a table
-/// is rebuilt: a call's instructions are then its inputs' and no run's own.
-type Unseeded = std::hash::BuildHasherDefault<std::collections::hash_map::DefaultHasher>;
 
 #[derive(Default)]
 pub(crate) struct ShapeTables {
     pub(crate) pending: BTreeMap<u64, PendingShapes>,
     pub(crate) checking: VecDeque<CheckingShape>,
-    pub(crate) shapes: HashMap<Rc<ShapeInput>, Rc<ShapedRun>, Unseeded>,
+    pub(crate) shapes: BTreeMap<Rc<ShapeInput>, Rc<ShapedRun>>,
     pub(crate) shape_order: VecDeque<Rc<ShapeInput>>,
     /// The paragraph that stands for a text in the cache, by the text's hash, and how
     /// many cached inputs hold it. Every cached input of a hash holds this allocation
@@ -28,7 +23,7 @@ pub(crate) struct ShapeTables {
     /// a reply whose text is another allocation is cached only where it is short
     /// enough to compare in its call (`finish_shape`), so that the cache is searched
     /// by identity and never compares a whole text.
-    pub(crate) texts: HashMap<u64, (ShapeParagraph, u32), Unseeded>,
+    pub(crate) texts: BTreeMap<u64, (ShapeParagraph, u32)>,
 }
 /// The bytes of a paragraph one poll compares with the cached text of its hash.
 const TEXT_A_POLL: usize = 1 << 16;
@@ -90,7 +85,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         let frame = w.stack.last_mut().unwrap();
         self.state
             .arena
-            .retire_values(std::mem::take(&mut frame.shaping));
+            .retire_values(core::mem::take(&mut frame.shaping));
         w.requested = inputs.len();
         w.received = 0;
         frame.shaping.reserve(inputs.len());
@@ -164,7 +159,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                         return None;
                     }
                     _ if equal => {
-                        let own = std::mem::replace(&mut input.paragraph, cached.clone());
+                        let own = core::mem::replace(&mut input.paragraph, cached.clone());
                         posting.shared_text = Some((own, cached));
                     }
                     _ => {

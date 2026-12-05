@@ -1,5 +1,6 @@
+use crate::prelude::*;
+use core::ops::Range;
 use exact_layout::*;
-use std::ops::Range;
 
 pub(crate) const ONE_FR: i128 = 1 << 43;
 
@@ -449,7 +450,7 @@ impl Spread {
     pub fn step(
         &mut self,
         tracks: &[Track],
-        planned: &mut std::collections::BTreeMap<usize, i64>,
+        planned: &mut alloc::collections::BTreeMap<usize, i64>,
         #[cfg(debug_assertions)] budget: &mut Budget,
     ) -> bool {
         if self.space <= 0 && (self.stage.grows_base() || !matches!(self.phase, SpreadPhase::Scan))
@@ -548,7 +549,7 @@ impl Spread {
         }
     }
 
-    fn distribute(&mut self, planned: &mut std::collections::BTreeMap<usize, i64>) {
+    fn distribute(&mut self, planned: &mut alloc::collections::BTreeMap<usize, i64>) {
         let weight = self.weight_for(self.cursor);
         let entry = &mut self.entries[self.cursor];
         if entry.room == 0 || weight == 0 {
@@ -574,14 +575,14 @@ impl Spread {
     }
 
     fn finish_round(&mut self) -> bool {
-        self.space -= std::mem::take(&mut self.applied);
+        self.space -= core::mem::take(&mut self.applied);
         if self.space <= 0 || self.affected == 0 {
             return true;
         }
         self.cursor = 0;
         self.prefix = 0;
         self.distributed = 0;
-        self.weight = std::mem::take(&mut self.next_weight);
+        self.weight = core::mem::take(&mut self.next_weight);
         if matches!(self.phase, SpreadPhase::Scan) {
             self.phase = SpreadPhase::Prepare;
         } else if self.weight > 0 {

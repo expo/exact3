@@ -1,12 +1,15 @@
 //! Replay synchronous text requests from the job's delivered batch.
-use exact_layout::*;
-use std::{
-    cell::{Cell, RefCell},
-    collections::{BTreeMap, HashMap, VecDeque},
-    ops::Range,
+use crate::prelude::*;
+use alloc::{
+    collections::{btree_map::Entry, BTreeMap, VecDeque},
     rc::Rc,
+};
+use core::{
+    cell::{Cell, RefCell},
+    ops::Range,
     task::Poll,
 };
+use exact_layout::*;
 
 pub(crate) struct PreparationReply {
     node: NodeKey,
@@ -83,9 +86,10 @@ impl Copying {
                 whole &= part(to, from);
             }
         }
-        let [unsafe_to_break, unsafe_to_concat] = whole.then(|| std::mem::take(&mut self.flags))?;
+        let [unsafe_to_break, unsafe_to_concat] =
+            whole.then(|| core::mem::take(&mut self.flags))?;
         Some(ShapedRun {
-            glyphs: std::mem::take(&mut self.glyphs).into_boxed_slice(),
+            glyphs: core::mem::take(&mut self.glyphs).into_boxed_slice(),
             font: self.from.font,
             unsafe_to_break,
             unsafe_to_concat,
@@ -108,8 +112,8 @@ pub(crate) struct BatchShaper {
     ready: BTreeMap<ShapeInput, Option<ShapeResult>>,
     pub services: Option<Box<dyn Shaper>>,
     pub releases: Option<FragmentArena>,
-    em: HashMap<FontId, f32>,
-    metrics: HashMap<FontId, FontMetrics>,
+    em: BTreeMap<FontId, f32>,
+    metrics: BTreeMap<FontId, FontMetrics>,
     revision: u64,
 }
 impl BatchShaper {
@@ -153,7 +157,7 @@ impl BatchShaper {
         ShapeInput {
             paragraph: r
                 .shared
-                .filter(|p| std::ptr::eq(p.as_str(), r.paragraph))
+                .filter(|p| core::ptr::eq(p.as_str(), r.paragraph))
                 .cloned()
                 .unwrap_or_else(|| r.paragraph.into()),
             target: r.target.clone(),
@@ -167,7 +171,7 @@ impl BatchShaper {
         }
     }
     fn queue(&mut self, input: ShapeInput) {
-        if let std::collections::btree_map::Entry::Vacant(slot) = self.ready.entry(input.clone()) {
+        if let Entry::Vacant(slot) = self.ready.entry(input.clone()) {
             slot.insert(None);
             if let Some(io) = &self.preparation {
                 io.outgoing.borrow_mut().push((io.node, input.clone()));
@@ -179,8 +183,8 @@ impl BatchShaper {
 impl Drop for BatchShaper {
     fn drop(&mut self) {
         if let Some(arena) = &self.releases {
-            arena.retire_values(std::mem::take(&mut self.ready));
-            arena.retire_values(std::mem::take(&mut self.pending));
+            arena.retire_values(core::mem::take(&mut self.ready));
+            arena.retire_values(core::mem::take(&mut self.pending));
         }
     }
 }

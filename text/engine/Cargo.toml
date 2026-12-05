@@ -5,7 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = ["std"]
+std = ["exact-layout-unit/std", "exact-layout/std"]
+
 [dependencies]
-exact-layout-unit = { path = "../../layout/unit" }
-exact-layout = { path = "../../layout/api" }
+exact-layout-unit = { path = "../../layout/unit", default-features = false }
+exact-layout = { path = "../../layout/api", default-features = false }
 exact-text-tables = { path = "../tables" }

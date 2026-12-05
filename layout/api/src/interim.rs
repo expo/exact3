@@ -1,6 +1,7 @@
 //! Root-only transport for a solver that publishes an entire tree in one call.
+use crate::prelude::*;
 use crate::*;
-use std::collections::HashMap;
+use alloc::collections::BTreeMap;
 
 impl ConstraintSpace {
     pub fn root(available: [Available; 2], env: EnvRevision) -> Self {
@@ -67,7 +68,7 @@ where
         assert!(rows
             .first()
             .is_some_and(|r| r.parent.is_none() && r.fragment.node == self.root));
-        let mut previous = HashMap::new();
+        let mut previous = BTreeMap::new();
         let mut pending: Vec<_> = self.base.into_iter().collect();
         while let Some(id) = pending.pop() {
             let f = self.arena.get(id);
@@ -79,7 +80,7 @@ where
         let mut root = None;
         for (idx, row) in rows.into_iter().enumerate().rev() {
             let mut f = row.fragment;
-            let mut placed = std::mem::take(&mut children[idx]);
+            let mut placed = core::mem::take(&mut children[idx]);
             placed.reverse();
             f.children = placed.into();
             let root_space = (idx == 0).then(|| {
@@ -153,8 +154,8 @@ pub fn absolute_boxes(
     arena: &FragmentArena,
     root: FragmentId,
     origin: [LayoutPos; 2],
-) -> HashMap<SceneKey, ([LayoutPos; 2], Geometry)> {
-    let mut boxes = HashMap::new();
+) -> BTreeMap<SceneKey, ([LayoutPos; 2], Geometry)> {
+    let mut boxes = BTreeMap::new();
     let mut stack = vec![(root, origin)];
     while let Some((id, p)) = stack.pop() {
         let f = arena.get(id);

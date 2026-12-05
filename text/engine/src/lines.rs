@@ -1,3 +1,4 @@
+use crate::prelude::*;
 use crate::{
     bidi,
     itemize::{self, Itemization},
@@ -6,9 +7,10 @@ use crate::{
     shaping::{self, CachedRun, Joining},
     whitespace,
 };
+use alloc::rc::Rc;
+use core::{ops::Range, task::Poll};
 use exact_layout::*;
 use exact_text_tables::line_break_class;
-use std::{ops::Range, task::Poll};
 mod balance;
 mod prepare;
 pub use prepare::Preparation;
@@ -32,7 +34,7 @@ pub struct Settings {
     pub joining: Joining,
     /// The `calc()` expressions of the paragraph's vertical alignments, by
     /// the `CalcId` its styles carry.
-    pub vertical_calc: std::rc::Rc<[CalcExpression]>,
+    pub vertical_calc: Rc<[CalcExpression]>,
     /// A part of the place rule this development paragraph leaves out.
     #[cfg(debug_assertions)]
     pub omitted: Option<PlaceRule>,
@@ -61,7 +63,7 @@ impl Default for Settings {
             tab_size: 8.,
             direction: Direction::Ltr,
             joining: Joining::WholeRun,
-            vertical_calc: std::rc::Rc::new([]),
+            vertical_calc: Rc::new([]),
             #[cfg(debug_assertions)]
             omitted: None,
         }
@@ -189,23 +191,23 @@ pub struct CachedRuns {
 }
 impl<'a> IntoIterator for &'a CachedRuns {
     type Item = &'a CachedRun;
-    type IntoIter = std::slice::Iter<'a, CachedRun>;
+    type IntoIter = core::slice::Iter<'a, CachedRun>;
     fn into_iter(self) -> Self::IntoIter {
         self.values.iter()
     }
 }
-impl std::fmt::Debug for CachedRuns {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for CachedRuns {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.values.fmt(f)
     }
 }
-impl std::ops::Deref for CachedRuns {
+impl core::ops::Deref for CachedRuns {
     type Target = Vec<CachedRun>;
     fn deref(&self) -> &Self::Target {
         &self.values
     }
 }
-impl std::ops::DerefMut for CachedRuns {
+impl core::ops::DerefMut for CachedRuns {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.values
     }
@@ -213,7 +215,7 @@ impl std::ops::DerefMut for CachedRuns {
 impl Drop for CachedRuns {
     fn drop(&mut self) {
         if let Some(arena) = &self.releases {
-            arena.retire_values(std::mem::take(&mut self.values));
+            arena.retire_values(core::mem::take(&mut self.values));
         }
     }
 }
@@ -222,7 +224,7 @@ impl Drop for CachedRuns {
 pub struct Prepared {
     pub items: Items,
     pub flow: Flow,
-    pub styles: std::rc::Rc<Vec<TextStyle>>,
+    pub styles: Rc<Vec<TextStyle>>,
     pub bidi: bidi::Paragraph,
     pub breaks: Vec<CssBreak>,
     pub word_segmentations: Vec<Segmentation>,
@@ -398,7 +400,9 @@ impl Prepared {
         // Rounding the two ends can save one unit. A reshaped segment
         // or a line with another contribution keeps its measured width.
         let measured = f64::from(line.used.raw());
-        if (end - start).ceil() == measured && end.ceil() - start.ceil() < measured {
+        if exact_layout_unit::f64_ceil(end - start) == measured
+            && exact_layout_unit::f64_ceil(end) - exact_layout_unit::f64_ceil(start) < measured
+        {
             line.used - LayoutUnit::from_raw(1)
         } else {
             line.used
@@ -474,7 +478,7 @@ impl TabStop {
     fn advance(self, x: f64) -> f64 {
         let at = unit(x, Rounding::NearestAway).to_f64();
         let mut distance = if self.interval > 0. {
-            self.interval - at.rem_euclid(self.interval)
+            self.interval - exact_layout_unit::f64_rem_euclid(at, self.interval)
         } else {
             0.
         };
@@ -900,7 +904,7 @@ impl LineJob {
                     };
                 }
                 _ if !fits && !render.earlier.is_empty() => {
-                    render.choices = std::mem::take(&mut render.earlier);
+                    render.choices = core::mem::take(&mut render.earlier);
                     render.attempt = render.refit();
                 }
                 _ => {

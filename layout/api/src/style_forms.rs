@@ -23,7 +23,7 @@ impl SizeKeyword {
 use crate::{
     CalcTable, Direction, LayoutRefusal, LayoutUnit, LengthValue, Rounding, TextStyle, Writing,
 };
-use std::sync::Arc;
+use alloc::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextIndent {
@@ -92,14 +92,14 @@ impl From<TextProperties> for SharedTextProperties {
         }))
     }
 }
-impl std::ops::Deref for SharedTextProperties {
+impl core::ops::Deref for SharedTextProperties {
     type Target = TextProperties;
     fn deref(&self) -> &TextProperties {
         &self.0.values
     }
 }
-impl std::fmt::Debug for SharedTextProperties {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for SharedTextProperties {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.0.values.fmt(f)
     }
 }

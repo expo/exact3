@@ -1,6 +1,9 @@
 //! A postorder serialization. References are indices into content tables in first-use order.
+use crate::prelude::*;
+use crate::space::StableHasher;
 use crate::*;
-use std::{collections::HashMap, hash::Hash};
+use alloc::{collections::BTreeMap, rc::Rc};
+use core::hash::{Hash, Hasher};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CanonicalTree {
@@ -8,32 +11,39 @@ pub struct CanonicalTree {
     pub fragments: Vec<Fragment>,
     pub spaces: Vec<ConstraintSpace>,
     pub exclusions: Vec<ExclusionSpace>,
-    pub lines: Vec<std::rc::Rc<Vec<LineRecord>>>,
+    pub lines: Vec<Rc<Vec<LineRecord>>>,
     pub breaks: Vec<Vec<u8>>,
 }
 struct Table<T> {
-    ids: HashMap<T, u32>,
+    by_hash: BTreeMap<u64, Vec<u32>>,
     values: Vec<T>,
 }
 impl<T> Default for Table<T> {
     fn default() -> Self {
         Self {
-            ids: HashMap::new(),
+            by_hash: BTreeMap::new(),
             values: vec![],
         }
     }
 }
-impl<T: Eq + Hash + Clone> Table<T> {
+impl<T: Eq + Hash> Table<T> {
     fn id(&mut self, v: T) -> u32 {
-        if let Some(&id) = self.ids.get(&v) {
-            return id;
+        let mut hasher = StableHasher::default();
+        v.hash(&mut hasher);
+        let hash = hasher.finish();
+        if let Some(bucket) = self.by_hash.get(&hash) {
+            for &id in bucket {
+                if self.values[id as usize] == v {
+                    return id;
+                }
+            }
         }
         let id = self
             .values
             .len()
             .try_into()
             .expect("canonical table exhausted");
-        self.ids.insert(v.clone(), id);
+        self.by_hash.entry(hash).or_default().push(id);
         self.values.push(v);
         id
     }
@@ -44,7 +54,7 @@ pub fn canonicalize_fragment_tree(arena: &FragmentArena, root: FragmentId) -> Ca
     let mut exclusions = Table::default();
     let mut lines = Table::default();
     let mut breaks = Table::default();
-    let mut mapped = HashMap::new();
+    let mut mapped = BTreeMap::new();
     let mut stack = vec![(root, 0)];
     while let Some((id, next)) = stack.last_mut() {
         let f = arena.get(*id);

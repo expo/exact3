@@ -1,5 +1,19 @@
 //! Resumable flex layout (LLP 1186 §§2–4, 6a).
 #![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "std"), no_std)]
+extern crate alloc;
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::{
+        borrow::ToOwned,
+        boxed::Box,
+        format,
+        string::{String, ToString},
+        vec,
+        vec::Vec,
+    };
+}
+use prelude::*;
 
 mod alignment;
 mod distribution;
@@ -71,7 +85,7 @@ impl SolverFrame for FlexFrame {
                         s.display != Display::None
                             && s.column_style().breaks.contains(&ColumnBreak::Force)
                     })
-                    && std::iter::successors(tree.parent(ctx.node), |&n| tree.parent(n))
+                    && core::iter::successors(tree.parent(ctx.node), |&n| tree.parent(n))
                         .any(|n| tree.style(n).establishes_columns())
                 {
                     return FrameStep::Refuse(LayoutRefusal::UnsupportedFragmentation(

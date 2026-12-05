@@ -7,10 +7,12 @@ use crate::{
     shaping,
 };
 mod source;
+use crate::prelude::*;
+use alloc::rc::Rc;
+use core::{ops::Range, task::Poll};
 use exact_layout::*;
 use exact_text_tables::{bidi_class, script, BidiClass, Script as UcdScript};
 use source::StyledSource;
-use std::{ops::Range, rc::Rc, task::Poll};
 
 #[derive(Clone, Debug)]
 pub struct EditReceipt {

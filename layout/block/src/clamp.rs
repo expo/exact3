@@ -10,20 +10,20 @@
 //! A frame built here wraps the adapter's block frame. Only an adapter that
 //! finds a clamp builds one, so a tree without a clamp links none of this.
 use crate::geometry::separate;
-use exact_layout::*;
-use std::{
+use crate::prelude::*;
+use alloc::{collections::BTreeMap, rc::Rc};
+use core::{
     cell::RefCell,
-    collections::HashMap,
     num::{NonZeroU32, NonZeroU8},
-    rc::Rc,
 };
+use exact_layout::*;
 
 type MakeFrame = Rc<dyn Fn(&QuestionKind) -> Box<dyn SolverFrame>>;
 
 /// The block sizes a clamp gives the boxes on the path to its last line,
 /// shared by the frames of one job while the clamped container lays out.
 #[derive(Clone, Default)]
-pub struct ClampSizes(Rc<RefCell<HashMap<NodeKey, LayoutUnit>>>);
+pub struct ClampSizes(Rc<RefCell<BTreeMap<NodeKey, LayoutUnit>>>);
 
 enum Pass {
     /// The container laid out as an unclamped block.
@@ -331,7 +331,7 @@ impl SolverFrame for ClampFrame {
                 end,
                 room,
                 search,
-            } = std::mem::replace(&mut self.pass, Pass::Natural)
+            } = core::mem::replace(&mut self.pass, Pass::Natural)
             else {
                 unreachable!()
             };
@@ -355,7 +355,7 @@ impl SolverFrame for ClampFrame {
                 Ok(Found::Pending) => FrameStep::Continue,
                 Ok(Found::Done(end)) => {
                     let Pass::Searching(_, search) =
-                        std::mem::replace(&mut self.pass, Pass::Natural)
+                        core::mem::replace(&mut self.pass, Pass::Natural)
                     else {
                         unreachable!()
                     };
@@ -486,7 +486,7 @@ impl ClampFrame {
 
     /// Remove the sizes this frame's clamped pass gave.
     fn forget(&mut self) {
-        match std::mem::replace(&mut self.pass, Pass::Natural) {
+        match core::mem::replace(&mut self.pass, Pass::Natural) {
             Pass::Clamped(keys) => {
                 let mut sizes = self.sizes.0.borrow_mut();
                 for key in keys {

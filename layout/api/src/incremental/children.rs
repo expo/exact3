@@ -3,8 +3,9 @@
 //! exact answer, and the new question must have the same canonical space.
 use super::ObservedNode;
 use crate::pages::Pages;
+use crate::prelude::*;
 use crate::*;
-use std::collections::BTreeSet;
+use alloc::collections::BTreeSet;
 
 pub(crate) struct Bookmark {
     pub fragment: FragmentId,
@@ -67,8 +68,8 @@ impl Marks for Pages<Box<Bookmark>> {
         let mut table = *self;
         if !Pages::is_empty(&table) {
             arena.retire_steps(
-                std::iter::from_fn(move || table.pop()).flat_map(|mark| {
-                    std::iter::once(()).chain(mark.overlays.into_iter().map(drop))
+                core::iter::from_fn(move || table.pop()).flat_map(|mark| {
+                    core::iter::once(()).chain(mark.overlays.into_iter().map(drop))
                 }),
             );
         }
@@ -211,7 +212,7 @@ pub struct SavedChildren<'a> {
     node: NodeKey,
     space: SpaceId,
     /// What earlier calls read, and what this one leaves to be read.
-    read: &'a std::cell::Cell<Option<Box<dyn std::any::Any>>>,
+    read: &'a core::cell::Cell<Option<Box<dyn core::any::Any>>>,
 }
 
 impl SavedChildren<'_> {
@@ -231,7 +232,7 @@ impl SavedChildren<'_> {
             tree: self.tree,
             arena: &self.state.arena,
             node: self.node,
-            children: std::mem::take(&mut saved.children),
+            children: core::mem::take(&mut saved.children),
             first: saved.first,
             end: saved.end,
         })
@@ -289,7 +290,7 @@ impl SavedChildren<'_> {
                 saved.next = i;
                 return Some(false);
             }
-            let begun = std::mem::replace(&mut chunk, i / CHUNK_SIZE) != chunk;
+            let begun = core::mem::replace(&mut chunk, i / CHUNK_SIZE) != chunk;
             left = left.saturating_sub(if begun { 5 } else { 1 });
             let placed = *old.children.get(i)?;
             let key = children[i];

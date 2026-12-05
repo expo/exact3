@@ -1,7 +1,8 @@
 //! UAX #9. Scalar indices address the resolution arrays; checkpoints use UTF-8 bytes.
+use crate::prelude::*;
+use core::ops::Range;
 use exact_layout::{Direction, UnicodeBidi};
 use exact_text_tables::{bidi_bracket, bidi_class, BidiBracketType, BidiClass as C};
-use std::ops::Range;
 use C::*;
 mod sequence;
 fn isolate(c: C) -> bool {

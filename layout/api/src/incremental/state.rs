@@ -1,8 +1,10 @@
 //! The kept job written out whole, for a check that compares it before and after a
 //! turn that is rolled back (LLP 1190 C5).
 use super::TxnState;
+use crate::prelude::*;
 use crate::*;
-use std::fmt::Write;
+use alloc::collections::BTreeMap;
+use core::fmt::Write;
 
 impl LayoutJob {
     /// Every member of the job, each named here so that a member added later is
@@ -112,7 +114,7 @@ impl LayoutJob {
         }
         // Every reference the arena counts, against the owners that hold one.
         let (counts, held, queued) = arena.references();
-        let mut owned: std::collections::HashMap<FragmentId, usize> = Default::default();
+        let mut owned: BTreeMap<FragmentId, usize> = Default::default();
         let owners = caches
             .iter()
             .flat_map(|(_, cache)| cache.held().collect::<Vec<_>>());

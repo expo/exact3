@@ -1,10 +1,14 @@
 //! A contiguous inline run shares a paragraph and asks the frame stack for its atomics.
 use super::{geometry::*, shaper::BatchShaper, *};
+use alloc::{
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
+};
+use core::task::Poll as Ready;
 use exact_text::{
     items::{ItemKind, Items},
     lines::{BalancedLines, LineJob, Preparation, Prepared, Settings},
 };
-use std::{collections::HashMap, task::Poll as Ready};
 
 struct Span {
     node: NodeKey,
@@ -14,18 +18,18 @@ struct Span {
 pub(crate) struct Paragraph {
     items: Items,
     minimum_items: Option<Items>,
-    styles: std::rc::Rc<Vec<TextStyle>>,
+    styles: Rc<Vec<TextStyle>>,
     stack: Vec<Span>,
     atomic: Option<(NodeKey, usize)>,
     shrink: Option<(NodeKey, usize)>,
     float: Option<Child>,
     text_cursor: Option<(NodeKey, usize, usize)>,
-    fragments: HashMap<NodeKey, FragmentId>,
-    piece_indices: HashMap<NodeKey, u32>,
+    fragments: BTreeMap<NodeKey, FragmentId>,
+    piece_indices: BTreeMap<NodeKey, u32>,
     prepared: Option<Prepared>,
     preparing: Option<(
         Preparation<BatchShaper>,
-        std::rc::Rc<crate::shaper::PreparationReply>,
+        Rc<crate::shaper::PreparationReply>,
     )>,
     job: LineJob,
     min_pass: bool,
@@ -45,13 +49,13 @@ pub(crate) struct Paragraph {
     /// By text style index: the inline boxes with block-axis padding or
     /// border that enclose its text, each as the text style that gives its
     /// content area and the padding plus border above and below it.
-    box_edges: HashMap<usize, Vec<(usize, [U; 2])>>,
+    box_edges: BTreeMap<usize, Vec<(usize, [U; 2])>>,
     shifts: Option<crate::line_output::Shifts>,
     /// The `calc()` vertical alignments, renumbered for the paragraph.
     vertical_calc: Vec<CalcExpression>,
     /// Floats with content before them in the paragraph, by source offset:
     /// each enters the exclusion space when the line holding it is broken.
-    deferred: std::collections::VecDeque<(usize, NodeKey)>,
+    deferred: VecDeque<(usize, NodeKey)>,
     /// A deferred float being laid out, and whether the line job restarts
     /// after it.
     placing: Option<(Child, bool)>,
@@ -72,7 +76,7 @@ pub(crate) struct Held {
     pub(crate) balance: Option<exact_text::lines::BalancePolicy>,
     /// The look-ahead of the positioned boxes before a run, made and read
     /// only by a frame registered with it.
-    pub(crate) lookahead: Option<Box<dyn std::any::Any>>,
+    pub(crate) lookahead: Option<Box<dyn core::any::Any>>,
 }
 
 /// The paragraph of a run that starts at the frame's cursor.
@@ -91,7 +95,7 @@ pub(crate) fn paragraph(f: &mut BlockFrame, ctx: &StepContext<'_>, text: Option<
     f.paragraph = Some(Box::new(start(f, ctx, text)));
 }
 
-struct ClampedParagraph(Paragraph, std::num::NonZeroU32);
+struct ClampedParagraph(Paragraph, core::num::NonZeroU32);
 
 pub(crate) fn clamped_paragraph(f: &mut BlockFrame, ctx: &StepContext<'_>, text: Option<NodeKey>) {
     let paragraph = start(f, ctx, text);
@@ -136,14 +140,14 @@ impl Paragraph {
         let mut p = Self {
             items: Items::default(),
             minimum_items: intrinsic.then(Items::default),
-            styles: std::rc::Rc::new(vec![baseline(ctx.tree.text_style(ctx.node))]),
+            styles: Rc::new(vec![baseline(ctx.tree.text_style(ctx.node))]),
             stack: vec![],
             atomic: None,
             shrink: None,
             float: None,
             text_cursor: None,
-            fragments: HashMap::new(),
-            piece_indices: HashMap::new(),
+            fragments: BTreeMap::new(),
+            piece_indices: BTreeMap::new(),
             prepared: None,
             preparing: None,
             job: LineJob::default(),
@@ -160,7 +164,7 @@ impl Paragraph {
             bands: bands::Bands::default(),
             indexed: 0,
             emit: None,
-            box_edges: HashMap::new(),
+            box_edges: BTreeMap::new(),
             shifts: None,
             vertical_calc: Vec::new(),
             deferred: Default::default(),
@@ -201,7 +205,7 @@ impl Paragraph {
             0
         } else {
             let style = self.styles.len();
-            std::rc::Rc::make_mut(&mut self.styles).push(baseline(ctx.tree.text_style(node)));
+            Rc::make_mut(&mut self.styles).push(baseline(ctx.tree.text_style(node)));
             style
         };
         self.text_cursor = Some((node, 0, style));
@@ -223,7 +227,7 @@ impl Paragraph {
                 // its hypothetical static box sits on a line (CSS 2.2
                 // §10.3.7).
                 let s = ctx.tree.style(n);
-                let opened = positioned(s) && std::mem::take(&mut self.opener);
+                let opened = positioned(s) && core::mem::take(&mut self.opener);
                 let kept = self.inline_met && f.applies(BlockRule::InlineBeforePlaceKeepsIt);
                 let mut placed = positioned(s) && (opened || kept);
                 let decided = kept || (opened && (f.follows.is_some() || f.inline_place(s)));
@@ -376,7 +380,7 @@ impl Paragraph {
                 self.vertical_calc.push(*ctx.tree.calc_table().get(id));
                 text_style.vertical_align = VerticalAlign::Length(LengthValue::Calc(at));
             }
-            std::rc::Rc::make_mut(&mut self.styles).push(text_style);
+            Rc::make_mut(&mut self.styles).push(text_style);
             if positioned(s) {
                 if !f.intrinsic() {
                     if let Err(refusal) = f.place_alignment(ctx, n) {
@@ -447,7 +451,7 @@ impl Paragraph {
             if self.styles[style].vertical_align != VerticalAlign::Baseline {
                 text = self.styles.len();
                 let inherited = baseline(&self.styles[style]);
-                std::rc::Rc::make_mut(&mut self.styles).push(inherited);
+                Rc::make_mut(&mut self.styles).push(inherited);
             }
             // An inline box's border box extends its content area by its
             // block-axis padding and border (CSS Inline 3 §5, CSS Overflow 3
@@ -613,9 +617,9 @@ impl Paragraph {
                 let items = if self.min_pass {
                     self.minimum_items.take().unwrap()
                 } else {
-                    std::mem::take(&mut self.items)
+                    core::mem::take(&mut self.items)
                 };
-                let io = std::rc::Rc::new(crate::shaper::PreparationReply::new(
+                let io = Rc::new(crate::shaper::PreparationReply::new(
                     ctx.node,
                     ctx.arena.clone(),
                 ));
@@ -624,7 +628,7 @@ impl Paragraph {
                     items,
                     self.styles.clone(),
                     settings,
-                    std::mem::take(&mut self.shaper),
+                    core::mem::take(&mut self.shaper),
                     f.metrics.inner(0),
                     ctx.tree.calc_table(),
                     f.intrinsic().then_some(if self.min_pass {
@@ -654,12 +658,6 @@ impl Paragraph {
             };
             self.shaper = shaper;
             self.shaper.preparation = None;
-            self.piece_indices.reserve(
-                p.itemization
-                    .boxes
-                    .len()
-                    .saturating_sub(self.piece_indices.len()),
-            );
             self.prepared = Some(p);
         }
         let p = self.prepared.as_ref().unwrap();

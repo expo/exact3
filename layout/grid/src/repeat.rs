@@ -1,5 +1,5 @@
 use super::*;
-use std::ops::Range;
+use core::ops::Range;
 
 #[derive(Default)]
 pub(crate) struct RepeatPlan {

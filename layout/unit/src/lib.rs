@@ -157,6 +157,53 @@ pub fn f64_hypot(x: f64, y: f64) -> f64 {
     let r = lo / hi;
     hi * f64_sqrt(1.0 + r * r)
 }
+
+/// Pure `no_std` integer power of a binary64 value (matching `f64::powi`).
+pub fn f64_powi(base: f64, exp: i32) -> f64 {
+    let pow_pos = |mut b: f64, mut n: u32| -> f64 {
+        let mut acc = 1.0;
+        while n > 0 {
+            if n & 1 == 1 {
+                acc *= b;
+            }
+            n >>= 1;
+            if n > 0 {
+                b *= b;
+            }
+        }
+        acc
+    };
+    if exp >= 0 {
+        return pow_pos(base, exp as u32);
+    }
+    let n = exp.unsigned_abs();
+    let p = pow_pos(base, n);
+    if p.is_finite() || !base.is_finite() {
+        1.0 / p
+    } else {
+        let half = n / 2;
+        (1.0 / pow_pos(base, half)) * (1.0 / pow_pos(base, n - half))
+    }
+}
+
+/// Pure `no_std` Euclidean remainder (matching `f64::rem_euclid` for finite values).
+pub fn f64_rem_euclid(x: f64, rhs: f64) -> f64 {
+    if !x.is_finite() || rhs == 0.0 || rhs.is_nan() {
+        return f64::NAN;
+    }
+    let d = rhs.abs();
+    if d.is_infinite() {
+        return if x < 0.0 { x + d } else { x };
+    }
+    let r = x - f64_floor(x / d) * d;
+    if r >= d {
+        r - d
+    } else if r < 0.0 {
+        r + d
+    } else {
+        r
+    }
+}
 impl core::ops::Add for LayoutUnit {
     type Output = Self;
     fn add(self, rhs: Self) -> Self {

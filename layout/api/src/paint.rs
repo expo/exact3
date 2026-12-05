@@ -1,7 +1,8 @@
 //! On-demand painting order of accepted block, flex and grid fragments.
 use crate::incremental::finished;
+use crate::prelude::*;
 use crate::*;
-use std::collections::HashMap;
+use alloc::{collections::BTreeMap, rc::Rc};
 
 /// Paint-only computed values. An effect includes isolation, non-unit
 /// opacity or a transform that establishes a stacking context.
@@ -38,7 +39,7 @@ impl<T: LayoutTree> LayoutJob<T> {
 
     fn project_paint(
         &self,
-        mut read: impl FnMut(FragmentId) -> std::rc::Rc<Fragment>,
+        mut read: impl FnMut(FragmentId) -> Rc<Fragment>,
         mut paint: impl FnMut(NodeKey) -> PaintStyle,
     ) -> Result<Vec<PaintFragment>, LayoutRefusal> {
         finished!(self, "paint_order", "batch of writes", "layout");
@@ -46,7 +47,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             .accepted_root()
             .ok_or(LayoutRefusal::UnsupportedSpace)?;
         let tree = self.tree();
-        let mut boxes = HashMap::<NodeKey, Vec<PaintFragment>>::new();
+        let mut boxes = BTreeMap::<NodeKey, Vec<PaintFragment>>::new();
         let mut fragments = vec![(root, LayoutPoint::default(), [None; 2])];
         while let Some((id, origin, mut clip)) = fragments.pop() {
             let f = read(id);
